@@ -19,8 +19,10 @@ import {
   exemptPrefixes,
   isLocalCopyDeliveryState,
   isLogCacheReaderIndex,
+  isPlanDraftsPath,
   isSanctionedAppend,
   liveTaskPrefixes,
+  PLAN_DRAFTS_DIRNAME as GUARD_PLAN_DRAFTS_DIRNAME,
   PROCESS_START_MS,
   realRuntimeDir,
   SANCTIONED_APPEND_STREAMS,
@@ -34,6 +36,9 @@ import {
   junitRunConfig
 } from '@harness/kernel/gates/ring0-hooks/pre-push/junit-store'
 import { CLI_OPERATION_STREAM } from '@harness/kernel/log/client/cli-operation-log'
+import { PLAN_DRAFTS_DIRNAME } from '@harness/kernel/run-paths'
+import { writePlanDraft } from '@harness/workflow/tools/plan-draft/store'
+import { emptyReviewState, writeReviewState } from '@harness/workflow/tools/plan-review/coordinator'
 
 /** The CLI's own entry point, run from source as the shipped program runs it. */
 const CLI_ENTRY = join(import.meta.dir, '..', '..', '..', '..', '..', '..', 'apps', 'cli', 'src', 'index.ts')
@@ -143,6 +148,38 @@ describe('real runtime directory guard', () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+
+  it("ignores a Planner's stored draft and review state, never a file beside the plan drafts folder", async () => {
+    const root = mkdtempSync(join(tmpdir(), 'real-runtime-guard-'))
+    try {
+      mkdirSync(join(root, 'tasks-execution'), { recursive: true })
+      await Bun.sleep(30)
+      const since = Date.now()
+      await Bun.sleep(30)
+      // The folder is born during the run, as are the tranche's folder, both stored files and their staging files.
+      writePlanDraft(root, { tranche: 'new-plan' } as unknown as Parameters<typeof writePlanDraft>[1])
+      writeReviewState(root, emptyReviewState('new-plan'))
+      const tranche = join(root, PLAN_DRAFTS_DIRNAME, 'new-plan')
+      writeFileSync(join(tranche, `draft.json.${process.pid}.tmp`), 'x')
+      writeFileSync(join(tranche, `review-state.json.${process.pid}.tmp`), 'x')
+      expect(touchedSince(root, since, [])).toEqual([])
+      // A sibling whose name only starts the same way, and a task folder, stay judged.
+      mkdirSync(join(root, `${PLAN_DRAFTS_DIRNAME}-old`))
+      writeFileSync(join(root, `${PLAN_DRAFTS_DIRNAME}-old`, 'x'), 'y')
+      writeFileSync(join(root, 'tasks-execution', 'stray'), 'y')
+      expect(touchedSince(root, since, []).sort()).toEqual(
+        [`${PLAN_DRAFTS_DIRNAME}-old`, join(`${PLAN_DRAFTS_DIRNAME}-old`, 'x'), join('tasks-execution', 'stray')].sort()
+      )
+      expect(isPlanDraftsPath(join(PLAN_DRAFTS_DIRNAME, 'new-plan', 'draft.json'))).toBe(true)
+      expect(isPlanDraftsPath(join('tasks-execution', PLAN_DRAFTS_DIRNAME, 'x'))).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("holds the plan drafts folder's name equal to the run paths module's", () => {
+    expect(GUARD_PLAN_DRAFTS_DIRNAME).toBe(PLAN_DRAFTS_DIRNAME)
   })
 
   it('does not flag a directory whose only change is an exempt entry added inside it', () => {
