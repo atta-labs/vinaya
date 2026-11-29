@@ -525,3 +525,82 @@ describe('line splitting', () => {
     expect(split(Buffer.from('\n'))).toEqual(['c'])
   })
 })
+
+describe('a discovery that outlasts its bound', () => {
+  const stageRecord = (): import('@attalabs/vinaya-log-sdk').OtelRecord => ({
+    kind: 'event',
+    name: 'vinaya.run.stage_changed',
+    time: String(BigInt(NOW.getTime() + 60_000) * 1_000_000n),
+    startTime: null,
+    attributes: { 'vinaya.work.ref': '9', 'vinaya.stage.to': 'review', 'vinaya.round.number': 1 },
+    traceId: 'run',
+    spanId: 'span',
+    parentSpanId: null,
+    resource: {},
+    seq: null,
+    writerId: null,
+    eventId: null,
+    source: 'fixture',
+    provenance: 'governed'
+  })
+
+  test('driver-log lines print on their own poll, one discovery runs, and the switch repeats and drops no line', async () => {
+    let release: () => void = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let started = 0
+    let ready = false
+    let handed = false
+    const runs = {
+      async discover() {
+        started += 1
+        await held
+        ready = true
+      },
+      async poll() {
+        if (!ready) return null
+        const first = !handed
+        handed = true
+        return { records: first ? [stageRecord()] : [], gaps: [] }
+      }
+    }
+    const output: string[] = []
+    const printedAfter: number[] = []
+    let startedWhileOpen = 0
+    const line = (n: number) => Buffer.from(`2026-10-29T10:00:0${n}Z  Narration ${n}\n`)
+    const follow = async (
+      _path: string,
+      deps: Partial<import('@harness/kernel/log/client/loop-log.js').FollowLoopLogDeps> = {}
+    ) => {
+      deps.writeBacklog?.(line(1))
+      deps.tick?.()
+      printedAfter.push(output.length)
+      await deps.sleep?.(0)
+      deps.write?.(line(2))
+      deps.tick?.()
+      printedAfter.push(output.length)
+      await deps.sleep?.(0)
+      deps.write?.(line(3))
+      deps.tick?.()
+      printedAfter.push(output.length)
+      startedWhileOpen = started
+      release()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      await deps.sleep?.(0)
+      deps.write?.(line(4))
+      deps.tick?.()
+      await deps.sleep?.(0)
+      deps.write?.(line(5))
+      deps.tick?.()
+    }
+    const options = { colour: false, details: false, timeZone: 'UTC' }
+    await followTaskSources('driver.log', '/none', 9, options, (lines) => output.push(...lines), follow, runs, 0)
+    expect(printedAfter).toEqual([1, 2, 3])
+    expect(startedWhileOpen).toBe(1)
+    // Once records exist the driver's plain narration is no longer shown, as for any task with a local copy.
+    for (const n of [1, 2, 3]) expect(output.filter((l) => l.includes(`Narration ${n}`))).toHaveLength(1)
+    for (const n of [4, 5]) expect(output.filter((l) => l.includes(`Narration ${n}`))).toHaveLength(0)
+    expect(output.filter((l) => l.includes('Round 1 · review'))).toHaveLength(1)
+  })
+})
