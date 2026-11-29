@@ -199,15 +199,17 @@ describe('the harness writes no earlier-format Log event', () => {
 })
 
 // The Log SDK is a package: the harness and the command line reach it by its name and its public entry only,
-// never by a relative path into its folder and never by a deep subpath of the package.
+// never by a relative path into its folder and never by a deep subpath of the package. The Log server's Worker,
+// which cannot load the root entry, may also reach the package's one declared contract entry.
 const LOG_SDK_NAME = '@attalabs/vinaya-log-sdk'
+const LOG_SDK_CONTRACT_ENTRY = `${LOG_SDK_NAME}/contract`
 
-export function logSdkImportsOffPublicEntry(source: string): string[] {
+export function logSdkImportsOffPublicEntry(source: string, allowedSubpaths: readonly string[] = []): string[] {
   const offending: string[] = []
   for (const match of source.matchAll(SPECIFIER)) {
     const specifier = match[2] ?? ''
     const relativeIntoPackage = specifier.startsWith('.') && /(^|\/)packages\/log-sdk(\/|$)/.test(specifier)
-    const deepSubpath = specifier.startsWith(`${LOG_SDK_NAME}/`)
+    const deepSubpath = specifier.startsWith(`${LOG_SDK_NAME}/`) && !allowedSubpaths.includes(specifier)
     if (relativeIntoPackage || deepSubpath) offending.push(specifier)
   }
   return offending
@@ -241,6 +243,39 @@ describe('the harness and the command line import the Log SDK by name only', () 
     expect(logSdkImportsOffPublicEntry("import pkg from '@attalabs/vinaya-log-sdk/package.json'")).toEqual([
       '@attalabs/vinaya-log-sdk/package.json'
     ])
+    expect(logSdkImportsOffPublicEntry("export * from '@attalabs/vinaya-log-sdk/contract'")).toEqual([
+      '@attalabs/vinaya-log-sdk/contract'
+    ])
+  })
+})
+
+describe('the Log server imports the Log SDK by its name or its declared contract entry only', () => {
+  test('no file of the Log server names a path inside the Log SDK or a subpath other than the contract entry', () => {
+    const violations: string[] = []
+    for (const file of sourceFiles(join(REPOSITORY_ROOT, 'apps/log-server'))) {
+      const path = relative(REPOSITORY_ROOT, file).split(sep).join('/')
+      for (const specifier of logSdkImportsOffPublicEntry(readFileSync(file, 'utf8'), [LOG_SDK_CONTRACT_ENTRY]))
+        violations.push(`${path} imports ${specifier}`)
+    }
+    expect(violations).toEqual([])
+  })
+
+  test('the server scan refuses a planted relative path and an undeclared subpath and accepts the contract entry', () => {
+    const scan = (source: string) => logSdkImportsOffPublicEntry(source, [LOG_SDK_CONTRACT_ENTRY])
+    expect(scan("export * from '../../../packages/log-sdk/src/contract/store.js'")).toEqual([
+      '../../../packages/log-sdk/src/contract/store.js'
+    ])
+    expect(scan("import { redact } from '@attalabs/vinaya-log-sdk/src/contract/redact.js'")).toEqual([
+      '@attalabs/vinaya-log-sdk/src/contract/redact.js'
+    ])
+    expect(scan("import pkg from '@attalabs/vinaya-log-sdk/package.json'")).toEqual([
+      '@attalabs/vinaya-log-sdk/package.json'
+    ])
+    expect(scan("import { x } from '@attalabs/vinaya-log-sdk/contract/store'")).toEqual([
+      '@attalabs/vinaya-log-sdk/contract/store'
+    ])
+    expect(scan("export * from '@attalabs/vinaya-log-sdk/contract'")).toEqual([])
+    expect(scan("import { redact } from '@attalabs/vinaya-log-sdk'")).toEqual([])
   })
 })
 

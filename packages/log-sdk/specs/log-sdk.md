@@ -124,6 +124,10 @@ A line is set aside, with a rejected receipt and an entry in `setAside` (not in 
 
 The contract check the sender runs on a line — `reservedNamesOf` to collect a document's `vinaya.*` names and `checkReservedNames` to find the first one outside the catalogue — is exported from the package, together with `traceIdFor`, the run's trace id. The stored-record contract module re-exports all three, so a receiver that loads only the contract modules, such as the Log server's Worker, checks a received record exactly as the sender checked it and selects one run's records by the same trace id.
 
+The package declares two public entries. The root entry, `@attalabs/vinaya-log-sdk`, holds everything this document describes. The contract entry, `@attalabs/vinaya-log-sdk/contract`, holds the stored-event contract alone: what the custom-event, redaction, schema and store contract modules export, the store module's re-exported record check and trace id included, and nothing else. Every name it exports is also exported by the root entry. It loads no Node module a Worker runtime lacks: its one Node module is `node:crypto`, for the trace id, which a Worker has under `nodejs_compat`. Like the root entry, it names its source under the `source` and `bun` conditions and its built files under `types`, `import` and `default`; it also names its source under `workerd`, so a Worker's bundler reads it with no build of the package. The Log server's Worker reads it; the command line and the harness import the package by its root name only.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract-entry.ts contains:export * from './contract/store.js' -->
+
 <!-- VINAYA:CLAIM: packages/log-sdk/src/contract/store.ts contains:export { checkReservedNames, type ReservedName, reservedNamesOf } from './check.js' -->
 
 ## 5. Settings
