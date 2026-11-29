@@ -67,6 +67,7 @@ import {
   checkNewLoopFilesCoverInvariantMap,
   checkDocumentationReadable,
   checkDocumentationPathsExist,
+  checkDocumentationSourcesDeliverable,
   isNonPublicHost,
   type DocumentationProbe,
   type PinnedFileImporters,
@@ -1888,6 +1889,8 @@ const ISSUE_CONTENT_RECOVERY = {
     "Make the `## Test plan` and the `## Objectives` name each other: end each fenced line with its observable and then the ids it proves, `bun test <test file> → 0 fail (O1, O2)`; put each `**[principal]**` or `**[live]**` item's ids in one code span, `(O1)` in backticks; and give every objective at least one line or item. Replace the `unit-tests-only` sentinel with fenced lines naming the test files. Then re-run `{cmd}`.",
   documentationPathsExist:
     'Correct the named `## Documentation` path to a file the repository contains, or drop the source if it does not exist yet. Then re-run `{cmd}`.',
+  documentationSourcesDeliverable:
+    'Give each `## Documentation` source its own line, with one code-spanned path or one URL before the dash, and move a symbol name after the dash. Then re-run `{cmd}`.',
   documentationReadable:
     'Put the knowledge the unreadable URL carries into an in-repository spec and cite the spec in `## Documentation` instead of the URL. Then re-run `{cmd}`.',
   issuePremises:
@@ -2048,6 +2051,7 @@ export function validateIssueContent(input: IssueContentInput): CheckError[] {
     [checkTestPlanDeveloperRunnable(input.body, input.commandReference).errors, 'testPlanDeveloperRunnable'],
     [checkTestPlanProof(input.body).errors, 'testPlanProof'],
     [checkDocumentationPathsExist(input.body, input.readFile).errors, 'documentationPathsExist'],
+    [checkDocumentationSourcesDeliverable(input.body).errors, 'documentationSourcesDeliverable'],
     [checkIssuePremises(input.body, input.readFile).errors, 'issuePremises'],
     [checkPremiseDependencyDeclared(input.body).errors, 'premiseDependencyDeclared'],
     [checkBoundaryClaimsNeedPremise(input.body).errors, 'boundaryClaimsNeedPremise'],
