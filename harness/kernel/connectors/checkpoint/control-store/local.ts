@@ -57,14 +57,16 @@
  * a newer epoch has returned, no write made under an older one can land:
  * that write either finished before the claim took the lock, or its check
  * runs after the claim and refuses it. The lock fails closed and never
- * strands a task: a lock whose holder no longer runs on this host is taken
- * over by exactly one waiter (`removeDeadTaskLock`), and a lock a live
+ * strands a task: a lock whose holder no longer runs on this host (no
+ * process has its pid, or the process at its pid started at another time
+ * than the holder recorded) is taken over by exactly one waiter (`removeDeadTaskLock`), and a lock a live
  * process holds past `TASK_LOCK_WAIT_MS` makes the waiting call throw
  * `TaskLockTimeoutError` with nothing written. Unfenced writes (the
  * manifest, the loop state, the execution-round mirror) and every read take
  * no lock.
  */
 
+import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
   closeSync,
@@ -139,17 +141,22 @@ export class StaleEpochWriteError extends Error {
   }
 }
 
-/** Thrown when a task's lock stays held by a live process (or by a holder this host cannot probe) past `TASK_LOCK_WAIT_MS`: the waiting call writes nothing. */
+/**
+ * Thrown when a task's lock stays held by a live process (or by a holder this host cannot probe, or cannot tell apart
+ * from the process now at its pid) past `TASK_LOCK_WAIT_MS`: the waiting call writes nothing. The message names the
+ * lock file and how to recover by hand when its holder is in fact gone.
+ */
 export class TaskLockTimeoutError extends Error {
   constructor(
     readonly task: number,
     readonly holder: { pid: number; host: string } | null,
-    readonly waitedMs: number
+    readonly waitedMs: number,
+    readonly lockPath: string
   ) {
+    const who = holder ? `process ${holder.pid} on ${holder.host}` : 'an unreadable holder'
     super(
-      `control-store: task ${task}'s lock is still held ${
-        holder ? `by process ${holder.pid} on ${holder.host}` : 'by an unreadable holder'
-      } after waiting ${waitedMs}ms — nothing was written`
+      `control-store: task ${task}'s lock ${lockPath} is still held by ${who} after waiting ${waitedMs}ms — nothing was written. ` +
+        `To recover by hand: confirm that ${who} is not a Vinaya process of task ${task}, then remove ${lockPath}.`
     )
     this.name = 'TaskLockTimeoutError'
   }
@@ -672,8 +679,25 @@ const TASK_LOCK_SLICE_MS = 5
 /** Bounds the nesting of dead-holder take-overs: each level exists only because a previous taker died mid-take-over. */
 const MAX_TAKEOVER_DEPTH = 8
 
-/** Who holds a task's lock (or a take-over of one): `token` names this one hold, so a take-over can tell the dead hold it found from a newer one at the same name. */
-export type TaskLockHolder = { pid: number; host: string; token: string; acquiredAt: string }
+/**
+ * Who holds a task's lock (or a take-over of one): `token` names this one hold, so a take-over can tell the dead hold
+ * it found from a newer one at the same name. `processStart` is the holder process's start as
+ * `readLiveProcessStart` read it, so a waiter can tell the holder from a later process the system gave the same pid;
+ * it is absent on a holder written before it existed, and `null` when the holder could not read its own start.
+ */
+export type TaskLockHolder = {
+  pid: number
+  host: string
+  token: string
+  acquiredAt: string
+  processStart?: string | null
+}
+
+/** Reads the start of the process at `pid`, or `null` when it cannot be read. */
+export type ProcessStartReader = (pid: number) => string | null
+
+/** What one call to `acquireTaskLock` may set: how long it waits on a live holder, and how it reads a holder's process start. */
+export type TaskLockOptions = { waitMs?: number; readProcessStart?: ProcessStartReader }
 
 /** A hold of a task's lock. `tookOverFrom` names the dead holder this acquisition removed while waiting, or is `null` when it found the lock free or released. */
 export type TaskLockHold = { readonly tookOverFrom: TaskLockHolder | null; release(): void }
@@ -688,7 +712,15 @@ function parseTaskLockHolder(raw: string | undefined): ParsedRecord<TaskLockHold
       typeof value.token === 'string' &&
       typeof value.acquiredAt === 'string'
     ) {
-      return { status: 'ok', value: value as TaskLockHolder }
+      const holder: TaskLockHolder = {
+        pid: value.pid,
+        host: value.host,
+        token: value.token,
+        acquiredAt: value.acquiredAt
+      }
+      if (typeof value.processStart === 'string' || value.processStart === null)
+        holder.processStart = value.processStart
+      return { status: 'ok', value: holder }
     }
     return { status: 'corrupt', reason: 'a lock holder lacks its pid, host, token or acquiredAt' }
   } catch (err) {
@@ -741,14 +773,87 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
-/** A holder is dead only when it names this host and its process no longer runs; a holder on another host cannot be probed, so it counts as live. */
-function isHolderDead(holder: TaskLockHolder): boolean {
-  return holder.host === osHostname() && holder.pid !== process.pid && !isPidAlive(holder.pid)
+/**
+ * The start of the process at `pid`, fixed for that process's life. Where `/proc` has it (Linux) this is field 22 of
+ * `/proc/<pid>/stat`, in clock ticks since boot; Linux `ps` derives `lstart` from the current time minus the uptime,
+ * so two reads of one process can differ by a second, and `ps` is never read there. Elsewhere (macOS) `ps -o lstart=`
+ * reports a fixed start. `null` when neither can be read. The two sources carry different prefixes, so a value from
+ * one is never compared with a value from the other.
+ */
+export const readLiveProcessStart: ProcessStartReader = (pid) => {
+  if (!Number.isInteger(pid) || pid <= 0) return null
+  let stat: string | null = null
+  try {
+    stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+  } catch {
+    if (process.platform === 'linux') return null
+  }
+  if (stat !== null) {
+    // The fields after the parenthesised command name, which may itself hold spaces: state is field 3.
+    const ticks = stat
+      .slice(stat.lastIndexOf(')') + 2)
+      .split(' ')
+      .at(22 - 3)
+    return ticks === undefined || ticks === '' ? null : `ticks:${ticks}`
+  }
+  try {
+    const ps = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 2_000 })
+    const lstart = ps.status === 0 && typeof ps.stdout === 'string' ? ps.stdout.trim().replace(/\s+/g, ' ') : ''
+    return lstart === '' ? null : `lstart:${lstart}`
+  } catch {
+    return null
+  }
+}
+
+/** This process's own start, read once on its first lock and kept: a lock acquisition never starts a process. */
+let ownProcessStart: string | null | undefined
+
+function readOwnProcessStart(): string | null {
+  if (ownProcessStart === undefined) ownProcessStart = readLiveProcessStart(process.pid)
+  return ownProcessStart
+}
+
+/** The source prefix of a process start (`ticks:`, `lstart:`), so two starts read two different ways are never compared. */
+function startSource(start: string): string {
+  return start.slice(0, start.indexOf(':') + 1)
+}
+
+/** Decides whether a lock's holder is dead; see `holderLiveness`. */
+type HolderLiveness = { isDead(holder: TaskLockHolder): boolean }
+
+/**
+ * A holder is dead when it names this host and either no process has its pid, or the process now at its pid started
+ * at another time than the holder recorded: the holder died and the system gave its pid to another process. Whenever
+ * the holder cannot be told apart from the process at its pid it counts as live: a holder on another host, a holder
+ * with no recorded start, a start that cannot be read now, or two starts read two different ways. The start at a
+ * live holder's pid is read at most once per hold (per `token`) for the life of one checker, so a wait reads it once
+ * for each hold it meets, never on every slice.
+ */
+function holderLiveness(readProcessStart: ProcessStartReader): HolderLiveness {
+  const startsRead = new Map<string, string | null>()
+  return {
+    isDead(holder) {
+      if (holder.host !== osHostname() || holder.pid === process.pid) return false
+      if (!isPidAlive(holder.pid)) return true
+      const recorded = holder.processStart
+      if (typeof recorded !== 'string') return false
+      if (!startsRead.has(holder.token)) startsRead.set(holder.token, readProcessStart(holder.pid))
+      const now = startsRead.get(holder.token)
+      if (typeof now !== 'string' || startSource(now) !== startSource(recorded)) return false
+      return now !== recorded
+    }
+  }
 }
 
 /** A lock names the real process and host that hold it, never the injected `deps.pid`/`deps.hostname` an ownership record carries: only the real ones can be probed for liveness. */
 function newHolder(deps: ControlStoreDeps): TaskLockHolder {
-  return { pid: process.pid, host: osHostname(), token: randomUUID(), acquiredAt: deps.now().toISOString() }
+  return {
+    pid: process.pid,
+    host: osHostname(),
+    token: randomUUID(),
+    acquiredAt: deps.now().toISOString(),
+    processStart: readOwnProcessStart()
+  }
 }
 
 /**
@@ -760,15 +865,21 @@ function newHolder(deps: ControlStoreDeps): TaskLockHolder {
  * take-over marker whose own creator died is itself taken over the same
  * way. The marker is deleted once the removal is done.
  */
-function removeDeadTaskLock(deps: ControlStoreDeps, path: string, dead: TaskLockHolder, depth: number): boolean {
+function removeDeadTaskLock(
+  deps: ControlStoreDeps,
+  path: string,
+  dead: TaskLockHolder,
+  depth: number,
+  liveness: HolderLiveness
+): boolean {
   if (depth > MAX_TAKEOVER_DEPTH) {
     throw new Error(`control-store: refusing to nest more than ${MAX_TAKEOVER_DEPTH} take-overs of ${path}`)
   }
   const marker = `${path}.takeover-${dead.token}`
   if (!createLockFile(marker, newHolder(deps), deps.root())) {
     const taker = readTaskLockHolder(marker)
-    if (taker.status === 'ok' && isHolderDead(taker.value)) {
-      removeDeadTaskLock(deps, marker, taker.value, depth + 1)
+    if (taker.status === 'ok' && liveness.isDead(taker.value)) {
+      removeDeadTaskLock(deps, marker, taker.value, depth + 1, liveness)
     }
     return false
   }
@@ -797,9 +908,13 @@ function sleepSyncMs(ms: number): void {
  * `TASK_LOCK_WAIT_MS` has passed the call throws `TaskLockTimeoutError`.
  * The caller must `release()` the hold on every path; `withTaskLock` does.
  * Not re-entrant: a call already holding the lock that asks for it again
- * waits on itself until the bound and throws.
+ * waits on itself until the bound and throws. `options` sets the wait bound
+ * (default `TASK_LOCK_WAIT_MS`) and the reader of a holder's process start
+ * (default `readLiveProcessStart`).
  */
-export function acquireTaskLock(deps: ControlStoreDeps, task: number): TaskLockHold {
+export function acquireTaskLock(deps: ControlStoreDeps, task: number, options: TaskLockOptions = {}): TaskLockHold {
+  const waitMs = options.waitMs ?? TASK_LOCK_WAIT_MS
+  const liveness = holderLiveness(options.readProcessStart ?? readLiveProcessStart)
   const path = taskLockPath(deps.root(), task)
   const mine = newHolder(deps)
   const started = Date.now()
@@ -821,19 +936,20 @@ export function acquireTaskLock(deps: ControlStoreDeps, task: number): TaskLockH
     }
     const holder = readTaskLockHolder(path)
     if (holder.status === 'absent') continue
-    if (holder.status === 'ok' && isHolderDead(holder.value)) {
-      if (removeDeadTaskLock(deps, path, holder.value, 0)) {
+    if (holder.status === 'ok' && liveness.isDead(holder.value)) {
+      if (removeDeadTaskLock(deps, path, holder.value, 0, liveness)) {
         tookOverFrom = holder.value
         continue
       }
       // Another waiter is removing this dead hold: wait like any other.
     }
     const waited = Date.now() - started
-    if (waited >= TASK_LOCK_WAIT_MS) {
+    if (waited >= waitMs) {
       throw new TaskLockTimeoutError(
         task,
         holder.status === 'ok' ? { pid: holder.value.pid, host: holder.value.host } : null,
-        waited
+        waited,
+        path
       )
     }
     sleepSyncMs(TASK_LOCK_SLICE_MS)
