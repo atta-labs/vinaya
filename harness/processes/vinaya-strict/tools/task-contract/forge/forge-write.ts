@@ -24,7 +24,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { classifyDocumentationSource, parseIssueDocumentation } from '@attalabs/harness/issue-documentation'
 import { documentationSourceId } from '@harness/kernel/tools/fetch-documentation'
-import { normalizeSourceIdentity } from '../../../loops/dev-review/standalone/dev-review-loop/turn-result'
+import { normalizeSourceIdentity } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/turn-result'
 import { readGeneratedArtifactSources } from '../generated-artifacts'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
