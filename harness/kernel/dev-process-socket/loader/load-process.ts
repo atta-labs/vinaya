@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { existsSync, lstatSync, readdirSync, readFileSync, type Stats } from 'node:fs'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { parse } from 'yaml'
 import { z } from 'zod'
 
@@ -25,6 +25,15 @@ import { z } from 'zod'
 // (`launched-role-undeclared`), and pins every declared file in the digest. It
 // never imports a declared module: the composition roots do, where the bundler
 // sees them.
+//
+// A process folder's declared inputs are real files and folders inside it. The
+// loader looks at every path below the process folder without following a link
+// (`lstat`): the process file, each folder on the way to a declared path, the
+// declared path itself, and every entry under a declared folder. A symbolic link
+// among them is refused as `declared-path-symlink`, naming the link's path
+// relative to the folder, so a link never brings outside content into the digest
+// and a link cycle is never entered. The process folder's own location may be
+// reached through links; only what lies below it is looked at.
 
 export const PROCESS_FILE = 'process.yaml'
 
@@ -96,6 +105,7 @@ export type ProcessLoadReason =
   | 'schema-violation'
   | 'declared-path-missing'
   | 'declared-path-escapes'
+  | 'declared-path-symlink'
   | 'unknown-flow'
   | 'launched-role-undeclared'
 
@@ -205,21 +215,52 @@ function resolveInside(folder: string, declared: string, field: string): string 
   if (isAbsolute(declared) || rel === '..' || rel.startsWith('../') || isAbsolute(rel)) {
     throw new ProcessLoadError('declared-path-escapes', `${field} "${declared}" escapes the process folder`, field)
   }
-  if (!existsSync(resolved)) {
-    throw new ProcessLoadError('declared-path-missing', `${field} "${declared}" does not exist`, field)
+  const subject = `${field} "${declared}"`
+  let at = folder
+  for (const segment of rel.split(sep).filter((part) => part !== '')) {
+    at = join(at, segment)
+    const stats = lstatOrUndefined(at)
+    if (stats === undefined) break
+    if (stats.isSymbolicLink()) throw symlinkRefusal(folder, at, subject, field)
   }
+  if (!existsSync(resolved)) {
+    throw new ProcessLoadError('declared-path-missing', `${subject} does not exist`, field)
+  }
+  filesUnder(folder, resolved, subject, field)
   return resolved
 }
 
-function filesUnder(path: string): string[] {
-  if (!statSync(path).isDirectory()) return [path]
+/** The path's own status, a link not followed; `undefined` when nothing is there. */
+function lstatOrUndefined(path: string): Stats | undefined {
+  try {
+    return lstatSync(path)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return undefined
+    throw error
+  }
+}
+
+function symlinkRefusal(folder: string, link: string, subject: string, field?: string): ProcessLoadError {
+  return new ProcessLoadError(
+    'declared-path-symlink',
+    `${subject}: "${relative(folder, link)}" is a symbolic link; a process folder's declared inputs are real files and folders inside it`,
+    field
+  )
+}
+
+/** Every file at or under `path`, read without following a link; a link met on the way is refused. */
+function filesUnder(folder: string, path: string, subject = 'a declared folder', field?: string): string[] {
+  const stats = lstatSync(path)
+  if (stats.isSymbolicLink()) throw symlinkRefusal(folder, path, subject, field)
+  if (!stats.isDirectory()) return [path]
   return readdirSync(path)
     .sort()
-    .flatMap((entry) => filesUnder(join(path, entry)))
+    .flatMap((entry) => filesUnder(folder, join(path, entry), subject, field))
 }
 
 function pin(folder: string, processFile: string, declared: string[]): string {
-  const files = [processFile, ...declared.flatMap(filesUnder)]
+  const files = [processFile, ...declared.flatMap((path) => filesUnder(folder, path))]
   const hash = createHash('sha256')
   for (const file of [...new Set(files)].sort()) {
     const content = readFileSync(file)
@@ -245,9 +286,11 @@ export interface LoadProcessOptions {
 export function loadProcess(folderPath: string, options: LoadProcessOptions = {}): LoadedProcess {
   const folder = resolve(folderPath)
   const processFile = join(folder, PROCESS_FILE)
-  if (!existsSync(processFile)) {
+  const processFileStats = lstatOrUndefined(processFile)
+  if (processFileStats === undefined) {
     throw new ProcessLoadError('missing-process-file', `${PROCESS_FILE} not found in ${folder}`)
   }
+  if (processFileStats.isSymbolicLink()) throw symlinkRefusal(folder, processFile, PROCESS_FILE)
 
   let raw: unknown
   try {
