@@ -22,6 +22,7 @@ import {
   resolveBoundaryPaths,
   resolveRemoteDefaultBranch,
   resolveTrancheTaskId,
+  taskIssueReadRefusal,
   taskNotFoundMessage
 } from '../../tools/task-contract/brief-assembly.js'
 
@@ -73,6 +74,43 @@ describe('taskNotFoundMessage (O2)', () => {
   it('reports zero cleanly when no open Issue carries the label at all', () => {
     const msg = taskNotFoundMessage('task-run-v1', '99', 0)
     expect(msg).toContain('0 open Issue(s) carry that label')
+  })
+})
+
+/**
+ * The refusal for a task Issue brief assembly cannot render from, decided from
+ * the read's outcome alone: a failed read is worded as a failed read, and a
+ * read that succeeded without the Issue keeps the absence message byte for
+ * byte.
+ */
+describe('taskIssueReadRefusal', () => {
+  it('words a failed read as a failed request to the forge, with its reason, and asks for a rerun', () => {
+    const msg = taskIssueReadRefusal('task-run-v1', '11', 101, { ok: false, reason: '502 Bad Gateway' })
+    expect(msg).toBe(
+      'Issue #101 for task "11" could not be read because the request to the forge failed: 502 Bad Gateway. Run the command again.'
+    )
+    expect(msg).not.toContain('closed')
+    expect(msg).not.toContain('not labeled')
+  })
+
+  it('words a failed read with no reason the same way, leaving the reason out', () => {
+    const msg = taskIssueReadRefusal('task-run-v1', '11', 101, { ok: false, reason: null })
+    expect(msg).toBe(
+      'Issue #101 for task "11" could not be read because the request to the forge failed. Run the command again.'
+    )
+  })
+
+  it('gives the absence message word for word when the read succeeded without the Issue', () => {
+    const issues = new Map([['task-run-v1', [{ number: 7, body: '', labels: [] }]]])
+    const msg = taskIssueReadRefusal('task-run-v1', '11', 101, { ok: true, issues })
+    expect(msg).toBe(
+      'Issue #101 for task "11" could not be read (closed, or not labeled `vinaya/tranche:task-run-v1`) — a brief renders only from an open, labeled task Issue.'
+    )
+  })
+
+  it('refuses nothing when the read found the Issue', () => {
+    const issues = new Map([['task-run-v1', [{ number: 101, body: '', labels: [] }]]])
+    expect(taskIssueReadRefusal('task-run-v1', '11', 101, { ok: true, issues })).toBeNull()
   })
 })
 
