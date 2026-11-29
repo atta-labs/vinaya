@@ -4,12 +4,14 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { CONTROL_RUN_RECORDS, touchedSince } from '@harness/kernel/conformance/unit/real-runtime-guard-core'
 import {
+  acquireOwnership,
   type ControlStoreDeps,
   readCurrentOwnership,
   readEffect,
   readRun,
   writeEffect
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
+import { createEffectExecutor } from '@harness/kernel/effects/effects'
 import type { ProcessSnapshot } from '../dispatch/dispatch'
 import { fenceStartedEffectsAsUncertain } from '../standalone/dev-review-loop/pause-resume'
 import {
@@ -336,5 +338,119 @@ describe('startBackgroundRun', () => {
     const handle = await startBackgroundRun({ issue: 7, agent: 'claude' }, deps)
     expect(existsSync(handle.logPath)).toBe(true)
     expect(readFileSync(handle.logPath, 'utf8')).toBe('')
+  })
+})
+
+/**
+ * A live driver takes a control-store epoch for each of its effects, and
+ * those epochs carry no run record. A background start asks the driver lock
+ * first, so a driver mid-post is never overtaken by a fresh epoch.
+ */
+describe('startBackgroundRun while the task driver is alive', () => {
+  const DRIVER_PID = 7777
+
+  function liveDriverDeps(overrides: Partial<StartBackgroundRunDeps> = {}): StartBackgroundRunDeps {
+    return makeDeps({ liveDriver: (task: number) => (task === 42 ? { pid: DRIVER_PID } : null), ...overrides })
+  }
+
+  function startedEffect(deps: StartBackgroundRunDeps, epoch: number): void {
+    writeEffect(deps.controlStore, 42, epoch, 'driver-comment', {
+      operation: 'gh pr comment',
+      target: 'pr-1',
+      inputVersion: 0,
+      payloadDigest: 'abc',
+      status: 'started',
+      recordedAt: clock.toISOString()
+    })
+  }
+
+  it('takes no epoch, spawns nothing and fences nothing when the current epoch has no run record, and names the driver pid', async () => {
+    const deps = liveDriverDeps()
+    acquireOwnership(deps.controlStore, 42, 'driver-effect')
+    startedEffect(deps, 1)
+
+    let thrown: unknown
+    try {
+      await startBackgroundRun({ issue: 42, agent: 'claude' }, deps)
+    } catch (err) {
+      thrown = err
+    }
+    expect(thrown).toBeInstanceOf(ControllerConflictError)
+    expect((thrown as Error).message).toContain(`pid ${DRIVER_PID}`)
+    expect((thrown as Error).message).toContain('vinaya task status')
+    expect(readCurrentOwnership(deps.controlStore, 42).epoch).toBe(1)
+    expect(spawnCalls).toHaveLength(0)
+    expect(fenced).toEqual([])
+    const effect = readEffect(deps.controlStore, 42, 'driver-comment')
+    expect(effect.status === 'ok' && effect.value.status).toBe('started')
+  })
+
+  it('returns the newest recorded run handle when that run controller is live, at an effect epoch above it', async () => {
+    const first = await startBackgroundRun({ issue: 42, agent: 'claude' }, makeDeps())
+    const deps = liveDriverDeps()
+    acquireOwnership(deps.controlStore, 42, 'driver-effect')
+    acquireOwnership(deps.controlStore, 42, 'driver-effect')
+
+    const second = await startBackgroundRun({ issue: 42, agent: 'claude' }, deps)
+
+    expect(second).toEqual(first)
+    expect(readCurrentOwnership(deps.controlStore, 42).epoch).toBe(3)
+    expect(spawnCalls).toHaveLength(1)
+    expect(fenced).toEqual([])
+  })
+
+  it('refuses rather than fencing when the newest recorded run reads gone', async () => {
+    const first = await startBackgroundRun({ issue: 42, agent: 'claude' }, makeDeps())
+    liveness.set(first.pid, false)
+    const deps = liveDriverDeps()
+    startedEffect(deps, 1)
+
+    await expect(startBackgroundRun({ issue: 42, agent: 'claude' }, deps)).rejects.toThrow(
+      new RegExp(`pid ${DRIVER_PID}`)
+    )
+    expect(readCurrentOwnership(deps.controlStore, 42).epoch).toBe(1)
+    expect(spawnCalls).toHaveLength(1)
+    expect(fenced).toEqual([])
+    const effect = readEffect(deps.controlStore, 42, 'driver-comment')
+    expect(effect.status === 'ok' && effect.value.status).toBe('started')
+  })
+
+  it('starts a new run from the same state when no live driver holds the lock', async () => {
+    const deps = makeDeps({ liveDriver: () => null })
+    acquireOwnership(deps.controlStore, 42, 'driver-effect')
+
+    const handle = await startBackgroundRun({ issue: 42, agent: 'claude' }, deps)
+
+    expect(handle.epoch).toBe(2)
+    expect(spawnCalls).toHaveLength(1)
+    expect(readCurrentOwnership(deps.controlStore, 42).epoch).toBe(2)
+  })
+
+  it('leaves a driver executor created before the start to post once and record its effect verified at its own epoch', async () => {
+    const deps = liveDriverDeps()
+    const executor = createEffectExecutor(deps.controlStore, 42, 'driver-effect', () => {})
+    const executorEpoch = readCurrentOwnership(deps.controlStore, 42).epoch
+
+    await startBackgroundRun({ issue: 42, agent: 'claude' }, deps).catch((err: unknown) => {
+      expect(err).toBeInstanceOf(ControllerConflictError)
+    })
+
+    let posts = 0
+    const url = executor.execute({
+      key: 'driver-comment',
+      identity: { operation: 'gh pr comment', target: 'pr-1', inputVersion: 0, payloadDigest: 'abc' },
+      poster: () => {
+        posts++
+        return 'https://example.test/comment/1'
+      },
+      reconcile: () => ({ outcome: 'absent' })
+    })
+
+    expect(url).toBe('https://example.test/comment/1')
+    expect(posts).toBe(1)
+    expect(readCurrentOwnership(deps.controlStore, 42).epoch).toBe(executorEpoch)
+    const effect = readEffect(deps.controlStore, 42, 'driver-comment')
+    expect(effect.status === 'ok' && effect.value.status).toBe('verified')
+    expect(spawnCalls).toHaveLength(0)
   })
 })
