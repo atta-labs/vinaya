@@ -35,6 +35,7 @@ const GUARD_POLL_ENV = 'HARNESS_TOOL_GUARD_POLL_MS'
  */
 const GUARD_SOURCE = `
 const { spawn } = require('node:child_process')
+const { constants } = require('node:os')
 const [command, ...args] = JSON.parse(process.env.${GUARD_ARGV_ENV})
 const graceMs = Number(process.env.${GUARD_GRACE_ENV})
 const pollMs = Number(process.env.${GUARD_POLL_ENV})
@@ -57,7 +58,7 @@ function finish() {
   process.exit(status === null ? 137 : status)
 }
 child.on('exit', (code, signal) => {
-  status = code === null ? 128 + (signal === 'SIGKILL' ? 9 : 15) : code
+  status = code === null ? 128 + (constants.signals[signal] ?? 15) : code
   if (groupEmpty()) finish()
   else stopGroup()
 })
