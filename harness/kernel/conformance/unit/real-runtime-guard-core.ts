@@ -18,7 +18,7 @@
  * launched task holding no lock yet whose run record
  * (`tasks-execution/<task>/control/run/<runId>.json`) names a running process.
  *
- * The plan drafts folder (`plan-drafts`, directly under the runtime directory) is exempt whole: a Planner on the host
+ * The plan drafts folder (`plan-drafts`, directly under the runtime directory) is exempt whole: a plan tool on the host
  * stores drafts and review states there while tests run, and those files and their staging files are not a test's.
  *
  * Liveness is read twice: once when this module loads, before any test writes,
@@ -154,14 +154,14 @@ export function isLocalCopyDeliveryState(rel: string): boolean {
 }
 
 /**
- * The folder, directly under the runtime directory, where the Planner's tools store a plan draft and its review state,
+ * The folder, directly under the runtime directory, where the plan tools store a plan draft and its review state,
  * one folder per tranche. A literal, not an import, as the stream names above are; the guard's test holds it equal to
  * the run paths module's name for it.
  */
 export const PLAN_DRAFTS_DIRNAME = 'plan-drafts'
 
 /**
- * Whether `rel` is the plan drafts folder, or a folder or file beneath it. A Planner working on the host stores drafts
+ * Whether `rel` is the plan drafts folder, or a folder or file beneath it. A plan tool working on the host stores drafts
  * there (each through a staging file renamed into place) while any test run is in progress, so its time says nothing
  * about this run's tests. The folder is matched as a whole first path segment: a sibling whose name only starts the
  * same way is judged like any path.
@@ -297,7 +297,7 @@ export function touchedSince(
       } else if (st.isFile() && isLocalCopyDeliveryState(rel)) {
         // Any delivering process's state, not this run's: see `isLocalCopyDeliveryState`.
       } else if (st.isFile() && isPlanDraftsPath(rel)) {
-        // A Planner's stored draft, review state or staging file, not this run's: see `isPlanDraftsPath`.
+        // A stored draft, review state or staging file, not this run's: see `isPlanDraftsPath`.
       } else if (st.mtimeMs >= sinceMs || st.ctimeMs >= sinceMs) touched.push(rel)
     }
   }

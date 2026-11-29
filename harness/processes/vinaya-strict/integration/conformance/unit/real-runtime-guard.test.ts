@@ -37,8 +37,8 @@ import {
 } from '@harness/kernel/gates/ring0-hooks/pre-push/junit-store'
 import { CLI_OPERATION_STREAM } from '@harness/kernel/log/client/cli-operation-log'
 import { PLAN_DRAFTS_DIRNAME } from '@harness/kernel/run-paths'
-import { writePlanDraft } from '../../../tools/plan-draft/store'
-import { emptyReviewState, writeReviewState } from '../../../tools/plan-review/coordinator'
+import { writePlanDraft } from '@harness/workflow/tools/plan-draft/store'
+import { emptyReviewState, writeReviewState } from '@harness/workflow/tools/plan-review/coordinator'
 
 /** The CLI's own entry point, run from source as the shipped program runs it. */
 const CLI_ENTRY = join(import.meta.dir, '..', '..', '..', '..', '..', '..', 'apps', 'cli', 'src', 'index.ts')
