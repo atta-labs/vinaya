@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -364,5 +365,142 @@ describe('process contract', () => {
     expect(Object.keys(schema.properties).sort()).toEqual(Object.keys(processFields.shape).sort())
     const oneOf = (schema as unknown as { oneOf: Array<{ required: string[] }> }).oneOf
     expect(oneOf.map((branch) => branch.required)).toEqual([['flow'], ['flows']])
+  })
+})
+
+describe('symbolic links', () => {
+  function outside(files: Record<string, string>): string {
+    const folder = mkdtempSync(join(tmpdir(), 'outside-'))
+    made.push(folder)
+    for (const [name, content] of Object.entries(files)) {
+      mkdirSync(join(folder, name, '..'), { recursive: true })
+      writeFileSync(join(folder, name), content)
+    }
+    return folder
+  }
+
+  function expectLinkRefusal(folder: string, link: string, field?: string): void {
+    const error = refusal(folder)
+    expect(error.reason).toBe('declared-path-symlink')
+    expect(error.message).toContain(`"${link}" is a symbolic link`)
+    if (field) expect(error.field).toBe(field)
+  }
+
+  test('a flow file that is a link to a file outside the folder is refused', () => {
+    const target = outside({ 'flow.yaml': 'steps: []\n' })
+    const folder = processFolder(VALID, { 'roles/worker/role.md': 'worker\n' })
+    symlinkSync(join(target, 'flow.yaml'), join(folder, 'flow.yaml'))
+    expectLinkRefusal(folder, 'flow.yaml', 'flow')
+  })
+
+  test('a flow file that is a link to a file inside the folder is refused', () => {
+    const folder = processFolder(VALID, { ...VALID_FILES, 'real.yaml': 'steps: []\n' })
+    rmSync(join(folder, 'flow.yaml'))
+    symlinkSync(join(folder, 'real.yaml'), join(folder, 'flow.yaml'))
+    expectLinkRefusal(folder, 'flow.yaml', 'flow')
+  })
+
+  test('a role folder that is a link is refused', () => {
+    const target = outside({ 'role.md': 'worker\n' })
+    const folder = processFolder(VALID, { 'flow.yaml': 'steps: []\n' })
+    mkdirSync(join(folder, 'roles'))
+    symlinkSync(target, join(folder, 'roles', 'worker'))
+    expectLinkRefusal(folder, 'roles/worker', 'roles.0')
+  })
+
+  test('a folder on the way to a declared path that is a link is refused', () => {
+    const target = outside({ 'worker/role.md': 'worker\n' })
+    const folder = processFolder(VALID, { 'flow.yaml': 'steps: []\n' })
+    symlinkSync(target, join(folder, 'roles'))
+    expectLinkRefusal(folder, 'roles', 'roles.0')
+  })
+
+  test('a file under a declared folder that is a link is refused', () => {
+    const target = outside({ 'secret.md': 'outside\n' })
+    const folder = processFolder(VALID, VALID_FILES)
+    symlinkSync(join(target, 'secret.md'), join(folder, 'roles', 'worker', 'extra.md'))
+    expectLinkRefusal(folder, 'roles/worker/extra.md', 'roles.0')
+  })
+
+  test('a folder under a declared folder that is a link is refused', () => {
+    const target = outside({ 'nested/secret.md': 'outside\n' })
+    const folder = processFolder(VALID, VALID_FILES)
+    symlinkSync(join(target, 'nested'), join(folder, 'roles', 'worker', 'nested'))
+    expectLinkRefusal(folder, 'roles/worker/nested', 'roles.0')
+  })
+
+  test('a link cycle under a declared folder is refused with the same reason', () => {
+    const folder = processFolder(VALID, VALID_FILES)
+    symlinkSync(join(folder, 'roles', 'worker'), join(folder, 'roles', 'worker', 'loop'))
+    expectLinkRefusal(folder, 'roles/worker/loop', 'roles.0')
+  })
+
+  test('a link that points at itself is refused with the same reason', () => {
+    const folder = processFolder(VALID, { 'roles/worker/role.md': 'worker\n' })
+    symlinkSync(join(folder, 'flow.yaml'), join(folder, 'flow.yaml'))
+    expectLinkRefusal(folder, 'flow.yaml', 'flow')
+  })
+
+  test('a process file that is a link is refused before it is read', () => {
+    const target = outside({ 'process.yaml': VALID })
+    const folder = processFolder(null, VALID_FILES)
+    symlinkSync(join(target, 'process.yaml'), join(folder, 'process.yaml'))
+    expectLinkRefusal(folder, 'process.yaml')
+  })
+
+  test('a process file that is a dangling link is refused as a link, not as missing', () => {
+    const folder = processFolder(null, VALID_FILES)
+    symlinkSync(join(folder, 'nowhere.yaml'), join(folder, 'process.yaml'))
+    expectLinkRefusal(folder, 'process.yaml')
+  })
+
+  test('a link-free process folder reached through a link, or under a linked parent, loads as it does directly', () => {
+    const folder = processFolder(VALID, VALID_FILES)
+    const direct = loadProcess(folder)
+    const links = mkdtempSync(join(tmpdir(), 'links-'))
+    made.push(links)
+
+    const linkedFolder = join(links, 'process')
+    symlinkSync(folder, linkedFolder)
+    const throughLink = loadProcess(linkedFolder)
+    expect(throughLink.folder).toBe(linkedFolder)
+    expect(throughLink.flowPath).toBe(join(linkedFolder, 'flow.yaml'))
+    expect(throughLink.rolePaths).toEqual([join(linkedFolder, 'roles', 'worker')])
+    expect(throughLink.digest).toBe(direct.digest)
+
+    const parent = mkdtempSync(join(tmpdir(), 'parent-'))
+    made.push(parent)
+    const nested = join(parent, 'sample')
+    mkdirSync(join(nested, 'roles', 'worker'), { recursive: true })
+    writeFileSync(join(nested, 'process.yaml'), VALID)
+    writeFileSync(join(nested, 'flow.yaml'), VALID_FILES['flow.yaml'])
+    writeFileSync(join(nested, 'roles', 'worker', 'role.md'), VALID_FILES['roles/worker/role.md'])
+    const linkedParent = join(links, 'parent')
+    symlinkSync(parent, linkedParent)
+    const underLinkedParent = join(linkedParent, 'sample')
+    const loaded = loadProcess(underLinkedParent)
+    expect(loaded.folder).toBe(underLinkedParent)
+    expect(loaded.flowPaths).toEqual({ default: join(underLinkedParent, 'flow.yaml') })
+    expect(loaded.digest).toBe(direct.digest)
+  })
+
+  test('a link-free folder returns the paths the caller spelled and the digest over its files', () => {
+    const folder = processFolder(VALID, VALID_FILES)
+    const loaded = loadProcess(folder)
+    expect(loaded.folder).toBe(folder)
+    expect(loaded.flowPath).toBe(join(folder, 'flow.yaml'))
+    expect(loaded.flowPaths).toEqual({ default: join(folder, 'flow.yaml') })
+    expect(loaded.rolePaths).toEqual([join(folder, 'roles', 'worker')])
+
+    const hash = createHash('sha256')
+    for (const [name, content] of [
+      ['flow.yaml', VALID_FILES['flow.yaml']],
+      ['process.yaml', VALID],
+      ['roles/worker/role.md', VALID_FILES['roles/worker/role.md']]
+    ] as const) {
+      hash.update(`${name}\0${Buffer.byteLength(content)}\0`)
+      hash.update(content)
+    }
+    expect(loaded.digest).toBe(hash.digest('hex'))
   })
 })
