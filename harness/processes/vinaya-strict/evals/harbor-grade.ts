@@ -50,14 +50,24 @@ export const HIDDEN_TEST_STDOUT_FILE = 'hidden-tests-stdout.txt'
 /** The hidden-test runners' standard error, beside their standard output. */
 export const HIDDEN_TEST_STDERR_FILE = 'hidden-tests-stderr.txt'
 
-/** Receives one hidden-test runner's output once it exits, with the test file it ran. */
-export type RunnerOutputSink = (file: string, output: { stdout: string; stderr: string }) => void
+/**
+ * The hidden-test runners' test reports, beside their output, so the failure
+ * message of a failed hidden test stays with the trial; never printed.
+ */
+export const HIDDEN_TEST_REPORT_FILE = 'hidden-tests-report.txt'
 
 /**
- * A sink that keeps each runner's output, headed by its test file, in the two
- * files of `directory`, emptied first, and prints the standard output and the
- * standard error with `print`; the verifier prints to its own standard output,
- * which Harbor writes to `test-stdout.txt`.
+ * Receives one hidden-test runner's output once it exits, with the test file it
+ * ran and the text of its test report, absent when the runner wrote none.
+ */
+export type RunnerOutputSink = (file: string, output: { stdout: string; stderr: string; report?: string }) => void
+
+/**
+ * A sink that keeps each runner's output and test report, each headed by its
+ * test file, in the three files of `directory`, emptied first, and prints the
+ * standard output and the standard error, never the report, with `print`; the
+ * verifier prints to its own standard output, which Harbor writes to
+ * `test-stdout.txt`.
  */
 export function runnerOutputLog(
   directory: string,
@@ -66,12 +76,15 @@ export function runnerOutputLog(
   mkdirSync(directory, { recursive: true })
   const stdoutPath = join(directory, HIDDEN_TEST_STDOUT_FILE)
   const stderrPath = join(directory, HIDDEN_TEST_STDERR_FILE)
+  const reportPath = join(directory, HIDDEN_TEST_REPORT_FILE)
   writeFileSync(stdoutPath, '')
   writeFileSync(stderrPath, '')
+  writeFileSync(reportPath, '')
   const block = (file: string, text: string) => `== ${file}\n${text}${text === '' || text.endsWith('\n') ? '' : '\n'}`
-  return (file, { stdout, stderr }) => {
+  return (file, { stdout, stderr, report }) => {
     appendFileSync(stdoutPath, block(file, stdout))
     appendFileSync(stderrPath, block(file, stderr))
+    appendFileSync(reportPath, block(file, report ?? ''))
     print(block(`${file} (stdout)`, stdout))
     print(block(`${file} (stderr)`, stderr))
   }
@@ -205,7 +218,7 @@ export async function runHiddenTests(
           env: stripVinayaEnv()
         }),
         undefined,
-        output === undefined ? undefined : ({ stdout, stderr }) => output(path, { stdout, stderr })
+        output === undefined ? undefined : ({ stdout, stderr, report }) => output(path, { stdout, stderr, report })
       ))
     )
   }

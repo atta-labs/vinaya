@@ -605,7 +605,8 @@ function runnerCommand(checkout: string, root: string, files: readonly string[],
 /**
  * Runs `files` (repository-relative) from their packages' own directories with their own runners, as continuous integration does.
  * `isolate` wraps each runner's launch; each run's report directory is created under `reportParent`;
- * `onOutput` receives each runner's standard output and standard error once it exits.
+ * `onOutput` receives each runner's standard output and standard error once it exits,
+ * and the text of the test report it wrote, absent when it wrote none.
  */
 export async function runTests(
   checkout: string,
@@ -620,7 +621,7 @@ export async function runTests(
     env: NodeJS.ProcessEnv
   },
   reportParent: string = tmpdir(),
-  onOutput?: (output: { packageRoot: string; stdout: string; stderr: string }) => void
+  onOutput?: (output: { packageRoot: string; stdout: string; stderr: string; report?: string }) => void
 ): Promise<TestResult[]> {
   const byPackage = new Map<string, string[]>()
   for (const file of files) {
@@ -639,15 +640,21 @@ export async function runTests(
       budgetMs,
       'test runner'
     )
-    onOutput?.({ packageRoot: root, stdout: run.stdout, stderr: run.stderr })
+    const reportText = existsSync(report) ? readFileSync(report, 'utf8') : undefined
+    onOutput?.({
+      packageRoot: root,
+      stdout: run.stdout,
+      stderr: run.stderr,
+      ...(reportText === undefined ? {} : { report: reportText })
+    })
     // bun writes no report when no test case ran at all — every file failed to
     // load — and says so in its summary: nothing passed. Anything else is a
     // runner failure.
-    if (existsSync(report)) {
+    if (reportText !== undefined) {
       const prefix = root === '.' ? '' : root
       // A runner names a file relative to the package, or now and then to the
       // repository root already; either way the id is the repository path.
-      for (const result of readJunit(readFileSync(report, 'utf8'), prefix)) {
+      for (const result of readJunit(reportText, prefix)) {
         const raw = prefix === '' ? result.file : result.file.slice(prefix.length + 1)
         const named = !existsSync(join(checkout, result.file)) && existsSync(join(checkout, raw))
         results.push(named ? { ...result, file: raw } : result)
