@@ -797,7 +797,13 @@ export const readLiveProcessStart: ProcessStartReader = (pid) => {
     return ticks === undefined || ticks === '' ? null : `ticks:${ticks}`
   }
   try {
-    const ps = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 2_000 })
+    // `lstart` is local time formatted by locale: a fixed TZ and locale make every process read the same string for
+    // the same process, and an absolute path keeps a `ps` earlier on PATH from answering instead.
+    const ps = spawnSync(existsSync('/bin/ps') ? '/bin/ps' : '/usr/bin/ps', ['-o', 'lstart=', '-p', String(pid)], {
+      encoding: 'utf8',
+      timeout: 2_000,
+      env: { PATH: '/bin:/usr/bin', LC_ALL: 'C', TZ: 'UTC' }
+    })
     const lstart = ps.status === 0 && typeof ps.stdout === 'string' ? ps.stdout.trim().replace(/\s+/g, ' ') : ''
     return lstart === '' ? null : `lstart:${lstart}`
   } catch {

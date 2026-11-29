@@ -18,6 +18,7 @@ import {
   acquireOwnership,
   acquireTaskLock,
   defaultControlStoreDeps,
+  readLiveProcessStart,
   TaskLockTimeoutError,
   mkdirNoSymlinks,
   appendTransition,
@@ -1157,5 +1158,24 @@ describe('the task lock, when its holder pid now belongs to another process', ()
       `confirm that process ${livePid} on ${hostname()} is not a Vinaya process of task 748, then remove ${lockPathOf(748)}`
     )
     expect((thrown as TaskLockTimeoutError).lockPath).toBe(lockPathOf(748))
+  })
+})
+
+// The live reader against real processes. Where `/proc` exists the start must
+// be read; elsewhere `ps` may be refused by a sandbox, so a start is checked
+// for its form only when one was read.
+describe('readLiveProcessStart', () => {
+  it('reads one fixed start for a running process, and nothing for a pid no process has', () => {
+    const first = readLiveProcessStart(process.pid)
+    const second = readLiveProcessStart(process.pid)
+    expect(second).toBe(first)
+    if (existsSync('/proc/self/stat')) expect(first).toMatch(/^ticks:\d+$/)
+    else if (first !== null) expect(first).toMatch(/^lstart:\S/)
+
+    const gone = Bun.spawnSync(['true'])
+    expect(gone.exitCode).toBe(0)
+    expect(readLiveProcessStart(gone.pid)).toBeNull()
+    expect(readLiveProcessStart(0)).toBeNull()
+    expect(readLiveProcessStart(-1)).toBeNull()
   })
 })
