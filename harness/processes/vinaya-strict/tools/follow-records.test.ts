@@ -328,6 +328,49 @@ test('a run whose Log SDK writer numbers from 1 reports no gap', async () => {
   }
 })
 
+test('a poll reads only matched runs, a discovery never reads them, and a matching run arrives with its first records', async () => {
+  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { readTaskRuns } = await import('./follow-records.js')
+  const dir = mkdtempSync(join(tmpdir(), 'follow-owner-'))
+  try {
+    const file = (id: string) => writeFileSync(join(dir, `${id}~w~000000000000.logs.jsonl`), '')
+    const reads: string[] = []
+    const scripts: Record<string, OtelRecord[][]> = {
+      a: [[record('first', 1, { [A.workRef]: '7' })], [record('second', 2, {})]],
+      b: [[record('other', 1, { [A.workRef]: '8' })]],
+      c: [[], [record('late', 3, { [A.workRef]: '7' })]]
+    }
+    const runs = readTaskRuns(dir, 7, dir, (runId) => ({
+      pull: async () => {
+        reads.push(runId)
+        return { records: scripts[runId]?.shift() ?? [], gaps: [] } as never
+      }
+    }))
+    file('a')
+    file('b')
+    file('c')
+    await runs.discover()
+    expect([...reads].sort()).toEqual(['a', 'b', 'c'])
+    reads.length = 0
+    const first = await runs.poll()
+    expect(first?.records.map((r) => r.name)).toEqual(['first'])
+    expect(reads).toEqual([])
+    const second = await runs.poll()
+    expect(second?.records.map((r) => r.name)).toEqual(['second'])
+    expect(reads).toEqual(['a'])
+    reads.length = 0
+    await runs.discover()
+    expect(reads).toEqual(['c'])
+    const third = await runs.poll()
+    expect(third?.records.map((r) => r.name)).toEqual(['late'])
+    expect(reads).toEqual(['c', 'a'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('an agent turn converted from an earlier role attempt is narrated with its seat', () => {
   const follow = view(false)
   const turn = record(
