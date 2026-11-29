@@ -32,6 +32,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve as resolvePath, sep } from 'node:path'
+import { CREDENTIAL_HOME_ROUTES } from '../adapters/agents/claude-code/settings.js'
 import { operatorCodexAuthPath } from '../adapters/agents/codex/auth.js'
 import { devToolsSocketRoot } from '../tools/dev-tools-registration.js'
 import { sourceReceiptsPath, sourceStoreDir } from '../source-manifest.js'
@@ -1228,28 +1229,25 @@ export function claudeRunsCommandUnsandboxed(command: string): boolean {
 }
 
 /**
- * O1: at least the five credential locations the brief names, denied
- * through Claude Code's own `sandbox.credentials.files` setting rather than
- * a blanket `filesystem.denyRead` over the whole real home (O1's own
- * replacement) — `~/.ssh` and `~/.aws` (the two example paths
- * `code.claude.com/docs/en/sandboxing` itself uses for "Protect
- * credentials"), `~/.config/gh/hosts.yml` (the `gh` CLI's own token store,
- * the same file the docs' own "Mask credential files" example names),
- * `~/.codex/auth.json` (Codex's own cached ChatGPT session, confirmed
- * elsewhere in this module as the one file `stageCodexPolicyHome` ever
- * COPIES rather than symlinks, for exactly this reason) and
- * `~/.claude/.credentials.json` (`OAUTH_CREDENTIAL_FILE_NAME`, Claude's own
- * OAuth session file this module stages a scoped COPY of via
- * `stageOAuthCredential` rather than ever granting read on the real path).
+ * Every route of `CREDENTIAL_HOME_ROUTES` — the one list of credential
+ * locations every Engine role is denied — resolved under the real home and
+ * denied through Claude Code's own `sandbox.credentials.files` setting rather
+ * than a blanket `filesystem.denyRead` over the whole real home: SSH keys,
+ * cloud and forge tokens (the whole `~/.config/gh` directory, the `gh` CLI's
+ * token file `hosts.yml` included), the files a git `store` credential helper
+ * reads, a netrc file, GnuPG, both vendors' logins (`~/.codex/auth.json`,
+ * `~/.claude/.credentials.json`) and the system credential stores' files.
+ * This module keeps no list of its own, so a route added to that list is
+ * denied here too.
+ *
+ * No route covers the confined agent's own login: Claude's reaches it as a
+ * scoped copy under the dispatch's scratch directory (`stageOAuthCredential`)
+ * and Codex's as a copy in a home staged there (`stageCodexPolicyHome`),
+ * never through the real path. As on the Engine path, this is the file route
+ * only; the comment above the list states what it does not close.
  */
 function claudeCredentialDenyFiles(realHome: string): ReadonlyArray<{ path: string; mode: 'deny' }> {
-  return [
-    join(realHome, '.ssh'),
-    join(realHome, '.aws'),
-    join(realHome, '.config', 'gh', 'hosts.yml'),
-    join(realHome, '.codex', CODEX_AUTH_FILE_NAME),
-    join(realHome, '.claude', OAUTH_CREDENTIAL_FILE_NAME)
-  ].map((path) => ({ path, mode: 'deny' as const }))
+  return CREDENTIAL_HOME_ROUTES.map((route) => ({ path: join(realHome, route), mode: 'deny' as const }))
 }
 
 /**
