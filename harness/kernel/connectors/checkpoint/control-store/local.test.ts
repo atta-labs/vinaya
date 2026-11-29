@@ -1,12 +1,24 @@
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { startActor, waitForFile } from './fixtures/spawn-actor'
 import {
   type AcquireResult,
   acquireOwnership,
+  acquireTaskLock,
   defaultControlStoreDeps,
+  readLiveProcessStart,
   TaskLockTimeoutError,
   mkdirNoSymlinks,
   appendTransition,
@@ -1025,5 +1037,145 @@ describe('the task lock', () => {
     ).toThrow(StaleEpochWriteError)
     expect(existsSync(join(dir, '731', 'control', 'task.lock'))).toBe(false)
     expect(acquireOwnership(deps, 731, 'run-c').acquired).toBe(true)
+  })
+})
+
+// A holder whose pid the system gave to another process. The lock file names
+// a pid that is surely live (this test's parent), and the process-start reader
+// passed to `acquireTaskLock` stands in for the live one and counts its calls.
+describe('the task lock, when its holder pid now belongs to another process', () => {
+  const livePid = process.ppid
+
+  function lockPathOf(task: number): string {
+    return join(dir, String(task), 'control', 'task.lock')
+  }
+
+  function writeLock(task: number, holder: Record<string, unknown>): string {
+    const path = lockPathOf(task)
+    mkdirSync(join(dir, String(task), 'control'), { recursive: true, mode: 0o700 })
+    const raw = JSON.stringify({
+      pid: livePid,
+      host: hostname(),
+      token: `t-${task}`,
+      acquiredAt: clock.toISOString(),
+      ...holder
+    })
+    writeFileSync(path, raw)
+    return raw
+  }
+
+  function countingReader(start: string | null): { read: (pid: number) => string | null; calls: number[] } {
+    const calls: number[] = []
+    return {
+      calls,
+      read: (pid) => {
+        calls.push(pid)
+        return start
+      }
+    }
+  }
+
+  it('a lock naming a live pid with another recorded start is taken over, reading that start once', () => {
+    writeLock(741, { processStart: 'ticks:100' })
+    const reader = countingReader('ticks:200')
+    const hold = acquireTaskLock(deps, 741, { waitMs: 50, readProcessStart: reader.read })
+    expect(hold.tookOverFrom?.token).toBe('t-741')
+    expect(reader.calls).toEqual([livePid])
+    hold.release()
+    expect(existsSync(lockPathOf(741))).toBe(false)
+  })
+
+  it('a lock naming a live pid with the matching start is never removed: the call throws after the wait, reading the start once', () => {
+    const raw = writeLock(742, { processStart: 'ticks:100' })
+    const reader = countingReader('ticks:100')
+    expect(() => acquireTaskLock(deps, 742, { waitMs: 50, readProcessStart: reader.read })).toThrow(
+      TaskLockTimeoutError
+    )
+    expect(reader.calls).toEqual([livePid])
+    expect(readFileSync(lockPathOf(742), 'utf8')).toBe(raw)
+  })
+
+  it('a holder with no recorded start and a live pid counts as live, and its start is never read', () => {
+    const raw = writeLock(743, {})
+    const reader = countingReader('ticks:200')
+    expect(() => acquireTaskLock(deps, 743, { waitMs: 50, readProcessStart: reader.read })).toThrow(
+      TaskLockTimeoutError
+    )
+    expect(reader.calls).toEqual([])
+    expect(readFileSync(lockPathOf(743), 'utf8')).toBe(raw)
+  })
+
+  it('a holder whose recorded start was unreadable counts as live', () => {
+    const raw = writeLock(744, { processStart: null })
+    const reader = countingReader('ticks:200')
+    expect(() => acquireTaskLock(deps, 744, { waitMs: 50, readProcessStart: reader.read })).toThrow(
+      TaskLockTimeoutError
+    )
+    expect(readFileSync(lockPathOf(744), 'utf8')).toBe(raw)
+  })
+
+  it('a start that cannot be read now means the holder counts as live, read once for the whole wait', () => {
+    const raw = writeLock(745, { processStart: 'ticks:100' })
+    const reader = countingReader(null)
+    expect(() => acquireTaskLock(deps, 745, { waitMs: 50, readProcessStart: reader.read })).toThrow(
+      TaskLockTimeoutError
+    )
+    expect(reader.calls).toEqual([livePid])
+    expect(readFileSync(lockPathOf(745), 'utf8')).toBe(raw)
+  })
+
+  it('a start read another way than the recorded one is never compared: the holder counts as live', () => {
+    const raw = writeLock(746, { processStart: 'ticks:100' })
+    const reader = countingReader('lstart:Mon Nov 30 10:00:00 2026')
+    expect(() => acquireTaskLock(deps, 746, { waitMs: 50, readProcessStart: reader.read })).toThrow(
+      TaskLockTimeoutError
+    )
+    expect(readFileSync(lockPathOf(746), 'utf8')).toBe(raw)
+  })
+
+  it('a holder on another host counts as live, and its start is never read', () => {
+    const raw = writeLock(747, { host: 'another-host', processStart: 'ticks:100' })
+    const reader = countingReader('ticks:200')
+    expect(() => acquireTaskLock(deps, 747, { waitMs: 50, readProcessStart: reader.read })).toThrow(
+      TaskLockTimeoutError
+    )
+    expect(reader.calls).toEqual([])
+    expect(readFileSync(lockPathOf(747), 'utf8')).toBe(raw)
+  })
+
+  it('the timeout message names the lock file and how to recover by hand', () => {
+    writeLock(748, { processStart: 'ticks:100' })
+    let thrown: unknown
+    try {
+      acquireTaskLock(deps, 748, { waitMs: 20, readProcessStart: () => 'ticks:100' })
+    } catch (err) {
+      thrown = err
+    }
+    expect(thrown).toBeInstanceOf(TaskLockTimeoutError)
+    const message = (thrown as Error).message
+    expect(message).toContain(lockPathOf(748))
+    expect(message).toContain(
+      `confirm that process ${livePid} on ${hostname()} is not a Vinaya process of task 748, then remove ${lockPathOf(748)}`
+    )
+    expect((thrown as TaskLockTimeoutError).lockPath).toBe(lockPathOf(748))
+  })
+})
+
+// The live reader against real processes. Where `/proc` exists the start must
+// be read; elsewhere `ps` may be refused by a sandbox, so a start is checked
+// for its form only when one was read.
+describe('readLiveProcessStart', () => {
+  it('reads one fixed start for a running process, and nothing for a pid no process has', () => {
+    const first = readLiveProcessStart(process.pid)
+    const second = readLiveProcessStart(process.pid)
+    expect(second).toBe(first)
+    if (existsSync('/proc/self/stat')) expect(first).toMatch(/^ticks:\d+$/)
+    else if (first !== null) expect(first).toMatch(/^lstart:\S/)
+
+    const gone = Bun.spawnSync(['true'])
+    expect(gone.exitCode).toBe(0)
+    expect(readLiveProcessStart(gone.pid)).toBeNull()
+    expect(readLiveProcessStart(0)).toBeNull()
+    expect(readLiveProcessStart(-1)).toBeNull()
   })
 })
