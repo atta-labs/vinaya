@@ -47,7 +47,7 @@ import {
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { launchSelfDetached } from './detached-launch.js'
 import { controlStoreRoot } from '@harness/kernel/effects/effects.js'
-import { markProcessUnattended } from '@harness/kernel/run-paths.js'
+import { markProcessUnattended, runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
 import {
   type AgentVendor,
   captureSettledChildSnapshot,
@@ -56,7 +56,11 @@ import {
   type ProcessSnapshot,
   terminateChildWithGrace
 } from '../dispatch/dispatch.js'
-import { fenceStartedEffectsAsUncertain } from '../standalone/dev-review-loop/pause-resume.js'
+import {
+  fenceStartedEffectsAsUncertain,
+  isDriverPidAlive,
+  readDriverLock
+} from '../standalone/dev-review-loop/pause-resume.js'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log.js'
 import { defaultRunTaskDeps, resolveIssueForRunTask, type RunTaskInput } from './task-run.js'
 
@@ -111,6 +115,35 @@ export function readCurrentControllerRun(
   const runRead = readRun(deps, task, runIdFor(task, current.epoch))
   if (runRead.status !== 'ok') return null
   return { epoch: current.epoch, run: runRead.value }
+}
+
+/**
+ * The task's newest durably recorded background run, read downward from the
+ * current epoch. A live driver takes a fresh epoch for each of its effects,
+ * and those epochs carry no run record, so the run that launched the driver
+ * can sit below the current epoch. `null` when no epoch down to 1 holds a
+ * readable run record.
+ */
+export function readNewestRecordedControllerRun(
+  task: number,
+  deps: Pick<ControlStoreDeps, 'root'>
+): BackgroundControllerRun | null {
+  const current = readCurrentOwnership(deps, task)
+  for (let epoch = current.epoch; epoch >= 1; epoch--) {
+    const runRead = readRun(deps, task, runIdFor(task, epoch))
+    if (runRead.status === 'ok') return { epoch, run: runRead.value }
+  }
+  return null
+}
+
+/** The process holding the task's driver lock when it is alive, or `null` when no lock is held or its pid no longer answers. */
+export type LiveDriverHolder = { pid: number }
+
+/** The driver-lock answer every other actor that can take an epoch for a running task asks first: the lock in the runtime directory (not the control-store root), and a liveness probe of the pid it names. */
+function defaultLiveDriver(task: number): LiveDriverHolder | null {
+  const lock = readDriverLock(runtimeDirForThisRepo(), task)
+  if (!lock || !isDriverPidAlive(lock.pid)) return null
+  return { pid: lock.pid }
 }
 
 export type BackgroundLivenessDeps = Pick<ControlStoreDeps, 'hostname'> & {
@@ -286,6 +319,8 @@ export type StartBackgroundRunDeps = {
   resolveLoopLogPath: (task: number) => Promise<string>
   checkHostSupervisionCapability: () => { supported: true } | { supported: false; reason: string }
   waitForStartup: () => Promise<void>
+  /** Whether a live process holds the task's driver lock; absent, the real driver lock in this repository's runtime directory is read. */
+  liveDriver?: (task: number) => LiveDriverHolder | null
 }
 
 function defaultStartBackgroundRunDeps(): StartBackgroundRunDeps {
@@ -350,6 +385,22 @@ export async function startBackgroundRun(
     isPidAlive: deps.isPidAlive,
     getProcessSnapshot: deps.getProcessSnapshot,
     matchesCapturedIdentity: deps.matchesCapturedIdentity
+  }
+
+  // A live driver owns the task: it takes a fresh epoch for each effect it
+  // writes, so taking the next epoch here would make its in-flight write
+  // stale. Asked before any controller reconciliation, so a run record that
+  // reads gone never leads to fencing while the driver is still posting.
+  const driver = (deps.liveDriver ?? defaultLiveDriver)(task)
+  if (driver) {
+    const newest = readNewestRecordedControllerRun(task, deps.controlStore)
+    if (newest && classifyBackgroundControllerLiveness(newest.run, livenessDeps) === 'live') {
+      return handleFromRun(newest.run, newest.epoch, logPath)
+    }
+    throw new ControllerConflictError(
+      task,
+      `a driver is running for it (pid ${driver.pid}) — follow it with \`vinaya task status\` rather than starting a second one`
+    )
   }
 
   const controller = readCurrentControllerRun(task, deps.controlStore)
