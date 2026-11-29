@@ -43,7 +43,7 @@ import {
   type SurfaceFileFact
 } from './brief-render'
 import { fetchForgeFacts } from './forge/fetch-forge-facts'
-import { fetchOpenIssuesByLabel } from './forge/fetch-open-issues'
+import { fetchOpenIssuesByLabel, type OpenIssuesRead } from './forge/fetch-open-issues'
 import { objectivesOf } from './objectives'
 import { trancheLabel } from './forge/labels'
 import type { Task } from './tranche-types'
@@ -861,6 +861,34 @@ export function taskNotFoundMessage(trancheSlug: string, taskId: string, openIss
 }
 
 /**
+ * The refusal for a task Issue that brief assembly cannot render from, decided
+ * from the read's outcome alone, or `null` when the read found the Issue among
+ * the tranche's open labeled Issues. A failed read says the request to the
+ * forge failed, gives the reason when there is one, and says to run the
+ * command again; it never says the Issue is closed or unlabeled, because the
+ * read learned nothing about the Issue. A read that succeeded without the
+ * Issue gives the absence message.
+ */
+export function taskIssueReadRefusal(
+  trancheSlug: string,
+  taskId: string,
+  issueNumber: number | null,
+  read: OpenIssuesRead
+): string | null {
+  const issueName = issueNumber !== null ? `Issue #${issueNumber}` : 'The Issue'
+  if (!read.ok) {
+    const reason = read.reason !== null ? `: ${read.reason}` : ''
+    return (
+      `${issueName} for task "${taskId}" could not be read because the request to the forge failed${reason}. ` +
+      'Run the command again.'
+    )
+  }
+  const openIssues = read.issues.get(trancheSlug) ?? []
+  if (issueNumber !== null && openIssues.some((i) => i.number === issueNumber)) return null
+  return `Issue #${issueNumber ?? 'TBD'} for task "${taskId}" could not be read (closed, or not labeled \`vinaya/tranche:${trancheSlug}\`) — a brief renders only from an open, labeled task Issue.`
+}
+
+/**
  * Renders the twelve-section brief for `<tranche> <n>` from the forge and the
  * tree — the exact assembly `brief_render` has always run, callable
  * without an argv/stdout shell around it. `surfaceGlobsOverride`, when given,
@@ -937,8 +965,21 @@ export async function assembleAndRenderBrief(
   // message can name how many open Issues actually carry the tranche label
   // — the same fetch `openIssueMatch` below needs regardless.
   const token = (await resolveToken()) ?? ''
-  const openIssuesBySlug = await fetchOpenIssuesByLabel([trancheSlug], repo.owner, repo.repo, token)
-  const openIssues = openIssuesBySlug.get(trancheSlug) ?? []
+  const failedReads: Array<string | null> = []
+  const openIssuesBySlug = await fetchOpenIssuesByLabel([trancheSlug], repo.owner, repo.repo, token, (reason) => {
+    failedReads.push(reason)
+  })
+  const openIssuesRead: OpenIssuesRead =
+    failedReads.length > 0 ? { ok: false, reason: failedReads[0] ?? null } : { ok: true, issues: openIssuesBySlug }
+  // A failed read learned nothing about the Issue or the label's count, so it
+  // refuses as a failed read before any message that would claim either.
+  if (!openIssuesRead.ok) {
+    return {
+      ok: false,
+      missing: [taskIssueReadRefusal(trancheSlug, taskId, task?.issue ?? null, openIssuesRead) ?? '']
+    }
+  }
+  const openIssues = openIssuesRead.issues.get(trancheSlug) ?? []
 
   if (!task) {
     return {
@@ -953,12 +994,8 @@ export async function assembleAndRenderBrief(
     return { ok: false, missing: [`task "${taskId}" has no Issue (#TBD or blank) — not renderable until one is cut.`] }
   }
   if (!openIssueMatch) {
-    return {
-      ok: false,
-      missing: [
-        `Issue #${task.issue} for task "${taskId}" could not be read (closed, or not labeled \`vinaya/tranche:${trancheSlug}\`) — a brief renders only from an open, labeled task Issue.`
-      ]
-    }
+    const refusal = taskIssueReadRefusal(trancheSlug, taskId, task.issue, openIssuesRead)
+    return { ok: false, missing: [refusal ?? ''] }
   }
   const originalBody = bodyOverride ?? openIssueMatch.body
   const issueBody = opts?.beforeIssueRender
