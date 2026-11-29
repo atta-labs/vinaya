@@ -14,8 +14,9 @@ import {
 import { execFileSync } from 'node:child_process'
 import { homedir, tmpdir } from 'node:os'
 import { chmodSync, utimesSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { CREDENTIAL_HOME_ROUTES, credentialDenyRead } from '@harness/kernel/adapters/agents/claude-code/settings'
 import { addCodexWritableDirs } from '../../loops/dev-review/dispatch/dispatch'
 import { devToolsSocketRoot } from '@harness/kernel/tools/dev-tools-registration'
 import {
@@ -880,18 +881,54 @@ describe('buildClaudeSandboxSettings — O2 the generated sandbox block', () => 
     expect(Object.keys(settings.sandbox.filesystem).sort()).toEqual(['allowRead', 'allowWrite', 'denyRead'])
   })
 
-  it('O1: denies exactly the five named credential locations through sandbox.credentials.files in deny mode', () => {
+  it('O1/O3: denies every route of the one credential list under the real home through sandbox.credentials.files in deny mode', () => {
     const settings = buildClaudeSandboxSettings(request())
     const realHome = realpathSync(homedir())
     const paths = settings.sandbox.credentials.files.map((f) => f.path)
-    expect(paths).toEqual([
+    expect(paths).toEqual(CREDENTIAL_HOME_ROUTES.map((route) => join(realHome, route)))
+    for (const route of CREDENTIAL_HOME_ROUTES) expect(paths).toContain(join(realHome, route))
+    for (const f of settings.sandbox.credentials.files) expect(f.mode).toBe('deny')
+  })
+
+  it('O2: the loop dispatch and an Engine role deny the same credential routes under the same home', () => {
+    const settings = buildClaudeSandboxSettings(request())
+    const realHome = realpathSync(homedir())
+    const engineDenied = credentialDenyRead({ HOME: realHome })
+    expect(engineDenied).toEqual(CREDENTIAL_HOME_ROUTES.map((route) => join(realHome, route)))
+    expect(settings.sandbox.credentials.files.map((f) => f.path)).toEqual(engineDenied)
+  })
+
+  it('O1: still covers every location the loop dispatch denied before, the gh token file among them', () => {
+    const settings = buildClaudeSandboxSettings(request())
+    const realHome = realpathSync(homedir())
+    const denied = settings.sandbox.credentials.files.map((f) => f.path)
+    const covered = (path: string): boolean => denied.some((d) => path === d || path.startsWith(`${d}${sep}`))
+    for (const path of [
       join(realHome, '.ssh'),
       join(realHome, '.aws'),
       join(realHome, '.config', 'gh', 'hosts.yml'),
       join(realHome, '.codex', 'auth.json'),
       join(realHome, '.claude', '.credentials.json')
-    ])
-    for (const f of settings.sandbox.credentials.files) expect(f.mode).toBe('deny')
+    ]) {
+      expect(covered(path)).toBe(true)
+    }
+  })
+
+  it('O4: no denied route is, or contains, a directory the dispatch grants, the staged login directory included', () => {
+    const scratchDir = tempDir('vinaya-claude-settings-scratch-')
+    const staged = stageOAuthCredential({}, realpathSync(homedir()), realpathSync(scratchDir), {
+      readOAuthCredentialFile: () => JSON.stringify({ accessToken: 'fixture-not-a-real-oauth-token' })
+    })
+    expect(staged).not.toBeNull()
+    const settings = buildClaudeSandboxSettings(request({ scratchDir }))
+    const granted = [...settings.sandbox.filesystem.allowWrite, staged!.configDir]
+    expect(granted).toContain(realpathSync(scratchDir))
+    for (const { path: denied } of settings.sandbox.credentials.files) {
+      for (const dir of granted) {
+        expect(dir).not.toBe(denied)
+        expect(dir.startsWith(`${denied}${sep}`)).toBe(false)
+      }
+    }
   })
 
   it('O1: keeps the home readable except named credentials and the driver-tool socket root', () => {
