@@ -13,6 +13,14 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./contract": {
+      "source": "./src/contract-entry.ts",
+      "bun": "./src/contract-entry.ts",
+      "workerd": "./src/contract-entry.ts",
+      "types": "./dist/contract-entry.d.ts",
+      "import": "./dist/contract-entry.js",
+      "default": "./dist/contract-entry.js"
+    },
     "./package.json": "./package.json"
   },
   "types": "./dist/index.d.ts",
