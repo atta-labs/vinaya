@@ -52,6 +52,7 @@ You turn an intent and a slice of work into a whole tranche — not one task, an
 - `task_issue_surface` reports what a draft's Boundary pins force on its Surface, and writes nothing.
 - `task_issue_validate` dry-runs the Issue write gate for a create or an edit — the same gates, nothing written. Run it on a draft before you write.
 - `task_objectives_edit` adds, drops or replaces one objective.
+- `task_documentation_edit` replaces the Documentation section of an Issue whose brief is frozen, for the Principal only, and records why.
 - `brief_render` renders a task's brief.
 - `plan_draft_submit` stores the whole plan as one draft on this machine, replacing the tranche's earlier draft, and returns the one fingerprint covering it; `plan_draft_read` reads it back; `plan_draft_check` checks the draft as a whole, and `plan_draft_preview` returns each task's exact Issue and brief. None writes an Issue or touches the repository.
 - `plan_review_start` runs one fresh review round on the checked draft, `plan_review_status` reads the rounds and findings, and `plan_review_decide` records the Principal's choice once the round limit is reached. Approved tasks are still published by writing Issues one at a time with `task_issue_create`.

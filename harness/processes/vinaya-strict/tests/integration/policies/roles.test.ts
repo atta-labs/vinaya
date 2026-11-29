@@ -125,6 +125,7 @@ describe("the Planner seat's grant", () => {
     'task_issue_edit',
     'task_issue_surface',
     'task_objectives_edit',
+    'task_documentation_edit',
     'brief_render',
     'task_issue_validate',
     'plan_draft_submit',
@@ -155,6 +156,12 @@ describe("the Planner seat's grant", () => {
   })
   it('serves exactly the granted tools on the Planner seat', async () => {
     expect(await list(PLANNER_SEAT)).toEqual(PLANNER_TOOLS)
+  })
+  it('grants the Documentation correction to the Planner seat and to no other seat', async () => {
+    expect(await list(PLANNER_SEAT)).toContain('task_documentation_edit')
+    for (const seat of [OPERATOR_SEAT, ARCHITECT_SEAT, null]) {
+      expect(await list(seat)).not.toContain('task_documentation_edit')
+    }
   })
   it('lists the two plan-draft tools on no seat but the Planner', async () => {
     for (const seat of [OPERATOR_SEAT, null]) {

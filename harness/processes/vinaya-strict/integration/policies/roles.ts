@@ -123,6 +123,7 @@ export const PLANNER_TOOL_GRANT = [
   'task_issue_edit',
   'task_issue_surface',
   'task_objectives_edit',
+  'task_documentation_edit',
   'brief_render',
   'task_issue_validate',
   'plan_draft_submit',

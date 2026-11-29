@@ -1438,8 +1438,28 @@ describe('frozenSectionChangeOutcome — the forge-reading wrapper', () => {
     expect(errors).toHaveLength(1)
     expect(errors[0]?.check).toBe('issue-frozen-brief')
     expect(errors[0]?.message).toBe(
-      "This task Issue's brief is already frozen — the frozen comment is at https://example.test/c/2. This edit changes `## Objectives`, which is locked once frozen. Use `task_objectives_edit` for an Objectives change; `## Surface`/`## Parts`/`## Documentation` have no self-serve edit path once frozen — escalate to the Planner to supersede the frozen brief."
+      "This task Issue's brief is already frozen — the frozen comment is at https://example.test/c/2. This edit changes `## Objectives`, which is locked once frozen. Use `task_objectives_edit` for an Objectives change and `task_documentation_edit` for a Documentation change; `## Surface`/`## Parts` have no self-serve edit path once frozen — escalate to the Planner to supersede the frozen brief."
     )
+  })
+
+  it('refuses an ordinary edit of a frozen `## Documentation` and names the Documentation correction tool', () => {
+    const documentation = (line: string) => `## Documentation\n\n- \`a/one.md\` — ${line} (O1)\n`
+    const before = `${oldBody}\n${documentation('what it governs')}`
+    const after = `${oldBody}\n${documentation('what it governs now')}`
+    const frozen = { body: '<!-- vinaya:brief:v1 -->\nbrief', url: 'https://example.test/c/2', author: 'a-principal' }
+    const errors = frozenSectionChangeOutcome(
+      '7',
+      after,
+      'retry',
+      false,
+      () => ({ body: before, comments: [frozen] }),
+      allowlist
+    )
+    expect(errors).toHaveLength(1)
+    expect(errors[0]?.check).toBe('issue-frozen-brief')
+    expect(errors[0]?.message).toContain('This edit changes `## Documentation`')
+    expect(errors[0]?.message).toContain('`task_documentation_edit` for a Documentation change')
+    expect(errors[0]?.agent_recovery_prompt).toContain('`task_documentation_edit`')
   })
 })
 

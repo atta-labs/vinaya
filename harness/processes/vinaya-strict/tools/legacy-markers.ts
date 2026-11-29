@@ -66,6 +66,14 @@ export const LOOP_UNPUSHED_WORK_RESUME_MARKER: MarkerSpelling = commentMarkerFam
 export const PRINCIPAL_RULING_MARKER: MarkerSpelling = commentMarkerFamily('principal:ruling')
 /** An objectives version: `<!-- …:objectives:v<k> -->`. */
 export const OBJECTIVES_VERSION_MARKER: MarkerSpelling = commentMarkerFamily('objectives')
+/**
+ * A Documentation correction's record: `<!-- …:documentation:v<k> -->`. A
+ * family of its own, never the objectives one, which the loop reads to resolve
+ * a task's objectives. Only ever written under the current prefix, so no
+ * comment of this family carries the retired one and `MARKER_FAMILIES` has
+ * nothing to rewrite for it.
+ */
+export const DOCUMENTATION_EDIT_MARKER: MarkerSpelling = commentMarkerFamily('documentation')
 /** The deferred-findings tracker Issue's first body line: `<!-- …:deferred-findings:pr-<n> -->`. */
 export const DEFERRED_FINDINGS_MARKER: MarkerSpelling = commentMarkerFamily('deferred-findings')
 

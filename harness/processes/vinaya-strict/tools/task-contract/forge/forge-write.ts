@@ -120,6 +120,7 @@ import type { GateCutovers } from '../gate-cutovers'
 import { checkMilestoneShape } from '../milestone-validation'
 import {
   DEFERRED_FINDINGS_MARKER,
+  DOCUMENTATION_EDIT_MARKER,
   OBJECTIVES_VERSION_MARKER,
   PRINCIPAL_RULING_MARKER,
   markerSpellings
@@ -2318,9 +2319,10 @@ export function fetchForgeIssueContext(
  * seam-is-dormant-when-absent posture this file uses elsewhere), and compares
  * the pre-edit body against `newBody` via `frozenSectionsChanged` (never
  * against the frozen comment's own rendered text — see that function's own
- * doc comment for why). Names the frozen comment's URL and
- * `task_objectives_edit` as the sanctioned path for an Objectives
- * change; `## Surface`/`## Parts`/`## Documentation` have no self-serve edit path once frozen.
+ * doc comment for why). Names the frozen comment's URL,
+ * `task_objectives_edit` as the sanctioned path for an Objectives change and
+ * `task_documentation_edit` for a Documentation change; `## Surface`/`## Parts`
+ * have no self-serve edit path once frozen.
  *
  * `skipCheck`, when true, is `task_objectives_edit`'s own escape hatch: that
  * command IS the sanctioned way to change `## Objectives` on a frozen task
@@ -2376,8 +2378,8 @@ export function frozenSectionChangeOutcome(
   return [
     makeCheckError(
       'issue-frozen-brief',
-      `This task Issue's brief is already frozen — the frozen comment is at ${frozen.url}. This edit changes ${sections}, which is locked once frozen. Use \`task_objectives_edit\` for an Objectives change; \`## Surface\`/\`## Parts\`/\`## Documentation\` have no self-serve edit path once frozen — escalate to the Planner to supersede the frozen brief.`,
-      `Revert the ${sections} change(s) in the body, or use \`task_objectives_edit\` for an Objectives change, then re-run \`${retryCommand}\`.`
+      `This task Issue's brief is already frozen — the frozen comment is at ${frozen.url}. This edit changes ${sections}, which is locked once frozen. Use \`task_objectives_edit\` for an Objectives change and \`task_documentation_edit\` for a Documentation change; \`## Surface\`/\`## Parts\` have no self-serve edit path once frozen — escalate to the Planner to supersede the frozen brief.`,
+      `Revert the ${sections} change(s) in the body, or use \`task_objectives_edit\` for an Objectives change or \`task_documentation_edit\` for a Documentation change, then re-run \`${retryCommand}\`.`
     )
   ]
 }
@@ -3542,6 +3544,11 @@ export function nextRulingMarker(prRef: string, bodies: string[]): string {
 /** The opening of an objectives-version marker, in every spelling, the current one first — the writer posts the first; `k` counts them all. */
 export function objectivesVersionMarkerPrefixes(): readonly string[] {
   return markerSpellings(OBJECTIVES_VERSION_MARKER).map((m) => `<!-- ${m}:v`)
+}
+
+/** The opening of a Documentation correction's record marker, in every spelling, the current one first — the writer posts the first; `k` counts them all. */
+export function documentationEditMarkerPrefixes(): readonly string[] {
+  return markerSpellings(DOCUMENTATION_EDIT_MARKER).map((m) => `<!-- ${m}:v`)
 }
 
 /** The exact bytes `postMarkedComment` posts — exported so a caller computing a payload digest for reconciliation (`EffectIdentity.payloadDigest`, `harness/kernel/effects/effects.ts`) hashes the SAME string this function actually sends, rather than a hand-reconstructed copy that could drift from it. */
