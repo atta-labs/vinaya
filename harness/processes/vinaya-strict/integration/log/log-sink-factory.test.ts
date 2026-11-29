@@ -196,8 +196,8 @@ const SITES: Record<string, number> = {
   // Kernel contract tests: each builds the Log client's own sink with a branch reader it gives itself.
   'harness/processes/vinaya-strict/integration/log/log-destination.test.ts createLogSink code': 4,
   'harness/processes/vinaya-strict/integration/log/log-destination.test.ts createLogSink embedded': 1,
-  'harness/processes/vinaya-strict/integration/log/log-sink.test.ts createLogSink code': 50,
-  'harness/processes/vinaya-strict/integration/log/log-sink.test.ts createLogSink embedded': 2,
+  'harness/processes/vinaya-strict/integration/log/log-sink.test.ts createLogSink code': 56,
+  'harness/processes/vinaya-strict/integration/log/log-sink.test.ts createLogSink embedded': 4,
   'harness/processes/vinaya-strict/integration/log/client/log-sync-folder-source.test.ts createLogSink code': 2,
   'harness/processes/vinaya-strict/integration/log/log-sink-doctrine-identity.test.ts createLogSink code': 1,
   // The task tools server's start turns the branch fallback off: a sink whose own reader names a task's Issue shows it.
