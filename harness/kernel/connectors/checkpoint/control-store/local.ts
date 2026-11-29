@@ -802,7 +802,8 @@ export const readLiveProcessStart: ProcessStartReader = (pid) => {
     const ps = spawnSync(existsSync('/bin/ps') ? '/bin/ps' : '/usr/bin/ps', ['-o', 'lstart=', '-p', String(pid)], {
       encoding: 'utf8',
       timeout: 2_000,
-      env: { PATH: '/bin:/usr/bin', LC_ALL: 'C', TZ: 'UTC' }
+      // `LC_ALL` overrides every inherited `LC_*` and `LANG`, and `TZ` the inherited zone.
+      env: { ...process.env, PATH: '/bin:/usr/bin', LC_ALL: 'C', TZ: 'UTC' }
     })
     const lstart = ps.status === 0 && typeof ps.stdout === 'string' ? ps.stdout.trim().replace(/\s+/g, ' ') : ''
     return lstart === '' ? null : `lstart:${lstart}`
