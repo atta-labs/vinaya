@@ -368,8 +368,9 @@ test "$(git rev-parse HEAD)" = "$head"
  * always leaves a reward. Harbor writes the script's standard output to
  * `/logs/verifier/test-stdout.txt`; the grading script prints each hidden-test
  * runner's output there, its standard error joined to it, and also keeps the
- * runners' output in files of its own in `/logs/verifier`
- * (`HIDDEN_TEST_STDOUT_FILE`, `HIDDEN_TEST_STDERR_FILE` in `harbor-grade.ts`).
+ * runners' output and test reports in files of its own in `/logs/verifier`
+ * (`HIDDEN_TEST_STDOUT_FILE`, `HIDDEN_TEST_STDERR_FILE`, `HIDDEN_TEST_REPORT_FILE`
+ * in `harbor-grade.ts`).
  */
 export const TEST_SCRIPT = `#!/bin/sh
 # Measures the trial in the container and grades it with the generic graders.
