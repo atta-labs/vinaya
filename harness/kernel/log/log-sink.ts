@@ -5,8 +5,9 @@
  * and never write.
  *
  * `log()` never throws once its default sink factory is installed. Every
- * failure path returns; at most one `process.stderr.write` per process,
- * guarded by a module-level flag.
+ * failure path returns; at most one warning per process reaches
+ * `process.stderr`, guarded by a module-level flag, plus at most one line per
+ * drain counting the records a failure kept from being written.
  */
 
 import { execFile } from 'node:child_process'
@@ -176,7 +177,12 @@ export type LogSinkDeps = {
   env: () => NodeJS.ProcessEnv
   resolveRepo: () => Promise<RepoRef | null>
   vinayaVersion: () => string
-  stderr: (message: string) => void
+  /**
+   * Where the sink's warnings go. `always` marks the one line a drain writes
+   * to count lost records: the default writer lets it past its
+   * one-warning-per-process gate; an injected writer may ignore the flag.
+   */
+  stderr: (message: string, opts?: { always?: boolean }) => void
   /**
    * A caller that structurally knows which
    * objectives/brief/ruling/policy identity this sink's own dispatch was
@@ -1046,8 +1052,15 @@ function hostFromEnv(env: NodeJS.ProcessEnv): Host {
 // persistently broken destination would otherwise warn once per dispatch.
 // Gated here, on the real stderr write every default-deps sink shares; a test
 // that injects its own `stderr` gets an isolated writer this never touches.
+// The one exception is the line a drain writes to count lost records
+// (`always`): it is written whatever came before, and it never sets the flag,
+// so it changes neither whether nor which first warning this process writes.
 let warnedThisProcess = false
-function defaultStderr(message: string): void {
+function defaultStderr(message: string, opts?: { always?: boolean }): void {
+  if (opts?.always === true) {
+    process.stderr.write(message)
+    return
+  }
   if (warnedThisProcess) return
   warnedThisProcess = true
   process.stderr.write(message)
@@ -1281,22 +1294,29 @@ function reportRotationOverflow(backupPath: string, warn: (message: string) => v
  * read its live size for rotation. Rotates to `<name>.1.ndjson` (overwriting
  * an older one, reported first via `reportRotationOverflow`) when the live
  * file is already at the cap, then reopens fresh, still `O_NOFOLLOW`-guarded.
- * One `writeSync` + close. Never throws — every failure funnels into `warn`.
+ * One `writeSync` + close. Never throws — every failure funnels into `warn`,
+ * and its message is returned, so a caller can count the record the failure
+ * cost; `undefined` when the line was written. A rotation overflow is no
+ * such failure: it names its own lost records and the line is still written.
  */
-function appendLine(path: string, line: string, warn: (message: string) => void): void {
+function appendLine(path: string, line: string, warn: (message: string) => void): string | undefined {
+  const refuse = (message: string): string => {
+    warn(message)
+    return message
+  }
   try {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
     let fd = guardedAppendOpen(path)
     if (fd === undefined) {
-      warn(`vinaya: log outbox target could not be opened (symlink, FIFO, or unwritable) — refusing: ${path}\n`)
-      return
+      return refuse(
+        `vinaya: log outbox target could not be opened (symlink, FIFO, or unwritable) — refusing: ${path}\n`
+      )
     }
     let closed = false
     try {
       const stat = fstatSync(fd)
       if (!stat.isFile()) {
-        warn(`vinaya: log outbox target is not a regular file — refusing to write: ${path}\n`)
-        return
+        return refuse(`vinaya: log outbox target is not a regular file — refusing to write: ${path}\n`)
       }
       if (stat.size > OUTBOX_MAX_BYTES) {
         closeSync(fd)
@@ -1306,8 +1326,7 @@ function appendLine(path: string, line: string, warn: (message: string) => void)
         renameSync(path, backupPath)
         const rotated = guardedAppendOpen(path)
         if (rotated === undefined) {
-          warn(`vinaya: log outbox target could not be reopened after rotation — refusing: ${path}\n`)
-          return
+          return refuse(`vinaya: log outbox target could not be reopened after rotation — refusing: ${path}\n`)
         }
         fd = rotated
         closed = false
@@ -1316,8 +1335,9 @@ function appendLine(path: string, line: string, warn: (message: string) => void)
     } finally {
       if (!closed) closeSync(fd)
     }
+    return undefined
   } catch (err) {
-    warn(`vinaya: log outbox write failed — ${err instanceof Error ? err.message : String(err)}\n`)
+    return refuse(`vinaya: log outbox write failed — ${err instanceof Error ? err.message : String(err)}\n`)
   }
 }
 
@@ -1365,6 +1385,40 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
       deps.stderr(message)
     } catch {
       // never throw out of the warn path either
+    }
+  }
+  // Records handed to `log` or `logSync` that a failure kept from both the
+  // destination and its outbox since the last count line, and the first of
+  // those failures. Counted per record, said only at drain (`reportLostRecords`).
+  let lostRecords = 0
+  let firstLossReason: string | undefined
+  /** Counts one record a failure cost, keeping the first failure's reason. */
+  const countLost = (message: string): void => {
+    lostRecords++
+    if (firstLossReason === undefined) firstLossReason = message.replace(/^vinaya: /, '').trimEnd()
+  }
+  /** Warns once, as every failure does, and counts the record the failure cost. */
+  const lose = (message: string): void => {
+    countLost(message)
+    warnOnce(message)
+  }
+  /**
+   * The drain's one line counting the records lost since the previous such
+   * line — a count and the first failure's reason, never record content —
+   * written only when one or more were lost. Never throws.
+   */
+  const reportLostRecords = (): void => {
+    if (lostRecords === 0) return
+    const count = lostRecords
+    const reason = firstLossReason ?? 'unknown failure'
+    lostRecords = 0
+    firstLossReason = undefined
+    try {
+      deps.stderr(`vinaya: the log lost ${count} record(s) it could not write — first failure: ${reason}\n`, {
+        always: true
+      })
+    } catch {
+      // A count line that cannot be written never fails the drain.
     }
   }
   let doctrineCache: Promise<string> | undefined
@@ -1751,7 +1805,7 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
     const full = { ...e, ...header }
     const parsed = LogEventSchema.safeParse(full)
     if (!parsed.success) {
-      warnOnce(`vinaya: log() refused an invalid payload — ${parsed.error.issues[0]?.message ?? 'schema violation'}\n`)
+      lose(`vinaya: log() refused an invalid payload — ${parsed.error.issues[0]?.message ?? 'schema violation'}\n`)
       return
     }
     const redacted = redact(parsed.data, deps.home())
@@ -1762,16 +1816,20 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
       // destination, THEN drained: the append itself never waits on
       // the network (Traps: "append locally first, drain
       // asynchronously").
-      appendLine(outboxPathFor(deps, repo, header.subject.issue), line, warnOnce)
+      // A line that never reached the queue is lost; one queued behind a
+      // failed delivery is not, its next attempt sends it.
+      const refused = appendLine(outboxPathFor(deps, repo, header.subject.issue), line, warnOnce)
+      if (refused !== undefined) countLost(refused)
       if (deliver) scheduleWebhookDrain(header.subject.issue, destination.url, destination.headers)
     } else {
       // Only a folder file is named by the caller's stream: a server's retry
       // queue stays keyed by Issue, the key its drain reads.
-      appendLine(
+      const refused = appendLine(
         outboxPathFor({ outboxRoot: () => destination.folder }, repo, header.subject.issue, unattributedStream),
         line,
         warnOnce
       )
+      if (refused !== undefined) countLost(refused)
     }
   }
 
@@ -1781,7 +1839,7 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
     try {
       return deps.routeEvent(e, { runId, repository: repo ? `${repo.owner}/${repo.repo}` : undefined })
     } catch (err) {
-      warnOnce(`vinaya: the run record failed — ${err instanceof Error ? err.message : String(err)}\n`)
+      lose(`vinaya: the run record failed — ${err instanceof Error ? err.message : String(err)}\n`)
       return true
     }
   }
@@ -1831,13 +1889,13 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
       // failing write never stalls the chain, because each link catches
       // its own error before the next begins.
       const written: Promise<void> = writeChain.then(write).catch((err) => {
-        warnOnce(`vinaya: log() failed — ${err instanceof Error ? err.message : String(err)}\n`)
+        lose(`vinaya: log() failed — ${err instanceof Error ? err.message : String(err)}\n`)
       })
       writeChain = written
       pendingWrites.add(written)
       written.finally(() => pendingWrites.delete(written))
     } catch (err) {
-      warnOnce(`vinaya: log() failed — ${err instanceof Error ? err.message : String(err)}\n`)
+      lose(`vinaya: log() failed — ${err instanceof Error ? err.message : String(err)}\n`)
     }
   }
 
@@ -1881,7 +1939,7 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
       const headSha = e.kind === 'gate' && ctx.destination.kind !== 'none' ? headShaIfSettled() : null
       writeEvent(e, call, ctx, branchIssue, headSha, false, opts.unattributedStream)
     } catch (err) {
-      warnOnce(`vinaya: logSync() failed — ${err instanceof Error ? err.message : String(err)}\n`)
+      lose(`vinaya: logSync() failed — ${err instanceof Error ? err.message : String(err)}\n`)
     }
   }
 
@@ -1921,12 +1979,15 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
    * scheduled — no further writes are produced once a caller starts
    * draining, since `drain()` is only ever called on the way out. Never
    * called per event (Traps to avoid) — only once, from an abrupt exit path.
+   * Once every write has landed, it writes the one line counting the records
+   * lost since the previous such line, when any were (`reportLostRecords`).
    */
   const drain = async (): Promise<void> => {
     if (pendingWrites.size > 0) await Promise.allSettled(Array.from(pendingWrites))
     await drainChain.catch(() => undefined)
     // Records written through the run's Log handle are flushed to the local copy too.
     for (const drainExtra of extraDrains) await drainExtra().catch(() => undefined)
+    reportLostRecords()
   }
 
   return { log, logSync, runId, warmup, drain, resetContext }
