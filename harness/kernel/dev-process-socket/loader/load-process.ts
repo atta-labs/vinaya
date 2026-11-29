@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, readdirSync, readFileSync, type Stats } from 'node:fs'
+import { closeSync, constants, existsSync, lstatSync, openSync, readdirSync, readFileSync, type Stats } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { parse } from 'yaml'
 import { z } from 'zod'
@@ -32,8 +32,10 @@ import { z } from 'zod'
 // declared path itself, and every entry under a declared folder. A symbolic link
 // among them is refused as `declared-path-symlink`, naming the link's path
 // relative to the folder, so a link never brings outside content into the digest
-// and a link cycle is never entered. The process folder's own location may be
-// reached through links; only what lies below it is looked at.
+// and a link cycle is never entered. Each file is then opened with
+// `O_NOFOLLOW`, so a file swapped for a link after the walk is refused the same
+// way rather than read. The process folder's own location may be reached
+// through links; only what lies below it is looked at.
 
 export const PROCESS_FILE = 'process.yaml'
 
@@ -259,11 +261,30 @@ function filesUnder(folder: string, path: string, subject = 'a declared folder',
     .flatMap((entry) => filesUnder(folder, join(path, entry), subject, field))
 }
 
+/**
+ * A file's content, opened so that a link put in its place after the walk is refused rather than followed
+ * (`O_NOFOLLOW`).
+ */
+function readWithoutFollowing(folder: string, file: string, subject: string): Buffer {
+  let descriptor: number
+  try {
+    descriptor = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ELOOP') throw symlinkRefusal(folder, file, subject)
+    throw error
+  }
+  try {
+    return readFileSync(descriptor)
+  } finally {
+    closeSync(descriptor)
+  }
+}
+
 function pin(folder: string, processFile: string, declared: string[]): string {
   const files = [processFile, ...declared.flatMap((path) => filesUnder(folder, path))]
   const hash = createHash('sha256')
   for (const file of [...new Set(files)].sort()) {
-    const content = readFileSync(file)
+    const content = readWithoutFollowing(folder, file, 'a declared file')
     hash.update(`${relative(folder, file)}\0${content.length}\0`)
     hash.update(content)
   }
@@ -294,8 +315,9 @@ export function loadProcess(folderPath: string, options: LoadProcessOptions = {}
 
   let raw: unknown
   try {
-    raw = parse(readFileSync(processFile, 'utf8'))
+    raw = parse(readWithoutFollowing(folder, processFile, PROCESS_FILE).toString('utf8'))
   } catch (error) {
+    if (error instanceof ProcessLoadError) throw error
     throw new ProcessLoadError('unparseable-yaml', `${PROCESS_FILE} is not valid YAML: ${(error as Error).message}`)
   }
 
