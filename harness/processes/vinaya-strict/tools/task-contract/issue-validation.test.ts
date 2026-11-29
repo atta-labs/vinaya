@@ -1,4 +1,6 @@
-import { parseIssueDocumentation } from '@attalabs/harness/issue-documentation'
+import { classifyDocumentationSource, parseIssueDocumentation } from '@attalabs/harness/issue-documentation'
+import { documentationSourceId } from '@harness/kernel/tools/fetch-documentation'
+import { normalizeSourceIdentity } from '../../loops/dev-review/standalone/dev-review-loop/turn-result'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { amendRationaleDeps } from '../../thinking/planner/tools/amend-rationale-deps'
@@ -6,7 +8,11 @@ import { projectsFromBody } from './forge/list-tasks'
 import { COMMENT_MARKER_PREFIX, REGION_PREFIX } from '../legacy-markers'
 import { escapeForPattern } from '../legacy-paths'
 import { describe, expect, it } from 'vitest'
-import { frozenSectionChangeOutcome, objectivesVersionMarkerPrefixes } from './forge/forge-write'
+import {
+  checkDocumentationSourcesDeliverable,
+  frozenSectionChangeOutcome,
+  objectivesVersionMarkerPrefixes
+} from './forge/forge-write'
 import { objectivesOf, objectivesVersion } from './objectives'
 import { fenceShapes } from '../../tests/fixtures/fence-shapes'
 import {
@@ -4305,6 +4311,56 @@ describe('checkDocumentationPathsExist — an in-repository Documentation source
     )
     expect(checkDocumentationPathsExist(doc('None — no normative source.'), readFile).status).toBe('pass')
     expect(reads).toEqual([])
+  })
+})
+
+describe('checkDocumentationSourcesDeliverable — a Documentation source is one source a run can cite', () => {
+  const doc = (line: string): string => ['## Documentation', '', line, ''].join('\n')
+  const runAccepts = (source: string): boolean => {
+    const locator = classifyDocumentationSource(source)
+    if (locator.kind === 'unresolvable') return true
+    const id = locator.kind === 'repository' ? locator.path : documentationSourceId(source)
+    return normalizeSourceIdentity(source) === normalizeSourceIdentity(id)
+  }
+  const refused = ['`a/one.md` and `a/two.md`', '`a/one.md`, `a/two.md`', '`a/one.ts` `someSymbol`']
+  const accepted = [
+    '`a/one.md`',
+    'a/one.md',
+    '`a/dir/`',
+    '`a/one.md#section`',
+    'https://example.test/docs/page',
+    'https://example.test/docs/page#part'
+  ]
+
+  it('refuses each two-source shape, quoting the source text and saying to give each source its own line', () => {
+    for (const source of refused) {
+      const result = checkDocumentationSourcesDeliverable(doc(`- ${source} — what it governs (O1)`))
+      expect(result.status).toBe('fail')
+      expect(result.errors).toHaveLength(1)
+      expect(result.errors[0]).toContain(`"${source}"`)
+      expect(result.errors[0]).toContain('own line')
+    }
+  })
+
+  it('accepts each one-source shape', () => {
+    for (const source of accepted) {
+      expect(checkDocumentationSourcesDeliverable(doc(`- ${source} — what it governs (O1)`))).toEqual({
+        status: 'pass',
+        errors: []
+      })
+    }
+  })
+
+  it('answers for every shape as the comparison a run makes on a completed result does', () => {
+    for (const source of [...refused, ...accepted]) {
+      const gate = checkDocumentationSourcesDeliverable(doc(`- ${source} — what it governs (O1)`)).status === 'pass'
+      expect(gate).toBe(runAccepts(source))
+    }
+  })
+
+  it('passes the None sentinel and a section that does not parse', () => {
+    expect(checkDocumentationSourcesDeliverable(doc('None — no normative source.')).status).toBe('pass')
+    expect(checkDocumentationSourcesDeliverable('no sections').status).toBe('pass')
   })
 })
 
