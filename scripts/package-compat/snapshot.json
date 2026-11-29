@@ -733,19 +733,19 @@
             "CustomEventDeclaration": ["type CustomEventDeclaration = { fields: Record<string, CustomFieldType>; };"],
             "CustomEventDeclarations": ["type CustomEventDeclarations = Record<string, CustomEventDeclaration>;"],
             "CustomEventDeclarationsSchema": [
-              "const CustomEventDeclarationsSchema: z.ZodEffects<z.ZodRecord<z.ZodString, z.ZodObject<{ fields: z.ZodRecord<z.ZodString, z.ZodUnion<[z.ZodEnum<[\"text\", \"number\", \"boolean\"]>, z.ZodArray<z.ZodString, \"many\">]>>; }, \"strict\", z.ZodTypeAny, { fields: Record<string, \"number\" | \"boolean\" | string[] | \"text\">; }, { fields: Record<string, \"number\" | \"boolean\" | string[] | \"text\">; }>>, Record<string, { fields: Record<string, \"number\" | \"boolean\" | string[] | \"text\">; }>, Record<string, { fields: Record<string, \"number\" | \"boolean\" | string[] | \"text\">; }>>"
+              "const CustomEventDeclarationsSchema: z.ZodEffects<z.ZodRecord<z.ZodString, z.ZodObject<{ fields: z.ZodRecord<z.ZodString, z.ZodUnion<[z.ZodEnum<[\"text\", \"number\", \"boolean\"]>, z.ZodArray<z.ZodString, \"many\">]>>; }, \"strict\", z.ZodTypeAny, { fields: Record<string, \"number\" | \"boolean\" | \"text\" | string[]>; }, { fields: Record<string, \"number\" | \"boolean\" | \"text\" | string[]>; }>>, Record<string, { fields: Record<string, \"number\" | \"boolean\" | \"text\" | string[]>; }>, Record<string, { fields: Record<string, \"number\" | \"boolean\" | \"text\" | string[]>; }>>"
             ],
             "CustomEventRefusalReason": [
               "type CustomEventRefusalReason = 'undeclared' | 'missing_field' | 'extra_field' | 'wrong_type' | 'too_long';"
             ],
-            "CustomEventSchema": ["sha256:6bada1b546435b9b359e72e7f4cae201d7177f5d9997c26f337292993d5a7d1c"],
+            "CustomEventSchema": ["sha256:3fb53d6bf060d9b10ee2e42f06f6c5bf840537761b0518e60fe1b6f90479685f"],
             "CustomFieldType": ["type CustomFieldType = 'text' | 'number' | 'boolean' | string[];"],
             "CustomFieldValue": ["type CustomFieldValue = string | number | boolean;"],
             "DEFAULT_KEEP_DAYS": ["const DEFAULT_KEEP_DAYS = 90"],
             "DevReviewLoopEvent": ["type DevReviewLoopEvent = z.infer<typeof DevReviewLoopEventSchema>;"],
-            "DevReviewLoopEventSchema": ["sha256:06a5a060f2e0d5ffb26beb50aa0fa8af8e160884c4be04e47e0fc7d0c1ebc7b7"],
+            "DevReviewLoopEventSchema": ["sha256:bc65af46fb58b5e6f4acb6bfe35d8a671b494eca52fd473d6066cb952ca6dea4"],
             "DispatchEvent": ["type DispatchEvent = z.infer<typeof DispatchEventSchema>;"],
-            "DispatchEventSchema": ["sha256:b8c3d9d4b0da3778b14a28e26e0d9ca59f0a9637a632c963c65b388758628e61"],
+            "DispatchEventSchema": ["sha256:68135bd14f895f9085d656e4349ab48dd8dc4c882a5c33252e99ef0f6a9523ec"],
             "DispatchOutcome": ["type DispatchOutcome = z.infer<typeof DispatchOutcomeSchema>;"],
             "EARLIER_EVENT_PREFIX": ["const EARLIER_EVENT_PREFIX = \"vinaya.earlier.\""],
             "EARLIER_WRITER_PREFIX": ["const EARLIER_WRITER_PREFIX = \"earlier:\""],
@@ -756,7 +756,7 @@
               "type EarlierOtlpDocuments = { traces: { resourceSpans: { resource: Resource; scopeSpans: { scope: typeof scope; spans: Span[]; }[]; }[]; }; logs: { resourceLogs: { resource: Resource; scopeLogs: { scope: typeof scope; logRecords: LogRecord[]; }[]; }[]; }; };"
             ],
             "EffectEvent": ["type EffectEvent = z.infer<typeof EffectEventSchema>;"],
-            "EffectEventSchema": ["sha256:bd4a1534a45022aadb14ed2ecb35b9f612ac6aff21086e4dce1991053153b417"],
+            "EffectEventSchema": ["sha256:e99cf7c04881eba5d64c218246cd068b04b5a309f55376903355bd9ae4c787df"],
             "EndRound": [
               "type EndRound = EndOptions & { filesChanged?: number; linesAdded?: number; linesRemoved?: number; outcome?: string; };"
             ],
@@ -786,32 +786,32 @@
             "ForgeRefusal": ["type ForgeRefusal = ForgeWrite & { why: string; };"],
             "ForgeWrite": ["type ForgeWrite = { action: string; target: string; };"],
             "ForgeWriteEvent": ["type ForgeWriteEvent = z.infer<typeof ForgeWriteEventSchema>;"],
-            "ForgeWriteEventSchema": ["sha256:bff64f3c059676f8e358134269d3a3e5966e9abe184eea06814a801bcdc86b7a"],
+            "ForgeWriteEventSchema": ["sha256:f72a0e9db488d89f9bce33200211b889fb276c4023302e82d24ced3bbd18c92b"],
             "GENAI_CONVENTIONS_VERSION": [
               "const GENAI_CONVENTIONS_VERSION = \"semantic-conventions-genai@main-2026-11-18\""
             ],
             "GateEvent": ["type GateEvent = z.infer<typeof GateEventSchema>;"],
-            "GateEventSchema": ["sha256:32e92a9712e95959ff6c67af00ec5fb02c86e26521c7ea54479846d5e53dc8c1"],
+            "GateEventSchema": ["sha256:b5416abe73050a7515f4ec630cbc558d125930eee6a062aa8919e313a5e29caf"],
             "GateOutcome": ["type GateOutcome = z.infer<typeof GateOutcomeSchema>;"],
             "GateOutcomeSchema": [
               "const GateOutcomeSchema: z.ZodEnum<[\"pass\", \"fail\", \"wait\", \"skip\", \"invalid_input\", \"unavailable_dependency\", \"timeout\", \"cancelled\"]>"
             ],
             "HOST_VALUES": ["const HOST_VALUES: readonly [\"hook\", \"ci\", \"cli\", \"loop\"]"],
             "HandoffEvent": ["type HandoffEvent = z.infer<typeof HandoffEventSchema>;"],
-            "HandoffEventSchema": ["sha256:d517698be711e1c5df19444ec6d47f58101795e18863d18b6b8da15a251238b3"],
+            "HandoffEventSchema": ["sha256:debff08efe326df47e1a185fbb1f12ecdc247f59823fdd31780e0cb37d93f411"],
             "Header": ["type Header = z.infer<typeof HeaderSchema>;"],
-            "HeaderMetaSchema": ["sha256:263ffe72b9da60e2f9018fe9a1fb04510ab5da9c2b12c5d0ba569c503b2a452d"],
+            "HeaderMetaSchema": ["sha256:72918553ebaac8418f29ecc27b27cfaf4d7d2d008abdd7f252090125d77ba713"],
             "HeaderMetaV1": ["type HeaderMetaV1 = z.infer<typeof HeaderMetaV1Schema>;"],
             "HeaderMetaV1Schema": [
-              "const HeaderMetaV1Schema: z.ZodObject<{ ts: z.ZodString; run_id: z.ZodString; seq: z.ZodNumber; repo: z.ZodNullable<z.ZodString>; vinaya: z.ZodString; doctrine: z.ZodString; host: z.ZodEnum<[\"hook\", \"ci\", \"cli\", \"loop\"]>; machine: z.ZodString; schema: z.ZodLiteral<1>; }, \"strict\", z.ZodTypeAny, { seq: number; vinaya: string; schema: 1; ts: string; run_id: string; repo: string | null; doctrine: string; host: \"ci\" | \"hook\" | \"cli\" | \"loop\"; machine: string; }, { seq: number; vinaya: string; schema: 1; ts: string; run_id: string; repo: string | null; doctrine: string; host: \"ci\" | \"hook\" | \"cli\" | \"loop\"; machine: string; }>"
+              "const HeaderMetaV1Schema: z.ZodObject<{ ts: z.ZodString; run_id: z.ZodString; seq: z.ZodNumber; repo: z.ZodNullable<z.ZodString>; vinaya: z.ZodString; doctrine: z.ZodString; host: z.ZodEnum<[\"hook\", \"ci\", \"cli\", \"loop\"]>; machine: z.ZodString; schema: z.ZodLiteral<1>; }, \"strict\", z.ZodTypeAny, { vinaya: string; schema: 1; ts: string; run_id: string; seq: number; repo: string | null; doctrine: string; host: \"hook\" | \"ci\" | \"cli\" | \"loop\"; machine: string; }, { vinaya: string; schema: 1; ts: string; run_id: string; seq: number; repo: string | null; doctrine: string; host: \"hook\" | \"ci\" | \"cli\" | \"loop\"; machine: string; }>"
             ],
             "HeaderMetaV2": ["type HeaderMetaV2 = z.infer<typeof HeaderMetaV2Schema>;"],
-            "HeaderMetaV2Schema": ["sha256:fd220954f7a0d59d5d3c732da3b6033042d1f65e8552f27387e563182e6c2113"],
+            "HeaderMetaV2Schema": ["sha256:b027416d44e66f6a52064488281e38e175d50ba56470362ed232116ead8581d3"],
             "HeaderMetaV3": ["type HeaderMetaV3 = z.infer<typeof HeaderMetaV3Schema>;"],
-            "HeaderMetaV3Schema": ["sha256:d2a93101a878cc77b475fcb799617c14fe3545d0b8cf0ac67927cea3836ddc8b"],
+            "HeaderMetaV3Schema": ["sha256:867c625e22720fee10349c99db02b8dec9b3061d93295e914e826080e7d30959"],
             "HeaderMetaV4": ["type HeaderMetaV4 = z.infer<typeof HeaderMetaV4Schema>;"],
-            "HeaderMetaV4Schema": ["sha256:f1607c1d0aea1ebed3f07ad85594a3132426e4341dc69a8445669a1d69429699"],
-            "HeaderSchema": ["sha256:6e365a20e03d8b91b8b9b4b7b17c92a1579b9c41bf54378a1773551e843d5012"],
+            "HeaderMetaV4Schema": ["sha256:d36b63975519909494bea137e9dc1a7d8ec1c8b38fa11930e2b5fab3198ab13f"],
+            "HeaderSchema": ["sha256:7966d28245b9bc312d322900d02b6dee9ea38237daaaf8a57f9f1b6cbcd69d25"],
             "Host": ["type Host = z.infer<typeof HostSchema>;"],
             "HostSchema": ["const HostSchema: z.ZodEnum<[\"hook\", \"ci\", \"cli\", \"loop\"]>"],
             "InputVersions": [
@@ -834,7 +834,7 @@
               "type LocalCopyReport = { sent: number; setAside: Array<{ file: string; offset: number; reason: string; }>; failures: Array<{ file?: string; offset?: number; reason: string; }>; };"
             ],
             "LogEvent": ["type LogEvent = z.infer<typeof LogEventSchema>;"],
-            "LogEventSchema": ["sha256:468f27c7e783e5792adea5d699589d3691d3c905e3436b7538d6d0911bb9b9ae"],
+            "LogEventSchema": ["sha256:2ffe4ff1583ef6829b692aa7d53631c6e2453bae0aae6a1c0f02c9bc2fb55cfb"],
             "LogHandle": ["sha256:478b48f5db6585e4755d6024cd72bf1f01215761f859f1a59471f85f4f605c3d"],
             "LogStore": [
               "interface LogStore { /** Idempotently append records (raw ndjson strings or event objects). Redacts at this write (sink) boundary. */ append(records: readonly (string | object)[]): AppendOutcome; /** Read one page from `cursor` (validation + provenance + unknown-version preservation + transport-boundary redaction). */ readPage(cursor: number | null, limit: number): ReadPage; /** Remove exactly the named identities. Returns how many were present and removed. */ acknowledge(identities: readonly RecordIdentity[]): number; /** How many records are currently held. */ size(): number; }"
@@ -849,7 +849,7 @@
             "NarrationKind": ["type NarrationKind = (typeof NARRATION_KINDS)[number];"],
             "NarrationLine": ["type NarrationLine = { kind: NarrationKind; text: string; };"],
             "OperationEvent": ["type OperationEvent = z.infer<typeof OperationEventSchema>;"],
-            "OperationEventSchema": ["sha256:05f37a4b6f6b1c0b59825199f92d67e4c1d98478561713f011bab25cda99b3d7"],
+            "OperationEventSchema": ["sha256:ded54738f23c1764ae734a51a923f90522e95aed65cb19a61b397df1bf16c0e8"],
             "OperationResult": ["type OperationResult = z.infer<typeof OperationResultSchema>;"],
             "OperationResultSchema": [
               "const OperationResultSchema: z.ZodEnum<[\"ok\", \"error\", \"refused\", \"timeout\", \"cancelled\", \"unavailable\"]>"
@@ -932,7 +932,7 @@
             "ReviewerVerdict": ["type ReviewerVerdict = z.infer<typeof ReviewerVerdictSchema>;"],
             "Role": ["type Role = z.infer<typeof RoleSchema>;"],
             "RoleAttemptEvent": ["type RoleAttemptEvent = z.infer<typeof RoleAttemptEventSchema>;"],
-            "RoleAttemptEventSchema": ["sha256:bbebfc1236bda64dc66ec7f821be94df363c97e84dbf1d53cf1af28df6d6cac0"],
+            "RoleAttemptEventSchema": ["sha256:e149a307781d3f4e0a0d8e95e02d4f9da914d73585b1c8d05971b8b55da27bbb"],
             "RoleAttemptOutcome": ["type RoleAttemptOutcome = z.infer<typeof RoleAttemptOutcomeSchema>;"],
             "RoleAttemptOutcomeSchema": [
               "const RoleAttemptOutcomeSchema: z.ZodEnum<[\"completed\", \"incomplete\", \"infrastructure_failed\", \"cancelled\", \"timed_out\", \"capability_refused\"]>"
@@ -981,7 +981,7 @@
             ],
             "UNRECORDABLE_FIELD_NAME": ["const UNRECORDABLE_FIELD_NAME = \"<unrecordable>\""],
             "UsageEvent": ["type UsageEvent = z.infer<typeof UsageEventSchema>;"],
-            "UsageEventSchema": ["sha256:23aae45514bd25ec7115ac27b8c914309d49d3c9028979e5b73031b67feb0e4c"],
+            "UsageEventSchema": ["sha256:ae20b448d12d90d52fe3ca6f81205286d31c5a3255da6e5c33c4c5313629c828"],
             "UsageRecorded": [
               "type UsageRecorded = { /** The started record's nanosecond timestamp when the span lives in another writer. */ spanStart?: string; inputTokens?: number; outputTokens?: number; cacheReadInputTokens?: number; cost?: { amount: number; kind: 'exact' | 'estimated'; }; /** Why usage is unknown, as a short code; with it no figure is recorded. */ unknownReason?: string; /** Why the cost is unknown, as a short code; the token figures are still recorded, and a cost wins over it. */ costUnknownReason?: string; agent?: SpanParent; };"
             ],
@@ -990,7 +990,7 @@
               "type Work = { ref?: string | undefined; title?: string | undefined; change?: string | undefined; commit?: string | undefined; };"
             ],
             "WorkSchema": [
-              "const WorkSchema: z.ZodObject<{ ref: z.ZodNullable<z.ZodString>; repo: z.ZodNullable<z.ZodString>; change: z.ZodNullable<z.ZodString>; revision: z.ZodNullable<z.ZodString>; }, \"strict\", z.ZodTypeAny, { change: string | null; repo: string | null; ref: string | null; revision: string | null; }, { change: string | null; repo: string | null; ref: string | null; revision: string | null; }>"
+              "const WorkSchema: z.ZodObject<{ ref: z.ZodNullable<z.ZodString>; repo: z.ZodNullable<z.ZodString>; change: z.ZodNullable<z.ZodString>; revision: z.ZodNullable<z.ZodString>; }, \"strict\", z.ZodTypeAny, { repo: string | null; ref: string | null; change: string | null; revision: string | null; }, { repo: string | null; ref: string | null; change: string | null; revision: string | null; }>"
             ],
             "agentSpanIdFor": ["function agentSpanIdFor(runId: string, effectId: string): string;"],
             "applyTrust": [
@@ -1064,6 +1064,322 @@
             ]
           }
         },
+        "./contract": {
+          "symbols": [
+            "AppendOutcome",
+            "CODE_TOKEN_PATTERN",
+            "CONFIDENCE_REASON_MAX_LENGTH",
+            "CUSTOM_EVENT_MAX_FIELDS",
+            "CUSTOM_EVENT_NAME_MAX_LENGTH",
+            "CUSTOM_EVENT_NAME_PATTERN",
+            "CUSTOM_EVENT_RESERVED_NAMESPACE",
+            "CUSTOM_FIELD_MAX_WORDS",
+            "CUSTOM_FIELD_NAME_MAX_LENGTH",
+            "CUSTOM_FIELD_NAME_PATTERN",
+            "CUSTOM_TEXT_MAX_LENGTH",
+            "CUSTOM_WORD_MAX_LENGTH",
+            "CUSTOM_WORD_PATTERN",
+            "CustomEvent",
+            "CustomEventCheck",
+            "CustomEventDeclaration",
+            "CustomEventDeclarations",
+            "CustomEventDeclarationsSchema",
+            "CustomEventRefusalReason",
+            "CustomEventSchema",
+            "CustomFieldType",
+            "CustomFieldValue",
+            "DevReviewLoopEvent",
+            "DevReviewLoopEventSchema",
+            "DispatchEvent",
+            "DispatchEventSchema",
+            "DispatchOutcome",
+            "EffectEvent",
+            "EffectEventSchema",
+            "FixtureStoreOptions",
+            "Flow",
+            "FlowSchema",
+            "ForgeOp",
+            "ForgeOpSchema",
+            "ForgeWriteEvent",
+            "ForgeWriteEventSchema",
+            "GateEvent",
+            "GateEventSchema",
+            "GateOutcome",
+            "GateOutcomeSchema",
+            "HOST_VALUES",
+            "HandoffEvent",
+            "HandoffEventSchema",
+            "Header",
+            "HeaderMetaSchema",
+            "HeaderMetaV1",
+            "HeaderMetaV1Schema",
+            "HeaderMetaV2",
+            "HeaderMetaV2Schema",
+            "HeaderMetaV3",
+            "HeaderMetaV3Schema",
+            "HeaderMetaV4",
+            "HeaderMetaV4Schema",
+            "HeaderSchema",
+            "Host",
+            "HostSchema",
+            "InputVersions",
+            "InputVersionsSchema",
+            "KNOWN_SCHEMA_VERSIONS",
+            "Lineage",
+            "LineageSchema",
+            "LogEvent",
+            "LogEventSchema",
+            "LogStore",
+            "OperationEvent",
+            "OperationEventSchema",
+            "OperationResult",
+            "OperationResultSchema",
+            "OverflowDiagnostic",
+            "Provenance",
+            "ProvenanceSchema",
+            "REVIEW_FINDING_DESCRIPTION_MAX_LENGTH",
+            "ROLE_NAME_PATTERN",
+            "ReadDiagnostics",
+            "ReadPage",
+            "ReadRecord",
+            "RecordIdentity",
+            "ReservedName",
+            "ReviewFinding",
+            "ReviewerVerdict",
+            "Role",
+            "RoleAttemptEvent",
+            "RoleAttemptEventSchema",
+            "RoleAttemptOutcome",
+            "RoleAttemptOutcomeSchema",
+            "RoleSchema",
+            "Subject",
+            "UNRECORDABLE_FIELD_NAME",
+            "UsageEvent",
+            "UsageEventSchema",
+            "UsageUnits",
+            "Work",
+            "WorkSchema",
+            "checkCustomEvent",
+            "checkReservedNames",
+            "classifyStoredLine",
+            "createFixtureStore",
+            "processAndRunnerOf",
+            "readPageFrom",
+            "recordIdentity",
+            "redact",
+            "reservedNamesOf",
+            "traceIdFor"
+          ],
+          "runtimeExports": [
+            "CODE_TOKEN_PATTERN",
+            "CONFIDENCE_REASON_MAX_LENGTH",
+            "CUSTOM_EVENT_MAX_FIELDS",
+            "CUSTOM_EVENT_NAME_MAX_LENGTH",
+            "CUSTOM_EVENT_NAME_PATTERN",
+            "CUSTOM_EVENT_RESERVED_NAMESPACE",
+            "CUSTOM_FIELD_MAX_WORDS",
+            "CUSTOM_FIELD_NAME_MAX_LENGTH",
+            "CUSTOM_FIELD_NAME_PATTERN",
+            "CUSTOM_TEXT_MAX_LENGTH",
+            "CUSTOM_WORD_MAX_LENGTH",
+            "CUSTOM_WORD_PATTERN",
+            "CustomEventDeclarationsSchema",
+            "CustomEventSchema",
+            "DevReviewLoopEventSchema",
+            "DispatchEventSchema",
+            "EffectEventSchema",
+            "FlowSchema",
+            "ForgeOpSchema",
+            "ForgeWriteEventSchema",
+            "GateEventSchema",
+            "GateOutcomeSchema",
+            "HOST_VALUES",
+            "HandoffEventSchema",
+            "HeaderMetaSchema",
+            "HeaderMetaV1Schema",
+            "HeaderMetaV2Schema",
+            "HeaderMetaV3Schema",
+            "HeaderMetaV4Schema",
+            "HeaderSchema",
+            "HostSchema",
+            "InputVersionsSchema",
+            "KNOWN_SCHEMA_VERSIONS",
+            "LineageSchema",
+            "LogEventSchema",
+            "OperationEventSchema",
+            "OperationResultSchema",
+            "ProvenanceSchema",
+            "REVIEW_FINDING_DESCRIPTION_MAX_LENGTH",
+            "ROLE_NAME_PATTERN",
+            "RoleAttemptEventSchema",
+            "RoleAttemptOutcomeSchema",
+            "RoleSchema",
+            "UNRECORDABLE_FIELD_NAME",
+            "UsageEventSchema",
+            "WorkSchema",
+            "checkCustomEvent",
+            "checkReservedNames",
+            "classifyStoredLine",
+            "createFixtureStore",
+            "processAndRunnerOf",
+            "readPageFrom",
+            "recordIdentity",
+            "redact",
+            "reservedNamesOf",
+            "traceIdFor"
+          ],
+          "declarations": {
+            "AppendOutcome": [
+              "type AppendOutcome = { appended: RecordIdentity[]; duplicates: RecordIdentity[]; overflow: OverflowDiagnostic | null; };"
+            ],
+            "CODE_TOKEN_PATTERN": ["const CODE_TOKEN_PATTERN: RegExp"],
+            "CONFIDENCE_REASON_MAX_LENGTH": ["const CONFIDENCE_REASON_MAX_LENGTH = 280"],
+            "CUSTOM_EVENT_MAX_FIELDS": ["const CUSTOM_EVENT_MAX_FIELDS = 20"],
+            "CUSTOM_EVENT_NAME_MAX_LENGTH": ["const CUSTOM_EVENT_NAME_MAX_LENGTH = 64"],
+            "CUSTOM_EVENT_NAME_PATTERN": ["const CUSTOM_EVENT_NAME_PATTERN: RegExp"],
+            "CUSTOM_EVENT_RESERVED_NAMESPACE": ["const CUSTOM_EVENT_RESERVED_NAMESPACE = \"vinaya\""],
+            "CUSTOM_FIELD_MAX_WORDS": ["const CUSTOM_FIELD_MAX_WORDS = 50"],
+            "CUSTOM_FIELD_NAME_MAX_LENGTH": ["const CUSTOM_FIELD_NAME_MAX_LENGTH = 64"],
+            "CUSTOM_FIELD_NAME_PATTERN": ["const CUSTOM_FIELD_NAME_PATTERN: RegExp"],
+            "CUSTOM_TEXT_MAX_LENGTH": ["const CUSTOM_TEXT_MAX_LENGTH = 500"],
+            "CUSTOM_WORD_MAX_LENGTH": ["const CUSTOM_WORD_MAX_LENGTH = 64"],
+            "CUSTOM_WORD_PATTERN": ["const CUSTOM_WORD_PATTERN: RegExp"],
+            "CustomEvent": ["type CustomEvent = z.infer<typeof CustomEventSchema>;"],
+            "CustomEventCheck": [
+              "type CustomEventCheck = { ok: true; name: string; fields: Record<string, CustomFieldValue>; } | { ok: false; reason: CustomEventRefusalReason; fieldNames: string[]; };"
+            ],
+            "CustomEventDeclaration": ["type CustomEventDeclaration = { fields: Record<string, CustomFieldType>; };"],
+            "CustomEventDeclarations": ["type CustomEventDeclarations = Record<string, CustomEventDeclaration>;"],
+            "CustomEventDeclarationsSchema": [
+              "const CustomEventDeclarationsSchema: z.ZodEffects<z.ZodRecord<z.ZodString, z.ZodObject<{ fields: z.ZodRecord<z.ZodString, z.ZodUnion<[z.ZodEnum<[\"text\", \"number\", \"boolean\"]>, z.ZodArray<z.ZodString, \"many\">]>>; }, \"strict\", z.ZodTypeAny, { fields: Record<string, \"number\" | \"boolean\" | \"text\" | string[]>; }, { fields: Record<string, \"number\" | \"boolean\" | \"text\" | string[]>; }>>, Record<string, { fields: Record<string, \"number\" | \"boolean\" | \"text\" | string[]>; }>, Record<string, { fields: Record<string, \"number\" | \"boolean\" | \"text\" | string[]>; }>>"
+            ],
+            "CustomEventRefusalReason": [
+              "type CustomEventRefusalReason = 'undeclared' | 'missing_field' | 'extra_field' | 'wrong_type' | 'too_long';"
+            ],
+            "CustomEventSchema": ["sha256:3fb53d6bf060d9b10ee2e42f06f6c5bf840537761b0518e60fe1b6f90479685f"],
+            "CustomFieldType": ["type CustomFieldType = 'text' | 'number' | 'boolean' | string[];"],
+            "CustomFieldValue": ["type CustomFieldValue = string | number | boolean;"],
+            "DevReviewLoopEvent": ["type DevReviewLoopEvent = z.infer<typeof DevReviewLoopEventSchema>;"],
+            "DevReviewLoopEventSchema": ["sha256:bc65af46fb58b5e6f4acb6bfe35d8a671b494eca52fd473d6066cb952ca6dea4"],
+            "DispatchEvent": ["type DispatchEvent = z.infer<typeof DispatchEventSchema>;"],
+            "DispatchEventSchema": ["sha256:68135bd14f895f9085d656e4349ab48dd8dc4c882a5c33252e99ef0f6a9523ec"],
+            "DispatchOutcome": ["type DispatchOutcome = z.infer<typeof DispatchOutcomeSchema>;"],
+            "EffectEvent": ["type EffectEvent = z.infer<typeof EffectEventSchema>;"],
+            "EffectEventSchema": ["sha256:e99cf7c04881eba5d64c218246cd068b04b5a309f55376903355bd9ae4c787df"],
+            "FixtureStoreOptions": [
+              "type FixtureStoreOptions = { /** * Maximum records held before an append overflows the oldest. Omit for an * unbounded store. A capacity of `0` or less is treated as unbounded. */ capacity?: number; /** Home directory passed to `redact()` for absolute-path rewriting; defaults to `''` (no path rewriting, secret patterns still apply). */ home?: string; };"
+            ],
+            "Flow": ["type Flow = z.infer<typeof FlowSchema>;"],
+            "FlowSchema": [
+              "const FlowSchema: z.ZodObject<{ id: z.ZodNullable<z.ZodString>; version: z.ZodNullable<z.ZodString>; }, \"strict\", z.ZodTypeAny, { id: string | null; version: string | null; }, { id: string | null; version: string | null; }>"
+            ],
+            "ForgeOp": ["type ForgeOp = z.infer<typeof ForgeOpSchema>;"],
+            "ForgeOpSchema": [
+              "const ForgeOpSchema: z.ZodEnum<[\"pr.create\", \"pr.comment\", \"pr.body.replace\", \"pr.refreeze\", \"issue.create\", \"issue.edit\", \"issue.comment\", \"milestone.create\", \"milestone.edit\", \"milestone.close\", \"label.add\", \"label.remove\"]>"
+            ],
+            "ForgeWriteEvent": ["type ForgeWriteEvent = z.infer<typeof ForgeWriteEventSchema>;"],
+            "ForgeWriteEventSchema": ["sha256:f72a0e9db488d89f9bce33200211b889fb276c4023302e82d24ced3bbd18c92b"],
+            "GateEvent": ["type GateEvent = z.infer<typeof GateEventSchema>;"],
+            "GateEventSchema": ["sha256:b5416abe73050a7515f4ec630cbc558d125930eee6a062aa8919e313a5e29caf"],
+            "GateOutcome": ["type GateOutcome = z.infer<typeof GateOutcomeSchema>;"],
+            "GateOutcomeSchema": [
+              "const GateOutcomeSchema: z.ZodEnum<[\"pass\", \"fail\", \"wait\", \"skip\", \"invalid_input\", \"unavailable_dependency\", \"timeout\", \"cancelled\"]>"
+            ],
+            "HOST_VALUES": ["const HOST_VALUES: readonly [\"hook\", \"ci\", \"cli\", \"loop\"]"],
+            "HandoffEvent": ["type HandoffEvent = z.infer<typeof HandoffEventSchema>;"],
+            "HandoffEventSchema": ["sha256:debff08efe326df47e1a185fbb1f12ecdc247f59823fdd31780e0cb37d93f411"],
+            "Header": ["type Header = z.infer<typeof HeaderSchema>;"],
+            "HeaderMetaSchema": ["sha256:72918553ebaac8418f29ecc27b27cfaf4d7d2d008abdd7f252090125d77ba713"],
+            "HeaderMetaV1": ["type HeaderMetaV1 = z.infer<typeof HeaderMetaV1Schema>;"],
+            "HeaderMetaV1Schema": [
+              "const HeaderMetaV1Schema: z.ZodObject<{ ts: z.ZodString; run_id: z.ZodString; seq: z.ZodNumber; repo: z.ZodNullable<z.ZodString>; vinaya: z.ZodString; doctrine: z.ZodString; host: z.ZodEnum<[\"hook\", \"ci\", \"cli\", \"loop\"]>; machine: z.ZodString; schema: z.ZodLiteral<1>; }, \"strict\", z.ZodTypeAny, { vinaya: string; schema: 1; ts: string; run_id: string; seq: number; repo: string | null; doctrine: string; host: \"hook\" | \"ci\" | \"cli\" | \"loop\"; machine: string; }, { vinaya: string; schema: 1; ts: string; run_id: string; seq: number; repo: string | null; doctrine: string; host: \"hook\" | \"ci\" | \"cli\" | \"loop\"; machine: string; }>"
+            ],
+            "HeaderMetaV2": ["type HeaderMetaV2 = z.infer<typeof HeaderMetaV2Schema>;"],
+            "HeaderMetaV2Schema": ["sha256:b027416d44e66f6a52064488281e38e175d50ba56470362ed232116ead8581d3"],
+            "HeaderMetaV3": ["type HeaderMetaV3 = z.infer<typeof HeaderMetaV3Schema>;"],
+            "HeaderMetaV3Schema": ["sha256:867c625e22720fee10349c99db02b8dec9b3061d93295e914e826080e7d30959"],
+            "HeaderMetaV4": ["type HeaderMetaV4 = z.infer<typeof HeaderMetaV4Schema>;"],
+            "HeaderMetaV4Schema": ["sha256:d36b63975519909494bea137e9dc1a7d8ec1c8b38fa11930e2b5fab3198ab13f"],
+            "HeaderSchema": ["sha256:7966d28245b9bc312d322900d02b6dee9ea38237daaaf8a57f9f1b6cbcd69d25"],
+            "Host": ["type Host = z.infer<typeof HostSchema>;"],
+            "HostSchema": ["const HostSchema: z.ZodEnum<[\"hook\", \"ci\", \"cli\", \"loop\"]>"],
+            "InputVersions": ["type InputVersions = z.infer<typeof InputVersionsSchema>;"],
+            "InputVersionsSchema": ["sha256:f41b9efa228d1359d8815fe67c4c70d480378c732675c14be0a7eb524316530d"],
+            "KNOWN_SCHEMA_VERSIONS": ["const KNOWN_SCHEMA_VERSIONS: readonly [1, 2, 3, 4]"],
+            "Lineage": ["type Lineage = z.infer<typeof LineageSchema>;"],
+            "LineageSchema": [
+              "const LineageSchema: z.ZodObject<{ run: z.ZodNullable<z.ZodString>; attempt: z.ZodNullable<z.ZodNumber>; parent: z.ZodNullable<z.ZodString>; }, \"strict\", z.ZodTypeAny, { run: string | null; attempt: number | null; parent: string | null; }, { run: string | null; attempt: number | null; parent: string | null; }>"
+            ],
+            "LogEvent": ["type LogEvent = z.infer<typeof LogEventSchema>;"],
+            "LogEventSchema": ["sha256:2ffe4ff1583ef6829b692aa7d53631c6e2453bae0aae6a1c0f02c9bc2fb55cfb"],
+            "LogStore": [
+              "interface LogStore { /** Idempotently append records (raw ndjson strings or event objects). Redacts at this write (sink) boundary. */ append(records: readonly (string | object)[]): AppendOutcome; /** Read one page from `cursor` (validation + provenance + unknown-version preservation + transport-boundary redaction). */ readPage(cursor: number | null, limit: number): ReadPage; /** Remove exactly the named identities. Returns how many were present and removed. */ acknowledge(identities: readonly RecordIdentity[]): number; /** How many records are currently held. */ size(): number; }"
+            ],
+            "OperationEvent": ["type OperationEvent = z.infer<typeof OperationEventSchema>;"],
+            "OperationEventSchema": ["sha256:ded54738f23c1764ae734a51a923f90522e95aed65cb19a61b397df1bf16c0e8"],
+            "OperationResult": ["type OperationResult = z.infer<typeof OperationResultSchema>;"],
+            "OperationResultSchema": [
+              "const OperationResultSchema: z.ZodEnum<[\"ok\", \"error\", \"refused\", \"timeout\", \"cancelled\", \"unavailable\"]>"
+            ],
+            "OverflowDiagnostic": [
+              "type OverflowDiagnostic = { reason: 'capacity'; dropped: number; droppedIdentities: RecordIdentity[]; };"
+            ],
+            "Provenance": ["type Provenance = z.infer<typeof ProvenanceSchema>;"],
+            "ProvenanceSchema": [
+              "const ProvenanceSchema: z.ZodEnum<[\"parent_attributed\", \"env_correlated\", \"self_reported\", \"unavailable\"]>"
+            ],
+            "REVIEW_FINDING_DESCRIPTION_MAX_LENGTH": ["const REVIEW_FINDING_DESCRIPTION_MAX_LENGTH = 1000"],
+            "ROLE_NAME_PATTERN": ["const ROLE_NAME_PATTERN: RegExp"],
+            "ReadDiagnostics": [
+              "type ReadDiagnostics = { total: number; ok: number; unknownVersion: number; invalid: number; };"
+            ],
+            "ReadPage": [
+              "type ReadPage = { records: ReadRecord[]; /** The cursor to pass for the next page, or `null` when this page reached the end. */ nextCursor: number | null; diagnostics: ReadDiagnostics; };"
+            ],
+            "ReadRecord": [
+              "type ReadRecord = { /** Full `LogEventSchema` validation passed for a known schema version. */ status: 'ok'; identity: RecordIdentity; runId: string; seq: number; schema: number; /** Trust provenance for a `schema: 2` or `3` line; `null` for a `schema: 1` line, which has no such field. */ provenance: Provenance | null; /** The re-validated event. */ event: LogEvent; /** The event re-serialized after re-applying `redact()` — what a transport (the flush) posts, never the raw file bytes. */ postLine: string; } | { /** The line's `meta.schema` is a version this build does not know — kept for diagnosis (O3), never dropped, never posted. */ status: 'unknown_version'; identity: RecordIdentity | null; schema: number | null; raw: string; reason: string; } | { /** Not JSON, or a KNOWN schema version that failed full validation (including an invalid `provenance`) — a corrupt line. */ status: 'invalid'; identity: RecordIdentity | null; raw: string; reason: string; };"
+            ],
+            "RecordIdentity": ["type RecordIdentity = string;"],
+            "ReservedName": ["type ReservedName = { name: string; field: Field; };"],
+            "ReviewFinding": ["type ReviewFinding = z.infer<typeof ReviewFindingSchema>;"],
+            "ReviewerVerdict": ["type ReviewerVerdict = z.infer<typeof ReviewerVerdictSchema>;"],
+            "Role": ["type Role = z.infer<typeof RoleSchema>;"],
+            "RoleAttemptEvent": ["type RoleAttemptEvent = z.infer<typeof RoleAttemptEventSchema>;"],
+            "RoleAttemptEventSchema": ["sha256:e149a307781d3f4e0a0d8e95e02d4f9da914d73585b1c8d05971b8b55da27bbb"],
+            "RoleAttemptOutcome": ["type RoleAttemptOutcome = z.infer<typeof RoleAttemptOutcomeSchema>;"],
+            "RoleAttemptOutcomeSchema": [
+              "const RoleAttemptOutcomeSchema: z.ZodEnum<[\"completed\", \"incomplete\", \"infrastructure_failed\", \"cancelled\", \"timed_out\", \"capability_refused\"]>"
+            ],
+            "RoleSchema": ["const RoleSchema: z.ZodString"],
+            "Subject": ["type Subject = z.infer<typeof SubjectSchema>;"],
+            "UNRECORDABLE_FIELD_NAME": ["const UNRECORDABLE_FIELD_NAME = \"<unrecordable>\""],
+            "UsageEvent": ["type UsageEvent = z.infer<typeof UsageEventSchema>;"],
+            "UsageEventSchema": ["sha256:ae20b448d12d90d52fe3ca6f81205286d31c5a3255da6e5c33c4c5313629c828"],
+            "UsageUnits": ["type UsageUnits = z.infer<typeof UsageUnitsSchema>;"],
+            "Work": ["type Work = z.infer<typeof WorkSchema>;"],
+            "WorkSchema": [
+              "const WorkSchema: z.ZodObject<{ ref: z.ZodNullable<z.ZodString>; repo: z.ZodNullable<z.ZodString>; change: z.ZodNullable<z.ZodString>; revision: z.ZodNullable<z.ZodString>; }, \"strict\", z.ZodTypeAny, { repo: string | null; ref: string | null; change: string | null; revision: string | null; }, { repo: string | null; ref: string | null; change: string | null; revision: string | null; }>"
+            ],
+            "checkCustomEvent": [
+              "function checkCustomEvent(declarations: CustomEventDeclarations, name: string, fields: Readonly<Record<string, unknown>>): CustomEventCheck;"
+            ],
+            "checkReservedNames": [
+              "function checkReservedNames(names: readonly ReservedName[]): ContractFailure | null;"
+            ],
+            "classifyStoredLine": ["function classifyStoredLine(raw: string, home: string): ReadRecord;"],
+            "createFixtureStore": ["function createFixtureStore(options?: FixtureStoreOptions): LogStore;"],
+            "processAndRunnerOf": [
+              "function processAndRunnerOf(meta: z.infer<typeof HeaderMetaSchema>): Pick<HeaderMetaV4, 'process' | 'runner'>;"
+            ],
+            "readPageFrom": [
+              "function readPageFrom(rawLines: readonly string[], cursor: number | null, limit: number, home: string): ReadPage;"
+            ],
+            "recordIdentity": ["function recordIdentity(obj: unknown): RecordIdentity | null;"],
+            "redact": ["function redact<T>(value: T, home: string): T;"],
+            "reservedNamesOf": ["function reservedNamesOf(document: unknown): ReservedName[];"],
+            "traceIdFor": ["function traceIdFor(runId: string): string;"]
+          }
+        },
         "./package.json": {
           "symbols": [],
           "runtimeExports": [
@@ -1100,6 +1416,8 @@
         "dist/bin/follow.js",
         "dist/bin/vinaya-log.d.ts",
         "dist/bin/vinaya-log.js",
+        "dist/contract-entry.d.ts",
+        "dist/contract-entry.js",
         "dist/contract/catalogue.d.ts",
         "dist/contract/catalogue.js",
         "dist/contract/check.d.ts",
@@ -1183,6 +1501,7 @@
         "src/bin/commands.ts",
         "src/bin/follow.ts",
         "src/bin/vinaya-log.ts",
+        "src/contract-entry.ts",
         "src/contract/catalogue.ts",
         "src/contract/check.ts",
         "src/contract/convert-live.ts",

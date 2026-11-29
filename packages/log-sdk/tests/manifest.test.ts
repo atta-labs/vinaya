@@ -42,6 +42,32 @@ test('uses built entry points for Node and keeps source exports for Bun', () => 
 // cannot load the root entry, whose writer and sender need Node modules a Worker runtime does not provide.
 const contractSource = './src/contract-entry.ts'
 const IMPORT_OR_EXPORT_FROM = /^\s*(?:import|export)\s+(type\s+)?[^'"]*?from\s+['"]([^'"]+)['"]/gm
+// The forms that load a module without a `from` clause: a side-effect import, a dynamic import and a `require` call.
+const LOAD_WITHOUT_FROM =
+  /^\s*import\s*['"]([^'"]+)['"]|\bimport\s*\(\s*['"`]([^'"`]+)['"`]|\brequire\s*\(\s*['"`]([^'"`]+)['"`]/gm
+
+/** Every module a source file loads at run time: `from` clauses that are not type-only, and the forms without one. */
+function runtimeSpecifiers(text: string): string[] {
+  const specifiers: string[] = []
+  for (const match of text.matchAll(IMPORT_OR_EXPORT_FROM)) if (!match[1]) specifiers.push(match[2] as string)
+  for (const match of text.matchAll(LOAD_WITHOUT_FROM)) specifiers.push((match[1] ?? match[2] ?? match[3]) as string)
+  return specifiers
+}
+
+test('the run-time import scan names every form that loads a module and skips type-only imports', () => {
+  expect(
+    runtimeSpecifiers(
+      [
+        "import { z } from 'zod'",
+        "import type { OtelRecord } from '../reader/records.js'",
+        "export { traceIdFor } from './ids.js'",
+        "import 'node:fs'",
+        "const os = await import('node:os')",
+        "const path = require('node:path')"
+      ].join('\n')
+    ).sort()
+  ).toEqual(['./ids.js', 'node:fs', 'node:os', 'node:path', 'zod'])
+})
 
 test('declares a contract entry in the root entry shape, with a workerd condition naming its source', () => {
   expect(Object.keys(manifest.exports)).toEqual(['.', './contract', './package.json'])
@@ -79,9 +105,7 @@ test('the contract entry loads no Node module a Worker runtime lacks: node:crypt
     const file = pending.pop() as URL
     if (seen.has(file.href)) continue
     seen.add(file.href)
-    for (const match of readFileSync(file, 'utf8').matchAll(IMPORT_OR_EXPORT_FROM)) {
-      if (match[1]) continue
-      const specifier = match[2] as string
+    for (const specifier of runtimeSpecifiers(readFileSync(file, 'utf8'))) {
       if (specifier.startsWith('.')) pending.push(new URL(specifier.replace(/\.js$/, '.ts'), file))
       else external.add(specifier)
     }
