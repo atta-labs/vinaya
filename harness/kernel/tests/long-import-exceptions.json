@@ -1,25 +1,5 @@
 [
   {
-    "file": "apps/log-server/src/log-sdk-contract.ts",
-    "specifier": "../../../packages/log-sdk/src/contract/custom.js",
-    "reason": "The Worker's bundle and test pool resolve the Log SDK contract files by this relative path, so it names a package file with no alias."
-  },
-  {
-    "file": "apps/log-server/src/log-sdk-contract.ts",
-    "specifier": "../../../packages/log-sdk/src/contract/redact.js",
-    "reason": "The Worker's bundle and test pool resolve the Log SDK contract files by this relative path, so it names a package file with no alias."
-  },
-  {
-    "file": "apps/log-server/src/log-sdk-contract.ts",
-    "specifier": "../../../packages/log-sdk/src/contract/schema.js",
-    "reason": "The Worker's bundle and test pool resolve the Log SDK contract files by this relative path, so it names a package file with no alias."
-  },
-  {
-    "file": "apps/log-server/src/log-sdk-contract.ts",
-    "specifier": "../../../packages/log-sdk/src/contract/store.js",
-    "reason": "The Worker's bundle and test pool resolve the Log SDK contract files by this relative path, so it names a package file with no alias."
-  },
-  {
     "file": "apps/vinaya-portal/src/app/(site)/docs/(guide)/[group]/[[...slug]]/page.tsx",
     "specifier": "../../../_components/MarkdownDoc",
     "reason": "The target is a sibling folder of the same app; no alias covers the portal app."
