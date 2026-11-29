@@ -22,6 +22,9 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { classifyDocumentationSource, parseIssueDocumentation } from '@attalabs/harness/issue-documentation'
+import { documentationSourceId } from '@harness/kernel/tools/fetch-documentation'
+import { normalizeSourceIdentity } from '../../../loops/dev-review/standalone/dev-review-loop/turn-result'
 import { readGeneratedArtifactSources } from '../generated-artifacts'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -67,7 +70,7 @@ import {
   checkNewLoopFilesCoverInvariantMap,
   checkDocumentationReadable,
   checkDocumentationPathsExist,
-  checkDocumentationSourcesDeliverable,
+  type IssueSectionResult,
   isNonPublicHost,
   type DocumentationProbe,
   type PinnedFileImporters,
@@ -212,6 +215,33 @@ export type BodyResult = {
  * string, not two independent reads of the same path (empty for a stream on
  * the second read). Returns null when no body flag is present.
  */
+/**
+ * A run delivers one source per Documentation line, under the id
+ * `prepareSources` gives it, and accepts a completed result only when each
+ * cited source equals a delivered id after `normalizeSourceIdentity`. A line
+ * whose source text, so normalized, differs from the normalized id the run
+ * would deliver for it (two paths, a path and a symbol) can never be cited,
+ * so it is refused here with the run's own functions. Passes the `None`
+ * sentinel, a section that does not parse, and a source no run can locate
+ * (reported elsewhere).
+ */
+export function checkDocumentationSourcesDeliverable(body: string): IssueSectionResult {
+  const documentation = parseIssueDocumentation(body)
+  if (!documentation.ok || documentation.value.kind === 'none') return { status: 'pass', errors: [] }
+  const errors: string[] = []
+  for (const { source } of documentation.value.sources) {
+    const locator = classifyDocumentationSource(source)
+    if (locator.kind === 'unresolvable') continue
+    const deliveredId = locator.kind === 'repository' ? locator.path : documentationSourceId(source)
+    if (normalizeSourceIdentity(source) !== normalizeSourceIdentity(deliveredId)) {
+      errors.push(
+        `issue-validation Documentation/one-source: "${source}" is not one source — a run delivers \`${deliveredId}\` for it, and the Developer must cite the source text exactly, so the two can never match. Give each source its own line, and put a symbol name after the dash.`
+      )
+    }
+  }
+  return { status: errors.length > 0 ? 'fail' : 'pass', errors }
+}
+
 export function locateBody(args: string[]): BodyResult | null {
   for (let i = 0; i < args.length; i++) {
     const a = args[i] as string

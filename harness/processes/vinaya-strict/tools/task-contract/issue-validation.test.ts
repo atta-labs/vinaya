@@ -8,7 +8,11 @@ import { projectsFromBody } from './forge/list-tasks'
 import { COMMENT_MARKER_PREFIX, REGION_PREFIX } from '../legacy-markers'
 import { escapeForPattern } from '../legacy-paths'
 import { describe, expect, it } from 'vitest'
-import { frozenSectionChangeOutcome, objectivesVersionMarkerPrefixes } from './forge/forge-write'
+import {
+  checkDocumentationSourcesDeliverable,
+  frozenSectionChangeOutcome,
+  objectivesVersionMarkerPrefixes
+} from './forge/forge-write'
 import { objectivesOf, objectivesVersion } from './objectives'
 import { fenceShapes } from '../../tests/fixtures/fence-shapes'
 import {
@@ -36,7 +40,6 @@ import {
   checkGeneratedArtifactsCovered,
   checkNewLoopFilesCoverInvariantMap,
   checkDocumentationPathsExist,
-  checkDocumentationSourcesDeliverable,
   checkDocumentationReadable,
   isNonPublicHost,
   type CommandReferenceFacts,
