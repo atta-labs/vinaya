@@ -143,3 +143,34 @@ describe('a stopped driver ends the processes its own tools started', () => {
     expect(missing.stderr).toContain('harness-no-such-command')
   })
 })
+
+describe("a command ended by a signal returns that signal's own status", () => {
+  const cases: Array<[string, number]> = [
+    ['HUP', 129],
+    ['INT', 130],
+    ['ABRT', 134],
+    ['TERM', 143],
+    ['KILL', 137]
+  ]
+  for (const [signal, status] of cases) {
+    it(`returns ${status} for a command that sends itself SIG${signal}`, () => {
+      const started = Date.now()
+      const result = guardedSpawnSync('sh', ['-c', `kill -${signal} $$`], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        guardPollMs: 50,
+        guardGraceMs: 200
+      })
+      expect(result.status).toBe(status)
+      expect(Date.now() - started).toBeLessThan(5_000)
+    })
+  }
+
+  it('returns the exit code of a command that exits by itself', () => {
+    const result = guardedSpawnSync('sh', ['-c', 'exit 42'], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      guardPollMs: 50,
+      guardGraceMs: 200
+    })
+    expect(result.status).toBe(42)
+  })
+})
