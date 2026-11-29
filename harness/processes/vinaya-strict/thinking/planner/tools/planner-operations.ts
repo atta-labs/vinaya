@@ -49,6 +49,7 @@ import {
   ForgeArgError,
   captureRefusal,
   countMarkerComments,
+  documentationEditMarkerPrefixes,
   ensureTrancheLabelExistsOutcome,
   extractLabels,
   extractTitle,
@@ -69,7 +70,9 @@ import {
   validateTaskIssueOutcome
 } from '@harness/workflow/tools/task-contract/forge/forge-write'
 import type { CheckError } from '@harness/kernel/gates/checks/contract'
+import { topLevelSectionText } from '@attalabs/harness/issue-documentation'
 import {
+  frozenSectionsChanged,
   isTaskIssueBodyShaped,
   isTaskIssueLabelSet,
   parseIssueParts,
@@ -391,12 +394,21 @@ const NEXT_HEADING_RE = /^##[ \t]/m
  * copied verbatim, never re-derived.
  */
 export function spliceObjectivesSection(body: string, renderedSection: string): string {
-  const heading = HEADING_RE.exec(body)
-  if (!heading) {
+  if (!HEADING_RE.test(body)) {
     throw new Error(
       'spliceObjectivesSection: no `## Objectives` heading — caller must validate with objectivesOf first.'
     )
   }
+  return spliceSection(body, 'Objectives', renderedSection)
+}
+
+/**
+ * Replaces the `## <headingName>` section (heading through the next `##`
+ * heading, or end of body) with `renderedSection`, copying every other byte of
+ * `body` verbatim. The caller has checked the heading exists.
+ */
+function spliceSection(body: string, headingName: string, renderedSection: string): string {
+  const heading = new RegExp(`^##[ \\t]*${headingName}[ \\t]*$`, 'im').exec(body) as RegExpExecArray
   const before = body.slice(0, heading.index)
   const afterHeadingStart = heading.index + heading[0].length
   const afterHeading = body.slice(afterHeadingStart)
@@ -725,12 +737,19 @@ export const realObjectivesDeps: ObjectivesDeps = {
 }
 
 /**
- * Writes `body` back to the Issue after a later step of the objectives edit
- * failed. A restore that itself fails throws one error naming both failures,
- * so the caller learns the Issue and its frozen brief now disagree.
+ * Writes `body` back to the Issue after a later step of a frozen section's
+ * change failed. A restore that itself fails throws one error naming both
+ * failures, so the caller learns the Issue and its frozen brief now disagree
+ * on `sectionNoun`.
  */
-function restoreIssueBody(forge: PlannerForge, issueRef: string, body: string, cause: unknown): void {
-  const dir = mkdtempSync(join(tmpdir(), 'vinaya-objectives-restore-'))
+function restoreIssueBody(
+  forge: PlannerForge,
+  issueRef: string,
+  body: string,
+  cause: unknown,
+  sectionNoun: string
+): void {
+  const dir = mkdtempSync(join(tmpdir(), 'vinaya-frozen-section-restore-'))
   const tmp = join(dir, 'body.md')
   writeFileSync(tmp, body, 'utf8')
   try {
@@ -739,7 +758,7 @@ function restoreIssueBody(forge: PlannerForge, issueRef: string, body: string, c
     if (!written.ok) {
       const why = cause instanceof Error ? cause.message : String(cause)
       throw new Error(
-        `${why}\nRestoring Issue ${issueRef}'s previous body also failed (${written.errors.map((e) => e.message).join('; ')}): the Issue now holds the new objectives and its frozen brief the old ones.`
+        `${why}\nRestoring Issue ${issueRef}'s previous body also failed (${written.errors.map((e) => e.message).join('; ')}): the Issue now holds the new ${sectionNoun} and its frozen brief the previous ${sectionNoun}.`
       )
     }
   } finally {
@@ -802,20 +821,88 @@ async function editObjectivesOrRefuse(args: string[], io: PlannerIo, deps: Objec
     finalBody = removePartLinesCitingOnly(finalBody, op.id)
   }
 
-  const dir = mkdtempSync(join(tmpdir(), 'vinaya-objectives-edit-'))
+  const newVersion = objectivesVersion(updated)
+  const k =
+    countMarkerComments(
+      comments.map((c) => c.body),
+      MARKER_PREFIXES
+    ) + 1
+  const written = await writeFrozenSection(
+    {
+      issueRef,
+      number,
+      title,
+      labels,
+      previousBody: body,
+      newBody: finalBody,
+      reason,
+      frozen: resolveNewestFrozenBrief(comments, allowlist),
+      retryCommand: RETRY,
+      sectionNoun: 'objectives',
+      recordMarker: `${MARKER_PREFIX}${k} -->`,
+      recordBody: [
+        'Previous:',
+        formatList(previous),
+        '',
+        'Now:',
+        formatList(updated),
+        '',
+        `Reason: ${reason}`,
+        `Version: ${newVersion}`
+      ].join('\n')
+    },
+    io,
+    deps
+  )
+  if (!written.ok) return written
+
+  return { ok: true, version: newVersion, url: written.url, supersedeUrl: written.supersedeUrl }
+}
+
+/** One frozen section's change, as the shared write path takes it. */
+type FrozenSectionWrite = {
+  issueRef: string
+  number: number
+  title: string
+  labels: string[]
+  /** The Issue body as read, put back when the superseding brief cannot be posted. */
+  previousBody: string
+  newBody: string
+  /** One line: it becomes the superseding brief's reason line. */
+  reason: string
+  /** The newest frozen brief, or `null` when the brief is not frozen yet — only a frozen brief is superseded. */
+  frozen: FrozenBriefCandidate | null
+  retryCommand: string
+  /** What a failed restore says the Issue and its frozen brief now disagree on. */
+  sectionNoun: string
+  recordMarker: string
+  recordBody: string
+}
+
+/**
+ * The write every Principal-only change of a frozen section shares: writes the
+ * new body through the whole Issue write gate with the frozen-section check
+ * skipped (the caller is the sanctioned path that check names), supersedes the
+ * frozen brief so it is rendered again from the written Issue, puts the
+ * previous body back when that supersede fails, and only then posts the record
+ * comment — so a failure before the record leaves no record behind.
+ */
+async function writeFrozenSection(
+  w: FrozenSectionWrite,
+  io: PlannerIo,
+  deps: ObjectivesDeps
+): Promise<{ ok: true; url: string; supersedeUrl: string | null } | { ok: false; findings: CheckError[] }> {
+  const dir = mkdtempSync(join(tmpdir(), 'vinaya-frozen-section-edit-'))
   const tmp = join(dir, 'body.md')
-  writeFileSync(tmp, finalBody, 'utf8')
+  writeFileSync(tmp, w.newBody, 'utf8')
   try {
     const ghArgs = ['--body-file', tmp]
-    // This command IS the sanctioned Objectives-change path the frozen-section
-    // gate names as its escape hatch: it rewrites `## Parts` in the same edit
-    // and posts its own superseding brief below.
     const written = await editLocated(
       {
-        issueRef,
+        issueRef: w.issueRef,
         ghArgs,
         bodyResult: locateBody(ghArgs),
-        retryCommand: RETRY,
+        retryCommand: w.retryCommand,
         skipFrozenSectionsCheck: true
       },
       io,
@@ -829,52 +916,183 @@ async function editObjectivesOrRefuse(args: string[], io: PlannerIo, deps: Objec
     rmSync(dir, { recursive: true, force: true })
   }
 
-  const newVersion = objectivesVersion(updated)
-
-  // If this task's brief is already frozen, the edit above just moved the
-  // Issue and the frozen brief out of agreement. Resolve and post the
-  // superseding brief BEFORE this edit's own audit comment below, so a
-  // failure here leaves no objectives comment behind at all. A
-  // tranche-labeled Issue supersedes through the tranche path; a backlog
-  // Issue (no tranche identity) through the `--issue` path.
+  // The write above moved the Issue and its frozen brief out of agreement.
+  // The superseding brief is posted BEFORE the record comment, so a failure
+  // here leaves no record behind at all. A tranche-labeled Issue supersedes
+  // through the tranche path; a backlog Issue (no tranche identity) through
+  // the Issue path.
   let supersedeUrl: string | null = null
-  const frozen = resolveNewestFrozenBrief(comments, allowlist)
-  if (frozen !== null) {
-    const taskRef = resolveTaskIssueRef(title, labels)
+  if (w.frozen !== null) {
+    const taskRef = resolveTaskIssueRef(w.title, w.labels)
+    const supersede = { reason: w.reason }
     try {
       const result = await deps.supersede(
         taskRef !== null
-          ? { tranche: taskRef.trancheSlug, n: Number.parseInt(taskRef.taskId, 10), supersede: { reason } }
-          : { issue: number, supersede: { reason } }
+          ? { tranche: taskRef.trancheSlug, n: Number.parseInt(taskRef.taskId, 10), supersede }
+          : { issue: w.number, supersede }
       )
       supersedeUrl = result.commentUrl
     } catch (err) {
       // The superseding brief could not be posted: put the Issue body back, so
-      // the Issue and its frozen brief keep the same objectives.
-      restoreIssueBody(deps.forge, issueRef, body, err)
+      // the Issue and its frozen brief keep agreeing.
+      restoreIssueBody(deps.forge, w.issueRef, w.previousBody, err, w.sectionNoun)
       throw err
     }
+  }
+
+  const url = deps.postComment('issue', w.issueRef, w.recordMarker, w.recordBody)
+  return { ok: true, url, supersedeUrl }
+}
+
+// --- Documentation correction ------------------------------------------------
+
+const RETRY_DOCUMENTATION = 'task_documentation_edit'
+/** The Documentation record marker's opening, in every spelling, the current one first. */
+const DOCUMENTATION_MARKER_PREFIXES = documentationEditMarkerPrefixes()
+const DOCUMENTATION_MARKER_PREFIX = DOCUMENTATION_MARKER_PREFIXES[0] as string
+
+const DOCUMENTATION_HEADING_LINE_RE = /^##[ \t]*Documentation[ \t]*$/i
+
+/** The Issue, the whole new Documentation section (its heading optional) and the one-line reason. */
+export type DocumentationEditInput = { issue: number; documentation: string; reason: string }
+
+export type DocumentationOutcome =
+  | { ok: true; briefUrl: string; recordUrl: string }
+  | { ok: false; findings: CheckError[] }
+
+/**
+ * Replaces the `## Documentation` section of a task Issue whose brief is
+ * frozen. Principal-only. The new body passes the whole Issue write gate, every
+ * other frozen section stays as it was, the frozen brief is superseded with
+ * `reason`, and a marked record holds the previous lines, the new ones and the
+ * reason. A refusal anywhere beneath comes back as findings with nothing
+ * written.
+ */
+export async function editDocumentation(
+  input: DocumentationEditInput,
+  io: PlannerIo = {},
+  deps: ObjectivesDeps = realObjectivesDeps
+): Promise<DocumentationOutcome> {
+  const r = await captureRefusal(() => editDocumentationOrRefuse(input, io, deps))
+  return r.ok ? r.value : { ok: false, findings: r.errors }
+}
+
+/** The section's lines below its heading, trimmed at both ends; a leading `## Documentation` heading is dropped. */
+function documentationLines(section: string): string {
+  const lines = section.replace(/\r\n/g, '\n').trim().split('\n')
+  if (DOCUMENTATION_HEADING_LINE_RE.test((lines[0] ?? '').trim())) lines.shift()
+  return lines.join('\n').trim()
+}
+
+function refuseDocumentationArgs(message: string, recovery: string): never {
+  refuse([makeCheckError('forge-args', message, `${recovery} Then re-run \`${RETRY_DOCUMENTATION}\`.`)])
+}
+
+async function editDocumentationOrRefuse(
+  input: DocumentationEditInput,
+  io: PlannerIo,
+  deps: ObjectivesDeps
+): Promise<DocumentationOutcome> {
+  const { reason } = input
+  if (reason.trim().length === 0) {
+    refuseDocumentationArgs(
+      '`task_documentation_edit` requires a non-empty `reason`.',
+      'Give a one-line reason for the correction.'
+    )
+  }
+  if (/[\r\n]/.test(reason)) {
+    refuseDocumentationArgs(
+      "`reason` must be a single line — it becomes one line of the superseding brief's header, and a newline in it would corrupt every reader's header-line count for that version.",
+      'Remove the newline from the reason.'
+    )
+  }
+  const lines = documentationLines(input.documentation)
+  if (lines.length === 0) {
+    refuseDocumentationArgs(
+      '`task_documentation_edit` requires the new `## Documentation` section: its source lines, or the `None` sentinel.',
+      'Give the whole new section.'
+    )
+  }
+  if (lines.split('\n').some((l) => /^##[ \t]/.test(l))) {
+    refuseDocumentationArgs(
+      'The new `## Documentation` section holds a `##` heading of its own, which would change another section of the Issue.',
+      'Give the Documentation lines only.'
+    )
+  }
+
+  deps.requirePrincipal(RETRY_DOCUMENTATION)
+
+  const issueRef = String(input.issue)
+  const { number, body, title, labels, comments } = deps.fetchIssue(issueRef)
+  const allowlist = deps.resolvePrincipals('principal-only', RETRY_DOCUMENTATION)
+  const frozen = resolveNewestFrozenBrief(comments, allowlist)
+  if (frozen === null) {
+    refuse([
+      makeCheckError(
+        'documentation-not-frozen',
+        `Issue ${issueRef} has no frozen brief, so its \`## Documentation\` section is not locked.`,
+        'Change the section with `task_issue_edit`, which edits any section before the brief is frozen.'
+      )
+    ])
+  }
+  const previousSection = topLevelSectionText(body, 'Documentation')
+  if (previousSection === null) {
+    refuse([
+      makeCheckError(
+        'documentation-parse',
+        `Issue ${issueRef} has no \`## Documentation\` section to correct.`,
+        'Escalate to the Principal: a frozen task Issue without a Documentation section cannot be corrected here.'
+      )
+    ])
+  }
+  const previous = documentationLines(previousSection)
+  if (previous === lines) {
+    refuseDocumentationArgs(
+      `The new \`## Documentation\` section of Issue ${issueRef} is the one it already holds.`,
+      'Give the corrected section.'
+    )
+  }
+
+  const newBody = spliceSection(body, 'Documentation', `## Documentation\n\n${lines}`)
+  // The frozen-section check is skipped for the write below, and that skip
+  // covers every frozen section: refuse here unless the Documentation section
+  // is the only one that moved.
+  const others = frozenSectionsChanged(body, newBody).filter((s) => s !== 'Documentation')
+  if (others.length > 0) {
+    refuse([
+      makeCheckError(
+        'issue-frozen-brief',
+        `Correcting the \`## Documentation\` section of Issue ${issueRef} would also change ${others.map((s) => `\`## ${s}\``).join(', ')}, which stays locked once frozen.`,
+        `Give the Documentation lines only, then re-run \`${RETRY_DOCUMENTATION}\`.`
+      )
+    ])
   }
 
   const k =
     countMarkerComments(
       comments.map((c) => c.body),
-      MARKER_PREFIXES
+      DOCUMENTATION_MARKER_PREFIXES
     ) + 1
-  const marker = `${MARKER_PREFIX}${k} -->`
-  const commentBody = [
-    'Previous:',
-    formatList(previous),
-    '',
-    'Now:',
-    formatList(updated),
-    '',
-    `Reason: ${reason}`,
-    `Version: ${newVersion}`
-  ].join('\n')
-  const url = deps.postComment('issue', issueRef, marker, commentBody)
-
-  return { ok: true, version: newVersion, url, supersedeUrl }
+  const written = await writeFrozenSection(
+    {
+      issueRef,
+      number,
+      title,
+      labels,
+      previousBody: body,
+      newBody,
+      reason,
+      frozen,
+      retryCommand: RETRY_DOCUMENTATION,
+      sectionNoun: 'Documentation section',
+      recordMarker: `${DOCUMENTATION_MARKER_PREFIX}${k} -->`,
+      recordBody: ['Previous:', previous, '', 'Now:', lines, '', `Reason: ${reason}`].join('\n')
+    },
+    io,
+    deps
+  )
+  if (!written.ok) return written
+  return { ok: true, briefUrl: written.supersedeUrl as string, recordUrl: written.url }
 }
 
 // --- the plan draft --------------------------------------------------------------

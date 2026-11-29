@@ -40,6 +40,10 @@ function stubOps(
       calls.push({ op: 'objectives', arg: args })
       return { ok: true, version: 'v2', url: 'https://example.test/issues/9#c', supersedeUrl: null }
     },
+    editDocumentation: async (input) => {
+      calls.push({ op: 'documentation', arg: input })
+      return { ok: true, briefUrl: 'https://example.test/issues/9#brief', recordUrl: 'https://example.test/issues/9#r' }
+    },
     printIssueSurface: (args) => {
       calls.push({ op: 'surface', arg: args, body: bodyOf(args) })
       return { ok: true, set: { forced: [] } as never, json: false, text: 'surface text' }
@@ -402,6 +406,14 @@ describe('the Planner tool entries', () => {
     }
   })
 
+  it('list the Documentation correction with a description and its schemas', () => {
+    const entry = PLANNER_TOOL_ENTRIES.find((e) => e.name === 'task_documentation_edit')
+    expect(entry?.description).toContain('Principal only')
+    expect(entry?.description).toContain('`## Documentation`')
+    expect(entry?.inputSchema.required).toEqual(['issue', 'documentation', 'reason'])
+    expect(entry?.outputSchema?.required).toEqual(['briefUrl', 'recordUrl'])
+  })
+
   it('describe the Issue writers without a retired command word', () => {
     for (const name of ['task_issue_create', 'task_issue_edit']) {
       const description = PLANNER_TOOL_ENTRIES.find((e) => e.name === name)?.description ?? ''
@@ -458,6 +470,37 @@ describe('success returns the library’s outcome', () => {
     expect(ops.calls[0]?.arg).toEqual(['9', '--replace', 'O2', 'S', '--reason', 'why'])
     await call(ops, 'task_objectives_edit', { op: 'add', issue: 9, sentence: 'S', reason: 'why', part: 'P' })
     expect(ops.calls[1]?.arg).toEqual(['9', '--add', 'S', '--part', 'P', '--reason', 'why'])
+  })
+  it('task_documentation_edit passes the Issue, the section and the reason, and returns both comments', async () => {
+    const ops = stubOps()
+    const r = await call(ops, 'task_documentation_edit', {
+      issue: 9,
+      documentation: '- `a/one.md` — what it governs (O1)',
+      reason: 'the source moved'
+    })
+    expect(r).toEqual({
+      ok: true,
+      result: { briefUrl: 'https://example.test/issues/9#brief', recordUrl: 'https://example.test/issues/9#r' }
+    })
+    expect(ops.calls).toEqual([
+      {
+        op: 'documentation',
+        arg: { issue: 9, documentation: '- `a/one.md` — what it governs (O1)', reason: 'the source moved' }
+      }
+    ])
+  })
+  it('task_documentation_edit refuses an input with no reason before the operation runs', async () => {
+    const ops = stubOps()
+    const r = await call(ops, 'task_documentation_edit', { issue: 9, documentation: 'None' })
+    expect(refusalFindings(r)[0]?.check).toBe('tool-input')
+    expect(ops.calls).toEqual([])
+  })
+  it('task_documentation_edit returns the operation’s refusal with every finding', async () => {
+    const ops = stubOps({
+      editDocumentation: async () => ({ ok: false, findings: [finding('first-check'), finding('second-check')] })
+    })
+    const r = await call(ops, 'task_documentation_edit', { issue: 9, documentation: 'None', reason: 'r' })
+    expect(refusalFindings(r).map((f) => f.check)).toEqual(['first-check', 'second-check'])
   })
   it('brief_render returns the rendered text', async () => {
     const ops = stubOps()

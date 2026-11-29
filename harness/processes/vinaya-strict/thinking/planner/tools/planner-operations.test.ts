@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   captureRefusal,
+  checkDocumentationSourcesDeliverable,
+  documentationEditMarkerPrefixes,
   makeCheckError,
   objectivesVersionMarkerPrefixes,
   refuse
@@ -12,6 +14,7 @@ import {
   type ObjectivesDeps,
   type PlannerForge,
   createIssue,
+  editDocumentation,
   editIssue,
   editObjectives,
   printIssueSurface,
@@ -364,6 +367,219 @@ describe('editObjectives with a stubbed forge', () => {
     const out = await editObjectives(addArgs, {}, deps)
     expect(out.ok).toBe(false)
     if (!out.ok) expect(out.findings[0]?.check).toBe('forge-comment')
+  })
+})
+
+describe('editDocumentation with a stubbed forge', () => {
+  const surface = ['## Surface', '', 'in: apps/cli/src/lib', 'out: apps/cli/src/commands'].join('\n')
+  const issueBody = [
+    '## Objectives',
+    '',
+    'O1. First thing.',
+    '',
+    surface,
+    '',
+    '## Parts',
+    '',
+    'Part 1 (O1) — does it',
+    '',
+    '## Documentation',
+    '',
+    '- `a/old.md` — what it governs (O1)',
+    '',
+    '## Test plan',
+    '',
+    'unit-tests-only',
+    ''
+  ].join('\n')
+  const newSection = '- `a/new.md` — what it governs (O1)'
+  const frozenComment = { body: '<!-- vinaya:brief:v1 -->\nBrief hash: abc\nold brief', url: 'u', author: 'someone' }
+
+  /**
+   * A frozen task Issue, a forge that records each body it writes and each
+   * body the gate is run on, and a gate that refuses a Documentation line a
+   * run could not match, with the write gate's own one-source rule.
+   */
+  function documentationDeps(over: Partial<ObjectivesDeps> & { failRestore?: boolean; comments?: unknown[] } = {}) {
+    const bodies: string[] = []
+    const gated: string[] = []
+    const supersedes: unknown[] = []
+    const posted: { marker: string; body: string }[] = []
+    const forge = stubForge({
+      validate: async (body) => {
+        gated.push(body as string)
+        const r = checkDocumentationSourcesDeliverable(body as string)
+        return {
+          errors: r.errors.map((m) => makeCheckError('issue-content', m, 'fix it')),
+          blocking: r.status === 'fail',
+          renderSkipped: null
+        }
+      },
+      ghWrite: (_cmd, args) => {
+        bodies.push(readFileSync(args[args.indexOf('--body-file') + 1] as string, 'utf8'))
+        if (over.failRestore && bodies.length > 1)
+          return { ok: false as const, errors: [finding('forge-write')], cause: undefined }
+        return { ok: true as const, url: 'https://example.test/issues/7' }
+      }
+    })
+    const deps: ObjectivesDeps = {
+      forge,
+      requirePrincipal: () => {},
+      resolvePrincipals: () => ['someone'],
+      fetchIssue: () => ({
+        number: 7,
+        body: issueBody,
+        title: '[demo] 1 — A task',
+        labels: ['vinaya/tranche:demo'],
+        comments: (over.comments ?? [frozenComment]) as never
+      }),
+      supersede: (async (input: unknown) => {
+        supersedes.push(input)
+        return { commentUrl: 'https://example.test/brief-v2' }
+      }) as never,
+      postComment: (_kind, _ref, marker, body) => {
+        posted.push({ marker, body })
+        return 'https://example.test/record'
+      },
+      ...over
+    }
+    return { deps, bodies, gated, supersedes, posted }
+  }
+
+  const input = (over: Partial<{ documentation: string; reason: string }> = {}) => ({
+    issue: 7,
+    documentation: newSection,
+    reason: 'the source moved',
+    ...over
+  })
+  const marker = `${documentationEditMarkerPrefixes()[0]}`
+
+  it('writes the given section through the gate, leaves every other section, supersedes and posts one record', async () => {
+    const { deps, bodies, gated, supersedes, posted } = documentationDeps()
+    const out = await editDocumentation(input(), {}, deps)
+    expect(out).toEqual({
+      ok: true,
+      briefUrl: 'https://example.test/brief-v2',
+      recordUrl: 'https://example.test/record'
+    })
+    expect(bodies).toEqual([issueBody.replace('- `a/old.md` — what it governs (O1)', newSection)])
+    expect(gated).toEqual(bodies)
+    expect(supersedes).toEqual([{ tranche: 'demo', n: 1, supersede: { reason: 'the source moved' } }])
+    expect(posted).toEqual([
+      {
+        marker: `${marker}1 -->`,
+        body: [
+          'Previous:',
+          '- `a/old.md` — what it governs (O1)',
+          '',
+          'Now:',
+          newSection,
+          '',
+          'Reason: the source moved'
+        ].join('\n')
+      }
+    ])
+    expect(marker).not.toBe(objectivesVersionMarkerPrefixes()[0])
+  })
+
+  it('accepts the section with its heading and numbers the record after an earlier one', async () => {
+    const earlier = { body: `${marker}1 -->\nPrevious:`, url: 'r1', author: 'someone' }
+    const { deps, bodies, posted } = documentationDeps({ comments: [frozenComment, earlier] })
+    const out = await editDocumentation(input({ documentation: `## Documentation\n\n${newSection}\n` }), {}, deps)
+    expect(out.ok).toBe(true)
+    expect(bodies[0]).toContain(`## Documentation\n\n${newSection}\n\n## Test plan`)
+    expect(posted[0]?.marker).toBe(`${marker}2 -->`)
+  })
+
+  it('checks the Principal before the Issue is read', async () => {
+    let fetched = false
+    const { deps, bodies, posted } = documentationDeps({
+      requirePrincipal: () => refuse([finding('principal-only')]),
+      fetchIssue: () => {
+        fetched = true
+        throw new Error('unreachable')
+      }
+    })
+    const out = await editDocumentation(input(), {}, deps)
+    expect(out.ok).toBe(false)
+    if (!out.ok) expect(out.findings[0]?.check).toBe('principal-only')
+    expect(fetched).toBe(false)
+    expect(bodies).toEqual([])
+    expect(posted).toEqual([])
+  })
+
+  it('refuses an Issue with no frozen brief and names the ordinary Issue edit', async () => {
+    const { deps, bodies, supersedes, posted } = documentationDeps({ comments: [] })
+    const out = await editDocumentation(input(), {}, deps)
+    expect(out.ok).toBe(false)
+    if (!out.ok) {
+      expect(out.findings[0]?.check).toBe('documentation-not-frozen')
+      expect(out.findings[0]?.agent_recovery_prompt).toContain('task_issue_edit')
+    }
+    expect([bodies, supersedes, posted]).toEqual([[], [], []])
+  })
+
+  it('refuses an empty reason and a reason on two lines', async () => {
+    for (const reason of ['  ', 'first line\nsecond line']) {
+      const { deps, bodies, supersedes, posted } = documentationDeps()
+      const out = await editDocumentation(input({ reason }), {}, deps)
+      expect(out.ok).toBe(false)
+      if (!out.ok) expect(out.findings[0]?.check).toBe('forge-args')
+      expect([bodies, supersedes, posted]).toEqual([[], [], []])
+    }
+  })
+
+  it('refuses a section the write gate refuses: a line with two code-spanned paths', async () => {
+    const { deps, bodies, gated, supersedes, posted } = documentationDeps()
+    const out = await editDocumentation(
+      input({ documentation: '- `a/one.md` and `a/two.md` — what they govern (O1)' }),
+      {},
+      deps
+    )
+    expect(out.ok).toBe(false)
+    if (!out.ok) expect(out.findings[0]?.message).toContain('own line')
+    expect(gated).toHaveLength(1)
+    expect([bodies, supersedes, posted]).toEqual([[], [], []])
+  })
+
+  it('refuses a section that would change another frozen section', async () => {
+    const { deps, bodies, posted } = documentationDeps()
+    const out = await editDocumentation(input({ documentation: `${newSection}\n## Surface\n\nin: x` }), {}, deps)
+    expect(out.ok).toBe(false)
+    expect([bodies, posted]).toEqual([[], []])
+  })
+
+  it('refuses a section that equals the one the Issue holds', async () => {
+    const { deps, bodies, posted } = documentationDeps()
+    const out = await editDocumentation(input({ documentation: '- `a/old.md` — what it governs (O1)' }), {}, deps)
+    expect(out.ok).toBe(false)
+    expect([bodies, posted]).toEqual([[], []])
+  })
+
+  it('puts the previous Issue body back and posts no record when the supersede fails', async () => {
+    const { deps, bodies, posted } = documentationDeps({
+      supersede: (async () => {
+        throw new Error('supersede refused')
+      }) as never
+    })
+    await expect(editDocumentation(input(), {}, deps)).rejects.toThrow('supersede refused')
+    expect(bodies).toHaveLength(2)
+    expect(bodies[0]).toContain(newSection)
+    expect(bodies[1]).toBe(issueBody)
+    expect(posted).toEqual([])
+  })
+
+  it('names both failures when the restore after a failed supersede also fails', async () => {
+    const { deps, posted } = documentationDeps({
+      failRestore: true,
+      supersede: (async () => {
+        throw new Error('supersede refused')
+      }) as never
+    })
+    await expect(editDocumentation(input(), {}, deps)).rejects.toThrow(
+      /supersede refused[\s\S]*Restoring Issue 7's previous body also failed[\s\S]*Documentation section/
+    )
+    expect(posted).toEqual([])
   })
 })
 
