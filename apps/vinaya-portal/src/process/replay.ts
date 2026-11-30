@@ -1,7 +1,7 @@
 import { clamp01 } from '@vinaya/ui'
 import { flows, linesFor } from './fixtures'
 import { execScript } from './fixtures/scripts'
-import type { Agent, ChatLine, FlowKey, GateState, LogEvent, Stage, Step, Task, Tone } from './types'
+import type { Agent, ChatLine, FlowKey, GateState, LogEvent, Step, Task, Tone } from './types'
 import { toneOfStage } from './types'
 
 /**
@@ -102,39 +102,4 @@ export function replay(flow: FlowKey, agent: Agent, cursor: Cursor): Replay {
     if (finished && step.after) log.push(...step.after)
   }
   return { log, gates, tasks }
-}
-
-const stageOrder: Stage[] = [
-  'upstream',
-  'architect',
-  'planner',
-  'loop',
-  'gates',
-  'merge',
-  'archive',
-  'observed',
-  'improve'
-]
-
-/** The diagram stage a walk step stands for: the picker has no `gates` or `observed`. */
-export const diagramStageOf = (s: Stage): Stage => (s === 'gates' ? 'loop' : s === 'observed' ? 'archive' : s)
-
-/**
- * Where the walk stands when the diagram picks a stage: the first step at that
- * stage with its lines done. `upstream` is the start; `merge` is the end of the
- * last loop; a stage the flow skips lands on the next step it has.
- */
-export function cursorForStage(flow: FlowKey, stage: Stage): Cursor {
-  const steps = flows[flow].steps
-  if (stage === 'upstream') return { step: 0, progress: 0 }
-  if (stage === 'merge') {
-    const last = steps
-      .map((s, i) => (s.stage === 'loop' ? i : -1))
-      .filter((i) => i >= 0)
-      .at(-1)
-    if (last !== undefined) return { step: last, progress: 1 }
-  }
-  const at = stageOrder.indexOf(stage)
-  const i = steps.findIndex((s) => stageOrder.indexOf(s.stage) >= at)
-  return { step: i >= 0 ? i : steps.length - 1, progress: LINES_END }
 }

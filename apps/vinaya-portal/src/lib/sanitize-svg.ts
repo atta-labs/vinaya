@@ -1,13 +1,13 @@
 import 'server-only'
 import { Parser } from 'htmlparser2'
 
-// A roadmap card's artwork is an SVG an editor uploaded to Sanity, inlined
-// into the page's own DOM (an `<img>` is a separate document, so the mark could
-// never read `--primary`/`--foreground` or run `marks-motion.css`'s keyframes).
-// Inlining CMS markup is an injection surface, so it is sanitized here, on the
-// server, before it ever reaches the client component that renders it.
+// The CMS logo and favicon are SVGs an editor uploaded to Sanity, inlined into
+// the page's own DOM (an `<img>` is a separate document, so the logo could never
+// read `--foreground`/`--ring` and follow the theme). Inlining CMS markup is an
+// injection surface, so it is sanitized here, on the server, before it reaches
+// the page.
 //
-// The site layout inlines the CMS logo through this same function, so it runs in
+// The site layout inlines the CMS logo through this function, so it runs in
 // every page's server render. It parses with htmlparser2 (plain JavaScript, bundled
 // with the page) instead of DOMPurify over jsdom: jsdom cannot load in Vercel's
 // function runtime (its CommonJS code requires an ES-only module), and a crash
