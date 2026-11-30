@@ -53,27 +53,6 @@ export const WORKER_ENV_ALLOWLIST_KEYS = [
   'LOGNAME'
 ] as const
 
-/**
- * The subscription logins a dispatched vendor CLI can authenticate from
- * inside the boundary, and the only routes this module stages. No agent
- * ever authenticates with an API key: no API-key environment variable is
- * read, allowlisted into a confined child, or named as a fallback anywhere
- * on the dispatch path.
- *
- * - `claude` — the OAuth session credential in the Claude config directory
- *   (`resolveOAuthConfigSourceDir`), or, where Claude Code keeps it in the
- *   macOS Keychain and writes no file, that Keychain entry — either way
- *   staged as a scoped copy (`stageOAuthCredential`).
- * - `codex` — the cached ChatGPT session (`auth.json` under `CODEX_HOME`,
- *   or the macOS credential-store item), read by the trusted controller
- *   (`resolveCodexAccessToken`) and replayed into a task-scoped
- *   `CODEX_HOME` via `codex login --with-access-token`. `CODEX_ACCESS_TOKEN`
- *   is that login's own stdin bootstrap value, never an API key and never
- *   set on the confined child's environment — doing so breaks the staged
- *   session's bearer auth outright (`isolation.md` §3).
- */
-export const SUBSCRIPTION_LOGIN_AGENTS = ['claude', 'codex'] as const
-
 const CODEX_AUTH_FILE_NAME = 'auth.json'
 
 /**
@@ -126,45 +105,10 @@ function readRealCodexKeychainCredential(codexHome: string): string | null {
 }
 
 /**
- * Trusted-controller-only read of Claude Code's macOS Keychain login, run
- * OUTSIDE the sandbox (the profile denies the Keychain on purpose). `null` on
- * any failure — non-darwin host, entry absent, `security` missing, timeout —
- * and never throws. The returned text is a credential: callers stage it to a
- * 0600 file and never log it or put it on argv.
+ * Resolves the operator's subscription access token for the Harbor Codex
+ * recipe. Harbor uses it to bootstrap the container login. A confined host
+ * dispatch copies the operator's auth.json into its staged CODEX_HOME.
  */
-export function readRealClaudeKeychainCredential(): string | null {
-  if (process.platform !== 'darwin') return null
-  try {
-    const out = execFileSync('/usr/bin/security', ['find-generic-password', '-s', CLAUDE_KEYCHAIN_SERVICE, '-w'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 5_000,
-      maxBuffer: 1024 * 1024
-    }).trim()
-    return out.length > 0 ? out : null
-  } catch {
-    return null
-  }
-}
-
-/**
- * The text to stage as `.credentials.json` from a Keychain payload: only the
- * `claudeAiOauth` object — the subscription login Claude reads from that
- * file — never the unrelated MCP server tokens the same Keychain item also
- * carries. `null` when the payload is not JSON or carries no such object.
- */
-function claudeLoginFromKeychainPayload(raw: string | null): string | null {
-  if (raw === null) return null
-  try {
-    const parsed = JSON.parse(raw) as { claudeAiOauth?: unknown }
-    const login = parsed.claudeAiOauth
-    if (typeof login !== 'object' || login === null) return null
-    return JSON.stringify({ claudeAiOauth: login })
-  } catch {
-    return null
-  }
-}
-
 export function resolveCodexAccessToken(
   sourceEnv: Readonly<Record<string, string | undefined>>,
   realHome: string,
@@ -218,24 +162,13 @@ export const CODEX_POLICY_RULES_FILE = 'vinaya-machine-state.rules'
  * authenticates identically to a real one (both reach the API with the token,
  * failing only on the token's own validity), and a `.rules` file under
  * `<CODEX_HOME>/rules/` is loaded at startup (a malformed one errors before the
- * turn). The full authenticated multi-turn `exec resume` cannot be proven from
- * a host with no operator login — the same disclosed limit
- * `runRealCodexLoginWithAccessToken` already carries; a run-scoped `CODEX_HOME`
- * with `exec resume` is the shape the Codex confinement already ships.
+ * turn).
  *
- * When the caller names `sandboxConfigToml`, `auth.json`
- * and `config.toml` are excluded from the generic symlink-through loop above
- * and handled differently instead:
+ * When the caller names `sandboxConfigToml`, `auth.json` and `config.toml`
+ * are excluded from the generic symlink-through loop:
  *
- * - `auth.json` is COPIED (a real `readFileSync`/`writeFileSync`, never
- *   `symlinkSync`), not symlinked — O7: a symlinked credential
- *   lets anything this task-scoped session writes back to `auth.json` (a
- *   token refresh, say) land in the OPERATOR's own real `~/.codex/auth.json`;
- *   a copy is independent, and the installed Codex rejects
- *   `codex login --with-access-token` for a subscription session token
- *   outright ("agent identity JWT payload is not valid JSON" —
- *   `runRealCodexLoginWithAccessToken`'s own disclosed limit), so a copy is
- *   also the only working route to a confined, authenticated session today.
+ * - `auth.json` is copied into the staged home so a token refresh there
+ *   cannot write back to the operator's own login file.
  * - `config.toml` is this run's OWN generated content (`sandboxConfigToml` —
  *   `buildCodexSandboxConfigToml`, below) instead of the operator's real
  *   file (symlinked through, pre-O1): a resumed `codex exec resume` accepts
@@ -359,54 +292,6 @@ export function reuseStagedCodexHome(input: {
 }
 
 export type CodexAuthPreflightResult = { ok: true } | { ok: false; reason: string }
-
-/**
- * A bare `CODEX_ACCESS_TOKEN` environment variable is not itself a session Codex's real CLI accepts —
- * live-verified against `codex-cli 0.152.1` on this authoring host (`codex
- * --help` documents no such env-var auth path at all): the vendor CLI only
- * ever authenticates from `auth.json` inside its `CODEX_HOME`, written by
- * its own `login` subcommand. `codex login --with-access-token` (confirmed
- * live via `codex login --help` on this host: "Read the access token from
- * stdin") is that subcommand's own supported non-interactive bootstrap path
- * — it reads the token from stdin and writes a real `auth.json` (deriving
- * `account_id`/`refresh_token` itself) into whatever `CODEX_HOME` it is
- * pointed at, never the operator's real one here, since `codexHome` is
- * always the scratch directory this module already staged. The actual
- * token round-trip (a real ChatGPT session authenticating through this
- * exact call) is NOT independently live-verified by this change — a
- * dispatched Developer session is denied read access to the operator's real
- * `~/.codex/auth.json` by this same isolation boundary (confirmed live:
- * the read was refused), so this call's real-world behavior can only be
- * proven by a live canary or the Principal's own privileged host, not by
- * this dispatch — disclosed rather than silently assumed, the same posture
- * this file already takes for `codex`'s unverified env var names.
- */
-function runRealCodexLoginWithAccessToken(input: {
-  binaryPath: string
-  codexHome: string
-  accessToken: string
-}): { ok: true } | { ok: false; reason: string } {
-  try {
-    execFileSync(input.binaryPath, ['login', '--with-access-token'], {
-      encoding: 'utf8',
-      stdio: ['pipe', 'pipe', 'pipe'],
-      timeout: 45_000,
-      maxBuffer: 4 * 1024 * 1024,
-      input: input.accessToken,
-      env: {
-        PATH: process.env.PATH,
-        CODEX_HOME: input.codexHome
-      }
-    })
-    return { ok: true }
-  } catch (error) {
-    const e = error as { killed?: boolean; signal?: string; status?: number | null }
-    if (e.killed || e.signal === 'SIGTERM') {
-      return { ok: false, reason: 'codex login --with-access-token timed out after 45 seconds' }
-    }
-    return { ok: false, reason: `codex login --with-access-token failed (exit ${e.status ?? 'unknown'})` }
-  }
-}
 
 /**
  * A bare `hooks.json` file dropped at `CODEX_HOME`
@@ -580,24 +465,7 @@ function runRealCodexAuthPreflight(input: {
   }
 }
 
-/**
- * O1: the file name Claude's own `CLAUDE_CONFIG_DIR` (default
- * `<realHome>/.claude`, verified live via `strings` on this authoring
- * host's installed `claude` binary — no `--help`-documented flag exists for
- * it, so it is confirmed the same way a prior task in this file already
- * disclosed `codex`'s env-var names as convention rather than
- * `--help` text: read directly off the vendor's own shipped artifact) holds
- * an OAuth-authenticated session's credential. `isolation.md` §1's HOME deny
- * rule denies this path unconditionally (it is a subpath of the real
- * `HOME`) — exactly the boundary this task must NOT widen (per this task's
- * own Traps section) — so a confined `claude` session, which authenticates
- * by subscription and nothing else, needs a scoped COPY staged
- * somewhere the profile already grants access to, never a new grant onto
- * this real path.
- */
-const OAUTH_CREDENTIAL_FILE_NAME = '.credentials.json'
-
-/** Real read — `null` on any failure (file absent, unreadable, or any other I/O error), never throws. The one case this function exists to make injectable: a test can assert staging behavior without a real OAuth session on the test host. */
+/** Reads a cached Codex login file for the token resolver and returns null on any I/O error. */
 function readRealOAuthCredentialFile(path: string): string | null {
   try {
     return readFileSync(path, 'utf8')
@@ -607,51 +475,15 @@ function readRealOAuthCredentialFile(path: string): string | null {
 }
 
 /**
- * Resolves the real, unconfined directory holding a dispatched vendor's
- * OAuth session credential — `sourceEnv.CLAUDE_CONFIG_DIR` when the parent
- * process itself already overrides it, else `<realHome>/.claude`, Claude's
- * own documented default. Exported so a caller/test can name the exact
- * source path this module will look for `.credentials.json` under, without
- * duplicating the same two-branch default logic.
+ * Resolves Claude Code's config directory from `sourceEnv.CLAUDE_CONFIG_DIR`
+ * or the default `<realHome>/.claude`. The live sign-in check uses this
+ * directory to locate `.credentials.json`.
  */
 export function resolveOAuthConfigSourceDir(
   sourceEnv: Readonly<Record<string, string | undefined>>,
   realHome: string
 ): string {
   return sourceEnv.CLAUDE_CONFIG_DIR ?? join(realHome, '.claude')
-}
-
-/**
- * O1: stages a scoped COPY of the OAuth session credential — never the real
- * file, never a grant onto the real file's real location — into
- * `scratchTmpDir` (a directory the confinement already grants
- * full read+write, so staging here needs no new grant at all). The
- * confined child is then launched with `CLAUDE_CONFIG_DIR` repointed at the
- * returned `configDir`, so it authenticates against the staged copy instead
- * of ever reading the real path. `null` when the source file does not
- * exist — an API-key-only host, or a genuinely unauthenticated one; either
- * way this function's job is only "stage what's there," never to decide
- * whether a missing credential should refuse the dispatch (that is O2,
- * `dispatchRole`'s own pre-spawn check).
- */
-export function stageOAuthCredential(
-  sourceEnv: Readonly<Record<string, string | undefined>>,
-  realHome: string,
-  scratchTmpDir: string,
-  deps: Pick<WorkerBoundaryDeps, 'readOAuthCredentialFile' | 'readClaudeKeychainCredential'> = {}
-): { configDir: string } | null {
-  const sourceConfigDir = resolveOAuthConfigSourceDir(sourceEnv, realHome)
-  const readFile = deps.readOAuthCredentialFile ?? readRealOAuthCredentialFile
-  const readKeychain = deps.readClaudeKeychainCredential ?? readRealClaudeKeychainCredential
-  // The file wins where a host has one (a Linux host signs in that way);
-  // the Keychain is the route on a Mac, where Claude Code writes no file.
-  const contents =
-    readFile(join(sourceConfigDir, OAUTH_CREDENTIAL_FILE_NAME)) ?? claudeLoginFromKeychainPayload(readKeychain())
-  if (contents === null) return null
-  const stagedConfigDir = join(scratchTmpDir, 'claude-config')
-  mkdirSync(stagedConfigDir, { recursive: true })
-  writeFileSync(join(stagedConfigDir, OAUTH_CREDENTIAL_FILE_NAME), contents, { mode: 0o600 })
-  return { configDir: stagedConfigDir }
 }
 
 /**
@@ -668,12 +500,10 @@ export function stageOAuthCredential(
  * `VINAYA_*` names are not in `WORKER_ENV_ALLOWLIST_KEYS` — but a future
  * caller should not have to reason about which side wins).
  *
- * There is deliberately no per-vendor passthrough parameter: the allowlist
- * is the whole list. The only keys this ever carried were API keys, and no
- * agent authenticates with one — a subscription login reaches the confined
- * child as a staged file the profile grants (`stageOAuthCredential`, the
- * task-scoped `CODEX_HOME`), never as a credential value on its
- * environment.
+ * On the host, Claude Code's main process reads its own subscription login
+ * outside the sandbox it applies to tool commands. Confined Codex dispatches
+ * use the login copy in their staged `CODEX_HOME`. The launch environment
+ * carries no credential value for either host route.
  */
 export function buildWorkerEnv(
   sourceEnv: Readonly<Record<string, string | undefined>>,
@@ -689,10 +519,9 @@ export function buildWorkerEnv(
 // --- Container mode: a one-task container is the boundary -------------------
 
 /**
- * The variable a Claude dispatch in container mode authenticates from: the
- * subscription token `claude setup-token` prints, never an API key. Read only
- * in container mode; on a host the staged `.credentials.json` or the Keychain
- * stays the only Claude login, and this variable is ignored.
+ * Container-mode Claude dispatch reads the subscription token printed by
+ * `claude setup-token` from this variable. On a host, Claude Code's main
+ * process reads its own login file or Keychain entry outside its tool sandbox.
  */
 export const CLAUDE_CONTAINER_TOKEN_ENV = 'CLAUDE_CODE_OAUTH_TOKEN'
 
@@ -759,23 +588,6 @@ export function containerBoundaryRefusal(
 }
 
 export type WorkerBoundaryDeps = {
-  /**
-   * O1: reads the OAuth session credential file at an already-resolved
-   * source path (`resolveOAuthConfigSourceDir(...)/.credentials.json`),
-   * returning its contents or `null` when absent/unreadable — never throws.
-   * Injectable so `stageOAuthCredential`'s behavior is provable without a
-   * real OAuth session on the test host. Optional — an omitted entry falls
-   * back to the real file read.
-   */
-  readOAuthCredentialFile?: (path: string) => string | null
-  /** Reads Claude Code's Keychain login (`readRealClaudeKeychainCredential`); `null` when absent. Injectable so staging is provable without a real Keychain entry. */
-  readClaudeKeychainCredential?: () => string | null
-  readCodexKeychainCredential?: (codexHome: string) => string | null
-  runCodexLoginWithAccessToken?: (input: {
-    binaryPath: string
-    codexHome: string
-    accessToken: string
-  }) => { ok: true } | { ok: false; reason: string }
   runCodexAuthPreflight?: (input: {
     binaryPath: string
     codexHome: string
@@ -790,10 +602,6 @@ export type WorkerBoundaryDeps = {
 }
 
 export const REAL_WORKER_BOUNDARY_DEPS: WorkerBoundaryDeps = {
-  readOAuthCredentialFile: readRealOAuthCredentialFile,
-  readClaudeKeychainCredential: readRealClaudeKeychainCredential,
-  readCodexKeychainCredential: readRealCodexKeychainCredential,
-  runCodexLoginWithAccessToken: runRealCodexLoginWithAccessToken,
   runCodexAuthPreflight: runRealCodexAuthPreflight,
   runCodexPluginInstall: runRealCodexPluginInstall
 }
@@ -1240,11 +1048,9 @@ export function claudeRunsCommandUnsandboxed(command: string): boolean {
  * This module keeps no list of its own, so a route added to that list is
  * denied here too.
  *
- * No route covers the confined agent's own login: Claude's reaches it as a
- * scoped copy under the dispatch's scratch directory (`stageOAuthCredential`)
- * and Codex's as a copy in a home staged there (`stageCodexPolicyHome`),
- * never through the real path. As on the Engine path, this is the file route
- * only; the comment above the list states what it does not close.
+ * Claude Code's main process reads its own subscription login outside the
+ * sandbox. These file denies apply to its sandboxed tools. The comment above
+ * `CREDENTIAL_HOME_ROUTES` describes the limits of these file rules.
  */
 function claudeCredentialDenyFiles(realHome: string): ReadonlyArray<{ path: string; mode: 'deny' }> {
   return CREDENTIAL_HOME_ROUTES.map((route) => ({ path: join(realHome, route), mode: 'deny' as const }))

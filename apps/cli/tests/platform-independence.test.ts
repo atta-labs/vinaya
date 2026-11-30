@@ -146,7 +146,7 @@ function realSandboxFiles(): Readonly<Record<string, unknown>> {
 const REAL_SANDBOX_FILES = realSandboxFiles()
 
 /** The size the list may not exceed. Lower it when an entry is removed. */
-const REAL_SANDBOX_FILES_CEILING = 7
+const REAL_SANDBOX_FILES_CEILING = 6
 
 /** Every tracked file the check reads, repository-relative, from `git ls-files`: never an untracked or ignored one. */
 function checkedFiles(): string[] {
