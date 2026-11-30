@@ -5,7 +5,7 @@ import type { Agent, ChatLine, FlowKey, GateState, LogEvent, Step, Task, Tone } 
 import { toneOfStage } from './types'
 
 /**
- * The interactive page has no clock: the reader's scroll is the only input.
+ * The process components have no clock: the reader's scroll is the only input.
  * A cursor (the step in view and how far through it the reader has scrolled)
  * replays the fixtures up to that point, so scrolling back undoes what
  * scrolling forward did. Everything here is pure.

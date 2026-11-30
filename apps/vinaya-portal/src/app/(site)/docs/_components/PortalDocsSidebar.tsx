@@ -83,7 +83,14 @@ export function PortalDocsSidebar() {
             })()}
           </span>
           <span className='flex min-w-0 flex-col'>
-            <Text as='span' size='sm' weight='medium' family='sans' className='tracking-tight text-sidebar-foreground'>
+            <Text
+              tracking='tight'
+              as='span'
+              size='sm'
+              weight='medium'
+              family='sans'
+              className='text-sidebar-foreground'
+            >
               {active.title}
             </Text>
             <Text as='span' size='xs' family='sans' className='truncate text-sidebar-foreground/60'>
@@ -94,13 +101,15 @@ export function PortalDocsSidebar() {
       )}
       {active?.sections.map((section) => (
         <SidebarGroup key={section.title} className='py-3'>
-          <SidebarGroupLabel className='h-auto gap-2 px-2.5 pb-2 font-sans text-sm font-medium text-sidebar-foreground'>
+          <SidebarGroupLabel className='h-auto gap-2 px-2.5 pb-2 text-sidebar-foreground'>
             {/* Every section uses the same custom family as its subject page. */}
             {(() => {
               const Icon = iconForName(section.title)
               return Icon ? <Icon size='sidebar' still /> : null
             })()}
-            {section.title}
+            <Text as='span' size='sm' weight='medium' family='sans'>
+              {section.title}
+            </Text>
           </SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu className='gap-1'>
@@ -114,12 +123,14 @@ export function PortalDocsSidebar() {
       {/* The sidebar's last section: every docs set, as the Docs menu names them, the one being read marked. It sits
           at the foot when the set above is short, and after it, in the same scroll, when the set is long. */}
       <SidebarGroup className='mt-auto border-t border-sidebar-border pt-4 pb-1'>
-        <SidebarGroupLabel className='h-auto gap-2 px-2.5 pb-2 font-sans text-sm font-medium text-sidebar-foreground'>
+        <SidebarGroupLabel className='h-auto gap-2 px-2.5 pb-2 text-sidebar-foreground'>
           {(() => {
             const Icon = iconForName('Docs')
             return Icon ? <Icon size='sidebar' still /> : null
           })()}
-          Docs
+          <Text as='span' size='sm' weight='medium' family='sans'>
+            Docs
+          </Text>
         </SidebarGroupLabel>
         <SidebarGroupContent>
           <SidebarMenu className='gap-0.5'>
@@ -134,14 +145,16 @@ export function PortalDocsSidebar() {
                     isActive={current}
                     render={<NextLink variant='unstyled' href={group.href} />}
                     className={cn(
-                      'h-auto min-h-8 gap-2 rounded-md px-2.5 py-1.5 font-sans text-sm font-normal',
+                      'h-auto min-h-8 gap-2 rounded-md px-2.5 py-1.5',
                       current
-                        ? 'font-medium text-sidebar-foreground data-[active]:bg-sidebar-accent/60'
+                        ? 'text-sidebar-foreground data-[active]:bg-sidebar-accent/60'
                         : 'text-sidebar-foreground/65 hover:text-sidebar-foreground'
                     )}
                   >
                     {Icon ? <Icon size='sidebar' still /> : null}
-                    {name}
+                    <Text as='span' size='sm' family='sans' weight={current ? 'medium' : 'normal'}>
+                      {name}
+                    </Text>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
               )

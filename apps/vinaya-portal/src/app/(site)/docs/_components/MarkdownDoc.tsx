@@ -335,7 +335,7 @@ export async function MarkdownDoc({ page, eyebrow }: { page: DocsPage & { source
           {eyebrow}
         </Text>
         <div className='flex items-start justify-between gap-4'>
-          <Heading level={1} weight='semibold' size='4xl' family='sans' tone='foreground' className='tracking-tight'>
+          <Heading level={1} weight='semibold' size='4xl' family='sans' tone='foreground'>
             <PageTitle title={page.title} href={page.href} />
           </Heading>
           <CopyPageButton />
@@ -354,14 +354,20 @@ export async function MarkdownDoc({ page, eyebrow }: { page: DocsPage & { source
           </div>
         )}
       </header>
-      <div className='doc-page-content flex flex-col gap-4 font-sans text-base leading-7 text-foreground/75'>
+      <Text
+        as='div'
+        family='sans'
+        size='md'
+        leading='relaxed'
+        className='doc-page-content flex flex-col gap-4 text-foreground/75'
+      >
         <Md>{body}</Md>
         {page.children && page.children.length > 0 && !body.includes('```cards') && (
           <Md>
             {`## In this section\n\n\`\`\`cards\n${page.children.map((c) => `- [${c.title}](${c.href}) ${c.line}`).join('\n')}\n\`\`\`\n`}
           </Md>
         )}
-      </div>
+      </Text>
     </>
   )
 }

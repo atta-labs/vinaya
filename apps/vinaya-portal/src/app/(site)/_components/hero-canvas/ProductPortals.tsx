@@ -172,13 +172,14 @@ export function ProductPortals({
                 >
                   <span className='absolute top-[calc(100%+1.25rem)] left-1/2 flex w-max max-w-[min(18rem,30vw)] -translate-x-1/2 flex-col items-center gap-2 text-center'>
                     <Heading
+                      caps
                       level={3}
                       variant='subtitle'
                       weight='medium'
                       family='sans'
                       tone='foreground'
                       leading='none'
-                      className='m-0 whitespace-nowrap uppercase'
+                      className='m-0 whitespace-nowrap'
                     >
                       <LetterText text='Vinaya' mode='flicker' spread={0.5} />{' '}
                       <span className='text-muted-foreground'>

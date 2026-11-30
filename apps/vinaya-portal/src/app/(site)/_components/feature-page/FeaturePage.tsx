@@ -39,12 +39,16 @@ export function FeaturePage(props: FeaturePageProps) {
           <div className='flex flex-wrap items-center gap-x-5 gap-y-3 pt-1'>
             <ul className='flex flex-wrap gap-2'>
               {tags.map((tag) => (
-                <li
+                <Text
+                  as='li'
+                  family='mono'
+                  size='xs'
+                  tone='muted'
                   key={tag}
-                  className='rounded-full border border-border/60 px-2.5 py-1 font-mono text-xs text-muted-foreground'
+                  className='rounded-full border border-border/60 px-2.5 py-1'
                 >
                   {tag}
-                </li>
+                </Text>
               ))}
             </ul>
             {command && (
@@ -84,7 +88,7 @@ export function FeaturePage(props: FeaturePageProps) {
                 >
                   {item.icon('size-8')}
                   <span className='flex flex-col gap-2'>
-                    <Text as='span' size='lg' leading='tight' className='tracking-tight'>
+                    <Text tracking='tight' as='span' size='lg' leading='tight'>
                       {item.title}
                     </Text>
                     <Text as='span' size='md' tone='muted' leading='normal'>
@@ -132,7 +136,13 @@ export function FeaturePage(props: FeaturePageProps) {
               </Heading>
               <Text tone='muted'>{use.line}</Text>
             </div>
-            <pre className='max-w-full overflow-x-auto rounded-lg border border-border/60 bg-background px-5 py-4 font-mono text-sm leading-loose'>
+            <Text
+              as='pre'
+              family='mono'
+              size='sm'
+              leading='loose'
+              className='max-w-full overflow-x-auto rounded-lg border border-border/60 bg-background px-5 py-4'
+            >
               {use.code.map((line, i) => (
                 <span key={line} className={cn('block', i > 0 && 'text-muted-foreground')}>
                   {line.startsWith('$ ') ? (
@@ -145,7 +155,7 @@ export function FeaturePage(props: FeaturePageProps) {
                   )}
                 </span>
               ))}
-            </pre>
+            </Text>
           </div>
         </div>
         {/* the way on to the other Brain pages, on the closing band: the site map under it takes the page's own fill */}

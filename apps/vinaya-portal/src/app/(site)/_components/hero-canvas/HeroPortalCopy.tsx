@@ -203,36 +203,31 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
             {firstScreen ? (
               <>
                 <Heading
+                  caps
                   level={2}
                   variant='display'
                   weight='medium'
                   family='sans'
                   tone='foreground'
                   leading='none'
-                  className='m-0 uppercase'
+                  className='m-0'
                 >
                   <LetterText text={NAME[0] ?? ''} mode='flicker' spread={0.9} />
                 </Heading>
-                <Heading
-                  level={3}
-                  variant='title'
-                  weight='normal'
-                  family='sans'
-                  tone='muted'
-                  className='m-0 mt-3 uppercase'
-                >
+                <Heading caps level={3} variant='title' weight='normal' family='sans' tone='muted' className='m-0 mt-3'>
                   <LetterText text={NAME[1] ?? ''} mode='flicker' delay={0.25} spread={0.9} />
                 </Heading>
               </>
             ) : (
               <Heading
+                caps
                 level={2}
                 variant='page'
                 weight='normal'
                 family='sans'
                 tone='foreground'
                 leading='none'
-                className='m-0 uppercase'
+                className='m-0'
               >
                 {TITLE.map((line, li) => (
                   <span key={line} className='block'>
@@ -256,13 +251,14 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
               className='origin-bottom-left transition-transform duration-1000 ease-in-out data-[on=on]:scale-[0.55]'
             >
               <Heading
+                caps
                 level={1}
                 variant='page'
                 weight='medium'
                 family='sans'
                 tone='foreground'
                 leading='none'
-                className='m-0 uppercase'
+                className='m-0'
               >
                 {opening.map((line, li) => (
                   <span key={line} className={li === 0 ? 'block' : 'block text-muted-foreground'}>

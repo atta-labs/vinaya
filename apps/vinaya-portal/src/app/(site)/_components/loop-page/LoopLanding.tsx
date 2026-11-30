@@ -60,14 +60,14 @@ export function LoopLanding({ page }: { page: LoopLandingContent }) {
                   <LetterText text={page.tag} mode='type' step={0.03} />
                 </Text>
               </span>
-              <Heading level={1} weight='medium' family='sans' variant='display' className='uppercase'>
+              <Heading caps level={1} weight='medium' family='sans' variant='display'>
                 {page.title.map((line, n) => (
                   <span key={line} className='block'>
                     <LetterText text={line} mode='flicker' delay={n * 0.25} />
                   </span>
                 ))}
               </Heading>
-              <Text variant='lead' tone='muted' weight='medium' className='max-w-2xl uppercase tracking-wide'>
+              <Text tracking='wide' caps variant='lead' tone='muted' weight='medium' className='max-w-2xl'>
                 <LetterText text={page.lead} mode='type' delay={0.8} />
               </Text>
               <div className='after-words flex flex-wrap justify-center gap-3'>
@@ -105,7 +105,7 @@ export function LoopLanding({ page }: { page: LoopLandingContent }) {
                     {String(i + 1).padStart(2, '0')} · {block.eyebrow}
                   </Text>
                 </span>
-                <Heading level={2} weight='medium' family='sans' variant='page' className='uppercase'>
+                <Heading caps level={2} weight='medium' family='sans' variant='page'>
                   <LetterText text={block.title} mode='type' step={0.025} />
                 </Heading>
                 <Text variant='lead' tone='muted' className='max-w-md'>
@@ -156,7 +156,7 @@ export function LoopLanding({ page }: { page: LoopLandingContent }) {
                       <LetterText text={page.next.eyebrow} mode='type' step={0.03} />
                     </Text>
                   </span>
-                  <Heading level={2} weight='medium' family='sans' variant='page' className='uppercase'>
+                  <Heading caps level={2} weight='medium' family='sans' variant='page'>
                     <LetterText text={page.next.title} mode='type' step={0.025} />
                   </Heading>
                   <Text variant='lead' tone='muted' className='max-w-md'>

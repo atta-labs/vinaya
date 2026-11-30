@@ -223,7 +223,7 @@ function PresentationSection({
         <Text variant='eyebrow' tone='accent' className='m-0 mb-6'>
           {`0${index + 1} · ${section.product}`}
         </Text>
-        <Heading level={2} variant='page' weight='medium' family='sans' className='m-0 uppercase'>
+        <Heading caps level={2} variant='page' weight='medium' family='sans' className='m-0'>
           <LetterText text={section.title} mode='type' step={0.025} />
         </Heading>
         <Text variant='intro' tone='muted' className='m-0 mt-6 max-w-2xl'>
@@ -297,7 +297,7 @@ function PinnedSection({ section, index, stage }: { section: Section; index: num
             <Text variant='eyebrow' tone='accent' className='m-0 mb-4'>
               {`0${index + 1} · ${section.product}`}
             </Text>
-            <Heading level={2} variant='page' weight='medium' family='sans' className='m-0 uppercase'>
+            <Heading caps level={2} variant='page' weight='medium' family='sans' className='m-0'>
               <LetterText text={section.title} mode='type' step={0.025} />
             </Heading>
             <Text size='lg' leading='snug' tone='muted' className='m-0 mt-4 max-w-2xl'>

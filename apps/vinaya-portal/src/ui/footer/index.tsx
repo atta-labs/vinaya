@@ -89,20 +89,14 @@ export function Footer({ product, tagline, links = [], logo, map }: FooterProps)
                       </Text>
                     )}
                     {link.external ? (
-                      <NextLink
-                        variant='quiet'
-                        href={link.href}
-                        target='_blank'
-                        rel='noreferrer'
-                        className='uppercase tracking-wide'
-                      >
-                        <Text as='span' size='xs' family='mono'>
+                      <NextLink variant='quiet' href={link.href} target='_blank' rel='noreferrer'>
+                        <Text as='span' size='xs' family='mono' tracking='wide' caps>
                           {link.label}
                         </Text>
                       </NextLink>
                     ) : (
-                      <NextLink variant='quiet' href={link.href} className='uppercase tracking-wide'>
-                        <Text as='span' size='xs' family='mono'>
+                      <NextLink variant='quiet' href={link.href}>
+                        <Text as='span' size='xs' family='mono' tracking='wide' caps>
                           {link.label}
                         </Text>
                       </NextLink>
@@ -115,10 +109,10 @@ export function Footer({ product, tagline, links = [], logo, map }: FooterProps)
 
           {/* Row 3 — Attribution + copyright */}
           <div className='flex items-end justify-between'>
-            <Text as='span' size='xs' className='italic text-current/50'>
+            <Text italic as='span' size='xs' className='text-current/50'>
               An AttaLabs product
             </Text>
-            <div className='flex flex-col items-end gap-1 leading-tight'>
+            <Text as='div' size='xs' leading='tight' className='flex flex-col items-end gap-1'>
               <Text as='span' size='xs' className='text-current/50'>
                 © {currentYear} AttaLabs ·{' '}
                 <NextLink
@@ -141,7 +135,7 @@ export function Footer({ product, tagline, links = [], logo, map }: FooterProps)
                   github.com/atta-labs/vinaya
                 </Text>
               </NextLink>
-            </div>
+            </Text>
           </div>
         </div>
       </div>

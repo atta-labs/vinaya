@@ -1,14 +1,8 @@
 'use client'
 
 import { useLayoutEffect, useRef, useState } from 'react'
-import { cn } from '@vinaya/ui'
+import { Text, cn } from '@vinaya/ui'
 import { LoopMonitor, type LoopScript } from './LoopMonitor'
-
-const STEPS = [
-  { title: 'See where the project stands', detail: 'Every milestone, how far along it is' },
-  { title: 'Follow every task', detail: 'Dispatched, in flight, merged, in order' },
-  { title: 'Monitor the dev–review loop', detail: 'Every round, every verdict, live' }
-] as const
 
 export type StudioMilestone = { name: string; facts: string; target: number }
 export type StudioTask = { id: string; title: string }
@@ -39,8 +33,6 @@ function panelState(stage: number, index: number) {
       : cn('pointer-events-none opacity-0', stage > index ? '-translate-y-[14px]' : 'translate-y-[14px]')
   )
 }
-
-export const STUDIO_STEPS = STEPS
 
 /**
  * The Studio window. Everything on it derives from four numbers, so a caller can drive it by scroll (this
@@ -113,7 +105,13 @@ export function StudioMock({
         fit ? 'max-h-full' : 'flex-1'
       )}
     >
-      <div ref={barRef} className='flex items-center gap-4 border-b border-border px-[1.1rem] py-3 font-mono text-sm'>
+      <Text
+        as='div'
+        family='mono'
+        size='sm'
+        ref={barRef}
+        className='flex items-center gap-4 border-b border-border px-[1.1rem] py-3'
+      >
         <span className='whitespace-nowrap font-semibold tracking-widest max-[820px]:tracking-widest'>
           VINAYA STUDIO
         </span>
@@ -124,7 +122,7 @@ export function StudioMock({
           <i className='inline-block size-[7px] rounded-full bg-success' />
           live · 11:06
         </span>
-      </div>
+      </Text>
       <div
         className={cn(
           'relative',
@@ -199,15 +197,22 @@ export function StudioMock({
               <div
                 key={task.id}
                 className={cn(
-                  'grid grid-cols-[3.5rem_minmax(0,1fr)_auto] items-center gap-3 border-t border-border px-[clamp(0.9rem,2.5vh,1.4rem)] py-[clamp(0.4rem,1.2vh,0.6rem)] text-lg',
+                  'grid grid-cols-[3.5rem_minmax(0,1fr)_auto] items-center gap-3 border-t border-border px-[clamp(0.9rem,2.5vh,1.4rem)] py-[clamp(0.4rem,1.2vh,0.6rem)]',
                   stretch && 'min-h-0 flex-1'
                 )}
               >
-                <span className='font-mono text-sm text-muted-foreground'>{task.id}</span>
-                <span className='overflow-hidden text-ellipsis whitespace-nowrap'>{task.title}</span>
-                <span
+                <Text as='span' size='sm' family='mono' tone='muted'>
+                  {task.id}
+                </Text>
+                <Text as='span' size='lg' className='overflow-hidden text-ellipsis whitespace-nowrap'>
+                  {task.title}
+                </Text>
+                <Text
+                  as='span'
+                  size='xs'
+                  family='mono'
                   className={cn(
-                    'justify-self-end rounded-full border border-current px-2 py-[0.15rem] font-mono text-xs transition-colors duration-300 motion-reduce:transition-none',
+                    'justify-self-end rounded-full border border-current px-2 py-[0.15rem] transition-colors duration-300 motion-reduce:transition-none',
                     state === 'merged'
                       ? 'text-success'
                       : state === 'in flight'
@@ -216,7 +221,7 @@ export function StudioMock({
                   )}
                 >
                   {state}
-                </span>
+                </Text>
               </div>
             )
           })}

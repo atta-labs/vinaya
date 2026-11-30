@@ -4,20 +4,16 @@ import { NamedIcon } from '../../_components/icons'
 import { docsFor } from '../../_components/site-pages'
 import { band, HeadWords, surface } from '../../_components/PageHead'
 import { ArrowDown, ArrowRight, CircleCheck, Lightbulb } from 'lucide-react'
-import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import { BrandIcon } from '@/process/components/BrandIcon'
-import { toneText } from '@/process/tone'
 import type { Tone } from '@/process/types'
 import { Card, easeInOutQuad, progressBetween, cn, Heading, Logo, NextLink, Text } from '@vinaya/ui'
-import { LetterReveal } from '../../_components/LetterReveal'
-import { ButtonLink } from '../../_components/landing/ButtonLink'
-import { useEnterProgress, useReducedMotion, useSeen } from '../../_components/landing/LandingInteractions'
+import { useReducedMotion, useSeen } from '../../_components/landing/LandingInteractions'
 import { AuraGlow } from '../../_components/AuraGlow'
 import { DriftingMotes } from './DriftingMotes'
 import { type CrossingHandle, EnergyCrossing } from './EnergyCrossing'
 import { type ProcessStep, ProcessSteps } from './ProcessSteps'
-import { ACTION, SECTION_Y, WRAP } from './process-styles'
-import { StudioBridge } from './StudioBridge'
+import { WRAP } from './process-styles'
 import { useFitToPin, usePinnedFrames } from './use-pinned-progress'
 
 // /vinaya-process: what Vinaya brings, every kind of deploy, product beside Vinaya, the four stages with the Studio bridge between 2 and 3, the
@@ -65,8 +61,6 @@ const DEPLOYS = [
     line: 'Urgent: a light brief, no Planner, the same gates and the same record.'
   }
 ] as const
-
-const Muted = ({ children }: { children: ReactNode }) => <span className='text-muted-foreground'>{children}</span>
 
 // What product hands over, twice on the track: the release Vinaya builds, then the one Vinaya Brain's proposal
 // becomes, each with its spec docs by short name.
@@ -116,14 +110,7 @@ function productSteps({ chip }: (typeof RELEASES)[keyof typeof RELEASES]): reado
 function SpecSheet({ name }: { name: string }) {
   return (
     <span className='relative flex min-w-0 flex-col gap-1.5 rounded-md border border-ring/25 bg-ring/5 p-2.5'>
-      <Text
-        as='span'
-        size='xs'
-        family='mono'
-        tone='accent'
-        leading='none'
-        className='text-[10px] uppercase tracking-widest'
-      >
+      <Text tracking='widest' caps as='span' size='xs' family='mono' tone='accent' leading='none'>
         Spec
       </Text>
       <Text as='span' size='xs' weight='medium' tone='foreground' leading='tight' className='line-clamp-2'>
@@ -148,7 +135,9 @@ function ReleaseDocs({ release, specs, shown }: { release: string; specs: readon
         shown ? 'translate-y-0 opacity-100' : 'translate-y-2 opacity-0'
       )}
     >
-      <span className='font-mono text-[11px] uppercase tracking-widest text-ring'>{release}</span>
+      <Text as='span' family='mono' size='xs' tracking='widest' tone='accent' caps>
+        {release}
+      </Text>
       <div className='grid grid-cols-2 gap-2 sm:grid-cols-3'>
         {specs.map((spec) => (
           <SpecSheet key={spec} name={spec} />
@@ -173,120 +162,6 @@ const VINAYA_STAGES = [
   }
 ] as const
 
-const STAGE_ONE: readonly ProcessStep[] = [
-  {
-    title: 'Architect',
-    line: 'Sets the milestone and its tranches',
-    chip: (
-      <>
-        <span>checkout-v2</span>
-        <Muted>· 3 tranches</Muted>
-      </>
-    )
-  },
-  {
-    title: 'Planner',
-    line: 'Reads the real specs and the real code',
-    chip: (
-      <>
-        <span>52 tasks</span>
-        <Muted>· each one an Issue</Muted>
-      </>
-    )
-  }
-]
-
-const STAGE_TWO: readonly ProcessStep[] = [
-  {
-    title: 'Developer',
-    line: 'Builds the task',
-    chip: (
-      <>
-        <span>code</span>
-        <span className='text-success'>+203</span>
-        <span className='text-destructive'>−67</span>
-      </>
-    )
-  },
-  { title: 'Reviewers', line: 'Fresh agents check it', chip: <span>✓ review approved · security pass</span> },
-  { title: 'Gates', line: 'Ring 0 · Ring 1 · Ring 2', chipStyle: 'ok', chip: <span>✓ every rule green</span> }
-]
-
-const STAGE_THREE: readonly ProcessStep[] = [
-  {
-    title: 'Merged and archived',
-    line: 'The Archivist closes each task on merge',
-    chipStyle: 'term',
-    chip: <span className='text-ring'>☞ checkout-v2 landed on main</span>
-  },
-  {
-    title: 'Tranches and milestone closed',
-    line: 'The Tranche Archivist closes each finished tranche',
-    chip: (
-      <>
-        <span>3 tranches archived</span>
-        <Muted>·</Muted>
-        <span>milestone closed</span>
-      </>
-    )
-  }
-]
-
-const STAGE_FOUR: readonly ProcessStep[] = [
-  {
-    title: 'The report',
-    line: 'What the Log adds up to',
-    chip: (
-      <>
-        <span>34 min per task</span>
-        <Muted>·</Muted>
-        <span>19 of 52 second rounds</span>
-        <Muted>·</Muted>
-        <span className='text-destructive'>418 caught</span>
-      </>
-    )
-  },
-  {
-    title: 'The Improver proposes',
-    line: 'Most extra rounds come from one gate',
-    chip: <span>Run the doc gate before push</span>
-  },
-  {
-    title: 'A person approves',
-    line: 'And it goes back to product',
-    circle: 'ring',
-    chipStyle: 'ring',
-    chip: <span>Linear · a new Project</span>
-  }
-]
-
-// The three rings Vinaya's 37 core checks run in (The Vinaya process — definition §17): 25 at commit and push,
-// 12 on the pull request and on every Issue write, and the audits after merge.
-const GATE_STEPS: readonly ProcessStep[] = [
-  {
-    title: 'Ring 0 · your machine',
-    line: '25 checks at commit and push, before work leaves the session',
-    chip: <span>✓ commit · push</span>
-  },
-  {
-    title: 'Ring 1 · the code host',
-    line: '12 checks on the pull request and on every Issue write; merge waits until they pass',
-    chipStyle: 'ring',
-    chip: <span>PR #473 · ready for your approval</span>
-  },
-  {
-    title: 'Ring 2 · after merge',
-    line: 'Audits turn drift from any writer into findings',
-    chip: <span>merged · audited</span>
-  }
-]
-
-const GATE_FIGURES = [
-  ['37', 'checks in three rings'],
-  ['17', 'are generic, for every process'],
-  ['20', 'are Vinaya’s own']
-] as const
-
 // Who does what (The Vinaya process — definition §14), in the order work meets them.
 const ROLES = [
   ['Architect', 'Thinking', 'Sets the milestone and names its tranches', 'Agent'],
@@ -304,75 +179,7 @@ const DECISIONS = [
   ['Merge', 'Only once every gate is green'],
   ['Adopt an improvement', 'The Improver proposes, the Principal approves']
 ] as const
-
-function SectionIntro({
-  eyebrow,
-  title,
-  line,
-  className
-}: {
-  eyebrow: string
-  title: string
-  line: string
-  className?: string
-}) {
-  return (
-    <div className={cn('flex max-w-3xl flex-col gap-3', className)}>
-      <Text as='span' variant='eyebrow' tone='muted'>
-        {eyebrow}
-      </Text>
-      <Heading level={2} weight='normal' variant='title'>
-        {title}
-      </Heading>
-      <Text tone='muted'>{line}</Text>
-    </div>
-  )
-}
-
-const HERO_TITLE = 'Deploy complex features with agents you can’t blindly trust'
-
-// The hero's entrance, about 1.2s, with the site's own reveals: the title's letters
-// rise in reading order so it lands line by line (from 150ms, 11ms apart), then the line and the buttons fade up
-// (700ms and 850ms, 400ms each). Under reduced motion everything shows at once.
-const TITLE_STEP_MS = 11
-const TITLE_START = Math.round(150 / TITLE_STEP_MS)
 const ENTER = 'transition duration-400 ease-out motion-reduce:transition-none'
-
-function Hero() {
-  const [on, setOn] = useState(false)
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => setOn(true))
-    return () => cancelAnimationFrame(frame)
-  }, [])
-  const up = on ? 'translate-y-0 opacity-100' : 'translate-y-3 opacity-0'
-  return (
-    <section className='flex min-h-[calc(100svh-3.5rem)] flex-col justify-center bg-background py-14 text-foreground'>
-      <div className={WRAP}>
-        <div className='flex flex-col items-center gap-7 text-center'>
-          <Heading
-            level={1}
-            weight='normal'
-            aria-label={HERO_TITLE}
-            variant='display'
-            className='max-w-5xl text-balance motion-reduce:[&_span]:transition-none'
-          >
-            <span aria-hidden='true'>
-              <LetterReveal text={HERO_TITLE} delayStepMs={TITLE_STEP_MS} startIndex={TITLE_START} />
-            </span>
-          </Heading>
-          <Text
-            variant='lead'
-            tone='muted'
-            className={cn('max-w-3xl text-balance delay-700 motion-reduce:delay-0', ENTER, up)}
-          >
-            Vinaya plans the work, checks every change before it merges, and measures every deploy, so the process gets
-            better each time.
-          </Text>
-        </div>
-      </div>
-    </section>
-  )
-}
 
 // "What Vinaya brings" plays in once as it comes up the screen, with the site's own reveals: the eyebrow fades in,
 // the title wipes in left to right (WipeReveal, as Home's titles do), the line fades up 300ms later; then the four
@@ -426,7 +233,7 @@ export function ShipAllDay({ id, docs, shade = true }: { id?: string; docs?: str
                   >
                     <NamedIcon name={deploy.name} size='heading' />
                     <span className='flex flex-col gap-2'>
-                      <Text as='span' size='lg' leading='tight' className='tracking-tight'>
+                      <Text tracking='tight' as='span' size='lg' leading='tight'>
                         {deploy.name}
                       </Text>
                       <Text as='span' size='md' tone='muted' leading='normal'>
@@ -787,125 +594,6 @@ const LIFE_CYCLE_TONES = ['text-chart-5', 'text-ring', 'text-success'] as const
 /** and where each sits on its screen, as the landing page's glows drift from the left edge to the right one */
 const LIFE_CYCLE_PLACES = ['left', 'middle', 'right'] as const
 
-function Stage({
-  n,
-  tone,
-  name,
-  line,
-  steps,
-  reverse = false,
-  background
-}: {
-  n: number
-  tone: Tone
-  name: string
-  line: string
-  steps: readonly ProcessStep[]
-  reverse?: boolean
-  background: string
-}) {
-  const ref = useRef<HTMLElement>(null)
-  // As Home's Gates, flowing: the line fills and the steps light as the section comes up the screen.
-  const progress = useEnterProgress(ref, 0.7, 0.6)
-  return (
-    <section ref={ref} className={cn(background, 'text-foreground', SECTION_Y)}>
-      <div
-        className={cn(
-          WRAP,
-          'grid items-center gap-y-7 lg:gap-x-25',
-          reverse ? 'lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]' : 'lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]'
-        )}
-      >
-        <div className={cn('flex flex-col gap-6', reverse && 'lg:order-last')}>
-          <Text as='span' variant='numeral' className={toneText[tone]}>
-            {n}
-          </Text>
-          <Heading level={2} weight='normal' variant='headline'>
-            {name}
-          </Heading>
-          <Text variant='lead' tone='muted'>
-            {line}
-          </Text>
-        </div>
-        <ProcessSteps steps={steps} progress={progress} />
-      </div>
-    </section>
-  )
-}
-
-// Gates: the three rings as steps, the way the stages draw theirs, beside the counts.
-/**
- * A figure that counts up from 0 once `start` turns true, after `delay` ms: fast at first, slowing to a gentle stop
- * (ease-out over 1.4s), in tabular figures so its width holds. On its final value it turns ring and stays. Plays once
- * per page view; under reduced motion the final value shows at once, in ring.
- */
-function CountUp({ value, start, delay }: { value: number; start: boolean; delay: number }) {
-  const reduced = useReducedMotion()
-  const [shown, setShown] = useState(0)
-  useEffect(() => {
-    if (!start) return
-    if (reduced) {
-      setShown(value)
-      return
-    }
-    let frame = 0
-    const from = performance.now() + delay
-    const tick = (now: number) => {
-      const t = Math.max(0, Math.min(1, (now - from) / 1400))
-      setShown(Math.round(value * (1 - (1 - t) ** 3)))
-      if (t < 1) frame = requestAnimationFrame(tick)
-    }
-    frame = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(frame)
-  }, [start, reduced, value, delay])
-  const done = shown === value
-  return (
-    <span
-      className={cn(
-        'tabular-nums transition-colors duration-250 motion-reduce:transition-none',
-        done ? 'text-ring' : toneText[TONE.exec]
-      )}
-    >
-      {shown}
-    </span>
-  )
-}
-
-function Gates() {
-  const ref = useRef<HTMLElement>(null)
-  const progress = useEnterProgress(ref, 0.7, 0.6)
-  const figures = useRef<HTMLDListElement>(null)
-  const counting = useSeen(figures)
-  return (
-    <section ref={ref} id='gates' className={cn('scroll-mt-14 bg-background text-foreground', SECTION_Y)}>
-      <div className={cn(WRAP, 'grid items-center gap-y-12 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-x-25')}>
-        <div className='flex flex-col gap-8'>
-          <SectionIntro
-            eyebrow='Gates'
-            title='Every stage is gated'
-            line='Checks that refuse unsafe work, from your machine to the merge and after it. No agent can skip them.'
-          />
-          <dl ref={figures} className='m-0 grid gap-5 border-t border-border/50 pt-6'>
-            {GATE_FIGURES.map(([figure, what], i) => (
-              <div key={figure} className='grid grid-cols-[4.5rem_minmax(0,1fr)] items-baseline gap-x-4'>
-                <dt className='text-4xl font-extralight leading-none tracking-tighter'>
-                  <CountUp value={Number(figure)} start={counting} delay={i * 150} />
-                </dt>
-                <dd className='m-0 text-lg leading-normal text-muted-foreground'>{what}</dd>
-              </div>
-            ))}
-          </dl>
-          <ButtonLink href='/docs/process/gates' variant='outline' size='xl' className={ACTION}>
-            See all 37 checks
-            <ArrowRight aria-hidden />
-          </ButtonLink>
-        </div>
-        <ProcessSteps steps={GATE_STEPS} progress={progress} />
-      </div>
-    </section>
-  )
-}
-
 /** Who does what: one section of the harness page, at the anchor `id`. */
 export function Roles({ id, docs, shade = true }: { id?: string; docs?: string; shade?: boolean | number } = {}) {
   return (
@@ -927,7 +615,7 @@ export function Roles({ id, docs, shade = true }: { id?: string; docs?: string; 
               <span className='flex items-center gap-3'>
                 <NamedIcon name={role.split(' ')[0] ?? role} size='row' />
                 <span className='flex flex-col gap-1'>
-                  <Text as='span' size='lg' leading='snug' className='tracking-tight'>
+                  <Text tracking='tight' as='span' size='lg' leading='snug'>
                     {role}
                   </Text>
                   <Text as='span' variant='eyebrow' tone='muted'>
@@ -969,7 +657,7 @@ export function Principal({ docs, shade = false }: { docs?: string; shade?: bool
               <Text as='span' size='md' tone='accent' leading='snug' aria-hidden='true' className='w-6'>
                 ☞
               </Text>
-              <Text as='span' size='lg' leading='snug' className='tracking-tight'>
+              <Text tracking='tight' as='span' size='lg' leading='snug'>
                 {what}
               </Text>
               <Text as='span' size='md' tone='muted' leading='normal' className='col-start-2 sm:col-start-auto'>
@@ -980,76 +668,5 @@ export function Principal({ docs, shade = false }: { docs?: string; shade?: bool
         </ul>
       </div>
     </section>
-  )
-}
-
-function Cta() {
-  return (
-    <section className='bg-primary py-30 text-primary-foreground'>
-      <div className={cn(WRAP, 'flex flex-col items-center gap-6 text-center')}>
-        <Heading level={2} weight='normal' variant='headline'>
-          Run it on your own repository
-        </Heading>
-        <Text variant='lead' className='opacity-75'>
-          Set up once. The process is ready in your agent when you finish.
-        </Text>
-        <div className='flex w-full flex-wrap justify-center gap-3.5 pt-2'>
-          <ButtonLink href='/start' variant='secondary' size='xl' className={ACTION}>
-            Get started
-          </ButtonLink>
-          <ButtonLink href='/docs/process' variant='inverse-outline' size='xl' className={ACTION}>
-            Read the docs
-          </ButtonLink>
-        </div>
-      </div>
-    </section>
-  )
-}
-
-export function ProcessLanding({ logoUrl }: { logoUrl: string | null }) {
-  return (
-    <main>
-      <Hero />
-      <ShipAllDay docs='/docs/process#ways-of-work' />
-      <TwoWorlds logoUrl={logoUrl} docs='/docs/process#the-three-stages' />
-      <Stage
-        n={1}
-        tone={TONE.think}
-        name='Thinking'
-        line='The Architect sets the milestone and its tranches. A Planner reads the real specs and the real code and writes each task as an Issue.'
-        steps={STAGE_ONE}
-        background='bg-secondary'
-      />
-      <Stage
-        n={2}
-        tone={TONE.exec}
-        name='Executing'
-        line='Each task runs in a loop: a Developer builds, fresh Reviewers check, every gate runs. A blocked task pauses for a ruling.'
-        steps={STAGE_TWO}
-        reverse
-        background='bg-background'
-      />
-      <StudioBridge />
-      <Stage
-        n={3}
-        tone={TONE.retro}
-        name='Retrospecting'
-        line='On every merge the work is closed and archived: each task, then its tranche, then the milestone.'
-        steps={STAGE_THREE}
-        background='bg-background'
-      />
-      <Stage
-        n={4}
-        tone={TONE.hot}
-        name='Self-improvement'
-        line='Built into the harness: the Log becomes a report, the Improver reads it and proposes projects. The Principal approves them, and they go back to product.'
-        steps={STAGE_FOUR}
-        reverse
-        background='bg-secondary'
-      />
-      <Gates />
-      <Roles docs='/docs/process/roles' />
-      <Cta />
-    </main>
   )
 }

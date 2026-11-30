@@ -32,7 +32,7 @@ export function BrainPager({ href }: { href: string }) {
           <Text as='span' size='sm' family='mono' tone='muted'>
             ← {count(at - 1)}
           </Text>
-          <Text as='span' size='lg' className='tracking-tight'>
+          <Text tracking='tight' as='span' size='lg'>
             {prev.name}
           </Text>
         </NextLink>
@@ -48,7 +48,7 @@ export function BrainPager({ href }: { href: string }) {
           <Text as='span' size='sm' family='mono' tone='muted'>
             {count(at + 1)} →
           </Text>
-          <Text as='span' size='lg' className='tracking-tight'>
+          <Text tracking='tight' as='span' size='lg'>
             {next.name}
           </Text>
         </NextLink>

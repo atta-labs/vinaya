@@ -79,7 +79,7 @@ export function DocHead({
         </BreadcrumbList>
       </Breadcrumb>
       <div className='flex items-start justify-between gap-4'>
-        <Heading level={1} weight='semibold' size='4xl' family='sans' tone='foreground' className='tracking-tight'>
+        <Heading level={1} weight='semibold' size='4xl' family='sans' tone='foreground'>
           <PageTitle title={title} href={href} />
         </Heading>
         <CopyPageButton />
@@ -106,7 +106,9 @@ export function DocSection({ title, children }: { title: string; children: React
       >
         {title}
       </Heading>
-      <div className='flex flex-col gap-4 font-sans text-base leading-7 text-foreground/75'>{children}</div>
+      <Text as='div' family='sans' size='md' leading='relaxed' className='flex flex-col gap-4 text-foreground/75'>
+        {children}
+      </Text>
     </section>
   )
 }

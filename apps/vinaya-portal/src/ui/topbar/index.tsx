@@ -191,7 +191,7 @@ function buildDefaultLogo(logoUrl: string | null | undefined, logoText: string, 
       <div className='flex items-center gap-2'>
         <Logo dark={logoUrl} alt={logoText} size='h-6' />
         {logoText && (
-          <Text as='span' size='lg' family='sans' className='tracking-tight'>
+          <Text tracking='tight' as='span' size='lg' family='sans'>
             {logoText}
           </Text>
         )}
@@ -199,7 +199,7 @@ function buildDefaultLogo(logoUrl: string | null | undefined, logoText: string, 
     )
   }
   return (
-    <Text as='span' size='lg' family='sans' className='tracking-tight'>
+    <Text tracking='tight' as='span' size='lg' family='sans'>
       {logoText}
     </Text>
   )
@@ -359,12 +359,14 @@ function SectionPanel({
                   )}
                   {groupItem.eyebrow && (
                     <Text
+                      tracking='widest'
+                      caps
                       as='span'
                       size='xs'
                       family='mono'
                       tone='accent'
                       leading='none'
-                      className='col-start-2 text-[11px] uppercase tracking-widest'
+                      className='col-start-2'
                     >
                       {groupItem.eyebrow}
                     </Text>
@@ -392,10 +394,10 @@ function SectionPanel({
               className='flex h-full min-h-0 animate-in flex-col justify-between gap-2 overflow-hidden rounded-xl border border-border bg-card p-2.5 text-foreground transition-colors duration-150 fade-in hover:border-foreground/15 motion-reduce:animate-none'
             >
               <span className='flex flex-col gap-1.5'>
-                <Text as='span' size='xs' family='mono' tone='accent' className='uppercase tracking-widest'>
+                <Text tracking='widest' caps as='span' size='xs' family='mono' tone='accent'>
                   {shown.label}
                 </Text>
-                <Text as='span' size='xl' leading='tight' className='text-[22px] tracking-tight'>
+                <Text tracking='tight' as='span' size='xl' leading='tight'>
                   {preview?.title ?? shown.label}
                 </Text>
                 {(preview?.line ?? shown.description) && (
@@ -442,7 +444,7 @@ function SectionPanel({
                 {/* A box of the row size (a drawn icon brings its own); it overhangs the title's 24px line equally, so they share a centre line. */}
                 <span className='-my-0.5 flex size-7 shrink-0 items-center justify-center'>{groupItem.icon}</span>
                 <span className='flex min-w-0 flex-col'>
-                  <Text as='span' size='sm' weight='medium' className='leading-6'>
+                  <Text leading='relaxed' as='span' size='sm' weight='medium'>
                     {groupItem.label}
                   </Text>
                   {groupItem.description && !dense && (
@@ -477,7 +479,7 @@ function SectionPanel({
               active={isActive(groupItem.href, groupItem.exact)}
               render={itemLinkProps(groupItem)}
               className={cn(
-                'flex h-full rounded-md border border-border text-sm text-foreground hover:border-foreground/15 data-[active]:border-foreground/15 data-[active-item]:border-foreground/15',
+                'flex h-full rounded-md border border-border text-foreground hover:border-foreground/15 data-[active]:border-foreground/15 data-[active-item]:border-foreground/15',
                 PANEL_LINK,
                 cards
                   ? 'min-h-16 items-center gap-2.5 rounded-xl p-2.5'
@@ -489,9 +491,9 @@ function SectionPanel({
                   <span className='shrink-0 [&>svg]:size-8 [&>span>span>svg]:size-8'>{groupItem.icon}</span>
                   <span className='flex min-w-0 flex-col gap-0.5'>
                     {groupItem.eyebrow && (
-                      <span className='font-mono text-[11px] uppercase tracking-widest text-ring'>
+                      <Text as='span' family='mono' size='xs' tracking='widest' tone='accent' caps>
                         {groupItem.eyebrow}
-                      </span>
+                      </Text>
                     )}
                     <Text as='span' size='sm' weight='medium' leading='tight' className='whitespace-nowrap'>
                       {groupItem.label}
@@ -519,12 +521,14 @@ function SectionPanel({
                   )}
                   {groupItem.eyebrow && (
                     <Text
+                      tracking='widest'
+                      caps
                       as='span'
                       size='xs'
                       family='mono'
                       tone='accent'
                       leading='none'
-                      className='col-start-2 text-[11px] uppercase tracking-widest'
+                      className='col-start-2'
                     >
                       {groupItem.eyebrow}
                     </Text>

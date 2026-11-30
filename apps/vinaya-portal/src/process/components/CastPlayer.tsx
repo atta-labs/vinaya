@@ -1,6 +1,6 @@
 'use client'
 
-import { Card, cn } from '@vinaya/ui'
+import { Card, Text, cn } from '@vinaya/ui'
 import { useReducedMotion } from 'motion/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
@@ -191,12 +191,18 @@ function CastScreen({
         }}
       >
         {/* the macOS window bar the site's drawn terminals wear: three lights and the window's title */}
-        <div className='relative flex items-center gap-1.5 border-b border-border px-3 py-2 font-mono text-xs text-muted-foreground'>
+        <Text
+          as='div'
+          family='mono'
+          size='xs'
+          tone='muted'
+          className='relative flex items-center gap-1.5 border-b border-border px-3 py-2'
+        >
           <i className='size-2.5 rounded-full bg-destructive' />
           <i className='size-2.5 rounded-full bg-warning' />
           <i className='size-2.5 rounded-full bg-success' />
           <span className='absolute inset-x-0 truncate px-16 text-center'>{title}</span>
-        </div>
+        </Text>
         <div className='@container min-h-0 px-2.5 py-2'>
           <div
             className='font-mono leading-[1.25] text-foreground'

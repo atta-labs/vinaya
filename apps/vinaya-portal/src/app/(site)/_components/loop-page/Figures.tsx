@@ -57,7 +57,7 @@ export function Figures({ stats, accent }: { stats: readonly (readonly [string, 
           className='flex w-full flex-col items-center gap-4 whitespace-nowrap px-6 text-center xl:px-12'
         >
           <dt className='order-2'>
-            <Text as='span' size='md' tone='muted' weight='medium' className='uppercase tracking-wider'>
+            <Text tracking='wider' caps as='span' size='md' tone='muted' weight='medium'>
               {label}
             </Text>
           </dt>
