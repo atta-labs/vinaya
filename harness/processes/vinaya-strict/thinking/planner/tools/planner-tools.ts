@@ -45,7 +45,7 @@ import {
   type DraftSubmitOutcome,
   decideStoredPlanReview,
   publishApprovedTasks,
-  readStoredPlanReviewStatus,
+  readStoredPlanReviewStatusWithDrift,
   startStoredPlanReview,
   type PublishOutcome,
   type IssueWriteOutcome,
@@ -268,7 +268,39 @@ const REVIEW_STATUS_JSON_SCHEMA = {
     stopped: { type: 'boolean' },
     limitReached: { type: 'boolean', description: 'Review has stopped: only the Principal decides what follows.' },
     nextScope: { type: ['object', 'null'], description: 'What the next round judges; null before the first round.' },
-    decisions: { type: 'array', items: { type: 'object' } }
+    decisions: { type: 'array', items: { type: 'object' } },
+    drift: {
+      type: 'object',
+      description:
+        "Each published task of the draft against its live Issue's title and body: `matching` tasks, `drifted` tasks (naming title, body or both) and `unread` tasks whose Issue could not be read.",
+      properties: {
+        matching: { type: 'array', items: { type: 'integer' } },
+        drifted: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              task: { type: 'integer' },
+              issue: { type: 'integer' },
+              differs: { enum: ['title', 'body', 'both'] }
+            },
+            required: ['task', 'issue', 'differs'],
+            additionalProperties: false
+          }
+        },
+        unread: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { task: { type: 'integer' }, issue: { type: 'integer' }, reason: { type: 'string' } },
+            required: ['task', 'issue', 'reason'],
+            additionalProperties: false
+          }
+        }
+      },
+      required: ['matching', 'drifted', 'unread'],
+      additionalProperties: false
+    }
   },
   required: [
     'tranche',
@@ -686,7 +718,7 @@ const DESCRIPTIONS: Record<PlannerToolName, string> = {
   plan_draft_check: `Check the stored draft of a tranche as a whole: the full Issue write gate on every task as publication would run it, plus tasks that change the same files without a declared conflict, an edge naming a task the draft does not hold, a dependency cycle, a deferred fact whose producer is not a dependency, and every agreed-scope item delivered once or left out. It reads the code at the draft's captured revision, never the working tree. Writes nothing. ${REFUSAL_NOTE}`,
   plan_draft_preview: `Preview the exact Issue (title, body, labels) and the exact brief of each task of the stored draft, as the Developer will read them, rendered from the code at the draft's captured revision. A task waiting on an unmerged dependency still previews in full, with each reason in \`waiting\`. Writes nothing. ${REFUSAL_NOTE}`,
   plan_review_start: `Start one independent review round of the stored draft of a tranche. Refused unless the draft was checked as a whole at its current fingerprint with no blocking finding, and the round limit allows another round. The harness runs one fresh read-only reviewer session, validates its answer, derives the verdict and stores the result with the round; the reviewer never decides the verdict. A later round judges only each finding still open, the tasks whose text changed since the last round and their related tasks. A round that produced no valid review is refused and not counted. Writes nothing to the repository. ${REFUSAL_NOTE}`,
-  plan_review_status: `Read the stored review state of a tranche's draft: the rounds spent and allowed, whether the current fingerprint is approved (an earlier approval of a different fingerprint is stale and does not apply), each finding open, resolved or a note, the tasks whose approval still holds, and what the next round judges. Writes nothing. ${REFUSAL_NOTE}`,
+  plan_review_status: `Read the stored review state of a tranche's draft: the rounds spent and allowed, whether the current fingerprint is approved (an earlier approval of a different fingerprint is stale and does not apply), each finding open, resolved or a note, the tasks whose approval still holds, what the next round judges, and the drift of each published task: whether its live Issue title or body still equals the draft's preview (matching, drifted, or unread when the Issue could not be read). Writes nothing. ${REFUSAL_NOTE}`,
   plan_review_decide: `Record the Principal's decision once the round limit is reached for the draft's current fingerprint: allow one more round, or stop the plan. Records that a decision was given and for which fingerprint, never who gave it. Refused when the limit is not reached or the fingerprint is not the stored draft's. ${REFUSAL_NOTE}`,
   plan_publish: `Publish the approved tasks of a tranche's stored draft as Issues, in task order: each one's exact preview title, body and labels, through the same Issue write gate \`task_issue_create\` runs, with the draft's tasks given to the brief render so a bare task number in an edge resolves. Refused, writing nothing, when no draft is stored, when the draft's current fingerprint is not approved or when a named task is not approved. A task that already has an Issue number is reported and not written again. Each new Issue's number is recorded on its task in the stored draft, which leaves the approval in force; a refusal stops at its task and keeps the numbers already recorded. Returns each task's number, Issue number and link, and the gate's warnings. ${REFUSAL_NOTE}`
 }
@@ -731,7 +763,7 @@ export const realPlannerOperations: PlannerOperations = {
   checkPlanDraft: (tranche) => checkStoredPlanDraft(tranche),
   previewPlanDraft: (tranche, task) => previewStoredPlanDraft(tranche, task),
   startPlanReview: (tranche) => startStoredPlanReview(tranche),
-  planReviewStatus: (tranche) => readStoredPlanReviewStatus(tranche),
+  planReviewStatus: (tranche) => readStoredPlanReviewStatusWithDrift(tranche),
   decidePlanReview: (input) => decideStoredPlanReview(input),
   publishPlan: (input) => publishApprovedTasks(input)
 }
