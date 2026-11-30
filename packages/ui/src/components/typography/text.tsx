@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { cn } from '../../lib/utils'
 import type { TextProps, TextSize, TextVariant } from '../../types'
-import { familyClasses, leadingClasses, toneClasses, weightClasses } from './type-classes'
+import { familyClasses, leadingClasses, toneClasses, trackingClasses, weightClasses } from './type-classes'
 
 const sizeClasses: Record<TextSize, string> = {
   xs: 'text-xs',
@@ -29,7 +29,24 @@ function sizeFor(variant: TextVariant | undefined, size: TextSize | undefined): 
 }
 
 const Text = React.forwardRef<HTMLElement, TextProps>(
-  ({ as: Tag = 'p', variant, size, weight, family, tone, leading, className, children, ...props }, ref) => {
+  (
+    {
+      as: Tag = 'p',
+      variant,
+      size,
+      weight,
+      family,
+      tone,
+      leading,
+      tracking,
+      caps,
+      italic,
+      className,
+      children,
+      ...props
+    },
+    ref
+  ) => {
     const resolvedSize = sizeFor(variant, size)
     return (
       <Tag
@@ -41,6 +58,9 @@ const Text = React.forwardRef<HTMLElement, TextProps>(
           family && familyClasses[family],
           tone && toneClasses[tone],
           leading && leadingClasses[leading],
+          tracking && trackingClasses[tracking],
+          caps && 'uppercase',
+          italic && 'italic',
           className
         )}
         {...props}

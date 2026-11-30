@@ -4,7 +4,7 @@ import type * as React from 'react'
 /**
  * Text element options.
  */
-export type TextAs = 'p' | 'span' | 'small' | 'strong' | 'em' | 'label'
+export type TextAs = 'p' | 'span' | 'small' | 'strong' | 'em' | 'label' | 'div' | 'li' | 'pre'
 
 /**
  * Text size options.
@@ -42,7 +42,11 @@ export type TypeTone = 'muted' | 'foreground' | 'accent'
 /**
  * Line height.
  */
-export type TypeLeading = 'none' | 'tight' | 'snug' | 'normal' | 'relaxed'
+export type TypeLeading = 'none' | 'tight' | 'snug' | 'normal' | 'relaxed' | 'loose'
+/**
+ * Letter spacing, from Tailwind's tracking scale; `normal` is the theme's `--tracking-normal`.
+ */
+export type TypeTracking = 'tighter' | 'tight' | 'normal' | 'wide' | 'wider' | 'widest'
 
 /**
  * Text component props contract.
@@ -68,4 +72,10 @@ export interface TextProps extends React.HTMLAttributes<HTMLElement> {
   tone?: TypeTone
   /** Line height; the size's own when omitted */
   leading?: TypeLeading
+  /** Letter spacing; the role's own when omitted */
+  tracking?: TypeTracking
+  /** Set in capitals */
+  caps?: boolean
+  /** Set in italics */
+  italic?: boolean
 }
