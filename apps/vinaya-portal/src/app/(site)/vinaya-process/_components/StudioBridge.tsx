@@ -63,7 +63,7 @@ function StudioPanel({ events, narrow }: { events: number; narrow: boolean }) {
             Built into the harness
           </Text>
           <span className='flex items-center gap-3.5'>
-            <NamedIcon name='Studio' className='size-9 sm:size-12' />
+            <NamedIcon name='Studio' size='card' />
             <Heading level={3} weight='normal' variant='title'>
               Studio
             </Heading>

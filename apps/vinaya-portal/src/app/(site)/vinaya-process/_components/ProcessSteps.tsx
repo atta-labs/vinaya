@@ -74,14 +74,14 @@ const SIZE = {
     chip: 'mt-3.5 px-3 py-3 text-sm sm:px-5 sm:py-3 sm:text-lg'
   },
   compact: {
-    row: 'gap-x-4',
-    circle: 'size-10 text-base',
+    row: 'gap-x-3',
+    circle: 'size-7 text-xs !border',
     // Every step but the last takes the same height, whatever it holds (a grey line or a chip), so two panels set
     // side by side keep one rhythm from circle to circle.
-    gap: 'min-h-27 pb-4',
-    title: 'pt-2 text-xl',
-    line: 'mt-0.5 text-base',
-    chip: 'mt-2.5 px-3 py-2 text-sm'
+    gap: 'min-h-18 pb-3',
+    title: 'pt-1 text-sm font-medium',
+    line: 'mt-0.5 text-xs',
+    chip: 'mt-2 rounded-md border px-2 py-1 text-xs'
   }
 } as const
 
@@ -118,7 +118,13 @@ export function ProcessSteps({
                 {face}
               </span>
               {last ? null : (
-                <span className={cn('relative w-0.5 flex-1', moving ? 'bg-border/50' : 'bg-foreground')}>
+                <span
+                  className={cn(
+                    'relative flex-1',
+                    size === 'compact' ? 'w-px' : 'w-0.5',
+                    moving ? 'bg-border/50' : 'bg-foreground'
+                  )}
+                >
                   {moving ? (
                     <span
                       className={cn('absolute inset-x-0 top-0', step.circle === 'lit' ? 'bg-ring/50' : 'bg-foreground')}

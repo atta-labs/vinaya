@@ -313,7 +313,7 @@ function Frame({
   const codex = chrome === 'codex-app'
   return (
     <Card variant='flat' className={cn('grid grid-cols-[44px_minmax(0,1fr)] overflow-hidden', fixed && 'h-full')}>
-      <div className='grid content-start justify-items-center gap-3 border-r border-border bg-muted/40 py-3'>
+      <div className='grid content-start justify-items-center gap-3 border-r border-border bg-muted py-3'>
         <BrandIcon brand={codex ? 'codex' : 'claude'} className='size-5 text-foreground' />
         <i className='size-4 rounded-full border border-border' />
         <i className='size-4 rounded-full border border-border' />
