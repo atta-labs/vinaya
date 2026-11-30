@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, sep } from 'node:path'
 import ts from 'typescript'
@@ -23,6 +23,7 @@ import {
   readBaseline,
   readOwnershipMap,
   SOURCE_FILE,
+  SPLIT_MAP_PATH,
   serializeBaseline,
   sourceFiles,
   WRITE_COMMAND,
@@ -498,6 +499,273 @@ describe('the base comparison', () => {
     const { root, base } = plantedRepository({ 'apps/cli/src/a.ts': 'the developer and the reviewer' })
     commitBaseline(root, { 'apps/cli/src/a.ts': 'the developer' })
     expect(compareBase(root, base)).toMatchObject({ failures: [], baseTotal: 2, headTotal: 1 })
+  })
+})
+
+describe('the base comparison of declared splits', () => {
+  const old = 'harness/kernel/gates/whole.ts'
+  const first = 'harness/kernel/gates/first.ts'
+  const second = 'harness/kernel/gates/second.ts'
+  const unrelated = 'harness/kernel/gates/unrelated.ts'
+  const original = '// developer reviewer planner\n'
+  const splitMap = (...destinations: string[]): string => JSON.stringify({ [old]: destinations })
+
+  test('pools the counts of the remaining old file and both new destinations', () => {
+    const { root, base } = plantedRepository({ [old]: original })
+    commit(root, {
+      [old]: '// developer\n',
+      [first]: '// reviewer\n',
+      [second]: '// planner\n',
+      [SPLIT_MAP_PATH]: splitMap(first, second)
+    })
+    expect(compareBase(root, base)).toMatchObject({ failures: [], baseTotal: 3, headTotal: 3 })
+
+    commit(root, { [second]: '// planner operator\n' })
+    expect(compareBase(root, base).failures).toEqual([
+      expect.stringContaining(
+        `split of ${old} (${old}, ${first}, ${second}): combined count 4, combined base entries 3`
+      ),
+      expect.stringContaining('total: counts 4, base 3')
+    ])
+  })
+
+  test('an existing destination contributes its own base entry once', () => {
+    const { root, base } = plantedRepository({ [old]: original, [first]: '// operator\n' })
+    commit(root, {
+      [old]: '// developer\n',
+      [first]: '// operator reviewer\n',
+      [second]: '// planner\n',
+      [SPLIT_MAP_PATH]: splitMap(first, second, first)
+    })
+    expect(compareBase(root, base)).toMatchObject({ failures: [], baseTotal: 4, headTotal: 4 })
+
+    commit(root, { [first]: '// operator reviewer architect\n', [second]: '// planner\n' })
+    expect(compareBase(root, base).failures[0]).toContain('combined count 5, combined base entries 4')
+  })
+
+  test('a destination paired as a rename contributes no additional base allowance', () => {
+    const { root, base } = plantedRepository({ [old]: `${original}${BODY}\n`, [unrelated]: '// operator\n' })
+    commit(root, {
+      ...move(root, old, first, `// developer reviewer\n${BODY}\n`),
+      [second]: '// planner\n',
+      [SPLIT_MAP_PATH]: splitMap(first, second)
+    })
+    expect(run(root, ['diff', '--find-renames', '--name-status', base, 'HEAD'])).toContain(`${old}\t${first}`)
+    expect(compareBase(root, base)).toMatchObject({ failures: [], baseTotal: 4, headTotal: 4 })
+
+    commit(root, { [second]: '// planner operator\n', [unrelated]: null })
+    expect(compareBase(root, base).failures).toEqual([
+      expect.stringContaining(
+        `split of ${old} (${old}, ${first}, ${second}): combined count 4, combined base entries 3`
+      )
+    ])
+  })
+
+  test('a rename destination is a new path even when git pairs every new path', () => {
+    const { root, base } = plantedRepository({ [old]: `${original}${BODY}\n`, [first]: '// operator\n' })
+    commit(root, {
+      ...move(root, old, second, `// developer reviewer\n${BODY}\n`),
+      [first]: '// operator planner\n',
+      [SPLIT_MAP_PATH]: splitMap(first, second)
+    })
+    expect(run(root, ['diff', '--find-renames', '--name-status', base, 'HEAD'])).toContain(`${old}\t${second}`)
+    expect(compareBase(root, base)).toMatchObject({ failures: [], baseTotal: 4, headTotal: 4 })
+  })
+
+  test('a stale entry is refused against the commit that first added its destination', () => {
+    const { root, base } = plantedRepository({ [old]: original })
+    const split = commitBaseline(root, {
+      [old]: '// developer\n',
+      [first]: '// reviewer planner\n',
+      [SPLIT_MAP_PATH]: splitMap(first)
+    })
+    expect(compareBase(root, base).failures).toEqual([])
+    commit(root, { [unrelated]: 'export {}\n' })
+    writeFileSync(join(root, SPLIT_MAP_PATH), '{}\n')
+    expect(compareBase(root, split).failures).toEqual([
+      expect.stringContaining(`${old}" — no destination was added by this change. Remove the stale entry.`)
+    ])
+  })
+
+  test.each([
+    { pairing: 'Git', destination: first, body: BODY },
+    { pairing: 'same-name fallback', destination: 'harness/kernel/isolation/whole.ts', body: 'export {}' }
+  ])('refuses a $pairing rename that would share a base entry outside the split', ({ destination, body }) => {
+    const { root, base } = plantedRepository({ [old]: `${original}${BODY}\n`, [unrelated]: original })
+    commit(root, {
+      ...move(root, old, destination, `${original}${body}\n`),
+      [unrelated]: null,
+      [second]: original,
+      [SPLIT_MAP_PATH]: splitMap(second)
+    })
+    expect(compareBase(root, base).failures).toEqual([
+      expect.stringContaining(`rename destination ${destination}. Include the rename destination in this split`)
+    ])
+
+    commit(root, { [SPLIT_MAP_PATH]: splitMap(second, destination) })
+    expect(compareBase(root, base).failures).toEqual([
+      expect.stringContaining('combined count 6, combined base entries 3')
+    ])
+  })
+
+  test('an uncommitted declaration grants no split allowance', () => {
+    const { root, base } = plantedRepository({ [old]: original, [SPLIT_MAP_PATH]: '{}\n' })
+    commit(root, { [old]: '', [first]: original })
+    writeFileSync(join(root, SPLIT_MAP_PATH), splitMap(first))
+    expect(compareBase(root, base).failures).toEqual([expect.stringContaining(`${first}: counts 3, base 0`)])
+  })
+
+  test('an uncounted same-name fallback destination can coexist with a split', () => {
+    const fallback = 'harness/kernel/isolation/whole.ts'
+    const { root, base } = plantedRepository({ [old]: `${original}${BODY}\n` })
+    commit(root, {
+      [old]: null,
+      [first]: original,
+      [fallback]: 'export {}\n',
+      [SPLIT_MAP_PATH]: splitMap(first)
+    })
+    expect(run(root, ['diff', '--find-renames', '--name-status', base, 'HEAD'])).toContain(`A\t${fallback}`)
+    expect(compareBase(root, base)).toMatchObject({ failures: [], baseTotal: 3, headTotal: 3 })
+  })
+
+  test('only an ownership transfer needed to cover the owner count conflicts with the split', () => {
+    const forwarder = 'harness/kernel/isolation/whole.ts'
+    const owner = 'harness/kernel/isolation/owner.ts'
+    const { root, base } = plantedRepository({ [old]: `${original}${BODY}\n`, [owner]: '// developer\n' })
+    commit(root, {
+      [old]: null,
+      [first]: original,
+      [forwarder]: "export * from './owner'\n",
+      [SPLIT_MAP_PATH]: splitMap(first),
+      [OWNERSHIP_MAP_PATH]: JSON.stringify({ [forwarder]: owner })
+    })
+    expect(compareBase(root, base)).toMatchObject({ failures: [], baseTotal: 4, headTotal: 4 })
+
+    commit(root, { [first]: '// developer reviewer\n', [owner]: '// developer planner\n' })
+    const { failures } = compareBase(root, base)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]).toContain(`ownership-map transfer from ${forwarder} to ${owner} needs a pooled base entry`)
+    expect(failures[0]).toContain('Remove the split declaration or the conflicting ownership-map entry.')
+  })
+
+  test('disjoint splits can pass when Git pairs a path in one with a destination in the other', () => {
+    const { root, base } = plantedRepository({ [old]: `${original}${BODY}\n`, [unrelated]: original })
+    commit(root, {
+      ...move(root, old, first),
+      [unrelated]: '',
+      [second]: original,
+      [SPLIT_MAP_PATH]: JSON.stringify({ [old]: [second], [unrelated]: [first] })
+    })
+    expect(run(root, ['diff', '--find-renames', '--name-status', base, 'HEAD'])).toContain(`${old}\t${first}`)
+    expect(compareBase(root, base)).toMatchObject({ failures: [], baseTotal: 6, headTotal: 6 })
+  })
+
+  test.each([
+    { encoding: 'literal', key: JSON.stringify(old) },
+    { encoding: 'escaped', key: `"\\u0068${old.slice(1)}"` }
+  ])('refuses a repeated old path with a $encoding key', ({ key }) => {
+    const { root, base } = plantedRepository({ [old]: original })
+    commit(root, {
+      [old]: '',
+      [first]: 'export {}\n',
+      [second]: original,
+      [SPLIT_MAP_PATH]: `{${JSON.stringify(old)}: [${JSON.stringify(first)}], ${key}: [${JSON.stringify(second)}]}`
+    })
+    expect(compareBase(root, base).failures).toEqual([
+      expect.stringContaining(`for "${old}" — the old path is repeated. Combine its destinations into one entry.`)
+    ])
+  })
+
+  test('refuses a symlink committed at the split map path', () => {
+    const { root, base } = plantedRepository({ [old]: original, [SPLIT_MAP_PATH]: '{}\n' })
+    const path = join(root, SPLIT_MAP_PATH)
+    rmSync(path)
+    writeFileSync(join(dirname(path), 'other.json'), splitMap(first))
+    symlinkSync('other.json', path)
+    commit(root, { [old]: '', [first]: original })
+    expect(compareBase(root, base).failures).toEqual([
+      expect.stringContaining(`${SPLIT_MAP_PATH} refused. Commit a regular JSON file`)
+    ])
+  })
+
+  test('escapes line breaks in a refused destination path', () => {
+    const { root, base } = plantedRepository({ [old]: original })
+    commit(root, { [first]: original, [SPLIT_MAP_PATH]: splitMap(first, `${second}\n`) })
+    const { failures } = compareBase(root, base)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]).toContain(`"${second}\\n" is outside the head scan`)
+    expect(failures[0]).not.toContain('\n')
+  })
+
+  test('an unnamed file still has its own allowance even when the split leaves room', () => {
+    const { root, base } = plantedRepository({ [old]: original })
+    commit(root, {
+      [old]: '',
+      [first]: '// developer\n',
+      [unrelated]: '// operator\n',
+      [SPLIT_MAP_PATH]: splitMap(first)
+    })
+    expect(compareBase(root, base).failures).toEqual([
+      expect.stringContaining(`${unrelated}: counts 1, base 0 — a file with no base entry counts above zero`)
+    ])
+  })
+
+  test.each([
+    { name: 'a malformed destination list', map: { [old]: first }, entry: old, remedy: 'use a nonempty array' },
+    {
+      name: 'an old path without a base entry',
+      map: { [second]: [first] },
+      entry: second,
+      remedy: 'Use an old path with a base entry'
+    },
+    {
+      name: 'its own old path as a destination',
+      map: { [old]: [old, first] },
+      entry: old,
+      remedy: 'Remove it from the destinations'
+    },
+    {
+      name: 'a shared destination',
+      map: { [old]: [first], [unrelated]: [first] },
+      entry: unrelated,
+      remedy: `the entry for ${old}. List the path in only one split entry`
+    },
+    {
+      name: 'a destination used as another old path',
+      map: { [old]: [unrelated, first], [unrelated]: [second] },
+      entry: unrelated,
+      remedy: `the entry for ${old}. List the path in only one split entry`
+    },
+    {
+      name: 'a missing destination',
+      map: { [old]: [first, 'harness/kernel/gates/missing.ts'] },
+      entry: old,
+      remedy: 'List only scanned destination files'
+    }
+  ])('refuses a split with $name and gives a remedy', ({ map, entry, remedy }) => {
+    const { root, base } = plantedRepository({ [old]: original, [unrelated]: original })
+    commit(root, { [first]: 'export {}\n', [second]: 'export {}\n', [SPLIT_MAP_PATH]: JSON.stringify(map) })
+    const { failures } = compareBase(root, base)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]).toContain(`split map entry refused for "${entry}"`)
+    expect(failures[0]).toContain(remedy)
+  })
+
+  test.each([
+    { side: 'old path', ownership: { [first]: unrelated } },
+    { side: 'owner', ownership: { [unrelated]: first } }
+  ])('refuses a split destination that is an ownership map $side', ({ ownership }) => {
+    const { root, base } = plantedRepository({ [old]: original })
+    commit(root, {
+      [old]: '',
+      [first]: Object.hasOwn(ownership, first) ? "export * from './unrelated'\n" : '// developer\n',
+      [unrelated]: Object.hasOwn(ownership, first) ? '// developer\n' : "export * from './first'\n",
+      [SPLIT_MAP_PATH]: splitMap(first),
+      [OWNERSHIP_MAP_PATH]: JSON.stringify(ownership)
+    })
+    expect(compareBase(root, base).failures).toEqual([
+      expect.stringContaining(`for "${old}" — ${first} is in the ownership map. Keep the path in only one map.`)
+    ])
   })
 })
 
