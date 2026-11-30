@@ -16,7 +16,9 @@ const variantClasses: Record<TextVariant, string> = {
   lead: 'text-lg leading-normal sm:text-xl',
   intro: 'text-xl leading-snug sm:text-2xl',
   title: 'text-xl leading-tight tracking-tight',
-  figure: 'text-4xl leading-none tracking-tighter sm:text-6xl'
+  figure: 'text-4xl leading-none tracking-tighter sm:text-6xl',
+  stat: 'text-6xl leading-none tracking-tighter sm:text-8xl',
+  numeral: 'text-8xl font-extralight leading-none tracking-tighter sm:text-9xl'
 }
 
 /** The size a role starts from: an eyebrow is small, a role that carries its own size takes none. */

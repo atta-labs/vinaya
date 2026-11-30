@@ -2,7 +2,16 @@ import NextLinkPrimitive from 'next/link'
 import type { ComponentProps } from 'react'
 import { cn } from './utils'
 
-export type NextLinkVariant = 'prose' | 'link' | 'nav' | 'subtle' | 'card' | 'destructive' | 'unstyled' | 'button'
+export type NextLinkVariant =
+  | 'prose'
+  | 'link'
+  | 'nav'
+  | 'subtle'
+  | 'quiet'
+  | 'card'
+  | 'destructive'
+  | 'unstyled'
+  | 'button'
 
 export type NextLinkProps = ComponentProps<typeof NextLinkPrimitive> & {
   variant?: NextLinkVariant
@@ -19,6 +28,8 @@ const variants: Record<NextLinkVariant, string> = {
   link: 'underline underline-offset-2 decoration-foreground/40 hover:decoration-foreground transition-colors',
   nav: 'text-muted-foreground transition-colors hover:text-primary',
   subtle: 'font-mono text-xs text-muted-foreground transition-colors hover:text-primary',
+  // A link on a coloured surface (the footer, the site map): the surface's own ink, quieter at rest, full on hover.
+  quiet: 'text-current/65 transition-colors hover:text-current',
   card: 'block transition-opacity hover:opacity-80',
   destructive: 'text-destructive/70 underline transition-opacity hover:opacity-70',
   unstyled: '',

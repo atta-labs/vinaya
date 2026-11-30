@@ -23,8 +23,10 @@ export type TextWeight = 'normal' | 'medium' | 'semibold' | 'bold'
  * - `intro`: a larger lead, for a page or a hero
  * - `title`: a card or step title set in body text
  * - `figure`: a large number or symbol
+ * - `stat`: a headline figure in a row of statistics, larger than `figure`
+ * - `numeral`: a section's ordinal set as a display numeral, the largest and lightest
  */
-export type TextVariant = 'eyebrow' | 'lead' | 'intro' | 'title' | 'figure'
+export type TextVariant = 'eyebrow' | 'lead' | 'intro' | 'title' | 'figure' | 'stat' | 'numeral'
 
 /**
  * Font family, from the theme's `--font-sans`, `--font-mono` and `--font-serif`.
