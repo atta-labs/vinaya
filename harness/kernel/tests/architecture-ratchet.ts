@@ -25,6 +25,7 @@ export const BASELINE_PATH = toRepositoryPath(join(import.meta.dir, 'architectur
 export const BASELINE_FALLBACK_PATH = ['harness', 'tests', 'architecture-baseline.json'].join('/')
 /** Old path → new owner path, for each ownership transfer that keeps a forwarding entry at the old path. */
 export const OWNERSHIP_MAP_PATH = toRepositoryPath(join(import.meta.dir, 'ownership-map.json'), REPOSITORY_ROOT)
+export const SPLIT_MAP_PATH = toRepositoryPath(join(import.meta.dir, 'split-map.json'), REPOSITORY_ROOT)
 
 export const WRITE_COMMAND = 'bun harness/kernel/tests/architecture-ratchet.ts --write'
 export const COMPARE_COMMAND = 'bun harness/kernel/tests/architecture-ratchet.ts --compare-base <base>'
@@ -584,6 +585,111 @@ export function renames(root: string, base: string, { sameNameFallback = true } 
   return { from, to, added, touched }
 }
 
+type Split = { old: string; paths: string[]; allowance: number; effective: number }
+
+function readSplitMap(root: string): { entries: Record<string, unknown>; duplicates: Set<string> } | null {
+  const entry = git(root, ['ls-tree', 'HEAD', '--', SPLIT_MAP_PATH])
+  if (entry === '') return { entries: {}, duplicates: new Set() }
+  if (!/^100(?:644|755) blob /.test(entry)) return null
+  try {
+    const source = git(root, ['show', `HEAD:${SPLIT_MAP_PATH}`])
+    const parsed: unknown = JSON.parse(source)
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+
+    // The text is valid JSON. Match strings as whole tokens so punctuation inside them cannot change the depth.
+    const seen = new Set<string>()
+    const duplicates = new Set<string>()
+    let depth = 0
+    for (const [token, quoted, colon] of source.matchAll(/("(?:[^"\\]|\\.)*")(\s*:)?|[{}[\]]/g)) {
+      if (token === '{' || token === '[') depth++
+      else if (token === '}' || token === ']') depth--
+      else if (depth === 1 && quoted !== undefined && colon !== undefined) {
+        const path = JSON.parse(quoted) as string
+        if (seen.has(path)) duplicates.add(path)
+        seen.add(path)
+      }
+    }
+    return { entries: parsed as Record<string, unknown>, duplicates }
+  } catch {
+    return null
+  }
+}
+
+// Keep paths on one log line, including paths containing Unicode line separators.
+function quoteSplitPath(path: string): string {
+  return JSON.stringify(path).replace(
+    /[^\x20-\x7e]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`
+  )
+}
+
+const displaySplitPath = (path: string): string => (/[^\w@./-]/.test(path) ? quoteSplitPath(path) : path)
+
+function splitGroups(
+  splitMap: ReturnType<typeof readSplitMap>,
+  baseBaseline: Baseline,
+  headFiles: string[],
+  baseTree: Tree,
+  changes: Renames,
+  ownership: OwnershipMap
+): { byPath: Map<string, Split>; groups: Split[]; refusals: string[] } {
+  const byPath = new Map<string, Split>()
+  const groups: Split[] = []
+  const refusals: string[] = []
+  if (splitMap === null) {
+    refusals.push(
+      `${SPLIT_MAP_PATH} refused. Commit a regular JSON file with an object mapping old paths to arrays of destination paths.`
+    )
+    return { byPath, groups, refusals }
+  }
+  for (const path of splitMap.duplicates) {
+    refusals.push(
+      `split map entry refused for ${quoteSplitPath(path)} — the old path is repeated. Combine its destinations into one entry.`
+    )
+  }
+  if (refusals.length > 0) return { byPath, groups, refusals }
+
+  const scanned = new Set(headFiles)
+  const owned = new Set([...Object.keys(ownership), ...Object.values(ownership)])
+  for (const [old, destinations] of Object.entries(splitMap.entries)) {
+    const refuse = (reason: string): void => {
+      refusals.push(`split map entry refused for ${quoteSplitPath(old)} — ${reason}`)
+    }
+    if (
+      !Array.isArray(destinations) ||
+      destinations.length === 0 ||
+      !destinations.every((path): path is string => typeof path === 'string' && path !== '')
+    ) {
+      refuse('use a nonempty array of repository-relative destination paths.')
+      continue
+    }
+    if (!Object.hasOwn(baseBaseline, old)) refuse('the old file has no base entry. Use an old path with a base entry.')
+    if (destinations.includes(old)) refuse('the old file is also a destination. Remove it from the destinations.')
+    const missing = destinations.find((path) => !scanned.has(path))
+    if (missing !== undefined)
+      refuse(`${displaySplitPath(missing)} is outside the head scan. List only scanned destination files.`)
+    if (!destinations.some((path) => !baseTree.isFile(path) && (changes.added.has(path) || changes.from.has(path)))) {
+      refuse('no destination was added by this change. Remove the stale entry.')
+    }
+
+    const paths = [...new Set([old, ...destinations])]
+    const allowance = paths.reduce((sum, path) => sum + (baseBaseline[path] ?? 0), 0)
+    const split = { old, paths, allowance, effective: 0 }
+    groups.push(split)
+    for (const path of paths) {
+      const label = displaySplitPath(path)
+      if (owned.has(path)) refuse(`${label} is in the ownership map. Keep the path in only one map.`)
+      const other = byPath.get(path)
+      if (other === undefined) byPath.set(path, split)
+      else
+        refuse(
+          `${label} also belongs to the entry for ${displaySplitPath(other.old)}. List the path in only one split entry.`
+        )
+    }
+  }
+  return { byPath, groups, refusals }
+}
+
 /** The workspace folder a package scope names, so an import of the package reads as an import of that folder. */
 function packageFolder(target: string, folders: ReadonlyMap<string, string> = new Map()): string | null {
   const match = /^(@attalabs\/[^/]+)/.exec(target)
@@ -777,7 +883,8 @@ function relocatedUnits(
  * it was renamed from, when a file with no base entry counts above zero, or when
  * the head total is above the base total. A relocated import or path string
  * keeps its base count, and an owner inherits the base entry of each old path
- * the ownership map forwards to it. A base with no baseline passes with a notice.
+ * the ownership map forwards to it. A declared split compares its files together
+ * against their own base entries. A base with no baseline passes with a notice.
  */
 export function compareBase(root: string, base: string): BaseComparison {
   const baseBaselineText = gitShow(root, base, BASELINE_PATH) ?? gitShow(root, base, BASELINE_FALLBACK_PATH)
@@ -805,18 +912,28 @@ export function compareBase(root: string, base: string): BaseComparison {
     existsSync(join(root, path)) ? readFileSync(join(root, path), 'utf8') : null
   const sources: Sources = { base: (path) => gitShow(root, base, path), head: readHead }
 
-  const failures = ownershipRefusals(map, readHead, headTree)
+  const headFiles = scannedFiles(root)
+  const splits = splitGroups(readSplitMap(root), baseBaseline, headFiles, baseTree, changes, map)
+  const failures = [...ownershipRefusals(map, readHead, headTree), ...splits.refusals]
   if (failures.length > 0) return { notice: null, failures, baseTotal: total(baseBaseline), headTotal: 0 }
 
   const inherited = new Map<string, number>()
+  const pooledTransfers = new Map<string, { amount: number; split: Split; renamed: string }>()
   for (const [old, owner] of Object.entries(map)) {
-    inherited.set(owner, (inherited.get(owner) ?? 0) + (baseBaseline[from.get(old) ?? old] ?? 0))
+    const origin = from.get(old) ?? old
+    const amount = baseBaseline[origin] ?? 0
+    inherited.set(owner, (inherited.get(owner) ?? 0) + amount)
+    const split = splits.byPath.get(origin)
+    if (split !== undefined && amount > 0) {
+      pooledTransfers.set(owner, { amount: (pooledTransfers.get(owner)?.amount ?? 0) + amount, split, renamed: old })
+    }
   }
 
   let headTotal = 0
   // What a file moved from a path the ratchet does not scan brings with it: counted nowhere in the base baseline.
   let carriedIn = 0
-  for (const path of scannedFiles(root)) {
+  for (const path of headFiles) {
+    const split = splits.byPath.get(path)
     const source = readHead(path) ?? ''
     const units = countedUnits(source, excludedSpans(path, source, map, headTree), aliases)
     const basePath = baseTree.isFile(path) ? path : from.get(path)
@@ -825,7 +942,7 @@ export function compareBase(root: string, base: string): BaseComparison {
     if (basePath !== undefined) {
       const baseSource = gitShow(root, base, basePath) ?? ''
       const baseUnits = countedUnits(baseSource, excludedSpans(basePath, baseSource, baseMap, baseTree), baseAliases)
-      if (basePath !== path && !isScanned(basePath)) {
+      if (split === undefined && basePath !== path && !isScanned(basePath)) {
         allowance += baseUnits.length
         carriedIn += baseUnits.length
       }
@@ -836,6 +953,25 @@ export function compareBase(root: string, base: string): BaseComparison {
         )
     }
     headTotal += effective
+    if (split !== undefined) {
+      split.effective += effective
+      continue
+    }
+    const renameSplit = basePath !== undefined && basePath !== path ? splits.byPath.get(basePath) : undefined
+    const pooledRename = renameSplit !== undefined && basePath !== undefined ? (baseBaseline[basePath] ?? 0) : 0
+    const transfer = pooledTransfers.get(path)
+    const unpooledAllowance = allowance - pooledRename - (transfer?.amount ?? 0)
+    if (effective > 0 && effective > unpooledAllowance && effective <= allowance) {
+      if (transfer !== undefined) {
+        failures.push(
+          `split map entry refused for ${quoteSplitPath(transfer.split.old)} — ownership-map transfer from ${displaySplitPath(transfer.renamed)} to ${displaySplitPath(path)} needs a pooled base entry. Remove the split declaration or the conflicting ownership-map entry.`
+        )
+      } else if (renameSplit !== undefined) {
+        failures.push(
+          `split map entry refused for ${quoteSplitPath(renameSplit.old)} — a pooled base entry is needed by rename destination ${displaySplitPath(path)}. Include the rename destination in this split or remove the declaration.`
+        )
+      }
+    }
     if (effective > allowance) {
       const why =
         basePath === undefined
@@ -844,6 +980,13 @@ export function compareBase(root: string, base: string): BaseComparison {
             ? 'above its base entry'
             : `above the base entry of ${basePath}, which it was renamed from`
       failures.push(`${path}: counts ${effective}, base ${allowance} — ${why}. ${REMEDY}`)
+    }
+  }
+  for (const { old, paths, effective, allowance } of splits.groups) {
+    if (effective > allowance) {
+      failures.push(
+        `split of ${displaySplitPath(old)} (${paths.map(displaySplitPath).join(', ')}): combined count ${effective}, combined base entries ${allowance} — above the pooled base entries. ${REMEDY}`
+      )
     }
   }
   const baseTotal = total(baseBaseline) + carriedIn
