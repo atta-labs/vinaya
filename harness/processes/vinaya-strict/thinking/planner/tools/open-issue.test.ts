@@ -7,6 +7,7 @@ import {
   type AmendDepsDeps,
   type AmendDepsFlags,
   appliesTaskIssueGate,
+  createRefusalReason,
   edgesEqual,
   formatFinding,
   formatLeftoverPrint,
@@ -209,6 +210,17 @@ describe('regular-file body-file input is unaffected by the fix', () => {
 
     cleanup()
     rmSync(dir, { recursive: true, force: true })
+  })
+})
+
+describe('createRefusalReason', () => {
+  it('refuses a create that carries a tranche label, naming plan_publish', () => {
+    expect(createRefusalReason(['vinaya/tranche:demo'], false)).toContain('plan_publish')
+  })
+
+  it('lets a labelless create and any edit go on', () => {
+    expect(createRefusalReason(['vinaya/tier:1'], false)).toBeNull()
+    expect(createRefusalReason(['vinaya/tranche:demo'], true)).toBeNull()
   })
 })
 

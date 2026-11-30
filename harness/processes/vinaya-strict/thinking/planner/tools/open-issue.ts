@@ -221,6 +221,15 @@ function fetchForgeLabels(issueRef: string): string[] {
   }
 }
 
+/** Why a hand create of a tranche task is refused. */
+const PUBLISH_ONLY_REASON =
+  'a tranche task is published only through the `plan_publish` tool, from the approved plan draft; this script does not create an Issue that carries a `vinaya/tranche:*` label (edit and --validate-only are unchanged).'
+
+/** The reason a create is refused (a tranche-labelled one; an edit never is), or `null` when it may go on. */
+export function createRefusalReason(labels: string[], isEdit: boolean): string | null {
+  return !isEdit && trancheSlugFromLabels(labels) !== null ? PUBLISH_ONLY_REASON : null
+}
+
 /** First `vinaya/tranche:<slug>` label's slug, or `null` when the set carries none. */
 function trancheSlugFromLabels(labels: string[]): string | null {
   return findTrancheSlug(labels)
@@ -905,6 +914,11 @@ export async function main(): Promise<void> {
     console.log('[open-issue] --validate-only: stopping before gh.')
     process.exit(0)
   }
+
+  // A tranche task is published only by `plan_publish`, from the approved
+  // draft; this script writes no Issue that carries a tranche label.
+  const refusal = createRefusalReason(labels, isEdit)
+  if (refusal !== null) fail(refusal)
 
   // Give the target tranche label a real chance to exist BEFORE `gh issue
   // create`/`edit` ships — otherwise a brand-new tranche's first Issue fails
