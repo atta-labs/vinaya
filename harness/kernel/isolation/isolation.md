@@ -46,6 +46,9 @@ For unattended host dispatch, the Controller configures each vendor's own sandbo
 
 **Refusal conditions.** An unattended host dispatch refuses before spawning the agent when the required sandbox is unavailable or fails its setup checks. See §4d for the Linux sandbox probe and §4e for the conditions under which a one-task container supplies the boundary.
 
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/dispatch/dispatch.ts contains:if (codexRequireIsolation) codexHomeFailureReason = missingSubscriptionLoginReason('codex') -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/dispatch/dispatch.ts contains:codexHomeFailureReason = `Codex subscription authentication preflight failed: ${preflight.reason}` -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/dispatch/dispatch.ts contains:codexHomeFailureReason = `Codex documentation-gate hook install failed: ${install.reason}` -->
 - A confined Codex dispatch refuses if its staged login cannot be established. `missingSubscriptionLoginReason` reports the expected `auth.json` path and names `codex login`. Its message also names the host credential store, which the live sign-in check can recognize. Confined host staging requires the login file. A failed authentication preflight or required hook installation also refuses dispatch before the agent starts.
 - On the host, Claude Code handles its own authentication. The live sign-in check looks for `.credentials.json` under `CLAUDE_CONFIG_DIR` (default `~/.claude`) or the macOS Keychain entry. To sign in, run `claude` and use `/login`. An unattended Claude trial in Harbor refuses when its container subscription token is missing (§4e).
 
@@ -325,7 +328,7 @@ This section's mechanism is a backstop against a turn that WROTE where it must n
 
 The executing process roles declare their complete cross-vendor capability policy in one `grants.yaml` per role. The pure adapters under `harness/kernel/adapters/agents/` translate that single policy into Claude settings and Codex configuration; their parity test checks that neither translation changes the allowed or denied capability set. Role doctrine files remain pointers to package-owned canonical doctrine, while each role-local output schema is the structured-output contract supplied at launch.
 
-The Boundary this task was dispatched against names six boundaries — the same six `isolation-probe.ts` proved against the hand-built Seatbelt profile (environment, HOME, Keychain, credential helper, socket, parent process) — and asks a single question of each: now that Claude (§4a) and Codex (§4b) each run through their OWN vendor-shipped sandbox instead of that hand-built profile, is every one of the six still held, for BOTH vendors, by a named mechanism with a passing test? The table below is that evidence, read directly off §§4a–4b above; nothing in it is re-derived or guessed. Per this task's own Traps: a boundary without a named mechanism AND a passing test counts as **not held**, full stop — recorded as such here rather than argued around.
+The table compares Claude Code's sandbox (§4a) and Codex's sandbox (§4b) across the six boundaries exercised by the historical Seatbelt probe. For each vendor, a boundary counts as held when a named mechanism enforces it and a passing test verifies that behavior.
 
 | Boundary | Claude's own mechanism | Codex's own mechanism | Test |
 |---|---|---|---|
