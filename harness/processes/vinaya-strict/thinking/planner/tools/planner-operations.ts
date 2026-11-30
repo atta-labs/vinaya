@@ -9,7 +9,7 @@
 import { runtimeDirForThisRepo } from '@harness/kernel/run-paths'
 import { draftFingerprint, type PlanDraft, parsePlanDraft } from '@harness/workflow/tools/plan-draft/draft'
 import { type DraftCheckReport, checkDraft } from '@harness/workflow/tools/plan-draft/check'
-import { type DraftPreview, previewDraft } from '@harness/workflow/tools/plan-draft/preview'
+import { type DraftPreview, previewDraft, publishedIssueOf } from '@harness/workflow/tools/plan-draft/preview'
 import { readPlanDraft, writePlanDraft } from '@harness/workflow/tools/plan-draft/store'
 import {
   type CoordinatorDeps,
@@ -46,6 +46,7 @@ import { findTrancheSlug } from '@harness/workflow/tools/task-contract/forge/lab
 import { resolveTaskIssueRef } from '@harness/workflow/tools/task-contract/forge/list-tasks'
 import {
   type BodyResult,
+  type DraftRenderContext,
   ForgeArgError,
   captureRefusal,
   countMarkerComments,
@@ -186,7 +187,12 @@ async function gate(
  * every gate and returns without touching the forge.
  */
 export async function createIssue(
-  input: { ghArgs: string[]; validateOnly?: boolean },
+  input: {
+    ghArgs: string[]
+    validateOnly?: boolean
+    /** The tasks of the plan this Issue belongs to: given, a bare task number in its edges resolves against them. */
+    draftTasks?: DraftRenderContext['tasks']
+  },
   io: PlannerIo = {},
   forge: PlannerForge = realPlannerForge
 ): Promise<IssueWriteOutcome> {
@@ -202,7 +208,14 @@ export async function createIssue(
   let warnings: CheckError[] = []
   if (isTaskIssueLabelSet(labels) || (body !== null && isTaskIssueBodyShaped(body))) {
     // No number exists until the write completes — null is fail-closed, never "old enough to skip".
-    const g = await gate(forge, io, [body, title, labels, RETRY_CREATE, null, { kind: 'create', ghArgs }])
+    const createSource = { kind: 'create', ghArgs } as const
+    const g = await gate(
+      forge,
+      io,
+      input.draftTasks === undefined
+        ? [body, title, labels, RETRY_CREATE, null, createSource]
+        : [body, title, labels, RETRY_CREATE, null, createSource, input.draftTasks]
+    )
     if (!g.ok) return g
     renderSkipped = g.renderSkipped
     warnings = g.warnings
@@ -1156,6 +1169,126 @@ export async function previewStoredPlanDraft(
     return { ok: false, message: `the draft of "${tranche}" holds no task ${task}` }
   }
   return { ok: true, preview: await previewDraft(stored.draft, task === undefined ? null : [task]) }
+}
+
+// --- publishing an approved plan ---------------------------------------------------
+
+const CHECK_PUBLISH = 'plan-publish'
+
+/** One task of a publication: its number in the plan, the Issue it is, and the link the forge returned (absent for a task published earlier). */
+export type PublishedTask = { task: number; issue: number; url: string | null; alreadyPublished: boolean }
+
+export type PublishOutcome =
+  | { ok: true; tasks: PublishedTask[]; warnings: CheckError[] }
+  | {
+      ok: false
+      findings: CheckError[]
+      warnings: CheckError[]
+      /** The tasks written before the refusal; their Issue numbers stay recorded in the stored draft. */
+      published: PublishedTask[]
+    }
+
+/** The number the forge gave a written Issue, read from the link it returned; `null` when the link carries none. */
+function issueNumberOfLink(url: string): number | null {
+  const m = /\/issues\/(\d+)\/?\s*$/.exec(url.trim())
+  return m === null ? null : Number(m[1])
+}
+
+/**
+ * Writes the approved tasks of a tranche's stored draft as Issues, in task
+ * order: exactly the title, body and labels the preview shows, through the same
+ * write gate `task_issue_create` runs, with the draft's tasks given to the brief
+ * render so a bare task number in an edge resolves. Nothing is written unless
+ * the stored draft's current fingerprint is approved and every named task is an
+ * approved task. A task that already has an Issue number is reported, never
+ * written again. After each write the new Issue's number is recorded on that
+ * task in the stored draft; a refusal stops the publication at its task and
+ * keeps the numbers already recorded. Recording a number leaves the approval in
+ * force.
+ */
+export async function publishApprovedTasks(
+  input: { tranche: string; tasks?: readonly number[] },
+  io: PlannerIo = {},
+  forge: PlannerForge = realPlannerForge,
+  runtimeDir: string = runtimeDirForThisRepo(),
+  deps: Pick<CoordinatorDeps, 'runtimeDir' | 'readDraft' | 'roundLimit'> = realCoordinatorDeps(runtimeDir)
+): Promise<PublishOutcome> {
+  const stop = (message: string, recovery: string): PublishOutcome => ({
+    ok: false,
+    findings: [makeCheckError(CHECK_PUBLISH, message, recovery)],
+    warnings: [],
+    published: []
+  })
+  const stored = readStoredPlanDraft(input.tranche, runtimeDir)
+  if (!stored.ok) return stop(stored.message, 'Submit the draft with `plan_draft_submit` first.')
+  const reviewed = readStoredPlanReviewStatus(input.tranche, deps)
+  if (!reviewed.ok) return stop(reviewed.findings.map((f) => f.message).join('; '), 'Submit the draft first.')
+  const { status } = reviewed
+  if (!status.approved) {
+    return stop(
+      `the draft of "${input.tranche}" at ${status.fingerprint} is not approved, so nothing was written`,
+      'Review the draft with `plan_review_start` until `plan_review_status` reports its current fingerprint approved.'
+    )
+  }
+  const approved = new Set(status.approvedTasks)
+  const named = [...new Set(input.tasks ?? [...approved])].sort((a, b) => a - b)
+  const notApproved = named.filter((n) => !approved.has(n))
+  if (notApproved.length > 0) {
+    return stop(
+      `task ${notApproved.join(', ')} of "${input.tranche}" ${notApproved.length === 1 ? 'is' : 'are'} not an approved task, so nothing was written`,
+      'Name only tasks `plan_review_status` lists as approved, or name none to publish every approved task.'
+    )
+  }
+
+  let draft = stored.draft
+  const published: PublishedTask[] = []
+  const warnings: CheckError[] = []
+  const stopAt = (findings: CheckError[]): PublishOutcome => ({ ok: false, findings, warnings, published })
+
+  for (const number of named) {
+    const task = draft.tasks.find((t) => t.number === number)
+    if (task === undefined) continue
+    if (task.issue !== null) {
+      published.push({ task: number, issue: task.issue, url: null, alreadyPublished: true })
+      continue
+    }
+    const issue = publishedIssueOf(draft, task)
+    const dir = mkdtempSync(join(tmpdir(), 'plan-publish-'))
+    let written: IssueWriteOutcome
+    try {
+      const bodyFile = join(dir, 'body.md')
+      writeFileSync(bodyFile, issue.body, 'utf8')
+      written = await createIssue(
+        {
+          ghArgs: ['--title', issue.title, '--body-file', bodyFile, ...issue.labels.flatMap((l) => ['--label', l])],
+          draftTasks: draft.tasks.map((t) => ({ id: String(t.number), issue: t.issue }))
+        },
+        io,
+        forge
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+    if (!written.ok) {
+      warnings.push(...written.warnings)
+      return stopAt(written.findings)
+    }
+    warnings.push(...written.warnings)
+    const issueNumber = issueNumberOfLink(written.url)
+    if (issueNumber === null) {
+      return stopAt([
+        makeCheckError(
+          CHECK_PUBLISH,
+          `task ${number} was written as ${written.url === '' ? 'an Issue whose link the forge did not return' : written.url}, but its Issue number could not be read from that link, so the publication stopped`,
+          `Record the number by hand on task ${number} of the draft with \`plan_draft_submit\`, then publish the remaining tasks.`
+        )
+      ])
+    }
+    draft = { ...draft, tasks: draft.tasks.map((t) => (t.number === number ? { ...t, issue: issueNumber } : t)) }
+    writePlanDraft(runtimeDir, draft)
+    published.push({ task: number, issue: issueNumber, url: written.url, alreadyPublished: false })
+  }
+  return { ok: true, tasks: published, warnings }
 }
 
 // --- the plan review -------------------------------------------------------------

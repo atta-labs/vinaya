@@ -134,7 +134,8 @@ describe("the Planner seat's grant", () => {
     'plan_draft_preview',
     'plan_review_start',
     'plan_review_status',
-    'plan_review_decide'
+    'plan_review_decide',
+    'plan_publish'
   ]
   const list = async (seat: string | null) => {
     const server = createTaskToolsMcpServer({ serverVersion: '0.0.0-test', seat })
@@ -173,6 +174,7 @@ describe("the Planner seat's grant", () => {
       expect(tools).not.toContain('plan_review_start')
       expect(tools).not.toContain('plan_review_status')
       expect(tools).not.toContain('plan_review_decide')
+      expect(tools).not.toContain('plan_publish')
     }
   })
   it('grants the decision tool to the Planner seat and to no other seat', async () => {

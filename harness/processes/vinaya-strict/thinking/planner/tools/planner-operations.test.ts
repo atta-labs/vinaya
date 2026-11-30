@@ -2,6 +2,15 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { draftFingerprint, type PlanDraft } from '@harness/workflow/tools/plan-draft/draft'
+import { publishedIssueOf } from '@harness/workflow/tools/plan-draft/preview'
+import { readPlanDraft, writePlanDraft } from '@harness/workflow/tools/plan-draft/store'
+import {
+  emptyReviewState,
+  planReviewStatus,
+  taskHash,
+  writeReviewState
+} from '@harness/workflow/tools/plan-review/coordinator'
 import {
   captureRefusal,
   checkDocumentationSourcesDeliverable,
@@ -18,6 +27,7 @@ import {
   editIssue,
   editObjectives,
   printIssueSurface,
+  publishApprovedTasks,
   renderBrief
 } from './planner-operations'
 
@@ -667,5 +677,204 @@ describe('renderBrief with a stubbed assembler', () => {
         throw new Error('forge down')
       })
     ).rejects.toThrow('forge down')
+  })
+})
+
+describe('publishApprovedTasks', () => {
+  const REVISION = 'a'.repeat(40)
+  const TRANCHE = 'demo'
+  const rationale = (edges: string) => `Boundary.\n\n**Dependency rationale** — ${edges}\n\n**Next** — x`
+  const plan = (): PlanDraft => ({
+    schemaVersion: 1,
+    tranche: TRANCHE,
+    revision: REVISION,
+    reviewQuestionVersion: 'q1',
+    tasks: [
+      { number: 1, issue: null, title: 'First', body: rationale('`Depends-on: —`'), labels: ['b'] },
+      { number: 2, issue: null, title: 'Second', body: rationale('`Depends-on: 1`'), labels: [] },
+      { number: 3, issue: null, title: 'Third', body: rationale('`Depends-on: 2`'), labels: [] }
+    ],
+    scope: [{ item: 'Alpha', disposition: { kind: 'delivered', task: 1 } }]
+  })
+
+  let dir = ''
+  const setup = (approvedTasks: number[] = [1, 2, 3], stored: PlanDraft = plan()) => {
+    dir = mkdtempSync(join(tmpdir(), 'plan-publish-'))
+    writePlanDraft(dir, stored)
+    const round = {
+      round: 1,
+      fingerprint: draftFingerprint(stored),
+      agent: 'codex' as const,
+      scope: null,
+      review: {
+        schemaVersion: 1 as const,
+        draftFingerprint: draftFingerprint(stored),
+        questionVersion: 'q1',
+        revision: REVISION,
+        summary: 'reviewed',
+        answers: [],
+        findings: [],
+        confirmations: []
+      },
+      verdict: 'approved' as const,
+      approvedTasks,
+      taskHashes: Object.fromEntries(stored.tasks.map((t) => [String(t.number), taskHash(t)]))
+    }
+    writeReviewState(dir, { ...emptyReviewState(TRANCHE), rounds: [round] })
+    return { runtimeDir: dir, readDraft: (t: string) => readPlanDraft(dir, t), roundLimit: 2 }
+  }
+  const cleanup = () => rmSync(dir, { recursive: true, force: true })
+
+  /** A forge that records each Issue written (title, body, labels) and each gate call, and numbers the Issues from 101. */
+  function recordingForge(over: Partial<PlannerForge> = {}) {
+    const written: { title: string; body: string; labels: string[] }[] = []
+    const gated: { draftTasks: unknown; body: string | null }[] = []
+    const forge = stubForge({
+      validate: async (body, _title, _labels, _retry, _n, _src, draftTasks) => {
+        gated.push({ draftTasks, body })
+        return { errors: [], blocking: false, renderSkipped: null }
+      },
+      ghWrite: (_cmd, args) => {
+        const at = (flag: string) => args.indexOf(flag)
+        written.push({
+          title: args[at('--title') + 1] as string,
+          body: readFileSync(args[at('--body-file') + 1] as string, 'utf8'),
+          labels: args.flatMap((a, i) => (a === '--label' ? [args[i + 1] as string] : []))
+        })
+        return { ok: true as const, url: `https://example.test/issues/${100 + written.length}` }
+      },
+      ...over
+    })
+    return { forge, written, gated }
+  }
+
+  it('writes each approved task as its preview Issue in task order and records the numbers, keeping the approval', async () => {
+    const deps = setup()
+    const { forge, written, gated } = recordingForge()
+    const before = plan()
+    const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(out.ok).toBe(true)
+    if (!out.ok) return
+    expect(out.tasks.map((t) => [t.task, t.issue, t.alreadyPublished])).toEqual([
+      [1, 101, false],
+      [2, 102, false],
+      [3, 103, false]
+    ])
+    expect(out.tasks[0]?.url).toBe('https://example.test/issues/101')
+    expect(written).toEqual(before.tasks.map((t) => publishedIssueOf(before, t)))
+    // a bare `Depends-on: 1` reaches the gate with the draft's whole task list
+    expect(gated).toHaveLength(3)
+    expect(gated[1]?.draftTasks).toEqual([
+      { id: '1', issue: 101 },
+      { id: '2', issue: null },
+      { id: '3', issue: null }
+    ])
+    const stored = readPlanDraft(dir, TRANCHE) as PlanDraft
+    expect(stored.tasks.map((t) => t.issue)).toEqual([101, 102, 103])
+    const status = planReviewStatus(deps, TRANCHE)
+    expect(status.ok && status.status.approved).toBe(true)
+    expect(status.ok && status.status.approvedTasks).toEqual([1, 2, 3])
+    cleanup()
+  })
+
+  it('writes only the named approved tasks', async () => {
+    const deps = setup()
+    const { forge, written } = recordingForge()
+    const out = await publishApprovedTasks({ tranche: TRANCHE, tasks: [3, 1] }, {}, forge, dir, deps)
+    expect(out.ok && out.tasks.map((t) => t.task)).toEqual([1, 3])
+    expect(written.map((w) => w.title)).toEqual(['[demo] 1 — First', '[demo] 3 — Third'])
+    cleanup()
+  })
+
+  it('reports a task that already has an Issue number and never writes it a second time', async () => {
+    const stored = plan()
+    stored.tasks[0]!.issue = 55
+    const deps = setup([1, 2, 3], stored)
+    const { forge, written } = recordingForge()
+    const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(out.ok).toBe(true)
+    if (!out.ok) return
+    expect(out.tasks[0]).toEqual({ task: 1, issue: 55, url: null, alreadyPublished: true })
+    expect(written.map((w) => w.title)).toEqual(['[demo] 2 — Second', '[demo] 3 — Third'])
+    cleanup()
+  })
+
+  it('writes nothing when no draft is stored', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'plan-publish-'))
+    const { forge, written } = recordingForge()
+    const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, {
+      runtimeDir: dir,
+      readDraft: (t) => readPlanDraft(dir, t),
+      roundLimit: 2
+    })
+    expect(out.ok).toBe(false)
+    expect(!out.ok && out.findings[0]?.message).toContain('no draft is stored')
+    expect(written).toEqual([])
+    cleanup()
+  })
+
+  it('writes nothing when the stored draft’s current fingerprint is not approved', async () => {
+    const deps = setup()
+    const changed = plan()
+    changed.tasks[1]!.title = 'Second, revised'
+    writePlanDraft(dir, changed)
+    const { forge, written } = recordingForge()
+    const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(out.ok).toBe(false)
+    expect(!out.ok && out.findings[0]?.message).toContain('is not approved')
+    expect(written).toEqual([])
+    cleanup()
+  })
+
+  it('writes nothing when a named task is not an approved task', async () => {
+    const deps = setup([1, 2])
+    const { forge, written } = recordingForge()
+    const out = await publishApprovedTasks({ tranche: TRANCHE, tasks: [1, 3] }, {}, forge, dir, deps)
+    expect(out.ok).toBe(false)
+    expect(!out.ok && out.findings[0]?.message).toContain('task 3')
+    expect(written).toEqual([])
+    cleanup()
+  })
+
+  it('stops at a gate refusal and keeps the Issue numbers already recorded', async () => {
+    const deps = setup()
+    let calls = 0
+    const { forge, written } = recordingForge({
+      validate: async () => {
+        calls += 1
+        return calls === 2
+          ? { errors: [finding('brief-shape')], blocking: true, renderSkipped: null }
+          : { errors: [], blocking: false, renderSkipped: null }
+      }
+    })
+    const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(out.ok).toBe(false)
+    if (out.ok) return
+    expect(out.findings[0]?.check).toBe('brief-shape')
+    expect(out.published.map((t) => [t.task, t.issue])).toEqual([[1, 101]])
+    expect(written).toHaveLength(1)
+    const stored = readPlanDraft(dir, TRANCHE) as PlanDraft
+    expect(stored.tasks.map((t) => t.issue)).toEqual([101, null, null])
+    const status = planReviewStatus(deps, TRANCHE)
+    expect(status.ok && status.status.approved).toBe(true)
+    cleanup()
+  })
+
+  it('stops when the Issue number cannot be read from the link, after recording the earlier ones', async () => {
+    const deps = setup()
+    let n = 0
+    const { forge } = recordingForge({
+      ghWrite: () => {
+        n += 1
+        return { ok: true as const, url: n === 1 ? 'https://example.test/issues/101' : 'https://example.test/nothing' }
+      }
+    })
+    const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(out.ok).toBe(false)
+    if (out.ok) return
+    expect(out.findings[0]?.message).toContain('could not be read')
+    const stored = readPlanDraft(dir, TRANCHE) as PlanDraft
+    expect(stored.tasks.map((t) => t.issue)).toEqual([101, null, null])
+    cleanup()
   })
 })
