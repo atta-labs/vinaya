@@ -687,18 +687,6 @@ function splitGroups(
         )
     }
   }
-  for (const [path, split] of byPath) {
-    const renamed = changes.to.get(path)
-    if (!Object.hasOwn(baseBaseline, path) || renamed === undefined) continue
-    const usesRenameAllowance = scanned.has(renamed) && !baseTree.isFile(renamed) && !byPath.has(renamed)
-    const owner = Object.hasOwn(ownership, renamed) ? ownership[renamed] : undefined
-    const inheritsRenameAllowance = owner !== undefined && scanned.has(owner) && !byPath.has(owner)
-    if (usesRenameAllowance || inheritsRenameAllowance) {
-      refusals.push(
-        `split map entry refused for ${quoteSplitPath(split.old)} — ${displaySplitPath(path)} also supplies a base entry through rename destination ${displaySplitPath(renamed)}. Include the rename destination in this split or remove the declaration.`
-      )
-    }
-  }
   return { byPath, groups, refusals }
 }
 
@@ -930,8 +918,15 @@ export function compareBase(root: string, base: string): BaseComparison {
   if (failures.length > 0) return { notice: null, failures, baseTotal: total(baseBaseline), headTotal: 0 }
 
   const inherited = new Map<string, number>()
+  const pooledTransfers = new Map<string, { amount: number; split: Split; renamed: string }>()
   for (const [old, owner] of Object.entries(map)) {
-    inherited.set(owner, (inherited.get(owner) ?? 0) + (baseBaseline[from.get(old) ?? old] ?? 0))
+    const origin = from.get(old) ?? old
+    const amount = baseBaseline[origin] ?? 0
+    inherited.set(owner, (inherited.get(owner) ?? 0) + amount)
+    const split = splits.byPath.get(origin)
+    if (split !== undefined && amount > 0) {
+      pooledTransfers.set(owner, { amount: (pooledTransfers.get(owner)?.amount ?? 0) + amount, split, renamed: old })
+    }
   }
 
   let headTotal = 0
@@ -961,6 +956,21 @@ export function compareBase(root: string, base: string): BaseComparison {
     if (split !== undefined) {
       split.effective += effective
       continue
+    }
+    const renameSplit = basePath !== undefined && basePath !== path ? splits.byPath.get(basePath) : undefined
+    const pooledRename = renameSplit !== undefined && basePath !== undefined ? (baseBaseline[basePath] ?? 0) : 0
+    const transfer = pooledTransfers.get(path)
+    const unpooledAllowance = allowance - pooledRename - (transfer?.amount ?? 0)
+    if (effective > 0 && effective > unpooledAllowance && effective <= allowance) {
+      if (transfer !== undefined) {
+        failures.push(
+          `split map entry refused for ${quoteSplitPath(transfer.split.old)} — ownership-map transfer from ${displaySplitPath(transfer.renamed)} to ${displaySplitPath(path)} needs a pooled base entry. Remove the split declaration or the conflicting ownership-map entry.`
+        )
+      } else if (renameSplit !== undefined) {
+        failures.push(
+          `split map entry refused for ${quoteSplitPath(renameSplit.old)} — a pooled base entry is needed by rename destination ${displaySplitPath(path)}. Include the rename destination in this split or remove the declaration.`
+        )
+      }
     }
     if (effective > allowance) {
       const why =

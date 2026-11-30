@@ -615,6 +615,39 @@ describe('the base comparison of declared splits', () => {
     expect(compareBase(root, base).failures).toEqual([expect.stringContaining(`${first}: counts 3, base 0`)])
   })
 
+  test('an uncounted same-name fallback destination can coexist with a split', () => {
+    const fallback = 'harness/kernel/isolation/whole.ts'
+    const { root, base } = plantedRepository({ [old]: `${original}${BODY}\n` })
+    commit(root, {
+      [old]: null,
+      [first]: original,
+      [fallback]: 'export {}\n',
+      [SPLIT_MAP_PATH]: splitMap(first)
+    })
+    expect(run(root, ['diff', '--find-renames', '--name-status', base, 'HEAD'])).toContain(`A\t${fallback}`)
+    expect(compareBase(root, base)).toMatchObject({ failures: [], baseTotal: 3, headTotal: 3 })
+  })
+
+  test('only an ownership transfer needed to cover the owner count conflicts with the split', () => {
+    const forwarder = 'harness/kernel/isolation/whole.ts'
+    const owner = 'harness/kernel/isolation/owner.ts'
+    const { root, base } = plantedRepository({ [old]: `${original}${BODY}\n`, [owner]: '// developer\n' })
+    commit(root, {
+      [old]: null,
+      [first]: original,
+      [forwarder]: "export * from './owner'\n",
+      [SPLIT_MAP_PATH]: splitMap(first),
+      [OWNERSHIP_MAP_PATH]: JSON.stringify({ [forwarder]: owner })
+    })
+    expect(compareBase(root, base)).toMatchObject({ failures: [], baseTotal: 4, headTotal: 4 })
+
+    commit(root, { [first]: '// developer reviewer\n', [owner]: '// developer planner\n' })
+    const { failures } = compareBase(root, base)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]).toContain(`ownership-map transfer from ${forwarder} to ${owner} needs a pooled base entry`)
+    expect(failures[0]).toContain('Remove the split declaration or the conflicting ownership-map entry.')
+  })
+
   test('disjoint splits can pass when Git pairs a path in one with a destination in the other', () => {
     const { root, base } = plantedRepository({ [old]: `${original}${BODY}\n`, [unrelated]: original })
     commit(root, {
