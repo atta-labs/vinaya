@@ -519,10 +519,9 @@ export function buildWorkerEnv(
 // --- Container mode: a one-task container is the boundary -------------------
 
 /**
- * The variable a Claude dispatch in container mode authenticates from: the
- * subscription token `claude setup-token` prints, never an API key. Read only
- * in container mode; on a host the staged `.credentials.json` or the Keychain
- * stays the only Claude login, and this variable is ignored.
+ * Container-mode Claude dispatch reads the subscription token printed by
+ * `claude setup-token` from this variable. On a host, Claude Code's main
+ * process reads its own login file or Keychain entry outside its tool sandbox.
  */
 export const CLAUDE_CONTAINER_TOKEN_ENV = 'CLAUDE_CODE_OAUTH_TOKEN'
 
