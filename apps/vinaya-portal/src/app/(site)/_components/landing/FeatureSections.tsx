@@ -39,7 +39,6 @@ function FeatureLink({ href, children, className }: { href: string; children: Re
 }
 
 // Each feature's drawn icon sits beside its title.
-const TITLE_ICON = 'size-10 min-[900px]:size-[clamp(3rem,4.2vw,3.75rem)]'
 
 /** A feature's words: its place in the five, its name, its line and the way to its page. */
 function FeatureCopy({
@@ -65,7 +64,7 @@ function FeatureCopy({
     <div className={cn('flex min-w-0 flex-col items-start', compact ? 'gap-3 min-[900px]:gap-5' : 'gap-5')}>
       <Text as='span' variant='eyebrow' tone='muted'>{`0${n} / 05`}</Text>
       <span className='flex items-center gap-4 min-[900px]:gap-5'>
-        <NamedIcon name={name} className={TITLE_ICON} />
+        <NamedIcon name={name} size='section' />
         <Heading level={3} weight='normal' variant='headline'>
           {name}
         </Heading>
@@ -125,7 +124,7 @@ function FeatureIndex() {
           </span>
           <span className='flex flex-col gap-1 min-[900px]:gap-3.5'>
             <span className='flex items-start gap-3 min-[900px]:gap-2.5 xl:gap-3'>
-              <NamedIcon name={name} className='size-8 min-[900px]:-mt-0.5 min-[900px]:size-7 xl:size-9' />
+              <NamedIcon name={name} size='heading' className='min-[900px]:-mt-0.5' />
               <Text as='span' variant='title' className='min-w-0 min-[900px]:whitespace-nowrap [hyphens:none]'>
                 {name}
               </Text>
@@ -294,7 +293,7 @@ function SelfImprovementSection() {
           n={4}
           name='Self-improvement'
           line='What the reports add up to: the Improver reads them and proposes changes to the process. A person approves, and each one goes back to product.'
-          href='/docs/features/self-improvement'
+          href='/docs/features/proposals'
           lineClassName='max-w-[40rem]'
         />
         <ImproverProposals on={on} />
@@ -496,14 +495,15 @@ export function ImproverProposals({ on }: { on: (from: number) => boolean }) {
   )
 }
 
-/** The `vinaya log --follow` terminal showing the first `count` of the merge's twelve events. Home and /log. */
+/** The `vinaya task status --issue 418 --follow` terminal showing the first `count` of the merge's twelve events. Home and /log. */
 export function LogTerminal({ count }: { count: number }) {
   return (
     <Terminal
       header={
         <>
           <span className='inline-flex items-center gap-2.5'>
-            <SquareTerminal className='hidden size-4 shrink-0 min-[900px]:block' aria-hidden />$ vinaya log --follow
+            <SquareTerminal className='hidden size-4 shrink-0 min-[900px]:block' aria-hidden />$ vinaya task status
+            --issue 418 --follow
           </span>
           <span className='inline-flex items-center gap-2'>
             <i className='inline-block size-[7px] rounded-full bg-success min-[900px]:size-2' />
@@ -786,7 +786,7 @@ function DevProcessSection() {
         <div className='flex flex-col gap-3 min-[900px]:flex-row min-[900px]:flex-wrap min-[900px]:items-end min-[900px]:justify-between min-[900px]:gap-x-16 min-[900px]:gap-y-6'>
           <div className='flex min-w-0 flex-col items-start gap-3 min-[900px]:gap-4'>
             <span className='flex items-center gap-4 min-[900px]:gap-5'>
-              <NamedIcon name='Dev Process' className={TITLE_ICON} />
+              <NamedIcon name='Dev Process' size='section' />
               <Heading level={3} weight='normal' variant='headline'>
                 Dev Process
               </Heading>

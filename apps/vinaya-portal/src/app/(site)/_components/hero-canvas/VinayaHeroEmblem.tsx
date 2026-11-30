@@ -5,6 +5,9 @@ import './hero-core.css'
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react'
 import { Heading, Text } from '@vinaya/ui'
 import { useHeroLockupNodes } from '../hero-lockup-context'
+import { HeroArrival } from './HeroArrival'
+import { HeroPortalCopy } from './HeroPortalCopy'
+import { type HeroTimeline, LANDING_TIMELINE } from './hero-timeline'
 import { attachLockupFlip, dockImmediately, resetLockup } from './lockup-flip'
 
 /* Class strings for the letters `hero-scene.js` splits into <i> tags — authored here so
@@ -28,11 +31,21 @@ const heroScene = typeof window === 'undefined' ? null : import('./hero-scene')
    shows anyway after this long. */
 const LOCKUP_FALLBACK_MS = 2500
 
-function EmblemInner({ landingActions }: { landingActions?: ReactNode }) {
-  const isLanding = landingActions !== undefined
+function EmblemInner({
+  landingActions,
+  portal = false,
+  timeline = LANDING_TIMELINE
+}: {
+  landingActions?: ReactNode
+  portal?: boolean
+  timeline?: HeroTimeline
+}) {
+  const isLanding = landingActions !== undefined || portal
+  const skyUnder = portal && timeline.skyUnder
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const heroViewportRef = useRef<HTMLDivElement>(null)
+  const veilRef = useRef<HTMLDivElement>(null)
   const getLockupNodes = useHeroLockupNodes()
   /* set by the lockup's layout effect, called by the scene's first frame (whichever comes second runs it) */
   const revealLockup = useRef<(() => void) | null>(null)
@@ -47,6 +60,7 @@ function EmblemInner({ landingActions }: { landingActions?: ReactNode }) {
     let scene: { dispose: () => void } | undefined
     const shown = () => {
       sceneShown.current = true
+      if (veilRef.current) veilRef.current.dataset.on = 'on'
       revealLockup.current?.()
     }
     const fallback = window.setTimeout(shown, LOCKUP_FALLBACK_MS)
@@ -56,7 +70,9 @@ function EmblemInner({ landingActions }: { landingActions?: ReactNode }) {
         canvas: canvasRef.current,
         root: rootRef.current,
         labelClass: LETTER_CLASS,
-        frameShiftRem: FRAME_SHIFT_REM,
+        frameShiftRem: portal ? timeline.frameShiftRem : FRAME_SHIFT_REM,
+        portal,
+        timeline,
         onFirstFrame: shown
       })
     })
@@ -65,7 +81,33 @@ function EmblemInner({ landingActions }: { landingActions?: ReactNode }) {
       window.clearTimeout(fallback)
       scene?.dispose()
     }
-  }, [])
+  }, [portal, timeline])
+
+  /* Over a pinned sky (the timeline's `skyUnder`) the scene does not scroll away: it stays pinned while the page moves
+     on and fades out in place, onto the sky, which draws the same points from the scene's own camera (sky-link.js),
+     so nothing in the sky moves or ends. Set here, from the page's scroll alone, so it holds from the first moment,
+     before the scene has loaded or drawn a frame. */
+  useEffect(() => {
+    const canvas = canvasRef.current
+    const hero = heroViewportRef.current
+    const track = hero?.parentElement
+    if (!skyUnder || !canvas || !hero || !track) return
+    const fade = () => {
+      const screen = Math.max(1, hero.clientHeight)
+      const pinned = Math.max(0, track.clientHeight / screen - 1)
+      const left = -track.getBoundingClientRect().top / screen
+      const gone = pinned > 0 ? Math.min(1, Math.max(0, (left - pinned * 0.45) / (pinned * 0.5))) : left > 0 ? 1 : 0
+      canvas.style.opacity = String(1 - gone * gone * (3 - 2 * gone))
+    }
+    fade()
+    document.addEventListener('scroll', fade, { capture: true, passive: true })
+    window.addEventListener('resize', fade)
+    return () => {
+      document.removeEventListener('scroll', fade, { capture: true })
+      window.removeEventListener('resize', fade)
+      canvas.style.opacity = ''
+    }
+  }, [skyUnder])
 
   // The hero renders no wordmark of its own — it only writes a `transform` onto the
   // topbar's real lockup node (the single-lockup rule, stated in `hero-lockup-context.tsx`). `getLockupNodes()` reads a plain
@@ -127,7 +169,8 @@ function EmblemInner({ landingActions }: { landingActions?: ReactNode }) {
     }
 
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (reduced) {
+    /* the portal test shows no big wordmark: the lockup sits in the top bar from the start */
+    if (reduced || portal) {
       dockImmediately({ lockup, desc, mark, bar })
       revealWithScene()
       return () => {
@@ -142,24 +185,39 @@ function EmblemInner({ landingActions }: { landingActions?: ReactNode }) {
       stop()
       resetLockup({ lockup, word, desc, mark, bar })
     }
-  }, [getLockupNodes])
+  }, [getLockupNodes, portal])
 
   return (
     <div ref={rootRef} className='relative h-full w-full'>
-      <div data-hero-track className='relative h-[320vh] w-full'>
+      {/* the hero's track; on the portal test longer: the scroll also rises to the ring, where Discover dives in (hero-scene.js) */}
+      <div data-hero-track className={portal ? timeline.trackClass : 'relative h-[320vh] w-full'}>
         <div
           ref={heroViewportRef}
           data-hero-viewport
-          className='sticky top-0 h-dvh w-full overflow-hidden bg-background'
+          className={`sticky top-0 h-dvh w-full overflow-hidden ${skyUnder ? '' : 'bg-background'}`}
         >
           {/* Covers the whole viewport box from y = 0, so the fabric runs under the
               transparent top bar to the very top edge. The image's downward nudge is
               `FRAME_SHIFT_REM`, applied inside the render, not a translate on this node. */}
           <canvas ref={canvasRef} className='absolute inset-0 z-0 block h-full w-full' />
 
+          {/* a timeline whose harness stands built from the first frame brings it in with one fade: a veil of the
+              page's own background over the middle of the scene, lifted once the scene has painted, so the stars
+              round it are there from the start */}
+          {portal && timeline.instantBuild ? (
+            <div
+              ref={veilRef}
+              data-on='off'
+              className='pointer-events-none absolute inset-0 z-1 bg-[radial-gradient(circle_closest-side_at_50%_55%,var(--background)_70%,transparent)] transition-opacity duration-[1800ms] ease-out data-[on=on]:opacity-0'
+            />
+          ) : null}
+
           {/* title + sub: hidden at scroll 0, revealed a line at a time */}
           {isLanding ? (
-            <div className='pointer-events-none absolute inset-x-0 top-0 z-2 flex h-[52%] flex-col items-center justify-center gap-2 px-6 text-center'>
+            <div
+              data-hero-copy
+              className={`pointer-events-none absolute inset-x-0 top-0 z-2 flex h-[52%] flex-col items-center justify-center gap-2 px-6 text-center ${portal ? 'invisible' : ''}`}
+            >
               <Heading
                 level={1}
                 weight='normal'
@@ -168,16 +226,18 @@ function EmblemInner({ landingActions }: { landingActions?: ReactNode }) {
                 tone='foreground'
                 className='m-0 text-balance'
               >
-                <span data-hero-h1a data-text='The engineering harness' />
+                <span data-hero-h1a data-text='The development harness' />
                 <br />
                 <span data-hero-h1b data-text='for software teams' />
               </Heading>
-              <Text variant='intro' family='sans' tone='muted' className='m-0 mt-3.5 text-balance'>
-                <span
-                  data-hero-sub
-                  data-text='One governed loop for your agents to plan, build, review, and improve.'
-                />
-              </Text>
+              {portal ? null : (
+                <Text variant='intro' family='sans' tone='muted' className='m-0 mt-3.5 text-balance'>
+                  <span
+                    data-hero-sub
+                    data-text='One governed loop for your agents to plan, build, review, and improve.'
+                  />
+                </Text>
+              )}
             </div>
           ) : (
             <div className='pointer-events-none absolute inset-x-0 top-0 z-2 flex h-[52%] flex-col items-center justify-center gap-2 px-6 text-center'>
@@ -192,8 +252,14 @@ function EmblemInner({ landingActions }: { landingActions?: ReactNode }) {
             </div>
           )}
 
+          {/* the portal test's own words: the name at the bottom left, then a paragraph on scroll */}
+          {portal ? <HeroPortalCopy timeline={timeline} /> : null}
+
+          {/* the portal test's other side: the products, readable, once the dive has crossed the tunnel */}
+          {portal ? <HeroArrival /> : null}
+
           {/* the two ways in, under the harness: they arrive once the line above has finished (hero-scene.js) */}
-          {isLanding ? (
+          {landingActions !== undefined && !portal ? (
             <div
               data-hero-actions
               className='absolute inset-x-0 bottom-[clamp(3rem,13vh,7.5rem)] z-2 flex justify-center px-4 opacity-0'
@@ -205,7 +271,7 @@ function EmblemInner({ landingActions }: { landingActions?: ReactNode }) {
           {/* scroll cue, shown only once the build has finished */}
           <div
             data-hero-descend
-            className='pointer-events-none absolute bottom-[clamp(1.5rem,5vh,3rem)] left-1/2 flex -translate-x-1/2 flex-col items-center gap-2.5 opacity-0 transition-opacity duration-600 ease-out'
+            className={`pointer-events-none absolute bottom-[clamp(1.5rem,5vh,3rem)] left-1/2 flex -translate-x-1/2 flex-col items-center gap-2.5 opacity-0 transition-opacity duration-600 ease-out ${portal ? 'invisible' : ''}`}
           >
             <span className='font-mono text-xs uppercase tracking-widest text-muted-foreground'>Scroll</span>
             <span className='flex flex-col items-center gap-[0.1667rem]'>
@@ -229,10 +295,19 @@ function EmblemInner({ landingActions }: { landingActions?: ReactNode }) {
 // `SiteContentPad` (`(site)/_components/SiteContentPad.tsx`) skips its `pt-14` on the
 // landing route specifically so this section starts at the true page top, y=0 — the
 // canvas paints under the fixed, transparent TopBarChromeHost.
-export function VinayaHeroEmblem({ landingActions }: { landingActions?: ReactNode }) {
+export function VinayaHeroEmblem({
+  landingActions,
+  portal,
+  timeline
+}: {
+  landingActions?: ReactNode
+  portal?: boolean
+  /* the portal hero's timeline (hero-timeline.ts); the landing's own when not given */
+  timeline?: HeroTimeline
+}) {
   return (
-    <section id='hero' className='relative w-full bg-background'>
-      <EmblemInner landingActions={landingActions} />
+    <section id='hero' className={portal && timeline?.skyUnder ? 'relative w-full' : 'relative w-full bg-background'}>
+      <EmblemInner landingActions={landingActions} portal={portal} timeline={timeline} />
     </section>
   )
 }
