@@ -20,28 +20,20 @@ import { CREDENTIAL_HOME_ROUTES, credentialDenyRead } from '@harness/kernel/adap
 import { addCodexWritableDirs } from '../../loops/dev-review/dispatch/dispatch'
 import { devToolsSocketRoot } from '@harness/kernel/tools/dev-tools-registration'
 import {
-  buildWorkerEnv,
   CLAUDE_CONTAINER_TOKEN_ENV,
-  containerBoundaryRefusal,
   containerClaudeLogin,
-  type ContainerBoundaryProbe,
   resolveCodexAccessToken,
   resolveOAuthConfigSourceDir,
   stageCodexPolicyHome,
   refreshStagedCodexLogin,
   CODEX_POLICY_RULES_FILE,
-  WORKER_ENV_ALLOWLIST_KEYS,
   buildClaudeSandboxSettings,
   resolveClaudeConfinement,
-  checkLinuxSandboxTools,
   CLAUDE_SANDBOX_ALLOWED_DOMAINS,
   CLAUDE_SANDBOX_EXCLUDED_COMMANDS,
   claudeRunsCommandUnsandboxed,
   DOCUMENTATION_HOSTS,
   LINUX_CLAUDE_SANDBOX_TOOLS,
-  resolveGitFirstPath,
-  resolveGitCommonDir,
-  resolveGitDir,
   agentOwnConfigDirs,
   agentOwnConfigSubpaths,
   resolveOpenedAgentConfigPaths,
@@ -49,19 +41,27 @@ import {
   CLAUDE_OWN_CONFIG_SUBPATHS,
   CODEX_OWN_CONFIG_SUBPATHS,
   buildCodexSandboxConfigToml,
-  resolveBunInstallCacheDir,
   resolveCodexConfinement,
-  checkLinuxCodexSandboxTools,
   LINUX_CODEX_SANDBOX_TOOLS,
   snapshotProtectedPaths,
   changedProtectedPaths,
   createWorkerBoundary,
   RECOGNIZED_CREDENTIAL_PATTERNS,
   findCredentialPatterns,
-  type LinuxSandboxToolDeps,
-  type ConfinementRequest,
   type ProtectedPathEntry
 } from '@harness/kernel/isolation/worker-boundary'
+import {
+  buildWorkerEnv,
+  containerBoundaryRefusal,
+  type ContainerBoundaryProbe,
+  WORKER_ENV_ALLOWLIST_KEYS,
+  checkLinuxSandboxTools,
+  resolveGitFirstPath,
+  resolveBunInstallCacheDir,
+  type LinuxSandboxToolDeps,
+  type ConfinementRequest
+} from '@harness/kernel/isolation/confinement'
+import { resolveGitCommonDir, resolveGitDir } from '@harness/kernel/connectors/git/git-dirs'
 import { readlinkSync, lstatSync } from 'node:fs'
 import { vinayaWorkerBoundaryPolicies } from '../policies/vinaya-policies'
 
@@ -837,18 +837,18 @@ describe('checkLinuxSandboxTools — O5 detection (fakes, never a real install c
   }
 
   it('reports available when both bwrap and socat resolve', () => {
-    const result = checkLinuxSandboxTools(deps([...LINUX_CLAUDE_SANDBOX_TOOLS]))
+    const result = checkLinuxSandboxTools(LINUX_CLAUDE_SANDBOX_TOOLS, deps([...LINUX_CLAUDE_SANDBOX_TOOLS]))
     expect(result).toEqual({ available: true, missing: [] })
   })
 
   it('names bwrap as missing when only socat resolves', () => {
-    const result = checkLinuxSandboxTools(deps(['socat']))
+    const result = checkLinuxSandboxTools(LINUX_CLAUDE_SANDBOX_TOOLS, deps(['socat']))
     expect(result.available).toBe(false)
     expect(result.missing).toEqual(['bwrap'])
   })
 
   it('names both as missing when neither resolves', () => {
-    const result = checkLinuxSandboxTools(deps([]))
+    const result = checkLinuxSandboxTools(LINUX_CLAUDE_SANDBOX_TOOLS, deps([]))
     expect(result.available).toBe(false)
     expect(result.missing).toEqual(['bwrap', 'socat'])
   })
@@ -861,7 +861,7 @@ describe('checkLinuxSandboxTools — O5 detection (fakes, never a real install c
     // on one runner's image rather than to this module's own behavior. The
     // real behavior under test — detection without ever installing anything
     // (Principal ruling, 2026-10-02) — is already proven with fakes, above.
-    const result = checkLinuxSandboxTools()
+    const result = checkLinuxSandboxTools(LINUX_CLAUDE_SANDBOX_TOOLS)
     expect(result.available).toBe(result.missing.length === 0)
     for (const tool of result.missing) expect(LINUX_CLAUDE_SANDBOX_TOOLS).toContain(tool)
   })
@@ -1100,18 +1100,18 @@ describe('checkLinuxCodexSandboxTools — O4 detection (fakes, never a real inst
   }
 
   it('reports available when bwrap resolves', () => {
-    const result = checkLinuxCodexSandboxTools(deps([...LINUX_CODEX_SANDBOX_TOOLS]))
+    const result = checkLinuxSandboxTools(LINUX_CODEX_SANDBOX_TOOLS, deps([...LINUX_CODEX_SANDBOX_TOOLS]))
     expect(result).toEqual({ available: true, missing: [] })
   })
 
   it('names bwrap as missing when absent — never socat, which Codex own network proxy does not need', () => {
-    const result = checkLinuxCodexSandboxTools(deps([]))
+    const result = checkLinuxSandboxTools(LINUX_CODEX_SANDBOX_TOOLS, deps([]))
     expect(result.available).toBe(false)
     expect(result.missing).toEqual(['bwrap'])
   })
 
   it("socat presence alone does not satisfy this check — it is Claude's own egress-bridge tool, not Codex's", () => {
-    const result = checkLinuxCodexSandboxTools(deps(['socat']))
+    const result = checkLinuxSandboxTools(LINUX_CODEX_SANDBOX_TOOLS, deps(['socat']))
     expect(result.available).toBe(false)
     expect(result.missing).toEqual(['bwrap'])
   })

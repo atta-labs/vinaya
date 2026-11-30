@@ -42,7 +42,7 @@ import { storedEvents, storedSpans } from '@harness/kernel/gates/checks/runner/l
 import { MAX_INFRASTRUCTURE_RETRIES } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/round-assess'
 import { readEscalationPacket } from '@harness/workflow/loops/dev-review/run-control/read'
 import { type RunTaskDeps, runTask } from '@harness/workflow/loops/dev-review/run-control/task-run'
-import { LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV } from '@harness/kernel/isolation/worker-boundary'
+import { LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV } from '@harness/kernel/isolation/confinement'
 import {
   cleanupWorlds,
   controlDir,

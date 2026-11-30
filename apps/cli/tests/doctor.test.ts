@@ -48,12 +48,12 @@ import {
 import { GEMINI_COMMAND_PATH } from '@harness/workflow/integration/gemini-command-emitter.js'
 import type { LabelGateway } from '@harness/kernel/gates/ops.js'
 import { freshProjectsRegistry, PROJECTS_REGISTRY_PATH } from '@harness/workflow/artifacts/registry-write.js'
+import { claudeSandboxProbeArgs } from '@harness/kernel/isolation/worker-boundary.js'
 import {
-  claudeSandboxProbeArgs,
   type ConfinementPlatformDeps,
-  LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV,
-  SANDBOX_PROBE_MARKER
-} from '@harness/kernel/isolation/worker-boundary.js'
+  LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV
+} from '@harness/kernel/isolation/confinement.js'
+import { SANDBOX_PROBE_MARKER } from '@harness/kernel/isolation/sandbox-probe.js'
 
 let root: string
 

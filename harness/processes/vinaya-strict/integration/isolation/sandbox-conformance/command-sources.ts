@@ -61,6 +61,7 @@ export const SUITE_INPUTS: readonly string[] = [
   // The driver code that builds each agent's sandbox settings.
   'harness/processes/vinaya-strict/loops/dev-review/dispatch/dispatch.ts',
   'harness/kernel/isolation/worker-boundary.ts',
+  'harness/kernel/connectors/git/git-dirs.ts',
   // The Engine's own launch-shape generators and the launcher the credential probes run inside.
   'harness/kernel/adapters/agents/',
   'harness/kernel/isolation/',

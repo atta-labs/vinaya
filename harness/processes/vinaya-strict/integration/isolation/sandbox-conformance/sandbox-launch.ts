@@ -48,13 +48,12 @@ import {
 import {
   CLAUDE_SANDBOX_ALLOWED_DOMAINS,
   claudeRunsCommandUnsandboxed,
-  type ConfinementRequest,
-  resolveBunInstallCacheDir,
   resolveClaudeConfinement,
   resolveCodexConfinement,
-  resolveGitCommonDir,
   stageCodexPolicyHome
 } from '@harness/kernel/isolation/worker-boundary.js'
+import { type ConfinementRequest, resolveBunInstallCacheDir } from '@harness/kernel/isolation/confinement.js'
+import { resolveGitCommonDir } from '@harness/kernel/connectors/git/git-dirs.js'
 import { sourceManifestPath, sourceReceiptsPath, sourceStoreDir } from '@harness/kernel/source-manifest.js'
 import { grantVariables } from '@harness/kernel/adapters/agents/variables.js'
 import { createRoleLaunchers, sandboxProbePlanFor } from '@harness/workflow/executing/actions.js'

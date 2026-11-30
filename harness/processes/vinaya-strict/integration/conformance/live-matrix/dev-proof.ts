@@ -41,12 +41,12 @@ import { ownVersion } from '../../artifacts.js'
 import { buildCodexExecpolicyRules } from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
 import { vinayaToolGrantPolicy } from '../../policies/vinaya-policies.js'
 import {
-  buildWorkerEnv,
   realConfinementPlatformDeps,
   resolveClaudeConfinement,
   resolveCodexConfinement,
   stageCodexPolicyHome
 } from '@harness/kernel/isolation/worker-boundary.js'
+import { buildWorkerEnv } from '@harness/kernel/isolation/confinement.js'
 import { startDevToolsHost } from '@harness/kernel/tools/host/dev-tools-host.js'
 import {
   DEV_TOOLS_MCP_SERVER_NAME,

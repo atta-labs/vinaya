@@ -1040,8 +1040,9 @@ directory with Bun or Node. Image build asserts the exact installed versions:
 Images also install Debian's `bubblewrap` package and check `bwrap` on `PATH`
 and its version at build time. Unattended Codex dispatch requires this Linux
 sandbox dependency even in container mode. With the Vinaya archive installed,
-the build runs the production `checkLinuxCodexSandboxTools` probe from
-`worker-boundary.ts` against the image's actual `PATH`, refusing missing tools
+the build runs the production `checkLinuxSandboxTools` check from
+`confinement.ts`, over the Codex tool list `worker-boundary.ts` names,
+against the image's actual `PATH`, refusing missing tools
 before a trial can start. This checks executable availability; the container
 runtime must also permit the namespaces needed by Codex's sandbox.
 

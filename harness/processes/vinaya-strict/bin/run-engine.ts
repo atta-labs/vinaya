@@ -121,12 +121,11 @@ import {
 import { publishRound } from '../loops/dev-review/standalone/dev-review-loop/publication'
 import {
   createWorkerBoundary,
-  LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV,
-  linuxUnixSocketFilterOptIn,
   startTurnWriteAttribution,
   taskControlDir,
   type TurnWriteAttribution
 } from '@harness/kernel/isolation/worker-boundary'
+import { LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV, linuxUnixSocketFilterOptIn } from '@harness/kernel/isolation/confinement'
 import { vinayaToolGrantPolicy, vinayaWorkerBoundaryPolicies } from '../integration/policies/vinaya-policies'
 import { configPath } from '../integration/config/compose'
 import {

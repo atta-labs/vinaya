@@ -19,11 +19,14 @@ import { devToolsSocketPath, devToolsSocketRoot } from '@harness/kernel/tools/de
 import {
   CLAUDE_SANDBOX_ALLOWED_DOMAINS,
   type ClaudeSandboxSettings,
-  checkLinuxSandboxTools,
-  LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV,
-  linuxUnixSocketFilterOptIn,
+  LINUX_CLAUDE_SANDBOX_TOOLS,
   resolveClaudeConfinement
 } from '@harness/kernel/isolation/worker-boundary.js'
+import {
+  checkLinuxSandboxTools,
+  LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV,
+  linuxUnixSocketFilterOptIn
+} from '@harness/kernel/isolation/confinement.js'
 import { SANDBOX_RUNTIME_PACKAGE } from './sandbox-launch.js'
 import { spawnBudgetedAsync } from '@harness/kernel/conformance/unit/process-fixture.js'
 
@@ -77,7 +80,12 @@ export async function reachDriverSocketUnderOptIn(): Promise<DriverSocketReach> 
         scratchDir,
         allowedHosts: CLAUDE_SANDBOX_ALLOWED_DOMAINS
       },
-      { platform: 'linux', linuxTools: checkLinuxSandboxTools(), developerDir: null, unixSocketFilterOptIn: optIn }
+      {
+        platform: 'linux',
+        linuxTools: checkLinuxSandboxTools(LINUX_CLAUDE_SANDBOX_TOOLS),
+        developerDir: null,
+        unixSocketFilterOptIn: optIn
+      }
     )
     if (!resolution.confined) throw new Error(`Claude's sandbox cannot run on this host: ${resolution.warning}`)
     const { settings } = resolution
