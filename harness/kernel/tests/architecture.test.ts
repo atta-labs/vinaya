@@ -615,6 +615,34 @@ describe('the base comparison of declared splits', () => {
     expect(compareBase(root, base).failures).toEqual([expect.stringContaining(`${first}: counts 3, base 0`)])
   })
 
+  test('disjoint splits can pass when Git pairs a path in one with a destination in the other', () => {
+    const { root, base } = plantedRepository({ [old]: `${original}${BODY}\n`, [unrelated]: original })
+    commit(root, {
+      ...move(root, old, first),
+      [unrelated]: '',
+      [second]: original,
+      [SPLIT_MAP_PATH]: JSON.stringify({ [old]: [second], [unrelated]: [first] })
+    })
+    expect(run(root, ['diff', '--find-renames', '--name-status', base, 'HEAD'])).toContain(`${old}\t${first}`)
+    expect(compareBase(root, base)).toMatchObject({ failures: [], baseTotal: 6, headTotal: 6 })
+  })
+
+  test.each([
+    { encoding: 'literal', key: JSON.stringify(old) },
+    { encoding: 'escaped', key: `"\\u0068${old.slice(1)}"` }
+  ])('refuses a repeated old path with a $encoding key', ({ key }) => {
+    const { root, base } = plantedRepository({ [old]: original })
+    commit(root, {
+      [old]: '',
+      [first]: 'export {}\n',
+      [second]: original,
+      [SPLIT_MAP_PATH]: `{${JSON.stringify(old)}: [${JSON.stringify(first)}], ${key}: [${JSON.stringify(second)}]}`
+    })
+    expect(compareBase(root, base).failures).toEqual([
+      expect.stringContaining(`for "${old}" — the old path is repeated. Combine its destinations into one entry.`)
+    ])
+  })
+
   test('refuses a symlink committed at the split map path', () => {
     const { root, base } = plantedRepository({ [old]: original, [SPLIT_MAP_PATH]: '{}\n' })
     const path = join(root, SPLIT_MAP_PATH)

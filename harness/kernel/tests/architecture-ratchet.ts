@@ -587,12 +587,29 @@ export function renames(root: string, base: string, { sameNameFallback = true } 
 
 type Split = { old: string; paths: string[]; allowance: number; effective: number }
 
-function readSplitMap(root: string): unknown {
+function readSplitMap(root: string): { entries: Record<string, unknown>; duplicates: Set<string> } | null {
   const entry = git(root, ['ls-tree', 'HEAD', '--', SPLIT_MAP_PATH])
-  if (entry === '') return {}
+  if (entry === '') return { entries: {}, duplicates: new Set() }
   if (!/^100(?:644|755) blob /.test(entry)) return null
   try {
-    return JSON.parse(git(root, ['show', `HEAD:${SPLIT_MAP_PATH}`]))
+    const source = git(root, ['show', `HEAD:${SPLIT_MAP_PATH}`])
+    const parsed: unknown = JSON.parse(source)
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+
+    // The text is valid JSON. Match strings as whole tokens so punctuation inside them cannot change the depth.
+    const seen = new Set<string>()
+    const duplicates = new Set<string>()
+    let depth = 0
+    for (const [token, quoted, colon] of source.matchAll(/("(?:[^"\\]|\\.)*")(\s*:)?|[{}[\]]/g)) {
+      if (token === '{' || token === '[') depth++
+      else if (token === '}' || token === ']') depth--
+      else if (depth === 1 && quoted !== undefined && colon !== undefined) {
+        const path = JSON.parse(quoted) as string
+        if (seen.has(path)) duplicates.add(path)
+        seen.add(path)
+      }
+    }
+    return { entries: parsed as Record<string, unknown>, duplicates }
   } catch {
     return null
   }
@@ -609,25 +626,32 @@ function quoteSplitPath(path: string): string {
 const displaySplitPath = (path: string): string => (/[^\w@./-]/.test(path) ? quoteSplitPath(path) : path)
 
 function splitGroups(
-  splitMap: unknown,
+  splitMap: ReturnType<typeof readSplitMap>,
   baseBaseline: Baseline,
   headFiles: string[],
-  addedAtHead: (path: string) => boolean,
-  renamesTo: ReadonlyMap<string, string>,
+  baseTree: Tree,
+  changes: Renames,
   ownership: OwnershipMap
 ): { byPath: Map<string, Split>; groups: Split[]; refusals: string[] } {
   const byPath = new Map<string, Split>()
   const groups: Split[] = []
   const refusals: string[] = []
-  if (splitMap === null || typeof splitMap !== 'object' || Array.isArray(splitMap)) {
+  if (splitMap === null) {
     refusals.push(
       `${SPLIT_MAP_PATH} refused. Commit a regular JSON file with an object mapping old paths to arrays of destination paths.`
     )
     return { byPath, groups, refusals }
   }
+  for (const path of splitMap.duplicates) {
+    refusals.push(
+      `split map entry refused for ${quoteSplitPath(path)} — the old path is repeated. Combine its destinations into one entry.`
+    )
+  }
+  if (refusals.length > 0) return { byPath, groups, refusals }
+
   const scanned = new Set(headFiles)
   const owned = new Set([...Object.keys(ownership), ...Object.values(ownership)])
-  for (const [old, destinations] of Object.entries(splitMap)) {
+  for (const [old, destinations] of Object.entries(splitMap.entries)) {
     const refuse = (reason: string): void => {
       refusals.push(`split map entry refused for ${quoteSplitPath(old)} — ${reason}`)
     }
@@ -644,7 +668,9 @@ function splitGroups(
     const missing = destinations.find((path) => !scanned.has(path))
     if (missing !== undefined)
       refuse(`${displaySplitPath(missing)} is outside the head scan. List only scanned destination files.`)
-    if (!destinations.some(addedAtHead)) refuse('no destination was added by this change. Remove the stale entry.')
+    if (!destinations.some((path) => !baseTree.isFile(path) && (changes.added.has(path) || changes.from.has(path)))) {
+      refuse('no destination was added by this change. Remove the stale entry.')
+    }
 
     const paths = [...new Set([old, ...destinations])]
     const allowance = paths.reduce((sum, path) => sum + (baseBaseline[path] ?? 0), 0)
@@ -653,21 +679,24 @@ function splitGroups(
     for (const path of paths) {
       const label = displaySplitPath(path)
       if (owned.has(path)) refuse(`${label} is in the ownership map. Keep the path in only one map.`)
-      const renamed = renamesTo.get(path)
-      if (Object.hasOwn(baseBaseline, path) && renamed !== undefined && !paths.includes(renamed)) {
-        const owner = Object.hasOwn(ownership, renamed) ? ownership[renamed] : undefined
-        if (scanned.has(renamed) || (owner !== undefined && scanned.has(owner))) {
-          refuse(
-            `${label} also supplies a base entry through rename destination ${displaySplitPath(renamed)}. Include the rename destination in this split or remove the declaration.`
-          )
-        }
-      }
       const other = byPath.get(path)
       if (other === undefined) byPath.set(path, split)
       else
         refuse(
           `${label} also belongs to the entry for ${displaySplitPath(other.old)}. List the path in only one split entry.`
         )
+    }
+  }
+  for (const [path, split] of byPath) {
+    const renamed = changes.to.get(path)
+    if (!Object.hasOwn(baseBaseline, path) || renamed === undefined) continue
+    const usesRenameAllowance = scanned.has(renamed) && !baseTree.isFile(renamed) && !byPath.has(renamed)
+    const owner = Object.hasOwn(ownership, renamed) ? ownership[renamed] : undefined
+    const inheritsRenameAllowance = owner !== undefined && scanned.has(owner) && !byPath.has(owner)
+    if (usesRenameAllowance || inheritsRenameAllowance) {
+      refusals.push(
+        `split map entry refused for ${quoteSplitPath(split.old)} — ${displaySplitPath(path)} also supplies a base entry through rename destination ${displaySplitPath(renamed)}. Include the rename destination in this split or remove the declaration.`
+      )
     }
   }
   return { byPath, groups, refusals }
@@ -896,14 +925,7 @@ export function compareBase(root: string, base: string): BaseComparison {
   const sources: Sources = { base: (path) => gitShow(root, base, path), head: readHead }
 
   const headFiles = scannedFiles(root)
-  const splits = splitGroups(
-    readSplitMap(root),
-    baseBaseline,
-    headFiles,
-    (path) => !baseTree.isFile(path) && (changes.added.has(path) || from.has(path)),
-    to,
-    map
-  )
+  const splits = splitGroups(readSplitMap(root), baseBaseline, headFiles, baseTree, changes, map)
   const failures = [...ownershipRefusals(map, readHead, headTree), ...splits.refusals]
   if (failures.length > 0) return { notice: null, failures, baseTotal: total(baseBaseline), headTotal: 0 }
 
