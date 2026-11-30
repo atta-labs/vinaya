@@ -588,34 +588,48 @@ export function renames(root: string, base: string, { sameNameFallback = true } 
 type Split = { old: string; paths: string[]; allowance: number; effective: number }
 
 function readSplitMap(root: string): unknown {
-  const path = join(root, SPLIT_MAP_PATH)
-  if (!existsSync(path)) return {}
+  const entry = git(root, ['ls-tree', 'HEAD', '--', SPLIT_MAP_PATH])
+  if (entry === '') return {}
+  if (!/^100(?:644|755) blob /.test(entry)) return null
   try {
-    return JSON.parse(readFileSync(path, 'utf8'))
+    return JSON.parse(git(root, ['show', `HEAD:${SPLIT_MAP_PATH}`]))
   } catch {
     return null
   }
 }
+
+// Keep paths on one log line, including paths containing Unicode line separators.
+function quoteSplitPath(path: string): string {
+  return JSON.stringify(path).replace(
+    /[^\x20-\x7e]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`
+  )
+}
+
+const displaySplitPath = (path: string): string => (/[^\w@./-]/.test(path) ? quoteSplitPath(path) : path)
 
 function splitGroups(
   splitMap: unknown,
   baseBaseline: Baseline,
   headFiles: string[],
   addedAtHead: (path: string) => boolean,
+  renamesTo: ReadonlyMap<string, string>,
   ownership: OwnershipMap
 ): { byPath: Map<string, Split>; groups: Split[]; refusals: string[] } {
   const byPath = new Map<string, Split>()
   const groups: Split[] = []
   const refusals: string[] = []
   if (splitMap === null || typeof splitMap !== 'object' || Array.isArray(splitMap)) {
-    refusals.push(`${SPLIT_MAP_PATH} refused. Use a JSON object mapping old paths to arrays of destination paths.`)
+    refusals.push(
+      `${SPLIT_MAP_PATH} refused. Commit a regular JSON file with an object mapping old paths to arrays of destination paths.`
+    )
     return { byPath, groups, refusals }
   }
   const scanned = new Set(headFiles)
   const owned = new Set([...Object.keys(ownership), ...Object.values(ownership)])
   for (const [old, destinations] of Object.entries(splitMap)) {
     const refuse = (reason: string): void => {
-      refusals.push(`split map entry refused for ${JSON.stringify(old)} — ${reason}`)
+      refusals.push(`split map entry refused for ${quoteSplitPath(old)} — ${reason}`)
     }
     if (
       !Array.isArray(destinations) ||
@@ -628,7 +642,8 @@ function splitGroups(
     if (!Object.hasOwn(baseBaseline, old)) refuse('the old file has no base entry. Use an old path with a base entry.')
     if (destinations.includes(old)) refuse('the old file is also a destination. Remove it from the destinations.')
     const missing = destinations.find((path) => !scanned.has(path))
-    if (missing !== undefined) refuse(`${missing} is outside the head scan. List only scanned destination files.`)
+    if (missing !== undefined)
+      refuse(`${displaySplitPath(missing)} is outside the head scan. List only scanned destination files.`)
     if (!destinations.some(addedAtHead)) refuse('no destination was added by this change. Remove the stale entry.')
 
     const paths = [...new Set([old, ...destinations])]
@@ -636,10 +651,23 @@ function splitGroups(
     const split = { old, paths, allowance, effective: 0 }
     groups.push(split)
     for (const path of paths) {
-      if (owned.has(path)) refuse(`${path} is in the ownership map. Keep the path in only one map.`)
+      const label = displaySplitPath(path)
+      if (owned.has(path)) refuse(`${label} is in the ownership map. Keep the path in only one map.`)
+      const renamed = renamesTo.get(path)
+      if (Object.hasOwn(baseBaseline, path) && renamed !== undefined && !paths.includes(renamed)) {
+        const owner = Object.hasOwn(ownership, renamed) ? ownership[renamed] : undefined
+        if (scanned.has(renamed) || (owner !== undefined && scanned.has(owner))) {
+          refuse(
+            `${label} also supplies a base entry through rename destination ${displaySplitPath(renamed)}. Include the rename destination in this split or remove the declaration.`
+          )
+        }
+      }
       const other = byPath.get(path)
       if (other === undefined) byPath.set(path, split)
-      else refuse(`${path} also belongs to the entry for ${other.old}. List the path in only one split entry.`)
+      else
+        refuse(
+          `${label} also belongs to the entry for ${displaySplitPath(other.old)}. List the path in only one split entry.`
+        )
     }
   }
   return { byPath, groups, refusals }
@@ -873,6 +901,7 @@ export function compareBase(root: string, base: string): BaseComparison {
     baseBaseline,
     headFiles,
     (path) => !baseTree.isFile(path) && (changes.added.has(path) || from.has(path)),
+    to,
     map
   )
   const failures = [...ownershipRefusals(map, readHead, headTree), ...splits.refusals]
@@ -924,7 +953,7 @@ export function compareBase(root: string, base: string): BaseComparison {
   for (const { old, paths, effective, allowance } of splits.groups) {
     if (effective > allowance) {
       failures.push(
-        `split of ${old} (${paths.join(', ')}): combined count ${effective}, combined base entries ${allowance} — above the pooled base entries. ${REMEDY}`
+        `split of ${displaySplitPath(old)} (${paths.map(displaySplitPath).join(', ')}): combined count ${effective}, combined base entries ${allowance} — above the pooled base entries. ${REMEDY}`
       )
     }
   }

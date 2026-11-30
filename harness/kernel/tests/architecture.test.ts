@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, sep } from 'node:path'
 import ts from 'typescript'
@@ -581,9 +581,59 @@ describe('the base comparison of declared splits', () => {
     })
     expect(compareBase(root, base).failures).toEqual([])
     commit(root, { [unrelated]: 'export {}\n' })
+    writeFileSync(join(root, SPLIT_MAP_PATH), '{}\n')
     expect(compareBase(root, split).failures).toEqual([
       expect.stringContaining(`${old}" — no destination was added by this change. Remove the stale entry.`)
     ])
+  })
+
+  test.each([
+    { pairing: 'Git', destination: first, body: BODY },
+    { pairing: 'same-name fallback', destination: 'harness/kernel/isolation/whole.ts', body: 'export {}' }
+  ])('refuses a $pairing rename that would share a base entry outside the split', ({ destination, body }) => {
+    const { root, base } = plantedRepository({ [old]: `${original}${BODY}\n`, [unrelated]: original })
+    commit(root, {
+      ...move(root, old, destination, `${original}${body}\n`),
+      [unrelated]: null,
+      [second]: original,
+      [SPLIT_MAP_PATH]: splitMap(second)
+    })
+    expect(compareBase(root, base).failures).toEqual([
+      expect.stringContaining(`rename destination ${destination}. Include the rename destination in this split`)
+    ])
+
+    commit(root, { [SPLIT_MAP_PATH]: splitMap(second, destination) })
+    expect(compareBase(root, base).failures).toEqual([
+      expect.stringContaining('combined count 6, combined base entries 3')
+    ])
+  })
+
+  test('an uncommitted declaration grants no split allowance', () => {
+    const { root, base } = plantedRepository({ [old]: original, [SPLIT_MAP_PATH]: '{}\n' })
+    commit(root, { [old]: '', [first]: original })
+    writeFileSync(join(root, SPLIT_MAP_PATH), splitMap(first))
+    expect(compareBase(root, base).failures).toEqual([expect.stringContaining(`${first}: counts 3, base 0`)])
+  })
+
+  test('refuses a symlink committed at the split map path', () => {
+    const { root, base } = plantedRepository({ [old]: original, [SPLIT_MAP_PATH]: '{}\n' })
+    const path = join(root, SPLIT_MAP_PATH)
+    rmSync(path)
+    writeFileSync(join(dirname(path), 'other.json'), splitMap(first))
+    symlinkSync('other.json', path)
+    commit(root, { [old]: '', [first]: original })
+    expect(compareBase(root, base).failures).toEqual([
+      expect.stringContaining(`${SPLIT_MAP_PATH} refused. Commit a regular JSON file`)
+    ])
+  })
+
+  test('escapes line breaks in a refused destination path', () => {
+    const { root, base } = plantedRepository({ [old]: original })
+    commit(root, { [first]: original, [SPLIT_MAP_PATH]: splitMap(first, `${second}\n`) })
+    const { failures } = compareBase(root, base)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]).toContain(`"${second}\\n" is outside the head scan`)
+    expect(failures[0]).not.toContain('\n')
   })
 
   test('an unnamed file still has its own allowance even when the split leaves room', () => {
