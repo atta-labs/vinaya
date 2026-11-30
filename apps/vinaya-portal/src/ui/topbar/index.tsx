@@ -20,7 +20,8 @@ import {
   ColorSchemeToggle,
   NextLink,
   cn,
-  Logo
+  Logo,
+  Text
 } from '@vinaya/ui'
 
 export interface TopBarLink {
@@ -44,7 +45,9 @@ export interface TopBarGroupItem extends TopBarLink {
   /** In a `cards` section, the card spans the whole row. */
   wide?: boolean
   /** In a `preview` section, what the right-hand panel shows while this item is pointed at or focused. */
-  preview?: { title: ReactNode; line: ReactNode; art?: ReactNode }
+  preview?: { title: ReactNode; line?: ReactNode; art?: ReactNode }
+  /** In a `tiles` or `cards` section, a small word above the label (a step's verb, say). */
+  eyebrow?: ReactNode
 }
 
 /** A titled block of a sectioned group's panel: its items render as a grid of tiles. */
@@ -55,8 +58,11 @@ export interface TopBarGroupSection {
   /**
    * `tiles` (default): small icon tiles, four to a row. `cards`: large cards with drawn icons, two to a row.
    * `preview`: a list on the left and, on the right, the pointed-at item's `preview`.
+   * `list`: one column of rows, each an icon, a label and its line.
    */
-  layout?: 'tiles' | 'cards' | 'preview'
+  layout?: 'tiles' | 'cards' | 'preview' | 'list'
+  /** For `tiles` and `cards`: how many sit in a row. Defaults to four tiles or two cards. */
+  perRow?: 2 | 3 | 4
   items: TopBarGroupItem[]
 }
 
@@ -72,6 +78,21 @@ export interface TopBarLinkGroup {
    * section titles as headers.
    */
   sections?: TopBarGroupSection[]
+  /**
+   * How the desktop panel places its sections: one under the other with a rule between them (`stack`, the default),
+   * or side by side, one column each (`columns`).
+   */
+  sectionsLayout?: 'stack' | 'columns' | 'beside'
+  /** For a `columns` panel, how many columns a row holds before the next sections wrap below. Defaults to all, up to four. */
+  columns?: 1 | 2 | 3 | 4
+  /** For a `columns` panel: its `list` rows show the icon and the label only, without their lines. */
+  dense?: boolean
+  /** A block of its own: beside the columns of a `columns` panel, on its right; under the sections of a `stack` one. */
+  aside?: ReactNode
+  /** Classes for this group's desktop panel. */
+  panelClassName?: string
+  /** A muted line along the panel's foot. */
+  note?: ReactNode
 }
 
 /** A group is discriminated by carrying `items` — flat links never do. */
@@ -169,11 +190,19 @@ function buildDefaultLogo(logoUrl: string | null | undefined, logoText: string, 
     ) : (
       <div className='flex items-center gap-2'>
         <Logo dark={logoUrl} alt={logoText} size='h-6' />
-        {logoText && <span className='font-sans text-lg tracking-tight'>{logoText}</span>}
+        {logoText && (
+          <Text as='span' size='lg' family='sans' className='tracking-tight'>
+            {logoText}
+          </Text>
+        )}
       </div>
     )
   }
-  return <span className='font-sans text-lg tracking-tight'>{logoText}</span>
+  return (
+    <Text as='span' size='lg' family='sans' className='tracking-tight'>
+      {logoText}
+    </Text>
+  )
 }
 
 /**
@@ -241,6 +270,8 @@ function groupTriggerClassName(active: boolean) {
   return cn(
     'h-auto shrink-0 gap-1.5 whitespace-nowrap rounded-none bg-transparent px-0 py-0 text-sm font-normal leading-none text-muted-foreground',
     'hover:bg-transparent hover:text-primary focus:bg-transparent data-[state=open]:bg-transparent data-[state=open]:text-primary',
+    // keyboard focus shows as the accent on the name itself, never as a box around it
+    'focus-visible:ring-0 focus-visible:text-ring',
     '[&:hover_.lucide-chevron-down]:rotate-180 data-[state=open]:[&_.lucide-chevron-down]:rotate-180',
     active && 'text-primary font-medium'
   )
@@ -259,13 +290,36 @@ function itemLinkProps(groupItem: TopBarGroupItem) {
   )
 }
 
+function SectionHeading({ section }: { section: TopBarGroupSection }) {
+  return (
+    <Text size='sm' className='flex items-baseline gap-2 px-1'>
+      <Text as='span' size='sm' weight='medium' tone='foreground'>
+        {section.title}
+      </Text>
+      {section.description && (
+        <Text as='span' size='xs' tone='muted'>
+          {section.description}
+        </Text>
+      )}
+    </Text>
+  )
+}
+
 /** One titled block of a sectioned panel, in its layout. */
 function SectionPanel({
   section,
-  isActive
+  isActive,
+  rows,
+  dense = false,
+  hideHeading = false
 }: {
   section: TopBarGroupSection
   isActive: (href: string, exact?: boolean) => boolean
+  /** A `list` section's rows show the icon and the label only. */
+  dense?: boolean
+  /** For a `list` section among columns: the rows of the longest column, so every column spans the same grid rows. */
+  rows?: number
+  hideHeading?: boolean
 }) {
   // The preview opens on the page you are on, when it is one of these, else on the first item.
   const [pointed, setPointed] = useState(() =>
@@ -274,20 +328,16 @@ function SectionPanel({
       section.items.findIndex((groupItem) => isActive(groupItem.href, groupItem.exact))
     )
   )
-  const heading = (
-    <p className='flex items-baseline gap-2 px-1 text-sm'>
-      <span className='font-medium text-foreground'>{section.title}</span>
-      {section.description && <span className='text-xs text-muted-foreground'>{section.description}</span>}
-    </p>
-  )
+  const heading = hideHeading ? null : <SectionHeading section={section} />
 
   if (section.layout === 'preview') {
     const shown = section.items[pointed] ?? section.items[0]
+    const preview = shown?.preview
     return (
-      <div className='flex flex-col gap-2 py-3 first:pt-1 last:pb-1'>
+      <div className='flex flex-col gap-2 py-3 first:pt-0 last:pb-0'>
         {heading}
-        <div className='grid grid-cols-[minmax(0,19rem)_minmax(0,1fr)] gap-3'>
-          <ul className='flex flex-col gap-1'>
+        <div className='grid h-80 grid-cols-[minmax(0,13rem)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] gap-3'>
+          <ul className='grid auto-rows-fr gap-2'>
             {section.items.map((groupItem, index) => (
               <li key={groupItem.href}>
                 <NavigationMenuLink
@@ -299,18 +349,34 @@ function SectionPanel({
                     if (event.currentTarget.matches(':focus-visible')) setPointed(index)
                   }}
                   className={cn(
-                    'flex items-center gap-3.5 rounded-lg p-2.5 text-foreground',
+                    'grid h-full grid-cols-[auto_minmax(0,1fr)] content-center items-center gap-x-3 gap-y-1 rounded-xl p-2.5 text-foreground',
                     PANEL_LINK,
                     index === pointed && 'bg-accent'
                   )}
                 >
-                  {groupItem.icon}
-                  <span className='flex min-w-0 flex-col gap-0.5'>
-                    <span className='text-base font-medium leading-tight'>{groupItem.label}</span>
-                    {groupItem.description && (
-                      <span className='truncate text-sm text-muted-foreground'>{groupItem.description}</span>
-                    )}
-                  </span>
+                  {groupItem.icon && (
+                    <span className={cn('size-7 self-start', groupItem.eyebrow && 'row-span-2')}>{groupItem.icon}</span>
+                  )}
+                  {groupItem.eyebrow && (
+                    <Text
+                      as='span'
+                      size='xs'
+                      family='mono'
+                      tone='accent'
+                      leading='none'
+                      className='col-start-2 text-[11px] uppercase tracking-widest'
+                    >
+                      {groupItem.eyebrow}
+                    </Text>
+                  )}
+                  <Text as='span' size='sm' weight='medium' leading='tight' className='col-start-2'>
+                    {groupItem.label}
+                  </Text>
+                  {groupItem.description && (
+                    <Text as='span' size='xs' tone='muted' leading='snug' className='col-span-full'>
+                      {groupItem.description}
+                    </Text>
+                  )}
                 </NavigationMenuLink>
               </li>
             ))}
@@ -323,20 +389,22 @@ function SectionPanel({
               tabIndex={-1}
               aria-hidden='true'
               onClick={() => closeNavigationMenus()}
-              className='flex animate-in flex-col justify-between gap-4 rounded-xl border border-border bg-card p-6 text-foreground transition-colors duration-150 fade-in hover:border-foreground/30 motion-reduce:animate-none'
+              className='flex h-full min-h-0 animate-in flex-col justify-between gap-2 overflow-hidden rounded-xl border border-border bg-card p-2.5 text-foreground transition-colors duration-150 fade-in hover:border-foreground/15 motion-reduce:animate-none'
             >
-              <span className='flex flex-col gap-2.5'>
-                <span className='font-mono text-xs uppercase tracking-widest text-ring'>{shown.label}</span>
-                <span className='whitespace-nowrap text-[22px] leading-tight tracking-tight'>
-                  {shown.preview?.title ?? shown.label}
-                </span>
-                {(shown.preview?.line ?? shown.description) && (
-                  <span className='text-sm leading-normal text-muted-foreground'>
-                    {shown.preview?.line ?? shown.description}
-                  </span>
+              <span className='flex flex-col gap-1.5'>
+                <Text as='span' size='xs' family='mono' tone='accent' className='uppercase tracking-widest'>
+                  {shown.label}
+                </Text>
+                <Text as='span' size='xl' leading='tight' className='text-[22px] tracking-tight'>
+                  {preview?.title ?? shown.label}
+                </Text>
+                {(preview?.line ?? shown.description) && (
+                  <Text as='span' size='sm' tone='muted' leading='normal'>
+                    {preview?.line ?? shown.description}
+                  </Text>
                 )}
               </span>
-              {shown.preview?.art}
+              {preview?.art}
             </NextLink>
           )}
         </div>
@@ -344,44 +412,174 @@ function SectionPanel({
     )
   }
 
+  if (section.layout === 'list') {
+    // The heading and each row are rows of the panel's own grid (`grid-rows-subgrid`; the list itself takes no box),
+    // so the nth row of every column starts on the same line and is as tall as the tallest of them.
+    return (
+      <div className={cn('grid min-w-0 grid-rows-subgrid', LIST_ROW_SPAN[Math.min(rows ?? section.items.length, 8)])}>
+        <Text size='sm' className={cn('flex flex-col gap-0.5 px-2.5', dense ? 'pb-1.5' : 'pb-3')}>
+          <Text as='span' size='sm' weight='medium' tone='foreground'>
+            {section.title}
+          </Text>
+          {section.description && (
+            <Text as='span' size='xs' tone='muted'>
+              {section.description}
+            </Text>
+          )}
+        </Text>
+        <ul className='contents'>
+          {section.items.map((groupItem) => (
+            <li key={groupItem.href} className='min-w-0'>
+              <NavigationMenuLink
+                active={isActive(groupItem.href, groupItem.exact)}
+                render={itemLinkProps(groupItem)}
+                className={cn(
+                  'flex h-full gap-3 rounded-lg text-foreground',
+                  dense ? 'items-center px-2.5 py-2' : 'items-start p-2.5',
+                  PANEL_LINK
+                )}
+              >
+                {/* A box of the row size (a drawn icon brings its own); it overhangs the title's 24px line equally, so they share a centre line. */}
+                <span className='-my-0.5 flex size-7 shrink-0 items-center justify-center'>{groupItem.icon}</span>
+                <span className='flex min-w-0 flex-col'>
+                  <Text as='span' size='sm' weight='medium' className='leading-6'>
+                    {groupItem.label}
+                  </Text>
+                  {groupItem.description && !dense && (
+                    <Text as='span' size='xs' tone='muted' leading='snug'>
+                      {groupItem.description}
+                    </Text>
+                  )}
+                </span>
+              </NavigationMenuLink>
+            </li>
+          ))}
+        </ul>
+      </div>
+    )
+  }
+
   const cards = section.layout === 'cards'
   return (
-    <div className='flex flex-col gap-2 py-3 first:pt-1 last:pb-1'>
+    <div className={cn('flex flex-col gap-2', hideHeading ? 'h-full' : 'py-3 first:pt-0 last:pb-0')}>
       {heading}
-      <ul className={cn('grid gap-2', cards ? 'grid-cols-2 gap-3' : 'grid-cols-4')}>
+      <ul
+        className={cn(
+          'grid gap-2',
+          hideHeading && 'flex-1 auto-rows-fr',
+          cards && 'gap-2.5',
+          PER_ROW[section.perRow ?? (cards ? 2 : 4)]
+        )}
+      >
         {section.items.map((groupItem) => (
           <li key={groupItem.href} className={cn(groupItem.wide && 'col-span-full')}>
             <NavigationMenuLink
               active={isActive(groupItem.href, groupItem.exact)}
               render={itemLinkProps(groupItem)}
               className={cn(
-                'flex h-full rounded-md border border-border text-sm text-foreground hover:border-foreground/30 data-[active]:border-foreground/30 data-[active-item]:border-foreground/30',
+                'flex h-full rounded-md border border-border text-sm text-foreground hover:border-foreground/15 data-[active]:border-foreground/15 data-[active-item]:border-foreground/15',
                 PANEL_LINK,
-                cards ? 'items-center gap-4 rounded-xl p-4.5' : 'items-start gap-2.5 p-2.5'
+                cards
+                  ? 'min-h-16 items-center gap-2.5 rounded-xl p-2.5'
+                  : 'grid grid-cols-[auto_minmax(0,1fr)] content-start items-center gap-x-3 gap-y-1 p-3'
               )}
             >
-              {groupItem.icon &&
-                (cards ? (
-                  groupItem.icon
-                ) : (
-                  <span className='mt-0.5 size-4 shrink-0 text-muted-foreground'>{groupItem.icon}</span>
-                ))}
-              <span className={cn('flex min-w-0 flex-col', cards ? 'gap-1' : 'gap-0.5')}>
-                <span className={cn('font-medium', cards && 'whitespace-nowrap text-lg leading-tight tracking-tight')}>
-                  {groupItem.label}
-                </span>
-                {groupItem.description && (
-                  <span className={cn('text-muted-foreground', cards ? 'truncate text-sm' : 'text-xs')}>
-                    {groupItem.description}
+              {cards ? (
+                <>
+                  <span className='shrink-0 [&>svg]:size-8 [&>span>span>svg]:size-8'>{groupItem.icon}</span>
+                  <span className='flex min-w-0 flex-col gap-0.5'>
+                    {groupItem.eyebrow && (
+                      <span className='font-mono text-[11px] uppercase tracking-widest text-ring'>
+                        {groupItem.eyebrow}
+                      </span>
+                    )}
+                    <Text as='span' size='sm' weight='medium' leading='tight' className='whitespace-nowrap'>
+                      {groupItem.label}
+                    </Text>
+                    {groupItem.description && (
+                      <Text as='span' size='xs' tone='muted' leading='snug'>
+                        {groupItem.description}
+                      </Text>
+                    )}
                   </span>
-                )}
-              </span>
+                </>
+              ) : (
+                <>
+                  {/* A tile's icon, in a box of the row size, centred on the eyebrow and title beside it; the line
+                      runs under both, from the icon's edge. */}
+                  {groupItem.icon && (
+                    <span
+                      className={cn(
+                        'flex size-7 shrink-0 items-center justify-center',
+                        groupItem.eyebrow && 'row-span-2'
+                      )}
+                    >
+                      {groupItem.icon}
+                    </span>
+                  )}
+                  {groupItem.eyebrow && (
+                    <Text
+                      as='span'
+                      size='xs'
+                      family='mono'
+                      tone='accent'
+                      leading='none'
+                      className='col-start-2 text-[11px] uppercase tracking-widest'
+                    >
+                      {groupItem.eyebrow}
+                    </Text>
+                  )}
+                  <Text as='span' size='sm' weight='medium' leading='tight' className='col-start-2'>
+                    {groupItem.label}
+                  </Text>
+                  {groupItem.description && (
+                    <Text as='span' size='xs' tone='muted' leading='snug' className='col-span-full'>
+                      {groupItem.description}
+                    </Text>
+                  )}
+                </>
+              )}
             </NavigationMenuLink>
           </li>
         ))}
       </ul>
     </div>
   )
+}
+
+/** A `list` column's span on the panel's grid: its heading, then as many rows as the longest column. Whole class strings. */
+const LIST_ROW_SPAN: Record<number, string> = {
+  1: 'row-span-2',
+  2: 'row-span-3',
+  3: 'row-span-4',
+  4: 'row-span-5',
+  5: 'row-span-6',
+  6: 'row-span-7',
+  7: 'row-span-8',
+  8: 'row-span-9'
+}
+
+/** A `dense` `columns` panel: its rows carry no lines, so its columns are narrower. Whole class strings, for Tailwind. */
+const DENSE_COLUMNS_PANEL: Record<number, string> = {
+  1: 'w-[min(15rem,calc(100vw-2rem))] grid-cols-1',
+  2: 'w-[min(30rem,calc(100vw-2rem))] grid-cols-2 [&>*:nth-child(n+3)]:mt-4',
+  3: 'w-[min(45rem,calc(100vw-2rem))] grid-cols-3',
+  4: 'w-[min(60rem,calc(100vw-2rem))] grid-cols-4'
+}
+
+/** A `tiles` or `cards` section's row width. Whole class strings, for Tailwind. */
+const PER_ROW: Record<number, string> = {
+  2: 'grid-cols-2',
+  3: 'grid-cols-3',
+  4: 'grid-cols-4'
+}
+
+/** A `columns` panel: one column per section, the panel as wide as its columns need. Whole class strings, for Tailwind. */
+const COLUMNS_PANEL: Record<number, string> = {
+  1: 'w-[min(20rem,calc(100vw-2rem))] grid-cols-1',
+  2: 'w-[min(40rem,calc(100vw-2rem))] grid-cols-2',
+  3: 'w-[min(60rem,calc(100vw-2rem))] grid-cols-3',
+  4: 'w-[min(76rem,calc(100vw-2rem))] grid-cols-4'
 }
 
 /**
@@ -410,7 +608,10 @@ function DesktopNavGroup({
   align?: 'center' | 'start'
   panelClassName?: string
 }) {
-  const groupActive = item.items.some((groupItem) => isActive(groupItem.href, groupItem.exact))
+  // A menu lights on any page its rows lead to, a row that opens a section of that page included.
+  const groupActive = item.items.some((groupItem) =>
+    isActive(groupItem.href.split('#')[0] ?? groupItem.href, groupItem.exact)
+  )
   const trigger = (
     <NavigationMenuTrigger className={groupTriggerClassName(groupActive)}>
       {item.icon && <span className='size-4'>{item.icon}</span>}
@@ -419,6 +620,29 @@ function DesktopNavGroup({
   )
 
   if (item.sections) {
+    // Every column of a `columns` panel spans the rows of the longest one in its own row of columns, so their rows
+    // share lines.
+    const sections = item.sections
+    const perRow = item.columns ?? Math.min(sections.length, 4)
+    const listRows = (index: number) => {
+      const start = index - (index % perRow)
+      return Math.max(...sections.slice(start, start + perRow).map((section) => section.items.length))
+    }
+    const sectionPanels = sections.map((section, index) => (
+      <SectionPanel
+        key={section.items[0]?.href ?? String(section.title)}
+        section={section}
+        isActive={isActive}
+        rows={listRows(index)}
+        dense={item.dense}
+        hideHeading={item.sectionsLayout === 'beside' && index === 0}
+      />
+    ))
+    const note = item.note && (
+      <Text size='xs' tone='muted' className='px-2.5 pt-3'>
+        {item.note}
+      </Text>
+    )
     // The wide panel sits in the middle of the link row (centred links), or opens
     // from the row's left edge (left-aligned links), instead of hanging off its trigger.
     return (
@@ -429,26 +653,54 @@ function DesktopNavGroup({
           gutter={0}
           getAnchorRect={() => toBarBottom(rowRef.current)}
         >
-          <div
-            className={cn(
-              'flex flex-col divide-y divide-border p-3',
-              // Cards and the preview list are narrower panels than the tile grid.
-              item.sections.some((section) => section.layout === 'cards')
-                ? 'w-[min(44rem,calc(100vw-2rem))]'
-                : item.sections.some((section) => section.layout === 'preview')
-                  ? 'w-[min(49.25rem,calc(100vw-2rem))]'
-                  : 'w-[min(52rem,calc(100vw-2rem))]',
-              panelClassName
-            )}
-          >
-            {item.sections.map((section) => (
-              <SectionPanel
-                key={section.items[0]?.href ?? String(section.title)}
-                section={section}
-                isActive={isActive}
-              />
-            ))}
-          </div>
+          {item.sectionsLayout === 'beside' ? (
+            <div
+              className={cn(
+                'flex w-[min(46.5rem,calc(100vw-2rem))] flex-col gap-2 p-3',
+                panelClassName,
+                item.panelClassName
+              )}
+            >
+              {sections[0] && <SectionHeading section={sections[0]} />}
+              <div className='grid grid-cols-[minmax(0,1fr)_min(30%,11rem)] gap-3'>
+                <div className='min-w-0'>{sectionPanels}</div>
+                {item.aside}
+              </div>
+            </div>
+          ) : item.sectionsLayout === 'columns' ? (
+            // Columns side by side, the panel's own block (`aside`) beside them, the note along the foot.
+            <div className={cn('flex flex-col gap-3 p-4', panelClassName, item.panelClassName)}>
+              <div className='flex gap-4'>
+                <div
+                  className={cn('grid gap-x-4 gap-y-0.5', (item.dense ? DENSE_COLUMNS_PANEL : COLUMNS_PANEL)[perRow])}
+                >
+                  {sectionPanels}
+                </div>
+                {item.aside}
+              </div>
+              {note}
+            </div>
+          ) : (
+            <div
+              className={cn(
+                'flex flex-col divide-y divide-border p-3',
+                // A row of three cards or more is the widest panel; cards and the preview list are narrower than tiles.
+                item.sections.some((section) => section.layout === 'cards' && (section.perRow ?? 2) > 2)
+                  ? 'w-[min(56rem,calc(100vw-2rem))]'
+                  : item.sections.some((section) => section.layout === 'cards')
+                    ? 'w-[min(34rem,calc(100vw-2rem))]'
+                    : item.sections.some((section) => section.layout === 'preview')
+                      ? 'w-[min(49.25rem,calc(100vw-2rem))]'
+                      : 'w-[min(62rem,calc(100vw-2rem))]',
+                panelClassName,
+                item.panelClassName
+              )}
+            >
+              {sectionPanels}
+              {item.aside && <div className='py-3 last:pb-1'>{item.aside}</div>}
+              {note}
+            </div>
+          )}
         </NavigationMenuContent>
       </NavigationMenu>
     )
@@ -473,12 +725,16 @@ function DesktopNavGroup({
                 className='flex items-start gap-2 rounded-sm p-2 text-sm text-foreground outline-none transition-colors hover:bg-accent hover:text-accent-foreground data-[active-item]:bg-accent data-[active-item]:text-accent-foreground'
               >
                 {groupItem.icon && (
-                  <span className='mt-0.5 size-4 shrink-0 text-muted-foreground'>{groupItem.icon}</span>
+                  <span className='flex size-7 shrink-0 items-center justify-center text-muted-foreground'>
+                    {groupItem.icon}
+                  </span>
                 )}
                 <span className='flex flex-col gap-0.5'>
                   <span>{groupItem.label}</span>
                   {groupItem.description && (
-                    <span className='text-xs text-muted-foreground'>{groupItem.description}</span>
+                    <Text as='span' size='xs' tone='muted'>
+                      {groupItem.description}
+                    </Text>
                   )}
                 </span>
               </NavigationMenuLink>
@@ -526,11 +782,14 @@ function SheetNavGroup({
               />
             }
           >
-            {groupItem.icon && <span className='size-5 shrink-0 [&>svg]:size-5'>{groupItem.icon}</span>}
+            {groupItem.icon && (
+              <span className='flex size-7 shrink-0 items-center justify-center'>{groupItem.icon}</span>
+            )}
             {groupItem.label}
           </SheetClose>
         ))
       ])}
+      {item.aside && <div className='py-3'>{item.aside}</div>}
     </>
   )
 }
@@ -557,7 +816,10 @@ function TopBarNoAuth({
   const rowRef = useRef<HTMLDivElement>(null)
   const barRef = useRef<HTMLElement>(null)
 
-  const isActive = (href: string, exact = false) => (exact ? pathname === href : pathname.startsWith(href))
+  // A row that opens a section of a page (`/page#section`) is never drawn as the active row: the path never carries
+  // the anchor, so every section of the page would light at once. Its menu still lights, through `groupActive`.
+  const isActive = (href: string, exact = false) =>
+    !href.includes('#') && (exact ? pathname === href : pathname.startsWith(href))
 
   const defaultLogo = buildDefaultLogo(logoUrl, logoText, logoTagline)
 

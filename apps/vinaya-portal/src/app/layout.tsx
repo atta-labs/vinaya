@@ -10,7 +10,7 @@ import '@/ui/styles/site.css'
 export async function generateMetadata(): Promise<Metadata> {
   const { branding } = await getPortalCms()
   return {
-    title: 'Vinaya Development Harness',
+    title: 'Vinaya Development Intelligence',
     description:
       'A development process teams can govern: coding agents on planned tasks, checked by machine before merge.',
     // The theme-coloured SVG tab icon (`app/favicon.svg`) after the CMS's `.ico`, which stays the fallback

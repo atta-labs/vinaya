@@ -7,7 +7,8 @@ import { useHeroLockupRegister } from './hero-lockup-context'
 import { isLandingRoute } from './landing-route'
 
 /**
- * The color scheme toggle and the docs search field (`data-docs-search`), which on landing stay
+ * The color scheme toggle, the docs search field (`data-docs-search`) and the Install button
+ * (`data-bar-action`), which on landing stay
  * hidden until the lockup has docked
  * (`data-bare` is `false`). `ColorSchemeToggle` (shared, untouched) carries no data attribute,
  * but its `title` is always `Switch to light mode` / `Switch to dark mode` on both of its render
@@ -19,7 +20,7 @@ import { isLandingRoute } from './landing-route'
  * covered in `hero-canvas/hero-core.css`.
  */
 const TOGGLE_DOCK_CLASS =
-  '[&[data-bare=true]_:is(button:has([title^=Switch][title$=mode]),[title^=Switch][title$=mode],[data-docs-search])]:invisible'
+  '[&[data-bare=true]_:is(button:has([title^=Switch][title$=mode]),[title^=Switch][title$=mode],[data-docs-search],[data-bar-action])]:invisible'
 
 /**
  * While the lockup is in its hero state (`data-bare` is `true`) it is the big "Vinaya /

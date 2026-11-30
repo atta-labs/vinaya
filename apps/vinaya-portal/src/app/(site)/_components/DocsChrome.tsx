@@ -3,7 +3,7 @@
 import { createContext, type ReactNode, useContext } from 'react'
 
 type DocsChrome = {
-  /** The static sidebar lockup: the brand mark with "Development / Harness" beside it. */
+  /** The static sidebar lockup: the brand mark with "Development / Intelligence" beside it. */
   wordmark: ReactNode
   /** The site nav links and theme toggle, as a bar with no logo on desktop. */
   topStrip: ReactNode

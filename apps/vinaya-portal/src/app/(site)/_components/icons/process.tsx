@@ -58,11 +58,11 @@ function hexagon(x: number, radius: number) {
   }).join(' ')
 }
 
-export function VinayaProcessIcon({ className, still = false }: IconProps) {
+export function VinayaProcessIcon({ className, size, still = false }: IconProps) {
   const paused = useIconStill(still)
   const clip = useId()
   return (
-    <Glyph className={cn('overflow-hidden', className)} viewBox='1.037 1.037 53.926 53.926'>
+    <Glyph size={size} className={cn('overflow-hidden', className)} viewBox='1.037 1.037 53.926 53.926'>
       <defs>
         <clipPath id={clip}>
           <polygon points={hexagon(28, 20)} />

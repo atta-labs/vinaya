@@ -6,18 +6,16 @@ import { NextLink, Logo } from '@vinaya/ui'
 import { TopBar } from '@/ui/topbar'
 import { DocsChromeProvider } from './_components/DocsChrome'
 import { FooterGate } from './_components/FooterGate'
+import { SiteMap } from './_components/SiteMap'
 import { HeroLockup } from './_components/HeroLockup'
 import { HeroLockupProvider } from './_components/hero-lockup-context'
 import { SiteContentPad } from './_components/SiteContentPad'
-import { SITE_LINKS } from './_components/site-nav'
+import { SITE_LINKS, STUDIO_HREF } from './_components/site-nav'
 import { TopBarChromeHost } from './_components/TopBarChromeHost'
-import { DocsSearch } from './docs/_components/DocsSearch'
-import './roadmap/marks-motion.css'
-import { docsSearchIndex } from './docs/_lib/search-index'
 
 // Vinaya's own topbar chrome, all of it carried here so the shared ChromeFrame stays
-// untouched for every other consumer. Docked: glass, not a solid bar — `bg-background/35`
-// lets the fabric show through, `backdrop-blur-md` keeps nav text legible over it.
+// untouched for every other consumer. Docked: nearly solid glass — `bg-background/90` keeps the nav legible over any
+// section, a dark band included, while the fabric still shows faintly through `backdrop-blur-md`.
 // `border-transparent` is unconditional: Vinaya never wants a topbar border. Bare (landing
 // cold-open, `data-bare="true"` on the `TopBarChromeHost` ancestor): no surface at all —
 // background, shadow AND the backdrop blur all drop, so the canvas paints straight through
@@ -26,7 +24,7 @@ import { docsSearchIndex } from './docs/_lib/search-index'
 // ancestor selector outranks the plain utilities, so no order dependence. The docs shell's
 // in-body bar has no `data-bare` ancestor, so it always reads docked.
 const TOPBAR_CHROME_CLASS =
-  'transform-gpu border-transparent bg-background/35 backdrop-blur-md [[data-bare=true]_&]:bg-transparent [[data-bare=true]_&]:shadow-none [[data-bare=true]_&]:backdrop-blur-none'
+  'transform-gpu border-transparent bg-background/90 backdrop-blur-md [[data-bare=true]_&]:bg-transparent [[data-bare=true]_&]:shadow-none [[data-bare=true]_&]:backdrop-blur-none'
 
 export default async function SiteLayout({ children }: { children: ReactNode }) {
   const { branding } = await getPortalCms()
@@ -38,13 +36,7 @@ export default async function SiteLayout({ children }: { children: ReactNode }) 
   // hero's FLIP loop.
   const docsWordmark = (
     <NextLink href='/' variant='unstyled' className='flex items-center gap-2'>
-      <Logo
-        dark={logoUrl ?? undefined}
-        markup={logoMarkup}
-        alt='Vinaya'
-        size='h-10'
-        text={['Development', 'Harness']}
-      />
+      <Logo dark={logoUrl ?? undefined} markup={logoMarkup} alt='Vinaya' size='h-10' />
     </NextLink>
   )
   // The docs bar is the landing page's own bar, logo included and links placed the same way.
@@ -54,9 +46,35 @@ export default async function SiteLayout({ children }: { children: ReactNode }) 
       chromeClassName={`${TOPBAR_CHROME_CLASS} @container/bar`}
       links={SITE_LINKS}
       withAuth={false}
-      extraActions={<DocsSearch groups={docsSearchIndex()} />}
       colorSchemeToggle='end'
     />
+  )
+
+  const renderFooter = (map?: ReactNode) => (
+    <div className='[&>footer]:border-t-0'>
+      <Footer
+        product='vinaya'
+        map={map}
+        logo={
+          <NextLink href='/' variant='unstyled' className='flex items-center gap-2'>
+            <Logo
+              dark={logoUrl ?? undefined}
+              markup={logoMarkup}
+              alt='Vinaya'
+              size='h-10'
+              text={['Development', 'Intelligence']}
+            />
+          </NextLink>
+        }
+        links={[
+          // the top bar's own menus, in its order, then npm
+          { label: 'Vinaya harness', href: '/harness' },
+          { label: 'Vinaya Brain', href: STUDIO_HREF },
+          { label: 'Docs', href: '/docs/start' },
+          { label: 'npm', href: 'https://www.npmjs.com/package/@attalabs/vinaya', external: true }
+        ]}
+      />
+    </div>
   )
 
   // App-shell height: TopBarChromeHost is `fixed` (out of flow) so the hero section can
@@ -64,10 +82,7 @@ export default async function SiteLayout({ children }: { children: ReactNode }) 
   // lets `chromeClassName`'s transparency show fabric through it instead of blurring
   // nothing. `SiteContentPad` is the shell's one `h-dvh overflow-y-auto` scroll container
   // and also carries the `pt-14` that compensates for the bar on every route except
-  // landing and the docs-shell routes (which get no fixed bar at all — see
-  // `usesDocsShell`). It wraps `{children}` directly (`DocsChromeProvider` and
-  // `FooterGate` render no DOM node), so pages that fill the viewport (the docs shells)
-  // resolve `h-full` against it — a definite height — and scroll their own panes inside it.
+  // landing and the docs routes. Docs fill the viewport and scroll their article pane.
   return (
     <HeroLockupProvider>
       {/* z-30 keeps the TopBar above the hero emblem's canvas (z-0). TopBarChromeHost
@@ -85,41 +100,12 @@ export default async function SiteLayout({ children }: { children: ReactNode }) 
           chromeClassName={TOPBAR_CHROME_CLASS}
           links={SITE_LINKS}
           withAuth={false}
-          extraActions={<DocsSearch groups={docsSearchIndex()} />}
           colorSchemeToggle='end'
         />
       </TopBarChromeHost>
       <SiteContentPad>
         <DocsChromeProvider wordmark={docsWordmark} topStrip={docsTopStrip}>
-          <FooterGate
-            footer={
-              // The portal's Footer as the portal renders it, minus its top rule (the shared package draws one).
-              <div className='[&>footer]:border-t-0'>
-                <Footer
-                  product='vinaya'
-                  logo={
-                    <NextLink href='/' variant='unstyled' className='flex items-center gap-2'>
-                      <Logo
-                        dark={logoUrl ?? undefined}
-                        markup={logoMarkup}
-                        alt='Vinaya'
-                        size='h-10'
-                        text={['Development', 'Harness']}
-                      />
-                    </NextLink>
-                  }
-                  links={[
-                    // the top bar's own items, in its order (Product has no page of its own: Home is the product), then npm
-                    { label: 'Product', href: '/' },
-                    { label: 'The Vinaya process', href: '/vinaya-process' },
-                    { label: 'Docs', href: '/docs' },
-                    { label: 'Config', href: '/configuration' },
-                    { label: 'npm', href: 'https://www.npmjs.com/package/@attalabs/vinaya', external: true }
-                  ]}
-                />
-              </div>
-            }
-          >
+          <FooterGate footer={renderFooter(<SiteMap />)} docsFooter={<div className='bg-muted'>{renderFooter()}</div>}>
             {children}
           </FooterGate>
         </DocsChromeProvider>
