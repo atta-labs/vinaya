@@ -132,7 +132,8 @@ export const PLANNER_TOOL_GRANT = [
   'plan_draft_preview',
   'plan_review_start',
   'plan_review_status',
-  'plan_review_decide'
+  'plan_review_decide',
+  'plan_publish'
 ] as const
 
 export type PlannerGrantedTool = (typeof PLANNER_TOOL_GRANT)[number]

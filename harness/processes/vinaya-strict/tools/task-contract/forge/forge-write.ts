@@ -3347,7 +3347,9 @@ export async function validateTaskIssueOutcome(
   labels: string[],
   retryCommand: string,
   issueNumber: number | null,
-  milestoneSource?: MilestoneSource
+  milestoneSource?: MilestoneSource,
+  /** The tasks of a plan not yet all published: given, the brief render resolves a bare task number against them. */
+  draftTasks?: DraftRenderContext['tasks']
 ): Promise<{ errors: CheckError[]; blocking: boolean; renderSkipped: string | null }> {
   if (body === null) {
     return {
@@ -3363,7 +3365,21 @@ export async function validateTaskIssueOutcome(
     }
   }
   const collected = await captureRefusal(() =>
-    collectTaskIssueErrors(body, title, labels, retryCommand, issueNumber, milestoneSource)
+    collectTaskIssueErrors(
+      body,
+      title,
+      labels,
+      retryCommand,
+      issueNumber,
+      milestoneSource,
+      draftTasks === undefined
+        ? undefined
+        : {
+            ...defaultTaskIssueValidationDeps,
+            computeRenderedBriefErrors: (input) =>
+              validateRenderedBriefForIssue({ ...input, draft: { tasks: draftTasks } })
+          }
+    )
   )
   if (!collected.ok) return { errors: collected.errors, blocking: true, renderSkipped: null }
   const { errors, renderSkipped } = collected.value
