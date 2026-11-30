@@ -87,4 +87,8 @@ Every later move has a fixed destination and a rule that decides it, so two chan
 
 ## Where it is applied
 
-`harness/kernel/tests/architecture-ratchet.ts` holds the token list, the matching rule, the scope walk, the baseline writer and the base comparison; `harness/kernel/tests/architecture-baseline.json` is the committed baseline and `harness/kernel/tests/ownership-map.json` the committed ownership map. `harness/kernel/tests/architecture.test.ts` keeps the import checks and compares the counts with the baseline. The build job of `.github/workflows/ci.yml` runs the ratchet test and the base comparison on every pull request.
+`harness/kernel/tests/architecture-ratchet.ts` holds the token list, the matching rule, the scope walk, the baseline writer and the base comparison. It reads the committed baseline from `harness/kernel/tests/architecture-baseline.json` and the ownership map from `harness/kernel/tests/ownership-map.json`. `harness/kernel/tests/architecture.test.ts` keeps the import checks and compares the counts with the baseline. The build job of `.github/workflows/ci.yml` runs the ratchet test and the base comparison on every pull request.
+
+The committed `harness/kernel/tests/split-map.json` maps an old path to an array of destination paths in the ratchet's scope. The base comparison adds up the effective counts across those files and compares the result with the sum of their distinct base entries. A destination with a new path has zero base allowance, even when Git pairs it with a rename. The repository-wide total remains capped by the base total.
+
+The comparison refuses malformed entries, old paths with no base entry, and entries with no new destination path. Remove an entry in the next change that compares against a base where its destinations already exist. An old path cannot also be its own destination. Each path can belong to only one split and must be absent from both sides of the ownership map.
