@@ -27,7 +27,7 @@ import {
   driverDevBridgeInvocation
 } from '@harness/kernel/tools/dev-tools-registration.js'
 import { accountEnv, beforeStdinMarker, cliVersion, providerText, runChild } from './result-proof.js'
-import { buildWorkerEnv } from '@harness/kernel/isolation/worker-boundary.js'
+import { buildWorkerEnv } from '@harness/kernel/isolation/confinement.js'
 import {
   spawnBudgetedAsync,
   spawnSyncBudgeted,

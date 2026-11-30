@@ -55,12 +55,12 @@ import {
   TOOL_ERROR_CLASSES,
   TOOL_RETRY_DISPOSITIONS
 } from '@harness/kernel/tools/tool-catalog.js'
+import { probeAgentSandbox } from '@harness/kernel/isolation/worker-boundary.js'
 import {
-  probeAgentSandbox,
   SANDBOX_PROBE_MARKER,
   type SandboxProbeResult,
   type SandboxProbeRun
-} from '@harness/kernel/isolation/worker-boundary.js'
+} from '@harness/kernel/isolation/sandbox-probe.js'
 import {
   CLEAN_REVIEWER,
   cleanupWorlds,

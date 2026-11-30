@@ -132,29 +132,32 @@ import {
   type OpenedAgentConfigEntry,
   resolveOpenedAgentConfigPaths,
   buildCodexHooksMarketplace,
+  containerClaudeLogin,
+  probeAgentSandbox,
+  REAL_WORKER_BOUNDARY_DEPS,
+  type SandboxProbePlan,
+  resolveClaudeConfinement,
+  resolveCodexConfinement,
+  reuseStagedCodexHome,
+  stageCodexPolicyHome,
+  type ClaudeSandboxSettings
+} from '@harness/kernel/isolation/worker-boundary.js'
+import {
   buildWorkerEnv,
   containerBoundaryRefusal,
-  containerClaudeLogin,
   type ContainerBoundaryProbe,
   LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV,
   REAL_CONTAINER_BOUNDARY_PROBE,
-  probeAgentSandbox,
-  REAL_WORKER_BOUNDARY_DEPS,
-  runRealSandboxProbe,
-  type SandboxProbePlan,
-  type SandboxProbeRunner,
   resolveBunInstallCacheDir,
-  resolveClaudeConfinement,
-  resolveCodexConfinement,
-  resolveGitCommonDir,
-  resolveGitDir,
-  reuseStagedCodexHome,
-  stageCodexPolicyHome,
-  type ClaudeSandboxSettings,
   type ConfinementPlatformDeps,
-  type ConfinementRequest,
+  type ConfinementRequest
+} from '@harness/kernel/isolation/confinement.js'
+import {
+  runRealSandboxProbe,
+  type SandboxProbeRunner,
   type SandboxProbeResult
-} from '@harness/kernel/isolation/worker-boundary.js'
+} from '@harness/kernel/isolation/sandbox-probe.js'
+import { resolveGitCommonDir, resolveGitDir } from '@harness/kernel/connectors/git/git-dirs.js'
 import { agentControlsRefusal } from '@harness/kernel/gates/enforcement-controls.js'
 import { repoRoot } from '@harness/kernel/connectors/git/diff-evidence.js'
 import {

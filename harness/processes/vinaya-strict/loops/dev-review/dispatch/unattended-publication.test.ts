@@ -12,7 +12,7 @@ import {
   authenticateWorkerInvocation,
   requestEffect
 } from '@harness/workflow/integration/tools/host/broker/vinaya-broker'
-import { buildWorkerEnv } from '@harness/kernel/isolation/worker-boundary'
+import { buildWorkerEnv } from '@harness/kernel/isolation/confinement'
 
 /**
  * `worker-isolation-v1` task 3 (`#560`) — the Test Plan's "scoped

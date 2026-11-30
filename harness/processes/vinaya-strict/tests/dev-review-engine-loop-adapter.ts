@@ -25,7 +25,8 @@ import { setEngineLogIdentity } from '../bin/engine-log-identity'
 import { LOG_IDENTITY_ENV_KEYS } from '../loops/dev-review/dispatch/dispatch'
 import { createActions } from '../executing/actions'
 import type { DeveloperPromptFacts } from '../executing/developer-prompt'
-import { probeAgentSandbox, type SandboxProbeRun } from '@harness/kernel/isolation/worker-boundary'
+import { probeAgentSandbox } from '@harness/kernel/isolation/worker-boundary'
+import type { SandboxProbeRun } from '@harness/kernel/isolation/sandbox-probe'
 import type { DevToolContext } from '@harness/kernel/tools/dev-tools-server'
 import {
   liveDeveloperFacts,

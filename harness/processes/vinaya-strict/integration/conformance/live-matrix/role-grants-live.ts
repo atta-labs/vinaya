@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { buildWorkerEnv } from '@harness/kernel/isolation/worker-boundary.js'
+import { buildWorkerEnv } from '@harness/kernel/isolation/confinement.js'
 import { confinedTmpEnv, resolveProofConfinement, stageProofCodexHome } from './dev-proof.js'
 import { startDevToolsHost } from '@harness/kernel/tools/host/dev-tools-host.js'
 import {

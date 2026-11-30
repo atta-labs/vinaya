@@ -117,13 +117,12 @@ import { PROJECTS_REGISTRY_PATH } from '@harness/workflow/artifacts/registry-wri
 import { markerLines, renderBlock, resolveManagedBlockPath } from '@harness/kernel/gates/ops.js'
 import { packageRoot } from '../lib/package-root.js'
 import { probeClaudeSandboxOnHost } from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
+import { realConfinementPlatformDeps } from '@harness/kernel/isolation/worker-boundary.js'
 import {
   type ConfinementPlatformDeps,
-  LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV,
-  realConfinementPlatformDeps,
-  runRealSandboxProbe,
-  type SandboxProbeRunner
-} from '@harness/kernel/isolation/worker-boundary.js'
+  LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV
+} from '@harness/kernel/isolation/confinement.js'
+import { runRealSandboxProbe, type SandboxProbeRunner } from '@harness/kernel/isolation/sandbox-probe.js'
 
 export type DoctorDeps = {
   detectRepo: () => Promise<RepoInfo | null>

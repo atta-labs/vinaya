@@ -18,19 +18,23 @@ import {
   CLAUDE_SANDBOX_ALLOWED_DOMAINS,
   CLAUDE_SANDBOX_PROBE_COMMAND,
   CLAUDE_SANDBOX_PROBE_PROMPT,
-  type ConfinementRequest,
   claudeSandboxProbeArgs,
-  LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV,
-  linuxUnixSocketFilterOptIn,
   probeAgentSandbox,
   readClaudeSandboxProbe,
   readCodexSandboxProbe,
-  resolveClaudeConfinement,
+  resolveClaudeConfinement
+} from '@harness/kernel/isolation/worker-boundary.js'
+import {
+  type ConfinementRequest,
+  LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV,
+  linuxUnixSocketFilterOptIn
+} from '@harness/kernel/isolation/confinement.js'
+import {
   runRealSandboxProbe,
   SANDBOX_PROBE_MARKER,
   type SandboxProbeRun,
   type SandboxProbeRunner
-} from '@harness/kernel/isolation/worker-boundary.js'
+} from '@harness/kernel/isolation/sandbox-probe.js'
 import { listingRevealsSocket, reachDriverSocketUnderOptIn } from '../sandbox-conformance/driver-socket-reach.js'
 import {
   agentTurnsOf,

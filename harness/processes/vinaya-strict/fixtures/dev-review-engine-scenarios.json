@@ -46,7 +46,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/pause-resume.ts",
-        "sha256": "6b91bb90e6542707478ca7e251a760f36160362d3eed66b56bc161e688e24a47"
+        "sha256": "0c714ef206a42a969fc5b2d84fec5ab69a875a07369ace78712fca2bdab7536c"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/publication.ts",
@@ -110,7 +110,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/developer-defaults.ts",
-        "sha256": "bacd314c81e110333983e5b6b14c4bcfa02a95aa6f318931bfcbb0d0324eee8d"
+        "sha256": "476e227e8f15bd3cff5c2ba038d0555578531a30ce67bc8083d33411808fdc55"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/developer-prompts.ts",
@@ -138,7 +138,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/git-defaults.ts",
-        "sha256": "e3c77ef03c1c3bc6b266ea22d583a937b10bff8b860ebc24a3ac2ab72eb8d3f6"
+        "sha256": "9d98135662a32a30005c14b3df4d46c7cdff270252d3a4e3814908ede7d967b0"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/run-entry.ts",

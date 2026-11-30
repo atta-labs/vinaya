@@ -1,4 +1,4 @@
-import { SANDBOX_PROBE_MARKER } from '../worker-boundary.js'
+import { SANDBOX_PROBE_MARKER } from '../sandbox-probe.js'
 
 /**
  * Shell lines a fake `claude` puts right after its shebang. On Linux, a

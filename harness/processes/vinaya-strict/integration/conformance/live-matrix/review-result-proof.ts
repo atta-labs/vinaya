@@ -71,11 +71,11 @@ import {
   reviewResultJsonSchema
 } from '@harness/workflow/executing/code-reviewer/review-result.js'
 import {
-  buildWorkerEnv,
   realConfinementPlatformDeps,
   resolveClaudeConfinement,
   stageCodexPolicyHome
 } from '@harness/kernel/isolation/worker-boundary.js'
+import { buildWorkerEnv } from '@harness/kernel/isolation/confinement.js'
 import { confinedTmpEnv, resolveProofConfinement } from './dev-proof.js'
 import {
   accountEnv,
