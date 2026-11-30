@@ -384,6 +384,29 @@ describe('the plan review tools', () => {
     expect(refusalFindings(r)[0]?.check).toBe('plan-review')
   })
 
+  it('plan_review_status returns the drift of the published tasks, and a status without it stays valid', async () => {
+    const drift = {
+      matching: [1],
+      drifted: [{ task: 2, issue: 12, differs: 'both' }],
+      unread: [{ task: 3, issue: 13, reason: 'unreadable' }]
+    }
+    const withDrift = await call(
+      stubOps({ planReviewStatus: () => ({ ok: true, status: { ...STATUS, drift } as never }) }),
+      'plan_review_status',
+      { tranche: 'sample-plan' }
+    )
+    expect(withDrift.ok).toBe(true)
+    if (withDrift.ok) expect(withDrift.result).toEqual({ status: { ...STATUS, drift } })
+    const decided = await call(
+      stubOps({
+        decidePlanReview: () => ({ ok: true, status: STATUS as never, decision: { choice: 'stop' } as never })
+      }),
+      'plan_review_decide',
+      { tranche: 'sample-plan', fingerprint: 'sha256:abc', choice: 'stop' }
+    )
+    expect(decided.ok).toBe(true)
+  })
+
   it('plan_review_status returns the status and refuses an absent draft', async () => {
     const present = await call(
       stubOps({ planReviewStatus: () => ({ ok: true, status: STATUS as never }) }),

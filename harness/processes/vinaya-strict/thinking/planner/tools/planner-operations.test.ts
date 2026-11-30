@@ -28,6 +28,8 @@ import {
   editObjectives,
   printIssueSurface,
   publishApprovedTasks,
+  publishedIssueDrift,
+  readStoredPlanReviewStatusWithDrift,
   renderBrief
 } from './planner-operations'
 
@@ -79,13 +81,25 @@ const createArgs = (file: string) => [
   file
 ]
 
+const plainArgs = (file: string) => ['--title', 'A backlog Issue', '--body-file', file]
+
 describe('createIssue', () => {
-  it('passes: ensures the label, attaches the Milestone, and returns the written link', async () => {
+  it('refuses a tranche-labelled create, naming plan_publish, and writes nothing', async () => {
     const forge = stubForge()
     const out = await withBody('body', (f) => createIssue({ ghArgs: createArgs(f) }, {}, forge))
+    expect(out.ok).toBe(false)
+    if (!out.ok) {
+      expect(out.findings.map((e) => e.check)).toEqual(['plan-publish-only'])
+      expect(out.findings[0]?.message).toContain('plan_publish')
+    }
+    expect(forge.calls).toEqual([])
+  })
+
+  it('writes a create that carries no tranche label, as before', async () => {
+    const forge = stubForge()
+    const out = await withBody('body', (f) => createIssue({ ghArgs: plainArgs(f) }, {}, forge))
     expect(out).toMatchObject({ ok: true, written: true, url: 'https://example.test/issues/7' })
-    expect(forge.calls[0]).toBe('label:demo')
-    expect(forge.calls[1]).toContain('--milestone M')
+    expect(forge.calls[0]).toContain('gh issue create')
   })
 
   it('validate-only runs the gates and writes nothing', async () => {
@@ -110,7 +124,7 @@ describe('createIssue', () => {
     const seen: string[] = []
     const forge = stubForge({ validate: async () => ({ errors: [warning], blocking: false, renderSkipped: null }) })
     const out = await withBody('body', (f) =>
-      createIssue({ ghArgs: createArgs(f) }, { warning: (e) => seen.push(e.check) }, forge)
+      createIssue({ ghArgs: createArgs(f), validateOnly: true }, { warning: (e) => seen.push(e.check) }, forge)
     )
     expect(out.ok).toBe(true)
     expect(seen).toEqual(['depends-on'])
@@ -122,17 +136,10 @@ describe('createIssue', () => {
     if (!out.ok) expect(out.findings[0]?.check).toBe('forge-args')
   })
 
-  it('returns the tranche-label failure as a finding, before the write', async () => {
-    const forge = stubForge({ ensureTrancheLabel: () => [finding('forge-fetch')] })
-    const out = await withBody('body', (f) => createIssue({ ghArgs: createArgs(f) }, {}, forge))
-    expect(out.ok).toBe(false)
-    expect(forge.calls).toEqual([])
-  })
-
   it('returns a failed gh write as a refusal carrying the raw error', async () => {
     const boom = new Error('gh exploded')
     const forge = stubForge({ ghWrite: () => ({ ok: false, errors: [finding('forge-write')], cause: boom }) })
-    const out = await withBody('body', (f) => createIssue({ ghArgs: createArgs(f) }, {}, forge))
+    const out = await withBody('body', (f) => createIssue({ ghArgs: plainArgs(f) }, {}, forge))
     expect(out.ok).toBe(false)
     if (!out.ok) {
       expect(out.forgeError).toBe(boom)
@@ -876,5 +883,63 @@ describe('publishApprovedTasks', () => {
     const stored = readPlanDraft(dir, TRANCHE) as PlanDraft
     expect(stored.tasks.map((t) => t.issue)).toEqual([101, null, null])
     cleanup()
+  })
+})
+
+describe('the review status drift of published tasks', () => {
+  const REVISION = 'b'.repeat(40)
+  const draft = (): PlanDraft => ({
+    schemaVersion: 1,
+    tranche: 'demo',
+    revision: REVISION,
+    reviewQuestionVersion: 'q1',
+    tasks: [
+      { number: 1, issue: 11, title: 'First', body: 'one\ntwo', labels: [] },
+      { number: 2, issue: 12, title: 'Second', body: 'same', labels: [] },
+      { number: 3, issue: 13, title: 'Third', body: 'third', labels: [] },
+      { number: 4, issue: 14, title: 'Fourth', body: 'fourth', labels: [] },
+      { number: 5, issue: null, title: 'Fifth', body: 'fifth', labels: [] }
+    ],
+    scope: []
+  })
+  const live =
+    (d: PlanDraft, over: Record<number, { title?: string; body?: string } | 'unreadable'>) => (n: number) => {
+      const task = d.tasks.find((t) => t.issue === n) as PlanDraft['tasks'][number]
+      const o = over[task.number]
+      if (o === 'unreadable') throw new Error('gh could not read the Issue')
+      const expected = publishedIssueOf(d, task)
+      return { title: o?.title ?? expected.title, body: o?.body ?? expected.body }
+    }
+
+  it('lists an edited Issue as drifted, naming what differs, an unchanged one as matching, an unreadable one as unread', () => {
+    const d = draft()
+    const out = publishedIssueDrift(d, live(d, { 1: { body: 'edited' }, 3: { title: 'renamed' }, 4: 'unreadable' }))
+    expect(out.drifted).toEqual([
+      { task: 1, issue: 11, differs: 'body' },
+      { task: 3, issue: 13, differs: 'title' }
+    ])
+    expect(out.matching).toEqual([2])
+    expect(out.unread.map((u) => [u.task, u.issue])).toEqual([[4, 14]])
+  })
+
+  it('names both when title and body differ, and ignores line endings', () => {
+    const d = draft()
+    const out = publishedIssueDrift(d, live(d, { 1: { body: 'one\r\ntwo' }, 2: { title: 'x', body: 'y' } }))
+    expect(out.drifted).toEqual([{ task: 2, issue: 12, differs: 'both' }])
+    expect(out.matching).toEqual([1, 3, 4])
+  })
+
+  it('is attached to the stored review status, which stays readable when an Issue is unreadable', () => {
+    const d = draft()
+    const dir = mkdtempSync(join(tmpdir(), 'plan-drift-'))
+    writePlanDraft(dir, d)
+    const deps = { runtimeDir: dir, readDraft: (t: string) => readPlanDraft(dir, t), roundLimit: 2 }
+    const out = readStoredPlanReviewStatusWithDrift('demo', deps, live(d, { 2: 'unreadable', 3: { body: 'x' } }))
+    expect(out.ok).toBe(true)
+    if (out.ok) {
+      expect(out.status.drift.drifted.map((x) => x.task)).toEqual([3])
+      expect(out.status.drift.unread.map((x) => x.task)).toEqual([2])
+    }
+    rmSync(dir, { recursive: true, force: true })
   })
 })

@@ -19,6 +19,7 @@ import {
   decidePlanReview,
   planReviewStatus,
   resolveReviewerAgent,
+  type ReviewStatus,
   type StartOutcome,
   startPlanReview,
   type StatusOutcome
@@ -196,6 +197,24 @@ export async function createIssue(
   io: PlannerIo = {},
   forge: PlannerForge = realPlannerForge
 ): Promise<IssueWriteOutcome> {
+  return writeIssue(input, io, forge, false)
+}
+
+/**
+ * The create path. `publishing` is set only by `publishApprovedTasks`: a hand
+ * create of a tranche-labelled Issue is refused after the gates and the
+ * validate-only return, so those still grade such a draft.
+ */
+async function writeIssue(
+  input: {
+    ghArgs: string[]
+    validateOnly?: boolean
+    draftTasks?: DraftRenderContext['tasks']
+  },
+  io: PlannerIo,
+  forge: PlannerForge,
+  publishing: boolean
+): Promise<IssueWriteOutcome> {
   const { ghArgs } = input
   const located = locateBodyOutcome(ghArgs, RETRY_CREATE)
   if (!located.ok) return refusedWith(located.findings, [])
@@ -224,6 +243,18 @@ export async function createIssue(
   if (input.validateOnly) return { ok: true, written: false, url: '', renderSkipped, warnings }
 
   const slugToEnsure = findTrancheSlug(labels)
+  if (!publishing && slugToEnsure) {
+    return refusedWith(
+      [
+        makeCheckError(
+          'plan-publish-only',
+          'a tranche task is written only by `plan_publish`, from the approved plan draft; `task_issue_create` does not create an Issue that carries a `vinaya/tranche:*` label',
+          'Submit and review the plan draft, then publish its approved tasks with `plan_publish`. A create without a tranche label, and `validateOnly`, are unchanged.'
+        )
+      ],
+      warnings
+    )
+  }
   if (slugToEnsure) {
     const errors = forge.ensureTrancheLabel(slugToEnsure)
     if (errors.length > 0) return refusedWith(errors, warnings)
@@ -1258,13 +1289,14 @@ export async function publishApprovedTasks(
     try {
       const bodyFile = join(dir, 'body.md')
       writeFileSync(bodyFile, issue.body, 'utf8')
-      written = await createIssue(
+      written = await writeIssue(
         {
           ghArgs: ['--title', issue.title, '--body-file', bodyFile, ...issue.labels.flatMap((l) => ['--label', l])],
           draftTasks: draft.tasks.map((t) => ({ id: String(t.number), issue: t.issue }))
         },
         io,
-        forge
+        forge,
+        true
       )
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -1348,6 +1380,76 @@ export function readStoredPlanReviewStatus(
 ): StatusOutcome {
   if (!isSlug(tranche)) return notSlug(tranche)
   return planReviewStatus(deps, tranche)
+}
+
+/** Where the live Issues of a draft's published tasks stand against the text the draft shows for them. */
+export type PublishedDrift = {
+  /** Tasks whose Issue still equals the draft's title and body. */
+  matching: number[]
+  /** Tasks whose Issue differs, and what differs. */
+  drifted: Array<{ task: number; issue: number; differs: 'title' | 'body' | 'both' }>
+  /** Tasks whose Issue could not be read: not compared, so neither matching nor drifted. */
+  unread: Array<{ task: number; issue: number; reason: string }>
+}
+
+export type StatusWithDriftOutcome =
+  | { ok: true; status: ReviewStatus & { drift: PublishedDrift } }
+  | { ok: false; findings: CoordinatorFinding[] }
+
+const normalizeLineEndings = (text: string): string => text.replace(/\r\n?/g, '\n')
+
+/** Reads one Issue's live title and body; throws when it cannot be read. */
+export type IssueTextReader = (issue: number) => { title: string; body: string }
+
+const readLiveIssueText: IssueTextReader = (issue) => {
+  const fields = readIssueFields<{ title?: string; body?: string }>(String(issue), 'title,body')
+  return { title: fields.title ?? '', body: fields.body ?? '' }
+}
+
+/**
+ * Compares each task of the draft that has an Issue number with the title and
+ * body the draft shows for it (line endings normalized; labels are not
+ * compared). Reads the forge only; writes nothing.
+ */
+export function publishedIssueDrift(draft: PlanDraft, read: IssueTextReader = readLiveIssueText): PublishedDrift {
+  const drift: PublishedDrift = { matching: [], drifted: [], unread: [] }
+  for (const task of [...draft.tasks].sort((a, b) => a.number - b.number)) {
+    if (task.issue === null) continue
+    const expected = publishedIssueOf(draft, task)
+    let live: { title: string; body: string }
+    try {
+      live = read(task.issue)
+    } catch (err) {
+      drift.unread.push({
+        task: task.number,
+        issue: task.issue,
+        reason: err instanceof Error ? err.message : String(err)
+      })
+      continue
+    }
+    const titleDiffers = normalizeLineEndings(live.title) !== normalizeLineEndings(expected.title)
+    const bodyDiffers = normalizeLineEndings(live.body) !== normalizeLineEndings(expected.body)
+    if (!titleDiffers && !bodyDiffers) drift.matching.push(task.number)
+    else {
+      const differs = titleDiffers && bodyDiffers ? 'both' : titleDiffers ? 'title' : 'body'
+      drift.drifted.push({ task: task.number, issue: task.issue, differs })
+    }
+  }
+  return drift
+}
+
+/** The stored review status, with the drift of the draft's published tasks. */
+export function readStoredPlanReviewStatusWithDrift(
+  tranche: string,
+  deps: Pick<CoordinatorDeps, 'runtimeDir' | 'readDraft' | 'roundLimit'> = realCoordinatorDeps(),
+  read: IssueTextReader = readLiveIssueText
+): StatusWithDriftOutcome {
+  const outcome = readStoredPlanReviewStatus(tranche, deps)
+  if (!outcome.ok) return outcome
+  const draft = deps.readDraft(tranche)
+  const drift: PublishedDrift =
+    draft === null ? { matching: [], drifted: [], unread: [] } : publishedIssueDrift(draft, read)
+  return { ok: true, status: { ...outcome.status, drift } }
 }
 
 /** Records the Principal's decision at the round limit. */
