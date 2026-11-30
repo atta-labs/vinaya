@@ -3959,35 +3959,10 @@ export function classifyRoleAttemptOutcome(
   return exitCode === 0 ? 'completed' : 'incomplete'
 }
 
-/**
- * The environment decision for a confined Codex child's spawn, extracted
- * so it is unit-testable without a real confined dispatch. The
- * live-verified defect this guards against:
- *
- * `codexHomeDir` (when set) already carries a real, working
- * `auth.json` written by `codex login --with-access-token`; ALSO setting
- * `CODEX_ACCESS_TOKEN` on that exact process breaks bearer auth entirely
- * (every turn: HTTP 401 "Missing bearer or basic authentication in
- * header"), while `CODEX_HOME` alone authenticates correctly. This never
- * sets `CODEX_ACCESS_TOKEN`, and no credential value of any kind reaches a
- * confined child's environment — the staged `CODEX_HOME` is the whole
- * route.
- */
-/**
- * A failed `codex login --with-access-token` step
- * (`worker-boundary.ts`'s `Codex subscription login failed:` reason) is the
- * SAME class of authentication failure as the bounded preflight's own
- * refusal (`Codex subscription authentication preflight failed:`) — both
- * mean no usable Codex session was established — and must classify the
- * same way, not fall through to the generic `startup-failed`. Extracted so
- * the classification is unit-testable without a real boundary refusal.
- */
+/** Classifies the live Codex preflight and hook-install refusals. */
 export function codexBoundaryFailureReason(agent: AgentVendor, boundaryFailureReason: string): DispatchFailureReason {
   if (agent !== 'codex') return 'startup-failed'
-  if (
-    boundaryFailureReason.startsWith('Codex subscription authentication preflight failed:') ||
-    boundaryFailureReason.startsWith('Codex subscription login failed:')
-  ) {
+  if (boundaryFailureReason.startsWith('Codex subscription authentication preflight failed:')) {
     return 'authentication-failed'
   }
   // A failed `codex plugin marketplace add`/`codex plugin add` step

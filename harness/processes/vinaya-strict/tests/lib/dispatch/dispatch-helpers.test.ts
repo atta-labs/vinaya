@@ -397,10 +397,6 @@ describe('codexBoundaryFailureReason — round 6 review, MAJOR (Issue #676)', ()
     )
   })
 
-  it('classifies a login-step refusal as authentication-failed too — the same class of "no usable session" failure', () => {
-    expect(codexBoundaryFailureReason('codex', 'Codex subscription login failed: exit 1')).toBe('authentication-failed')
-  })
-
   it('classifies a failed plugin install (the Documentation-gate hooks) as hook-setup-failed, never startup-failed or authentication-failed', () => {
     expect(
       codexBoundaryFailureReason(

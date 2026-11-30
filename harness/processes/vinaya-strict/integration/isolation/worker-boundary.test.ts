@@ -30,10 +30,7 @@ import {
   stageCodexPolicyHome,
   refreshStagedCodexLogin,
   CODEX_POLICY_RULES_FILE,
-  SUBSCRIPTION_LOGIN_AGENTS,
-  stageOAuthCredential,
   WORKER_ENV_ALLOWLIST_KEYS,
-  readRealClaudeKeychainCredential,
   buildClaudeSandboxSettings,
   resolveClaudeConfinement,
   checkLinuxSandboxTools,
@@ -161,12 +158,6 @@ describe('buildWorkerEnv — O2 allowlist, never a spread', () => {
     for (const key of WORKER_ENV_ALLOWLIST_KEYS) {
       expect(/API_KEY|TOKEN|SECRET|PASSWORD/i.test(key), `${key} is credential-shaped`).toBe(false)
     }
-  })
-})
-
-describe('SUBSCRIPTION_LOGIN_AGENTS — no agent authenticates with an API key', () => {
-  it('names exactly the agents whose subscription login this module can stage', () => {
-    expect([...SUBSCRIPTION_LOGIN_AGENTS]).toEqual(['claude', 'codex'])
   })
 })
 
@@ -298,129 +289,6 @@ describe('resolveOAuthConfigSourceDir — O1 (Issue #640)', () => {
 
   it('honors an explicit CLAUDE_CONFIG_DIR override on the source env', () => {
     expect(resolveOAuthConfigSourceDir({ CLAUDE_CONFIG_DIR: '/custom/config' }, '/home/dev')).toBe('/custom/config')
-  })
-})
-
-describe('stageOAuthCredential — O1 (Issue #640)', () => {
-  it('returns null, and writes nothing, when no credential file exists at the source', () => {
-    const scratchTmpDir = tempDir('vinaya-wb-oauth-stage-none-')
-    const result = stageOAuthCredential({}, '/home/dev', scratchTmpDir, {
-      readOAuthCredentialFile: () => null,
-      readClaudeKeychainCredential: () => null
-    })
-    expect(result).toBeNull()
-    expect(existsSync(join(scratchTmpDir, 'claude-config'))).toBe(false)
-  })
-
-  it('stages a scoped COPY of the credential contents into scratchTmpDir, never the real source path', () => {
-    const scratchTmpDir = tempDir('vinaya-wb-oauth-stage-copy-')
-    const fixtureContents = JSON.stringify({ accessToken: 'fixture-not-a-real-oauth-token' })
-    let requestedPath: string | null = null
-    const result = stageOAuthCredential({}, '/home/dev', scratchTmpDir, {
-      readOAuthCredentialFile: (path) => {
-        requestedPath = path
-        return fixtureContents
-      }
-    })
-    expect(requestedPath).toBe(join('/home/dev', '.claude', '.credentials.json'))
-    expect(result).not.toBeNull()
-    const stagedPath = join(result!.configDir, '.credentials.json')
-    expect(stagedPath.startsWith(scratchTmpDir)).toBe(true)
-    // A copy, never the real credential: not the source file, and nothing under the source's own config folder.
-    expect(stagedPath).not.toBe(join('/home/dev', '.claude', '.credentials.json'))
-    expect(stagedPath.startsWith(`${join('/home/dev', '.claude')}/`)).toBe(false)
-    expect(readFileSync(stagedPath, 'utf8')).toBe(fixtureContents)
-  })
-
-  it('stages the copy in scratch even when the temporary folder sits inside the real home', () => {
-    // Some hosts keep their temporary folder under the home folder (a TMPDIR of ~/tmp).
-    const realHome = tempDir('vinaya-wb-oauth-home-')
-    const scratchTmpDir = join(realHome, 'tmp', 'scratch')
-    mkdirSync(scratchTmpDir, { recursive: true })
-    const fixtureContents = JSON.stringify({ accessToken: 'fixture-not-a-real-oauth-token' })
-    const source = join(realHome, '.claude', '.credentials.json')
-    const result = stageOAuthCredential({}, realHome, scratchTmpDir, {
-      readOAuthCredentialFile: (path) => (path === source ? fixtureContents : null)
-    })
-    expect(result).not.toBeNull()
-    const stagedPath = join(result!.configDir, '.credentials.json')
-    expect(stagedPath.startsWith(`${scratchTmpDir}/`)).toBe(true)
-    expect(stagedPath).not.toBe(source)
-    expect(stagedPath.startsWith(`${join(realHome, '.claude')}/`)).toBe(false)
-    expect(readFileSync(stagedPath, 'utf8')).toBe(fixtureContents)
-  })
-
-  it('reads from CLAUDE_CONFIG_DIR when the source env sets one, rather than the <realHome>/.claude default', () => {
-    const scratchTmpDir = tempDir('vinaya-wb-oauth-stage-override-')
-    let requestedPath: string | null = null
-    stageOAuthCredential({ CLAUDE_CONFIG_DIR: '/custom/config' }, '/home/dev', scratchTmpDir, {
-      readOAuthCredentialFile: (path) => {
-        requestedPath = path
-        return '{}'
-      }
-    })
-    expect(requestedPath).toBe(join('/custom/config', '.credentials.json'))
-  })
-
-  it('O1: stages the Keychain login as .credentials.json at mode 0600 when the config dir has no file', () => {
-    const scratchTmpDir = tempDir('vinaya-wb-oauth-stage-keychain-')
-    const login = { accessToken: 'fixture-not-a-real-access-token', refreshToken: 'fixture-not-a-real-refresh-token' }
-    const payload = JSON.stringify({ claudeAiOauth: login, mcpOAuth: { server: { accessToken: 'mcp-fixture' } } })
-    const result = stageOAuthCredential({}, '/home/dev', scratchTmpDir, {
-      readOAuthCredentialFile: () => null,
-      readClaudeKeychainCredential: () => payload
-    })
-    expect(result).not.toBeNull()
-    const stagedPath = join(result!.configDir, '.credentials.json')
-    expect(stagedPath.startsWith(scratchTmpDir)).toBe(true)
-    // Only the subscription login, never the unrelated MCP tokens the same Keychain item carries.
-    expect(JSON.parse(readFileSync(stagedPath, 'utf8'))).toEqual({ claudeAiOauth: login })
-    expect(lstatSync(stagedPath).mode & 0o777).toBe(0o600)
-  })
-
-  it('O1: a credentials file in the config dir wins over the Keychain, and the Keychain is not needed', () => {
-    const scratchTmpDir = tempDir('vinaya-wb-oauth-stage-file-wins-')
-    const fileContents = JSON.stringify({ claudeAiOauth: { accessToken: 'from-the-file' } })
-    const result = stageOAuthCredential({}, '/home/dev', scratchTmpDir, {
-      readOAuthCredentialFile: () => fileContents,
-      readClaudeKeychainCredential: () => JSON.stringify({ claudeAiOauth: { accessToken: 'from-the-keychain' } })
-    })
-    expect(readFileSync(join(result!.configDir, '.credentials.json'), 'utf8')).toBe(fileContents)
-  })
-
-  it('O1: a Keychain payload that is not JSON, or has no claudeAiOauth login, stages nothing', () => {
-    for (const payload of [
-      'not json at all',
-      JSON.stringify({ mcpOAuth: {} }),
-      JSON.stringify({ claudeAiOauth: 'x' })
-    ]) {
-      const scratchTmpDir = tempDir('vinaya-wb-oauth-stage-badkeychain-')
-      const result = stageOAuthCredential({}, '/home/dev', scratchTmpDir, {
-        readOAuthCredentialFile: () => null,
-        readClaudeKeychainCredential: () => payload
-      })
-      expect(result, payload).toBeNull()
-      expect(existsSync(join(scratchTmpDir, 'claude-config'))).toBe(false)
-    }
-  })
-
-  it('O1: the real Keychain read never throws, and is null off macOS', () => {
-    const value = readRealClaudeKeychainCredential()
-    if (process.platform !== 'darwin') expect(value).toBeNull()
-    else expect(value === null || typeof value === 'string').toBe(true)
-  })
-
-  it('falls back to a real file read when no readOAuthCredentialFile dep is given', () => {
-    const scratchTmpDir = tempDir('vinaya-wb-oauth-stage-realread-')
-    const result = stageOAuthCredential(
-      { CLAUDE_CONFIG_DIR: '/definitely/does/not/exist' },
-      '/home/dev',
-      scratchTmpDir,
-      {
-        readClaudeKeychainCredential: () => null
-      }
-    )
-    expect(result).toBeNull()
   })
 })
 
@@ -914,14 +782,10 @@ describe('buildClaudeSandboxSettings — O2 the generated sandbox block', () => 
     }
   })
 
-  it('O4: no denied route is, or contains, a directory the dispatch grants, the staged login directory included', () => {
+  it('O4: no denied route is, or contains, a directory the dispatch grants', () => {
     const scratchDir = tempDir('vinaya-claude-settings-scratch-')
-    const staged = stageOAuthCredential({}, realpathSync(homedir()), realpathSync(scratchDir), {
-      readOAuthCredentialFile: () => JSON.stringify({ accessToken: 'fixture-not-a-real-oauth-token' })
-    })
-    expect(staged).not.toBeNull()
     const settings = buildClaudeSandboxSettings(request({ scratchDir }))
-    const granted = [...settings.sandbox.filesystem.allowWrite, staged!.configDir]
+    const granted = settings.sandbox.filesystem.allowWrite
     expect(granted).toContain(realpathSync(scratchDir))
     for (const { path: denied } of settings.sandbox.credentials.files) {
       for (const dir of granted) {
