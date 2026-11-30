@@ -90,6 +90,15 @@ function stubOps(
         findings: [{ check: 'plan-review', message: 'the round limit is not reached', recovery: 'Start a round.' }]
       }
     },
+    publishPlan: async (input) => {
+      calls.push({ op: 'publish', arg: input })
+      return {
+        ok: false,
+        findings: [makeCheckError('plan-publish', 'the draft is not approved', 'Review it first.')],
+        warnings: [],
+        published: []
+      }
+    },
     ...over
   }
   return Object.assign(ops, { calls })
@@ -308,6 +317,44 @@ describe('the plan review tools', () => {
     for (const name of ['plan_review_start', 'plan_review_status', 'plan_review_decide'] as const) {
       expect(PLANNER_TOOL_NAMES).toContain(name)
     }
+  })
+
+  it('list and serve plan_publish, which returns each task’s number, Issue and link', async () => {
+    expect(PLANNER_TOOL_NAMES).toContain('plan_publish')
+    expect(PLANNER_TOOL_ENTRIES.map((e) => e.name)).toContain('plan_publish')
+    const ops = stubOps({
+      publishPlan: async () => ({
+        ok: true,
+        tasks: [{ task: 1, issue: 41, url: 'https://example.test/issues/41', alreadyPublished: false }],
+        warnings: []
+      })
+    })
+    const r = await call(ops, 'plan_publish', { tranche: 'sample-plan', tasks: [1] })
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.result).toEqual({
+        tasks: [{ task: 1, issue: 41, url: 'https://example.test/issues/41', alreadyPublished: false }],
+        warnings: []
+      })
+    }
+  })
+
+  it('plan_publish refuses with the findings, and names the Issues written before a refusal', async () => {
+    expect(refusalFindings(await call(stubOps(), 'plan_publish', { tranche: 'sample-plan' }))[0]?.check).toBe(
+      'plan-publish'
+    )
+    const half = stubOps({
+      publishPlan: async () => ({
+        ok: false,
+        findings: [finding('brief-shape')],
+        warnings: [],
+        published: [{ task: 1, issue: 41, url: 'https://example.test/issues/41', alreadyPublished: false }]
+      })
+    })
+    const findings = refusalFindings(await call(half, 'plan_publish', { tranche: 'sample-plan' }))
+    expect(findings.map((f) => f.check)).toEqual(['brief-shape', 'plan-publish'])
+    expect(findings[1]?.message).toContain('task 1 as Issue #41')
+    expect(refusalFindings(await call(stubOps(), 'plan_publish', { tasks: [1] }))[0]?.check).toBe('tool-input')
   })
 
   it('plan_review_start returns the round, its verdict and its findings', async () => {

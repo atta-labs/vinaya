@@ -90,6 +90,15 @@ describe('draftFingerprint', () => {
     expect(draftFingerprint(crlf)).toBe(draftFingerprint(base))
   })
 
+  it('does not change when a task records the Issue it was published as', () => {
+    const base = draft()
+    const published = clone(base)
+    published.tasks[0]!.issue = 41
+    published.tasks[2]!.issue = 43
+    expect(draftFingerprint(published)).toBe(draftFingerprint(base))
+    expect(canonicalDraft(published)).toBe(canonicalDraft(base))
+  })
+
   it('changes with one character of a task body, title or label', () => {
     const base = draftFingerprint(draft())
     const body = clone(draft())

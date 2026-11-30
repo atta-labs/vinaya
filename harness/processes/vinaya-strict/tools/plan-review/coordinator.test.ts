@@ -291,6 +291,23 @@ describe('a changed draft', () => {
     expect(status.approvedTasks).toEqual([2, 3])
   })
 
+  test('recording the Issue a task was published as keeps the approval and every task approved', async () => {
+    writePlanDraft(runtimeDir, makeDraft())
+    const h = harness()
+    await h.start()
+    const before = statusOf(h)
+    const published = makeDraft()
+    published.tasks[0]!.issue = 41
+    published.tasks[1]!.issue = 42
+    writePlanDraft(runtimeDir, published)
+    const after = statusOf(h)
+    expect(after.approved).toBe(true)
+    expect(after.stale).toBe(false)
+    expect(after.fingerprint).toBe(before.fingerprint)
+    expect(after.approvedTasks).toEqual([1, 2, 3])
+    expect(after.nextScope?.changed).toEqual([])
+  })
+
   test('a draft submitted again unchanged keeps its approval', async () => {
     writePlanDraft(runtimeDir, makeDraft())
     const h = harness()

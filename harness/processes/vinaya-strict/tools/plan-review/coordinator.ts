@@ -148,10 +148,9 @@ export function writeReviewState(runtimeDir: string, state: ReviewState): void {
 
 // --- the rules over state ---------------------------------------------------------
 
-/** What a task's text is, for "did it change": its title, body, labels and Issue number. */
+/** What a task's text is, for "did it change": its title, body and labels. The Issue number is a record of publication, not text. */
 export function taskHash(task: DraftTask): string {
   const text = JSON.stringify({
-    issue: task.issue,
     title: task.title.replace(/\r\n?/g, '\n'),
     body: task.body.replace(/\r\n?/g, '\n'),
     labels: [...task.labels].sort()

@@ -127,8 +127,10 @@ function canonicalJson(value: unknown): string {
  * The canonical form a fingerprint is taken over. What does not carry meaning
  * is removed here: tasks are ordered by number, labels and scope items are
  * ordered as sets, line endings are `\n`. Everything that does carry meaning —
- * each task's text, labels and Issue number, the task list, the scope, the
- * revision, the review question version — stays.
+ * each task's text and labels, the task list, the scope, the revision, the
+ * review question version — stays. A task's Issue number records where it was
+ * published; it is not reviewed text, so it is left out and recording it keeps
+ * the approval in force.
  */
 export function canonicalDraft(draft: PlanDraft): string {
   const sorted = (xs: readonly string[]) => [...xs].map(normalizeText).sort()
@@ -137,7 +139,9 @@ export function canonicalDraft(draft: PlanDraft): string {
     tranche: draft.tranche,
     revision: draft.revision,
     reviewQuestionVersion: draft.reviewQuestionVersion,
-    tasks: [...draft.tasks].sort((a, b) => a.number - b.number).map((t) => ({ ...t, labels: sorted(t.labels) })),
+    tasks: [...draft.tasks]
+      .sort((a, b) => a.number - b.number)
+      .map(({ issue: _issue, ...t }) => ({ ...t, labels: sorted(t.labels) })),
     scope: [...draft.scope].sort((a, b) => (a.item < b.item ? -1 : a.item > b.item ? 1 : 0))
   })
 }
