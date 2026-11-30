@@ -41,7 +41,7 @@ import type { DispatchHandle } from '../loops/dev-review/dispatch/dispatch'
 import { readClaudeTurnOutput, readCodexTurnOutput } from '../loops/dev-review/standalone/dev-review-loop/turn-result'
 import { DEV_TOOLS_MCP_SERVER_NAME } from '@harness/kernel/tools/dev-tools-names'
 import type { BridgeInvocation } from '@harness/kernel/tools/dev-tools-registration'
-import { containerClaudeLogin } from '@harness/kernel/isolation/worker-boundary'
+import { containerClaudeLogin } from '@harness/kernel/adapters/agents/claude-code/auth.js'
 import { git } from '@harness/kernel/evals/staging'
 import { capabilitiesForCase } from './vinaya-renderer'
 

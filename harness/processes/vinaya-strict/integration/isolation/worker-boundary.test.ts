@@ -22,11 +22,15 @@ import { devToolsSocketRoot } from '@harness/kernel/tools/dev-tools-registration
 import {
   CLAUDE_CONTAINER_TOKEN_ENV,
   containerClaudeLogin,
+  resolveOAuthConfigSourceDir
+} from '@harness/kernel/adapters/agents/claude-code/auth.js'
+import {
   resolveCodexAccessToken,
-  resolveOAuthConfigSourceDir,
   stageCodexPolicyHome,
   refreshStagedCodexLogin,
-  CODEX_POLICY_RULES_FILE,
+  CODEX_POLICY_RULES_FILE
+} from '@harness/kernel/adapters/agents/codex/auth.js'
+import {
   buildClaudeSandboxSettings,
   resolveClaudeConfinement,
   CLAUDE_SANDBOX_ALLOWED_DOMAINS,

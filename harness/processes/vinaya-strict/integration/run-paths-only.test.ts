@@ -74,7 +74,9 @@ const SOURCE_ROOTS = [
 /** The source that moved out of `apps/cli/src` and the process package's source into the kernel, so these scans read it where it now lives. */
 const MOVED_KERNEL_FILES = [
   'harness/kernel/adapters/agents/agent-line.ts',
+  'harness/kernel/adapters/agents/claude-code/auth.ts',
   'harness/kernel/adapters/agents/claude-code/loop-narration-claude.ts',
+  'harness/kernel/adapters/agents/codex/hooks-plugin.ts',
   'harness/kernel/effects/effects.ts',
   'harness/kernel/effects/envelope.ts',
   'harness/kernel/connectors/git/git-dirs.ts',
