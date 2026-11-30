@@ -156,7 +156,7 @@ Every question is tested end to end over sample lines, a real folder and a stand
 ```cards
 - [Log](/docs/features/log) The record Telemetry reads
 - [Studio](/docs/features/studio) The readers of the record
-- [Self-improvement](/docs/features/self-improvement) How runs become proposals
+- [Proposals](/docs/features/proposals) How runs become proposals
 - [Events](/docs/process/events) What each row's `kind` and `event` mean
 - [Redaction and trust](/docs/features/log/redaction-and-trust) Where trust and provenance come from
 ```

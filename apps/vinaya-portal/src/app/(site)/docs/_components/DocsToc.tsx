@@ -30,8 +30,9 @@ export function DocsToc() {
       text: h.textContent ?? ''
     }))
     setHeadings(found)
-    const pane = document.querySelector('main')
-    if (!pane) return
+    const pane = document.querySelector('[data-docs-scroll]')
+    const article = document.querySelector('[data-doc-article]')
+    if (!pane || !article) return
     const onScroll = () => {
       const top = pane.getBoundingClientRect().top
       let current = found[0]?.id ?? null
@@ -40,7 +41,7 @@ export function DocsToc() {
         if (el && el.getBoundingClientRect().top - top <= 96) current = h.id
       }
       // A short last section never reaches the top; at the pane's end it is the one in view.
-      if (pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 2) current = found.at(-1)?.id ?? current
+      if (article.getBoundingClientRect().bottom <= top + pane.clientHeight) current = found.at(-1)?.id ?? current
       setActive(current)
     }
     onScroll()

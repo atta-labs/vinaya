@@ -79,7 +79,7 @@ Revision 2, 2026-10-17. Revision 1 reviewed against Linear; every review point i
 | Reference | Vinaya keys | `/vinaya-keys` | reader page: the Vinaya keys of the config file |
 | Reference | Glossary | `/glossary` | reader page: Intent, Run, Surface, tranche, ruling, frozen brief, the nine derived statuses, and the rest |
 
-"Working with it" is replaced by the four guides, one per way work enters (Linear 1.2 §11: a Goal, a tranche, one Issue; plus hot). Each guide links its `/vinaya-process/demo` flow.
+"Working with it" is replaced by the four guides, one per way work enters (Linear 1.2 §11: a Goal, a tranche, one Issue; plus hot).
 
 ## Cross-links
 

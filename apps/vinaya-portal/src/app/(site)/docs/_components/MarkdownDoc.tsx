@@ -51,7 +51,7 @@ const namedCell = (children: ReactNode): ReactNode => {
   // A row with no icon (the Principal) keeps the same centred box, so every name in the column lines up.
   return (
     <span className='flex w-28 flex-col items-center gap-2 text-center'>
-      {Icon && <Icon className='size-10 shrink-0' />}
+      {Icon && <Icon size='heading' />}
       <span>{children}</span>
     </span>
   )
@@ -106,7 +106,7 @@ const splitOn = (body: string, marker: RegExp) => {
 }
 
 const CALLOUT = {
-  note: { icon: Info, label: 'Note', frame: 'border-border bg-muted/40' },
+  note: { icon: Info, label: 'Note', frame: 'border-border bg-muted' },
   tip: { icon: Lightbulb, label: 'Tip', frame: 'border-primary/30 bg-primary/5' },
   warning: { icon: CircleAlert, label: 'Warning', frame: 'border-destructive/40 bg-destructive/5' }
 } as const
@@ -178,7 +178,7 @@ function Block({ lang, body }: { lang: string; body: string }) {
             <NextLink key={href} variant='unstyled' href={href ?? '#'} className='block'>
               <Card variant='link' className='h-full'>
                 <CardHeader className='flex-row items-start gap-3.5 p-4'>
-                  {Icon && <Icon className='size-9' />}
+                  {Icon && <Icon size='heading' />}
                   <span className='flex min-w-0 flex-col gap-1'>
                     <CardTitle size='md' weight='medium' family='sans'>
                       {title}
@@ -232,7 +232,7 @@ const components: Components = {
   h2: ({ children }) => (
     <Heading
       level={2}
-      weight='normal'
+      weight='semibold'
       id={sectionId(textOf(children))}
       size='2xl'
       family='sans'
@@ -245,7 +245,7 @@ const components: Components = {
   h3: ({ children }) => (
     <Heading
       level={3}
-      weight='normal'
+      weight='semibold'
       id={sectionId(textOf(children))}
       family='sans'
       size='lg'
@@ -335,7 +335,7 @@ export async function MarkdownDoc({ page, eyebrow }: { page: DocsPage & { source
           {eyebrow}
         </Text>
         <div className='flex items-start justify-between gap-4'>
-          <Heading level={1} weight='normal' variant='page' family='sans' tone='foreground'>
+          <Heading level={1} weight='semibold' size='4xl' family='sans' tone='foreground' className='tracking-tight'>
             <PageTitle title={page.title} href={page.href} />
           </Heading>
           <CopyPageButton />
@@ -354,7 +354,7 @@ export async function MarkdownDoc({ page, eyebrow }: { page: DocsPage & { source
           </div>
         )}
       </header>
-      <div className='doc-page-content flex flex-col gap-4 font-sans text-base leading-7 text-foreground/90'>
+      <div className='doc-page-content flex flex-col gap-4 font-sans text-base leading-7 text-foreground/75'>
         <Md>{body}</Md>
         {page.children && page.children.length > 0 && !body.includes('```cards') && (
           <Md>
