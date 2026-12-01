@@ -1730,6 +1730,58 @@ export function conflictRepairFailure(input: {
   return null
 }
 
+/** A CI send-back whose Developer turn left the head where it was: the send-back and the checks it named. */
+type UnchangedCiHead = { sendBack: SendBack; head: string; failingChecks: string[] }
+
+/**
+ * The red-CI send-back the Developer turn just validated answered, when that turn left the published head exactly
+ * where the send-back recorded it (`headBefore`): reviewing, pushing and reading CI again would judge the same commit
+ * and read the same red. Null when the turn answered anything else or the head moved.
+ */
+function unchangedHeadAfterCiSendBack(task: TaskInput, results: Results): UnchangedCiHead | null {
+  if (latestRecord(results)?.answered !== 'ci-red') return null
+  // The newest red-CI send-back: the CI read's own, or the one a re-entry recorded for a published red head.
+  type Candidate = { seq?: number; sendBack?: SendBack | null; failingChecks?: unknown }
+  const found: Candidate[] = []
+  for (const step of ['read-ci-once', 'reconcile-external-state'] as const) {
+    const result = results[step]
+    try {
+      const candidate = JSON.parse(result && 'stdout' in result ? String(result.stdout) : '') as Candidate | null
+      if (candidate?.sendBack?.kind === 'ci-red' && typeof candidate.seq === 'number') found.push(candidate)
+    } catch {}
+  }
+  const newest = found.sort((a, b) => (b.seq ?? 0) - (a.seq ?? 0))[0]
+  const sendBack = newest?.sendBack
+  if (sendBack?.kind !== 'ci-red' || typeof sendBack.headBefore !== 'string') return null
+  const head = worktreeHeadOf(task)
+  if (head === null || head !== sendBack.headBefore) return null
+  const failingChecks = Array.isArray(newest?.failingChecks) ? newest.failingChecks.map(String) : []
+  return { sendBack, head, failingChecks }
+}
+
+/** Pauses the run as infrastructure: no reviewer is dispatched and nothing is pushed or read again for the same head. */
+function pauseOnUnchangedCiHead(
+  task: TaskInput,
+  results: Results,
+  unchanged: UnchangedCiHead
+): { exitCode: number; stdout: string } {
+  const { head, failingChecks, sendBack } = unchanged
+  const detail = `The Developer turn answering a red CI left the head at ${head}, so reviewing, pushing and reading CI again would judge the same commit. The checks that were red: ${failingChecks.length > 0 ? failingChecks.join(', ') : '(unknown)'}. Fix the runner or rerun the check, then resume.`
+  pauseThrough(task, 'prove-conflict-repair', { reason: 'infrastructure', detail })
+  const previous = latestRecord(results)
+  return {
+    exitCode: BACK,
+    stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
+      counters: { ...(previous?.counters ?? NO_COUNTERS), stallCheck: null },
+      sendBack,
+      decision: { type: 'pause', reason: 'infrastructure', detail },
+      head,
+      failingChecks,
+      answered: previous?.answered ?? null
+    })
+  }
+}
+
 /**
  * Proves a conflict's repair before any reviewer is dispatched (version 2): the local proof
  * (`conflictRepairFailure`), then the open pull request's forge mergeability, which must read MERGEABLE. A step with
@@ -1743,7 +1795,11 @@ export async function proveConflictRepair(
 ): Promise<{ exitCode: number; stdout: string }> {
   const { results } = context
   const owed = owedConflictRepair(results)
-  if (owed === null) return ok(JSON.stringify({ proof: 'not-owed' }))
+  if (owed === null) {
+    const unchanged = unchangedHeadAfterCiSendBack(task, results)
+    if (unchanged === null) return ok(JSON.stringify({ proof: 'not-owed' }))
+    return pauseOnUnchangedCiHead(task, results, unchanged)
+  }
   const fns = v2Of(task)
   const previous = latestRecord(results)
   let state = carriedLoopState(results, task.loopState)

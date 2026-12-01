@@ -524,3 +524,88 @@ describe('whether the Engine runner can start', () => {
     )
   })
 })
+
+describe('runTask fresh-start readiness', () => {
+  const NOT_READY = {
+    ready: false,
+    output: [
+      '$ bun check-dispatch-readiness.ts --issue 42',
+      '{"schema":1,"check":"dispatch-readiness","severity":"error","message":"an ambiguous bare edge"}',
+      'dispatch-readiness: NOT READY',
+      'verify-dispatch: NOT READY',
+      'all required controls are active'
+    ].join('\n')
+  }
+
+  it('refuses a not-ready fresh start before the Issue is assigned or a runner recorded', async () => {
+    const assigned: number[] = []
+    const recorded: string[] = []
+    let loops = 0
+    await expect(
+      runTask(
+        { issue: 42, agent: 'claude' },
+        fixture({
+          checkReadiness: () => NOT_READY,
+          assignIssue: (issue) => void assigned.push(issue),
+          recordRunner: (_issue, runner) => void recorded.push(runner),
+          devReviewLoop: async () => {
+            loops++
+            return { task: 42, prNumber: 7, finalDecision: { type: 'publish' } }
+          }
+        })
+      )
+    ).rejects.toThrow('an ambiguous bare edge')
+    expect(assigned).toEqual([])
+    expect(recorded).toEqual([])
+    expect(loops).toBe(0)
+  })
+
+  it('does not check a run with an open pull request or a held pause', async () => {
+    for (const facts of [
+      { findOpenPrForBranch: () => ({ number: 7, branch: 'task/issue-42' }) },
+      { hasPauseState: () => true }
+    ]) {
+      let checks = 0
+      await runTask(
+        { issue: 42, agent: 'claude' },
+        fixture({
+          ...facts,
+          checkReadiness: () => {
+            checks++
+            return NOT_READY
+          }
+        })
+      )
+      expect(checks).toBe(0)
+    }
+  })
+
+  it('starts when the only finding is an unmerged dependency, and when no readiness check is given', async () => {
+    let loops = 0
+    const devReviewLoop = async () => {
+      loops++
+      return { task: 42, prNumber: 7, finalDecision: { type: 'publish' as const } }
+    }
+    const finding =
+      'dispatch-gate depends-on: task 10 depends on 9 (#9), whose PR is not merged yet — not dispatchable, it serializes behind it.'
+    await runTask(
+      { issue: 42, agent: 'claude' },
+      fixture({
+        devReviewLoop,
+        checkReadiness: () => ({
+          ready: false,
+          output: [
+            JSON.stringify({ schema: 1, check: 'dispatch-readiness', severity: 'error', message: finding }),
+            'dispatch-readiness: NOT READY',
+            `  ✗ ${finding}`,
+            'leftover-detection: clean',
+            'verify-dispatch: NOT READY',
+            'all required controls are active'
+          ].join('\n')
+        })
+      })
+    )
+    await runTask({ issue: 42, agent: 'claude' }, fixture({ devReviewLoop }))
+    expect(loops).toBe(2)
+  })
+})

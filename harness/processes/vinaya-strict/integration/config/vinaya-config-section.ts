@@ -584,6 +584,14 @@ export const VINAYA_CONFIG_FRAGMENT = {
   // existing `readyTests` opt-in supplies it when this field is absent, and a
   // differing pair in both is refused. Absent with no opt-in, nothing extra is
   // owed.
+  //
+  // `advisoryWorkflows` lists workflow files (under `.github/workflows/`)
+  // whose runs never hold a review-loop run: the loop's CI read counts none of
+  // their check runs or workflow runs, so one that fails, is cancelled or never
+  // gets a runner neither sends the Developer back nor reads the head red. Read
+  // from the default branch only. Absent means no advisory workflow. It does
+  // not touch the strict required check: a workflow named by `requiredCi` is
+  // still read.
   prePush: z
     .object({
       alwaysRun: z.array(z.string()).optional(),
@@ -601,6 +609,11 @@ export const VINAYA_CONFIG_FRAGMENT = {
           check: z.literal('Vinaya CI')
         })
         .strict()
+        .optional(),
+      advisoryWorkflows: z
+        .array(
+          z.string().regex(/^\.github\/workflows\/[^/\s]+\.ya?ml$/, 'a workflow file path under .github/workflows/')
+        )
         .optional()
     })
     .optional(),

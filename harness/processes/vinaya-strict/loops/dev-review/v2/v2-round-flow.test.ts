@@ -262,6 +262,27 @@ describe('CI red after the pull request opened', () => {
   })
 })
 
+describe('CI red answered by a turn that leaves the head unchanged', () => {
+  test('pauses as infrastructure before any review, push or CI read, naming the head and the red checks', async () => {
+    const observed = await runV2('claude', {
+      ci: ['red', 'green'],
+      failingRuns: [{ name: 'test-shard-1', id: 501 }],
+      // The second Developer turn commits and publishes nothing.
+      developer: (attempt) => (attempt === 2 ? { output: confident(90) } : undefined)
+    })
+    expect(observed.outcome).toBe('pause:infrastructure')
+    expect(observed.spawns.developer).toBe(2)
+    // Only the first round was reviewed; the unchanged head is neither reviewed, pushed nor read again.
+    expect(observed.spawns['code-reviewer']).toBe(1)
+    expect(observed.published).toHaveLength(1)
+    expect(records(observed, 'read-ci-once')).toHaveLength(1)
+    const [paused] = records(observed, 'prove-conflict-repair').filter((r) => r.decision?.type === 'pause')
+    expect(paused?.decision?.reason).toBe('infrastructure')
+    expect(paused?.decision?.detail).toContain(observed.world.remote)
+    expect(paused?.decision?.detail).toContain('test-shard-1 (run 501)')
+  })
+})
+
 describe('CI red with failed jobs on the head', () => {
   test('the Developer prompt carries each failed job’s failure lines, and names a job whose log was unreadable', async () => {
     const observed = await runV2('claude', {

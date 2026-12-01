@@ -158,9 +158,15 @@ import {
 import {
   findMilestoneAttachTargetForSlug,
   hasExplicitMilestoneFlag,
-  resolveMilestoneAttachTarget
+  resolveMilestoneAttachTarget,
+  tranchesAttachedToMilestone
 } from './fetch-milestone'
-import { parseRationaleDeps } from './parse-rationale-deps'
+import {
+  AmbiguousBareEdgeError,
+  classifyEdge,
+  parseRationaleDeps,
+  requireTrancheQualifiedEdges
+} from './parse-rationale-deps'
 import { COMMANDS } from '@harness/workflow/integration/commands.js'
 import { CONFIG_REFERENCE } from '@harness/workflow/integration/config-reference.js'
 import { CORE_CHECK_RING, coreCheckRegistry } from '@harness/workflow/checks/registry'
@@ -2090,12 +2096,15 @@ export function validateIssueContent(input: IssueContentInput): CheckError[] {
     [checkDocumentationPathsExist(input.body, input.readFile).errors, 'documentationPathsExist'],
     [checkDocumentationSourcesDeliverable(input.body).errors, 'documentationSourcesDeliverable'],
     [checkIssuePremises(input.body, input.readFile).errors, 'issuePremises'],
-    [checkPremiseDependencyDeclared(input.body).errors, 'premiseDependencyDeclared'],
+    [checkPremiseDependencyDeclared(input.body, findTrancheSlug(input.labels)).errors, 'premiseDependencyDeclared'],
     [checkBoundaryClaimsNeedPremise(input.body).errors, 'boundaryClaimsNeedPremise'],
     [checkConditionWordsNeedPremise(input.body).errors, 'conditionWordsNeedPremise'],
     [checkProsePathsExist(input.body, input.trackedFiles ?? []).errors, 'prosePathsExist'],
     [checkQuotedCommandsExist(input.body, input.commandReference).errors, 'quotedCommandsExist'],
-    [checkCrossTaskValuesPinned(input.body, input.existsInTree).errors, 'crossTaskValuesPinned']
+    [
+      checkCrossTaskValuesPinned(input.body, input.existsInTree, findTrancheSlug(input.labels)).errors,
+      'crossTaskValuesPinned'
+    ]
   ]
   const errors: CheckError[] = []
   for (const [messages, kind] of findings) {
@@ -3176,6 +3185,12 @@ export type TaskIssueValidationDeps = {
     excludeIssueNumber: number | null,
     retryCommand: string
   ) => FetchSiblingsResult
+  /**
+   * The tranche labels the Issues of a Milestone, named by its title, already
+   * carry; defaults to the forge read the dispatch check uses. The gate reads
+   * it once per run, and only when the body carries a bare task-number edge.
+   */
+  readMilestoneTranches?: (milestoneTitle: string) => Promise<MilestoneTranchesRead>
   /** The subject's live title, `null` when it cannot be read; omitted, it is read from the forge. */
   readTitle?: (issueRef: string) => string | null
   /** The tasks of a plan not yet all published: a peer recorded here as a published Issue is named by its task number. */
@@ -3189,9 +3204,74 @@ export type TaskIssueValidationDeps = {
   ) => FetchCollisionPeersResult
 }
 
+/** A Milestone's tranche labels, or why they could not be read — an unreadable Milestone is never a pass. */
+export type MilestoneTranchesRead = { ok: true; tranches: string[] } | { ok: false; reason: string }
+
+/**
+ * Reads the tranches a Milestone holds through `tranchesAttachedToMilestone`,
+ * the function the dispatch check reads them with. A title no Milestone
+ * carries holds no tranche; a failed read says why.
+ */
+async function readMilestoneTranchesFromForge(milestoneTitle: string): Promise<MilestoneTranchesRead> {
+  try {
+    const milestones = fetchForgeMilestoneList()
+    if (milestones === null) return { ok: false, reason: 'the Milestone list could not be read' }
+    const found = milestones.find((m) => m.title === milestoneTitle)
+    if (found === undefined) return { ok: true, tranches: [] }
+    return { ok: true, tranches: await tranchesAttachedToMilestone('{owner}', '{repo}', found.number) }
+  } catch (e) {
+    return { ok: false, reason: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+/**
+ * A bare task-number edge is ambiguous once the Milestone's tranches — those
+ * its Issues already carry, plus the Issue's own — number two or more. Refuses
+ * every bare edge in one finding, with the message the dispatch check gives;
+ * an unreadable Milestone is reported, never passed. Reads the Milestone only
+ * when the body names a bare task number.
+ */
+async function bareEdgeFindings(
+  body: string,
+  labels: string[],
+  milestoneTitle: string | null,
+  read: (milestoneTitle: string) => Promise<MilestoneTranchesRead>
+): Promise<CheckError[]> {
+  if (milestoneTitle === null) return []
+  const { dependsOn, conflictsWith } = parseRationaleDeps(body)
+  const ids = [...dependsOn, ...conflictsWith]
+  if (!ids.some((id) => classifyEdge(id)?.kind === 'task')) return []
+  const milestone = await read(milestoneTitle)
+  if (!milestone.ok) {
+    return [
+      makeCheckError(
+        CHECK_ISSUE_CONTENT,
+        `issue-validation edges: could not determine whether a bare edge id is ambiguous against Milestone "${milestoneTitle}" (${milestone.reason}).`,
+        'Re-run the same command once the forge answers; a bare edge cannot be checked until then.'
+      )
+    ]
+  }
+  const own = findTrancheSlug(labels)
+  const tranches = own !== null && !milestone.tranches.includes(own) ? [...milestone.tranches, own] : milestone.tranches
+  try {
+    requireTrancheQualifiedEdges(ids, tranches)
+    return []
+  } catch (e) {
+    if (!(e instanceof AmbiguousBareEdgeError)) throw e
+    return [
+      makeCheckError(
+        CHECK_ISSUE_CONTENT,
+        e.message,
+        'Write each named task as `<slug> <n>` — the tranche slug, a space, the task number — in the Dependency rationale, then re-run the same command.'
+      )
+    ]
+  }
+}
+
 const defaultTaskIssueValidationDeps = {
   computeRenderedBriefErrors: validateRenderedBriefForIssue,
   runIssueChecks,
+  readMilestoneTranches: readMilestoneTranchesFromForge,
   readIssueMilestone: readIssueMilestoneFromForge,
   resolveLabelMilestone: resolveLabelMilestoneFromForge
 } satisfies TaskIssueValidationDeps
@@ -3263,6 +3343,8 @@ export async function collectTaskIssueErrors(
       errors.push(siblingsResult.error)
     }
   }
+
+  errors.push(...(await bareEdgeFindings(body, labels, milestoneTitle, deps.readMilestoneTranches)))
 
   // The pinned-file collision gate's own inputs. A body that pins no
   // resolvable file cannot collide with anything, so the two forge listings

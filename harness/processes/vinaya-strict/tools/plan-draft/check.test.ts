@@ -196,6 +196,64 @@ describe('the draft check', () => {
     expect(report.coverage).toEqual([])
   })
 
+  it('checks a draft whose edges are written `<own-slug> <n>` exactly as its bare-number twin', async () => {
+    const tasks = (name: (n: string) => string): Bodies => [
+      { conflicts: name('2') },
+      { premise: 'after task 3: `src/d.ts` contains `export const later = 1`', depends: name('3') },
+      { pins: ['src/d.ts'] }
+    ]
+    const bare = await checkDraft(
+      draftOf(
+        revision,
+        tasks((n) => n)
+      ),
+      OFFLINE
+    )
+    const qualified = await checkDraft(
+      draftOf(
+        revision,
+        tasks((n) => `sample-plan ${n}`)
+      ),
+      OFFLINE
+    )
+    expect(qualified.cross).toEqual(bare.cross)
+    expect(qualified.tasks).toEqual(bare.tasks)
+    expect(qualified.cross.filter((e) => e.severity !== 'warning')).toEqual([])
+    const unknown = await checkDraft(draftOf(revision, [{ depends: 'sample-plan 9' }]), OFFLINE)
+    expect(unknown.cross.some((e) => e.message.includes('task 9'))).toBe(true)
+  }, 60000)
+
+  it('refuses every bare task-number edge when the draft’s Milestone holds another tranche, and accepts `<own-slug> <n>`', async () => {
+    const milestoneDeps = (tranches: string[]): DraftCheckDeps => ({
+      ...OFFLINE,
+      milestoneSource: { kind: 'create', ghArgs: ['--milestone', 'Shared goal'] },
+      readSiblings: () => ({ ok: true, siblings: [] }),
+      gate: { runIssueChecks: async () => [], readMilestoneTranches: async () => ({ ok: true, tranches }) }
+    })
+    const bare = draftOf(revision, [{ pins: ['src/d.ts'] }, { depends: '1', conflicts: '3' }, { pins: ['src/c.ts'] }])
+    const refused = await checkDraft(bare, milestoneDeps(['other-plan']))
+    const messages = refused.tasks.flatMap((t) => t.findings.map((e) => e.message))
+    const ambiguous = messages.filter((m) => m.includes('is a bare id') || m.includes('are bare ids'))
+    expect(ambiguous).toHaveLength(1)
+    expect(ambiguous[0]).toContain('`1`, `3`')
+    expect(refused.blocking).toBe(true)
+
+    const qualified = draftOf(revision, [
+      { pins: ['src/d.ts'] },
+      { depends: 'sample-plan 1', conflicts: 'sample-plan 3' },
+      { pins: ['src/c.ts'] }
+    ])
+    const clean = await checkDraft(qualified, milestoneDeps(['other-plan']))
+    expect(clean.tasks.flatMap((t) => t.findings.map((e) => e.message)).filter((m) => m.includes('bare id'))).toEqual(
+      []
+    )
+
+    const single = await checkDraft(bare, milestoneDeps([]))
+    expect(single.tasks.flatMap((t) => t.findings.map((e) => e.message)).filter((m) => m.includes('bare id'))).toEqual(
+      []
+    )
+  }, 60000)
+
   it('runs the write gate on each task with the draft as its siblings: no edge to a draft task is unresolvable', async () => {
     const draft = draftOf(revision, [{ pins: ['src/d.ts'] }, { depends: '1', pins: ['src/c.ts'] }])
     const report = await checkDraft(draft, OFFLINE)

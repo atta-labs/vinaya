@@ -26,6 +26,7 @@ import {
 } from '@harness/workflow/tools/review-gate-check-name.js'
 import { reassertPrBodyPremise } from '@harness/workflow/tools/premise-reassert-logic.js'
 import type { PremiseReassertResult } from '@harness/workflow/tools/premise-reassert-logic.js'
+import { loadTrustAnchorConfig } from '@harness/workflow/integration/config/compose.js'
 import { pollUntil } from './round-assess.js'
 import { clearGitReadMemo, runGit } from '../../v2/git-read-memo.js'
 
@@ -355,6 +356,51 @@ export function earlyRedCheckRuns(
 }
 
 /**
+ * The advisory workflow files the default branch's config declares (`prePush.advisoryWorkflows`). Empty when the key
+ * is absent or the trusted read fails: a head is then read as it always was, never more leniently.
+ */
+export function readAdvisoryWorkflows(
+  load: () => { prePush?: { advisoryWorkflows?: readonly string[] } } | null = () =>
+    loadTrustAnchorConfig(undefined, { quiet: true })
+): readonly string[] {
+  try {
+    return load()?.prePush?.advisoryWorkflows ?? []
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Pure: the check runs and workflow runs left once every advisory workflow's own are dropped. A workflow run is
+ * advisory by its workflow file; a check run is advisory when its check suite belongs to an advisory workflow run,
+ * never by its display name — the check-run read carries no workflow path. A check run whose suite no listed workflow
+ * run owns (one an app posts) stays.
+ */
+export function withoutAdvisoryWorkflows<C extends RestCheckRun>(
+  checkRuns: readonly C[],
+  workflowRuns: readonly RestWorkflowRun[],
+  advisory: readonly string[]
+): { checkRuns: C[]; workflowRuns: RestWorkflowRun[] } {
+  if (advisory.length === 0) return { checkRuns: [...checkRuns], workflowRuns: [...workflowRuns] }
+  const isAdvisory = (run: RestWorkflowRun): boolean => run.path != null && advisory.includes(run.path)
+  const suites = new Set<number>()
+  for (const run of workflowRuns)
+    if (isAdvisory(run) && typeof run.check_suite_id === 'number') suites.add(run.check_suite_id)
+  return {
+    checkRuns: checkRuns.filter((r) => !(typeof r.check_suite_id === 'number' && suites.has(r.check_suite_id))),
+    workflowRuns: workflowRuns.filter((r) => !isAdvisory(r))
+  }
+}
+
+/** The head's newest mechanical check runs and workflow runs with the advisory workflows' own dropped; null when either read fails. */
+function fetchGatedRuns(headSha: string): { checkRuns: RestCheckRun[]; workflowRuns: RestWorkflowRun[] } | null {
+  const latest = fetchMechanicalCheckRuns(headSha)
+  const workflowRuns = fetchWorkflowRuns(headSha)
+  if (latest === null || workflowRuns === null) return null
+  return withoutAdvisoryWorkflows(latest, workflowRuns, readAdvisoryWorkflows())
+}
+
+/**
  * Pure: a head's mechanical CI conclusion from its newest-per-name check runs
  * and its workflow runs. Settled (`earlyRed: false`), it is the
  * every-run-completed rule: `'pending'` while any check run or newest workflow
@@ -394,10 +440,9 @@ export function judgeCiConclusion(
  * read as final.
  */
 export function fetchCiConclusion(headSha: string): 'green' | 'red' | 'pending' {
-  const latest = fetchMechanicalCheckRuns(headSha)
-  const workflowRuns = fetchWorkflowRuns(headSha)
-  if (latest === null || workflowRuns === null) return 'pending'
-  return judgeCiConclusion(latest, workflowRuns, { earlyRed: true })
+  const runs = fetchGatedRuns(headSha)
+  if (runs === null) return 'pending'
+  return judgeCiConclusion(runs.checkRuns, runs.workflowRuns, { earlyRed: true })
 }
 
 /**
@@ -407,10 +452,9 @@ export function fetchCiConclusion(headSha: string): 'green' | 'red' | 'pending' 
  * of an `edited`-event workflow is never reacted to before it finishes.
  */
 export function fetchSettledCiConclusion(headSha: string): 'green' | 'red' | 'pending' {
-  const latest = fetchMechanicalCheckRuns(headSha)
-  const workflowRuns = fetchWorkflowRuns(headSha)
-  if (latest === null || workflowRuns === null) return 'pending'
-  return judgeCiConclusion(latest, workflowRuns, { earlyRed: false })
+  const runs = fetchGatedRuns(headSha)
+  if (runs === null) return 'pending'
+  return judgeCiConclusion(runs.checkRuns, runs.workflowRuns, { earlyRed: false })
 }
 
 /** One completed, non-passing mechanical check-run — the identity a pause built from it can be audited against. A failed workflow run carries `detail`, its whole display form: it is no job, so no job log is read for it. */
@@ -450,15 +494,21 @@ function fetchWorkflowRunJobConclusions(runId: number): (string | null)[] | null
  * until it resolves).
  */
 export function fetchFailingCheckRuns(headSha: string): FailingCheckRun[] {
-  const latest = fetchMechanicalCheckRuns(headSha)
-  if (latest === null) return []
+  const checkRuns = fetchMechanicalCheckRuns(headSha)
+  if (checkRuns === null) return []
+  const workflowRuns = fetchWorkflowRuns(headSha)
+  const advisory = readAdvisoryWorkflows()
+  // Without the workflow runs an advisory check cannot be told apart: only then is the check-run list read unfiltered.
+  const latest =
+    workflowRuns === null ? checkRuns : withoutAdvisoryWorkflows(checkRuns, workflowRuns, advisory).checkRuns
   const failingChecks = latest
     .filter((r) => r.status === 'completed')
     .filter((r) => r.conclusion !== 'success' && r.conclusion !== 'neutral' && r.conclusion !== 'skipped')
     .map((r): FailingCheckRun => ({ name: r.name, id: r.id, startedAt: r.started_at ?? null }))
-  const workflowRuns = fetchWorkflowRuns(headSha)
   if (workflowRuns === null) return failingChecks
-  const failingWorkflows = failedWorkflowRuns(workflowRuns).map((r): FailingCheckRun => {
+  const failingWorkflows = failedWorkflowRuns(
+    withoutAdvisoryWorkflows(latest, workflowRuns, advisory).workflowRuns
+  ).map((r): FailingCheckRun => {
     const name = r.name ?? `workflow ${r.workflow_id ?? r.id}`
     const jobs = fetchWorkflowRunJobConclusions(r.id)
     const hasFailingJob = jobs?.some((c) => c !== null && FAILED_WORKFLOW_CONCLUSIONS.includes(c)) ?? true

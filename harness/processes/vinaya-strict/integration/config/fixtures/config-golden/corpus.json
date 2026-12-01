@@ -838,6 +838,26 @@
     }
   },
   {
+    "prePush": {
+      "advisoryWorkflows": [".github/workflows/sandbox-conformance-macos.yml"]
+    }
+  },
+  {
+    "prePush": {
+      "advisoryWorkflows": []
+    }
+  },
+  {
+    "prePush": {
+      "advisoryWorkflows": ["ci.yml"]
+    }
+  },
+  {
+    "prePush": {
+      "advisoryWorkflows": [".github/workflows/nested/ci.yml"]
+    }
+  },
+  {
     "report": {
       "commandTimeoutMs": 1800000
     }

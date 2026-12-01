@@ -230,7 +230,20 @@ describe('requireTrancheQualifiedEdges', () => {
     expect(() => requireTrancheQualifiedEdges(['#372'], ['tranche-a', 'tranche-b', 'tranche-c'])).not.toThrow()
   })
 
-  it('reports the FIRST bare id, not a later qualified one that happens to sit beside it', () => {
+  it('names every bare id in one refusal, once each, and skips qualified and #n ids', () => {
+    try {
+      requireTrancheQualifiedEdges(['tranche-a 5', '2', '#7', '3', '2'], ['tranche-a', 'tranche-b'])
+      expect.unreachable('must throw')
+    } catch (e) {
+      const err = e as AmbiguousBareEdgeError
+      expect(err.tokens).toEqual(['2', '3'])
+      expect(err.message).toContain('`2`, `3`')
+      expect(err.message).toContain('`<slug> 2`, `<slug> 3`')
+      expect(err.message).toContain('tranche-a, tranche-b')
+    }
+  })
+
+  it('reports the FIRST bare id as `token`, not a later qualified one that happens to sit beside it', () => {
     try {
       requireTrancheQualifiedEdges(['tranche-a 5', '9'], ['tranche-a', 'tranche-b'])
       expect.unreachable('must throw')
@@ -256,6 +269,30 @@ describe('classifyEdge', () => {
       number: 3,
       viaIssue: true
     })
+  })
+
+  it('reads `<own-slug> 2` as task 2 when given the slug, and as another tranche’s without it', () => {
+    expect(classifyEdge('my-plan 2', 'my-plan')).toEqual({ kind: 'task', number: 2 })
+    expect(classifyEdge('my-plan 2', 'my-plan')).toEqual(classifyEdge('2'))
+    expect(classifyEdge('my-plan 2')).toEqual({ kind: 'other-tranche', slug: 'my-plan', number: 2, viaIssue: false })
+    expect(classifyEdge('my-plan 2', null)).toEqual(classifyEdge('my-plan 2'))
+  })
+
+  it('keeps any other slug another tranche’s, and `<own-slug> #n` unchanged', () => {
+    expect(classifyEdge('other-plan 2', 'my-plan')).toEqual({
+      kind: 'other-tranche',
+      slug: 'other-plan',
+      number: 2,
+      viaIssue: false
+    })
+    expect(classifyEdge('my-plan #2', 'my-plan')).toEqual({
+      kind: 'other-tranche',
+      slug: 'my-plan',
+      number: 2,
+      viaIssue: true
+    })
+    expect(classifyEdge('#2', 'my-plan')).toEqual({ kind: 'issue', number: 2 })
+    expect(classifyEdge('2', 'my-plan')).toEqual({ kind: 'task', number: 2 })
   })
 
   it('never names task 5 and Issue #5 as one thing', () => {

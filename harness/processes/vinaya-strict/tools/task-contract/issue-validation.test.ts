@@ -3918,6 +3918,13 @@ describe('checkPremiseDependencyDeclared (O2)', () => {
       expect(checkPremiseDependencyDeclared(body).status).toBe('pass')
     })
 
+    it('is satisfied by `Depends-on: <own-slug> 2` when the tranche’s own slug is given, and only then', () => {
+      const body = bodyWithPremises(afterTask).replace('`Depends-on: —`', '`Depends-on: my-plan 2`')
+      expect(checkPremiseDependencyDeclared(body, 'my-plan').status).toBe('pass')
+      expect(checkPremiseDependencyDeclared(body, 'another-plan').status).toBe('fail')
+      expect(checkPremiseDependencyDeclared(body).status).toBe('fail')
+    })
+
     it('is not satisfied by `Depends-on: #2` — an Issue number is not a task number', () => {
       const body = bodyWithPremises(afterTask).replace('`Depends-on: —`', '`Depends-on: #2`')
       const r = checkPremiseDependencyDeclared(body)
