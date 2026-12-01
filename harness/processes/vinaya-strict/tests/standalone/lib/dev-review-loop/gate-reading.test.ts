@@ -215,10 +215,20 @@ exit 1
  * A fake `gh` answering the three reads the CI reader makes: the check-runs
  * list, the workflow-runs list, and a failed run's jobs.
  */
-function fakeGhReading(opts: { checkRuns: object[]; workflowRuns: object[] | 'fail'; jobs?: string[] }): string {
+function fakeGhReading(opts: {
+  checkRuns: object[]
+  workflowRuns: object[] | 'fail'
+  jobs?: string[]
+  config?: object
+}): string {
+  const configLine = opts.config
+    ? `printf '%s' '${Buffer.from(JSON.stringify(opts.config)).toString('base64')}'\n  exit 0`
+    : 'exit 1'
   const lines = (items: object[]): string => items.map((i) => `printf '%s\\n' '${JSON.stringify(i)}'`).join('\n  ')
   return `
 case "$2" in
+  *contents/vinaya.config.json*)
+  ${configLine} ;;
   *actions/runs/*/jobs*)
   ${(opts.jobs ?? []).map((c) => `printf '%s\\n' '${c}'`).join('\n  ')}
   exit 0 ;;
@@ -758,6 +768,56 @@ describe('the published pull request watch tick', () => {
     expect(readPublishedPullRequest(1, deps({}))).toBe('watching')
     expect(readPublishedPullRequest(1, deps({ ci: 'red', mergeable: 'CONFLICTING' }))).toBe('conflicting')
     expect(readPublishedPullRequest(1, deps({ ci: 'red', state: 'MERGED' }))).toBe('merged')
+  })
+})
+
+describe('advisory workflows: the readers apply the default branch list', () => {
+  const ADVISORY = '.github/workflows/sandbox-conformance-macos.yml'
+  const macCheck = {
+    id: 21,
+    name: 'mac job',
+    status: 'completed',
+    conclusion: 'failure',
+    started_at: '2026-12-01T10:00:00Z',
+    check_suite_id: 900
+  }
+  const macRun = ciRun({ id: 901, name: 'macOS', workflow_id: 9, path: ADVISORY, check_suite_id: 900 })
+  const ciOk = ciRun({
+    id: 902,
+    name: 'CI',
+    workflow_id: 7,
+    path: '.github/workflows/ci.yml',
+    check_suite_id: 1,
+    conclusion: 'success'
+  })
+  const readWith = (dir: string) => {
+    const r = runGateReading(
+      dir,
+      `console.log(fetchCiConclusion(${JSON.stringify(HEAD)})); console.log(JSON.stringify(fetchFailingCheckRuns(${JSON.stringify(HEAD)})))`,
+      { GITHUB_REPOSITORY: 'owner/repo' }
+    )
+    const [conclusion, runs] = r.stdout.trim().split('\n')
+    return { conclusion, runs: JSON.parse(runs as string) }
+  }
+  const passing = [{ ...PASSING_JOBS[0], check_suite_id: 1 }]
+
+  it('a failed advisory workflow reads green and names nothing when the default branch lists it', () => {
+    const dir = tempDir('vinaya-gh-advisory-')
+    writeFakeGh(
+      dir,
+      fakeGhReading({
+        checkRuns: [...passing, macCheck],
+        workflowRuns: [ciOk, macRun],
+        config: { prePush: { advisoryWorkflows: [ADVISORY] } }
+      })
+    )
+    expect(readWith(dir)).toEqual({ conclusion: 'green', runs: [] })
+  })
+
+  it('the same failure reads red when the default branch lists no advisory workflow', () => {
+    const dir = tempDir('vinaya-gh-advisory-absent-')
+    writeFakeGh(dir, fakeGhReading({ checkRuns: [...passing, macCheck], workflowRuns: [ciOk, macRun], config: {} }))
+    expect(readWith(dir).conclusion).toBe('red')
   })
 })
 
