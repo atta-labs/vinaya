@@ -64,7 +64,7 @@ const AGENT_CODEX_CAST = '/casts/agent-codex.json'
 
 // real screen recordings of the desktop apps: Claude's, its sidebar and the task typed into its terminal, then the
 // loop's first round six times faster; Codex's, its rail and chat, the same command, then the tests eight times faster.
-// Names, paths, the account and the avatar are blurred. Each is its agent's desktop step.
+// Each shows the whole app window, nothing hidden, and is its agent's desktop step.
 const AGENT_CLAUDE_DESKTOP: Clip = { src: '/clips/desktop-claude-start.mp4', poster: '/clips/desktop-claude-start.jpg' }
 const AGENT_CODEX_DESKTOP: Clip = { src: '/clips/desktop-codex-start.mp4', poster: '/clips/desktop-codex-start.jpg' }
 /** A screen recording, recorded with the app in the dark: it stays dark on either page, like a dark terminal on a light
@@ -122,23 +122,23 @@ function AgentWindow({ step }: { step: number }) {
   )
 }
 
-// a real recording of the Planner in Claude Code, on a demo repository: asked for notes search, it reads the code,
-// asks its questions, cuts four tasks and renders their briefs, and stops at the approval; played instead of the
-// drawn session
-const PLANNER_CAST = '/casts/plan-big-claude.json'
-
-// asked for the feature and answered; then the readiness gate and the checks on every task; then the briefs rendered
-const PLAN_PARTS: readonly Part[] = [
-  [0, 58],
-  [58, 200],
-  [200, END]
+// Plan big: a real screen recording of the Planner in Claude's desktop app, planning the rest of a real project, cut
+// into one clip a step: the feature becoming tasks, with the Principal's answers; the draft check and the independent
+// review rounds; the approved plan and its publish approval. Waits for answers are cut and quiet stretches sped up.
+const PLAN_STEPS: readonly Clip[] = [
+  { src: '/clips/plan-ask.mp4', poster: '/clips/plan-ask.jpg' },
+  { src: '/clips/plan-review.mp4', poster: '/clips/plan-review.jpg' },
+  { src: '/clips/plan-ready.mp4', poster: '/clips/plan-ready.jpg' }
 ]
 
 function PlanWindow({ step }: { step: number }) {
-  const [from, to] = PLAN_PARTS[step] ?? [0, END]
   return (
     <div className={WINDOW_BOX}>
-      <CastPlayer src={PLANNER_CAST} title='claude — ~/code/notes' from={from} to={to} />
+      {PLAN_STEPS.map((clip, at) => (
+        <div key={clip.src} className={cn(TURN, turn(step === at), 'grid')}>
+          <ScreenClip clip={clip} playing={step === at} />
+        </div>
+      ))}
     </div>
   )
 }
@@ -148,8 +148,8 @@ const shown = (on: boolean) => (on ? 'translate-y-0 opacity-100' : 'translate-y-
 
 // Record every act: the loop's own record of real tasks, as the desktop apps followed it (`vinaya task status
 // --follow`), one phase a step, each from a different recording: the Developer at work; the checks and the reviewers,
-// each line typed by who made it; the tests running. Claude's desktop app, then Codex's for the tests, all dark. Names,
-// paths and avatars are blurred.
+// each line typed by who made it; the tests running. Claude's desktop app, then Codex's for the tests, all dark, each
+// the whole app window with nothing hidden.
 const RECORD_STEPS: readonly Clip[] = [
   { src: '/clips/record-developer-dark.mp4', poster: '/clips/record-developer-dark.jpg' },
   { src: '/clips/desktop-review-rounds.mp4', poster: '/clips/desktop-review-rounds.jpg' },
