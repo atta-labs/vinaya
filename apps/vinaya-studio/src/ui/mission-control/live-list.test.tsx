@@ -42,6 +42,7 @@ function repo(id: string, tasks: TaskView[], over: Partial<RepositoryState> = {}
   return {
     id,
     remote: `acme/${id}`,
+    branch: null,
     status: LIVE,
     coverage: COMPLETE,
     tasks: Object.fromEntries(tasks.map((t) => [t.task, t])),
@@ -103,8 +104,151 @@ describe('the live list rows', () => {
     expect(order).toEqual(['widgets:1:needs_you', 'gadgets:1:running', 'widgets:2:running'])
   })
 
-  it('shows the branch as unknown, since the Log carries none', () => {
+  it('shows the branch the repository view carries, and unknown when the view says so', () => {
     expect(html(stateOf([repo('widgets', [])]))).toContain('data-board-field="branch">unknown')
+    expect(html(stateOf([repo('widgets', [], { branch: 'release/2' })]))).toContain(
+      'data-board-field="branch">release/2'
+    )
+  })
+})
+
+const countsOf = (out: string) =>
+  [...out.matchAll(/data-count="(\w+)"[^>]*>.*?data-count-value="">(\d+)</g)].map((m) => `${m[1]}:${m[2]}`)
+
+describe('the counts bar', () => {
+  it('shows six counts in the product order, with no count for merged or closed', () => {
+    const out = html(
+      stateOf([
+        repo('widgets', [
+          task(1, { state: 'ready_to_merge' }),
+          task(2, { state: 'needs_you' }),
+          task(3, { state: 'merged' }),
+          task(4, { state: 'running' }),
+          task(5, { state: 'running' }),
+          task(6, { state: 'closed' }),
+          task(7, { state: 'needs_a_look' })
+        ])
+      ])
+    )
+    expect(countsOf(out)).toEqual([
+      'needs_you:1',
+      'running:2',
+      'stopped_itself:0',
+      'presumed_dead:0',
+      'needs_a_look:1',
+      'ready_to_merge:1'
+    ])
+    expect(out).not.toContain('data-count="merged"')
+    expect(out.indexOf('need you')).toBeLessThan(out.indexOf('ready to merge'))
+  })
+
+  it('makes "need you" the only bright block, and reads 0 in grey when none need you', () => {
+    const some = html(stateOf([repo('widgets', [task(1, { state: 'needs_you' })])]))
+    expect(some.match(/data-bright/g)).toHaveLength(1)
+    expect(some).toMatch(/data-count="needs_you" data-bright=""/)
+    const none = html(stateOf([repo('widgets', [task(1)])]))
+    expect(none).not.toContain('data-bright')
+    expect(countsOf(none)[0]).toBe('needs_you:0')
+    expect(none).toMatch(/bg-secondary[^"]*"[^>]*data-count="needs_you"|data-count="needs_you"[^>]*bg-secondary/)
+  })
+})
+
+describe('the waiting strip', () => {
+  it('is absent when no task needs a person, and a task that needs a look has no chip', () => {
+    expect(html(stateOf([repo('widgets', [task(1), task(2, { state: 'needs_a_look' })])]))).not.toContain('data-chip=')
+  })
+
+  it('has one chip per waiting task, oldest wait first, unknown wait last, ties by launch order then number', () => {
+    const out = html(
+      stateOf([
+        repo('widgets', [
+          task(9, { state: 'needs_you', reason: 'ruling owed', attentionSince: NOW - 5 * MIN }),
+          task(3, { state: 'presumed_dead', reason: 'no sign for ten minutes', attentionSince: NOW - 30 * MIN }),
+          task(4, { state: 'stopped_itself', reason: null, attentionSince: null, lastSign: NOW - 90 * MIN }),
+          task(2, { state: 'needs_you', attentionSince: null })
+        ]),
+        repo('gadgets', [task(1, { state: 'needs_you', attentionSince: NOW - 5 * MIN })])
+      ])
+    )
+    const order = [...out.matchAll(/data-chip="([\w:]+)"/g)].map((m) => m[1])
+    expect(order).toEqual(['widgets:3', 'widgets:9', 'gadgets:1', 'widgets:2', 'widgets:4'])
+    expect(out).toContain('ruling owed')
+    expect(out).toContain('waiting 30m')
+    expect(out).toContain('waiting 5m')
+    expect(out).toContain('waiting unknown')
+    expect(out).toContain('reason not recorded')
+    // the wait is never the last sign
+    expect(out).not.toContain('waiting 1h')
+  })
+
+  it('focuses the task row when a chip is chosen', async () => {
+    const dom = new JSDOM('<!doctype html><div id="root"></div>')
+    const saved = { window: globalThis.window, document: globalThis.document }
+    Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true })
+    try {
+      const container = dom.window.document.getElementById('root') as HTMLElement
+      const root = createRoot(container)
+      const state = stateOf([repo('widgets', [task(5, { state: 'needs_you', attentionSince: NOW - MIN })])])
+      await act(async () => root.render(createElement(LiveList, { state, now: NOW })))
+      expect(container.querySelector('[data-focused]')).toBeNull()
+      await act(async () => {
+        ;(container.querySelector('[data-chip="widgets:5"]') as HTMLElement).click()
+      })
+      expect(container.querySelector('[data-task-row][data-focused]')?.getAttribute('data-task')).toBe('5')
+      await act(async () => root.unmount())
+    } finally {
+      Object.assign(globalThis, saved)
+      dom.window.close()
+    }
+  })
+})
+
+describe('the header', () => {
+  it('names the repository and branch, and offers the pause-motion switch and a live dot with the update time', () => {
+    const out = html(stateOf([repo('widgets', [task(1)], { branch: 'main' })], { lastUpdateAt: NOW - 30_000 }))
+    expect(out).toContain('acme/widgets')
+    expect(out).toContain('data-board-field="branch">main')
+    expect(out).toContain('data-board-control="pause-motion"')
+    expect(out).toContain('data-board-dot="live"')
+    expect(out).toContain('live · last update 10:29:30 UTC')
+  })
+
+  it('reads "reconnecting · last update" with the kept time when the connection drops, rows kept', () => {
+    const out = html(
+      stateOf([repo('widgets', [task(1, { state: 'needs_you', attentionSince: NOW - MIN })])], {
+        phase: 'reconnecting',
+        attempts: 2,
+        lastUpdateAt: NOW - 90_000
+      })
+    )
+    expect(out).toContain('reconnecting · last update 10:28:30 UTC')
+    expect(out).toContain('data-board-dot="down"')
+    expect(out).toContain('data-task-row')
+    expect(out).toContain('data-chip="widgets:1"')
+  })
+
+  it('keeps ages counting while the connection is down', () => {
+    const state = stateOf([repo('widgets', [task(1, { state: 'needs_you', attentionSince: NOW - MIN })])], {
+      phase: 'reconnecting'
+    })
+    const later = renderToStaticMarkup(createElement(LiveList, { state, now: NOW + 4 * MIN }))
+    expect(later).toContain('waiting 5m')
+    expect(later).toContain('6m ago')
+  })
+
+  it('never calls an open socket live when the Log is not', () => {
+    const out = html(
+      stateOf([repo('widgets', [], { status: { live: false, connection: 'catching-up', reason: null } })])
+    )
+    expect(out).not.toContain('data-board-dot="live"')
+    expect(out).toContain('catching up')
+    expect(html(stateOf([], { phase: 'connecting', lastUpdateAt: null }))).toContain('data-board-dot="idle"')
+  })
+
+  it('says the update time is unknown before any update', () => {
+    expect(html(stateOf([], { phase: 'reconnecting', lastUpdateAt: null }))).toContain(
+      'reconnecting · last update unknown'
+    )
   })
 })
 
@@ -260,11 +404,29 @@ describe('the connected list', () => {
     })
     expect(container.querySelector('[data-task="7"]')?.getAttribute('data-state')).toBe('presumed_dead')
     expect(container.textContent).toContain('Presumed dead')
+    // a change only the server's silence clock made: counts and strip move with no event and no reload
+    const value = (name: string) => container.querySelector(`[data-count="${name}"] [data-count-value]`)?.textContent
+    expect(value('presumed_dead')).toBe('1')
+    expect(value('running')).toBe('0')
+    expect(container.querySelector('[data-chip="r1:7"]')).not.toBeNull()
+
+    await act(async () => {
+      sockets[0]?.onmessage?.({
+        data: JSON.stringify({ v: 1, type: 'task', generation: 1, repository: 'r1', task: task(7, { amber: true }) })
+      })
+    })
+    expect(value('running')).toBe('1')
+    expect(value('presumed_dead')).toBe('0')
+    expect(container.querySelector('[data-chip]')).toBeNull()
+    expect(container.querySelector('[data-cell="quiet"]')).not.toBeNull()
 
     await act(async () => {
       sockets[0]?.onclose?.()
     })
     expect(container.querySelector('[data-board-status]')?.getAttribute('data-board-status')).toBe('disconnected')
+    expect(container.querySelector('[data-board-field="pulse-text"]')?.textContent).toContain(
+      'reconnecting · last update'
+    )
     expect(container.querySelector('[data-task="7"]')).not.toBeNull()
     await act(async () => root.unmount())
   })

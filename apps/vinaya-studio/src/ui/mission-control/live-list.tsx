@@ -12,8 +12,10 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-  Text
+  Text,
+  Toggle
 } from '@vinaya/ui'
+import { useEffect, useState } from 'react'
 import type { MissionControlState, RepositoryState } from '@/lib/mission-control-connection'
 import { TASK_STATE_NAMES, type TaskStateName, type TaskView } from '@/lib/mission-control-protocol'
 import { type UseMissionControlOptions, useMissionControl } from '@/lib/use-mission-control'
@@ -186,6 +188,98 @@ function emptyText(status: BoardStatus): string {
   }
 }
 
+/** The six counts the board leads with, in the product's order. Merged and closed have no count. */
+export const COUNT_STATES = [
+  'needs_you',
+  'running',
+  'stopped_itself',
+  'presumed_dead',
+  'needs_a_look',
+  'ready_to_merge'
+] as const satisfies readonly TaskStateName[]
+
+const COUNT_LABELS: Record<(typeof COUNT_STATES)[number], string> = {
+  needs_you: 'need you',
+  running: 'running',
+  stopped_itself: 'stopped itself',
+  presumed_dead: 'presumed dead',
+  needs_a_look: 'needs a look',
+  ready_to_merge: 'ready to merge'
+}
+
+/** Counts of the server's states as they arrive; the page never works a state out. */
+function stateCounts(rows: Row[]): Record<(typeof COUNT_STATES)[number], number> {
+  const counts = { needs_you: 0, running: 0, stopped_itself: 0, presumed_dead: 0, needs_a_look: 0, ready_to_merge: 0 }
+  for (const { task } of rows) {
+    if ((COUNT_STATES as readonly string[]).includes(task.state)) counts[task.state as keyof typeof counts] += 1
+  }
+  return counts
+}
+
+/** The states in which a person has to act: a ruling owed, presumed dead, stopped itself. "Needs a look" has no chip. */
+const CHIP_STATES: readonly TaskStateName[] = ['needs_you', 'presumed_dead', 'stopped_itself']
+
+type Chip = { key: string; row: Row; since: number | null }
+
+/** Oldest wait first; an unknown start goes after every known one; ties keep repository launch order, then task number. */
+function waitingChips(state: MissionControlState): Chip[] {
+  const chips: (Chip & { order: number })[] = []
+  Object.values(state.repositories).forEach((repository, order) => {
+    for (const task of Object.values(repository.tasks)) {
+      if (!CHIP_STATES.includes(task.state)) continue
+      chips.push({ key: `${repository.id}:${task.task}`, row: { repository, task }, since: task.attentionSince, order })
+    }
+  })
+  return chips.sort((a, b) => {
+    if (a.since !== null && b.since !== null && a.since !== b.since) return a.since - b.since
+    if ((a.since === null) !== (b.since === null)) return a.since === null ? 1 : -1
+    return a.order - b.order || a.row.task.task - b.row.task.task
+  })
+}
+
+/** How long a task has waited for a person, against the page's clock; unknown when the start was not recorded. */
+export function waitText(now: number, since: number | null): string {
+  if (since === null || !Number.isFinite(since) || since <= 0) return 'unknown'
+  return ageText(now, since).replace(' ago', '')
+}
+
+/** The time of the last update, in UTC so the same instant reads the same on every page. */
+export function updateTimeText(at: number | null): string {
+  if (at === null || !Number.isFinite(at)) return 'unknown'
+  return `${new Date(at).toISOString().slice(11, 19)} UTC`
+}
+
+type Pulse = { tone: 'live' | 'working' | 'down' | 'idle'; text: string }
+
+/** The header's one line about the link. An open socket alone is never called live: the Log's own standing decides. */
+function pulseOf(state: MissionControlState, status: BoardStatus): Pulse {
+  const last = `last update ${updateTimeText(state.lastUpdateAt)}`
+  if (state.phase === 'connecting') return { tone: 'idle', text: 'connecting' }
+  if (state.phase === 'reconnecting') return { tone: 'down', text: `reconnecting · ${last}` }
+  if (state.phase === 'failed' || state.phase === 'disposed') return { tone: 'down', text: `disconnected · ${last}` }
+  switch (status.kind) {
+    case 'live':
+    case 'empty':
+      return { tone: 'live', text: `live · ${last}` }
+    case 'catching-up':
+      return { tone: 'working', text: `catching up · ${last}` }
+    case 'source-limited':
+      return { tone: 'working', text: `live, source-limited · ${last}` }
+    case 'credential-failure':
+      return { tone: 'down', text: `credential refused · ${last}` }
+    case 'disconnected':
+    case 'connecting':
+      return { tone: 'down', text: `disconnected · ${last}` }
+  }
+}
+
+const DOT_CLASSES: Record<Pulse['tone'], string> = {
+  live: 'bg-success',
+  working: 'bg-warning',
+  down: 'bg-destructive',
+  idle: 'bg-muted-foreground'
+}
+
 export type LiveListProps = {
   state: MissionControlState
   /** The page's local clock, for ages. */
@@ -199,13 +293,30 @@ export function LiveList({ state, now, onRetry }: LiveListProps) {
   const repos = Object.values(state.repositories)
   const rows = orderedRows(state)
   const names = repos.map(repositoryName)
+  const counts = stateCounts(rows)
+  const chips = waitingChips(state)
+  const pulse = pulseOf(state, status)
+  const [motionPaused, setMotionPaused] = useState(false)
+  const [focused, setFocused] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (focused === null) return
+    const [repository, task] = focused.split(':')
+    const row = document.querySelector(`[data-task-row][data-repository="${repository}"][data-task="${task}"]`)
+    if (row && 'scrollIntoView' in row) (row as HTMLElement).scrollIntoView({ block: 'nearest' })
+  }, [focused])
+
   return (
-    <section className='flex flex-col gap-6' data-board-status={status.kind}>
+    <section
+      className='flex flex-col gap-6'
+      data-board-status={status.kind}
+      data-motion={motionPaused ? 'paused' : 'running'}
+    >
       <header className='flex flex-wrap items-baseline justify-between gap-4'>
         <Heading level={1} size='2xl'>
           Mission Control
         </Heading>
-        <div className='flex gap-6'>
+        <div className='flex flex-wrap items-center gap-6'>
           <div className='flex gap-2'>
             <Text as='span' size='sm' tone='muted'>
               Repository
@@ -219,11 +330,80 @@ export function LiveList({ state, now, onRetry }: LiveListProps) {
               Branch
             </Text>
             <Text as='span' size='sm' family='mono' data-board-field='branch'>
-              unknown
+              {repos.length === 0 ? 'unknown' : repos.map((r) => r.branch ?? 'unknown').join(', ')}
+            </Text>
+          </div>
+          <Toggle
+            size='sm'
+            variant='outline'
+            pressed={motionPaused}
+            onPressedChange={setMotionPaused}
+            data-board-control='pause-motion'
+          >
+            Pause motion
+          </Toggle>
+          <div className='flex items-center gap-2' role='status' data-board-field='pulse' data-pulse={pulse.tone}>
+            <span
+              aria-hidden
+              className={`size-2 rounded-full ${DOT_CLASSES[pulse.tone]}`}
+              data-board-dot={pulse.tone}
+            />
+            <Text as='span' size='sm' family='mono' data-board-field='pulse-text'>
+              {pulse.text}
             </Text>
           </div>
         </div>
       </header>
+      <div className='flex flex-wrap gap-3' role='group' aria-label='Counts' data-board-part='counts'>
+        {COUNT_STATES.map((name) => {
+          const count = counts[name]
+          const bright = name === 'needs_you' && count > 0
+          return (
+            <Badge
+              key={name}
+              size='xl'
+              variant={bright ? 'default' : name === 'needs_you' ? 'secondary' : 'outline'}
+              data-count={name}
+              data-bright={bright ? '' : undefined}
+              className='flex-col gap-0'
+            >
+              <span data-count-value=''>{count}</span>
+              <span className='text-xs font-normal'>{COUNT_LABELS[name]}</span>
+            </Badge>
+          )
+        })}
+      </div>
+      {chips.length > 0 ? (
+        <Card
+          variant='flat'
+          aria-label='Waiting on you'
+          data-board-part='waiting'
+          className='flex flex-col gap-2 px-4 py-3'
+        >
+          <Text as='span' size='sm' tone='muted'>
+            Waiting on you
+          </Text>
+          <div className='flex flex-wrap gap-2'>
+            {chips.map(({ key, row, since }) => (
+              <Button
+                key={key}
+                size='sm'
+                variant='outline'
+                data-chip={key}
+                data-chip-state={row.task.state}
+                onClick={() => setFocused(key)}
+              >
+                <span data-chip-part='task'>
+                  {repos.length > 1 ? `${repositoryName(row.repository)} ` : ''}#{row.task.task}{' '}
+                  {row.task.title ?? 'Title not recorded'}
+                </span>
+                <span data-chip-part='reason'>{row.task.reason ?? 'reason not recorded'}</span>
+                <span data-chip-part='wait'>waiting {waitText(now, since)}</span>
+              </Button>
+            ))}
+          </div>
+        </Card>
+      ) : null}
       <Card variant='flat' aria-label='Connection' data-board-part='status' className='flex flex-col gap-2 px-4 py-3'>
         <div className='flex flex-wrap items-center gap-3'>
           <Badge size='xs' variant='outline' data-board-badge={status.kind}>
@@ -275,6 +455,7 @@ export function LiveList({ state, now, onRetry }: LiveListProps) {
                   data-repository={repository.id}
                   data-task={task.task}
                   data-state={task.state}
+                  data-focused={focused === `${repository.id}:${task.task}` ? '' : undefined}
                 >
                   <TableCell>
                     <Text as='span' size='sm' family='mono'>
