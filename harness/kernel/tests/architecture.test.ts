@@ -201,9 +201,10 @@ describe('the harness writes no earlier-format Log event', () => {
 
 // The kernel's isolation folder is vendor-neutral: each vendor's sandbox and login live in that vendor's adapter, and
 // the adapters import the shared isolation modules, never the other way. Three files drive the Engine generators of
-// both vendors and so name the adapters by design. The scan reads source files, not test files: a test beside a
-// module may import the vendor adapters whose generated output it pins.
+// both vendors and so name the adapters by design. One test file is exempt by name: it pins both vendors' generated
+// output and so imports both adapters.
 const ISOLATION_FOLDER = 'harness/kernel/isolation'
+const PINNED_OUTPUT_TEST = `${ISOLATION_FOLDER}/confinement-output.test.ts`
 const ENGINE_DRIVING_ISOLATION_FILES = new Set([
   `${ISOLATION_FOLDER}/policy.ts`,
   `${ISOLATION_FOLDER}/probe.ts`,
@@ -225,7 +226,7 @@ describe('the isolation folder imports no vendor adapter outside the Engine gene
     const violations: string[] = []
     for (const file of sourceFiles(join(REPOSITORY_ROOT, ISOLATION_FOLDER))) {
       const path = relative(REPOSITORY_ROOT, file).split(sep).join('/')
-      if (ENGINE_DRIVING_ISOLATION_FILES.has(path) || path.endsWith('.test.ts')) continue
+      if (ENGINE_DRIVING_ISOLATION_FILES.has(path) || path === PINNED_OUTPUT_TEST) continue
       for (const specifier of vendorAdapterImports(readFileSync(file, 'utf8'))) {
         violations.push(`${path} imports ${specifier}`)
       }
