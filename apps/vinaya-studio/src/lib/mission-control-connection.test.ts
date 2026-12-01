@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { NARRATION_KINDS } from '../../../../harness/kernel/log/client/narration.ts'
+import { NARRATION_KINDS } from '@harness/kernel/log/client/narration'
 import {
   type ConnectionSocket,
   createMissionControlConnection,
