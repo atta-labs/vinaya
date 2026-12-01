@@ -24,7 +24,8 @@
     "requiredCi": {
       "workflow": ".github/workflows/ci.yml",
       "check": "Vinaya CI"
-    }
+    },
+    "advisoryWorkflows": [".github/workflows/sandbox-conformance-macos.yml"]
   },
   "checks": {
     "atta-labs/secret-scan": {

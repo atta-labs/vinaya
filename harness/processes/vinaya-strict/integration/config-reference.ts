@@ -900,6 +900,19 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
 }`
   },
   {
+    key: 'prePush.advisoryWorkflows',
+    type: 'string[] (optional)',
+    semantics: [
+      "Lists workflow files, each a path under `.github/workflows/`, whose runs never hold a review-loop run. The loop's CI read counts none of their check runs or workflow runs, so one that fails, is cancelled or never gets a runner neither sends the Developer back nor makes the head red; a check of any other workflow that did not pass still does. An entry that is not a workflow file path under `.github/workflows/` is refused.",
+      'Read from the default branch only. Absent means no advisory workflow, so every other workflow is read as before. The list never relaxes the strict required check: a workflow named by `prePush.requiredCi` is still read and still required.'
+    ],
+    example: `{
+  "prePush": {
+    "advisoryWorkflows": [".github/workflows/sandbox-conformance-macos.yml"]
+  }
+}`
+  },
+  {
     key: 'report',
     type: 'object (optional)',
     semantics: [
