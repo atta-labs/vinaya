@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { resolveGitDir } from '../../../connectors/git/git-dirs.js'
+import { resolveGitDir } from '@harness/kernel/connectors/git/git-dirs.js'
 import {
   checkLinuxSandboxTools,
   type ConfinementPlatformDeps,
@@ -10,15 +10,15 @@ import {
   resolveBunInstallCacheDir,
   resolveGitFirstPath,
   resolveRealDeveloperDir
-} from '../../../isolation/confinement.js'
+} from '@harness/kernel/isolation/confinement.js'
 import {
   quoteProbeOutput,
   SANDBOX_PROBE_MARKER,
   SANDBOX_PROBE_TIMEOUT_MS,
   type SandboxProbeResult,
   type SandboxProbeRun
-} from '../../../isolation/sandbox-probe.js'
-import { devToolsSocketRoot } from '../../../tools/dev-tools-registration.js'
+} from '@harness/kernel/isolation/sandbox-probe.js'
+import { devToolsSocketRoot } from '@harness/kernel/tools/dev-tools-registration.js'
 import { CREDENTIAL_HOME_ROUTES } from './settings.js'
 
 // --- O1/O2/O5: the provider-neutral confinement interface -------------------

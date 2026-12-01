@@ -4,7 +4,7 @@ import {
   SANDBOX_PROBE_MARKER,
   type SandboxProbeResult,
   type SandboxProbeRunner
-} from '../../isolation/sandbox-probe.js'
+} from '@harness/kernel/isolation/sandbox-probe.js'
 import { CLAUDE_SANDBOX_PROBE_PROMPT, claudeSandboxProbeArgs, readClaudeSandboxProbe } from './claude-code/sandbox.js'
 import { codexSandboxProbeArgs, readCodexSandboxProbe } from './codex/sandbox.js'
 

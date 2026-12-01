@@ -2,14 +2,14 @@ import {
   checkLinuxSandboxTools,
   type ConfinementPlatformDeps,
   type ConfinementRequest
-} from '../../../isolation/confinement.js'
+} from '@harness/kernel/isolation/confinement.js'
 import {
   quoteProbeOutput,
   SANDBOX_PROBE_MARKER,
   SANDBOX_PROBE_TIMEOUT_MS,
   type SandboxProbeResult,
   type SandboxProbeRun
-} from '../../../isolation/sandbox-probe.js'
+} from '@harness/kernel/isolation/sandbox-probe.js'
 
 /**
  * O5: the official agent-vendor DOCUMENTATION hosts a confined Codex
