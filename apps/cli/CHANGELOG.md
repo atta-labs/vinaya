@@ -1,5 +1,13 @@
 # @attalabs/vinaya
 
+## 0.47.1
+
+### Patch Changes
+
+- 9925d6a: A Log sink's background warmup no longer replaces the process's `console.warn`: its repository lookup stays quiet on its own, so a warning other code prints meanwhile is never swallowed. The run recorder registers its exit drain once, however often it is asked for. One exit drain flushes each registered writer once — drains running together share one pass, a record that lands after a pass began still gets a trailing pass, and a later drain flushes again. Live delivery to a Log server drains the very queue file the sink appended to, and `vinaya-log-send` hands the drain the queue it filled.
+- d61f5d2: `plan_publish` reads each Issue it writes back from the forge and compares its title, body and labels with the text `plan_draft_preview` shows; a difference stops the publication at that task and names what differs. Before writing a task with no recorded Issue number it looks for an open Issue of the tranche already written for that task, so a publication that was interrupted completes on the next call without writing any task twice.
+- @attalabs/vinaya-log-sdk@0.47.1
+
 ## 0.47.0
 
 ### Minor Changes
