@@ -59,6 +59,15 @@ import {
 } from '../dispatch-gate'
 import { classifyEdge, parseRationaleDeps } from './forge/parse-rationale-deps'
 import { createForgeSource } from '../sources/forge-adapter.js'
+import { readIssueComments } from '@harness/kernel/adapters/code-host/github/forge-read.js'
+import {
+  describeRecordChange,
+  judgePlanReviewRecord,
+  newestPlanReviewRecord,
+  type IssueText,
+  type RecordComment
+} from '../plan-review/record'
+import { PLAN_REVIEW_QUESTION_VERSION } from '../plan-review/result'
 import {
   dependsOnFactFromEdge,
   type EdgeFactsSubset,
@@ -791,6 +800,102 @@ export function readinessForRender(
   return { ready: gate.ready, blockers: gate.blockers, waiting: [], holdBackDeferredPremises: dependencyOnly }
 }
 
+/** What reading a published task's review record needs from the forge. */
+export type ReviewRecordReaders = {
+  /** Reads one Issue's title, body and labels; throws when it cannot be read. */
+  readIssue: (issue: number) => IssueText
+  /** Reads an Issue's comments, oldest first; throws when they cannot be read. */
+  readComments: (issue: number) => RecordComment[]
+  /** The trusted principals' logins; throws when the list cannot be read. */
+  principals: () => string[]
+  /** The review question version now in force. */
+  questionVersion: string
+}
+
+/** Whether a task's review record holds; `unread` when the forge could not be read, never `missing`. */
+export type ReviewRecordVerdict =
+  | { state: 'current' }
+  | { state: 'missing' }
+  | { state: 'stale'; changed: string[] }
+  | { state: 'unread'; reason: string }
+
+const realReviewRecordReaders: ReviewRecordReaders = {
+  readIssue: (issue) => {
+    const out = execFileSync('gh', ['issue', 'view', String(issue), '--json', 'title,body,labels'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+    const parsed = JSON.parse(out) as { title?: string; body?: string; labels?: Array<{ name: string }> }
+    return { title: parsed.title ?? '', body: parsed.body ?? '', labels: (parsed.labels ?? []).map((l) => l.name) }
+  },
+  readComments: (issue) =>
+    readIssueComments(issue, `Issue #${issue}`).map((c) => ({ body: c.body, author: c.author?.login ?? null })),
+  principals: () => resolveTrustedPrincipals(),
+  questionVersion: PLAN_REVIEW_QUESTION_VERSION
+}
+
+/**
+ * Whether the review record on a published task's Issue is current, stale or
+ * missing. The Issue's comments are read once; its live text and the live text
+ * of each related task the record names are read beside them. Nothing is
+ * written. A read that fails is `unread` with its reason, never `missing`.
+ */
+export function readReviewRecord(
+  issue: number,
+  readers: ReviewRecordReaders = realReviewRecordReaders
+): ReviewRecordVerdict {
+  try {
+    const principals = readers.principals()
+    const comments = readers.readComments(issue)
+    const live = readers.readIssue(issue)
+    const related = new Map<number, IssueText>()
+    for (const r of newestPlanReviewRecord(comments, principals)?.related ?? []) {
+      try {
+        related.set(r.issue, readers.readIssue(r.issue))
+      } catch {
+        // left out: the judge names it as a related task it could not compare
+      }
+    }
+    const state = judgePlanReviewRecord({
+      comments,
+      principals,
+      live,
+      related,
+      questionVersion: readers.questionVersion
+    })
+    return state.state === 'stale'
+      ? { state: 'stale', changed: state.changed.map(describeRecordChange) }
+      : { state: state.state }
+  } catch (err) {
+    return { state: 'unread', reason: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+/** A preview's record reason: only a published Issue read from the forge carries a record. */
+function recordWaiting(issue: number, published: boolean, readers: ReviewRecordReaders | undefined): string[] {
+  if (!published) return []
+  const reason = reviewRecordReason(readReviewRecord(issue, readers))
+  return reason === null ? [] : [reason]
+}
+
+/** The planner tools that bring a task without a current review record back to one. */
+const RECORD_RECOVERY =
+  'Bring the task back with the planner tools: `plan_draft_from_issues` to draft the plan from the published Issues, `plan_review_start` to review it, `plan_approve` to approve it, then `plan_publish` to post the record.'
+
+/** One line saying why a task's review record keeps it from starting, or `null` when the record is current. */
+export function reviewRecordReason(verdict: ReviewRecordVerdict): string | null {
+  switch (verdict.state) {
+    case 'current':
+      return null
+    case 'missing':
+      return `the task has no review record: it was never reviewed and approved as part of a published plan. ${RECORD_RECOVERY}`
+    case 'stale':
+      return `the task's review record is stale — changed since it was posted: ${verdict.changed.join('; ')}. ${RECORD_RECOVERY}`
+    case 'unread':
+      return `the task's review record could not be read, so the task is not known to be reviewed: ${verdict.reason}. Run the command again.`
+  }
+}
+
 /**
  * Plan-time render options. `skipFreshness` bypasses the fast-forward and
  * staleness checks both callers otherwise run FIRST: checkout freshness is a
@@ -820,6 +925,13 @@ export type BriefRenderOptions = {
    * such a task exactly as before.
    */
   preview?: boolean
+  /**
+   * How a preview of a published task reads its review record, which is listed
+   * among `waiting` while missing or stale. Omitted, the forge is read. A
+   * preview of text the caller supplies (a draft task, a body override) never
+   * reads a record: that text is not published.
+   */
+  reviewRecordReaders?: ReviewRecordReaders
 }
 
 /** `assembleAndRenderBriefForIssue`'s render options — plan-time freshness plus the O2 tranche-draft escape hatch. */
@@ -1166,7 +1278,14 @@ export async function assembleAndRenderBrief(
         ok: true,
         brief: result.brief,
         issue: task.issue,
-        ...(opts?.preview === true ? { waiting: readiness.waiting } : {})
+        ...(opts?.preview === true
+          ? {
+              waiting: [
+                ...readiness.waiting,
+                ...recordWaiting(task.issue, bodyOverride === undefined, opts.reviewRecordReaders)
+              ]
+            }
+          : {})
       }
     : { ok: false, missing: result.missing, dispatchBlockerDetails: gate.blockerDetails }
 }
@@ -1491,7 +1610,14 @@ export async function assembleAndRenderBriefForIssue(
         ok: true,
         brief: result.brief,
         issue: issueNumber,
-        ...(opts?.preview === true ? { waiting: readiness.waiting } : {})
+        ...(opts?.preview === true
+          ? {
+              waiting: [
+                ...readiness.waiting,
+                ...recordWaiting(issueNumber, !override && !opts.trancheDraft, opts.reviewRecordReaders)
+              ]
+            }
+          : {})
       }
     : { ok: false, missing: result.missing, dispatchBlockerDetails: gate.blockerDetails }
 }

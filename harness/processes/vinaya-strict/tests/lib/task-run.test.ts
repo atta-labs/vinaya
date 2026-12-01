@@ -38,7 +38,7 @@ import {
 } from '../../loops/dev-review/run-control/task-run.js'
 import type { PauseState } from '../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
 import type { TurnResultRecord } from '../../loops/dev-review/standalone/dev-review-loop/turn-result.js'
-import { DispatchTaskError } from '../../tools/task-contract/dispatch-task.js'
+import { DispatchTaskError, prepareTask, type PrepareTaskDeps } from '../../tools/task-contract/dispatch-task.js'
 import type { LoopResult } from '../../loops/dev-review/standalone/dev-review-loop.js'
 
 function neverCalled(name: string) {
@@ -109,6 +109,71 @@ describe('isAlreadyDispatchedError', () => {
     expect(isAlreadyDispatchedError(new Error('is already dispatched'))).toBe(false)
     expect(isAlreadyDispatchedError('is already dispatched')).toBe(false)
     expect(isAlreadyDispatchedError(null)).toBe(false)
+  })
+})
+
+describe('runTask — a new run needs a current review record; a run already started continues', () => {
+  const BRIEF = { ok: true as const, brief: 'brief text', issue: 480 }
+  const frozen = { body: 'x', url: 'https://github.com/x/y/issues/480#issuecomment-1', author: 'p', version: 1 }
+  /** The real `prepareTask`, with its forge reads and writes replaced. */
+  const realPrepare =
+    (over: Partial<PrepareTaskDeps>): RunTaskDeps['prepareTask'] =>
+    (input) =>
+      prepareTask(input, {
+        assembleAndRenderBrief: async () => BRIEF,
+        findExistingFrozenBrief: () => null,
+        postMarkedComment: () => 'https://github.com/x/y/issues/480#issuecomment-2',
+        resolveDispatchAuthorization: () => ({ authorized: true, login: 'p' }),
+        runIssueWriteGate: async () => {},
+        widenSurface: async () => {},
+        readReviewRecord: () => ({ state: 'current' }),
+        ...over
+      })
+
+  it('starts no agent for a task without a current record, and names the planner tools', async () => {
+    let posted = false
+    const err = await runTask(
+      { tranche: 't', n: 1, agent: 'claude' },
+      deps({
+        prepareTask: realPrepare({
+          readReviewRecord: () => ({ state: 'missing' }),
+          postMarkedComment: () => {
+            posted = true
+            return 'u'
+          }
+        })
+      })
+    ).catch((e: Error) => e)
+    expect(err).toBeInstanceOf(DispatchTaskError)
+    const message = (err as Error).message
+    for (const tool of ['plan_draft_from_issues', 'plan_review_start', 'plan_approve', 'plan_publish']) {
+      expect(message).toContain(tool)
+    }
+    expect(posted).toBe(false)
+  })
+
+  it('continues a task whose frozen brief already exists, without reading the record', async () => {
+    const calls: string[] = []
+    const result = await runTask(
+      { tranche: 't', n: 1, agent: 'claude' },
+      deps({
+        prepareTask: realPrepare({
+          findExistingFrozenBrief: () => frozen,
+          readReviewRecord: () => {
+            throw new Error('the record must not be read for a continuing run')
+          }
+        }),
+        assembleAndRenderBrief: async () => BRIEF,
+        developerBranchFor: () => 'task/t/1',
+        findOpenPrForBranch: () => null,
+        devReviewLoop: async () => {
+          calls.push('devReviewLoop')
+          return PUBLISH_RESULT
+        }
+      })
+    )
+    expect(calls).toEqual(['devReviewLoop'])
+    expect(result.branch).toBe('task/t/1')
   })
 })
 
