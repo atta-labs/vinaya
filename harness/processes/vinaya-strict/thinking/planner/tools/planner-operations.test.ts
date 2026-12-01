@@ -51,6 +51,10 @@ function stubForge(over: Partial<PlannerForge> = {}): PlannerForge & { calls: st
       calls.push(`gh ${cmd.join(' ')} ${args.join(' ')}`)
       return { ok: true, url: 'https://example.test/issues/7' }
     },
+    readIssue: () => {
+      throw new Error('this test reads no Issue back')
+    },
+    listOpenIssuesWithLabel: () => [],
     ...over
   }
   return Object.assign(forge, { calls })
@@ -743,6 +747,7 @@ describe('publishApprovedTasks', () => {
   /** A forge that records each Issue written (title, body, labels) and each gate call, and numbers the Issues from 101. */
   function recordingForge(over: Partial<PlannerForge> = {}) {
     const written: { title: string; body: string; labels: string[] }[] = []
+    const live = new Map<number, { title: string; body: string; labels: string[] }>()
     const gated: { draftTasks: unknown; body: string | null }[] = []
     const forge = stubForge({
       validate: async (body, _title, _labels, _retry, _n, _src, draftTasks) => {
@@ -751,16 +756,20 @@ describe('publishApprovedTasks', () => {
       },
       ghWrite: (_cmd, args) => {
         const at = (flag: string) => args.indexOf(flag)
-        written.push({
+        const issue = {
           title: args[at('--title') + 1] as string,
           body: readFileSync(args[at('--body-file') + 1] as string, 'utf8'),
           labels: args.flatMap((a, i) => (a === '--label' ? [args[i + 1] as string] : []))
-        })
+        }
+        written.push(issue)
+        live.set(100 + written.length, issue)
         return { ok: true as const, url: `https://example.test/issues/${100 + written.length}` }
       },
+      readIssue: (n) => live.get(n) as { title: string; body: string; labels: string[] },
+      listOpenIssuesWithLabel: () => [...live].map(([number, i]) => ({ number, ...i })),
       ...over
     })
-    return { forge, written, gated }
+    return { forge, written, gated, live }
   }
 
   it('writes each approved task as its preview Issue in task order and records the numbers, keeping the approval', async () => {
@@ -898,18 +907,131 @@ describe('publishApprovedTasks', () => {
   it('stops when the Issue number cannot be read from the link, after recording the earlier ones', async () => {
     const deps = setup()
     let n = 0
-    const { forge } = recordingForge({
-      ghWrite: () => {
-        n += 1
-        return { ok: true as const, url: n === 1 ? 'https://example.test/issues/101' : 'https://example.test/nothing' }
-      }
-    })
+    const { forge } = recordingForge()
+    const write = forge.ghWrite
+    forge.ghWrite = (cmd, args, body) => {
+      n += 1
+      const done = write(cmd, args, body)
+      return n === 1 || !done.ok ? done : { ok: true as const, url: 'https://example.test/nothing' }
+    }
     const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
     expect(out.ok).toBe(false)
     if (out.ok) return
     expect(out.findings[0]?.message).toContain('could not be read')
     const stored = readPlanDraft(dir, TRANCHE) as PlanDraft
     expect(stored.tasks.map((t) => t.issue)).toEqual([101, null, null])
+    cleanup()
+  })
+
+  it('stops at a written Issue whose read-back differs, names the task and what differs, and writes no later task', async () => {
+    const deps = setup()
+    const { forge, written } = recordingForge({
+      readIssue: (n) => ({ title: '[demo] 1 — First', body: `edited ${n}`, labels: ['b'] })
+    })
+    const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(out.ok).toBe(false)
+    if (out.ok) return
+    expect(out.findings[0]?.message).toContain('task 1')
+    expect(out.findings[0]?.message).toContain('its body, labels differ')
+    expect(written).toHaveLength(1)
+    expect((readPlanDraft(dir, TRANCHE) as PlanDraft).tasks.map((t) => t.issue)).toEqual([null, null, null])
+    cleanup()
+  })
+
+  it('compares labels as sets and ignores line endings in the read-back', async () => {
+    const deps = setup()
+    const { forge, written } = recordingForge()
+    const readBack = forge.readIssue
+    forge.readIssue = (n) => {
+      const i = readBack(n)
+      return { title: i.title, body: i.body.replace(/\n/g, '\r\n'), labels: [...i.labels].reverse() }
+    }
+    const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(out.ok).toBe(true)
+    expect(written).toHaveLength(3)
+    cleanup()
+  })
+
+  it('stops when a written Issue cannot be read back', async () => {
+    const deps = setup()
+    const { forge, written } = recordingForge({
+      readIssue: () => {
+        throw new Error('gh down')
+      }
+    })
+    const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(out.ok).toBe(false)
+    expect(!out.ok && out.findings[0]?.message).toContain('could not be read back')
+    expect(written).toHaveLength(1)
+    cleanup()
+  })
+
+  it('finishes an interrupted publication: an Issue written but never recorded is recorded, not written again', async () => {
+    const deps = setup()
+    const first = recordingForge()
+    let calls = 0
+    const crashing: PlannerForge = {
+      ...first.forge,
+      readIssue: () => {
+        calls += 1
+        throw new Error('process ended')
+      }
+    }
+    const stopped = await publishApprovedTasks({ tranche: TRANCHE }, {}, crashing, dir, deps)
+    expect(stopped.ok).toBe(false)
+    expect(calls).toBe(1)
+    expect(first.written).toHaveLength(1)
+
+    const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, first.forge, dir, deps)
+    expect(out.ok).toBe(true)
+    if (!out.ok) return
+    expect(out.tasks.map((t) => [t.task, t.issue, t.alreadyPublished])).toEqual([
+      [1, 101, true],
+      [2, 102, false],
+      [3, 103, false]
+    ])
+    expect(first.written.map((w) => w.title)).toEqual(['[demo] 1 — First', '[demo] 2 — Second', '[demo] 3 — Third'])
+    expect((readPlanDraft(dir, TRANCHE) as PlanDraft).tasks.map((t) => t.issue)).toEqual([101, 102, 103])
+    const status = planReviewStatus(deps, TRANCHE)
+    expect(status.ok && status.status.approved).toBe(true)
+    cleanup()
+  })
+
+  it('stops at an Issue already found for a task when it differs from the preview, and writes nothing', async () => {
+    const deps = setup()
+    const { forge, written } = recordingForge({
+      listOpenIssuesWithLabel: () => [
+        { number: 40, title: '[demo] 2 — Second', body: 'other', labels: ['vinaya/tranche:demo'] }
+      ]
+    })
+    const out = await publishApprovedTasks({ tranche: TRANCHE, tasks: [2] }, {}, forge, dir, deps)
+    expect(out.ok).toBe(false)
+    expect(!out.ok && out.findings[0]?.message).toContain('Issue #40')
+    expect(written).toEqual([])
+    cleanup()
+  })
+
+  it('matches a found Issue by the task number in its title, never by the title text alone', async () => {
+    const deps = setup()
+    const { forge, written } = recordingForge({
+      listOpenIssuesWithLabel: () => [{ number: 40, title: '[demo] 9 — First', body: 'x', labels: [] }]
+    })
+    const out = await publishApprovedTasks({ tranche: TRANCHE, tasks: [1] }, {}, forge, dir, deps)
+    expect(out.ok).toBe(true)
+    expect(written).toHaveLength(1)
+    cleanup()
+  })
+
+  it('stops when the open Issues cannot be listed, and writes nothing', async () => {
+    const deps = setup()
+    const { forge, written } = recordingForge({
+      listOpenIssuesWithLabel: () => {
+        throw new Error('gh down')
+      }
+    })
+    const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(out.ok).toBe(false)
+    expect(written).toEqual([])
     cleanup()
   })
 })
