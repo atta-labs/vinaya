@@ -3031,7 +3031,7 @@
       "scenarios": ["isolation-refusal"],
       "sources": [
         {
-          "path": "harness/kernel/isolation/worker-boundary.ts",
+          "path": "harness/kernel/adapters/agents/codex/auth.ts",
           "symbol": "refreshStagedCodexLogin"
         }
       ],
@@ -3143,7 +3143,7 @@
       "scenarios": ["isolation-refusal"],
       "sources": [
         {
-          "path": "harness/kernel/isolation/worker-boundary.ts",
+          "path": "harness/kernel/adapters/agents/codex/auth.ts",
           "symbol": "stageCodexPolicyHome"
         }
       ],
@@ -4132,7 +4132,7 @@
       "id": "DEF-26",
       "summary": "A Codex dispatch ran with a copy of the operator's login made by an earlier dispatch, so an expired or rotated login failed the turn; an adapter credential is refreshed from the operator's current login at each dispatch.",
       "code": {
-        "path": "harness/kernel/isolation/worker-boundary.ts",
+        "path": "harness/kernel/adapters/agents/codex/auth.ts",
         "locator": "refreshStagedCodexLogin"
       },
       "spec": {

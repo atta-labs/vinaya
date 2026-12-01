@@ -125,23 +125,24 @@ import {
 } from '@harness/kernel/run-paths.js'
 import { basename, dirname, join } from 'node:path'
 import {
-  CLAUDE_KEYCHAIN_SERVICE,
   CLAUDE_SANDBOX_ALLOWED_DOMAINS,
   agentConfigProtectedSubpaths,
   controllerStoreReachableBy,
   type OpenedAgentConfigEntry,
   resolveOpenedAgentConfigPaths,
-  buildCodexHooksMarketplace,
-  containerClaudeLogin,
   probeAgentSandbox,
-  REAL_WORKER_BOUNDARY_DEPS,
   type SandboxProbePlan,
   resolveClaudeConfinement,
   resolveCodexConfinement,
-  reuseStagedCodexHome,
-  stageCodexPolicyHome,
   type ClaudeSandboxSettings
 } from '@harness/kernel/isolation/worker-boundary.js'
+import { CLAUDE_KEYCHAIN_SERVICE, containerClaudeLogin } from '@harness/kernel/adapters/agents/claude-code/auth.js'
+import {
+  REAL_CODEX_DISPATCH_DEPS,
+  reuseStagedCodexHome,
+  stageCodexPolicyHome
+} from '@harness/kernel/adapters/agents/codex/auth.js'
+import { buildCodexHooksMarketplace } from '@harness/kernel/adapters/agents/codex/hooks-plugin.js'
 import {
   buildWorkerEnv,
   containerBoundaryRefusal,
@@ -4820,7 +4821,7 @@ export async function dispatchRole(
       // round; an attended dispatch's machine-state-only home carries no
       // sandbox policy to prove and runs no preflight.
       if (codexRequireIsolation) {
-        const preflight = REAL_WORKER_BOUNDARY_DEPS.runCodexAuthPreflight!({
+        const preflight = REAL_CODEX_DISPATCH_DEPS.runCodexAuthPreflight({
           binaryPath,
           codexHome: codexHomeDir,
           cwd: codexHomeDir,
@@ -4836,7 +4837,7 @@ export async function dispatchRole(
           const hooksContent = readFileSync(codexHooksPath, 'utf8')
           const marketplaceDir = join(codexStagedConfigDir as string, 'codex-hooks-marketplace')
           buildCodexHooksMarketplace(marketplaceDir, hooksContent)
-          const install = REAL_WORKER_BOUNDARY_DEPS.runCodexPluginInstall!({
+          const install = REAL_CODEX_DISPATCH_DEPS.runCodexPluginInstall({
             binaryPath,
             codexHome: codexHomeDir,
             marketplaceDir

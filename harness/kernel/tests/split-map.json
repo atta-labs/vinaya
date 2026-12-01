@@ -2,6 +2,9 @@
   "harness/kernel/isolation/worker-boundary.ts": [
     "harness/kernel/isolation/confinement.ts",
     "harness/kernel/isolation/sandbox-probe.ts",
-    "harness/kernel/connectors/git/git-dirs.ts"
+    "harness/kernel/connectors/git/git-dirs.ts",
+    "harness/kernel/adapters/agents/codex/auth.ts",
+    "harness/kernel/adapters/agents/codex/hooks-plugin.ts",
+    "harness/kernel/adapters/agents/claude-code/auth.ts"
   ]
 }
