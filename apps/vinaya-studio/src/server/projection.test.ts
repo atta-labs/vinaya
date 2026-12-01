@@ -111,22 +111,13 @@ export function snapshotOf(tasks: TaskPicture[], over: Partial<RepositorySnapsho
   return {
     repository: SENTINELS.path,
     remote: 'acme/widgets',
+    branch: 'feature/board',
     sourceKind: 'server',
     status: { live: true, connection: 'live', reason: null },
     coverage: { startPosition: SENTINELS.secret, complete: true, limits: [] },
     picture: { now: 1, readThrough: 5, skipped: 0, repeated: 0, tasks, loops: { 'loop-1': 7 } },
     partialTasks: [],
-    chronologyLimitedTasks: [],
-    diagnostics: {
-      applied: 1,
-      duplicates: 0,
-      unreadable: 0,
-      heldBack: 0,
-      identities: 1,
-      bootstrapBytes: 1,
-      sequence: 1,
-      lastAppliedPosition: SENTINELS.secret
-    },
+    diagnostics: { applied: 1, duplicates: 0, unreadable: 0, identities: 1, sequence: 1 },
     ...over
   }
 }
@@ -305,6 +296,22 @@ describe('projection', () => {
     expect(wire).toContain('"id":"r1"')
     expect(wire).toContain('acme/widgets')
     expect(wire).not.toContain('diagnostics')
+  })
+
+  test('the repository view carries its checked-out branch, and null when the branch is unknown', () => {
+    const known = repositoryView('r1', snapshotOf([]))
+    expect(known.branch).toBe('feature/board')
+    const unknown = repositoryView('r1', snapshotOf([], { branch: null }))
+    expect(unknown.branch).toBeNull()
+    for (const view of [known, unknown]) {
+      const frame = JSON.stringify({ v: 1, type: 'snapshot', generation: 1, repositories: [view] })
+      expect(parseServerMessage(frame)).not.toBeNull()
+    }
+    // The page refuses a repository that does not state its branch, known or not.
+    const { branch: _dropped, ...withoutBranch } = known
+    expect(
+      parseServerMessage(JSON.stringify({ v: 1, type: 'snapshot', generation: 1, repositories: [withoutBranch] }))
+    ).toBeNull()
   })
 
   test('coverage limits and connection state are carried so a partial picture is never read as live', () => {

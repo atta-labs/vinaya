@@ -117,11 +117,12 @@ export function coverageView(snapshot: RepositorySnapshot): CoverageView {
   }
 }
 
-/** One repository under its opaque wire id. The local root path never appears. */
+/** One repository under its opaque wire id, with its checked-out branch. The local root path never appears. */
 export function repositoryView(id: string, snapshot: RepositorySnapshot): RepositoryView {
   return {
     id,
     remote: snapshot.remote,
+    branch: nullableText(snapshot.branch),
     status: statusView(snapshot),
     coverage: coverageView(snapshot),
     tasks: snapshot.picture.tasks.slice(0, TASKS_PER_REPOSITORY_MAX).map(taskView)
