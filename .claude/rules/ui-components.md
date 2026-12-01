@@ -84,7 +84,7 @@ Outside the library, `packages/ui`, app code renders interactive UI only through
 | `<details>` / `<summary>` | `Collapsible` |
 | any element with `onClick`, `onKeyDown`, `tabIndex` or an interactive `role` | the component whose behaviour that is |
 
-Text goes through `Heading` and `Text` from `@vinaya/ui`, set by their props (`variant`, `size`, `weight`, `family`, `tone`, `leading`) rather than by type classes.
+Text goes through `Heading` and `Text` from `@vinaya/ui`, set by their props (`variant`, `size`, `weight`, `family`, `tone`, `leading`, `tracking`, `caps`, `italic`) rather than by type classes.
 
 Library components are used as the library ships them: their own `variant` and `size` pick the look. Tailwind classes passed to a library component at a call site are for layout only — grid, gap, margin, width, position. A look that every call site would want belongs in the component's variants, inside the library; a look that only one container wants goes on that container.
 

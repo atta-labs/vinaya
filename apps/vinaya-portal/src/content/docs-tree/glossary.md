@@ -39,7 +39,7 @@ Parent: Reference
 
 **Hot Issue** — An Issue for a change that must land now, written by the Principal at entry with a light body. Worked on in hot mode. See [Hot mode](/docs/process/executing/hot-mode).
 
-**Improver** — The harness agent that reads the Log across runs and proposes changes to the process. It is not a process role. See [Self-improvement](/docs/features/self-improvement).
+**Improver** — The harness agent that reads the Log across runs and proposes changes to the process. It is not a process role. See [Proposals](/docs/features/proposals).
 
 **Integration branch** — A branch that is the parent of several Issues, used to test their work together before it merges into its own parent.
 

@@ -67,7 +67,7 @@ export function DocCode({ code, title, children }: { code: string; title?: strin
     })
   }
   return (
-    <div className='group relative overflow-hidden rounded-lg border border-border bg-muted/40'>
+    <div className='group relative overflow-hidden rounded-lg border border-border bg-muted'>
       {title && <div className='border-b border-border px-4 py-2 font-mono text-xs text-muted-foreground'>{title}</div>}
       <Button
         variant='ghost'

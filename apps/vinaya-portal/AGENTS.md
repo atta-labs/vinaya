@@ -14,7 +14,7 @@ These are the same files Claude Code loads on its own for any file under `apps/v
 
 The component library is not in this app: every component, the shared layout and typography pieces, the class helper, the colour-scheme and theme helpers, the preview-theme listener, the web shell the root layout renders through and the global stylesheet live in the shared UI package, `@vinaya/ui` under [`packages/ui`](../../packages/ui), which every Vinaya web app imports. This app keeps only its own chrome — the top bar (`src/ui/topbar`) and the footer with its marks (`src/ui/footer`) — and its site stylesheet, `src/ui/styles/site.css`, which imports the package's `@vinaya/ui/styles/globals.css` and is the one stylesheet the root layout imports.
 
-The Sanity client, the product, branding and theme queries and the theme's renderer are not in this app: they live in the shared CMS package, `@vinaya/cms` under [`packages/cms`](../../packages/cms), which every Vinaya web app imports. A query that reads only this app's own content, such as the roadmap's (`src/lib/roadmap-milestones.ts`), stays here and builds its client with `createProductClient` from that package.
+The Sanity client, the product, branding and theme queries and the theme's renderer are not in this app: they live in the shared CMS package, `@vinaya/cms` under [`packages/cms`](../../packages/cms), which every Vinaya web app imports. A query that reads only this app's own content stays here and builds its client with `createProductClient` from that package.
 
 <!-- BEGIN:nextjs-agent-rules -->
 

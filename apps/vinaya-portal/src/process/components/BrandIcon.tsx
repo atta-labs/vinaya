@@ -6,6 +6,7 @@ import {
   siCloudflare,
   siDatadog,
   siGithub,
+  siGitlab,
   siGrafana,
   siJira,
   siLanggraph,
@@ -31,6 +32,7 @@ export type Brand =
   | 'asana'
   | 'cloudflare'
   | 'github'
+  | 'gitlab'
   | 'datadog'
   | 'grafana'
 
@@ -47,7 +49,8 @@ const paths: Record<Brand, string> = {
   cloudflare: siCloudflare.path,
   datadog: siDatadog.path,
   grafana: siGrafana.path,
-  github: siGithub.path
+  github: siGithub.path,
+  gitlab: siGitlab.path
 }
 
 /** A brand's simple-icons path (24 × 24), for drawings that paint the mark themselves (the life-cycle scene). */

@@ -17,7 +17,16 @@ export const leadingClasses = {
   tight: 'leading-tight',
   snug: 'leading-snug',
   normal: 'leading-normal',
-  relaxed: 'leading-relaxed'
+  relaxed: 'leading-relaxed',
+  loose: 'leading-loose'
+} as const
+export const trackingClasses = {
+  tighter: 'tracking-tighter',
+  tight: 'tracking-tight',
+  normal: 'tracking-normal',
+  wide: 'tracking-wide',
+  wider: 'tracking-wider',
+  widest: 'tracking-widest'
 } as const
 
 export const weightClasses = {

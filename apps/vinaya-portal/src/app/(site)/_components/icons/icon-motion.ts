@@ -2,7 +2,13 @@
 
 import { useReducedMotion, type TargetAndTransition, type Transition } from 'motion/react'
 
-export type IconProps = { className?: string; still?: boolean }
+import type { IconSize } from './glyph'
+
+/**
+ * Every drawn icon's props. `size` is the one way to size it, from the family's scale (`ICON_SIZE` in `glyph.tsx`);
+ * `className` is for layout and colour only, never a size.
+ */
+export type IconProps = { className?: string; size?: IconSize; still?: boolean }
 
 export function useIconStill(still: boolean) {
   return Boolean(useReducedMotion()) || still
@@ -111,6 +117,23 @@ const moves = {
     animate: { x: [-8, -8, 0, 0, -8] },
     transition: { duration: 3, times: [0, 0.15, 0.45, 0.85, 1], ease: SIGNATURE }
   },
+  // Moves that never pause run at one even speed, so their loop has no seam: a dash travelling its whole path, and
+  // a radar's sweep with the blip it lights as it passes.
+  'mv-travel': { animate: { strokeDashoffset: [1, 0] }, transition: { duration: 3.2, times: [0, 1], ease: 'linear' } },
+  'mv-sweep': { animate: { rotate: [0, 360] }, transition: { duration: 4, times: [0, 1], ease: 'linear' } },
+  'mv-blip': {
+    animate: { opacity: [0.2, 0.2, 1, 0.2, 0.2] },
+    transition: { duration: 4, times: [0, 0.1, 0.15, 0.7, 1], ease: 'easeOut' }
+  },
+  // Two things taking turns in one place without moving: the first fades as the second appears.
+  'mv-fade-out': {
+    animate: { opacity: [1, 1, 0, 0, 1] },
+    transition: { duration: 5, times: [0, 0.38, 0.5, 0.88, 1], ease: 'easeInOut' }
+  },
+  'mv-fade-in': {
+    animate: { opacity: [0, 0, 1, 1, 0] },
+    transition: { duration: 5, times: [0, 0.38, 0.5, 0.88, 1], ease: 'easeInOut' }
+  },
   'mv-blink': { animate: { opacity: [1, 0, 1] }, transition: { duration: 1.1, times: [0, 0.5, 1], ease: stepEnd } },
   'mv-flame': {
     animate: { scaleY: [0.6, 1.15] },
@@ -121,6 +144,77 @@ const moves = {
   'mv-branch': {
     animate: { strokeDashoffset: [1, 1, 0, 0, 1, 1], opacity: [0, 0, 1, 1, 0, 0] },
     transition: { duration: 3.6, times: [0, 0.08, 0.38, 0.84, 0.96, 1], ease: SIGNATURE }
+  },
+  // Retrospecting: shut, the eye's middle line parts to the lids and the iris shows; it looks back and holds.
+  'eye-opening': {
+    animate: {
+      d: [
+        'M2 12L8 12H16L22 12L16 12H8Z',
+        'M2 12L8 12H16L22 12L16 12H8Z',
+        'M2 12L8 7H16L22 12L16 17H8Z',
+        'M2 12L8 7H16L22 12L16 17H8Z',
+        'M2 12L8 12H16L22 12L16 12H8Z',
+        'M2 12L8 12H16L22 12L16 12H8Z'
+      ]
+    },
+    transition: { duration: 5, times: [0, 0.1, 0.26, 0.86, 0.98, 1], ease: SIGNATURE }
+  },
+  'eye-lid-top': {
+    animate: {
+      d: [
+        'M2 12L8 12H16L22 12',
+        'M2 12L8 12H16L22 12',
+        'M2 12L8 7H16L22 12',
+        'M2 12L8 7H16L22 12',
+        'M2 12L8 12H16L22 12',
+        'M2 12L8 12H16L22 12'
+      ]
+    },
+    transition: { duration: 5, times: [0, 0.1, 0.26, 0.86, 0.98, 1], ease: SIGNATURE }
+  },
+  'eye-lid-bottom': {
+    animate: {
+      d: [
+        'M2 12L8 12H16L22 12',
+        'M2 12L8 12H16L22 12',
+        'M2 12L8 17H16L22 12',
+        'M2 12L8 17H16L22 12',
+        'M2 12L8 12H16L22 12',
+        'M2 12L8 12H16L22 12'
+      ]
+    },
+    transition: { duration: 5, times: [0, 0.1, 0.26, 0.86, 0.98, 1], ease: SIGNATURE }
+  },
+  'eye-look': {
+    animate: { x: [0, 0, -2.6, -2.6] },
+    transition: { duration: 5, times: [0, 0.3, 0.46, 1], ease: SIGNATURE }
+  },
+  // Findings: the bulb's neurons fire one after another, the network quiets, a check draws itself.
+  'learn-fire': {
+    animate: { opacity: [0, 1, 0, 0], scale: [0.4, 1.3, 1, 1] },
+    transition: { duration: 4, times: [0, 0.06, 0.16, 1], ease: SIGNATURE }
+  },
+  'learn-net': {
+    animate: { opacity: [1, 1, 0.28, 0.28, 1] },
+    transition: { duration: 4, times: [0, 0.5, 0.6, 0.9, 1], ease: SIGNATURE }
+  },
+  'learn-check': {
+    animate: { strokeDashoffset: [1, 1, 0, 0, 0], opacity: [0, 0, 1, 1, 0] },
+    transition: { duration: 4, times: [0, 0.55, 0.7, 0.92, 1], ease: SIGNATURE }
+  },
+  // Proposals: a neuron of the Brain lights and its fold lights outward from it, then fades.
+  'brain-fire': {
+    animate: { opacity: [0, 1, 1, 1, 0, 0], scale: [0.3, 1.3, 1, 1, 1, 1] },
+    transition: { duration: 3.6, times: [0, 0.06, 0.14, 0.38, 0.52, 1], ease: SIGNATURE }
+  },
+  'brain-trace': {
+    animate: { strokeDashoffset: [1, 1, 0, 0, 0], opacity: [1, 1, 1, 0, 0] },
+    transition: { duration: 3.6, times: [0, 0.05, 0.3, 0.5, 1], ease: SIGNATURE }
+  },
+  // Log SDK: the Log's terminal rises a little out of the toolbox, then goes back in and holds.
+  'sdk-enter': {
+    animate: { y: [-3.6, -3.6, 0, 0, -3.6] },
+    transition: { duration: 3.6, times: [0, 0.12, 0.48, 0.84, 1], ease: SIGNATURE }
   },
   'mv-branch-head': {
     animate: { opacity: [0, 0, 1, 1, 0, 0], scale: [0.2, 0.2, 1, 1, 0.2, 0.2] },
@@ -161,9 +255,14 @@ const moves = {
     transition: { duration: 1.8, times: [0, 1], ease: SIGNATURE, repeatType: 'reverse' }
   },
   'mv-step': { animate: { y: [0, 4, 8, 0] }, transition: { duration: 3.6, times: [0, 0.33, 0.66, 1], ease: stepEnd } },
-  'mv-snap': {
-    animate: { y: [6, 6, 0, 0, 0], opacity: [0, 0, 1, 1, 0] },
-    transition: { duration: 3, times: [0, 0.15, 0.45, 0.85, 1], ease: SIGNATURE }
+  /* How it is built: two parts sit on a diagonal; the third locks into one corner, then the fourth into the opposite. */
+  'parts-corner': {
+    animate: { x: [3, 3, 0, 0, 0], y: [-5.2, -5.2, 0, 0, 0], opacity: [0, 0, 1, 1, 0] },
+    transition: { duration: 4, times: [0, 0.1, 0.3, 0.85, 1], ease: SIGNATURE }
+  },
+  'parts-corner-last': {
+    animate: { x: [-3, -3, 0, 0, 0], y: [5.2, 5.2, 0, 0, 0], opacity: [0, 0, 1, 1, 0] },
+    transition: { duration: 4, times: [0, 0.35, 0.55, 0.85, 1], ease: SIGNATURE }
   },
   fsig: {
     animate: { opacity: [0, 1, 1, 0, 0] },
@@ -204,5 +303,34 @@ export function iconMotion(name: keyof typeof moves, still: boolean, delay = 0, 
       delay,
       repeat: Number.POSITIVE_INFINITY
     }
+  }
+}
+
+/**
+ * Two or three things taking turns in one place, side to side: each holds, slides out to the left as it fades, and
+ * the next arrives from the right; after the last, the first comes back the same way. `index` is the thing's turn,
+ * `count` how many take turns, `distance` how far it slides, in the drawing's own units.
+ */
+export function swapMotion(index: number, count: number, still: boolean, distance = 5) {
+  const hold = 2
+  const change = 0.6
+  const duration = count * (hold + change)
+  const t = change / duration
+  const start = index / count
+  const end = (index + 1) / count
+  const frames =
+    index === 0
+      ? { times: [0, end - t, end, 1 - t, 1], opacity: [1, 1, 0, 0, 1], x: [0, 0, -distance, distance, 0] }
+      : index === count - 1
+        ? { times: [0, start - t, start, 1 - t, 1], opacity: [0, 0, 1, 1, 0], x: [distance, distance, 0, 0, -distance] }
+        : {
+            times: [0, start - t, start, end - t, end, 1],
+            opacity: [0, 0, 1, 1, 0, 0],
+            x: [distance, distance, 0, 0, -distance, -distance]
+          }
+  return {
+    initial: still ? (false as const) : { opacity: frames.opacity[0], x: frames.x[0] },
+    animate: still ? undefined : { opacity: frames.opacity, x: frames.x },
+    transition: { duration, times: frames.times, ease: 'easeInOut' as const, repeat: Number.POSITIVE_INFINITY }
   }
 }

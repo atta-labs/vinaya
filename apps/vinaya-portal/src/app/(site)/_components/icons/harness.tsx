@@ -4,10 +4,10 @@ import { motion } from 'motion/react'
 import { Glyph, LINE, MARK, DOT } from './glyph'
 import { iconMotion, useIconStill, type IconProps } from './icon-motion'
 
-export function VinayaHarnessIcon({ className, still = false }: IconProps) {
+export function VinayaHarnessIcon({ className, size, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph className={className} viewBox='5.559 5.559 44.882 44.882'>
+    <Glyph size={size} className={className} viewBox='5.559 5.559 44.882 44.882'>
       <path {...LINE} d='M28 28L11 11' />
       <path {...LINE} d='M28 28L45 11' />
       <path {...LINE} d='M28 28L11 45' />
@@ -77,10 +77,10 @@ export function VinayaHarnessIcon({ className, still = false }: IconProps) {
   )
 }
 
-export function GetStartedIcon({ className, still = false }: IconProps) {
+export function GetStartedIcon({ className, size, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph className={className} viewBox='4.072 2.071 15.856 20.464'>
+    <Glyph size={size} className={className} viewBox='4.072 2.071 15.856 20.464'>
       <path
         {...LINE}
         d='M12 2.5C16 5 17.5 9 17 14L14.5 16.5H9.5L7 14C6.5 9 8 5 12 2.5ZM7 14L4.5 16.5V19L8.5 17.5M17 14L19.5 16.5V19L15.5 17.5'
@@ -102,10 +102,10 @@ export function GetStartedIcon({ className, still = false }: IconProps) {
   )
 }
 
-export function FeaturesIcon({ className, still = false }: IconProps) {
+export function FeaturesIcon({ className, size, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph className={className} viewBox='1.208 0 21.584 21.900'>
+    <Glyph size={size} className={className} viewBox='1.208 0 21.584 21.900'>
       <path {...LINE} d='M6.80 0.40 L12.00 3.40 L12.00 9.40 L6.80 12.40 L1.60 9.40 L1.60 3.40Z' />
       <path {...LINE} d='M17.19 0.40 L22.39 3.40 L22.39 9.40 L17.19 12.40 L12.00 9.40 L12.00 3.40Z' />
       <path {...MARK} d='M12.00 9.40 L17.19 12.40 L17.19 18.40 L12.00 21.40 L6.80 18.40 L6.80 12.40Z' />
@@ -399,10 +399,10 @@ export function FeaturesIcon({ className, still = false }: IconProps) {
   )
 }
 
-export function DevProcessIcon({ className, still = false }: IconProps) {
+export function DevProcessIcon({ className, size, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph className={className} viewBox='4.666 1.371 14.412 21.258'>
+    <Glyph size={size} className={className} viewBox='4.666 1.371 14.412 21.258'>
       <path {...LINE} d='M7 6.2V17.8' />
       <g>
         <motion.path
@@ -435,10 +435,10 @@ export function DevProcessIcon({ className, still = false }: IconProps) {
   )
 }
 
-export function CliIcon({ className, still = false }: IconProps) {
+export function CliIcon({ className, size, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph className={className} viewBox='2.071 3.571 19.857 16.857'>
+    <Glyph size={size} className={className} viewBox='2.071 3.571 19.857 16.857'>
       <path {...LINE} d='M2.5 4H21.5V20H2.5ZM2.5 8.4H21.5' />
       <path {...DOT} d='M5.60 5.05 L6.59 5.62 L6.59 6.77 L5.60 7.35 L4.60 6.77 L4.60 5.62Z' />
       <path {...LINE} d='M8.90 5.05 L9.89 5.62 L9.89 6.77 L8.90 7.35 L7.90 6.77 L7.90 5.62Z' />

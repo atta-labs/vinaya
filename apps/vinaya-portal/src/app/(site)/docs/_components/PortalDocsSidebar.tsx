@@ -1,6 +1,5 @@
 'use client'
 
-import { ArrowRight } from 'lucide-react'
 import { usePathname } from 'next/navigation'
 import {
   SidebarContent,
@@ -11,9 +10,10 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   NextLink,
+  Text,
   cn
 } from '@vinaya/ui'
-import { iconForName, SMALL_ICON } from '../../_components/icons'
+import { iconForName } from '../../_components/icons'
 import { DOCS_NAV, type DocsPage, groupForPath } from '../_lib/portal-docs'
 
 /** One sidebar entry; a page's children show while you are in that section. */
@@ -21,9 +21,7 @@ function PageItem({ page, pathname }: { page: DocsPage; pathname: string }) {
   const isActive = pathname === page.href
   const inSection = isActive || (page.children ?? []).some((c) => c.href === pathname)
   return (
-    // `ml-7.5` (the heading icon's width plus its gap) starts the link, and its hover and active fill, where the
-    // section title's text starts, rather than under the heading's icon.
-    <SidebarMenuItem className='ml-7.5'>
+    <SidebarMenuItem>
       <SidebarMenuButton
         size='sm'
         isActive={isActive}
@@ -67,49 +65,51 @@ function PageItem({ page, pathname }: { page: DocsPage; pathname: string }) {
   )
 }
 
-/** Each docs set's badge at the top of its sidebar: the icon its title names, and what it is. */
-const HEAD_LINE: Record<string, string> = {
-  start: 'Works with any process',
-  process: 'The default process'
-}
-
-/**
- * One docs set at a time: The Vinaya harness and The Vinaya process each have
- * their own sidebar. The other sets are links at the foot, never tabs.
- */
 export function PortalDocsSidebar() {
   const pathname = usePathname() ?? ''
   const active = groupForPath(pathname)
-  const others = DOCS_NAV.filter((g) => g.id !== active?.id)
   return (
-    <SidebarContent role='navigation' aria-label='Docs' className='gap-0 overflow-y-auto px-2 py-4'>
+    <SidebarContent role='navigation' aria-label='Docs' className='gap-0 overflow-y-auto py-4 pr-2 pl-5'>
       {active && (
         <NextLink
           variant='unstyled'
           href={active.href}
           className='mx-2 mb-3 flex items-center gap-3 rounded-lg border border-sidebar-border bg-sidebar-accent/40 p-2.5 transition-colors hover:bg-sidebar-accent'
         >
-          <span className='flex size-9 shrink-0 items-center justify-center rounded-md border border-sidebar-border bg-background text-sidebar-foreground'>
+          <span className='flex size-6 shrink-0 items-center justify-center rounded-md border border-sidebar-border bg-background text-sidebar-foreground'>
             {(() => {
               const Icon = iconForName(active.title)
-              return Icon ? <Icon className={SMALL_ICON} still /> : null
+              return Icon ? <Icon size='sidebar' still /> : null
             })()}
           </span>
           <span className='flex min-w-0 flex-col'>
-            <span className='font-sans text-sm font-medium tracking-tight text-sidebar-foreground'>{active.title}</span>
-            <span className='truncate font-sans text-xs text-sidebar-foreground/60'>{HEAD_LINE[active.id]}</span>
+            <Text
+              tracking='tight'
+              as='span'
+              size='sm'
+              weight='medium'
+              family='sans'
+              className='text-sidebar-foreground'
+            >
+              {active.title}
+            </Text>
+            <Text as='span' size='xs' family='sans' className='truncate text-sidebar-foreground/60'>
+              {active.line}
+            </Text>
           </span>
         </NextLink>
       )}
       {active?.sections.map((section) => (
         <SidebarGroup key={section.title} className='py-3'>
-          <SidebarGroupLabel className='h-auto gap-2.5 px-2.5 pb-2 font-sans text-sm font-medium text-sidebar-foreground [&>svg]:size-5'>
+          <SidebarGroupLabel className='h-auto gap-2 px-2.5 pb-2 text-sidebar-foreground'>
             {/* Every section uses the same custom family as its subject page. */}
             {(() => {
               const Icon = iconForName(section.title)
-              return Icon ? <Icon className={SMALL_ICON} still /> : null
+              return Icon ? <Icon size='sidebar' still /> : null
             })()}
-            {section.title}
+            <Text as='span' size='sm' weight='medium' family='sans'>
+              {section.title}
+            </Text>
           </SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu className='gap-1'>
@@ -120,20 +120,48 @@ export function PortalDocsSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
       ))}
-      <div className='mx-2 mt-4 flex flex-col gap-1 border-t border-sidebar-border pt-4'>
-        <span className='px-1 pb-1 font-sans text-xs text-sidebar-foreground/60'>Other docs</span>
-        {others.map((g) => (
-          <NextLink
-            key={g.id}
-            variant='unstyled'
-            href={g.href}
-            className='flex items-center justify-between gap-1 rounded-md px-1 py-1.5 font-sans text-sm text-sidebar-foreground/75 transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground'
-          >
-            {g.title}
-            <ArrowRight className='size-3.5' aria-hidden />
-          </NextLink>
-        ))}
-      </div>
+      {/* The sidebar's last section: every docs set, as the Docs menu names them, the one being read marked. It sits
+          at the foot when the set above is short, and after it, in the same scroll, when the set is long. */}
+      <SidebarGroup className='mt-auto border-t border-sidebar-border pt-4 pb-1'>
+        <SidebarGroupLabel className='h-auto gap-2 px-2.5 pb-2 text-sidebar-foreground'>
+          {(() => {
+            const Icon = iconForName('Docs')
+            return Icon ? <Icon size='sidebar' still /> : null
+          })()}
+          <Text as='span' size='sm' weight='medium' family='sans'>
+            Docs
+          </Text>
+        </SidebarGroupLabel>
+        <SidebarGroupContent>
+          <SidebarMenu className='gap-0.5'>
+            {DOCS_NAV.map((group) => {
+              const name = group.id === 'start' ? 'Get started' : group.title
+              const Icon = iconForName(name)
+              const current = group === active
+              return (
+                <SidebarMenuItem key={group.id}>
+                  <SidebarMenuButton
+                    size='sm'
+                    isActive={current}
+                    render={<NextLink variant='unstyled' href={group.href} />}
+                    className={cn(
+                      'h-auto min-h-8 gap-2 rounded-md px-2.5 py-1.5',
+                      current
+                        ? 'text-sidebar-foreground data-[active]:bg-sidebar-accent/60'
+                        : 'text-sidebar-foreground/65 hover:text-sidebar-foreground'
+                    )}
+                  >
+                    {Icon ? <Icon size='sidebar' still /> : null}
+                    <Text as='span' size='sm' family='sans' weight={current ? 'medium' : 'normal'}>
+                      {name}
+                    </Text>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )
+            })}
+          </SidebarMenu>
+        </SidebarGroupContent>
+      </SidebarGroup>
     </SidebarContent>
   )
 }

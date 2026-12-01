@@ -1,16 +1,6 @@
 /**
- * The docs follow the product's structure in Linear, split into two sets, each
- * with its own sidebar and entry page: The Vinaya harness (what Vinaya is,
- * install and remove, the five features, the Dev Process contract that runs
- * across them, and every command you run) and The Vinaya process (the default
- * Dev Process implementation, with an Integration section for how it
- * fulfils that contract).
- * Every Linear initiative has one page here with Linear's name; pages Linear
- * does not have are reader pages (getting started, references, how-tos). See
- * `design/docs-structure.md`.
- *
- * Only what a person runs is documented. Commands the Operator and the agents
- * call (task run, pr create, review post and the rest) are not listed.
+ * Public docs follow the Linear initiatives and portal menu. The existing
+ * addresses remain stable for links, search and bookmarks.
  */
 
 /** A docs page. `source` names the Markdown file in `src/content/docs-tree/` that renders it; a page without one is hand-written. */
@@ -19,7 +9,7 @@ export type DocsPage = { title: string; href: string; line: string; source?: str
 type DocsSection = { title: string; pages: DocsPage[] }
 /** One docs set, with its own sidebar and its entry page at `href`. `prefixes` are other paths it owns. */
 export type DocsGroup = {
-  id: 'start' | 'process'
+  id: 'start' | 'process' | 'brain' | 'log' | 'configuration' | 'reference'
   title: string
   href: string
   prefixes?: string[]
@@ -45,164 +35,30 @@ const I = `${P}/integration`
 export const DOCS_NAV: DocsGroup[] = [
   {
     id: 'start',
-    title: 'The Vinaya harness',
+    title: 'Docs',
     href: S,
-    prefixes: [F, D],
-    line: 'What Vinaya is, the five features, the Dev Process that runs across them, and every command you run',
+    line: 'Harness setup, Log-only setup and Quickstart',
     sections: [
       {
         title: 'Start',
         pages: [
-          { title: 'Overview', href: S, line: 'What Vinaya is, and the two docs', source: 'start-overview.md' },
-          md(S, 'get-started', 'Get started', 'Install, upgrade, check, remove', '1.1.0-get-started.md')
-        ]
-      },
-      {
-        title: 'Features',
-        pages: [
-          {
-            title: 'About features',
-            href: F,
-            line: 'What a feature is, and the five',
-            source: '1.1-features.md'
-          },
-          {
-            title: 'Log',
-            href: `${F}/log`,
-            line: 'Every governed act, delivered live',
-            source: '1.1.1-log.md',
-            children: [
-              md(
-                `${F}/log`,
-                'event-contract',
-                'Event contract',
-                'Families, header, schema versions',
-                '1.1.1.1-event-contract.md'
-              ),
-              md(`${F}/log`, 'delivery', 'Delivery', 'Folder or server, live, never the forge', '1.1.1.2-delivery.md'),
-              md(
-                `${F}/log`,
-                'custom-events',
-                'Custom events',
-                "A team's own declared events",
-                '1.1.1.3-custom-events.md'
-              ),
-              md(
-                `${F}/log`,
-                'redaction-and-trust',
-                'Redaction and trust',
-                'Secrets, provenance, trusted destination',
-                '1.1.1.5-redaction-and-trust.md'
-              )
-            ]
-          },
-          {
-            title: 'Telemetry',
-            href: `${F}/telemetry`,
-            line: 'The record, counted: cost, time, review strictness',
-            source: 'telemetry.md'
-          },
-          {
-            title: 'Studio',
-            href: `${F}/studio`,
-            line: 'The readers of the record',
-            source: '1.1.2-studio.md',
-            children: [
-              md(
-                `${F}/studio`,
-                'mission-control',
-                'Mission Control',
-                'The live view of work in flight',
-                '1.1.2.1-mission-control.md'
-              ),
-              md(
-                `${F}/studio`,
-                'dashboard-and-statistics',
-                'Dashboard and statistics',
-                'Planned work and measures',
-                '1.1.2.2-dashboard-and-statistics.md'
-              ),
-              md(
-                `${F}/studio`,
-                'many-repositories',
-                'Many repositories',
-                'One Studio across repositories',
-                '1.1.2.3-many-repositories.md'
-              )
-            ]
-          },
-          {
-            title: 'Self-improvement',
-            href: `${F}/self-improvement`,
-            line: 'The Log turns runs into proposals; the Principal approves',
-            source: '1.1.4-self-improvement.md'
-          },
-          {
-            title: 'Configuration',
-            href: `${F}/configuration`,
-            line: 'The harness keys of vinaya.config.json',
-            source: '1.1.5-configuration.md',
-            children: [
-              md(
-                `${F}/configuration`,
-                'the-file-and-its-keys',
-                'The file and its keys',
-                'Every key, its owner and default',
-                '1.1.5.1-the-file-and-its-keys.md'
-              ),
-              md(`${F}/configuration`, 'trust', 'Trust', 'What is read from the default branch', '1.1.5.2-trust.md'),
-              md(
-                `${F}/configuration`,
-                'setup-commands',
-                'Setup commands',
-                'init, doctor, upgrade, eject',
-                '1.1.5.3-setup-commands.md'
-              )
-            ]
-          }
-        ]
-      },
-      {
-        title: 'Dev Process',
-        pages: [
           {
             title: 'Overview',
-            href: `${D}/overview`,
-            line: 'The contract that runs across the features',
-            source: '1.1.3-dev-process.md'
+            href: S,
+            line: 'Documentation for Vinaya Harness and Vinaya Brain',
+            source: 'start-overview.md'
           },
-          md(
-            D,
-            'process-contract',
-            'Process contract',
-            'What every process must define, including the generic gates',
-            '1.1.3.1-process-contract.md'
-          ),
-          md(D, 'adapters', 'Adapters', 'Runtime, tracker, code host, Log destination', '1.1.3.2-adapters.md'),
-          md(D, 'loader', 'Loader', 'Install, pin, upgrade, resume', '1.1.3.3-loader.md'),
-          md(D, 'conformance', 'Conformance', 'Proving a different process runs unchanged', '1.1.3.4-conformance.md'),
-          md(D, 'logging', 'Logging', 'What a process supplies so the Log records its runs', 'dev-process-logging.md')
-        ]
-      },
-      {
-        title: 'CLI',
-        pages: [
-          {
-            title: 'Harness commands',
-            href: C,
-            line: 'Install, gates, the Log, Studio and rulings, help',
-            source: '1.1.6-cli.md'
-          },
-          md(C, 'vinaya-process', 'Vinaya process commands', 'The three agent commands', 'cli-vinaya-process.md')
+          md(S, 'get-started', 'Harness setup', 'Install, upgrade, check, remove', '1.1.0-get-started.md'),
+          md(S, 'log-only', 'Log-only setup', 'Use the Log from your own workflow', 'log-only-setup.md')
         ]
       }
     ]
   },
   {
     id: 'process',
-    title: 'The Vinaya process',
+    title: 'Vinaya Harness',
     href: P,
-    line: 'The default Dev Process: its integration, stages, gates, roles and guides',
+    line: 'Ways of work, stages, agents and gates',
     sections: [
       {
         title: 'Start',
@@ -216,23 +72,40 @@ export const DOCS_NAV: DocsGroup[] = [
         ]
       },
       {
-        title: 'Integration',
+        title: 'Ways of work',
         pages: [
           md(
-            I,
-            'process-contract',
-            'Process contract',
-            'The six elements, identities, declarations',
-            'integration-process-contract.md'
+            `${P}/guides`,
+            'from-a-goal',
+            'Complex work',
+            'Complex work: a milestone, tranches, many tasks',
+            'guide-from-a-goal.md'
           ),
-          md(I, 'adapters', 'Adapters', 'GitHub, claude or codex, the Log destination', 'integration-adapters.md'),
-          md(I, 'loader', 'Loader', 'Package, selection, pinning', 'integration-loader.md'),
-          md(I, 'conformance', 'Conformance', 'When Vinaya conforms', 'integration-conformance.md'),
-          md(I, 'logging', 'Logging', 'Event types mapped to the generic families', 'integration-logging.md')
+          md(
+            `${P}/guides`,
+            'from-a-tranche',
+            'Medium work',
+            'Medium work: one feature, several tasks',
+            'guide-from-a-tranche.md'
+          ),
+          md(
+            `${P}/guides`,
+            'from-one-issue',
+            'Simple task',
+            'A single fix as a backlog Issue',
+            'guide-from-one-issue.md'
+          ),
+          md(
+            `${P}/guides`,
+            'hot-issue',
+            'Hot issue (planned)',
+            'Hot mode: you and one agent, live',
+            'guide-hot-issue.md'
+          )
         ]
       },
       {
-        title: 'Parts',
+        title: 'Life cycle',
         pages: [
           {
             title: 'Thinking',
@@ -312,7 +185,33 @@ export const DOCS_NAV: DocsGroup[] = [
               ),
               md(`${P}/retrospecting`, 'ring2-audits', 'Ring 2 audits', 'Drift after merge', '1.2.3.3-ring2-audits.md')
             ]
-          },
+          }
+        ]
+      },
+      {
+        title: 'Agents',
+        pages: [
+          { title: 'Roles', href: `${P}/roles`, line: 'Who does what, and the hand-offs', source: '1.2.5-roles.md' },
+          {
+            title: 'Working with it',
+            href: `${P}/working-with-it`,
+            line: 'The three commands, rulings, Studio',
+            source: '1.2.6-working-with-it.md'
+          }
+        ]
+      },
+      {
+        title: 'Capabilities',
+        pages: [
+          md(
+            P,
+            'sandboxed-agents',
+            'Sandboxed agents',
+            'Separate worktrees and agent permissions',
+            'sandboxed-agents.md'
+          ),
+          md(P, 'tracker', 'Tracker', 'GitHub Issues and Milestones', 'tracker.md'),
+          md(P, 'forge', 'Forge', 'Branches, pull requests, checks and merge', 'forge.md'),
           {
             title: 'Gates',
             href: `${P}/gates`,
@@ -357,50 +256,208 @@ export const DOCS_NAV: DocsGroup[] = [
             ]
           }
         ]
-      },
+      }
+    ]
+  },
+  {
+    id: 'brain',
+    title: 'Vinaya Brain',
+    href: `${F}/brain`,
+    line: 'See, measure, learn and improve',
+    sections: [
       {
-        title: 'Using it',
+        title: 'Vinaya Brain',
         pages: [
-          { title: 'Roles', href: `${P}/roles`, line: 'Who does what, and the hand-offs', source: '1.2.5-roles.md' },
           {
-            title: 'Working with it',
-            href: `${P}/working-with-it`,
-            line: 'The three commands, rulings, Studio',
-            source: '1.2.6-working-with-it.md'
+            title: 'Overview',
+            href: `${F}/brain`,
+            line: 'What the Brain shows, measures, finds and proposes',
+            source: 'brain-overview.md'
+          },
+          {
+            title: 'Telemetry',
+            href: `${F}/telemetry`,
+            line: 'The record, counted: cost, time, review strictness',
+            source: 'telemetry.md'
+          },
+          {
+            title: 'Studio',
+            href: `${F}/studio`,
+            line: 'The readers of the record',
+            source: '1.1.2-studio.md',
+            children: [
+              md(
+                `${F}/studio`,
+                'mission-control',
+                'Mission Control',
+                'The live view of work in flight',
+                '1.1.2.1-mission-control.md'
+              ),
+              md(
+                `${F}/studio`,
+                'dashboard-and-statistics',
+                'Statistics',
+                'Planned work and measures',
+                '1.1.2.2-dashboard-and-statistics.md'
+              ),
+              md(
+                `${F}/studio`,
+                'many-repositories',
+                'Many repositories',
+                'One Studio across repositories',
+                '1.1.2.3-many-repositories.md'
+              )
+            ]
+          },
+          md(F, 'studio/findings', 'Findings', 'Investigate recurring patterns in the Log', 'brain-findings.md'),
+          {
+            title: 'Proposals',
+            href: `${F}/proposals`,
+            line: 'The Log turns runs into proposals; the Principal approves',
+            source: '1.1.4-self-improvement.md'
           }
         ]
-      },
+      }
+    ]
+  },
+  {
+    id: 'log',
+    title: 'Log',
+    href: `${F}/log`,
+    line: 'The record of each run',
+    sections: [
       {
         title: 'Guides',
         pages: [
+          {
+            title: 'Overview',
+            href: `${F}/log`,
+            line: 'Every governed act, delivered live',
+            source: '1.1.1-log.md'
+          },
+          md(`${F}/log`, 'narration', 'Narration', 'Read a task log in plain language', 'log-narration.md'),
+          md(`${F}/log`, 'delivery', 'Delivery', 'Deliver events to a folder or server', '1.1.1.2-delivery.md'),
+          md(`${F}/log`, 'sdk', 'Log SDK', 'Your own loop reports to the Log', '1.1.1.6-log-sdk.md')
+        ]
+      },
+      {
+        title: 'Reference',
+        pages: [
           md(
-            `${P}/guides`,
-            'from-a-goal',
-            'Deploy complex work',
-            'Complex work: a milestone, tranches, many tasks',
-            'guide-from-a-goal.md'
+            `${F}/log`,
+            'event-contract',
+            'Event contract',
+            'Families, header, schema versions',
+            '1.1.1.1-event-contract.md'
           ),
+          md(`${F}/log`, 'custom-events', 'Custom events', 'Declare your own events', '1.1.1.3-custom-events.md'),
           md(
-            `${P}/guides`,
-            'from-a-tranche',
-            'Deploy medium work',
-            'Medium work: one feature, several tasks',
-            'guide-from-a-tranche.md'
-          ),
-          md(
-            `${P}/guides`,
-            'from-one-issue',
-            'Deploy backlog issues',
-            'A single fix as a backlog Issue',
-            'guide-from-one-issue.md'
-          ),
-          md(
-            `${P}/guides`,
-            'hot-issue',
-            'Deploy hot issue now',
-            'Hot mode: you and one agent, live',
-            'guide-hot-issue.md'
+            `${F}/log`,
+            'redaction-and-trust',
+            'Redaction and trust',
+            'Secrets and provenance',
+            '1.1.1.5-redaction-and-trust.md'
           )
+        ]
+      }
+    ]
+  },
+  {
+    id: 'configuration',
+    title: 'Configuration',
+    href: `${F}/configuration`,
+    line: 'Settings and trust',
+    sections: [
+      {
+        title: 'Configuration',
+        pages: [
+          {
+            title: 'Configuration',
+            href: `${F}/configuration`,
+            line: 'The harness keys of vinaya.config.json',
+            source: '1.1.5-configuration.md',
+            children: [
+              md(
+                `${F}/configuration`,
+                'the-file-and-its-keys',
+                'The file and its keys',
+                'Every key, its owner and default',
+                '1.1.5.1-the-file-and-its-keys.md'
+              ),
+              md(`${F}/configuration`, 'trust', 'Trust', 'What is read from the default branch', '1.1.5.2-trust.md'),
+              md(
+                `${F}/configuration`,
+                'setup-commands',
+                'Setup commands',
+                'init, doctor, upgrade, eject',
+                '1.1.5.3-setup-commands.md'
+              )
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    id: 'reference',
+    title: 'Reference',
+    href: '/docs/reference/overview',
+    line: 'CLI, Dev Process, integrations and checks',
+    sections: [
+      {
+        title: 'Start',
+        pages: [
+          md('/docs/reference', 'overview', 'Reference', 'Find commands, contracts and checks', 'reference-overview.md')
+        ]
+      },
+      {
+        title: 'Under the hood',
+        pages: [
+          {
+            title: 'Dev Process',
+            href: `${D}/overview`,
+            line: 'The contract between the harness and a workflow',
+            source: '1.1.3-dev-process.md'
+          },
+          md(
+            D,
+            'process-contract',
+            'Process contract',
+            'What every process must define, including the generic gates',
+            '1.1.3.1-process-contract.md'
+          ),
+          md(D, 'adapters', 'Adapters', 'Runtime, tracker, code host, Log destination', '1.1.3.2-adapters.md'),
+          md(D, 'loader', 'Loader', 'Install, pin, upgrade, resume', '1.1.3.3-loader.md'),
+          md(D, 'conformance', 'Conformance', 'Proving a different process runs unchanged', '1.1.3.4-conformance.md'),
+          md(D, 'logging', 'Logging', 'What a process supplies so the Log records its runs', 'dev-process-logging.md')
+        ]
+      },
+      {
+        title: 'CLI',
+        pages: [
+          {
+            title: 'Harness commands',
+            href: C,
+            line: 'Install, gates, the Log, Studio and rulings, help',
+            source: '1.1.6-cli.md'
+          },
+          md(C, 'vinaya-process', 'Vinaya process commands', 'The three agent commands', 'cli-vinaya-process.md')
+        ]
+      },
+      {
+        title: 'Integration',
+        pages: [
+          md(
+            I,
+            'process-contract',
+            'Process contract',
+            'The six elements, identities, declarations',
+            'integration-process-contract.md'
+          ),
+          md(I, 'adapters', 'Adapters', 'GitHub, claude or codex, the Log destination', 'integration-adapters.md'),
+          md(I, 'loader', 'Loader', 'Package, selection, pinning', 'integration-loader.md'),
+          md(I, 'conformance', 'Conformance', 'When Vinaya conforms', 'integration-conformance.md'),
+          md(I, 'logging', 'Logging', 'Event types mapped to the generic families', 'integration-logging.md')
         ]
       },
       {
@@ -429,15 +486,6 @@ export const DOCS_NAV: DocsGroup[] = [
       }
     ]
   }
-]
-
-/** The harness commands, in the order a team meets them. */
-export const HARNESS_COMMANDS: string[][] = [
-  ['quickstart', 'init', 'upgrade', 'doctor', 'eject'],
-  ['check', 'new check', 'new noop-check', 'waiver'],
-  ['log selftest', 'log send', 'sync'],
-  ['studio', 'pr rule'],
-  ['demo break', 'help', 'version']
 ]
 
 /** Top-level config keys by half; nested keys follow their parent. Removed keys are not shown. */
@@ -474,6 +522,7 @@ export const DOCS_PAGES: (DocsPage & { group: DocsGroup; section: string; parent
 
 /** The docs set a path belongs to; any other path shows Start. */
 export const groupForPath = (path: string) =>
+  DOCS_PAGES.find((page) => page.href === path)?.group ??
   DOCS_NAV.find((g) => [g.href, ...(g.prefixes ?? [])].some((p) => path === p || path.startsWith(`${p}/`))) ??
   DOCS_NAV[0]
 

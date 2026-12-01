@@ -15,5 +15,6 @@
  * which page is landing.
  */
 export function isLandingRoute(pathname: string): boolean {
-  return pathname === '/' || pathname === '/index'
+  // `/test` and `/test1` are hero experiments (`(site)/test/page.tsx`, `(site)/test1/page.tsx`): they open like the landing page
+  return pathname === '/' || pathname === '/index' || pathname === '/test' || pathname === '/test1'
 }

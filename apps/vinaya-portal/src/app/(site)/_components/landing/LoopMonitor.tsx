@@ -82,11 +82,11 @@ const FRESH = 'ring-2 ring-current ring-offset-2 ring-offset-background'
 
 // The role's own agent mark, no circle: the mark itself takes the cell's state colour, its accent detail included,
 // and moves while that role is running.
-const ROLE_MARK = 'size-full [&_.stroke-ring]:stroke-current [&_.fill-ring]:fill-current'
+const ROLE_MARK = '[&_.stroke-ring]:stroke-current [&_.fill-ring]:fill-current'
 const ROLE_ELEMENT = { dev: 'developer', code: 'reviewer', sec: 'security-reviewer' } as const
 function RoleMark({ role, state }: { role: Role; state: CellState }) {
   const Icon = ELEMENT_ICONS[ROLE_ELEMENT[role]]
-  return <Icon className={ROLE_MARK} still={state !== 'run'} />
+  return <Icon size='fill' className={ROLE_MARK} still={state !== 'run'} />
 }
 
 // Wide: name, round 1 and round 2 in fixed tracks so the rounds sit right beside the name, then a flexible gap
@@ -262,13 +262,15 @@ export function LoopMonitor({ k, loop = DEFAULT_LOOP, maxRows = 7 }: { k: number
           <TaskRow key={task.tag} task={task} taskIndex={taskIndex} rounds={rounds[taskIndex] ?? []} last={last} />
         ))}
       </div>
-      <div ref={terminalBox} className='min-h-0 flex-1'>
+      {/* the log shows whole lines only, so some height is left over: it sits against the bottom edge, and what is
+          left over goes between the tasks and the log */}
+      <div ref={terminalBox} className='flex min-h-0 flex-1 flex-col justify-end'>
         <Terminal
           header={
             <>
               <span className={cn('truncate', done && 'text-success')}>{status}</span>
               <span className='hidden shrink-0 whitespace-nowrap text-muted-foreground @[34rem]:inline'>
-                vinaya log --follow
+                vinaya task status --issue 418 --follow
               </span>
             </>
           }

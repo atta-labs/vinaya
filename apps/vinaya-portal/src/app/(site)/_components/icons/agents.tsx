@@ -60,6 +60,7 @@ export type AgentRole =
   | 'operator'
   | 'archivist'
   | 'tranche-archivist'
+  | 'improver'
 
 export function AgentSign({
   role,
@@ -218,6 +219,30 @@ export function AgentSign({
           </g>
         </GlyphStrokes>
       )
+    case 'improver':
+      return (
+        <GlyphStrokes longerSide={53.926}>
+          <g data-role-sign transform='translate(28 33) scale(0.80769) translate(-28 -28)'>
+            {/* Self-improvement's infinity: the accent travels it at one even speed; still, it rests on one loop. */}
+            <path
+              {...LINE}
+              d='M28 29L32.58 24.43A6.47 6.47 0 1 1 32.58 33.58L23.43 24.43A6.47 6.47 0 1 0 23.43 33.58L28 29'
+            />
+            <motion.path
+              key={paused ? 'still-19' : 'moving-19'}
+              {...(monochrome ? LINE : MARK)}
+              pathLength='1'
+              d={
+                paused
+                  ? 'M32.58 24.43A6.47 6.47 0 1 1 32.58 33.58'
+                  : 'M28 29L32.58 24.43A6.47 6.47 0 1 1 32.58 33.58L23.43 24.43A6.47 6.47 0 1 0 23.43 33.58L28 29'
+              }
+              {...iconMotion('mv-travel', paused)}
+              strokeDasharray={paused ? undefined : '0.22 0.78'}
+            />
+          </g>
+        </GlyphStrokes>
+      )
     case 'tranche-archivist':
       return (
         <GlyphStrokes longerSide={53.926}>
@@ -241,92 +266,102 @@ export function AgentSign({
   }
 }
 
-export function AgentIcon({ className, still = false }: IconProps) {
+export function AgentIcon({ className, size, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph className={className} viewBox='1.037 1.037 53.926 53.926'>
+    <Glyph size={size} className={className} viewBox='1.037 1.037 53.926 53.926'>
       <AgentFrame paused={paused} />
       <path {...MARK} d='M19.12 31.35V34.65M23.56 28.93V37.07M28.00 23.31V42.69M32.44 28.93V37.07M36.88 31.35V34.65' />
     </Glyph>
   )
 }
 
-export function ArchitectIcon({ className, still = false }: IconProps) {
+export function ArchitectIcon({ className, size, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph className={className} viewBox='1.037 1.037 53.926 53.926'>
+    <Glyph size={size} className={className} viewBox='1.037 1.037 53.926 53.926'>
       <AgentFrame paused={paused} />
       <AgentSign role='architect' paused={paused} />
     </Glyph>
   )
 }
 
-export function PlannerIcon({ className, still = false }: IconProps) {
+export function PlannerIcon({ className, size, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph className={className} viewBox='1.037 1.037 53.926 53.926'>
+    <Glyph size={size} className={className} viewBox='1.037 1.037 53.926 53.926'>
       <AgentFrame paused={paused} />
       <AgentSign role='planner' paused={paused} />
     </Glyph>
   )
 }
 
-export function DeveloperIcon({ className, still = false }: IconProps) {
+export function DeveloperIcon({ className, size, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph className={className} viewBox='1.037 1.037 53.926 53.926'>
+    <Glyph size={size} className={className} viewBox='1.037 1.037 53.926 53.926'>
       <AgentFrame paused={paused} />
       <AgentSign role='developer' paused={paused} />
     </Glyph>
   )
 }
 
-export function ReviewerIcon({ className, still = false }: IconProps) {
+export function ReviewerIcon({ className, size, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph className={className} viewBox='1.037 1.037 53.926 53.926'>
+    <Glyph size={size} className={className} viewBox='1.037 1.037 53.926 53.926'>
       <AgentFrame paused={paused} />
       <AgentSign role='reviewer' paused={paused} />
     </Glyph>
   )
 }
 
-export function SecurityReviewerIcon({ className, still = false }: IconProps) {
+export function SecurityReviewerIcon({ className, size, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph className={className} viewBox='1.037 1.037 53.926 53.926'>
+    <Glyph size={size} className={className} viewBox='1.037 1.037 53.926 53.926'>
       <AgentFrame paused={paused} />
       <AgentSign role='security-reviewer' paused={paused} />
     </Glyph>
   )
 }
 
-export function OperatorIcon({ className, still = false }: IconProps) {
+export function OperatorIcon({ className, size, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph className={className} viewBox='1.037 1.037 53.926 53.926'>
+    <Glyph size={size} className={className} viewBox='1.037 1.037 53.926 53.926'>
       <AgentFrame paused={paused} />
       <AgentSign role='operator' paused={paused} />
     </Glyph>
   )
 }
 
-export function ArchivistIcon({ className, still = false }: IconProps) {
+export function ArchivistIcon({ className, size, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph className={className} viewBox='1.037 1.037 53.926 53.926'>
+    <Glyph size={size} className={className} viewBox='1.037 1.037 53.926 53.926'>
       <AgentFrame paused={paused} />
       <AgentSign role='archivist' paused={paused} />
     </Glyph>
   )
 }
 
-export function TrancheArchivistIcon({ className, still = false }: IconProps) {
+export function TrancheArchivistIcon({ className, size, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph className={className} viewBox='1.037 1.037 53.926 53.926'>
+    <Glyph size={size} className={className} viewBox='1.037 1.037 53.926 53.926'>
       <AgentFrame paused={paused} />
       <AgentSign role='tranche-archivist' paused={paused} />
+    </Glyph>
+  )
+}
+
+export function ImproverIcon({ className, size, still = false }: IconProps) {
+  const paused = useIconStill(still)
+  return (
+    <Glyph size={size} className={className} viewBox='1.037 1.037 53.926 53.926'>
+      <AgentFrame paused={paused} />
+      <AgentSign role='improver' paused={paused} />
     </Glyph>
   )
 }

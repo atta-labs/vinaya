@@ -1,11 +1,11 @@
 import 'server-only'
 import type { CMSBranding } from '@vinaya/cms'
-import { sanitizeSvg } from '@/app/(site)/roadmap/_lib/sanitize-svg'
+import { sanitizeSvg } from './sanitize-svg'
 
 // The logo is the CMS branding's solid SVG, inlined into the page rather than shown
 // through an `<img>`: inlined, its `var(--foreground)` and `var(--ring)` read the live
 // theme, so the second colour follows whatever theme the CMS sets. Inlining CMS markup
-// is the same injection surface as a roadmap mark, so it goes through the same sanitizer.
+// is an injection surface, so it goes through `sanitizeSvg` first.
 const LOGO_HOST = 'cdn.sanity.io'
 const MAX_SVG_BYTES = 256 * 1024
 const FETCH_TIMEOUT_MS = 5000

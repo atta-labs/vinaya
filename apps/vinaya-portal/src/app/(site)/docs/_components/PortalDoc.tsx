@@ -26,7 +26,7 @@ export function PageTitle({ title, href }: { title: string; href: string }) {
   const Icon = iconForPage({ href, title })
   return Icon ? (
     <span className='inline-flex items-center gap-3'>
-      <Icon className='size-9 shrink-0' />
+      <Icon size='heading' />
       <span>{title}</span>
     </span>
   ) : (
@@ -55,7 +55,7 @@ export function DocHead({
         <BreadcrumbList className='font-sans text-sm'>
           <BreadcrumbItem>
             <BreadcrumbLink asChild>
-              <NextLink variant='unstyled' href={group?.href ?? '/docs'}>
+              <NextLink variant='unstyled' href={group?.href ?? '/docs/start'}>
                 {group?.title}
               </NextLink>
             </BreadcrumbLink>
@@ -79,7 +79,7 @@ export function DocHead({
         </BreadcrumbList>
       </Breadcrumb>
       <div className='flex items-start justify-between gap-4'>
-        <Heading level={1} weight='normal' variant='page' family='sans' tone='foreground'>
+        <Heading level={1} weight='semibold' size='4xl' family='sans' tone='foreground'>
           <PageTitle title={title} href={href} />
         </Heading>
         <CopyPageButton />
@@ -97,7 +97,7 @@ export function DocSection({ title, children }: { title: string; children: React
     <section className='flex flex-col gap-4 py-6'>
       <Heading
         level={2}
-        weight='normal'
+        weight='semibold'
         id={sectionId(title)}
         size='2xl'
         family='sans'
@@ -106,7 +106,9 @@ export function DocSection({ title, children }: { title: string; children: React
       >
         {title}
       </Heading>
-      <div className='flex flex-col gap-4 font-sans text-base leading-7 text-foreground/90'>{children}</div>
+      <Text as='div' family='sans' size='md' leading='relaxed' className='flex flex-col gap-4 text-foreground/75'>
+        {children}
+      </Text>
     </section>
   )
 }

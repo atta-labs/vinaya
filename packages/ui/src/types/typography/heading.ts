@@ -1,6 +1,6 @@
 /** @category typography */
 import type * as React from 'react'
-import type { TypeFamily, TypeLeading, TypeTone } from './text'
+import type { TypeFamily, TypeLeading, TypeTracking, TypeTone } from './text'
 
 /**
  * Heading size options.
@@ -51,4 +51,10 @@ export interface HeadingProps extends React.HTMLAttributes<HTMLHeadingElement> {
   tone?: TypeTone
   /** Line height; the role's or size's own when omitted */
   leading?: TypeLeading
+  /** Letter spacing
+   * @default 'tight'
+   */
+  tracking?: TypeTracking
+  /** Set in capitals */
+  caps?: boolean
 }

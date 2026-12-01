@@ -1,13 +1,24 @@
-/* The menu sheet's color scheme toggle and docs search are portalled outside the topbar, so `TopBarChromeHost`'s
-   own selector can't reach them. Same rule: hidden while the lockup is undocked (`data-bare` on
+/* The menu sheet's color scheme toggle is portalled outside the topbar, so `TopBarChromeHost`'s
+   own selector can't reach it. Same rule: hidden while the lockup is undocked (`data-bare` on
    the bar is `true` only on landing before the dock). */
 body:has([data-bare="true"])
   [role="dialog"]
-  :is(button:has([title^="Switch"][title$="mode"]), [title^="Switch"][title$="mode"], [data-docs-search]) {
+  :is(button:has([title^="Switch"][title$="mode"]), [title^="Switch"][title$="mode"]) {
   visibility: hidden;
 }
 
-/* "loop" in the hero's subline: its two o's are the infinity (hero-scene.js LOOP_GLYPH). The
+/* The portal landing's top bar (HeroPortalCopy.tsx): over the hero only the menus show. The logo and the
+   colour-scheme switch paint in once the page is past the hero (`data-portal-bar="past"`). Server-rendered as
+   "hold", so neither shows for a frame before the scripts run. */
+body:has([data-portal-bar]) [data-bare] :is(a[href="/"], button[aria-label="Dark mode"]) {
+  transition: opacity 600ms ease-out;
+}
+body:has([data-portal-bar="hold"]) [data-bare] :is(a[href="/"], button[aria-label="Dark mode"]) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* "loop" in the hero's subline: its two o's are the infinity (loop-glyph.js). The
    base hairlines take the text's own colour so the word still reads; the packets run the
    theme's warning → destructive → success ramp, one loop per 1 / 0.07 s like the 3D current.
    The three packet layers share one head (delays offset by the tail lengths). */
@@ -52,6 +63,65 @@ body:has([data-bare="true"])
 }
 @media (prefers-reduced-motion: reduce) {
   .hero-loop-packet {
+    animation: none;
+  }
+}
+
+/* Animated words (LetterText.tsx). A title's letters come in in a random order, each flickering up out of nothing, as
+   the hero's name does; a line's letters come in one after another. Each letter carries its own delay (set where it is
+   drawn); nothing moves until its parent is marked `data-play`. Under reduced motion the words are simply there. */
+@keyframes letter-flicker {
+  0% { opacity: 0; }
+  20% { opacity: 0.7; }
+  30% { opacity: 0.15; }
+  45% { opacity: 0.9; }
+  58% { opacity: 0.35; }
+  100% { opacity: 1; }
+}
+@keyframes letter-type {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.letters-flicker .letter,
+.letters-type .letter {
+  opacity: 0;
+}
+[data-play] .letters-flicker .letter {
+  animation: letter-flicker 0.6s steps(1, end) both;
+}
+[data-play] .letters-type .letter {
+  animation: letter-type 0.12s ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .letters-flicker .letter,
+  .letters-type .letter {
+    opacity: 1;
+    animation: none !important;
+  }
+}
+
+/* What comes after a hero's words (the buttons under it): held back until the words have played, then faded in. */
+.after-words {
+  opacity: 0;
+}
+[data-play] .after-words {
+  animation: after-words 0.6s ease-out 2.2s forwards;
+}
+@keyframes after-words {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .after-words {
+    opacity: 1;
+  }
+  [data-play] .after-words {
     animation: none;
   }
 }

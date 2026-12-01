@@ -58,15 +58,16 @@ export function StickyDocHeader({
   })
 
   useEffect(() => {
-    const pane = document.querySelector('main')
-    if (!pane) return
+    const pane = document.querySelector('[data-docs-scroll]')
+    const article = document.querySelector('[data-doc-article]')
+    if (!pane || !article) return
     const onScroll = () => {
       const top = pane.getBoundingClientRect().top
       setShown(pane.scrollTop > 120)
       // The last `h2` reached is the section; the last `h3` reached after it, the sub-section.
       let section: string | null = null
       let sub: string | null = null
-      for (const heading of pane.querySelectorAll(headingSelector)) {
+      for (const heading of article.querySelectorAll(headingSelector)) {
         if (heading.getBoundingClientRect().top - top > activeOffset) break
         if (heading.tagName === 'H2') {
           section = heading.textContent
@@ -95,7 +96,7 @@ export function StickyDocHeader({
         }`}
       >
         {/* The article's own box (`(guide)/layout.tsx`), so the crumbs start where the text starts. */}
-        <div className='mx-auto flex h-full max-w-[54rem] items-center gap-2 px-6 lg:px-12'>
+        <div className='mx-auto flex h-full max-w-[51rem] items-center gap-2 px-6 lg:px-12'>
           <span className='max-w-[40%] shrink-0 truncate text-muted-foreground'>{title}</span>
           <span className='text-muted-foreground/40' aria-hidden>
             /

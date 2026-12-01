@@ -7,12 +7,14 @@ import * as React from 'react'
 import { cn } from '../lib/utils'
 
 const toggleVariants = cva(
-  "inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium outline-none transition-[color,background-color,box-shadow] duration-200 ease-in-out hover:bg-muted/40 hover:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 relative isolate aria-invalid:border-destructive aria-invalid:ring-destructive/20 data-[state=on]:text-accent-foreground dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium outline-none transition-[color,background-color,box-shadow] duration-200 ease-in-out hover:bg-muted hover:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 relative isolate aria-invalid:border-destructive aria-invalid:ring-destructive/20 data-[state=on]:text-accent-foreground dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
         default: 'bg-transparent',
-        outline: 'border border-input bg-transparent shadow-xs hover:bg-accent/40 hover:text-accent-foreground'
+        outline: 'border border-input bg-transparent shadow-xs hover:bg-accent/40 hover:text-accent-foreground',
+        // No fill at rest, on hover or when pressed: the content is the whole look. Keyboard focus still shows the ring.
+        bare: 'bg-transparent hover:bg-transparent hover:text-current data-[state=on]:text-current'
       },
       size: {
         default: 'h-9 min-w-9 px-2',
@@ -47,8 +49,8 @@ const highlight = {
 
 /**
  * A two-state button: `aria-pressed` for assistive technology, `data-state="on|off"` for styling.
- * Pressing it springs an accent highlight in behind the content (and out when released); the
- * button itself gives a little on press.
+ * Pressing it springs an accent highlight in behind the content (and out when released), except
+ * in the `bare` variant, which draws no fill at all; the button itself gives a little on press.
  */
 function Toggle({
   className,
@@ -87,7 +89,7 @@ function Toggle({
       {...props}
     >
       <AnimatePresence initial={false} custom={animated}>
-        {pressed && (
+        {pressed && variant !== 'bare' && (
           <motion.span
             aria-hidden
             className='absolute inset-0 -z-10 rounded-[inherit] bg-accent'

@@ -47,20 +47,18 @@ const EXEMPT: Readonly<Record<string, string>> = {
   'harness/kernel/loops/runtimes/atta-engine/fixtures/atta-models-0.1.0.tgz': 'packed test-only runtime tarball',
   'scripts/test-suites/fixtures/read-record-350fe961d.json.gz':
     'gzipped read-record artifact the real-repository selection replay reads',
-  'apps/vinaya-portal/public/studio/backlog-light.png': 'portal Studio screenshot',
-  'apps/vinaya-portal/public/studio/backlog.png': 'portal Studio screenshot',
-  'apps/vinaya-portal/public/studio/dashboard-light.png': 'portal Studio screenshot',
-  'apps/vinaya-portal/public/studio/dashboard.png': 'portal Studio screenshot',
-  'apps/vinaya-portal/public/studio/projects-light.png': 'portal Studio screenshot',
-  'apps/vinaya-portal/public/studio/projects.png': 'portal Studio screenshot',
-  'apps/vinaya-portal/public/studio/task-light.png': 'portal Studio screenshot',
-  'apps/vinaya-portal/public/studio/task.png': 'portal Studio screenshot',
-  'apps/vinaya-portal/public/studio/token-ledger-light.png': 'portal Studio screenshot',
-  'apps/vinaya-portal/public/studio/token-ledger.png': 'portal Studio screenshot',
-  'apps/vinaya-portal/public/studio/tranche-board-light.png': 'portal Studio screenshot',
-  'apps/vinaya-portal/public/studio/tranche-board.png': 'portal Studio screenshot',
-  'apps/vinaya-portal/public/studio/tranches-light.png': 'portal Studio screenshot',
-  'apps/vinaya-portal/public/studio/tranches.png': 'portal Studio screenshot'
+  'apps/vinaya-portal/public/clips/desktop-claude-start.jpg': 'portal landing clip poster',
+  'apps/vinaya-portal/public/clips/desktop-claude-start.mp4': 'portal landing clip',
+  'apps/vinaya-portal/public/clips/desktop-codex-start.jpg': 'portal landing clip poster',
+  'apps/vinaya-portal/public/clips/desktop-codex-start.mp4': 'portal landing clip',
+  'apps/vinaya-portal/public/clips/desktop-review-rounds.jpg': 'portal landing clip poster',
+  'apps/vinaya-portal/public/clips/desktop-review-rounds.mp4': 'portal landing clip',
+  'apps/vinaya-portal/public/clips/dispatch-review-round2.jpg': 'portal landing clip poster',
+  'apps/vinaya-portal/public/clips/dispatch-review-round2.mp4': 'portal landing clip',
+  'apps/vinaya-portal/public/clips/record-developer-dark.jpg': 'portal landing clip poster',
+  'apps/vinaya-portal/public/clips/record-developer-dark.mp4': 'portal landing clip',
+  'apps/vinaya-portal/public/clips/record-tests-dark.jpg': 'portal landing clip poster',
+  'apps/vinaya-portal/public/clips/record-tests-dark.mp4': 'portal landing clip'
 }
 
 const REPO_ROOT = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim()

@@ -11,16 +11,19 @@ type CardProps = HTMLAttributes<HTMLDivElement>
  * - `terminal`: an inset set in mono
  * - `link`: flat, its border darkening on hover — a card that is a link
  * - `square`: square corners — a mock of another product's surface
+ * - `hover`: raised as `default`, its fill easing towards the muted surface on hover — a card inside a link
  */
-type CardVariant = 'default' | 'flat' | 'inset' | 'terminal' | 'link' | 'square'
+type CardVariant = 'default' | 'flat' | 'inset' | 'terminal' | 'link' | 'square' | 'hover'
 
 const cardVariants: Record<CardVariant, string> = {
   default: '',
   flat: 'rounded-md shadow-none',
-  inset: 'rounded-md bg-muted/60 shadow-none',
-  terminal: 'rounded-md bg-muted/60 font-mono shadow-none',
+  inset: 'rounded-md bg-muted shadow-none',
+  terminal: 'rounded-md bg-muted font-mono shadow-none',
   link: 'shadow-none transition-colors hover:border-foreground/40',
-  square: 'rounded-none'
+  square: 'rounded-none',
+  hover:
+    'transition-colors duration-300 hover:bg-[color-mix(in_oklch,var(--card),var(--muted))] motion-reduce:transition-none'
 }
 
 function Card({ variant = 'default', className, ...props }: CardProps & { variant?: CardVariant }) {

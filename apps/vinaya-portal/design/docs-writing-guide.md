@@ -12,7 +12,7 @@ Pages read like good product docs (CodeRabbit-grade): written for the person usi
 2. **No internal references.** Remove source-code paths, "Sources" sections, `Source` table rows, ADR numbers, spec section numbers, Linear tech-spec names and "the draft". A config file name (`vinaya.config.json`) or a command a user runs stays.
 3. **No status prose.** Do not write "planned, not built" as a paragraph or table column. Status comes from the page badge (`src/content/docs-status.ts`, not edited by you). Where only part of a page is planned, say so once in a `callout-note`.
 4. **Header lines stay.** Line 1 `# <number> · <Name> — definition`, then `Summary:` and `Parent:`. You may improve the Summary (one or two sentences, for a reader). You may add `Badges:` with 2–5 short descriptive tags separated by ` · ` (never status words).
-5. **Links use docs routes** from `src/app/(site)/docs/_lib/portal-docs.ts` (`DOCS_NAV`). Only link to routes that exist there or to `/vinaya-process/demo/<complex|medium|simple|hot>`.
+5. **Links use docs routes** from `src/app/(site)/docs/_lib/portal-docs.ts` (`DOCS_NAV`). Only link to routes that exist there.
 6. **Plain English.** Short sentences. Second person for how-to steps. Define a term on first use or link the Glossary (`/docs/process/glossary`).
 
 ## Sections
