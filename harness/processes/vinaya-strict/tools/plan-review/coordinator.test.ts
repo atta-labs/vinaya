@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -13,6 +13,7 @@ import type { DraftCheckReport } from '../plan-draft/check'
 import { draftFingerprint, type PlanDraft } from '../plan-draft/draft'
 import { readPlanDraft, writePlanDraft } from '../plan-draft/store'
 import {
+  approvePlanReview,
   type CoordinatorDeps,
   decidePlanReview,
   laterRoundScope,
@@ -274,6 +275,63 @@ describe('stored state', () => {
     await h.start()
     writeFileSync(reviewStatePath(runtimeDir, 'demo-v1'), '{"rounds": "gone"}')
     expect(() => readReviewState(runtimeDir, 'demo-v1')).toThrow()
+  })
+})
+
+describe("the Principal's approval", () => {
+  const input = (fingerprint: string) => ({ tranche: 'demo-v1', fingerprint })
+
+  test('is recorded for the current fingerprint of a draft the latest round approved', async () => {
+    writePlanDraft(runtimeDir, makeDraft())
+    const h = harness()
+    await h.start()
+    const fingerprint = draftFingerprint(makeDraft())
+    expect(statusOf(h).principalApproved).toBe(false)
+    const outcome = approvePlanReview(h.deps(), input(fingerprint))
+    expect(outcome.ok).toBe(true)
+    expect(statusOf(harness()).principalApproved).toBe(true)
+    expect(readReviewState(runtimeDir, 'demo-v1').approvals).toEqual([{ fingerprint, afterRounds: 1 }])
+    // A second approval of the same fingerprint stores nothing more.
+    approvePlanReview(h.deps(), input(fingerprint))
+    expect(readReviewState(runtimeDir, 'demo-v1').approvals).toHaveLength(1)
+  })
+
+  test('is refused with no draft, another fingerprint, or a round that did not approve', async () => {
+    const none = approvePlanReview(harness().deps(), input('sha256:x'))
+    expect(none.ok).toBe(false)
+    writePlanDraft(runtimeDir, makeDraft())
+    const h = harness()
+    const unreviewed = approvePlanReview(h.deps(), input(draftFingerprint(makeDraft())))
+    expect(unreviewed.ok).toBe(false)
+    if (!unreviewed.ok) expect(unreviewed.findings[0]?.message).toContain('did not approve')
+    h.answer({ findings: [blocking(3)] })
+    await h.start()
+    expect(approvePlanReview(h.deps(), input(draftFingerprint(makeDraft()))).ok).toBe(false)
+    const other = approvePlanReview(h.deps(), input('sha256:other'))
+    expect(other.ok).toBe(false)
+    if (!other.ok) expect(other.findings[0]?.message).toContain('the stored draft is')
+    expect(readReviewState(runtimeDir, 'demo-v1').approvals).toEqual([])
+  })
+
+  test('given for an earlier fingerprint is reported as not applying to the changed draft', async () => {
+    writePlanDraft(runtimeDir, makeDraft())
+    const h = harness()
+    await h.start()
+    approvePlanReview(h.deps(), input(draftFingerprint(makeDraft())))
+    writePlanDraft(runtimeDir, makeDraft({ task1: rationale('`Depends-on: —` `Conflicts-with: —` revised') }))
+    const status = statusOf(h)
+    expect(status.principalApproved).toBe(false)
+    expect(status.principalApprovalStale).toBe(true)
+  })
+
+  test('a state file stored before approvals existed still reads, with none given', async () => {
+    writePlanDraft(runtimeDir, makeDraft())
+    await harness().start()
+    const file = reviewStatePath(runtimeDir, 'demo-v1')
+    const old = JSON.parse(readFileSync(file, 'utf8'))
+    old.approvals = undefined
+    writeFileSync(file, JSON.stringify(old))
+    expect(readReviewState(runtimeDir, 'demo-v1').approvals).toEqual([])
   })
 })
 

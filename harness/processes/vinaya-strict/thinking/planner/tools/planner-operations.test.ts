@@ -705,7 +705,11 @@ describe('publishApprovedTasks', () => {
   })
 
   let dir = ''
-  const setup = (approvedTasks: number[] = [1, 2, 3], stored: PlanDraft = plan()) => {
+  const setup = (
+    approvedTasks: number[] = [1, 2, 3],
+    stored: PlanDraft = plan(),
+    principal: string | null = draftFingerprint(stored)
+  ) => {
     dir = mkdtempSync(join(tmpdir(), 'plan-publish-'))
     writePlanDraft(dir, stored)
     const round = {
@@ -727,7 +731,11 @@ describe('publishApprovedTasks', () => {
       approvedTasks,
       taskHashes: Object.fromEntries(stored.tasks.map((t) => [String(t.number), taskHash(t)]))
     }
-    writeReviewState(dir, { ...emptyReviewState(TRANCHE), rounds: [round] })
+    writeReviewState(dir, {
+      ...emptyReviewState(TRANCHE),
+      rounds: [round],
+      approvals: principal === null ? [] : [{ fingerprint: principal, afterRounds: 1 }]
+    })
     return { runtimeDir: dir, readDraft: (t: string) => readPlanDraft(dir, t), roundLimit: 2 }
   }
   const cleanup = () => rmSync(dir, { recursive: true, force: true })
@@ -829,6 +837,26 @@ describe('publishApprovedTasks', () => {
     const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
     expect(out.ok).toBe(false)
     expect(!out.ok && out.findings[0]?.message).toContain('is not approved')
+    expect(written).toEqual([])
+    cleanup()
+  })
+
+  it('writes nothing when the Principal did not approve the reviewer-approved draft', async () => {
+    const deps = setup([1, 2, 3], plan(), null)
+    const { forge, written } = recordingForge()
+    const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(out.ok).toBe(false)
+    expect(!out.ok && out.findings[0]?.message).toContain('the Principal has not approved')
+    expect(written).toEqual([])
+    cleanup()
+  })
+
+  it('writes nothing when the Principal approved an earlier fingerprint only', async () => {
+    const deps = setup([1, 2, 3], plan(), `sha256:${'0'.repeat(64)}`)
+    const { forge, written } = recordingForge()
+    const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(out.ok).toBe(false)
+    expect(!out.ok && out.findings[0]?.message).toContain('earlier fingerprint does not apply')
     expect(written).toEqual([])
     cleanup()
   })
