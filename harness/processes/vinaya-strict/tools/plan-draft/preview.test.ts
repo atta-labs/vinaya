@@ -158,6 +158,22 @@ describe('the draft preview', () => {
     })
   })
 
+  it('previews a standalone Issue as its own title and labels, with no tranche title or label', () => {
+    const draft: PlanDraft = {
+      schemaVersion: 1,
+      tranche: 'issue-7',
+      revision: fx.revision,
+      reviewQuestionVersion: '1',
+      tasks: [{ number: 1, issue: 7, title: 'A backlog fix', body: taskBody(), labels: ['bug'] }],
+      scope: []
+    }
+    expect(publishedIssueOf(draft, draft.tasks[0] as PlanDraft['tasks'][number])).toEqual({
+      title: 'A backlog fix',
+      body: taskBody(),
+      labels: ['bug']
+    })
+  })
+
   it('previews a draft of one task', async () => {
     const preview = await previewDraft(draftOf(fx.revision, [{ body: taskBody() }]))
     expect(preview.ok, JSON.stringify(preview.findings)).toBe(true)

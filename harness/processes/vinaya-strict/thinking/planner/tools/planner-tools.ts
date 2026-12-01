@@ -35,6 +35,7 @@ import {
   readStoredPlanDraft,
   renderBrief,
   submitPlanDraft,
+  draftPlanFromIssues,
   type BriefInput as BriefAddress,
   type BriefOutcome,
   type DocumentationEditInput,
@@ -74,6 +75,7 @@ export const PLANNER_TOOL_NAMES = [
   'brief_render',
   'task_issue_validate',
   'plan_draft_submit',
+  'plan_draft_from_issues',
   'plan_draft_read',
   'plan_draft_check',
   'plan_draft_preview',
@@ -202,6 +204,12 @@ const BriefInput = z
   )
 
 const DraftReadInput = z.object({ tranche: z.string().min(1) }).strict()
+const DraftFromIssuesInput = z
+  .object({ tranche: z.string().min(1).optional(), issue: issueNumber.optional() })
+  .strict()
+  .refine((v) => (v.tranche === undefined) !== (v.issue === undefined), {
+    message: 'name either a tranche slug or one Issue number, not both and not neither'
+  })
 const DraftCheckInput = DraftReadInput
 const DraftPreviewInput = z.object({ tranche: z.string().min(1), task: issueNumber.optional() }).strict()
 const PublishInput = z.object({ tranche: z.string().min(1), tasks: z.array(issueNumber).min(1).optional() }).strict()
@@ -477,6 +485,20 @@ export const PLANNER_TOOL_INPUT_JSON_SCHEMAS: Record<PlannerToolName, Record<str
     additionalProperties: false
   },
   plan_draft_submit: DRAFT_JSON_SCHEMA,
+  plan_draft_from_issues: {
+    type: 'object',
+    properties: {
+      tranche: {
+        ...str,
+        description: "A tranche slug: the draft is built from the tranche's open task Issues; never with issue."
+      },
+      issue: {
+        ...issueSchema,
+        description: 'One Issue number outside a tranche, drafted as `issue-<n>`; never with tranche.'
+      }
+    },
+    additionalProperties: false
+  },
   plan_draft_read: {
     type: 'object',
     properties: { tranche: { ...str, description: 'The tranche slug of the draft to read.' } },
@@ -587,6 +609,16 @@ export const PLANNER_TOOL_OUTPUT_JSON_SCHEMAS: Record<PlannerToolName, Record<st
     additionalProperties: false
   },
   plan_draft_submit: {
+    type: 'object',
+    properties: {
+      tranche: { type: 'string' },
+      fingerprint: { type: 'string', description: 'One fingerprint covering the whole draft.' },
+      tasks: { type: 'integer' }
+    },
+    required: ['tranche', 'fingerprint', 'tasks'],
+    additionalProperties: false
+  },
+  plan_draft_from_issues: {
     type: 'object',
     properties: {
       tranche: { type: 'string' },
@@ -749,6 +781,7 @@ const DESCRIPTIONS: Record<PlannerToolName, string> = {
   brief_render: `Preview a task's brief from its Issue, addressed by a tranche with a task id or by an Issue number alone. A task waiting on an unmerged dependency or an open conflicting task still renders in full, with each reason it cannot start yet in \`waiting\`; a refusal lists the facts it could not find. Writes nothing. ${REFUSAL_NOTE}`,
   task_issue_validate: `Dry-run the Issue write gate for a create or an edit: runs exactly the gates create and edit run, writes nothing, and returns the findings in the same encoding as the other tools. ${REFUSAL_NOTE}`,
   plan_draft_submit: `Store a whole plan draft — every task's title, body and labels, the task list, the agreed scope and the captured revision — on this machine, replacing any earlier draft of the same tranche. Writes no Issue and nothing to the repository. Returns the one fingerprint covering all of it. ${REFUSAL_NOTE}`,
+  plan_draft_from_issues: `Build and store a plan draft from Issues already published, the way a plan written before drafts existed enters review: from a tranche slug (its open task Issues) or from one Issue number outside a tranche (stored as \`issue-<n>\`). Each task keeps its Issue number, and the revision is the default branch's current commit. Writes no Issue and nothing to the repository; a tranche with no open task Issue, an Issue whose title is not a tranche task title and an Issue that cannot be read are refused and store nothing. Returns the one fingerprint covering the draft. ${REFUSAL_NOTE}`,
   plan_draft_read: `Read back the stored draft of a tranche, with its fingerprint. Writes nothing. ${REFUSAL_NOTE}`,
   plan_draft_check: `Check the stored draft of a tranche as a whole: the full Issue write gate on every task as publication would run it, plus tasks that change the same files without a declared conflict, an edge naming a task the draft does not hold, a dependency cycle, a deferred fact whose producer is not a dependency, and every agreed-scope item delivered once or left out. It reads the code at the draft's captured revision, never the working tree. Writes nothing. ${REFUSAL_NOTE}`,
   plan_draft_preview: `Preview the exact Issue (title, body, labels) and the exact brief of each task of the stored draft, as the Developer will read them, rendered from the code at the draft's captured revision. A task waiting on an unmerged dependency still previews in full, with each reason in \`waiting\`. Writes nothing. ${REFUSAL_NOTE}`,
@@ -778,6 +811,7 @@ export type PlannerOperations = {
   printIssueSurface: (args: string[]) => SurfaceOutcome
   renderBrief: (input: BriefAddress) => Promise<BriefOutcome>
   submitPlanDraft: (input: unknown) => DraftSubmitOutcome
+  draftPlanFromIssues: (input: { tranche?: string; issue?: number }) => DraftSubmitOutcome
   readPlanDraft: (tranche: string) => DraftReadOutcome
   checkPlanDraft: (tranche: string) => Promise<DraftCheckOutcome>
   previewPlanDraft: (tranche: string, task?: number) => Promise<DraftPreviewOutcome>
@@ -796,6 +830,7 @@ export const realPlannerOperations: PlannerOperations = {
   printIssueSurface,
   renderBrief: (input) => renderBrief(input),
   submitPlanDraft: (input) => submitPlanDraft(input),
+  draftPlanFromIssues: (input) => draftPlanFromIssues(input),
   readPlanDraft: (tranche) => readStoredPlanDraft(tranche),
   checkPlanDraft: (tranche) => checkStoredPlanDraft(tranche),
   previewPlanDraft: (tranche, task) => previewStoredPlanDraft(tranche, task),
@@ -979,6 +1014,17 @@ export function plannerToolHandlers(
       if (!outcome.ok) {
         return refused(
           outcome.errors.map((e) => finding('plan-draft', e, 'Correct the draft, then submit the whole draft again.'))
+        )
+      }
+      return succeeded({ tranche: outcome.tranche, fingerprint: outcome.fingerprint, tasks: outcome.tasks })
+    }),
+    plan_draft_from_issues: guarded(DraftFromIssuesInput, (v) => {
+      const outcome = ops.draftPlanFromIssues(v)
+      if (!outcome.ok) {
+        return refused(
+          outcome.errors.map((e) =>
+            finding('plan-draft', e, 'Correct what the refusal names on the forge, then call the tool again.')
+          )
         )
       }
       return succeeded({ tranche: outcome.tranche, fingerprint: outcome.fingerprint, tasks: outcome.tasks })

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type DraftCheckDeps, checkDraft, checkScopeCoverage } from './check'
-import type { PlanDraft } from './draft'
+import { draftFromIssues, type PlanDraft } from './draft'
 
 const sh = (cwd: string, args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
 
@@ -222,6 +222,24 @@ describe('the draft check', () => {
     const asIssue = draftOf(revision, [{ conflicts: '#2', pins: PINNED }, { pins: ['src/d.ts'] }])
     const exempt = await checkDraft(asIssue, { ...OFFLINE, readPeers: () => published })
     expect(collision(exempt)).toEqual([])
+  })
+
+  it('grades a draft built from one standalone Issue, whose title has no tranche prefix, as it grades the same text submitted', async () => {
+    const issue = { number: 7, title: 'Fix(planner): A backlog fix', body: taskBody(), labels: ['bug'] }
+    const built = draftFromIssues({ tranche: 'issue-7', revision, reviewQuestionVersion: 'q1', issues: [issue] })
+    expect(built.ok).toBe(true)
+    if (!built.ok) return
+    const submitted = {
+      ...built.draft,
+      tasks: built.draft.tasks.map((t) => ({ ...t, issue: null, title: 'Task 1' }))
+    }
+    const blocking = (r: Awaited<ReturnType<typeof checkDraft>>) =>
+      [...r.tasks.flatMap((t) => t.findings), ...r.cross, ...r.coverage]
+        .filter((e) => e.severity !== 'warning')
+        .map((e) => e.check)
+    const builtBlocking = blocking(await checkDraft(built.draft, OFFLINE))
+    expect(builtBlocking).toEqual([])
+    expect(builtBlocking).toEqual(blocking(await checkDraft(submitted, OFFLINE)))
   })
 
   it('does not compare a published task with the draft task it was published as', async () => {
