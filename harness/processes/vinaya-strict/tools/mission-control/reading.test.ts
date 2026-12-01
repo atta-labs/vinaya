@@ -1091,7 +1091,7 @@ describe('the record reading — O2, eight states', () => {
     const { runId, log } = startRun(5)
     log.round.started({ number: 1 })
     log.run.paused({ round: 1, why: 'a_reason_no_table_knows' })
-    expect(only(await readRun(runId))).toMatchObject({ state: 'needs_a_look', decision: 'a_reason_no_table_knows' })
+    expect(only(await readRun(runId))).toMatchObject({ state: 'needs_a_look', decision: 'paused' })
   })
 
   it('a stop rule other than approval is stopped itself, and approval is ready to merge', async () => {
@@ -1425,6 +1425,11 @@ describe("the record reading — O6, the story is the SDK's narration of permitt
     // The step is not in the story at all, and a pause whose reason the table does not know is told bare.
     expect(task.feed.some((f) => f.text.toLowerCase().includes('bash'))).toBe(false)
     expect(task.feed.map((f) => f.text)).toContain('Paused.')
+    // The state fields carry no recorded free text either.
+    expect(JSON.stringify({ reason: task.reason, decision: task.decision, nowLine: task.nowLine })).not.toContain(
+      SECRET
+    )
+    expect(JSON.stringify(task.signals)).not.toContain(SECRET)
   })
 
   it("every story line is the SDK narration of the record, with the reading's own seat names", async () => {

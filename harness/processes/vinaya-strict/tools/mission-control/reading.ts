@@ -1032,7 +1032,8 @@ function readRunStarted(task: TaskPicture, record: OtelRecord): TaskPicture {
   for (const entry of strings(a[A.runSeatModels])) {
     const at = entry.indexOf('=')
     const model = text(entry.slice(at + 1))
-    if (at > 0 && model) models[entry.slice(0, at)] = model
+    const seat = safeWord(entry.slice(0, at))
+    if (at > 0 && model && seat !== null) models[seat] = model
   }
   let next: TaskPicture = {
     ...task,
@@ -1145,7 +1146,9 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
   } else if (record.name === E.reviewVerdicts) {
     if (round !== null) next = withRound(next, round, (r) => verdictsOfRecord(r, record))
   } else if (record.name === E.pauseStarted) {
-    const why = text(a[A.pauseWhy]) ?? 'paused'
+    // Only a reason the narration's table or the loop's own person-needed codes know is kept; free text is not.
+    const recorded = text(a[A.pauseWhy])
+    const why = recorded !== null && knownCode(recorded) !== null ? recorded : 'paused'
     signals.pause = { code: why, reason: why }
   } else if (isSpanOf(record, S.pause)) {
     signals.pause = null
