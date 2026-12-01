@@ -36,12 +36,12 @@ export type Os = 'mac' | 'linux'
 /** Where the reader works: in a terminal, or in the agent's chat app. */
 export type Mode = 'terminal' | 'chat'
 
-/** The reader's environment: the tools a component names when it renders a choice. */
 /** Where product writes the need: the project management tool. */
 export type Tracker = 'linear' | 'jira'
 /** Where the Log is shipped. */
 export type LogServer = 'cloudflare' | 'grafana' | 'datadog'
 
+/** The reader's environment: the tools a component names when it renders a choice. */
 export type Environment = { os: Os; agent: Agent; mode: Mode; tracker: Tracker; logServer: LogServer }
 export const trackerLabel: Record<Tracker, string> = { linear: 'Linear', jira: 'Jira' }
 export const logServerLabel: Record<LogServer, string> = {

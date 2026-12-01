@@ -3,9 +3,9 @@ import { toneBg } from '@/process/tone'
 import type { Tone } from '@/process/types'
 import { clamp01, cn, Text } from '@vinaya/ui'
 
-// Home's Gates vocabulary at the boards' large size: a circle, a line down to the next one, a title, a grey line
-// and an outlined mono chip. With `progress` it moves the way Home's Gates does: the line fills, and each step
-// lights as the fill reaches it (circle filled, words up, chip in). Without it every step is drawn lit and still.
+// Home's Gates vocabulary, sized for two panels sharing one screen: a circle, a line down to the next one, a title,
+// a grey line and an outlined mono chip. With `progress` it moves the way Home's Gates does: the line fills, and each
+// step lights as the fill reaches it (circle filled, words up, chip in). Without it every step is drawn lit and still.
 
 /**
  * `fill` a foreground circle (✓ once lit) · `ring` a person's decision (☞ in the ring colour) · `tone` the stage's
@@ -63,40 +63,7 @@ function circleFace(circle: StepCircle, lit: boolean, index: number, mark: React
     : { className: 'bg-foreground text-background', face: '✓' }
 }
 
-// The boards' two sizes: `large` for a stage's own section, `compact` for the two panels that share one screen.
-const SIZE = {
-  large: {
-    row: 'gap-x-4 sm:gap-x-6',
-    circle: 'size-11.5 text-base sm:size-16 sm:text-2xl',
-    gap: 'pb-7 sm:pb-10',
-    title: 'pt-3 text-xl sm:pt-4 sm:text-3xl',
-    weight: undefined,
-    line: 'mt-1 text-base sm:text-xl',
-    chip: 'mt-3.5 px-3 py-3 text-sm sm:px-5 sm:py-3 sm:text-lg'
-  },
-  compact: {
-    row: 'gap-x-3',
-    circle: 'size-7 text-xs !border',
-    // Every step but the last takes the same height, whatever it holds (a grey line or a chip), so two panels set
-    // side by side keep one rhythm from circle to circle.
-    gap: 'min-h-18 pb-3',
-    title: 'pt-1 text-sm',
-    weight: 'medium',
-    line: 'mt-0.5 text-xs',
-    chip: 'mt-2 rounded-md border px-2 py-1 text-xs'
-  }
-} as const
-
-export function ProcessSteps({
-  steps,
-  progress,
-  size = 'large'
-}: {
-  steps: readonly ProcessStep[]
-  progress?: number
-  size?: keyof typeof SIZE
-}) {
-  const sz = SIZE[size]
+export function ProcessSteps({ steps, progress }: { steps: readonly ProcessStep[]; progress?: number }) {
   const moving = progress !== undefined
   const fill = moving ? clamp01((progress - 0.06) / 0.8) : 1
   const gaps = Math.max(1, steps.length - 1)
@@ -108,25 +75,20 @@ export function ProcessSteps({
         const next = moving ? clamp01(gaps * fill - index) : 1
         const { className, face } = circleFace(step.circle ?? 'fill', lit, index, step.mark, step.tone)
         return (
-          <li key={step.title} className={cn('grid grid-cols-[auto_minmax(0,1fr)]', sz.row)}>
+          <li key={step.title} className='grid grid-cols-[auto_minmax(0,1fr)] gap-x-3'>
             <div aria-hidden='true' className='flex flex-col items-center'>
-              <span
+              <Text
+                as='span'
+                size='xs'
                 className={cn(
-                  'box-border grid shrink-0 place-items-center rounded-full transition duration-300 motion-reduce:transition-none',
-                  sz.circle,
+                  'box-border grid size-7 shrink-0 place-items-center rounded-full !border transition duration-300 motion-reduce:transition-none',
                   className
                 )}
               >
                 {face}
-              </span>
+              </Text>
               {last ? null : (
-                <span
-                  className={cn(
-                    'relative flex-1',
-                    size === 'compact' ? 'w-px' : 'w-0.5',
-                    moving ? 'bg-border/50' : 'bg-foreground'
-                  )}
-                >
+                <span className={cn('relative w-px flex-1', moving ? 'bg-border/50' : 'bg-foreground')}>
                   {moving ? (
                     <span
                       className={cn('absolute inset-x-0 top-0', step.circle === 'lit' ? 'bg-ring/50' : 'bg-foreground')}
@@ -139,34 +101,39 @@ export function ProcessSteps({
             <div
               className={cn(
                 'flex min-w-0 flex-col transition-opacity duration-400 motion-reduce:transition-none',
-                !last && sz.gap,
+                // Every step but the last takes the same height, whatever it holds (a grey line or a chip), so two panels
+                // set side by side keep one rhythm from circle to circle.
+                !last && 'min-h-18 pb-3',
                 lit ? 'opacity-100' : 'opacity-35'
               )}
             >
-              <Text as='span' leading='tight' tracking='tight' weight={sz.weight} className={sz.title}>
+              <Text as='span' size='sm' weight='medium' leading='tight' tracking='tight' className='pt-1'>
                 {step.title}
               </Text>
               {step.line ? (
-                <Text as='span' leading='normal' tone='muted' className={sz.line}>
+                <Text as='span' size='xs' leading='normal' tone='muted' className='mt-0.5'>
                   {step.line}
                 </Text>
               ) : last || step.chip ? null : (
                 // A title alone keeps the line's slot, so its steps fall on the same rhythm as a panel beside it.
-                <Text as='span' aria-hidden='true' leading='normal' className={cn('invisible', sz.line)}>
+                <Text as='span' aria-hidden='true' size='xs' leading='normal' className='invisible mt-0.5'>
                   ·
                 </Text>
               )}
               {step.chip ? (
-                <span
+                <Text
+                  as='span'
+                  family='mono'
+                  size='xs'
+                  leading='snug'
                   className={cn(
-                    'flex flex-wrap gap-x-3 gap-y-1 border-2 font-mono leading-snug transition duration-400 motion-reduce:transition-none',
-                    sz.chip,
+                    'mt-2 flex flex-wrap gap-x-3 gap-y-1 rounded-md border px-2 py-1 transition duration-400 motion-reduce:transition-none',
                     CHIP[step.chipStyle ?? 'line'],
                     lit ? 'translate-x-0 opacity-100' : '-translate-x-2 opacity-0'
                   )}
                 >
                   {step.chip}
-                </span>
+                </Text>
               ) : null}
             </div>
           </li>

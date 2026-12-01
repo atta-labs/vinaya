@@ -267,7 +267,7 @@ function ProductPanel({ release, progress }: { release: keyof typeof RELEASES; p
           <BrandIcon brand='linear' className='size-4' />
           <BrandIcon brand='jira' className='size-4' />
         </Heading>
-        <ProcessSteps steps={productSteps(RELEASES[release])} progress={progress} size='compact' />
+        <ProcessSteps steps={productSteps(RELEASES[release])} progress={progress} />
         {/* lit with Defining, the last step: ProcessSteps lights it as its fill reaches the end */}
         <ReleaseDocs
           release={RELEASES[release].release}
@@ -315,7 +315,6 @@ function VinayaPanel({
         <ProcessSteps
           steps={VINAYA_STAGES.slice(0, stages).map((stage, index) => ({ ...stage, circle: 'tone', mark: index + 1 }))}
           progress={progress}
-          size='compact'
         />
       </div>
     </div>
