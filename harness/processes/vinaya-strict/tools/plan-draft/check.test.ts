@@ -237,7 +237,9 @@ describe('the draft check', () => {
       [...r.tasks.flatMap((t) => t.findings), ...r.cross, ...r.coverage]
         .filter((e) => e.severity !== 'warning')
         .map((e) => e.check)
-    expect(blocking(await checkDraft(built.draft, OFFLINE))).toEqual(blocking(await checkDraft(submitted, OFFLINE)))
+    const builtBlocking = blocking(await checkDraft(built.draft, OFFLINE))
+    expect(builtBlocking).toEqual([])
+    expect(builtBlocking).toEqual(blocking(await checkDraft(submitted, OFFLINE)))
   })
 
   it('does not compare a published task with the draft task it was published as', async () => {

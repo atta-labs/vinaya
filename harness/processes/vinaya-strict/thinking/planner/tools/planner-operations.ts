@@ -1224,8 +1224,6 @@ export function submitPlanDraft(input: unknown, runtimeDir: string = runtimeDirF
   }
 }
 
-const CHECK_FROM_ISSUES = 'plan-draft'
-
 /**
  * Builds a draft from Issues already published and stores it, the way a plan
  * written before drafts existed enters review. `tranche` reads the tranche's
