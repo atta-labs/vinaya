@@ -41,12 +41,12 @@ const LINE_LIGHT = 0.3
 /* The top bar, found afresh each frame (its own component may re-render or remount): slid away by an inline
    transform, which no re-render of the bar overwrites since the bar sets no style of its own. It slides away while
    the page scrolls down and back as it scrolls up, and stays while the mark's title is up. Over the hero it shows only
-   the menus; once the page is past the hero, its logo (the link home), its colour-scheme switch and the docs search
-   paint in, each in its place, so nothing moves. The bar's actions (Studio, Install) stay hidden on this page.
+   the menus; once the page is past the hero, its logo (the link home), and its colour-scheme switch paint in, each in
+   its place, so nothing moves.
    What shows is CSS (hero-core.css), keyed on this copy's server-rendered `data-portal-bar`, so the hidden parts
    are hidden from the first paint and on any node the bar mounts later; the loop only flips the key. */
 const BAR = '[data-bare]'
-const BAR_LATER = 'a[href="/"], button[aria-label="Dark mode"], [data-docs-search]'
+const BAR_LATER = 'a[href="/"], button[aria-label="Dark mode"]'
 const BAR_SLIDE = 'transform 600ms ease-out'
 
 /* "loop" with its two o's drawn as the hero's infinity (loop-glyph.js; styled in hero-core.css) */

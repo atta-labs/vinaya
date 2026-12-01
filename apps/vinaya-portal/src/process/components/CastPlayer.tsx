@@ -204,8 +204,11 @@ function CastScreen({
           <span className='absolute inset-x-0 truncate px-16 text-center'>{title}</span>
         </Text>
         <div className='@container min-h-0 px-2.5 py-2'>
-          <div
-            className='font-mono leading-[1.25] text-foreground'
+          <Text
+            as='div'
+            family='mono'
+            leading='tight'
+            tone='foreground'
             // the size at which the recording's columns fill the window's width; its rows then fill its height
             style={{ fontSize: `calc(100cqw / ${cast.cols * 0.6})` }}
             aria-hidden
@@ -219,7 +222,7 @@ function CastScreen({
                 ))}
               </div>
             ))}
-          </div>
+          </Text>
         </div>
       </Card>
     </div>

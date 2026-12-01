@@ -116,7 +116,7 @@ Known today: Self-improvement `Planned`; Execution Planner section `Planned`; `v
 ## For agents
 
 - `/llms.txt`: the docs tree with one line per page, generated from the nav.
-- Copy page (exists) and ⌘K search (exists).
+- Copy page (exists).
 
 ## Decisions
 
@@ -125,7 +125,7 @@ Known today: Self-improvement `Planned`; Execution Planner section `Planned`; `v
 | Name of 1.1.3 | **Dev Process** everywhere. Needs Linear's own document title and Features table to change from "Development Process" in the same pass. |
 | Self-improvement page | Add now, `Planned` |
 | Overview pages | 1.2 is the process Overview; 1.1 is the Features Overview; 1 is the `/docs` landing |
-| Gates | Process tab only; `/docs/harness/gates` redirects to `/docs/process/gates` |
+| Gates | Process tab only, at `/docs/process/gates` |
 | Event reference | Stays a document on 1.2, shown as the Events reference page |
 | Reader pages | Never Linear initiatives |
 

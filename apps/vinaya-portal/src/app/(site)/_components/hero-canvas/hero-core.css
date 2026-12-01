@@ -1,24 +1,21 @@
-/* The menu sheet's color scheme toggle and docs search are portalled outside the topbar, so `TopBarChromeHost`'s
-   own selector can't reach them. Same rule: hidden while the lockup is undocked (`data-bare` on
+/* The menu sheet's color scheme toggle is portalled outside the topbar, so `TopBarChromeHost`'s
+   own selector can't reach it. Same rule: hidden while the lockup is undocked (`data-bare` on
    the bar is `true` only on landing before the dock). */
 body:has([data-bare="true"])
   [role="dialog"]
-  :is(button:has([title^="Switch"][title$="mode"]), [title^="Switch"][title$="mode"], [data-docs-search]) {
+  :is(button:has([title^="Switch"][title$="mode"]), [title^="Switch"][title$="mode"]) {
   visibility: hidden;
 }
 
-/* The portal landing's top bar (HeroPortalCopy.tsx): over the hero only the menus show. The logo, the colour-scheme
-   switch and the docs search paint in once the page is past the hero (`data-portal-bar="past"`); Studio and Install
-   stay hidden on this page. Server-rendered as "hold", so none of them shows for a frame before the scripts run. */
-body:has([data-portal-bar]) [data-bare] :is(a[href="/"], button[aria-label="Dark mode"], [data-docs-search]) {
+/* The portal landing's top bar (HeroPortalCopy.tsx): over the hero only the menus show. The logo and the
+   colour-scheme switch paint in once the page is past the hero (`data-portal-bar="past"`). Server-rendered as
+   "hold", so neither shows for a frame before the scripts run. */
+body:has([data-portal-bar]) [data-bare] :is(a[href="/"], button[aria-label="Dark mode"]) {
   transition: opacity 600ms ease-out;
 }
-body:has([data-portal-bar="hold"]) [data-bare] :is(a[href="/"], button[aria-label="Dark mode"], [data-docs-search]) {
+body:has([data-portal-bar="hold"]) [data-bare] :is(a[href="/"], button[aria-label="Dark mode"]) {
   opacity: 0;
   pointer-events: none;
-}
-body:has([data-portal-bar]) [data-bare] [data-bar-action] {
-  display: none;
 }
 
 /* "loop" in the hero's subline: its two o's are the infinity (loop-glyph.js). The
