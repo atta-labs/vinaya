@@ -88,14 +88,34 @@ type SendJson = {
   tasks?: Array<{ issue: number | null; moved: number; delivered: number }>
 }
 
-async function runSend(cwd: string, home: string) {
+const DRAIN_MODULE = join(import.meta.dir, '..', '..', '..', '..', 'kernel', 'log', 'client', 'log-webhook-drain.ts')
+
+/**
+ * Runs the command in a child. With `drainCalls` named, the child records the
+ * queue argument of every `drainOutboxToWebhook` call the command makes to
+ * that file, one JSON line each, before handing the call to the real drain.
+ */
+async function runSend(cwd: string, home: string, options: { drainCalls?: string } = {}) {
   const script = join(cwd, 'run-log-send.ts')
   const requestsFile = join(home, 'legacy-requests')
   writeFileSync(requestsFile, '')
+  const recordDrains = options.drainCalls
+    ? `import { mock } from 'bun:test'
+const realDrain = await import(${JSON.stringify(DRAIN_MODULE)})
+const drainOutboxToWebhook = realDrain.drainOutboxToWebhook
+mock.module(${JSON.stringify(DRAIN_MODULE)}, () => ({
+  ...realDrain,
+  drainOutboxToWebhook: (queue, ...rest) => {
+    appendFileSync(${JSON.stringify(options.drainCalls)}, JSON.stringify(queue) + '\\n')
+    return drainOutboxToWebhook(queue, ...rest)
+  }
+}))
+`
+    : ''
   writeFileSync(
     script,
     `import { appendFileSync } from 'node:fs'
-import { logSendCommand } from ${JSON.stringify(COMMAND_PATH)}
+${recordDrains}const { logSendCommand } = await import(${JSON.stringify(COMMAND_PATH)})
 globalThis.fetch = async (url, init) => {
   if (String(url) !== ${JSON.stringify(legacyUrl)}) throw new Error('unexpected destination')
   appendFileSync(${JSON.stringify(requestsFile)}, JSON.stringify(init.body) + '\\n')
@@ -153,6 +173,31 @@ describe('vinaya log send — delivers a repository’s local events to the conf
     expect(second.status).toBe(0)
     expect(second.json.totals?.delivered).toBe(0)
     expect(second.requests).toHaveLength(0)
+  }, 30000)
+
+  it('hands the drain the queue path it filled, and that queue is the one delivered and emptied', async () => {
+    const cwd = tempDir('log-send-cwd-')
+    initGitRepo(cwd)
+    const home = tempDir('log-send-home-')
+    writeFileSync(join(cwd, 'vinaya.config.json'), JSON.stringify({ logs: { url: legacyUrl } }))
+    seed(folderFile(home, 830), [ndjsonLine('folder-830', 830)])
+    const drainCalls = join(home, 'drain-calls')
+    writeFileSync(drainCalls, '')
+
+    const result = await runSend(cwd, home, { drainCalls })
+
+    expect(result.status).toBe(0)
+    const calls = readFileSync(drainCalls, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as unknown)
+    // The drain is named the very queue file the folder's events were moved
+    // into, never a task number it would look its own queue up from.
+    const queuePath = outboxSibling(home, 830, '.ndjson')
+    expect(calls).toEqual([{ queuePath }])
+    expect(result.requests.flatMap(runIdsOf)).toEqual(['folder-830'])
+    expect(existsSync(queuePath) ? readFileSync(queuePath, 'utf8') : '').toBe('')
+    expect(existsSync(folderFile(home, 830))).toBe(false)
   }, 30000)
 
   it('delivers the named unattributed streams (the CLI’s operation events, a check run’s gate events) as unattributed, beside none.ndjson', async () => {

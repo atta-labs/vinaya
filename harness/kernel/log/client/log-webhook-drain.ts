@@ -633,11 +633,26 @@ async function drainRenamedAside(args: DrainArgs, livePath: string, source: stri
   unlinkSync(draining)
 }
 
+/** A retry queue named by the file itself: the path the caller appended to, drained as it is with no repository lookup of its own. */
+export type OutboxQueue = { queuePath: string }
+
+/** The queue file a drain reads: the one a caller names, or the task's queue under the process's own repository and outbox root. */
+async function queuePathFor(queue: number | null | OutboxQueue): Promise<string> {
+  if (queue !== null && typeof queue === 'object') return queue.queuePath
+  const resolved = await resolveRepo()
+  const repo = resolved && isSafeRepoSegment(resolved.owner) && isSafeRepoSegment(resolved.repo) ? resolved : null
+  const outboxRoot = () => join(configProvider().homeDir, 'outbox')
+  return sinkOutboxPathFor({ outboxRoot }, repo, queue)
+}
+
 /**
- * Reads `outboxTask`'s own local outbox (`null` for the `subject.issue:
- * null` case — an unattributed process still delivers) and delivers it to
- * `webhookUrl`: the rotation backup slot first, then the live queue file,
- * each from its head in chunks of at most `MAX_WEBHOOK_BODY_BYTES`, with
+ * Reads one local retry queue and delivers it to `webhookUrl`. The queue is
+ * named either by its file (`{ queuePath }` — what the sink and
+ * `vinaya-log-send` pass: the very file they appended to, whatever repository
+ * and outbox root they used) or by its task (`outboxTask`, `null` for the
+ * `subject.issue: null` case — an unattributed process still delivers),
+ * which resolves the process's own repository and outbox root. It delivers
+ * the rotation backup slot first, then the live queue file, each from its head in chunks of at most `MAX_WEBHOOK_BODY_BYTES`, with
  * every chunk's bytes leaving the queue as soon as a `2xx` acknowledges
  * them. Every line is validated and re-redacted through the storage
  * contract's `classifyStoredLine` first; a line it cannot vouch for, or one
@@ -650,16 +665,13 @@ async function drainRenamedAside(args: DrainArgs, livePath: string, source: stri
  * every line carries.
  */
 export async function drainOutboxToWebhook(
-  outboxTask: number | null,
+  outboxTask: number | null | OutboxQueue,
   webhookUrl: string,
   headers?: Record<string, string>,
   /** Test-only override of `WEBHOOK_FETCH_TIMEOUT_MS` — every production call site omits this and gets the real bound; a test proving the timeout fires does not have to pay the real 30s to observe it. */
   fetchTimeoutMs: number = WEBHOOK_FETCH_TIMEOUT_MS
 ): Promise<WebhookDrainOutcome> {
-  const resolved = await resolveRepo()
-  const repo = resolved && isSafeRepoSegment(resolved.owner) && isSafeRepoSegment(resolved.repo) ? resolved : null
-  const outboxRoot = () => join(configProvider().homeDir, 'outbox')
-  const path = sinkOutboxPathFor({ outboxRoot }, repo, outboxTask)
+  const path = await queuePathFor(outboxTask)
 
   const lockPath = `${path}.flush-lock`
   const lockToken = acquireDrainLock(lockPath)

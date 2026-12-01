@@ -18,6 +18,13 @@
  * startup burst would poison the cache for the whole process, making Studio
  * render "No active tranches" indistinguishably from truth.
  *
+ * The warning is the caller's to ask for: a caller passing `{ quiet: true }`
+ * prints nothing when its lookup fails, every other caller warns. It is
+ * decided per call, not inside the shared in-flight lookup, so a default
+ * caller that joins a quiet caller's lookup still warns once, and a quiet
+ * caller that joins a default caller's lookup prints nothing itself. A failed
+ * lookup is warned about once, however many default callers share it.
+ *
  * SERVER-ONLY. Pulls `node:child_process` to invoke `git`.
  */
 
@@ -39,8 +46,17 @@ export type ResolveRepoExec = () => Promise<{ stdout: string }>
 const defaultExec: ResolveRepoExec = () =>
   execFileAsync('git', ['remote', 'get-url', 'origin'], { env: systemEnv, timeout: 5000 })
 
+/** How one call wants a failed lookup reported. */
+export type ResolveRepoOptions = {
+  /** Print nothing when the git-remote lookup fails; the caller still gets `null`. */
+  quiet?: boolean
+}
+
+/** One git-remote lookup's outcome, shared by every call that joins it: the repository, the failure's message when the lookup threw, and whether a caller has warned about it yet. */
+type LookupOutcome = { repo: RepoRef | null; failure?: string; warned?: boolean }
+
 let cached: RepoRef | null | undefined
-let inflight: Promise<RepoRef | null> | undefined
+let inflight: Promise<LookupOutcome> | undefined
 
 /** Clears the module-level cache. Test-only seam so both the cached and the
  * retry branches can be exercised deterministically. */
@@ -49,7 +65,10 @@ export function resetResolveRepoCache(): void {
   inflight = undefined
 }
 
-export async function resolveRepo(exec: ResolveRepoExec = defaultExec): Promise<RepoRef | null> {
+export async function resolveRepo(
+  exec: ResolveRepoExec = defaultExec,
+  options: ResolveRepoOptions = {}
+): Promise<RepoRef | null> {
   if (cached !== undefined) return cached
 
   const fromEnv = process.env.VINAYA_REPO
@@ -61,26 +80,30 @@ export async function resolveRepo(exec: ResolveRepoExec = defaultExec): Promise<
     }
   }
 
-  if (inflight) return inflight
-
-  inflight = (async () => {
+  inflight ??= (async (): Promise<LookupOutcome> => {
     try {
       const { stdout } = await exec()
       // Exec succeeded — the result is deterministic (same remote URL every
       // call), so cache it even when the URL is unparseable (`null`).
       cached = parseGitRemoteUrl(stdout.trim())
-      return cached
+      return { repo: cached }
     } catch (err) {
       // Transient failure (timeout, spawn error). Do NOT cache — retry next call.
-      const message = err instanceof Error ? err.message : String(err)
-      console.warn(`[resolve-repo] resolveRepo: git remote lookup failed (will retry): ${message}`)
-      return null
+      return { repo: null, failure: err instanceof Error ? err.message : String(err) }
     } finally {
       inflight = undefined
     }
   })()
 
-  return inflight
+  // Each call decides its own warning, so joining another caller's lookup
+  // neither silences this call nor makes a quiet call print. One failed
+  // lookup still warns at most once, however many default callers share it.
+  const outcome = await inflight
+  if (outcome.failure !== undefined && options.quiet !== true && !outcome.warned) {
+    outcome.warned = true
+    console.warn(`[resolve-repo] resolveRepo: git remote lookup failed (will retry): ${outcome.failure}`)
+  }
+  return outcome.repo
 }
 
 function parseGitRemoteUrl(url: string): RepoRef | null {

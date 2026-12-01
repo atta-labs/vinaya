@@ -276,7 +276,13 @@ async function deliverServerLogs(
         const folderFile = join(folderDir, `${token}${suffix}`)
         if (existsSync(folderFile)) moved += moveFolderFileIntoQueue(folderFile, queuePath)
       }
-      const outcome: WebhookDrainOutcome = await drainOutboxToWebhook(issue, destination.url, destination.headers)
+      // The drain empties the very queue file filled above, never one it
+      // would look up again for itself.
+      const outcome: WebhookDrainOutcome = await drainOutboxToWebhook(
+        { queuePath },
+        destination.url,
+        destination.headers
+      )
       report.tasks.push({
         issue,
         moved,

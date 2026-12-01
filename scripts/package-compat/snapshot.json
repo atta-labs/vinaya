@@ -74,7 +74,9 @@
             "RepoRef": ["type RepoRef = { owner: string; repo: string; };"],
             "ResolveRepoExec": ["type ResolveRepoExec = () => Promise<{ stdout: string; }>;"],
             "loadProcess": ["function loadProcess(folderPath: string, options?: LoadProcessOptions): LoadedProcess;"],
-            "resolveRepo": ["function resolveRepo(exec?: ResolveRepoExec): Promise<RepoRef | null>;"]
+            "resolveRepo": [
+              "function resolveRepo(exec?: ResolveRepoExec, options?: ResolveRepoOptions): Promise<RepoRef | null>;"
+            ]
           }
         },
         "./package.json": {
