@@ -304,6 +304,23 @@ function roundOf(record: Fields, row: DatasetRow): number | null {
 
 const ROUND_OUTCOMES: readonly unknown[] = ['green', 'changes_requested', 'escalated']
 const REVIEWER_OUTCOMES: readonly unknown[] = ['approve', 'changes_requested', 'not_reviewed']
+/** The stop conditions the Log records. */
+const STOP_CONDITIONS: readonly unknown[] = [
+  'green',
+  'max_rounds',
+  'no_progress',
+  'escalated',
+  'principal_stop',
+  'confidence',
+  'reappearance',
+  'repeat_finding',
+  'repeat_failure',
+  'time_budget'
+]
+/** The class the Log's escalation outcome requires; the narration prints it, so the board removes it from the words. */
+const ESCALATION_STAND_IN = 'strategy'
+/** The pause reason the narration has no wording for, standing in for a pause that names none. */
+const UNWORDED_PAUSE_REASON = 'refreeze_needed'
 const DRIVER_EXIT_REASONS: readonly unknown[] = ['finished', 'paused', 'reexec', 'error', 'signal']
 /** The two three-value pause reasons the narration's table knows; any other reason is not shown. */
 const PAUSE_REASONS: readonly unknown[] = ['escalation', 'principal_item']
@@ -393,6 +410,109 @@ export function permittedRecord(record: Fields): Fields | null {
   }
 }
 
+/**
+ * The permitted record as the whole stored record the narration reads: each field the narration words is the
+ * permitted value, and every field it never words is an empty stand-in, never a recorded value. `null` when a
+ * field the wording needs was not recorded in a form the Log accepts.
+ */
+export function storedForm(permitted: Fields): Fields | null {
+  const { kind, event } = permitted
+  if (kind === 'dispatch') {
+    const round = whole(permitted.round)
+    const shared = {
+      kind,
+      event,
+      model: '',
+      effect_id: '',
+      target_role: text(permitted.target_role) ?? 'unknown',
+      ...(round === null ? {} : { round })
+    }
+    if (event === 'dispatched') return { ...shared, prompt_hash: '' }
+    const escalated = fieldsOf(permitted.outcome)?.type === 'escalation'
+    return {
+      ...shared,
+      outcome: escalated ? { type: 'escalation', class: ESCALATION_STAND_IN, comment_id: 0 } : { type: 'completed' },
+      usage: null
+    }
+  }
+  const round = whole(permitted.round)
+  const base = { kind, event, loop_id: text(permitted.loop_id) ?? '' }
+  const withRound = round === null ? null : { ...base, round }
+  switch (event) {
+    case 'round_started':
+      return withRound && { ...withRound, base_head: '' }
+    case 'gate_result_read':
+      return withRound && typeof permitted.green === 'boolean'
+        ? { ...withRound, head: '', green: permitted.green }
+        : null
+    case 'verdicts_read': {
+      const blockers = whole(permitted.blockers)
+      if (!withRound || blockers === null || blockers < 0) return null
+      const reviewers = Array.isArray(permitted.reviewers) ? permitted.reviewers : []
+      return {
+        ...withRound,
+        head: '',
+        blockers,
+        all_approve: permitted.all_approve === true,
+        reviewers: reviewers
+          .map(fieldsOf)
+          .filter((r): r is Fields => r !== null && REVIEWER_OUTCOMES.includes(r.outcome))
+          .map((r) => ({
+            role: text(r.role) ?? 'unknown',
+            outcome: r.outcome,
+            blockers: Math.max(0, whole(r.blockers) ?? 0)
+          }))
+      }
+    }
+    case 'round_ended': {
+      const wall = permitted.wall_ms
+      if (!withRound || typeof wall !== 'number' || !(wall >= 0) || !ROUND_OUTCOMES.includes(permitted.outcome))
+        return null
+      return {
+        ...withRound,
+        base_head: '',
+        head: '',
+        files_changed: 0,
+        insertions: 0,
+        deletions: 0,
+        wall_ms: wall,
+        outcome: permitted.outcome
+      }
+    }
+    case 'paused': {
+      if (!withRound) return null
+      const code = text(permitted.reason_code)
+      if (code !== null) return { ...withRound, reason: 'escalation', reason_code: code }
+      return {
+        ...withRound,
+        reason: PAUSE_REASONS.includes(permitted.reason) ? permitted.reason : UNWORDED_PAUSE_REASON
+      }
+    }
+    case 'stop_condition_met':
+      return withRound && STOP_CONDITIONS.includes(permitted.condition)
+        ? { ...withRound, condition: permitted.condition }
+        : null
+    case 'driver_exited': {
+      if (!DRIVER_EXIT_REASONS.includes(permitted.reason)) return null
+      const exit = whole(permitted.exit_code)
+      return {
+        ...base,
+        task: 0,
+        reason: permitted.reason,
+        last_decision: '',
+        ...(exit === null ? {} : { exit_code: exit })
+      }
+    }
+    case 'conflict_reentry': {
+      const [pr, attempt, bound] = [whole(permitted.pr), whole(permitted.attempt), whole(permitted.bound)]
+      if (pr === null || attempt === null || bound === null || pr < 1 || attempt < 1 || bound < 1) return null
+      return { ...base, task: 0, pr, attempt, bound }
+    }
+    default:
+      return null
+  }
+}
+
 /** Whether the event itself is one a person has to answer, read from the same tables the state rules use. */
 function personNeededBy(record: Fields): boolean {
   if (record.kind === 'dispatch') return fieldsOf(record.outcome)?.type === 'escalation'
@@ -418,8 +538,15 @@ function addFeed(task: TaskPicture, record: Fields, row: DatasetRow, event: Read
   if (task.feed.some((f) => f.id === row.identity)) return task
   const round = whole(record.round)
   const read = round === null ? undefined : task.gateReads[String(round)]
-  const line = narrate(permitted, read ? [read] : [])
-  if (!line) return task
+  // A pause whose reason the table does not word carries the stand-in reason, which the narration would name; it is
+  // shown as the bare pause instead, so no reason the table lacks reaches the words.
+  const stored = storedForm(permitted)
+  if (!stored) return task
+  const barePause = stored.event === 'paused' && stored.reason === UNWORDED_PAUSE_REASON
+  const worded = barePause ? { kind: 'paused' as const, text: 'Paused.' } : narrate(stored, read ? [read] : [])
+  if (!worded) return task
+  // The Log's escalation outcome needs a class, which the narration prints; the board never shows one.
+  const line = { ...worded, text: worded.text.replace(` (${ESCALATION_STAND_IN})`, '') }
   const entry: FeedLine = {
     id: row.identity,
     position: event.position,
@@ -494,7 +621,7 @@ function readLoopRecord(task: TaskPicture, record: Fields, row: DatasetRow, even
             // The whole stored record bar its free-text reason, with its confidence read as a whole number, so the narration reads it as the stored record it is.
             [String(round)]: {
               ...record,
-              confidence_value: whole(record.confidence_value),
+              confidence_value: whole(record.confidence_value) ?? undefined,
               confidence_reason: undefined
             }
           }
