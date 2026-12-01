@@ -73,7 +73,12 @@ export const DEFAULT_BUDGETS: Budgets = {
 }
 
 /** What one read of a source hands: records in reading order, and what could not be read. */
-export type RecordBatch = { records: OtelRecord[]; gaps: ReadGap[] }
+export type RecordBatch = {
+  records: OtelRecord[]
+  gaps: ReadGap[]
+  /** The cause, when the read failed after it had already read `records`: they are applied, then the failure stated. */
+  failure?: string
+}
 
 export type CoverageLimitKind = 'opening-limited' | 'source-gap' | 'unreadable-records' | 'capacity-limited'
 
@@ -178,7 +183,7 @@ export type PictureService = {
 
 type FetchLike = (
   url: string,
-  init: { headers: Record<string, string> }
+  init: { headers: Record<string, string>; redirect: 'error' }
 ) => Promise<{ ok: boolean; status: number; headers: { get(name: string): string | null }; text(): Promise<string> }>
 
 export type ServerFeedOptions = {
@@ -216,7 +221,8 @@ export function createServerFeed(options: ServerFeedOptions): RecordFeed {
   let reader: Reader | null = null
 
   async function get(after: string, limit: number) {
-    const init = { headers: resolveReadHeaders(options.readHeaders, options.env) }
+    // A redirect is refused, never followed: following one could carry a custom read header to another origin.
+    const init = { headers: resolveReadHeaders(options.readHeaders, options.env), redirect: 'error' as const }
     let response: Awaited<ReturnType<FetchLike>>
     try {
       response = await options.fetchImpl(`${records}?after=${after}&limit=${limit}`, init)
@@ -278,10 +284,21 @@ export function createServerFeed(options: ServerFeedOptions): RecordFeed {
     return { records: update.records, gaps: update.gaps, count: lastCount }
   }
 
+  /**
+   * Reads page after page. The reader's position has already moved past every page that succeeded, so when a later
+   * page fails the records read before it are handed back with the failure, never dropped: the next read starts at
+   * the failed page and nothing before it is lost.
+   */
   async function readOn(r: Reader): Promise<RecordBatch> {
     const out: RecordBatch = { records: [], gaps: [] }
     for (let page = 0; page < PAGES_PER_READ; page += 1) {
-      const batch = await read(r)
+      let batch: Awaited<ReturnType<typeof read>>
+      try {
+        batch = await read(r)
+      } catch (err) {
+        if (out.records.length === 0 && out.gaps.length === 0) throw err
+        return { ...out, failure: err instanceof Error ? err.message : String(err) }
+      }
       out.records.push(...batch.records)
       out.gaps.push(...batch.gaps)
       if (batch.count < pageSize) break
@@ -774,11 +791,15 @@ export function createPictureService(options: PictureServiceOptions): PictureSer
     if (closed) return
     const gapped = noteGaps(repo, batch.gaps)
     const changed = applyBatch(repo, batch.records, 'following')
-    if (batch.records.length === 0) repo.recovering = false
+    if (batch.records.length === 0 && batch.failure === undefined) repo.recovering = false
     if (changed.length > 0) {
       emit({ type: 'changed', repository: repo.repository.root, tasks: changed, snapshot: snapshotOf(repo) })
     } else if (gapped) emitStatus(repo)
-    if (repo.exhausted === null) setConnection(repo, 'live')
+    if (repo.exhausted !== null) return
+    if (batch.failure !== undefined) {
+      repo.recovering = true
+      setConnection(repo, 'reconnecting', batch.failure)
+    } else setConnection(repo, 'live')
   }
 
   /** One read of a repository: its opening until it succeeds, then a follow. Never two at once for one repository. */

@@ -489,6 +489,78 @@ describe('the clock, the branch and the bounds', () => {
   })
 })
 
+describe('a read that fails part of the way through', () => {
+  test('the pages read before the failure are applied, the failure is stated, and the next read loses nothing', async () => {
+    const folder = logFolder()
+    await writeRun(folder, 81)
+    const route = recordsRoute(documentsOf(folder.repoDir))
+    // Every request after the one numbered `failAt` fails until it is cleared.
+    let calls = 0
+    let failAt = Number.POSITIVE_INFINITY
+    const fetchImpl: typeof route.fetchImpl = async (url, init) => {
+      calls += 1
+      if (calls >= failAt) throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
+      return route.fetchImpl(url, init)
+    }
+    const factory: SourceFactory = (spec) =>
+      createServerFeed({
+        url: spec.kind === 'server' ? spec.url : '',
+        readHeaders: READ_HEADERS,
+        env: { VINAYA_LOG_READ_TOKEN: READ_VALUE },
+        fetchImpl,
+        pageSize: 2
+      })
+    const b = boot([serverRepository()], factory)
+    await b.service.start()
+    expect(tasksOf(b)).toEqual([81])
+
+    // A backlog of more than one page arrives; the second page of the next read fails.
+    await writeRun(folder, 82)
+    await writeRun(folder, 83)
+    const backlog = documentsOf(folder.repoDir).length - route.documents.length
+    expect(backlog).toBeGreaterThan(2)
+    route.documents = documentsOf(folder.repoDir)
+    failAt = calls + 2
+    await b.service.poll()
+    const partial = b.snapshot().diagnostics.applied
+    expect(b.snapshot().status).toEqual({
+      live: false,
+      connection: 'reconnecting',
+      reason: 'the Log server could not be reached (ECONNRESET).'
+    })
+
+    // The route answers again: every record of the backlog ends on the board, none applied twice.
+    failAt = Number.POSITIVE_INFINITY
+    await b.service.poll()
+    expect(b.snapshot().status.connection).toBe('live')
+    expect(tasksOf(b)).toEqual([81, 82, 83])
+    expect(b.snapshot().diagnostics.applied).toBeGreaterThan(partial)
+
+    // The same records read in one clean pass give the same tasks and the same count applied.
+    const clean = boot([serverRepository()], serverSource(recordsRoute(documentsOf(folder.repoDir))))
+    await clean.service.start()
+    expect(b.snapshot().diagnostics.applied).toBe(clean.snapshot().diagnostics.applied)
+  })
+
+  test('a redirect from the records route is refused, never followed with the read credential', async () => {
+    const route = recordsRoute([])
+    const inits: unknown[] = []
+    const b = boot(
+      [serverRepository()],
+      createRealSourceFactory({
+        env: { VINAYA_LOG_READ_TOKEN: READ_VALUE },
+        fetchImpl: async (url, init) => {
+          inits.push(init)
+          return route.fetchImpl(url, init)
+        }
+      })
+    )
+    await b.service.start()
+    expect(inits.length).toBeGreaterThan(0)
+    for (const init of inits) expect(init).toMatchObject({ redirect: 'error' })
+  })
+})
+
 describe('the feeds themselves', () => {
   test('a server feed never asks for more than the route serves per page and reads on from its next position', async () => {
     const folder = logFolder()
