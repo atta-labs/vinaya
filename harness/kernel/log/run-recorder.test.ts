@@ -19,8 +19,10 @@ import {
   githubRepositoryOf,
   originUrlOf,
   processRepository,
-  reviewInputVersions
+  reviewInputVersions,
+  runRecorder
 } from './run-recorder.js'
+import { drainLogSink } from './log-sink.js'
 
 const RUN = 'run-recorder'
 
@@ -610,4 +612,17 @@ test('a review input manifest maps to input versions, a version it does not know
   expect(reviewInputVersions({ briefHash: 'b', objectivesVersion: null, rulingOrdinal: null })).toEqual({ brief: 'b' })
   expect(reviewInputVersions({ briefHash: null })).toBeUndefined()
   expect(reviewInputVersions(undefined)).toBeUndefined()
+})
+
+test("after ten runRecorder() calls one drainLogSink() runs the recorder's drain once", async () => {
+  const recorder = runRecorder()
+  // The registered drain looks the method up when it runs, so the count sees every call.
+  const drain = spyOn(recorder, 'drain').mockImplementation(async () => {})
+  try {
+    for (let i = 1; i < 10; i++) expect(runRecorder()).toBe(recorder)
+    await drainLogSink()
+    expect(drain).toHaveBeenCalledTimes(1)
+  } finally {
+    drain.mockRestore()
+  }
 })

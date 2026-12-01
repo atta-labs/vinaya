@@ -1869,3 +1869,256 @@ await second.drain()
     expect(lines[2]).toContain('first failure: log() refused an invalid payload')
   }, 60_000)
 })
+
+describe('log-sink — a warmup leaves console.warn alone (O1)', () => {
+  type Lookup = LogSinkDeps['resolveRepo']
+
+  /** A repository lookup held open until the test settles it, recording what each call asked for. */
+  function heldLookup(): { lookup: Lookup; asked: Array<{ quiet?: boolean } | undefined>; fail: () => void } {
+    const asked: Array<{ quiet?: boolean } | undefined> = []
+    let settle: (repo: null) => void = () => {}
+    const held = new Promise<null>((resolve) => {
+      settle = resolve
+    })
+    return {
+      lookup: (options) => {
+        asked.push(options)
+        return held
+      },
+      asked,
+      fail: () => settle(null)
+    }
+  }
+
+  it('two sinks warming up at overlapping times leave console.warn the original function throughout, and ask their lookup to stay quiet', async () => {
+    const original = console.warn
+    const { lookup, asked, fail } = heldLookup()
+    const first = createLogSink(testDeps({ resolveRepo: lookup }).deps)
+    const second = createLogSink(testDeps({ resolveRepo: lookup }).deps)
+
+    first.warmup()
+    expect(console.warn).toBe(original)
+    second.warmup()
+    expect(console.warn).toBe(original)
+    // The lookup fails (no repository) once both warmups are under way.
+    fail()
+    // A write waits on the same context the warmup started, so once both
+    // drains resolve, both warmups have settled.
+    first.log(DISPATCHED)
+    second.log(DISPATCHED)
+    await first.drain()
+    await second.drain()
+
+    expect(console.warn).toBe(original)
+    expect(asked).toEqual([{ quiet: true }, { quiet: true }])
+  })
+
+  it('a lookup a log() call started before any warmup is the default one, not quiet', async () => {
+    const { lookup, asked, fail } = heldLookup()
+    const sink = createLogSink(testDeps({ resolveRepo: lookup }).deps)
+    sink.log(DISPATCHED)
+    // `log()` starts its lookup from its queued write; wait until it has.
+    for (let i = 0; i < 1000 && asked.length === 0; i++) await Promise.resolve()
+    expect(asked).toHaveLength(1)
+    sink.warmup()
+    fail()
+    await sink.drain()
+    expect(asked).toEqual([undefined])
+  })
+})
+
+describe('log-sink — one exit drain flushes each registered writer once (O3)', () => {
+  const LOG_SINK_MODULE = join(import.meta.dir, '..', '..', '..', '..', 'kernel', 'log', 'log-sink.ts')
+  const CONFIG_MODULE = join(import.meta.dir, '..', 'config', 'compose.ts')
+
+  // Run in a child: the registered writers and the default sink are the
+  // process's own, and the first case needs a process with no default sink.
+  it('concurrent drains share one pass, drainLogSink() walks the writers once, a later drain flushes again, and a write that lands mid-pass is still flushed', async () => {
+    const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'vinaya-writer-pass-')))
+    const script = join(cwd, 'writer-pass.ts')
+    writeFileSync(
+      script,
+      `await (await import(${JSON.stringify(CONFIG_MODULE)})).installVinayaConfigProvider()
+const { createLogSink, defaultLogSink, drainLogSink, installDefaultLogSinkFactory, registerLogDrain } = await import(${JSON.stringify(LOG_SINK_MODULE)})
+
+// A counting registered writer: each drain takes the records handed to it so
+// far, waits while the test holds it open, then flushes exactly those.
+const handed = []
+const flushed = []
+let calls = 0
+let gate
+registerLogDrain(async () => {
+  calls += 1
+  const batch = handed.splice(0)
+  if (gate) await gate
+  flushed.push(...batch)
+})
+const hold = () => {
+  let release
+  gate = new Promise((resolve) => {
+    release = resolve
+  })
+  return () => {
+    gate = undefined
+    release()
+  }
+}
+// Runs the microtasks already queued, and those they queue in turn — no
+// timer, no I/O: the drains below wait on nothing else, so this is where
+// each one parks.
+const settle = async (until = () => false) => {
+  for (let i = 0; i < 1000 && !until(); i++) await Promise.resolve()
+  for (let i = 0; i < 100; i++) await Promise.resolve()
+}
+const event = (id) => ({ kind: 'dispatch', event: 'dispatched', payload: {}, target_role: 'developer', model: 'sonnet', effect_id: id, prompt_hash: 'sha256:abc' })
+const deps = (name) => ({
+  env: () => ({ VINAYA_ROLE: 'developer', VINAYA_TASK: '404' }),
+  resolveRepo: async () => ({ owner: 'test-owner', repo: 'test-repo' }),
+  resolveBranchIssue: async () => null,
+  resolveLogDestination: () => ({ kind: 'folder', folder: ${JSON.stringify(cwd)} + '/' + name }),
+  stderr: () => {},
+  routeEvent: (e) => {
+    handed.push(e.effect_id)
+    return true
+  }
+})
+const results = {}
+const count = async (work) => {
+  calls = 0
+  await work()
+  return calls
+}
+
+results.noDefaultSink = await count(() => drainLogSink())
+const loop = createLogSink(deps('loop'))
+results.sinkOnItsOwn = await count(() => loop.drain())
+
+installDefaultLogSinkFactory((overrides) => createLogSink({ ...deps('default'), ...overrides }))
+const fallback = defaultLogSink()
+// Settles the default sink's context, so its later writes need no I/O.
+fallback.log(event('first'))
+results.drainLogSinkAlone = await count(() => drainLogSink())
+results.drainLogSinkTwice = await count(async () => {
+  await drainLogSink()
+  await drainLogSink()
+})
+
+results.startedTogether = await count(async () => {
+  const release = hold()
+  const both = Promise.all([loop.drain(), drainLogSink()])
+  await settle()
+  release()
+  await both
+})
+
+results.writeDuringPass = await count(async () => {
+  const release = hold()
+  const loopDrain = loop.drain()
+  await settle(() => calls === 1)
+  // The loop sink's pass is running, held open, and has already taken its batch.
+  fallback.log(event('late'))
+  let exitResolved = false
+  const exitDrain = drainLogSink().then(() => {
+    exitResolved = true
+    results.lateFlushedBeforeExitDrainResolved = flushed.includes('late')
+  })
+  await settle(() => handed.includes('late'))
+  results.exitDrainWaitedForHeldPass = !exitResolved
+  release()
+  await Promise.all([loopDrain, exitDrain])
+})
+results.flushed = flushed
+console.log(JSON.stringify(results))
+`
+    )
+    const r = await spawnBudgetedAsync(
+      ['bun', script],
+      { cwd, env: { ...stripVinayaEnv(), HOME: cwd } },
+      undefined,
+      'writer-pass'
+    )
+    expect(r.status).toBe(0)
+    const results = JSON.parse(r.stdout.trim().split('\n').at(-1) as string)
+    expect(results).toEqual({
+      noDefaultSink: 1,
+      sinkOnItsOwn: 1,
+      drainLogSinkAlone: 1,
+      drainLogSinkTwice: 2,
+      startedTogether: 1,
+      // The held pass began before the late record reached the writer, so one trailing pass runs.
+      writeDuringPass: 2,
+      exitDrainWaitedForHeldPass: true,
+      lateFlushedBeforeExitDrainResolved: true,
+      flushed: ['first', 'late']
+    })
+  }, 60_000)
+})
+
+describe('log-sink — live delivery drains the queue the sink wrote (O4)', () => {
+  const LOG_SINK_MODULE = join(import.meta.dir, '..', '..', '..', '..', 'kernel', 'log', 'log-sink.ts')
+  const CONFIG_MODULE = join(import.meta.dir, '..', 'config', 'compose.ts')
+
+  it('two sinks with their own repositories and outbox roots each have their queued line delivered from their own queue, which ends empty, and the default queue is untouched', async () => {
+    const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'vinaya-own-queue-')))
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'vinaya-own-queue-home-')))
+    // The process's own repository: the queue a fresh lookup would find.
+    spawnSync('git', ['init', '--quiet'], { cwd })
+    spawnSync('git', ['remote', 'add', 'origin', 'git@github.com:test-owner/test-repo.git'], { cwd })
+    const defaultQueue = join(home, '.vinaya', 'outbox', 'test-owner-test-repo', '404.ndjson')
+    mkdirSync(join(home, '.vinaya', 'outbox', 'test-owner-test-repo'), { recursive: true })
+    const parked = `${JSON.stringify({ parked: true })}\n`
+    writeFileSync(defaultQueue, parked)
+
+    const lines: Array<Record<string, any>> = []
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        for (const l of (await req.text()).split('\n').filter(Boolean)) lines.push(JSON.parse(l))
+        return new Response('ok')
+      }
+    })
+    const url = `http://127.0.0.1:${server.port}/ingest`
+    const rootA = join(cwd, 'root-a')
+    const rootB = join(cwd, 'root-b')
+    const queueA = join(rootA, 'alpha-one', '404.ndjson')
+    const queueB = join(rootB, 'beta-two', '404.ndjson')
+    try {
+      const script = join(cwd, 'own-queue.ts')
+      writeFileSync(
+        script,
+        `await (await import(${JSON.stringify(CONFIG_MODULE)})).installVinayaConfigProvider()
+const { createLogSink } = await import(${JSON.stringify(LOG_SINK_MODULE)})
+const build = (owner, repo, root) => createLogSink({
+  env: () => ({ VINAYA_ROLE: 'developer', VINAYA_TASK: '404' }),
+  resolveRepo: async () => ({ owner, repo }),
+  outboxRoot: () => root,
+  resolveBranchIssue: async () => null,
+  stderr: (m) => process.stderr.write(m),
+  resolveLogDestination: () => ({ kind: 'server', url: ${JSON.stringify(url)} })
+})
+const event = (id) => ({ kind: 'dispatch', event: 'dispatched', payload: {}, target_role: 'developer', model: 'sonnet', effect_id: id, prompt_hash: 'sha256:abc' })
+const a = build('alpha', 'one', ${JSON.stringify(rootA)})
+const b = build('beta', 'two', ${JSON.stringify(rootB)})
+a.log(event('from-a'))
+b.log(event('from-b'))
+await a.drain()
+await b.drain()
+`
+      )
+      const r = await spawnBudgetedAsync(
+        ['bun', script],
+        { cwd, env: { ...stripVinayaEnv(), HOME: home } },
+        undefined,
+        'own-queue'
+      )
+      expect(r.status).toBe(0)
+      expect(lines.map((l) => l.effect_id).sort()).toEqual(['from-a', 'from-b'])
+      const remaining = (path: string): string => (existsSync(path) ? readFileSync(path, 'utf8') : '')
+      expect(remaining(queueA)).toBe('')
+      expect(remaining(queueB)).toBe('')
+      expect(readFileSync(defaultQueue, 'utf8')).toBe(parked)
+    } finally {
+      server.stop()
+    }
+  }, 60_000)
+})

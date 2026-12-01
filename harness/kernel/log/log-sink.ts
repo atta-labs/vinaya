@@ -175,7 +175,12 @@ export type LogSinkDeps = {
   cwd: () => string
   now: () => Date
   env: () => NodeJS.ProcessEnv
-  resolveRepo: () => Promise<RepoRef | null>
+  /**
+   * The repository this process works in. `quiet` asks the lookup to print
+   * nothing when it fails — the sink's own background warmup asks for it;
+   * an override may ignore it.
+   */
+  resolveRepo: (options?: { quiet?: boolean }) => Promise<RepoRef | null>
   vinayaVersion: () => string
   /**
    * Where the sink's warnings go. `always` marks the one line a drain writes
@@ -1194,7 +1199,7 @@ function defaultDeps(): Omit<LogSinkDeps, 'resolveBranchIssue' | 'resolveHeadSha
     cwd: () => process.cwd(),
     now: () => new Date(),
     env: () => process.env,
-    resolveRepo: () => resolveRepoDefault(),
+    resolveRepo: (options) => resolveRepoDefault(undefined, options),
     vinayaVersion: () => 'unknown',
     stderr: defaultStderr,
     inputVersions: () => undefined,
@@ -1507,9 +1512,11 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
   // otherwise-identical run without this per-check chokepoint completes in
   // seconds. A repo identity cannot change mid-process, so caching the
   // failure here is exactly as safe as caching the success already was.
+  // The options are the first caller's: the warmup's quiet lookup, or a
+  // first `log()` call's default one.
   let resolveRepoCache: ReturnType<LogSinkDeps['resolveRepo']> | undefined
-  const resolveRepoOnce = (): ReturnType<LogSinkDeps['resolveRepo']> => {
-    if (resolveRepoCache === undefined) resolveRepoCache = deps.resolveRepo()
+  const resolveRepoOnce = (options?: { quiet?: boolean }): ReturnType<LogSinkDeps['resolveRepo']> => {
+    if (resolveRepoCache === undefined) resolveRepoCache = options ? deps.resolveRepo(options) : deps.resolveRepo()
     return resolveRepoCache
   }
 
@@ -1648,16 +1655,23 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
   // per event, so `log()` itself stays exactly as fire-and-forget as it was.
   const pendingWrites = new Set<Promise<void>>()
 
+  // When this sink last handed a record to the registered writers (the run
+  // recorder, through `routeEvent`), on the clock `registeredWriterTick`
+  // keeps — `0` when it never has. `drain()` accepts only a pass over the
+  // registered writers that started at or after it.
+  let lastHandedAt = 0
+
   /** The tail of this sink's serialized writes — see `log()`'s own comment on why order is held here rather than by the shared context. */
   let writeChain: Promise<void> = Promise.resolve()
 
-  const scheduleWebhookDrain = (
-    issue: number | null,
-    url: string,
-    headers: Record<string, string> | undefined
-  ): void => {
+  // The drain is handed the queue file the event was just appended to, so it
+  // empties exactly that file — this sink's own repository and outbox root —
+  // with no second repository lookup of its own.
+  const scheduleWebhookDrain = (queuePath: string, url: string, headers: Record<string, string> | undefined): void => {
     drainChain = drainChain
-      .then(async () => (await import('./client/log-webhook-drain.js')).drainOutboxToWebhook(issue, url, headers))
+      .then(async () =>
+        (await import('./client/log-webhook-drain.js')).drainOutboxToWebhook({ queuePath }, url, headers)
+      )
       .then(() => undefined)
       .catch((err) => {
         warnOnce(
@@ -1818,9 +1832,10 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
       // asynchronously").
       // A line that never reached the queue is lost; one queued behind a
       // failed delivery is not, its next attempt sends it.
-      const refused = appendLine(outboxPathFor(deps, repo, header.subject.issue), line, warnOnce)
+      const queuePath = outboxPathFor(deps, repo, header.subject.issue)
+      const refused = appendLine(queuePath, line, warnOnce)
       if (refused !== undefined) countLost(refused)
-      if (deliver) scheduleWebhookDrain(header.subject.issue, destination.url, destination.headers)
+      if (deliver) scheduleWebhookDrain(queuePath, destination.url, destination.headers)
     } else {
       // Only a folder file is named by the caller's stream: a server's retry
       // queue stays keyed by Issue, the key its drain reads.
@@ -1837,8 +1852,14 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
   function routed(e: LogEventInput, repo: RepoRef | null): boolean {
     if (deps.routeEvent === undefined) return false
     try {
-      return deps.routeEvent(e, { runId, repository: repo ? `${repo.owner}/${repo.repo}` : undefined })
+      const handed = deps.routeEvent(e, { runId, repository: repo ? `${repo.owner}/${repo.repo}` : undefined })
+      // A record handed to a registered writer must be flushed by a pass
+      // that starts after now — `drain()` asks for one no older than this.
+      if (handed) lastHandedAt = registeredWriterTick()
+      return handed
     } catch (err) {
+      // The writer may have taken part of the record before it threw.
+      lastHandedAt = registeredWriterTick()
       lose(`vinaya: the run record failed — ${err instanceof Error ? err.message : String(err)}\n`)
       return true
     }
@@ -1948,22 +1969,15 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
   // first event arrives. An optimisation only: every step of that
   // resolution is asynchronous, so starting it late never blocks anything.
   const warmup = (): void => {
-    // `resolveRepo` (the GitHub code-host adapter) prints its own
-    // `console.warn` straight to this process's real stderr when the
-    // lookup fails (no git repo, or a repo with no configured `origin`) —
-    // reasonable for its own pre-existing callers, but this warmup call is
-    // background telemetry setup, not a user-facing action, and the noise
-    // lands on the SAME stream a caller like `runIssueChecks`/`vinaya check`
-    // routes a check's own findings through. Suppressed only around this
-    // ONE call: it is the very first thing `runChecks` does, before any
-    // check has even spawned, so nothing else could legitimately want to
-    // warn during this exact window — restored the moment the promise
-    // settles, success or failure, never left off.
-    const originalWarn = console.warn
-    console.warn = () => {}
-    resolveRepoOnce().finally(() => {
-      console.warn = originalWarn
-    })
+    // `resolveRepo` (the GitHub code-host adapter) warns on this process's
+    // stderr when the lookup fails (no git repo, or a repo with no
+    // configured `origin`) — right for its user-facing callers, but this
+    // warmup is background telemetry setup, and the noise would land on the
+    // SAME stream a caller like `vinaya check` routes a check's own findings
+    // through. So the warmup asks its own lookup to stay quiet. The
+    // process's `console.warn` is never touched: a warning any other code
+    // prints meanwhile still reaches its stream.
+    resolveRepoOnce({ quiet: true }).catch(() => undefined)
     context().catch(() => undefined)
   }
 
@@ -1979,14 +1993,17 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
    * scheduled — no further writes are produced once a caller starts
    * draining, since `drain()` is only ever called on the way out. Never
    * called per event (Traps to avoid) — only once, from an abrupt exit path.
-   * Once every write has landed, it writes the one line counting the records
-   * lost since the previous such line, when any were (`reportLostRecords`).
+   * Once every write has landed, it flushes the registered writers (the run
+   * recorder's local copy) through the one shared pass
+   * (`flushRegisteredWriters`) — joining a pass already running only when it
+   * started after this sink's last record reached them — and then writes the
+   * one line counting the records lost since the previous such line, when
+   * any were (`reportLostRecords`).
    */
   const drain = async (): Promise<void> => {
     if (pendingWrites.size > 0) await Promise.allSettled(Array.from(pendingWrites))
     await drainChain.catch(() => undefined)
-    // Records written through the run's Log handle are flushed to the local copy too.
-    for (const drainExtra of extraDrains) await drainExtra().catch(() => undefined)
+    await flushRegisteredWriters(lastHandedAt)
     reportLostRecords()
   }
 
@@ -2103,17 +2120,79 @@ export function defaultLogSink(): LogSink {
  * normal fall-off-the-end-of-main exit, which already lets pending
  * microtasks run) awaits the difference. Called once per abrupt exit, never
  * per event.
+ *
+ * The registered writers are flushed once: the default sink's own `drain()`
+ * already runs that pass, and with no default sink built this runs it itself.
  */
 export async function drainLogSink(): Promise<void> {
-  await defaultSinkSlot.built()?.drain()
-  for (const drain of extraDrains) await drain().catch(() => undefined)
+  const sink = defaultSinkSlot.built()
+  if (sink !== undefined) await sink.drain()
+  else await flushRegisteredWriters(registeredWriterClock)
 }
 
 const extraDrains = new Set<() => Promise<void>>()
 
-/** Adds a writer the process's one drain at exit also waits for, such as the run recorder's. */
-export function registerLogDrain(drain: () => Promise<void>): void {
+/**
+ * Adds a writer the process's one drain at exit also waits for, such as the
+ * run recorder's. The same function registered twice is held once. Returns
+ * the call that removes it again.
+ */
+export function registerLogDrain(drain: () => Promise<void>): () => void {
   extraDrains.add(drain)
+  return () => {
+    extraDrains.delete(drain)
+  }
+}
+
+// The clock the shared pass over the registered writers is judged by: it
+// moves on each time a sink hands a writer a record, so a pass that started
+// at or after a record's tick is one that reaches that record.
+let registeredWriterClock = 0
+
+/** Moves the registered-writer clock on for a record just handed to a writer, and returns the record's tick. */
+function registeredWriterTick(): number {
+  registeredWriterClock += 1
+  return registeredWriterClock
+}
+
+/** The pass over the registered writers now running, with the clock's reading when it started. */
+let writerPass: { startedAt: number; done: Promise<void> } | undefined
+/** The one pass queued behind the running one, for drains whose records reached the writers after it started. */
+let trailingWriterPass: Promise<void> | undefined
+
+function startWriterPass(): Promise<void> {
+  const pass: { startedAt: number; done: Promise<void> } = {
+    startedAt: registeredWriterClock,
+    done: Promise.resolve()
+  }
+  pass.done = (async () => {
+    for (const drain of extraDrains) await drain().catch(() => undefined)
+  })().finally(() => {
+    if (writerPass === pass) writerPass = undefined
+  })
+  writerPass = pass
+  return pass.done
+}
+
+/**
+ * Flushes every registered writer, for a drain whose last record reached
+ * them at tick `since`. Drains that overlap in time share one pass: a pass
+ * already running is joined when it started at or after `since`, so it
+ * reaches that drain's records; otherwise one trailing pass is queued behind
+ * it — at most one, shared by every drain that needs it. With no pass
+ * running a fresh one starts, so a drain after an earlier one settled still
+ * flushes whatever was written in between.
+ */
+function flushRegisteredWriters(since: number): Promise<void> {
+  if (writerPass === undefined) return startWriterPass()
+  if (writerPass.startedAt >= since) return writerPass.done
+  trailingWriterPass ??= writerPass.done.then(() => {
+    trailingWriterPass = undefined
+    // A pass another drain started once the earlier one settled began after
+    // every record this trailing pass was queued for.
+    return writerPass?.done ?? startWriterPass()
+  })
+  return trailingWriterPass
 }
 
 /**
