@@ -13,6 +13,7 @@
  */
 
 import { narrate, reasonWaitsOn } from '@harness/kernel/log/client/narration'
+import { lookupRole } from '@harness/kernel/log/roles'
 import '../../integration/log/log-roles'
 import type { DatasetRow } from '@harness/kernel/log/sync/row'
 import {
@@ -122,10 +123,38 @@ function nowLineOf(task: TaskPicture, standing: Standing): string {
   }
 }
 
+/**
+ * When the wait for a person began. A running task has none. A presumed-dead task's wait began when its silence
+ * crossed the ten-minute line — the one rule the shared clock owns — and is unknown when no sign has a readable time.
+ * Every other waiting state keeps the time of the event that opened the wait, or `null` when that time was unknown.
+ */
+function attentionOf(task: TaskPicture, state: TaskState): number | null {
+  if (state === 'running') return null
+  if (state === 'presumed_dead') return task.lastSign > 0 ? task.lastSign + PRESUMED_DEAD_AFTER_MS : null
+  return task.signals.wait?.since ?? null
+}
+
 /** The task with its state and everything worked out from the state brought up to `now`. */
 function settle(task: TaskPicture, now: number | null): TaskPicture {
   const standing = standingOf(task, now)
-  return { ...task, ...standing, ...whoAndCommand(task, standing.state), nowLine: nowLineOf(task, standing) }
+  return {
+    ...task,
+    ...standing,
+    ...whoAndCommand(task, standing.state),
+    attentionSince: attentionOf(task, standing.state),
+    nowLine: nowLineOf(task, standing)
+  }
+}
+
+/**
+ * Opens, keeps or closes the task's wait after an event. The event's own standing is worked out with no silence, so
+ * only events move a wait: one that leaves the task waiting keeps the wait it found (a heartbeat, a repeated pause or
+ * a second handoff never restarts the age), one that opens it records its receipt time, one that clears it closes it.
+ */
+function withWait(task: TaskPicture, receivedAt: number): TaskPicture {
+  if (standingOf(task, null).state === 'running') return { ...task, signals: { ...task.signals, wait: null } }
+  if (task.signals.wait) return task
+  return { ...task, signals: { ...task.signals, wait: { since: receivedAt > 0 ? receivedAt : null } } }
 }
 
 function ordered(tasks: TaskPicture[]): TaskPicture[] {
@@ -153,10 +182,11 @@ function newTask(task: number, at: number): TaskPicture {
     tokens: {},
     model: null,
     models: {},
+    attentionSince: null,
     machine: null,
     reviewerRoles: [],
     loopIds: [],
-    signals: { pause: null, handoff: null, stop: null, endedReady: false, exit: null },
+    signals: { pause: null, handoff: null, stop: null, endedReady: false, exit: null, wait: null },
     gateReads: {}
   }
 }
@@ -272,12 +302,261 @@ function roundOf(record: Fields, row: DatasetRow): number | null {
   return whole(record.round) ?? row.round
 }
 
-function addFeed(task: TaskPicture, record: Fields, event: ReadingEvent): TaskPicture {
+const ROUND_OUTCOMES: readonly unknown[] = ['green', 'changes_requested', 'escalated']
+const REVIEWER_OUTCOMES: readonly unknown[] = ['approve', 'changes_requested', 'not_reviewed']
+/** The stop conditions the Log records. */
+const STOP_CONDITIONS: readonly unknown[] = [
+  'green',
+  'max_rounds',
+  'no_progress',
+  'escalated',
+  'principal_stop',
+  'confidence',
+  'reappearance',
+  'repeat_finding',
+  'repeat_failure',
+  'time_budget'
+]
+/** The class the Log's escalation outcome requires; the narration prints it, so the board removes it from the words. */
+const ESCALATION_STAND_IN = 'strategy'
+/** The pause reason the narration has no wording for, standing in for a pause that names none. */
+const UNWORDED_PAUSE_REASON = 'refreeze_needed'
+const DRIVER_EXIT_REASONS: readonly unknown[] = ['finished', 'paused', 'reexec', 'error', 'signal']
+/** The two three-value pause reasons the narration's table knows; any other reason is not shown. */
+const PAUSE_REASONS: readonly unknown[] = ['escalation', 'principal_item']
+
+/** A pause code or stop condition the narration's table knows, or a pause code the loop writes for a person. */
+function knownCode(value: unknown): string | null {
+  const code = text(value)
+  if (code === null) return null
+  return reasonWaitsOn(code) !== null || PERSON_NEEDED_PAUSE_CODES.includes(code) ? code : null
+}
+
+function knownRole(value: unknown): string | null {
+  const role = text(value)
+  return role !== null && lookupRole(role) ? role : null
+}
+
+/**
+ * The only fields of a record the narration may read, copied one by one: whole numbers, flags, and words from a
+ * closed vocabulary. Every other value — an escalation's class, a pause or stop reason the table does not know, an
+ * error class, a role the Log does not know, any payload text — is left out, so the words a browser later shows are
+ * generated from known facts and never carry a recorded string. `null` for a record the narration has no wording for.
+ */
+export function permittedRecord(record: Fields): Fields | null {
+  const { kind, event } = record
+  if (kind === 'dispatch') {
+    if (event === 'dispatched') {
+      return { kind, event, target_role: knownRole(record.target_role), round: whole(record.round) }
+    }
+    if (event === 'outcome_received') {
+      const outcome = fieldsOf(record.outcome)
+      return {
+        kind,
+        event,
+        target_role: knownRole(record.target_role),
+        outcome: outcome?.type === 'escalation' ? { type: 'escalation' } : { type: 'other' }
+      }
+    }
+    return null
+  }
+  if (kind !== 'dev_review_loop') return null
+  const base = { kind, event, loop_id: record.loop_id, round: whole(record.round) }
+  switch (event) {
+    case 'round_started':
+      return base
+    case 'gate_result_read':
+      return { ...base, green: typeof record.green === 'boolean' ? record.green : null }
+    case 'verdicts_read':
+      return {
+        ...base,
+        blockers: whole(record.blockers),
+        all_approve: record.all_approve === true,
+        reviewers: Array.isArray(record.reviewers)
+          ? record.reviewers
+              .map(fieldsOf)
+              .filter((r): r is Fields => r !== null)
+              .map((r) => ({
+                role: knownRole(r.role),
+                outcome: REVIEWER_OUTCOMES.includes(r.outcome) ? r.outcome : null,
+                blockers: whole(r.blockers)
+              }))
+          : []
+      }
+    case 'round_ended':
+      return {
+        ...base,
+        wall_ms: typeof record.wall_ms === 'number' ? record.wall_ms : null,
+        outcome: ROUND_OUTCOMES.includes(record.outcome) ? record.outcome : null
+      }
+    case 'paused':
+      // A recorded code takes precedence over the three-value reason, as in the state rules; a code the table does
+      // not know is not shown, and its reason is not read in its place.
+      if (text(record.reason_code) !== null)
+        return { ...base, reason_code: knownCode(record.reason_code), reason: null }
+      return { ...base, reason_code: null, reason: PAUSE_REASONS.includes(record.reason) ? record.reason : null }
+    case 'stop_condition_met':
+      return { ...base, condition: record.condition === 'green' ? 'green' : knownCode(record.condition) }
+    case 'driver_exited':
+      return {
+        ...base,
+        reason: DRIVER_EXIT_REASONS.includes(record.reason) ? record.reason : null,
+        exit_code: whole(record.exit_code)
+      }
+    case 'conflict_reentry':
+      return { ...base, pr: whole(record.pr), attempt: whole(record.attempt), bound: whole(record.bound) }
+    default:
+      return null
+  }
+}
+
+/**
+ * The permitted record as the whole stored record the narration reads: each field the narration words is the
+ * permitted value, and every field it never words is an empty stand-in, never a recorded value. `null` when a
+ * field the wording needs was not recorded in a form the Log accepts.
+ */
+export function storedForm(permitted: Fields): Fields | null {
+  const { kind, event } = permitted
+  if (kind === 'dispatch') {
+    const round = whole(permitted.round)
+    const shared = {
+      kind,
+      event,
+      model: '',
+      effect_id: '',
+      target_role: text(permitted.target_role) ?? 'unknown',
+      ...(round === null ? {} : { round })
+    }
+    if (event === 'dispatched') return { ...shared, prompt_hash: '' }
+    const escalated = fieldsOf(permitted.outcome)?.type === 'escalation'
+    return {
+      ...shared,
+      outcome: escalated ? { type: 'escalation', class: ESCALATION_STAND_IN, comment_id: 0 } : { type: 'completed' },
+      usage: null
+    }
+  }
+  const round = whole(permitted.round)
+  const base = { kind, event, loop_id: text(permitted.loop_id) ?? '' }
+  const withRound = round === null ? null : { ...base, round }
+  switch (event) {
+    case 'round_started':
+      return withRound && { ...withRound, base_head: '' }
+    case 'gate_result_read':
+      return withRound && typeof permitted.green === 'boolean'
+        ? { ...withRound, head: '', green: permitted.green }
+        : null
+    case 'verdicts_read': {
+      const blockers = whole(permitted.blockers)
+      if (!withRound || blockers === null || blockers < 0) return null
+      const reviewers = Array.isArray(permitted.reviewers) ? permitted.reviewers : []
+      return {
+        ...withRound,
+        head: '',
+        blockers,
+        all_approve: permitted.all_approve === true,
+        reviewers: reviewers
+          .map(fieldsOf)
+          .filter((r): r is Fields => r !== null && REVIEWER_OUTCOMES.includes(r.outcome))
+          .map((r) => ({
+            role: text(r.role) ?? 'unknown',
+            outcome: r.outcome,
+            blockers: Math.max(0, whole(r.blockers) ?? 0)
+          }))
+      }
+    }
+    case 'round_ended': {
+      const wall = permitted.wall_ms
+      if (!withRound || typeof wall !== 'number' || !(wall >= 0) || !ROUND_OUTCOMES.includes(permitted.outcome))
+        return null
+      return {
+        ...withRound,
+        base_head: '',
+        head: '',
+        files_changed: 0,
+        insertions: 0,
+        deletions: 0,
+        wall_ms: wall,
+        outcome: permitted.outcome
+      }
+    }
+    case 'paused': {
+      if (!withRound) return null
+      const code = text(permitted.reason_code)
+      if (code !== null) return { ...withRound, reason: 'escalation', reason_code: code }
+      return {
+        ...withRound,
+        reason: PAUSE_REASONS.includes(permitted.reason) ? permitted.reason : UNWORDED_PAUSE_REASON
+      }
+    }
+    case 'stop_condition_met':
+      return withRound && STOP_CONDITIONS.includes(permitted.condition)
+        ? { ...withRound, condition: permitted.condition }
+        : null
+    case 'driver_exited': {
+      if (!DRIVER_EXIT_REASONS.includes(permitted.reason)) return null
+      const exit = whole(permitted.exit_code)
+      return {
+        ...base,
+        task: 0,
+        reason: permitted.reason,
+        last_decision: '',
+        ...(exit === null ? {} : { exit_code: exit })
+      }
+    }
+    case 'conflict_reentry': {
+      const [pr, attempt, bound] = [whole(permitted.pr), whole(permitted.attempt), whole(permitted.bound)]
+      if (pr === null || attempt === null || bound === null || pr < 1 || attempt < 1 || bound < 1) return null
+      return { ...base, task: 0, pr, attempt, bound }
+    }
+    default:
+      return null
+  }
+}
+
+/** Whether the event itself is one a person has to answer, read from the same tables the state rules use. */
+function personNeededBy(record: Fields): boolean {
+  if (record.kind === 'dispatch') return fieldsOf(record.outcome)?.type === 'escalation'
+  switch (record.event) {
+    case 'round_ended':
+      return record.outcome === 'escalated'
+    case 'paused': {
+      const code = text(record.reason_code)
+      if (code !== null && PERSON_NEEDED_PAUSE_CODES.includes(code)) return true
+      return reasonWaitsOn(code, text(record.reason)) === 'person'
+    }
+    case 'stop_condition_met':
+      return reasonWaitsOn(text(record.condition)) === 'person'
+    default:
+      return false
+  }
+}
+
+function addFeed(task: TaskPicture, record: Fields, row: DatasetRow, event: ReadingEvent): TaskPicture {
+  const permitted = permittedRecord(record)
+  if (!permitted) return task
+  // A replayed event carries the identity it had: it is the same entry, never a second one.
+  if (task.feed.some((f) => f.id === row.identity)) return task
   const round = whole(record.round)
   const read = round === null ? undefined : task.gateReads[String(round)]
-  const line = narrate(record, read ? [read] : [])
-  if (!line) return task
-  const entry: FeedLine = { position: event.position, at: event.receivedAt, kind: line.kind, text: line.text }
+  // A pause whose reason the table does not word carries the stand-in reason, which the narration would name; it is
+  // shown as the bare pause instead, so no reason the table lacks reaches the words.
+  const stored = storedForm(permitted)
+  if (!stored) return task
+  const barePause = stored.event === 'paused' && stored.reason === UNWORDED_PAUSE_REASON
+  const worded = barePause ? { kind: 'paused' as const, text: 'Paused.' } : narrate(stored, read ? [read] : [])
+  if (!worded) return task
+  // The Log's escalation outcome needs a class, which the narration prints; the board never shows one.
+  const line = { ...worded, text: worded.text.replace(` (${ESCALATION_STAND_IN})`, '') }
+  const entry: FeedLine = {
+    id: row.identity,
+    position: event.position,
+    at: event.receivedAt,
+    kind: line.kind,
+    text: line.text,
+    personNeeded: personNeededBy(permitted),
+    // The command as the task stood when this event was read: kept with the entry, never refreshed from a later one.
+    command: whoAndCommand(task, standingOf(task, null).state).command
+  }
   return { ...task, feed: [...task.feed, entry] }
 }
 
@@ -339,8 +618,12 @@ function readLoopRecord(task: TaskPicture, record: Fields, row: DatasetRow, even
           ...next,
           gateReads: {
             ...next.gateReads,
-            // The whole stored record bar its free-text reason, so the narration reads it as the stored record it is.
-            [String(round)]: { ...record, confidence_reason: undefined }
+            // The whole stored record bar its free-text reason, with its confidence read as a whole number, so the narration reads it as the stored record it is.
+            [String(round)]: {
+              ...record,
+              confidence_value: whole(record.confidence_value) ?? undefined,
+              confidence_reason: undefined
+            }
           }
         }
         const value = whole(record.confidence_value)
@@ -488,7 +771,8 @@ export function reduce(picture: Picture, event: ReadingEvent): Picture {
   if (family === 'dev_review_loop') task = readLoopRecord(task, record, row, event)
   else if (family === 'dispatch') task = readDispatchRecord(task, record, row)
   else task = readHandoffRecord(task, record)
-  task = addFeed(task, record, event)
+  task = withWait(task, event.receivedAt)
+  task = addFeed(task, record, row, event)
 
   const loopId = text(record.loop_id)
   const loops = loopId && read.loops[loopId] !== id ? { ...read.loops, [loopId]: id } : read.loops
