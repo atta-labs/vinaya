@@ -121,6 +121,7 @@ function deps(overrides: Partial<DispatchTaskDeps> = {}): DispatchTaskDeps {
     resolveModelForDispatch: () => undefined,
     runIssueWriteGate: async () => {},
     widenSurface: neverCalled('widenSurface') as unknown as DispatchTaskDeps['widenSurface'],
+    readReviewRecord: () => ({ state: 'current' }),
     ...overrides
   }
 }
@@ -397,6 +398,7 @@ function prepareDeps(overrides: Partial<PrepareTaskDeps> = {}): PrepareTaskDeps 
     resolveDispatchAuthorization: () => ({ authorized: true, login: 'a-principal' }),
     runIssueWriteGate: async () => {},
     widenSurface: neverCalled('widenSurface') as unknown as PrepareTaskDeps['widenSurface'],
+    readReviewRecord: () => ({ state: 'current' }),
     ...overrides
   }
 }
@@ -903,7 +905,8 @@ describe('prepareTask / prepareIssueTask --supersede --surface-in — the gate g
   const common = {
     findExistingFrozenBrief: () => FROZEN,
     postMarkedComment: () => 'https://github.com/acme/widget/issues/427#issuecomment-2',
-    resolveDispatchAuthorization: () => ({ authorized: true as const, login: 'a-principal' })
+    resolveDispatchAuthorization: () => ({ authorized: true as const, login: 'a-principal' }),
+    readReviewRecord: () => ({ state: 'current' as const })
   }
   const supersede = { reason: 'widen', surfaceIn: ['apps/cli/src/importer'] }
 
@@ -1027,6 +1030,119 @@ describe('prepareTask / prepareIssueTask --supersede — an unmerged dependency 
       })
     }
   }
+})
+
+describe('a new run needs a current review record; a run already started does not', () => {
+  const FROZEN = { body: 'x', url: 'https://github.com/acme/widget/issues/427#issuecomment-1', author: 'p', version: 1 }
+  const TOOLS = ['plan_draft_from_issues', 'plan_review_start', 'plan_approve', 'plan_publish']
+  const tranche = (overrides: Partial<PrepareTaskDeps>) =>
+    prepareTask({ tranche: 'planner-v1', n: 5 }, preparePostingDeps(overrides))
+  const backlog = (overrides: Partial<PrepareTaskDeps>) =>
+    prepareIssueTask({ issue: 427 }, {
+      ...preparePostingDeps(overrides),
+      assembleAndRenderBriefForIssue: async () => ({ ok: true as const, brief: BRIEF_TEXT, issue: 427 })
+    } as unknown as PrepareIssueTaskDeps)
+  const forms: Array<[string, (o: Partial<PrepareTaskDeps>) => Promise<unknown>]> = [
+    ['a tranche task', tranche],
+    ['an Issue outside a tranche', backlog]
+  ]
+
+  for (const [form, run] of forms) {
+    it(`${form}: a missing record refuses, names the planner tools, and posts nothing`, async () => {
+      let posted = false
+      let began = false
+      const err = await run({
+        readReviewRecord: () => ({ state: 'missing' }),
+        beforePost: () => {
+          began = true
+        },
+        postMarkedComment: () => {
+          posted = true
+          return 'u'
+        }
+      }).catch((e: Error) => e)
+      expect(err).toBeInstanceOf(Error)
+      const message = (err as Error).message
+      expect(message).toContain('no review record')
+      for (const tool of TOOLS) expect(message).toContain(`\`${tool}\``)
+      expect(posted).toBe(false)
+      expect(began).toBe(false)
+    })
+
+    it(`${form}: a stale record refuses and says what changed`, async () => {
+      let posted = false
+      const err = await run({
+        readReviewRecord: () => ({ state: 'stale', changed: ["the task's own title, body or labels"] }),
+        postMarkedComment: () => {
+          posted = true
+          return 'u'
+        }
+      }).catch((e: Error) => e)
+      const message = (err as Error).message
+      expect(message).toContain('stale')
+      expect(message).toContain("the task's own title, body or labels")
+      for (const tool of TOOLS) expect(message).toContain(`\`${tool}\``)
+      expect(posted).toBe(false)
+    })
+
+    it(`${form}: a record that could not be read is a failed read, never a missing record`, async () => {
+      const err = await run({
+        readReviewRecord: () => ({ state: 'unread', reason: 'HTTP 502' })
+      }).catch((e: Error) => e)
+      const message = (err as Error).message
+      expect(message).toContain('could not be read')
+      expect(message).toContain('HTTP 502')
+      expect(message).not.toContain('no review record')
+    })
+
+    it(`${form}: a current record posts version 1`, async () => {
+      let marker = ''
+      const result = (await run({
+        readReviewRecord: () => ({ state: 'current' }),
+        postMarkedComment: (_k, _r, m) => {
+          marker = m
+          return 'https://example.com/brief'
+        }
+      })) as { version: number }
+      expect(result.version).toBe(1)
+      expect(marker).toBe(FROZEN_BRIEF_V1_MARKER)
+    })
+
+    it(`${form}: a started task without --supersede is the already-dispatched refusal, never a record refusal`, async () => {
+      let posted = false
+      const result = (await run({
+        findExistingFrozenBrief: () => FROZEN,
+        readReviewRecord: () => {
+          throw new Error('the record must not be read for a continuing run')
+        },
+        postMarkedComment: () => {
+          posted = true
+          return 'https://example.com/brief-2'
+        }
+      }).catch((e: Error) => e)) as Error
+      // Without --supersede a started task is the "already dispatched" refusal, not a record refusal.
+      expect(result.message).toContain('already dispatched')
+      expect(posted).toBe(false)
+    })
+  }
+
+  it('a superseding brief posts version 2 without reading the record, for both forms', async () => {
+    const supersede = { reason: 'wrong tier' }
+    const base = {
+      findExistingFrozenBrief: () => FROZEN,
+      readReviewRecord: () => {
+        throw new Error('the record must not be read for a continuing run')
+      },
+      postMarkedComment: () => 'https://example.com/brief-2'
+    }
+    const a = await prepareTask({ tranche: 'planner-v1', n: 5, supersede }, preparePostingDeps(base))
+    expect(a.version).toBe(2)
+    const b = await prepareIssueTask({ issue: 427, supersede }, {
+      ...preparePostingDeps(base),
+      assembleAndRenderBriefForIssue: async () => ({ ok: true as const, brief: BRIEF_TEXT, issue: 427 })
+    } as unknown as PrepareIssueTaskDeps)
+    expect(b.version).toBe(2)
+  })
 })
 
 describe('contentAfterTwoLines', () => {
@@ -1303,6 +1419,7 @@ describe('validateIssueWriteGate (O2) — the real Issue write gate, exercised a
           runIssueWriteGate: () =>
             validateIssueWriteGate(bodyWithMissingSource, [], 427, 'vinaya task brief backlog --issue 427'),
           findExistingFrozenBrief: () => null,
+          readReviewRecord: () => ({ state: 'current' }),
           widenSurface: async () => {
             throw new Error('must not widen')
           },
@@ -1366,6 +1483,7 @@ describe('dispatch repairs before rendering or freezing', () => {
         const shared = {
           repairIssue,
           findExistingFrozenBrief: () => null,
+          readReviewRecord: () => ({ state: 'current' as const }),
           postMarkedComment: (_target: 'pr' | 'issue', _ref: string, _marker: string, text: string) => {
             calls.push('freeze')
             expect(text).toContain(liveBody)
