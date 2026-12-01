@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { toneBg } from '@/process/tone'
 import type { Tone } from '@/process/types'
-import { clamp01, cn } from '@vinaya/ui'
+import { clamp01, cn, Text } from '@vinaya/ui'
 
 // Home's Gates vocabulary at the boards' large size: a circle, a line down to the next one, a title, a grey line
 // and an outlined mono chip. With `progress` it moves the way Home's Gates does: the line fills, and each step
@@ -70,6 +70,7 @@ const SIZE = {
     circle: 'size-11.5 text-base sm:size-16 sm:text-2xl',
     gap: 'pb-7 sm:pb-10',
     title: 'pt-3 text-xl sm:pt-4 sm:text-3xl',
+    weight: undefined,
     line: 'mt-1 text-base sm:text-xl',
     chip: 'mt-3.5 px-3 py-3 text-sm sm:px-5 sm:py-3 sm:text-lg'
   },
@@ -79,7 +80,8 @@ const SIZE = {
     // Every step but the last takes the same height, whatever it holds (a grey line or a chip), so two panels set
     // side by side keep one rhythm from circle to circle.
     gap: 'min-h-18 pb-3',
-    title: 'pt-1 text-sm font-medium',
+    title: 'pt-1 text-sm',
+    weight: 'medium',
     line: 'mt-0.5 text-xs',
     chip: 'mt-2 rounded-md border px-2 py-1 text-xs'
   }
@@ -141,14 +143,18 @@ export function ProcessSteps({
                 lit ? 'opacity-100' : 'opacity-35'
               )}
             >
-              <span className={cn('leading-tight tracking-tight', sz.title)}>{step.title}</span>
+              <Text as='span' leading='tight' tracking='tight' weight={sz.weight} className={sz.title}>
+                {step.title}
+              </Text>
               {step.line ? (
-                <span className={cn('leading-normal text-muted-foreground', sz.line)}>{step.line}</span>
+                <Text as='span' leading='normal' tone='muted' className={sz.line}>
+                  {step.line}
+                </Text>
               ) : last || step.chip ? null : (
                 // A title alone keeps the line's slot, so its steps fall on the same rhythm as a panel beside it.
-                <span aria-hidden='true' className={cn('invisible leading-normal', sz.line)}>
+                <Text as='span' aria-hidden='true' leading='normal' className={cn('invisible', sz.line)}>
                   ·
-                </span>
+                </Text>
               )}
               {step.chip ? (
                 <span

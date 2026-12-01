@@ -52,7 +52,6 @@ const ease = (p: number) => 1 - (1 - Math.min(1, Math.max(0, p))) ** 3
 const SCENE = 'flex w-full flex-col'
 const CAPTION = 'mb-2 h-4 items-center gap-3'
 const ROW = 'h-14 border-t border-border/50'
-const SMALL = 'whitespace-nowrap text-[11px] leading-none'
 
 /** A scene's body line: the one thing a row says. */
 function Body({ children, className }: { children: ReactNode; className?: string }) {
@@ -66,7 +65,14 @@ function Body({ children, className }: { children: ReactNode; className?: string
 /** A scene's small print: the one detail beside it. */
 function Small({ children, className, mono }: { children: ReactNode; className?: string; mono?: boolean }) {
   return (
-    <Text as='span' tone='muted' family={mono ? 'mono' : undefined} className={cn(SMALL, className)}>
+    <Text
+      as='span'
+      size='2xs'
+      leading='none'
+      tone='muted'
+      family={mono ? 'mono' : undefined}
+      className={cn('whitespace-nowrap', className)}
+    >
       {children}
     </Text>
   )
@@ -76,7 +82,7 @@ function Small({ children, className, mono }: { children: ReactNode; className?:
 function Caption({ children, note }: { children: ReactNode; note?: ReactNode }) {
   return (
     <span className={cn(CAPTION, 'flex justify-between')}>
-      <Text as='span' variant='eyebrow' tone='muted' className={SMALL}>
+      <Text as='span' variant='eyebrow' size='2xs' leading='none' tone='muted' className='whitespace-nowrap'>
         {children}
       </Text>
       {note ? <Small className='tabular-nums'>{note}</Small> : null}
@@ -263,11 +269,19 @@ export function StudioScene() {
   return (
     <span aria-hidden='true' className={SCENE}>
       <span className={cn(LOOP_GRID, CAPTION)}>
-        <Text as='span' variant='eyebrow' tone='muted' className={SMALL}>
+        <Text as='span' variant='eyebrow' size='2xs' leading='none' tone='muted' className='whitespace-nowrap'>
           Example · {LOOP_TASKS.length} runs
         </Text>
         {['r1', 'r2', '', 'pr'].map((column) => (
-          <Text key={column} as='span' variant='eyebrow' tone='muted' className={cn(SMALL, 'justify-self-center')}>
+          <Text
+            key={column}
+            as='span'
+            variant='eyebrow'
+            size='2xs'
+            leading='none'
+            tone='muted'
+            className='justify-self-center whitespace-nowrap'
+          >
             {column}
           </Text>
         ))}
@@ -374,7 +388,14 @@ const FIELD = 'grid grid-cols-[4.5rem_minmax(0,1fr)] content-center items-start 
 function Field({ label, accent, children }: { label: string; accent?: boolean; children: ReactNode }) {
   return (
     <>
-      <Text as='span' variant='eyebrow' tone={accent ? 'accent' : 'muted'} className={cn(SMALL, 'pt-1')}>
+      <Text
+        as='span'
+        variant='eyebrow'
+        size='2xs'
+        leading='none'
+        tone={accent ? 'accent' : 'muted'}
+        className='whitespace-nowrap pt-1'
+      >
         {label}
       </Text>
       <span className='flex min-w-0 flex-col gap-1.5'>{children}</span>
@@ -439,7 +460,13 @@ export function FindingScene() {
             })}
           </span>
           <Small className='tabular-nums'>
-            <Text as='span' className={cn(SMALL, found > 0 && 'text-ring')}>
+            <Text
+              as='span'
+              size='2xs'
+              leading='none'
+              tone={found > 0 ? 'accent' : undefined}
+              className='whitespace-nowrap'
+            >
               {found}
             </Text>{' '}
             of {EXAMPLE_FINDING.runs} runs failed the same way
@@ -481,10 +508,12 @@ export function ProposalScene() {
         note={
           <Text
             as='span'
+            size='2xs'
+            leading='none'
+            tone={waiting ? 'accent' : undefined}
             className={cn(
-              SMALL,
-              'transition-opacity duration-500 motion-reduce:transition-none',
-              waiting ? 'text-ring opacity-100' : 'opacity-0'
+              'whitespace-nowrap transition-opacity duration-500 motion-reduce:transition-none',
+              waiting ? 'opacity-100' : 'opacity-0'
             )}
           >
             ☞ Waiting for approval
