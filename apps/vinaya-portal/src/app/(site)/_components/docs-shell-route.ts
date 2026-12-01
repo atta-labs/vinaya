@@ -3,7 +3,7 @@
  * the wordmark on top, and a body carrying its own logo-less nav strip) instead of under
  * the site-wide fixed top bar.
  *
- * Every `/docs/*` page does. `/docs` itself is a redirect and never renders.
+ * Every `/docs/*` page does. `/docs` itself is no page.
  *
  * The one rule both sides of that split read: `TopBarChromeHost` renders no fixed bar on
  * these routes, `SiteContentPad` reserves no `pt-14` for one, and each docs layout that

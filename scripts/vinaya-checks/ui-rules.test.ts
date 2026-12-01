@@ -94,7 +94,7 @@ describe('allowed', () => {
       'packages/ui/src/styles/globals.css',
       'apps/vinaya-portal/src/ui/styles/site.css',
       'packages/ui/src/lib/preview-theme-utils.ts',
-      'apps/vinaya-portal/src/process/lifecycle/lifecycle-scene.js'
+      'apps/vinaya-portal/src/app/(site)/_components/hero-canvas/cosmos.js'
     ]) {
       expect(rules(':root { --x: #fff; color: oklch(1 0 0) } text-white', file)).toEqual([])
     }

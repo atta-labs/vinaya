@@ -51,7 +51,7 @@ export function MomentPicker({
   onFlow: (f: FlowKey) => void
   onStage: (s: Stage) => void
   trailing?: React.ReactNode
-  /** The flow tabs; off where the flow is chosen elsewhere (the process page's top bar). */
+  /** The flow tabs; off where the flow is chosen elsewhere on the page. */
   flows?: boolean
 }) {
   return (

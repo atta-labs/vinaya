@@ -8,7 +8,7 @@ Badges: Fixed event types · Live delivery · Generic mapping · Gaps named
 
 This page answers the generic [Logging](/docs/dev-process/logging) for the Vinaya process. Every event, field by field, is in the [Vinaya Log event reference](/docs/process/events).
 
-Vinaya's event types are fixed. Configuration says where events go and lets a team add its own [custom events](/docs/features/log/custom-events) (`logs.events`); it cannot change Vinaya's. [Studio](/docs/features/studio), [Telemetry](/docs/features/telemetry) and [Self-improvement](/docs/features/self-improvement) read these events.
+Vinaya's event types are fixed. Configuration says where events go and lets a team add its own [custom events](/docs/features/log/custom-events) (`logs.events`); it cannot change Vinaya's. [Studio](/docs/features/studio), [Telemetry](/docs/features/telemetry) and [Proposals](/docs/features/proposals) read these events.
 
 ## What Vinaya supplies, and what it does not
 

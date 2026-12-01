@@ -24,15 +24,5 @@ export default async function TreeDocPage({ params }: PageProps<'/docs/[group]/[
   const { group, slug } = await params
   const page = pageFor(group, slug)
   if (!page?.source) notFound()
-  return (
-    <MarkdownDoc
-      page={{ ...page, source: page.source }}
-      eyebrow={
-        page.parent?.title ??
-        (['Guides', 'Features', 'CLI', 'Dev Process', 'Integration', 'Reference'].includes(page.section)
-          ? page.section
-          : page.group.title)
-      }
-    />
-  )
+  return <MarkdownDoc page={{ ...page, source: page.source }} eyebrow={page.parent?.title ?? page.section} />
 }

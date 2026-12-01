@@ -3,32 +3,28 @@
 import { usePathname } from 'next/navigation'
 import { createContext, type ReactNode, useContext } from 'react'
 
-type FooterPlacement = 'content' | 'hidden' | 'site'
-
-/**
- * Every `/docs` page renders in the docs shell, which owns its own scroll pane, so the
- * footer goes inside that pane rather than after the whole shell. Everywhere else it is
- * the site footer.
- */
-function footerPlacement(pathname: string): FooterPlacement {
-  if (pathname.startsWith('/docs/')) return 'content'
-  return 'site'
-}
-
 const FooterContext = createContext<ReactNode>(null)
 
-export function FooterGate({ children, footer }: { children: ReactNode; footer: ReactNode }) {
-  const placement = footerPlacement(usePathname() ?? '')
+export function FooterGate({
+  children,
+  footer,
+  docsFooter
+}: {
+  children: ReactNode
+  footer: ReactNode
+  docsFooter: ReactNode
+}) {
+  const docsPage = (usePathname() ?? '').startsWith('/docs/')
 
   return (
-    <FooterContext.Provider value={footer}>
+    <FooterContext.Provider value={docsFooter}>
       {children}
-      {placement === 'site' ? footer : null}
+      {docsPage ? null : footer}
     </FooterContext.Provider>
   )
 }
 
-/** Renders the site footer in a nested layout's own content scroll pane. */
+/** Renders the compact footer below the docs columns. */
 export function FooterContentSlot() {
   const footer = useContext(FooterContext)
   return <>{footer}</>

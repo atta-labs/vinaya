@@ -1,12 +1,22 @@
 import { ChevronDown } from 'lucide-react'
 import type { ReactNode } from 'react'
-import type { TopBarGroupSection, TopBarNavItem } from '@/ui/topbar'
+import type { TopBarGroupItem, TopBarGroupSection, TopBarLinkGroup, TopBarNavItem } from '@/ui/topbar'
+import { DOCS_NAV } from '../docs/_lib/portal-docs'
 import { NamedIcon } from './icons'
-import { ConfigScene, ImproveScene, LogScene, StudioScene, TelemetryScene } from './menu-previews'
+import { LoopPanels } from './LoopPanel'
+import iconCycle from './menu-icon-cycle.module.css'
+import { WaysOfWorkMorph } from './WaysOfWorkMorph'
+import { FindingScene, ProposalScene, StudioScene, TelemetryScene } from './menu-previews'
+import { DEV_REVIEW_LOOP_HREF, PLAN_REVIEW_LOOP_HREF, SITE_TARGETS } from './site-pages'
 
 /**
  * The site's one navigation, shared by every top bar: the site's own, the docs
- * shell's and the Vinaya process app's. Plain labels; the bar marks the active one.
+ * shell's and the Vinaya process app's. Two menus say what Vinaya is (the Vinaya harness, which runs the agents, and
+ * Vinaya Brain, which learns from every run over the Log), then the docs; Studio, the app, is a link of its own. The bar
+ * marks the active one.
+ *
+ * Every row carries a drawn icon of the site's own family, found by the row's name, and a line short enough to sit
+ * on one line beside it.
  */
 /** A group's trigger: its name and the chevron that turns while the panel is open. */
 const group = (name: string): ReactNode => (
@@ -16,107 +26,238 @@ const group = (name: string): ReactNode => (
   </span>
 )
 
-const LIST_ICON = 'size-9'
+/** A row: its title, its line, where it leads, and the drawn icon its title (or `iconName`) names. */
+const row = (label: string, href: string, description: string, iconName = label): TopBarGroupItem => ({
+  label,
+  href,
+  icon: <NamedIcon name={iconName} size='row' />,
+  description
+})
 
-/** The Product menu: the five features as a list, and a preview of the one pointed at. Each opens its feature page. */
-const PRODUCT_SECTIONS: TopBarGroupSection[] = [
+/** One menu as the footer lists it too: its name and its blocks of rows. */
+export interface SiteMenu {
+  name: string
+  sections: TopBarGroupSection[]
+  /** How the footer lists the menu, when not as the top bar does. */
+  footer?: TopBarGroupSection[]
+}
+
+/** A menu as the top bar draws it. */
+const menuLink = (
+  menu: SiteMenu,
+  panel: Pick<TopBarLinkGroup, 'sectionsLayout' | 'columns' | 'dense' | 'aside' | 'note' | 'panelClassName'> = {}
+): TopBarLinkGroup => ({
+  label: group(menu.name),
+  items: menu.sections.flatMap((section) => section.items),
+  sections: menu.sections,
+  ...panel
+})
+
+const LOOP_HREF = DEV_REVIEW_LOOP_HREF
+const PLAN_REVIEW_HREF = PLAN_REVIEW_LOOP_HREF
+// Each menu is as wide as what it holds, no wider: two columns of cards; the list and its preview; two
+// columns of cards.
+const HARNESS_WIDTH = 'w-[min(34rem,calc(100vw-2rem))]'
+const BRAIN_WIDTH = 'w-[min(40rem,calc(100vw-2rem))]'
+const DOCS_WIDTH = 'w-[min(32rem,calc(100vw-2rem))]'
+
+function harnessSection(label: string, id: string, description: string, icon: ReactNode): TopBarGroupItem {
+  return { label, href: `/harness#${id}`, description, icon }
+}
+
+function CyclingMenuIcon({ names }: { names: readonly [string, string, string] }) {
+  return (
+    <span className={iconCycle.cycle} aria-hidden='true'>
+      {names.map((name) => (
+        <span key={name}>
+          <NamedIcon name={name} size='card' still />
+        </span>
+      ))}
+    </span>
+  )
+}
+
+/** A row of the footer's map: a name behind its own small icon. The map sends each row to the docs page that
+ * explains it (SiteMap.tsx), so the address here is only where a row with no docs page falls back to. */
+const mapRow = (label: string, fallback: string, iconName = label): TopBarGroupItem =>
+  row(label, fallback, '', iconName)
+const mapBlock = (title: string, items: TopBarGroupItem[]): TopBarGroupSection => ({
+  title,
+  description: '',
+  layout: 'list',
+  items
+})
+
+/** Everything inside the Vinaya harness, grouped as its sections are: the footer lists it all. */
+const HARNESS_MAP: TopBarGroupSection[] = [
+  mapBlock('Ways of work', [
+    mapRow('Complex work', '/harness#ways-of-work'),
+    mapRow('Medium work', '/harness#ways-of-work'),
+    mapRow('Simple task', '/harness#ways-of-work'),
+    mapRow('Hot issue', '/harness#ways-of-work')
+  ]),
+  mapBlock('Life cycle', [
+    mapRow('Thinking', '/harness#three-stages'),
+    mapRow('Executing', '/harness#three-stages'),
+    mapRow('Retrospecting', '/harness#three-stages'),
+    mapRow('Plan review loop', PLAN_REVIEW_HREF, 'loop'),
+    mapRow('Dev review loop', LOOP_HREF, 'loop')
+  ]),
+  mapBlock('Agents', [
+    mapRow('Architect and Planner', '/harness#agents'),
+    mapRow('Developer and reviewers', '/harness#agents'),
+    mapRow('Operator', '/harness#agents'),
+    mapRow('Archivist', '/harness#agents'),
+    mapRow('The tool catalogue', '/harness#agents')
+  ]),
+  mapBlock('Capabilities', [
+    mapRow('From your CLI', '/harness#what-you-get'),
+    mapRow('From your desktop app', '/harness#what-you-get'),
+    mapRow('Sandboxed agents', '/harness#what-you-get', 'sandboxed-agents'),
+    mapRow('From your tracker', '/harness#what-you-get'),
+    mapRow('To your forge', '/harness#what-you-get'),
+    mapRow('Local or remote', '/harness#what-you-get')
+  ]),
+  mapBlock('Gates', [
+    mapRow('Nothing merges unreviewed', '/harness#what-you-get'),
+    mapRow('Every task stays in scope', '/harness#what-you-get'),
+    mapRow('Evidence is always current', '/harness#what-you-get'),
+    mapRow('All the checks', '/harness#what-you-get')
+  ]),
+  mapBlock('Fully configurable', [
+    mapRow('Factory mode', '/harness#what-you-get'),
+    mapRow('The loop', '/harness#what-you-get'),
+    mapRow('Your log server', '/harness#what-you-get'),
+    mapRow('Your own checks', '/harness#what-you-get'),
+    mapRow('All settings', '/harness#what-you-get')
+  ])
+]
+
+const HARNESS: SiteMenu = {
+  name: 'Vinaya harness',
+  sections: [
+    {
+      title: 'Vinaya Harness',
+      description: 'Runs the work',
+      layout: 'cards',
+      perRow: 2,
+      items: [
+        harnessSection('Ways of work', 'ways-of-work', 'Issue to milestone', <WaysOfWorkMorph />),
+        harnessSection(
+          'Life cycle',
+          'three-stages',
+          'Plan, execute, close',
+          <CyclingMenuIcon names={['Thinking', 'Executing', 'Retrospecting']} />
+        ),
+        harnessSection('Agents', 'agents', 'Who does what', <NamedIcon name='The agents' size='card' />),
+        harnessSection(
+          'Capabilities',
+          'what-you-get',
+          'Sandboxes and gates',
+          <NamedIcon name='What you get' size='card' />
+        )
+      ]
+    }
+  ],
+  footer: HARNESS_MAP
+}
+
+const BRAIN_STEPS: TopBarGroupItem[] = [
   {
-    title: 'Five features, one harness',
-    description: 'They work with any process',
-    layout: 'preview',
-    items: [
-      {
-        label: 'Log',
-        href: '/log',
-        icon: <NamedIcon name='Log' className={LIST_ICON} />,
-        description: 'Every act, written down',
-        preview: {
-          title: 'Every check, review and decision, written down',
-          line: 'Typed events with who made them, delivered live to a folder or your own log server.',
-          art: <LogScene />
-        }
-      },
-      {
-        label: 'Telemetry',
-        href: '/telemetry',
-        icon: <NamedIcon name='Telemetry' className={LIST_ICON} />,
-        description: 'The Log, counted',
-        preview: {
-          title: 'What the Log adds up to',
-          line: 'Time per task, second rounds, problems caught and where the time goes, for every milestone.',
-          art: <TelemetryScene />
-        }
-      },
-      {
-        label: 'Studio',
-        href: '/studio',
-        icon: <NamedIcon name='Studio' className={LIST_ICON} />,
-        description: 'Your agents, right now',
-        preview: {
-          title: 'See every agent and every task, live',
-          line: 'Mission Control, the dashboard and every repository you govern. It reads; it never decides.',
-          art: <StudioScene />
-        }
-      },
-      {
-        label: 'Self-improvement',
-        href: '/self-improvement',
-        icon: <NamedIcon name='Self-improvement' className={LIST_ICON} />,
-        description: 'Proposed, then approved',
-        preview: {
-          title: 'The process gets better by itself',
-          line: 'The Improver reads the reports and proposes changes. You approve them; they go back to product.',
-          art: <ImproveScene />
-        }
-      },
-      {
-        label: 'Configuration',
-        href: '/configuration',
-        icon: <NamedIcon name='Configuration' className={LIST_ICON} />,
-        description: 'One file sets it up',
-        preview: {
-          title: 'One file turns the harness on',
-          line: 'vinaya.config.json declares the process, agents, forge and log destination. It never runs code.',
-          art: <ConfigScene />
-        }
-      }
-    ]
+    ...row('Mission Control', SITE_TARGETS.missionControl.href, 'Your agents, live'),
+    eyebrow: 'See',
+    preview: {
+      title: 'See every run in flight',
+      line: 'Each task, agent and review round, live in Studio.',
+      art: <StudioScene />
+    }
+  },
+  {
+    ...row('Statistics', '/brain/statistics', 'Cost, time and rounds', 'Telemetry'),
+    eyebrow: 'Measure',
+    preview: {
+      title: 'Answers counted from your Log',
+      line: 'Every figure traced back to its records.',
+      art: <TelemetryScene />
+    }
+  },
+  {
+    ...row('Findings', SITE_TARGETS.findings.href, 'What keeps costing you'),
+    eyebrow: 'Learn',
+    preview: {
+      title: 'See what keeps costing the team',
+      line: 'A failure that repeats, with its cost and its proof.',
+      art: <FindingScene />
+    }
+  },
+  {
+    ...row('Proposals', '/brain/proposals', 'Approve changes'),
+    eyebrow: 'Improve',
+    preview: {
+      title: 'One change per finding. You approve.',
+      line: 'Planned: nothing ships until someone approves it.',
+      art: <ProposalScene />
+    }
   }
 ]
 
-/** The Docs menu: the harness and the process, side by side. */
+const BRAIN: SiteMenu = {
+  name: 'Vinaya Brain',
+  sections: [
+    {
+      title: 'Vinaya Brain',
+      description: 'Learns from every run',
+      layout: 'preview',
+      items: BRAIN_STEPS
+    }
+  ],
+  footer: [
+    mapBlock('Vinaya Brain', BRAIN_STEPS),
+    mapBlock('The Log', [
+      mapRow('The Log', '/docs/features/log', 'Log'),
+      mapRow('Log SDK', '/docs/features/log/sdk'),
+      mapRow('Narration', '/docs/features/log/narration', 'narration'),
+      mapRow('Events', '/docs/features/log/event-contract'),
+      mapRow('Delivery', '/docs/features/log/delivery')
+    ])
+  ]
+}
+
+const DOCS_CAPTIONS: Record<(typeof DOCS_NAV)[number]['id'], string> = {
+  start: 'Install and run a task',
+  process: 'Workflow, roles and gates',
+  brain: 'Runs, metrics and findings',
+  log: 'The record of each run',
+  configuration: 'Settings and trust',
+  reference: 'CLI, contracts and checks'
+}
+
+/** The Docs menu and docs sidebars share their section names and entry pages. */
 const DOCS_SECTIONS: TopBarGroupSection[] = [
   {
     title: 'Docs',
-    description: 'Pick where to start',
+    description: 'Setup, guides and reference',
     layout: 'cards',
-    items: [
-      {
-        label: 'The Vinaya harness',
-        href: '/docs/start',
-        icon: <NamedIcon name='The Vinaya harness' className='size-12' />,
-        description: 'Install it, the CLI, the features'
-      },
-      {
-        label: 'The Vinaya process',
-        href: '/docs/process',
-        icon: <NamedIcon name='The Vinaya process' className='size-12' />,
-        description: 'Think, execute, retrospect'
-      }
-    ]
+    items: DOCS_NAV.map(({ id, title, href }) => {
+      const label = id === 'start' ? 'Get started' : title
+      return { label, href, icon: <NamedIcon name={label} size='card' />, description: DOCS_CAPTIONS[id] }
+    })
   }
 ]
 
+const DOCS: SiteMenu = { name: 'Docs', sections: DOCS_SECTIONS }
+
+/** Every menu, in the bar's order: the top bar draws them as menus and the footer lists them in full. */
+export const SITE_MENUS: SiteMenu[] = [HARNESS, BRAIN, DOCS]
+
 export const SITE_LINKS: TopBarNavItem[] = [
-  {
-    label: group('Product'),
-    items: PRODUCT_SECTIONS.flatMap((section) => section.items),
-    sections: PRODUCT_SECTIONS
-  },
-  { label: 'The Vinaya process', href: '/vinaya-process' },
-  {
-    label: group('Docs'),
-    items: DOCS_SECTIONS.flatMap((section) => section.items),
-    sections: DOCS_SECTIONS
-  }
+  menuLink(HARNESS, {
+    panelClassName: HARNESS_WIDTH,
+    aside: <LoopPanels planHref={PLAN_REVIEW_HREF} loopHref={LOOP_HREF} />
+  }),
+  menuLink(BRAIN, { panelClassName: BRAIN_WIDTH }),
+  menuLink(DOCS, { panelClassName: DOCS_WIDTH })
 ]
+
+/** Studio, the app that shows the Brain's results and the agents live: the bar's own link, beside Install. */
+export const STUDIO_HREF = '/brain/mission-control'

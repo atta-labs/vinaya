@@ -10,6 +10,10 @@
      rivets 1.8k · feet 2k · main = coreRadius = (0.3·size)/2 − 3 = 0.284c
 */
 import * as THREE from 'three'
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js'
+import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { clamp01, easeOutCubic } from '@vinaya/ui'
 
 /* ── tokens ──────────────────────────────────────────────────────────────── */
@@ -200,12 +204,34 @@ export async function buildHarness(THREE_ = THREE, opts = {}) {
   /* Vinaya's language is flat: sand fills, hairline ink outlines, no specular and no soft
      shadow. MeshBasicMaterial needs no lighting, so the render is a technical drawing that
      happens to be built from real solids — the geometry is 3D, the shading is not. */
-  const shade = (t) => mixHex(metalHex, inkHex, t)
-  const metal = new THREE_.MeshBasicMaterial({ name: 'harness-metal', color: metalHex })
-  const metalSide = new THREE_.MeshBasicMaterial({ name: 'harness-metal-side', color: shade(0.34) })
+  /* the fills sit a hair behind their outlines (polygonOffset), so a smooth outline drawn across an edge is never
+     half-hidden by the faces meeting there */
+  const behindLines = { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }
+  const metal = new THREE_.MeshBasicMaterial({ name: 'harness-metal', color: metalHex, ...behindLines })
+  /* the side walls: solid, in the page's own background (--background), so they read as cut-outs edged by the ink
+     outlines rather than grey slabs, and nothing behind shows through them */
+  const metalSide = new THREE_.MeshBasicMaterial({
+    name: 'harness-metal-side',
+    color: token('--background'),
+    ...behindLines
+  })
   const ink = new THREE_.MeshBasicMaterial({ name: 'ink', color: inkHex })
   const core = new THREE_.MeshBasicMaterial({ name: 'main-core', color: cardHex })
-  const edgeMat = new THREE_.LineBasicMaterial({ name: 'outline', color: inkHex })
+  /* The outlines are drawn as smooth lines of a set width in screen pixels (three's LineSegments2/LineMaterial),
+     not plain GL lines, which are always one device pixel, hard-stepped and blurry when scaled. Same edges, same
+     ink: only the line quality changes. setResolution() keeps their width in pixels as the canvas resizes. The
+     theme repaint finds them by their ink tint (retheme(), below). */
+  const LINE_PX = 0.8
+  /* the outlines are in the theme's quiet ink (--muted-foreground): a mid grey in both schemes, so they draw the shapes
+     without glaring white on dark or heavy black on light */
+  const lineHex = token('--muted-foreground')
+  const edgeMat = new LineMaterial({ name: 'outline', color: lineHex, linewidth: LINE_PX, alphaToCoverage: true })
+  edgeMat.userData.tint = 'line'
+  /* the small marks drawn in the same quiet ink as the outlines: the stripes across the columns and the clamp bolts */
+  const quiet = new THREE_.MeshBasicMaterial({ name: 'quiet-ink', color: lineHex })
+  quiet.userData.tint = 'line'
+  const smoothLines = (geometry, mat) =>
+    new LineSegments2(new LineSegmentsGeometry().setPositions(geometry.attributes.position.array), mat)
   const wireMat = new THREE_.LineBasicMaterial({
     name: 'core-wire',
     color: inkHex,
@@ -213,24 +239,28 @@ export async function buildHarness(THREE_ = THREE, opts = {}) {
     opacity: CORE.wire || 0.3
   })
   const outline = (mesh, angle) => {
-    const e = new THREE_.LineSegments(new THREE_.EdgesGeometry(mesh.geometry, angle ?? 24), edgeMat)
+    const e = smoothLines(new THREE_.EdgesGeometry(mesh.geometry, angle ?? 24), edgeMat)
     e.name = `${mesh.name}-outline`
     mesh.add(e)
     return mesh
   }
 
-  /* extrude a flat shape (built in XY) into a solid plate of `t`, lying in the XZ plane */
-  const BEVEL = 0.7 * k // ExtrudeGeometry adds this ON TOP of depth, both faces
+  /* extrude a flat shape (built in XY) into a solid plate of `t`, lying in the XZ plane. `opts.bevel` (the portal
+     test's real metal) sets the bevel's width and steps, the same outer footprint, its normals smoothed across the
+     steps; a width of 0 leaves no bevel at all, only flat faces meeting at the edge */
+  const ROUND = opts.bevel ?? null
+  const BEVEL = (ROUND ? ROUND.size : 0.7) * k // ExtrudeGeometry adds this ON TOP of depth, both faces
   const EX = {
     curveSegments: 96,
-    bevelEnabled: true,
+    bevelEnabled: !ROUND || ROUND.size > 0,
     bevelThickness: BEVEL,
     bevelSize: BEVEL,
-    bevelSegments: 2,
-    bevelOffset: 0
+    bevelSegments: ROUND ? ROUND.segments : 2,
+    bevelOffset: ROUND ? 0.7 * k - BEVEL : 0
   }
   const plate = (shape, t, mat, name) => {
-    const geo = new THREE_.ExtrudeGeometry(shape, { ...EX, depth: t })
+    let geo = new THREE_.ExtrudeGeometry(shape, { ...EX, depth: t })
+    if (ROUND) geo = toCreasedNormals(geo, ROUND.crease)
     geo.translate(0, 0, -t / 2)
     geo.rotateX(-Math.PI / 2) // shape plane → ground plane, thickness along y
     // ExtrudeGeometry groups: 0 = the two faces, 1 = the side wall
@@ -259,7 +289,14 @@ export async function buildHarness(THREE_ = THREE, opts = {}) {
   }
   /* a hair lighter than the hard outlines — the contour has to be there, but it is one line
      among many at that junction and shouldn't compete with the silhouette */
-  const jointMat = new THREE_.LineBasicMaterial({ name: 'junction', color: inkHex, transparent: true, opacity: 0.45 })
+  const jointMat = new LineMaterial({
+    name: 'junction',
+    color: lineHex,
+    linewidth: LINE_PX,
+    transparent: true,
+    opacity: 0.45
+  })
+  jointMat.userData.tint = 'line'
   /* shape XY → world: plate() rotates the extrusion, so (X, Y) lands at (X, ·, −Y).
      Corner polygons and a fixed subdivision — the cost must not scale with unit size. */
   const plateJunction = (guestShape, hostShape, yPlane, name) => {
@@ -283,7 +320,7 @@ export async function buildHarness(THREE_ = THREE, opts = {}) {
         prevIn = isIn
       }
     }
-    const l = new THREE_.LineSegments(new THREE_.BufferGeometry().setFromPoints(pts), jointMat)
+    const l = smoothLines(new THREE_.BufferGeometry().setFromPoints(pts), jointMat)
     l.name = name
     l.renderOrder = 2
     return l
@@ -387,7 +424,7 @@ export async function buildHarness(THREE_ = THREE, opts = {}) {
         prevIn = isIn
       }
     }
-    const jointLines = new THREE_.LineSegments(new THREE_.BufferGeometry().setFromPoints(jsegs), edgeMat)
+    const jointLines = smoothLines(new THREE_.BufferGeometry().setFromPoints(jsegs), edgeMat)
     jointLines.name = `screw-joint-${a}`
     jointLines.renderOrder = 2
     joint.add(jointLines)
@@ -454,7 +491,7 @@ export async function buildHarness(THREE_ = THREE, opts = {}) {
     // shaft rungs at 0.4 / 0.72 of the run
     for (const f of [0.4, 0.72]) {
       const r = rO2 - (rO2 - gripR) * f
-      const m = new THREE_.Mesh(new THREE_.BoxGeometry(1.9 * k, 1.4 * k, shaftW * 2), ink)
+      const m = new THREE_.Mesh(new THREE_.BoxGeometry(1.9 * k, 1.4 * k, shaftW * 2), quiet)
       m.name = `shaft-rung-${d}-${f}`
       m.position.copy(polar3(r, d, T_SHAFT / 2 + 0.35 * k))
       m.rotation.y = -rad(d)
@@ -481,7 +518,7 @@ export async function buildHarness(THREE_ = THREE, opts = {}) {
       group.add(m)
     }
     /* the fastener at the clamp centre: bolt r 3.6k with a 2.6k slot */
-    const bolt = new THREE_.Mesh(new THREE_.CylinderGeometry(2.6 * k, 2.6 * k, 5 * k, 24), ink)
+    const bolt = new THREE_.Mesh(new THREE_.CylinderGeometry(2.6 * k, 2.6 * k, 5 * k, 24), quiet)
     bolt.name = `clamp-bolt-${d}`
     bolt.position.copy(polar3(clampR(gripR + 2 * k, d), d, T_GRIP / 2 + 1.5 * k))
     group.add(outline(bolt, 30))
@@ -906,14 +943,16 @@ export async function buildHarness(THREE_ = THREE, opts = {}) {
     geo.rotateX(-Math.PI / 2)
     mesh.geometry.dispose()
     mesh.geometry = geo
-    const line = mesh.children.find((ch) => ch.isLineSegments)
+    const line = mesh.children.find((ch) => ch.isLineSegments2)
     if (!line) return
     /* The ink outline is rebuilt on EVERY step, not just the last one: it is the lines
        themselves that deploy. Hiding them mid-growth made a bare surface unfurl and then
        snap into line art. The quantised span keeps the rebuild count sane. */
     line.visible = true
     line.geometry.dispose()
-    line.geometry = new THREE_.EdgesGeometry(geo, 24)
+    const edges = new THREE_.EdgesGeometry(geo, 24)
+    line.geometry = new LineSegmentsGeometry().setPositions(edges.attributes.position.array)
+    edges.dispose()
   }
   const segShape = (a, span) => {
     const s = new THREE_.Shape()
@@ -1217,7 +1256,13 @@ export async function buildHarness(THREE_ = THREE, opts = {}) {
      retheme() re-reads the tokens and repaints by tag: material colours, the two label
      textures (the trails share the main label's map), the one mixed colour, and the cel
      shader's uniforms including its light/dark switch. Geometry is untouched. */
-  const TOKENS = { ink: '--primary', sand: '--secondary', card: '--card', green: '--success' }
+  const TOKENS = {
+    ink: '--primary',
+    sand: '--secondary',
+    card: '--card',
+    green: '--success',
+    line: '--muted-foreground'
+  }
   const eachMat = (fn) =>
     group.traverse((o) => {
       if (!o.material) return
@@ -1246,7 +1291,7 @@ export async function buildHarness(THREE_ = THREE, opts = {}) {
     eachMat((m) => {
       if (m.userData.tint) m.color.setHex(next[m.userData.tint])
     })
-    metalSide.color.setHex(mixHex(next.sand, next.ink, 0.34))
+    metalSide.color.setHex(token('--background'))
     sparkPalette = { ink: next.ink, green: next.green }
     labelMat.map?.dispose()
     labelMat.map = mkTex(next.ink)
@@ -1261,10 +1306,17 @@ export async function buildHarness(THREE_ = THREE, opts = {}) {
     }
   }
 
+  /* the outlines' width is in screen pixels: they need the canvas size (CSS pixels) */
+  function setResolution(w, h) {
+    edgeMat.resolution.set(w, h)
+    jointMat.resolution.set(w, h)
+  }
+
   return {
     group,
     update,
     retheme,
+    setResolution,
     materials: { metal, metalSide, ink, core, edgeMat, wireMat, labelMat, sparkMat },
     dims: { c, k, rOut, rIn, rMid, coreRadius, gripR, coreLift: CORE_LIFT }
   }

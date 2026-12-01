@@ -6,31 +6,13 @@ import { type MouseEvent, type ReactNode, useCallback, useEffect, useState } fro
 import { createPortal } from 'react-dom'
 import { Button, ChromeFrame, Sheet, SheetContent, SheetTitle, SheetTrigger, SidebarProvider, Text } from '@vinaya/ui'
 import { useDocsChrome } from '../../_components/DocsChrome'
+import { FooterContentSlot } from '../../_components/FooterGate'
 
-type SidebarShellProps = {
-  /** Whatever the page's sidebar shows. The shell knows nothing about it. */
-  children: ReactNode
-}
-
-/**
- * The docs sidebar's outer shell, and nothing else: full height, no border, the sidebar
- * surface, and a slot for the page's own content (the wordmark now sits in the top bar).
- * It is content-agnostic — the doctrine tree, the CLI command list, the config section
- * list and the harness page's own explanation panel each own what they show and pass it
- * in as `children`.
- *
- * Provides `SidebarProvider` context, so the slot can use the sidebar primitives
- * (`SidebarContent`, `SidebarMenu`, ...); the slot is a flex column, so
- * a `SidebarContent` child (or any `min-h-0 flex-1 overflow-y-auto` box) fills the height
- * left and scrolls on its own. A plain surface rather than `ChromeFrame variant='rail'`:
- * the rail draws a right border (and under retro a floating inset card), and this shell
- * has neither, without touching the shared frame other apps' rails still use. Hidden below
- * `lg`, where `DocsShell` opens the same content in `SidebarDrawer` instead.
- */
-function SidebarShell({ children }: SidebarShellProps) {
+/** Desktop navigation stays alongside the article pane. */
+function SidebarShell({ children }: { children: ReactNode }) {
   // One width for every docs set, so the sidebar does not change size between the harness and the process docs.
   return (
-    <SidebarProvider className='hidden h-full min-h-0 w-64 shrink-0 flex-col bg-background text-sidebar-foreground lg:flex'>
+    <SidebarProvider className='sticky top-0 hidden h-[100cqh] min-h-0 w-64 shrink-0 self-start flex-col bg-background text-sidebar-foreground lg:flex'>
       {children}
     </SidebarProvider>
   )
@@ -164,22 +146,22 @@ type DocsShellProps = {
  * and `SidebarDrawer`'s bar sits above the body instead, opening the same `sidebar` content as a drawer — so every
  * page that renders here gets the mobile drawer for whatever it passes.
  *
- * Fills `SiteContentPad`'s definite `h-dvh` height (`h-full`, no bar padding on these routes), so the sidebar and
- * the body's own pane each scroll inside it. The bar is in flow, not fixed; `relative z-30` keeps its Docs dropdown
- * painting over the pane's own sticky headers below it.
+ * The bar stays above the scroller. The rails stay pinned beside the article until the footer.
  */
 export function DocsShell({ sidebar, sidebarLabel, children }: DocsShellProps) {
   const { topStrip } = useDocsChrome()
-  // One full-width top bar (the site's own, logo included), with the sidebar and the content side by side under it.
   return (
     <div className='flex h-full min-h-0 w-full flex-col overflow-hidden'>
       <div className='relative z-30 shrink-0'>{topStrip}</div>
-      <div className='flex min-h-0 w-full flex-1'>
-        <SidebarShell>{sidebar}</SidebarShell>
-        <div className='flex min-h-0 min-w-0 flex-1 flex-col'>
-          <SidebarDrawer label={sidebarLabel}>{sidebar}</SidebarDrawer>
-          {children}
+      <div data-docs-scroll className='min-h-0 flex-1 overflow-y-auto [container-type:size]'>
+        <div className='flex min-h-full w-full'>
+          <SidebarShell>{sidebar}</SidebarShell>
+          <div className='flex min-w-0 flex-1 flex-col'>
+            <SidebarDrawer label={sidebarLabel}>{sidebar}</SidebarDrawer>
+            {children}
+          </div>
         </div>
+        <FooterContentSlot />
       </div>
     </div>
   )

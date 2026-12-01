@@ -258,7 +258,7 @@ export function ChoiceCard({ flow, pressed, className }: { flow: Flow; pressed: 
   )
 }
 
-/** Stage breadcrumbs for the top bar, on the library Badge. */
+/** The stages a walk passes through, as breadcrumbs. */
 export type Crumb = 'upstream' | 'thinking' | 'executing' | 'improve'
 
 /** The five stage crumbs. With `onPick` each is a library `Button` that moves the walk there; without, a `Badge`. */

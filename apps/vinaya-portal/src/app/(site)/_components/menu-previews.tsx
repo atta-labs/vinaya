@@ -1,16 +1,14 @@
 'use client'
 
-import { FileText, GitPullRequest } from 'lucide-react'
+import { GitPullRequest } from 'lucide-react'
 import { motion, useIsPresent, useReducedMotion } from 'motion/react'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { improveStats } from '@/process/fixtures/lifecycle'
-import { cn, colorHex, Text } from '@vinaya/ui'
+import { type ReactNode, useEffect, useState } from 'react'
+import { improveFindings, improveProposals, improveStats, timeSplit } from '@/process/fixtures/lifecycle'
+import { cn, Text } from '@vinaya/ui'
 import { ELEMENT_ICONS } from './icons'
-import { LOG_LINES } from './landing/FeatureSections'
-import { Terminal } from './landing/Terminal'
 
 // The Product menu's right-hand scenes: each feature's own content, played once per menu opening and then held on
-// its last frame. The Self-improvement infinity is the one that keeps flowing while the menu is open. Under reduced
+// its last frame. The Self-improvement infinity and the Log SDK's log are the ones that keep going while the menu is open. Under reduced
 // motion every scene draws its last frame. Each fills the panel's 446 × 176 visual area.
 
 const START_MS = 180
@@ -47,103 +45,138 @@ function usePlayOnce(key: string, durationMs: number) {
 }
 
 const ease = (p: number) => 1 - (1 - Math.min(1, Math.max(0, p))) ** 3
-const AREA = 'h-[176px] w-full'
-const MotionText = motion.create(Text)
 
-/* ── Log: the merge of checkout-v2 arriving in the `vinaya log --follow` terminal ── */
+/* The Brain menu's four scenes share one frame, so the panel reads the same whichever row is pointed at: a caption
+   line, then three rows of one height under hairlines. A row says one thing in the scene's body size and gives one
+   detail in its small print; nothing in a scene is larger than that. */
+const SCENE = 'flex w-full flex-col'
+const CAPTION = 'mb-2 h-4 items-center gap-3'
+const ROW = 'h-14 border-t border-border/50'
 
-const LOG_FIRST = 3
-const LOG_STEP = 280
-
-export function LogScene() {
-  const e = usePlayOnce('log', (LOG_LINES.length - LOG_FIRST) * LOG_STEP)
-  const count = Math.min(LOG_LINES.length, LOG_FIRST + Math.max(0, Math.floor(e / LOG_STEP) + 1))
+/** A scene's body line: the one thing a row says. */
+function Body({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <span className={cn(AREA, 'block')}>
-      <Terminal
-        header={
-          <>
-            <Text as='span' size='xs'>
-              $ vinaya log --follow
-            </Text>
-            <Text as='span' size='xs' className='inline-flex items-center gap-2'>
-              <i className='inline-block size-[7px] rounded-full bg-success' />
-              live
-            </Text>
-          </>
-        }
-        headerClassName='whitespace-nowrap text-muted-foreground'
-        lines={LOG_LINES.slice(0, e < 0 ? LOG_FIRST : count)}
-        rows={5}
-        anchor='top'
-        highlightLast
-        className='text-[13px]'
-        aria-hidden='true'
-      />
+    <Text as='span' size='sm' weight='medium' leading='tight' className={cn('truncate', className)}>
+      {children}
+    </Text>
+  )
+}
+
+/** A scene's small print: the one detail beside it. */
+function Small({ children, className, mono }: { children: ReactNode; className?: string; mono?: boolean }) {
+  return (
+    <Text
+      as='span'
+      size='2xs'
+      leading='none'
+      tone='muted'
+      family={mono ? 'mono' : undefined}
+      className={cn('whitespace-nowrap', className)}
+    >
+      {children}
+    </Text>
+  )
+}
+
+/** The line over a scene's rows: what the example is, and one live note at the right. */
+function Caption({ children, note }: { children: ReactNode; note?: ReactNode }) {
+  return (
+    <span className={cn(CAPTION, 'flex justify-between')}>
+      <Text as='span' variant='eyebrow' size='2xs' leading='none' tone='muted' className='whitespace-nowrap'>
+        {children}
+      </Text>
+      {note ? <Small className='tabular-nums'>{note}</Small> : null}
     </span>
   )
 }
 
-/* ── Telemetry: the Checkout v2 milestone report, its bar filling and figures counting up ── */
+/* ── Statistics: three questions about one milestone, each answered by a figure and the bar that shows it ── */
 
-const COUNT_TO: Record<string, [number, (n: number) => string]> = {
-  'time per task': [34, (n) => `${n} min`],
-  'second rounds': [19, (n) => `${n} of 52`],
-  'problems caught': [418, (n) => String(n)],
-  'checks run': [18508, (n) => n.toLocaleString('en-US')]
-}
+// The Checkout v2 report's own figures (`improveStats`, `timeSplit`): the menu shows three of them, each with the
+// shares its bar draws.
+const TIME = improveStats[0]
+const TASKS = 52
+const SECOND_ROUNDS = 19
+const PROBLEMS = { all: 418, blockers: 9, major: 71 }
+
+type Part = { share: number; className: string }
+type Answer = { question: string; to: number; show: (n: number) => string; note: string; parts: Part[] }
+
+const ANSWERS: Answer[] = [
+  {
+    question: 'How long does a task take?',
+    to: Number.parseInt(TIME?.value ?? '0', 10),
+    show: (n) => `${n} min`,
+    note: timeSplit.map((part) => `${part.label} ${part.share}%`).join(' · '),
+    parts: timeSplit.map((part, i) => ({
+      share: part.share,
+      className: i === 0 ? 'bg-foreground' : 'bg-muted-foreground/50'
+    }))
+  },
+  {
+    question: 'How often is a second round needed?',
+    to: SECOND_ROUNDS,
+    show: (n) => `${n} of ${TASKS}`,
+    note: `${TASKS - SECOND_ROUNDS} passed first time`,
+    parts: [
+      { share: (SECOND_ROUNDS / TASKS) * 100, className: 'bg-warning' },
+      { share: ((TASKS - SECOND_ROUNDS) / TASKS) * 100, className: 'bg-success/60' }
+    ]
+  },
+  {
+    question: 'What was caught before merge?',
+    to: PROBLEMS.all,
+    show: String,
+    note: `${PROBLEMS.blockers} blockers · ${PROBLEMS.major} major`,
+    parts: [
+      { share: (PROBLEMS.blockers / PROBLEMS.all) * 100, className: 'bg-destructive' },
+      { share: (PROBLEMS.major / PROBLEMS.all) * 100, className: 'bg-warning' },
+      {
+        share: ((PROBLEMS.all - PROBLEMS.blockers - PROBLEMS.major) / PROBLEMS.all) * 100,
+        className: 'bg-muted-foreground/40'
+      }
+    ]
+  }
+]
+const ANSWER_STEP = 420
 
 export function TelemetryScene() {
-  const e = usePlayOnce('telemetry', 350 + 120 * 3 + 700)
+  const e = usePlayOnce('telemetry', ANSWER_STEP * ANSWERS.length + 900)
   const reduced = useReducedMotion()
   return (
-    <span aria-hidden='true' className={cn(AREA, 'flex flex-col')}>
-      <span className='flex flex-col gap-2 border-b border-border/50 pb-3.5'>
-        <Text as='span' variant='eyebrow' size='xs' tone='muted'>
-          Milestone report
-        </Text>
-        <span className='flex items-baseline justify-between gap-3'>
-          <Text as='span' size='lg' leading='snug'>
-            Checkout v2
-          </Text>
-          <Text as='span' size='sm' className='tabular-nums'>
-            {Math.round(52 * ease(e / 800))} of 52{' '}
-            <Text as='span' size='sm' tone='muted'>
-              tasks merged
-            </Text>
-          </Text>
-        </span>
-        <span className='block h-1.5 bg-border/50'>
+    <span aria-hidden='true' className={SCENE}>
+      <Caption note='Checkout v2'>Example · {TASKS} tasks</Caption>
+      {ANSWERS.map((answer, i) => {
+        const at = i * ANSWER_STEP
+        const on = e >= at
+        return (
           <motion.span
+            key={answer.question}
             initial={false}
-            animate={{ scaleX: e >= 0 ? 1 : 0 }}
-            transition={{ duration: reduced ? 0 : 0.8, ease: 'easeOut' }}
-            className='block h-full w-full origin-left bg-success'
-          />
-        </span>
-      </span>
-      <span className='grid flex-1 grid-cols-4'>
-        {improveStats.map((stat, i) => {
-          const at = 350 + i * 120
-          const [to, fmt] = COUNT_TO[stat.label] ?? [0, String]
-          return (
-            <motion.span
-              key={stat.label}
-              initial={false}
-              animate={{ y: e >= at ? 0 : 3, opacity: e >= at ? 1 : 0 }}
-              transition={{ duration: reduced ? 0 : 0.4, ease: 'easeOut' }}
-              className='flex flex-col justify-center gap-2.5 border-r border-border/50 pl-3 first:pl-0 last:border-r-0'
-            >
-              <Text as='span' variant='eyebrow' tone='muted' leading='tight' className='h-8 text-[11px]'>
-                {stat.label}
-              </Text>
-              <Text as='span' className='whitespace-nowrap text-[28px] leading-none tracking-tighter tabular-nums'>
-                {Number.isFinite(e) ? fmt(Math.round(to * ease((e - at) / 700))) : stat.value}
-              </Text>
-            </motion.span>
-          )
-        })}
-      </span>
+            animate={{ opacity: on ? 1 : 0, y: on ? 0 : 4 }}
+            transition={{ duration: reduced ? 0 : 0.4, ease: 'easeOut' }}
+            className={cn(ROW, 'grid grid-cols-[minmax(0,1fr)_auto] content-center items-center gap-x-4 gap-y-2')}
+          >
+            <Body>{answer.question}</Body>
+            <Body className='justify-self-end tabular-nums'>
+              {Number.isFinite(e) ? answer.show(Math.round(answer.to * ease((e - at) / 800))) : answer.show(answer.to)}
+            </Body>
+            <span className='flex h-1 gap-px overflow-hidden bg-border/40'>
+              {answer.parts.map((part, order) => (
+                <motion.span
+                  key={part.className}
+                  initial={false}
+                  animate={{ scaleX: on ? 1 : 0 }}
+                  transition={{ duration: reduced ? 0 : 0.7, delay: reduced ? 0 : order * 0.12, ease: 'easeOut' }}
+                  className={cn('block h-full origin-left', part.className)}
+                  style={{ width: `${part.share}%` }}
+                />
+              ))}
+            </span>
+            <Small className='justify-self-end'>{answer.note}</Small>
+          </motion.span>
+        )
+      })}
     </span>
   )
 }
@@ -157,11 +190,16 @@ type LoopEvent = readonly [number, number, readonly Role[], CellState, string]
 
 const LOOP_TASKS = [
   { name: 'Custom events', meta: '#893 · opus' },
-  { name: 'Streaming parser', meta: '#895 · sonnet' }
+  { name: 'Streaming parser', meta: '#895 · sonnet' },
+  { name: 'Retry delivery', meta: '#421 · codex' }
 ]
 const LOOP_START: Round[][] = [
   [
     { dev: 'ok', code: 'run', sec: 'run' },
+    { dev: 'pend', code: 'pend', sec: 'pend' }
+  ],
+  [
+    { dev: 'run', code: 'pend', sec: 'pend' },
     { dev: 'pend', code: 'pend', sec: 'pend' }
   ],
   [
@@ -180,7 +218,8 @@ const LOOP_EVENTS: readonly LoopEvent[] = [
   [0, 1, ['code', 'sec'], 'run', 'Reviewers dispatched in parallel'],
   [1, 0, ['code'], 'ok', 'Code review: approved · PR #895 up'],
   [0, 1, ['code', 'sec'], 'ok', 'Both approved, PR #893 up'],
-  [-1, 0, [], 'ok', '2 PRs waiting for your merge']
+  [2, 0, ['dev'], 'ok', 'Developer: round 1 done'],
+  [2, 0, ['code', 'sec'], 'run', 'Reviewers dispatched in parallel']
 ]
 const LOOP_STEP = 260
 
@@ -195,19 +234,20 @@ const FRESH_CELL = 'scale-115'
 const FRESH = 'ring-2 ring-current ring-offset-2 ring-offset-card'
 // The role's own agent mark, no circle: the mark itself takes the cell's state colour, its accent detail included,
 // and moves while that role is running.
-const ROLE_MARK = 'size-full [&_.stroke-ring]:stroke-current [&_.fill-ring]:fill-current'
+const ROLE_MARK = '[&_.stroke-ring]:stroke-current [&_.fill-ring]:fill-current'
 const ROLE_ELEMENT = { dev: 'developer', code: 'reviewer', sec: 'security-reviewer' } as const
 function RoleMark({ role, state }: { role: Role; state: CellState }) {
   const Icon = ELEMENT_ICONS[ROLE_ELEMENT[role]]
-  return <Icon className={ROLE_MARK} still={state !== 'run'} />
+  return <Icon size='fill' className={ROLE_MARK} still={state !== 'run'} />
 }
-const LOOP_GRID = 'grid grid-cols-[160px_104px_104px_minmax(0,1fr)_26px] items-center gap-x-2'
+// the name, then the two rounds side by side, then whatever room is left, and the pull request at the far right
+const LOOP_GRID = 'grid grid-cols-[8.5rem_4.75rem_4.75rem_minmax(0,1fr)_1.25rem] items-center gap-x-3'
 
 function Cell({ state, fresh, children }: { state: CellState; fresh: boolean; children: ReactNode }) {
   return (
     <span
       className={cn(
-        'grid size-[26px] place-items-center transition-[color,opacity,transform] duration-300 motion-reduce:transition-none',
+        'grid size-5 place-items-center transition-[color,opacity,transform] duration-300 motion-reduce:transition-none',
         CELL[state],
         fresh && FRESH_CELL
       )}
@@ -226,100 +266,79 @@ export function StudioScene() {
     if (target) for (const role of roles) target[role] = state
   }
   const last = k > 0 ? (LOOP_EVENTS[k - 1] ?? null) : null
-  const done = k >= LOOP_EVENTS.length
-  const status = done ? 'PUBLISHED · 2 PRs need your merge' : k >= 9 ? 'RUNNING · 1 PR up' : 'RUNNING · 2 tasks'
   return (
-    <span aria-hidden='true' className={cn(AREA, 'flex flex-col justify-between')}>
-      <span className='block'>
-        <span className={cn(LOOP_GRID, 'mb-1 h-4')}>
-          <Text as='span' variant='eyebrow' tone='muted' className='whitespace-nowrap text-[11px]'>
-            dev review loop monitor
+    <span aria-hidden='true' className={SCENE}>
+      <span className={cn(LOOP_GRID, CAPTION)}>
+        <Text as='span' variant='eyebrow' size='2xs' leading='none' tone='muted' className='whitespace-nowrap'>
+          Example · {LOOP_TASKS.length} runs
+        </Text>
+        {['r1', 'r2', '', 'pr'].map((column) => (
+          <Text
+            key={column}
+            as='span'
+            variant='eyebrow'
+            size='2xs'
+            leading='none'
+            tone='muted'
+            className='justify-self-center whitespace-nowrap'
+          >
+            {column}
           </Text>
-          <Text as='span' variant='eyebrow' tone='muted' className='justify-self-center text-[11px]'>
-            r1
-          </Text>
-          <Text as='span' variant='eyebrow' tone='muted' className='justify-self-center text-[11px]'>
-            r2
-          </Text>
-          <span />
-          <Text as='span' variant='eyebrow' tone='muted' className='justify-self-center text-[11px]'>
-            pr
-          </Text>
-        </span>
-        {LOOP_TASKS.map((task, ti) => {
-          const taskRounds = rounds[ti] ?? []
-          const pr = taskRounds.some((round) => round.code === 'ok' && round.sec === 'ok')
-          const prFresh = last !== null && last[0] === ti && pr && /PR/.test(last[4])
-          return (
-            <span key={task.name} className={cn(LOOP_GRID, 'h-[58px] border-t border-border')}>
-              <span className='flex min-w-0 flex-col'>
-                <Text as='span' size='md' leading='tight' className='truncate'>
-                  {task.name}
-                </Text>
-                <Text as='span' size='xs' family='mono' tone='muted' className='whitespace-nowrap'>
-                  {task.meta}
-                </Text>
-              </span>
-              {taskRounds.map((round, ri) => (
-                <span key={ri} className='flex items-center gap-[5px] justify-self-center'>
-                  {(['dev', 'code', 'sec'] as const).map((role, roleIndex) => (
-                    <span key={role} className='flex items-center gap-[5px]'>
-                      {roleIndex === 1 ? <span className='h-[1.5px] w-[5px] bg-border' /> : null}
-                      <Cell
-                        state={round[role]}
-                        fresh={last !== null && last[0] === ti && last[1] === ri && last[2].includes(role)}
-                      >
-                        <RoleMark role={role} state={round[role]} />
-                      </Cell>
-                    </span>
-                  ))}
-                </span>
-              ))}
-              <span />
-              <span
-                className={cn(
-                  'grid size-[26px] place-items-center justify-self-center rounded-full border-[1.5px] border-dashed transition-[border-color,color,opacity,box-shadow] duration-300 motion-reduce:transition-none',
-                  pr
-                    ? 'border-solid border-ring text-ring'
-                    : 'border-muted-foreground text-muted-foreground opacity-30',
-                  prFresh && FRESH
-                )}
-              >
-                <GitPullRequest className='size-[13px]' />
-              </span>
+        ))}
+      </span>
+      {LOOP_TASKS.map((task, ti) => {
+        const taskRounds = rounds[ti] ?? []
+        const pr = taskRounds.some((round) => round.code === 'ok' && round.sec === 'ok')
+        const prFresh = last !== null && last[0] === ti && pr && /PR/.test(last[4])
+        return (
+          <span key={task.name} className={cn(LOOP_GRID, ROW)}>
+            <span className='flex min-w-0 flex-col gap-1.5'>
+              <Body>{task.name}</Body>
+              <Small mono>{task.meta}</Small>
             </span>
-          )
-        })}
-      </span>
-      <span className='flex h-7 items-center justify-between gap-3 border border-border bg-background px-3'>
-        <Text
-          as='span'
-          family='mono'
-          tone='muted'
-          className={cn('truncate text-[11px] tracking-wider', done && 'text-success')}
-        >
-          {status}
-        </Text>
-        <Text as='span' family='mono' tone='muted' className='whitespace-nowrap text-[11px] tracking-wider'>
-          vinaya log --follow
-        </Text>
-      </span>
+            {taskRounds.map((round, ri) => (
+              <span key={ri} className='flex items-center gap-0.5 justify-self-center'>
+                {(['dev', 'code', 'sec'] as const).map((role, roleIndex) => (
+                  <span key={role} className='flex items-center gap-0.5'>
+                    {roleIndex === 1 ? <span className='h-px w-1 bg-border' /> : null}
+                    <Cell
+                      state={round[role]}
+                      fresh={last !== null && last[0] === ti && last[1] === ri && last[2].includes(role)}
+                    >
+                      <RoleMark role={role} state={round[role]} />
+                    </Cell>
+                  </span>
+                ))}
+              </span>
+            ))}
+            <span />
+            <span
+              className={cn(
+                'grid size-5 place-items-center justify-self-center rounded-full border border-dashed transition-[border-color,color,opacity,box-shadow] duration-300 motion-reduce:transition-none',
+                pr ? 'border-solid border-border text-ring' : 'border-border text-muted-foreground opacity-60',
+                prFresh && FRESH
+              )}
+            >
+              <GitPullRequest className='size-3' />
+            </span>
+          </span>
+        )
+      })}
     </span>
   )
 }
 
 /* ── Self-improvement: the hero's infinity (hero-canvas/infinity-flow.js), drawn flat, without the harness ── */
 
-const INF = { w: 446, h: 176, samples: 600, packets: 3, speed: 0.07, draw: 0.6, lobe: 183, squash: 1.28 }
-const STRANDS = [
+export const INF = { w: 446, h: 176, samples: 600, packets: 3, speed: 0.07, draw: 0.6, lobe: 183, squash: 1.28 }
+export const STRANDS = [
   { a: 1, ys: 1, rot: 0, width: 1.4, phase: 0, alpha: 1 },
   { a: 0.988, ys: 0.975, rot: 0.006, width: 1.0, phase: 0.04, alpha: 0.7 },
   { a: 1.01, ys: 1.02, rot: -0.005, width: 0.8, phase: 0.08, alpha: 0.5 }
 ]
-const fract = (x: number) => x - Math.floor(x)
-type Pt = { x: number; y: number; u: number }
+export type Pt = { x: number; y: number; u: number }
 
-function sampleStrand({ a, ys, rot }: (typeof STRANDS)[number]): Pt[] {
+export function sampleStrand({ a, ys, rot }: (typeof STRANDS)[number]): Pt[] {
   const A = a * INF.lobe
   const c = Math.cos(rot)
   const s = Math.sin(rot)
@@ -340,182 +359,201 @@ function sampleStrand({ a, ys, rot }: (typeof STRANDS)[number]): Pt[] {
   return pts
 }
 
-const rgb = (hex: number) => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255] as const
-const lerp = (p: readonly number[], q: readonly number[], s: number) => p.map((v, i) => v + ((q[i] ?? 0) - v) * s)
+export const rgb = (hex: number) => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255] as const
+export const lerp = (p: readonly number[], q: readonly number[], s: number) =>
+  p.map((v, i) => v + ((q[i] ?? 0) - v) * s)
 
-function readRamp() {
-  const css = getComputedStyle(document.documentElement)
-  return ['--warning', '--destructive', '--success'].map((name) => rgb(colorHex(css.getPropertyValue(name).trim())))
+/* Example data for the menu, distinct from a team's actual Log and proposals: the first finding of the Checkout v2
+   report the landing shows, and the change proposed for it. The run counts are the docs' own illustration. */
+const EXAMPLE_FINDING = {
+  title: improveFindings[0]?.found ?? '',
+  runs: 24,
+  // which of the runs showed the pattern
+  hits: [2, 5, 6, 11, 14, 17, 20, 22],
+  impact: 'One extra round each time'
+}
+const EXAMPLE_PROPOSAL = {
+  title: improveProposals[0]?.title ?? '',
+  // "cuts an expected…" as the report words it, said as a sentence
+  effect: (improveProposals[0]?.text ?? '').replace(/^./, (first) => first.toUpperCase()),
+  from: 'on the pull request',
+  to: 'before push'
 }
 
-export function ImproveScene() {
-  const canvas = useRef<HTMLCanvasElement>(null)
-  const isPresent = useIsPresent()
-  const reduced = useReducedMotion()
-  useEffect(() => {
-    if (!isPresent) {
-      played.clear()
-      return
-    }
-    const el = canvas.current
-    const ctx = el?.getContext('2d')
-    if (!el || !ctx) return
-    const dpr = window.devicePixelRatio || 1
-    el.width = Math.round(INF.w * dpr)
-    el.height = Math.round(INF.h * dpr)
-    const paths = STRANDS.map(sampleStrand)
-    let ramp = readRamp()
-    // the scheme toggle rewrites the theme: read the ramp again
-    const observer = new MutationObserver(() => {
-      ramp = readRamp()
-    })
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'style', 'class'] })
-    const colorAt = (x: number, alpha: number) => {
-      const s = fract(x) * 3
-      const [c1 = [0, 0, 0], c2 = [0, 0, 0], c3 = [0, 0, 0]] = ramp
-      const v = s < 1 ? lerp(c1, c2, s) : s < 2 ? lerp(c2, c3, s - 1) : lerp(c3, c1, s - 2)
-      return `rgb(${v.map(Math.round).join(' ')} / ${alpha.toFixed(3)})`
-    }
-    const draw = (time: number, head: number, born: boolean) => {
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-      ctx.clearRect(0, 0, INF.w, INF.h)
-      ctx.lineCap = 'round'
-      STRANDS.forEach((cfg, si) => {
-        const pts = paths[si] ?? []
-        for (let i = 0; i < pts.length - 1; i++) {
-          const p = pts[i] as Pt
-          const q = pts[i + 1] as Pt
-          let I = 0.12
-          if (!born) {
-            if (p.u > head) break
-            I += Math.max(0, 1 - (head - p.u) / 0.07) * 1.3
-          }
-          for (let k = 0; k < INF.packets; k++) {
-            const f = 1 - fract(p.u - time * INF.speed - cfg.phase - k / INF.packets)
-            if (f < 0.24) {
-              const r = 1 - f / 0.24
-              I += r * r * r * 1.1
-            }
-          }
-          const a = Math.min(1, I * cfg.alpha)
-          if (a <= 0.003) continue
-          ctx.beginPath()
-          ctx.moveTo(p.x, p.y)
-          ctx.lineTo(q.x, q.y)
-          if (I > 0.4) {
-            ctx.lineWidth = cfg.width + 3
-            ctx.strokeStyle = colorAt(p.u + time * 0.03, a * 0.14)
-            ctx.stroke()
-          }
-          ctx.lineWidth = cfg.width + 0.6
-          ctx.strokeStyle = colorAt(p.u + time * 0.03, a)
-          ctx.stroke()
-        }
-      })
-    }
-    if (reduced) {
-      draw(2, 1, true)
-      return () => observer.disconnect()
-    }
-    const skipDraw = played.has('improve')
-    played.add('improve')
-    const t0 = performance.now() / 1000 - (skipDraw ? START_MS / 1000 + 1 / INF.draw : 0)
-    let raf = 0
-    const tick = () => {
-      const age = performance.now() / 1000 - t0
-      const head = Math.max(0, (age - START_MS / 1000) * INF.draw)
-      draw(age, Math.min(1, head), head >= 1)
-      raf = requestAnimationFrame(tick)
-    }
-    raf = requestAnimationFrame(tick)
-    return () => {
-      cancelAnimationFrame(raf)
-      observer.disconnect()
-    }
-  }, [isPresent, reduced])
-  return <canvas ref={canvas} className={cn(AREA, 'block')} />
-}
+/* Findings and Proposals read as one short document, laid out alike: a label at the left of each row, what it says
+   beside it. Both open on the same finding, so pointing from one to the other keeps the first row where it is. */
+// the label sits level with the first line of what it names, and the pair is centred in its row
+const FIELD = 'grid grid-cols-[4.5rem_minmax(0,1fr)] content-center items-start gap-x-3'
 
-/* ── Configuration: vinaya.config.json, its lines springing in while the window follows the newest ── */
-
-const CONFIG = [
-  '{',
-  '  "rings": {',
-  '    "ring1_forgeWriteInterception": true,',
-  '    "ring2_asyncAudits": true',
-  '  },',
-  '  "checks": {',
-  '    "acme/secret-scan": {',
-  '      "run": "./scripts/vinaya-checks/secret-scan.ts",',
-  '      "scope": "full"',
-  '    }',
-  '  },',
-  '  "logs": {',
-  '    "url": "https://logs.acme.dev/v1/events"',
-  '  }',
-  '}'
-]
-const CONFIG_STEP = 110
-const CONFIG_ROWS = 7
-const CONFIG_ROW = 17
-
-export function ConfigScene() {
-  const e = usePlayOnce('config', CONFIG.length * CONFIG_STEP + 400)
-  const reduced = useReducedMotion()
-  const n = Math.min(CONFIG.length, Math.max(0, Math.floor(e / CONFIG_STEP) + 1))
+function Field({ label, accent, children }: { label: string; accent?: boolean; children: ReactNode }) {
   return (
-    <span aria-hidden='true' className={cn(AREA, 'flex flex-col overflow-hidden border border-border bg-card')}>
-      <span className='flex h-[33px] flex-none items-center justify-between gap-4 border-b border-border bg-background px-3.5'>
-        <Text
-          as='span'
-          family='mono'
-          tone='muted'
-          className='inline-flex items-center gap-2 text-[0.667rem] tracking-wider'
-        >
-          <FileText className='size-[13px]' />
-          vinaya.config.json
-        </Text>
-        <Text as='span' family='mono' tone='muted' className='text-[0.667rem] tracking-wider'>
-          rings · checks · logs
-        </Text>
-      </span>
-      <span className='block flex-1 px-3.5 py-[11px]'>
-        <span className='block h-[119px] overflow-hidden'>
-          <motion.span
-            initial={false}
-            animate={{ y: -Math.max(0, n - CONFIG_ROWS) * CONFIG_ROW }}
-            transition={{ duration: reduced ? 0 : 0.3, ease: 'easeOut' }}
-            className='block'
-          >
-            {CONFIG.map((line, i) => {
-              const match = /^(\s*)("[^"]+")(:.*)$/.exec(line)
+    <>
+      <Text
+        as='span'
+        variant='eyebrow'
+        size='2xs'
+        leading='none'
+        tone={accent ? 'accent' : 'muted'}
+        className='whitespace-nowrap pt-1'
+      >
+        {label}
+      </Text>
+      <span className='flex min-w-0 flex-col gap-1.5'>{children}</span>
+    </>
+  )
+}
+
+/** The finding both scenes open on: what repeats, and how often. */
+function FindingField({ shown, reduced }: { shown: boolean; reduced: boolean | null }) {
+  return (
+    <motion.span
+      initial={false}
+      animate={{ opacity: shown ? 1 : 0, y: shown ? 0 : 4 }}
+      transition={{ duration: reduced ? 0 : 0.45, ease: 'easeOut' }}
+      className={cn(ROW, FIELD)}
+    >
+      <Field label='Finding' accent>
+        <Body>{EXAMPLE_FINDING.title}</Body>
+        <Small>
+          Seen in {EXAMPLE_FINDING.hits.length} of {EXAMPLE_FINDING.runs} runs
+        </Small>
+      </Field>
+    </motion.span>
+  )
+}
+
+/* ── Findings: run after run goes by, the ones with the same failure light up, and the pattern gets its name ── */
+
+const RUN_STEP = 45
+const RUNS_DONE = EXAMPLE_FINDING.runs * RUN_STEP + 150
+const HIT_STEP = 110
+const HITS_DONE = RUNS_DONE + EXAMPLE_FINDING.hits.length * HIT_STEP
+
+export function FindingScene() {
+  const e = usePlayOnce('finding', HITS_DONE + 1300)
+  const reduced = useReducedMotion()
+  const found = EXAMPLE_FINDING.hits.filter((_, i) => e >= RUNS_DONE + i * HIT_STEP).length
+  const costed = e >= HITS_DONE + 550
+  return (
+    <span aria-hidden='true' className={SCENE}>
+      <Caption note='Checkout v2'>Example · {EXAMPLE_FINDING.runs} runs</Caption>
+      <FindingField shown={e >= HITS_DONE + 150} reduced={reduced} />
+      <span className={cn(ROW, FIELD)}>
+        <Field label='Evidence'>
+          {/* one box a run, in the order they ran */}
+          <span className='flex gap-1'>
+            {Array.from({ length: EXAMPLE_FINDING.runs }, (_, run) => {
+              const hit = EXAMPLE_FINDING.hits.indexOf(run)
+              const lit = hit >= 0 && e >= RUNS_DONE + hit * HIT_STEP
               return (
-                <MotionText
-                  key={i}
-                  as='span'
-                  family='mono'
+                <motion.span
+                  key={run}
                   initial={false}
-                  animate={{ y: i < n ? 0 : 6, opacity: i < n ? 1 : 0 }}
-                  transition={{ duration: reduced ? 0 : 0.4, ease: 'easeOut' }}
-                  className='block h-[17px] whitespace-pre text-[0.667rem] leading-[17px] text-foreground'
-                >
-                  {match ? (
-                    <>
-                      {match[1]}
-                      <Text as='span' family='mono' tone='muted' className='text-[0.667rem]'>
-                        {match[2]}
-                      </Text>
-                      {match[3]}
-                    </>
-                  ) : (
-                    line
+                  animate={{ opacity: e >= run * RUN_STEP ? 1 : 0, scale: lit ? [1, 1.3, 1] : 1 }}
+                  transition={{ duration: reduced ? 0 : 0.3, ease: 'easeOut' }}
+                  className={cn(
+                    'h-4 flex-1 rounded-sm border transition-colors duration-300 motion-reduce:transition-none',
+                    lit ? 'border-ring bg-ring/30' : 'border-border bg-muted'
                   )}
-                </MotionText>
+                />
               )
             })}
-          </motion.span>
-        </span>
+          </span>
+          <Small className='tabular-nums'>
+            <Text
+              as='span'
+              size='2xs'
+              leading='none'
+              tone={found > 0 ? 'accent' : undefined}
+              className='whitespace-nowrap'
+            >
+              {found}
+            </Text>{' '}
+            of {EXAMPLE_FINDING.runs} runs failed the same way
+          </Small>
+        </Field>
       </span>
+      <motion.span
+        initial={false}
+        animate={{ opacity: costed ? 1 : 0, y: costed ? 0 : 4 }}
+        transition={{ duration: reduced ? 0 : 0.45, ease: 'easeOut' }}
+        className={cn(ROW, FIELD)}
+      >
+        <Field label='Cost'>
+          <Body>{EXAMPLE_FINDING.impact}</Body>
+          <Small>{EXAMPLE_FINDING.hits.length} extra rounds across these runs</Small>
+        </Field>
+      </motion.span>
+    </span>
+  )
+}
+
+/* ── Proposals: the finding, the one change proposed for it, and what the change is expected to do ── */
+
+const PROPOSAL_STEP = 500
+
+export function ProposalScene() {
+  const e = usePlayOnce('proposal', PROPOSAL_STEP * 3 + 900)
+  const reduced = useReducedMotion()
+  const changed = e >= PROPOSAL_STEP + 600
+  const waiting = e >= PROPOSAL_STEP * 3
+  const row = (at: number) => ({
+    initial: false,
+    animate: { opacity: e >= at ? 1 : 0, y: e >= at ? 0 : 4 },
+    transition: { duration: reduced ? 0 : 0.45, ease: 'easeOut' as const }
+  })
+  return (
+    <span aria-hidden='true' className={SCENE}>
+      <Caption
+        note={
+          <Text
+            as='span'
+            size='2xs'
+            leading='none'
+            tone={waiting ? 'accent' : undefined}
+            className={cn(
+              'whitespace-nowrap transition-opacity duration-500 motion-reduce:transition-none',
+              waiting ? 'opacity-100' : 'opacity-0'
+            )}
+          >
+            ☞ Waiting for approval
+          </Text>
+        }
+      >
+        Example · 1 proposal
+      </Caption>
+      <FindingField shown={e >= 0} reduced={reduced} />
+      <motion.span {...row(PROPOSAL_STEP)} className={cn(ROW, FIELD)}>
+        <Field label='Change'>
+          <Body>{EXAMPLE_PROPOSAL.title}</Body>
+          <Small>
+            Doc gate runs{' '}
+            <span
+              className={cn(
+                'transition-opacity duration-500 motion-reduce:transition-none',
+                changed && 'line-through opacity-60'
+              )}
+            >
+              {EXAMPLE_PROPOSAL.from}
+            </span>
+            <span
+              className={cn(
+                'text-success transition-opacity duration-500 motion-reduce:transition-none',
+                changed ? 'opacity-100' : 'opacity-0'
+              )}
+            >
+              {' '}
+              → {EXAMPLE_PROPOSAL.to}
+            </span>
+          </Small>
+        </Field>
+      </motion.span>
+      <motion.span {...row(PROPOSAL_STEP * 2)} className={cn(ROW, FIELD)}>
+        <Field label='Effect'>
+          <Body>{EXAMPLE_PROPOSAL.effect}</Body>
+          <Small>Once approved: a pull request, through the gates</Small>
+        </Field>
+      </motion.span>
     </span>
   )
 }

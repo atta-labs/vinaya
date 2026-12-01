@@ -9,7 +9,7 @@
 type DocsStatus = 'Planned' | 'Partial' | 'Draft'
 
 export const DOCS_STATUS: Record<string, DocsStatus> = {
-  '/docs/features/self-improvement': 'Planned',
+  '/docs/features/proposals': 'Planned',
   '/docs/features/studio/mission-control': 'Planned',
   '/docs/features/studio/many-repositories': 'Planned',
   '/docs/features/studio/dashboard-and-statistics': 'Partial',

@@ -19,7 +19,6 @@
       "!.worktrees",
       "!packages/ui/src/components/table/installed.tsx",
       "!packages/ui/src/libraries/*/installed",
-      "!apps/vinaya-portal/src/process/lifecycle/lifecycle-scene.js",
       "!apps/vinaya-portal/next-env.d.ts",
       "!apps/vinaya-studio/next-env.d.ts"
     ]

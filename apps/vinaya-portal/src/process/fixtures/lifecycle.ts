@@ -21,16 +21,6 @@ export const checkoutProjects: { name: string; products: Product[] }[] = [
   { name: 'Refunds in the admin', products: ['dashboard', 'database'] }
 ]
 
-/**
- * The milestone's parts, one per tranche, in order: each part's name and the
- * Projects (indexes into `checkoutProjects`) it is made from.
- */
-export const checkoutParts: { name: string; projects: number[] }[] = [
-  { name: 'Charge once', projects: [0, 1, 2] },
-  { name: 'Pay in the apps', projects: [3, 4] },
-  { name: 'Support tools', projects: [5] }
-]
-
 /** The deployment's stats, as the report shows them. `hot` marks the figure the reader must notice. */
 export const improveStats: { value: string; label: string; detail: string; hot?: boolean }[] = [
   { value: '34 min', label: 'time per task', detail: 'Developer plus reviewers, median' },
@@ -57,13 +47,6 @@ export const improveFindings: { found: string; change: string }[] = [
 
 /** The diagram's StatRow line. */
 export const improveConclusions: string[] = improveFindings.slice(0, 2).map((f) => f.found)
-
-/** Why the approved change is worth a Project: the report's lines that justify it. */
-export const improveWhy: string[] = [
-  '19 of 52 tasks needed a second round',
-  'Most of those failed the same gate',
-  'Expected: 0.7 fewer rounds per task'
-]
 
 /** The projects the Improver drafts from them. The first is the one approved. */
 export const improveProposals: { title: string; kind: string; text: string }[] = [

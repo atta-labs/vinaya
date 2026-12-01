@@ -15,16 +15,6 @@
     "reason": "The target is a sibling folder of the same app; no alias covers the portal app."
   },
   {
-    "file": "apps/vinaya-portal/src/app/vinaya-process/demo/_lib/chrome.tsx",
-    "specifier": "../../../(site)/docs/_components/DocsSearch",
-    "reason": "The target is a sibling folder of the same app; no alias covers the portal app."
-  },
-  {
-    "file": "apps/vinaya-portal/src/app/vinaya-process/demo/_lib/chrome.tsx",
-    "specifier": "../../../(site)/docs/_lib/search-index",
-    "reason": "The target is a sibling folder of the same app; no alias covers the portal app."
-  },
-  {
     "file": "apps/vinaya-studio/scripts/verify-installed.ts",
     "specifier": "../../../harness/kernel/log/fixtures/executions.ts",
     "reason": "The Studio app's own sources keep their relative imports; they are outside the alias rewrite."

@@ -92,7 +92,7 @@
   }
   html {
     background: var(--background);
-    font-size: 18px;
+    font-size: 16px;
   }
   body {
     @apply bg-background text-foreground;

@@ -1,19 +1,9 @@
 'use client'
 
 import { ArrowUpRight } from 'lucide-react'
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react'
+import { type RefObject, useEffect, useRef, useState } from 'react'
 import { TerminalCommand, NextLink } from '@vinaya/ui'
 import { enterProgress, pinProgress } from './pin-math'
-
-function scrollParent(element: HTMLElement): HTMLElement | Window {
-  let parent = element.parentElement
-  while (parent) {
-    const overflow = window.getComputedStyle(parent).overflowY
-    if (overflow === 'auto' || overflow === 'scroll') return parent
-    parent = parent.parentElement
-  }
-  return window
-}
 
 // One shared ticker for every measuring hook on the page: a single capture-phase scroll listener
 // (the scroll parent is not `window` here — `SiteContentPad` is the `h-dvh overflow-y-auto`
@@ -130,50 +120,6 @@ export function useNarrow(): boolean {
   const [narrow, setNarrow] = useState(false)
   useScrollMeasure(null, () => setNarrow(window.innerWidth < NARROW_WIDTH))
   return narrow
-}
-
-export function RevealGrid({ children, className = '' }: { children: ReactNode; className?: string }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [visible, setVisible] = useState(true)
-
-  useEffect(() => {
-    const element = ref.current
-    if (!element || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    const target = scrollParent(element)
-    let animationFrame = 0
-
-    const evaluate = () => {
-      animationFrame = 0
-      const bounds = element.getBoundingClientRect()
-      if (bounds.top < window.innerHeight * 0.85 && bounds.bottom > 0) setVisible(true)
-      else if (bounds.top >= window.innerHeight * 0.85) setVisible(false)
-    }
-    const queue = () => {
-      if (!animationFrame) animationFrame = requestAnimationFrame(evaluate)
-    }
-    const observer = new IntersectionObserver(queue, {
-      root: target instanceof Window ? null : target,
-      threshold: [0, 0.05]
-    })
-    observer.observe(element)
-    target.addEventListener('scroll', queue, { passive: true })
-    window.addEventListener('resize', queue)
-    const poll = window.setInterval(queue, 250)
-    evaluate()
-    return () => {
-      observer.disconnect()
-      target.removeEventListener('scroll', queue)
-      window.removeEventListener('resize', queue)
-      window.clearInterval(poll)
-      cancelAnimationFrame(animationFrame)
-    }
-  }, [])
-
-  return (
-    <div ref={ref} data-visible={visible} className={`group/reveal ${className}`}>
-      {children}
-    </div>
-  )
 }
 
 // The zero-lock-in pair: a label linking to the command's docs page above a terminal-styled copy box,

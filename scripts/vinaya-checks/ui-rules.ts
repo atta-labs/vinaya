@@ -177,12 +177,9 @@ const EXEMPT_RES = [
   // files, all of which root Biome ignores.
   /^packages\/ui\/(?:.*\/)?components\/table\/installed\.tsx$/,
   /^packages\/ui\/(?:.*\/)?libraries\/[^/]+\/installed\//,
-  /^apps\/vinaya-[^/]+\/src\/process\/lifecycle\/lifecycle-scene\.js$/,
-  /^apps\/vinaya-[^/]+\/src\/process\/flows\/.*\.js$/,
   /^apps\/vinaya-[^/]+\/src\/app\/.*\/hero-canvas\/[^/]+\.js$/,
   /^apps\/vinaya-[^/]+\/src\/app\/.*\/canvas\/[^/]+\.js$/,
-  /^apps\/vinaya-[^/]+\/src\/app\/.*\/fabric-wall\.js$/,
-  /^apps\/vinaya-[^/]+\/design\/.*\.js$/
+  /^apps\/vinaya-[^/]+\/src\/app\/.*\/fabric-wall\.js$/
 ]
 
 export function isScanned(file: string): boolean {

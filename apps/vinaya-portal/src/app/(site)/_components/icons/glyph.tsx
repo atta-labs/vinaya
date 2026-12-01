@@ -6,25 +6,52 @@ import { cn } from '@vinaya/ui'
 // Each one's `viewBox` is its artwork's own box, strokes included, so the drawing touches the icon's edges: a square
 // icon fills both sides, a taller or wider one fills its longer side and is centred on the other. The artwork is drawn
 // on a 56-unit grid; the stroke widths scale with the box, so every icon has the same line weight at the same size.
-// Size them with `className` (`size-14` by default).
+// Size them with `size`, from the family's scale below; `className` never sizes an icon.
 
 /** Stroke widths on the 56-unit grid: an outline, and the heavier accent detail. */
 const LINE_WEIGHT = 2
 const MARK_WEIGHT = 2.5
 
+/**
+ * The family's sizes. Compact icons keep a fixed stroke so their details remain legible.
+ * `fill` takes the box its parent draws, for an icon inside a mark or cell.
+ */
+export const ICON_SIZE = {
+  /** Beside a docs sidebar label. */
+  sidebar: 'size-4 [&_*]:![stroke-width:1.25px] [&_*]:[vector-effect:non-scaling-stroke]',
+  /** A list row in a menu or the footer. */
+  row: 'size-7 [&_*]:![stroke-width:1.75px] [&_*]:[vector-effect:non-scaling-stroke]',
+  /** Beside a docs or page heading. */
+  heading: 'size-9',
+  /** A card's icon: the menu's cards, a bridge between pages. */
+  card: 'size-12',
+  /** Beside a page section's title. */
+  section: 'size-12 sm:size-14',
+  /** On its own, at the family's drawn size. */
+  display: 'size-14',
+  /** A page's own title. */
+  title: 'size-16 sm:size-22',
+  /** The box its parent draws. */
+  fill: 'size-full'
+} as const
+
+export type IconSize = keyof typeof ICON_SIZE
+
 export function Glyph({
   className,
+  size = 'display',
   children,
   viewBox = '0 0 56 56'
 }: {
   className?: string
+  size?: IconSize
   children: ReactNode
   viewBox?: string
 }) {
   const [, , w = 56, h = 56] = viewBox.split(' ').map(Number)
   const k = Math.max(w, h) / 56
   return (
-    <svg viewBox={viewBox} fill='none' aria-hidden='true' className={cn('size-14 shrink-0', className)}>
+    <svg viewBox={viewBox} fill='none' aria-hidden='true' className={cn('shrink-0', className, ICON_SIZE[size])}>
       <g strokeWidth={LINE_WEIGHT * k}>
         <GlyphStrokes longerSide={Math.max(w, h)}>{children}</GlyphStrokes>
       </g>
@@ -75,6 +102,3 @@ export const MARK = {
 
 /** A filled detail, in the accent (`--ring`). Spread after LINE, it turns that shape into a solid accent shape. */
 export const DOT = { fill: 'currentColor', className: 'fill-ring', stroke: 'none' } as const
-
-/** For an icon in a 20px row (sidebar, list): strokes stay 1.75 screen pixels instead of scaling down to a hairline. */
-export const SMALL_ICON = 'size-5 [&_*]:![stroke-width:1.75px] [&_*]:[vector-effect:non-scaling-stroke]'
