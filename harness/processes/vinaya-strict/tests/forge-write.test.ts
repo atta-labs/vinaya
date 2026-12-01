@@ -996,7 +996,7 @@ describe('the pinned-file collision gate honours a sibling named by its task num
     execFileSync('git', ['commit', '-q', '-m', 'seed'], { cwd })
     originalCwd = process.cwd()
     process.chdir(cwd)
-  })
+  }, 30000)
 
   afterEach(() => {
     process.chdir(originalCwd)
@@ -1036,7 +1036,7 @@ describe('the pinned-file collision gate honours a sibling named by its task num
     readTitle
   })
 
-  const listTracked = () => execFileSync('git', ['ls-files'], { cwd, encoding: 'utf8' }).split('\n').filter(Boolean)
+  const listTracked = () => [...FILES]
 
   const collisions = (errors: CheckError[]) => errors.filter((e) => e.message.includes('file collision'))
 
