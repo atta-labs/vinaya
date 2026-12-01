@@ -12,7 +12,8 @@ import {
   draftFromIssues,
   type PlanDraft,
   type PublishedIssue as ForgeIssue,
-  parsePlanDraft
+  parsePlanDraft,
+  resolveDraftEdges
 } from '@harness/workflow/tools/plan-draft/draft'
 import { type DraftCheckReport, checkDraft } from '@harness/workflow/tools/plan-draft/check'
 import {
@@ -23,6 +24,17 @@ import {
   standaloneTrancheSlug
 } from '@harness/workflow/tools/plan-draft/preview'
 import { PLAN_REVIEW_QUESTION_VERSION } from '@harness/workflow/tools/plan-review/result'
+import {
+  describeRecordChange,
+  type IssueText,
+  issueTextHash,
+  judgePlanReviewRecord,
+  newestPlanReviewRecord,
+  PLAN_REVIEW_RECORD_MARKER,
+  type RecordComment,
+  type RecordState,
+  renderPlanReviewRecord
+} from '@harness/workflow/tools/plan-review/record'
 import { readPlanDraft, writePlanDraft } from '@harness/workflow/tools/plan-draft/store'
 import {
   type CoordinatorDeps,
@@ -40,7 +52,12 @@ import {
   type StatusOutcome
 } from '@harness/workflow/tools/plan-review/coordinator'
 import type { PlanReviewAgent } from '@harness/workflow/tools/plan-review/launch'
-import { loadConfig, resolveReviewAgent, resolveReviewRoundLimit } from '@harness/workflow/integration/config/compose'
+import {
+  loadConfig,
+  resolveReviewAgent,
+  resolveReviewRoundLimit,
+  resolveTrustedPrincipals
+} from '@harness/workflow/integration/config/compose'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -80,6 +97,7 @@ import {
   objectivesVersionMarkerPrefixes,
   parseIssueNumberFromRef,
   postMarkedComment,
+  postMarkedCommentOrThrow,
   refuse,
   refuseUnlessPrincipal,
   renderSurfaceForcedSet,
@@ -136,6 +154,12 @@ export interface PlannerForge {
   readIssue: (issue: number) => LiveIssue
   /** Lists the open Issues that carry `label`; throws when they cannot be read. */
   listOpenIssuesWithLabel: (label: string) => Array<LiveIssue & { number: number }>
+  /** Reads an Issue's comments, oldest first; throws when they cannot be read. */
+  readComments: (issue: number) => RecordComment[]
+  /** Posts `body` under the marker line `marker` as a comment on an Issue and edits nothing else; returns the comment's link, and throws when it cannot be posted. */
+  postComment: (issue: number, marker: string, body: string) => string
+  /** The trusted principals' logins; throws when the list cannot be read. */
+  principals: () => string[]
 }
 
 /** An Issue as the forge holds it now. */
@@ -180,6 +204,9 @@ const listLiveIssuesWithLabel = (label: string): Array<LiveIssue & { number: num
 export const realPlannerForge: PlannerForge = {
   readIssue: readLiveIssue,
   listOpenIssuesWithLabel: listLiveIssuesWithLabel,
+  readComments: (issue) => readIssueComments(issue).map((c) => ({ body: c.body, author: c.author?.login ?? null })),
+  postComment: (issue, marker, body) => postMarkedCommentOrThrow('issue', String(issue), marker, body),
+  principals: () => resolveTrustedPrincipals(),
   fetchLabels: fetchForgeLabelsOutcome,
   frozenSectionChange: frozenSectionChangeOutcome,
   validate: validateTaskIssueOutcome,
@@ -1370,7 +1397,7 @@ function taskNumberOfTitle(title: string): number | null {
 }
 
 /** What of the title, the body and the labels (compared as sets) of `live` differs from `expected`; line endings are normalized. */
-function issueDifferences(live: LiveIssue, expected: LiveIssue): Array<'title' | 'body' | 'labels'> {
+function issueDifferences(live: IssueText, expected: IssueText): Array<'title' | 'body' | 'labels'> {
   const differs: Array<'title' | 'body' | 'labels'> = []
   if (normalizeLineEndings(live.title) !== normalizeLineEndings(expected.title)) differs.push('title')
   if (normalizeLineEndings(live.body) !== normalizeLineEndings(expected.body)) differs.push('body')
@@ -1378,6 +1405,144 @@ function issueDifferences(live: LiveIssue, expected: LiveIssue): Array<'title' |
   const want = new Set(expected.labels)
   if (have.size !== want.size || [...want].some((l) => !have.has(l))) differs.push('labels')
   return differs
+}
+
+/** An Issue's text for hashing: the title, body and labels exactly as the forge holds them. */
+const issueTextOf = (live: LiveIssue): IssueText => ({ title: live.title, body: live.body, labels: live.labels })
+
+/**
+ * The published Issues each task of `draft` is related to: the ones its own
+ * `Depends-on` and `Conflicts-with` name, and the ones whose edges name it, so
+ * a change to either side reaches the other. A task number resolves to its
+ * Issue once the task is published; one not published yet, and an edge into
+ * another tranche, name no Issue.
+ */
+function relatedIssuesByTask(draft: PlanDraft): Map<number, number[]> {
+  const issueOf = new Map(draft.tasks.map((t) => [t.number, t.issue]))
+  const related = new Map<number, Set<number>>(draft.tasks.map((t) => [t.number, new Set<number>()]))
+  for (const edges of resolveDraftEdges(draft)) {
+    const mine = related.get(edges.task) as Set<number>
+    const own = issueOf.get(edges.task) ?? null
+    for (const other of [...edges.dependsOnTasks, ...edges.conflictsWithTasks]) {
+      const otherIssue = issueOf.get(other) ?? null
+      if (otherIssue !== null) mine.add(otherIssue)
+      if (own !== null) related.get(other)?.add(own)
+    }
+    for (const issue of [...edges.dependsOnIssues, ...edges.conflictsWithIssues]) mine.add(issue)
+  }
+  return new Map(
+    draft.tasks.map((t) => [
+      t.number,
+      [...(related.get(t.number) as Set<number>)].filter((i) => i !== t.issue).sort((a, b) => a - b)
+    ])
+  )
+}
+
+/**
+ * Posts the review record on each approved, published task of `draft` that has
+ * no current one, as a comment that edits nothing on the Issue. A record is
+ * posted only for an Issue whose live text equals the text the draft shows for
+ * it, so it never vouches for a text that was not approved; a task whose Issue
+ * differs is named in a warning. A related task's text, the comments or the
+ * trusted principals that cannot be read stop the posting, naming what.
+ */
+function postPlanReviewRecords(
+  draft: PlanDraft,
+  approved: ReadonlySet<number>,
+  fingerprint: string,
+  forge: PlannerForge,
+  warnings: CheckError[]
+): CheckError[] | null {
+  const stopped = (message: string, recovery: string) => [makeCheckError(CHECK_PUBLISH, message, recovery)]
+  const retry = 'Check the forge connection, then call `plan_publish` again; it posts the records still missing.'
+  const tasks = [...draft.tasks]
+    .filter((t) => t.issue !== null && approved.has(t.number))
+    .sort((a, b) => a.number - b.number)
+  if (tasks.length === 0) return null
+  let principals: string[]
+  try {
+    principals = forge.principals()
+  } catch (err) {
+    return stopped(
+      `the trusted principals could not be read, so no review record was posted: ${errorText(err)}`,
+      'Commit `"principals": [...]` to vinaya.config.json on the default branch and make it readable through `gh`, then call `plan_publish` again.'
+    )
+  }
+  const relatedOf = relatedIssuesByTask(draft)
+  const texts = new Map<number, IssueText>()
+  const textOf = (issue: number): IssueText => {
+    const known = texts.get(issue)
+    if (known !== undefined) return known
+    const text = issueTextOf(forge.readIssue(issue))
+    texts.set(issue, text)
+    return text
+  }
+  for (const task of tasks) {
+    const issue = task.issue as number
+    const related = relatedOf.get(task.number) ?? []
+    let own: IssueText
+    let comments: RecordComment[]
+    try {
+      own = textOf(issue)
+      comments = forge.readComments(issue)
+    } catch (err) {
+      return stopped(
+        `Issue #${issue} of task ${task.number} could not be read to check its review record, so nothing more was posted: ${errorText(err)}`,
+        retry
+      )
+    }
+    const expected = publishedIssueOf(draft, task)
+    if (issueDifferences(own, expected).length > 0) {
+      warnings.push(
+        makeCheckError(
+          CHECK_PUBLISH,
+          `Issue #${issue} of task ${task.number} differs from the text \`plan_draft_preview\` shows, so no review record was posted for it`,
+          `Edit Issue #${issue} to match the preview, then call \`plan_publish\` again.`
+        )
+      )
+      continue
+    }
+    const relatedTexts = new Map<number, IssueText>()
+    for (const r of related) {
+      try {
+        relatedTexts.set(r, textOf(r))
+      } catch (err) {
+        return stopped(
+          `Issue #${r}, related to task ${task.number}, could not be read to record its text, so nothing more was posted: ${errorText(err)}`,
+          retry
+        )
+      }
+    }
+    const current = judgePlanReviewRecord({
+      comments,
+      principals,
+      live: own,
+      related: relatedTexts,
+      questionVersion: draft.reviewQuestionVersion
+    })
+    // A record that names other related tasks than the draft now names (one was published since) is not current.
+    const recorded = newestPlanReviewRecord(comments, principals)
+    const sameRelated = recorded !== null && recorded.related.map((r) => r.issue).join(',') === related.join(',')
+    if (current.state === 'current' && sameRelated) continue
+    try {
+      forge.postComment(
+        issue,
+        PLAN_REVIEW_RECORD_MARKER,
+        renderPlanReviewRecord({
+          fingerprint,
+          questionVersion: draft.reviewQuestionVersion,
+          taskHash: issueTextHash(own),
+          related: related.map((r) => ({ issue: r, hash: issueTextHash(relatedTexts.get(r) as IssueText) }))
+        })
+      )
+    } catch (err) {
+      return stopped(
+        `the review record of task ${task.number} could not be posted on Issue #${issue}, so nothing more was posted: ${errorText(err)}`,
+        retry
+      )
+    }
+  }
+  return null
 }
 
 /**
@@ -1553,6 +1718,8 @@ export async function publishApprovedTasks(
     writePlanDraft(runtimeDir, draft)
     published.push({ task: number, issue: issueNumber, url: written.url, alreadyPublished: false })
   }
+  const recordFindings = postPlanReviewRecords(draft, approved, status.fingerprint, forge, warnings)
+  if (recordFindings !== null) return stopAt(recordFindings)
   return { ok: true, tasks: published, warnings }
 }
 
@@ -1625,8 +1792,20 @@ export type PublishedDrift = {
   unread: Array<{ task: number; issue: number; reason: string }>
 }
 
+/** Where one published task's review record stands against its live Issue. */
+export type PublishedRecord = {
+  task: number
+  issue: number
+  /** `unread` when the Issue, its comments or the trusted principals could not be read. */
+  state: RecordState['state'] | 'unread'
+  /** What changed since the record was posted, for a stale record. */
+  changed: string[]
+  /** Why the record could not be judged, for an unread one. */
+  reason?: string
+}
+
 export type StatusWithDriftOutcome =
-  | { ok: true; status: ReviewStatus & { drift: PublishedDrift } }
+  | { ok: true; status: ReviewStatus & { drift: PublishedDrift; records: PublishedRecord[] } }
   | { ok: false; findings: CoordinatorFinding[] }
 
 const normalizeLineEndings = (text: string): string => text.replace(/\r\n?/g, '\n')
@@ -1671,18 +1850,94 @@ export function publishedIssueDrift(draft: PlanDraft, read: IssueTextReader = re
   return drift
 }
 
-/** The stored review status, with the drift of the draft's published tasks. */
+/** What reading a published task's review record needs from the forge. */
+export type RecordReaders = Pick<PlannerForge, 'readIssue' | 'readComments' | 'principals'> & {
+  /** The review question version now in force. */
+  questionVersion: string
+}
+
+const realRecordReaders: RecordReaders = {
+  readIssue: readLiveIssue,
+  readComments: realPlannerForge.readComments,
+  principals: realPlannerForge.principals,
+  questionVersion: PLAN_REVIEW_QUESTION_VERSION
+}
+
+/**
+ * Whether the review record on each published task's live Issue is current,
+ * stale or missing: the Issue's comments, its live text and the live text of
+ * the related tasks the record names are read from the forge, and nothing is
+ * written. A task whose Issue, comments or the trusted principals cannot be
+ * read is reported unread, never as current.
+ */
+export function publishedRecords(draft: PlanDraft, readers: RecordReaders = realRecordReaders): PublishedRecord[] {
+  const out: PublishedRecord[] = []
+  let principals: string[] | Error
+  try {
+    principals = readers.principals()
+  } catch (err) {
+    principals = err instanceof Error ? err : new Error(String(err))
+  }
+  const texts = new Map<number, IssueText>()
+  const textOf = (issue: number): IssueText => {
+    const known = texts.get(issue)
+    if (known !== undefined) return known
+    const text = issueTextOf(readers.readIssue(issue))
+    texts.set(issue, text)
+    return text
+  }
+  for (const task of [...draft.tasks].sort((a, b) => a.number - b.number)) {
+    if (task.issue === null) continue
+    const issue = task.issue
+    if (principals instanceof Error) {
+      out.push({ task: task.number, issue, state: 'unread', changed: [], reason: principals.message })
+      continue
+    }
+    try {
+      const comments = readers.readComments(issue)
+      const live = textOf(issue)
+      const related = new Map<number, IssueText>()
+      for (const r of newestPlanReviewRecord(comments, principals)?.related ?? []) {
+        try {
+          related.set(r.issue, textOf(r.issue))
+        } catch {
+          // left out: the reader names it as a related task it could not compare
+        }
+      }
+      const state = judgePlanReviewRecord({
+        comments,
+        principals,
+        live,
+        related,
+        questionVersion: readers.questionVersion
+      })
+      out.push({
+        task: task.number,
+        issue,
+        state: state.state,
+        changed: state.state === 'stale' ? state.changed.map(describeRecordChange) : []
+      })
+    } catch (err) {
+      out.push({ task: task.number, issue, state: 'unread', changed: [], reason: errorText(err) })
+    }
+  }
+  return out
+}
+
+/** The stored review status, with the drift of the draft's published tasks and the state of each one's review record. */
 export function readStoredPlanReviewStatusWithDrift(
   tranche: string,
   deps: Pick<CoordinatorDeps, 'runtimeDir' | 'readDraft' | 'roundLimit'> = realCoordinatorDeps(),
-  read: IssueTextReader = readLiveIssueText
+  read: IssueTextReader = readLiveIssueText,
+  readers: RecordReaders = realRecordReaders
 ): StatusWithDriftOutcome {
   const outcome = readStoredPlanReviewStatus(tranche, deps)
   if (!outcome.ok) return outcome
   const draft = deps.readDraft(tranche)
   const drift: PublishedDrift =
     draft === null ? { matching: [], drifted: [], unread: [] } : publishedIssueDrift(draft, read)
-  return { ok: true, status: { ...outcome.status, drift } }
+  const records = draft === null ? [] : publishedRecords(draft, readers)
+  return { ok: true, status: { ...outcome.status, drift, records } }
 }
 
 /** Records the Principal's decision at the round limit. */
