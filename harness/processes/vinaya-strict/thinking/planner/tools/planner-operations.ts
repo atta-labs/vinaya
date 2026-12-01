@@ -1275,7 +1275,9 @@ export function draftPlanFromIssues(
     try {
       live = forge.readIssue(number)
     } catch (err) {
-      return fail(`Issue #${number} could not be read (a failed read, not a missing Issue): ${errorText(err)}`)
+      return fail(
+        `Issue #${number} could not be read (a failed read: the number may name no Issue, or the forge could not be reached; no draft was stored): ${errorText(err)}`
+      )
     }
     if (TITLE_PATTERN.test(live.title)) {
       return fail(
