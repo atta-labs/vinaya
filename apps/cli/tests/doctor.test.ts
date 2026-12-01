@@ -48,7 +48,7 @@ import {
 import { GEMINI_COMMAND_PATH } from '@harness/workflow/integration/gemini-command-emitter.js'
 import type { LabelGateway } from '@harness/kernel/gates/ops.js'
 import { freshProjectsRegistry, PROJECTS_REGISTRY_PATH } from '@harness/workflow/artifacts/registry-write.js'
-import { claudeSandboxProbeArgs } from '@harness/kernel/isolation/worker-boundary.js'
+import { claudeSandboxProbeArgs } from '@harness/kernel/adapters/agents/claude-code/sandbox.js'
 import {
   type ConfinementPlatformDeps,
   LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV

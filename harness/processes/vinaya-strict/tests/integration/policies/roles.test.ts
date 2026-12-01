@@ -135,6 +135,7 @@ describe("the Planner seat's grant", () => {
     'plan_review_start',
     'plan_review_status',
     'plan_review_decide',
+    'plan_approve',
     'plan_publish'
   ]
   const list = async (seat: string | null) => {
@@ -174,6 +175,7 @@ describe("the Planner seat's grant", () => {
       expect(tools).not.toContain('plan_review_start')
       expect(tools).not.toContain('plan_review_status')
       expect(tools).not.toContain('plan_review_decide')
+      expect(tools).not.toContain('plan_approve')
       expect(tools).not.toContain('plan_publish')
     }
   })

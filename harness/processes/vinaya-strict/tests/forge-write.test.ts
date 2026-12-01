@@ -1,14 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DEFAULT_COLLISION_THRESHOLD } from '../tools/task-contract/issue-validation'
+import type { CheckError } from '@harness/kernel/gates/checks/contract'
+import { DEFAULT_COLLISION_THRESHOLD, type TaskFileFacts } from '../tools/task-contract/issue-validation'
 import type { BriefSection } from '../integration/config/compose'
 import { resetTrustAnchorConfigMemo } from '@harness/kernel/log/log-sink.js'
 import {
   ForgeArgError,
+  buildCollisionPeers,
   collectBodyCheckErrors,
+  collectTaskIssueErrors,
+  type TaskIssueValidationDeps,
+  validateTaskIssueOutcome,
   extractLabels,
   extractTitle,
   locateBody,
@@ -969,5 +974,206 @@ describe('forge-write.ts — the registry runner is the ONLY validator path for 
   it('every check `runBodyChecks`/`runIssueChecks` select is filtered by its registered `validates` field, not a hand-rolled name list', () => {
     expect(source).toContain("filter((s) => s.validates === 'body')")
     expect(source).toContain("filter((s) => s.validates === 'issue')")
+  })
+})
+
+describe('the pinned-file collision gate honours a sibling named by its task number', () => {
+  const FILES = ['src/one.ts', 'src/two.ts', 'src/three.ts']
+  const LABELS = ['vinaya/tranche:demo']
+  const TITLE = '[demo] 2 — Fix(checks): the second task'
+  const RETRY = 'vinaya issue create --validate-only …'
+  let cwd: string
+  let originalCwd: string
+
+  beforeEach(() => {
+    cwd = mkdtempSync(join(tmpdir(), 'vinaya-collision-task-numbers-'))
+    execFileSync('git', ['init', '-q'], { cwd })
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd })
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd })
+    mkdirSync(join(cwd, 'src'), { recursive: true })
+    for (const f of FILES) writeFileSync(join(cwd, f), '')
+    execFileSync('git', ['add', '.'], { cwd })
+    execFileSync('git', ['commit', '-q', '-m', 'seed'], { cwd })
+    originalCwd = process.cwd()
+    process.chdir(cwd)
+  }, 30000)
+
+  afterEach(() => {
+    process.chdir(originalCwd)
+    rmSync(cwd, { recursive: true, force: true })
+  })
+
+  const bodyWith = (conflictsWith: string) =>
+    [
+      `**Boundary** — Pinned files: ${FILES.map((f) => `\`${f}\``).join(', ')}.`,
+      '',
+      `**Dependency rationale** — \`Depends-on: —\` \`Conflicts-with: ${conflictsWith}\``,
+      ''
+    ].join('\n')
+
+  const sibling = (over: Partial<TaskFileFacts> = {}): TaskFileFacts => ({
+    ref: '900',
+    label: 'task Issue #900',
+    files: FILES,
+    conflictsWith: [],
+    tranche: 'demo',
+    taskId: '1',
+    ...over
+  })
+
+  const fetchPeers =
+    (peers: TaskFileFacts[]): NonNullable<TaskIssueValidationDeps['fetchPeers']> =>
+    () => ({ ok: true, value: { peers, capHit: false } })
+
+  const deps = (
+    peers: TaskFileFacts[],
+    readTitle: (ref: string) => string | null = () => TITLE
+  ): TaskIssueValidationDeps => ({
+    computeRenderedBriefErrors: async () => ({ errors: [], skipped: null }),
+    runIssueChecks: async () => [],
+    readIssueMilestone: () => ({ ok: false }),
+    fetchPeers: fetchPeers(peers),
+    readTitle
+  })
+
+  const listTracked = () => [...FILES]
+
+  const collisions = (errors: CheckError[]) => errors.filter((e) => e.message.includes('file collision'))
+
+  it('on create, an edge naming the same-tranche sibling by task number exempts the pair; without the match it is refused', async () => {
+    const run = (edge: string, peer: TaskFileFacts) =>
+      collectTaskIssueErrors(bodyWith(edge), TITLE, LABELS, RETRY, null, undefined, deps([peer]))
+    expect(collisions((await run('1', sibling())).errors)).toEqual([])
+    expect(collisions((await run('1', sibling({ tranche: 'other' }))).errors)).toHaveLength(1)
+    expect(collisions((await run('1', sibling({ tranche: undefined, taskId: undefined }))).errors)).toHaveLength(1)
+    expect(collisions((await run('—', sibling())).errors)).toHaveLength(1)
+  })
+
+  it('on create, a sibling whose own edge names the subject by task number exempts the pair', async () => {
+    const { errors } = await collectTaskIssueErrors(
+      bodyWith('—'),
+      TITLE,
+      LABELS,
+      RETRY,
+      null,
+      undefined,
+      deps([sibling({ conflictsWith: ['2'] })])
+    )
+    expect(collisions(errors)).toEqual([])
+  })
+
+  it('on edit with no title given, the live title supplies the task number', async () => {
+    const { errors } = await collectTaskIssueErrors(
+      bodyWith('1'),
+      null,
+      LABELS,
+      RETRY,
+      901,
+      { kind: 'edit', issueRef: '901' },
+      deps([sibling()])
+    )
+    expect(collisions(errors)).toEqual([])
+  })
+
+  it('with no title given and none readable, the pair stays refused and the refusal says the title could not be read', async () => {
+    const { errors } = await collectTaskIssueErrors(
+      bodyWith('1'),
+      null,
+      LABELS,
+      RETRY,
+      901,
+      { kind: 'edit', issueRef: '901' },
+      deps([sibling()], () => null)
+    )
+    const found = collisions(errors)
+    expect(found).toHaveLength(1)
+    expect(found[0]?.message).toContain('title could not be read')
+  })
+
+  it('buildCollisionPeers names an Issue peer and a pull-request peer by tranche and task number, only from a task-shaped title', () => {
+    const body = bodyWith('—')
+    const issues = [
+      { number: 900, body, labels: [{ name: 'vinaya/tranche:demo' }], title: '[demo] 1 — Fix(checks): first' },
+      { number: 901, body, labels: [{ name: 'vinaya/tranche:demo' }], title: 'not task shaped' },
+      { number: 902, body, labels: [{ name: 'vinaya/tranche:demo' }] },
+      { number: 903, body, labels: [], title: '[demo] 3 — Fix(checks): untranched' }
+    ]
+    const pulls = [
+      {
+        number: 950,
+        files: [{ path: FILES[0] as string }],
+        closingIssuesReferences: [{ number: 900 }],
+        headRefName: 'task/demo/1',
+        body: '',
+        author: null
+      }
+    ]
+    const tracked = listTracked()
+    const issueScope = buildCollisionPeers('issues-and-pull-requests', 999, issues, pulls, tracked, null)
+    const byRef = (ref: string) => issueScope.find((p) => p.ref === ref)
+    expect(byRef('900')).toMatchObject({ tranche: 'demo', taskId: '1' })
+    for (const ref of ['901', '902', '903']) {
+      expect(byRef(ref)?.tranche).toBeUndefined()
+      expect(byRef(ref)?.taskId).toBeUndefined()
+    }
+    expect(byRef('900')?.label).toBe('task Issue #900')
+    // At dispatch only pull requests are peers; they carry the closed Issue's names.
+    const dispatchScope = buildCollisionPeers('pull-requests', 999, issues, pulls, tracked, null)
+    expect(dispatchScope).toHaveLength(1)
+    expect(dispatchScope[0]).toMatchObject({ ref: '900', tranche: 'demo', taskId: '1' })
+  })
+
+  it('an edge written with the Issue number keeps exempting the pair', async () => {
+    const { errors } = await collectTaskIssueErrors(
+      bodyWith('900'),
+      TITLE,
+      LABELS,
+      RETRY,
+      null,
+      undefined,
+      deps([sibling({ tranche: undefined, taskId: undefined })])
+    )
+    expect(collisions(errors)).toEqual([])
+  })
+
+  it('validateTaskIssueOutcome given a draft task list recording task 1 as a published Issue accepts task 2’s Conflicts-with 1', async () => {
+    const draftTasks = [
+      { id: '1', issue: 900 },
+      { id: '2', issue: null }
+    ]
+    const untitled = sibling({ tranche: undefined, taskId: undefined })
+    const accepted = await validateTaskIssueOutcome(
+      bodyWith('1'),
+      TITLE,
+      LABELS,
+      RETRY,
+      null,
+      undefined,
+      draftTasks,
+      fetchPeers([untitled])
+    )
+    expect(collisions(accepted.errors)).toEqual([])
+    const refused = await validateTaskIssueOutcome(
+      bodyWith('—'),
+      TITLE,
+      LABELS,
+      RETRY,
+      null,
+      undefined,
+      draftTasks,
+      fetchPeers([untitled])
+    )
+    expect(collisions(refused.errors)).toHaveLength(1)
+    const unrecorded = await validateTaskIssueOutcome(
+      bodyWith('1'),
+      TITLE,
+      LABELS,
+      RETRY,
+      null,
+      undefined,
+      [{ id: '1', issue: null }],
+      fetchPeers([untitled])
+    )
+    expect(collisions(unrecorded.errors)).toHaveLength(1)
   })
 })

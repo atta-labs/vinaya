@@ -20,7 +20,7 @@ import type { PreparedSource, RequiredSourceManifest } from '@harness/kernel/sou
 import { sourceReceiptsPath } from '@harness/kernel/source-manifest'
 import { SourceReaderUnavailable } from '@harness/kernel/tools/source-provider'
 import type { FetchDocumentationDeps } from '@harness/kernel/tools/fetch-documentation'
-import type { SandboxProbePlan } from '@harness/kernel/isolation/worker-boundary'
+import type { SandboxProbePlan } from '@harness/kernel/adapters/agents/sandbox-probe'
 import { BRANCH, fakeDeps, makeWorld } from './live-developer-context-world'
 import {
   createActions,

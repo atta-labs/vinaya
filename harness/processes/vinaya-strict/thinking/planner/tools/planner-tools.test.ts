@@ -90,6 +90,13 @@ function stubOps(
         findings: [{ check: 'plan-review', message: 'the round limit is not reached', recovery: 'Start a round.' }]
       }
     },
+    approvePlanReview: (input) => {
+      calls.push({ op: 'review-approve', arg: input })
+      return {
+        ok: false,
+        findings: [{ check: 'plan-review', message: 'the latest review round did not approve', recovery: 'Review.' }]
+      }
+    },
     publishPlan: async (input) => {
       calls.push({ op: 'publish', arg: input })
       return {
@@ -301,6 +308,8 @@ describe('the plan review tools', () => {
     roundsAllowed: 2,
     roundLimit: 2,
     approved: false,
+    principalApproved: false,
+    principalApprovalStale: false,
     stale: false,
     lastVerdict: 'not_approved',
     approvedTasks: [],
@@ -314,7 +323,7 @@ describe('the plan review tools', () => {
   }
 
   it('are on the Planner seat', () => {
-    for (const name of ['plan_review_start', 'plan_review_status', 'plan_review_decide'] as const) {
+    for (const name of ['plan_review_start', 'plan_review_status', 'plan_review_decide', 'plan_approve'] as const) {
       expect(PLANNER_TOOL_NAMES).toContain(name)
     }
   })
@@ -441,6 +450,30 @@ describe('the plan review tools', () => {
         afterRounds: 2
       })
     }
+  })
+
+  it('list and serve plan_approve, which records the approval and refuses what the review did not approve', async () => {
+    expect(PLANNER_TOOL_NAMES).toContain('plan_approve')
+    expect(PLANNER_TOOL_ENTRIES.map((e) => e.name)).toContain('plan_approve')
+    const ok = await call(
+      stubOps({
+        approvePlanReview: (input) => ({
+          ok: true,
+          status: STATUS as never,
+          approval: { fingerprint: input.fingerprint, afterRounds: 1 }
+        })
+      }),
+      'plan_approve',
+      { tranche: 'sample-plan', fingerprint: 'sha256:abc' }
+    )
+    expect(ok.ok).toBe(true)
+    if (ok.ok)
+      expect((ok.result as { approval: unknown }).approval).toEqual({ fingerprint: 'sha256:abc', afterRounds: 1 })
+    const refused = await call(stubOps(), 'plan_approve', { tranche: 'sample-plan', fingerprint: 'sha256:abc' })
+    expect(refusalFindings(refused)[0]?.message).toContain('did not approve')
+    expect(refusalFindings(await call(stubOps(), 'plan_approve', { tranche: 'sample-plan' }))[0]?.check).toBe(
+      'tool-input'
+    )
   })
 
   it('plan_review_decide refuses, as a validation error, a decision the limit does not call for', async () => {

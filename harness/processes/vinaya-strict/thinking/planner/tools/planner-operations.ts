@@ -14,8 +14,10 @@ import { readPlanDraft, writePlanDraft } from '@harness/workflow/tools/plan-draf
 import {
   type CoordinatorDeps,
   type CoordinatorFinding,
+  type ApproveOutcome,
   type DecideOutcome,
   type DecisionChoice,
+  approvePlanReview,
   decidePlanReview,
   planReviewStatus,
   resolveReviewerAgent,
@@ -1230,12 +1232,12 @@ function issueNumberOfLink(url: string): number | null {
  * order: exactly the title, body and labels the preview shows, through the same
  * write gate `task_issue_create` runs, with the draft's tasks given to the brief
  * render so a bare task number in an edge resolves. Nothing is written unless
- * the stored draft's current fingerprint is approved and every named task is an
- * approved task. A task that already has an Issue number is reported, never
- * written again. After each write the new Issue's number is recorded on that
- * task in the stored draft; a refusal stops the publication at its task and
- * keeps the numbers already recorded. Recording a number leaves the approval in
- * force.
+ * the stored draft's current fingerprint is approved by the review and by the
+ * Principal, and every named task is an approved task. A task that already has
+ * an Issue number is reported, never written again. After each write the new
+ * Issue's number is recorded on that task in the stored draft; a refusal stops
+ * the publication at its task and keeps the numbers already recorded.
+ * Recording a number leaves the approval in force.
  */
 export async function publishApprovedTasks(
   input: { tranche: string; tasks?: readonly number[] },
@@ -1259,6 +1261,12 @@ export async function publishApprovedTasks(
     return stop(
       `the draft of "${input.tranche}" at ${status.fingerprint} is not approved, so nothing was written`,
       'Review the draft with `plan_review_start` until `plan_review_status` reports its current fingerprint approved.'
+    )
+  }
+  if (!status.principalApproved) {
+    return stop(
+      `the Principal has not approved the draft of "${input.tranche}" at ${status.fingerprint}${status.principalApprovalStale ? ' (an approval for an earlier fingerprint does not apply)' : ''}, so nothing was written`,
+      'Show the Principal the approved plan; once they approve this fingerprint, record it with `plan_approve`.'
     )
   }
   const approved = new Set(status.approvedTasks)
@@ -1459,4 +1467,13 @@ export function decideStoredPlanReview(
 ): DecideOutcome {
   if (!isSlug(input.tranche)) return notSlug(input.tranche)
   return decidePlanReview(deps, input)
+}
+
+/** Records the Principal's approval of the reviewed draft's current fingerprint. */
+export function approveStoredPlanReview(
+  input: { tranche: string; fingerprint: string },
+  deps: Pick<CoordinatorDeps, 'runtimeDir' | 'readDraft' | 'roundLimit'> = realCoordinatorDeps()
+): ApproveOutcome {
+  if (!isSlug(input.tranche)) return notSlug(input.tranche)
+  return approvePlanReview(deps, input)
 }

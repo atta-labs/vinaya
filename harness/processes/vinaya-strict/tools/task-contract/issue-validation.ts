@@ -2413,6 +2413,26 @@ export type TaskFileFacts = {
   files: string[]
   /** Already-parsed `Conflicts-with` ids (`parseRationaleDeps`) — `[]` for a peer whose own Issue body the caller did not read (an open pull request graded at dispatch, where only pull requests are fetched). */
   conflictsWith: string[]
+  /** The tranche this peer's task Issue belongs to, when known — only a peer sharing the subject's tranche can be named by its task number. */
+  tranche?: string
+  /** This peer's task number within its tranche (the id its title carries), when known. */
+  taskId?: string
+}
+
+/**
+ * Whether either side's `Conflicts-with` names the other by the task number
+ * its tranche gives it. Both sides must carry the same tranche: a bare number
+ * written on a task of one tranche never names a task of another tranche, nor
+ * one with no tranche at all.
+ */
+function edgesNameEachOtherByTaskNumber(
+  a: { conflictsWith: string[]; tranche?: string; taskId?: string },
+  b: { conflictsWith: string[]; tranche?: string; taskId?: string }
+): boolean {
+  if (a.tranche === undefined || a.tranche !== b.tranche) return false
+  const names = (edges: string[], id: string | undefined) =>
+    id !== undefined && edges.map(normalizeEdgeId).includes(normalizeEdgeId(id))
+  return names(a.conflictsWith, b.taskId) || names(b.conflictsWith, a.taskId)
 }
 
 /**
@@ -2447,7 +2467,7 @@ export const DEFAULT_COLLISION_THRESHOLD = 3
  * no `fs` — same discipline as every other predicate in this module.
  */
 export function checkFileCollisions(
-  subject: { ref: string; files: string[]; conflictsWith: string[] },
+  subject: { ref: string; files: string[]; conflictsWith: string[]; tranche?: string; taskId?: string },
   peers: TaskFileFacts[],
   threshold: number
 ): FileCollisionResult {
@@ -2461,7 +2481,7 @@ export function checkFileCollisions(
     if (subjectRef !== null && normalizeEdgeId(peer.ref) === subjectRef) continue
     const shared = [...new Set(peer.files)].filter((f) => mine.has(f)).sort()
     if (shared.length === 0) continue
-    if (edgesNameEachOther(subject, peer)) continue
+    if (edgesNameEachOther(subject, peer) || edgesNameEachOtherByTaskNumber(subject, peer)) continue
     const list = shared.map((f) => `\`${f}\``).join(', ')
     if (threshold > 0 && shared.length >= threshold) {
       refusals.push(

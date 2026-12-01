@@ -19,11 +19,11 @@ import {
   CLAUDE_SANDBOX_PROBE_COMMAND,
   CLAUDE_SANDBOX_PROBE_PROMPT,
   claudeSandboxProbeArgs,
-  probeAgentSandbox,
   readClaudeSandboxProbe,
-  readCodexSandboxProbe,
   resolveClaudeConfinement
-} from '@harness/kernel/isolation/worker-boundary.js'
+} from '@harness/kernel/adapters/agents/claude-code/sandbox.js'
+import { readCodexSandboxProbe } from '@harness/kernel/adapters/agents/codex/sandbox.js'
+import { probeAgentSandbox } from '@harness/kernel/adapters/agents/sandbox-probe.js'
 import {
   type ConfinementRequest,
   LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV,

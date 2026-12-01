@@ -70,7 +70,10 @@ import {
   RoundReviews,
   reviewResultJsonSchema
 } from '@harness/workflow/executing/code-reviewer/review-result.js'
-import { realConfinementPlatformDeps, resolveClaudeConfinement } from '@harness/kernel/isolation/worker-boundary.js'
+import {
+  realConfinementPlatformDeps,
+  resolveClaudeConfinement
+} from '@harness/kernel/adapters/agents/claude-code/sandbox.js'
 import { stageCodexPolicyHome } from '@harness/kernel/adapters/agents/codex/auth.js'
 import { buildWorkerEnv } from '@harness/kernel/isolation/confinement.js'
 import { confinedTmpEnv, resolveProofConfinement } from './dev-proof.js'

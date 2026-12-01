@@ -43,6 +43,7 @@ import {
   type DraftPreviewOutcome,
   type DraftReadOutcome,
   type DraftSubmitOutcome,
+  approveStoredPlanReview,
   decideStoredPlanReview,
   publishApprovedTasks,
   readStoredPlanReviewStatusWithDrift,
@@ -54,6 +55,7 @@ import {
 } from './planner-operations'
 import { PlanDraftSchema } from '@harness/workflow/tools/plan-draft/draft'
 import type {
+  ApproveOutcome,
   DecideOutcome,
   DecisionChoice,
   StartOutcome,
@@ -78,6 +80,7 @@ export const PLANNER_TOOL_NAMES = [
   'plan_review_start',
   'plan_review_status',
   'plan_review_decide',
+  'plan_approve',
   'plan_publish'
 ] as const
 
@@ -204,6 +207,8 @@ const DraftPreviewInput = z.object({ tranche: z.string().min(1), task: issueNumb
 const PublishInput = z.object({ tranche: z.string().min(1), tasks: z.array(issueNumber).min(1).optional() }).strict()
 const ReviewStartInput = DraftReadInput
 const ReviewStatusInput = DraftReadInput
+const ReviewApproveInput = z.object({ tranche: z.string().min(1), fingerprint: z.string().min(1) }).strict()
+
 const ReviewDecideInput = z
   .object({
     tranche: z.string().min(1),
@@ -255,6 +260,15 @@ const REVIEW_STATUS_JSON_SCHEMA = {
     approved: {
       type: 'boolean',
       description: 'True only when the latest round judged this exact fingerprint and approved it.'
+    },
+    principalApproved: {
+      type: 'boolean',
+      description:
+        'True when the Principal approved this exact fingerprint; publication needs it and `approved` together.'
+    },
+    principalApprovalStale: {
+      type: 'boolean',
+      description: 'The Principal approved only an earlier fingerprint: that approval does not apply to this draft.'
     },
     stale: {
       type: 'boolean',
@@ -509,6 +523,15 @@ export const PLANNER_TOOL_INPUT_JSON_SCHEMAS: Record<PlannerToolName, Record<str
     required: ['tranche', 'fingerprint', 'choice'],
     additionalProperties: false
   },
+  plan_approve: {
+    type: 'object',
+    properties: {
+      tranche: { ...str, description: 'The tranche slug of the stored draft.' },
+      fingerprint: { ...str, description: "The draft's current fingerprint, which the Principal approved." }
+    },
+    required: ['tranche', 'fingerprint'],
+    additionalProperties: false
+  },
   plan_publish: {
     type: 'object',
     properties: {
@@ -672,6 +695,18 @@ export const PLANNER_TOOL_OUTPUT_JSON_SCHEMAS: Record<PlannerToolName, Record<st
     required: ['decision', 'status'],
     additionalProperties: false
   },
+  plan_approve: {
+    type: 'object',
+    properties: {
+      approval: {
+        type: 'object',
+        description: 'The approval as stored: its fingerprint and the rounds then spent.'
+      },
+      status: REVIEW_STATUS_JSON_SCHEMA
+    },
+    required: ['approval', 'status'],
+    additionalProperties: false
+  },
   plan_publish: {
     type: 'object',
     properties: {
@@ -720,7 +755,8 @@ const DESCRIPTIONS: Record<PlannerToolName, string> = {
   plan_review_start: `Start one independent review round of the stored draft of a tranche. Refused unless the draft was checked as a whole at its current fingerprint with no blocking finding, and the round limit allows another round. The harness runs one fresh read-only reviewer session, validates its answer, derives the verdict and stores the result with the round; the reviewer never decides the verdict. A later round judges only each finding still open, the tasks whose text changed since the last round and their related tasks. A round that produced no valid review is refused and not counted. Writes nothing to the repository. ${REFUSAL_NOTE}`,
   plan_review_status: `Read the stored review state of a tranche's draft: the rounds spent and allowed, whether the current fingerprint is approved (an earlier approval of a different fingerprint is stale and does not apply), each finding open, resolved or a note, the tasks whose approval still holds, what the next round judges, and the drift of each published task: whether its live Issue title or body still equals the draft's preview (matching, drifted, or unread when the Issue could not be read). Writes nothing. ${REFUSAL_NOTE}`,
   plan_review_decide: `Record the Principal's decision once the round limit is reached for the draft's current fingerprint: allow one more round, or stop the plan. Records that a decision was given and for which fingerprint, never who gave it. Refused when the limit is not reached or the fingerprint is not the stored draft's. ${REFUSAL_NOTE}`,
-  plan_publish: `Publish the approved tasks of a tranche's stored draft as Issues, in task order: each one's exact preview title, body and labels, through the same Issue write gate \`task_issue_create\` runs, with the draft's tasks given to the brief render so a bare task number in an edge resolves. Refused, writing nothing, when no draft is stored, when the draft's current fingerprint is not approved or when a named task is not approved. A task that already has an Issue number is reported and not written again. Each new Issue's number is recorded on its task in the stored draft, which leaves the approval in force; a refusal stops at its task and keeps the numbers already recorded. Returns each task's number, Issue number and link, and the gate's warnings. ${REFUSAL_NOTE}`
+  plan_approve: `Record the Principal's approval of the reviewed plan: call it only after the Principal approved the draft's current fingerprint, which the latest review round also approved. Records that an approval was given and for which fingerprint, never who gave it. Refused when no draft is stored, when the fingerprint is not the stored draft's or when the latest round did not approve it. ${REFUSAL_NOTE}`,
+  plan_publish: `Publish the approved tasks of a tranche's stored draft as Issues, in task order: each one's exact preview title, body and labels, through the same Issue write gate \`task_issue_create\` runs, with the draft's tasks given to the brief render so a bare task number in an edge resolves. Refused, writing nothing, when no draft is stored, when the draft's current fingerprint is not approved by the review and by the Principal or when a named task is not approved. A task that already has an Issue number is reported and not written again. Each new Issue's number is recorded on its task in the stored draft, which leaves the approval in force; a refusal stops at its task and keeps the numbers already recorded. Returns each task's number, Issue number and link, and the gate's warnings. ${REFUSAL_NOTE}`
 }
 
 /** The Planner seat's catalog entries, in the order the seat lists them. */
@@ -748,6 +784,7 @@ export type PlannerOperations = {
   startPlanReview: (tranche: string) => Promise<StartOutcome>
   planReviewStatus: (tranche: string) => StatusOutcome
   decidePlanReview: (input: { tranche: string; fingerprint: string; choice: DecisionChoice }) => DecideOutcome
+  approvePlanReview: (input: { tranche: string; fingerprint: string }) => ApproveOutcome
   publishPlan: (input: { tranche: string; tasks?: readonly number[] }) => Promise<PublishOutcome>
 }
 
@@ -765,6 +802,7 @@ export const realPlannerOperations: PlannerOperations = {
   startPlanReview: (tranche) => startStoredPlanReview(tranche),
   planReviewStatus: (tranche) => readStoredPlanReviewStatusWithDrift(tranche),
   decidePlanReview: (input) => decideStoredPlanReview(input),
+  approvePlanReview: (input) => approveStoredPlanReview(input),
   publishPlan: (input) => publishApprovedTasks(input)
 }
 
@@ -1007,6 +1045,11 @@ export function plannerToolHandlers(
       const outcome = ops.decidePlanReview(v)
       if (!outcome.ok) return refused(outcome.findings)
       return succeeded({ decision: outcome.decision, status: outcome.status })
+    }),
+    plan_approve: guarded(ReviewApproveInput, (v) => {
+      const outcome = ops.approvePlanReview(v)
+      if (!outcome.ok) return refused(outcome.findings)
+      return succeeded({ approval: outcome.approval, status: outcome.status })
     }),
     plan_publish: guarded(PublishInput, async (v) => {
       const outcome = await ops.publishPlan(v)

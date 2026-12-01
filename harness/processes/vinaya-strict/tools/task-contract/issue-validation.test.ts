@@ -1225,6 +1225,52 @@ describe('checkFileCollisions', () => {
     expect(r.refusals).toHaveLength(2)
   })
 
+  describe('a sibling named by its task number', () => {
+    const named = (tranche: string | undefined, taskId: string | undefined) => ({
+      ...(tranche === undefined ? {} : { tranche }),
+      ...(taskId === undefined ? {} : { taskId })
+    })
+    const sibling = (
+      conflictsWith: string[],
+      tranche: string | undefined = 'demo',
+      taskId: string | undefined = '1'
+    ) => ({
+      ...peer('860', [A, B, C], conflictsWith),
+      ...named(tranche, taskId)
+    })
+    const me = (conflictsWith: string[], tranche: string | undefined = 'demo') => ({
+      ...subject([A, B, C], conflictsWith),
+      ...named(tranche, '2')
+    })
+
+    it('is exempt when the subject names the same-tranche peer by its task number', () => {
+      expect(checkFileCollisions(me(['1']), [sibling([])], 3)).toEqual({ refusals: [], warnings: [] })
+    })
+
+    it('is exempt when the same-tranche peer names the subject by its task number', () => {
+      expect(checkFileCollisions(me([]), [sibling(['2'])], 3)).toEqual({ refusals: [], warnings: [] })
+    })
+
+    it('is refused when the peer belongs to another tranche', () => {
+      expect(checkFileCollisions(me(['1']), [sibling([], 'other')], 3).refusals).toHaveLength(1)
+      expect(checkFileCollisions(me([]), [sibling(['2'], 'other')], 3).refusals).toHaveLength(1)
+    })
+
+    it('is refused when the peer carries no tranche', () => {
+      expect(
+        checkFileCollisions(me(['1']), [{ ...sibling([]), tranche: undefined, taskId: undefined }], 3).refusals
+      ).toHaveLength(1)
+    })
+
+    it('is refused when the subject has no known tranche or task number', () => {
+      expect(checkFileCollisions(subject([A, B, C], ['1']), [sibling([])], 3).refusals).toHaveLength(1)
+    })
+
+    it('still honours an edge written with the Issue number', () => {
+      expect(checkFileCollisions(me(['860']), [sibling([])], 3)).toEqual({ refusals: [], warnings: [] })
+    })
+  })
+
   it('a not-yet-created Issue (no ref of its own) still collides against its peers', () => {
     const r = checkFileCollisions({ ref: '', files: [A, B, C], conflictsWith: [] }, [peer('860', [A, B, C])], 3)
     expect(r.refusals).toHaveLength(1)

@@ -486,7 +486,7 @@ describe('the Vinaya CLI installed at image build', () => {
     const probe = dockerfile.split('\n').find((line) => line.includes('checkLinuxSandboxTools')) as string
     expect(probe).toContain(`RUN cd ${VINAYA_HOME} && bun -e `)
     expect(probe).toContain('import { checkLinuxSandboxTools } from "./harness/kernel/isolation/confinement.ts"')
-    expect(probe).toContain('from "./harness/kernel/isolation/worker-boundary.ts"')
+    expect(probe).toContain('from "./harness/kernel/adapters/agents/codex/sandbox.ts"')
     expect(probe).toContain('const tools = checkLinuxSandboxTools(LINUX_CODEX_SANDBOX_TOOLS)')
     expect(probe).toContain('if (!tools.available) throw new Error(')
     expect(dockerfile.indexOf(probe)).toBeGreaterThan(dockerfile.indexOf(install))
