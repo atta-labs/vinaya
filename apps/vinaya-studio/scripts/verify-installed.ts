@@ -3,11 +3,11 @@
  * Acceptance runner for Mission Control's live list.
  *
  * Fixture scenarios run first and need no network: Studio's real host starts in-process with its real session guard,
- * picture service, projection, application WebSocket and page component. Only the Log source and follower, the clock
- * and the clock's timers are the fixture's, supplied through the constructors the host and the picture service take —
- * never an environment switch or a URL. A real WebSocket client carrying the session cookie from the one-time link feeds
- * the live list, rendered into a jsdom document. Replay data are the recorded executions of
- * `harness/kernel/log/fixtures/executions.ts`, adapted here to two machines and never changed at their source.
+ * picture service, projection, application WebSocket and page component. Only the record feed, the clock and the
+ * clock's timers are the fixture's, supplied through the constructors the host and the picture service take — never an
+ * environment switch or a URL. A real WebSocket client carrying the session cookie from the one-time link feeds the
+ * live list, rendered into a jsdom document. Every record is written by the Log SDK's own writer into a scratch folder
+ * and read back with its own reader, so no record is typed by hand.
  *
  * Then the existing isolated-install runner packs the CLI, installs it into a scratch directory and starts the
  * installed `vinaya studio` there (`apps/cli/scripts/verify-studio-install.ts`). Run with `--fixtures-only` to skip it.
@@ -17,16 +17,16 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { connect, createFolderSource, createReader, type LogHandle, type OtelRecord } from '@attalabs/vinaya-log-sdk'
 import { JSDOM } from 'jsdom'
 import { createElement } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import WebSocket from 'ws'
-import { buildExecution } from '../../../harness/kernel/log/fixtures/executions.ts'
-import type { LogSource, SourceLine } from '../../../harness/kernel/log/sync/contracts.ts'
-import { known } from '../../../harness/kernel/log/sync/measured.ts'
 import MissionControlPage from '../src/app/page.tsx'
 import type { ConnectionSocket } from '../src/lib/mission-control-connection.ts'
 import {
@@ -39,9 +39,8 @@ import {
 import { createLiveSocket, type LiveSocketEndpoint } from '../src/server/live-socket.ts'
 import {
   createPictureService,
-  type FollowHandle,
-  type FollowSink,
   type PictureService,
+  type RecordFeed,
   type SourceFactory
 } from '../src/server/picture-service.ts'
 import type { StudioRepository } from '../src/server/repositories.ts'
@@ -55,98 +54,91 @@ const LAUNCH_SECRET = 'Q'.repeat(43)
 const READ_SECRET = 'READ-CREDENTIAL-VALUE-9f3a'
 
 // ---------------------------------------------------------------------------
-// Fixture lines
+// Fixture records: runs written by the Log SDK's writer, read back by its reader
 
-type Fields = Record<string, unknown>
+const scratch = mkdtempSync(join(tmpdir(), 'studio-acceptance-'))
+const handles: LogHandle[] = []
+let runCounter = 0
 
-/** A recorded execution's lines, adapted to one machine; the record's own content is untouched. */
-function recorded(name: Parameters<typeof buildExecution>[0], machine: string): string[] {
-  return buildExecution(name).lines.map((line) => {
-    const record = JSON.parse(line.raw as string) as { meta: Fields }
-    record.meta.machine = machine
-    return JSON.stringify(record)
+type RecordedRun = {
+  /** The records written so far and not yet handed out. */
+  records: OtelRecord[]
+  /** Writes more of the run and returns the records that adds. */
+  more(write: (log: LogHandle) => void): Promise<OtelRecord[]>
+}
+
+/** Starts one task's run through the SDK's own writer and reads its records back through the SDK's own reader. */
+async function recordedRun(task: number, write: (log: LogHandle) => void = () => {}): Promise<RecordedRun> {
+  runCounter += 1
+  const root = join(scratch, `run-${runCounter}`)
+  mkdirSync(join(root, 'repo'), { recursive: true })
+  const runId = `acceptance-${task}-${runCounter}`
+  const log = connect({
+    runId,
+    repository: 'acme/widgets',
+    repoRoot: join(root, 'repo'),
+    runtimeDir: join(root, 'runtime'),
+    destination: { folder: join(root, 'logs') },
+    workRef: String(task)
   })
-}
-
-function lastRecordedAt(lines: readonly string[]): number {
-  return Math.max(
-    ...lines.map((raw) => Date.parse(String((JSON.parse(raw) as { meta: Fields }).meta.ts))).filter(Number.isFinite)
-  )
-}
-
-const template = JSON.parse(buildExecution('green-one-round').lines[0]?.raw as string) as Fields
-let counter = 0
-/** One hand-built loop record on top of a real recorded header, so it passes the real normaliser. */
-function record(task: number, body: Fields, at: number, machine: string): string {
-  counter += 1
-  const meta = {
-    ...(template.meta as Fields),
-    ts: new Date(at).toISOString(),
-    seq: counter,
-    event_id: `evt-acceptance-${counter}`,
-    machine
+  handles.push(log)
+  log.run.started({
+    process: 'vinaya-strict',
+    roundLimit: 5,
+    work: { title: `Acceptance task ${task}` },
+    seats: [{ seat: 'developer', model: 'opus' }, { seat: 'code-reviewer' }]
+  })
+  write(log)
+  const reader = createReader(createFolderSource({ folder: join(root, 'logs', 'acme-widgets'), runId }), {
+    patience: 1,
+    firstSequence: 1
+  })
+  return {
+    records: (await reader.pull()).records,
+    async more(next) {
+      next(log)
+      return (await reader.pull()).records
+    }
   }
-  return JSON.stringify({ meta, subject: { issue: task, role: 'unattributed' }, payload: {}, ...body })
 }
-const loopStarted = (task: number, at: number, machine: string) =>
-  record(
-    task,
-    {
-      kind: 'dev_review_loop',
-      event: 'loop_started',
-      loop_id: `loop-${task}`,
-      task,
-      title: `Acceptance task ${task}`,
-      policy: { max_rounds: 5, reviewers: ['code-reviewer'], models: {} }
-    },
-    at,
-    machine
-  )
+
+const recordedAt = (record: OtelRecord): number => Number(BigInt(record.time) / 1_000_000n)
+const lastRecordedAt = (records: readonly OtelRecord[]): number => Math.max(...records.map(recordedAt))
 
 // ---------------------------------------------------------------------------
-// Fixture sources: the only part of the pipeline that is not Studio's own
+// Fixture feeds: the only part of the pipeline that is not Studio's own
 
-type Followed = { sink: FollowSink; handle: FollowHandle }
-
-function fixtureSource(kind: 'folder' | 'server', lines: { stream: string; raw: string }[]) {
-  const followed: Followed[] = []
+/** A feed over records held in memory: the opening hands `initial`, each later read hands what was pushed since. */
+function fixtureSource(kind: 'folder' | 'server', initial: readonly OtelRecord[]) {
+  let pending: OtelRecord[] = []
+  let failure: string | null = null
+  let opened = 0
   const factory: SourceFactory = () => {
-    const source: LogSource & { retention?: () => Promise<never> } = {
-      id: `${kind}:fixture`,
-      async readPage(cursor, limit) {
-        const from = cursor === null ? 0 : Number(cursor)
-        const slice = lines.slice(from, from + limit)
-        const page: SourceLine[] = slice.map((l, i) => ({
-          raw: l.raw,
-          position: kind === 'folder' ? `${l.stream}:live:${from + i}` : String(from + i + 1)
-        }))
-        return { lines: page, next: String(from + slice.length), gaps: [] }
+    const feed: RecordFeed = {
+      kind,
+      async open() {
+        opened += 1
+        return { records: [...initial], gaps: [], startPosition: kind === 'server' ? '0' : null, limits: [] }
+      },
+      async pull() {
+        if (failure !== null) throw new Error(failure)
+        const out = pending
+        pending = []
+        return { records: out, gaps: [] }
       }
     }
-    if (kind === 'server') {
-      ;(source as unknown as { retention: () => Promise<unknown> }).retention = async () => ({
-        head: known(lines.length),
-        storedCount: known(lines.length),
-        gap: known(0)
-      })
-    }
-    return {
-      source,
-      follower: {
-        id: 'fixture',
-        follow(_from, sink) {
-          const handle: FollowHandle = {
-            cursor: () => null,
-            async stop() {},
-            done: new Promise<void>(() => {})
-          }
-          followed.push({ sink, handle })
-          return handle
-        }
-      }
+    return feed
+  }
+  return {
+    factory,
+    push: (records: readonly OtelRecord[]) => void pending.push(...records),
+    fail: (reason: string | null) => {
+      failure = reason
+    },
+    get opened() {
+      return opened
     }
   }
-  return { factory, followed }
 }
 
 function fixtureTimers() {
@@ -176,7 +168,7 @@ type Booted = {
   sockets: { terminate(): void }[]
   clock: { now: () => number; set: (t: number) => void; advance: (ms: number) => void }
   timers: ReturnType<typeof fixtureTimers>
-  followed: Followed[]
+  source: ReturnType<typeof fixtureSource>
   stop(): Promise<void>
 }
 
@@ -222,7 +214,8 @@ async function boot(options: {
         repositories: composition.repositories,
         clock: composition.clock,
         timers: timers.timers,
-        createSource: options.source.factory
+        createSource: options.source.factory,
+        readBranch: () => 'main'
       })
       live = createLiveSocket({ service: pictures, repositories: composition.repositories })
       composition.socket(LIVE_ROUTE, (socket) => {
@@ -248,7 +241,7 @@ async function boot(options: {
     sockets,
     clock,
     timers,
-    followed: options.source.followed,
+    source: options.source,
     async stop() {
       live?.close()
       await Promise.all([service.close(), host.close()])
@@ -350,6 +343,7 @@ async function openPage(server: Booted): Promise<Page> {
 const repo = (name: string, source: StudioRepository['source']): StudioRepository => ({
   root: `/private/acceptance/${name}`,
   remote: { owner: 'acme', repo: name },
+  branch: 'main',
   source
 })
 const folderSource: StudioRepository['source'] = {
@@ -358,7 +352,11 @@ const folderSource: StudioRepository['source'] = {
 }
 const serverSource: StudioRepository['source'] = {
   ok: true,
-  spec: { kind: 'server', url: 'https://log.invalid/events', readHeaders: { authorization: `Bearer ${READ_SECRET}` } }
+  spec: {
+    kind: 'server',
+    url: 'https://log.invalid/v1/repos/acme/widgets/otlp',
+    readHeaders: { authorization: `Bearer ${READ_SECRET}` }
+  }
 }
 
 /** What the server says about a task, the one thing the page may show. */
@@ -376,20 +374,27 @@ async function scenario(name: string, run: () => Promise<void>): Promise<void> {
   results.push(name)
 }
 
-async function twoMachineFolderReplay(): Promise<void> {
-  const mac = recorded('green-one-round', 'mac')
-  const vps = recorded('paused-and-resumed', 'vps')
-  const lines = [...mac.map((raw) => ({ stream: 'mac', raw })), ...vps.map((raw) => ({ stream: 'vps', raw }))]
+async function recordedFolderReplay(): Promise<void> {
+  const ready = await recordedRun(31, (log) => {
+    log.round.started({ number: 1 })
+    log.run.stopRuleMet({ rule: 'approved' })
+    log.run.ended({ outcome: 'ready', rounds: 1 })
+  })
+  const paused = await recordedRun(32, (log) => {
+    log.round.started({ number: 1 })
+    log.run.paused({ round: 1, why: 'developer_turn_blocked' })
+  })
+  const records = [...ready.records, ...paused.records]
   const server = await boot({
     repositories: [repo('widgets', folderSource)],
-    source: fixtureSource('folder', lines),
-    startAt: lastRecordedAt([...mac, ...vps]) + MIN
+    source: fixtureSource('folder', records),
+    startAt: lastRecordedAt(records) + MIN
   })
   const page = await openPage(server)
   try {
     const expected = serverTasks(server)
-    assert.ok(expected.length >= 2, 'both machines recorded a task')
-    await page.waitFor('every replayed task as a row', () => page.rows().length === expected.length)
+    assert.equal(expected.length, 2, 'both recorded runs are tasks')
+    await page.waitFor('every recorded task as a row', () => page.rows().length === expected.length)
     for (const task of expected) {
       const row = page.rows().find((r) => r.task === task.task)
       assert.ok(row, `task ${task.task} is a row`)
@@ -400,12 +405,16 @@ async function twoMachineFolderReplay(): Promise<void> {
         'the row shows the recorded title or the fallback'
       )
     }
-    // Until the follower reports live, the picture is catching up, never live.
-    await page.waitFor('catching up before the follower is live', () => page.status() === 'catching-up')
-    assert.ok(server.followed[0], 'the folder source was followed')
-    server.followed[0].sink.state?.({ state: 'live' })
-    // A folder cannot read its rotated slots, so the picture is declared source-limited, never plainly live.
-    await page.waitFor('the folder coverage limit', () => page.status() === 'source-limited')
+    assert.deepEqual(
+      expected.map((t) => [t.task, t.state]).sort(),
+      [
+        [31, 'ready_to_merge'],
+        [32, 'needs_you']
+      ],
+      'the recorded runs read as ready to merge and needing a person'
+    )
+    // A folder read whole, with nothing left out, is live.
+    await page.waitFor('live', () => page.status() === 'live')
     // Rows keep the server's state order.
     const ranks = ['needs_you', 'presumed_dead', 'stopped_itself', 'needs_a_look', 'running', 'ready_to_merge']
     const order = page.rows().map((r) => ranks.indexOf(r.state))
@@ -422,37 +431,29 @@ async function twoMachineFolderReplay(): Promise<void> {
 
 async function serverLateOpeningAndLiveChange(): Promise<void> {
   const task = 41
-  const t0 = Date.parse('2026-11-01T10:00:00.000Z')
-  const history = [loopStarted(task, t0, 'mac'), loopStarted(42, t0 + 1_000, 'vps')]
+  const first = await recordedRun(task)
+  const other = await recordedRun(42)
+  const history = [...first.records, ...other.records]
   const server = await boot({
     repositories: [repo('widgets', serverSource)],
-    source: fixtureSource(
-      'server',
-      history.map((raw) => ({ stream: 'server', raw }))
-    ),
-    startAt: t0 + 2 * MIN
+    source: fixtureSource('server', history),
+    startAt: lastRecordedAt(history) + 2 * MIN
   })
   try {
     // Late opening: the page opens after the whole history was applied, and its first picture already holds it.
     const early = await openPage(server)
-    await early.waitFor('the catching-up status before the follower is live', () => early.status() === 'catching-up')
-    assert.equal(early.rows().length, 2, 'rows show while the source is still catching up')
-    assert.notEqual(early.status(), 'empty', 'a source that is catching up is never read as empty')
-    server.followed[0]?.sink.state?.({ state: 'live' })
-    await early.waitFor('live', () => early.status() === 'live' || early.status() === 'source-limited')
+    await early.waitFor('both recorded tasks, live', () => early.rows().length === 2 && early.status() === 'live')
 
-    // A line arriving live changes a visible row without a reload.
+    // A record arriving later changes a visible row without a reload.
     const before = early.frames.length
     server.clock.advance(MIN)
-    server.followed[0]?.sink.line({
-      raw: record(
-        task,
-        { kind: 'dev_review_loop', event: 'stop_condition_met', loop_id: `loop-${task}`, round: 1, condition: 'green' },
-        server.clock.now(),
-        'mac'
-      ),
-      position: '3'
-    })
+    server.source.push(
+      await first.more((log) => {
+        log.run.stopRuleMet({ rule: 'approved' })
+        log.run.ended({ outcome: 'ready', rounds: 1 })
+      })
+    )
+    await server.pictures.poll()
     await early.waitFor(
       'the task frame to change the row',
       () => early.rows().find((r) => r.task === task)?.state === 'ready_to_merge'
@@ -465,9 +466,9 @@ async function serverLateOpeningAndLiveChange(): Promise<void> {
 
     // Task ages advance on the page's own clock while no frame arrives.
     const quiet = early.frames.length
-    // Task 42's last sign is t0 + 1s. The clock started at t0 + 2min and has advanced 1min since, so this advance of
-    // 2min reaches t0 + 5min: an age of 4min 59s, which reads "4m ago".
-    server.clock.advance(2 * MIN)
+    const lastSign = serverTasks(server).find((t) => t.task === 42)?.lastSign ?? 0
+    assert.ok(lastSign > 0, 'task 42 has a recorded last sign')
+    server.clock.set(lastSign + 4 * MIN + 59_000)
     await early.waitFor(
       'the age to advance locally to exactly 4m ago',
       () => early.rows().find((r) => r.task === 42)?.cells['last-sign'] === '4m ago'
@@ -475,10 +476,10 @@ async function serverLateOpeningAndLiveChange(): Promise<void> {
     assert.equal(early.frames.length, quiet, 'no frame was needed for the age to move')
     early.close()
 
-    // A page opened later gets the same history from the shared picture, not a second follower.
+    // A page opened later gets the same history from the shared picture, not a second reading.
     const late = await openPage(server)
     await late.waitFor('the late page to show both tasks', () => late.rows().length === 2)
-    assert.equal(server.followed.length, 1, 'a second browser never starts a second follower')
+    assert.equal(server.source.opened, 1, 'a second browser never opens the source again')
     assert.equal(late.rows().find((r) => r.task === task)?.state, 'ready_to_merge')
 
     // Nothing secret reached the browser: not the read credential, not the launch secret, not a local path.
@@ -502,23 +503,24 @@ async function serverLateOpeningAndLiveChange(): Promise<void> {
 }
 
 async function browserReconnectAndUpstreamDrop(): Promise<void> {
-  const t0 = Date.parse('2026-11-01T10:00:00.000Z')
+  const run = await recordedRun(7)
   const server = await boot({
     repositories: [repo('widgets', serverSource)],
-    source: fixtureSource('server', [{ stream: 'server', raw: loopStarted(7, t0, 'mac') }]),
-    startAt: t0 + MIN
+    source: fixtureSource('server', run.records),
+    startAt: lastRecordedAt(run.records) + MIN
   })
   const page = await openPage(server)
   try {
-    server.followed[0]?.sink.state?.({ state: 'live' })
     await page.waitFor('live with the row', () => page.status() === 'live' && page.rows().length === 1)
 
     // The upstream drops: the rows stay and the page says so; it never looks like a live empty board.
-    server.followed[0]?.sink.state?.({ state: 'waiting-to-reconnect', reason: 'the Log server is unreachable' })
+    server.source.fail('the Log server could not be reached (ECONNREFUSED).')
+    await server.pictures.poll()
     await page.waitFor('disconnected after the upstream dropped', () => page.status() === 'disconnected')
     assert.equal(page.rows().length, 1, 'the last picture stays visible')
     assert.ok(!page.document.body.textContent?.includes('No tasks in this Log'))
-    server.followed[0]?.sink.state?.({ state: 'live' })
+    server.source.fail(null)
+    await server.pictures.poll()
     await page.waitFor('live again', () => page.status() === 'live')
 
     // The browser's own socket drops: same rule, then a fresh snapshot on the session cookie alone.
@@ -544,15 +546,15 @@ async function browserReconnectAndUpstreamDrop(): Promise<void> {
 }
 
 async function silenceAtFiveAndTenMinutes(): Promise<void> {
-  const t0 = Date.parse('2026-11-01T10:00:00.000Z')
+  const run = await recordedRun(9)
+  const t0 = lastRecordedAt(run.records)
   const server = await boot({
     repositories: [repo('widgets', serverSource)],
-    source: fixtureSource('server', [{ stream: 'server', raw: loopStarted(9, t0, 'mac') }]),
+    source: fixtureSource('server', run.records),
     startAt: t0 + MIN
   })
   const page = await openPage(server)
   try {
-    server.followed[0]?.sink.state?.({ state: 'live' })
     await page.waitFor('a running row', () => page.rows().find((r) => r.task === 9)?.state === 'running')
     assert.ok(!('quiet' in (page.rows()[0]?.cells ?? {})), 'a task heard from a minute ago is not quiet')
 
@@ -582,9 +584,6 @@ async function emptyAndCredentialFailure(): Promise<void> {
   })
   const page = await openPage(empty)
   try {
-    await page.waitFor('catching up, not empty', () => page.status() === 'catching-up')
-    assert.ok(!page.document.body.textContent?.includes('No tasks in this Log'))
-    empty.followed[0]?.sink.state?.({ state: 'live' })
     await page.waitFor('a confirmed empty source', () => page.status() === 'empty')
     assert.ok(page.document.body.textContent?.includes('No tasks in this Log.'))
   } finally {
@@ -621,7 +620,7 @@ function existingScreensStayIntact(): void {
 
 async function main(): Promise<number> {
   try {
-    await scenario('two-machine recorded replay from a local-folder source', twoMachineFolderReplay)
+    await scenario('recorded runs replayed from a local-folder source', recordedFolderReplay)
     await scenario('late opening, live change, local ages and no exposed credential', serverLateOpeningAndLiveChange)
     await scenario('upstream drop and browser reconnect keep the last picture', browserReconnectAndUpstreamDrop)
     await scenario('five- and ten-minute silence', silenceAtFiveAndTenMinutes)
@@ -630,6 +629,9 @@ async function main(): Promise<number> {
   } catch (error) {
     process.stdout.write(`FAIL: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`)
     return 1
+  } finally {
+    await Promise.all(handles.map((log) => log.shutdown().catch(() => undefined)))
+    rmSync(scratch, { recursive: true, force: true })
   }
   process.stdout.write(`PASS: ${results.length} fixture scenarios through the real host, session, protocol and page\n`)
   if (process.argv.includes('--fixtures-only')) return 0

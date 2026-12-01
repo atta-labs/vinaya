@@ -51,7 +51,7 @@ for (const repository of repositories) {
   if (!repository.source.ok) console.error(`Studio: ${repository.root}: ${repository.source.message}`)
 }
 
-// One picture service for the whole launch: one source and follower per repository, shared by every browser.
+// One picture service for the whole launch: one source of records per repository, shared by every browser.
 let pictures: PictureService | null = null
 let live: LiveSocketEndpoint | null = null
 const host = createStudioHost({
@@ -63,7 +63,7 @@ const host = createStudioHost({
   session: { secret: context.secret },
   compose: (composition) => {
     pictures = createPictureService({ repositories: composition.repositories, clock: composition.clock })
-    // The page's WebSocket reads the one shared service; it never opens a follower of its own.
+    // The page's WebSocket reads the one shared service; it never opens a source of its own.
     live = createLiveSocket({ service: pictures, repositories: composition.repositories })
     composition.socket(LIVE_ROUTE, (socket) => live?.handler(socket))
     void pictures.start()

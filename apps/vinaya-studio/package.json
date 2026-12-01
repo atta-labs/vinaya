@@ -10,6 +10,7 @@
     "test": "bun test"
   },
   "dependencies": {
+    "@attalabs/vinaya-log-sdk": "workspace:*",
     "@tailwindcss/postcss": "^4.0.0",
     "@vinaya/cms": "workspace:*",
     "@vinaya/ui": "workspace:*",

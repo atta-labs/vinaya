@@ -8,7 +8,8 @@ const config: NextConfig = {
   // under turbo (and inside `bun release`), where the menu gets no input and
   // the build hangs, so it is off; upgrades go through a normal change.
   experimental: { agentUpgrade: false },
-  // These workspace packages ship raw .ts
-  transpilePackages: ['@attalabs/process-vinaya', '@vinaya/cms', '@vinaya/ui']
+  // These workspace packages ship raw .ts. The Log SDK is read by the server's record reading, which the app's own
+  // modules may share types with, so it is compiled like the other workspace sources.
+  transpilePackages: ['@attalabs/process-vinaya', '@attalabs/vinaya-log-sdk', '@vinaya/cms', '@vinaya/ui']
 }
 export default config

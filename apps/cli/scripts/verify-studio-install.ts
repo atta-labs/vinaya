@@ -14,15 +14,15 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, join, relative, sep } from 'node:path'
+import { connect } from '@attalabs/vinaya-log-sdk'
 // The route and frame come from the host itself, so the proof cannot drift from what Studio serves.
-import { buildExecution } from '@harness/kernel/log/fixtures/executions'
 import { LIVE_ROUTE } from '../../vinaya-studio/src/server/live-protocol'
 import { BOOTSTRAP_ROUTE } from '../src/commands/studio'
 
 // The task list route the host registers (`TASK_LIST_ROUTE` in the host, which this script does not import: it pulls in `ws`).
 const TASK_LIST_ROUTE = '/api/mission-control/tasks'
 
-/** The Issue the recorded `green-one-round` execution names; its row must reach the live socket. */
+/** The work reference the recorded run is stamped with; its row must reach the live socket. */
 const RECORDED_TASK = 101
 
 const CLI_PKG_DIR = join(import.meta.dir, '..')
@@ -119,15 +119,19 @@ export async function proveInstalledStudio(options: {
   execFileSync('git', ['init', '-q'], { cwd: repoDir })
   const nested = join(repoDir, 'packages', 'app')
   mkdirSync(nested, { recursive: true })
-  // The repository's Log source is a real folder of recorded events (the layout the Log sink writes, `unresolved`
-  // because the checkout has no remote), read by the packed follower: no fixture follower stands in for it.
-  const recorded = buildExecution('green-one-round')
-  const folderRoot = join(repoDir, 'recorded-log')
-  mkdirSync(join(folderRoot, 'unresolved'), { recursive: true })
-  writeFileSync(
-    join(folderRoot, 'unresolved', `${RECORDED_TASK}.ndjson`),
-    `${recorded.lines.map((line) => line.raw).join('\n')}\n`
-  )
+  // The repository's Log source is a real Log folder holding one run's local copy, written by the Log SDK's own writer
+  // (under `unresolved` because the checkout has no remote) and read by the packed Studio: no fixture stands in for it.
+  // The folder lies outside the checkout, as the writer requires of a configured folder.
+  const folderRoot = mkdtempSync(join(cwd, 'studio-log-'))
+  const recorder = connect({
+    runId: 'studio-install-proof',
+    repoRoot: repoDir,
+    runtimeDir: join(folderRoot, 'runtime'),
+    destination: { folder: folderRoot },
+    workRef: String(RECORDED_TASK)
+  })
+  recorder.run.started({ process: 'vinaya-strict', roundLimit: 5, work: { title: 'Recorded task' }, seats: [] })
+  await recorder.shutdown()
   writeFileSync(join(repoDir, 'vinaya.config.json'), JSON.stringify({ logs: { folder: folderRoot } }))
   const child = spawn(bin, ['studio', '--port', String(port)], {
     cwd: nested,
@@ -265,7 +269,7 @@ export async function proveInstalledStudio(options: {
 
     return {
       ok: true,
-      detail: `packed Studio, started from a nested folder of a git checkout, refused every request without a session, exchanged its single-use link once (reuse and a forged link refused), then served its protected live-list page and an application WebSocket whose snapshot carries the task recorded in a local Log folder, read by the packed follower, on 127.0.0.1:${port}`
+      detail: `packed Studio, started from a nested folder of a git checkout, refused every request without a session, exchanged its single-use link once (reuse and a forged link refused), then served its protected live-list page and an application WebSocket whose snapshot carries the task recorded in a local Log folder by the Log SDK, read by the packed Studio, on 127.0.0.1:${port}`
     }
   } finally {
     rmSync(repoDir, { recursive: true, force: true })
@@ -279,6 +283,7 @@ export async function proveInstalledStudio(options: {
       })
     })
     rmSync(stubDir, { recursive: true, force: true })
+    rmSync(folderRoot, { recursive: true, force: true })
   }
 }
 
