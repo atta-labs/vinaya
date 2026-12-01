@@ -55,7 +55,7 @@ import { documentationSourceId } from '@harness/kernel/tools/fetch-documentation
 import { ROLE_TOOL_GRANTS } from '@harness/workflow/integration/policies/roles'
 import { AGENT_TOOL_CATALOG } from '@harness/kernel/tools/tool-catalog'
 import { selectAffectedTestFiles } from '@harness/workflow/integration/repository-verification'
-import { agentOwnConfigSubpaths } from '@harness/kernel/isolation/worker-boundary'
+import { agentOwnConfigSubpaths } from '@harness/kernel/adapters/agents/own-config-paths'
 import { spawnBudgetedAsync, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import {
   type CallPredicate,

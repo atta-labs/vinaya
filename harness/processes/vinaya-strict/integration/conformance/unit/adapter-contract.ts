@@ -55,7 +55,7 @@ import {
   TOOL_ERROR_CLASSES,
   TOOL_RETRY_DISPOSITIONS
 } from '@harness/kernel/tools/tool-catalog.js'
-import { probeAgentSandbox } from '@harness/kernel/isolation/worker-boundary.js'
+import { probeAgentSandbox } from '@harness/kernel/adapters/agents/sandbox-probe.js'
 import {
   SANDBOX_PROBE_MARKER,
   type SandboxProbeResult,

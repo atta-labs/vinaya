@@ -85,6 +85,11 @@
     "owner": "@attalabs/harness"
   },
   {
+    "file": "harness/kernel/adapters/agents/claude-code/sandbox.ts",
+    "reason": "Kernel code that still names a role or the process; counted by the ratchet until its wording is generic.",
+    "owner": "@attalabs/harness"
+  },
+  {
     "file": "harness/kernel/adapters/agents/claude-code/settings.ts",
     "reason": "Kernel code that still names a role or the process; counted by the ratchet until its wording is generic.",
     "owner": "@attalabs/harness"
@@ -106,6 +111,16 @@
   },
   {
     "file": "harness/kernel/adapters/agents/codex/loop-narration-codex.ts",
+    "reason": "Kernel code that still names a role or the process; counted by the ratchet until its wording is generic.",
+    "owner": "@attalabs/harness"
+  },
+  {
+    "file": "harness/kernel/adapters/agents/codex/sandbox.ts",
+    "reason": "Kernel code that still names a role or the process; counted by the ratchet until its wording is generic.",
+    "owner": "@attalabs/harness"
+  },
+  {
+    "file": "harness/kernel/adapters/agents/own-config-paths.ts",
     "reason": "Kernel code that still names a role or the process; counted by the ratchet until its wording is generic.",
     "owner": "@attalabs/harness"
   },

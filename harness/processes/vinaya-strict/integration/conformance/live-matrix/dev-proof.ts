@@ -42,9 +42,9 @@ import { buildCodexExecpolicyRules } from '@harness/workflow/loops/dev-review/di
 import { vinayaToolGrantPolicy } from '../../policies/vinaya-policies.js'
 import {
   realConfinementPlatformDeps,
-  resolveClaudeConfinement,
-  resolveCodexConfinement
-} from '@harness/kernel/isolation/worker-boundary.js'
+  resolveClaudeConfinement
+} from '@harness/kernel/adapters/agents/claude-code/sandbox.js'
+import { resolveCodexConfinement } from '@harness/kernel/adapters/agents/codex/sandbox.js'
 import { stageCodexPolicyHome } from '@harness/kernel/adapters/agents/codex/auth.js'
 import { buildWorkerEnv } from '@harness/kernel/isolation/confinement.js'
 import { startDevToolsHost } from '@harness/kernel/tools/host/dev-tools-host.js'

@@ -48,7 +48,7 @@ import {
 import {
   agentConfigProtectedSubpaths,
   resolveOpenedAgentConfigPaths
-} from '@harness/kernel/isolation/worker-boundary.js'
+} from '@harness/kernel/adapters/agents/own-config-paths.js'
 import { surfaceOpenedAgentConfigPaths } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop.js'
 import { PROGRAMS, programCommandLine, programForBin } from '@harness/workflow/tools/programs.js'
 import { parse as parseYaml } from 'yaml'

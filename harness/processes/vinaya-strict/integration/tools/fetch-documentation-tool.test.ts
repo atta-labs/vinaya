@@ -50,10 +50,9 @@ import {
   sourceReceiptsPath,
   sourceStoreDir
 } from '@harness/kernel/source-manifest.js'
+import { buildCodexSandboxConfigToml, DOCUMENTATION_HOSTS } from '@harness/kernel/adapters/agents/codex/sandbox.js'
 import {
-  buildCodexSandboxConfigToml,
   createWorkerBoundary,
-  DOCUMENTATION_HOSTS,
   startTurnWriteAttribution,
   taskControlDir
 } from '@harness/kernel/isolation/worker-boundary.js'

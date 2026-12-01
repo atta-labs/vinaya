@@ -199,6 +199,58 @@ describe('the harness writes no earlier-format Log event', () => {
   })
 })
 
+// The kernel's isolation folder is vendor-neutral: each vendor's sandbox and login live in that vendor's adapter, and
+// the adapters import the shared isolation modules, never the other way. Three files drive the Engine generators of
+// both vendors and so name the adapters by design. One test file is exempt by name: it pins both vendors' generated
+// output and so imports both adapters.
+const ISOLATION_FOLDER = 'harness/kernel/isolation'
+const PINNED_OUTPUT_TEST = `${ISOLATION_FOLDER}/confinement-output.test.ts`
+const ENGINE_DRIVING_ISOLATION_FILES = new Set([
+  `${ISOLATION_FOLDER}/policy.ts`,
+  `${ISOLATION_FOLDER}/probe.ts`,
+  `${ISOLATION_FOLDER}/shell-eval.ts`
+])
+
+/** The specifiers of a source text that name a vendor adapter, by relative path or by the kernel alias. */
+export function vendorAdapterImports(source: string): string[] {
+  const offending: string[] = []
+  for (const match of source.matchAll(SPECIFIER)) {
+    const specifier = match[2] ?? ''
+    if (/(^|\/)adapters\/agents\//.test(specifier)) offending.push(specifier)
+  }
+  return offending
+}
+
+describe('the isolation folder imports no vendor adapter outside the Engine generators', () => {
+  test('only the three files that drive the Engine generators import a vendor adapter', () => {
+    const violations: string[] = []
+    for (const file of sourceFiles(join(REPOSITORY_ROOT, ISOLATION_FOLDER))) {
+      const path = relative(REPOSITORY_ROOT, file).split(sep).join('/')
+      if (ENGINE_DRIVING_ISOLATION_FILES.has(path) || path === PINNED_OUTPUT_TEST) continue
+      for (const specifier of vendorAdapterImports(readFileSync(file, 'utf8'))) {
+        violations.push(`${path} imports ${specifier}`)
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
+  test('the three Engine-driving files exist and still import a vendor adapter', () => {
+    for (const path of ENGINE_DRIVING_ISOLATION_FILES) {
+      expect(vendorAdapterImports(readFileSync(join(REPOSITORY_ROOT, path), 'utf8')).length).toBeGreaterThan(0)
+    }
+  })
+
+  test('the scan catches a planted offending import, relative or aliased', () => {
+    expect(vendorAdapterImports("import { x } from '../adapters/agents/claude-code/sandbox.js'")).toEqual([
+      '../adapters/agents/claude-code/sandbox.js'
+    ])
+    expect(vendorAdapterImports("const m = await import('@harness/kernel/adapters/agents/codex/sandbox.js')")).toEqual([
+      '@harness/kernel/adapters/agents/codex/sandbox.js'
+    ])
+    expect(vendorAdapterImports("import { x } from './confinement.js'\nimport y from 'node:fs'")).toEqual([])
+  })
+})
+
 // The Log SDK is a package: the harness and the command line reach it by its name and its public entry only,
 // never by a relative path into its folder and never by a deep subpath of the package. The Log server's Worker,
 // which cannot load the root entry, may also reach the package's one declared contract entry.

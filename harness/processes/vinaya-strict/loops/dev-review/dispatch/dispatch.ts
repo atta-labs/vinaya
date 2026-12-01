@@ -126,16 +126,17 @@ import {
 import { basename, dirname, join } from 'node:path'
 import {
   CLAUDE_SANDBOX_ALLOWED_DOMAINS,
-  agentConfigProtectedSubpaths,
-  controllerStoreReachableBy,
-  type OpenedAgentConfigEntry,
-  resolveOpenedAgentConfigPaths,
-  probeAgentSandbox,
-  type SandboxProbePlan,
   resolveClaudeConfinement,
-  resolveCodexConfinement,
   type ClaudeSandboxSettings
-} from '@harness/kernel/isolation/worker-boundary.js'
+} from '@harness/kernel/adapters/agents/claude-code/sandbox.js'
+import { resolveCodexConfinement } from '@harness/kernel/adapters/agents/codex/sandbox.js'
+import {
+  agentConfigProtectedSubpaths,
+  type OpenedAgentConfigEntry,
+  resolveOpenedAgentConfigPaths
+} from '@harness/kernel/adapters/agents/own-config-paths.js'
+import { probeAgentSandbox, type SandboxProbePlan } from '@harness/kernel/adapters/agents/sandbox-probe.js'
+import { controllerStoreReachableBy } from '@harness/kernel/isolation/worker-boundary.js'
 import { CLAUDE_KEYCHAIN_SERVICE, containerClaudeLogin } from '@harness/kernel/adapters/agents/claude-code/auth.js'
 import {
   REAL_CODEX_DISPATCH_DEPS,

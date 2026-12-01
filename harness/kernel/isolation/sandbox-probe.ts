@@ -2,8 +2,9 @@
  * The vendor-neutral half of the pre-spawn sandbox probe: the marker a probe
  * command prints, the probe's time budget, the run and result shapes, the
  * runner type, and the real runner that spawns the probe. Each vendor's own
- * argument builder and result reader stay with that vendor's sandbox in
- * `harness/kernel/isolation/worker-boundary.ts`.
+ * argument builder and result reader live with that vendor's sandbox in its
+ * adapter (`harness/kernel/adapters/agents/claude-code/sandbox.ts`,
+ * `harness/kernel/adapters/agents/codex/sandbox.ts`).
  */
 
 import { spawn } from 'node:child_process'
@@ -38,6 +39,12 @@ export type SandboxProbeResult =
       /** Set when the Claude probe's turn ran no command, so the failure is not the sandbox's own. */
       readonly noCommandRan?: true
     }
+
+/** Keeps a quoted sandbox error to a readable size in a refusal line. */
+export function quoteProbeOutput(text: string): string {
+  const trimmed = text.trim()
+  return trimmed.length > 2000 ? `${trimmed.slice(0, 2000)}…` : trimmed
+}
 
 /** Spawns the probe asynchronously, kills it at its budget, and never throws. */
 export const runRealSandboxProbe: SandboxProbeRunner = (input) =>

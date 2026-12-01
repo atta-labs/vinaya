@@ -5,6 +5,10 @@
     "harness/kernel/connectors/git/git-dirs.ts",
     "harness/kernel/adapters/agents/codex/auth.ts",
     "harness/kernel/adapters/agents/codex/hooks-plugin.ts",
-    "harness/kernel/adapters/agents/claude-code/auth.ts"
+    "harness/kernel/adapters/agents/claude-code/auth.ts",
+    "harness/kernel/adapters/agents/claude-code/sandbox.ts",
+    "harness/kernel/adapters/agents/codex/sandbox.ts",
+    "harness/kernel/adapters/agents/sandbox-probe.ts",
+    "harness/kernel/adapters/agents/own-config-paths.ts"
   ]
 }

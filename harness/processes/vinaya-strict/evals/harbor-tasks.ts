@@ -471,7 +471,7 @@ export const CODEX_SANDBOX_INSTALL_STEP =
 
 /** Run the production dispatch tool probe against the image's actual PATH at build time. */
 const CODEX_SANDBOX_BUILD_CHECK =
-  'import { checkLinuxSandboxTools } from "./harness/kernel/isolation/confinement.ts"; import { LINUX_CODEX_SANDBOX_TOOLS } from "./harness/kernel/isolation/worker-boundary.ts"; const tools = checkLinuxSandboxTools(LINUX_CODEX_SANDBOX_TOOLS); if (!tools.available) throw new Error(`Codex sandbox tools missing: ${tools.missing.join(", ")}`)'
+  'import { checkLinuxSandboxTools } from "./harness/kernel/isolation/confinement.ts"; import { LINUX_CODEX_SANDBOX_TOOLS } from "./harness/kernel/adapters/agents/codex/sandbox.ts"; const tools = checkLinuxSandboxTools(LINUX_CODEX_SANDBOX_TOOLS); if (!tools.available) throw new Error(`Codex sandbox tools missing: ${tools.missing.join(", ")}`)'
 
 /**
  * The last root step of every image: the directories the role, the verifier
