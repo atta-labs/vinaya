@@ -572,7 +572,7 @@ describe('the base comparison of declared splits', () => {
     expect(compareBase(root, base)).toMatchObject({ failures: [], baseTotal: 4, headTotal: 4 })
   })
 
-  test('a stale entry is refused against the commit that first added its destination', () => {
+  test('an entry carried unchanged from the base split map passes an unrelated change', () => {
     const { root, base } = plantedRepository({ [old]: original })
     const split = commitBaseline(root, {
       [old]: '// developer\n',
@@ -581,9 +581,36 @@ describe('the base comparison of declared splits', () => {
     })
     expect(compareBase(root, base).failures).toEqual([])
     commit(root, { [unrelated]: 'export {}\n' })
-    writeFileSync(join(root, SPLIT_MAP_PATH), '{}\n')
+    expect(compareBase(root, split)).toMatchObject({ failures: [], baseTotal: 3, headTotal: 3 })
+  })
+
+  test('a carried entry is not pooled: each of its files is held to its own base entry', () => {
+    const { root, base } = plantedRepository({ [old]: original })
+    const split = commitBaseline(root, {
+      [old]: '// developer\n',
+      [first]: '// reviewer planner\n',
+      [SPLIT_MAP_PATH]: splitMap(first)
+    })
+    expect(compareBase(root, base).failures).toEqual([])
+    commit(root, { [old]: '', [first]: '// reviewer planner developer\n' })
+    expect(compareBase(root, split).failures).toEqual([expect.stringContaining(`${first}: counts 3, base 2`)])
+  })
+
+  test.each([
+    { change: 'edits', map: () => splitMap(first, second) },
+    { change: 'adds', map: () => JSON.stringify({ [old]: [first], [unrelated]: [second] }) }
+  ])('an entry the change $change with no new destination is refused', ({ map }) => {
+    const { root, base } = plantedRepository({ [old]: original, [unrelated]: original })
+    const split = commitBaseline(root, {
+      [old]: '// developer\n',
+      [first]: '// reviewer planner\n',
+      [second]: 'export {}\n',
+      [SPLIT_MAP_PATH]: splitMap(first)
+    })
+    expect(compareBase(root, base).failures).toEqual([])
+    commit(root, { [SPLIT_MAP_PATH]: map() })
     expect(compareBase(root, split).failures).toEqual([
-      expect.stringContaining(`${old}" — no destination was added by this change. Remove the stale entry.`)
+      expect.stringContaining('" — no destination was added by this change. Remove the stale entry.')
     ])
   })
 
