@@ -5,6 +5,14 @@ import { describe, expect, it } from 'vitest'
 import { draftFingerprint, type PlanDraft } from '@harness/workflow/tools/plan-draft/draft'
 import { publishedIssueOf } from '@harness/workflow/tools/plan-draft/preview'
 import { PLAN_REVIEW_QUESTION_VERSION } from '@harness/workflow/tools/plan-review/result'
+import {
+  type IssueText,
+  issueTextHash,
+  judgePlanReviewRecord,
+  PLAN_REVIEW_RECORD_MARKER,
+  parsePlanReviewRecord,
+  renderPlanReviewRecord
+} from '@harness/workflow/tools/plan-review/record'
 import { readPlanDraft, writePlanDraft } from '@harness/workflow/tools/plan-draft/store'
 import {
   emptyReviewState,
@@ -38,9 +46,19 @@ import {
 const finding = (check: string) => makeCheckError(check, `${check} message`, `${check} recovery`)
 
 /** A forge whose every step passes; a test overrides the step it exercises. */
-function stubForge(over: Partial<PlannerForge> = {}): PlannerForge & { calls: string[] } {
+function stubForge(
+  over: Partial<PlannerForge> = {}
+): PlannerForge & { calls: string[]; posted: Array<{ issue: number; marker: string; body: string }> } {
   const calls: string[] = []
+  const posted: Array<{ issue: number; marker: string; body: string }> = []
   const forge: PlannerForge = {
+    readComments: (issue) =>
+      posted.filter((p) => p.issue === issue).map((p) => ({ body: `${p.marker}\n${p.body}\n`, author: 'maintainer' })),
+    postComment: (issue, marker, body) => {
+      posted.push({ issue, marker, body })
+      return `https://example.test/issues/${issue}#comment`
+    },
+    principals: () => ['maintainer'],
     fetchLabels: () => ({ labels: ['vinaya/tranche:demo'] }),
     frozenSectionChange: () => [],
     validate: async () => ({ errors: [], blocking: false, renderSkipped: null }),
@@ -59,7 +77,7 @@ function stubForge(over: Partial<PlannerForge> = {}): PlannerForge & { calls: st
     listOpenIssuesWithLabel: () => [],
     ...over
   }
-  return Object.assign(forge, { calls })
+  return Object.assign(forge, { calls, posted })
 }
 
 function withBody<T>(body: string, run: (bodyFile: string) => Promise<T> | T): Promise<T> | T {
@@ -816,7 +834,8 @@ describe('publishApprovedTasks', () => {
     const stored = plan()
     stored.tasks[0]!.issue = 55
     const deps = setup([1, 2, 3], stored)
-    const { forge, written } = recordingForge()
+    const { forge, written, live } = recordingForge()
+    live.set(55, publishedIssueOf(stored, stored.tasks[0] as PlanDraft['tasks'][number]))
     const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
     expect(out.ok).toBe(true)
     if (!out.ok) return
@@ -1024,6 +1043,114 @@ describe('publishApprovedTasks', () => {
     cleanup()
   })
 
+  it('posts one review record per published task, naming its related tasks, and edits no Issue', async () => {
+    const deps = setup()
+    const { forge, live } = recordingForge()
+    const before = plan()
+    const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(out.ok).toBe(true)
+    expect(forge.posted.map((p) => p.issue)).toEqual([101, 102, 103])
+    expect(forge.posted.every((p) => p.marker === '<!-- vinaya:plan-review:v1 -->')).toBe(true)
+    // the comment is the only write after the three creations: every Issue still equals its preview
+    for (const [i, t] of before.tasks.entries()) expect(live.get(101 + i)).toEqual(publishedIssueOf(before, t))
+    const fingerprint = draftFingerprint(before)
+    const hashOf = (n: number) => issueTextHash(live.get(n) as IssueText)
+    const records = forge.posted.map((p) => parsePlanReviewRecord(`${p.marker}\n${p.body}`))
+    expect(records.map((r) => r?.fingerprint)).toEqual([fingerprint, fingerprint, fingerprint])
+    expect(records.map((r) => r?.questionVersion)).toEqual(['q1', 'q1', 'q1'])
+    expect(records.map((r) => r?.taskHash)).toEqual([hashOf(101), hashOf(102), hashOf(103)])
+    // task 2 depends on 1 and is depended on by 3; each side names the other
+    expect(records.map((r) => r?.related)).toEqual([
+      [{ issue: 102, hash: hashOf(102) }],
+      [
+        { issue: 101, hash: hashOf(101) },
+        { issue: 103, hash: hashOf(103) }
+      ],
+      [{ issue: 102, hash: hashOf(102) }]
+    ])
+    // the records read as current against the live Issues
+    for (const [i, p] of forge.posted.entries()) {
+      const record = records[i] as NonNullable<(typeof records)[number]>
+      expect(
+        judgePlanReviewRecord({
+          comments: [{ body: `${p.marker}\n${p.body}\n`, author: 'maintainer' }],
+          principals: ['maintainer'],
+          live: live.get(101 + i) as IssueText,
+          related: new Map(record.related.map((r) => [r.issue, live.get(r.issue) as IssueText])),
+          questionVersion: 'q1'
+        })
+      ).toEqual({ state: 'current' })
+    }
+    cleanup()
+  })
+
+  it('posts a record only where none is current: a second call posts nothing, and a lost record is posted again', async () => {
+    const deps = setup()
+    const { forge } = recordingForge()
+    await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(forge.posted).toHaveLength(3)
+    const again = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(again.ok).toBe(true)
+    expect(forge.posted).toHaveLength(3)
+    const lost = forge.posted.filter((p) => p.issue === 102)
+    forge.posted.splice(forge.posted.indexOf(lost[0] as (typeof forge.posted)[number]), 1)
+    await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(forge.posted.map((p) => p.issue)).toEqual([101, 103, 102])
+    cleanup()
+  })
+
+  it('posts no record for a published task whose Issue differs from its preview, and says so', async () => {
+    const deps = setup()
+    const { forge, live } = recordingForge()
+    await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    forge.posted.length = 0
+    const task3 = live.get(103) as { title: string; body: string; labels: string[] }
+    live.set(103, { ...task3, body: `${task3.body}\nedited` })
+    const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(out.ok).toBe(true)
+    if (out.ok) expect(out.warnings.map((w) => w.message).join(' ')).toContain('Issue #103 of task 3 differs')
+    expect(forge.posted.map((p) => p.issue)).toEqual([101, 102])
+    cleanup()
+  })
+
+  it('stops, naming what, when a related task’s text, the comments or the principals cannot be read', async () => {
+    const deps = setup()
+    const { forge } = recordingForge()
+    await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    forge.posted.length = 0
+    const noRelated = await publishApprovedTasks(
+      { tranche: TRANCHE },
+      {},
+      {
+        ...forge,
+        readIssue: (n) => {
+          if (n === 102) throw new Error('gh down')
+          return forge.readIssue(n)
+        }
+      },
+      dir,
+      deps
+    )
+    expect(noRelated.ok).toBe(false)
+    if (!noRelated.ok) expect(noRelated.findings[0]?.message).toContain('could not be read')
+    const noPrincipals = await publishApprovedTasks(
+      { tranche: TRANCHE },
+      {},
+      {
+        ...forge,
+        principals: () => {
+          throw new Error('no principals')
+        }
+      },
+      dir,
+      deps
+    )
+    expect(noPrincipals.ok).toBe(false)
+    if (!noPrincipals.ok) expect(noPrincipals.findings[0]?.message).toContain('trusted principals could not be read')
+    expect(forge.posted).toEqual([])
+    cleanup()
+  })
+
   it('stops when the open Issues cannot be listed, and writes nothing', async () => {
     const deps = setup()
     const { forge, written } = recordingForge({
@@ -1086,12 +1213,92 @@ describe('the review status drift of published tasks', () => {
     const dir = mkdtempSync(join(tmpdir(), 'plan-drift-'))
     writePlanDraft(dir, d)
     const deps = { runtimeDir: dir, readDraft: (t: string) => readPlanDraft(dir, t), roundLimit: 2 }
-    const out = readStoredPlanReviewStatusWithDrift('demo', deps, live(d, { 2: 'unreadable', 3: { body: 'x' } }))
+    const none = {
+      readIssue: () => {
+        throw new Error('this test reads no record')
+      },
+      readComments: () => [],
+      principals: () => ['maintainer'],
+      questionVersion: PLAN_REVIEW_QUESTION_VERSION
+    }
+    const out = readStoredPlanReviewStatusWithDrift('demo', deps, live(d, { 2: 'unreadable', 3: { body: 'x' } }), none)
     expect(out.ok).toBe(true)
     if (out.ok) {
       expect(out.status.drift.drifted.map((x) => x.task)).toEqual([3])
       expect(out.status.drift.unread.map((x) => x.task)).toEqual([2])
     }
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('reports each published task’s review record as current, stale or missing against its live Issue', () => {
+    const d = draft()
+    const dir = mkdtempSync(join(tmpdir(), 'plan-records-'))
+    writePlanDraft(dir, d)
+    const deps = { runtimeDir: dir, readDraft: (t: string) => readPlanDraft(dir, t), roundLimit: 2 }
+    const texts = new Map<number, IssueText>(
+      d.tasks.flatMap((t) => (t.issue === null ? [] : [[t.issue, publishedIssueOf(d, t)] as [number, IssueText]]))
+    )
+    const recordOn = (issue: number, related: number[]) => ({
+      body: `${PLAN_REVIEW_RECORD_MARKER}\n${renderPlanReviewRecord({
+        fingerprint: `sha256:${'f'.repeat(64)}`,
+        questionVersion: PLAN_REVIEW_QUESTION_VERSION,
+        taskHash: issueTextHash(texts.get(issue) as IssueText),
+        related: related.map((r) => ({ issue: r, hash: issueTextHash(texts.get(r) as IssueText) }))
+      })}\n`,
+      author: 'maintainer'
+    })
+    // task 1 relates to 2; task 2 relates to 1; task 3 stands alone; task 4 has no record
+    const comments: Record<number, Array<{ body: string; author: string | null }>> = {
+      11: [recordOn(11, [12])],
+      12: [recordOn(12, [11])],
+      13: [recordOn(13, [])],
+      14: []
+    }
+    const readers = (changed: Record<number, string> = {}, version = PLAN_REVIEW_QUESTION_VERSION) => ({
+      readIssue: (n: number) => {
+        const t = texts.get(n) as IssueText
+        return { title: t.title, body: changed[n] ?? t.body, labels: [...t.labels] }
+      },
+      readComments: (n: number) => comments[n] ?? [],
+      principals: () => ['maintainer'],
+      questionVersion: version
+    })
+    const states = (out: ReturnType<typeof readStoredPlanReviewStatusWithDrift>) =>
+      out.ok ? out.status.records.map((r) => [r.task, r.state]) : null
+    const read = (r: ReturnType<typeof readers>) =>
+      readStoredPlanReviewStatusWithDrift('demo', deps, (n) => r.readIssue(n), r)
+
+    expect(states(read(readers()))).toEqual([
+      [1, 'current'],
+      [2, 'current'],
+      [3, 'current'],
+      [4, 'missing']
+    ])
+    // task 1 changes: its record and its relative's go stale; the unrelated task 3 stays current
+    const changed = read(readers({ 11: 'edited' }))
+    expect(states(changed)).toEqual([
+      [1, 'stale'],
+      [2, 'stale'],
+      [3, 'current'],
+      [4, 'missing']
+    ])
+    if (changed.ok) expect(changed.status.records[1]?.changed).toEqual(['the text of related task #11'])
+    // a new question version stales every record that exists
+    expect(states(read(readers({}, 'next')))).toEqual([
+      [1, 'stale'],
+      [2, 'stale'],
+      [3, 'stale'],
+      [4, 'missing']
+    ])
+    // an unreadable Issue is unread, never current
+    const unread = read({
+      ...readers(),
+      readComments: (n: number) => {
+        if (n === 13) throw new Error('gh down')
+        return comments[n] ?? []
+      }
+    })
+    expect(states(unread)?.[2]).toEqual([3, 'unread'])
     rmSync(dir, { recursive: true, force: true })
   })
 })

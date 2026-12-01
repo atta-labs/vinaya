@@ -322,6 +322,23 @@ const REVIEW_STATUS_JSON_SCHEMA = {
       },
       required: ['matching', 'drifted', 'unread'],
       additionalProperties: false
+    },
+    records: {
+      type: 'array',
+      description:
+        "Each published task's review record on its live Issue: `current`, `stale` (with what changed), `missing`, or `unread` when the Issue, its comments or the trusted principals could not be read.",
+      items: {
+        type: 'object',
+        properties: {
+          task: { type: 'integer' },
+          issue: { type: 'integer' },
+          state: { enum: ['current', 'stale', 'missing', 'unread'] },
+          changed: { type: 'array', items: { type: 'string' } },
+          reason: { type: 'string' }
+        },
+        required: ['task', 'issue', 'state', 'changed'],
+        additionalProperties: false
+      }
     }
   },
   required: [
@@ -786,10 +803,10 @@ const DESCRIPTIONS: Record<PlannerToolName, string> = {
   plan_draft_check: `Check the stored draft of a tranche as a whole: the full Issue write gate on every task as publication would run it, plus tasks that change the same files without a declared conflict, an edge naming a task the draft does not hold, a dependency cycle, a deferred fact whose producer is not a dependency, and every agreed-scope item delivered once or left out. It reads the code at the draft's captured revision, never the working tree. Writes nothing. ${REFUSAL_NOTE}`,
   plan_draft_preview: `Preview the exact Issue (title, body, labels) and the exact brief of each task of the stored draft, as the Developer will read them, rendered from the code at the draft's captured revision. A task waiting on an unmerged dependency still previews in full, with each reason in \`waiting\`. Writes nothing. ${REFUSAL_NOTE}`,
   plan_review_start: `Start one independent review round of the stored draft of a tranche. Refused unless the draft was checked as a whole at its current fingerprint with no blocking finding, and the round limit allows another round. The harness runs one fresh read-only reviewer session, validates its answer, derives the verdict and stores the result with the round; the reviewer never decides the verdict. A later round judges only each finding still open, the tasks whose text changed since the last round and their related tasks. A round that produced no valid review is refused and not counted. Writes nothing to the repository. ${REFUSAL_NOTE}`,
-  plan_review_status: `Read the stored review state of a tranche's draft: the rounds spent and allowed, whether the current fingerprint is approved (an earlier approval of a different fingerprint is stale and does not apply), each finding open, resolved or a note, the tasks whose approval still holds, what the next round judges, and the drift of each published task: whether its live Issue title or body still equals the draft's preview (matching, drifted, or unread when the Issue could not be read). Writes nothing. ${REFUSAL_NOTE}`,
+  plan_review_status: `Read the stored review state of a tranche's draft: the rounds spent and allowed, whether the current fingerprint is approved (an earlier approval of a different fingerprint is stale and does not apply), each finding open, resolved or a note, the tasks whose approval still holds, what the next round judges, and the drift of each published task: whether its live Issue title or body still equals the draft's preview (matching, drifted, or unread when the Issue could not be read), and whether each published task's review record on its live Issue is current, stale or missing. Writes nothing. ${REFUSAL_NOTE}`,
   plan_review_decide: `Record the Principal's decision once the round limit is reached for the draft's current fingerprint: allow one more round, or stop the plan. Records that a decision was given and for which fingerprint, never who gave it. Refused when the limit is not reached or the fingerprint is not the stored draft's. ${REFUSAL_NOTE}`,
   plan_approve: `Record the Principal's approval of the reviewed plan: call it only after the Principal approved the draft's current fingerprint, which the latest review round also approved. Records that an approval was given and for which fingerprint, never who gave it. Refused when no draft is stored, when the fingerprint is not the stored draft's or when the latest round did not approve it. ${REFUSAL_NOTE}`,
-  plan_publish: `Publish the approved tasks of a tranche's stored draft as Issues, in task order: each one's exact preview title, body and labels, through the same Issue write gate \`task_issue_create\` runs, with the draft's tasks given to the brief render so a bare task number in an edge resolves. Refused, writing nothing, when no draft is stored, when the draft's current fingerprint is not approved by the review and by the Principal or when a named task is not approved. A task that already has an Issue number is reported and not written again. Each new Issue's number is recorded on its task in the stored draft, which leaves the approval in force; a refusal stops at its task and keeps the numbers already recorded. Returns each task's number, Issue number and link, and the gate's warnings. ${REFUSAL_NOTE}`
+  plan_publish: `Publish the approved tasks of a tranche's stored draft as Issues, in task order: each one's exact preview title, body and labels, through the same Issue write gate \`task_issue_create\` runs, with the draft's tasks given to the brief render so a bare task number in an edge resolves. Refused, writing nothing, when no draft is stored, when the draft's current fingerprint is not approved by the review and by the Principal or when a named task is not approved. A task that already has an Issue number is reported and not written again. Each approved published task, new or earlier, that has no current review record gets one, posted as a comment that edits nothing on its Issue. Each new Issue's number is recorded on its task in the stored draft, which leaves the approval in force; a refusal stops at its task and keeps the numbers already recorded. Returns each task's number, Issue number and link, and the gate's warnings. ${REFUSAL_NOTE}`
 }
 
 /** The Planner seat's catalog entries, in the order the seat lists them. */
