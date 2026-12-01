@@ -47,6 +47,7 @@ function repo(tasks: TaskView[], live = true): RepositoryView {
   return {
     id: 'r1',
     remote: 'acme/widgets',
+    branch: 'main',
     status: { live, connection: live ? 'live' : 'reconnecting', reason: null },
     coverage: { complete: true, limits: [] },
     tasks

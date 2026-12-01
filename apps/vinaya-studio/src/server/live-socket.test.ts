@@ -1,11 +1,22 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { connect } from '@attalabs/vinaya-log-sdk'
 import { WebSocket } from 'ws'
 import type { TaskPicture } from '../../../../harness/processes/vinaya-strict/tools/mission-control/picture.ts'
 import { KEEPALIVE_MS, parseServerMessage, type ServerMessage } from '../lib/mission-control-protocol.ts'
 import { createStudioHost, LIVE_ROUTE, type StudioHost } from './host.ts'
 import { createLiveSocket, type LiveSocket } from './live-socket.ts'
-import type { PictureServiceEvent, RepositorySnapshot } from './picture-service.ts'
+import {
+  createPictureService,
+  createRealSourceFactory,
+  type PictureServiceEvent,
+  type RepositorySnapshot,
+  type SourceFactory
+} from './picture-service.ts'
+import type { StudioRepository } from './repositories.ts'
 import { createLaunchSecret } from './session.ts'
 
 const ROOT = '/Users/secret-person/repo-one'
@@ -45,22 +56,13 @@ function snapshot(tasks: TaskPicture[], live = true): RepositorySnapshot {
   return {
     repository: ROOT,
     remote: null,
+    branch: 'main',
     sourceKind: 'server',
     status: { live, connection: live ? 'live' : 'reconnecting', reason: null },
     coverage: { startPosition: null, complete: true, limits: [] },
     picture: { now: 1, readThrough: 1, skipped: 0, repeated: 0, tasks, loops: {} },
     partialTasks: [],
-    chronologyLimitedTasks: [],
-    diagnostics: {
-      applied: 0,
-      duplicates: 0,
-      unreadable: 0,
-      heldBack: 0,
-      identities: 0,
-      bootstrapBytes: 0,
-      sequence: 0,
-      lastAppliedPosition: null
-    }
+    diagnostics: { applied: 0, duplicates: 0, unreadable: 0, identities: 0, sequence: 0 }
   }
 }
 
@@ -359,6 +361,105 @@ describe('live socket endpoint', () => {
     expect(t.active).toBe(0)
     service.emit({ type: 'changed', repository: ROOT, tasks: [1], snapshot: snapshot([task(1)]) })
     expect(c.sent).toHaveLength(1)
+  })
+})
+
+describe('the read credential never reaches a browser', () => {
+  const READ_VALUE = 'read-token-value-c0ffee'
+
+  /** One run written by the Log SDK, as the records route would serve it. */
+  async function storedDocuments(): Promise<string[]> {
+    const dir = mkdtempSync(join(tmpdir(), 'studio-live-records-'))
+    try {
+      mkdirSync(join(dir, 'repo'))
+      const log = connect({
+        runId: 'run-credential',
+        repository: 'acme/widgets',
+        repoRoot: join(dir, 'repo'),
+        runtimeDir: join(dir, 'runtime'),
+        destination: { folder: join(dir, 'logs') },
+        workRef: '3'
+      })
+      log.run.started({ process: 'vinaya-strict', roundLimit: 5, work: { title: 'Task 3' }, seats: [] })
+      await log.shutdown()
+      const folder = join(dir, 'logs', 'acme-widgets')
+      return readdirSync(folder)
+        .sort()
+        .flatMap((file) =>
+          readFileSync(join(folder, file), 'utf8')
+            .split('\n')
+            .filter((l) => l.trim() !== '')
+        )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  test('no header, token or credential value is in any frame, through an opening, a refusal and a missing variable', async () => {
+    const documents = await storedDocuments()
+    let status = 200
+    const seenHeaders: Record<string, string>[] = []
+    const fetchImpl = async (url: string, init: { headers: Record<string, string> }) => {
+      seenHeaders.push(init.headers)
+      const after = Number(new URL(url).searchParams.get('after') ?? '0')
+      const page = status === 200 ? documents.slice(after, after + 1000) : []
+      const headers = new Map([
+        ['vinaya-log-last-seq', String(documents.length)],
+        ['vinaya-log-next-after', String(after + page.length)]
+      ])
+      return {
+        ok: status === 200,
+        status,
+        headers: { get: (name: string) => headers.get(name) ?? null },
+        text: async () =>
+          page.map((record) => JSON.stringify({ seq: 1, kind: 'log', record: JSON.parse(record) })).join('\n')
+      }
+    }
+    const readHeaders = { authorization: 'Bearer ${VINAYA_LOG_READ_TOKEN}' }
+    const url = 'https://log.example/v1/repos/acme/widgets/otlp'
+    const repositories: StudioRepository[] = [
+      {
+        root: ROOT,
+        remote: { owner: 'acme', repo: 'widgets' },
+        branch: 'main',
+        source: { ok: true, spec: { kind: 'server', url, readHeaders } }
+      },
+      {
+        root: `${ROOT}-unset`,
+        remote: null,
+        branch: null,
+        source: { ok: true, spec: { kind: 'server', url, readHeaders } }
+      }
+    ]
+    // The second repository's environment has no value for the variable, so its reads fail before any request.
+    const factory: SourceFactory = (spec, repository) =>
+      createRealSourceFactory({
+        env: repository.root === ROOT ? { VINAYA_LOG_READ_TOKEN: READ_VALUE } : {},
+        fetchImpl
+      })(spec, repository)
+    const t = fakeTimers()
+    const service = createPictureService({ repositories, createSource: factory, timers: t.timers })
+    const endpoint = createLiveSocket({ service, repositories, timers: t.timers })
+    const c = fakeSocket()
+    endpoint.handler(c.socket)
+    await service.start()
+    status = 401
+    await service.poll()
+    endpoint.handler(fakeSocket().socket)
+    c.fire('message', JSON.stringify({ v: 1, type: 'resync' }))
+
+    expect(seenHeaders.length).toBeGreaterThan(0)
+    expect(seenHeaders.every((h) => h.authorization === `Bearer ${READ_VALUE}`)).toBe(true)
+    const wire = JSON.stringify(c.sent)
+    expect(c.sent.some((m) => m.type === 'snapshot' && m.repositories.some((r) => r.tasks.length === 1))).toBe(true)
+    expect(wire).toContain('the read credential was refused (HTTP 401)')
+    expect(wire).toContain('the read credential is missing')
+    expect(wire).not.toContain(READ_VALUE)
+    expect(wire).not.toContain('${VINAYA_LOG_READ_TOKEN}')
+    expect(wire).not.toMatch(/authorization|bearer/i)
+    expect(wire).not.toContain(url)
+    endpoint.close()
+    await service.close()
   })
 })
 

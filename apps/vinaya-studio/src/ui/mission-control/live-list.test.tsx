@@ -239,7 +239,7 @@ describe('the connected list', () => {
       v: 1,
       type: 'snapshot',
       generation: 1,
-      repositories: [{ id: 'r1', remote: 'acme/widgets', status: LIVE, coverage: COMPLETE, tasks }]
+      repositories: [{ id: 'r1', remote: 'acme/widgets', branch: null, status: LIVE, coverage: COMPLETE, tasks }]
     })
     await act(async () => {
       sockets[0]?.onmessage?.({ data: JSON.stringify(view([task(7)])) })

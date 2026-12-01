@@ -10,7 +10,6 @@
 
 import type { OtelRecord } from '@attalabs/vinaya-log-sdk'
 import type { NarrationKind } from '@harness/kernel/log/client/narration'
-import type { NormalizedLine } from '@harness/kernel/log/sync/row'
 
 /** The eight states, in the order a screen lists them: the first needs a person most. */
 export const TASK_STATES = [
@@ -44,17 +43,6 @@ export const AMBER_AFTER_MS = 5 * 60_000
 /** A loop silent this long, with no exit recorded, is presumed dead: two heartbeat intervals. */
 export const PRESUMED_DEAD_AFTER_MS = 10 * 60_000
 
-/**
- * One event as the reading takes it: the line the Log's normaliser produced
- * for it, its position in the Log, and the time it was received. Position is
- * the order — never the time.
- */
-export type ReadingEvent = {
-  position: number
-  receivedAt: number
-  line: NormalizedLine
-}
-
 /** Counts of a set of findings by how the review policy treated them, and by reported severity. Never a finding's text. */
 export type FindingCounts = {
   blocking: number
@@ -82,8 +70,7 @@ export type ReviewerOutcome = 'approve' | 'changes_requested' | 'not_reviewed'
  * counts only when the record says which reviewer reported them; otherwise it
  * is `null`, `shared` is `true`, and the round's own `findings` hold the
  * counts every reviewer of the round shares. `blocking` is the reviewer's own
- * blocking count whenever a record states it — its own findings, or the
- * per-reviewer `blockers` a verdicts read lists — and `null` when no record
+ * blocking count whenever a record states it, and `null` when no record
  * says how many of the round's blocking findings were this reviewer's.
  */
 export type ReviewerVerdict = {
@@ -134,7 +121,7 @@ export type RoundPicture = {
   agents: Record<string, AgentState>
   /**
    * The round's seats in the order they are shown: the run's recorded seats first, then any other seat by its
-   * recorded name. Empty when the reading that built the picture records no seats (the line reading).
+   * recorded name. Empty when no record of the round named a seat.
    */
   seats: SeatPicture[]
   confidence: Confidence | null
@@ -153,10 +140,10 @@ export type RoleTokens = {
 }
 
 /**
- * One narrated event of a task's bounded story. `id` is the source event's own stable identity (the normalised row's
- * identity), kept internally so a replay or a reconnect reads the same event as the same entry; it is never sent as
- * it is — the browser projection hashes it. `text` is the Log's own narration, generated only from the permitted
- * input projection (`permittedRecord` in `./reading.ts`), never from raw payload text. `personNeeded` is the
+ * One narrated record of a task's bounded story. `id` is the source record's own stable identity (the log SDK's
+ * record identity), kept internally so a replay or a reconnect reads the same record as the same entry; it is never
+ * sent as it is — the browser projection hashes it. `text` is the Log's own narration, generated only from the
+ * permitted facts (`permittedNarratable` in `./reading.ts`), never from raw attribute text. `personNeeded` is the
  * reading's own classification of the event, and `command` the next command as the task stood when the event was
  * read — never a later task command.
  */
@@ -251,7 +238,7 @@ export type Picture = {
    * a late event at a lower position is counted as repeated, never read.
    */
   readThrough: number | null
-  /** Lines the Log's normaliser could not read: skipped, never guessed. */
+  /** Records that could not be read: skipped, never guessed. The record reading's caller counts its own. */
   skipped: number
   /** Events delivered again at a position already read: changed nothing. */
   repeated: number
