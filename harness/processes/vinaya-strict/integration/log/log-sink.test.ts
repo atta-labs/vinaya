@@ -2023,6 +2023,9 @@ results.writeDuringPass = await count(async () => {
     results.lateFlushedBeforeExitDrainResolved = flushed.includes('late')
   })
   await settle(() => handed.includes('late'))
+  // Proven before the release: the late record reached the writer while the
+  // loop sink's pass was still held open and that pass was the only one so far.
+  results.lateHandedWhilePassHeld = handed.includes('late') && calls === 1 && !flushed.includes('late')
   results.exitDrainWaitedForHeldPass = !exitResolved
   release()
   await Promise.all([loopDrain, exitDrain])
@@ -2047,6 +2050,7 @@ console.log(JSON.stringify(results))
       startedTogether: 1,
       // The held pass began before the late record reached the writer, so one trailing pass runs.
       writeDuringPass: 2,
+      lateHandedWhilePassHeld: true,
       exitDrainWaitedForHeldPass: true,
       lateFlushedBeforeExitDrainResolved: true,
       flushed: ['first', 'late']
