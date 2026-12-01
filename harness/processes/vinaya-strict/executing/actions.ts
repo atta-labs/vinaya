@@ -85,7 +85,7 @@ import {
   RequiredSourcesUnavailable,
   type PrepareSourcesResult
 } from '@harness/kernel/tools/source-provider'
-import { probeAgentSandbox, type SandboxProbePlan } from '@harness/kernel/isolation/worker-boundary'
+import { probeAgentSandbox, type SandboxProbePlan } from '@harness/kernel/adapters/agents/sandbox-probe'
 import { ensureRunDir, runPath } from '@harness/kernel/run-paths'
 import {
   postForgeEffectOnce,

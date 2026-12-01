@@ -19,12 +19,14 @@ import { buildWorkerEnv, type ConfinementRequest, resolveBunInstallCacheDir } fr
 import { resolveGitDir } from '../connectors/git/git-dirs.js'
 import {
   buildClaudeSandboxSettings,
-  buildCodexSandboxConfigToml,
   claudeSandboxProbeArgs,
+  resolveClaudeConfinement
+} from '../adapters/agents/claude-code/sandbox.js'
+import {
+  buildCodexSandboxConfigToml,
   codexSandboxProbeArgs,
-  resolveClaudeConfinement,
   resolveCodexConfinement
-} from './worker-boundary.js'
+} from '../adapters/agents/codex/sandbox.js'
 
 const realOrSelf = (path: string): string => {
   try {
