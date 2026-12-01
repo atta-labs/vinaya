@@ -1233,11 +1233,11 @@ function issueNumberOfLink(url: string): number | null {
  * write gate `task_issue_create` runs, with the draft's tasks given to the brief
  * render so a bare task number in an edge resolves. Nothing is written unless
  * the stored draft's current fingerprint is approved by the review and by the
- * Principal, and every named task is an approved task. A task that already has an Issue number is reported, never
- * written again. After each write the new Issue's number is recorded on that
- * task in the stored draft; a refusal stops the publication at its task and
- * keeps the numbers already recorded. Recording a number leaves the approval in
- * force.
+ * Principal, and every named task is an approved task. A task that already has
+ * an Issue number is reported, never written again. After each write the new
+ * Issue's number is recorded on that task in the stored draft; a refusal stops
+ * the publication at its task and keeps the numbers already recorded.
+ * Recording a number leaves the approval in force.
  */
 export async function publishApprovedTasks(
   input: { tranche: string; tasks?: readonly number[] },
