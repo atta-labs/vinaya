@@ -133,6 +133,7 @@ export const PLANNER_TOOL_GRANT = [
   'plan_review_start',
   'plan_review_status',
   'plan_review_decide',
+  'plan_approve',
   'plan_publish'
 ] as const
 

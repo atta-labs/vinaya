@@ -17,6 +17,8 @@
  * - every finding the reviewer made, `open` until a later round's valid
  *   confirmation with evidence resolves it, or a `note`, which never blocks.
  * - the Principal's decisions at the round limit, each for one fingerprint.
+ * - the Principal's approvals, each for one fingerprint; publication needs the
+ *   reviewer's approval and the Principal's for the same current fingerprint.
  *
  * A later round judges only what is left to judge: each finding still open, the
  * tasks whose text changed since the last round, and the tasks related to those
@@ -92,19 +94,30 @@ const DecisionSchema = z
   })
   .strict()
 
+const ApprovalSchema = z
+  .object({
+    fingerprint: z.string().min(1),
+    /** The rounds spent when the approval was recorded. */
+    afterRounds: z.number().int().min(1)
+  })
+  .strict()
+
 const ReviewStateSchema = z
   .object({
     schemaVersion: z.literal(REVIEW_STATE_SCHEMA_VERSION),
     tranche: z.string().min(1),
     rounds: z.array(RoundSchema),
     findings: z.array(StoredFindingSchema),
-    decisions: z.array(DecisionSchema)
+    decisions: z.array(DecisionSchema),
+    /** Absent in a state stored before approvals existed: it reads as none given, never as invalid. */
+    approvals: z.array(ApprovalSchema).default([])
   })
   .strict()
 
 export type StoredFinding = z.infer<typeof StoredFindingSchema>
 export type RoundRecord = z.infer<typeof RoundSchema>
 export type ReviewDecision = z.infer<typeof DecisionSchema>
+export type PrincipalApproval = z.infer<typeof ApprovalSchema>
 export type ReviewState = z.infer<typeof ReviewStateSchema>
 
 export const emptyReviewState = (tranche: string): ReviewState => ({
@@ -112,7 +125,8 @@ export const emptyReviewState = (tranche: string): ReviewState => ({
   tranche,
   rounds: [],
   findings: [],
-  decisions: []
+  decisions: [],
+  approvals: []
 })
 
 /** The one file holding the review state of `tranche`, beside its draft. */
@@ -201,6 +215,10 @@ export type ReviewStatus = {
   roundLimit: number
   /** `true` only when the latest round judged this exact fingerprint and approved it. */
   approved: boolean
+  /** The Principal approved this exact fingerprint. It counts for publication only together with `approved`. */
+  principalApproved: boolean
+  /** The Principal approved an earlier fingerprint only: that approval does not apply to this draft. */
+  principalApprovalStale: boolean
   /** Rounds exist, but the latest one judged a different fingerprint: its verdict does not apply to this draft. */
   stale: boolean
   lastVerdict: PlanVerdict | null
@@ -221,6 +239,7 @@ export function reviewStatus(draft: PlanDraft, state: ReviewState, roundLimit: n
   const fingerprint = draftFingerprint(draft)
   const last = state.rounds[state.rounds.length - 1]
   const approved = last !== undefined && last.fingerprint === fingerprint && last.verdict === 'approved'
+  const principalApproved = state.approvals.some((a) => a.fingerprint === fingerprint)
   const stopped = state.decisions.some((d) => d.fingerprint === fingerprint && d.choice === 'stop')
   const allows = state.decisions.filter((d) => d.fingerprint === fingerprint && d.choice === 'allow_one_more').length
   const roundsAllowed = roundLimit + allows
@@ -233,6 +252,8 @@ export function reviewStatus(draft: PlanDraft, state: ReviewState, roundLimit: n
     roundsAllowed,
     roundLimit,
     approved,
+    principalApproved,
+    principalApprovalStale: !principalApproved && state.approvals.length > 0,
     stale: last !== undefined && last.fingerprint !== fingerprint,
     lastVerdict: last?.verdict ?? null,
     approvedTasks: (last?.approvedTasks ?? []).filter((n) => last?.taskHashes[String(n)] === now[String(n)]),
@@ -554,4 +575,48 @@ export function decidePlanReview(
   const next = { ...state, decisions: [...state.decisions, decision] }
   writeReviewState(deps.runtimeDir, next)
   return { ok: true, status: reviewStatus(draft, next, deps.roundLimit), decision }
+}
+
+// --- the Principal's approval --------------------------------------------------------------
+
+export type ApproveOutcome =
+  | { ok: true; status: ReviewStatus; approval: PrincipalApproval }
+  | { ok: false; findings: CoordinatorFinding[] }
+
+/**
+ * Records that the Principal approved one fingerprint — not who gave it; no
+ * caller is checked. Refused unless the fingerprint is the stored draft's and
+ * the latest review round approved it. Recording it again changes nothing.
+ */
+export function approvePlanReview(
+  deps: Pick<CoordinatorDeps, 'runtimeDir' | 'readDraft' | 'roundLimit'>,
+  input: { tranche: string; fingerprint: string }
+): ApproveOutcome {
+  const draft = deps.readDraft(input.tranche)
+  if (draft === null) return { ok: false, findings: [NO_DRAFT] }
+  const refused = (message: string, recovery: string): ApproveOutcome => ({
+    ok: false,
+    findings: [{ check: 'plan-review', message, recovery }]
+  })
+  const fingerprint = draftFingerprint(draft)
+  if (input.fingerprint !== fingerprint) {
+    return refused(
+      `the approval names ${input.fingerprint}, the stored draft is ${fingerprint}`,
+      'Read `plan_review_status` and approve the current fingerprint.'
+    )
+  }
+  const state = readReviewState(deps.runtimeDir, input.tranche)
+  const status = reviewStatus(draft, state, deps.roundLimit)
+  if (!status.approved) {
+    return refused(
+      `the latest review round did not approve ${fingerprint}, so there is nothing for the Principal to approve`,
+      'Review the draft with `plan_review_start` until `plan_review_status` reports its current fingerprint approved.'
+    )
+  }
+  const existing = state.approvals.find((a) => a.fingerprint === fingerprint)
+  if (existing !== undefined) return { ok: true, status, approval: existing }
+  const approval: PrincipalApproval = { fingerprint, afterRounds: status.roundsSpent }
+  const next = { ...state, approvals: [...state.approvals, approval] }
+  writeReviewState(deps.runtimeDir, next)
+  return { ok: true, status: reviewStatus(draft, next, deps.roundLimit), approval }
 }
