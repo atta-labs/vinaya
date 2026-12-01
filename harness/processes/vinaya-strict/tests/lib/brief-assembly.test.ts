@@ -884,6 +884,152 @@ describe('assembleAndRenderBriefForIssue — pre-write override', () => {
     if (start.ok) expect('waiting' in start).toBe(false)
   })
 
+  describe('the review record in a preview', () => {
+    const recordBody = [
+      '**Project:** cli',
+      '',
+      '## Objectives',
+      '',
+      'O1. The fixture previews a published task.',
+      '',
+      '## Documentation',
+      '',
+      'None.',
+      '',
+      '## Surface',
+      '',
+      'in: src',
+      'out: —',
+      '',
+      '## Parts',
+      '',
+      'Part 1 (O1) — proves the record is listed among the waiting reasons.',
+      '',
+      '## Test plan',
+      '',
+      'Test Plan: unit-tests-only',
+      '',
+      '## Stop conditions',
+      '',
+      '- None.',
+      '',
+      RATIONALE
+    ].join('\n')
+    const readersOf = (verdictComments: Array<{ body: string; author: string | null }>) => ({
+      readIssue: () => ({ title: '[fixture] published issue', body: recordBody, labels: [] }),
+      readComments: () => verdictComments,
+      principals: () => ['daniboomerang'],
+      questionVersion: '1'
+    })
+    const throwingReaders = {
+      readIssue: () => {
+        throw new Error('an unpublished task has no record to read')
+      },
+      readComments: () => {
+        throw new Error('an unpublished task has no record to read')
+      },
+      principals: () => {
+        throw new Error('an unpublished task has no record to read')
+      },
+      questionVersion: '1'
+    }
+
+    /** A `gh` that serves Issue 77 as a published, open Issue and the Principal read, ahead of the fixture's own. */
+    function servePublishedIssue(): () => void {
+      const dir = mkdtempSync(join(tmpdir(), 'vinaya-published-gh-'))
+      const issueJson = JSON.stringify({
+        title: '[fixture] published issue',
+        body: recordBody,
+        labels: [],
+        state: 'OPEN'
+      })
+      writeFileSync(
+        join(dir, 'gh'),
+        `#!/bin/sh\nif [ "$1" = "issue" ] && [ "$2" = "view" ]; then cat <<'JSON'\n${issueJson}\nJSON\nexit 0; fi\nif [ "$1" = "api" ] && [ "\${2#*contents/vinaya.config.json}" != "$2" ]; then echo '${PRINCIPALS_CONFIG_B64}'; exit 0; fi\nexit 1\n`
+      )
+      execFileSync('chmod', ['+x', join(dir, 'gh')])
+      const originalPath = process.env.PATH
+      process.env.PATH = `${dir}:${process.env.PATH ?? ''}`
+      return () => {
+        process.env.PATH = originalPath
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }
+
+    it('a published Issue without a record lists the missing record among the reasons it cannot start yet', async () => {
+      const restore = servePublishedIssue()
+      try {
+        const r = await assembleAndRenderBriefForIssue(77, undefined, {
+          preview: true,
+          skipFreshness: true,
+          reviewRecordReaders: readersOf([])
+        })
+        expect(r.ok, JSON.stringify(r)).toBe(true)
+        if (r.ok) {
+          expect(r.waiting).toHaveLength(1)
+          expect(r.waiting?.[0]).toContain('no review record')
+          expect(r.waiting?.[0]).toContain('plan_publish')
+        }
+      } finally {
+        restore()
+      }
+    })
+
+    it('a published Issue whose record could not be read lists a failed read, not a missing record', async () => {
+      const restore = servePublishedIssue()
+      try {
+        const r = await assembleAndRenderBriefForIssue(77, undefined, {
+          preview: true,
+          skipFreshness: true,
+          reviewRecordReaders: {
+            ...readersOf([]),
+            readComments: () => {
+              throw new Error('HTTP 502')
+            }
+          }
+        })
+        expect(r.ok, JSON.stringify(r)).toBe(true)
+        if (r.ok) {
+          expect(r.waiting?.[0]).toContain('could not be read')
+          expect(r.waiting?.[0]).not.toContain('no review record')
+        }
+      } finally {
+        restore()
+      }
+    })
+
+    it('a render made to start carries no waiting field, so it reads no record', async () => {
+      const restore = servePublishedIssue()
+      try {
+        const r = await assembleAndRenderBriefForIssue(77, undefined, {
+          skipFreshness: true,
+          reviewRecordReaders: throwingReaders
+        })
+        expect(r.ok, JSON.stringify(r)).toBe(true)
+        if (r.ok) expect('waiting' in r).toBe(false)
+      } finally {
+        restore()
+      }
+    })
+
+    it('an unpublished draft task never lists the record, and never reads one', async () => {
+      const draft = { title: '[fixture] draft issue', body: recordBody, labels: [] }
+      const r = await assembleAndRenderBriefForIssue(DRAFT_ISSUE_SENTINEL, draft, {
+        preview: true,
+        reviewRecordReaders: throwingReaders
+      })
+      expect(r.ok, JSON.stringify(r)).toBe(true)
+      if (r.ok) expect(r.waiting).toEqual([])
+      const asTrancheDraft = await assembleAndRenderBriefForIssue(DRAFT_ISSUE_SENTINEL, draft, {
+        preview: true,
+        reviewRecordReaders: throwingReaders,
+        trancheDraft: { slug: 'fixture', taskId: '1', tasks: [{ id: '1', issue: null }] }
+      })
+      expect(asTrancheDraft.ok, JSON.stringify(asTrancheDraft)).toBe(true)
+      if (asTrancheDraft.ok) expect(asTrancheDraft.waiting).toEqual([])
+    })
+  })
+
   it('refuses (never rendering) when the override body carries a `vinaya/tranche:*` label — that shape belongs to the tranche path', () => {
     const result = assembleAndRenderBriefForIssue(DRAFT_ISSUE_SENTINEL, {
       title: '[fixture] draft issue',

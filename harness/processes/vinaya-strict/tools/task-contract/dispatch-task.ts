@@ -41,7 +41,13 @@ import {
   resolveClassModel,
   type AgentClass
 } from '../../loops/dev-review/dispatch/dispatch.js'
-import { assembleAndRenderBrief, assembleAndRenderBriefForIssue } from './brief-assembly.js'
+import {
+  assembleAndRenderBrief,
+  assembleAndRenderBriefForIssue,
+  readReviewRecord,
+  reviewRecordReason,
+  type ReviewRecordVerdict
+} from './brief-assembly.js'
 import { resolveTrustedPrincipals } from '../../integration/config/compose.js'
 import {
   collectTaskIssueErrors,
@@ -650,6 +656,21 @@ function validateSupersede(supersede: { reason: string } | undefined): void {
   }
 }
 
+/**
+ * Admitting a new run — posting version 1 of a task's frozen brief — needs a
+ * current review record: the task was reviewed and approved as part of a
+ * published plan, and neither it nor a task it names changed since. A missing,
+ * stale or unreadable record refuses, naming which, what changed when stale,
+ * and the planner tools that bring the task back. Nothing is posted. A run
+ * already started never reaches this: a superseding brief and every later
+ * path continue it.
+ */
+function refuseWithoutCurrentRecord(verdict: ReviewRecordVerdict, subject: string): void {
+  const reason = reviewRecordReason(verdict)
+  if (reason === null) return
+  throw new DispatchTaskError(`${subject} cannot start a new run: ${reason}`)
+}
+
 export type PrepareTaskInput = {
   tranche: string
   n: number
@@ -691,6 +712,8 @@ export type PrepareTaskDeps = {
   runIssueWriteGate: (issue: number, retryCommand: string) => Promise<void>
   /** O3 — widens Issue `issue`'s `## Surface` `in:` list with `addedGlobs`, validated by `runIssueWriteGate`'s own gate, then written. */
   widenSurface: (issue: number, addedGlobs: string[], retryCommand: string) => Promise<void>
+  /** The review record of Issue `issue`: read only when a first brief is about to post, never for a superseding one. */
+  readReviewRecord: (issue: number) => ReviewRecordVerdict
   beforePost?: (issue: number) => void | Promise<void>
 }
 
@@ -701,7 +724,8 @@ const defaultPrepareTaskDeps: PrepareTaskDeps = {
   postMarkedComment,
   resolveDispatchAuthorization,
   runIssueWriteGate,
-  widenSurface
+  widenSurface,
+  readReviewRecord
 }
 
 /**
@@ -830,6 +854,7 @@ export async function prepareTask(
     if (existing) {
       throw new DispatchTaskError(`Task ${n} in tranche \`${tranche}\` is already dispatched — see ${existing.url}`)
     }
+    refuseWithoutCurrentRecord(deps.readReviewRecord(issue), `Task ${n} in tranche \`${tranche}\``)
     version = 1
     marker = FROZEN_BRIEF_V1_MARKER
     commentBody = `Brief hash: ${briefHash(brief)}\n${brief}`
@@ -860,6 +885,8 @@ export type PrepareIssueTaskDeps = {
   resolveDispatchAuthorization: () => DispatchAuthorization
   runIssueWriteGate: (issue: number, retryCommand: string) => Promise<void>
   widenSurface: (issue: number, addedGlobs: string[], retryCommand: string) => Promise<void>
+  /** Same meaning as `PrepareTaskDeps.readReviewRecord`. */
+  readReviewRecord: (issue: number) => ReviewRecordVerdict
   beforePost?: (issue: number) => void | Promise<void>
 }
 
@@ -870,7 +897,8 @@ const defaultPrepareIssueTaskDeps: PrepareIssueTaskDeps = {
   postMarkedComment,
   resolveDispatchAuthorization,
   runIssueWriteGate,
-  widenSurface
+  widenSurface,
+  readReviewRecord
 }
 
 /**
@@ -969,6 +997,7 @@ export async function prepareIssueTask(
     if (existing) {
       throw new DispatchTaskError(`Issue #${n} is already dispatched — see ${existing.url}`)
     }
+    refuseWithoutCurrentRecord(deps.readReviewRecord(issue), `Issue #${n}`)
     version = 1
     marker = FROZEN_BRIEF_V1_MARKER
     commentBody = `Brief hash: ${briefHash(brief)}\n${brief}`
@@ -1023,6 +1052,8 @@ export type DispatchTaskDeps = {
   ) => string | undefined
   runIssueWriteGate: (issue: number, retryCommand: string) => Promise<void>
   widenSurface: (issue: number, addedGlobs: string[], retryCommand: string) => Promise<void>
+  /** Same meaning as `PrepareTaskDeps.readReviewRecord`. */
+  readReviewRecord: (issue: number) => ReviewRecordVerdict
 }
 
 const defaultDeps: DispatchTaskDeps = {
@@ -1034,7 +1065,8 @@ const defaultDeps: DispatchTaskDeps = {
   resolveDispatchAuthorization,
   resolveModelForDispatch,
   runIssueWriteGate,
-  widenSurface
+  widenSurface,
+  readReviewRecord
 }
 
 /**
@@ -1077,6 +1109,7 @@ export async function dispatchTask(
       resolveDispatchAuthorization: deps.resolveDispatchAuthorization,
       runIssueWriteGate: deps.runIssueWriteGate,
       widenSurface: deps.widenSurface,
+      readReviewRecord: deps.readReviewRecord,
       beforePost: agent
         ? async (issue) => {
             // O3: an explicit `--model` always wins; absent that, resolved
