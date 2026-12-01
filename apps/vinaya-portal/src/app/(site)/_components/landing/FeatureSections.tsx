@@ -2,7 +2,7 @@
 
 import { FileText, SquareTerminal } from 'lucide-react'
 import { improveFindings, improveProposals, improveStats, timeSplit } from '@/process/fixtures/lifecycle'
-import { cn, Heading, Text } from '@vinaya/ui'
+import { Card, cn, Heading, Text } from '@vinaya/ui'
 import type { LoopScript } from './LoopMonitor'
 import type { StudioMilestone, StudioTask } from './StudioSection'
 import { Terminal, type TerminalLine } from './Terminal'
@@ -117,7 +117,7 @@ export function ConfigFile({ filled }: { filled: number }) {
 /** The Improver's three proposals from Checkout v2, each fading in once `on` reaches it. Home and /self-improvement. */
 export function ImproverProposals({ on }: { on: (from: number) => boolean }) {
   return (
-    <div className='flex flex-col border border-border/50 bg-card'>
+    <Card variant='flat' className='flex flex-col overflow-hidden'>
       <div className='flex flex-col gap-1 border-b border-border/50 px-4 py-3.5 min-[900px]:flex-row min-[900px]:items-baseline min-[900px]:justify-between min-[900px]:gap-6 min-[900px]:px-8 min-[900px]:py-6'>
         <Text as='span' variant='eyebrow' tone='muted'>
           The Improver · from Checkout v2
@@ -161,7 +161,7 @@ export function ImproverProposals({ on }: { on: (from: number) => boolean }) {
           )
         })}
       </ol>
-    </div>
+    </Card>
   )
 }
 
@@ -196,7 +196,7 @@ export function LogTerminal({ count }: { count: number }) {
  * /telemetry. */
 export function MilestoneReport({ at }: { at: (ms: number) => boolean }) {
   return (
-    <div className='flex flex-col border border-border/50 bg-card'>
+    <Card variant='flat' className='flex flex-col overflow-hidden'>
       <div className='flex flex-col gap-2.5 border-b border-border/50 px-4 py-3.5 min-[900px]:gap-3 min-[900px]:px-8 min-[900px]:py-6'>
         <Text as='span' variant='eyebrow' tone='muted'>
           Milestone report
@@ -267,7 +267,7 @@ export function MilestoneReport({ at }: { at: (ms: number) => boolean }) {
           ))}
         </Text>
       </div>
-    </div>
+    </Card>
   )
 }
 
