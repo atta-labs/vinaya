@@ -221,6 +221,19 @@ describe('resolveDraftEdges', () => {
     expect(first.unknownTasks).toEqual([5])
   })
 
+  it('reads `<own-slug> <n>` as a task of the draft, exactly as the bare number, and keeps another slug apart', () => {
+    const d = clone(draft())
+    d.tasks[0]!.body = rationale('`Depends-on: sample-plan 2, other-plan 4` `Conflicts-with: sample-plan 9`')
+    const bare = clone(draft())
+    bare.tasks[0]!.body = rationale('`Depends-on: 2, other-plan 4` `Conflicts-with: 9`')
+    const first = resolveDraftEdges(d).find((e) => e.task === 1)!
+    expect(first).toEqual(resolveDraftEdges(bare).find((e) => e.task === 1)!)
+    expect(first.dependsOnTasks).toEqual([2])
+    expect(first.conflictsWithTasks).toEqual([9])
+    expect(first.unknownTasks).toEqual([9])
+    expect(first.otherTranche).toEqual(['other-plan 4'])
+  })
+
   it('sets a cross-tranche edge apart', () => {
     const d = clone(draft())
     d.tasks[0]!.body = rationale('`Depends-on: other-plan 4`')

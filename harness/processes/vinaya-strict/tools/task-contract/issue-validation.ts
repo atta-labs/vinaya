@@ -1127,7 +1127,7 @@ export function checkIssuePremises(body: string, fileReader: (path: string) => s
  * `Depends-on` written `#<n>` and one written `<n>` both satisfy it — the two
  * forms `parseRationaleDeps` already emits.
  */
-export function checkPremiseDependencyDeclared(body: string): IssueSectionResult {
+export function checkPremiseDependencyDeclared(body: string, ownSlug?: string | null): IssueSectionResult {
   const parsed = parseIssuePremises(body)
   if (!parsed.ok) return { status: 'pass', errors: [] }
 
@@ -1135,11 +1135,12 @@ export function checkPremiseDependencyDeclared(body: string): IssueSectionResult
     parseRationaleDeps(body).dependsOn.map((edge) => (splitSlugQualifiedEdge(edge)?.bareId ?? edge).replace(/^#/, ''))
   )
 
-  // `after task <n>:` is satisfied only by a bare task number: `#<n>` names an
-  // Issue, and an Issue number is never a task number.
+  // `after task <n>:` is satisfied only by a task of this tranche — a bare
+  // number, or the tranche's own slug before it when `ownSlug` is given:
+  // `#<n>` names an Issue, and an Issue number is never a task number.
   const declaredTasks = new Set(
     parseRationaleDeps(body)
-      .dependsOn.map(classifyEdge)
+      .dependsOn.map((edge) => classifyEdge(edge, ownSlug))
       .flatMap((ref) => (ref?.kind === 'task' ? [ref.number] : []))
   )
 
@@ -2805,12 +2806,21 @@ function crossTaskValueOf(span: string): string | null {
  * Dormant for an Issue that declares no `Depends-on`: with no task to rely on,
  * a value missing from the tree is this task's own to create.
  */
-export function checkCrossTaskValuesPinned(body: string, existsInTree: (token: string) => boolean): IssueSectionResult {
+export function checkCrossTaskValuesPinned(
+  body: string,
+  existsInTree: (token: string) => boolean,
+  ownSlug?: string | null
+): IssueSectionResult {
   const dependsOn = parseRationaleDeps(body).dependsOn
   if (dependsOn.length === 0) return { status: 'pass', errors: [] }
   const declared = new Set(dependsOn.map((edge) => (splitSlugQualifiedEdge(edge)?.bareId ?? edge).replace(/^#/, '')))
   const premises = parseIssuePremises(body)
-  const declaredTasks = new Set(dependsOn.flatMap((edge) => (classifyEdge(edge)?.kind === 'task' ? [edge.trim()] : [])))
+  const declaredTasks = new Set(
+    dependsOn.flatMap((edge) => {
+      const ref = classifyEdge(edge, ownSlug)
+      return ref?.kind === 'task' ? [String(ref.number)] : []
+    })
+  )
   const pinned = (premises.ok ? premises.value : []).filter(
     (p) =>
       (p.afterIssue !== null && declared.has(String(p.afterIssue))) ||

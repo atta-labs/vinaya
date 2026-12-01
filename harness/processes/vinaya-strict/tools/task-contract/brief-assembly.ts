@@ -57,7 +57,7 @@ import {
   type DispatchBlockerClass,
   type DispatchResult
 } from '../dispatch-gate'
-import { parseRationaleDeps } from './forge/parse-rationale-deps'
+import { classifyEdge, parseRationaleDeps } from './forge/parse-rationale-deps'
 import { createForgeSource } from '../sources/forge-adapter.js'
 import {
   dependsOnFactFromEdge,
@@ -742,9 +742,16 @@ export function dispatchPremiseRefusals(
  * whether or not the task has an Issue yet. Empty unless the render holds
  * deferred facts back.
  */
-function pendingTasksOf(dependsOn: readonly DispatchDependsOnFact[], holdBack: boolean): number[] {
+function pendingTasksOf(
+  dependsOn: readonly DispatchDependsOnFact[],
+  holdBack: boolean,
+  ownSlug?: string | null
+): number[] {
   if (!holdBack) return []
-  return dependsOn.filter((d) => !d.merged && /^\d+$/.test(d.id.trim())).map((d) => Number(d.id.trim()))
+  return dependsOn.flatMap((d) => {
+    const ref = d.merged ? null : classifyEdge(d.id, ownSlug)
+    return ref?.kind === 'task' ? [ref.number] : []
+  })
 }
 
 /**
@@ -1051,7 +1058,7 @@ export async function assembleAndRenderBrief(
     opts?.premiseScope ?? 'all',
     readFileAtRevision,
     pending,
-    pendingTasksOf(dependsOn, readiness.holdBackDeferredPremises)
+    pendingTasksOf(dependsOn, readiness.holdBackDeferredPremises, trancheSlug)
   )
   if (premiseRefusals.length > 0) return { ok: false, missing: premiseRefusals }
 
@@ -1328,7 +1335,18 @@ export async function assembleAndRenderBriefForIssue(
   // label, id from the title); a backlog Issue's task id is the Issue number
   // itself, as before.
   const effectiveTaskId = opts?.trancheDraft ? opts.trancheDraft.taskId : String(issueNumber)
-  const { dependsOn: dependsOnIds, conflictsWith: conflictsWithIds } = parseRationaleDeps(issueBody)
+  // A draft names a task of its own tranche by the bare number or by the
+  // tranche's own slug before it; both are read as the bare number, so the
+  // render resolves them against the draft's tasks and shows one form.
+  const draftSlug = opts?.trancheDraft?.slug
+  const ownTaskAsBare = (edge: string): string => {
+    if (draftSlug === undefined) return edge
+    const ref = classifyEdge(edge, draftSlug)
+    return ref?.kind === 'task' ? String(ref.number) : edge
+  }
+  const parsedDeps = parseRationaleDeps(issueBody)
+  const dependsOnIds = parsedDeps.dependsOn.map(ownTaskAsBare)
+  const conflictsWithIds = parsedDeps.conflictsWith.map(ownTaskAsBare)
   const task: Task = {
     id: effectiveTaskId,
     title: found.title,
@@ -1383,7 +1401,7 @@ export async function assembleAndRenderBriefForIssue(
     opts?.premiseScope ?? 'all',
     readFileAtRevision,
     pending,
-    pendingTasksOf(dependsOn, readiness.holdBackDeferredPremises)
+    pendingTasksOf(dependsOn, readiness.holdBackDeferredPremises, opts?.trancheDraft?.slug)
   )
   if (premiseRefusals.length > 0) return { ok: false, missing: premiseRefusals }
 

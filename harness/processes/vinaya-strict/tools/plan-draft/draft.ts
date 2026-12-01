@@ -227,7 +227,8 @@ export type DraftEdges = {
 
 /**
  * What each task's `Depends-on` and `Conflicts-with` name, resolved against the
- * draft: bare numbers against the draft's task list, `#<n>` as published Issues.
+ * draft: bare numbers, and the draft's own slug before a number, against the
+ * draft's task list, `#<n>` as published Issues.
  * A number is never read as an Issue and an Issue never as a number.
  */
 export function resolveDraftEdges(draft: PlanDraft): DraftEdges[] {
@@ -247,7 +248,7 @@ export function resolveDraftEdges(draft: PlanDraft): DraftEdges[] {
       }
       const read = (edges: readonly string[], tasks: number[], issues: number[]) => {
         for (const edge of edges) {
-          const ref = classifyEdge(edge)
+          const ref = classifyEdge(edge, draft.tranche)
           if (ref === null) continue
           if (ref.kind === 'other-tranche') out.otherTranche.push(edge.trim())
           else if (ref.kind === 'issue') issues.push(ref.number)

@@ -72,6 +72,12 @@ export function splitSlugQualifiedEdge(edge: string): SlugQualifiedEdge | null {
  *   - `other-tranche` — `<slug> 3` or `<slug> #NNN`: a task or Issue of
  *     another tranche, `viaIssue` telling which.
  *
+ * `ownSlug`, when the reader knows its own tranche, makes `<ownSlug> 3` read
+ * as `task` 3 — exactly as the bare `3` — while any other slug still reads as
+ * another tranche's. The caller takes it from the draft's tranche or the
+ * Issue's tranche label; it is never guessed from the text. `<ownSlug> #NNN`
+ * is unchanged. Omitted, every slug-qualified edge reads as another tranche's.
+ *
  * The id-normalizing helpers elsewhere strip both the slug and the `#`, so
  * task 5 and Issue #5 normalize identically; this is the one place that keeps
  * them apart. Reads only the grammar — it never decides whether the named
@@ -82,14 +88,19 @@ export type EdgeRef =
   | { kind: 'issue'; number: number }
   | { kind: 'other-tranche'; slug: string; number: number; viaIssue: boolean }
 
-export function classifyEdge(edge: string): EdgeRef | null {
+export function classifyEdge(edge: string, ownSlug?: string | null): EdgeRef | null {
   const token = edge.trim()
   if (!ID_TOKEN.test(token)) return null
   const qualified = splitSlugQualifiedEdge(token)
   const bare = qualified?.bareId ?? token
   const viaIssue = bare.startsWith('#')
   const number = Number.parseInt(viaIssue ? bare.slice(1) : bare, 10)
-  if (qualified) return { kind: 'other-tranche', slug: qualified.slug, number, viaIssue }
+  if (qualified) {
+    if (!viaIssue && ownSlug !== undefined && ownSlug !== null && qualified.slug === ownSlug) {
+      return { kind: 'task', number }
+    }
+    return { kind: 'other-tranche', slug: qualified.slug, number, viaIssue }
+  }
   return viaIssue ? { kind: 'issue', number } : { kind: 'task', number }
 }
 
@@ -299,23 +310,31 @@ export function findPlainTextEdgeLabels(body: string): string[] {
 }
 
 /**
- * Thrown by `requireTrancheQualifiedEdges` for a bare edge id that has
- * become ambiguous — `token` is the exact id as written (never re-formatted,
- * so the refusal quotes what the author actually typed), `tranches` is
- * every tranche label the Issue's Milestone carries, in the order given.
+ * Thrown by `requireTrancheQualifiedEdges` for the bare edge ids that have
+ * become ambiguous — `tokens` is every such id exactly as written (never
+ * re-formatted, so the refusal quotes what the author actually typed), in the
+ * order found, and `token` is the first of them. `tranches` is every tranche
+ * label the Issue's Milestone carries, in the order given. One refusal names
+ * every bare id, so one edit repairs them all.
  */
 export class AmbiguousBareEdgeError extends Error {
   readonly token: string
+  readonly tokens: string[]
   readonly tranches: string[]
 
-  constructor(token: string, tranches: string[]) {
+  constructor(tokenOrTokens: string | readonly string[], tranches: string[]) {
+    const tokens = typeof tokenOrTokens === 'string' ? [tokenOrTokens] : [...tokenOrTokens]
+    const where = `its Milestone holds ${tranches.length} tranches (${tranches.join(', ')})`
     super(
-      `Edge \`${token}\` is a bare id, but its Milestone holds ${tranches.length} tranches ` +
-        `(${tranches.join(', ')}) — a bare id is ambiguous here. Qualify it as \`<slug> ${token}\`, ` +
-        'naming which one.'
+      tokens.length === 1
+        ? `Edge \`${tokens[0]}\` is a bare id, but ${where} — a bare id is ambiguous here. ` +
+            `Qualify it as \`<slug> ${tokens[0]}\`, naming which one.`
+        : `Edges ${tokens.map((t) => `\`${t}\``).join(', ')} are bare ids, but ${where} — a bare id is ambiguous here. ` +
+            `Qualify each as \`<slug> <n>\`, naming which one: ${tokens.map((t) => `\`<slug> ${t}\``).join(', ')}.`
     )
     this.name = 'AmbiguousBareEdgeError'
-    this.token = token
+    this.token = tokens[0] as string
+    this.tokens = tokens
     this.tranches = tranches
   }
 }
@@ -335,7 +354,7 @@ export class AmbiguousBareEdgeError extends Error {
  * Milestone holds — it is never ambiguous and is skipped here.
  *
  * Call after `parseRationaleDeps` with the Issue's own Milestone's full
- * tranche-label list; throws `AmbiguousBareEdgeError` on the FIRST bare,
+ * tranche-label list; throws one `AmbiguousBareEdgeError` naming EVERY bare,
  * hash-less task number found once that list has two or more entries. A
  * single-tranche (or tranche-less) Milestone is the ordinary case and this
  * is a no-op for it — every id parsed today keeps resolving exactly as it
@@ -343,10 +362,10 @@ export class AmbiguousBareEdgeError extends Error {
  */
 export function requireTrancheQualifiedEdges(ids: readonly string[], milestoneTranches: readonly string[]): void {
   if (milestoneTranches.length < 2) return
+  const bare: string[] = []
   for (const id of ids) {
     if (id.trim().startsWith('#')) continue
-    if (splitSlugQualifiedEdge(id) === null) {
-      throw new AmbiguousBareEdgeError(id, [...milestoneTranches])
-    }
+    if (splitSlugQualifiedEdge(id) === null && !bare.includes(id)) bare.push(id)
   }
+  if (bare.length > 0) throw new AmbiguousBareEdgeError(bare, [...milestoneTranches])
 }

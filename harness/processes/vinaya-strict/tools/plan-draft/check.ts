@@ -294,12 +294,12 @@ export function checkScopeCoverage(tasks: readonly number[], scope: readonly Sco
  * the task names as a bare task number — and not as `#<n>` — is renamed so
  * that edge cannot exempt it.
  */
-function publishedRefFor(task: DraftTask): (ref: string) => string {
+function publishedRefFor(task: DraftTask, ownSlug: string): (ref: string) => string {
   const namedAsTask = new Set<number>()
   const namedAsIssue = new Set<number>()
   const { dependsOn, conflictsWith } = parseRationaleDeps(task.body)
   for (const edge of [...dependsOn, ...conflictsWith]) {
-    const ref = classifyEdge(edge)
+    const ref = classifyEdge(edge, ownSlug)
     if (ref?.kind === 'task') namedAsTask.add(ref.number)
     else if (ref !== null) namedAsIssue.add(ref.number)
   }
@@ -310,7 +310,7 @@ function publishedRefFor(task: DraftTask): (ref: string) => string {
 }
 
 function gateDepsFor(draft: PlanDraft, task: DraftTask, deps: DraftCheckDeps): TaskIssueValidationDeps {
-  const rename = publishedRefFor(task)
+  const rename = publishedRefFor(task, draft.tranche)
   const ownIssue = task.issue === null ? null : String(task.issue)
   const tasks = draft.tasks.map((t) => ({ id: String(t.number), issue: t.issue }))
   return {
