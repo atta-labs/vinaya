@@ -174,6 +174,24 @@ describe('the records route pages OpenTelemetry records', () => {
     expect((await readRecords(repo, '?run=another-run')).lines).toEqual([])
   })
 
+  it('states the newest stored seq in vinaya-log-last-seq on every response, 0 when nothing is stored', async () => {
+    const repo = freshRepo()
+    const empty = await readRecords(repo)
+    expect(empty.lines).toEqual([])
+    expect(empty.response.headers.get('vinaya-log-last-seq')).toBe('0')
+
+    await postAll(repo)
+    const total = String(fixture.exports.length)
+    expect((await readRecords(repo)).response.headers.get('vinaya-log-last-seq')).toBe(total)
+    expect((await readRecords(repo, '?limit=2')).response.headers.get('vinaya-log-last-seq')).toBe(total)
+    expect((await readRecords(repo, `?after=${total}`)).response.headers.get('vinaya-log-last-seq')).toBe(total)
+    const run = await readRecords(repo, `?run=${encodeURIComponent(fixture.runId)}`)
+    expect(run.response.headers.get('vinaya-log-last-seq')).toBe(total)
+    const other = await readRecords(repo, '?run=another-run')
+    expect(other.lines).toEqual([])
+    expect(other.response.headers.get('vinaya-log-last-seq')).toBe(total)
+  })
+
   it('refuses a malformed position, limit or run with 400', async () => {
     const repo = freshRepo()
     expect((await readRecords(repo, '?after=-1')).response.status).toBe(400)

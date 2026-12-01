@@ -339,7 +339,9 @@ export class RepoLog extends DurableObject<Env> {
    * at most `limit` (default and maximum `1000`), with the same paging rules
    * and `vinaya-log-next-after` header as the events read route. `run=<run
    * id>` keeps one run's records: those on the trace the Log SDK derives from
-   * that run id, read through the `trace_id` index rather than a scan.
+   * that run id, read through the `trace_id` index rather than a scan. Every
+   * response also carries `vinaya-log-last-seq`, the newest stored record's
+   * `seq` (`0` when none), whatever `after`, `limit` and `run` ask for.
    */
   private readOtlpRecords(url: URL): Response {
     const after = parseNonNegativeInteger(url.searchParams.get('after'), 0)
@@ -372,10 +374,14 @@ export class RepoLog extends DurableObject<Env> {
     const last = rows[rows.length - 1]
     const nextAfter = last === undefined ? after : Number(last.seq)
 
+    // The newest stored position, read as `MAX(rowid)` (`seq` is the rowid), one b-tree seek rather than a scan.
+    const newest = this.sql.exec<{ seq: number | null }>('SELECT MAX(rowid) AS seq FROM otlp_records').one()
+
     return new Response(body, {
       headers: {
         'content-type': 'application/x-ndjson',
-        'vinaya-log-next-after': String(nextAfter)
+        'vinaya-log-next-after': String(nextAfter),
+        'vinaya-log-last-seq': String(newest.seq === null ? 0 : Number(newest.seq))
       }
     })
   }
