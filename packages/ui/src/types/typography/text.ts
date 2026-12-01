@@ -9,7 +9,7 @@ export type TextAs = 'p' | 'span' | 'small' | 'strong' | 'em' | 'label' | 'div' 
 /**
  * Text size options.
  */
-export type TextSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl'
+export type TextSize = '2xs' | 'xs' | 'sm' | 'md' | 'lg' | 'xl'
 
 /**
  * Text weight options.

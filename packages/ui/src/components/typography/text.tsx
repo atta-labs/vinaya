@@ -4,6 +4,8 @@ import type { TextProps, TextSize, TextVariant } from '../../types'
 import { familyClasses, leadingClasses, toneClasses, trackingClasses, weightClasses } from './type-classes'
 
 const sizeClasses: Record<TextSize, string> = {
+  // the small print under a body line: a step under xs, in rem so it follows the root size
+  '2xs': 'text-[0.6875rem]',
   xs: 'text-xs',
   sm: 'text-sm',
   md: 'text-base',
