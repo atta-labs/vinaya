@@ -37,7 +37,7 @@ bunx wrangler secret put INGEST_TOKEN
 bunx wrangler secret put READ_TOKEN
 ```
 
-`INGEST_TOKEN` is write-only and accepted on the write routes alone — the events ingest, the replay of rejected lines, and the two OpenTelemetry ingest routes `otlp/v1/traces` and `otlp/v1/logs`; `READ_TOKEN` is read-only and accepted on the read routes alone — events, stats, rejected, live, and the OpenTelemetry records route `otlp/records`. Both are Worker secrets and never live in this repository. A live viewer carries the read token as a second subprotocol, because a browser cannot set a header on a WebSocket:
+`INGEST_TOKEN` is write-only and accepted on the write routes alone — the events ingest, the replay of rejected lines, and the two OpenTelemetry ingest routes `otlp/v1/traces` and `otlp/v1/logs`; `READ_TOKEN` is read-only and accepted on the read routes alone — events, stats, rejected, live, and the OpenTelemetry records route `otlp/records`, which answers every read with the header `vinaya-log-last-seq`, the `seq` of the newest stored record (`0` when none), so a reader can open at a recent stretch without paging from the start. Both are Worker secrets and never live in this repository. A live viewer carries the read token as a second subprotocol, because a browser cannot set a header on a WebSocket:
 
 ```
 GET /v1/repos/<owner>/<repo>/live?after=<seq>
