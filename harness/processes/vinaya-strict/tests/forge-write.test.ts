@@ -9,6 +9,7 @@ import type { BriefSection } from '../integration/config/compose'
 import { resetTrustAnchorConfigMemo } from '@harness/kernel/log/log-sink.js'
 import {
   ForgeArgError,
+  buildCollisionPeers,
   collectBodyCheckErrors,
   collectTaskIssueErrors,
   type TaskIssueValidationDeps,
@@ -1035,6 +1036,8 @@ describe('the pinned-file collision gate honours a sibling named by its task num
     readTitle
   })
 
+  const listTracked = () => execFileSync('git', ['ls-files'], { cwd, encoding: 'utf8' }).split('\n').filter(Boolean)
+
   const collisions = (errors: CheckError[]) => errors.filter((e) => e.message.includes('file collision'))
 
   it('on create, an edge naming the same-tranche sibling by task number exempts the pair; without the match it is refused', async () => {
@@ -1085,6 +1088,39 @@ describe('the pinned-file collision gate honours a sibling named by its task num
     const found = collisions(errors)
     expect(found).toHaveLength(1)
     expect(found[0]?.message).toContain('title could not be read')
+  })
+
+  it('buildCollisionPeers names an Issue peer and a pull-request peer by tranche and task number, only from a task-shaped title', () => {
+    const body = bodyWith('—')
+    const issues = [
+      { number: 900, body, labels: [{ name: 'vinaya/tranche:demo' }], title: '[demo] 1 — Fix(checks): first' },
+      { number: 901, body, labels: [{ name: 'vinaya/tranche:demo' }], title: 'not task shaped' },
+      { number: 902, body, labels: [{ name: 'vinaya/tranche:demo' }] },
+      { number: 903, body, labels: [], title: '[demo] 3 — Fix(checks): untranched' }
+    ]
+    const pulls = [
+      {
+        number: 950,
+        files: [{ path: FILES[0] as string }],
+        closingIssuesReferences: [{ number: 900 }],
+        headRefName: 'task/demo/1',
+        body: '',
+        author: null
+      }
+    ]
+    const tracked = listTracked()
+    const issueScope = buildCollisionPeers('issues-and-pull-requests', 999, issues, pulls, tracked, null)
+    const byRef = (ref: string) => issueScope.find((p) => p.ref === ref)
+    expect(byRef('900')).toMatchObject({ tranche: 'demo', taskId: '1' })
+    for (const ref of ['901', '902', '903']) {
+      expect(byRef(ref)?.tranche).toBeUndefined()
+      expect(byRef(ref)?.taskId).toBeUndefined()
+    }
+    expect(byRef('900')?.label).toBe('task Issue #900')
+    // At dispatch only pull requests are peers; they carry the closed Issue's names.
+    const dispatchScope = buildCollisionPeers('pull-requests', 999, issues, pulls, tracked, null)
+    expect(dispatchScope).toHaveLength(1)
+    expect(dispatchScope[0]).toMatchObject({ ref: '900', tranche: 'demo', taskId: '1' })
   })
 
   it('an edge written with the Issue number keeps exempting the pair', async () => {

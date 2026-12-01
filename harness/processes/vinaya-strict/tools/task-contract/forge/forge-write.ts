@@ -3276,15 +3276,17 @@ export async function collectTaskIssueErrors(
   // The subject's own task number comes from its title: the one it is written
   // with, else its live one. A failed read is remembered, never guessed.
   const subjectTranche = findTrancheSlug(labels) ?? undefined
+  // Read only when a collision check can follow: a body pinning no file never
+  // needs the subject's task number.
   let liveTitle: string | null = null
-  if (title === null && milestoneSource?.kind === 'edit') {
+  if (subjectFiles.length > 0 && title === null && milestoneSource?.kind === 'edit') {
     liveTitle = deps.readTitle
       ? deps.readTitle(milestoneSource.issueRef)
       : fetchForgeTitleBestEffort(milestoneSource.issueRef) || null
   }
   const knownTitle = title ?? liveTitle
   const subjectTaskId = subjectTranche !== undefined && knownTitle !== null ? taskNumberOfTitle(knownTitle) : undefined
-  const subjectTitleUnreadable = subjectTranche !== undefined && knownTitle === null
+  const subjectTitleUnreadable = subjectFiles.length > 0 && subjectTranche !== undefined && knownTitle === null
 
   let collisionPeers: CollisionPeers | null = null
   if (subjectFiles.length > 0) {
@@ -3348,7 +3350,12 @@ export async function collectTaskIssueErrors(
   // `--title`; the Issue's own live title fills the gap (used only on the
   // backlog path — a tranche-labeled render reads its title from the
   // tranche's own task list instead).
-  const effectiveTitle = title ?? liveTitle ?? ''
+  const effectiveTitle =
+    title ??
+    liveTitle ??
+    (subjectFiles.length === 0 && milestoneSource?.kind === 'edit'
+      ? fetchForgeTitleBestEffort(milestoneSource.issueRef)
+      : '')
   const rendered = await deps.computeRenderedBriefErrors({
     issueNumber,
     title: effectiveTitle,
