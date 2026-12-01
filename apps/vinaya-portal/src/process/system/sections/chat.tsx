@@ -28,7 +28,7 @@ export function ChatSection() {
       <Group name='Lines · every kind'>
         <Row label='terminal'>
           <LineTone.Provider value='exec'>
-            <div className='grid gap-1 rounded-md border border-border bg-muted/60 p-3'>
+            <div className='grid gap-1 rounded-md border border-border bg-muted p-3'>
               {kinds.map((l) => (
                 <TerminalLine key={l.text} line={l} />
               ))}
@@ -36,7 +36,7 @@ export function ChatSection() {
           </LineTone.Provider>
         </Row>
         <Row label='agent tui'>
-          <div className='grid gap-1 rounded-md border border-border bg-muted/60 py-2'>
+          <div className='grid gap-1 rounded-md border border-border bg-muted py-2'>
             {kinds.map((l) => (
               <TuiLine key={l.text} line={l} />
             ))}

@@ -19,7 +19,7 @@ export const hotFlow: Flow = foldArchive({
   path: ['upstream', 'hot', 'hotmode', 'gates', 'merge', 'archive', 'observed', 'improve'],
   steps: [
     {
-      // Hot issue has no Thinking: pairing is executing, so the top bar shows Executing and Improve only
+      // Hot issue has no Thinking: pairing is executing, so the walk shows Executing and Improve only
       kind: 'chat',
       stage: 'loop',
       eyebrow: 'Stage 1 · Pairing · hot',

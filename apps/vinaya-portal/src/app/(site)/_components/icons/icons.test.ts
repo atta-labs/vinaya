@@ -35,7 +35,7 @@ describe('custom icon rendering', () => {
   })
 
   it('renders the complete still drawings without animation transforms or dash hiding', () => {
-    expect(Object.keys(ELEMENT_ICONS)).toHaveLength(29)
+    expect(Object.keys(ELEMENT_ICONS)).toHaveLength(61)
     for (const key of Object.keys(ELEMENT_ICONS) as (keyof typeof ELEMENT_ICONS)[]) {
       const drawing = svg(key)
       expect(drawing.querySelector('[style]')).toBeNull()
@@ -110,6 +110,10 @@ describe('custom icon rendering', () => {
     expect(iconForName(' Tranche Archivist ')).toBe(ELEMENT_ICONS['tranche-archivist'])
     expect(iconForName('Using it')).toBe(ELEMENT_ICONS['using-it'])
     expect(iconForName('Start')).toBe(ELEMENT_ICONS['get-started'])
+    expect(iconForName('Findings')).toBe(ELEMENT_ICONS.findings)
+    expect(iconForName('Proposals')).toBe(ELEMENT_ICONS.proposals)
+    expect(iconForName('Learn')).toBe(ELEMENT_ICONS.findings)
+    expect(iconForName('Improve')).toBe(ELEMENT_ICONS.proposals)
     for (const name of ['Principal', 'Overview', 'Architect → Planner', 'Event contract', 'constructor', '']) {
       expect(iconForName(name)).toBeUndefined()
     }

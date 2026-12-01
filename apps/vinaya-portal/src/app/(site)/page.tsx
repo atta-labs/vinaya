@@ -1,7 +1,26 @@
-import { getPublishedReleaseMetrics } from '@/lib/published-release-metrics'
-import { LandingPage } from './_components/landing/LandingPage'
+import { SELF_PLAYING_TIMELINE } from './_components/hero-canvas/hero-timeline'
+import { ProductPortals } from './_components/hero-canvas/ProductPortals'
+import { SkyPage } from './_components/hero-canvas/SkyPage'
+import { VinayaHeroEmblem } from './_components/hero-canvas/VinayaHeroEmblem'
+import { VinayaSections } from './_components/hero-canvas/VinayaPresentation'
+import { ZeroLockInSection } from './_components/landing/ZeroLockInSection'
 
-export default async function HomePage() {
-  const releaseMetrics = await getPublishedReleaseMetrics()
-  return <LandingPage releaseMetrics={releaseMetrics} />
+/* The landing, as one scroll over one sky (SkyPage.tsx): the hero, one screen that plays on its own clock
+   (hero-timeline.ts), then the five sections of what Vinaya is, each one screen telling its part of the story
+   (VinayaSections in VinayaPresentation.tsx), then the product portals, then
+   Zero lock-in: the install command and the eject, side by side (ZeroLockInSection.tsx). */
+export default function HomePage() {
+  return (
+    <main>
+      <SkyPage>
+        <VinayaHeroEmblem portal timeline={SELF_PLAYING_TIMELINE} />
+        {/* the hero's scene stays pinned for the last 70dvh of its track: the sections come up over it */}
+        <div className='relative -mt-[70dvh]'>
+          <VinayaSections sky />
+        </div>
+        <ProductPortals sky />
+      </SkyPage>
+      <ZeroLockInSection />
+    </main>
+  )
 }

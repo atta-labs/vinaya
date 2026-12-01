@@ -26,8 +26,7 @@ const REVALIDATE_SECONDS = 60
  * outcome without touching the package.
  *
  * Exported unwrapped so tests can call it directly without a Next.js request
- * scope, which `unstable_cache`/`cache()` require — same shape as
- * `fetchPublishedReleaseMetrics` in `./published-release-metrics.ts`.
+ * scope, which `unstable_cache`/`cache()` require.
  */
 async function fetchPortalCms(): Promise<ProductCms> {
   const cms = await getProductCms('vinayaPortal')

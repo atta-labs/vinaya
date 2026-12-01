@@ -79,7 +79,7 @@ Revision 2, 2026-10-17. Revision 1 reviewed against Linear; every review point i
 | Reference | Vinaya keys | `/vinaya-keys` | reader page: the Vinaya keys of the config file |
 | Reference | Glossary | `/glossary` | reader page: Intent, Run, Surface, tranche, ruling, frozen brief, the nine derived statuses, and the rest |
 
-"Working with it" is replaced by the four guides, one per way work enters (Linear 1.2 §11: a Goal, a tranche, one Issue; plus hot). Each guide links its `/vinaya-process/demo` flow.
+"Working with it" is replaced by the four guides, one per way work enters (Linear 1.2 §11: a Goal, a tranche, one Issue; plus hot).
 
 ## Cross-links
 
@@ -116,7 +116,7 @@ Known today: Self-improvement `Planned`; Execution Planner section `Planned`; `v
 ## For agents
 
 - `/llms.txt`: the docs tree with one line per page, generated from the nav.
-- Copy page (exists) and ⌘K search (exists).
+- Copy page (exists).
 
 ## Decisions
 
@@ -125,7 +125,7 @@ Known today: Self-improvement `Planned`; Execution Planner section `Planned`; `v
 | Name of 1.1.3 | **Dev Process** everywhere. Needs Linear's own document title and Features table to change from "Development Process" in the same pass. |
 | Self-improvement page | Add now, `Planned` |
 | Overview pages | 1.2 is the process Overview; 1.1 is the Features Overview; 1 is the `/docs` landing |
-| Gates | Process tab only; `/docs/harness/gates` redirects to `/docs/process/gates` |
+| Gates | Process tab only, at `/docs/process/gates` |
 | Event reference | Stays a document on 1.2, shown as the Events reference page |
 | Reader pages | Never Linear initiatives |
 

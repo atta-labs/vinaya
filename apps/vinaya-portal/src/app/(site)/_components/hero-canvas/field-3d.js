@@ -121,7 +121,9 @@ export function buildField(THREE_ = THREE, opts = {}) {
       uTime: { value: 0 },
       uFlicker: { value: 0 },
       uTime2: { value: 0 },
-      uCrest: { value: opts.crestAmount ?? 0.35 }
+      uCrest: { value: opts.crestAmount ?? 0.35 },
+      /* the portal test's soft horizon: lines fade as the sheet is seen edge-on (0 leaves them as they are) */
+      uGraze: { value: opts.horizonFade ?? 0 }
     },
     defines: { LINE_DEPTH_PULL: '0.002' },
     vertexShader: `
@@ -133,6 +135,7 @@ export function buildField(THREE_ = THREE, opts = {}) {
       varying float vDepth;
       varying vec2 vXZ;
       varying float vHash;
+      varying float vEdgeOn;
       uniform vec3 uCursor; uniform float uLitR;
       void main() {
         vA = aAlpha;
@@ -143,6 +146,8 @@ export function buildField(THREE_ = THREE, opts = {}) {
         vLit = 1.0 - smoothstep(0.0, uLitR, d);
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
         vDepth = -mv.z;                 // distance from the EYE, not from the origin
+        vec3 wp = (modelMatrix * vec4(position, 1.0)).xyz;
+        vEdgeOn = abs(normalize(cameraPosition - wp).y);
         gl_Position = projectionMatrix * mv;
         /* The lines lie exactly ON the opaque sheet (same vertices), so line and sheet have
            the same depth, and which one wins is down to each GPU's rounding: a line
@@ -159,7 +164,8 @@ export function buildField(THREE_ = THREE, opts = {}) {
       }`,
     fragmentShader: `
       uniform vec3 uColor; uniform float uOpacity; uniform float uLitAmt; uniform vec2 uFade;
-      uniform float uTime; uniform float uFlicker; uniform float uCrest;
+      uniform float uTime; uniform float uFlicker; uniform float uCrest; uniform float uGraze;
+      varying float vEdgeOn;
       varying float vCrest;
       varying float vA;
       varying float vLit;
@@ -172,6 +178,9 @@ export function buildField(THREE_ = THREE, opts = {}) {
            "curved horizon". A constant-depth boundary is a straight line across the
            frame, which is what a real ground plane looks like. */
         float far = 1.0 - smoothstep(uFade.x, uFade.y, vDepth);
+        /* where the sheet is seen nearly edge-on its lines crowd into a bright band at the horizon: there they
+           thin away instead, so the horizon is a soft fade */
+        far *= mix(1.0, smoothstep(0.015, 0.22, vEdgeOn), uGraze);
         /* (1) vacuum flicker: each node brightens briefly on its own random phase */
         float flick = pow(max(0.0, sin(6.2831853 * (uTime * 0.22 + vHash))), 46.0) * uFlicker;
         /* the shock wave: its crest lights the lines it passes, and only those */

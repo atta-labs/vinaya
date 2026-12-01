@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { cn } from '../../lib/utils'
 import type { HeadingLevel, HeadingProps, HeadingSize, HeadingVariant } from '../../types/typography/heading'
-import { familyClasses, leadingClasses, toneClasses, weightClasses } from './type-classes'
+import { familyClasses, leadingClasses, toneClasses, trackingClasses, weightClasses } from './type-classes'
 
 const defaultSizeByLevel: Record<HeadingLevel, string> = {
   1: 'text-4xl',
@@ -32,7 +32,23 @@ const variantClasses: Record<HeadingVariant, string> = {
 }
 
 const Heading = React.forwardRef<HTMLHeadingElement, HeadingProps>(
-  ({ level = 2, variant, size, weight = 'bold', family, tone, leading, className, children, ...props }, ref) => {
+  (
+    {
+      level = 2,
+      variant,
+      size,
+      weight = 'bold',
+      family,
+      tone,
+      leading,
+      tracking = 'tight',
+      caps,
+      className,
+      children,
+      ...props
+    },
+    ref
+  ) => {
     const Tag = `h${level}` as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'
     const sizeClass = size ? sizeClasses[size] : variant ? undefined : defaultSizeByLevel[level]
 
@@ -42,7 +58,8 @@ const Heading = React.forwardRef<HTMLHeadingElement, HeadingProps>(
         className={cn(
           sizeClass,
           weightClasses[weight],
-          'tracking-tight',
+          trackingClasses[tracking],
+          caps && 'uppercase',
           variant && variantClasses[variant],
           family && familyClasses[family],
           tone && toneClasses[tone],

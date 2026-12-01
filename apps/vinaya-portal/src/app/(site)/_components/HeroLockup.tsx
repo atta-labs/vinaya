@@ -72,8 +72,12 @@ function Letters({ text, delayStep }: { text: string; delayStep: number }) {
  *   bare-phase gap is animated continuously by the loop (`desc.style.marginTop`, see
  *   `FLIP.BARE_GAP_MAX`) rather than through a second CSS value.
  *
+ * Docked, the bar shows the mark alone: the "Development / Intelligence" words live in the footer only, so the two
+ * ref'd nodes hold just the bare hero's text and take no width in the bar. What follows describes the two-text
+ * arrangement the nodes were built for; the bare pair still works exactly as it says.
+ *
  * The docked topbar and the bare hero show different text on the same two ref'd nodes —
- * "Vinaya" / "Development harness" while bare, "DEVELOPMENT" / "HARNESS" while docked (a
+ * "Vinaya" / "Development harness" while bare, "DEVELOPMENT" / "INTELLIGENCE" while docked (a
  * topbar-only wordmark change). Each ref'd node wraps TWO content spans, CSS-grid-stacked
  * into the same cell (`grid` on the wrapper, `col-start-1 row-start-1` on both) rather than
  * toggled via `hidden`/`block`: a display swap can't transition, so the texts would pop
@@ -154,9 +158,6 @@ export function HeroLockup({
           >
             <Letters text='Vinaya' delayStep={40} />
           </span>
-          <span className='col-start-1 row-start-1 whitespace-nowrap font-mono text-sm font-medium uppercase tracking-widest text-muted-foreground opacity-100 transition-opacity duration-500 ease-out max-[360px]:text-xs max-[360px]:tracking-widest [[data-bare=true]_&]:w-0 [[data-bare=true]_&]:opacity-0'>
-            <Letters text='DEVELOPMENT' delayStep={40} />
-          </span>
         </span>
         <span ref={(el) => setNode('desc', el)} className='origin-left grid'>
           <span
@@ -164,9 +165,6 @@ export function HeroLockup({
             className='col-start-1 row-start-1 w-0 origin-left whitespace-nowrap font-mono text-sm font-normal tracking-normal text-muted-foreground opacity-0 transition-opacity duration-500 ease-out [[data-bare=true]_&]:opacity-100'
           >
             <Letters text='Development harness' delayStep={25} />
-          </span>
-          <span className='col-start-1 row-start-1 whitespace-nowrap font-mono text-sm font-medium uppercase tracking-widest text-muted-foreground opacity-100 transition-opacity duration-500 ease-out max-[360px]:text-xs max-[360px]:tracking-widest [[data-bare=true]_&]:w-0 [[data-bare=true]_&]:opacity-0'>
-            <Letters text='HARNESS' delayStep={25} />
           </span>
         </span>
       </span>

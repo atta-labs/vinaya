@@ -10,8 +10,9 @@ import { Button, Dialog, DialogContent, DialogTitle } from '@vinaya/ui'
 // nothing to pick. A guide shows its own flow's part only; the whole-process view draws every flow at once. Both
 // are the design system's diagrams (`process/diagram/ProcessFlows`).
 
-/** A diagram full screen, read-only, closed with Esc or its close button. */
-function FullScreen({
+/** A diagram in a centred modal, read-only: as wide as the diagram reads well, its body scrolling under a fixed
+    header, closed with Esc, a click outside or the X in its corner. */
+function DiagramModal({
   open,
   onOpenChange,
   title,
@@ -24,17 +25,17 @@ function FullScreen({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='block h-dvh w-screen max-w-none gap-0 overflow-y-auto p-0 sm:max-w-none'>
-        <div className='sticky top-0 z-10 flex min-h-14 items-center border-b border-border/50 bg-background py-3 pr-16 pl-5'>
+      <DialogContent className='max-h-[88dvh] w-[calc(100vw-2rem)] max-w-4xl gap-0 overflow-hidden p-0'>
+        <div className='flex min-h-14 shrink-0 items-center border-b border-border py-3 pr-14 pl-5'>
           <DialogTitle className='font-mono text-sm font-normal uppercase tracking-widest'>{title}</DialogTitle>
         </div>
-        {children}
+        <div className='min-h-0 flex-1 overflow-y-auto p-5'>{children}</div>
       </DialogContent>
     </Dialog>
   )
 }
 
-/** A guide's own flow, drawn in the page, with a button to see it full screen. */
+/** A guide's own flow, drawn in the page, with a button to open it larger in a modal. */
 export function FlowDiagram({ flow }: { flow: FlowKey }) {
   const [open, setOpen] = useState(false)
   const title = `${FLOW_NAMES[flow]} · the flow`
@@ -44,18 +45,18 @@ export function FlowDiagram({ flow }: { flow: FlowKey }) {
         <span className='font-mono text-sm uppercase tracking-widest text-muted-foreground'>{title}</span>
         <Button type='button' variant='outline' size='sm' hoverScale={1} tapScale={1} onClick={() => setOpen(true)}>
           <Maximize2 aria-hidden />
-          Full screen
+          Expand
         </Button>
       </figcaption>
       <FlowOnlyDiagram flow={flow} scale={1.1} />
-      <FullScreen open={open} onOpenChange={setOpen} title={title}>
+      <DiagramModal open={open} onOpenChange={setOpen} title={title}>
         <FlowOnlyDiagram flow={flow} />
-      </FullScreen>
+      </DiagramModal>
     </figure>
   )
 }
 
-/** The whole process, every flow drawn, opened full screen from the end of a guide. */
+/** The whole process, every flow drawn, opened in a modal from the end of a guide. */
 export function WholeDiagramButton() {
   const [open, setOpen] = useState(false)
   return (
@@ -71,9 +72,9 @@ export function WholeDiagramButton() {
         <Network aria-hidden />
         See whole flow diagram
       </Button>
-      <FullScreen open={open} onOpenChange={setOpen} title='The Vinaya process · every flow'>
+      <DiagramModal open={open} onOpenChange={setOpen} title='The Vinaya process · every flow'>
         <WholeProcessDiagram />
-      </FullScreen>
+      </DiagramModal>
     </>
   )
 }

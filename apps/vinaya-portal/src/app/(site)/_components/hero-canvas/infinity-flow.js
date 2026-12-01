@@ -1,4 +1,4 @@
-import { smoothstep } from '@vinaya/ui'
+import { smoothstep, tokenHex } from '@vinaya/ui'
 
 /* The infinity: a subtle current that leaves main with the shock wave, runs up the north-east
    column and traces a figure-eight around the harness. Outside the harness it is a few hairline
@@ -56,11 +56,11 @@ const columnOf = (deg) => {
   return -1
 }
 
-export function buildInfinityFlow(THREE, { dims, seatY, dishDepth, dishR, colors, fabric }) {
+export function buildInfinityFlow(THREE, { dims, seatY, dishDepth, dishR, colors, fabric, pace = 1 }) {
   const { rOut, rIn, k, gripR } = dims
-  // packets run at FLOW_U along the lead strand's own length
+  // packets run at FLOW_U along the lead strand's own length, times `pace` (the portal test runs a little slower)
   const loopLen = sampleStrand(STRANDS[0], rOut).at(-1).len
-  const SPEED = FLOW_U / loopLen // loops per second
+  const SPEED = (FLOW_U * pace) / loopLen // loops per second
   const group = new THREE.Group()
   group.name = 'infinity-flow'
 
@@ -81,9 +81,154 @@ export function buildInfinityFlow(THREE, { dims, seatY, dishDepth, dishR, colors
     uC2: { value: new THREE.Vector3() },
     uC3: { value: new THREE.Vector3() }
   }
+  /* The bolts the current passes through: each strand is cut where it meets a bolt head's hex and plugs into a socket
+     there (below). Same plan mapping as the strands: (cos, −sin). */
+  const BOLT_A = 20 * k * Math.cos(Math.PI / 6) + 0.002 // the bolt head's apothem (harness-model.js: hex r 20k)
+  const bolts = COLUMN_DEG.map(
+    (deg) =>
+      new THREE.Vector2(Math.cos((deg * Math.PI) / 180) * dims.rMid, -Math.sin((deg * Math.PI) / 180) * dims.rMid)
+  )
+  /* signed distance (plan) from a point to the nearest bolt head's hex: negative inside. The hex's flat faces sit at
+     its radial direction and every 60° from it. */
+  const boltDist = (x, z) => {
+    let best = Number.POSITIVE_INFINITY
+    for (const b of bolts) {
+      const dx = x - b.x
+      const dz = z - b.y
+      const a = Math.atan2(dz, dx) - Math.atan2(b.y, b.x)
+      const m = ((((a + Math.PI / 6) % (Math.PI / 3)) + Math.PI / 3) % (Math.PI / 3)) - Math.PI / 6
+      best = Math.min(best, Math.hypot(dx, dz) - BOLT_A / Math.cos(m))
+    }
+    return best
+  }
+  shared.uBolt = { value: bolts }
+  shared.uBoltA = { value: BOLT_A }
+  /* the heads' height, world: they stand on the harness's ring plane (seatY), 12k tall (harness-model.js) */
+  shared.uBoltY = { value: new THREE.Vector2(seatY, seatY + 13 * k) }
+
+  /* ── where the current goes into the harness. Each bolt takes it through the outer face of its head, the one looking
+     straight out along its column: three sockets sit centred on that face, side by side at its mid-height, one per
+     strand, in the order the strands arrive so none crosses another. The last stretch of each strand eases off its own
+     path into its socket along one smooth curve, rising to the socket's height. ── */
+  const strandPts = STRANDS.map((cfg) => sampleStrand(cfg, rOut))
+  const FACE_Y = seatY + 6 * k // the head's mid-height (12k tall, standing on the ring plane)
+  const SOCKET_GAP = 4.2 * k
+  const BLEND = 1.1 // how far back along its path a strand starts easing toward its socket
+  const nearestBolt = (x, z) => {
+    let best = 0
+    for (let b = 1; b < bolts.length; b++) {
+      if (Math.hypot(x - bolts[b].x, z - bolts[b].y) < Math.hypot(x - bolts[best].x, z - bolts[best].y)) best = b
+    }
+    return best
+  }
+  /* a strand's outer crossings of the bolt heads: the last point outside, which way is outward along the strand, the
+     bolt, and the crossing point */
+  const outerCrossings = (pts) => {
+    const out = []
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p = pts[i]
+      const q = pts[i + 1]
+      const dp = boltDist(p.x, p.z)
+      const dq = boltDist(q.x, q.z)
+      if (dp < 0 === dq < 0) continue
+      if (Math.hypot(p.x, p.z) < dims.rMid) continue // the inner crossing is under the column
+      const f = dp / (dp - dq)
+      const x = p.x + (q.x - p.x) * f
+      const z = p.z + (q.z - p.z) * f
+      out.push({
+        i: dp >= 0 ? i : i + 1,
+        inner: dp >= 0 ? i + 1 : i,
+        back: dp >= 0 ? -1 : 1,
+        b: nearestBolt(x, z),
+        x,
+        z,
+        u: p.u + (q.u - p.u) * f
+      })
+    }
+    return out
+  }
+  const crossings = strandPts.map(outerCrossings)
+  /* each bolt's entry face: its outer face, the one looking straight out along its column, away from main */
+  const faceOf = bolts.map((bolt) => {
+    const na = Math.atan2(bolt.y, bolt.x)
+    return { nx: Math.cos(na), nz: Math.sin(na) }
+  })
+  const socketPlan = []
+  bolts.forEach((bolt, b) => {
+    const { nx, nz } = faceOf[b]
+    const arriving = crossings
+      .map((list, si) => ({ si, c: list.find((cr) => cr.b === b) }))
+      .filter((e) => e.c)
+      .sort(
+        (e1, e2) =>
+          (e1.c.x - bolt.x) * -nz + (e1.c.z - bolt.y) * nx - ((e2.c.x - bolt.x) * -nz + (e2.c.z - bolt.y) * nx)
+      )
+    arriving.forEach((e, slot) => {
+      const off = (slot - (arriving.length - 1) / 2) * SOCKET_GAP
+      const tx = bolt.x + nx * BOLT_A - nz * off
+      const tz = bolt.y + nz * BOLT_A + nx * off
+      socketPlan.push({ si: e.si, b, u: e.c.u, x: tx, z: tz, nx, nz })
+      /* The strand's end: one smooth curve from a point BLEND back along its own path to the socket. It leaves that
+         point in the loop's own direction and arrives at the socket halfway between the loop's direction and square to
+         the face, so the loop never kinks on its way in. */
+      const pts = strandPts[e.si]
+      const N = pts.length - 1 // the loop is closed: pts[N] repeats pts[0]
+      const run = [] // indices from the crossing outward, with their arclength from it
+      let idx = e.c.i
+      let px = e.c.x
+      let pz = e.c.z
+      let walked = 0
+      for (let guard = 0; guard < 600 && walked < BLEND; guard++) {
+        const p = pts[idx]
+        walked += Math.hypot(p.x - px, p.z - pz)
+        px = p.x
+        pz = p.z
+        run.push({ idx, s: walked })
+        idx = (idx + e.c.back + N) % N
+      }
+      const start = pts[run[run.length - 1].idx]
+      const before = pts[(run[run.length - 1].idx + e.c.back + N) % N]
+      const total = walked
+      /* the loop's direction at the start of the curve and where it meets the bolt, both heading in */
+      let sdx = start.x - before.x
+      let sdz = start.z - before.z
+      const sl = Math.hypot(sdx, sdz) || 1
+      sdx /= sl
+      sdz /= sl
+      let edx = pts[e.c.inner].x - pts[e.c.i].x
+      let edz = pts[e.c.inner].z - pts[e.c.i].z
+      const el = Math.hypot(edx, edz) || 1
+      edx = edx / el - nx
+      edz = edz / el - nz
+      const ee = Math.hypot(edx, edz) || 1
+      edx /= ee
+      edz /= ee
+      const x0 = start.x
+      const z0 = start.z
+      const y0 = heightAt(start.r)
+      for (const { idx: j, s } of run) {
+        const t = 1 - s / total // 0 at the curve's start, 1 at the socket
+        const h00 = 2 * t ** 3 - 3 * t ** 2 + 1
+        const h10 = t ** 3 - 2 * t ** 2 + t
+        const h01 = -2 * t ** 3 + 3 * t ** 2
+        const h11 = t ** 3 - t ** 2
+        const p = pts[j]
+        p.x = h00 * x0 + h10 * sdx * total + h01 * tx + h11 * edx * total * 0.6
+        p.z = h00 * z0 + h10 * sdz * total + h01 * tz + h11 * edz * total * 0.6
+        p.y = y0 + (FACE_Y - y0) * smoothstep(0, 1, t)
+        p.r = Math.hypot(p.x, p.z)
+      }
+      const inner = pts[e.c.inner]
+      inner.x = tx + edx * 0.03
+      inner.z = tz + edz * 0.03
+      inner.y = FACE_Y
+      inner.r = Math.hypot(inner.x, inner.z)
+      Object.assign(pts[N], { x: pts[0].x, z: pts[0].z, y: pts[0].y, r: pts[0].r })
+    })
+  })
 
   const strands = STRANDS.map((cfg, si) => {
-    const pts = sampleStrand(cfg, rOut)
+    const pts = strandPts[si]
     const n = pts.length
     const pos = new Float32Array(n * 2 * 3)
     const next = new Float32Array(n * 2 * 3)
@@ -95,8 +240,8 @@ export function buildInfinityFlow(THREE, { dims, seatY, dishDepth, dishR, colors
       const q = pts[i === n - 1 ? 1 : i + 1]
       for (let j = 0; j < 2; j++) {
         const o = i * 2 + j
-        pos.set([p.x, heightAt(p.r), p.z], o * 3)
-        next.set([q.x, heightAt(q.r), q.z], o * 3)
+        pos.set([p.x, p.y ?? heightAt(p.r), p.z], o * 3)
+        next.set([q.x, q.y ?? heightAt(q.r), q.z], o * 3)
         side[o] = j ? 1 : -1
         uu[o] = p.u
         rr[o] = p.r
@@ -130,7 +275,7 @@ export function buildInfinityFlow(THREE, { dims, seatY, dishDepth, dishR, colors
       vertexShader: `
         uniform vec2 uRes; uniform float uWidth; uniform float uPr;
         attribute vec3 nextPos; attribute float side; attribute float u; attribute float rad;
-        varying float vU; varying float vR; varying float vSide;
+        varying float vU; varying float vR; varying float vSide; varying vec2 vXZ; varying vec3 vW;
         void main() {
           vec4 c = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
           vec4 n = projectionMatrix * modelViewMatrix * vec4(nextPos, 1.0);
@@ -142,13 +287,47 @@ export function buildInfinityFlow(THREE, { dims, seatY, dishDepth, dishR, colors
           // half-width in device px, plus a px of falloff on each side
           c.xy += nrm * side * (uWidth * 0.5 + 1.0) * uPr * 2.0 / uRes * c.w;
           gl_Position = c;
-          vU = u; vR = rad; vSide = side;
+          vU = u; vR = rad; vSide = side; vXZ = position.xz; vW = position;
         }`,
       fragmentShader: `
         uniform float uTime; uniform float uHead; uniform float uBorn; uniform float uPhase;
         uniform float uAlpha; uniform float uExit; uniform float uROut;
         uniform vec3 uC1; uniform vec3 uC2; uniform vec3 uC3;
-        varying float vU; varying float vR; varying float vSide;
+        uniform vec2 uBolt[4]; uniform float uBoltA; uniform vec2 uBoltY;
+        varying float vU; varying float vR; varying float vSide; varying vec2 vXZ; varying vec3 vW;
+        /* The strands ignore depth (a wave crest must never cut the light), so a bolt head standing between the
+           camera and a strand hides it here: the sight line is tested against each head as an upright cylinder of
+           the hex's inner radius. */
+        bool behindBolt(vec3 p) {
+          vec3 o = cameraPosition;
+          vec3 d = p - o;
+          for (int i = 0; i < 4; i++) {
+            vec2 oc = o.xz - uBolt[i];
+            float a = dot(d.xz, d.xz);
+            float b = 2.0 * dot(oc, d.xz);
+            float c = dot(oc, oc) - uBoltA * uBoltA;
+            float disc = b * b - 4.0 * a * c;
+            if (disc < 0.0) continue;
+            float sq = sqrt(disc);
+            float ta = max((-b - sq) / (2.0 * a), 0.0);
+            float tb = min((-b + sq) / (2.0 * a), 0.995);
+            if (ta >= tb) continue;
+            float ya = o.y + d.y * ta;
+            float yb = o.y + d.y * tb;
+            if (max(ya, yb) >= uBoltY.x && min(ya, yb) <= uBoltY.y) return true;
+          }
+          return false;
+        }
+        float boltDist(vec2 p) {
+          float best = 1.0;
+          for (int i = 0; i < 4; i++) {
+            vec2 d = p - uBolt[i];
+            float a = atan(d.y, d.x) - atan(uBolt[i].y, uBolt[i].x);
+            float m = mod(a + 0.5235988, 1.0471976) - 0.5235988;
+            best = min(best, length(d) - uBoltA / cos(m));
+          }
+          return best;
+        }
         vec3 ramp(float x) {
           float s = fract(x) * 3.0;
           if (s < 1.0) return mix(uC1, uC2, s);
@@ -156,8 +335,11 @@ export function buildInfinityFlow(THREE, { dims, seatY, dishDepth, dishR, colors
           return mix(uC3, uC1, s - 2.0);
         }
         void main() {
-          float edge = clamp((vR - uROut * 1.02) / (uROut * 0.2), 0.0, 1.0);
-          if (edge <= 0.0) discard; // never drawn inside the ring: the columns carry it there
+          if (vR < uROut * 0.9) discard; // never drawn inside the ring: the columns carry it there
+          float hb = boltDist(vXZ);
+          if (hb < 0.0) discard; // it goes into the bolt, through a socket on its face
+          if (behindBolt(vW)) discard;
+          float edge = smoothstep(0.0, 0.006, hb);
           float rel = fract(vU - uExit);
           float I = 0.12;
           if (uBorn < 0.5) {
@@ -189,7 +371,7 @@ export function buildInfinityFlow(THREE, { dims, seatY, dishDepth, dishR, colors
       lut[b] = i
     }
     /* rest heights, kept so riding the fabric can only ever lift a strand above them */
-    const restY = Float32Array.from(pts, (p) => heightAt(p.r))
+    const restY = Float32Array.from(pts, (p) => p.y ?? heightAt(p.r))
     const rideY = new Float32Array(n)
     const rideX = new Float32Array(n)
     const rideZ = new Float32Array(n)
@@ -197,6 +379,80 @@ export function buildInfinityFlow(THREE, { dims, seatY, dishDepth, dishR, colors
   })
 
   const lead = strands[0]
+
+  /* ── the sockets (socketPlan, above): a small hex socket, an ink rim round a core that glows in the current's own
+     colours, so the current visibly goes into the harness ── */
+  const SOCKET_R = 1.5 * k
+  const hexRing = (r) => {
+    const out = []
+    for (let i = 0; i <= 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + Math.PI / 6
+      out.push(new THREE.Vector3(Math.cos(a) * r, Math.sin(a) * r, 0))
+    }
+    return out
+  }
+  const socketGeo = new THREE.CircleGeometry(SOCKET_R, 6)
+  const rimGeo = new THREE.BufferGeometry().setFromPoints(hexRing(SOCKET_R * 1.5))
+  const rimMat = new THREE.LineBasicMaterial({ name: 'socket-rim' })
+  const sockets = []
+  for (const plan of socketPlan) {
+    const st = strands[plan.si]
+    const si = plan.si
+    const { u, nx, nz } = plan
+    const sx = plan.x + nx * 0.002
+    const sz = plan.z + nz * 0.002
+    const y = FACE_Y
+    {
+      const mat = new THREE.ShaderMaterial({
+        name: `socket-${si}`,
+        transparent: true,
+        depthWrite: false,
+        uniforms: {
+          uTime: shared.uTime,
+          uHead: shared.uHead,
+          uBorn: shared.uBorn,
+          uC1: shared.uC1,
+          uC2: shared.uC2,
+          uC3: shared.uC3,
+          uU: { value: u },
+          uPhase: { value: st.cfg.phase },
+          uExit: { value: st.exit }
+        },
+        vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: `
+          uniform vec3 uC1; uniform vec3 uC2; uniform vec3 uC3;
+          uniform float uTime; uniform float uHead; uniform float uBorn; uniform float uU; uniform float uPhase;
+          uniform float uExit;
+          vec3 ramp(float x) {
+            float s = fract(x) * 3.0;
+            if (s < 1.0) return mix(uC1, uC2, s);
+            if (s < 2.0) return mix(uC2, uC3, s - 1.0);
+            return mix(uC3, uC1, s - 2.0);
+          }
+          void main() {
+            if (uBorn < 0.5 && fract(uU - uExit) > uHead) discard; // dark until the current reaches it
+            float I = 0.55;
+            for (int k = 0; k < ${PACKETS}; k++) {
+              float f = 1.0 - fract(uU - uTime * ${SPEED.toFixed(4)} - uPhase - float(k) / ${PACKETS}.0);
+              if (f < 0.24) { float q = 1.0 - f / 0.24; I += q * q * q * 1.1; }
+            }
+            gl_FragColor = vec4(ramp(uU + uTime * 0.03), min(1.0, I));
+          }`
+      })
+      const core = new THREE.Mesh(socketGeo, mat)
+      const rim = new THREE.LineLoop(rimGeo, rimMat)
+      const socket = new THREE.Group()
+      socket.name = `socket-${si}`
+      socket.add(core, rim)
+      socket.position.set(sx, y, sz)
+      socket.lookAt(sx + nx, y, sz + nz)
+      socket.renderOrder = 8
+      core.renderOrder = 8
+      rim.renderOrder = 8
+      group.add(socket)
+      sockets.push(socket)
+    }
+  }
   /* Inside the ring the infinity is carried by the columns: on each shaft's top face, the
      same three hairlines as outside, close together, running the same flow — each column
      point takes the loop position (u) the infinity has where it passes that column, so the
@@ -299,6 +555,7 @@ export function buildInfinityFlow(THREE, { dims, seatY, dishDepth, dishR, colors
   })
 
   function retheme(next) {
+    rimMat.color.setHex(tokenHex('--primary'), THREE.SRGBColorSpace) // the harness's own ink
     const [c1, c2, c3] = [next.warning, next.destructive, next.success].map((h) => hexRGB(toHex(h)))
     shared.uC1.value.set(...c1)
     shared.uC2.value.set(...c2)
@@ -350,14 +607,15 @@ export function buildInfinityFlow(THREE, { dims, seatY, dishDepth, dishR, colors
   }
 
   /* t: scene seconds; start: when the current is released (null = not yet); settled: show the
-     current already round the whole loop (reduced motion) */
-  function update(t, start, settled = false) {
+     current already round the whole loop (reduced motion); rush: how many times faster than its own pace the current
+     first runs out round the loop (the packets that follow keep their pace) */
+  function update(t, start, settled = false, rush = 1) {
     if (start == null || t < start) {
       group.visible = false
       return
     }
     group.visible = true
-    const d = settled ? Number.POSITIVE_INFINITY : (t - start) * FLOW_U
+    const d = settled ? Number.POSITIVE_INFINITY : (t - start) * FLOW_U * rush
     const fill = Math.min(1, d / ne.len)
     const head = Math.max(0, (d - ne.len - underBolt) / loopLen)
     const born = head >= 1
@@ -378,5 +636,68 @@ export function buildInfinityFlow(THREE, { dims, seatY, dishDepth, dishR, colors
     shared.uPr.value = pr
   }
 
-  return { group, update, retheme, setResolution }
+  /* The bolts' slots carry the current too: each becomes a channel in the loop's colours that keeps a quiet glow and
+     flares, flickering, while a packet of the current passes its bolt, then settles again, in step with the strands
+     and sockets. A slot stays dark until the current first reaches its bolt, as its sockets do. */
+  const leadAt = (b) => socketPlan.find((p) => p.si === 0 && p.b === b)
+  const world = new THREE.Vector3()
+  function electrify(meshes) {
+    meshes.forEach((mesh, i) => {
+      mesh.geometry.computeBoundingBox()
+      const box = mesh.geometry.boundingBox
+      mesh.updateWorldMatrix(true, false)
+      mesh.getWorldPosition(world)
+      const at = leadAt(nearestBolt(world.x, world.z))
+      mesh.material = new THREE.ShaderMaterial({
+        name: 'slot-current',
+        transparent: true,
+        depthWrite: false,
+        uniforms: {
+          uTime: shared.uTime,
+          uHead: shared.uHead,
+          uBorn: shared.uBorn,
+          uC1: shared.uC1,
+          uC2: shared.uC2,
+          uC3: shared.uC3,
+          uSeed: { value: i * 0.37 },
+          uU: { value: at ? at.u : 0 },
+          uExit: { value: lead.exit },
+          uMin: { value: box.min.x },
+          uLen: { value: box.max.x - box.min.x }
+        },
+        vertexShader:
+          'varying vec3 vP; void main() { vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: `
+          uniform vec3 uC1; uniform vec3 uC2; uniform vec3 uC3;
+          uniform float uTime; uniform float uHead; uniform float uBorn; uniform float uSeed;
+          uniform float uU; uniform float uExit; uniform float uMin; uniform float uLen;
+          varying vec3 vP;
+          vec3 ramp(float x) {
+            float s = fract(x) * 3.0;
+            if (s < 1.0) return mix(uC1, uC2, s);
+            if (s < 2.0) return mix(uC2, uC3, s - 1.0);
+            return mix(uC3, uC1, s - 2.0);
+          }
+          float hash(float n) { return fract(sin(n) * 43758.5453); }
+          void main() {
+            if (uBorn < 0.5 && fract(uU - uExit) > uHead) discard; // dark until the current first reaches this bolt
+            float x = (vP.x - uMin) / uLen;
+            // the current's own packets, as they pass this bolt (the strands' and sockets' formula), a little later
+            // across the slot so the flare travels through it with the flow
+            float u = uU + (x - 0.5) * 0.012;
+            float P = 0.0;
+            for (int k = 0; k < ${PACKETS}; k++) {
+              float f = 1.0 - fract(u - uTime * ${SPEED.toFixed(4)} - float(k) / ${PACKETS}.0);
+              if (f < 0.24) { float q = 1.0 - f / 0.24; P += q * q * q; }
+            }
+            // while a packet is in it the channel flickers, cut into short pieces switching many times a second
+            float flick = step(0.35, hash(floor(x * 26.0) * 1.7 + floor(uTime * 16.0) * 3.1 + uSeed * 11.0));
+            float I = 0.1 + P * (0.55 + 0.6 * flick);
+            gl_FragColor = vec4(ramp(x * 0.35 + uTime * 0.03 + uSeed), clamp(I, 0.0, 1.0));
+          }`
+      })
+    })
+  }
+
+  return { group, update, retheme, setResolution, electrify }
 }

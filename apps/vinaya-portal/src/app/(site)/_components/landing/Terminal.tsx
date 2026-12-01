@@ -77,7 +77,8 @@ export function Terminal({
       <div
         data-terminal-body
         className={cn(
-          'box-content flex flex-col overflow-hidden px-[0.9rem] py-[0.6rem]',
+          // every line takes exactly one row, so `rows` lines fill the box to its bottom edge
+          'box-content flex flex-col overflow-hidden px-[0.9rem] py-[0.6rem] leading-[1.7]',
           ROWS_HEIGHT[rows],
           anchor === 'bottom' ? 'justify-end' : 'justify-start'
         )}

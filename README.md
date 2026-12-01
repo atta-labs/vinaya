@@ -19,7 +19,7 @@
 ![Claude Code](https://img.shields.io/badge/Claude_Code-D97757?style=flat-square)
 ![Codex](https://img.shields.io/badge/Codex-000000?style=flat-square)
 
-**[vinaya.attalabs.dev](https://vinaya.attalabs.dev)** — docs, CLI reference and roadmap
+**[vinaya.attalabs.dev](https://vinaya.attalabs.dev)** — docs and CLI reference
 
 </div>
 

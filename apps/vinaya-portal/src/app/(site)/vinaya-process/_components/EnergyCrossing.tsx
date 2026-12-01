@@ -222,12 +222,13 @@ function Pipe({
   }))
 
   // A canvas does not stretch between `top` and `bottom` the way a box does, so the box sets the size and the canvas
-  // fills it.
+  // fills it. Down a phone the way in runs on past the gap to Vinaya's frame; the way out ends where the gap does, on
+  // the next Product panel's border, so its strands never run into the panel.
   return (
     <div
       className={
         vertical
-          ? 'pointer-events-none absolute top-0 -bottom-8.5 left-1/2 w-40 -translate-x-1/2'
+          ? cn('pointer-events-none absolute top-0 left-1/2 w-40 -translate-x-1/2', into ? '-bottom-8.5' : 'bottom-0')
           : 'pointer-events-none absolute inset-x-0 top-1/2 h-40 -translate-y-1/2'
       }
     >
@@ -266,12 +267,31 @@ function Wall({
       scene.current = null
     }
   }, [reduced, vertical, into])
+  // The wall stands taller than the room it is shown in, which cuts it off under the section's words. So the wall
+  // itself fades out just above that cut, and nothing else in the room fades: the first box up that clips the wall
+  // below its own top is the room, and the fade ends where the room starts.
+  useEffect(() => {
+    const el = canvas.current
+    if (!el) return
+    const fit = () => {
+      const top = el.getBoundingClientRect().top
+      let room: HTMLElement | null = el.parentElement
+      while (room && !(getComputedStyle(room).overflow !== 'visible' && room.getBoundingClientRect().top > top + 1))
+        room = room.parentElement
+      const cut = room ? room.getBoundingClientRect().top - top : 0
+      el.style.maskImage = cut > 0 ? `linear-gradient(to bottom, transparent ${cut}px, currentColor ${cut + 96}px)` : ''
+    }
+    fit()
+    const watch = new ResizeObserver(fit)
+    watch.observe(document.documentElement)
+    return () => watch.disconnect()
+  }, [])
   useImperativeHandle(handle, () => ({ shock: () => scene.current?.shock() }))
   // The energy pierces the wall at its middle, which stands on the seam between two screens. Only the part of the wall
   // past the seam, on Vinaya's side, is drawn: a box half the wall's size, from the seam inward, clips it. So the wall
   // starts exactly where the lines meet it, and nothing of it shows on the screen the lines come from.
-  // Down a phone the wall is the whole flat sheet, centred on the crossing, with soft edges all round; the pipe runs on
-  // 8.5 spacing steps past the gap, through the next panel's label to its frame, and the wall sits at its crossing.
+  // Down a phone the wall is the whole flat sheet, centred on the crossing, with soft edges all round; the way in runs
+  // on 8.5 spacing steps past the gap, through Vinaya's label to its frame, and the wall sits at its crossing.
   if (vertical)
     return (
       <div
@@ -279,7 +299,7 @@ function Wall({
         data-hero-viewport=''
         aria-hidden='true'
         className='pointer-events-none absolute left-1/2 -z-10 h-96 w-screen -translate-x-1/2 -translate-y-1/2 mask-x-from-70% mask-y-from-60%'
-        style={{ opacity: shown, top: `calc(${at * 100}% + ${at * 8.5}rem / 4)` }}
+        style={{ opacity: shown, top: `calc(${at * 100}% + ${into ? at * 8.5 : 0}rem / 4)` }}
       >
         <canvas ref={canvas} className='block size-full' />
       </div>
