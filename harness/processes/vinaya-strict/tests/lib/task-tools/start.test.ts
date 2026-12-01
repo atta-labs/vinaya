@@ -30,6 +30,7 @@ import {
   normalizeStartRecord,
   readStartClaims,
   type RulingPlacement,
+  type StartReadinessDeps,
   START_STALE_CLAIM_GRACE_MS,
   TASK_RUN_COMMAND_ENV,
   type LaunchResult,
@@ -70,6 +71,7 @@ function memStore(): { store: RequestStore; map: Map<string, StartRecord> } {
   return {
     map,
     store: {
+      existing: (requestId) => map.get(requestId) ?? null,
       claim(record) {
         const existing = map.get(record.requestId)
         if (existing) return { claimed: false, record: existing }
@@ -111,12 +113,14 @@ function harness(
     captureChildSnapshot?: (pid: number) => ProcessSnapshot | null
     pruneClaims?: () => void
     now?: () => string
+    readiness?: StartReadinessDeps
   } = {}
 ) {
   const launches: LaunchRecord[] = []
   const resumes: { task: TaskToolRef }[] = []
   const { store, map } = memStore()
   const handler = createTaskStartHandler({
+    ...(overrides.readiness ? { readiness: overrides.readiness } : {}),
     repoRoot: () => overrides.repoRoot ?? REPO_ROOT,
     store,
     agent: () => (overrides.agent === undefined ? 'claude' : overrides.agent),
@@ -170,6 +174,145 @@ function harness(
   })
   return { handler, launches, resumes, map }
 }
+
+const DEPENDENCY_FINDING =
+  'dispatch-gate depends-on: task 10 depends on 9 (#9), whose PR is not merged yet — not dispatchable, it serializes behind it.'
+const NOT_READY_FINDING = 'dispatch-gate depends-on: task 10 names an ambiguous bare edge'
+const NOT_READY_OUTPUT = [
+  '$ bun check-dispatch-readiness.ts --issue 601',
+  JSON.stringify({ schema: 1, check: 'dispatch-readiness', severity: 'error', message: NOT_READY_FINDING }),
+  '$ bun verify-dispatch.ts --issue 601 --existing-work',
+  'dispatch-readiness: NOT READY',
+  `  ✗ ${NOT_READY_FINDING}`,
+  'verify-dispatch: NOT READY',
+  'enforcement controls',
+  'all required controls are active'
+].join('\n')
+const DEPENDENCY_OUTPUT = [
+  '$ bun check-dispatch-readiness.ts --issue 601',
+  JSON.stringify({ schema: 1, check: 'dispatch-readiness', severity: 'error', message: DEPENDENCY_FINDING }),
+  '$ bun verify-dispatch.ts --issue 601 --existing-work',
+  'dispatch-readiness: NOT READY',
+  `  ✗ ${DEPENDENCY_FINDING}`,
+  'leftover-detection: clean',
+  'verify-dispatch: NOT READY',
+  'all required controls are active'
+].join('\n')
+const FORGE_OUTAGE_OUTPUT = [
+  '$ bun check-dispatch-readiness.ts --issue 601',
+  '{"schema":1,"check":"dispatch-readiness","severity":"error","message":"dispatch-gate prior-tranche-archival severity:infra — could not read the active tranches (Command failed: gh issue list --repo o/r)."}',
+  '$ bun verify-dispatch.ts --issue 601 --existing-work',
+  'verify-dispatch: READY TO DISPATCH',
+  'enforcement controls',
+  'all required controls are active'
+].join('\n')
+
+function readinessOf(
+  output: string,
+  facts: { openPr?: boolean; pause?: boolean } = {}
+): { deps: StartReadinessDeps; checks: string[] } {
+  const checks: string[] = []
+  return {
+    checks,
+    deps: {
+      branchFor: (issue) => `task/issue-${issue}`,
+      openPullRequest: () => facts.openPr ?? false,
+      heldPause: () => facts.pause ?? false,
+      check: (branch) => {
+        checks.push(branch)
+        return { ready: false, output }
+      }
+    }
+  }
+}
+
+describe('task_start fresh-start readiness', () => {
+  it('refuses a not-ready fresh start with every finding, before any claim is written', async () => {
+    const { deps, checks } = readinessOf(NOT_READY_OUTPUT)
+    const { handler, launches, map } = harness({ readiness: deps })
+    const result = await handler({ tranche: 'task-operator-v1', id: '2' }, CALLER)
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.error.kind).toBe('precondition')
+      expect(result.error.message).toContain(NOT_READY_FINDING)
+      expect(result.error.message).toContain('verify-dispatch: NOT READY')
+    }
+    expect(checks).toEqual([`task/issue-${ISSUE}`])
+    expect(launches).toHaveLength(0)
+    expect(map.size).toBe(0)
+  })
+
+  it('starts a task whose only finding is an unmerged dependency', async () => {
+    const { deps } = readinessOf(DEPENDENCY_OUTPUT)
+    const { handler, launches } = harness({ readiness: deps })
+    const result = await handler({ tranche: 'task-operator-v1', id: '2' }, CALLER)
+    expect(result.ok).toBe(true)
+    expect(launches).toHaveLength(1)
+  })
+
+  it('starts a task whose check could not read the forge', async () => {
+    const { deps } = readinessOf(FORGE_OUTAGE_OUTPUT)
+    const { handler, launches } = harness({ readiness: deps })
+    const result = await handler({ tranche: 'task-operator-v1', id: '2' }, CALLER)
+    expect(result.ok).toBe(true)
+    expect(launches).toHaveLength(1)
+  })
+
+  it('does not refuse when the readiness read itself throws', async () => {
+    const { deps } = readinessOf(NOT_READY_OUTPUT)
+    const { handler, launches } = harness({
+      readiness: {
+        ...deps,
+        check: () => {
+          throw new Error('gh unavailable')
+        }
+      }
+    })
+    const result = await handler({ tranche: 'task-operator-v1', id: '2' }, CALLER)
+    expect(result.ok).toBe(true)
+    expect(launches).toHaveLength(1)
+  })
+
+  it('never checks a continuation: a held pause or an open pull request', async () => {
+    for (const facts of [{ pause: true }, { openPr: true }]) {
+      const { deps, checks } = readinessOf(NOT_READY_OUTPUT, facts)
+      const { handler, launches } = harness({ readiness: deps })
+      const result = await handler({ tranche: 'task-operator-v1', id: '2' }, CALLER)
+      expect(result.ok).toBe(true)
+      expect(checks).toEqual([])
+      expect(launches).toHaveLength(1)
+    }
+  })
+
+  it('answers a replayed claim from the claim without checking again', async () => {
+    let ready = true
+    const checks: string[] = []
+    const deps: StartReadinessDeps = {
+      branchFor: (issue) => `task/issue-${issue}`,
+      openPullRequest: () => false,
+      heldPause: () => false,
+      check: (branch) => {
+        checks.push(branch)
+        return ready ? { ready: true, output: 'READY' } : { ready: false, output: NOT_READY_OUTPUT }
+      }
+    }
+    const { handler, launches } = harness({ readiness: deps })
+    const first = await handler({ tranche: 'task-operator-v1', id: '2' }, CALLER)
+    ready = false
+    const second = await handler({ tranche: 'task-operator-v1', id: '2' }, CALLER)
+    expect(first.ok && second.ok).toBe(true)
+    if (second.ok) expect(second.result.started).toBe(false)
+    expect(checks).toHaveLength(1)
+    expect(launches).toHaveLength(1)
+  })
+
+  it('checks nothing when no readiness dependency is given', async () => {
+    const { handler, launches } = harness()
+    const result = await handler({ issue: ISSUE }, CALLER)
+    expect(result.ok).toBe(true)
+    expect(launches).toHaveLength(1)
+  })
+})
 
 describe('task_start handler', () => {
   it('refuses malformed input with a validation error, before any caller check or launch', async () => {

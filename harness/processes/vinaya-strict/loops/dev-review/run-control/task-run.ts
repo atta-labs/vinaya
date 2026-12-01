@@ -73,6 +73,8 @@ import {
   resolveEscalation
 } from '../standalone/dev-review-loop/pause-resume.js'
 import { runtimeDir } from '../standalone/dev-review-loop/reviewer-dispatch.js'
+import { checkTaskDispatchReadiness as realCheckTaskDispatchReadiness } from '../standalone/dev-review-loop/developer-dispatch.js'
+import { freshStartReadinessRefusal, type StartReadiness } from './start-readiness.js'
 import { readTurnResultRecords, type TurnResultRecord } from '../standalone/dev-review-loop/turn-result.js'
 import { markProcessUnattended, tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import {
@@ -292,6 +294,13 @@ export type RunTaskDeps = {
    * than the cancel. Absent, nothing is refused.
    */
   cancelledCheckpoint?: (issue: number) => Promise<{ consumedAt: string } | null>
+  /**
+   * The task's dispatch-readiness check, read for a fresh start only (no open pull request on the task's branch, no
+   * held pause, no rollback, no widen-surface continuation) before the Issue is assigned. A not-ready result refuses
+   * the start, except one whose only finding is an unmerged dependency or whose forge read did not complete — the
+   * run's own readiness step decides those. Absent, no check is made.
+   */
+  checkReadiness?: (branch: string) => StartReadiness
 }
 
 /** A `switched-<ISO time with ':' as '-'>[-<n>]` folder name read back as its time, or null when it is not one. */
@@ -438,7 +447,8 @@ export const defaultRunTaskDeps: RunTaskDeps = {
   engineRunInFlight: (issue) => engineRunInFlight(issue),
   backendRollback: liveBackendRollback,
   widen: defaultWidenSurfaceDeps,
-  cancelledCheckpoint: realCancelledCheckpoint
+  cancelledCheckpoint: realCancelledCheckpoint,
+  checkReadiness: realCheckTaskDispatchReadiness
 }
 
 /** The procedure over this repository's runtime directory, its forge and the shared cancel the Operator uses. */
@@ -656,6 +666,14 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
   }
   const refusedBy = heldByAnother(runner)
   if (refusedBy !== null) throw refusedBy
+  // A fresh start — no open pull request, no held pause (a rollback returned above, and a widen-surface
+  // continuation always holds the pause it answers) — is checked for dispatch readiness here, before the Issue is
+  // assigned or a runner recorded, so a task the check reads not ready is refused instead of launched to pause. A
+  // continuation is never checked: its own run decides what it waits for.
+  if (deps.checkReadiness && existingPr === null && !input.widenSurface && !deps.hasPauseState(issue)) {
+    const refusal = freshStartReadinessRefusal(deps.checkReadiness(branch))
+    if (refusal !== null) throw new RunTaskError(`runTask: ${taskLabel} — ${refusal}`)
+  }
   // A cancelled Engine run is terminal: its checkpoint is never resumed, only set aside by the switch.
   if (runner === 'atta-engine') {
     const cancelled = await deps.cancelledCheckpoint?.(issue)
