@@ -32,9 +32,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  ghRunner,
   isForgeReadOversize,
   readIssueComments,
-  readIssueFields
+  readIssueFields,
+  runBounded
 } from '@harness/kernel/adapters/code-host/github/forge-read.js'
 import {
   assembleAndRenderBrief,
@@ -45,8 +47,8 @@ import {
   resolveNewestFrozenBrief
 } from '@harness/workflow/tools/task-contract/brief-validation'
 import { prepareTaskOrIssue } from '@harness/workflow/tools/task-contract/dispatch-task.js'
-import { findTrancheSlug } from '@harness/workflow/tools/task-contract/forge/labels'
-import { resolveTaskIssueRef } from '@harness/workflow/tools/task-contract/forge/list-tasks'
+import { findTrancheSlug, trancheLabel } from '@harness/workflow/tools/task-contract/forge/labels'
+import { resolveTaskIssueRef, TITLE_PATTERN } from '@harness/workflow/tools/task-contract/forge/list-tasks'
 import {
   type BodyResult,
   type DraftRenderContext,
@@ -117,9 +119,54 @@ export interface PlannerForge {
   ensureTrancheLabel: typeof ensureTrancheLabelExistsOutcome
   milestoneArgs: typeof resolveMilestoneAttachOutcome
   ghWrite: typeof runGhWriteOutcome
+  /** Reads one Issue's title, body and labels; throws when it cannot be read. */
+  readIssue: (issue: number) => LiveIssue
+  /** Lists the open Issues that carry `label`; throws when they cannot be read. */
+  listOpenIssuesWithLabel: (label: string) => Array<LiveIssue & { number: number }>
+}
+
+/** An Issue as the forge holds it now. */
+export type LiveIssue = { title: string; body: string; labels: string[] }
+
+/** Maximum number of Issues one label lookup reads. */
+const LABEL_LOOKUP_LIMIT = 1000
+
+type RawIssue = { number?: number; title?: string; body?: string; labels?: Array<{ name: string }> }
+
+const readLiveIssue = (issue: number): LiveIssue => {
+  const fields = readIssueFields<RawIssue>(String(issue), 'title,body,labels')
+  return { title: fields.title ?? '', body: fields.body ?? '', labels: (fields.labels ?? []).map((l) => l.name) }
+}
+
+const listLiveIssuesWithLabel = (label: string): Array<LiveIssue & { number: number }> => {
+  const out = runBounded(
+    ghRunner,
+    [
+      'issue',
+      'list',
+      '--label',
+      label,
+      '--state',
+      'open',
+      '--limit',
+      String(LABEL_LOOKUP_LIMIT),
+      '--json',
+      'number,title,body,labels'
+    ],
+    `the open Issues labelled ${label}`,
+    0
+  )
+  return (JSON.parse(out) as RawIssue[]).map((i) => ({
+    number: i.number ?? Number.NaN,
+    title: i.title ?? '',
+    body: i.body ?? '',
+    labels: (i.labels ?? []).map((l) => l.name)
+  }))
 }
 
 export const realPlannerForge: PlannerForge = {
+  readIssue: readLiveIssue,
+  listOpenIssuesWithLabel: listLiveIssuesWithLabel,
   fetchLabels: fetchForgeLabelsOutcome,
   frozenSectionChange: frozenSectionChangeOutcome,
   validate: validateTaskIssueOutcome,
@@ -1227,6 +1274,25 @@ function issueNumberOfLink(url: string): number | null {
   return m === null ? null : Number(m[1])
 }
 
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+/** The task number a tranche task's title carries, or `null` when the title has the wrong shape. */
+function taskNumberOfTitle(title: string): number | null {
+  const id = TITLE_PATTERN.exec(title)?.[2]?.trim()
+  return id !== undefined && /^\d+$/.test(id) ? Number(id) : null
+}
+
+/** What of the title, the body and the labels (compared as sets) of `live` differs from `expected`; line endings are normalized. */
+function issueDifferences(live: LiveIssue, expected: LiveIssue): Array<'title' | 'body' | 'labels'> {
+  const differs: Array<'title' | 'body' | 'labels'> = []
+  if (normalizeLineEndings(live.title) !== normalizeLineEndings(expected.title)) differs.push('title')
+  if (normalizeLineEndings(live.body) !== normalizeLineEndings(expected.body)) differs.push('body')
+  const have = new Set(live.labels)
+  const want = new Set(expected.labels)
+  if (have.size !== want.size || [...want].some((l) => !have.has(l))) differs.push('labels')
+  return differs
+}
+
 /**
  * Writes the approved tasks of a tranche's stored draft as Issues, in task
  * order: exactly the title, body and labels the preview shows, through the same
@@ -1234,10 +1300,14 @@ function issueNumberOfLink(url: string): number | null {
  * render so a bare task number in an edge resolves. Nothing is written unless
  * the stored draft's current fingerprint is approved by the review and by the
  * Principal, and every named task is an approved task. A task that already has
- * an Issue number is reported, never written again. After each write the new
- * Issue's number is recorded on that task in the stored draft; a refusal stops
- * the publication at its task and keeps the numbers already recorded.
- * Recording a number leaves the approval in force.
+ * an Issue number is reported, never written again. Before a write, the open
+ * Issues carrying the tranche's label are searched for one whose title names
+ * the task: an equal one is recorded as the task's Issue, a differing one stops
+ * the publication. After each write the new Issue is read back and compared
+ * with the preview; once equal, its number is recorded on that task in the
+ * stored draft. A refusal or a difference stops the publication at its task,
+ * writes no later task and keeps the numbers already recorded, so the next
+ * call completes it. Recording a number leaves the approval in force.
  */
 export async function publishApprovedTasks(
   input: { tranche: string; tasks?: readonly number[] },
@@ -1283,6 +1353,7 @@ export async function publishApprovedTasks(
   const published: PublishedTask[] = []
   const warnings: CheckError[] = []
   const stopAt = (findings: CheckError[]): PublishOutcome => ({ ok: false, findings, warnings, published })
+  let openIssues: Array<LiveIssue & { number: number }> | null = null
 
   for (const number of named) {
     const task = draft.tasks.find((t) => t.number === number)
@@ -1292,6 +1363,49 @@ export async function publishApprovedTasks(
       continue
     }
     const issue = publishedIssueOf(draft, task)
+
+    // An Issue an earlier, interrupted publication already wrote for this task.
+    if (openIssues === null) {
+      try {
+        openIssues = forge.listOpenIssuesWithLabel(trancheLabel(draft.tranche))
+      } catch (err) {
+        return stopAt([
+          makeCheckError(
+            CHECK_PUBLISH,
+            `the open Issues of "${draft.tranche}" could not be read to find one already written for task ${number}, so nothing more was written: ${errorText(err)}`,
+            'Check the forge connection, then call `plan_publish` again.'
+          )
+        ])
+      }
+    }
+    const found = openIssues.filter((i) => taskNumberOfTitle(i.title) === number)
+    if (found.length > 1) {
+      return stopAt([
+        makeCheckError(
+          CHECK_PUBLISH,
+          `task ${number} of "${draft.tranche}" already has ${found.length} open Issues (${found.map((i) => `#${i.number}`).join(', ')}), so nothing more was written`,
+          'Close the extra Issues on the forge, then call `plan_publish` again.'
+        )
+      ])
+    }
+    const existing = found[0]
+    if (existing !== undefined) {
+      const differs = issueDifferences(existing, issue)
+      if (differs.length > 0) {
+        return stopAt([
+          makeCheckError(
+            CHECK_PUBLISH,
+            `task ${number} of "${draft.tranche}" already has Issue #${existing.number}, whose ${differs.join(', ')} differ${differs.length === 1 ? 's' : ''} from the text \`plan_draft_preview\` shows, so nothing more was written`,
+            `Edit Issue #${existing.number} to match the preview or close it, then call \`plan_publish\` again.`
+          )
+        ])
+      }
+      draft = { ...draft, tasks: draft.tasks.map((t) => (t.number === number ? { ...t, issue: existing.number } : t)) }
+      writePlanDraft(runtimeDir, draft)
+      published.push({ task: number, issue: existing.number, url: null, alreadyPublished: true })
+      continue
+    }
+
     const dir = mkdtempSync(join(tmpdir(), 'plan-publish-'))
     let written: IssueWriteOutcome
     try {
@@ -1321,6 +1435,30 @@ export async function publishApprovedTasks(
           CHECK_PUBLISH,
           `task ${number} was written as ${written.url === '' ? 'an Issue whose link the forge did not return' : written.url}, but its Issue number could not be read from that link, so the publication stopped`,
           `Record the number by hand on task ${number} of the draft with \`plan_draft_submit\`, then publish the remaining tasks.`
+        )
+      ])
+    }
+    // The Issue is read back before its number is recorded: one that differs is
+    // left unrecorded, so the next call finds it again and stops at it again.
+    let live: LiveIssue
+    try {
+      live = forge.readIssue(issueNumber)
+    } catch (err) {
+      return stopAt([
+        makeCheckError(
+          CHECK_PUBLISH,
+          `task ${number} was written as Issue #${issueNumber}, but it could not be read back, so the publication stopped: ${errorText(err)}`,
+          'Check the forge connection, then call `plan_publish` again; it finds the written Issue and does not write it twice.'
+        )
+      ])
+    }
+    const differs = issueDifferences(live, issue)
+    if (differs.length > 0) {
+      return stopAt([
+        makeCheckError(
+          CHECK_PUBLISH,
+          `task ${number} was written as Issue #${issueNumber}, but its ${differs.join(', ')} differ${differs.length === 1 ? 's' : ''} from the text \`plan_draft_preview\` shows, so the publication stopped`,
+          `Edit Issue #${issueNumber} to match the preview or close it, then call \`plan_publish\` again.`
         )
       ])
     }
