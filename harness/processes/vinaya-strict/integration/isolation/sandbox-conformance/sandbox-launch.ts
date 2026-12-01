@@ -48,9 +48,9 @@ import {
 import {
   CLAUDE_SANDBOX_ALLOWED_DOMAINS,
   claudeRunsCommandUnsandboxed,
-  resolveClaudeConfinement,
-  resolveCodexConfinement
-} from '@harness/kernel/isolation/worker-boundary.js'
+  resolveClaudeConfinement
+} from '@harness/kernel/adapters/agents/claude-code/sandbox.js'
+import { resolveCodexConfinement } from '@harness/kernel/adapters/agents/codex/sandbox.js'
 import { stageCodexPolicyHome } from '@harness/kernel/adapters/agents/codex/auth.js'
 import { type ConfinementRequest, resolveBunInstallCacheDir } from '@harness/kernel/isolation/confinement.js'
 import { resolveGitCommonDir } from '@harness/kernel/connectors/git/git-dirs.js'

@@ -55,7 +55,8 @@ import {
   FetchTransportError,
   type RawResponse
 } from '@harness/kernel/tools/fetch-documentation.js'
-import { buildClaudeSandboxSettings, controllerStoreReachableBy } from '@harness/kernel/isolation/worker-boundary.js'
+import { buildClaudeSandboxSettings } from '@harness/kernel/adapters/agents/claude-code/sandbox.js'
+import { controllerStoreReachableBy } from '@harness/kernel/isolation/worker-boundary.js'
 
 const tempDirs: string[] = []
 afterEach(() => {

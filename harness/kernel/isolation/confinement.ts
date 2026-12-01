@@ -5,7 +5,8 @@
  * bun's install cache, the Linux Unix-socket opt-in, the container boundary
  * rule, and the worker environment allowlist and builder. Nothing here names a
  * vendor's sandbox configuration; each vendor's own builder and resolver live
- * in `harness/kernel/isolation/worker-boundary.ts`.
+ * in that vendor's adapter (`harness/kernel/adapters/agents/claude-code/sandbox.ts`,
+ * `harness/kernel/adapters/agents/codex/sandbox.ts`).
  */
 
 import { execFileSync } from 'node:child_process'

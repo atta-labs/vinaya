@@ -62,7 +62,10 @@ import {
   vendorSessionArgs,
   writeDispatchSettingsAt
 } from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
-import { realConfinementPlatformDeps, resolveClaudeConfinement } from '@harness/kernel/isolation/worker-boundary.js'
+import {
+  realConfinementPlatformDeps,
+  resolveClaudeConfinement
+} from '@harness/kernel/adapters/agents/claude-code/sandbox.js'
 import { buildWorkerEnv } from '@harness/kernel/isolation/confinement.js'
 import {
   type ConfinementDisclosure,

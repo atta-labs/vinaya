@@ -21,7 +21,7 @@ import {
   type ClaudeSandboxSettings,
   LINUX_CLAUDE_SANDBOX_TOOLS,
   resolveClaudeConfinement
-} from '@harness/kernel/isolation/worker-boundary.js'
+} from '@harness/kernel/adapters/agents/claude-code/sandbox.js'
 import {
   checkLinuxSandboxTools,
   LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV,
