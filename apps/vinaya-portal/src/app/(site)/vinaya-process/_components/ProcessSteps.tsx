@@ -4,37 +4,23 @@ import type { Tone } from '@/process/types'
 import { clamp01, cn, Text } from '@vinaya/ui'
 
 // Home's Gates vocabulary, sized for two panels sharing one screen: a circle, a line down to the next one, a title,
-// a grey line and an outlined mono chip. With `progress` it moves the way Home's Gates does: the line fills, and each
+// a grey line and an optional chip. With `progress` it moves the way Home's Gates does: the line fills, and each
 // step lights as the fill reaches it (circle filled, words up, chip in). Without it every step is drawn lit and still.
 
-/**
- * `fill` a foreground circle (✓ once lit) · `ring` a person's decision (☞ in the ring colour) · `tone` the stage's
- * own colour with its number · `dash` outside Vinaya, a dashed circle in the ring colour.
- */
-type StepCircle = 'fill' | 'ring' | 'tone' | 'dash' | 'lit'
-type StepChip = 'line' | 'ring' | 'ok' | 'term' | 'dash' | 'bare'
+/** `tone` the stage's own colour with its number · `dash` outside Vinaya, a dashed circle in the ring colour. */
+type StepCircle = 'tone' | 'dash'
 
 export type ProcessStep = {
   title: string
   /** The grey line under the title; leave it out for a title alone. */
   line?: string
-  circle?: StepCircle
-  /** What a `tone` or `dash` circle shows. */
+  circle: StepCircle
+  /** What the circle shows; a `tone` circle falls back to the step's number. */
   mark?: ReactNode
+  /** Drawn under the title as it is: the chip draws its own frame. */
   chip?: ReactNode
-  chipStyle?: StepChip
   /** A step that belongs to its own stage (the Vinaya panel's four) sets its tone here. */
   tone?: Tone
-}
-
-const CHIP: Record<StepChip, string> = {
-  line: 'border-foreground',
-  ring: 'border-ring',
-  ok: 'border-success text-success',
-  term: 'border-foreground bg-foreground text-background',
-  dash: 'border-dashed border-ring',
-  // No frame: the chip's content draws its own boxes.
-  bare: 'border-0 p-0 sm:p-0 font-sans'
 }
 
 function circleFace(circle: StepCircle, lit: boolean, index: number, mark: ReactNode, tone: Tone = 'log') {
@@ -45,22 +31,10 @@ function circleFace(circle: StepCircle, lit: boolean, index: number, mark: React
         : 'border-2 border-border bg-background text-muted-foreground',
       face: mark ?? index + 1
     }
-  // Lit on scroll: a half-transparent ring once reached, dimmed before.
-  if (circle === 'lit')
-    return {
-      className: lit ? 'bg-ring/50 text-foreground' : 'border-2 border-border bg-background text-muted-foreground',
-      face: mark ?? index + 1
-    }
-  if (circle === 'dash')
-    return {
-      className: cn('border-2 border-dashed border-ring bg-background text-ring', !lit && 'opacity-35'),
-      face: mark
-    }
-  // Not reached yet: dimmed, so only what the reader has reached reads in full ink.
-  if (!lit) return { className: 'border-2 border-border bg-background text-muted-foreground', face: index + 1 }
-  return circle === 'ring'
-    ? { className: 'bg-ring text-primary-foreground', face: '☞' }
-    : { className: 'bg-foreground text-background', face: '✓' }
+  return {
+    className: cn('border-2 border-dashed border-ring bg-background text-ring', !lit && 'opacity-35'),
+    face: mark
+  }
 }
 
 export function ProcessSteps({ steps, progress }: { steps: readonly ProcessStep[]; progress?: number }) {
@@ -73,7 +47,7 @@ export function ProcessSteps({ steps, progress }: { steps: readonly ProcessStep[
         const last = index === steps.length - 1
         const lit = !moving || (progress >= 0.06 && fill >= index / gaps - 0.001)
         const next = moving ? clamp01(gaps * fill - index) : 1
-        const { className, face } = circleFace(step.circle ?? 'fill', lit, index, step.mark, step.tone)
+        const { className, face } = circleFace(step.circle, lit, index, step.mark, step.tone)
         return (
           <li key={step.title} className='grid grid-cols-[auto_minmax(0,1fr)] gap-x-3'>
             <div aria-hidden='true' className='flex flex-col items-center'>
@@ -90,10 +64,7 @@ export function ProcessSteps({ steps, progress }: { steps: readonly ProcessStep[
               {last ? null : (
                 <span className={cn('relative w-px flex-1', moving ? 'bg-border/50' : 'bg-foreground')}>
                   {moving ? (
-                    <span
-                      className={cn('absolute inset-x-0 top-0', step.circle === 'lit' ? 'bg-ring/50' : 'bg-foreground')}
-                      style={{ height: `${next * 100}%` }}
-                    />
+                    <span className='absolute inset-x-0 top-0 bg-foreground' style={{ height: `${next * 100}%` }} />
                   ) : null}
                 </span>
               )}
@@ -121,19 +92,14 @@ export function ProcessSteps({ steps, progress }: { steps: readonly ProcessStep[
                 </Text>
               )}
               {step.chip ? (
-                <Text
-                  as='span'
-                  family='mono'
-                  size='xs'
-                  leading='snug'
+                <span
                   className={cn(
-                    'mt-2 flex flex-wrap gap-x-3 gap-y-1 rounded-md border px-2 py-1 transition duration-400 motion-reduce:transition-none',
-                    CHIP[step.chipStyle ?? 'line'],
+                    'mt-2 flex transition duration-400 motion-reduce:transition-none',
                     lit ? 'translate-x-0 opacity-100' : '-translate-x-2 opacity-0'
                   )}
                 >
                   {step.chip}
-                </Text>
+                </span>
               ) : null}
             </div>
           </li>

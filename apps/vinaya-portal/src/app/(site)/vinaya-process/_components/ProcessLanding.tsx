@@ -85,7 +85,6 @@ function productSteps({ chip }: (typeof RELEASES)[keyof typeof RELEASES]): reado
       title: 'Deciding',
       circle: 'dash',
       mark: <Lightbulb className='size-3.5' strokeWidth={1.75} />,
-      chipStyle: 'bare',
       chip: (
         <Text
           as='span'
