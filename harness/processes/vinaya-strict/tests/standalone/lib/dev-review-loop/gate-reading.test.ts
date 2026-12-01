@@ -40,6 +40,8 @@ import {
   renderConflictPrompt,
   type MergeableState,
   parentBranchOncePerRun,
+  readAdvisoryWorkflows,
+  withoutAdvisoryWorkflows,
   readWorktreeHead,
   type RestCheckRun,
   type RestWorkflowRun
@@ -213,10 +215,20 @@ exit 1
  * A fake `gh` answering the three reads the CI reader makes: the check-runs
  * list, the workflow-runs list, and a failed run's jobs.
  */
-function fakeGhReading(opts: { checkRuns: object[]; workflowRuns: object[] | 'fail'; jobs?: string[] }): string {
+function fakeGhReading(opts: {
+  checkRuns: object[]
+  workflowRuns: object[] | 'fail'
+  jobs?: string[]
+  config?: object
+}): string {
+  const configLine = opts.config
+    ? `printf '%s' '${Buffer.from(JSON.stringify(opts.config)).toString('base64')}'\n  exit 0`
+    : 'exit 1'
   const lines = (items: object[]): string => items.map((i) => `printf '%s\\n' '${JSON.stringify(i)}'`).join('\n  ')
   return `
 case "$2" in
+  *contents/vinaya.config.json*)
+  ${configLine} ;;
   *actions/runs/*/jobs*)
   ${(opts.jobs ?? []).map((c) => `printf '%s\\n' '${c}'`).join('\n  ')}
   exit 0 ;;
@@ -756,5 +768,122 @@ describe('the published pull request watch tick', () => {
     expect(readPublishedPullRequest(1, deps({}))).toBe('watching')
     expect(readPublishedPullRequest(1, deps({ ci: 'red', mergeable: 'CONFLICTING' }))).toBe('conflicting')
     expect(readPublishedPullRequest(1, deps({ ci: 'red', state: 'MERGED' }))).toBe('merged')
+  })
+})
+
+describe('advisory workflows: the readers apply the default branch list', () => {
+  const ADVISORY = '.github/workflows/sandbox-conformance-macos.yml'
+  const macCheck = {
+    id: 21,
+    name: 'mac job',
+    status: 'completed',
+    conclusion: 'failure',
+    started_at: '2026-12-01T10:00:00Z',
+    check_suite_id: 900
+  }
+  const macRun = ciRun({ id: 901, name: 'macOS', workflow_id: 9, path: ADVISORY, check_suite_id: 900 })
+  const ciOk = ciRun({
+    id: 902,
+    name: 'CI',
+    workflow_id: 7,
+    path: '.github/workflows/ci.yml',
+    check_suite_id: 1,
+    conclusion: 'success'
+  })
+  const readWith = (dir: string) => {
+    const r = runGateReading(
+      dir,
+      `console.log(fetchCiConclusion(${JSON.stringify(HEAD)})); console.log(JSON.stringify(fetchFailingCheckRuns(${JSON.stringify(HEAD)})))`,
+      { GITHUB_REPOSITORY: 'owner/repo' }
+    )
+    const [conclusion, runs] = r.stdout.trim().split('\n')
+    return { conclusion, runs: JSON.parse(runs as string) }
+  }
+  const passing = [{ ...PASSING_JOBS[0], check_suite_id: 1 }]
+
+  it('a failed advisory workflow reads green and names nothing when the default branch lists it', () => {
+    const dir = tempDir('vinaya-gh-advisory-')
+    writeFakeGh(
+      dir,
+      fakeGhReading({
+        checkRuns: [...passing, macCheck],
+        workflowRuns: [ciOk, macRun],
+        config: { prePush: { advisoryWorkflows: [ADVISORY] } }
+      })
+    )
+    expect(readWith(dir)).toEqual({ conclusion: 'green', runs: [] })
+  })
+
+  it('the same failure reads red when the default branch lists no advisory workflow', () => {
+    const dir = tempDir('vinaya-gh-advisory-absent-')
+    writeFakeGh(dir, fakeGhReading({ checkRuns: [...passing, macCheck], workflowRuns: [ciOk, macRun], config: {} }))
+    expect(readWith(dir).conclusion).toBe('red')
+  })
+})
+
+describe('advisory workflows: their runs never count toward the CI conclusion', () => {
+  const ADVISORY = '.github/workflows/sandbox-conformance-macos.yml'
+  const CI = '.github/workflows/ci.yml'
+  const check = (name: string, suite: number, conclusion: string | null, status = 'completed'): RestCheckRun => ({
+    id: suite,
+    name,
+    status,
+    conclusion,
+    started_at: '2026-12-01T10:00:00Z',
+    check_suite_id: suite
+  })
+  const run = (
+    id: number,
+    path: string,
+    suite: number,
+    conclusion: string | null,
+    status = 'completed'
+  ): RestWorkflowRun => ({
+    id,
+    name: path,
+    path,
+    workflow_id: id,
+    check_suite_id: suite,
+    status,
+    conclusion,
+    created_at: '2026-12-01T10:00:00Z',
+    run_started_at: '2026-12-01T10:00:00Z'
+  })
+  const read = (checks: RestCheckRun[], runs: RestWorkflowRun[], advisory: readonly string[]) => {
+    const kept = withoutAdvisoryWorkflows(checks, runs, advisory)
+    return judgeCiConclusion(kept.checkRuns, kept.workflowRuns, { earlyRed: true })
+  }
+
+  for (const conclusion of ['failure', 'cancelled', 'startup_failure'])
+    it(`an advisory run that ended ${conclusion} reads green, and the same run of another workflow reads red`, () => {
+      const checks = [check('test', 1, 'success'), check('mac job', 2, conclusion)]
+      const runs = [run(10, CI, 1, 'success'), run(11, ADVISORY, 2, conclusion)]
+      expect(read(checks, runs, [ADVISORY])).toBe('green')
+      expect(read(checks, runs, [])).toBe('red')
+      const other = [run(10, CI, 1, 'success'), run(11, '.github/workflows/other.yml', 2, conclusion)]
+      expect(read(checks, other, [ADVISORY])).toBe('red')
+    })
+
+  it('an advisory run that never got a runner holds nothing', () => {
+    const checks = [check('test', 1, 'success'), check('mac job', 2, null, 'queued')]
+    const runs = [run(10, CI, 1, 'success'), run(11, ADVISORY, 2, null, 'queued')]
+    expect(read(checks, runs, [])).toBe('pending')
+    expect(read(checks, runs, [ADVISORY])).toBe('green')
+  })
+
+  it('a check run no listed workflow run owns stays counted', () => {
+    const checks = [check('app check', 99, 'failure')]
+    expect(read(checks, [run(10, ADVISORY, 2, 'failure')], [ADVISORY])).toBe('red')
+  })
+
+  it('readAdvisoryWorkflows reads the list, reads absent as empty, and reads a failed load as empty', () => {
+    expect(readAdvisoryWorkflows(() => ({ prePush: { advisoryWorkflows: [ADVISORY] } }))).toEqual([ADVISORY])
+    expect(readAdvisoryWorkflows(() => ({ prePush: {} }))).toEqual([])
+    expect(readAdvisoryWorkflows(() => null)).toEqual([])
+    expect(
+      readAdvisoryWorkflows(() => {
+        throw new Error('forge unreadable')
+      })
+    ).toEqual([])
   })
 })

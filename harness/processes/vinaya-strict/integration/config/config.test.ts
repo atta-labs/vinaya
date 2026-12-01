@@ -1329,6 +1329,21 @@ describe('VinayaConfigSchema.prePush / .report — additive-only', () => {
     expect(parsed.success).toBe(true)
   })
 
+  it('accepts prePush.advisoryWorkflows as workflow file paths, refuses any other entry, and reads absent as empty', () => {
+    const accepted = VinayaConfigSchema.safeParse({
+      prePush: { advisoryWorkflows: ['.github/workflows/sandbox-conformance-macos.yml'] }
+    })
+    expect(accepted.success).toBe(true)
+    if (accepted.success)
+      expect(accepted.data.prePush?.advisoryWorkflows).toEqual(['.github/workflows/sandbox-conformance-macos.yml'])
+    expect(VinayaConfigSchema.safeParse({ prePush: { advisoryWorkflows: [] } }).success).toBe(true)
+    const absent = VinayaConfigSchema.safeParse({ prePush: {} })
+    expect(absent.success).toBe(true)
+    if (absent.success) expect(absent.data.prePush?.advisoryWorkflows ?? []).toEqual([])
+    for (const refused of [['ci.yml'], ['.github/workflows/nested/ci.yml'], ['.github/workflows/ci.txt'], [7], 'ci'])
+      expect(VinayaConfigSchema.safeParse({ prePush: { advisoryWorkflows: refused } }).success).toBe(false)
+  })
+
   it('accepts prePush.readyTests only as the one supported required-CI pair, and absent', () => {
     const readyTests = { mode: 'ci', workflow: '.github/workflows/ci.yml', check: 'Vinaya CI' }
     expect(VinayaConfigSchema.safeParse({ prePush: { readyTests } }).success).toBe(true)

@@ -855,7 +855,8 @@
           "requiredCi": {
             "workflow": ".github/workflows/ci.yml",
             "check": "Vinaya CI"
-          }
+          },
+          "advisoryWorkflows": [".github/workflows/sandbox-conformance-macos.yml"]
         },
         "runner": "atta-engine",
         "logs": {
@@ -1779,7 +1780,8 @@
                 "requiredCi": {
                   "workflow": ".github/workflows/ci.yml",
                   "check": "Vinaya CI"
-                }
+                },
+                "advisoryWorkflows": [".github/workflows/sandbox-conformance-macos.yml"]
               },
               "runner": "atta-engine",
               "logs": {
@@ -7258,6 +7260,210 @@
         }
       ],
       "detail": "prePush.requiredCi: Expected object, received string"
+    },
+    {
+      "value": {
+        "prePush": {
+          "advisoryWorkflows": [".github/workflows/sandbox-conformance-macos.yml"]
+        }
+      },
+      "accepted": true,
+      "data": {
+        "prePush": {
+          "advisoryWorkflows": [".github/workflows/sandbox-conformance-macos.yml"]
+        }
+      },
+      "resolved": {
+        "resolveReviewPolicy": {
+          "value": {
+            "codeReviewThreshold": "BLOCKER",
+            "securityThreshold": "HIGH",
+            "maxRounds": 3,
+            "maxTaskMinutes": 180,
+            "readyPushTimeoutMinutes": 20
+          }
+        },
+        "resolveGateCutovers": {
+          "value": {
+            "objectivesSinceIssue": null,
+            "briefSectionsSinceIssue": null,
+            "documentationSinceIssue": null,
+            "briefRulesSincePr": null,
+            "agentBoxesRefusedSincePr": null
+          }
+        },
+        "resolveCollisionThreshold": {
+          "value": 3
+        },
+        "resolveReleaseActor": {
+          "value": "github-actions[bot]"
+        },
+        "resolveSecurityScanCommand": {
+          "value": null
+        },
+        "resolveRuntimeDirSetting": {
+          "value": null
+        },
+        "resolveTrustAnchorRuntimeDir": {
+          "value": null
+        },
+        "resolveLogsSetting": {
+          "value": null
+        },
+        "resolveTrustAnchorLogsDestination": {
+          "value": null
+        },
+        "resolveLogsHeaderValues": {
+          "value": null
+        },
+        "resolveAgentVendors": {
+          "value": ["skills", "claude", "gemini"]
+        },
+        "isDefaultedAgentVendorPath": {
+          "value": [true, true, true, true, false]
+        },
+        "resolveTaskRunner": {
+          "value": "atta-engine"
+        },
+        "lintEnvDeclarations": {
+          "value": []
+        },
+        "decisionRecordsPathIssue": {
+          "value": null
+        },
+        "resolveTrustedPrincipals": {
+          "error": "no Principal is configured (vinaya.config.json on the default branch sets no \"principals\") — add \"principals\": [...] to vinaya.config.json on the default branch.",
+          "kind": "not-configured"
+        },
+        "loadTrustAnchorConfig": {
+          "result": {
+            "value": {
+              "prePush": {
+                "advisoryWorkflows": [".github/workflows/sandbox-conformance-macos.yml"]
+              }
+            }
+          },
+          "stdout": ""
+        }
+      }
+    },
+    {
+      "value": {
+        "prePush": {
+          "advisoryWorkflows": []
+        }
+      },
+      "accepted": true,
+      "data": {
+        "prePush": {
+          "advisoryWorkflows": []
+        }
+      },
+      "resolved": {
+        "resolveReviewPolicy": {
+          "value": {
+            "codeReviewThreshold": "BLOCKER",
+            "securityThreshold": "HIGH",
+            "maxRounds": 3,
+            "maxTaskMinutes": 180,
+            "readyPushTimeoutMinutes": 20
+          }
+        },
+        "resolveGateCutovers": {
+          "value": {
+            "objectivesSinceIssue": null,
+            "briefSectionsSinceIssue": null,
+            "documentationSinceIssue": null,
+            "briefRulesSincePr": null,
+            "agentBoxesRefusedSincePr": null
+          }
+        },
+        "resolveCollisionThreshold": {
+          "value": 3
+        },
+        "resolveReleaseActor": {
+          "value": "github-actions[bot]"
+        },
+        "resolveSecurityScanCommand": {
+          "value": null
+        },
+        "resolveRuntimeDirSetting": {
+          "value": null
+        },
+        "resolveTrustAnchorRuntimeDir": {
+          "value": null
+        },
+        "resolveLogsSetting": {
+          "value": null
+        },
+        "resolveTrustAnchorLogsDestination": {
+          "value": null
+        },
+        "resolveLogsHeaderValues": {
+          "value": null
+        },
+        "resolveAgentVendors": {
+          "value": ["skills", "claude", "gemini"]
+        },
+        "isDefaultedAgentVendorPath": {
+          "value": [true, true, true, true, false]
+        },
+        "resolveTaskRunner": {
+          "value": "atta-engine"
+        },
+        "lintEnvDeclarations": {
+          "value": []
+        },
+        "decisionRecordsPathIssue": {
+          "value": null
+        },
+        "resolveTrustedPrincipals": {
+          "error": "no Principal is configured (vinaya.config.json on the default branch sets no \"principals\") — add \"principals\": [...] to vinaya.config.json on the default branch.",
+          "kind": "not-configured"
+        },
+        "loadTrustAnchorConfig": {
+          "result": {
+            "value": {
+              "prePush": {
+                "advisoryWorkflows": []
+              }
+            }
+          },
+          "stdout": ""
+        }
+      }
+    },
+    {
+      "value": {
+        "prePush": {
+          "advisoryWorkflows": ["ci.yml"]
+        }
+      },
+      "accepted": false,
+      "issues": [
+        {
+          "code": "invalid_string",
+          "path": ["prePush", "advisoryWorkflows", 0],
+          "message": "a workflow file path under .github/workflows/"
+        }
+      ],
+      "detail": "prePush.advisoryWorkflows.0: a workflow file path under .github/workflows/"
+    },
+    {
+      "value": {
+        "prePush": {
+          "advisoryWorkflows": [".github/workflows/nested/ci.yml"]
+        }
+      },
+      "accepted": false,
+      "issues": [
+        {
+          "code": "invalid_string",
+          "path": ["prePush", "advisoryWorkflows", 0],
+          "message": "a workflow file path under .github/workflows/"
+        }
+      ],
+      "detail": "prePush.advisoryWorkflows.0: a workflow file path under .github/workflows/"
     },
     {
       "value": {
