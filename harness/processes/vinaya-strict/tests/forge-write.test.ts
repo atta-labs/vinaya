@@ -12,6 +12,7 @@ import {
   buildCollisionPeers,
   collectBodyCheckErrors,
   collectTaskIssueErrors,
+  type MilestoneSource,
   type TaskIssueValidationDeps,
   validateTaskIssueOutcome,
   extractLabels,
@@ -1175,5 +1176,86 @@ describe('the pinned-file collision gate honours a sibling named by its task num
       fetchPeers([untitled])
     )
     expect(collisions(unrecorded.errors)).toHaveLength(1)
+  })
+})
+
+describe('a bare task-number edge on a Milestone that holds two tranches', () => {
+  const LABELS = ['vinaya/tranche:demo']
+  const TITLE = '[demo] 3 — Fix(checks): the third task'
+  const RETRY = 'vinaya issue create --validate-only …'
+  const SOURCE: MilestoneSource = { kind: 'create', ghArgs: ['--milestone', 'Shared goal'] }
+
+  const bodyWith = (dependsOn: string, conflictsWith = '—') =>
+    `**Dependency rationale** — \`Depends-on: ${dependsOn}\` \`Conflicts-with: ${conflictsWith}\`\n`
+
+  const depsWith = (read: NonNullable<TaskIssueValidationDeps['readMilestoneTranches']>): TaskIssueValidationDeps => ({
+    computeRenderedBriefErrors: async () => ({ errors: [], skipped: null }),
+    runIssueChecks: async () => [],
+    readIssueMilestone: () => ({ ok: false }),
+    fetchSiblings: () => ({ ok: true, siblings: [] }),
+    fetchPeers: () => ({ ok: true, value: { peers: [], capHit: false } }),
+    readMilestoneTranches: read
+  })
+
+  const run = async (body: string, read: NonNullable<TaskIssueValidationDeps['readMilestoneTranches']>) => {
+    const reads: string[] = []
+    const { errors } = await collectTaskIssueErrors(
+      body,
+      TITLE,
+      LABELS,
+      RETRY,
+      null,
+      SOURCE,
+      depsWith(async (title) => {
+        reads.push(title)
+        return read(title)
+      })
+    )
+    return { bare: errors.filter((e) => e.message.includes('bare id')), reads }
+  }
+
+  it('is refused once the Milestone already holds another tranche, naming every bare edge in one message', async () => {
+    const { bare, reads } = await run(bodyWith('1, 2, demo 3', '4'), async () => ({
+      ok: true,
+      tranches: ['demo', 'other']
+    }))
+    expect(reads).toEqual(['Shared goal'])
+    expect(bare).toHaveLength(1)
+    expect(bare[0]?.message).toContain('`1`, `2`, `4`')
+    expect(bare[0]?.message).toContain('demo, other')
+    expect(bare[0]?.message).not.toContain('`demo 3`')
+  })
+
+  it('is refused on the first Issue of a second tranche: the Issue’s own tranche counts with those already on the Milestone', async () => {
+    const { bare } = await run(bodyWith('1'), async () => ({ ok: true, tranches: ['other'] }))
+    expect(bare).toHaveLength(1)
+    expect(bare[0]?.message).toContain('other, demo')
+  })
+
+  it('is accepted on a Milestone holding only the Issue’s own tranche, or none yet', async () => {
+    expect((await run(bodyWith('1'), async () => ({ ok: true, tranches: ['demo'] }))).bare).toEqual([])
+    expect((await run(bodyWith('1'), async () => ({ ok: true, tranches: [] }))).bare).toEqual([])
+  })
+
+  it('accepts `<own-slug> <n>` and `#<n>` edges on a two-tranche Milestone without reading the Milestone', async () => {
+    const { bare, reads } = await run(bodyWith('demo 1, #2'), async () => ({ ok: true, tranches: ['demo', 'other'] }))
+    expect(bare).toEqual([])
+    expect(reads).toEqual([])
+  })
+
+  it('reports a Milestone that cannot be read, never as a pass', async () => {
+    const { errors } = await collectTaskIssueErrors(
+      bodyWith('1'),
+      TITLE,
+      LABELS,
+      RETRY,
+      null,
+      SOURCE,
+      depsWith(async () => ({ ok: false, reason: 'rate limited' }))
+    )
+    const unread = errors.filter((e) => e.message.includes('could not determine whether a bare edge id is ambiguous'))
+    expect(unread).toHaveLength(1)
+    expect(unread[0]?.message).toContain('rate limited')
+    expect(unread[0]?.severity).toBe('error')
   })
 })

@@ -824,6 +824,38 @@ describe('checkBareEdgeQualification', () => {
     ).toBeNull()
   })
 
+  it('names every bare id of dependsOn and conflictsWith in one finding', async () => {
+    mockMilestone9Issues([
+      { labels: [{ name: 'vinaya/tranche:tranche-a' }] },
+      { labels: [{ name: 'vinaya/tranche:tranche-b' }] }
+    ])
+    const result = await checkBareEdgeQualification(
+      ['1', 'tranche-a 2'],
+      ['3', '#4'],
+      { number: 9, title: 'shared' },
+      REPO
+    )
+    expect(result).toContain('`1`, `3`')
+    expect(result).toContain('`<slug> 1`, `<slug> 3`')
+    expect(result).not.toContain('`#4`')
+    expect(result).not.toContain('`2`')
+  })
+
+  it('passes own-slug edges written `<own-slug> <n>` in a multi-tranche Milestone', async () => {
+    mockMilestone9Issues([
+      { labels: [{ name: 'vinaya/tranche:tranche-a' }] },
+      { labels: [{ name: 'vinaya/tranche:tranche-b' }] }
+    ])
+    expect(
+      await checkBareEdgeQualification(
+        ['tranche-a 1', 'tranche-a 2'],
+        ['tranche-a 3'],
+        { number: 9, title: 'shared' },
+        REPO
+      )
+    ).toBeNull()
+  })
+
   it('checks conflictsWith ids too, not only dependsOn', async () => {
     mockMilestone9Issues([
       { labels: [{ name: 'vinaya/tranche:tranche-a' }] },
@@ -946,6 +978,44 @@ describe('backlog dependency reads (issue-1147)', () => {
     expect(result.blockerDetails.map((b) => b.class)).toEqual(['depends-on-read-failed'])
     expect(result.blockers[0]).toContain('Retry')
     expect(result.blockers[0]).not.toContain('not merged')
+  })
+
+  it('passes readiness for edges written `<own-slug> <n>` once those tasks are merged, and blocks while one is open', async () => {
+    const own = {
+      slug: 'my-plan',
+      tasks: [
+        { id: '1', issue: 11 },
+        { id: '2', issue: 12 }
+      ]
+    } as never
+    const check = async (second: 'OPEN' | 'MERGED') => {
+      const facts = await resolveDependsOn(
+        ['my-plan 1', 'my-plan 2'],
+        { slug: 'my-plan', tasks: [{ id: '3', issue: 13 }] } as never,
+        new Map(),
+        REPO,
+        async () => ({
+          tranche: own,
+          branchPrs: new Map([
+            ['1', pr(11, 'MERGED')],
+            ['2', pr(12, second)]
+          ])
+        }),
+        () => new Map(),
+        async () => new Map()
+      )
+      return checkDispatchReadiness({
+        trancheSlug: 'my-plan',
+        task: { id: '3', issue: 13 } as never,
+        issue: { number: 13 } as never,
+        issueRationalePass: true,
+        dependsOn: facts,
+        conflictsWith: [],
+        priorTrancheArchival: []
+      } as never)
+    }
+    expect((await check('MERGED')).blockers).toEqual([])
+    expect((await check('OPEN')).blockerDetails.map((b) => b.class)).toEqual(['depends-on-not-merged'])
   })
 
   it('a genuinely open or unmerged dependency still blocks as not merged; a merged one passes', async () => {
