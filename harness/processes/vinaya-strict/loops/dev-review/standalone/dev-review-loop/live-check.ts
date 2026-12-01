@@ -29,10 +29,9 @@ import { sanitizeForgeLogTail } from '../../run-control/pr-facts.js'
 import { clearGitReadMemo } from '../../v2/git-read-memo.js'
 import {
   CLAUDE_KEYCHAIN_SERVICE,
-  CODEX_KEYCHAIN_SERVICE,
-  codexKeychainAccount,
   resolveOAuthConfigSourceDir
-} from '@harness/kernel/isolation/worker-boundary.js'
+} from '@harness/kernel/adapters/agents/claude-code/auth.js'
+import { CODEX_KEYCHAIN_SERVICE, codexKeychainAccount } from '@harness/kernel/adapters/agents/codex/auth.js'
 
 /** How long one `[live]` line may run before the loop stops it and reads the round red. */
 export const LIVE_RUN_TIMEOUT_MS = 20 * 60_000

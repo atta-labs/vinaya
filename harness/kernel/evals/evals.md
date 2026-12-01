@@ -1057,7 +1057,7 @@ Its install step uploads the archive and refuses unless the archive's SHA-256 eq
 For Codex, convert with `--adapter codex` and run Harbor with `--ak adapter=codex`
 against that output. The operator sets `CODEX_ACCESS_TOKEN` in the `harbor run`
 process's environment from their host subscription login, using
-`resolveCodexAccessToken` in `worker-boundary.ts`: an existing token variable
+`resolveCodexAccessToken` in `adapters/agents/codex/auth.ts`: an existing token variable
 first, otherwise `tokens.access_token` from `auth.json` under `CODEX_HOME`
 (default `~/.codex`), then the host credential store. The Python agent reads
 only that environment variable, never the host login file or credential store.
@@ -1066,7 +1066,7 @@ the missing Codex subscription login. For example, from the repository root
 after `codex login` on the host:
 
 ```sh
-export CODEX_ACCESS_TOKEN="$(bun -e 'import { homedir } from "node:os"; import { resolveCodexAccessToken } from "./harness/kernel/isolation/worker-boundary.ts"; const token = resolveCodexAccessToken(process.env, homedir()); if (!token) process.exit(1); process.stdout.write(token)')"
+export CODEX_ACCESS_TOKEN="$(bun -e 'import { homedir } from "node:os"; import { resolveCodexAccessToken } from "./harness/kernel/adapters/agents/codex/auth.ts"; const token = resolveCodexAccessToken(process.env, homedir()); if (!token) process.exit(1); process.stdout.write(token)')"
 ```
 
 The root install hook uploads the token through a private temporary file into

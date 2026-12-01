@@ -16,7 +16,7 @@ import {
   refreshStagedCodexLogin,
   reuseStagedCodexHome,
   stageCodexPolicyHome
-} from '@harness/kernel/isolation/worker-boundary.js'
+} from '@harness/kernel/adapters/agents/codex/auth.js'
 
 const roots: string[] = []
 afterEach(() => {
