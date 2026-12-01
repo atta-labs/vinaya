@@ -134,6 +134,7 @@ import {
 } from '../blast-radius-domains'
 import { extractBoundaryFilePaths, parseRationaleFields } from '../brief-render'
 import { findTrancheSlug, trancheLabel } from './labels'
+import { TITLE_PATTERN } from './list-tasks'
 import { isPrincipal } from '../waiver-label'
 import { parseRegistry } from '../parse-registry'
 import { readTierFromPrBody } from '../pr-tier'
@@ -1978,6 +1979,11 @@ export type IssueContentInput = {
   milestoneSiblings: TaskSurfaceFacts[] | null
   /** How this subject is referred to in a sibling's `Conflicts-with` — its Issue number, or `''` for a not-yet-created Issue (a sibling cannot yet name a number that does not exist). */
   subjectRef: string
+  /** The subject's tranche and its task number within it (from its title) — what lets a sibling's `Conflicts-with` name it by task number. Absent when the subject has none or its title carries none. */
+  subjectTranche?: string
+  subjectTaskId?: string
+  /** True when the subject's own title was needed to know its task number and could not be read: a collision refusal then says so, and the pair is never exempted. */
+  subjectTitleUnreadable?: boolean
   /**
    * The open task Issues and/or open pull requests this Issue's pinned files
    * are compared against, already resolved by the caller — `null` when they
@@ -2123,11 +2129,22 @@ export function validateIssueContent(input: IssueContentInput): CheckError[] {
   if (input.collisionPeers !== null) {
     const collisionInstruction = ISSUE_CONTENT_RECOVERY.fileCollision.replace('{cmd}', input.retryCommand)
     const collisions = checkFileCollisions(
-      { ref: input.subjectRef, files: input.subjectFiles, conflictsWith: subjectDeps.conflictsWith },
+      {
+        ref: input.subjectRef,
+        files: input.subjectFiles,
+        conflictsWith: subjectDeps.conflictsWith,
+        ...(input.subjectTranche !== undefined && input.subjectTaskId !== undefined
+          ? { tranche: input.subjectTranche, taskId: input.subjectTaskId }
+          : {})
+      },
       input.collisionPeers.peers,
       input.collisionThreshold
     )
-    for (const message of collisions.refusals) {
+    const unreadableNote = input.subjectTitleUnreadable
+      ? " This task's own title could not be read, so a `Conflicts-with` edge naming a sibling by its task number could not be matched."
+      : ''
+    for (const refusal of collisions.refusals) {
+      const message = refusal + unreadableNote
       errors.push(makeCheckError(CHECK_ISSUE_CONTENT, message, nameTheFix(message, collisionInstruction)))
     }
     for (const message of collisions.warnings) {
@@ -2651,7 +2668,13 @@ export type CollisionPeers = { peers: TaskFileFacts[]; capHit: boolean }
 export type FetchCollisionPeersResult = { ok: true; value: CollisionPeers } | { ok: false; error: CheckError }
 
 /** One open Issue, exactly as `gh issue list --json number,body,labels` returns it. */
-export type OpenIssueRow = { number: number; body: string; labels: Array<{ name: string }> }
+export type OpenIssueRow = { number: number; body: string; labels: Array<{ name: string }>; title?: string }
+
+/** The task number a task Issue's title carries, or `undefined` when it is not task-shaped. */
+function taskNumberOfTitle(title: string): string | undefined {
+  const id = TITLE_PATTERN.exec(title)?.[2]?.trim()
+  return id === undefined || id === '' ? undefined : id
+}
 /** One open pull request, exactly as `gh pr list --json number,files,closingIssuesReferences,headRefName,body,author` returns it. */
 export type OpenPullRow = {
   number: number
@@ -2741,12 +2764,19 @@ export function buildCollisionPeers(
   releaseActor: string | null
 ): TaskFileFacts[] {
   const conflictsByIssue = new Map<number, string[]>()
+  const namesByIssue = new Map<number, { tranche?: string; taskId?: string }>()
   const peers: TaskFileFacts[] = []
 
   for (const issue of issues) {
     const labels = issue.labels.map((l) => l.name)
     if (!isTaskIssueLabelSet(labels) && !isTaskIssueBodyShaped(issue.body)) continue
     conflictsByIssue.set(issue.number, parseRationaleDeps(issue.body).conflictsWith)
+    // A peer is named by its task number only inside its own tranche: both the
+    // tranche label and a task-shaped title must be present.
+    const tranche = findTrancheSlug(labels) ?? undefined
+    const taskId = tranche !== undefined && issue.title !== undefined ? taskNumberOfTitle(issue.title) : undefined
+    const names = tranche !== undefined && taskId !== undefined ? { tranche, taskId } : {}
+    namesByIssue.set(issue.number, names)
     if (scope !== 'issues-and-pull-requests') continue
     if (issue.number === subjectIssueNumber) continue
     const files = pinnedFilesOf(issue.body, allTrackedFiles)
@@ -2755,7 +2785,8 @@ export function buildCollisionPeers(
       ref: String(issue.number),
       label: `task Issue #${issue.number}`,
       files,
-      conflictsWith: conflictsByIssue.get(issue.number) ?? []
+      conflictsWith: conflictsByIssue.get(issue.number) ?? [],
+      ...names
     })
   }
 
@@ -2787,7 +2818,8 @@ export function buildCollisionPeers(
       ref: closes === null ? `pull/${pull.number}` : String(closes),
       label: closes === null ? `pull request #${pull.number}` : `pull request #${pull.number} (task Issue #${closes})`,
       files,
-      conflictsWith: closes === null ? [] : (conflictsByIssue.get(closes) ?? [])
+      conflictsWith: closes === null ? [] : (conflictsByIssue.get(closes) ?? []),
+      ...(closes === null ? {} : (namesByIssue.get(closes) ?? {}))
     })
   }
 
@@ -2816,7 +2848,7 @@ export function fetchCollisionPeers(
   try {
     issueOut = execFileSync(
       'gh',
-      ['issue', 'list', '--state', 'open', '--json', 'number,body,labels', '--limit', '2000'],
+      ['issue', 'list', '--state', 'open', '--json', 'number,body,labels,title', '--limit', '2000'],
       {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe']
@@ -2831,7 +2863,7 @@ export function fetchCollisionPeers(
   try {
     issues = JSON.parse(issueOut)
   } catch {
-    return failed('Could not parse `gh issue list --json number,body,labels` output.')
+    return failed('Could not parse `gh issue list --json number,body,labels,title` output.')
   }
 
   let prOut: string
@@ -3144,6 +3176,10 @@ export type TaskIssueValidationDeps = {
     excludeIssueNumber: number | null,
     retryCommand: string
   ) => FetchSiblingsResult
+  /** The subject's live title, `null` when it cannot be read; omitted, it is read from the forge. */
+  readTitle?: (issueRef: string) => string | null
+  /** The tasks of a plan not yet all published: a peer recorded here as a published Issue is named by its task number. */
+  draftTasks?: DraftRenderContext['tasks']
   /** The open task Issues and pull requests the pinned-file collision gate compares against; omitted, they are read from the forge. */
   fetchPeers?: (
     scope: CollisionScope,
@@ -3237,6 +3273,19 @@ export async function collectTaskIssueErrors(
   // than silently passing every overlap.
   const allTrackedFiles = listTrackedFiles()
   const subjectFiles = pinnedFilesOf(body, allTrackedFiles)
+  // The subject's own task number comes from its title: the one it is written
+  // with, else its live one. A failed read is remembered, never guessed.
+  const subjectTranche = findTrancheSlug(labels) ?? undefined
+  let liveTitle: string | null = null
+  if (title === null && milestoneSource?.kind === 'edit') {
+    liveTitle = deps.readTitle
+      ? deps.readTitle(milestoneSource.issueRef)
+      : fetchForgeTitleBestEffort(milestoneSource.issueRef) || null
+  }
+  const knownTitle = title ?? liveTitle
+  const subjectTaskId = subjectTranche !== undefined && knownTitle !== null ? taskNumberOfTitle(knownTitle) : undefined
+  const subjectTitleUnreadable = subjectTranche !== undefined && knownTitle === null
+
   let collisionPeers: CollisionPeers | null = null
   if (subjectFiles.length > 0) {
     const peersResult = (deps.fetchPeers ?? fetchCollisionPeers)(
@@ -3245,8 +3294,22 @@ export async function collectTaskIssueErrors(
       allTrackedFiles,
       retryCommand
     )
-    if (peersResult.ok) collisionPeers = peersResult.value
-    else errors.push(peersResult.error)
+    if (peersResult.ok) {
+      collisionPeers = peersResult.value
+      // A plan being published records which of its tasks are already
+      // Issues; those peers are of the subject's own tranche by construction.
+      const draftTasks = deps.draftTasks
+      if (draftTasks !== undefined && subjectTranche !== undefined) {
+        collisionPeers = {
+          ...collisionPeers,
+          peers: collisionPeers.peers.map((peer) => {
+            if (peer.taskId !== undefined) return peer
+            const recorded = draftTasks.find((t) => t.issue !== null && String(t.issue) === peer.ref)
+            return recorded === undefined ? peer : { ...peer, tranche: subjectTranche, taskId: recorded.id }
+          })
+        }
+      }
+    } else errors.push(peersResult.error)
   }
 
   errors.push(
@@ -3264,6 +3327,8 @@ export async function collectTaskIssueErrors(
       docOwnersContent: readDocOwnersContent(),
       milestoneSiblings,
       subjectRef: issueNumber !== null ? String(issueNumber) : '',
+      ...(subjectTranche !== undefined && subjectTaskId !== undefined ? { subjectTranche, subjectTaskId } : {}),
+      subjectTitleUnreadable,
       collisionPeers,
       subjectFiles,
       collisionThreshold: resolveCollisionThreshold(loadConfig()),
@@ -3283,8 +3348,7 @@ export async function collectTaskIssueErrors(
   // `--title`; the Issue's own live title fills the gap (used only on the
   // backlog path — a tranche-labeled render reads its title from the
   // tranche's own task list instead).
-  const effectiveTitle =
-    title ?? (milestoneSource?.kind === 'edit' ? fetchForgeTitleBestEffort(milestoneSource.issueRef) : '')
+  const effectiveTitle = title ?? liveTitle ?? ''
   const rendered = await deps.computeRenderedBriefErrors({
     issueNumber,
     title: effectiveTitle,
@@ -3349,7 +3413,9 @@ export async function validateTaskIssueOutcome(
   issueNumber: number | null,
   milestoneSource?: MilestoneSource,
   /** The tasks of a plan not yet all published: given, the brief render resolves a bare task number against them. */
-  draftTasks?: DraftRenderContext['tasks']
+  draftTasks?: DraftRenderContext['tasks'],
+  /** Test injection: replaces the forge-reading peer fetch, and survives `draftTasks` being given. */
+  fetchPeers?: TaskIssueValidationDeps['fetchPeers']
 ): Promise<{ errors: CheckError[]; blocking: boolean; renderSkipped: string | null }> {
   if (body === null) {
     return {
@@ -3372,12 +3438,18 @@ export async function validateTaskIssueOutcome(
       retryCommand,
       issueNumber,
       milestoneSource,
-      draftTasks === undefined
+      draftTasks === undefined && fetchPeers === undefined
         ? undefined
         : {
             ...defaultTaskIssueValidationDeps,
-            computeRenderedBriefErrors: (input) =>
-              validateRenderedBriefForIssue({ ...input, draft: { tasks: draftTasks } })
+            ...(draftTasks === undefined
+              ? {}
+              : {
+                  draftTasks,
+                  computeRenderedBriefErrors: (input: Parameters<typeof validateRenderedBriefForIssue>[0]) =>
+                    validateRenderedBriefForIssue({ ...input, draft: { tasks: draftTasks } })
+                }),
+            ...(fetchPeers === undefined ? {} : { fetchPeers })
           }
     )
   )
