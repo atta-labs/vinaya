@@ -39,8 +39,11 @@ Silence is a state. A task that has said nothing for five minutes turns amber. A
 
 ## The top of the board
 
-- **Counts bar.** One count per state. Only "need you" has a bright background.
-- **Waiting on you.** A strip of chips, one per task that needs you, oldest first.
+- **Header.** The repository and its branch (unknown when the repository view says so), the pause-motion switch, a live dot and the time of the last update. The dot is lit only when the Log itself is live; an open connection alone never lights it. When the connection drops the header reads "reconnecting · last update" with that time, the rows stay, and ages keep counting.
+- **Counts bar.** Six counts, in this order: need you, running, stopped itself, presumed dead, needs a look, ready to merge. Merged and closed tasks have no count. Only "need you" has a bright background; at zero it reads 0 in grey.
+- **Waiting on you.** A strip of chips that appears only when a task needs a person: a ruling owed, presumed dead, or stopped itself. There is one chip per such task, oldest wait first, with unknown waits after known ones (then repository launch order, then task number). A chip carries the task's label, the recorded reason (or "reason not recorded") and how long it has waited, read from the time the wait began, never from the last sign; an unknown start reads "unknown". A task that needs a look has a count and no chip. Choosing a chip focuses that task's row; it runs nothing.
+
+The page only counts and orders what the server sent: it never works a state or a silence out itself, and a change the server pushes (a task turning amber or presumed dead) moves the counts, the strip and the rows with no event and no reload.
 
 ## The row
 
@@ -124,7 +127,7 @@ One server-owned service holds one shared picture per selected repository. It ow
 
 ## The live list
 
-The landing screen is a minimal live list: one row per task, built from the picture the live WebSocket carries. A row shows the repository's name (so the same task number in two repositories stays two rows), the task number and recorded title (or "Title not recorded"), the state's label, the one line saying what is happening, who acts and the model, the pull request number, and how long ago the task last said anything. A value the Log does not carry reads "unknown", never zero or blank. The header's branch field reads "unknown"; the repository view carries the branch checked out at the repository's root, read by the server from its git head file and never from the folder Studio was launched in, for the page to show.
+The landing screen is a minimal live list: one row per task, built from the picture the live WebSocket carries. A row shows the repository's name (so the same task number in two repositories stays two rows), the task number and recorded title (or "Title not recorded"), the state's label, the one line saying what is happening, who acts and the model, the pull request number, and how long ago the task last said anything. A value the Log does not carry reads "unknown", never zero or blank. The header's branch field shows the branch the repository view carries: the one checked out at the repository's root, read by the server from its git head file and never from the folder Studio was launched in. It reads "unknown" when the view says so.
 
 Rows follow the board's state order, then the repository's launch order, then the task number. The page never works a state out from events: the state, the quiet flag and the now-line come from the server, which moves silence on its own clock. Ages are the one thing the page advances itself, once a second, from its own clock.
 

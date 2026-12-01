@@ -32,6 +32,8 @@ export type ConnectionPhase = 'connecting' | 'open' | 'reconnecting' | 'failed' 
 export type RepositoryState = {
   id: string
   remote: string | null
+  /** The branch checked out at the repository's root, as the server sent it; `null` when unknown. */
+  branch: string | null
   status: StatusView
   coverage: CoverageView
   tasks: Record<number, TaskView>
@@ -252,5 +254,5 @@ export function createMissionControlConnection(options: MissionControlConnection
 function fromView(view: RepositoryView): RepositoryState {
   const tasks: Record<number, TaskView> = {}
   for (const task of view.tasks) tasks[task.task] = task
-  return { id: view.id, remote: view.remote, status: view.status, coverage: view.coverage, tasks }
+  return { id: view.id, remote: view.remote, branch: view.branch, status: view.status, coverage: view.coverage, tasks }
 }
