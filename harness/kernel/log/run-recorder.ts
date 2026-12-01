@@ -646,7 +646,8 @@ export function processRepository(
 
 /** This process's one recorder, for the run the default sink records. */
 export function runRecorder(): RunRecorder {
-  shared ??= createRunRecorder({
+  if (shared !== undefined) return shared
+  const recorder = createRunRecorder({
     runId: currentRunId,
     workRef: () => process.env.VINAYA_TASK || undefined,
     repository: processRepository(),
@@ -661,7 +662,9 @@ export function runRecorder(): RunRecorder {
         `vinaya: the OpenTelemetry run recorder failed — ${error instanceof Error ? error.message : String(error)}\n`
       )
   })
-  const recorder = shared
+  shared = recorder
+  // Registered once, when the process's recorder is created: every later
+  // call returns the same recorder and adds no second drain.
   registerLogDrain(() => recorder.drain())
-  return shared
+  return recorder
 }

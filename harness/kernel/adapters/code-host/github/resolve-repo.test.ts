@@ -67,3 +67,87 @@ describe('resolveRepo — transient vs deterministic caching', () => {
     }
   })
 })
+
+describe('resolveRepo — the failure warning is decided per caller', () => {
+  const originalRepo = process.env.VINAYA_REPO
+
+  beforeEach(() => {
+    resetResolveRepoCache()
+    delete process.env.VINAYA_REPO
+  })
+
+  afterEach(() => {
+    if (originalRepo === undefined) delete process.env.VINAYA_REPO
+    else process.env.VINAYA_REPO = originalRepo
+    mock.restore()
+  })
+
+  /** A lookup held open until the test fails it, so two callers can be made to share it. */
+  function heldFailingLookup() {
+    let fail: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      fail = resolve
+    })
+    const exec = mock(async (): Promise<{ stdout: string }> => {
+      await gate
+      throw new Error('fatal: not a git repository')
+    })
+    return { exec, fail }
+  }
+
+  it('a failed lookup warns by default', async () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    const { exec, fail } = heldFailingLookup()
+    const lookup = resolveRepo(exec)
+    fail()
+    expect(await lookup).toBeNull()
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('a failed lookup prints nothing in quiet mode, and console.warn is never replaced', async () => {
+    const original = console.warn
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    const spied = console.warn
+    const { exec, fail } = heldFailingLookup()
+    const lookup = resolveRepo(exec, { quiet: true })
+    expect(console.warn).toBe(spied)
+    fail()
+    expect(await lookup).toBeNull()
+    expect(warn).not.toHaveBeenCalled()
+    expect(console.warn).toBe(spied)
+    mock.restore()
+    expect(console.warn).toBe(original)
+  })
+
+  it('a default caller joining a quiet caller’s in-flight failed lookup still warns once', async () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    const { exec, fail } = heldFailingLookup()
+    const quiet = resolveRepo(exec, { quiet: true })
+    const loud = resolveRepo(exec)
+    fail()
+    expect(await Promise.all([quiet, loud])).toEqual([null, null])
+    expect(exec).toHaveBeenCalledTimes(1)
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('a quiet caller joining a default caller’s in-flight failed lookup prints nothing itself', async () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    const { exec, fail } = heldFailingLookup()
+    const loud = resolveRepo(exec)
+    const quiet = resolveRepo(exec, { quiet: true })
+    fail()
+    expect(await Promise.all([loud, quiet])).toEqual([null, null])
+    expect(exec).toHaveBeenCalledTimes(1)
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('several default callers sharing one failed lookup warn once between them, as before', async () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    const { exec, fail } = heldFailingLookup()
+    const lookups = [resolveRepo(exec), resolveRepo(exec), resolveRepo(exec)]
+    fail()
+    await Promise.all(lookups)
+    expect(exec).toHaveBeenCalledTimes(1)
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
+})

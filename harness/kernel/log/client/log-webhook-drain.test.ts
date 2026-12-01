@@ -317,6 +317,45 @@ async function runDrainAsync(
   return (await runDrainAsyncCaptured(issue, url, headers, cwd, home)).result
 }
 
+describe('drainOutboxToWebhook — a queue named by its path is the file drained', () => {
+  it('drains the queue path passed in, under an outbox root the process would never look up, and leaves its own default queue alone', async () => {
+    const cwd = tempDir('log-webhook-cwd-')
+    initGitRepo(cwd)
+    const home = tempDir('log-webhook-home-')
+    const elsewhere = tempDir('log-webhook-elsewhere-')
+    const server = startWebhookServer(200)
+    // The passed queue lives under another root and another repository; the
+    // process's own default queue for the same task holds a different line.
+    const passed = join(elsewhere, 'outbox', 'other-owner-other-repo', '720.ndjson')
+    mkdirSync(dirname(passed), { recursive: true })
+    writeFileSync(passed, `${ndjsonLine('passed-1', 720)}\n${ndjsonLine('passed-2', 720)}\n`)
+    const defaultQueue = seedOutbox(home, 720, [ndjsonLine('default-1', 720)])
+
+    const script = join(cwd, `run-drain-path-${randomUUID()}.ts`)
+    writeFileSync(
+      script,
+      `await (await import(${JSON.stringify(join(import.meta.dir, '..', '..', '..', '..', 'harness', 'processes', 'vinaya-strict', 'integration', 'config', 'compose.ts'))})).installVinayaConfigProvider()\nimport { drainOutboxToWebhook } from ${JSON.stringify(DRAIN_MODULE)}
+const outcome = await drainOutboxToWebhook({ queuePath: ${JSON.stringify(passed)} }, ${JSON.stringify(server.url)})
+console.log(JSON.stringify({ ok: true, outcome }))`
+    )
+    const r = await spawnBudgetedAsync(
+      ['bun', script],
+      { cwd, env: { ...stripVinayaEnv(), HOME: home } },
+      6000,
+      'drainOutboxToWebhook (queue path)'
+    )
+    server.stop()
+
+    const result = parseDrainOutput(r.stdout)
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error('unreachable')
+    expect(result.outcome).toEqual({ flushed: true, lineCount: 2, bytes: expect.any(Number), chunks: 1, rejected: 0 })
+    expect(server.requests.map((req) => runIdsOf(req.body))).toEqual([['passed-1', 'passed-2']])
+    expect(queueContent(passed)).toBe('')
+    expect(queueContent(defaultQueue)).toBe(`${ndjsonLine('default-1', 720)}\n`)
+  })
+})
+
 describe('drainOutboxToWebhook — the logs.url server-destination delivery path', () => {
   it('POSTs the outbox as ndjson, with configured headers, and truncates on 2xx', async () => {
     const cwd = tempDir('log-webhook-cwd-')

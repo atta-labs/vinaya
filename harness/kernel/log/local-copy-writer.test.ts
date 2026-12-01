@@ -213,11 +213,14 @@ describe('the sink writes the earlier format only', () => {
     const sink = createLogSink(deps(dir, { kind: 'server', url: 'http://127.0.0.1:9/ingest' }))
     sink.log(event)
     await sink.drain()
-    expect(
-      readFileSync(join(dir, 'outbox', 'atta-labs-vinaya', '404.ndjson'), 'utf8')
-        .trim()
-        .split('\n')
-    ).toHaveLength(1)
+    // The drain reaches this sink's own queue and the server refuses it, so
+    // the line is held aside in the same bucket for the next attempt.
+    const bucket = join(dir, 'outbox', 'atta-labs-vinaya')
+    const queued = readdirSync(bucket)
+      .filter((name) => name.startsWith('404.') && name.endsWith('.ndjson') && !name.endsWith('.rejected.ndjson'))
+      .map((name) => readFileSync(join(bucket, name), 'utf8'))
+      .join('')
+    expect(queued.trim().split('\n')).toHaveLength(1)
     expect(existsSync(copyFolder(dir))).toBe(false)
   })
 
