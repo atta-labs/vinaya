@@ -27,9 +27,9 @@
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type BriefFacts, parseRationaleFields, renderBrief } from '../../../tools/task-contract/brief-render'
-import { NO_GATE_CUTOVERS } from '../../../tools/task-contract/gate-cutovers'
-import { PROGRAMS } from '../../../tools/programs.js'
+import { type BriefFacts, parseRationaleFields, renderBrief } from '@harness/workflow/tools/task-contract/brief-render'
+import { NO_GATE_CUTOVERS } from '@harness/workflow/tools/task-contract/gate-cutovers'
+import { PROGRAMS } from '@harness/workflow/tools/programs.js'
 
 export const REPO_ROOT = join(import.meta.dir, '..', '..', '..', '..', '..', '..')
 
@@ -52,12 +52,16 @@ export const SUITE_INPUTS: readonly string[] = [
   // The command data file, the known-failures list and the suite's own code.
   'harness/processes/vinaya-strict/integration/isolation/sandbox-conformance/',
   'harness/kernel/conformance/unit/process-fixture.ts',
+  // The alias table the suite's import walk reads, and the config it is read from: either changes what the walk lists.
+  'harness/kernel/imports/alias-table.ts',
+  'packages/typescript-config/base.json',
   // The program table the suite reads each program's source and bin from.
   'harness/processes/vinaya-strict/tools/programs.ts',
   'harness/processes/vinaya-strict/integration/isolation/sandbox-conformance/driver-socket-reach.ts',
   // The driver code that builds each agent's sandbox settings.
   'harness/processes/vinaya-strict/loops/dev-review/dispatch/dispatch.ts',
   'harness/kernel/isolation/worker-boundary.ts',
+  'harness/kernel/connectors/git/git-dirs.ts',
   // The Engine's own launch-shape generators and the launcher the credential probes run inside.
   'harness/kernel/adapters/agents/',
   'harness/kernel/isolation/',

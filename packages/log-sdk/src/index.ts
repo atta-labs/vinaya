@@ -1,4 +1,10 @@
 export * from './contract/catalogue.js'
+export {
+  type CheckableRecord,
+  checkRecordContract,
+  type ContractFailure,
+  describeContractFailure
+} from './contract/check.js'
 export { convertEarlierEvents, type EarlierOtlpDocuments } from './contract/convert.js'
 export {
   createLiveEarlierConverter,
@@ -58,7 +64,17 @@ export {
   type ReadableLogRecord,
   type ReadableSpan
 } from './writer/connect.js'
-export type { LogsSetting } from './writer/settings.js'
+export { EMIT_USAGE, readFields } from './bin/args.js'
+export {
+  DEFAULT_KEEP_DAYS,
+  defaultRuntimeDir,
+  type LogsSetting,
+  type PassedSettings,
+  type ResolvedSettings,
+  repoSegment,
+  resolveSettings,
+  type SettingsResult
+} from './writer/settings.js'
 export { writeWholeSpan } from './writer/whole-span.js'
 export type {
   ActionVerified,

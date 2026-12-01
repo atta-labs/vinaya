@@ -40,7 +40,7 @@ import {
   type TaskToolDefinition,
   type TaskToolError,
   type TaskToolName
-} from '../../../kernel/tools/catalog/task-tools'
+} from '@harness/kernel/tools/catalog/task-tools'
 import {
   createSeatHost,
   dispatchSeatCall,
@@ -50,14 +50,15 @@ import {
   type Seat,
   selectSeat,
   validateSeatTable
-} from '../../../kernel/tools/host/seat-host.js'
+} from '@harness/kernel/tools/host/seat-host.js'
 import { Writable } from 'node:stream'
+import { setBranchIssueFallback } from '@harness/kernel/log/log-sink.js'
 import { defaultTaskCancelHandler } from '../loops/dev-review/run-control/cancel.js'
 import type { TaskToolCallResult } from '../loops/dev-review/run-control/handlers.js'
 import { taskEscalationReadHandler, taskStatusHandler } from '../loops/dev-review/run-control/handlers.js'
-import { createMcpServerCore, MCP_PROTOCOL_VERSION, type McpServerCore } from '../../../kernel/tools/mcp-protocol.js'
+import { createMcpServerCore, MCP_PROTOCOL_VERSION, type McpServerCore } from '@harness/kernel/tools/mcp-protocol.js'
 import { taskPrReadHandler } from '../loops/dev-review/run-control/pr-read.js'
-import { createTaskToolRouter } from '../../../kernel/tools/host/router.js'
+import { createTaskToolRouter } from '@harness/kernel/tools/host/router.js'
 import { vinayaRouterPolicies } from './policies/vinaya-policies.js'
 import {
   VINAYA_ARCHITECT_ROUTER_ROLES,
@@ -359,8 +360,15 @@ export function createTaskToolsMcpServer(opts: CreateTaskToolsMcpServerOptions):
  * (`--seat <name>`) picks the seat, and none serves the Operator. The seat is
  * resolved before any stream is touched, so a launch naming an undeclared
  * seat refuses to start with the declared seats named, rather than serving.
+ *
+ * Its first step turns the sink's branch-derived Issue fallback off for this
+ * process, before any sink is built or used: the server holds calls for
+ * several tasks from the main checkout, so a record it writes with no task
+ * named keeps `issue: null` instead of taking whatever task the checkout's
+ * branch names (`setBranchIssueFallback`, `harness/kernel/log/log.md`).
  */
 export async function serveTaskToolsStdio(serverVersion: string, argv: readonly string[] = []): Promise<void> {
+  setBranchIssueFallback(false)
   const seat = readSeatArgument(argv)
   const callerContext = resolveCallerFromEnv(process.env)
   const server = createTaskToolsMcpServer({ serverVersion, callerContext, seat })

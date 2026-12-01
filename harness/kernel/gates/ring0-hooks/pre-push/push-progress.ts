@@ -46,8 +46,8 @@ import {
   type ProcessIdentity,
   registerProcess,
   stopRegistered
-} from '../../../conformance/unit/process-registry.js'
-import { runtimeDirForThisRepo } from '../../../run-paths.js'
+} from '@harness/kernel/conformance/unit/process-registry.js'
+import { runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
 
 /** The reserved progress directory's name under the task's run directory. */
 export const PROGRESS_DIRNAME = 'progress'
@@ -738,6 +738,23 @@ const CHECK_MARK: Record<CheckProgressOutcome, string> = {
   timeout: '✗ timed out'
 }
 
+/**
+ * The fixed forms every progress line below starts with. A reader that must tell these lines from the driver's other
+ * runner lines selects by this list, so a new form is added here and nowhere else.
+ */
+export const PROGRESS_LINE_PREFIXES: readonly string[] = [
+  'push progress: ',
+  'test progress: ',
+  'ready push: ',
+  'command progress: ',
+  'CI progress: '
+]
+
+/** Whether a driver-log line's words are one of the progress lines this module writes. */
+export function isProgressLine(text: string): boolean {
+  return PROGRESS_LINE_PREFIXES.some((prefix) => text.startsWith(prefix))
+}
+
 /** One local check finished. */
 export function checkLine(name: string, outcome: CheckProgressOutcome, ms: number): string {
   return `push progress: check ${plainText(name)} ${CHECK_MARK[outcome] ?? plainText(outcome)}, ${formatDuration(ms)}`
@@ -789,13 +806,20 @@ export function commandLine(command: string, outcome: CommandProgressOutcome, ms
   return `command progress: ${COMMAND_MARK[outcome] ?? plainText(outcome)}, ${formatDuration(ms)}: ${plainText(command)}`
 }
 
-/** One CI job completed. */
+/**
+ * One CI job completed. A job that completed with a conclusion that is neither a success nor a failure (`skipped`,
+ * `neutral`) is named by that conclusion, with no mark and no duration: it never reads as a pass.
+ */
 export function ciJobLine(job: {
   name: string
   ok: boolean
   ms: number | null
+  /** The job's conclusion, when known. Absent or `success` leaves the pass and fail forms unchanged. */
+  conclusion?: string | null
   firstFailure?: { file: string | null; test: string } | null
 }): string {
+  if (job.ok && job.conclusion && job.conclusion !== 'success')
+    return `CI progress: ${plainText(job.name)} ${plainText(job.conclusion)}`
   const failure =
     !job.ok && job.firstFailure
       ? ` — first failing test: ${job.firstFailure.file ? `${plainText(job.firstFailure.file)}: ` : ''}${plainText(job.firstFailure.test)}`

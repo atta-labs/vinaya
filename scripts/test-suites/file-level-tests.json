@@ -3,7 +3,6 @@
     "harness/processes/vinaya-strict/integration/isolation/sandbox-conformance/sandbox-conformance.test.ts": "drives each vendor's real sandbox on the host and asserts what it really confines",
     "harness/processes/vinaya-strict/integration/isolation/sandbox-conformance/sandbox-launch.ts": "launches a real sandbox on the real host, so the scratch directory it hands the sandbox depends on the host platform",
     "harness/processes/vinaya-strict/integration/isolation/dispatch/linux-sandbox-probe.test.ts": "its live block runs the real Linux sandbox probe, which exists only on a Linux host",
-    "harness/processes/vinaya-strict/integration/isolation/worker-boundary.test.ts": "asserts the host's own Seatbelt boundary and bubblewrap detection against the real host facts",
     "harness/processes/vinaya-strict/integration/adapters/agents/dispatch/unattended.test.ts": "spawns the real dispatch command, whose confinement is the host's real sandbox, so its confinement cases are per platform",
     "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-integration.test.ts": "spawns the real dispatch command, whose confinement is the host's real sandbox, so its cases are per platform",
     "packages/test-selection/tests/consumer.test.ts": "runs the installed read recorder for real, which traces each test with the host's strace and refuses on any host but Linux, so its recording case is per platform"
@@ -35,7 +34,6 @@
     "harness/processes/vinaya-strict/loops/dev-review/run-control/engine-runner-routing.test.ts": "runs gh api against the real GitHub CLI",
     "harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.test.ts": "runs gh pr view against the real GitHub CLI",
     "harness/processes/vinaya-strict/loops/dev-review/v2/v2-flow.eval.test.ts": "runs gh api against the real GitHub CLI",
-    "harness/processes/vinaya-strict/loops/dev-review/v2/v2-round-flow.test.ts": "runs gh api against the real GitHub CLI",
     "harness/processes/vinaya-strict/tests/commands/task-run.test.ts": "runs gh api, gh api user against the real GitHub CLI",
     "harness/processes/vinaya-strict/tests/completion.test.ts": "runs gh api against the real GitHub CLI",
     "harness/processes/vinaya-strict/tests/engine-corpus-store.test.ts": "runs gh api against the real GitHub CLI",
@@ -46,7 +44,6 @@
     "harness/processes/vinaya-strict/tests/lib/task-tools/cancel.test.ts": "runs gh api against the real GitHub CLI",
     "harness/processes/vinaya-strict/tests/lib/task-tools/resume.test.ts": "runs gh issue list against the real GitHub CLI",
     "harness/processes/vinaya-strict/tests/recovery/ci-and-tool-hosts.test.ts": "runs gh api against the real GitHub CLI",
-    "harness/processes/vinaya-strict/tests/round-decisions.test.ts": "runs gh api, gh issue list against the real GitHub CLI",
     "harness/processes/vinaya-strict/tests/run-engine.test.ts": "runs gh api, gh issue list against the real GitHub CLI",
     "harness/processes/vinaya-strict/tests/run-lifecycle.test.ts": "runs gh pr list against the real GitHub CLI",
     "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-5.test.ts": "runs gh api max against the real GitHub CLI",

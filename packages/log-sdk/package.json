@@ -1,6 +1,6 @@
 {
   "name": "@attalabs/vinaya-log-sdk",
-  "version": "0.1.0",
+  "version": "0.46.0",
   "description": "Record, send, read and narrate workflow events with OpenTelemetry from Node.js or the command line.",
   "type": "module",
   "license": "FSL-1.1-ALv2",
@@ -12,6 +12,14 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./contract": {
+      "source": "./src/contract-entry.ts",
+      "bun": "./src/contract-entry.ts",
+      "workerd": "./src/contract-entry.ts",
+      "types": "./dist/contract-entry.d.ts",
+      "import": "./dist/contract-entry.js",
+      "default": "./dist/contract-entry.js"
     },
     "./package.json": "./package.json"
   },

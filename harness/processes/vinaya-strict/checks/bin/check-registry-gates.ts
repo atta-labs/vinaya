@@ -74,7 +74,7 @@
  * already has — no second source search: the crossing files are G3's own list,
  * the blocking-gate files are the Ring-0 rows' `.ts` implementations, and a
  * producer is a CLI source file, or one of the process folders' sources, that
- * imports the sink's `log` or `logSync`. Reaching is confined to the CLI
+ * writes through the run's Log handle. Reaching is confined to the CLI
  * package's own sources and the process folders' non-test sources; a file
  * outside them is named, with its reason, in `.vinaya/g7-exemptions.json` of the
  * repository being checked, so a change that moves a blocking-gate file updates
@@ -105,14 +105,11 @@ import {
   doctrineRepoPath,
   ROLE_KEY_ENTRIES
 } from '../../tools/doctrine/doctrine-map'
-import { initHookPaths } from '../../../../../harness/kernel/gates/ring0-hooks/init-hook-paths.js'
-import {
-  findCrossingFiles,
-  globCandidateFiles
-} from '../../../../../harness/kernel/gates/checks/github-crossing-files.js'
+import { initHookPaths } from '@harness/kernel/gates/ring0-hooks/init-hook-paths.js'
+import { findCrossingFiles, globCandidateFiles } from '@harness/kernel/gates/checks/github-crossing-files.js'
 import { blockingGateFiles, gatherLogProducerGraph, readG7Exemptions } from '../log-producer-graph.js'
-import { CHECK_SCHEMA_VERSION, emitCheckError } from '../../../../../harness/kernel/gates/checks/contract'
-import { coreCheckRegistry } from '../../../../../harness/processes/vinaya-strict/checks/registry.js'
+import { CHECK_SCHEMA_VERSION, emitCheckError } from '@harness/kernel/gates/checks/contract'
+import { coreCheckRegistry } from '@harness/workflow/checks/registry.js'
 
 const CHECK_NAME = 'registry-gates'
 const ENFORCEMENT_PATH = doctrineRepoPath('enforcement.md')

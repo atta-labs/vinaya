@@ -3,24 +3,24 @@ import type { DispatchHandle } from '../../dispatch/dispatch.js'
 import { existsSync } from 'node:fs'
 import { worktreePathForBranch } from './developer-prompts.js'
 
-import { appendDriverLine } from '../../../../../../kernel/log/client/loop-log.js'
+import { appendDriverLine } from '@harness/kernel/log/client/loop-log.js'
 import { handoffFindingIds } from './run-state.js'
 import { recordDeveloperModel } from './developer-context.js'
 import { prepareRoundSources } from './developer-context.js'
-import { injectedDeliveryReceipts } from '../../../../../../kernel/source-manifest.js'
-import { appendSourceDeliveryReceipt } from '../../../../../../kernel/source-manifest.js'
+import { injectedDeliveryReceipts } from '@harness/kernel/source-manifest.js'
+import { appendSourceDeliveryReceipt } from '@harness/kernel/source-manifest.js'
 import { documentationReceiptsPathForTask } from './developer-context.js'
-import { requiredSourcesPromptBlock } from '../../../../../../kernel/source-manifest.js'
+import { requiredSourcesPromptBlock } from '@harness/kernel/source-manifest.js'
 
-import { buildDeveloperFullPacket } from '../../../../tools/task-contract/context-packet.js'
-import { briefHash as briefHashOf } from '../../../../tools/task-contract/review-input-manifest'
+import { buildDeveloperFullPacket } from '@harness/workflow/tools/task-contract/context-packet.js'
+import { briefHash as briefHashOf } from '@harness/workflow/tools/task-contract/review-input-manifest'
 
-import { policyDigest as policyDigestOf } from '../../../../tools/task-contract/review-input-manifest'
+import { policyDigest as policyDigestOf } from '@harness/workflow/tools/task-contract/review-input-manifest'
 import { publishingInstructionLine } from './driver-helpers.js'
-import { buildDeveloperDeltaPacket } from '../../../../tools/task-contract/context-packet.js'
+import { buildDeveloperDeltaPacket } from '@harness/workflow/tools/task-contract/context-packet.js'
 import { developerContinuationFacts } from './developer-defaults.js'
 import { recoverLoopState } from './pause-resume.js'
-import { renderContextPacket } from '../../../../tools/task-contract/context-packet.js'
+import { renderContextPacket } from '@harness/workflow/tools/task-contract/context-packet.js'
 import { resumeContextBlock } from './developer-prompts.js'
 import { switchedAgentContextBlock } from './developer-prompts.js'
 import { turnResultInstruction } from './turn-result.js'
@@ -31,12 +31,12 @@ import { resolvePublicationBase } from './developer-context.js'
 import { persistCurrentLoopState } from './run-state.js'
 
 import { snapshotTurnConfinement } from './turn-confinement.js'
-import { ensureRunDir } from '../../../../../../kernel/run-paths.js'
-import { runPath } from '../../../../../../kernel/run-paths.js'
+import { ensureRunDir } from '@harness/kernel/run-paths.js'
+import { runPath } from '@harness/kernel/run-paths.js'
 
 import { writeFileSync } from 'node:fs'
 import { surfaceOpenedAgentConfigPaths } from './driver-helpers.js'
-import { devToolsSocketPath } from '../../../../../../kernel/tools/dev-tools-registration.js'
+import { devToolsSocketPath } from '@harness/kernel/tools/dev-tools-registration.js'
 import { attributeDriverToolCalls } from './developer-context.js'
 import { buildDeveloperDevToolContext } from './developer-context.js'
 import { withPromptFile } from './developer-dispatch.js'
@@ -45,7 +45,7 @@ import { gatePollEnvOverride } from './runtime-defaults.js'
 import { reconcileDeveloperResume } from './developer-context.js'
 import { logEvents } from './run-logging.js'
 import { assertDispatchOrEscalate } from './round-assess.js'
-import { recordDeveloperAttempt } from '../../../../tools/dev-review-policy/assess-round'
+import { recordDeveloperAttempt } from '@harness/workflow/tools/dev-review-policy/assess-round'
 
 import type { PublicationRefusal } from './git-defaults.js'
 import { checkTurnConfinement } from './turn-confinement.js'
@@ -66,7 +66,19 @@ export async function dispatchDeveloperOnce(
   roundNum: number,
   opts: { skipResumeContext?: boolean; developerFiles?: readonly string[] }
 ): Promise<DispatchHandle> {
-  const { d, root, branch, loopLogPath, dispatchModel, dispatchAgent, task, publicationState, repo, config } = c
+  const {
+    d,
+    root,
+    branch,
+    loopLogPath,
+    dispatchModel,
+    dispatchEffort,
+    dispatchAgent,
+    task,
+    publicationState,
+    repo,
+    config
+  } = c
 
   const isResume = c.devResumeId !== null
   // A branch that holds task commits on the remote while this machine has no
@@ -307,6 +319,7 @@ export async function dispatchDeveloperOnce(
         // already reports `requested:<model>` vs `'default'`, so no
         // separate log line is needed on this side.
         ...(dispatchModel ? { model: dispatchModel } : {}),
+        effort: dispatchEffort,
         agentConfigOpened,
         // O2: the per-dispatch dev-tools registration — Claude via
         // `--strict-mcp-config --mcp-config`, Codex via its staged
@@ -345,7 +358,7 @@ export async function dispatchDeveloperOnce(
     // recovered — never one line per attempt, and never logged at all for
     // the common case (no connection failure this dispatch).
     //
-    // round 2 review, MAJOR: `outcome` reads off whether the LAST attempt
+    // `outcome` reads off whether the LAST attempt
     // still carries ANY `failureReason`, never specifically
     // `'connection-failed'` — the retry loop's own condition only re-enters
     // on `'connection-failed'`, so its exit can land on a genuine success

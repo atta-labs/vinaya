@@ -16,22 +16,19 @@ import {
   defaultControlStoreDeps,
   readResolution,
   type ResolutionRecord
-} from '../../../../../kernel/connectors/checkpoint/control-store/index'
-import {
-  resolveRepo as realResolveRepo,
-  type RepoRef
-} from '../../../../../kernel/adapters/code-host/github/resolve-repo'
+} from '@harness/kernel/connectors/checkpoint/control-store/index'
+import { resolveRepo as realResolveRepo, type RepoRef } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import {
   type AssembleAndRenderBriefResult,
   assembleAndRenderBrief as realAssembleAndRenderBrief,
   assembleAndRenderBriefForIssue as realAssembleAndRenderBriefForIssue
-} from '../../../tools/task-contract/brief-assembly.js'
+} from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import {
   type loadConfig,
   loadTaskRunner,
   resolveTaskRunner,
   type TaskRunner
-} from '../../../integration/config/compose.js'
+} from '@harness/workflow/integration/config/compose.js'
 import {
   type BackendRollbackDeps,
   endEngineRunThrough,
@@ -54,7 +51,7 @@ import {
   runTaskEngine,
   type EngineRunnerDeps
 } from './task-run-engine.js'
-import { type AgentVendor, terminateChildWithGrace } from '../dispatch/dispatch.js'
+import { type AgentVendor, type DispatchEffort, terminateChildWithGrace } from '../dispatch/dispatch.js'
 import {
   developerBranchFor as realDeveloperBranchFor,
   type DriverResult,
@@ -63,6 +60,7 @@ import {
   runDriverLoop as realRunDriverLoop
 } from '../standalone/dev-review-loop.js'
 import {
+  effortForRun,
   escalationIdFor,
   isDriverPidAlive,
   noPushResumeArgv,
@@ -76,7 +74,7 @@ import {
 } from '../standalone/dev-review-loop/pause-resume.js'
 import { runtimeDir } from '../standalone/dev-review-loop/reviewer-dispatch.js'
 import { readTurnResultRecords, type TurnResultRecord } from '../standalone/dev-review-loop/turn-result.js'
-import { markProcessUnattended, tasksExecutionRoot } from '../../../../../kernel/run-paths.js'
+import { markProcessUnattended, tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import {
   assignIssueAtRunStart as realAssignIssueAtRunStart,
   type DispatchAuthorization,
@@ -90,7 +88,7 @@ import {
   resolveModelForDispatch as realResolveModelForDispatch,
   runIssueWriteGate as realRunIssueWriteGate,
   type PrepareTaskResult
-} from '../../../tools/task-contract/dispatch-task.js'
+} from '@harness/workflow/tools/task-contract/dispatch-task.js'
 
 /** `findOpenPrForBranch`'s own return shape, never redeclared — `dev-review-loop.ts`'s private `PrRef` type stays unexported (loop internals are out of this task's Surface); `ReturnType` derives the identical shape from the real function instead. */
 type OpenPrRef = NonNullable<ReturnType<typeof realFindOpenPrForBranch>>
@@ -138,6 +136,11 @@ export function isAlreadyDispatchedError(err: unknown): boolean {
 export type RunTaskInput = ({ tranche: string; n: number } | { issue: number }) & {
   agent: AgentVendor
   model?: string
+  /**
+   * `--effort <level>`: the reasoning effort every agent turn of a standalone run is launched with. Absent, a fresh
+   * run takes `medium` and a continued one keeps the effort its pause holds. The Engine runner takes the same levels.
+   */
+  effort?: DispatchEffort
   runner?: TaskRunner
   /** The developer-review flow key the Engine runner runs (`v1`, `v2`); absent takes the process default. */
   flow?: string
@@ -182,10 +185,10 @@ export type WidenSurfaceRequest = { globs: string[]; reason: string }
  * anchor a `--resume` to) is rendered from the SAME `noPushResumeArgv` builder
  * the pause comment uses — `task run <tranche> <n>` for a tranche task,
  * `task run --issue <n>` for a backlog one — rather than a second, drifting
- * copy that hardcoded one form (round 2 review). Reusing the already-resolved
+ * copy that hardcoded one form. Reusing the already-resolved
  * value adds no forge read.
  */
-export type RunTaskResult = DriverResult & { prUrl: string | null; branch: string }
+export type RunTaskResult = DriverResult & { prUrl: string | null; branch: string; effort?: DispatchEffort }
 
 /**
  * Injection seam for `harness/processes/vinaya-strict/tests/lib/task-run.test.ts` — same convention
@@ -556,7 +559,7 @@ export async function resolveIssueForRunTask(
 export { engineStartRefusal }
 
 export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRunTaskDeps): Promise<RunTaskOutcome> {
-  // Round 2 review (MAJOR) / security review (MEDIUM): a driver runs with no
+  // A driver runs with no
   // human watching, so it must resolve `runtimeDir` through the
   // default-branch gate rather than trusting the working tree. Marked FIRST,
   // before any path is resolved and before anything is dispatched, so the
@@ -564,7 +567,7 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
   // inherits its environment.
   const runner = deps.runnerConfig ? resolveTaskRunner(input.runner, deps.runnerConfig()) : loadTaskRunner(input.runner)
   markProcessUnattended()
-  const { agent, model: explicitModel } = input
+  const { agent, model: explicitModel, effort } = input
   const taskLabel = taskLabelFor(input)
   const issue = await resolveIssueForRunTask(input, deps)
 
@@ -584,7 +587,12 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
       startStandalone: async (task) => {
         deps.assignIssue(task)
         // A fresh run from the frozen brief on the Issue: the cancelled pause is never resumed.
-        const result = await deps.devReviewLoop({ task, agent, ...(resolvedModel ? { model: resolvedModel } : {}) })
+        const result = await deps.devReviewLoop({
+          task,
+          agent,
+          ...(resolvedModel ? { model: resolvedModel } : {}),
+          ...(effort ? { effort } : {})
+        })
         restarted.result = result
         return { terminalState: terminalStateOf(result.finalDecision) }
       }
@@ -594,16 +602,20 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
       `vinaya task run: ${taskLabel} — the Engine run was ${rehearsal.action} and restarted on the standalone runner; its rehearsal record is kept in the task's runtime directory, ${ROLLBACK_REHEARSALS_FILE}`
     )
     const loopResult = restarted.result
-    return { ...loopResult, prUrl: await resolvePrUrl(deps.resolveRepo, loopResult.prNumber), branch }
+    return {
+      ...loopResult,
+      prUrl: await resolvePrUrl(deps.resolveRepo, loopResult.prNumber),
+      branch,
+      effort: runEffort(effort, loopResult.task)
+    }
   }
 
-  // Round 2 security review, LOW: this check-then-act read has a real, accepted
-  // race window — two concurrent `runTask` calls for the same task can both
-  // read no open PR here and both proceed. O3's own guarantee names the
-  // SEQUENTIAL case (`task dispatch` then a later `task run`), which this
-  // closes completely; closing the concurrent case too needs a forge-side
-  // atomic reservation or a cross-process lock, both new infrastructure this
-  // "thin composition" task's Surface never named. `devReviewLoop`'s own
+  // This check-then-act read has a real, accepted race window — two
+  // concurrent `runTask` calls for the same task can both read no open PR
+  // here and both proceed. It closes the SEQUENTIAL case (`task dispatch`
+  // then a later `task run`) completely; closing the concurrent case too
+  // needs a forge-side atomic reservation or a cross-process lock, both new
+  // infrastructure this thin composition does not carry. `devReviewLoop`'s own
   // round-1 entry re-reads this same fact immediately before it would ever
   // dispatch fresh, narrowing the real double-dispatch window to the few
   // milliseconds between this read and that one, on both sides of the race.
@@ -649,7 +661,7 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
     const cancelled = await deps.cancelledCheckpoint?.(issue)
     if (cancelled) {
       // Loaded here: this module statically loads neither the Engine runner nor its agent packages.
-      const { taskSwitchCommand } = await import('../../../bin/run-lifecycle.js')
+      const { taskSwitchCommand } = await import('@harness/workflow/bin/run-lifecycle.js')
       throw new RunTaskError(
         `runTask: ${taskLabel} was cancelled at ${cancelled.consumedAt} and its Engine checkpoint is kept — a cancelled run is never resumed. To set that checkpoint aside and start the task anew on ${agent}, run \`${taskSwitchCommand(issue, agent)}\`.`
       )
@@ -670,6 +682,7 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
         task: issue,
         agent,
         ...(resolvedModel ? { model: resolvedModel } : {}),
+        effort: effortForRun(effort, readPauseState(runtimeDir(), issue)?.effort),
         ...(input.flow ? { flow: input.flow } : {})
       },
       deps.engine,
@@ -680,11 +693,21 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
   deps.recordRunner?.(issue, 'standalone')
   const loopResult = await deps.devReviewLoop(
     shouldResumeFromPause
-      ? { resumePr: existingPr.number, agent, ...(resolvedModel ? { model: resolvedModel } : {}) }
-      : { task: issue, agent, ...(resolvedModel ? { model: resolvedModel } : {}) }
+      ? {
+          resumePr: existingPr.number,
+          agent,
+          ...(resolvedModel ? { model: resolvedModel } : {}),
+          ...(effort ? { effort } : {})
+        }
+      : { task: issue, agent, ...(resolvedModel ? { model: resolvedModel } : {}), ...(effort ? { effort } : {}) }
   )
   const prUrl = await resolvePrUrl(deps.resolveRepo, loopResult.prNumber)
-  return { ...loopResult, prUrl, branch }
+  return { ...loopResult, prUrl, branch, effort: runEffort(effort, loopResult.task) }
+}
+
+/** The effort a standalone run went on at: the one named, else the one its pause holds, else the default. */
+function runEffort(named: DispatchEffort | undefined, task: number): DispatchEffort {
+  return effortForRun(named, readPauseState(runtimeDir(), task)?.effort)
 }
 
 // --- widen-surface continuation ---------------------------------------------
@@ -731,7 +754,8 @@ export function widenSurfaceCommandFor(
   branch: string,
   globs: readonly string[],
   agent?: string,
-  model?: string
+  model?: string,
+  effort?: string
 ): string {
   const argv = [
     ...noPushResumeArgv(task, branch),
@@ -740,7 +764,8 @@ export function widenSurfaceCommandFor(
     '--reason',
     '<why the Surface widens>',
     ...(agent ? ['--agent', agent] : []),
-    ...(model ? ['--model', model] : [])
+    ...(model ? ['--model', model] : []),
+    ...(effort ? ['--effort', effort] : [])
   ]
   return `vinaya ${argv.map(shellWord).join(' ')}`
 }
@@ -757,7 +782,7 @@ export function widenSurfaceContinuationFor(root: string, pause: PauseState): st
   const request = widenSurfaceRequestOf(readTurnResultRecords(root, pause.task, pause.round))
   return request === null
     ? null
-    : widenSurfaceCommandFor(pause.task, pause.branch, request.globs, pause.agent, pause.model)
+    : widenSurfaceCommandFor(pause.task, pause.branch, request.globs, pause.agent, pause.model, pause.effort)
 }
 
 /** This invocation's own command line, named as the retry in the write gate's findings. */
@@ -798,13 +823,13 @@ export function widenSurfaceEscalationOf(
   const request = pause.reason === 'escalation' ? widenSurfaceRequestOf(facts.turnResults) : null
   if (request === null) {
     throw new RunTaskError(
-      `runTask: ${label}'s pause (reason \`${pause.reason}\`, round ${pause.round}) is not a widen-surface escalation — the round's accepted Developer result asks for no \`widen_surface\` decision. Continue it with \`${noPushResumeCommandFor(issue, pause.branch, pause.agent, pause.model)}\` once its own ruling is settled.`
+      `runTask: ${label}'s pause (reason \`${pause.reason}\`, round ${pause.round}) is not a widen-surface escalation — the round's accepted Developer result asks for no \`widen_surface\` decision. Continue it with \`${noPushResumeCommandFor(issue, pause.branch, pause.agent, pause.model, undefined, pause.effort)}\` once its own ruling is settled.`
     )
   }
   const escalationId = pause.escalationId ?? escalationIdFor(issue, pause.round, pause.head)
   if (facts.resolution !== null) {
     throw new RunTaskError(
-      `runTask: ${label}'s escalation '${escalationId}' already has a consumed '${facts.resolution.decision}' resolution (by ${facts.resolution.authenticatedBy}, from ${facts.resolution.authenticatedFrom}) — replay refused; the Surface is not widened twice. Continue the task with \`${noPushResumeCommandFor(issue, pause.branch, pause.agent, pause.model)}\`.`
+      `runTask: ${label}'s escalation '${escalationId}' already has a consumed '${facts.resolution.decision}' resolution (by ${facts.resolution.authenticatedBy}, from ${facts.resolution.authenticatedFrom}) — replay refused; the Surface is not widened twice. Continue the task with \`${noPushResumeCommandFor(issue, pause.branch, pause.agent, pause.model, undefined, pause.effort)}\`.`
     )
   }
   if (!facts.escalationRecorded) {

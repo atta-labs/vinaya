@@ -1,4 +1,4 @@
-import type { DevReviewLoopEventInput } from '../../../tools/dev-review-policy/types'
+import type { DevReviewLoopEventInput } from '@harness/workflow/tools/dev-review-policy/types'
 import { spawn, spawnSync } from 'node:child_process'
 import {
   accessSync,
@@ -14,10 +14,10 @@ import {
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 
-import { type DevToolContext, devToolError } from '../../../../../kernel/tools/dev-tools-server'
-import type { ReviewInputManifest } from '../../../tools/task-contract/review-input-manifest'
-import { briefHash } from '../../../tools/task-contract/review-input-manifest'
-import { repairPlan, repairPreservesScope } from '../../../tools/task-contract/plan-repair'
+import { type DevToolContext, devToolError } from '@harness/kernel/tools/dev-tools-server'
+import type { ReviewInputManifest } from '@harness/workflow/tools/task-contract/review-input-manifest'
+import { briefHash } from '@harness/workflow/tools/task-contract/review-input-manifest'
+import { repairPlan, repairPreservesScope } from '@harness/workflow/tools/task-contract/plan-repair'
 
 export type ToolPlanRepair = {
   tool: 'repair_plan'
@@ -153,23 +153,20 @@ import {
   removeUnderGit,
   SELECTION_NOTE,
   type SelectionNote
-} from '../../../../../kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests'
+} from '@harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests'
 import {
   containmentLogLine,
   identityOf,
   registerProcess,
   selectContainmentBackend,
   stopRegistered
-} from '../../../../../kernel/conformance/unit/process-registry'
+} from '@harness/kernel/conformance/unit/process-registry'
 import {
   ADOPTER_TEST_RUNNER,
   NO_LOCAL_TESTS_MARKER,
   REPOSITORY_LOCAL_RUN
-} from '../../../../../kernel/gates/ring0-hooks/pre-push/pre-push-test-runner'
-import {
-  PUSH_MODE_MARKER,
-  storageMarkerText
-} from '../../../../../kernel/gates/ring0-hooks/pre-push/pre-push-mode-logic'
+} from '@harness/kernel/gates/ring0-hooks/pre-push/pre-push-test-runner'
+import { PUSH_MODE_MARKER, storageMarkerText } from '@harness/kernel/gates/ring0-hooks/pre-push/pre-push-mode-logic'
 import {
   DEFERRAL_MARKER_TTL_MS,
   deferralMarkerText,
@@ -177,10 +174,10 @@ import {
   readDeferredTestsRecord,
   type ReadyTestsPolicy,
   type RequiredCiPolicy
-} from '../../../tools/pre-push-ready-policy'
-import { createTestTempRun, removeTestTempRun, sweepAbandoned } from '../../../../../kernel/conformance/unit/test-temp'
-import { appendLoopLogLine, loopLogPathFor } from '../../../../../kernel/log/client/loop-log'
-import { programFile, progressObserverEntry } from '../../../tools/programs'
+} from '@harness/workflow/tools/pre-push-ready-policy'
+import { createTestTempRun, removeTestTempRun, sweepAbandoned } from '@harness/kernel/conformance/unit/test-temp'
+import { appendLoopLogLine, loopLogPathFor } from '@harness/kernel/log/client/loop-log'
+import { programFile, progressObserverEntry } from '@harness/workflow/tools/programs'
 import {
   appendProgressBytes,
   appendProgressRecord,
@@ -194,7 +191,8 @@ import {
   type ProgressRecord,
   scheduledFileNamed,
   type TestGroupStart
-} from '../../../../../kernel/gates/ring0-hooks/pre-push/push-progress'
+} from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
+import { isPlainDirectory } from '@harness/workflow/executing/actions'
 import {
   agentCommandEnv,
   agentCommandText,
@@ -212,10 +210,10 @@ import {
   resolveCommandTimeoutMs,
   type TestRunCache,
   truncateAgentOutput
-} from '../../../tools/pr-report/pr-report-engine'
+} from '@harness/workflow/tools/pr-report/pr-report-engine'
 import { defaultReadDefaultBranchTip } from '../standalone/dev-review-loop'
 import { readPostedReviewVerdicts } from '../review-gate-input'
-import { detectVendoredVinaya } from '../../../tools/self-host'
+import { detectVendoredVinaya } from '@harness/workflow/tools/self-host'
 import {
   type ExplicitCommandsResult,
   explicitTestPlanCommands,
@@ -233,7 +231,7 @@ import { readRequiredCiLive } from './ci-recovery'
 import { CONTROL_FD, parseSupervisedCommandResult, RESULT_FD } from './supervised-command'
 import { carriedPass, carryKey } from './test-plan-carry'
 import { acquireRoundTestLock, type RoundTestLockOptions } from './round-test-lock'
-import { runtimeDirForThisRepo } from '../../../../../kernel/run-paths'
+import { runtimeDirForThisRepo } from '@harness/kernel/run-paths'
 import { extractFailureExcerpt } from '../run-control/pr-facts'
 
 // The live wiring of review locally, push once (version 2 of the developer-review Flow) for the Engine runner: the
@@ -243,6 +241,56 @@ import { extractFailureExcerpt } from '../run-control/pr-facts'
 
 /** Where the run keeps the staged pull request: its run directory, never the repository. */
 export const stagedPullRequestPath = (runDir: string): string => join(runDir, 'staged-pull-request.json')
+
+/** One interval in which a run sat halted for a pause. */
+export type HaltRecord = { startedAt: number; endedAt?: number }
+
+/**
+ * The run's halt records, kept in its run directory so a driver process that resumes the run reads back what the
+ * process that paused it wrote. Run state, never a repository file.
+ */
+export function haltRecordStore(runDir: string): {
+  read: () => HaltRecord[]
+  open: (at: number) => void
+  close: (at: number) => void
+} {
+  const path = join(runDir, 'halts.json')
+  const validEnd = (end: unknown): boolean => end === undefined || (typeof end === 'number' && Number.isFinite(end))
+  const read = (): HaltRecord[] => {
+    try {
+      const value = JSON.parse(readFileSync(path, 'utf8')) as { halts?: unknown }
+      if (!Array.isArray(value.halts)) return []
+      return value.halts.filter(
+        (halt): halt is HaltRecord =>
+          typeof halt === 'object' &&
+          halt !== null &&
+          Number.isFinite((halt as HaltRecord).startedAt) &&
+          validEnd((halt as HaltRecord).endedAt)
+      )
+    } catch {
+      return []
+    }
+  }
+  const write = (halts: HaltRecord[]): void => {
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, `${JSON.stringify({ schemaVersion: 1, halts })}\n`, { mode: 0o600 })
+  }
+  return {
+    read,
+    open: (at) => {
+      const halts = read()
+      // A halt already open keeps its earlier start.
+      if (halts.length > 0 && halts[halts.length - 1]?.endedAt === undefined) return
+      write([...halts, { startedAt: at }])
+    },
+    close: (at) => {
+      const halts = read()
+      const last = halts[halts.length - 1]
+      if (last === undefined || last.endedAt !== undefined) return
+      write([...halts.slice(0, -1), { ...last, endedAt: Math.max(at, last.startedAt) }])
+    }
+  }
+}
 
 /** The staged pull request, read and written as one small file. */
 export function stagedPullRequestStore(runDir: string): {
@@ -1128,6 +1176,22 @@ const ROUND_TEST_OTHER_EXCERPT_CHARS = 1_200
 const ROUND_TEST_OTHER_EXCERPTS_TOTAL = 8_000
 
 /**
+ * The directory the runner group that ran `test` ran from, read from the group's start line in the capture: only a
+ * Bun group, only a plain relative path, and only when the file is under it. `undefined` when the capture holds no
+ * start line naming the file (it keeps only the last part of a run), whatever the rest of the output says.
+ */
+export function groupDirectoryOf(output: string, test: string): string | undefined {
+  for (const line of output.split('\n')) {
+    const parsed = parseTestGroupLine(line)
+    if (parsed?.kind !== 'start' || !parsed.start.tests.includes(test)) continue
+    const { runner, cwd } = parsed.start
+    if (runner !== 'bun' || !isPlainDirectory(cwd)) return undefined
+    return cwd === '.' || test.startsWith(`${cwd}/`) ? cwd : undefined
+  }
+  return undefined
+}
+
+/**
  * The output block of one test file: from its own `path:` header line up to the next test file's header, or to the
  * line that ends or starts a runner group. Inside a group whose start line is in the capture, a header is matched
  * through the group's own scheduled files, so a header printed relative to the group's directory finds its file;
@@ -1445,16 +1509,24 @@ async function runRoundTestsLocked(
           ? extractFailureExcerpt(testFileBlock(output, other), Math.min(ROUND_TEST_OTHER_EXCERPT_CHARS, budget))
           : ''
       budget -= excerpt.length
-      return { test: other, location: failureLocation(output, input.worktreePath, other), excerpt }
+      const directory = groupDirectoryOf(output, other)
+      return {
+        test: other,
+        location: failureLocation(output, input.worktreePath, other),
+        excerpt,
+        ...(directory !== undefined ? { directory } : {})
+      }
     })
     const otherFailuresOmitted = Math.max(0, named.length - 1 - MAX_OTHER_FAILURES)
+    const firstDirectory = groupDirectoryOf(output, test)
     const failedResult = done('failed', {
       ...(otherFailures.length > 0 ? { otherFailures } : {}),
       ...(otherFailuresOmitted > 0 ? { otherFailuresOmitted } : {}),
       firstFailure: {
         test,
         location: failureLocation(output, input.worktreePath, test),
-        excerpt: extractFailureExcerpt(testFileBlock(output, test) || output, ROUND_TEST_EXCERPT_CHARS)
+        excerpt: extractFailureExcerpt(testFileBlock(output, test) || output, ROUND_TEST_EXCERPT_CHARS),
+        ...(firstDirectory !== undefined ? { directory: firstDirectory } : {})
       }
     })
     ctx.log(

@@ -12,10 +12,10 @@
  * already in it. Every other family is read past.
  */
 
-import { narrate, reasonWaitsOn } from '../../../../kernel/log/client/narration'
-import { lookupRole } from '../../../../kernel/log/roles'
+import { narrate, reasonWaitsOn } from '@harness/kernel/log/client/narration'
+import { lookupRole } from '@harness/kernel/log/roles'
 import '../../integration/log/log-roles'
-import type { DatasetRow } from '../../../../kernel/log/sync/row'
+import type { DatasetRow } from '@harness/kernel/log/sync/row'
 import {
   AMBER_AFTER_MS,
   type FeedLine,
@@ -491,13 +491,11 @@ function readLoopRecord(task: TaskPicture, record: Fields, row: DatasetRow, even
           ...next,
           gateReads: {
             ...next.gateReads,
+            // The whole stored record bar its free-text reason, with its confidence read as a whole number, so the narration reads it as the stored record it is.
             [String(round)]: {
-              event: 'gate_result_read',
-              loop_id: record.loop_id,
-              round,
+              ...record,
               confidence_value: whole(record.confidence_value),
-              confidence_unavailable: record.confidence_unavailable,
-              extra_turn_spent: record.extra_turn_spent
+              confidence_reason: undefined
             }
           }
         }

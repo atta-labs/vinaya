@@ -36,9 +36,10 @@
  * task run.
  */
 
+import { ATTRIBUTE_NAMES, EVENT_NAMES, type OtelRecord, readOtlpDocument, SPAN_NAMES } from '@attalabs/vinaya-log-sdk'
 import { PUBLISHED_MARKER_LINE } from '../tools/dev-review-policy/journal-reconstruction'
 import { COMMENT_MARKER_PREFIX_PATTERN, REGION_PREFIXES } from '../tools/legacy-markers'
-import { installProcess } from '../../../kernel/dev-process-socket/contract/install-process'
+import { installProcess } from '@harness/kernel/dev-process-socket/contract/install-process'
 import { vinayaProcessIntegration } from '../integration/process/process-integration'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -51,13 +52,13 @@ import {
 } from '../tools/task-contract/verdict-extraction'
 import { issueBranchName } from '../tools/task-contract/task-branch-identity'
 
-import { NO_LOCAL_TESTS_MARKER } from '../../../kernel/gates/ring0-hooks/pre-push/pre-push-test-runner'
+import { NO_LOCAL_TESTS_MARKER } from '@harness/kernel/gates/ring0-hooks/pre-push/pre-push-test-runner'
 import type { ReviewerRole } from '../executing/code-reviewer/review-result'
 import { PROTECTED_REPOSITORY, REPOSITORY_NAME } from './freeze-record'
-import { GENERIC_GRADERS } from '../../../kernel/evals/generic-graders'
-import { type NeutralCase, validateNeutralCase } from '../../../kernel/evals/neutral-case'
-import type { TestResult } from '../../../kernel/evals/neutral-outcomes'
-import { git, runGit, safeRelativePath } from '../../../kernel/evals/staging'
+import { GENERIC_GRADERS } from '@harness/kernel/evals/generic-graders'
+import { type NeutralCase, validateNeutralCase } from '@harness/kernel/evals/neutral-case'
+import type { TestResult } from '@harness/kernel/evals/neutral-outcomes'
+import { git, runGit, safeRelativePath } from '@harness/kernel/evals/staging'
 import { PRODUCTION_VINAYA_PROCESS_STEPS, STEP_ONE_ADAPTERS, type StepOneAdapter, stepOneWorkRoot } from './step-one'
 import {
   extractOutcomes,
@@ -451,33 +452,39 @@ export function roundsOf(comments: readonly ForgeComment[]): number | null {
 }
 
 /**
- * The tokens the run's Log reported: the input and output of every
- * dispatch's received outcome, in every `.ndjson` file under the folder.
- * `null` when no dispatch reported usage.
+ * The tokens the run's agents used, from the usage records in the run's local copy: the input and output tokens an
+ * agent turn's span carries, and those a usage-recorded event carries when its span lives in another writer's file,
+ * in every `.traces.jsonl` and `.logs.jsonl` file under the folder. A turn whose usage is not known, which carries a
+ * reason and no figure, adds nothing. `null` when no record reported usage.
  */
 export function tokensReported(logFolder: string): { input: number; output: number } | null {
   if (!existsSync(logFolder)) return null
   let input = 0
   let output = 0
   let seen = false
+  const count = (record: OtelRecord): void => {
+    const isAgent =
+      record.kind === 'span' && (record.name === SPAN_NAMES.agent || record.name.startsWith(`${SPAN_NAMES.agent} `))
+    if (!isAgent && record.name !== EVENT_NAMES.usageRecorded) return
+    const inputTokens = record.attributes[ATTRIBUTE_NAMES.usageInputTokens]
+    const outputTokens = record.attributes[ATTRIBUTE_NAMES.usageOutputTokens]
+    if (typeof inputTokens !== 'number' || typeof outputTokens !== 'number') return
+    input += inputTokens
+    output += outputTokens
+    seen = true
+  }
   const walk = (dir: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name)
       if (entry.isDirectory()) walk(path)
-      else if (entry.isFile() && entry.name.endsWith('.ndjson')) {
+      else if (entry.isFile() && (entry.name.endsWith('.traces.jsonl') || entry.name.endsWith('.logs.jsonl'))) {
         for (const line of readFileSync(path, 'utf8').split('\n')) {
           if (line.trim() === '') continue
-          let event: { kind?: unknown; event?: unknown; usage?: { input?: unknown; output?: unknown } | null }
           try {
-            event = JSON.parse(line)
+            for (const record of readOtlpDocument(JSON.parse(line), path) ?? []) count(record)
           } catch {
-            continue
+            // A line that is not a document is not a usage record.
           }
-          if (event.kind !== 'dispatch' || event.event !== 'outcome_received' || !event.usage) continue
-          if (typeof event.usage.input !== 'number' || typeof event.usage.output !== 'number') continue
-          input += event.usage.input
-          output += event.usage.output
-          seen = true
         }
       }
     }

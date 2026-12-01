@@ -18,22 +18,32 @@ import {
   CLAUDE_SANDBOX_ALLOWED_DOMAINS,
   CLAUDE_SANDBOX_PROBE_COMMAND,
   CLAUDE_SANDBOX_PROBE_PROMPT,
-  type ConfinementRequest,
   claudeSandboxProbeArgs,
-  LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV,
-  linuxUnixSocketFilterOptIn,
   probeAgentSandbox,
   readClaudeSandboxProbe,
   readCodexSandboxProbe,
-  resolveClaudeConfinement,
+  resolveClaudeConfinement
+} from '@harness/kernel/isolation/worker-boundary.js'
+import {
+  type ConfinementRequest,
+  LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV,
+  linuxUnixSocketFilterOptIn
+} from '@harness/kernel/isolation/confinement.js'
+import {
   runRealSandboxProbe,
   SANDBOX_PROBE_MARKER,
   type SandboxProbeRun,
   type SandboxProbeRunner
-} from '../../../../../kernel/isolation/worker-boundary.js'
+} from '@harness/kernel/isolation/sandbox-probe.js'
 import { listingRevealsSocket, reachDriverSocketUnderOptIn } from '../sandbox-conformance/driver-socket-reach.js'
-import { spawnSyncBudgeted, stripVinayaEnv } from '../../../../../kernel/conformance/unit/process-fixture.js'
-import { FAKE_CLAUDE_PROBE_ANSWER } from '../../../../../kernel/isolation/dispatch/fake-sandbox-probe.js'
+import {
+  agentTurnsOf,
+  commandRecordsOf,
+  earlierOperationLinesOf,
+  localCopyFolderOf
+} from '@harness/workflow/tests/lib/dispatch/dispatch-fixtures.js'
+import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture.js'
+import { FAKE_CLAUDE_PROBE_ANSWER } from '@harness/kernel/isolation/dispatch/fake-sandbox-probe.js'
 
 const SECCOMP_ERROR =
   'apply-seccomp: write /proc/self/setgroups (nested userns is capability-restricted; caller must provide CAP_SYS_ADMIN): Permission denied'
@@ -548,7 +558,7 @@ describe('dispatchRole runs the probe before spawn on Linux', () => {
     )
     // Simulated host fact: Linux with stand-in bwrap/socat/claude only in binDir, and no other vendor tool on PATH.
     expect(child.status, `host fact simulated: linux with stand-in bwrap/socat/claude only; ${child.stderr}`).toBe(0)
-    const logPath = join(home, '.vinaya', 'runtime', 'unresolved', 'logs', 'unresolved', 'none.ndjson')
+
     return {
       stderr: child.stderr,
       result: JSON.parse(readFileSync(resultFile, 'utf8')) as {
@@ -556,13 +566,10 @@ describe('dispatchRole runs the probe before spawn on Linux', () => {
         exitCode: number | null
         sandboxProbeRefusal?: { agent: string; error: string }
       },
+      turns: agentTurnsOf(localCopyFolderOf(home)),
       calls: existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n') : [],
-      log: (existsSync(logPath) ? readFileSync(logPath, 'utf8').trim().split('\n') : [])
-        .filter(Boolean)
-        .map(
-          (l) =>
-            JSON.parse(l) as { kind?: string; event?: string; operation?: string; result?: string; target?: string }
-        )
+      commands: commandRecordsOf(localCopyFolderOf(home)),
+      earlierOperations: earlierOperationLinesOf(join(home, '.vinaya'))
     }
   }
 
@@ -583,10 +590,13 @@ describe('dispatchRole runs the probe before spawn on Linux', () => {
     expect(run.result.sandboxProbeRefusal?.error).toContain(SECCOMP_ERROR)
     expect(run.stderr).toContain("refused — claude's sandbox could not run a probe command on this host")
     expect(run.stderr).toContain(SECCOMP_ERROR)
-    const probeLine = run.log.find((l) => l.kind === 'operation' && l.operation === 'linux-sandbox-probe')
-    expect(probeLine).toMatchObject({ event: 'completed', result: 'unavailable', target: 'claude' })
-    expect(run.log.find((l) => l.event === 'dispatch_failed')).toBeDefined()
-    expect(run.log.find((l) => l.event === 'dispatched')).toBeUndefined()
+    // One command record in the local copy, and no earlier-format operation line beside it.
+    expect(run.commands.filter((c) => c.action === 'linux-sandbox-probe')).toEqual([
+      { action: 'linux-sandbox-probe', result: 'unavailable', target: 'claude' }
+    ])
+    expect(run.earlierOperations).toEqual([])
+    expect(run.turns).toHaveLength(1)
+    expect(run.turns[0]).toMatchObject({ errorType: 'refused' })
   }, 40_000)
 
   it('spawns the agent only after the probe passes, with the filter on when the variable is unset', () => {
@@ -596,8 +606,9 @@ describe('dispatchRole runs the probe before spawn on Linux', () => {
     expect(run.stderr).not.toContain('Unix-socket filter is off')
     expect(run.result.failureReason).toBeUndefined()
     expect(run.result.sandboxProbeRefusal).toBeUndefined()
-    expect(run.log.find((l) => l.event === 'dispatched')).toBeDefined()
-    expect(run.log.find((l) => l.operation === 'linux-sandbox-probe')).toBeUndefined()
+    expect(run.turns).toHaveLength(1)
+    expect(run.turns[0]?.errorType).not.toBe('refused')
+    expect(run.commands.find((c) => c.action === 'linux-sandbox-probe')).toBeUndefined()
   }, 40_000)
 
   it('with the host variable set, says the filter is off, probes with allowAllUnixSockets, then spawns', () => {

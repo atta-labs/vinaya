@@ -20,7 +20,7 @@ sidebar_title: "Template: Issue rationale"
 | Stop-and-escalate | required | required |
 | Docs to keep coherent | required | required |
 
-Every other section — the header block, `## Objectives`, `## Documentation`, `## Premises`, `## Surface`, `## Parts`, `## Test plan`, `## Stop conditions` — is the same in both forms, under the same grammar. A single-fix Issue's title takes the commit-type form `Type(scope): Description`, which the brief render reuses as the pull request's title. Facts about the code go in `## Premises`, where the gate checks them, never in prose.
+Every other section — the header block, `## Objectives`, `## Documentation`, `## Premises`, `## Surface`, `## Parts`, `## Test plan`, `## Stop conditions`, `## Check decisions` — is the same in both forms, under the same grammar. A single-fix Issue's title takes the commit-type form `Type(scope): Description`, which the brief render reuses as the pull request's title. Facts about the code go in `## Premises`, where the gate checks them, never in prose.
 
 ---
 
@@ -71,15 +71,19 @@ Part 2 (O2) — [SECOND PART OUTCOME — numbered contiguously from 1, one line 
 
 ## Test plan
 
-[TEST PLAN NOTE — a fenced command list, one command per line, each naming the test file or `vinaya-check` it runs and its expected observable after a literal `→`, plus any auth-gated or visual item the Principal checks as a principal checkbox line. A pure-logic task with no runtime-observable surface replaces the whole section's content with the single line `Test plan: unit-tests-only`.]
+[TEST PLAN NOTE — a fenced command list, one command per line, each naming the test file or `vinaya-check` it runs, its expected observable after a literal `→`, and after the observable the objective ids it proves in parentheses; plus any auth-gated or visual item the Principal checks as a principal checkbox line, whose objective ids sit in one code span such as `(O2)` in backticks. Every objective is proven by at least one line or item, and every line or item names at least one objective; a task has no sentinel form, so a pure-logic task names its test files as fenced lines. A principal line whose text begins `After merge:` is a check only possible once the change is merged and does not hold the merge.]
 
 ```
-[COMMAND — a command the dispatched Developer can run, naming the test file or check it runs] → [EXPECTED — the observable it prints]
+[COMMAND — a command the dispatched Developer can run, naming the test file or check it runs] → [EXPECTED — the observable it prints] ([TEST OBJECTIVES — the objective ids this line proves, comma-separated, such as O1, O2])
 ```
 
 ## Stop conditions
 
 - [STOP CONDITION — the condition under which the executing agent stops and escalates rather than improvises]
+
+## Check decisions
+
+[CHECK DECISIONS — one line per registered check that covers a pinned file, written as the check's name in backticks, a colon, and a sentence saying how the change satisfies it. The brief carries this whole section, so the Developer reads each decision there.]
 
 ## Origin
 

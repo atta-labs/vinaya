@@ -10,7 +10,7 @@ import type {
   VerdictObservation
 } from '../tools/dev-review-policy/types'
 import { execFileSync } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { parseLiveTestPlanItems } from '../tools/task-contract/issue-validation'
@@ -18,22 +18,22 @@ import { readLiveRecord, withLiveRecord } from '../tools/task-contract/live-reco
 import type { ReviewInputManifest } from '../tools/task-contract/review-input-manifest'
 import type { PostedVerdictBodies } from '../tools/review-gate'
 import type { RoleBinaryConfig, StepNodeResult } from '@atta/executor-agent-spawn'
-import { generateClaudeSettings } from '../../../../harness/kernel/adapters/agents/claude-code/settings'
-import { generateCodexConfig } from '../../../../harness/kernel/adapters/agents/codex/config'
-import { loadRoleGrants, withModel } from '../../../../harness/kernel/adapters/agents/manifest'
+import { generateClaudeSettings } from '@harness/kernel/adapters/agents/claude-code/settings'
+import { generateCodexConfig } from '@harness/kernel/adapters/agents/codex/config'
+import { loadRoleGrants, withEffort, withModel } from '@harness/kernel/adapters/agents/manifest'
 import { VINAYA_LAUNCHED_ROLES } from '../integration/policies/launched-roles'
-import { sessionIdOf, structuredResult } from '../../../../harness/kernel/adapters/agents/structured-result'
+import { sessionIdOf, structuredResult } from '@harness/kernel/adapters/agents/structured-result'
 import { pullRequestCheckEnv, type PullRequestView } from './pull-request-env'
 import type { Handoff, InputVersions, PauseRequest } from './handoff'
 import type { RepairReview } from './review-input'
 import type { StagedPullRequest, V2Functions } from '../loops/dev-review/v2/v2-actions'
-import { encodeExecutionRound } from '../../../../harness/kernel/loops/runtimes/atta-engine/checkpoint-round'
-import { runCliChecks } from '../../../../harness/kernel/gates/checks/run-checks'
+import { encodeExecutionRound } from '@harness/kernel/loops/runtimes/atta-engine/checkpoint-round'
+import { runCliChecks } from '@harness/kernel/gates/checks/run-checks'
 import { processFolderFor, programForWords } from '../tools/programs'
 import { refreshPrEvidence } from './refresh-evidence'
-import { guardedSpawnSync } from '../loops/dev-review/standalone/driver-tool-guard'
-import { agentEnvAllowlist } from '../../../../harness/kernel/adapters/agents/launch-env'
-import type { GeneratedAgentConfig, GeneratorPaths } from '../../../../harness/kernel/isolation/policy'
+import { guardedSpawnSync } from '@harness/kernel/gates/checks/guarded-spawn'
+import { agentEnvAllowlist } from '@harness/kernel/adapters/agents/launch-env'
+import type { GeneratedAgentConfig, GeneratorPaths } from '@harness/kernel/isolation/policy'
 import {
   createRoleLauncher,
   type ActionContext,
@@ -41,7 +41,7 @@ import {
   type DecisionRegistry,
   type ProcessAction,
   type RoleLauncher
-} from '../../../../harness/kernel/loops/runtimes/atta-engine/run-process'
+} from '@harness/kernel/loops/runtimes/atta-engine/run-process'
 import {
   checkTaskDispatchReadiness,
   type DispatchReadinessCheckResult,
@@ -71,22 +71,22 @@ import {
   describeInactiveControls,
   enforcementControlsActive,
   type EnforcementControl
-} from '../../../kernel/gates/enforcement-controls'
-import { hookRoutingRepairLine, repairLocalGateControl } from '../../../kernel/gates/local-gate-control'
-import { appendDriverLine, loopLogPathFor } from '../../../kernel/log/client/loop-log'
+} from '@harness/kernel/gates/enforcement-controls'
+import { hookRoutingRepairLine, repairLocalGateControl } from '@harness/kernel/gates/local-gate-control'
+import { appendDriverLine, loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import {
   countedSourceIds,
   readSourceDeliveryReceipts,
   sourceReceiptsPath,
   sourceStoreDir
-} from '../../../kernel/source-manifest'
+} from '@harness/kernel/source-manifest'
 import {
   prepareSources,
   RequiredSourcesUnavailable,
   type PrepareSourcesResult
-} from '../../../kernel/tools/source-provider'
-import { probeAgentSandbox, type SandboxProbePlan } from '../../../kernel/isolation/worker-boundary'
-import { ensureRunDir, runPath } from '../../../kernel/run-paths'
+} from '@harness/kernel/tools/source-provider'
+import { probeAgentSandbox, type SandboxProbePlan } from '@harness/kernel/isolation/worker-boundary'
+import { ensureRunDir, runPath } from '@harness/kernel/run-paths'
 import {
   postForgeEffectOnce,
   publishRound,
@@ -161,6 +161,7 @@ import {
 } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { resolveTrustAnchorSecurityScanCommand } from '../loops/dev-review/standalone/dev-review-loop/security-scan-command'
 import { fetchPrBody } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
+import { runRecorder } from '@harness/kernel/log/run-recorder'
 import {
   postMarkedComment,
   upsertDeferredFindingsIssue,
@@ -290,6 +291,11 @@ export interface TaskInput {
   prepareSources?: () => Promise<PrepareSourcesResult>
   /** The budget the forge-gate steps poll a pending CI read or an unresolved mergeability within; the standalone loop's own when absent. */
   gatePoll?: GatePoll
+  /**
+   * The intervals in which the run sat halted for a pause, on the clock a version 2 round is measured on. A round's
+   * duration leaves them out; absent, the round measures from its start to its end.
+   */
+  haltedIntervals?: () => readonly { startedAt: number; endedAt: number }[]
   /** The flow key the run chose (`v1`, `v2`); absent is version 1. */
   flow?: string
   /** Version 2: the pull request the Developer staged, which opens only once both reviewers approve. */
@@ -1015,6 +1021,17 @@ function recordedReviews(results: Results): RecordedReviews | null {
 /** The id of the blocking finding a red round test adds to the code reviewer's findings. */
 export const ROUND_TEST_FINDING_ID = 'T1'
 
+/**
+ * A directory a runner group ran from that a command may name: `.` or a relative path of plain segments, never an
+ * absolute path, a parent step or a character a shell reads. The one check the recorded copy and the prompt share.
+ */
+export function isPlainDirectory(directory: string): boolean {
+  if (directory === '.') return true
+  if (directory.length > 200 || !/^[A-Za-z0-9_@][A-Za-z0-9._@-]*(\/[A-Za-z0-9_@][A-Za-z0-9._@-]*)*$/.test(directory))
+    return false
+  return directory.split('/').every((segment) => segment !== '..')
+}
+
 /** What the round-test step recorded: the round and head it ran for, and the sanitized result of its run. */
 export interface RecordedRoundTests {
   round: number
@@ -1022,9 +1039,9 @@ export interface RecordedRoundTests {
   result: {
     outcome: 'passed' | 'failed' | 'none' | 'timed_out' | 'unavailable'
     /** Set with `failed`: the first failing test, its `file:line` and its failure lines, all sanitized. */
-    firstFailure?: { test: string; location: string; excerpt: string }
+    firstFailure?: { test: string; location: string; excerpt: string; directory?: string }
     /** Every other test file the run reported failing, each with its location and excerpt, sanitized. */
-    otherFailures?: Array<{ test: string; location: string; excerpt: string }>
+    otherFailures?: Array<{ test: string; location: string; excerpt: string; directory?: string }>
     /** Failing files past the carried list, counted. */
     otherFailuresOmitted?: number
     detail?: string
@@ -1056,7 +1073,9 @@ export function failedRoundTest(results: Results): {
   test: string
   location: string
   excerpt: string
-  otherFailures: Array<{ test: string; location: string; excerpt: string }>
+  /** The directory the file's Bun runner group ran from, when the capture named it. */
+  directory?: string
+  otherFailures: Array<{ test: string; location: string; excerpt: string; directory?: string }>
   otherFailuresOmitted: number
 } | null {
   const recorded = recordedRoundTests(results)
@@ -1604,7 +1623,7 @@ export function startReviewRound<T extends { exitCode: number; stderr?: string }
   }
 }
 
-/** The elapsed wall time of this round, including the Developer and both reviewers. */
+/** The elapsed wall time of this round, including the Developer and both reviewers, less the time the run was halted for a pause. */
 function roundWallMs(task: TaskInput, results: Results, fallback: number): number {
   if (task.flow !== 'v2') return fallback
   let startedAt: number | undefined
@@ -1614,7 +1633,13 @@ function roundWallMs(task: TaskInput, results: Results, fallback: number): numbe
     if (timing?.round === task.reviewRound() && Number.isFinite(timing.startedAt))
       startedAt = Math.max(startedAt ?? timing.startedAt, timing.startedAt)
   }
-  return startedAt === undefined ? fallback : Math.max(0, (task.v2?.now ?? Date.now)() - startedAt)
+  if (startedAt === undefined) return fallback
+  const now = (task.v2?.now ?? Date.now)()
+  // A halt counts only where it overlaps this round's own interval, so an earlier round's pause takes nothing off.
+  let halted = 0
+  for (const halt of task.haltedIntervals?.() ?? [])
+    halted += Math.max(0, Math.min(halt.endedAt, now) - Math.max(halt.startedAt, startedAt))
+  return Math.max(0, now - startedAt - halted)
 }
 
 /** The gate step's result, observed by the assessment: a red gate is a gate observation like a green one. */
@@ -1855,23 +1880,21 @@ function validateReviewerOutputs(task: TaskInput, context: ActionContext): { exi
       const note = keepSiblingVerdict(task, round, role, accepted[role]!)
       return note === null ? [] : [note]
     })
-    for (const miss of missing)
-      events.push({
-        kind: 'role_attempt',
-        event: 'attempted',
-        payload: {},
-        actor: miss.role,
-        // As on the standalone driver: no attempt number at this site, and the model the role was dispatched under.
-        attempt: null,
-        effect_id: `${loopIdOf(state)}:${round}:${attempt}:${miss.role}`,
-        model:
-          (state.config.models as Readonly<Record<string, string>>)[
-            miss.role === 'reviewer' ? 'code-reviewer' : miss.role
-          ] ?? null,
-        outcome: miss.rejected !== null ? 'incomplete' : 'infrastructure_failed',
-        usage: task.usageOf?.(miss.role) ?? null,
-        duration_ms: 0
-      })
+    // A review the loop rejected is one more agent turn, ended with why. A launch that delivered no review already
+    // ended its own turn as the launch itself ended, so the Log carries it once.
+    for (const miss of missing) {
+      if (miss.rejected === null) continue
+      const seat = miss.role === 'reviewer' ? 'code-reviewer' : miss.role
+      const model = (state.config.models as Readonly<Record<string, string>>)[seat]
+      runRecorder()
+        .turn({
+          seat,
+          round,
+          key: `${loopIdOf(state)}:${round}:${attempt}:${miss.role}`,
+          ...(model === undefined ? {} : { model })
+        })
+        .failed({ errorType: 'rejected' })
+    }
     events.push(
       ...driverDecidedPauseEvents(
         loopIdOf(state),
@@ -3004,6 +3027,12 @@ export const decisions: DecisionRegistry = {
 /** The launched roles' folders: under the process folder `processFolderFor` names, a checkout's or the package's copy. */
 const executing = join(processFolderFor(), 'executing')
 
+/** A launched role's folder: under Executing, or under Thinking for a seat that judges a plan rather than a change. */
+function launchedRoleFolder(role: string): string {
+  const inExecuting = join(executing, role)
+  return existsSync(inExecuting) ? inExecuting : join(processFolderFor(), 'thinking', role)
+}
+
 /** Role launchers from the roles' grants files, one generated settings set per role under `generatedRoot`. */
 export function createRoleLaunchers(options: {
   vendor: 'claude-code' | 'codex'
@@ -3014,6 +3043,8 @@ export function createRoleLaunchers(options: {
   mcpCommands?: Readonly<Partial<Record<string, string>>>
   /** Replaces a `process-supplied` model in every role's grants for this run. */
   model?: string
+  /** The reasoning effort every role's agent launches at for this run; absent, a launch carries none. */
+  effort?: string
   /** Claude's sandbox may use Unix sockets (the Linux host opt-in); the Codex adapter has no such filter. */
   allowUnixSockets?: boolean
   /** Seconds each role's dev-tools calls may run; the generators never go below the shared default, which an absent value keeps. */
@@ -3025,8 +3056,11 @@ export function createRoleLaunchers(options: {
 }): RoleLauncher {
   const launchers: Record<string, ReturnType<typeof createRoleLauncher>> = {}
   for (const role of VINAYA_LAUNCHED_ROLES) {
-    const grants = withModel(loadRoleGrants(join(executing, role, 'grants.yaml')), options.model)
-    const outputSchemaPath = join(executing, role, 'output.schema.json')
+    const grants = withEffort(
+      withModel(loadRoleGrants(join(launchedRoleFolder(role), 'grants.yaml')), options.model),
+      options.effort
+    )
+    const outputSchemaPath = join(launchedRoleFolder(role), 'output.schema.json')
     const generatedDir = join(options.generatedRoot, role)
     const paths: GeneratorPaths = {
       generatedDir,

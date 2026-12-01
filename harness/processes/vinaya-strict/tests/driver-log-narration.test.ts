@@ -1,4 +1,4 @@
-import { fixtureDir } from '../../../kernel/conformance/unit/test-temp-fixture'
+import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { programCommandLine } from '../tools/programs.js'
 import { REGION_PREFIX } from '../tools/legacy-markers.js'
 import { afterAll, describe, expect, test } from 'bun:test'
@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createRunControl, type SpawnedProcessLike } from '@atta/executor-agent-spawn'
-import { loopLogPathFor, narrateDriverEvent } from '../../../kernel/log/client/loop-log'
+import { loopLogPathFor, narrateDriverEvent } from '@harness/kernel/log/client/loop-log'
 import {
   cleanupWorlds,
   makeInProcessDeps,
@@ -15,8 +15,8 @@ import {
   runLoopInProcess,
   taskRunDir
 } from './standalone/lib/dev-review-loop-harness'
-import { loadProcess } from '../../../../harness/kernel/dev-process-socket/loader/load-process'
-import type { ActionRegistry } from '../../../../harness/kernel/loops/runtimes/atta-engine/run-process'
+import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
+import type { ActionRegistry } from '@harness/kernel/loops/runtimes/atta-engine/run-process'
 import {
   classifyDeveloperOutput,
   classifyGateResult,
@@ -155,6 +155,8 @@ function standaloneDispatch(
       'claude',
       '--prompt-file',
       promptFile,
+      '--round',
+      '1',
       '--role-log-path',
       roleLogPath
     ]) as string[],
@@ -206,6 +208,10 @@ const STANDALONE_LAUNCH_LINE =
  */
 const STANDALONE_DRIVER_LINE =
   /^(?:# Loop {3}(?:Developer starting round \d+ with claude|Reviewers starting round \d+)|> Loop {3}(?:security_scan|review_bound): .*)$/
+
+/** The line the Log SDK's narration gives for an agent record: a turn starting, and the turn ending. */
+const AGENT_TURN_LINE =
+  /^[>+] Loop {3}The (?:developer|code reviewer|security reviewer) (?:is working on round \d+|is reviewing round \d+|finished its turn)\.$/
 
 /** A round's measured length, the one value in a narrated line that is a clock reading. */
 const withoutDuration = (line: string): string => line.replace(/ after \d+m \d+s:/, ' after <duration>:')
@@ -298,7 +304,7 @@ function engineOptions(spawnFn: EngineRunOptions['spawnFn'], emitted: unknown[])
     devToolsContext: {} as never,
     control: createRunControl(),
     out: () => {},
-    lifecycle: { handleSignals: false, setHeartbeat: () => () => {} },
+    lifecycle: { handleSignals: false },
     spawnFn
   }
 }
@@ -335,7 +341,22 @@ describe('the Engine runner narrates a run into the driver log as the standalone
       ...engineOnlyNarration,
       engineMilestones[2]
     ].map((line) => withoutDuration(line ?? ''))
-    expect(engine.map(withoutDuration)).toEqual(expected)
+    // Each agent turn's lines are the Log SDK's narration of its records, with the harness's seat names: the same
+    // six lines on both runners. The reviewers' turns overlap on the Engine and run one after the other on the
+    // standalone loop, so their lines are compared as a set, and everything else line for line.
+    const turnLinesOf = (lines: readonly string[]): string[] =>
+      lines.filter((line) => AGENT_TURN_LINE.test(line)).sort()
+    const restOf = (lines: readonly string[]): string[] => lines.filter((line) => !AGENT_TURN_LINE.test(line))
+    expect(restOf(engine.map(withoutDuration))).toEqual(restOf(expected))
+    expect(turnLinesOf(engine)).toEqual(turnLinesOf(expected))
+    expect(turnLinesOf(engine)).toEqual([
+      '+ Loop   The code reviewer finished its turn.',
+      '+ Loop   The developer finished its turn.',
+      '+ Loop   The security reviewer finished its turn.',
+      '> Loop   The code reviewer is reviewing round 1.',
+      '> Loop   The developer is working on round 1.',
+      '> Loop   The security reviewer is reviewing round 1.'
+    ])
     // The comparison covers each turn and each narrated event.
     expect(expected).toContain('[call=toolu_replay]  > Developer   Running ')
     expect(expected).toContain('[call=toolu_replay]  > Security   Reading ')
@@ -384,7 +405,7 @@ describe('the narrating Log sink', () => {
         contexts.push(earlier.length)
       }
     )
-    log({ event: 'round_started' })
+    log({ event: 'round_started', base_head: 'abc' })
     log({ event: 'round_ended' })
     expect(calls).toEqual(['log:round_started', 'narrate:round_started', 'log:round_ended', 'narrate:round_ended'])
     expect(contexts).toEqual([0, 1])
@@ -398,24 +419,44 @@ describe('the narrating Log sink', () => {
       TASK,
       (_path, _event, earlier) => void contexts.push(earlier.length)
     )
-    log({ event: 'round_started' })
+    log({ event: 'round_started', base_head: 'abc' })
     log({ event: 'conflict_reentry' })
-    log({ event: 'round_started' })
+    log({ event: 'round_started', base_head: 'abc' })
     expect(contexts).toEqual([0, 0, 2])
   })
 
   test("a round's end states the confidence its gate read recorded, as the standalone's narration does", () => {
     const path = join(fixtureDir('narration-sink-'), 'driver.log')
     const log = narratingLog(() => {}, path, TASK)
-    const base = { kind: 'dev_review_loop', payload: {}, loop_id: 'l', task: TASK, round: 1 }
-    log({ ...base, event: 'round_started' })
-    log({ ...base, event: 'gate_result_read', green: true, confidence_value: 90 })
-    log({ ...base, event: 'round_ended', outcome: 'green' })
+    const base = { kind: 'dev_review_loop', payload: {}, loop_id: 'l', round: 1 }
+    log({ ...base, event: 'round_started', base_head: 'abc' })
+    log({ ...base, event: 'gate_result_read', head: 'abc', green: true, confidence_value: 90 })
+    log({
+      ...base,
+      event: 'round_ended',
+      base_head: 'abc',
+      head: 'abd',
+      files_changed: 0,
+      insertions: 0,
+      deletions: 0,
+      wall_ms: 0,
+      outcome: 'green'
+    })
     const expectedPath = join(fixtureDir('narration-expected-'), 'driver.log')
     const events = [
-      { ...base, event: 'round_started' },
-      { ...base, event: 'gate_result_read', green: true, confidence_value: 90 },
-      { ...base, event: 'round_ended', outcome: 'green' }
+      { ...base, event: 'round_started', base_head: 'abc' },
+      { ...base, event: 'gate_result_read', head: 'abc', green: true, confidence_value: 90 },
+      {
+        ...base,
+        event: 'round_ended',
+        base_head: 'abc',
+        head: 'abd',
+        files_changed: 0,
+        insertions: 0,
+        deletions: 0,
+        wall_ms: 0,
+        outcome: 'green'
+      }
     ]
     for (const [i, event] of events.entries()) narrateDriverEvent(expectedPath, event, events.slice(0, i), TASK)
     expect(linesOf(path)).toEqual(linesOf(expectedPath))
@@ -433,7 +474,7 @@ describe('the narrating Log sink', () => {
         throw new Error('narration broke')
       }
     )
-    expect(() => log({ event: 'round_started' })).not.toThrow()
-    expect(emitted).toEqual([{ event: 'round_started' }])
+    expect(() => log({ event: 'round_started', base_head: 'abc' })).not.toThrow()
+    expect(emitted).toEqual([{ event: 'round_started', base_head: 'abc' }])
   })
 })

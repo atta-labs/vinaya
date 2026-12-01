@@ -1,5 +1,7 @@
-import { fixtureDir } from '../../../kernel/conformance/unit/test-temp-fixture'
+import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { randomUUID } from 'node:crypto'
+import { agentTurnsOf, processLocalCopyFolder } from './lib/dispatch/dispatch-fixtures'
 import { PAUSE_REASON_PROFILE } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import { usageLimitPauseDetail } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { newestStage, PAUSED_STAGE_ACTOR, parseDriverLogLine, STAGES } from '../tools/follow-view'
@@ -30,10 +32,18 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createRunControl, type SpawnedProcessLike } from '@atta/executor-agent-spawn'
 import { failedCheckLogsOnHead } from '../loops/dev-review/standalone/dev-review-loop'
-import { gitObjectReader, prepareSources } from '../../../kernel/tools/source-provider'
-import { sourceReceiptsPath } from '../../../kernel/source-manifest'
-import type { FetchDocumentationDeps } from '../../../kernel/tools/fetch-documentation'
-import { taskControlDir } from '../../../kernel/isolation/worker-boundary'
+import { gitObjectReader, prepareSources } from '@harness/kernel/tools/source-provider'
+import {
+  manifestDigest,
+  readRequiredSourceManifest,
+  requiredSourcesPromptBlock,
+  sha256Digest,
+  sourceReceiptsPath,
+  type RequiredSourceManifest,
+  writeRequiredSourceManifest
+} from '@harness/kernel/source-manifest'
+import type { FetchDocumentationDeps } from '@harness/kernel/tools/fetch-documentation'
+import { taskControlDir } from '@harness/kernel/isolation/worker-boundary'
 import {
   BASE,
   BRANCH,
@@ -46,12 +56,14 @@ import {
   type World
 } from './live-developer-context-world'
 import { developerPrompt } from '../executing/developer-prompt'
+import { type DeveloperTurnResult, validateDeveloperTurnResult } from '../executing/developer/developer-turn-result'
 import { AGENT_EXIT_EVENT, createRoleLaunchers } from '../executing/actions'
-import { loadProcess } from '../../../../harness/kernel/dev-process-socket/loader/load-process'
-import type { ActionRegistry } from '../../../../harness/kernel/loops/runtimes/atta-engine/run-process'
-import type { NodeLifecycle } from '../../../../harness/kernel/log/client/translate'
-import { devToolsSocketPath } from '../../../kernel/tools/dev-tools-registration'
+import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
+import type { ActionRegistry } from '@harness/kernel/loops/runtimes/atta-engine/run-process'
+import type { NodeLifecycle } from '@harness/kernel/log/client/translate'
+import { devToolsSocketPath } from '@harness/kernel/tools/dev-tools-registration'
 import {
+  agentOutput,
   classifyDeveloperOutput,
   classifyGateResult,
   classifyReviewerOutputs,
@@ -66,9 +78,10 @@ import {
   MAX_AUTOMATIC_CONFLICT_REENTRIES
 } from '../loops/dev-review/standalone/dev-review-loop/gate-reading'
 import { readPauseState } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
-import { loopLogPathFor } from '../../../kernel/log/client/loop-log'
-import { SqliteCheckpointer } from '../../../../harness/kernel/loops/runtimes/atta-engine/sqlite-checkpointer'
-import { currentRunGeneration, runIdentityOfTask } from '../bin/run-lifecycle'
+import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
+import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/atta-engine/sqlite-checkpointer'
+import { currentRunGeneration, resumeEffort, runIdentityOfTask } from '../bin/run-lifecycle'
+import { createHandoff } from '../executing/handoff'
 import type { DeveloperPromptFacts } from '../executing/developer-prompt'
 import {
   claimLaunchAttribution,
@@ -81,6 +94,8 @@ import {
   engineLiveDevToolsContext,
   liveTaskInput,
   parseArgs,
+  parseResumeArgs,
+  recordedCheckpointEffort,
   runEngine,
   shimContent,
   type EngineRunOptions,
@@ -94,17 +109,18 @@ import {
   ROLE_HOST_BRIDGES,
   retryForgeRead,
   retryingForge,
+  type EngineForge,
+  liveDeveloperFacts,
+  liveRecovery,
   runDirectory,
   type EngineArgs,
   withLoadedFlow
 } from '../bin/run-engine'
 import { stagedPullRequestStore } from '../loops/dev-review/v2/flow-v2-live'
-import {
-  ENGINE_FORGE_RETRY_MAX_ATTEMPTS,
-  ENGINE_FORGE_RETRY_WAIT_MS
-} from '../loops/dev-review/standalone/dev-review-loop/stop-decision'
+import { ENGINE_FORGE_RETRY_MAX_ATTEMPTS } from '../loops/dev-review/standalone/dev-review-loop/stop-decision'
 import { VINAYA_LAUNCHED_ROLES } from '../integration/policies/launched-roles'
-import { createDispatchCapabilityTable } from '../../../kernel/tools/host/dev-tools-host'
+import { createDispatchCapabilityTable } from '@harness/kernel/tools/host/dev-tools-host'
+import { attributeOf, createRunLifecycleWorld, eventNameOf } from './run-lifecycle-world'
 
 const loaded = loadProcess(resolve(import.meta.dir, '..'), { flow: 'v1' })
 const repoRoot = resolve(import.meta.dir, '../../../..')
@@ -178,13 +194,15 @@ describe('the dry run', () => {
       expect(launches.map((line) => line.split(':')[0])).toEqual([
         'launch developer',
         'launch code-reviewer',
-        'launch security-reviewer'
+        'launch security-reviewer',
+        'launch plan-reviewer'
       ])
       for (const launch of launches) expect(launch).toContain(agent === 'claude' ? 'claude' : 'codex')
       expect(lines.filter((line) => line.startsWith('shim '))).toEqual([
         'shim developer: /runs/1/dev-bridge.sh',
         'shim code-reviewer: /runs/1/dev-bridge.sh',
-        'shim security-reviewer: /runs/1/dev-bridge.sh'
+        'shim security-reviewer: /runs/1/dev-bridge.sh',
+        'shim plan-reviewer: /runs/1/dev-bridge.sh'
       ])
     })
   }
@@ -421,13 +439,68 @@ describe('a stub run on the Engine path', () => {
     expect(drain).toBeGreaterThan(lastLog)
     expect(calls.filter((call) => call === 'drain')).toHaveLength(1)
     const kinds = emitted.map((event) => `${(event as { kind: string }).kind}.${(event as { event: string }).event}`)
-    // The stub assessment records no round, so beside each agent launch's attempt and usage the only event is the
-    // single exit record: no node writes a heartbeat, and a version 1 run writes no step time (version 2's alone).
-    expect(kinds).toEqual([
-      ...Array.from({ length: 3 }, () => ['role_attempt.attempted', 'usage.observed']).flat(),
-      'dev_review_loop.driver_exited'
-    ])
+    // The stub assessment records no round, so the only event is the single exit record: no node writes a heartbeat,
+    // a version 1 run writes no step time (version 2's alone), and an agent launch writes no earlier-format event,
+    // its turn being one span in the run's local copy.
+    expect(kinds).toEqual(['dev_review_loop.driver_exited'])
   })
+
+  test("each agent launch writes one invoke_agent span with its usage to the run's local copy, and no earlier-format agent event", async () => {
+    const run = stubRun()
+    run.options.sink.runId = `stub-run-${randomUUID()}`
+    await runEngine(run.options)
+    const turns = agentTurnsOf(processLocalCopyFolder(), run.options.sink.runId)
+    expect(turns.map((turn) => turn.seat)).toEqual(['developer', 'code-reviewer', 'security'])
+    for (const turn of turns)
+      expect(turn).toMatchObject({ outcome: 'done', usage: { unknownReason: expect.any(String) } })
+    expect(
+      run.emitted.filter((event) => ['dispatch', 'role_attempt', 'usage'].includes((event as { kind: string }).kind))
+    ).toEqual([])
+  })
+
+  for (const named of [undefined, 'high'] as const) {
+    test(`each agent launch's span records ${named ?? 'medium, the effort of a run that named none'}, on a resource that carries what ran the run`, async () => {
+      const names = [
+        'VINAYA_RUNNER_ID',
+        'VINAYA_RUNNER_VERSION',
+        'VINAYA_FLOW',
+        'VINAYA_FLOW_VERSION',
+        'VINAYA_PROCESS_DIGEST'
+      ] as const
+      const before = Object.fromEntries(names.map((name) => [name, process.env[name]]))
+      const digest = 'c'.repeat(64)
+      Object.assign(process.env, {
+        VINAYA_RUNNER_ID: 'atta-engine',
+        VINAYA_RUNNER_VERSION: '3.2.1',
+        VINAYA_FLOW: 'example-flow',
+        VINAYA_FLOW_VERSION: 'v2',
+        VINAYA_PROCESS_DIGEST: digest
+      })
+      try {
+        const run = stubRun()
+        run.options.sink.runId = `stub-run-${randomUUID()}`
+        if (named !== undefined) run.options.args.effort = named
+        await runEngine(run.options)
+        const turns = agentTurnsOf(processLocalCopyFolder(), run.options.sink.runId)
+        expect(turns.length).toBeGreaterThan(0)
+        for (const turn of turns) {
+          expect(turn.effort).toBe(named ?? 'medium')
+          expect(turn.resource).toMatchObject({
+            'vinaya.runner.name': 'atta-engine',
+            'vinaya.runner.version': '3.2.1',
+            'vinaya.flow.id': 'example-flow',
+            'vinaya.flow.version': 'v2',
+            'vinaya.process.digest': digest
+          })
+        }
+      } finally {
+        for (const name of names) {
+          if (before[name] === undefined) delete process.env[name]
+          else process.env[name] = before[name]
+        }
+      }
+    })
+  }
 
   test('starts the host before the Developer and writes the executable shim', async () => {
     const { options, calls } = stubRun()
@@ -707,7 +780,9 @@ describe('a published pull request that falls into conflict with the default bra
     } as unknown as TaskInput
     let read = -1
     const current = () => reads[Math.min(read, reads.length - 1)]!
+    const ends: Array<{ state: 'merged' | 'closed'; task: number; pr: number }> = []
     run.options.lifecycle = {
+      recordChangeEnded: (ended) => void ends.push(ended),
       handleSignals: false,
       publishedWatch: {
         fetchPrState: () => {
@@ -731,7 +806,7 @@ describe('a published pull request that falls into conflict with the default bra
         saver.close()
       }
     }
-    return { ...run, generation }
+    return { ...run, generation, ends }
   }
   const spawned = (calls: string[], step: string) => calls.filter((call) => call === `spawn:${step}`).length
   const reentries = (emitted: unknown[]) =>
@@ -759,6 +834,8 @@ describe('a published pull request that falls into conflict with the default bra
     const driverLog = readFileSync(loopLogPathFor(null, 7, run.runtimeDir), 'utf8')
     expect(driverLog).toContain(`starting a fresh run (${runIdentityOfTask(7, 2).runId})`)
     expect(driverLog).toContain('PR #70 was merged; ending')
+    // The run's own watch recorded the merge, once, for the pull request it watched.
+    expect(run.ends).toEqual([{ state: 'merged', task: 7, pr: 70 }])
   })
 
   test('a published pull request that is closed ends the runner with no re-entry', async () => {
@@ -767,7 +844,36 @@ describe('a published pull request that falls into conflict with the default bra
     expect(result.exitCode).toBe(0)
     expect(spawned(run.calls, 'develop')).toBe(1)
     expect(reentries(run.emitted)).toEqual([])
+    // Closed without merging: the run's own watch records a close, never a merge.
+    expect(run.ends).toEqual([{ state: 'closed', task: 7, pr: 70 }])
   })
+
+  for (const [state, name, other] of [
+    ['MERGED', 'merged', 'closed'],
+    ['CLOSED', 'closed', 'merged']
+  ] as const) {
+    test(`the default record of a watched pull request that is ${name} is read from the run's local copy, linked to the run`, async () => {
+      const world = createRunLifecycleWorld()
+      const recorder = world.process()
+      const run = publishedRun([{ state, mergeable: 'MERGEABLE' }])
+      run.options.sink.runId = 'run-1'
+      run.options.lifecycle = {
+        ...run.options.lifecycle,
+        recordChangeEnded: undefined,
+        changeRecorder: recorder,
+        readChangeEnd: () => (name === 'merged' ? { when: Date.parse('2026-11-22T03:00:00Z'), by: 'octocat' } : {})
+      }
+      const result = await runEngine(run.options)
+      expect(result.exitCode).toBe(0)
+      await recorder.drain()
+      const ended = world.events().filter((e) => eventNameOf(e) === `vinaya.change.${name}`)
+      expect(ended).toHaveLength(1)
+      expect(attributeOf(ended[0], 'vinaya.run.id')).toBe('run-1')
+      expect(attributeOf(ended[0], 'vinaya.actor')).toBe(name === 'merged' ? 'octocat' : undefined)
+      expect(world.events().some((e) => eventNameOf(e) === `vinaya.change.${other}`)).toBe(false)
+      expect(world.errors).toEqual([])
+    })
+  }
 
   test('past the re-entry bound the runner pauses for a person through the ordinary pause, and ends', async () => {
     const run = publishedRun([{ state: 'OPEN', mergeable: 'CONFLICTING' }])
@@ -805,6 +911,8 @@ describe('a published pull request that falls into conflict with the default bra
     )
     expect(driverLog).toContain(`(re-entry 1 of ${MAX_AUTOMATIC_CONFLICT_REENTRIES})`)
     expect(driverLog).toContain('PR #70 was merged; ending')
+    // The run's own watch recorded the merge, once, for the pull request it watched.
+    expect(run.ends).toEqual([{ state: 'merged', task: 7, pr: 70 }])
   })
 
   test('red and conflict re-entries share one bound: past it the runner pauses for a person', async () => {
@@ -1876,18 +1984,14 @@ describe('launch usage attribution', () => {
   test('each role launch snapshots its review round and durable attempt before completion', async () => {
     const run = stubRun()
     run.options.taskInput.reviewRound = () => 2
-    const observed: unknown[] = []
-    run.options.sink.log = (event, attribution) => {
-      if ((event as { kind: string }).kind === 'usage') observed.push(attribution)
-    }
+    run.options.sink.runId = `stub-run-${randomUUID()}`
     await runEngine(run.options)
-    expect(observed).toEqual(
-      expect.arrayContaining([
-        { role: 'developer', round: 2, attempt: 1 },
-        { role: 'code-reviewer', round: 2, attempt: 1 },
-        { role: 'security', round: 2, attempt: 1 }
-      ])
-    )
+    const turns = agentTurnsOf(processLocalCopyFolder(), run.options.sink.runId)
+    expect(turns.map(({ seat, round, attempt }) => ({ seat, round, attempt }))).toEqual([
+      { seat: 'developer', round: 2, attempt: 1 },
+      { seat: 'code-reviewer', round: 2, attempt: 1 },
+      { seat: 'security', round: 2, attempt: 1 }
+    ])
     const first = claimLaunchAttribution(run.runtimeDir, 'resumed-thread', 'reviewer', 2)
     const resumed = claimLaunchAttribution(run.runtimeDir, 'resumed-thread', 'reviewer', 2)
     expect([first.attempt, resumed.attempt]).toEqual([1, 2])
@@ -1899,16 +2003,12 @@ describe('launch usage model attribution', () => {
     test(`all roles preserve the requested model or explicit unknown (${requested ?? 'unknown'})`, async () => {
       const run = stubRun()
       run.options.args.model = requested
+      run.options.sink.runId = `stub-run-${randomUUID()}`
       await runEngine(run.options)
-      const attempts = run.emitted.filter(
-        (event: any) => event.kind === 'role_attempt' && event.actor === 'claude'
-      ) as Array<{ model: string | null }>
-      expect(attempts).toHaveLength(3)
-      expect(attempts.map((event) => event.model)).toEqual([
-        requested ? `requested:${requested}` : null,
-        requested ? `requested:${requested}` : null,
-        requested ? `requested:${requested}` : null
-      ])
+      const turns = agentTurnsOf(processLocalCopyFolder(), run.options.sink.runId)
+      expect(turns).toHaveLength(3)
+      // The model a turn asked for is on its span; with none requested there is none, never a vendor name.
+      expect(turns.map((turn) => turn.requestModel)).toEqual([requested, requested, requested])
     })
 })
 
@@ -2058,7 +2158,7 @@ describe('the Engine runner retries a forge connection failure on the newest-rul
       (ms) => waits.push(ms)
     )
     expect(forge.fetchNewestRulingOrdinal(1)).toBe(5)
-    expect(waits).toEqual([ENGINE_FORGE_RETRY_WAIT_MS])
+    expect(waits).toEqual([15_000])
   })
 
   test('a read that recovers is retried after the fixed wait and returns', () => {
@@ -2070,7 +2170,7 @@ describe('the Engine runner retries a forge connection failure on the newest-rul
       return 7
     }
     expect(retryForgeRead(read, (ms) => waits.push(ms))).toBe(7)
-    expect(waits).toEqual([ENGINE_FORGE_RETRY_WAIT_MS, ENGINE_FORGE_RETRY_WAIT_MS])
+    expect(waits).toEqual([15_000, 30_000])
   })
 
   test('a read that never recovers throws its error once the bound is spent, as before', () => {
@@ -2084,6 +2184,7 @@ describe('the Engine runner retries a forge connection failure on the newest-rul
         (ms) => waits.push(ms)
       )
     ).toThrow(failure)
+    expect(waits).toEqual([15_000, 30_000, 60_000, 60_000, 60_000, 60_000])
     expect(waits).toHaveLength(ENGINE_FORGE_RETRY_MAX_ATTEMPTS)
   })
 
@@ -2100,33 +2201,181 @@ describe('the Engine runner retries a forge connection failure on the newest-rul
     expect(waits).toEqual([])
   })
 
-  test('the wrapped forge retries both newest-ruling reads and leaves the rest alone', () => {
+  const RETRIED_READS = [
+    'fetchNewestRulingOrdinal',
+    'fetchNewestIssueRulingOrdinal',
+    'fetchFrozenBrief',
+    'resolveIssueObjectives',
+    'fetchSourceRevision',
+    'fetchIssueRulingsAfterBrief',
+    'fetchRulings',
+    'prBody',
+    'fetchLoopHistory'
+  ] as const
+  const NOT_RETRIED = [
+    'publishRound',
+    'postMarkedComment',
+    'createTaskWorktree',
+    'rerunFailedWorkflowJobs',
+    'refreshPrEvidence',
+    'fetchCiConclusion',
+    'fetchSettledCiConclusion',
+    'fetchMergeableState',
+    'findOpenPrForBranch',
+    'fetchFailingCheckRuns',
+    'fetchFailedCheckWorkflowRunIds',
+    'fetchConflictingFiles',
+    'resolveParentBranch',
+    'resolveHead',
+    'pullRequestView'
+  ] as const
+
+  test.each(RETRIED_READS)('the wrapped forge retries %s once after a connection failure', (name) => {
     const waits: number[] = []
     let calls = 0
     const forge = retryingForge(
       testForge({
-        fetchNewestRulingOrdinal: () => {
+        [name]: () => {
           calls += 1
           if (calls === 1) throw connectionFailure()
-          return 3
-        },
-        fetchNewestIssueRulingOrdinal: () => {
-          calls += 1
-          if (calls === 3) throw connectionFailure()
-          return 4
+          return 'value'
         }
-      }),
+      } as Partial<EngineForge>),
       (ms) => waits.push(ms)
     )
-    expect(forge.fetchNewestRulingOrdinal(1)).toBe(3)
-    expect(forge.fetchNewestIssueRulingOrdinal(1)).toBe(4)
-    expect(waits).toHaveLength(2)
+    expect((forge[name] as (...args: unknown[]) => unknown)(1)).toBe('value')
+    expect(calls).toBe(2)
+    expect(waits).toEqual([15_000])
+  })
+
+  test.each(RETRIED_READS)('the wrapped forge throws %s at once on a non-connection failure', (name) => {
+    const waits: number[] = []
+    const forge = retryingForge(
+      testForge({
+        [name]: () => {
+          throw new Error('HTTP 500')
+        }
+      } as Partial<EngineForge>),
+      (ms) => waits.push(ms)
+    )
+    expect(() => (forge[name] as (...args: unknown[]) => unknown)(1)).toThrow('HTTP 500')
+    expect(waits).toEqual([])
+  })
+
+  test('the wrapped forge calls each excluded read exactly once on a connection failure, with no wait', () => {
+    for (const name of NOT_RETRIED) {
+      const waits: number[] = []
+      let calls = 0
+      const forge = retryingForge(
+        testForge({
+          [name]: () => {
+            calls += 1
+            throw connectionFailure()
+          }
+        } as Partial<EngineForge>),
+        (ms) => waits.push(ms)
+      )
+      expect(() => (forge[name] as (...args: unknown[]) => unknown)(1)).toThrow()
+      expect(calls).toBe(1)
+      expect(waits).toEqual([])
+    }
+  })
+
+  test('the Developer facts step retries its forge read and takes the injected wait', async () => {
+    const waits: number[] = []
+    let calls = 0
+    const facts = liveDeveloperFacts({
+      forge: testForge({
+        fetchFrozenBrief: () => {
+          calls += 1
+          if (calls === 1) throw connectionFailure()
+          throw new Error('stop after the retried read')
+        }
+      }),
+      forgeRetrySleep: (ms) => waits.push(ms),
+      policy: (() => DEFAULT_REVIEW_POLICY) as never,
+      task: 1,
+      repoRoot: '/nonexistent',
+      runtimeDir: '/nonexistent',
+      branch: 'task/x/1',
+      worktreePath: '/nonexistent',
+      round: () => 1
+    })
+    await expect(facts()).rejects.toThrow('stop after the retried read')
+    expect(waits).toEqual([15_000])
+  })
+
+  test('the recovery reads retry the loop history and take the injected wait', () => {
+    const waits: number[] = []
+    let calls = 0
+    const recovery = liveRecovery({
+      args: {} as never,
+      runtimeDir: '/nonexistent',
+      taskInput: {} as never,
+      forge: testForge({
+        fetchLoopHistory: () => {
+          calls += 1
+          if (calls === 1) throw connectionFailure()
+          return [] as never
+        }
+      }),
+      forgeRetrySleep: (ms) => waits.push(ms),
+      repo: null
+    })
+    recovery.fetchLoopHistory(1)
+    expect(calls).toBe(2)
+    expect(waits).toEqual([15_000])
   })
 })
 
-describe("a restarted Engine run keeps the round's handed-over finding ids", () => {
-  test('the Developer launch after a restart carries the ids the checkpointed handoff gave the round', async () => {
+describe('the Developer turn schema after an Engine restart', () => {
+  const sources = ['`docs/first.md`', '`docs/second.md`']
+  const cases = [
+    { scenario: 'a prepared manifest', initial: sources },
+    { scenario: 'a brief changed during the pause', initial: sources, amended: ['`docs/replacement.md`'] },
+    { scenario: 'no prepared manifest', initial: [] }
+  ]
+
+  const writeManifest = (storeDir: string, requirements: string[], round: number) => {
+    const body: Omit<RequiredSourceManifest, 'digest'> = {
+      schemaVersion: 1,
+      round,
+      base: FACTS.baseSha,
+      briefDigest: sha256Digest(requirements.join('\n')),
+      preparedAt: '2026-01-01T00:00:00.000Z',
+      sources: requirements.map((requirementText) => {
+        const path = requirementText.slice(1, -1)
+        return {
+          sourceId: path,
+          canonicalUri: `repository:${path}`,
+          requirementText,
+          governs: 'the test mechanism',
+          objectiveIds: [1],
+          retrievedAt: '2026-01-01T00:00:00.000Z',
+          versionOrRevision: FACTS.baseSha,
+          contentDigest: sha256Digest(path),
+          mediaType: 'text/plain',
+          deliveryMode: 'injected',
+          snapshotRef: `git:blob:${'c'.repeat(40)}`,
+          freshnessPolicy: 'pinned',
+          trustClassification: 'repository'
+        }
+      })
+    }
+    const manifest = { ...body, digest: manifestDigest(body) }
+    writeRequiredSourceManifest(storeDir, manifest)
+    return manifest
+  }
+
+  test.each(cases)('restores the turn schema with $scenario', async ({ initial, amended }) => {
     const run = stubRun()
+    const storeDir = developerSourceStoreDir(run.runtimeDir, run.options.args.task)
+    let preparePromptManifest = () => {}
+    run.options.developerFacts = async () => {
+      preparePromptManifest()
+      const manifest = readRequiredSourceManifest(storeDir)
+      return { ...FACTS, sources: { block: manifest && requiredSourcesPromptBlock(manifest), evidence: [] } }
+    }
     const freshTaskInput = (): TaskInput =>
       ({
         ...run.options.taskInput,
@@ -2139,6 +2388,13 @@ describe("a restarted Engine run keeps the round's handed-over finding ids", () 
     const wrapped = (task: TaskInput, actions: ActionRegistry): ActionRegistry =>
       Object.fromEntries(Object.entries(actions).map(([name, action]) => [name, withDeveloperContext(task, action)]))
     const schemas: string[] = []
+    const expectSources = (schema: string, requirements: string[]) => {
+      const completed = JSON.parse(schema).properties.turnResult.anyOf[0].properties
+      expect(completed.status.const).toBe('completed')
+      expect(completed.sourceUses.minItems).toBe(requirements.length)
+      expect(completed.sourceUses.maxItems).toBe(requirements.length)
+      expect(completed.sourceUses.items.properties.source.enum).toEqual(requirements.length ? requirements : undefined)
+    }
     run.options.spawnFn = (_command, args) => {
       const role = (args[args.indexOf('--settings') + 1] ?? '').split('/').at(-2) ?? ''
       if (role === 'developer') schemas.push(args[args.indexOf('--json-schema') + 1] ?? '')
@@ -2149,6 +2405,11 @@ describe("a restarted Engine run keeps the round's handed-over finding ids", () 
     run.options.taskInput = firstTask
     run.options.actions = wrapped(firstTask, {
       ...stubbed,
+      'vinaya.prepare-sources': async () => {
+        if (initial.length > 0) writeManifest(storeDir, initial, 1)
+        firstTask.developerContext = { ...firstTask.developerContext, requiredSources: initial }
+        return { exitCode: 0 }
+      },
       'vinaya.assess-round': async () => ({ exitCode: 1, stdout: record(1) }),
       'vinaya.build-revision-handoff': async () => {
         // The driver dies once the handoff is checkpointed, before the Developer answers it.
@@ -2160,10 +2421,15 @@ describe("a restarted Engine run keeps the round's handed-over finding ids", () 
     expect(first.exitCode).toBe(2)
     expect(schemas).toHaveLength(1)
     expect(schemas[0]).not.toContain('R1-CR-1')
+    expectSources(schemas[0]!, initial)
 
     // A fresh process: the task input is built again from nothing, as a restarted driver's is.
     const restartedTask = freshTaskInput()
     const control = createRunControl()
+    if (amended) {
+      // The resumed prompt prepares the amended brief's manifest over the old one.
+      preparePromptManifest = () => writeManifest(storeDir, amended, 2)
+    }
     run.options.taskInput = restartedTask
     run.options.actions = wrapped(restartedTask, {
       ...stubbed,
@@ -2176,5 +2442,165 @@ describe("a restarted Engine run keeps the round's handed-over finding ids", () 
     expect(resumed.exitCode).toBe(2)
     expect(schemas).toHaveLength(2)
     expect(schemas[1]).toContain('R1-CR-1')
+    const resumedSources = amended ?? initial
+    expectSources(schemas[1]!, resumedSources)
+    expect(restartedTask.developerContext.requiredSources).toEqual(resumedSources)
+  })
+
+  test('validates the saved result against its manifest when resuming after develop', async () => {
+    const run = stubRun()
+    const storeDir = developerSourceStoreDir(run.runtimeDir, run.options.args.task)
+    const freshTaskInput = (): TaskInput => ({
+      ...run.options.taskInput,
+      developerContext: { knownFindingIds: [], requiredSources: [] }
+    })
+    const turnResult: DeveloperTurnResult = {
+      schemaVersion: 1,
+      status: 'completed',
+      summary: 'Completed the task.',
+      confidence: 100,
+      confidenceExplanation: 'Verified the change.',
+      addressedFindingIds: [],
+      sourceUses: sources.map((source) => ({ source, use: 'Confirmed the required behavior.' })),
+      reportedChecks: null
+    }
+    run.options.taskInput = freshTaskInput()
+    run.options.developerFacts = async () => {
+      const manifest = writeManifest(storeDir, sources, 1)
+      return { ...FACTS, sources: { block: requiredSourcesPromptBlock(manifest), evidence: [] } }
+    }
+    run.options.spawnFn = () =>
+      stubAgent('developer', [JSON.stringify({ type: 'result', structured_output: { turnResult } })])
+    const first = await runEngine({
+      ...run.options,
+      observe: (event) => {
+        if (event.type === 'node:complete' && event.nodeId === 'develop')
+          run.options.control!.halt('driver stopped before validation')
+      }
+    })
+    expect(first.exitCode).toBe(2)
+
+    const restartedTask = freshTaskInput()
+    const control = createRunControl()
+    let validation: ReturnType<typeof validateDeveloperTurnResult> | undefined
+    const resumed = await runEngine({
+      ...run.options,
+      taskInput: restartedTask,
+      control,
+      heldPullRequestConflicts: async () => false,
+      developerFacts: async () => {
+        throw new Error('The checkpoint already holds the Developer output')
+      },
+      actions: {
+        ...run.options.actions,
+        'vinaya.validate-developer-output': ({ results }) => {
+          validation = validateDeveloperTurnResult(agentOutput(results, 'develop'), {
+            ...restartedTask.developerContext,
+            permissibleDecisions: []
+          })
+          control.halt('stop after validation')
+          return { exitCode: 0 }
+        }
+      }
+    })
+    expect(resumed.exitCode).toBe(2)
+    expect(validation).toEqual({ ok: true, result: turnResult })
+  })
+})
+
+describe('the run effort on the Engine runner', () => {
+  const recordRow = (runtimeDir: string, task: number, effort: string | null, withColumn = true): void => {
+    const file = checkpointPath(runDirectory(runtimeDir, task))
+    const saver = new SqliteCheckpointer({ path: file, revision: 'r' })
+    saver.close()
+    const db = new Database(file)
+    if (!withColumn) db.exec('ALTER TABLE checkpoints DROP COLUMN effort')
+    const columns = withColumn
+      ? 'thread_id, checkpoint_ns, checkpoint_id, type, checkpoint, metadata, revision, model, effort'
+      : 'thread_id, checkpoint_ns, checkpoint_id, type, checkpoint, metadata, revision, model'
+    const marks = withColumn ? '?, ?, ?, ?, ?, ?, ?, ?, ?' : '?, ?, ?, ?, ?, ?, ?, ?'
+    const values: Array<string | Uint8Array | null> = [
+      runIdentityOfTask(task, 1).threadId,
+      '',
+      'c1',
+      'json',
+      new Uint8Array(),
+      new Uint8Array(),
+      'r',
+      ''
+    ]
+    if (withColumn) values.push(effort)
+    db.query(`INSERT INTO checkpoints (${columns}) VALUES (${marks})`).run(...values)
+    db.close()
+  }
+
+  test('--effort takes the four levels on a start and a resume, and refuses any other value', () => {
+    expect(parseArgs(['--task', '7', '--agent', 'claude', '--effort', 'xhigh']).effort).toBe('xhigh')
+    expect(parseArgs(['--task', '7', '--agent', 'claude']).effort).toBeUndefined()
+    expect(parseResumeArgs(['--resume', '70', '--effort', 'low'])).toEqual({ resume: 70, effort: 'low' })
+    for (const bad of ['max', 'minimal', ''])
+      expect(() => parseArgs(['--task', '7', '--agent', 'claude', '--effort', bad])).toThrow(
+        '--effort takes one of low, medium, high, xhigh.'
+      )
+    expect(() => parseResumeArgs(['--resume', '70', '--effort'])).toThrow('--effort takes one of')
+  })
+
+  test('a resume runs at --effort, else the checkpoint’s recorded effort, else medium', () => {
+    const runtimeDir = fixtureDir('effort-resume-')
+    recordRow(runtimeDir, 7, 'high')
+    expect(recordedCheckpointEffort(runtimeDir, 7)).toBe('high')
+    expect(resumeEffort(undefined, recordedCheckpointEffort(runtimeDir, 7))).toBe('high')
+    expect(resumeEffort('low', recordedCheckpointEffort(runtimeDir, 7))).toBe('low')
+    expect(resumeEffort(undefined, undefined)).toBe('medium')
+  })
+
+  test('a checkpoint file with no effort column opens, gains it, and resumes at medium', () => {
+    const runtimeDir = fixtureDir('effort-older-')
+    recordRow(runtimeDir, 7, null, false)
+    const file = checkpointPath(runDirectory(runtimeDir, 7))
+    expect(recordedCheckpointEffort(runtimeDir, 7)).toBeUndefined()
+    const db = new Database(file, { readonly: true })
+    const names = db
+      .query<{ name: string }, []>('PRAGMA table_info(checkpoints)')
+      .all()
+      .map((column) => column.name)
+    db.close()
+    expect(names).toContain('effort')
+    expect(resumeEffort(undefined, recordedCheckpointEffort(runtimeDir, 7))).toBe('medium')
+  })
+
+  test('the pause record and the printed resume command carry the run’s effort', () => {
+    const runtimeDir = fixtureDir('effort-pause-')
+    const recorded = recordedHandoff()
+    const commands: string[] = []
+    const deps = {
+      ...recorded.deps,
+      postIssuePauseComment: (...args: Parameters<typeof recorded.deps.postIssuePauseComment>) => {
+        commands.push((args[5] as { resumeCommand: string }).resumeCommand)
+        return recorded.deps.postIssuePauseComment(...args)
+      }
+    }
+    const handoff = createHandoff(
+      {
+        task: 7,
+        branch: 'task/log-sdk-product-v1/18',
+        runtimeDir,
+        runId: 'run-1',
+        agent: 'claude',
+        effort: 'high',
+        round: () => 1,
+        head: () => 'abc123',
+        prNumber: () => null,
+        versions: () => ({ briefHash: 'b', objectivesVersion: 'o', rulingOrdinal: 0, policyDigest: 'p' }),
+        halt: () => {}
+      },
+      'loop-1',
+      deps
+    )
+    handoff.pause({ reason: 'escalation', detail: 'needs a call' })
+    expect(readPauseState(runtimeDir, 7)?.effort).toBe('high')
+    expect(commands).toHaveLength(1)
+    expect(commands[0]).toContain('--effort high')
+    expect(commands[0]).toContain('--runner atta-engine')
   })
 })

@@ -29,7 +29,7 @@
  * counts.
  */
 
-import { installProcess } from '../../../kernel/dev-process-socket/contract/install-process'
+import { installProcess } from '@harness/kernel/dev-process-socket/contract/install-process'
 import { vinayaProcessIntegration } from '../integration/process/process-integration'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -60,11 +60,11 @@ import {
   type SourceCitationCase
 } from '../executing/evals/source-citation-suite'
 import type { ReviewerRole } from '../executing/code-reviewer/review-result'
-import type { Quarantine } from '../../../kernel/evals/contracts'
+import type { Quarantine } from '@harness/kernel/evals/contracts'
 import type { GradingSpec, OracleSpec } from './harbor-grade'
 import { checkedQuarantine, HarborResultsRefused, QUARANTINE_METADATA } from './harbor-results'
 import { HARBOR_TRIAL_ADAPTERS, type HarborCaseFile, type HarborCounterpart } from './harbor-trial'
-import type { NeutralCase } from '../../../kernel/evals/neutral-case'
+import type { NeutralCase } from '@harness/kernel/evals/neutral-case'
 import { GRADING_CODEX_PACKAGE, type StepOneRunSuite } from './step-one'
 import { renderCase, VINAYA_RENDERER_VERSION } from './vinaya-renderer'
 
@@ -368,8 +368,9 @@ test "$(git rev-parse HEAD)" = "$head"
  * always leaves a reward. Harbor writes the script's standard output to
  * `/logs/verifier/test-stdout.txt`; the grading script prints each hidden-test
  * runner's output there, its standard error joined to it, and also keeps the
- * runners' output in files of its own in `/logs/verifier`
- * (`HIDDEN_TEST_STDOUT_FILE`, `HIDDEN_TEST_STDERR_FILE` in `harbor-grade.ts`).
+ * runners' output and test reports in files of its own in `/logs/verifier`
+ * (`HIDDEN_TEST_STDOUT_FILE`, `HIDDEN_TEST_STDERR_FILE`, `HIDDEN_TEST_REPORT_FILE`
+ * in `harbor-grade.ts`).
  */
 export const TEST_SCRIPT = `#!/bin/sh
 # Measures the trial in the container and grades it with the generic graders.
@@ -470,7 +471,7 @@ export const CODEX_SANDBOX_INSTALL_STEP =
 
 /** Run the production dispatch tool probe against the image's actual PATH at build time. */
 const CODEX_SANDBOX_BUILD_CHECK =
-  'import { checkLinuxCodexSandboxTools } from "./harness/kernel/isolation/worker-boundary.ts"; const tools = checkLinuxCodexSandboxTools(); if (!tools.available) throw new Error(`Codex sandbox tools missing: ${tools.missing.join(", ")}`)'
+  'import { checkLinuxSandboxTools } from "./harness/kernel/isolation/confinement.ts"; import { LINUX_CODEX_SANDBOX_TOOLS } from "./harness/kernel/isolation/worker-boundary.ts"; const tools = checkLinuxSandboxTools(LINUX_CODEX_SANDBOX_TOOLS); if (!tools.available) throw new Error(`Codex sandbox tools missing: ${tools.missing.join(", ")}`)'
 
 /**
  * The last root step of every image: the directories the role, the verifier

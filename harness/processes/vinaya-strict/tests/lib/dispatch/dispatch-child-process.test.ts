@@ -14,13 +14,15 @@
  * `null` (the `unresolved/` outbox bucket) every time.
  */
 
-import { programCommandLine } from '../../../tools/programs.js'
+import { programCommandLine } from '@harness/workflow/tools/programs.js'
 import { afterEach, describe, expect, it as bunIt } from 'bun:test'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { type OtelRecord, readOtlpDocument } from '@attalabs/vinaya-log-sdk'
+import { createRunRecorder } from '@harness/kernel/log/run-recorder.js'
 import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readdirSync, statSync } from 'node:fs'
 import {
   DEFAULT_TIMEOUT_MS,
@@ -39,14 +41,16 @@ import {
   colourLoopLine,
   getProcessSnapshot,
   captureSettledChildSnapshot,
-  type ProcessSnapshot
-} from '../../../loops/dev-review/dispatch/dispatch.js'
+  type ProcessSnapshot,
+  vendorResumeArgs,
+  vendorSessionArgs
+} from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
 import {
   claimLaunchAttribution,
-  createEngineLogSink,
-  launchUsageEvents,
+  endLaunchTurn,
+  startLaunchTurn,
   withDispatchUsage
-} from '../../../bin/run-engine'
+} from '@harness/workflow/bin/run-engine'
 import {
   CLI_ROOT,
   INDEX,
@@ -61,6 +65,9 @@ import {
   spawnBudgeted as spawnFixtureBudgeted,
   writeFakeBinary,
   writeIdentityStableFakeBinary,
+  agentTurnsOf,
+  type RecordedAgentTurn,
+  localCopyFolderOf,
   outboxLines,
   PROMPT_FILE_CONTENT,
   SESSION_ID,
@@ -302,25 +309,97 @@ describe('dispatchRole — a successful dispatch', () => {
 
     expect(readFileSync(stdinOut, 'utf8')).toBe(PROMPT_FILE_CONTENT)
 
-    const lines = outboxLines(home, 9001) as Array<Record<string, unknown>>
-    const dispatched = lines.find((l) => l.event === 'dispatched')
-    const outcome = lines.find((l) => l.event === 'outcome_received')
-    for (const line of lines) {
-      expect(line.meta).toMatchObject({
-        work: { change: null, revision: null },
-        lineage: { attempt: 1, parent: null },
-        provenance: 'parent_attributed'
+    // The turn is one `invoke_agent` span in the run's local copy, with its usage on it; the earlier queue holds no
+    // `dispatch`, `role_attempt` or `usage` event for it.
+    const turns = agentTurnsOf(localCopyFolderOf(home))
+    expect(turns).toHaveLength(1)
+    expect(turns[0]).toMatchObject({
+      seat: 'developer',
+      outcome: 'done',
+      attempt: 1,
+      usage: { input: 11, output: 22 }
+    })
+    expect(turns[0]?.errorType).toBeUndefined()
+    // The vendor name is never recorded as the model: no `--model` was given, so none was requested.
+    expect(turns[0]?.requestModel).toBeUndefined()
+    const earlier = outboxLines(home, 9001) as Array<{ kind: string }>
+    expect(earlier.filter((line) => ['dispatch', 'role_attempt', 'usage'].includes(line.kind))).toEqual([])
+  })
+
+  for (const named of [undefined, 'high'] as const) {
+    it(`records what ran the run on every record and ${named ?? 'the default effort, medium'} on the agent span`, () => {
+      const home = tempDir('vinaya-identity-home-')
+      const cwd = tempDir('vinaya-identity-cwd-')
+      const binDir = tempDir('vinaya-identity-bin-')
+      writeFakeBinary(
+        binDir,
+        'claude',
+        `#!/bin/sh\ncat > /dev/null\necho '{"usage":{"input_tokens":1,"output_tokens":2}}'\nexit 0\n`
+      )
+      const settings = '{ }\n'
+      writeFileSync(join(cwd, 'vinaya.config.json'), settings)
+      const promptFile = join(cwd, 'prompt.txt')
+      writeFileSync(promptFile, PROMPT_FILE_CONTENT)
+      const digest = 'b'.repeat(64)
+      const r = runDispatch(
+        [
+          'developer',
+          '--agent',
+          'claude',
+          '--prompt-file',
+          promptFile,
+          '--task',
+          '9001',
+          ...(named ? ['--effort', named] : [])
+        ],
+        cwd,
+        home,
+        `${binDir}:${pathWithoutRealVendors()}`,
+        {
+          VINAYA_RUNNER_ID: 'standalone',
+          VINAYA_RUNNER_VERSION: '9.9.9',
+          VINAYA_FLOW: 'example-flow',
+          VINAYA_FLOW_VERSION: 'v2',
+          VINAYA_PROCESS_DIGEST: digest
+        }
+      )
+      expect(r.status).toBe(0)
+      const turn = agentTurnsOf(localCopyFolderOf(home))[0]
+      expect(turn?.effort).toBe(named ?? 'medium')
+      expect(turn?.resource).toMatchObject({
+        'vinaya.runner.name': 'standalone',
+        'vinaya.runner.version': '9.9.9',
+        'vinaya.cli.version': expect.stringMatching(/^\d+\.\d+\.\d+/),
+        'vinaya.flow.id': 'example-flow',
+        'vinaya.flow.version': 'v2',
+        'vinaya.process.digest': digest,
+        'vinaya.settings.digest': createHash('sha256').update(settings).digest('hex')
       })
-    }
-    expect(dispatched).toBeDefined()
-    expect((dispatched as { prompt_hash: string }).prompt_hash).toMatch(/^sha256:[0-9a-f]{64}$/)
-    expect(outcome).toBeDefined()
-    expect((outcome as { usage: { input: number; output: number } }).usage).toEqual({ input: 11, output: 22 })
-    expect((outcome as { target_role: string }).target_role).toBe('developer')
-    // O2: the vendor name is never recorded in this field — the defect this
-    // task closes. No `--model` was given here, so the placeholder for "the
-    // vendor's own default ran" is recorded instead of `'claude'`.
-    expect((outcome as { model: string }).model).toBe('default')
+    })
+  }
+
+  it('writes no settings digest when the repository holds no vinaya.config.json, and the other parts stay', () => {
+    const home = tempDir('vinaya-identity-home-')
+    const cwd = tempDir('vinaya-identity-cwd-')
+    const binDir = tempDir('vinaya-identity-bin-')
+    writeFakeBinary(
+      binDir,
+      'claude',
+      `#!/bin/sh\ncat > /dev/null\necho '{"usage":{"input_tokens":1,"output_tokens":2}}'\nexit 0\n`
+    )
+    const promptFile = join(cwd, 'prompt.txt')
+    writeFileSync(promptFile, PROMPT_FILE_CONTENT)
+    const r = runDispatch(
+      ['developer', '--agent', 'claude', '--prompt-file', promptFile, '--task', '9001'],
+      cwd,
+      home,
+      `${binDir}:${pathWithoutRealVendors()}`,
+      { VINAYA_RUNNER_ID: 'standalone', VINAYA_RUNNER_VERSION: '9.9.9' }
+    )
+    expect(r.status).toBe(0)
+    const resource = agentTurnsOf(localCopyFolderOf(home))[0]?.resource ?? {}
+    expect(resource['vinaya.runner.name']).toBe('standalone')
+    expect('vinaya.settings.digest' in resource).toBe(false)
   })
 
   for (const explicitPr of [true, false]) {
@@ -354,20 +433,12 @@ describe('dispatchRole — a successful dispatch', () => {
           { VINAYA_PR: '978' }
         )
         expect(result.status).toBe(0)
-        const lines = outboxLines(home, 9001) as Array<{
-          kind: string
-          attempt?: number
-          meta: { work: { change: string }; lineage: { attempt: number }; provenance: string }
-        }>
-        const current = lines.filter((line) => line.meta.lineage.attempt === attempt)
-        expect(new Set(current.map((line) => line.kind))).toEqual(new Set(['dispatch', 'role_attempt', 'usage']))
-        for (const line of current) {
-          expect(line.meta.work.change).toBe(explicitPr ? '977' : '978')
-          expect(line.meta.provenance).toBe('parent_attributed')
-          if (line.kind === 'role_attempt') expect(line.attempt).toBe(attempt)
-        }
-        expect(current.length).toBe(4)
-        expect(lines.length).toBe(attempt * 4)
+        // Each attempt is one more turn in the local copy, carrying its own attempt number and usage.
+        const turns = agentTurnsOf(localCopyFolderOf(home))
+        expect(turns.map((turn) => turn.attempt)).toEqual(Array.from({ length: attempt }, (_, i) => i + 1))
+        expect(turns.at(-1)).toMatchObject({ seat: 'developer', outcome: 'done', usage: { input: 11, output: 22 } })
+        const earlier = outboxLines(home, 9001) as Array<{ kind: string }>
+        expect(earlier.filter((line) => ['dispatch', 'role_attempt', 'usage'].includes(line.kind))).toEqual([])
         const childEnv = readFileSync(envOut, 'utf8')
         expect(childEnv).toBe('VINAYA_PR=978\nVINAYA_ATTEMPT=\n')
       }
@@ -494,15 +565,10 @@ describe('dispatchRole — a crashing child', () => {
     )
     expect(r.status).toBe(1)
 
-    const lines = outboxLines(home, 'none') as Array<Record<string, unknown>>
-    const failed = lines.find((l) => l.event === 'dispatch_failed')
-    expect(failed).toBeDefined()
-    // The `dispatch_failed` log event's own `reason` field is validated
-    // against `@attalabs/process-vinaya`'s schema (out of this task's surface) and
-    // keeps reporting the real event class unchanged — `DispatchHandle`'s
-    // own, CLI-local `failureReason` is where the finer `'unbound'`
-    // distinction lives (Issue #636, O5; see the describe block below).
-    expect((failed as { reason: string }).reason).toBe('crash')
+    // The agent span ends with the generic `crash` error type; `DispatchHandle`'s own, CLI-local `failureReason` is
+    // where the finer `'unbound'` distinction lives (see the describe block below).
+    const [turn] = agentTurnsOf(localCopyFolderOf(home))
+    expect(turn).toMatchObject({ seat: 'developer', errorType: 'crash' })
   })
 })
 
@@ -637,19 +703,18 @@ describe('dispatchRole — no matching binary on PATH', () => {
     )
     expect(r.status).toBe(1)
 
-    const lines = outboxLines(home, 'none') as Array<Record<string, unknown>>
-    // A refused attempt now also logs its own
-    // `role_attempt`/`usage` lines alongside the pre-existing
-    // `dispatch_failed` — three lines, one per family, for one attempt.
-    // `log()` writes each asynchronously (`log-sink.ts`'s own
-    // `resolveRepo().then(...)`), so the three calls' lines can land in
-    // either order — never asserted on position.
-    expect(lines).toHaveLength(3)
-    const dispatchLine = lines.find((l) => l.kind === 'dispatch')
-    expect(dispatchLine?.event).toBe('dispatch_failed')
-    expect((dispatchLine as { reason: string }).reason).toBe('refused')
-    expect(lines.find((l) => l.kind === 'role_attempt')).toMatchObject({ outcome: 'capability_refused' })
-    expect(lines.find((l) => l.kind === 'usage')).toMatchObject({ units: { input: null, output: null, cache: null } })
+    // A refused attempt is one agent span that ends `refused`, its usage unknown with the reason and no figure.
+    const turns = agentTurnsOf(localCopyFolderOf(home))
+    expect(turns).toHaveLength(1)
+    expect(turns[0]).toMatchObject({ seat: 'developer', errorType: 'refused' })
+    expect(turns[0]?.usage.unknownReason).toContain('binary not resolvable on PATH')
+    expect(turns[0]?.usage.input).toBeUndefined()
+    expect(turns[0]?.usage.output).toBeUndefined()
+    expect(
+      outboxLines(home, 'none').filter((line) =>
+        ['dispatch', 'role_attempt', 'usage'].includes((line as { kind: string }).kind)
+      )
+    ).toEqual([])
   })
 })
 
@@ -685,30 +750,13 @@ describe('dispatchRole — a task continued on another agent', () => {
       expect(r.status).toBe(0)
     }
 
-    const lines = outboxLines(home, 9001) as Array<Record<string, unknown>>
-    for (const [agent, model] of [
-      ['codex', 'gpt-5.6-terra'],
-      ['claude', 'claude-opus-5-5']
-    ] as const) {
-      const ofAgent = lines.filter((l) => (l.model as string | undefined)?.includes(model))
-      expect(
-        ofAgent.some((l) => l.kind === 'dispatch'),
-        `${agent} dispatch event`
-      ).toBe(true)
-      expect(
-        ofAgent.some((l) => l.kind === 'usage'),
-        `${agent} usage event`
-      ).toBe(true)
-    }
-    // Each dispatch's usage event names its own model, not the other's.
-    expect(
-      lines
-        .filter((l) => l.kind === 'usage')
-        .map((l) => l.model)
-        .sort()
-    ).toEqual(
-      expect.arrayContaining([expect.stringContaining('claude-opus-5-5'), expect.stringContaining('gpt-5.6-terra')])
-    )
+    // Each dispatch is its own agent span, naming the model it asked for and carrying its own usage.
+    const turns = agentTurnsOf(localCopyFolderOf(home))
+    expect(turns).toHaveLength(2)
+    expect(turns.map((turn) => [turn.requestModel, turn.usage.input, turn.usage.output])).toEqual([
+      ['gpt-5.6-terra', 3, 4],
+      ['claude-opus-5-5', 11, 22]
+    ])
   })
 })
 
@@ -730,11 +778,9 @@ describe('dispatchRole — present but not executable', () => {
       `${binDir}:${pathWithoutRealVendors()}`
     )
     expect(r.status).toBe(1)
-    const lines = outboxLines(home, 'none') as Array<Record<string, unknown>>
-    expect(lines).toHaveLength(3)
-    const dispatchLine = lines.find((l) => l.kind === 'dispatch')
-    expect((dispatchLine as { reason: string }).reason).toBe('refused')
-    expect(lines.find((l) => l.kind === 'role_attempt')).toMatchObject({ outcome: 'capability_refused' })
+    const turns = agentTurnsOf(localCopyFolderOf(home))
+    expect(turns).toHaveLength(1)
+    expect(turns[0]).toMatchObject({ seat: 'developer', errorType: 'refused' })
   })
 })
 
@@ -842,11 +888,7 @@ describe('dispatchRole — timeout ceiling', () => {
     writeFakeBinary(binDir, 'claude', `#!${process.execPath}\nprocess.stdin.resume()\nsetInterval(() => {}, 1 << 30)\n`)
     const reviewer = runDispatch(['code-reviewer', '--agent', 'claude', '--prompt-file', promptFile], cwd, home, path)
     expect(reviewer.status).toBe(1)
-    expect(
-      (outboxLines(home, 'none') as Array<Record<string, unknown>>).some(
-        (line) => line.event === 'dispatch_failed' && line.reason === 'timeout'
-      )
-    ).toBe(true)
+    expect(agentTurnsOf(localCopyFolderOf(home)).some((turn) => turn.errorType === 'timeout')).toBe(true)
 
     // A Developer child that stays alive past the reviewer's ceiling — it
     // cannot exit sooner than twice that ceiling after its own start, which
@@ -884,9 +926,7 @@ describe('dispatchRole — timeout ceiling', () => {
     const result = dispatchWithCeilingOnReady({ home, cwd, binDir }, readyFile)
     expect(result.timedOut).toBe(true)
 
-    const lines = outboxLines(home, 'none') as Array<Record<string, unknown>>
-    const failed = lines.find((l) => l.event === 'dispatch_failed')
-    expect((failed as { reason: string }).reason).toBe('timeout')
+    expect(agentTurnsOf(localCopyFolderOf(home))[0]?.errorType).toBe('timeout')
 
     const pid = Number(readFileSync(readyFile, 'utf8').trim())
     expect(() => process.kill(pid, 0)).toThrow()
@@ -905,15 +945,13 @@ describe('dispatchRole — timeout ceiling', () => {
 
     const result = dispatchWithCeilingOnReady({ home, cwd, binDir }, readyFile)
     expect(result.timedOut).toBe(true)
-    const lines = outboxLines(home, 'none') as Array<Record<string, unknown>>
-    const failed = lines.find((l) => l.event === 'dispatch_failed')
-    expect((failed as { reason: string }).reason).toBe('timeout')
+    expect(agentTurnsOf(localCopyFolderOf(home))[0]?.errorType).toBe('timeout')
   })
 
   // O10 — a run's token record survives the manner of its death: the parent
   // captures usage from the accumulated stdout AT THE MOMENT it ends the
   // child, not only on a clean exit.
-  it('a killed child still leaves real usage figures in the dispatch_failed line, not a hardcoded null', () => {
+  it('a killed child still leaves real usage figures on its failed agent span, not a hardcoded null', () => {
     const home = tempDir('vinaya-dispatch-home-')
     const cwd = tempDir('vinaya-dispatch-cwd-')
     const binDir = tempDir('vinaya-dispatch-bin-')
@@ -932,22 +970,10 @@ describe('dispatchRole — timeout ceiling', () => {
     const result = dispatchWithCeilingOnReady({ home, cwd, binDir }, readyFile)
     expect(result.timedOut).toBe(true)
 
-    const lines = outboxLines(home, 'none') as Array<Record<string, unknown>>
-    const failed = lines.find((l) => l.event === 'dispatch_failed') as
-      | { reason: string; usage: { input: number; output: number } | null }
-      | undefined
-    expect(failed?.reason).toBe('timeout')
-    expect(failed?.usage).toEqual({ input: 184327, output: 22190 })
-
-    // The richer `usage` family event survives the
-    // kill exactly the same way — including the cache breakout the
-    // pre-existing `dispatch` family's own usage field has no room for.
-    const usageEvent = lines.find((l) => l.kind === 'usage') as
-      | { units: { input: number | null; output: number | null; cache: number | null }; unknown_reason: string | null }
-      | undefined
-    expect(usageEvent?.units).toEqual({ input: 184327, output: 22190, cache: 500 })
-    expect(usageEvent?.unknown_reason).toBeNull()
-    expect(lines.find((l) => l.kind === 'role_attempt')).toMatchObject({ outcome: 'timed_out' })
+    // The one span ends with the timeout and carries every figure the stream gave, the cache read included.
+    const [turn] = agentTurnsOf(localCopyFolderOf(home))
+    expect(turn?.errorType).toBe('timeout')
+    expect(turn?.usage).toEqual({ input: 184327, output: 22190, cacheRead: 500, costUnknownReason: 'not_reported' })
   })
 })
 
@@ -974,14 +1000,9 @@ describe('dispatchRole — transcript usage fallback', () => {
       `${binDir}:${pathWithoutRealVendors()}`
     )
     expect(r.status).toBe(0)
-    const usageEvents = (outboxLines(home, 'none') as Array<Record<string, unknown>>).filter((l) => l.kind === 'usage')
-    expect(usageEvents).toHaveLength(1)
-    expect(usageEvents[0]).toMatchObject({
-      source: 'claude-transcript',
-      semantics: 'cumulative',
-      units: { input: 101, output: 22, cache: 77 },
-      unknown_reason: null
-    })
+    const turns = agentTurnsOf(localCopyFolderOf(home))
+    expect(turns).toHaveLength(1)
+    expect(turns[0]?.usage).toEqual({ input: 101, output: 22, cacheRead: 77, costUnknownReason: 'not_reported' })
   })
 
   it('a killed dispatch still records the usage its transcript holds so far', () => {
@@ -997,13 +1018,9 @@ describe('dispatchRole — transcript usage fallback', () => {
 
     const result = dispatchWithCeilingOnReady({ home, cwd, binDir }, readyFile)
     expect(result.timedOut).toBe(true)
-    const lines = outboxLines(home, 'none') as Array<Record<string, unknown>>
-    expect(lines.find((l) => l.event === 'dispatch_failed')).toMatchObject({ reason: 'timeout' })
-    expect(lines.find((l) => l.kind === 'usage')).toMatchObject({
-      source: 'claude-transcript',
-      units: { input: 7, output: 8, cache: 19 },
-      unknown_reason: null
-    })
+    const [turn] = agentTurnsOf(localCopyFolderOf(home))
+    expect(turn?.errorType).toBe('timeout')
+    expect(turn?.usage).toEqual({ input: 7, output: 8, cacheRead: 19, costUnknownReason: 'not_reported' })
   })
 
   it('with neither a stream usage line nor a transcript the units are unknown and the reason names both', () => {
@@ -1021,15 +1038,13 @@ describe('dispatchRole — transcript usage fallback', () => {
       `${binDir}:${pathWithoutRealVendors()}`
     )
     expect(r.status).toBe(0)
-    const usage = (outboxLines(home, 'none') as Array<Record<string, unknown>>).find((l) => l.kind === 'usage') as {
-      source: string
-      units: Record<string, unknown>
-      unknown_reason: string
-    }
-    expect(usage.source).toBe('claude')
-    expect(usage.units).toEqual({ input: null, output: null, cache: null })
-    expect(usage.unknown_reason).toContain('claude emitted no stream-json line')
-    expect(usage.unknown_reason).toContain('session transcript')
+    // Usage that is not known is recorded with its reason and no figure, never as zero.
+    const [turn] = agentTurnsOf(localCopyFolderOf(home))
+    expect(turn?.usage.input).toBeUndefined()
+    expect(turn?.usage.output).toBeUndefined()
+    expect(turn?.usage.cacheRead).toBeUndefined()
+    expect(turn?.usage.unknownReason).toContain('claude emitted no stream-json line')
+    expect(turn?.usage.unknownReason).toContain('session transcript')
   })
 })
 
@@ -1059,23 +1074,78 @@ describe("dispatchRole — a dispatched role's usage event survives the PR-body 
     )
     expect(r.status).toBe(0)
 
-    const lines = outboxLines(home, 'none') as Array<Record<string, unknown>>
-    const usageEvents = lines.filter((l) => l.kind === 'usage')
-    expect(usageEvents).toHaveLength(1)
-    expect(usageEvents[0]).toMatchObject({
-      event: 'observed',
-      // Both Anthropic cache fields sum into one figure — see `parseUsageDetail`.
-      units: { input: 91442, output: 7318, cache: 100 },
-      unknown_reason: null
-    })
+    const turns = agentTurnsOf(localCopyFolderOf(home))
+    expect(turns).toHaveLength(1)
+    // The cache read is its own figure: the creation tokens are not part of it.
+    expect(turns[0]?.usage).toEqual({ input: 91442, output: 7318, cacheRead: 60, costUnknownReason: 'not_reported' })
     // The turn itself is a clean one, so no failure path supplied these numbers.
-    expect(lines.find((l) => l.event === 'dispatch_failed')).toBeUndefined()
-    expect(lines.find((l) => l.event === 'outcome_received')).toBeDefined()
+    expect(turns[0]?.errorType).toBeUndefined()
+    expect(turns[0]?.outcome).toBe('done')
+  })
+
+  /** Runs one dispatch whose fake vendor prints `stdout`, and returns the one agent turn it recorded. */
+  function turnOfStream(agent: 'claude' | 'codex', stdout: string, extra: string[] = []) {
+    const home = tempDir('vinaya-dispatch-home-')
+    const cwd = tempDir('vinaya-dispatch-cwd-')
+    const binDir = tempDir('vinaya-dispatch-bin-')
+    writeFakeBinary(binDir, agent, `#!/bin/sh\ncat > /dev/null\necho '${stdout}'\nexit 0\n`)
+    const promptFile = join(cwd, 'prompt.txt')
+    writeFileSync(promptFile, PROMPT_FILE_CONTENT)
+    const r = runDispatch(
+      ['developer', '--agent', agent, '--prompt-file', promptFile, ...extra],
+      cwd,
+      home,
+      `${binDir}:${pathWithoutRealVendors()}`
+    )
+    expect(r.status).toBe(0)
+    const turns = agentTurnsOf(localCopyFolderOf(home))
+    expect(turns).toHaveLength(1)
+    return turns[0]
+  }
+
+  const CLAUDE_RESULT_WITH_COST =
+    '{"type":"result","total_cost_usd":0.0731,"usage":{"input_tokens":91442,"output_tokens":7318,"cache_read_input_tokens":60}}'
+
+  it('a fresh Claude turn whose result line reports a cost records it as an estimate beside its tokens', () => {
+    const turn = turnOfStream('claude', CLAUDE_RESULT_WITH_COST)
+    expect(turn?.usage).toEqual({
+      input: 91442,
+      output: 7318,
+      cacheRead: 60,
+      cost: 0.0731,
+      costKind: 'estimated'
+    })
+  })
+
+  it('a resumed Claude turn records its tokens and cumulative_on_resume, never the accumulated cost', () => {
+    const turn = turnOfStream('claude', CLAUDE_RESULT_WITH_COST, ['--resume', '44444444-4444-4444-4444-444444444444'])
+    expect(turn?.usage).toEqual({
+      input: 91442,
+      output: 7318,
+      cacheRead: 60,
+      costUnknownReason: 'cumulative_on_resume'
+    })
+  })
+
+  it('a Codex turn records its tokens and not_reported_by_agent', () => {
+    const turn = turnOfStream(
+      'codex',
+      '{"type":"turn.completed","usage":{"input_tokens":20,"output_tokens":10,"cached_input_tokens":4}}'
+    )
+    expect(turn?.usage).toEqual({ input: 20, output: 10, cacheRead: 4, costUnknownReason: 'not_reported_by_agent' })
+  })
+
+  it('a turn whose usage was not observed records its usage reason and no cost or cost reason', () => {
+    const turn = turnOfStream('claude', '{}')
+    expect(turn?.usage.unknownReason).toBeDefined()
+    expect(turn?.usage.cost).toBeUndefined()
+    expect(turn?.usage.costKind).toBeUndefined()
+    expect(turn?.usage.costUnknownReason).toBeUndefined()
   })
 })
 
 describe('dispatchRole — stderr content never decides the outcome', () => {
-  it('a child that writes to stderr but exits 0 is still outcome_received, not a failure', () => {
+  it('a child that writes to stderr but exits 0 still returns its turn, not a failure', () => {
     const home = tempDir('vinaya-dispatch-home-')
     const cwd = tempDir('vinaya-dispatch-cwd-')
     const binDir = tempDir('vinaya-dispatch-bin-')
@@ -1090,9 +1160,9 @@ describe('dispatchRole — stderr content never decides the outcome', () => {
       `${binDir}:${pathWithoutRealVendors()}`
     )
     expect(r.status).toBe(0)
-    const lines = outboxLines(home, 'none') as Array<Record<string, unknown>>
-    expect(lines.find((l) => l.event === 'outcome_received')).toBeDefined()
-    expect(lines.find((l) => l.event === 'dispatch_failed')).toBeUndefined()
+    const [turn] = agentTurnsOf(localCopyFolderOf(home))
+    expect(turn?.outcome).toBe('done')
+    expect(turn?.errorType).toBeUndefined()
   })
 })
 
@@ -1213,15 +1283,19 @@ describe('dispatchRole — two dispatches in the same process', () => {
 
     runScriptWithBudget(script, cwd, spawnEnv)
 
-    // Each call's own `dispatched`/`role_attempt`/`usage`/`outcome_received`
-    // quartet (added alongside dispatched/outcome_received) legitimately shares
-    // ONE run_id (one `createLogSink()` call per `dispatchRole` invocation)
-    // — the invariant under test is exactly two DISTINCT run_ids (one per
-    // call), not that every line's run_id is unique.
-    const lines = outboxLines(home, 'none') as Array<{ meta: { run_id: string } }>
-    expect(lines.length).toBe(8)
-    const runIds = new Set(lines.map((l) => l.meta.run_id))
-    expect(runIds.size).toBe(2)
+    // Each call's turn is one agent span on its own run's trace (one run id per `dispatchRole` invocation) — the
+    // invariant under test is exactly two DISTINCT traces, one per call.
+    const spans = readdirSync(join(localCopyFolderOf(home), 'unresolved'))
+      .filter((name) => name.endsWith('.traces.jsonl'))
+      .flatMap((name) =>
+        readFileSync(join(localCopyFolderOf(home), 'unresolved', name), 'utf8')
+          .trim()
+          .split('\n')
+          .flatMap((line) => readOtlpDocument(JSON.parse(line), name) ?? [])
+      )
+      .filter((record) => record.name === 'invoke_agent developer')
+    expect(spans).toHaveLength(2)
+    expect(new Set(spans.map((record) => record.traceId)).size).toBe(2)
   })
 })
 
@@ -1675,43 +1749,94 @@ describe('dispatchRole — a shared run_id (a nested dispatch inheriting VINAYA_
       stripVinayaEnv({ ...process.env, HOME: home, PATH: `${binDir}:${pathWithoutRealVendors()}` })
     )
 
-    const lines = outboxLines(home, 'none') as Array<{
-      kind: string
-      meta: { run_id: string }
-      effect_id?: string
-      event: string
-      target_role?: string
-    }>
-    // Two concurrent dispatches, each now a `dispatched`/`role_attempt`/
-    // `usage`/`outcome_received` quartet — eight lines.
-    expect(lines.length).toBe(8)
-
-    // Both calls really did share one run_id — the scenario under test,
-    // not a fixture that accidentally avoided it.
-    const runIds = new Set(lines.map((l) => l.meta.run_id))
-    expect(runIds).toEqual(new Set(['shared-run-id-fixture']))
-
-    // Despite the shared run_id, every `dispatch`/`role_attempt` line is
-    // unambiguously attributable to its own call via effect_id — exactly
-    // two distinct effect_ids, each carrying exactly one 'dispatched', one
-    // 'attempted', and one 'outcome_received' line, agreeing on which role
-    // they belong to (never a 'developer' line and a 'code-reviewer' line
-    // sharing one effect_id). `usage` lines carry no `effect_id` at all
-    // (`log/schema.ts`'s `usage` family) — excluded from this grouping,
-    // never silently bucketed under an `undefined` key.
-    const attributable = lines.filter((l) => l.kind !== 'usage')
-    const byEffectId = new Map<string, typeof attributable>()
-    for (const line of attributable) {
-      const group = byEffectId.get(line.effect_id as string) ?? []
-      group.push(line)
-      byEffectId.set(line.effect_id as string, group)
+    // Both calls share one run id — the scenario under test — and each turn is still its own span with its own
+    // seat and usage: two turns, never one merged or lost.
+    const turns = agentTurnsOf(localCopyFolderOf(home), 'shared-run-id-fixture')
+    expect(turns.map((turn) => turn.seat).sort()).toEqual(['code-reviewer', 'developer'])
+    for (const turn of turns) {
+      expect(turn).toMatchObject({ outcome: 'done', usage: { input: 11, output: 22 } })
     }
-    expect(byEffectId.size).toBe(2)
-    for (const group of byEffectId.values()) {
-      expect(group.map((l) => l.event).sort()).toEqual(['attempted', 'dispatched', 'outcome_received'])
+  })
+})
+
+describe('dispatchRole — the review input versions a dispatch was handed', () => {
+  it("a reviewer dispatch given input versions writes them on its turn's records, and a dispatch on the same run given none writes none", () => {
+    const home = tempDir('vinaya-dispatch-home-')
+    const cwd = tempDir('vinaya-dispatch-cwd-')
+    const binDir = tempDir('vinaya-dispatch-bin-')
+    writeFakeBinary(
+      binDir,
+      'claude',
+      `#!/bin/sh\ncat > /dev/null\necho '{"usage":{"input_tokens":11,"output_tokens":22}}'\nexit 0\n`
+    )
+    const promptFile = join(cwd, 'prompt.txt')
+    writeFileSync(promptFile, PROMPT_FILE_CONTENT)
+    const dispatchLib = join(
+      CLI_ROOT,
+      '..',
+      '..',
+      'harness',
+      'processes',
+      'vinaya-strict',
+      'loops',
+      'dev-review',
+      'dispatch',
+      'dispatch.ts'
+    )
+    const manifest = {
+      manifestVersion: 2,
+      briefHash: 'b'.repeat(64),
+      objectivesVersion: 'o'.repeat(64),
+      rulingOrdinal: 3,
+      policyDigest: 'p'.repeat(64)
     }
-    const dispatchLines = lines.filter((l) => l.kind === 'dispatch')
-    expect(new Set(dispatchLines.map((l) => l.target_role))).toEqual(new Set(['developer', 'code-reviewer']))
+    const script = join(cwd, 'input-versions.ts')
+    writeFileSync(
+      script,
+      [
+        `import { dispatchRole } from ${JSON.stringify(dispatchLib)}`,
+        `process.env.VINAYA_RUN_ID = 'input-versions-fixture'`,
+        `const promptFile = ${JSON.stringify(promptFile)}`,
+        `await dispatchRole('code-reviewer', 'claude', 'p', { promptFile, inputVersions: ${JSON.stringify(manifest)} })`,
+        `await dispatchRole('developer', 'claude', 'p', { promptFile })`
+      ].join('\n')
+    )
+
+    runScriptWithBudget(
+      script,
+      cwd,
+      stripVinayaEnv({ ...process.env, HOME: home, PATH: `${binDir}:${pathWithoutRealVendors()}` })
+    )
+
+    const records: OtelRecord[] = []
+    const walk = (dir: string): void => {
+      if (!existsSync(dir)) return
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name)
+        if (entry.isDirectory()) walk(path)
+        else if (entry.name.endsWith('.jsonl'))
+          for (const line of readFileSync(path, 'utf8').split('\n'))
+            if (line.trim() !== '') records.push(...(readOtlpDocument(JSON.parse(line), path) ?? []))
+      }
+    }
+    walk(localCopyFolderOf(home))
+    const versionsOf = (record: OtelRecord): unknown[] =>
+      ['vinaya.input.brief', 'vinaya.input.objectives', 'vinaya.input.ruling', 'vinaya.input.policy'].map(
+        (key) => record.attributes[key]
+      )
+    const reviewer = records.find((record) => record.kind === 'span' && record.name === 'invoke_agent code-reviewer')
+    const developer = records.find((record) => record.kind === 'span' && record.name === 'invoke_agent developer')
+    expect(reviewer).toBeDefined()
+    expect(developer).toBeDefined()
+    expect(versionsOf(reviewer as OtelRecord)).toEqual(['b'.repeat(64), 'o'.repeat(64), '3', 'p'.repeat(64)])
+    expect(versionsOf(developer as OtelRecord)).toEqual([undefined, undefined, undefined, undefined])
+    // Both turns are on the one run's trace, and every record of the reviewer's turn carries its versions.
+    expect((reviewer as OtelRecord).traceId).toBe((developer as OtelRecord).traceId)
+    const reviewerStarted = records.filter(
+      (record) => record.kind === 'started' && record.spanId === (reviewer as OtelRecord).spanId
+    )
+    expect(reviewerStarted.length).toBeGreaterThan(0)
+    for (const started of reviewerStarted) expect(versionsOf(started)).toEqual(versionsOf(reviewer as OtelRecord))
   })
 })
 
@@ -2577,10 +2702,9 @@ describe('dispatchRole — an agent usage limit is its own outcome, never a cras
     expect(r.status).toBe(1)
     const parsed = JSON.parse(r.stdout) as { data: { failureReason: string | null } }
     expect(parsed.data.failureReason).toBe('usage-limit')
-    const lines = outboxLines(home, 'none') as Array<Record<string, unknown>>
-    const failed = lines.find((l) => l.event === 'dispatch_failed')
-    expect(failed?.reason).toBe('usage_limit')
-    expect(failed?.usage_limit).toEqual({ agent: 'claude', reset_at: new Date(1789783200 * 1000).toISOString() })
+    const [turn] = agentTurnsOf(localCopyFolderOf(home))
+    expect(turn?.errorType).toBe('usage_limit')
+    expect(turn?.resetAt).toBe(new Date(1789783200 * 1000).toISOString())
   })
 })
 
@@ -2599,6 +2723,7 @@ describe('dispatch usage envelopes match between runners', () => {
                 { type: 'system', subtype: 'init', session_id: 'parity-session', model: 'parity-model' },
                 {
                   type: 'result',
+                  total_cost_usd: 0.0731,
                   usage: {
                     input_tokens: 101,
                     output_tokens: 17,
@@ -2611,16 +2736,31 @@ describe('dispatch usage envelopes match between runners', () => {
                 { type: 'thread.started', thread_id: 'parity-thread' },
                 { type: 'turn.completed', usage: { input_tokens: 101, output_tokens: 17, cached_input_tokens: 6 } }
               ]
-        const stdout = events.map((event) => JSON.stringify(event)).join('\n') + '\n'
+        const stdout = `${events.map((event) => JSON.stringify(event)).join('\n')}\n`
         const script = `#!${process.execPath}\nprocess.stdin.resume(); process.stdin.on('end', () => process.stdout.write(${JSON.stringify(stdout)}))\n`
         writeFakeBinary(bin, agent, script)
         const runDir = join(cwd, 'engine-run')
         const folder = join(cwd, 'engine-logs')
-        const family = (row: any) => row.kind === 'usage' || (row.kind === 'role_attempt' && row.actor === agent)
-        const comparable = (row: any) => {
-          const { meta, subject, effect_id, duration_ms, ...fields } = row
-          expect(typeof effect_id === 'string' || row.kind === 'usage').toBe(true)
-          return { ...fields, subject, provenance: meta.provenance, attemptLineage: meta.lineage.attempt }
+        // The Engine side writes through a run recorder of its own, into a folder of its own.
+        const recorder = createRunRecorder({
+          runId: () => 'parity-run',
+          workRef: () => '9001',
+          repository: () => undefined,
+          place: (repository) => ({ folder, repository }),
+          processIdentity: () => undefined,
+          sender: () => ({ request: () => {}, remember: () => {}, drain: async () => {} }),
+          home: () => home,
+          cwd: () => tempDir('dispatch-parity-root-'),
+          onError: (error) => {
+            throw error
+          }
+        })
+        // What a turn carries on either runner: the seat, the model it asked for and the one that ran, the outcome,
+        // the attempt, the round and the usage; never the timing or the run's own ids.
+        const comparable = (turn: RecordedAgentTurn) => {
+          // The resource names the process that wrote the record, which differs by runner by design.
+          const { steps, resource: _resource, ...fields } = turn
+          return { ...fields, steps: steps.length }
         }
         for (const round of [1, 2]) {
           const result = runDispatch(
@@ -2643,22 +2783,7 @@ describe('dispatch usage envelopes match between runners', () => {
             { VINAYA_LOG_FOLDER_ONLY: '1' }
           )
           expect(result.status, result.stderr).toBe(0)
-          const standalone = (outboxLines(home, 9001) as any[]).filter(family)
-          const sink = createEngineLogSink({
-            env: () => ({
-              VINAYA_ROLE: 'operator',
-              VINAYA_TASK: '9001',
-              VINAYA_RUNTIME: agent,
-              VINAYA_LOG_FOLDER_ONLY: '1'
-            }),
-            cwd: () => cwd,
-            home: () => home,
-            readConfig: () => null,
-            resolveRepo: async () => null,
-            resolveBranchIssue: async () => null,
-            resolveLogDestination: () => ({ kind: 'folder', folder }),
-            unresolvedLogDestination: () => ({ kind: 'folder', folder })
-          })
+          const standalone = agentTurnsOf(localCopyFolderOf(home))
           const launchRole = role === 'code-reviewer' ? 'reviewer' : role
           const attribution = claimLaunchAttribution(runDir, 'resumed-thread', launchRole, round)
           const launcherRole = role === 'security' ? 'security-reviewer' : role
@@ -2677,28 +2802,170 @@ describe('dispatch usage envelopes match between runners', () => {
             },
             join(cwd, 'generated'),
             agent,
-            (launch) => {
-              for (const event of launchUsageEvents(launch, agent, `launch-${role}-${round}`, 'parity-model'))
-                sink.log(event as never, launch.attribution)
-            },
+            (launch) => endLaunchTurn(launch, null),
             Date.now,
-            () => attribution
+            () => attribution,
+            (launchedRole, launchAttribution, startedAt) =>
+              startLaunchTurn(
+                { agent, model: 'parity-model', loopId: 'launch', recorder },
+                launchedRole,
+                launchAttribution,
+                startedAt
+              )
           )
           const child = wrapped('fixture', ['--settings', join(cwd, 'generated', launcherRole, 'settings.json')], {
             cwd,
             env: { CODEX_HOME: agent === 'codex' ? join(cwd, 'generated', launcherRole) : undefined }
           })
           await new Promise<void>((resolve) => child.on('close', () => resolve()))
-          await sink.drain()
-          const engine = readFileSync(join(folder, 'unresolved', '9001.ndjson'), 'utf8')
-            .trim()
-            .split('\n')
-            .map((line) => JSON.parse(line))
-            .filter(family)
+          const engine = agentTurnsOf(folder)
           expect(engine.map(comparable)).toEqual(standalone.map(comparable))
-          expect(engine.filter((row) => row.kind === 'role_attempt').map((row) => row.attempt)).toEqual(
-            Array.from({ length: round }, (_, index) => index + 1)
+          expect(engine.map((turn) => turn.attempt)).toEqual(Array.from({ length: round }, (_, index) => index + 1))
+          // A fresh launch records the same estimate the standalone dispatch does: Claude's, never Codex's.
+          expect(engine.map((turn) => [turn.usage.cost, turn.usage.costKind, turn.usage.costUnknownReason])).toEqual(
+            Array.from({ length: round }, () =>
+              agent === 'claude' ? [0.0731, 'estimated', undefined] : [undefined, undefined, 'not_reported_by_agent']
+            )
           )
         }
       })
+
+  it('an Engine Claude launch that carries --resume records cumulative_on_resume and no cost', async () => {
+    const home = tempDir('dispatch-resume-home-')
+    const cwd = tempDir('dispatch-resume-cwd-')
+    const folder = join(cwd, 'engine-logs')
+    const stdout = `${JSON.stringify({
+      type: 'result',
+      total_cost_usd: 4.2,
+      usage: { input_tokens: 101, output_tokens: 17 }
+    })}\n`
+    const recorder = createRunRecorder({
+      runId: () => 'resume-run',
+      workRef: () => '9001',
+      repository: () => undefined,
+      place: (repository) => ({ folder, repository }),
+      processIdentity: () => undefined,
+      sender: () => ({ request: () => {}, remember: () => {}, drain: async () => {} }),
+      home: () => home,
+      cwd: () => tempDir('dispatch-resume-root-'),
+      onError: (error) => {
+        throw error
+      }
+    })
+    const wrapped = withDispatchUsage(
+      () => {
+        const child = spawn(process.execPath, ['-e', `process.stdout.write(${JSON.stringify(stdout)})`], {
+          cwd,
+          env: { ...stripVinayaEnv(process.env), HOME: home },
+          stdio: ['ignore', 'pipe', 'pipe']
+        })
+        const budget = setTimeout(() => child.kill('SIGKILL'), DISPATCH_SUBPROCESS_BUDGET_MS)
+        child.once('close', () => clearTimeout(budget))
+        return child
+      },
+      join(cwd, 'generated'),
+      'claude',
+      (launch) => endLaunchTurn(launch, null),
+      Date.now,
+      undefined,
+      (launchedRole, launchAttribution, startedAt) =>
+        startLaunchTurn(
+          { agent: 'claude', model: 'parity-model', loopId: 'launch', recorder },
+          launchedRole,
+          launchAttribution,
+          startedAt
+        )
+    )
+    const child = wrapped(
+      'fixture',
+      ['--settings', join(cwd, 'generated', 'developer', 'settings.json'), '--resume', 'a-session'],
+      { cwd, env: {} }
+    )
+    await new Promise<void>((resolve) => child.on('close', () => resolve()))
+    const [turn] = agentTurnsOf(folder)
+    expect(turn?.usage).toEqual({ input: 101, output: 17, cacheRead: 0, costUnknownReason: 'cumulative_on_resume' })
+  })
+})
+
+describe('dispatchRole — effort', () => {
+  const SYNTH_ID = '44444444-4444-4444-4444-444444444444'
+
+  /** Runs one dispatch against a fake vendor binary and returns the argv the vendor was started with. */
+  function dispatchArgv(agent: 'claude' | 'codex', role: string, extra: string[]): string[] {
+    const home = tempDir('vinaya-dispatch-home-')
+    const cwd = tempDir('vinaya-dispatch-cwd-')
+    const binDir = tempDir('vinaya-dispatch-bin-')
+    const argvOut = join(cwd, 'argv.out')
+    const promptFile = join(cwd, 'prompt.txt')
+    writeFileSync(promptFile, PROMPT_FILE_CONTENT)
+    writeFakeBinary(
+      binDir,
+      agent,
+      `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a"; done > "${argvOut}"\ncat > /dev/null\necho '{}'\nexit 0\n`
+    )
+    const r = runDispatch(
+      [role, '--agent', agent, '--prompt-file', promptFile, ...extra],
+      cwd,
+      home,
+      `${binDir}:${pathWithoutRealVendors()}`
+    )
+    expect(r.status).toBe(0)
+    return readArgv(argvOut)
+  }
+
+  const adjacent = (argv: string[], flag: string, value: string): boolean =>
+    argv.some((token, index) => token === flag && argv[index + 1] === value)
+
+  for (const role of ['developer', 'code-reviewer', 'security']) {
+    // Reviewers never resume (`dispatchRole` refuses it), so a reviewer's resume is covered by the argv builder test.
+    for (const resume of role === 'developer' ? [false, true] : [false]) {
+      const launch = resume ? 'a resume' : 'a first launch'
+      it(`claude ${role}: --effort medium reaches the child as Claude Code's --effort on ${launch}`, () => {
+        const argv = dispatchArgv('claude', role, ['--effort', 'medium', ...(resume ? ['--resume', SYNTH_ID] : [])])
+        expect(adjacent(argv, '--effort', 'medium')).toBe(true)
+      })
+
+      it(`codex ${role}: --effort medium reaches the child as -c model_reasoning_effort on ${launch}, stdin marker last`, () => {
+        const argv = dispatchArgv('codex', role, ['--effort', 'medium', ...(resume ? ['--resume', SYNTH_ID] : [])])
+        expect(adjacent(argv, '-c', 'model_reasoning_effort="medium"')).toBe(true)
+        expect(argv.at(-1)).toBe('-')
+      })
+    }
+  }
+
+  it('each level reaches both vendors through the one argv builder, on a first launch and a resume', () => {
+    for (const level of ['low', 'medium', 'high', 'xhigh'] as const) {
+      expect(adjacent(vendorSessionArgs('claude', undefined, level), '--effort', level)).toBe(true)
+      expect(adjacent(vendorResumeArgs('claude', SYNTH_ID, undefined, level), '--effort', level)).toBe(true)
+      for (const argv of [
+        vendorSessionArgs('codex', undefined, level),
+        vendorResumeArgs('codex', SYNTH_ID, undefined, level)
+      ]) {
+        expect(adjacent(argv, '-c', `model_reasoning_effort="${level}"`)).toBe(true)
+        expect(argv.slice(-2)).toEqual(['--json', '-'])
+      }
+    }
+  })
+
+  it('the argv builders add nothing when no effort is given', () => {
+    expect(vendorSessionArgs('claude')).not.toContain('--effort')
+    expect(vendorResumeArgs('claude', SYNTH_ID)).not.toContain('--effort')
+    expect(vendorSessionArgs('codex')).not.toContain('-c')
+    expect(vendorResumeArgs('codex', SYNTH_ID)).not.toContain('-c')
+  })
+
+  it('vinaya-dispatch given --effort max is refused with the one message, before any vendor starts', () => {
+    const home = tempDir('vinaya-dispatch-home-')
+    const cwd = tempDir('vinaya-dispatch-cwd-')
+    const promptFile = join(cwd, 'prompt.txt')
+    writeFileSync(promptFile, PROMPT_FILE_CONTENT)
+    const r = runDispatch(
+      ['developer', '--agent', 'claude', '--prompt-file', promptFile, '--effort', 'max'],
+      cwd,
+      home,
+      pathWithoutRealVendors()
+    )
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain('--effort takes one of low, medium, high, xhigh.')
+  })
 })

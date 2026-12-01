@@ -1,4 +1,4 @@
-import { fixtureDir } from '../../../kernel/conformance/unit/test-temp-fixture'
+import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -7,11 +7,11 @@ import { compileFlow, type StepsFlow } from '@atta/engine'
 import { parse } from 'yaml'
 import { DEFAULT_REVIEW_POLICY, type ReviewPolicy } from '../tools/task-contract/review-policy'
 import { objectivesVersion } from '../tools/task-contract/objectives'
-import { readManifest } from '../../../kernel/connectors/checkpoint/control-store/index'
+import { readManifest } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import type { SpawnedProcessLike } from '@atta/executor-agent-spawn'
-import { loadProcess } from '../../../../harness/kernel/dev-process-socket/loader/load-process'
+import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import { keepLogLocal, QUIET_FORGE_GATES, SCENARIO_ENV_KEYS, testForge, useRuntimeDir } from './round-fakes'
-import type { ActionRegistry } from '../../../../harness/kernel/loops/runtimes/atta-engine/run-process'
+import type { ActionRegistry } from '@harness/kernel/loops/runtimes/atta-engine/run-process'
 import {
   clearDriverLock,
   pauseMarker,
@@ -330,7 +330,9 @@ async function run(agent: Agent, scenario: Scenario = {}): Promise<Observed> {
   task.bound = {
     ...task.bound,
     localGateControl: () => ({ control: 'local-gate', active: true, detail: '', remedy: '' }),
-    probeAgentSandbox: async () => ({ ok: true })
+    probeAgentSandbox: async () => ({ ok: true }),
+    // The security-scan command is the default branch's trust-anchor config: none is declared here, so no read of the real GitHub.
+    resolveSecurityScanCommand: () => null
   }
   if (scenario.clock) task.clock = scenario.clock
   if (scenario.attachAtRound !== undefined) {
@@ -756,7 +758,8 @@ for (const agent of AGENTS) {
       expect(held).toMatchObject({ reason: 'infrastructure', round: 1, infrastructureRetries: 1 })
       expect(held?.detail).toContain('exited with code 3')
       expect(existsSync(heldVerdictPath(observed.world.runtimeDir, TASK, 1, 'reviewer'))).toBe(false)
-      expect(observed.events).toContain('role_attempt/attempted')
+      // A launch that gave no review ended its own turn as the launch ended: no earlier-format attempt is written.
+      expect(observed.events).not.toContain('role_attempt/attempted')
       expect(observed.events).not.toContain('dev_review_loop/verdicts_read')
     })
   })

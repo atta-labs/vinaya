@@ -48,31 +48,35 @@ import {
   type LoopResult,
   type RebaseOntoTipResult,
   runDriverLoop
-} from '../../../loops/dev-review/standalone/dev-review-loop.js'
-import { resetDefaultLogSinkContext, resetTrustAnchorConfigMemo } from '../../../../../kernel/log/log-sink.js'
-import { resetRuntimeDirCache } from '../../../../../kernel/run-paths.js'
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop.js'
+import { resetDefaultLogSinkContext, resetTrustAnchorConfigMemo } from '@harness/kernel/log/log-sink.js'
+import { resetRuntimeDirCache } from '@harness/kernel/run-paths.js'
 import type {
   DispatchFailureReason,
   DispatchHandle,
   ReviewerTurnOutput
-} from '../../../loops/dev-review/dispatch/dispatch.js'
-import type { DeveloperTurnOutput } from '../../../loops/dev-review/standalone/dev-review-loop/turn-result.js'
-import type { DevToolContext } from '../../../../../kernel/tools/dev-tools-server.js'
+} from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
+import type { DeveloperTurnOutput } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/turn-result.js'
+import type { DevToolContext } from '@harness/kernel/tools/dev-tools-server.js'
 import {
   pauseMarker,
   renderNoPushStopComment,
   renderPauseComment,
   sanitizePublicPauseDetail
-} from '../../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
 import {
   type DeferredFindingEntry,
   type DeferredFindingsIssueRef,
   markedCommentBody
-} from '../../../tools/task-contract/forge/forge-write.js'
-import { DEFAULT_REVIEW_POLICY } from '../../../tools/task-contract/review-policy'
-import type { IssueSurface } from '../../../tools/task-contract/issue-validation'
-import { objectivesOf, objectivesVersion, renderObjectives } from '../../../tools/task-contract/objectives'
-import { FIXTURE_REPO, isolatedConfigFixture } from '../../../../../kernel/conformance/unit/process-fixture.js'
+} from '@harness/workflow/tools/task-contract/forge/forge-write.js'
+import { DEFAULT_REVIEW_POLICY } from '@harness/workflow/tools/task-contract/review-policy'
+import type { IssueSurface } from '@harness/workflow/tools/task-contract/issue-validation'
+import { objectivesOf, objectivesVersion, renderObjectives } from '@harness/workflow/tools/task-contract/objectives'
+import { FIXTURE_REPO, isolatedConfigFixture } from '@harness/kernel/conformance/unit/process-fixture.js'
+import {
+  recordWatchedChangeEnded,
+  writeRunLifecycleEvent
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/driver-lifecycle'
 
 /** A fake reviewer/security dispatch's outcome, in a compact line grammar `fakeReviewOutput` turns into the structured ReviewResult it returns. */
 export type RoleOutcome = {
@@ -132,6 +136,12 @@ export type LoopWorld = {
   afterPublish: 'merge' | 'watch'
   /** The `conflict_reentry` events the watching driver handed its Log (`runDriverLoopInProcess` only). */
   watchEvents: unknown[]
+  /** The run lifecycle events the loop handed its Log, as the loop built them: each is written through the run's Log handle, never as an earlier-format line. */
+  runEvents: Array<Record<string, unknown>>
+  /** How many earlier-format lines the outbox held when each run event was handed to the Log: where each stands among them. */
+  runEventAfter: number[]
+  /** The run the loop wrote its records under: the one a watch of its pull request links a merge or close to. */
+  runId: string | undefined
   /** Flips true the first time the Developer role is dispatched — the head then resolves and the PR opens, exactly as the fake `gh` keyed on `.fake-dev-invoked`. */
   developerPushed: boolean
   /**
@@ -396,6 +406,9 @@ export function makeWorld(overrides: Partial<LoopWorld> = {}): LoopWorld {
     prState: 'OPEN',
     afterPublish: 'merge',
     watchEvents: [],
+    runEvents: [],
+    runEventAfter: [],
+    runId: undefined,
     developerPushed: false,
     remoteBranchExists: false,
     worktreeHead: sha('a'),
@@ -673,6 +686,18 @@ export function fakeDeveloperTurnOutput(world: LoopWorld, round: number, prompt:
 export function makeInProcessDeps(world: LoopWorld): Partial<LoopDeps> {
   let dispatchSeq = 0
   return {
+    // Every sink the run builds hands a run lifecycle event to the run's Log handle; the world keeps what it was given.
+    logSink: {
+      routeEvent: (event, where) => {
+        world.runId = where.runId
+        const routed = writeRunLifecycleEvent(event, where)
+        if (routed) {
+          world.runEvents.push({ ...(event as unknown as Record<string, unknown>) })
+          world.runEventAfter.push(outboxLines(world).length)
+        }
+        return routed
+      }
+    },
     dispatchRole: async (role, _agent, prompt, opts): Promise<DispatchHandle> => {
       const round = opts.round ?? 1
       world.dispatchCountByRole[role] = (world.dispatchCountByRole[role] ?? 0) + 1
@@ -1280,6 +1305,12 @@ export async function runDriverLoopInProcess(
       },
       fetchPrState: (_pr) => world.prState,
       fetchMergeableState: (_pr) => world.mergeable,
+      // The run's own watch records a merge or close on the run's handle; the forge read of who did it is a fake.
+      recordChangeEnded: (ended) =>
+        recordWatchedChangeEnded(ended, {
+          ...(world.runId === undefined ? {} : { runId: world.runId }),
+          readEnd: () => (ended.state === 'merged' ? { by: 'octocat' } : {})
+        }),
       logEvent: (event) => {
         world.watchEvents.push(event)
       },
@@ -1416,6 +1447,66 @@ export function outboxLines(world: LoopWorld): Array<Record<string, unknown>> {
     .flatMap((p) => readFileSync(p, 'utf8').trim().split('\n'))
     .filter(Boolean)
     .map((l) => JSON.parse(l))
+}
+
+/**
+ * What the loop logged for its task, in the order it logged it: the earlier-format lines in file order, with each run
+ * lifecycle event the loop handed the run's Log handle at the place it was handed over. The run events are the loop's
+ * own (the records they became are in `runRecords`).
+ */
+export function loopLog(world: LoopWorld): Array<Record<string, unknown>> {
+  const lines = outboxLines(world)
+  const merged: Array<Record<string, unknown>> = []
+  let next = 0
+  for (let at = 0; at <= lines.length; at += 1) {
+    while (next < world.runEvents.length && (world.runEventAfter[next] ?? 0) <= at) {
+      merged.push(world.runEvents[next] as Record<string, unknown>)
+      next += 1
+    }
+    if (at < lines.length) merged.push(lines[at] as Record<string, unknown>)
+  }
+  return merged
+}
+
+/**
+ * The run's local copy as this world's loop wrote it through the run's Log handle: the spans and events stored in
+ * `<runtimeDir>/logs/<repository>/`, newest writer's files included. A test reads the run records here, never the
+ * earlier-format outbox lines.
+ */
+export function runRecords(world: LoopWorld): RunRecords {
+  return readRunRecords(join(world.runtimeDir, 'logs'))
+}
+
+export type RunRecords = { spans: any[]; events: any[]; names: { spans: string[]; events: string[] } }
+
+/** The spans and events stored under a Log folder (every repository segment in it). */
+export function readRunRecords(logsRoot: string): RunRecords {
+  const lines = (suffix: string): any[] => {
+    if (!existsSync(logsRoot)) return []
+    return readdirSync(logsRoot).flatMap((segment) => {
+      const folder = join(logsRoot, segment)
+      let names: string[] = []
+      try {
+        names = readdirSync(folder).filter((name) => name.endsWith(suffix))
+      } catch {
+        return []
+      }
+      return names.flatMap((name) =>
+        readFileSync(join(folder, name), 'utf8')
+          .trim()
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => JSON.parse(line))
+      )
+    })
+  }
+  const spans = lines('.traces.jsonl').flatMap((r) =>
+    r.resourceSpans.flatMap((g: any) => g.scopeSpans.flatMap((s: any) => s.spans))
+  )
+  const events = lines('.logs.jsonl').flatMap((r) =>
+    r.resourceLogs.flatMap((g: any) => g.scopeLogs.flatMap((s: any) => s.logRecords))
+  )
+  return { spans, events, names: { spans: spans.map((s) => s.name), events: events.map((e) => e.eventName) } }
 }
 
 // --- on-disk path helpers, rooted at the world's own runtime dir ----------

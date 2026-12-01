@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { amendRationaleDeps } from './amend-rationale-deps'
-import { parseRationaleDeps } from '../../../tools/task-contract/forge/parse-rationale-deps'
-import { COMMENT_MARKER_PREFIX } from '../../../tools/legacy-markers'
+import { parseRationaleDeps } from '@harness/workflow/tools/task-contract/forge/parse-rationale-deps'
+import { COMMENT_MARKER_PREFIX } from '@harness/workflow/tools/legacy-markers'
 
 const FIXTURES = join(__dirname, '../../../tools/task-contract/forge/fixtures')
 
@@ -124,5 +124,13 @@ describe('amendRationaleDeps — invariants', () => {
     expect(() =>
       amendRationaleDeps('**Boundary** — no rationale here.', { dependsOn: ['1'], note: 'x', date: DATE })
     ).toThrow(/no "\*\*Dependency rationale\*\*" section/)
+  })
+})
+
+describe("amendRationaleDeps — a draft's task numbers", () => {
+  it('keeps bare task numbers and #n apart through an amendment', () => {
+    const body = '**Dependency rationale** — `Depends-on: 1` `Conflicts-with: —`\n\n**Next** — x'
+    const out = amendRationaleDeps(body, { dependsOn: ['1', '2', '#2291'], note: 'Added.', date: DATE })
+    expect(parseRationaleDeps(out)).toEqual({ dependsOn: ['1', '2', '#2291'], conflictsWith: [] })
   })
 })

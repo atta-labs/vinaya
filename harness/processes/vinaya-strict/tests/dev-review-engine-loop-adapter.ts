@@ -18,15 +18,16 @@ import { objectivesVersion } from '../tools/task-contract/objectives'
 import {
   type ControlStoreDeps,
   defaultControlStoreDeps
-} from '../../../kernel/connectors/checkpoint/control-store/index'
+} from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { createRunControl, type SpawnedProcessLike } from '@atta/executor-agent-spawn'
-import { loadProcess } from '../../../kernel/dev-process-socket/loader/load-process'
+import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import { setEngineLogIdentity } from '../bin/engine-log-identity'
 import { LOG_IDENTITY_ENV_KEYS } from '../loops/dev-review/dispatch/dispatch'
 import { createActions } from '../executing/actions'
 import type { DeveloperPromptFacts } from '../executing/developer-prompt'
-import { probeAgentSandbox, type SandboxProbeRun } from '../../../kernel/isolation/worker-boundary'
-import type { DevToolContext } from '../../../kernel/tools/dev-tools-server'
+import { probeAgentSandbox } from '@harness/kernel/isolation/worker-boundary'
+import type { SandboxProbeRun } from '@harness/kernel/isolation/sandbox-probe'
+import type { DevToolContext } from '@harness/kernel/tools/dev-tools-server'
 import {
   liveDeveloperFacts,
   liveTaskInput,
@@ -37,8 +38,7 @@ import {
   type EngineArgs,
   type EngineForge,
   type EngineRunOptions,
-  type RunTrace,
-  isAgentLaunchEvent
+  type RunTrace
 } from '../bin/run-engine'
 import { createDeveloperDevToolContext } from '../loops/dev-review/actions/developer-dev-tools-context'
 import { manifestDigest } from '../executing/code-reviewer/review-result'
@@ -59,21 +59,22 @@ import {
   LOG_FOLDER_ONLY_ENV,
   resetDefaultLogSinkContext,
   type LogSinkDeps
-} from '../../../kernel/log/log-sink'
+} from '@harness/kernel/log/log-sink'
 import { createVinayaLogSink } from '../integration/log/log-sink-factory'
-import { RUNTIME_DIR_ENV_KEY, resetRuntimeDirCache, tasksExecutionRoot } from '../../../kernel/run-paths'
+import { writeRunLifecycleEvent } from '../loops/dev-review/standalone/dev-review-loop/driver-lifecycle'
+import { RUNTIME_DIR_ENV_KEY, resetRuntimeDirCache, tasksExecutionRoot } from '@harness/kernel/run-paths'
 import {
   createEffectExecutor,
   type EffectIdentity,
   type EffectReconciler,
   sha256Hex
-} from '../../../kernel/effects/effects'
+} from '@harness/kernel/effects/effects'
 import { createTaskCancelHandler } from '../loops/dev-review/run-control/cancel'
 import { readTaskRunner } from '../loops/dev-review/run-control/task-run-engine'
 import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/standalone/dev-review-loop/reviewer-isolation'
 import { heldVerdictPath } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
 import { handoffIdsInPrompt, OWNED_ENV_KEYS } from './standalone/lib/dev-review-loop-harness'
-import { FIXTURE_REPO } from '../../../kernel/conformance/unit/process-fixture'
+import { FIXTURE_REPO } from '@harness/kernel/conformance/unit/process-fixture'
 import type { Observation } from '../integration/conformance/unit/dev-review-current-loop-adapter'
 
 /**
@@ -1005,7 +1006,6 @@ async function drive(
     const cancelSink = logSink ?? ownLogFolder(runtimeDir)
     await cancelOnTheOperatorsBehalf(operatorsCancelSink(cancelSink))
     await watching
-    for (const line of recordedLogLines(cancelSink)) if (line.event === 'cancelled') append(eventFile, line)
   }
   /**
    * The cancel's own Log line, written through the shared sink to this scenario's folder, as a separate process's:
@@ -1013,6 +1013,12 @@ async function drive(
    */
   const operatorsCancelSink = (cancelSink: Partial<LogSinkDeps>): Partial<LogSinkDeps> => ({
     ...cancelSink,
+    // The cancel is written through the run's Log handle; the scenario keeps the event the loop built for it.
+    routeEvent: (event, where) => {
+      const routed = writeRunLifecycleEvent(event, where)
+      if (routed) append(eventFile, event as never)
+      return routed
+    },
     env: () => {
       const env = { ...process.env }
       delete env.VINAYA_HOST
@@ -1087,7 +1093,7 @@ async function drive(
           sleep: (ms) => new Promise((r) => setTimeout(r, ms > 0 ? 1 : 0))
         }),
       hostname,
-      log: () => {},
+      record: () => {},
       runner: readTaskRunner
     })
     await between({
@@ -1140,9 +1146,6 @@ function recordingSink(eventFile: string, logSink: Partial<LogSinkDeps> | undefi
   const shared = logSink ? createVinayaLogSink(logSink) : null
   return {
     log: (event) => {
-      // An agent launch's own lines are the dispatch's, never the loop's: the standalone side's in-process dispatch
-      // writes none, so the replay judges the loop's lines on both runners and leaves the launch's out of both.
-      if (isAgentLaunchEvent(event as { kind?: unknown; actor?: unknown })) return
       append(eventFile, event)
       shared?.log(event as Parameters<typeof shared.log>[0])
     },

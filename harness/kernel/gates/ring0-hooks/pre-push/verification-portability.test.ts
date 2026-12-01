@@ -15,7 +15,7 @@ import {
   plannedTests,
   type SelectionPlan
 } from '@attalabs/test-selection'
-import { spawnSyncBudgeted, stripVinayaEnv } from '../../../conformance/unit/process-fixture'
+import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import { globToRegex as coreGlobToRegex } from '../../glob-to-regex'
 
 const REPO_ROOT = join(import.meta.dir, '../../../../..')
@@ -241,9 +241,11 @@ describe('the package agrees with this repository', () => {
     expect(owned).toEqual([
       'packages/test-selection/tests/consumer.test.ts test-selection',
       'packages/test-selection/tests/git-revisions.test.ts test-selection',
+      'packages/test-selection/tests/graph-reuse.test.ts test-selection',
       'packages/test-selection/tests/hunk-classes.test.ts test-selection',
       'packages/test-selection/tests/isolation.test.ts test-selection',
       'packages/test-selection/tests/native.test.ts test-selection',
+      'packages/test-selection/tests/path-aliases.test.ts test-selection',
       'packages/test-selection/tests/recorded-reads.test.ts test-selection',
       'packages/test-selection/tests/refined-selection.test.ts test-selection',
       'packages/test-selection/tests/selection.test.ts test-selection'

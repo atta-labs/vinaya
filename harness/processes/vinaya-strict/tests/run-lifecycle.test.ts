@@ -1,7 +1,7 @@
 import { initialLoopState } from '../tools/dev-review-policy/types'
 import type { ReconstructedJournal } from '../tools/dev-review-policy/journal-reconstruction'
-import { fixtureDir } from '../../../kernel/conformance/unit/test-temp-fixture'
-import { encodeExecutionRound } from '../../../../harness/kernel/loops/runtimes/atta-engine/checkpoint-round'
+import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
+import { encodeExecutionRound } from '@harness/kernel/loops/runtimes/atta-engine/checkpoint-round'
 import { describe, expect, test } from 'bun:test'
 import { recordedHandoff } from './handoff-fakes'
 import { handoffHaltReason } from '../executing/log-events'
@@ -15,24 +15,26 @@ import { DEFAULT_REVIEW_POLICY } from '../tools/task-contract/review-policy'
 import { objectivesVersion } from '../tools/task-contract/objectives'
 import { createRunControl, type RunControl, type SpawnedProcessLike } from '@atta/executor-agent-spawn'
 import { MemorySaver } from '@langchain/langgraph'
-import { loadProcess } from '../../../../harness/kernel/dev-process-socket/loader/load-process'
+import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import {
   startProcessRun,
   type ActionRegistry,
   type ProcessAction,
   type ProcessRunOptions
-} from '../../../../harness/kernel/loops/runtimes/atta-engine/run-process'
+} from '@harness/kernel/loops/runtimes/atta-engine/run-process'
 import { DEFAULT_REVIEWER_TIMEOUT_MS, DEFAULT_TIMEOUT_MS } from '../loops/dev-review/dispatch/dispatch'
 import type { LaunchRecord, ParsedLaunch } from '../loops/dev-review/dispatch/dispatch'
 import {
-  DRIVER_HEARTBEAT_INTERVAL_MS,
   keepDriverLock,
+  recordWatchedChangeEnded,
   type DriverLockExit
 } from '../loops/dev-review/standalone/dev-review-loop/driver-lifecycle'
+import { attributeOf, createRunLifecycleWorld, eventNameOf } from './run-lifecycle-world'
 import { loopHistoryFromComments } from '../loops/dev-review/standalone/dev-review-loop/journal-history'
 import {
   acquireDriverLockAtomic,
   readDriverLock,
+  type PauseState,
   readPauseState,
   writeDriverLock,
   writePauseState
@@ -42,7 +44,7 @@ import {
   latestHeldCleanVerdict,
   writeHeldVerdict
 } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
-import { loopLogPathFor } from '../../../kernel/log/client/loop-log'
+import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import { parseReviewResult } from '../executing/code-reviewer/review-result'
 import { manifestDigest } from '../executing/code-reviewer/review-result'
 import {
@@ -63,8 +65,14 @@ import {
   roleTimeouts,
   runIdentityOfTask,
   takeDriverLock,
-  type RecoveryDeps
+  liveResumeDeps,
+  watchForRuling,
+  watchPublishedPullRequest,
+  type RecoveryDeps,
+  type ResumeDeps,
+  type RulingWatch
 } from '../bin/run-lifecycle'
+import type { EscalationRecord, ResolutionRecord } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import {
   heldPullRequestConflictsLive,
   runEngine,
@@ -393,7 +401,7 @@ describe('one Engine runner per task', () => {
         )
       )
       .join('\n')
-    for (const call of ['createDriverExitRecorder(', 'emitDriverHeartbeat(', 'keepDriverLock(', 'seedLoopHistory('])
+    for (const call of ['createDriverExitRecorder(', 'keepDriverLock(', 'seedLoopHistory('])
       expect(source).toContain(call)
     expect(source).not.toContain('function recordDriverExited(')
     expect(source).not.toContain('function seedLoopHistory(')
@@ -616,9 +624,7 @@ describe('resuming on code that moved', () => {
       actions: { 'harness.run-gates': () => haltThen(control, 'x') }
     })
     await runEngine(first.options)
-    const { SqliteCheckpointer } = await import(
-      '../../../../harness/kernel/loops/runtimes/atta-engine/sqlite-checkpointer'
-    )
+    const { SqliteCheckpointer } = await import('@harness/kernel/loops/runtimes/atta-engine/sqlite-checkpointer')
     const saver = new SqliteCheckpointer({
       path: join(first.runtimeDir, 'engine-runs', String(TASK), 'checkpoints.sqlite'),
       revision: 'rev-new'
@@ -1044,66 +1050,19 @@ describe('the ceiling each role launches with', () => {
   })
 })
 
-// --- narration, heartbeat and exit ---------------------------------------------------
+// --- narration and exit ---------------------------------------------------
 
-describe('the heartbeat and the exit record', () => {
-  /** A clock the test turns: the runner starts its timer here and the test decides when time passes. */
-  function fakeClock() {
-    const timers: Array<{ cb: () => void; every: number; at: number; stopped: boolean }> = []
-    let now = 0
-    return {
-      setHeartbeat: (cb: () => void, every: number) => {
-        const timer = { cb, every, at: every, stopped: false }
-        timers.push(timer)
-        return () => {
-          timer.stopped = true
-        }
-      },
-      advance(ms: number) {
-        now += ms
-        for (const timer of timers)
-          while (!timer.stopped && timer.at <= now) {
-            timer.at += timer.every
-            timer.cb()
-          }
-      },
-      timers
-    }
-  }
-
-  test('beats every five minutes with where the run is, stops before the exit, and records the exit once', async () => {
-    const clock = fakeClock()
-    const order: string[] = []
+describe('the exit record', () => {
+  test('keeps no heartbeat timer, and records the exit once with no exit code', async () => {
     const run = stubRun({
-      lifecycle: { setHeartbeat: clock.setHeartbeat },
       actions: {
-        'vinaya.reconcile-external-state': () => ({ exitCode: 0, stdout: JSON.stringify({ number: 31 }) }),
-        'harness.run-gates': () => {
-          clock.advance(DRIVER_HEARTBEAT_INTERVAL_MS - 1)
-          order.push(`beats:${run.events.filter((e) => e.event === 'driver_heartbeat').length}`)
-          clock.advance(1)
-          clock.advance(2 * DRIVER_HEARTBEAT_INTERVAL_MS)
-          return { exitCode: 0 }
-        }
+        'vinaya.reconcile-external-state': () => ({ exitCode: 0, stdout: JSON.stringify({ number: 31 }) })
       }
     })
     const result = await runEngine(run.options)
     expect(result.exitCode).toBe(0)
-    expect(DRIVER_HEARTBEAT_INTERVAL_MS).toBe(5 * 60 * 1000)
-    expect(clock.timers).toHaveLength(1)
-    expect(clock.timers[0]?.every).toBe(300_000)
-    expect(order).toEqual(['beats:0'])
-    const beats = run.events.filter((event) => event.event === 'driver_heartbeat')
-    expect(beats).toHaveLength(3)
-    expect(beats[0]).toMatchObject({
-      kind: 'dev_review_loop',
-      loop_id: 'lifecycle-test',
-      task: TASK,
-      phase: 'run-mechanical-gates',
-      pr: 31
-    })
-    // The timer is stopped before the exit line, and the exit is one line.
-    expect(clock.timers[0]?.stopped).toBe(true)
+    // The run's liveness is the Log handle's own, so the runner writes no heartbeat of its own.
+    expect(run.events.filter((event) => event.event === 'driver_heartbeat')).toEqual([])
     const exits = exitsOf(run.events)
     expect(exits).toHaveLength(1)
     // As on the standalone driver, a finished run's exit record carries no exit code.
@@ -1113,9 +1072,7 @@ describe('the heartbeat and the exit record', () => {
   })
 
   test('records one exit when the run fails, with the class of the failure', async () => {
-    const clock = fakeClock()
     const run = stubRun({
-      lifecycle: { setHeartbeat: clock.setHeartbeat },
       actions: {
         'harness.run-gates': () => {
           throw new Error('the gate broke')
@@ -1129,7 +1086,6 @@ describe('the heartbeat and the exit record', () => {
     expect(exits).toHaveLength(1)
     expect(exits[0]).toMatchObject({ reason: 'paused', last_decision: 'pause(infrastructure)' })
     expect(exits[0]).not.toHaveProperty('error_class')
-    expect(clock.timers[0]?.stopped).toBe(true)
     expect(run.driverLog()).toContain('driver exited (paused, pause(infrastructure))')
   })
 
@@ -1373,4 +1329,339 @@ describe('no orphaned agent', () => {
     expect(log).toContain('driver exited (signal, cancel); driver lock cleared')
     spawnSync('sh', ['-c', `kill $(cat ${record}.child) 2>/dev/null; true`])
   }, 40_000)
+})
+
+describe('a watched pull request that ends is recorded on the run', () => {
+  const where = { runId: 'run-1', repository: 'atta-labs/vinaya' }
+  const watchOf = (states: Array<'OPEN' | 'MERGED' | 'CLOSED'>) => {
+    let read = -1
+    return {
+      fetchPrState: () => states[Math.min(++read, states.length - 1)]!,
+      fetchMergeableState: () => 'MERGEABLE' as const,
+      pollMs: 0,
+      sleep: async () => {}
+    }
+  }
+  const mergedAt = Date.parse('2026-11-22T03:00:00Z')
+
+  test('a pull request the run waits on that merges writes one merge, linked to the run, by whoever merged it', async () => {
+    const world = createRunLifecycleWorld()
+    const recorder = world.process()
+    const read = await watchPublishedPullRequest(328, watchOf(['OPEN', 'MERGED']), new AbortController().signal)
+    expect(read).toBe('merged')
+    const ended = { state: 'merged' as const, task: 8, pr: 328 }
+    recordWatchedChangeEnded(ended, { ...where, recorder, readEnd: () => ({ when: mergedAt, by: 'octocat' }) })
+    await recorder.drain()
+    const merged = world.events().filter((e) => eventNameOf(e) === 'vinaya.change.merged')
+    expect(merged).toHaveLength(1)
+    expect(attributeOf(merged[0], 'vinaya.run.id')).toBe('run-1')
+    expect(attributeOf(merged[0], 'vinaya.actor')).toBe('octocat')
+    expect(world.events().some((e) => eventNameOf(e) === 'vinaya.change.closed')).toBe(false)
+    expect(world.errors).toEqual([])
+  })
+
+  test('a pull request closed without merging writes one close and no merge', async () => {
+    const world = createRunLifecycleWorld()
+    const recorder = world.process()
+    const read = await watchPublishedPullRequest(329, watchOf(['CLOSED']), new AbortController().signal)
+    expect(read).toBe('closed')
+    recordWatchedChangeEnded(
+      { state: 'closed', task: 8, pr: 329 },
+      { ...where, recorder, readEnd: () => ({ when: mergedAt, by: 'octocat' }) }
+    )
+    await recorder.drain()
+    const closed = world.events().filter((e) => eventNameOf(e) === 'vinaya.change.closed')
+    expect(closed).toHaveLength(1)
+    expect(attributeOf(closed[0], 'vinaya.run.id')).toBe('run-1')
+    expect(world.events().some((e) => eventNameOf(e) === 'vinaya.change.merged')).toBe(false)
+  })
+
+  test('an end the run cannot link to a run is not written', async () => {
+    const world = createRunLifecycleWorld()
+    const recorder = world.process()
+    const saved = process.env.VINAYA_RUN_ID
+    delete process.env.VINAYA_RUN_ID
+    try {
+      recordWatchedChangeEnded(
+        { state: 'merged', task: 987654, pr: 320 },
+        { recorder, runtimeDir: () => world.runtimeDir, readEnd: () => ({}) }
+      )
+    } finally {
+      if (saved !== undefined) process.env.VINAYA_RUN_ID = saved
+    }
+    await recorder.drain()
+    expect(world.events().some((e) => eventNameOf(e) === 'vinaya.change.merged')).toBe(false)
+  })
+})
+
+// --- the person's answer ------------------------------------------------------------------
+
+describe('the Engine ruling watch ends the person span an earlier process asked', () => {
+  test('a ruling posted after the pause is claimed by the watch: one asked event, one whole person span, no handoff', async () => {
+    const harness = await import('./standalone/lib/dev-review-loop-harness')
+    const support = await import('./standalone/lib/person-span-support')
+    const { liveResumeDeps, watchForRuling } = await import('../bin/run-lifecycle')
+    const { escalationIdFor } = await import('../loops/dev-review/standalone/dev-review-loop/pause-resume')
+    const world = harness.makeWorld()
+    try {
+      const facts = support.escalationFactsFor(world)
+      const escalationId = escalationIdFor(facts.task, facts.round, facts.head)
+      let ordinal = 0
+      const deps = {
+        ...liveResumeDeps,
+        readPauseState: () => ({
+          task: facts.task,
+          round: facts.round,
+          head: facts.head,
+          branch: facts.branch,
+          prNumber: facts.pr,
+          reason: 'escalation' as const,
+          pausedAt: '2026-01-01T00:00:00.000Z',
+          agent: 'claude',
+          escalationId
+        }),
+        fetchPrState: () => 'OPEN' as const,
+        fetchRulings: () => ['Go ahead.'],
+        fetchIssueRulings: () => ['Go ahead.'],
+        fetchNewestRulingOrdinal: () => ordinal,
+        fetchNewestIssueRulingOrdinal: () => ordinal,
+        fetchNewestRulingAuthor: () => 'principal-1',
+        fetchNewestIssueRulingAuthor: () => 'principal-1'
+      }
+      const result = await harness.withWorldEnv(world, async () => {
+        support.raiseInAnotherProcess(facts)
+        const watch = {
+          deps,
+          pollMs: 1,
+          sleep: async () => {
+            ordinal = 1
+          }
+        }
+        const watched = await watchForRuling(world.runtimeDir, facts.task, watch, new AbortController().signal)
+        await (await import('@harness/kernel/log/run-recorder')).runRecorder().drain()
+        return watched
+      })
+      expect(result).toMatchObject({ kind: 'ruled', escalationId })
+      const seen = support.personRecordsOf(world)
+      expect(seen.asked()).toHaveLength(1)
+      expect(seen.spans()).toHaveLength(1)
+      expect(seen.spans()[0]?.attributes).toMatchObject({
+        'vinaya.person.answer': 'resume',
+        'vinaya.person.answered_by': 'principal-1'
+      })
+      expect(seen.earlier()).toEqual([])
+    } finally {
+      harness.cleanupWorlds()
+    }
+  })
+})
+
+// --- the review input versions of a launch's turn ----------------------------------
+
+describe("an Engine runner launch's turn records the review input versions of its round", () => {
+  const INPUT_KEYS = ['vinaya.input.brief', 'vinaya.input.objectives', 'vinaya.input.ruling', 'vinaya.input.policy']
+  const versionsOf = (record: unknown): unknown[] => INPUT_KEYS.map((key) => attributeOf(record, key))
+  const expectedOf = (manifest: ReviewInputManifest): unknown[] => [
+    manifest.briefHash,
+    manifest.objectivesVersion,
+    String(manifest.rulingOrdinal),
+    manifest.policyDigest
+  ]
+  const turnsOf = (world: ReturnType<typeof createRunLifecycleWorld>): any[] =>
+    world.spans().filter((span: { name: string }) => span.name.startsWith('invoke_agent '))
+
+  test("a reviewer launch writes its round's manifest versions on its turn's records; the Developer's turn writes none", async () => {
+    const world = createRunLifecycleWorld()
+    const manifest = manifestAt('c'.repeat(40))
+    let taken = 0
+    const run = stubRun({
+      actions: {
+        // As the round's dispatch action: one snapshot of the inputs, recorded as the step's output.
+        'vinaya.dispatch-reviewers': () => {
+          const inputs = run.options.taskInput.reviewInputs?.(1)
+          return { exitCode: 0, stdout: JSON.stringify({ round: 1, attempt: 1, inputs }) }
+        }
+      }
+    })
+    run.options.turnRecorder = world.process()
+    run.options.taskInput = {
+      ...run.options.taskInput,
+      reviewRound: () => 1,
+      reviewInputs: () => {
+        taken += 1
+        return { manifest, objectives }
+      },
+      reviewerPrompt: async () => 'review the change'
+    } as TaskInput
+    const result = await runEngine(run.options)
+    expect(result.exitCode).toBe(0)
+    expect(run.spawns).toEqual(['develop', 'code-review', 'security-review'])
+    expect(taken).toBe(1)
+    const turns = turnsOf(world)
+    const reviewers = turns.filter((span) => span.name !== 'invoke_agent developer')
+    expect(reviewers.map((span) => span.name).sort()).toEqual(['invoke_agent code-reviewer', 'invoke_agent security'])
+    for (const span of reviewers) expect(versionsOf(span)).toEqual(expectedOf(manifest))
+    const developer = turns.find((span) => span.name === 'invoke_agent developer')
+    expect(developer).toBeDefined()
+    expect(versionsOf(developer)).toEqual([undefined, undefined, undefined, undefined])
+    expect(world.errors).toEqual([])
+  })
+
+  test('a resumed round reuses the inputs its dispatch recorded, never taking them again', async () => {
+    const manifest = manifestAt('d'.repeat(40))
+    const control = createRunControl()
+    const first = stubRun({
+      control,
+      actions: {
+        'vinaya.dispatch-reviewers': () => {
+          control.halt('stop')
+          return { exitCode: 0, stdout: JSON.stringify({ round: 1, attempt: 1, inputs: { manifest, objectives } }) }
+        }
+      }
+    })
+    expect((await runEngine(first.options)).exitCode).toBe(2)
+    expect(first.spawns).toEqual(['develop'])
+
+    const world = createRunLifecycleWorld()
+    const second = stubRun({}, first.runtimeDir)
+    let taken = 0
+    second.options.turnRecorder = world.process()
+    second.options.taskInput = {
+      ...second.options.taskInput,
+      reviewRound: () => 1,
+      reviewInputs: () => {
+        taken += 1
+        return { manifest: manifestAt('e'.repeat(40)), objectives }
+      },
+      reviewerPrompt: async () => 'review the change'
+    } as TaskInput
+    expect((await runEngine(second.options)).exitCode).toBe(0)
+    expect(second.spawns).toEqual(['code-review', 'security-review'])
+    expect(taken).toBe(0)
+    const turns = turnsOf(world)
+    expect(turns).toHaveLength(2)
+    for (const span of turns) expect(versionsOf(span)).toEqual(expectedOf(manifest))
+  })
+})
+
+// --- the ruling watch tells its own resolution from another claimant's ----------------
+
+describe('the ruling watch knows the resolution its own claim recorded', () => {
+  const WATCH_TASK = 41
+  const WATCH_PR = 410
+  const ESCALATION = 'esc-watch'
+
+  const held: PauseState = {
+    task: WATCH_TASK,
+    round: 1,
+    head: 'abc',
+    branch: `task/issue-${WATCH_TASK}`,
+    prNumber: WATCH_PR,
+    reason: 'escalation',
+    pausedAt: '2026-01-01T00:00:00.000Z',
+    agent: 'claude',
+    escalationId: ESCALATION
+  }
+
+  const recordOf = (decision: 'resume' | 'cancel', by: string, from: string): ResolutionRecord => ({
+    version: 1,
+    kind: 'resolution',
+    task: WATCH_TASK,
+    escalationId: ESCALATION,
+    decision,
+    authenticatedBy: by,
+    authenticatedFrom: from,
+    consumedAt: '2026-01-01T00:00:00.000Z'
+  })
+
+  /**
+   * A pause whose ruling is posted before the first forge read. `claim` stands in for the claim the watch makes;
+   * `onPoll` runs on each sleep, so a test records a resolution between two passes; `recorded` is the resolution
+   * the store already holds when the watch starts.
+   */
+  async function watchWith(
+    claim: (store: { resolution: ResolutionRecord | null }, by: string, from: string) => void,
+    onPoll: (store: { resolution: ResolutionRecord | null }, poll: number) => void = () => {},
+    recorded: ResolutionRecord | null = null
+  ) {
+    const store = { resolution: recorded }
+    const claims: Array<{ by: string; from: string }> = []
+    const narrated: string[] = []
+    const deps: ResumeDeps = {
+      ...liveResumeDeps,
+      readPauseState: () => held,
+      readEscalationRecord: () => ({ rulingOrdinal: 0 }) as EscalationRecord,
+      readResolution: () => store.resolution,
+      resolveEscalation: (_task, escalationId, _pr, _decision, by, from) => {
+        claims.push({ by, from })
+        claim(store, by, from)
+        return { escalation: {} as EscalationRecord, resolution: store.resolution!, epoch: 1 }
+      },
+      fetchPrState: () => 'OPEN',
+      fetchNewestRulingOrdinal: () => 1,
+      fetchNewestRulingAuthor: () => 'principal-1'
+    }
+    const stop = new AbortController()
+    let polls = 0
+    const watch: RulingWatch = {
+      deps,
+      pollMs: 1,
+      sleep: async () => {
+        polls += 1
+        onPoll(store, polls)
+        if (polls > 20) stop.abort()
+      }
+    }
+    const result = await watchForRuling(fixtureDir('ruling-watch-'), WATCH_TASK, watch, stop.signal, (line) =>
+      narrated.push(line)
+    )
+    return { result, claims, narrated }
+  }
+
+  test('a claim that recorded the resume resolution and then failed ends the watch as ruled', async () => {
+    const { result, claims, narrated } = await watchWith((store, by, from) => {
+      store.resolution = recordOf('resume', by, from)
+      throw new Error('the transition after the resolution could not be written')
+    })
+    expect(result).toEqual({ kind: 'ruled', escalationId: ESCALATION })
+    expect(claims).toEqual([{ by: 'principal-1', from: `${WATCH_PR}-1` }])
+    expect(narrated.some((line) => line.startsWith('claiming the resolution failed'))).toBe(true)
+  })
+
+  test('a resume resolution another claimant recorded after a failed claim ends the watch as consumed', async () => {
+    const { result, claims } = await watchWith(
+      () => {
+        throw new Error('the store could not be read')
+      },
+      (store, poll) => {
+        if (poll === 1) store.resolution = recordOf('resume', 'driver-self', `${WATCH_PR}-host-repaired`)
+      }
+    )
+    expect(result).toEqual({ kind: 'consumed' })
+    expect(claims).toHaveLength(1)
+  })
+
+  test('a resume resolution recorded before the watch claimed anything ends it as consumed, even with the same authority', async () => {
+    const { result, claims } = await watchWith(
+      () => {
+        throw new Error('the watch claims no resolution already recorded')
+      },
+      () => {},
+      recordOf('resume', 'principal-1', `${WATCH_PR}-1`)
+    )
+    expect(result).toEqual({ kind: 'consumed' })
+    expect(claims).toEqual([])
+  })
+
+  test('a cancel resolution recorded after a failed claim ends the watch as cancelled', async () => {
+    const { result } = await watchWith(
+      () => {
+        throw new Error('the store could not be read')
+      },
+      (store, poll) => {
+        if (poll === 1) store.resolution = recordOf('cancel', 'principal-1', `${WATCH_PR}-1`)
+      }
+    )
+    expect(result).toEqual({ kind: 'cancelled' })
+  })
 })

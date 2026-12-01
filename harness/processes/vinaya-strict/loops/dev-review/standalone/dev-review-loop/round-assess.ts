@@ -14,9 +14,9 @@ import type {
   DevReviewLoopEventInput,
   LoopState,
   RoundStats
-} from '../../../../tools/dev-review-policy/types'
+} from '@harness/workflow/tools/dev-review-policy/types'
 import { readFileSync } from 'node:fs'
-import { CODE_TOKEN_PATTERN } from '../../../../../../kernel/log/schema'
+import { CODE_TOKEN_PATTERN } from '@harness/kernel/log/schema'
 import {
   defaultControlStoreDeps,
   readLoopState,
@@ -25,13 +25,13 @@ import {
   type LoopStateRecord,
   type ParsedRecord,
   type RoundHeadIdentity
-} from '../../../../../../kernel/connectors/checkpoint/control-store/index'
+} from '@harness/kernel/connectors/checkpoint/control-store/index'
 
-import type { PauseBoundRuling } from '../../../../tools/task-contract/review-input-manifest'
+import type { PauseBoundRuling } from '@harness/workflow/tools/task-contract/review-input-manifest'
 import type { AgentVendor, DispatchHandle, SandboxProbeRefusal, UsageLimit } from '../../dispatch/dispatch.js'
-import { controlStoreRoot } from '../../../../../../kernel/effects/effects.js'
+import { controlStoreRoot } from '@harness/kernel/effects/effects.js'
 import { isControlCharacter } from './turn-result.js'
-import { COMMENT_MARKER_PREFIX_CURRENT } from '../../../../tools/legacy-markers'
+import { COMMENT_MARKER_PREFIX_CURRENT } from '@harness/workflow/tools/legacy-markers'
 
 // --- round marker comment ---------------------------------------------------
 
@@ -501,8 +501,8 @@ export function rateLimitWaitMs(resetEpochSeconds: number | null, nowMs: number)
  *   product escalation; it must NOT be confused with a same-round follow-up
  *   resume failing after this round's own earlier dispatch succeeded.
  *
- * The round is LATCHED to the FIRST success and never overwritten (round-3
- * review MAJOR): a most-recent-success tracker would move to the current round
+ * The round is LATCHED to the FIRST success and never overwritten: a
+ * most-recent-success tracker would move to the current round
  * when round ≥2's own main resume succeeds, after which that round's
  * same-round `COMMIT_AND_PUSH` resume failing would wrongly read as a
  * first-resume failure even though an earlier round genuinely succeeded.
@@ -638,6 +638,60 @@ function hasOwnLoopLine(path: string, priorSize: number, runId: string, event: D
 }
 
 /**
+ * The loop events that stand for a run's lifecycle. The process writes each through the run's Log handle, with the
+ * function that stands for it, and writes no earlier-format line for it; the loop still builds and reads the events
+ * as data.
+ */
+const RUN_LIFECYCLE_EVENTS: ReadonlySet<string> = new Set([
+  'loop_started',
+  'journal_finalized',
+  'paused',
+  'resumed',
+  'cancelled',
+  'infrastructure_retry',
+  'stop_condition_met',
+  'driver_exited'
+])
+
+/**
+ * The loop events that stand for a round, its review, its gate read or the change. The process writes each through
+ * the run's Log handle (`log.round.*`, `log.phase.ended`, `log.review.*`, `log.checks.read`, `log.checks.local`,
+ * `log.checks.rerun`, `log.checks.ci`, `log.agent.confidenceStated`, `log.change.*`) and writes no earlier-format
+ * line for it; the loop still builds and reads the events as data.
+ */
+const ROUND_AND_CHANGE_EVENTS: ReadonlySet<string> = new Set([
+  'round_started',
+  'round_ended',
+  'phase_time',
+  'verdicts_read',
+  'findings_compared',
+  'gate_result_read',
+  'storage_push',
+  'ready_push',
+  'local_checks_run',
+  'failed_tests_rerun',
+  'ci_result_read',
+  'pr_opened',
+  'conflict_reentry',
+  'unpushed_work_resume'
+])
+
+/** Whether `event` is a run lifecycle event: one the process writes through the run's Log handle. */
+export function isRunLifecycleEvent(event: { kind?: unknown; event?: unknown }): boolean {
+  return event.kind === 'dev_review_loop' && typeof event.event === 'string' && RUN_LIFECYCLE_EVENTS.has(event.event)
+}
+
+/** Whether `event` is a round, review, gate-read or change event: one the process writes through the run's Log handle. */
+export function isRoundOrChangeEvent(event: { kind?: unknown; event?: unknown }): boolean {
+  return event.kind === 'dev_review_loop' && typeof event.event === 'string' && ROUND_AND_CHANGE_EVENTS.has(event.event)
+}
+
+/** Whether `event` is one the process writes through the run's Log handle, so no earlier-format line lands for it. */
+export function isHandleEvent(event: { kind?: unknown; event?: unknown }): boolean {
+  return isRunLifecycleEvent(event) || isRoundOrChangeEvent(event)
+}
+
+/**
  * `log()` is fire-and-forget (`log-sink.ts`'s own `.then()` chain, no
  * returned promise) — a caller that fires the next `log()` call right after
  * can race a still-pending write, exactly `dispatch.ts`'s own
@@ -662,6 +716,8 @@ export async function waitForOwnLoopLine(
   sleep: (ms: number) => Promise<void>,
   timeoutMs = 5000
 ): Promise<void> {
+  // A run, round, review or change event is written through the run's Log handle: no line lands, so none is waited for.
+  if (isHandleEvent(event)) return
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     if (hasOwnLoopLine(path, priorSize, runId, event)) return
@@ -798,8 +854,8 @@ export function loadLoopState(task: number): ParsedRecord<LoopStateRecord> {
  * the SAME schema enum members every policy-decided bounded pause already
  * reuses for confidence/reappearance/no_progress/max_rounds — never a new
  * schema value, so these events validate and land in the outbox exactly
- * like a policy-decided pause's do (a round-2 review MAJOR finding:
- * this pause used to skip the log entirely). `state` is read only for its
+ * like a policy-decided pause's do, so this pause never skips the log.
+ * `state` is read only for its
  * running totals; it is never written back, since the loop returns
  * immediately after this — a resume starts a fresh `LoopState` regardless
  * (`initialLoopState`, called fresh in the `--resume` path above).
@@ -852,7 +908,7 @@ export function driverDecidedPauseEvents(
 /**
  * `paused`/`journal_finalized` for a genuinely UNCAUGHT error — the
  * `finally`-adjacent catch wrapping the whole round loop in
- * `dev-review-loop.ts` (a round-2 review BLOCKER finding).
+ * `dev-review-loop.ts`.
  * Deliberately NOT `driverDecidedPauseEvents`: that helper also logs its
  * own `round_ended` with a hardcoded `outcome: 'changes_requested'` and
  * bumps `journal_finalized.rounds` by one, both correct only when the

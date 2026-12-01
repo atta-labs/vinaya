@@ -33,7 +33,7 @@
 
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { DOC_OWNERS_PATH } from '../../../../harness/processes/vinaya-strict/tools/doc-owners'
+import { DOC_OWNERS_PATH } from '@harness/workflow/tools/doc-owners'
 import {
   buildInitOps,
   CONFIG_PATH,
@@ -44,18 +44,15 @@ import {
   RETIRED_DOCTRINE_POINTER_PATH,
   TASK_LOG_COLLECTOR_WORKFLOW_PATH,
   TRACKED_HOOK_DIR
-} from '../../../../harness/processes/vinaya-strict/integration/artifacts.js'
-import {
-  isAgentSkillPath,
-  staleAgentSkillPaths
-} from '../../../../harness/processes/vinaya-strict/integration/agents-skills-emitter.js'
+} from '@harness/workflow/integration/artifacts.js'
+import { isAgentSkillPath, staleAgentSkillPaths } from '@harness/workflow/integration/agents-skills-emitter.js'
 import {
   CLAUDE_SETTINGS_PATH,
   CLAUDE_STOP_HOOK_MARKER,
   CLAUDE_STOP_HOOK_SCRIPT_PATH
-} from '../../../../harness/processes/vinaya-strict/integration/claude-stop-hook-emitter.js'
-import { resolveDoctrineRoot } from '../../../../harness/processes/vinaya-strict/tools/doctrine/resolve-doctrine.js'
-import { detectVendoredVinaya } from '../../../../harness/processes/vinaya-strict/tools/self-host.js'
+} from '@harness/workflow/integration/claude-stop-hook-emitter.js'
+import { resolveDoctrineRoot } from '@harness/workflow/tools/doctrine/resolve-doctrine.js'
+import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'
 import {
   isDefaultedAgentVendorPath,
   MANAGED_MANIFEST_VERSION,
@@ -63,7 +60,7 @@ import {
   readRepoCiSetup,
   resolveAgentVendors,
   VinayaConfigSchema
-} from '../../../../harness/processes/vinaya-strict/integration/config/compose.js'
+} from '@harness/workflow/integration/config/compose.js'
 import {
   activeRawHooks,
   detectGitRepo,
@@ -73,7 +70,7 @@ import {
   type RepoInfo,
   resolveHookDir,
   setCoreHooksPath
-} from '../../../../harness/kernel/connectors/git/detect.js'
+} from '@harness/kernel/connectors/git/detect.js'
 import {
   appendBlock,
   blockStripLeavesEmpty,
@@ -89,8 +86,8 @@ import {
   resolveManagedBlockPath,
   stripBlockFromContent,
   writeFileWithDirs
-} from '../../../../harness/kernel/gates/ops.js'
-import { closeStdin, promptYesNo } from '../../../../harness/kernel/effects/prompt.js'
+} from '@harness/kernel/gates/ops.js'
+import { closeStdin, promptYesNo } from '@harness/kernel/effects/prompt.js'
 
 export type UpgradeDeps = {
   detectRepo: () => Promise<RepoInfo | null>
@@ -162,9 +159,9 @@ function readManifest(repoRoot: string): ConfigRead {
 // means the opposite of what it now reads as, in both directions: the
 // starter's own `false` (old "run") would silently start SKIPPING a ring it
 // was never meant to skip, and an adopter's deliberate `true` (old "opt-in
-// to skip") would silently start RUNNING a ring they chose to turn off —
-// review round 2 (BLOCKER) caught the first version of this migration
-// handling only the `false` case. The fix is symmetric: any explicit boolean
+// to skip") would silently start RUNNING a ring they chose to turn off, so
+// handling only the `false` case is not enough. The migration is
+// symmetric: any explicit boolean
 // on a config still below manifest version 3 gets negated, whichever value
 // it holds. Gated on `manifest.version` (bumped to 3 for this exact fix),
 // never on the rings values alone: a config already at version 3 is never
@@ -1000,7 +997,7 @@ export async function upgradeCommand(args: string[]): Promise<void> {
   process.exit(await runUpgrade(args, realDeps()))
 }
 
-import type { SurfaceExemption } from '../../../../harness/processes/vinaya-strict/tools/pr-report/surface-exemption'
+import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
   upgrade: { date: '2026-09-08', callsToday: 23, retiresVia: 'sharedCommandShell' }

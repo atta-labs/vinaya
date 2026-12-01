@@ -1,39 +1,40 @@
-import { fixtureDir } from '../../../../../kernel/conformance/unit/test-temp-fixture'
+import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { DevToolContext } from '../../../../../kernel/tools/dev-tools-server'
-import { DEV_TOOL_CATALOG } from '../../../../../kernel/tools/tool-catalog'
-import { validatesJsonSchema } from '../../../../../kernel/tools/json-schema-check'
+import type { DevToolContext } from '@harness/kernel/tools/dev-tools-server'
+import { DEV_TOOL_CATALOG } from '@harness/kernel/tools/tool-catalog'
+import { validatesJsonSchema } from '@harness/kernel/tools/json-schema-check'
 import {
   gitPath,
   LAST_PUSH_RESULT,
   SELECTION_NOTE
-} from '../../../../../kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests'
+} from '@harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests'
 import {
   PROGRESS_MARKER,
   testGroupEndLine,
   testGroupStartLine
-} from '../../../../../kernel/gates/ring0-hooks/pre-push/push-progress'
+} from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
 import {
   DEFERRAL_MARKER_TTL_MS,
   parseDeferralMarker,
   READY_DEFERRAL_MARKER,
   READY_TESTS_DEFERRED_RECORD
-} from '../../../tools/pre-push-ready-policy'
+} from '@harness/workflow/tools/pre-push-ready-policy'
 import {
   DeferredEvidenceError,
   lookupGreenRun,
   resolveDeferredGroupC,
   type TestRunCache,
   type TestRunCacheRecord
-} from '../../../tools/pr-report/pr-report-engine'
+} from '@harness/workflow/tools/pr-report/pr-report-engine'
 import {
   beginReadyDeferral,
   beginStoragePushes,
   endReadyDeferral,
   endStoragePushes,
+  groupDirectoryOf,
   liveV2Functions,
   NO_LOCAL_TESTS_MARKER,
   progressContextOf,
@@ -55,12 +56,12 @@ import {
   type MidRunPlanState,
   type ToolPlanRepair
 } from './flow-v2-live'
-import { changedReviewInputs } from '../../../executing/actions'
-import { briefHash, type ReviewInputManifest } from '../../../tools/task-contract/review-input-manifest'
-import { checkPinnedFileImportersCovered } from '../../../tools/task-contract/issue-validation'
-import { CHECK_SCHEMA_VERSION } from '../../../../../kernel/gates/checks/contract'
-import { liveTaskInput, liveForge, type EngineForge } from '../../../bin/run-engine'
-import { stripVinayaEnv } from '../../../../../kernel/conformance/unit/process-fixture'
+import { changedReviewInputs } from '@harness/workflow/executing/actions'
+import { briefHash, type ReviewInputManifest } from '@harness/workflow/tools/task-contract/review-input-manifest'
+import { checkPinnedFileImportersCovered } from '@harness/workflow/tools/task-contract/issue-validation'
+import { CHECK_SCHEMA_VERSION } from '@harness/kernel/gates/checks/contract'
+import { liveTaskInput, liveForge, type EngineForge } from '@harness/workflow/bin/run-engine'
+import { stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 
 describe('mid-run deterministic plan repair', () => {
   const body =
@@ -1737,6 +1738,76 @@ process.exit(cfg.exit ?? 0)
     expect(result.firstFailure?.location).toBe('pkg/a.ts:5')
     expect(result.firstFailure?.excerpt).toContain('+  2,')
     expect(result.firstFailure?.excerpt).not.toContain('b failed')
+  })
+
+  const groupLine = (start: Record<string, unknown>) => `vinaya-test-group-start ${JSON.stringify(start)}`
+
+  test("a Bun group's start line gives the first failing file and a further failing file the directory it ran from", async () => {
+    const { dir, head } = repoWith({
+      selected: ['pkg/a.test.ts', 'pkg/b.test.ts'],
+      exit: 1,
+      output: [
+        startLine(['pkg/a.test.ts', 'pkg/b.test.ts']),
+        './a.test.ts:',
+        ...aBlock,
+        './b.test.ts:',
+        ...bBlock
+      ].join('\n'),
+      result: { outcome: 'failed', failed: ['__DIR__/pkg/a.test.ts', '__DIR__/pkg/b.test.ts'] }
+    })
+    const result = await runRoundTestsLive({ ...common(dir), head })
+    expect(result.firstFailure?.directory).toBe('pkg')
+    expect(result.otherFailures?.[0]?.directory).toBe('pkg')
+  })
+
+  test('a Vitest group, a directory that is not a plain path, a file outside it, no group line and a cut-off start line give no directory', async () => {
+    const cases: Array<{ output: string[]; directory: string | undefined }> = [
+      {
+        output: [
+          groupLine({ group: 'g', runner: 'vitest', cwd: 'pkg', tests: ['pkg/a.test.ts'] }),
+          'pkg/a.test.ts:',
+          ...aBlock
+        ],
+        directory: undefined
+      },
+      ...['/etc', '../pkg', 'pkg/../x', 'pkg; rm -rf x', '-pkg'].map((cwd) => ({
+        output: [groupLine({ group: 'g', runner: 'bun', cwd, tests: ['pkg/a.test.ts'] }), 'pkg/a.test.ts:', ...aBlock],
+        directory: undefined
+      })),
+      {
+        output: [
+          groupLine({ group: 'g', runner: 'bun', cwd: 'other', tests: ['pkg/a.test.ts'] }),
+          'pkg/a.test.ts:',
+          ...aBlock
+        ],
+        directory: undefined
+      },
+      { output: ['pkg/a.test.ts:', ...aBlock], directory: undefined },
+      { output: ['./b.test.ts:', ...bBlock, 'pkg/a.test.ts:', ...aBlock], directory: undefined },
+      { output: [startLine(['pkg/a.test.ts']), './a.test.ts:', ...aBlock], directory: 'pkg' }
+    ]
+    for (const { output, directory } of cases) {
+      const { dir, head } = repoWith({
+        selected: ['pkg/a.test.ts'],
+        exit: 1,
+        output: output.join('\n'),
+        result: { outcome: 'failed', failed: ['__DIR__/pkg/a.test.ts'] }
+      })
+      const result = await runRoundTestsLive({ ...common(dir), head })
+      expect(result.firstFailure?.directory).toBe(directory)
+    }
+  })
+
+  test('groupDirectoryOf reads the directory from the start line of the group naming the file', () => {
+    const named = (start: Record<string, unknown>) => `${groupLine(start)}\npkg/a.test.ts:\nerror: x`
+    const bun = { group: 'g', runner: 'bun', tests: ['pkg/a.test.ts'] }
+    expect(groupDirectoryOf(named({ ...bun, cwd: 'pkg' }), 'pkg/a.test.ts')).toBe('pkg')
+    expect(groupDirectoryOf(named({ ...bun, cwd: '.' }), 'pkg/a.test.ts')).toBe('.')
+    expect(groupDirectoryOf(named({ ...bun, cwd: 'pkg' }), 'pkg/other.test.ts')).toBeUndefined()
+    expect(groupDirectoryOf(named({ ...bun, runner: 'vitest', cwd: 'pkg' }), 'pkg/a.test.ts')).toBeUndefined()
+    for (const cwd of ['/etc', '../pkg', 'pkg/../x', 'pkg; rm -rf x', '-pkg', 'other'])
+      expect(groupDirectoryOf(named({ ...bun, cwd }), 'pkg/a.test.ts')).toBeUndefined()
+    expect(groupDirectoryOf('pkg/a.test.ts:\nerror: x', 'pkg/a.test.ts')).toBeUndefined()
   })
 
   test('a header the capture cannot map to the file leaves the whole output as the first file excerpt', async () => {

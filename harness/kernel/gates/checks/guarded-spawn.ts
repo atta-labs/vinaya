@@ -1,8 +1,8 @@
 /**
- * A process the runner's own commands start (a check run, an evidence
- * refresh) ends when the runner does. This reproduces, inside the harness,
- * the standalone driver's tool guard (`driver-tool-guard.ts`, beside the driver), which
- * the harness may not import.
+ * A process a caller's own commands start ends when that caller does. This is
+ * the one guard for four callers: the standalone driver's push (the pre-push
+ * hook and its tests), its check run and its report refresh, and the process's
+ * evidence refresh.
  *
  * A synchronous call blocks the caller's event loop, so a signal handler in
  * the caller cannot run until the child finishes, and a caller killed outright
@@ -35,6 +35,7 @@ const GUARD_POLL_ENV = 'HARNESS_TOOL_GUARD_POLL_MS'
  */
 const GUARD_SOURCE = `
 const { spawn } = require('node:child_process')
+const { constants } = require('node:os')
 const [command, ...args] = JSON.parse(process.env.${GUARD_ARGV_ENV})
 const graceMs = Number(process.env.${GUARD_GRACE_ENV})
 const pollMs = Number(process.env.${GUARD_POLL_ENV})
@@ -48,18 +49,28 @@ child.on('error', (err) => {
   process.stderr.write(command + ': ' + err.message + '\\n')
   process.exit(127)
 })
-child.on('exit', (code, signal) => {
-  process.exit(code === null ? 128 + (signal === 'SIGKILL' ? 9 : 15) : code)
-})
+let status = null
 let stopping = false
+function groupEmpty() {
+  try { process.kill(-child.pid, 0); return false } catch (err) { return err.code === 'ESRCH' }
+}
+function finish() {
+  process.exit(status === null ? 137 : status)
+}
+child.on('exit', (code, signal) => {
+  status = code === null ? 128 + (constants.signals[signal] ?? 15) : code
+  if (groupEmpty()) finish()
+  else stopGroup()
+})
 function stopGroup() {
   if (stopping || child.pid === undefined) return
   stopping = true
   try { process.kill(-child.pid, 'SIGTERM') } catch {}
   setTimeout(() => {
     try { process.kill(-child.pid, 'SIGKILL') } catch {}
-    process.exit(137)
+    finish()
   }, graceMs)
+  setInterval(() => { if (status !== null && groupEmpty()) finish() }, pollMs)
 }
 for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, stopGroup)
 setInterval(() => { if (process.ppid !== driverPid) stopGroup() }, pollMs)

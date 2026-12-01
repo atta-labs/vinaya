@@ -11,7 +11,7 @@
  * comment already records three such copies disagreeing before consolidation.
  */
 
-import { parseIssueDocumentation, type IssueDocumentation } from '../../../../kernel/issue-documentation.js'
+import { parseIssueDocumentation, type IssueDocumentation } from '@harness/kernel/issue-documentation.js'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
@@ -25,6 +25,7 @@ import {
   isTaskIssueLabelSet,
   parseIssueParts,
   parseIssuePremises,
+  checkDecisionsText,
   parseIssueStopConditions,
   parseIssueSurface,
   parseIssueTestPlan,
@@ -42,7 +43,7 @@ import {
   type SurfaceFileFact
 } from './brief-render'
 import { fetchForgeFacts } from './forge/fetch-forge-facts'
-import { fetchOpenIssuesByLabel } from './forge/fetch-open-issues'
+import { fetchOpenIssuesByLabel, type OpenIssuesRead } from './forge/fetch-open-issues'
 import { objectivesOf } from './objectives'
 import { trancheLabel } from './forge/labels'
 import type { Task } from './tranche-types'
@@ -58,8 +59,21 @@ import {
 } from '../dispatch-gate'
 import { parseRationaleDeps } from './forge/parse-rationale-deps'
 import { createForgeSource } from '../sources/forge-adapter.js'
-import { dependsOnFactFromEdge, type EdgeFactsSubset, type EdgeTaskRef, resolveEdge } from '../edge-resolve.js'
-import { loadConfig, resolveGateCutovers, resolveTrustedPrincipals } from '../../integration/config/compose.js'
+import {
+  dependsOnFactFromEdge,
+  type EdgeFactsSubset,
+  type EdgeTaskRef,
+  resolveDraftEdge,
+  resolveEdge
+} from '../edge-resolve.js'
+import {
+  loadConfig,
+  loadConfigChecked,
+  resolveGateCutovers,
+  resolveTrustedPrincipals
+} from '../../integration/config/compose.js'
+import { coreCheckRegistry } from '../../checks/registry'
+import { resolveChecks } from '@harness/kernel/gates/checks/resolver'
 import { briefCliInvocation } from '../own-version.js'
 import { cliPackageRoot } from '../../../../../apps/cli/src/lib/package-root.js'
 import { detectVendoredVinaya } from '../self-host.js'
@@ -135,6 +149,17 @@ export function step0InstallCommand(repoRoot: string): string {
   if (has('pnpm-lock.yaml')) return 'pnpm install --frozen-lockfile'
   if (has('yarn.lock')) return 'yarn install --frozen-lockfile'
   return DEFAULT_STEP0_INSTALL
+}
+
+/**
+ * The names of the registered checks: the core checks merged with the checks
+ * the repository's configuration registers — the same resolution the Issue
+ * write gate applies, so a decision the gate accepts is carried into the brief.
+ */
+export function registeredCheckNames(): string[] {
+  const loaded = loadConfigChecked()
+  const configChecks = loaded.ok ? loaded.config?.checks : undefined
+  return resolveChecks(coreCheckRegistry(), configChecks).resolved.map((rc) => rc.spec.name)
 }
 
 /** This checkout's git toplevel — the anchor every path in `repoBriefCommandFacts` resolves against. Falls back to the process cwd when `git` cannot answer, the same degradation `git()` itself takes. */
@@ -604,7 +629,7 @@ function workspaceGlobs(): string[] {
  * exact enumeration both `assembleAndRenderBrief*` functions already build
  * inline, exported so `forge-write.ts`'s pre-write
  * `checkBriefSections` call uses the SAME consumer enumeration
- * `checkConsumerTests` grades a dispatched brief against, rather than a
+ * `checkConsumerTests` grades a rendered brief against, rather than a
  * second, independently-derived one.
  */
 export function buildWorkspaceConsumersOf(): (pkg: string) => string[] {
@@ -698,7 +723,8 @@ export function dispatchPremiseRefusals(
   rev: string,
   scope: PremiseScope = 'all',
   readAt: (rev: string, path: string) => string | null = readFileAtRevision,
-  pendingDependencyIssues: readonly number[] = []
+  pendingDependencyIssues: readonly number[] = [],
+  pendingDependencyTasks: readonly number[] = []
 ): string[] {
   if (scope === 'none') return []
   const parsed = parseIssuePremises(issueBody)
@@ -706,7 +732,19 @@ export function dispatchPremiseRefusals(
   const asserted = parsed.value
     .map((premise, index) => ({ premise, index }))
     .filter(({ premise }) => premise.afterIssue === null || !pendingDependencyIssues.includes(premise.afterIssue))
+    .filter(({ premise }) => premise.afterTask === null || !pendingDependencyTasks.includes(premise.afterTask))
   return checkPremisesHold(asserted, (path) => readAt(rev, path))
+}
+
+/**
+ * The tranche task numbers a deferred fact written `after task <n>:` is still
+ * waiting on: each dependency written as that bare number which has not merged,
+ * whether or not the task has an Issue yet. Empty unless the render holds
+ * deferred facts back.
+ */
+function pendingTasksOf(dependsOn: readonly DispatchDependsOnFact[], holdBack: boolean): number[] {
+  if (!holdBack) return []
+  return dependsOn.filter((d) => !d.merged && /^\d+$/.test(d.id.trim())).map((d) => Number(d.id.trim()))
 }
 
 /**
@@ -791,7 +829,17 @@ export type IssueBriefRenderOptions = BriefRenderOptions & {
    * agreement, section shape) are label-independent, so the draft render
    * refuses precisely what dispatch would.
    */
-  trancheDraft?: { slug: string; taskId: string }
+  trancheDraft?: {
+    slug: string
+    taskId: string
+    /**
+     * The tasks of the plan draft this task belongs to. Given, a bare task
+     * number in `Depends-on`/`Conflicts-with` resolves to the draft's task of
+     * that number (see `resolveDraftEdge`); omitted, the draft has no siblings
+     * to resolve against, as for a single Issue being created.
+     */
+    tasks?: readonly EdgeTaskRef[]
+  }
 }
 
 /**
@@ -810,6 +858,34 @@ export function taskNotFoundMessage(trancheSlug: string, taskId: string, openIss
     `looked for an open Issue titled \`[${trancheSlug}] ${taskId} —\` carrying label ` +
     `\`${trancheLabel(trancheSlug)}\`; ${openIssueCount} open Issue(s) carry that label.`
   )
+}
+
+/**
+ * The refusal for a task Issue that brief assembly cannot render from, decided
+ * from the read's outcome alone, or `null` when the read found the Issue among
+ * the tranche's open labeled Issues. A failed read says the request to the
+ * forge failed, gives the reason when there is one, and says to run the
+ * command again; it never says the Issue is closed or unlabeled, because the
+ * read learned nothing about the Issue. A read that succeeded without the
+ * Issue gives the absence message.
+ */
+export function taskIssueReadRefusal(
+  trancheSlug: string,
+  taskId: string,
+  issueNumber: number | null,
+  read: OpenIssuesRead
+): string | null {
+  const issueName = issueNumber !== null ? `Issue #${issueNumber}` : 'The Issue'
+  if (!read.ok) {
+    const reason = read.reason !== null ? `: ${read.reason}` : ''
+    return (
+      `${issueName} for task "${taskId}" could not be read because the request to the forge failed${reason}. ` +
+      'Run the command again.'
+    )
+  }
+  const openIssues = read.issues.get(trancheSlug) ?? []
+  if (issueNumber !== null && openIssues.some((i) => i.number === issueNumber)) return null
+  return `Issue #${issueNumber ?? 'TBD'} for task "${taskId}" could not be read (closed, or not labeled \`vinaya/tranche:${trancheSlug}\`) — a brief renders only from an open, labeled task Issue.`
 }
 
 /**
@@ -889,8 +965,21 @@ export async function assembleAndRenderBrief(
   // message can name how many open Issues actually carry the tranche label
   // — the same fetch `openIssueMatch` below needs regardless.
   const token = (await resolveToken()) ?? ''
-  const openIssuesBySlug = await fetchOpenIssuesByLabel([trancheSlug], repo.owner, repo.repo, token)
-  const openIssues = openIssuesBySlug.get(trancheSlug) ?? []
+  const failedReads: Array<string | null> = []
+  const openIssuesBySlug = await fetchOpenIssuesByLabel([trancheSlug], repo.owner, repo.repo, token, (reason) => {
+    failedReads.push(reason)
+  })
+  const openIssuesRead: OpenIssuesRead =
+    failedReads.length > 0 ? { ok: false, reason: failedReads[0] ?? null } : { ok: true, issues: openIssuesBySlug }
+  // A failed read learned nothing about the Issue or the label's count, so it
+  // refuses as a failed read before any message that would claim either.
+  if (!openIssuesRead.ok) {
+    return {
+      ok: false,
+      missing: [taskIssueReadRefusal(trancheSlug, taskId, task?.issue ?? null, openIssuesRead) ?? '']
+    }
+  }
+  const openIssues = openIssuesRead.issues.get(trancheSlug) ?? []
 
   if (!task) {
     return {
@@ -905,12 +994,8 @@ export async function assembleAndRenderBrief(
     return { ok: false, missing: [`task "${taskId}" has no Issue (#TBD or blank) — not renderable until one is cut.`] }
   }
   if (!openIssueMatch) {
-    return {
-      ok: false,
-      missing: [
-        `Issue #${task.issue} for task "${taskId}" could not be read (closed, or not labeled \`vinaya/tranche:${trancheSlug}\`) — a brief renders only from an open, labeled task Issue.`
-      ]
-    }
+    const refusal = taskIssueReadRefusal(trancheSlug, taskId, task.issue, openIssuesRead)
+    return { ok: false, missing: [refusal ?? ''] }
   }
   const originalBody = bodyOverride ?? openIssueMatch.body
   const issueBody = opts?.beforeIssueRender
@@ -965,7 +1050,8 @@ export async function assembleAndRenderBrief(
     headSha,
     opts?.premiseScope ?? 'all',
     readFileAtRevision,
-    pending
+    pending,
+    pendingTasksOf(dependsOn, readiness.holdBackDeferredPremises)
   )
   if (premiseRefusals.length > 0) return { ok: false, missing: premiseRefusals }
 
@@ -1048,6 +1134,7 @@ export async function assembleAndRenderBrief(
     testPlan,
     stopConditions,
     documentation,
+    checkDecisions: checkDecisionsText(issueBody, registeredCheckNames()),
     premises: (() => {
       const parsed = parseIssuePremises(issueBody)
       return parsed.ok ? parsed.value : []
@@ -1257,15 +1344,17 @@ export async function assembleAndRenderBriefForIssue(
   // paths (O2: "optional on such an Issue and enforced when present").
   const taskById = new Map<string, EdgeTaskRef>()
   const factsByTaskId = new Map<string, EdgeFactsSubset>()
+  const draftTasks = opts?.trancheDraft?.tasks
+  const resolveHere = (edge: string) =>
+    draftTasks !== undefined
+      ? resolveDraftEdge(edge, draftTasks, repo)
+      : resolveEdge(edge, taskById, factsByTaskId, repo)
   const dependsOn: DispatchDependsOnFact[] = await Promise.all(
-    task.dependsOn.map(async (dep) => {
-      const r = await resolveEdge(dep, taskById, factsByTaskId, repo)
-      return dependsOnFactFromEdge(dep, r)
-    })
+    task.dependsOn.map(async (dep) => dependsOnFactFromEdge(dep, await resolveHere(dep)))
   )
   const conflictsWith: DispatchConflictsWithFact[] = await Promise.all(
     task.conflictsWith.map(async (c) => {
-      const r = await resolveEdge(c, taskById, factsByTaskId, repo)
+      const r = await resolveHere(c)
       return { id: c, issue: r.issue, openOrInFlight: r.open }
     })
   )
@@ -1293,7 +1382,8 @@ export async function assembleAndRenderBriefForIssue(
     headSha,
     opts?.premiseScope ?? 'all',
     readFileAtRevision,
-    pending
+    pending,
+    pendingTasksOf(dependsOn, readiness.holdBackDeferredPremises)
   )
   if (premiseRefusals.length > 0) return { ok: false, missing: premiseRefusals }
 
@@ -1360,6 +1450,7 @@ export async function assembleAndRenderBriefForIssue(
     testPlan,
     stopConditions,
     documentation,
+    checkDecisions: checkDecisionsText(issueBody, registeredCheckNames()),
     premises: (() => {
       const parsed = parseIssuePremises(issueBody)
       return parsed.ok ? parsed.value : []

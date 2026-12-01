@@ -5,8 +5,9 @@
  * and never write.
  *
  * `log()` never throws once its default sink factory is installed. Every
- * failure path returns; at most one `process.stderr.write` per process,
- * guarded by a module-level flag.
+ * failure path returns; at most one warning per process reaches
+ * `process.stderr`, guarded by a module-level flag, plus at most one line per
+ * drain counting the records a failure kept from being written.
  */
 
 import { execFile } from 'node:child_process'
@@ -33,11 +34,13 @@ import { type Host, type LogEvent, LogEventSchema, type Provenance } from './sch
 import { type OverflowDiagnostic, recordIdentity } from './store'
 import { redact } from './redact'
 import { loadDeferredLogSinkFactory } from './deferred-sink-factory.js'
-import { createLocalCopyWriter, type OtlpAddressDecision } from './local-copy-writer.js'
 import {
-  defaultRuntimeDir as sdkDefaultRuntimeDir,
-  resolveSettings as sdkResolveSettings
-} from '../../../packages/log-sdk/src/writer/settings.js'
+  createLocalCopySender,
+  type LocalCopyPlace,
+  type LocalCopySender,
+  type OtlpAddressDecision,
+  resolveLocalCopySettings
+} from './local-copy-writer.js'
 import { configProvider, type ProvidedConfig } from '../config/loader/config-provider.js'
 import {
   type LogsDestination,
@@ -174,7 +177,12 @@ export type LogSinkDeps = {
   env: () => NodeJS.ProcessEnv
   resolveRepo: () => Promise<RepoRef | null>
   vinayaVersion: () => string
-  stderr: (message: string) => void
+  /**
+   * Where the sink's warnings go. `always` marks the one line a drain writes
+   * to count lost records: the default writer lets it past its
+   * one-warning-per-process gate; an injected writer may ignore the flag.
+   */
+  stderr: (message: string, opts?: { always?: boolean }) => void
   /**
    * A caller that structurally knows which
    * objectives/brief/ruling/policy identity this sink's own dispatch was
@@ -195,6 +203,12 @@ export type LogSinkDeps = {
    * name their task never calls it at all.
    */
   resolveBranchIssue: (repo: string | null) => Promise<number | null>
+  /**
+   * Takes an event the process writes through the run's Log handle instead of as an earlier-format line: returns
+   * `true` when it wrote the event there, and the sink then writes no line of its own for it. Absent, every event is
+   * an earlier-format line.
+   */
+  routeEvent?: (event: LogEventInput, where: { runId: string; repository: string | undefined }) => boolean
   /**
    * The doctrine version `meta.doctrine` records, given the sink's `cwd` and
    * the package version. The process that builds the sink owns the rule (its
@@ -251,17 +265,6 @@ export type LogSinkDeps = {
    * read (`unresolvedLogDestination`). Never a folder on a CI host.
    */
   unresolvedLogDestination: (env: NodeJS.ProcessEnv) => ResolvedLogDestination
-  /**
-   * How the OpenTelemetry side of this sink sends and decides where: `address` answers the harness's address
-   * rule for this process, `fetch` sends the local copy, and the two numbers bound the sink's drain and space
-   * its sends. Each defaults to the real one.
-   */
-  otlp?: {
-    address?: () => Promise<OtlpAddressDecision> | OtlpAddressDecision
-    fetch?: (url: string, init: RequestInit) => Promise<Response>
-    sendBoundMs?: number
-    sendIntervalMs?: number
-  }
 }
 
 // Quiet: the fallback warning goes to stdout, and every process that logs —
@@ -311,20 +314,36 @@ export const LOG_CONTEXT_LOOKUP_DEADLINE_MS = 3000
  */
 export const LOG_DESTINATION_ANCHOR_DEADLINE_MS = 8_000
 
-/** `work`'s value, or `fallback` once `ms` has passed or `work` rejects — the timer never holds a process open. */
+/**
+ * How long past its deadline `withDeadline` still waits for work that may
+ * already have finished. When the process was busy past the deadline (a
+ * synchronous child call), Node runs the expired timer before it delivers the
+ * finished work's result, so answering at once would discard a read that
+ * completed in time. The grace gives that result one turn of the event loop.
+ */
+export const WITH_DEADLINE_GRACE_MS = 100
+
+/**
+ * `work`'s value, or `fallback` once `work` rejects or is still pending
+ * `WITH_DEADLINE_GRACE_MS` after `ms` has passed — the deadline counts only
+ * against work that has not finished. Neither timer holds a process open.
+ */
 export function withDeadline<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
   return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(fallback), ms)
+    let graceTimer: ReturnType<typeof setTimeout> | undefined
+    const timer = setTimeout(() => {
+      graceTimer = setTimeout(() => resolve(fallback), WITH_DEADLINE_GRACE_MS)
+      graceTimer.unref?.()
+    }, ms)
     timer.unref?.()
+    const settle = (answer: T): void => {
+      clearTimeout(timer)
+      if (graceTimer !== undefined) clearTimeout(graceTimer)
+      resolve(answer)
+    }
     work.then(
-      (value) => {
-        clearTimeout(timer)
-        resolve(value)
-      },
-      () => {
-        clearTimeout(timer)
-        resolve(fallback)
-      }
+      (value) => settle(value),
+      () => settle(fallback)
     )
   })
 }
@@ -340,18 +359,18 @@ async function safeLoadTrustAnchorConfig(): Promise<ProvidedConfig | null> {
 /**
  * The pure decision behind `LogSinkDeps.resolveLogDestination` — a `url`
  * destination is honoured only when the repository's default branch
- * declares the identical one for an unattended caller (round-2 security
- * review, HIGH, the same rule `runtimeDir` already
- * carries: a pull request under review cannot redirect where an unattended
- * run's telemetry is delivered by editing its own diff). An attended caller
+ * declares the identical one for an unattended caller (the same rule
+ * `runtimeDir` already carries: a pull request under review cannot redirect
+ * where an unattended run's telemetry is delivered by editing its own
+ * diff). An attended caller
  * — a human running `vinaya`, choosing to trust their own working tree —
  * honours the local value unchecked, the same trust level running
  * `vinaya.config.json`'s own `dispatch.agent` already carries.
  *
  * An unattended caller whose LOCAL config declares no `logs` setting at all
- * still honours the default branch's own declared destination (round-3
- * security review, HIGH) — a working tree that OMITS the setting is exactly
- * as untrustworthy as one that redirects it: a pull request diff can delete
+ * still honours the default branch's own declared destination, because a
+ * working tree that OMITS the setting is exactly as untrustworthy as one
+ * that redirects it: a pull request diff can delete
  * a line as easily as it can edit one, and an unattended run whose telemetry
  * silently reverted to the local default folder the moment `logs` went
  * missing from a diff would let the very branch under review switch off the
@@ -368,9 +387,9 @@ async function safeLoadTrustAnchorConfig(): Promise<ProvidedConfig | null> {
  *
  * A `folder` naming the repository itself, or anything inside it, is refused
  * outright — for either caller, attended or unattended — exactly
- * `resolveRuntimeDir`'s own `isInsideRepo` rule (round-2 security review,
- * HIGH): a confined role granted write access to a path under the working
- * tree (a worktree checkout included) must never also be able to forge or
+ * `resolveRuntimeDir`'s own `isInsideRepo` rule: a confined role granted
+ * write access to a path under the working tree (a worktree checkout
+ * included) must never also be able to forge or
  * tamper with the append-only log recording its own task's events by writing
  * into a `logs.folder` that happens to resolve there. Falls back to
  * `defaultFolder`, the same as "no `logs` setting at all."
@@ -502,8 +521,8 @@ export function resolveLogDestinationFrom(input: {
  * Unlike `run-paths.ts`'s own `resolveRuntimeDirUncached`, the trust-anchor
  * read here cannot be gated on whether `logs` is configured LOCALLY: a
  * working tree that OMITS the setting is precisely the case this destination
- * must still catch (round-3 security review, HIGH — see
- * `resolveLogDestinationFrom`'s own doc comment), so the anchor is read for
+ * must still catch (see `resolveLogDestinationFrom`'s own doc comment),
+ * so the anchor is read for
  * every unattended caller regardless of what the local config says. Already
  * bounded to one read per process either way — `createLogSink`'s own
  * `context()` calls this function once, into its memoized `contextCache`, so
@@ -589,6 +608,24 @@ function processTrustAnchor(repoRoot: string | null): Promise<ProvidedConfig | n
 }
 
 /**
+ * The default branch's settings as a synchronous caller reads them, once per repository root for the process: the
+ * local-copy place opens handles synchronously, so an unattended process's off switch cannot wait on the async read.
+ * `null` when the settings cannot be read; the read prints nothing, whatever it meets.
+ */
+const defaultBranchSettingsByRepo = new Map<string | null, ProvidedConfig | null>()
+function defaultBranchSettingsNow(repoRoot: string | null): ProvidedConfig | null {
+  if (defaultBranchSettingsByRepo.has(repoRoot)) return defaultBranchSettingsByRepo.get(repoRoot) ?? null
+  let settings: ProvidedConfig | null
+  try {
+    settings = configProvider().loadTrustAnchorConfig({ quiet: true })
+  } catch {
+    settings = null
+  }
+  defaultBranchSettingsByRepo.set(repoRoot, settings)
+  return settings
+}
+
+/**
  * Test-only: drops every memoized default-branch config so the next unattended
  * `log()` reads it again, from the working directory in force then.
  *
@@ -602,6 +639,7 @@ function processTrustAnchor(repoRoot: string | null): Promise<ProvidedConfig | n
  */
 export function resetTrustAnchorConfigMemo(): void {
   processTrustAnchorByRepo.clear()
+  defaultBranchSettingsByRepo.clear()
 }
 
 async function defaultResolveLogDestination(
@@ -879,8 +917,8 @@ export function outboxPathFor(
  * it is called after the child exits and before its scratch directory is
  * removed.
  *
- * OWN-PATH-ONLY (round 3 security review, LOW): the driver delivers ONLY the
- * one relative path its OWN `(repo, issue)` names — the same leaf `log()`
+ * OWN-PATH-ONLY: the driver delivers ONLY the one relative path its OWN
+ * `(repo, issue)` names — the same leaf `log()`
  * resolves inside the child (`outboxPathFor`) — and ignores every OTHER file
  * the confined agent may have written into its writable spool scratch, whether
  * under another task's `<owner>-<repo>/<issue>` path or under any name at all.
@@ -891,7 +929,7 @@ export function outboxPathFor(
  * telemetry-integrity gap confinement had removed and an unconfined run never
  * had across tasks.
  *
- * SYMLINK-REFUSING (round 2 security review, LOW): the spool lives inside the
+ * SYMLINK-REFUSING: the spool lives inside the
  * agent's OWN granted scratch, so the confined agent could plant a symlink —
  * the spool root itself, the `<owner>-<repo>` directory, or the leaf file —
  * pointing OUTSIDE the spool, which would make this trusted, unconfined driver
@@ -979,15 +1017,15 @@ export async function resolveLogAppendPath(
   // Nothing is recorded for this process, so nothing is attributed either:
   // the same rule `log()` applies one step earlier, and the reason a job
   // deliberately holding no delivery credential spends no `git` read and no
-  // credentialed `gh` call here (round 5 review, MINOR — the ordering fix
-  // had been applied in `log()` alone).
+  // credentialed `gh` call here: this check comes before every read below,
+  // in the same order `log()` keeps.
   if (destination.kind === 'none') return outboxPathFor({ outboxRoot: () => root }, repo, issue)
   // The branch fallback decides which FILE an event lands in, so this
   // mirror has to make the same decision or it stops naming the file
   // `log()` writes — a caller polling for its own line would watch
   // `none.ndjson` while the sink wrote `<branch issue>.ndjson`, and a
   // confined caller would grant the sandbox one exact file while its child
-  // appended to another (round 3 review, MAJOR). Same condition `log()`
+  // appended to another. Same condition `log()`
   // applies: only when the caller named no issue AND the environment names
   // no task, and only for a process where the fallback is on at all.
   const branchIssue =
@@ -1014,8 +1052,15 @@ function hostFromEnv(env: NodeJS.ProcessEnv): Host {
 // persistently broken destination would otherwise warn once per dispatch.
 // Gated here, on the real stderr write every default-deps sink shares; a test
 // that injects its own `stderr` gets an isolated writer this never touches.
+// The one exception is the line a drain writes to count lost records
+// (`always`): it is written whatever came before, and it never sets the flag,
+// so it changes neither whether nor which first warning this process writes.
 let warnedThisProcess = false
-function defaultStderr(message: string): void {
+function defaultStderr(message: string, opts?: { always?: boolean }): void {
+  if (opts?.always === true) {
+    process.stderr.write(message)
+    return
+  }
   if (warnedThisProcess) return
   warnedThisProcess = true
   process.stderr.write(message)
@@ -1036,8 +1081,7 @@ function defaultStderr(message: string): void {
  * back would file them under whatever unrelated task the main checkout
  * happens to be on — and the answer is memoised, so one early lookup would
  * fix that wrong Issue for the life of the server, surviving every branch
- * switch. `issue: null` is the honest record there (round 3 security
- * review, HIGH).
+ * switch. `issue: null` is the honest record there.
  */
 let branchIssueFallbackEnabled = true
 
@@ -1050,9 +1094,9 @@ let branchIssueFallbackEnabled = true
  * default one, the loop driver's, a cancel's, one per `dispatchRole` call
  * whose own synthetic env drops `VINAYA_TASK` — so a process dispatching N
  * task-less roles paid N+1 `git rev-parse` reads and, on a tranche branch,
- * N+1 `gh` round trips, each against its own deadline (round 4 review,
- * MINOR; round 4 security review, LOW). Keyed by `cwd` because that is the
- * only input the read has: two sinks reading the same directory cannot
+ * N+1 `gh` round trips, each against its own deadline. Keyed by `cwd`
+ * because that is the only input the read has: two sinks reading the same
+ * directory cannot
  * honestly disagree, and two reading different worktrees must not share.
  *
  * A branch switch inside one process's lifetime is therefore not observed —
@@ -1250,22 +1294,29 @@ function reportRotationOverflow(backupPath: string, warn: (message: string) => v
  * read its live size for rotation. Rotates to `<name>.1.ndjson` (overwriting
  * an older one, reported first via `reportRotationOverflow`) when the live
  * file is already at the cap, then reopens fresh, still `O_NOFOLLOW`-guarded.
- * One `writeSync` + close. Never throws — every failure funnels into `warn`.
+ * One `writeSync` + close. Never throws — every failure funnels into `warn`,
+ * and its message is returned, so a caller can count the record the failure
+ * cost; `undefined` when the line was written. A rotation overflow is no
+ * such failure: it names its own lost records and the line is still written.
  */
-function appendLine(path: string, line: string, warn: (message: string) => void): void {
+function appendLine(path: string, line: string, warn: (message: string) => void): string | undefined {
+  const refuse = (message: string): string => {
+    warn(message)
+    return message
+  }
   try {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
     let fd = guardedAppendOpen(path)
     if (fd === undefined) {
-      warn(`vinaya: log outbox target could not be opened (symlink, FIFO, or unwritable) — refusing: ${path}\n`)
-      return
+      return refuse(
+        `vinaya: log outbox target could not be opened (symlink, FIFO, or unwritable) — refusing: ${path}\n`
+      )
     }
     let closed = false
     try {
       const stat = fstatSync(fd)
       if (!stat.isFile()) {
-        warn(`vinaya: log outbox target is not a regular file — refusing to write: ${path}\n`)
-        return
+        return refuse(`vinaya: log outbox target is not a regular file — refusing to write: ${path}\n`)
       }
       if (stat.size > OUTBOX_MAX_BYTES) {
         closeSync(fd)
@@ -1275,8 +1326,7 @@ function appendLine(path: string, line: string, warn: (message: string) => void)
         renameSync(path, backupPath)
         const rotated = guardedAppendOpen(path)
         if (rotated === undefined) {
-          warn(`vinaya: log outbox target could not be reopened after rotation — refusing: ${path}\n`)
-          return
+          return refuse(`vinaya: log outbox target could not be reopened after rotation — refusing: ${path}\n`)
         }
         fd = rotated
         closed = false
@@ -1285,8 +1335,9 @@ function appendLine(path: string, line: string, warn: (message: string) => void)
     } finally {
       if (!closed) closeSync(fd)
     }
+    return undefined
   } catch (err) {
-    warn(`vinaya: log outbox write failed — ${err instanceof Error ? err.message : String(err)}\n`)
+    return refuse(`vinaya: log outbox write failed — ${err instanceof Error ? err.message : String(err)}\n`)
   }
 }
 
@@ -1334,6 +1385,40 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
       deps.stderr(message)
     } catch {
       // never throw out of the warn path either
+    }
+  }
+  // Records handed to `log` or `logSync` that a failure kept from both the
+  // destination and its outbox since the last count line, and the first of
+  // those failures. Counted per record, said only at drain (`reportLostRecords`).
+  let lostRecords = 0
+  let firstLossReason: string | undefined
+  /** Counts one record a failure cost, keeping the first failure's reason. */
+  const countLost = (message: string): void => {
+    lostRecords++
+    if (firstLossReason === undefined) firstLossReason = message.replace(/^vinaya: /, '').trimEnd()
+  }
+  /** Warns once, as every failure does, and counts the record the failure cost. */
+  const lose = (message: string): void => {
+    countLost(message)
+    warnOnce(message)
+  }
+  /**
+   * The drain's one line counting the records lost since the previous such
+   * line — a count and the first failure's reason, never record content —
+   * written only when one or more were lost. Never throws.
+   */
+  const reportLostRecords = (): void => {
+    if (lostRecords === 0) return
+    const count = lostRecords
+    const reason = firstLossReason ?? 'unknown failure'
+    lostRecords = 0
+    firstLossReason = undefined
+    try {
+      deps.stderr(`vinaya: the log lost ${count} record(s) it could not write — first failure: ${reason}\n`, {
+        always: true
+      })
+    } catch {
+      // A count line that cannot be written never fails the drain.
     }
   }
   let doctrineCache: Promise<string> | undefined
@@ -1566,61 +1651,6 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
   /** The tail of this sink's serialized writes — see `log()`'s own comment on why order is held here rather than by the shared context. */
   let writeChain: Promise<void> = Promise.resolve()
 
-  // The OpenTelemetry side: every recorded event also goes, converted, to this process's own files of the run's
-  // local copy, and the local copy is sent to the address the harness's address rule resolves.
-  const localCopy = createLocalCopyWriter({
-    warn: (message) => warnOnce(message),
-    home: () => deps.home(),
-    address:
-      deps.otlp?.address ??
-      (async () => {
-        const { resolveOtlpAddress } = await import('./otlp-address.js')
-        const unattended = isUnattendedProcess(process.env)
-        return resolveOtlpAddress({
-          localConfig: deps.readConfig(),
-          trustAnchorConfig: unattended ? await processTrustAnchor(repoRootSync()) : null,
-          unattended,
-          env: deps.env()
-        })
-      }),
-    fetch: deps.otlp?.fetch,
-    ...(deps.otlp?.sendBoundMs === undefined ? {} : { sendBoundMs: deps.otlp.sendBoundMs }),
-    ...(deps.otlp?.sendIntervalMs === undefined ? {} : { sendIntervalMs: deps.otlp.sendIntervalMs })
-  })
-  // The sink's one report per process, shared with its other warnings: a failure here adds no second line.
-  const warnLocalCopyOnce = (err: unknown): void =>
-    warnOnce(`vinaya: the OpenTelemetry local copy failed — ${err instanceof Error ? err.message : String(err)}\n`)
-  // The local copy sits where `vinaya log send` reads it: the SDK settings' `logs.folder`, else `<runtimeDir>/logs`,
-  // never the destination's own folder, which holds today's per-Issue files. An unattended process reads no working
-  // tree setting for it, and the runtime directory the process was handed wins, as for today's default folder.
-  const localCopyFolders = new Map<string, string | undefined>()
-  const localFolderFor = (repository: string | undefined): string | undefined => {
-    const memo = repository ?? ''
-    if (localCopyFolders.has(memo)) return localCopyFolders.get(memo)
-    const vinayaHome = join(deps.home(), '.vinaya')
-    const handed = deps.env()[RUNTIME_DIR_ENV_KEY]
-    let folder: string | undefined
-    if (handed) folder = join(handed, 'logs')
-    else if (isUnattendedProcess(process.env)) folder = join(sdkDefaultRuntimeDir(repository, vinayaHome), 'logs')
-    else {
-      const resolved = sdkResolveSettings({
-        repoRoot: deps.cwd(),
-        ...(repository === undefined ? {} : { repository }),
-        vinayaHome
-      })
-      if (resolved.ok && resolved.settings.logs !== false) {
-        const configured = (resolved.settings.logs || undefined)?.folder
-        // A configured folder inside the working tree is never used; the runtime directory's is.
-        folder =
-          configured !== undefined && !isInsideRepo(configured, deps.cwd())
-            ? configured
-            : join(resolved.settings.runtimeDir, 'logs')
-      }
-    }
-    localCopyFolders.set(memo, folder)
-    return folder
-  }
-
   const scheduleWebhookDrain = (
     issue: number | null,
     url: string,
@@ -1653,7 +1683,7 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
   // pick up a CONCURRENT caller's task/run value if that caller's own
   // mutation lands between this synchronous call and the microtask
   // below. Snapshotting here closes that race regardless of what
-  // `process.env` does afterward (round 2 security review, HIGH).
+  // `process.env` does afterward.
   const snapshot = (attribution?: LaunchLogAttribution): CallSnapshot => {
     const env = deps.env()
     return {
@@ -1775,7 +1805,7 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
     const full = { ...e, ...header }
     const parsed = LogEventSchema.safeParse(full)
     if (!parsed.success) {
-      warnOnce(`vinaya: log() refused an invalid payload — ${parsed.error.issues[0]?.message ?? 'schema violation'}\n`)
+      lose(`vinaya: log() refused an invalid payload — ${parsed.error.issues[0]?.message ?? 'schema violation'}\n`)
       return
     }
     const redacted = redact(parsed.data, deps.home())
@@ -1786,27 +1816,31 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
       // destination, THEN drained: the append itself never waits on
       // the network (Traps: "append locally first, drain
       // asynchronously").
-      appendLine(outboxPathFor(deps, repo, header.subject.issue), line, warnOnce)
+      // A line that never reached the queue is lost; one queued behind a
+      // failed delivery is not, its next attempt sends it.
+      const refused = appendLine(outboxPathFor(deps, repo, header.subject.issue), line, warnOnce)
+      if (refused !== undefined) countLost(refused)
       if (deliver) scheduleWebhookDrain(header.subject.issue, destination.url, destination.headers)
     } else {
       // Only a folder file is named by the caller's stream: a server's retry
       // queue stays keyed by Issue, the key its drain reads.
-      appendLine(
+      const refused = appendLine(
         outboxPathFor({ outboxRoot: () => destination.folder }, repo, header.subject.issue, unattributedStream),
         line,
         warnOnce
       )
+      if (refused !== undefined) countLost(refused)
     }
-    // The same redacted event, converted for the OpenTelemetry local copy. Today's line has landed; nothing
-    // here can change or lose it, and a failure is one report per process.
+  }
+
+  /** Whether the process wrote the event through the run's Log handle: no earlier-format line is written for it. */
+  function routed(e: LogEventInput, repo: RepoRef | null): boolean {
+    if (deps.routeEvent === undefined) return false
     try {
-      const folder = localFolderFor(redacted.meta.repo ?? undefined)
-      if (folder !== undefined) {
-        if (deliver) localCopy.record(redacted, folder)
-        else localCopy.recordSync(redacted, folder)
-      }
+      return deps.routeEvent(e, { runId, repository: repo ? `${repo.owner}/${repo.repo}` : undefined })
     } catch (err) {
-      warnLocalCopyOnce(err)
+      lose(`vinaya: the run record failed — ${err instanceof Error ? err.message : String(err)}\n`)
+      return true
     }
   }
 
@@ -1815,6 +1849,7 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
       const call = snapshot(attribution)
       const write = async (): Promise<void> => {
         const ctx = await context()
+        if (routed(e, ctx.repo)) return
         // Never awaited: a due re-resolution of an `anchor-unreadable`
         // fallback runs beside this write, which lands where `ctx` says.
         try {
@@ -1825,8 +1860,8 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
         // Checked BEFORE the branch lookup below, never after: a process
         // recording nothing must spend no `git rev-parse`, and above all
         // no credentialed `gh issue list`, resolving an attribution no
-        // event will ever carry (round 1 security review, LOW) — the CI
-        // job deliberately built to hold no delivery credential is
+        // event will ever carry. The CI job deliberately built to hold no
+        // delivery credential is
         // exactly the one that would otherwise pay that forge call on
         // every check it runs. `writeEvent` names why nothing is recorded.
         if (ctx.destination.kind === 'none') {
@@ -1854,13 +1889,13 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
       // failing write never stalls the chain, because each link catches
       // its own error before the next begins.
       const written: Promise<void> = writeChain.then(write).catch((err) => {
-        warnOnce(`vinaya: log() failed — ${err instanceof Error ? err.message : String(err)}\n`)
+        lose(`vinaya: log() failed — ${err instanceof Error ? err.message : String(err)}\n`)
       })
       writeChain = written
       pendingWrites.add(written)
       written.finally(() => pendingWrites.delete(written))
     } catch (err) {
-      warnOnce(`vinaya: log() failed — ${err instanceof Error ? err.message : String(err)}\n`)
+      lose(`vinaya: log() failed — ${err instanceof Error ? err.message : String(err)}\n`)
     }
   }
 
@@ -1899,11 +1934,12 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
         }
         ctx = { repo: null, doctrine: 'unknown', destination }
       }
+      if (routed(e, ctx.repo)) return
       const branchIssue = ctx.destination.kind === 'none' || call.envFields.task ? null : branchIssueIfSettled(ctx.repo)
       const headSha = e.kind === 'gate' && ctx.destination.kind !== 'none' ? headShaIfSettled() : null
       writeEvent(e, call, ctx, branchIssue, headSha, false, opts.unattributedStream)
     } catch (err) {
-      warnOnce(`vinaya: logSync() failed — ${err instanceof Error ? err.message : String(err)}\n`)
+      lose(`vinaya: logSync() failed — ${err instanceof Error ? err.message : String(err)}\n`)
     }
   }
 
@@ -1943,12 +1979,15 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
    * scheduled — no further writes are produced once a caller starts
    * draining, since `drain()` is only ever called on the way out. Never
    * called per event (Traps to avoid) — only once, from an abrupt exit path.
+   * Once every write has landed, it writes the one line counting the records
+   * lost since the previous such line, when any were (`reportLostRecords`).
    */
   const drain = async (): Promise<void> => {
     if (pendingWrites.size > 0) await Promise.allSettled(Array.from(pendingWrites))
     await drainChain.catch(() => undefined)
-    // Every record written so far is in the local copy before this resolves; sending it waits no longer than the bound.
-    await localCopy.drain().catch(() => undefined)
+    // Records written through the run's Log handle are flushed to the local copy too.
+    for (const drainExtra of extraDrains) await drainExtra().catch(() => undefined)
+    reportLostRecords()
   }
 
   return { log, logSync, runId, warmup, drain, resetContext }
@@ -2009,7 +2048,7 @@ const defaultSinkSlot = createDefaultLogSinkSlot(process.env.VINAYA_RUN_ID || ra
 
 /**
  * Installs the factory the module-level default sink — and so `log`,
- * `logSync`, `warmupLogSink` — is built from, on first use. Called once by
+ * `logSync` — is built from, on first use. Called once by
  * each entry point (the CLI's, each process runner's) before any command or
  * run starts.
  */
@@ -2047,55 +2086,12 @@ export function currentRunId(): string {
 }
 
 /**
- * `log(e)` — the one call site every chokepoint (`dispatchRole`,
- * `devReviewLoop`, `runChecks`, `forgeWrite`, `collectTokens`) reaches to
- * record an act. Fills `meta`/`subject` from the environment, the remote,
- * the package and the tree; validates against `LogEventSchema`; appends one
- * ndjson line to the configured `logs` destination — a folder's own
- * `<repository>/<task>.ndjson` (the default, under this repository's own
- * `runtimeDir`), or the local retry queue ahead of a `logs.url` server drain
- * (`harness/kernel/log/log.md` § The destination). Returns `void`, and never throws once a
- * default sink factory is installed (`installDefaultLogSinkFactory`); with
- * none installed it is refused with an error naming the missing factory.
+ * The process's default sink, built from the installed factory; refused with an error naming
+ * `installDefaultLogSinkFactory` when none is installed. The harness writes no earlier-format event through it;
+ * tests of the sink itself use it to exercise the sink's own destination, queue and exit.
  */
-export function log(e: LogEventInput): void {
-  defaultSinkSlot.sink().log(e)
-}
-
-/**
- * `log(e)` with `LogOptions`: `opts.unattributedStream` places an event that
- * names no Issue in a folder file of the caller's choosing. Everything else is
- * `log(e)`'s, so `log`'s own call shape stays one argument.
- */
-export function logWithOptions(e: LogEventInput, opts: LogOptions): void {
-  defaultSinkSlot.sink().log(e, undefined, opts)
-}
-
-/**
- * `logSync(e)` — `log(e)` for a caller that ends the process straight after
- * it: validated and redacted exactly as `log()`'s line, and appended to the
- * same file before it returns, with nothing awaited and no process spawned.
- * It reuses what the default sink has already resolved (`warmupLogSink`, or
- * an earlier `log()`), records `null` or `unknown` for what it has not, and
- * never delivers: a server destination's line waits in the local retry queue
- * for the next drain (`harness/kernel/log/log.md` § Recording at process exit).
- * Returns `void`; refused, like `log()`, only when no default sink factory
- * is installed.
- */
-export function logSync(e: LogEventInput, opts?: LogSyncOptions): void {
-  defaultSinkSlot.sink().logSync(e, opts)
-}
-
-/**
- * Starts the default sink's one-time context resolution (repo, doctrine,
- * destination) now rather than on its first `log()` call, so it is usually
- * settled before a batch of checks starts finishing (`runChecks` calls this
- * first). An optimisation only — that resolution never blocks the event
- * loop, so calling it late, or not at all, is still correct. A no-op on
- * every subsequent call in the same process.
- */
-export function warmupLogSink(): void {
-  defaultSinkSlot.sink().warmup()
+export function defaultLogSink(): LogSink {
+  return defaultSinkSlot.sink()
 }
 
 /**
@@ -2110,4 +2106,61 @@ export function warmupLogSink(): void {
  */
 export async function drainLogSink(): Promise<void> {
   await defaultSinkSlot.built()?.drain()
+  for (const drain of extraDrains) await drain().catch(() => undefined)
+}
+
+const extraDrains = new Set<() => Promise<void>>()
+
+/** Adds a writer the process's one drain at exit also waits for, such as the run recorder's. */
+export function registerLogDrain(drain: () => Promise<void>): void {
+  extraDrains.add(drain)
+}
+
+/**
+ * The OpenTelemetry address the harness's rule resolves for this process (recording off, trust anchor, CI credential):
+ * the one rule behind every send of a local copy, whichever writer asks.
+ */
+export async function resolveProcessOtlpAddress(source: {
+  readConfig: () => ProvidedConfig | null
+  env: () => NodeJS.ProcessEnv
+}): Promise<OtlpAddressDecision> {
+  const { resolveOtlpAddress } = await import('./otlp-address.js')
+  const unattended = isUnattendedProcess(process.env)
+  return resolveOtlpAddress({
+    localConfig: source.readConfig(),
+    trustAnchorConfig: unattended ? await processTrustAnchor(repoRootSync()) : null,
+    unattended,
+    env: source.env()
+  })
+}
+
+/**
+ * Where this process's local copy of a repository's runs is kept, from the process's own settings; `undefined` when
+ * recording is off. An unattended process reads the off switch from the default branch's settings, as its
+ * OpenTelemetry address does, through one synchronous read the process keeps.
+ */
+export function processLocalCopyPlace(repository: string | undefined): LocalCopyPlace | undefined {
+  const base = defaultDeps()
+  const found = resolveLocalCopySettings(
+    {
+      home: base.home(),
+      cwd: base.cwd(),
+      handedRuntimeDir: base.env()[RUNTIME_DIR_ENV_KEY],
+      unattended: isUnattendedProcess(process.env),
+      defaultBranchLogs: () => defaultBranchSettingsNow(repoRootSync())
+    },
+    repository
+  )
+  return found === undefined ? undefined : { folder: found.folder, repository, keepDays: found.keepDays }
+}
+
+let processSender: LocalCopySender | undefined
+
+/** The sender every process-level writer of a run's local copy shares: one address decision, one send at a time. */
+export function processLocalCopySender(): LocalCopySender {
+  processSender ??= createLocalCopySender({
+    warn: (message) => void process.stderr.write(message),
+    address: () => resolveProcessOtlpAddress(defaultDeps())
+  })
+  return processSender
 }

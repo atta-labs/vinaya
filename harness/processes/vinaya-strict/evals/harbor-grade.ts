@@ -15,7 +15,7 @@
  * when every generic grader passes, `0` otherwise.
  */
 
-import { installProcess } from '../../../kernel/dev-process-socket/contract/install-process'
+import { installProcess } from '@harness/kernel/dev-process-socket/contract/install-process'
 import { vinayaProcessIntegration } from '../integration/process/process-integration'
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -28,11 +28,11 @@ import {
   testDigest
 } from '../executing/developer/evals/developer-capability-suite'
 import { type FixtureEntry, referenceRecord } from './suites/vinaya-trial-records'
-import { stripVinayaEnv } from '../../../kernel/conformance/unit/process-fixture'
-import { GENERIC_GRADERS } from '../../../kernel/evals/generic-graders'
-import { canonicalJson, type NeutralCase, validateNeutralCase } from '../../../kernel/evals/neutral-case'
-import type { TestResult } from '../../../kernel/evals/neutral-outcomes'
-import { git } from '../../../kernel/evals/staging'
+import { stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
+import { GENERIC_GRADERS } from '@harness/kernel/evals/generic-graders'
+import { canonicalJson, type NeutralCase, validateNeutralCase } from '@harness/kernel/evals/neutral-case'
+import type { TestResult } from '@harness/kernel/evals/neutral-outcomes'
+import { git } from '@harness/kernel/evals/staging'
 import { extractOutcomes, renderCase, VINAYA_RENDERER_VERSION, type VinayaTrialRecord } from './vinaya-renderer'
 
 /** The agent part's file in Harbor's agent log directory, `/logs/agent` in the container. */
@@ -50,14 +50,24 @@ export const HIDDEN_TEST_STDOUT_FILE = 'hidden-tests-stdout.txt'
 /** The hidden-test runners' standard error, beside their standard output. */
 export const HIDDEN_TEST_STDERR_FILE = 'hidden-tests-stderr.txt'
 
-/** Receives one hidden-test runner's output once it exits, with the test file it ran. */
-export type RunnerOutputSink = (file: string, output: { stdout: string; stderr: string }) => void
+/**
+ * The hidden-test runners' test reports, beside their output, so the failure
+ * message of a failed hidden test stays with the trial; never printed.
+ */
+export const HIDDEN_TEST_REPORT_FILE = 'hidden-tests-report.txt'
 
 /**
- * A sink that keeps each runner's output, headed by its test file, in the two
- * files of `directory`, emptied first, and prints the standard output and the
- * standard error with `print`; the verifier prints to its own standard output,
- * which Harbor writes to `test-stdout.txt`.
+ * Receives one hidden-test runner's output once it exits, with the test file it
+ * ran and the text of its test report, absent when the runner wrote none.
+ */
+export type RunnerOutputSink = (file: string, output: { stdout: string; stderr: string; report?: string }) => void
+
+/**
+ * A sink that keeps each runner's output and test report, each headed by its
+ * test file, in the three files of `directory`, emptied first, and prints the
+ * standard output and the standard error, never the report, with `print`; the
+ * verifier prints to its own standard output, which Harbor writes to
+ * `test-stdout.txt`.
  */
 export function runnerOutputLog(
   directory: string,
@@ -66,12 +76,15 @@ export function runnerOutputLog(
   mkdirSync(directory, { recursive: true })
   const stdoutPath = join(directory, HIDDEN_TEST_STDOUT_FILE)
   const stderrPath = join(directory, HIDDEN_TEST_STDERR_FILE)
+  const reportPath = join(directory, HIDDEN_TEST_REPORT_FILE)
   writeFileSync(stdoutPath, '')
   writeFileSync(stderrPath, '')
+  writeFileSync(reportPath, '')
   const block = (file: string, text: string) => `== ${file}\n${text}${text === '' || text.endsWith('\n') ? '' : '\n'}`
-  return (file, { stdout, stderr }) => {
+  return (file, { stdout, stderr, report }) => {
     appendFileSync(stdoutPath, block(file, stdout))
     appendFileSync(stderrPath, block(file, stderr))
+    appendFileSync(reportPath, block(file, report ?? ''))
     print(block(`${file} (stdout)`, stdout))
     print(block(`${file} (stderr)`, stderr))
   }
@@ -205,7 +218,7 @@ export async function runHiddenTests(
           env: stripVinayaEnv()
         }),
         undefined,
-        output === undefined ? undefined : ({ stdout, stderr }) => output(path, { stdout, stderr })
+        output === undefined ? undefined : ({ stdout, stderr, report }) => output(path, { stdout, stderr, report })
       ))
     )
   }

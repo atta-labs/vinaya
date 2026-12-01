@@ -18,6 +18,9 @@
  * launched task holding no lock yet whose run record
  * (`tasks-execution/<task>/control/run/<runId>.json`) names a running process.
  *
+ * The plan drafts folder (`plan-drafts`, directly under the runtime directory) is exempt whole: a plan tool on the host
+ * stores drafts and review states there while tests run, and those files and their staging files are not a test's.
+ *
  * Liveness is read twice: once when this module loads, before any test writes,
  * and again at the check; a task live at either is exempt. A loop that is live
  * when this process starts and ends before the check (its lock removed, or left
@@ -139,6 +142,34 @@ export function isLogCacheReaderIndex(rel: string): boolean {
   return rel === join('logs-cache', 'cache.sqlite-shm')
 }
 
+/**
+ * Whether `rel` is a local copy's delivery state, its folder or a file in it (`logs/<repository>/.otlp-delivery/…`): the receipts and
+ * staged lines a sender writes as it delivers the repository's whole local copy. Any process on the host with an
+ * OpenTelemetry address resolved delivers that copy, another loop's driver included, so its time says nothing about
+ * this run's tests. A test's own records still land in local-copy segments, which stay judged.
+ */
+export function isLocalCopyDeliveryState(rel: string): boolean {
+  const parts = rel.split(sep)
+  return parts.length >= 3 && parts[0] === 'logs' && parts[1] !== '' && parts[2] === '.otlp-delivery'
+}
+
+/**
+ * The folder, directly under the runtime directory, where the plan tools store a plan draft and its review state,
+ * one folder per tranche. A literal, not an import, as the stream names above are; the guard's test holds it equal to
+ * the run paths module's name for it.
+ */
+export const PLAN_DRAFTS_DIRNAME = 'plan-drafts'
+
+/**
+ * Whether `rel` is the plan drafts folder, or a folder or file beneath it. A plan tool working on the host stores drafts
+ * there (each through a staging file renamed into place) while any test run is in progress, so its time says nothing
+ * about this run's tests. The folder is matched as a whole first path segment: a sibling whose name only starts the
+ * same way is judged like any path.
+ */
+export function isPlanDraftsPath(rel: string): boolean {
+  return rel.split(sep)[0] === PLAN_DRAFTS_DIRNAME
+}
+
 export function exemptPrefixes(env: NodeJS.ProcessEnv): string[] {
   const task = env.VINAYA_TASK
   const controllerCache = join('tasks-execution', 'unscoped', 'output', 'test-run-cache.json')
@@ -256,13 +287,17 @@ export function touchedSince(
       // only when it was created during this run; a changed file inside it is
       // flagged on its own path by the walk.
       if (st.isDirectory()) {
-        if (st.birthtimeMs >= sinceMs) touched.push(rel)
+        if (st.birthtimeMs >= sinceMs && !isLocalCopyDeliveryState(rel) && !isPlanDraftsPath(rel)) touched.push(rel)
         walk(full)
       } else if (st.isFile() && isSanctionedAppend(rel)) {
         // Only a regular file: the append refuses anything else, so a symlink there is judged like any path.
         sanctionedFolders.add(rel.split(sep)[1] as string)
       } else if (st.isFile() && isLogCacheReaderIndex(rel)) {
         // A reader's index, not a write: see `isLogCacheReaderIndex`.
+      } else if (st.isFile() && isLocalCopyDeliveryState(rel)) {
+        // Any delivering process's state, not this run's: see `isLocalCopyDeliveryState`.
+      } else if (st.isFile() && isPlanDraftsPath(rel)) {
+        // A stored draft, review state or staging file, not this run's: see `isPlanDraftsPath`.
       } else if (st.mtimeMs >= sinceMs || st.ctimeMs >= sinceMs) touched.push(rel)
     }
   }

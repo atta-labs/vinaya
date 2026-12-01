@@ -1,9 +1,26 @@
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { startActor, waitForFile } from './fixtures/spawn-actor'
 import {
+  type AcquireResult,
   acquireOwnership,
+  acquireTaskLock,
+  defaultControlStoreDeps,
+  readLiveProcessStart,
+  TaskLockTimeoutError,
+  mkdirNoSymlinks,
   appendTransition,
   attemptEpochClaim,
   consumeResolutionOnce,
@@ -883,5 +900,282 @@ describe('listStartedEffectKeys / markEffectUncertain (#556, O3)', () => {
 
     expect(markEffectUncertain(deps, 556, epoch, 'already-verified')).toBeNull()
     expect(markEffectUncertain(deps, 556, epoch, 'never-written')).toBeNull()
+  })
+})
+
+describe('directory syncs — a published record name and a created store directory reach disk', () => {
+  // The fs wrapper that records directory syncs is process-wide, so the probe
+  // runs in a child process and this suite only reads its report.
+  const child = Bun.spawnSync(['bun', join(import.meta.dir, 'directory-sync-probe.ts')], {
+    stdout: 'pipe',
+    stderr: 'pipe'
+  })
+  const line = child.stdout
+    .toString()
+    .split('\n')
+    .find((l) => l.startsWith('REPORT:'))
+  const report = (line ? JSON.parse(line.slice('REPORT:'.length)) : {}) as {
+    root: string
+    claimSynced: string[]
+    runSynced: string[]
+    createdSynced: string[]
+    existingSynced: string[]
+    outsideSynced: string[]
+    outsideCreated: boolean
+    runError: string | null
+    runStatus: string
+    runFiles: string[]
+    claimError: string | null
+    ownershipFiles: string[]
+  }
+
+  it('the probe ran to its report', () => {
+    expect(line === undefined ? child.stderr.toString() : '').toBe('')
+  })
+
+  it('an ownership claim syncs the directory it links into, and a run record the directory it renames into', () => {
+    expect(report.claimSynced).toContain(join(report.root, '551', 'control', 'ownership'))
+    expect(report.runSynced).toContain(join(report.root, '551', 'control', 'run'))
+  })
+
+  it('a directory created inside the root has its parent synced', () => {
+    expect(report.createdSynced).toEqual([report.root, join(report.root, 'a')])
+  })
+
+  it('an existing directory and a directory outside the root are not synced', () => {
+    expect(report.existingSynced).toEqual([])
+    expect(report.outsideCreated).toBe(true)
+    expect(report.outsideSynced).toEqual([])
+  })
+
+  it('a failed directory sync throws from the write and the published record stays in place', () => {
+    expect(report.runError).toBe('injected directory sync failure')
+    expect(report.runStatus).toBe('ok')
+    expect(report.runFiles).toEqual(['run-a.json'])
+    expect(report.claimError).toBe('injected directory sync failure')
+    expect(report.ownershipFiles).toEqual(['epoch-000001.json', 'epoch-000002.json'])
+  })
+})
+
+// The task's lock, exercised by real separate processes: one process cannot
+// play two actors inside one locked call without waiting on its own lock.
+describe('the task lock', () => {
+  // The older owner's verified write is paused between its ownership check
+  // and its write while a newer owner claims the task and marks every
+  // started effect uncertain. Under the lock the claim waits for the
+  // verified write, so the mark finds the effect verified and leaves it.
+  it('an effect recorded as verified while a newer owner marks started effects uncertain stays verified', async () => {
+    const task = 701
+    const real = defaultControlStoreDeps(() => dir)
+    const first = acquireOwnership(real, task, 'old-owner')
+    if (!first.acquired) throw new Error('the first claim must win')
+
+    const verifier = startActor('write-paused', dir, task, String(first.epoch), 'verified')
+    await waitForFile(join(dir, `${task}-paused`), verifier)
+    const canceller = startActor('claim-and-mark', dir, task, 'canceller')
+    const [cancelled] = (await canceller.done) as [{ claim: AcquireResult; marked: string[] }]
+    writeFileSync(join(dir, `${task}-go`), '')
+    const [written] = (await verifier.done) as [{ paused: boolean; wrote: boolean }]
+
+    expect(written.paused).toBe(true)
+    expect(cancelled.claim.acquired).toBe(true)
+    const read = readEffectResult(real, task, 'v-0')
+    const onDisk = read.status === 'ok' ? read.value.status : read.status
+    if (written.wrote) {
+      expect(onDisk).toBe('verified')
+      expect(cancelled.marked).toEqual([])
+    } else {
+      expect(onDisk).toBe('uncertain')
+      expect(cancelled.marked).toEqual(['v-0'])
+    }
+  }, 30_000)
+
+  it('a lock left by a process that no longer runs is taken over by exactly one of two waiters, and both then hold it in turn', async () => {
+    const task = 711
+    const dying = startActor('die-holding', dir, task)
+    const [died] = (await dying.done) as [{ pid: number }]
+    expect(existsSync(join(dir, String(task), 'control', 'task.lock'))).toBe(true)
+
+    const takers = [startActor('take', dir, task), startActor('take', dir, task)]
+    const results = (await Promise.all(takers.map((t) => t.done))).map(
+      ([line]) => line as { tookOverFrom: number | null; overlap: boolean }
+    )
+
+    expect(results.filter((r) => r.tookOverFrom === died.pid)).toHaveLength(1)
+    expect(results.filter((r) => r.tookOverFrom === null)).toHaveLength(1)
+    expect(results.every((r) => !r.overlap)).toBe(true)
+    expect(existsSync(join(dir, String(task), 'control', 'task.lock'))).toBe(false)
+  }, 30_000)
+
+  it('a lock a live process holds past the bound makes the waiting call throw the named error with nothing written', async () => {
+    const task = 721
+    const real = defaultControlStoreDeps(() => dir)
+    const first = acquireOwnership(real, task, 'run-a')
+    if (!first.acquired) throw new Error('the first claim must win')
+
+    const holder = startActor('hold', dir, task)
+    try {
+      expect(await holder.next()).toEqual({ held: true })
+
+      const write = () =>
+        writeRun(real, task, first.epoch, { runId: 'run-a', pid: 1, host: 'h', startedAt: clock.toISOString() })
+      expect(write).toThrow(TaskLockTimeoutError)
+      expect(readRun(real, task, 'run-a')).toEqual({ status: 'absent' })
+      expect(readCurrentOwnership(real, task).epoch).toBe(first.epoch)
+    } finally {
+      holder.child.kill('SIGKILL')
+      await holder.done
+    }
+  }, 30_000)
+
+  it('is released after a refused write, so the next call takes it at once', () => {
+    const first = acquireOwnership(deps, 731, 'run-a')
+    acquireOwnership(deps, 731, 'run-b')
+    const stale = first.acquired ? first.epoch : -1
+    expect(() =>
+      writeRun(deps, 731, stale, { runId: 'run-a', pid: 1, host: 'h', startedAt: clock.toISOString() })
+    ).toThrow(StaleEpochWriteError)
+    expect(existsSync(join(dir, '731', 'control', 'task.lock'))).toBe(false)
+    expect(acquireOwnership(deps, 731, 'run-c').acquired).toBe(true)
+  })
+})
+
+// A holder whose pid the system gave to another process. The lock file names
+// a pid that is surely live (this test's parent), and the process-start reader
+// passed to `acquireTaskLock` stands in for the live one and counts its calls.
+describe('the task lock, when its holder pid now belongs to another process', () => {
+  const livePid = process.ppid
+
+  function lockPathOf(task: number): string {
+    return join(dir, String(task), 'control', 'task.lock')
+  }
+
+  function writeLock(task: number, holder: Record<string, unknown>): string {
+    const path = lockPathOf(task)
+    mkdirSync(join(dir, String(task), 'control'), { recursive: true, mode: 0o700 })
+    const raw = JSON.stringify({
+      pid: livePid,
+      host: hostname(),
+      token: `t-${task}`,
+      acquiredAt: clock.toISOString(),
+      ...holder
+    })
+    writeFileSync(path, raw)
+    return raw
+  }
+
+  function countingReader(start: string | null): { read: (pid: number) => string | null; calls: number[] } {
+    const calls: number[] = []
+    return {
+      calls,
+      read: (pid) => {
+        calls.push(pid)
+        return start
+      }
+    }
+  }
+
+  it('a lock naming a live pid with another recorded start is taken over, reading that start once', () => {
+    writeLock(741, { processStart: 'ticks:100' })
+    const reader = countingReader('ticks:200')
+    const hold = acquireTaskLock(deps, 741, { waitMs: 50, readProcessStart: reader.read })
+    expect(hold.tookOverFrom?.token).toBe('t-741')
+    expect(reader.calls).toEqual([livePid])
+    hold.release()
+    expect(existsSync(lockPathOf(741))).toBe(false)
+  })
+
+  it('a lock naming a live pid with the matching start is never removed: the call throws after the wait, reading the start once', () => {
+    const raw = writeLock(742, { processStart: 'ticks:100' })
+    const reader = countingReader('ticks:100')
+    expect(() => acquireTaskLock(deps, 742, { waitMs: 50, readProcessStart: reader.read })).toThrow(
+      TaskLockTimeoutError
+    )
+    expect(reader.calls).toEqual([livePid])
+    expect(readFileSync(lockPathOf(742), 'utf8')).toBe(raw)
+  })
+
+  it('a holder with no recorded start and a live pid counts as live, and its start is never read', () => {
+    const raw = writeLock(743, {})
+    const reader = countingReader('ticks:200')
+    expect(() => acquireTaskLock(deps, 743, { waitMs: 50, readProcessStart: reader.read })).toThrow(
+      TaskLockTimeoutError
+    )
+    expect(reader.calls).toEqual([])
+    expect(readFileSync(lockPathOf(743), 'utf8')).toBe(raw)
+  })
+
+  it('a holder whose recorded start was unreadable counts as live', () => {
+    const raw = writeLock(744, { processStart: null })
+    const reader = countingReader('ticks:200')
+    expect(() => acquireTaskLock(deps, 744, { waitMs: 50, readProcessStart: reader.read })).toThrow(
+      TaskLockTimeoutError
+    )
+    expect(readFileSync(lockPathOf(744), 'utf8')).toBe(raw)
+  })
+
+  it('a start that cannot be read now means the holder counts as live, read once for the whole wait', () => {
+    const raw = writeLock(745, { processStart: 'ticks:100' })
+    const reader = countingReader(null)
+    expect(() => acquireTaskLock(deps, 745, { waitMs: 50, readProcessStart: reader.read })).toThrow(
+      TaskLockTimeoutError
+    )
+    expect(reader.calls).toEqual([livePid])
+    expect(readFileSync(lockPathOf(745), 'utf8')).toBe(raw)
+  })
+
+  it('a start read another way than the recorded one is never compared: the holder counts as live', () => {
+    const raw = writeLock(746, { processStart: 'ticks:100' })
+    const reader = countingReader('lstart:Mon Nov 30 10:00:00 2026')
+    expect(() => acquireTaskLock(deps, 746, { waitMs: 50, readProcessStart: reader.read })).toThrow(
+      TaskLockTimeoutError
+    )
+    expect(readFileSync(lockPathOf(746), 'utf8')).toBe(raw)
+  })
+
+  it('a holder on another host counts as live, and its start is never read', () => {
+    const raw = writeLock(747, { host: 'another-host', processStart: 'ticks:100' })
+    const reader = countingReader('ticks:200')
+    expect(() => acquireTaskLock(deps, 747, { waitMs: 50, readProcessStart: reader.read })).toThrow(
+      TaskLockTimeoutError
+    )
+    expect(reader.calls).toEqual([])
+    expect(readFileSync(lockPathOf(747), 'utf8')).toBe(raw)
+  })
+
+  it('the timeout message names the lock file and how to recover by hand', () => {
+    writeLock(748, { processStart: 'ticks:100' })
+    let thrown: unknown
+    try {
+      acquireTaskLock(deps, 748, { waitMs: 20, readProcessStart: () => 'ticks:100' })
+    } catch (err) {
+      thrown = err
+    }
+    expect(thrown).toBeInstanceOf(TaskLockTimeoutError)
+    const message = (thrown as Error).message
+    expect(message).toContain(lockPathOf(748))
+    expect(message).toContain(
+      `confirm that process ${livePid} on ${hostname()} is not a Vinaya process of task 748, then remove ${lockPathOf(748)}`
+    )
+    expect((thrown as TaskLockTimeoutError).lockPath).toBe(lockPathOf(748))
+  })
+})
+
+// The live reader against real processes. Where `/proc` exists the start must
+// be read; elsewhere `ps` may be refused by a sandbox, so a start is checked
+// for its form only when one was read.
+describe('readLiveProcessStart', () => {
+  it('reads one fixed start for a running process, and nothing for a pid no process has', () => {
+    const first = readLiveProcessStart(process.pid)
+    const second = readLiveProcessStart(process.pid)
+    expect(second).toBe(first)
+    if (existsSync('/proc/self/stat')) expect(first).toMatch(/^ticks:\d+$/)
+    else if (first !== null) expect(first).toMatch(/^lstart:\S/)
+
+    const gone = Bun.spawnSync(['true'])
+    expect(gone.exitCode).toBe(0)
+    expect(readLiveProcessStart(gone.pid)).toBeNull()
+    expect(readLiveProcessStart(0)).toBeNull()
+    expect(readLiveProcessStart(-1)).toBeNull()
   })
 })

@@ -9,9 +9,14 @@
  * way to read.
  */
 
+import { resolve } from 'node:path'
 import { defineWorkersConfig } from '@cloudflare/vitest-pool-workers/config'
 
 export default defineWorkersConfig({
+  // The harness reaches the Log SDK by its package name; the Worker reads only its stored-event contract
+  // (`src/log-sdk-contract.ts`), so the name resolves there, as in the Worker's bundle. The pattern is anchored at
+  // both ends: a plain string alias would also rewrite the package's `/contract` entry, which that file reads.
+  resolve: { alias: [{ find: /^@attalabs\/vinaya-log-sdk$/, replacement: resolve('src/log-sdk-contract.ts') }] },
   test: {
     include: ['src/**/*.test.ts'],
     poolOptions: {

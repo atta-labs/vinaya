@@ -4,7 +4,7 @@
  * file keeps its own temporary-directory list and its own cleanup hook.
  */
 
-import { programCommandLine } from '../../../tools/programs.js'
+import { programCommandLine } from '@harness/workflow/tools/programs.js'
 import { expect, it } from 'bun:test'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import type { SpawnSyncOptionsWithStringEncoding, SpawnSyncReturns } from 'node:child_process'
@@ -12,12 +12,14 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readdirSync } from 'node:fs'
+import { processLocalCopyPlace } from '@harness/kernel/log/log-sink.js'
+import { ATTRIBUTE_NAMES, type OtelRecord, readOtlpDocument, SPAN_NAMES, traceIdFor } from '@attalabs/vinaya-log-sdk'
 import {
   openOutputTee,
   timeoutWarningLeadMs,
   getProcessSnapshot,
   matchesCapturedIdentity
-} from '../../../loops/dev-review/dispatch/dispatch.js'
+} from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
 
 export const CLI_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', '..', '..', 'apps', 'cli')
 export const INDEX = join(CLI_ROOT, 'src', 'index.ts')
@@ -99,7 +101,7 @@ export function collectLaunchedChildren(dir: string): LaunchedChild[] {
  * `pid > 0` first (`spawnSync`'s own `0` "never spawned" sentinel would
  * otherwise make `-pid` target THIS process's own group).
  *
- * Round 2 security review, MEDIUM (Issue #670) — never signals a pid whose
+ * It never signals a pid whose
  * recorded identity no longer matches a FRESH re-read of that same pid: this
  * host is demonstrably shared with other real processes in one pid
  * namespace, and a fake vendor that already exited earlier in its own test
@@ -133,7 +135,7 @@ export function killLaunchedChild(child: LaunchedChild): void {
 export type CliResult = { status: number; stdout: string; stderr: string }
 
 /**
- * Round 2 review, MAJOR (Issue #660, O3) — this process's OWN environment,
+ * This process's OWN environment,
  * when it is itself a dispatched Developer/Reviewer session, carries
  * `VINAYA_RUNTIME_DIR` (checked before `$HOME` by `resolveRuntimeDirUncached`).
  * Spreading `...process.env` into a fixture's real subprocess hands it THIS
@@ -303,12 +305,178 @@ export function outboxLines(home: string, issue: number | 'none'): unknown[] {
   // `~/.vinaya/outbox/` these fixtures resolve to `unresolved` (no git
   // origin in the scratch `cwd`).
   const p = join(home, '.vinaya', 'runtime', 'unresolved', 'logs', 'unresolved', `${issue}.ndjson`)
+  // No earlier-format event is written for an agent turn, so a run may leave no file at all.
+  if (!existsSync(p)) return []
   return readFileSync(p, 'utf8')
     .trim()
     .split('\n')
     .filter(Boolean)
     .map((l) => JSON.parse(l))
     .filter((e) => !(e.kind === 'operation' && e.operation === 'cli_command'))
+}
+
+/** One agent turn as the run's local copy holds it: the `invoke_agent` span, its usage, and the steps under it. */
+export type RecordedAgentTurn = {
+  seat: string
+  requestModel?: string
+  responseModel?: string
+  outcome?: string
+  errorType?: string
+  attempt?: number
+  resetAt?: string
+  round?: number
+  workRef?: string
+  /** The effort the agent was launched with, as the span records it. */
+  effort?: string
+  /** The resource the span's record carries: what ran the run. */
+  resource: Record<string, unknown>
+  usage: {
+    input?: number
+    output?: number
+    cacheRead?: number
+    unknownReason?: string
+    cost?: number
+    costKind?: string
+    costUnknownReason?: string
+  }
+  steps: { tool: string; errorType?: string }[]
+}
+
+const asNumber = (value: unknown): number | undefined => (typeof value === 'number' ? value : undefined)
+const asText = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined)
+
+/**
+ * The agent turns a run wrote to its local copy under `logFolder` (the Log folder, searched whole), each as one span
+ * with its usage and the steps nested under it, in the order the turns started. `runId` limits them to one run.
+ */
+export function agentTurnsOf(logFolder: string, runId?: string): RecordedAgentTurn[] {
+  const records: OtelRecord[] = []
+  const walk = (dir: string): void => {
+    if (!existsSync(dir)) return
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name)
+      if (entry.isDirectory()) walk(path)
+      else if (entry.name.endsWith('.traces.jsonl')) {
+        for (const line of readFileSync(path, 'utf8').split('\n')) {
+          if (line.trim() === '') continue
+          records.push(...(readOtlpDocument(JSON.parse(line), path) ?? []))
+        }
+      }
+    }
+  }
+  walk(logFolder)
+  const wanted = runId === undefined ? undefined : traceIdFor(runId)
+  const spans = records.filter(
+    (record) => record.kind === 'span' && (wanted === undefined || record.traceId === wanted)
+  )
+  const agents = spans
+    .filter((record) => record.name === SPAN_NAMES.agent || record.name.startsWith(`${SPAN_NAMES.agent} `))
+    .sort((a, b) => (BigInt(a.startTime ?? '0') < BigInt(b.startTime ?? '0') ? -1 : 1))
+  return agents.map((agent) => {
+    const a = agent.attributes
+    const turn: RecordedAgentTurn = {
+      seat: asText(a[ATTRIBUTE_NAMES.agentName]) ?? '',
+      resource: agent.resource as Record<string, unknown>,
+      usage: {},
+      steps: spans
+        .filter((span) => span.parentSpanId === agent.spanId && span.name.startsWith(`${SPAN_NAMES.step} `))
+        .map((span) => ({
+          tool: asText(span.attributes[ATTRIBUTE_NAMES.toolName]) ?? '',
+          ...(asText(span.attributes[ATTRIBUTE_NAMES.errorType]) === undefined
+            ? {}
+            : { errorType: asText(span.attributes[ATTRIBUTE_NAMES.errorType]) as string })
+        }))
+    }
+    const set = <K extends keyof RecordedAgentTurn>(key: K, value: RecordedAgentTurn[K] | undefined): void => {
+      if (value !== undefined) turn[key] = value
+    }
+    set('requestModel', asText(a[ATTRIBUTE_NAMES.requestModel]))
+    set('responseModel', asText(a[ATTRIBUTE_NAMES.responseModel]))
+    set('outcome', asText(a[ATTRIBUTE_NAMES.agentOutcome]))
+    set('errorType', asText(a[ATTRIBUTE_NAMES.errorType]))
+    set('attempt', asNumber(a[ATTRIBUTE_NAMES.attempt]))
+    set('resetAt', asText(a[ATTRIBUTE_NAMES.agentResetAt]))
+    set('round', asNumber(a[ATTRIBUTE_NAMES.roundNumber]))
+    set('workRef', asText(a[ATTRIBUTE_NAMES.workRef]))
+    set('effort', asText(a[ATTRIBUTE_NAMES.agentEffort]))
+    const input = asNumber(a[ATTRIBUTE_NAMES.usageInputTokens])
+    const output = asNumber(a[ATTRIBUTE_NAMES.usageOutputTokens])
+    const cacheRead = asNumber(a[ATTRIBUTE_NAMES.usageCacheReadInputTokens])
+    const unknownReason = asText(a[ATTRIBUTE_NAMES.usageUnknownReason])
+    if (input !== undefined) turn.usage.input = input
+    if (output !== undefined) turn.usage.output = output
+    if (cacheRead !== undefined) turn.usage.cacheRead = cacheRead
+    if (unknownReason !== undefined) turn.usage.unknownReason = unknownReason
+    const cost = asNumber(a[ATTRIBUTE_NAMES.usageCost])
+    const costKind = asText(a[ATTRIBUTE_NAMES.usageCostKind])
+    const costUnknownReason = asText(a[ATTRIBUTE_NAMES.usageCostUnknownReason])
+    if (cost !== undefined) turn.usage.cost = cost
+    if (costKind !== undefined) turn.usage.costKind = costKind
+    if (costUnknownReason !== undefined) turn.usage.costUnknownReason = costUnknownReason
+    return turn
+  })
+}
+
+/** The Log folder this test process's own run recorder writes its local copy under, from the process's private runtime directory. */
+export function processLocalCopyFolder(): string {
+  const place = processLocalCopyPlace(undefined)
+  if (place === undefined) throw new Error('the test process records no local copy')
+  return place.folder
+}
+
+/** One command record of a run's local copy: the command, its target and its result. */
+export type RecordedCommand = { action: string; target: string | null; result: string }
+
+/** The `command.completed` records a run wrote to its local copy under `logFolder` (the Log folder, searched whole). */
+export function commandRecordsOf(logFolder: string): RecordedCommand[] {
+  const out: RecordedCommand[] = []
+  const text = (list: Array<{ key: string; value: { stringValue?: string } }>, key: string): string | null =>
+    list.find((a) => a.key === key)?.value.stringValue ?? null
+  const walk = (dir: string): void => {
+    if (!existsSync(dir)) return
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name)
+      if (entry.isDirectory()) walk(path)
+      else if (entry.name.endsWith('.logs.jsonl')) {
+        for (const line of readFileSync(path, 'utf8').split('\n')) {
+          if (line.trim() === '') continue
+          for (const group of JSON.parse(line).resourceLogs ?? [])
+            for (const scope of group.scopeLogs ?? [])
+              for (const record of scope.logRecords ?? [])
+                if (record.eventName === 'vinaya.command.completed')
+                  out.push({
+                    action: text(record.attributes, 'vinaya.outside.action') ?? '',
+                    target: text(record.attributes, 'vinaya.outside.target'),
+                    result: text(record.attributes, 'vinaya.result') ?? ''
+                  })
+        }
+      }
+    }
+  }
+  walk(logFolder)
+  return out
+}
+
+/** Every earlier-format `operation` or `effect` line (`*.ndjson`) under `root`, searched whole: the harness writes none for what the Log now records. */
+export function earlierOperationLinesOf(root: string): string[] {
+  const out: string[] = []
+  const walk = (dir: string): void => {
+    if (!existsSync(dir)) return
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name)
+      if (entry.isDirectory()) walk(path)
+      else if (entry.name.endsWith('.ndjson'))
+        for (const line of readFileSync(path, 'utf8').split('\n'))
+          if (/"kind":\s*"(operation|effect)"/.test(line)) out.push(line)
+    }
+  }
+  walk(root)
+  return out
+}
+
+/** The Log folder a fixture home's unattended dispatch writes its local copy under (its runtime directory's `logs`). */
+export function localCopyFolderOf(home: string): string {
+  return join(home, '.vinaya', 'runtime', 'unresolved', 'logs')
 }
 
 export const PROMPT_FILE_CONTENT = 'do the thing'

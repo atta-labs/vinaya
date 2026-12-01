@@ -109,7 +109,7 @@ The `VINAYA:EVIDENCE` block is populated by `vinaya-pr-report --write <body-file
 **After open, regenerating `VINAYA:EVIDENCE` is the driver's job.** Under the review loop the driver runs the same engine `vinaya-pr-report --push` calls, in-process, once your head's independent prerequisites (mergeability) pass and before it waits on CI, because the Evidence-dependent `evidence-fresh` check cannot turn green until that block names your head — every round, retried within a bound and paused as infrastructure when it never reaches the pull request — and posts the round marker comment in your place. `refresh_evidence` is the tool for a regeneration you need mid-turn. Working manually, `vinaya-pr-report --push <n>` regenerates it on the open PR; its `--body-file <path>` mode also splices a section outside the two generated blocks — a Decisions bullet, most often — that only ever existed in a local draft.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/v2/v2-actions.ts contains:const evidence = await writeEvidenceFor(fns, pr, head) -->
-**Under the review-locally, push-once flow (version 2) only: no tests and no `refresh_evidence` in your turn.** In that flow the ready push runs the selected tests on the approved commit, and the driver writes the Evidence block once the pull request opens. Your turn runs the local checks (`run_checks`) and publishes; it runs no test suite and never calls `refresh_evidence`. Every other flow, and manual work, is unchanged: you run the tests and keep the Evidence block fresh as described above.
+**Under the review-locally, push-once flow (version 2) only: no full test suite and no `refresh_evidence` in your turn, apart from the focused runs `Verification before reporting done` allows.** In that flow the ready push runs the selected tests on the approved commit, and the driver writes the Evidence block once the pull request opens. Your turn runs the local checks (`run_checks`) and publishes; it runs no test suite beyond those focused runs and never calls `refresh_evidence`. Another exception: a round test the handoff names as failing is reproduced the way the handoff says before you publish. Every other flow, and manual work, is unchanged: you run the tests and keep the Evidence block fresh as described above.
 
 ---
 
@@ -300,6 +300,8 @@ Before you say you are done or open a PR under the review loop:
 
 Working manually, with no driver, run the same static gates yourself before opening: `bun run typecheck`, `bun run format-and-lint`, the repository's production build, and `bun run verify-docs --pr`. The pre-push hook runs the affected suite once on the push.
 
+In the review-locally, push-once flow (version 2) only, you may run focused tests, and each set of inputs gets one run. While you fix a single failing case, run its file filtered by the case's name with `-t "<the case's name>"`. Whenever you run a file, save the whole output once to a file under `$TMPDIR` and read slices of that saved file; running the file again on unchanged inputs only to see another part of its output is a wasted run. Choose per set of inputs: either the filtered run while you are still fixing that case, or the whole file once on your final inputs, never the filtered run when you want the whole-file run on the same inputs. The reproduction a failing-round-test handoff asks for, `--rerun-each=20` on the whole file, is the exception: run it exactly as the handoff gives it, unfiltered.
+
 ---
 
 ## Verification — the phase between review and merge
@@ -335,7 +337,7 @@ A failed `[agent]` command makes the PR unmergeable (`vinaya-pr-report`'s own ex
 
 ### The `[principal]` half — not yours
 
-The Principal executes the auth-gated, key-dependent and visual items in a browser and ticks those boxes. Never tick one because the `[agent]` items passed: they prove different properties. Never re-tag a `[principal]` item as `[agent]` to complete your half — that asymmetry is the whole point of the split, and erasing it is the failure this phase exists to prevent.
+The Principal executes the auth-gated, key-dependent and visual items in a browser and ticks those boxes. A `[principal]` item whose text begins `After merge:` checks something only possible once the change is merged: copy it into the report unchanged, never drop or rewrite the mark; it is counted, never graded. Never tick one because the `[agent]` items passed: they prove different properties. Never re-tag a `[principal]` item as `[agent]` to complete your half — that asymmetry is the whole point of the split, and erasing it is the failure this phase exists to prevent.
 
 ### What this phase does not do
 
@@ -349,7 +351,7 @@ The merge waits on three conditions, which `review-gate` and `evidence-fresh` ch
 
 1. **Reviewer approved.** The PR carries an approving verdict — from a human, an installed review-bot GitHub App, or another agent.
 2. **`[agent]` evidence fresh.** The `VINAYA:EVIDENCE` block's third group (the §9 fenced command list, run by `vinaya-pr-report`) matches a fresh recompute at the PR head.
-3. **Principal confirmation.** The PR body's Test Plan section has no unchecked `- [ ] **[principal]**` lines.
+3. **Principal confirmation.** The PR body's Test Plan section has no unchecked `- [ ] **[principal]**` lines due before merge. An item whose text begins `After merge:` is due after merge: copy it unchanged, and it does not hold the merge.
 
 Before any merge-adjacent action (commenting "MERGE", helping the Principal merge, or pushing a "fix CI" commit after review), read the three: under the review loop through `read_pull_request`; working manually through `gh pr view <n> --json reviews,statusCheckRollup,body`. If any is missing, say exactly which — your turn result under the loop, a PR comment working manually — and stop. The Principal decides what to do next.
 

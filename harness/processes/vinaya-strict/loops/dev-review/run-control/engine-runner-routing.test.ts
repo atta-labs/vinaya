@@ -9,7 +9,7 @@ import {
   readEffect,
   readResolution,
   writeEffect
-} from '../../../../../kernel/connectors/checkpoint/control-store/index'
+} from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { cancelDevReviewLoop, taskFromPrBody } from '../standalone/dev-review-loop'
 import {
   escalationIdFor,
@@ -30,19 +30,19 @@ import {
 import { createTaskCancelHandler } from './cancel'
 import { readEscalationPacket } from './read'
 import { createTaskResumeHandler, resumeContinuation } from './resume'
-import { programInvocation } from '../../../tools/programs'
-import { claimResume, liveResumeDeps } from '../../../bin/run-lifecycle'
-import { parseResumeArgs, refuseAnotherRunnersPause } from '../../../bin/run-engine'
-import { runEngineScenario, type EngineScenarioRun } from '../../../tests/dev-review-engine-loop-adapter.js'
+import { programInvocation } from '@harness/workflow/tools/programs'
+import { claimResume, liveResumeDeps } from '@harness/workflow/bin/run-lifecycle'
+import { parseResumeArgs, refuseAnotherRunnersPause } from '@harness/workflow/bin/run-engine'
+import { runEngineScenario, type EngineScenarioRun } from '@harness/workflow/tests/dev-review-engine-loop-adapter.js'
 import {
   makeWorld,
-  outboxLines,
+  runRecords,
   runLoopInProcess,
   withWorldEnv,
   type LoopWorld,
   type RoleOutcome
-} from '../../../tests/standalone/lib/dev-review-loop-harness'
-import { stripVinayaEnv } from '../../../../../kernel/conformance/unit/process-fixture'
+} from '@harness/workflow/tests/standalone/lib/dev-review-loop-harness'
+import { stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 
 const roots: string[] = []
 const children: number[] = []
@@ -355,13 +355,16 @@ describe('task_escalation_read', () => {
     const world = await pausedWorld()
     const standalone = readEscalationPacket(world.runtimeDir, world.task)!
     expect(standalone.runIdentity).not.toBeNull()
-    expect(standalone.permittedNextActions.at(-1)).toBe(`Or run: vinaya-dev-review-loop --resume ${world.prNumber}`)
+    // The standalone pause holds the run's effort, so its continuation names it.
+    expect(standalone.permittedNextActions.at(-1)).toBe(
+      `Or run: vinaya-dev-review-loop --resume ${world.prNumber} --effort medium`
+    )
     recordTaskRunner(world.task, 'atta-engine', world.runtimeDir)
     const engine = readEscalationPacket(world.runtimeDir, world.task)!
     expect(engine.runIdentity).toEqual(standalone.runIdentity)
     expect(engine.inputVersions).toEqual(standalone.inputVersions)
     expect(engine.permittedNextActions.at(-1)).toBe(
-      `Or run: bun ${engineRunnerScriptPath()} --resume ${world.prNumber} --agent claude`
+      `Or run: bun ${engineRunnerScriptPath()} --resume ${world.prNumber} --agent claude --effort medium`
     )
   })
 })
@@ -409,7 +412,7 @@ describe('task_resume', () => {
         return { status: 'confirmed', pid: null }
       },
       now: () => new Date().toISOString(),
-      log: () => {}
+      record: () => {}
     })
     const result = await handler({ task: { issue: task } }, { caller: { id: 'operator-1' } })
     return { result, launched }
@@ -425,7 +428,7 @@ describe('task_resume', () => {
       expect(continuation!.command).toBe('bun')
       expect(continuation!.argv[0]).toBe(engineRunnerScriptPath())
       // The Engine's own `--resume` parser takes it: through the pull request, under the paused run's agent.
-      expect(parseResumeArgs(continuation!.argv.slice(1))).toEqual({ resume: pr, agent: 'codex' })
+      expect(parseResumeArgs(continuation!.argv.slice(1))).toEqual({ resume: pr, agent: 'codex', effort: 'medium' })
       checked = true
     })
     expect(checked).toBe(true)
@@ -544,7 +547,7 @@ describe('task_cancel', () => {
           })
         ),
       hostname,
-      log: () => {},
+      record: () => {},
       runner: readTaskRunner,
       ...(options.stopTimeoutMs === undefined ? {} : { engineStopTimeoutMs: options.stopTimeoutMs })
     })
@@ -568,7 +571,7 @@ describe('task_cancel', () => {
       result,
       resolution: readResolution(controlStore, world.task, escalationId),
       effect: readEffect(controlStore, world.task, 'in-flight-comment'),
-      cancelled: outboxLines(world).filter((l) => l.kind === 'dev_review_loop' && l.event === 'cancelled')
+      cancelled: runRecords(world).events.filter((e) => e.eventName === 'vinaya.run.cancelled')
     }
   }
 

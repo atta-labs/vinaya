@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,9 +9,9 @@ import {
   type EscalationInput,
   readResolution,
   writeEscalation
-} from '../../../../../kernel/connectors/checkpoint/control-store/index'
-import type { AgentVendor } from '../../../loops/dev-review/dispatch/dispatch.js'
-import type { CallerContext } from '../../../integration/server.js'
+} from '@harness/kernel/connectors/checkpoint/control-store/index'
+import type { AgentVendor } from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
+import type { CallerContext } from '@harness/workflow/integration/server.js'
 import {
   createTaskResumeHandler,
   defaultResumeLaunch,
@@ -19,16 +20,19 @@ import {
   type LaunchResult,
   type ResumeClaimStore,
   type ResumeRecord
-} from '../../../loops/dev-review/run-control/resume.js'
+} from '@harness/workflow/loops/dev-review/run-control/resume.js'
 import {
   isDriverPidAlive,
   readDriverLock,
   resolveEscalation,
   writePauseState
-} from '../../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
-import { writeTurnResultRecord } from '../../../loops/dev-review/standalone/dev-review-loop/turn-result.js'
-import { readEscalationPacket } from '../../../loops/dev-review/run-control/read.js'
-import { programFile } from '../../../tools/programs.js'
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
+import { writeTurnResultRecord } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/turn-result.js'
+import { readEscalationPacket } from '@harness/workflow/loops/dev-review/run-control/read.js'
+import { programFile } from '@harness/workflow/tools/programs.js'
+import { type CommandRecord, type RecordScope, writeCommand } from '@harness/kernel/log/outside-log'
+import { isolatedLocalCopy } from '@harness/workflow/integration/log/client/local-copy-fixture'
+import { runRecorder } from '@harness/kernel/log/run-recorder'
 
 /**
  * `task_resume` (task-operator-v1 4, O1) driven in-process with injected
@@ -186,6 +190,8 @@ function harness(
     resolveIssue?: (ref: unknown) => number | null
     isPidAlive?: (pid: number) => boolean
     now?: () => string
+    /** Replaces the capturing writer, so a test can write through the run's own handle. */
+    record?: (record: CommandRecord, scope: RecordScope) => void
   } = {}
 ) {
   const launches: Array<{ pr: number | null; agent: AgentVendor; issue: number; branch: string; model?: string }> = []
@@ -224,10 +230,13 @@ function harness(
         | Promise<LaunchResult>
     },
     now: overrides.now ?? (() => '2026-01-01T00:00:00.000Z'),
-    log: (e) => {
-      if (e.kind === 'operation')
-        events.push({ operation: e.operation, target: e.target ?? '', result: e.result, error_class: e.error_class })
-    }
+    record:
+      overrides.record ??
+      ((r, scope) => {
+        // The record names the task the handler acts on, as its scope, never as the process's environment.
+        expect(scope).toEqual({ task: ISSUE })
+        events.push({ operation: r.action, target: r.target ?? '', result: r.result, error_class: r.errorType ?? null })
+      })
   })
   return { handler, launches, map, events, prRulingReads }
 }
@@ -392,6 +401,67 @@ describe('task_resume handler', () => {
     expect(result.result.authenticatedBy).toBe('principal-1')
     expect(launches).toEqual([{ pr: PR, agent: 'claude', issue: ISSUE, branch: 'task/x/1' }])
     expect(events).toEqual([{ operation: 'task_resume', target: `task:${ISSUE}`, result: 'ok', error_class: null }])
+  })
+
+  it("writes one command.completed to the run's local copy, filed under the task, and no earlier-format operation event (O2, O4)", async () => {
+    writePause()
+    writeEscalationFixture()
+    const copy = isolatedLocalCopy()
+    try {
+      const { handler } = harness({ record: writeCommand })
+      const result = await handler({ task: { issue: ISSUE } }, CALLER)
+      expect(result.ok).toBe(true)
+      const written = copy.events().filter((e) => e.name.startsWith('vinaya.command.'))
+      expect(written.map((e) => e.name)).toEqual(['vinaya.command.completed'])
+      expect(written[0]?.attributes).toMatchObject({
+        'vinaya.outside.action': 'task_resume',
+        'vinaya.outside.target': `task:${ISSUE}`,
+        'vinaya.result': 'ok',
+        'vinaya.work.ref': String(ISSUE)
+      })
+      expect(copy.earlierFormatFiles()).toEqual([])
+    } finally {
+      copy.restore()
+    }
+  })
+
+  it("ends the person span another process asked, once, from the escalation's own run, with no earlier-format handoff event (O2, O4)", async () => {
+    writePause({ prNumber: null })
+    writeEscalationFixture({ pr: null })
+    const copy = isolatedLocalCopy()
+    try {
+      const asker = join(import.meta.dir, '../../../loops/dev-review/standalone/dev-review-loop/pause-resume.ts')
+      const outside = join(import.meta.dir, '../../../../../kernel/log/outside-log.ts')
+      const script = `import { personQuestionKey } from ${JSON.stringify(asker)}
+import { writePersonAsked } from ${JSON.stringify(outside)}
+writePersonAsked({ kind: 'authority', key: personQuestionKey(${JSON.stringify(`${ISSUE}-1-headsha1`)}), why: 'escalation', decision: 'ruling', howToAnswer: 'a first next action', startTime: new Date() }, { task: ${ISSUE}, runId: 'run-1' })
+process.exit(0)`
+      const asked = spawnSyncBudgeted(process.execPath, ['-e', script], {
+        env: {
+          ...stripVinayaEnv(),
+          HOME: process.env.HOME,
+          VINAYA_RUNTIME_DIR: process.env.VINAYA_RUNTIME_DIR,
+          VINAYA_REPO: process.env.VINAYA_REPO
+        },
+        encoding: 'utf8'
+      })
+      expect(asked.status).toBe(0)
+      const { handler } = harness({ issueRulings: ['Ruling: proceed as briefed.'], newestIssueRulingOrdinal: 1 })
+      const result = await handler({ task: { issue: ISSUE } }, CALLER)
+      expect(result.ok).toBe(true)
+      await runRecorder().drain()
+      expect(copy.events().filter((e) => e.name === 'vinaya.person.asked')).toHaveLength(1)
+      const spans = copy.spans().filter((s) => s.name.startsWith('vinaya.person '))
+      expect(spans).toHaveLength(1)
+      expect(spans[0]?.name).toBe('vinaya.person authority')
+      expect(spans[0]?.attributes).toMatchObject({
+        'vinaya.person.answer': 'resume',
+        'vinaya.person.answered_by': 'principal-1'
+      })
+      expect(copy.earlierFormatFiles()).toEqual([])
+    } finally {
+      copy.restore()
+    }
   })
 
   it('is idempotent per escalation — a duplicate call never launches a second worker', async () => {

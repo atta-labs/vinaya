@@ -1,5 +1,6 @@
 import { initialLoopState } from '../../tools/dev-review-policy/types'
 import { afterAll, expect } from 'bun:test'
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -8,11 +9,11 @@ import {
   defaultControlStoreDeps,
   readEffects,
   readExecutionRoundMirror
-} from '../../../../kernel/connectors/checkpoint/control-store/index'
+} from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { DEFAULT_REVIEW_POLICY } from '../../tools/task-contract/review-policy'
 
 import { createRunControl, type RunControl, type SpawnedProcessLike } from '@atta/executor-agent-spawn'
-import { createBroker, scopeTarget } from '../../../../kernel/tools/host/broker'
+import { createBroker, scopeTarget } from '@harness/kernel/tools/host/broker'
 import { vinayaBrokerPolicies } from '../../integration/policies/vinaya-policies'
 import { loopHistoryFromComments } from '../../loops/dev-review/standalone/dev-review-loop/journal-history'
 import { controlStoreRootFor } from '../../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
@@ -20,12 +21,9 @@ import type { DispatchTeeRecoveryDeps, ParsedLaunch } from '../../loops/dev-revi
 import {
   readEffectiveResumedState,
   readExecutionRound
-} from '../../../../../harness/kernel/loops/runtimes/atta-engine/checkpoint-round'
-import type {
-  ActionRegistry,
-  ProcessAction
-} from '../../../../../harness/kernel/loops/runtimes/atta-engine/run-process'
-import { loadProcess } from '../../../../../harness/kernel/dev-process-socket/loader/load-process'
+} from '@harness/kernel/loops/runtimes/atta-engine/checkpoint-round'
+import type { ActionRegistry, ProcessAction } from '@harness/kernel/loops/runtimes/atta-engine/run-process'
+import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import { V2_ACTION_BINDINGS } from '../../loops/dev-review/v2/v2-actions'
 import { checkpointPath, runDirectory, runEngine } from '../../bin/run-engine'
 import { runIdentityOfTask, type RecoveryDeps } from '../../bin/run-lifecycle'
@@ -182,7 +180,7 @@ const LAUNCH_DEPS: DispatchTeeRecoveryDeps = {
 const broker = createBroker(vinayaBrokerPolicies({ launchRecordDeps: LAUNCH_DEPS }))
 const developer = broker.authenticateWorkerInvocation(
   { VINAYA_ROLE: 'developer', VINAYA_TASK: String(TASK), VINAYA_RUN_ID: RUN_ID },
-  () => {}
+  { command: () => {}, action: () => {} }
 )
 
 /** The forge journal: one review-dispatch marker per round the reviewers were dispatched in. */
@@ -315,7 +313,7 @@ export async function leg(runner: RecoveryRunner, world: World, interrupt?: Inte
           },
           reconcile: () => (world.remote.has(sha) ? { outcome: 'confirmed', url: sha } : { outcome: 'absent' })
         },
-        () => {}
+        { command: () => {}, action: () => {} }
       )
     } catch (error) {
       if (!died) world.refusals.push(error instanceof Error ? error.message : String(error))
@@ -324,6 +322,8 @@ export async function leg(runner: RecoveryRunner, world: World, interrupt?: Inte
   }
   const lines: string[] = []
   const events: Array<Record<string, unknown>> = []
+  // The id every record of this leg carries: its agent turns are read back from the run's local copy by it.
+  const runId = `recovery-leg-${randomUUID()}`
   const result = await runEngine({
     args: { task: TASK, agent: world.agent, dryRun: false },
     process: loaded,
@@ -337,7 +337,8 @@ export async function leg(runner: RecoveryRunner, world: World, interrupt?: Inte
       log: (event) => {
         events.push(event as unknown as Record<string, unknown>)
       },
-      drain: async () => {}
+      drain: async () => {},
+      runId
     },
     startHost: async () => ({ close: async () => {} }),
     devToolsContext: {} as never,
@@ -360,7 +361,7 @@ export async function leg(runner: RecoveryRunner, world: World, interrupt?: Inte
       return stubAgent(output)
     }
   })
-  return { result, stopped, round: () => round, lines, events }
+  return { result, stopped, round: () => round, lines, events, runId }
 }
 
 export const threadOf = (generation = 1) => runIdentityOfTask(TASK, generation).threadId

@@ -44,15 +44,15 @@ import {
   isReviewerResume,
   confinedTurboEnv,
   getProcessSnapshot
-} from '../../../loops/dev-review/dispatch/dispatch.js'
+} from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
 import {
   agentConfigProtectedSubpaths,
   resolveOpenedAgentConfigPaths
-} from '../../../../../kernel/isolation/worker-boundary.js'
-import { surfaceOpenedAgentConfigPaths } from '../../../loops/dev-review/standalone/dev-review-loop.js'
-import { PROGRAMS, programCommandLine, programForBin } from '../../../tools/programs.js'
+} from '@harness/kernel/isolation/worker-boundary.js'
+import { surfaceOpenedAgentConfigPaths } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop.js'
+import { PROGRAMS, programCommandLine, programForBin } from '@harness/workflow/tools/programs.js'
 import { parse as parseYaml } from 'yaml'
-import { devToolsSocketRoot } from '../../../../../kernel/tools/dev-tools-registration.js'
+import { devToolsSocketRoot } from '@harness/kernel/tools/dev-tools-registration.js'
 import {
   CLI_ROOT,
   INDEX,
@@ -66,7 +66,8 @@ import {
   runScriptWithBudget as runFixtureScript,
   spawnBudgeted as spawnFixtureBudgeted,
   writeFakeBinary,
-  outboxLines,
+  agentTurnsOf,
+  localCopyFolderOf,
   PROMPT_FILE_CONTENT,
   readArgv,
   withoutTurnResultFlag
@@ -352,9 +353,11 @@ describe('dispatchRole — model selection (O1/O2/O4, #456)', () => {
     )
     expect(r.status).toBe(0)
 
-    const lines = outboxLines(home, 'none') as Array<Record<string, unknown>>
-    const dispatched = lines.find((l) => l.event === 'dispatched')
-    expect((dispatched as { model: string }).model).toBe('requested:claude-opus-5')
+    // The turn's span names the model asked for; no vendor receipt means no response model.
+    const turns = agentTurnsOf(localCopyFolderOf(home))
+    expect(turns).toHaveLength(1)
+    expect(turns[0]?.requestModel).toBe('claude-opus-5')
+    expect(turns[0]?.responseModel).toBeUndefined()
   })
 
   it('O2: outcome_received records the VENDOR-REPORTED model, not the requested one, when they differ', () => {
@@ -380,13 +383,11 @@ describe('dispatchRole — model selection (O1/O2/O4, #456)', () => {
     )
     expect(r.status).toBe(0)
 
-    const lines = outboxLines(home, 'none') as Array<Record<string, unknown>>
-    const dispatched = lines.find((l) => l.event === 'dispatched')
-    const outcome = lines.find((l) => l.event === 'outcome_received')
-    // Pre-completion, still just the request label — no receipt exists yet.
-    expect((dispatched as { model: string }).model).toBe('requested:claude-opus-5')
-    // Post-completion, the vendor's own bare, unprefixed receipt wins.
-    expect((outcome as { model: string }).model).toBe('claude-opus-6')
+    const turns = agentTurnsOf(localCopyFolderOf(home))
+    expect(turns).toHaveLength(1)
+    // The request model is what was asked; the response model is the vendor's own receipt.
+    expect(turns[0]?.requestModel).toBe('claude-opus-5')
+    expect(turns[0]?.responseModel).toBe('claude-opus-6')
   })
 
   it('O2: outcome_received falls back to the marked request label when the vendor emits no receipt', () => {
@@ -407,11 +408,11 @@ describe('dispatchRole — model selection (O1/O2/O4, #456)', () => {
     )
     expect(r.status).toBe(0)
 
-    const outcome = (outboxLines(home, 'none') as Array<Record<string, unknown>>).find(
-      (l) => l.event === 'outcome_received'
-    )
-    // Marked as a request, not presented as a confirmed observation.
-    expect((outcome as { model: string }).model).toBe('requested:claude-opus-5')
+    // With no vendor receipt, the turn names only the model asked for, never a response model.
+    const turns = agentTurnsOf(localCopyFolderOf(home))
+    expect(turns).toHaveLength(1)
+    expect(turns[0]?.requestModel).toBe('claude-opus-5')
+    expect(turns[0]?.responseModel).toBeUndefined()
   })
 
   for (const role of ['code-reviewer', 'security'] as const) {
@@ -446,10 +447,9 @@ describe('dispatchRole — model selection (O1/O2/O4, #456)', () => {
       expect(r.status).toBe(1)
       expect(existsSync(spawnedMarker)).toBe(false)
       expect(r.stderr).toContain(REVIEWER_RESUME_REFUSED_REASON)
-      const lines = outboxLines(home, 'none') as Array<Record<string, unknown>>
-      const dispatchLine = lines.find((l) => l.kind === 'dispatch')
-      expect(dispatchLine?.event).toBe('dispatch_failed')
-      expect((dispatchLine as { reason: string }).reason).toBe('refused')
+      const turns = agentTurnsOf(localCopyFolderOf(home))
+      expect(turns).toHaveLength(1)
+      expect(turns[0]?.errorType).toBe('refused')
     })
   }
 
@@ -493,12 +493,10 @@ describe('dispatchRole — model selection (O1/O2/O4, #456)', () => {
     expect(r.stderr).toContain('claude')
     expect(r.stderr).toContain('codex does not accept it')
 
-    const lines = outboxLines(home, 'none') as Array<Record<string, unknown>>
-    expect(lines).toHaveLength(3)
-    const dispatchLine = lines.find((l) => l.kind === 'dispatch')
-    expect(dispatchLine?.event).toBe('dispatch_failed')
-    expect((dispatchLine as { reason: string }).reason).toBe('refused')
-    expect((dispatchLine as { model: string }).model).toBe('requested:claude-opus-5')
+    const turns = agentTurnsOf(localCopyFolderOf(home))
+    expect(turns).toHaveLength(1)
+    expect(turns[0]?.errorType).toBe('refused')
+    expect(turns[0]?.requestModel).toBe('claude-opus-5')
   })
 
   it('a same-vendor model, and a vendor with no known naming convention (codex), are never refused for their shape', () => {
@@ -764,7 +762,7 @@ describe('dispatchRole — O1 (#543): background-execution deny rule', () => {
     const decision = (out: string): { permissionDecision: string; permissionDecisionReason: string } | null =>
       out === '' ? null : (JSON.parse(out).hookSpecificOutput as never)
 
-    // Every alternate spelling round 3 security review found live, none of
+    // Every alternate spelling of a force push or a hook skip, none of
     // which any fixed-prefix `Bash(git push --force*)`-style settings-file
     // pattern can express: a flag after the remote/branch, git's own
     // `+refspec` force syntax with no `--force`/`-f` flag at all, and a
@@ -795,10 +793,9 @@ describe('dispatchRole — O1 (#543): background-execution deny rule', () => {
     expect(decision(run('git push origin main; git push origin +feature:main'))?.permissionDecision).toBe('deny')
     expect(decision(run('git commit -am fix # --no-verify'))).toBeNull()
 
-    // Round 4 security review, HIGH, found live: a newline was never treated
-    // as a statement separator, so a forbidden git command on its own line,
-    // after an innocuous first line, ran as one un-split statement and
-    // matched neither subcommand's token scan.
+    // A newline is a statement separator: were it not, a forbidden git
+    // command on its own line, after an innocuous first line, would run as
+    // one un-split statement and match neither subcommand's token scan.
     expect(decision(run('echo build ok\ngit push origin --force'))?.permissionDecision).toBe('deny')
     expect(decision(run('echo build ok\ngit commit -am fix --no-verify'))?.permissionDecision).toBe('deny')
   })
@@ -2216,7 +2213,7 @@ describe('writeDispatchSettings — Issue #663, O1/O3: the permission policy is 
   }
 
   /**
-   * O1/O3 honesty (round 2 review, Security MEDIUM F2): when neither path can
+   * Honest reporting: when neither path can
    * carry the floor — no worker boundary (attended here, and non-Darwin) AND no
    * operator `~/.codex/auth.json` to re-home from (this fresh HOME has none, the
    * keychain-only edge `stageCodexPolicyHome` returns null for) — the lifecycle
@@ -2253,7 +2250,7 @@ describe('writeDispatchSettings — Issue #663, O1/O3: the permission policy is 
   })
 
   /**
-   * O1 (round 2 review, Reviewer MAJOR / Security HIGH F1): with no worker
+   * With no worker
    * boundary but an operator `~/.codex/auth.json` to re-home from, the floor
    * IS staged on this every-run path — the Codex child receives a run-scoped
    * `CODEX_HOME` whose `rules/` carries the machine-state deny floor, with the
@@ -2633,12 +2630,11 @@ describe('dispatchRole — Issue #625, O2: Documentation source read-gate', () =
     }
   })
 
-  // round 2 review, BLOCKER (O1/O2, Issue #625) — the source string this
-  // gate compares a real `WebFetch` call against comes from
-  // `parseIssueDocumentation`, not from this file's own logic; a doc-page
-  // URL with an unspaced hyphen (the common, real shape) used to be
-  // truncated there, which corrupted the sources file below and made a
-  // genuine fetch of the real URL unable to ever satisfy the Stop hook.
+  // The source string this gate compares a real `WebFetch` call against
+  // comes from `parseIssueDocumentation`, not from this file's own logic; a
+  // doc-page URL with an unspaced hyphen (the common, real shape) truncated
+  // there would corrupt the sources file below and leave a genuine fetch of
+  // the real URL unable to ever satisfy the Stop hook.
   it('a hyphenated documentation URL is recorded, fetched and cleared correctly end to end', () => {
     const home = tempDir('vinaya-dispatch-home-')
     const cwd = tempDir('vinaya-dispatch-cwd-')

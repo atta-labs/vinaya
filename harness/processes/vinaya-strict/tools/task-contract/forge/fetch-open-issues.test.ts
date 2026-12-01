@@ -15,6 +15,7 @@ mock.module('@octokit/graphql', () => ({
 }))
 
 const { fetchOpenIssuesByLabel } = await import('./fetch-open-issues')
+const { readOpenIssuesByLabel } = await import('./fetch-open-issues')
 
 describe('fetchOpenIssuesByLabel', () => {
   it('returns an empty map without querying when slugs is empty', async () => {
@@ -66,5 +67,79 @@ describe('fetchOpenIssuesByLabel', () => {
     const result = await fetchOpenIssuesByLabel(['vinaya-engine-v1'], 'acme', 'widgets', 'token')
 
     expect(result.size).toBe(0)
+  })
+})
+
+describe('readOpenIssuesByLabel — a failed read is reported apart from a read that found none', () => {
+  it('reports a request that throws as a failed read with the error message as its reason', async () => {
+    graphqlClient.mockRejectedValueOnce(new TypeError('fetch failed'))
+
+    const read = await readOpenIssuesByLabel(['vinaya-engine-v1'], 'acme', 'widgets', 'token')
+
+    expect(read).toEqual({ ok: false, reason: 'fetch failed' })
+  })
+
+  it('reports a gateway error and a refused token each as a failed read with its reason', async () => {
+    graphqlClient.mockRejectedValueOnce(new Error('502 Bad Gateway'))
+    graphqlClient.mockRejectedValueOnce(new Error('Bad credentials'))
+
+    const gateway = await readOpenIssuesByLabel(['vinaya-engine-v1'], 'acme', 'widgets', 'token')
+    const unauthorized = await readOpenIssuesByLabel(['vinaya-engine-v1'], 'acme', 'widgets', 'token')
+
+    expect(gateway).toEqual({ ok: false, reason: '502 Bad Gateway' })
+    expect(unauthorized).toEqual({ ok: false, reason: 'Bad credentials' })
+  })
+
+  it('reports a repository the token cannot see as a failed read naming the repository', async () => {
+    graphqlClient.mockResolvedValueOnce({ repository: null })
+
+    const read = await readOpenIssuesByLabel(['vinaya-engine-v1'], 'acme', 'widgets', 'token')
+
+    expect(read).toEqual({ ok: false, reason: 'the repository acme/widgets is not visible to the token' })
+  })
+
+  it('reports a read that found no Issue as a success with an empty list', async () => {
+    graphqlClient.mockResolvedValueOnce({ repository: { tranche_vinaya_engine_v1: { nodes: [] } } })
+
+    const read = await readOpenIssuesByLabel(['vinaya-engine-v1'], 'acme', 'widgets', 'token')
+
+    expect(read.ok).toBe(true)
+    expect(read.ok ? read.issues.get('vinaya-engine-v1') : undefined).toEqual([])
+  })
+
+  it('leaves the reason out when the error message holds the token', async () => {
+    const token = 'fixture-token-value-123'
+    graphqlClient.mockRejectedValueOnce(new Error(`request with authorization bearer ${token} refused`))
+
+    const read = await readOpenIssuesByLabel(['vinaya-engine-v1'], 'acme', 'widgets', token)
+
+    expect(read).toEqual({ ok: false, reason: null })
+    expect(JSON.stringify(read)).not.toContain(token)
+  })
+})
+
+describe('fetchOpenIssuesByLabel — the failure callback beside the empty map', () => {
+  it('calls the callback with the reason and still returns an empty map on a failed read', async () => {
+    graphqlClient.mockRejectedValueOnce(new Error('502 Bad Gateway'))
+    const reasons: Array<string | null> = []
+
+    const result = await fetchOpenIssuesByLabel(['vinaya-engine-v1'], 'acme', 'widgets', 'token', (reason) => {
+      reasons.push(reason)
+    })
+
+    expect(result.size).toBe(0)
+    expect(reasons).toEqual(['502 Bad Gateway'])
+  })
+
+  it('never calls the callback on a read that succeeded and found none', async () => {
+    graphqlClient.mockResolvedValueOnce({ repository: { tranche_vinaya_engine_v1: { nodes: [] } } })
+    const reasons: Array<string | null> = []
+
+    const result = await fetchOpenIssuesByLabel(['vinaya-engine-v1'], 'acme', 'widgets', 'token', (reason) => {
+      reasons.push(reason)
+    })
+
+    expect(result.get('vinaya-engine-v1')).toEqual([])
+    expect(reasons).toEqual([])
   })
 })

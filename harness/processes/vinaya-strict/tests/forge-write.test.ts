@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_COLLISION_THRESHOLD } from '../tools/task-contract/issue-validation'
 import type { BriefSection } from '../integration/config/compose'
-import { resetTrustAnchorConfigMemo } from '../../../kernel/log/log-sink.js'
+import { resetTrustAnchorConfigMemo } from '@harness/kernel/log/log-sink.js'
 import {
   ForgeArgError,
   collectBodyCheckErrors,
@@ -266,9 +266,12 @@ describe('validateIssueContent — the content checks', () => {
       pinnedFileImporters: [],
       existsInTree: () => false
     })
-    expect(errors.length).toBe(1)
-    expect(errors[0]?.check).toBe('issue-content')
-    expect(errors[0]?.message).toContain('Technical surface map')
+    // The brief-shaped heading is also not a known Issue section, so the
+    // section list refuses it by name too; this case grades the brief-content rule.
+    const briefContent = errors.filter((e) => e.message.includes('brief content'))
+    expect(briefContent.length).toBe(1)
+    expect(briefContent[0]?.check).toBe('issue-content')
+    expect(briefContent[0]?.message).toContain('Technical surface map')
   })
 
   it('refuses an Issue whose `## Premises` line the checkout does not hold', () => {
@@ -528,7 +531,7 @@ describe('validateIssueContent — the content checks', () => {
   })
 })
 
-// Regression for the code-review BLOCKER on PR #159: `readSharedPackages`'s
+// `readSharedPackages`'s
 // `blastRadius.extraDomains` read must be scoped to the given repo root
 // ONLY — never the cwd-walking, ancestor-resolving `loadConfig()`, which
 // would fold a DIFFERENT repo's (or the adopter's machine-wide) config into

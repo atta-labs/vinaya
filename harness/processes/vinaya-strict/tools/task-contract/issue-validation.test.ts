@@ -1,4 +1,6 @@
-import { parseIssueDocumentation } from '@attalabs/harness/issue-documentation'
+import { classifyDocumentationSource, parseIssueDocumentation } from '@attalabs/harness/issue-documentation'
+import { documentationSourceId } from '@harness/kernel/tools/fetch-documentation'
+import { normalizeSourceIdentity } from '../../loops/dev-review/standalone/dev-review-loop/turn-result'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { amendRationaleDeps } from '../../thinking/planner/tools/amend-rationale-deps'
@@ -6,6 +8,12 @@ import { projectsFromBody } from './forge/list-tasks'
 import { COMMENT_MARKER_PREFIX, REGION_PREFIX } from '../legacy-markers'
 import { escapeForPattern } from '../legacy-paths'
 import { describe, expect, it } from 'vitest'
+import {
+  checkDocumentationSourcesDeliverable,
+  frozenSectionChangeOutcome,
+  objectivesVersionMarkerPrefixes
+} from './forge/forge-write'
+import { objectivesOf, objectivesVersion } from './objectives'
 import { fenceShapes } from '../../tests/fixtures/fence-shapes'
 import {
   boundaryPinnedFiles,
@@ -23,6 +31,8 @@ import {
   checkIntroducedCommandsCovered,
   checkIntroducedConfigKeysCovered,
   checkPinnedFileChecksDecided,
+  checkDecisionsText,
+  findCheckDecisions,
   checkPinnedFileImportersCovered,
   decidePinnedFileImporters,
   surfaceForcedSet,
@@ -61,6 +71,7 @@ import {
   declaredProjects,
   DOCUMENTATION_SINCE_ISSUE,
   frozenSectionsChanged,
+  objectivesEditCommentRefusal,
   globCoversPath,
   isTaskIssueBodyShaped,
   isTaskIssueLabelSet,
@@ -72,7 +83,8 @@ import {
   parseIssueTestPlan,
   type TaskFileFacts,
   type TaskIssueFacts,
-  type TaskSurfaceFacts
+  type TaskSurfaceFacts,
+  parseLiveTestPlanItems
 } from './issue-validation'
 
 // The recorded Issue bodies under fixtures/ name the core package by its retired
@@ -1304,7 +1316,7 @@ describe('frozenSectionsChanged (task-run-v1 11, review round 1, O3)', () => {
     expect(frozenSectionsChanged(bodyWithDocs, bodyWithDocs)).toEqual([])
   })
 
-  // F3 (round 2 code review, MINOR) — documentationEqual's own
+  // documentationEqual's own
   // doc comment claims order-significance like Parts; this proves it against
   // two otherwise-identical sources, the way the Surface/Parts cases above
   // each prove their own order-(in)sensitivity.
@@ -1321,6 +1333,133 @@ describe('frozenSectionsChanged (task-run-v1 11, review round 1, O3)', () => {
         '- https://example.com/a — the mechanism it governs\n'
     )
     expect(frozenSectionsChanged(withTwoSources, reordered)).toEqual(['Documentation'])
+  })
+})
+
+describe('objectivesEditCommentRefusal — Objectives stay tied to the newest objectives-edit comment', () => {
+  const PRINCIPALS = ['a-principal']
+  const prefixes = objectivesVersionMarkerPrefixes()
+  const surface = '## Surface\n\nin: apps/cli/src/lib\nout: apps/cli/src/commands\n'
+  const bodyWith = (objective: string, extra = '') => `## Objectives\n\nO1. ${objective}\n\n${surface}${extra}`
+  const oldBody = bodyWith('Do the thing.')
+  const versionOf = (body: string) => {
+    const parsed = objectivesOf(body)
+    if (!parsed.ok) throw new Error('fixture does not parse')
+    return objectivesVersion(parsed.objectives)
+  }
+  const editComment = (version: string, author: string | null = 'a-principal', marker = prefixes[0] as string) => ({
+    body: `${marker}1 -->\nPrevious:\n- O1. x\n\nNow:\n- O1. y\n\nReason: because\nVersion: ${version}`,
+    author
+  })
+  const refusal = (newBody: string, comments: ReturnType<typeof editComment>[], old = oldBody) =>
+    objectivesEditCommentRefusal(old, newBody, comments, PRINCIPALS, prefixes)
+
+  it('refuses a changed `## Objectives` when a principal objectives-edit comment exists, naming task_objectives_edit', () => {
+    const out = refusal(bodyWith('Do another thing.'), [editComment(versionOf(oldBody))])
+    expect(out).toContain('task_objectives_edit')
+  })
+
+  it('recognises every marker spelling', () => {
+    for (const prefix of prefixes) {
+      expect(
+        refusal(bodyWith('Do another thing.'), [editComment(versionOf(oldBody), 'a-principal', prefix)])
+      ).not.toBeNull()
+    }
+  })
+
+  it('accepts the edit when there is no objectives-edit comment', () => {
+    expect(refusal(bodyWith('Do another thing.'), [])).toBeNull()
+  })
+
+  it('accepts the edit when the comment was written by a non-principal', () => {
+    expect(refusal(bodyWith('Do another thing.'), [editComment(versionOf(oldBody), 'someone-else')])).toBeNull()
+    expect(refusal(bodyWith('Do another thing.'), [editComment(versionOf(oldBody), null)])).toBeNull()
+  })
+
+  it('accepts an unchanged `## Objectives` whatever the comments', () => {
+    expect(refusal(oldBody.replace('apps/cli/src/lib', 'apps/cli/src/lib, packages/x'), [editComment('v')])).toBeNull()
+  })
+
+  it("accepts a body whose `## Objectives` match the newest edit comment's recorded version", () => {
+    const target = bodyWith('Do another thing.')
+    const comments = [editComment(versionOf(oldBody)), editComment(versionOf(target))]
+    expect(refusal(target, comments)).toBeNull()
+  })
+
+  it('judges against the newest comment, not an older one', () => {
+    const target = bodyWith('Do another thing.')
+    expect(refusal(target, [editComment(versionOf(target)), editComment(versionOf(oldBody))])).not.toBeNull()
+  })
+
+  it("accepts an edit whose current body's `## Objectives` does not parse", () => {
+    const broken = '## Objectives\n\nnot an objective line\n\n' + surface
+    expect(refusal(bodyWith('Do another thing.'), [editComment('v')], broken)).toBeNull()
+  })
+
+  it('leaves a `## Surface` change before freeze accepted', () => {
+    expect(
+      refusal(oldBody.replace('apps/cli/src/lib', 'packages/core/src'), [editComment(versionOf(oldBody))])
+    ).toBeNull()
+  })
+})
+
+describe('frozenSectionChangeOutcome — the forge-reading wrapper', () => {
+  const surface = '## Surface\n\nin: apps/cli/src/lib\nout: apps/cli/src/commands\n'
+  const oldBody = `## Objectives\n\nO1. Do the thing.\n\n${surface}`
+  const newBody = `## Objectives\n\nO1. Do another thing.\n\n${surface}`
+  const marker = `${objectivesVersionMarkerPrefixes()[0]}1 -->`
+  const editComment = {
+    body: `${marker}\nReason: r\nVersion: abc`,
+    url: 'https://example.test/c/1',
+    author: 'a-principal'
+  }
+  const allowlist = () => ['a-principal']
+  const outcome = (comments: { body: string; url: string; author: string | null }[], skip = false) =>
+    frozenSectionChangeOutcome('7', newBody, 'retry', skip, () => ({ body: oldBody, comments }), allowlist)
+
+  it('refuses a changed `## Objectives` with a principal edit comment and no frozen brief', () => {
+    const errors = outcome([editComment])
+    expect(errors).toHaveLength(1)
+    expect(errors[0]?.message).toContain('task_objectives_edit')
+    expect(errors[0]?.check).not.toBe('issue-frozen-brief')
+  })
+
+  it('accepts the same edit with no edit comment', () => {
+    expect(outcome([])).toEqual([])
+  })
+
+  it('accepts the edit when the check is skipped (the objectives edit itself)', () => {
+    expect(outcome([editComment], true)).toEqual([])
+  })
+
+  it("returns the frozen-brief refusal's existing text once a brief is frozen", () => {
+    const frozen = { body: '<!-- vinaya:brief:v1 -->\nbrief', url: 'https://example.test/c/2', author: 'a-principal' }
+    const errors = outcome([editComment, frozen])
+    expect(errors).toHaveLength(1)
+    expect(errors[0]?.check).toBe('issue-frozen-brief')
+    expect(errors[0]?.message).toBe(
+      "This task Issue's brief is already frozen — the frozen comment is at https://example.test/c/2. This edit changes `## Objectives`, which is locked once frozen. Use `task_objectives_edit` for an Objectives change and `task_documentation_edit` for a Documentation change; `## Surface`/`## Parts` have no self-serve edit path once frozen — escalate to the Planner to supersede the frozen brief."
+    )
+  })
+
+  it('refuses an ordinary edit of a frozen `## Documentation` and names the Documentation correction tool', () => {
+    const documentation = (line: string) => `## Documentation\n\n- \`a/one.md\` — ${line} (O1)\n`
+    const before = `${oldBody}\n${documentation('what it governs')}`
+    const after = `${oldBody}\n${documentation('what it governs now')}`
+    const frozen = { body: '<!-- vinaya:brief:v1 -->\nbrief', url: 'https://example.test/c/2', author: 'a-principal' }
+    const errors = frozenSectionChangeOutcome(
+      '7',
+      after,
+      'retry',
+      false,
+      () => ({ body: before, comments: [frozen] }),
+      allowlist
+    )
+    expect(errors).toHaveLength(1)
+    expect(errors[0]?.check).toBe('issue-frozen-brief')
+    expect(errors[0]?.message).toContain('This edit changes `## Documentation`')
+    expect(errors[0]?.message).toContain('`task_documentation_edit` for a Documentation change')
+    expect(errors[0]?.agent_recovery_prompt).toContain('`task_documentation_edit`')
   })
 })
 
@@ -2808,7 +2947,7 @@ describe('parseIssueDocumentation', () => {
     })
   })
 
-  // round 2 review, BLOCKER (O1/O2) — a real doc-page URL
+  // A real doc-page URL
   // routinely contains an unspaced hyphen; the separator must never mistake
   // one for the source/mechanism split, or the source recorded (and later
   // compared against a real `WebFetch` call by the Stop hook) is truncated.
@@ -3602,12 +3741,14 @@ describe('parseIssuePremises', () => {
         path: 'packages/core/src/cancel.ts',
         text: 'AbortController',
         afterIssue: null,
+        afterTask: null,
         line: '- `packages/core/src/cancel.ts` contains `AbortController`'
       },
       {
         path: 'apps/cli/src/index.ts',
         text: 'main(',
         afterIssue: null,
+        afterTask: null,
         line: '`apps/cli/src/index.ts` contains `main(`'
       }
     ])
@@ -3714,6 +3855,42 @@ describe('checkPremiseDependencyDeclared (O2)', () => {
   it('refuses when the declared edge names a different Issue', () => {
     const body = bodyWithPremises(deferred).replace('`Depends-on: —`', '`Depends-on: #842`')
     expect(checkPremiseDependencyDeclared(body).status).toBe('fail')
+  })
+
+  describe('`after task <n>:`', () => {
+    const afterTask = 'after task 2: `packages/core/src/cancel.ts` contains `drainOutbox`'
+
+    it('is read as a deferral naming task 2, and `after #<n>:` is read as before', () => {
+      const t = parseIssuePremises(bodyWithPremises(afterTask))
+      expect(t.ok && t.value[0]).toMatchObject({ afterTask: 2, afterIssue: null, text: 'drainOutbox' })
+      const i = parseIssuePremises(bodyWithPremises(deferred))
+      expect(i.ok && i.value[0]).toMatchObject({ afterTask: null, afterIssue: 841 })
+    })
+
+    it('is satisfied by the bare number `Depends-on: 2`', () => {
+      const body = bodyWithPremises(afterTask).replace('`Depends-on: —`', '`Depends-on: 2`')
+      expect(checkPremiseDependencyDeclared(body).status).toBe('pass')
+    })
+
+    it('is not satisfied by `Depends-on: #2` — an Issue number is not a task number', () => {
+      const body = bodyWithPremises(afterTask).replace('`Depends-on: —`', '`Depends-on: #2`')
+      const r = checkPremiseDependencyDeclared(body)
+      expect(r.status).toBe('fail')
+      expect(r.errors.join(' ')).toMatch(/defers to task 2, but the Dependency rationale declares no `Depends-on: 2`/)
+    })
+
+    it('is refused with no `Depends-on` edge, and is not asserted against the tree when the Issue is cut', () => {
+      expect(checkPremiseDependencyDeclared(bodyWithPremises(afterTask)).status).toBe('fail')
+      expect(checkIssuePremises(bodyWithPremises(afterTask), readerOf(PREMISE_SOURCES)).status).toBe('pass')
+    })
+
+    it('does not make `after #2:` out of `after task 2:`: an `after #2:` premise is still met only by the Issue-2 edges', () => {
+      const body = bodyWithPremises('after #2: `packages/core/src/cancel.ts` contains `drainOutbox`').replace(
+        '`Depends-on: —`',
+        '`Depends-on: #2`'
+      )
+      expect(checkPremiseDependencyDeclared(body).status).toBe('pass')
+    })
   })
 
   it('ignores an unprefixed premise — nothing is deferred', () => {
@@ -4157,6 +4334,56 @@ describe('checkDocumentationPathsExist — an in-repository Documentation source
   })
 })
 
+describe('checkDocumentationSourcesDeliverable — a Documentation source is one source a run can cite', () => {
+  const doc = (line: string): string => ['## Documentation', '', line, ''].join('\n')
+  const runAccepts = (source: string): boolean => {
+    const locator = classifyDocumentationSource(source)
+    if (locator.kind === 'unresolvable') return true
+    const id = locator.kind === 'repository' ? locator.path : documentationSourceId(source)
+    return normalizeSourceIdentity(source) === normalizeSourceIdentity(id)
+  }
+  const refused = ['`a/one.md` and `a/two.md`', '`a/one.md`, `a/two.md`', '`a/one.ts` `someSymbol`']
+  const accepted = [
+    '`a/one.md`',
+    'a/one.md',
+    '`a/dir/`',
+    '`a/one.md#section`',
+    'https://example.test/docs/page',
+    'https://example.test/docs/page#part'
+  ]
+
+  it('refuses each two-source shape, quoting the source text and saying to give each source its own line', () => {
+    for (const source of refused) {
+      const result = checkDocumentationSourcesDeliverable(doc(`- ${source} — what it governs (O1)`))
+      expect(result.status).toBe('fail')
+      expect(result.errors).toHaveLength(1)
+      expect(result.errors[0]).toContain(`"${source}"`)
+      expect(result.errors[0]).toContain('own line')
+    }
+  })
+
+  it('accepts each one-source shape', () => {
+    for (const source of accepted) {
+      expect(checkDocumentationSourcesDeliverable(doc(`- ${source} — what it governs (O1)`))).toEqual({
+        status: 'pass',
+        errors: []
+      })
+    }
+  })
+
+  it('answers for every shape as the comparison a run makes on a completed result does', () => {
+    for (const source of [...refused, ...accepted]) {
+      const gate = checkDocumentationSourcesDeliverable(doc(`- ${source} — what it governs (O1)`)).status === 'pass'
+      expect(gate).toBe(runAccepts(source))
+    }
+  })
+
+  it('passes the None sentinel and a section that does not parse', () => {
+    expect(checkDocumentationSourcesDeliverable(doc('None — no normative source.')).status).toBe('pass')
+    expect(checkDocumentationSourcesDeliverable('no sections').status).toBe('pass')
+  })
+})
+
 describe('checkPinnedFileChecksDecided', () => {
   const body = (decisions: string) =>
     issueBody({
@@ -4195,5 +4422,84 @@ describe('checkPinnedFileChecksDecided', () => {
   it('passes once the check carries a decision naming how the change satisfies it', () => {
     const decided = body('`reader-resolvable-prose`: the new prose cites no Issue number and no tranche name.')
     expect(checkPinnedFileChecksDecided(decided, covering).status).toBe('pass')
+  })
+
+  it.each([
+    ['a hyphen', '-'],
+    ['an en dash', '–'],
+    ['an em dash', '—']
+  ])('accepts a decision whose separator is %s', (_name, sep) => {
+    const decided = body(`\`reader-resolvable-prose\` ${sep} the new prose cites no Issue number.`)
+    expect(checkPinnedFileChecksDecided(decided, covering).status).toBe('pass')
+  })
+
+  it('accepts a decision whose sentence begins on the next line', () => {
+    const decided = body('`reader-resolvable-prose`:\nthe new prose cites no Issue number.')
+    expect(checkPinnedFileChecksDecided(decided, covering).status).toBe('pass')
+  })
+
+  it('refuses a bare mention with no separator and sentence after it', () => {
+    expect(checkPinnedFileChecksDecided(body('`reader-resolvable-prose` is relevant here.'), covering).status).toBe(
+      'fail'
+    )
+  })
+})
+
+describe('findCheckDecisions', () => {
+  it('returns each decision from the check name to the end of its line, and ignores bare mentions', () => {
+    const text = [
+      '`a-check`: the change satisfies it here.',
+      '- `b-check` — the list item decides it too, and more.',
+      'Prose then `a-check` - decided inline by this sentence.',
+      '`c-check` is only mentioned in passing.',
+      '`not-a-check`: a sentence of several words.',
+      '`b-check`:',
+      'the sentence starts on the next line.'
+    ].join('\n')
+    expect(findCheckDecisions(text, ['a-check', 'b-check', 'c-check']).map((d) => d.text)).toEqual([
+      '`a-check`: the change satisfies it here.',
+      '`b-check` — the list item decides it too, and more.',
+      '`a-check` - decided inline by this sentence.',
+      '`b-check`:'
+    ])
+  })
+})
+
+describe('checkDecisionsText', () => {
+  const checks = ['a-check', 'b-check']
+  it('is null when the body carries no decision and no such section', () => {
+    expect(checkDecisionsText('## Objectives\n\nO1. x.\n\n`a-check` only named.\n', checks)).toBeNull()
+  })
+
+  it('carries a section whole and lists its decision once, with the others after it', () => {
+    const body = [
+      '## Covering checks',
+      '',
+      'These checks cover the pinned files:',
+      '`a-check`: satisfied by the change itself.',
+      '',
+      '## Origin',
+      '',
+      'Prose `b-check`: decided outside the section here.'
+    ].join('\n')
+    expect(checkDecisionsText(body, checks)).toBe(
+      [
+        'These checks cover the pinned files:',
+        '`a-check`: satisfied by the change itself.',
+        '',
+        '`b-check`: decided outside the section here.'
+      ].join('\n')
+    )
+  })
+})
+
+describe('parseLiveTestPlanItems — objective ids', () => {
+  const plan = (item: string): string => ['## Test plan', '', item, ''].join('\n')
+
+  it('gives the live check the bare command for an item that names objective ids', () => {
+    const bare = parseLiveTestPlanItems(plan('- **[live]** `bun apps/cli/src/index.ts doctor`'))
+    expect(bare).toEqual(['bun apps/cli/src/index.ts doctor'])
+    expect(parseLiveTestPlanItems(plan('- **[live]** `bun apps/cli/src/index.ts doctor` `(O1, O2)`'))).toEqual(bare)
+    expect(parseLiveTestPlanItems(plan('- **[live]** bun apps/cli/src/index.ts doctor `(O2)`'))).toEqual(bare)
   })
 })

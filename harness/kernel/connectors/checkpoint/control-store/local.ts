@@ -3,11 +3,14 @@
  * properties, demonstrated by the fault fixtures in `local.test.ts` rather
  * than asserted in prose:
  *
- * **Atomic, durable transitions.** Every write — an ordinary overwrite via
- * `atomicWriteFile`, or an exclusive claim via `exclusiveCreateFile` — lands
- * fully-formed content on a private temp file in the same directory,
- * `fsync`ed, before that content is ever published under its real name via
- * `renameSync` (an overwrite) or `linkSync` (an exclusive claim). POSIX
+ * **Atomic transitions, synced content and name.** Every write — an ordinary
+ * overwrite via `atomicWriteFile`, or an exclusive claim via
+ * `exclusiveCreateFile` — lands fully-formed content on a private temp file in
+ * the same directory, `fsync`ed, before that content is ever published under
+ * its real name via `renameSync` (an overwrite) or `linkSync` (an exclusive
+ * claim). The directory holding the real name is then `fsync`ed too, so the
+ * name itself is synced and not only the bytes; a directory this store
+ * creates inside its own root has its parent synced the same way. POSIX
  * guarantees both publish operations are atomic on a shared filesystem, so
  * a reader never observes a partial file, and a crash before the publish
  * step simply leaves the prior state (or none) untouched. This is the
@@ -41,8 +44,29 @@
  * throws `EEXIST`); every later write against a stale epoch is refused
  * inside `assertCurrentEpoch`, never left to the caller to remember to
  * check.
+ *
+ * **One lock per task joins each ownership check to the write it guards.**
+ * An epoch check alone is a read followed by a separate write: a second
+ * process could claim a newer epoch after the check passed and before the
+ * write landed, and a superseded owner's record would land after the
+ * takeover. So every ownership claim, every fenced write (its
+ * `assertCurrentEpoch` check and its write together), and the read and
+ * write of `markEffectUncertain` run under one per-task lock
+ * (`withTaskLock`): a lock file in the task's control folder, created
+ * exclusively and naming its holder's process id and host. Once a claim of
+ * a newer epoch has returned, no write made under an older one can land:
+ * that write either finished before the claim took the lock, or its check
+ * runs after the claim and refuses it. The lock fails closed and never
+ * strands a task: a lock whose holder no longer runs on this host (no
+ * process has its pid, or the process at its pid started at another time
+ * than the holder recorded) is taken over by exactly one waiter (`removeDeadTaskLock`), and a lock a live
+ * process holds past `TASK_LOCK_WAIT_MS` makes the waiting call throw
+ * `TaskLockTimeoutError` with nothing written. Unfenced writes (the
+ * manifest, the loop state, the execution-round mirror) and every read take
+ * no lock.
  */
 
+import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
   closeSync,
@@ -117,6 +141,27 @@ export class StaleEpochWriteError extends Error {
   }
 }
 
+/**
+ * Thrown when a task's lock stays held by a live process (or by a holder this host cannot probe, or cannot tell apart
+ * from the process now at its pid) past `TASK_LOCK_WAIT_MS`: the waiting call writes nothing. The message names the
+ * lock file and how to recover by hand when its holder is in fact gone.
+ */
+export class TaskLockTimeoutError extends Error {
+  constructor(
+    readonly task: number,
+    readonly holder: { pid: number; host: string } | null,
+    readonly waitedMs: number,
+    readonly lockPath: string
+  ) {
+    const who = holder ? `process ${holder.pid} on ${holder.host}` : 'an unreadable holder'
+    super(
+      `control-store: task ${task}'s lock ${lockPath} is still held by ${who} after waiting ${waitedMs}ms — nothing was written. ` +
+        `To recover by hand: confirm that ${who} is not a Vinaya process of task ${task}, then remove ${lockPath}.`
+    )
+    this.name = 'TaskLockTimeoutError'
+  }
+}
+
 function isErrnoException(err: unknown, code: string): boolean {
   return typeof err === 'object' && err !== null && (err as NodeJS.ErrnoException).code === code
 }
@@ -137,16 +182,16 @@ function readIfExists(path: string): string | undefined {
 
 /**
  * Every direct `parse<X>Record(readIfExists(path))` read in this file goes
- * through here instead (round 3 review, BLOCKER): `readIfExists` rethrows a
- * real filesystem fault (permission denied, an unreadable special file, an
- * EIO) raw, and every one of `parseWith`'s callers sits upstream of a caller
- * that reads that record BEFORE its own try/catch is in scope (`recoverLoopState`
- * in `dev-review-loop.ts`, most concretely) — the exact "escapes uncaught
- * instead of becoming a decided pause" failure class round 1's BLOCKER
- * already named for malformed JSON, reopened here through a different
- * trigger. A real read failure is "something is there but untrustworthy," the
- * same fact `parseWith` already reports as `'corrupt'` for torn JSON or a
- * schema violation — never `'absent'`, and never left to erupt uncaught out
+ * through here instead: `readIfExists` rethrows a real filesystem fault
+ * (permission denied, an unreadable special file, an EIO) raw, and every one
+ * of `parseWith`'s callers sits upstream of a caller that reads that record
+ * BEFORE its own try/catch is in scope (`recoverLoopState` in
+ * `dev-review-loop.ts`, most concretely). Left raw, such a fault escapes
+ * uncaught instead of becoming a decided pause — the same failure malformed
+ * JSON would cause, through a different trigger. A real read failure is
+ * "something is there but untrustworthy," the same fact `parseWith` already
+ * reports as `'corrupt'` for torn JSON or a schema violation — never
+ * `'absent'`, and never left to erupt uncaught out
  * of every caller of every record kind this store has.
  */
 function readRecord<T>(path: string, parse: (raw: string | undefined) => ParsedRecord<T>): ParsedRecord<T> {
@@ -162,10 +207,9 @@ function readRecord<T>(path: string, parse: (raw: string | undefined) => ParsedR
  * through — a pre-existing REAL directory (never a symlink; that is
  * `mkdirNoSymlinks`'s own `isDirectory()` check, applied before this one)
  * can still be a co-tenant's plant: owning it, or leaving it world-writable,
- * hands that co-tenant the same control over its contents a symlink would
- * (security review, round 3 — the type check alone "never followed a
- * symlink" but said nothing about who could still tamper with a directory
- * of the right type).
+ * hands that co-tenant the same control over its contents a symlink would.
+ * The type check alone never follows a symlink but says nothing about who
+ * could still tamper with a directory of the right type.
  *
  * Two independent properties, both required:
  *
@@ -293,10 +337,9 @@ export function segmentTrustedOverflowUid(
 /**
  * Creates `dir` and every missing ancestor, refusing to traverse through a
  * pre-existing symlink — or a pre-existing real directory with an untrusted
- * owner or mode — at or below `trustedRoot` (security review, CRITICAL then
- * round 3; the operating-system-owned-temp-root exemption above it added
- * once an untouched checkout's default temp root turned out to already be
- * such a symlink).
+ * owner or mode — at or below `trustedRoot`. Above it, an
+ * operating-system-owned temp root is exempt, because an untouched
+ * checkout's default temp root can already be such a symlink.
  * `mkdirSync(dir, { recursive: true })` treats an existing symlink-to-directory
  * as already present and silently follows it — every writer that reaches
  * this store's own `openSync`/`writeSync`/`renameSync`/`linkSync` next then
@@ -346,6 +389,7 @@ export function mkdirNoSymlinks(dir: string, mode: number, trustedRoot: string):
   const ownUid = currentUid()
   const trustedOverflowUid = typeof ownUid === 'number' ? processTrustedOverflowUid() : undefined
   let current = absolute.startsWith(sep) ? sep : ''
+  const trustedRootPrefix = rootSegments.length === 0 ? sep : `${sep}${rootSegments.join(sep)}${sep}`
   segments.forEach((segment, index) => {
     current = current === '' || current === sep ? `${current}${segment}` : `${current}${sep}${segment}`
     // `trustedRoot` itself sits at index `rootSegments.length - 1` — at or
@@ -353,11 +397,17 @@ export function mkdirNoSymlinks(dir: string, mode: number, trustedRoot: string):
     // resolved and its real target trust-checked instead of refused outright.
     const atOrBelowTrustedRoot = isAtOrBelowTrustedRoot(index, rootSegments.length)
     const overflowUid = segmentTrustedOverflowUid(index, rootSegments.length, trustedOverflowUid)
+    let created = false
     try {
       mkdirSync(current, { mode })
+      created = true
     } catch (err) {
       if (!isErrnoException(err, 'EEXIST')) throw err
     }
+    // A directory this call created strictly inside the store's own root has
+    // its parent synced, so the new name reaches disk. Decided by path: an
+    // existing directory, or one outside the root, is never opened.
+    if (created && current.startsWith(trustedRootPrefix)) syncDirectory(dirname(current))
     const stat = lstatSync(current)
     if (stat.isSymbolicLink()) {
       if (atOrBelowTrustedRoot) {
@@ -398,7 +448,17 @@ export function mkdirNoSymlinks(dir: string, mode: number, trustedRoot: string):
   })
 }
 
-/** Whole-file write via temp-then-rename, `fsync`ed before the rename so the bytes are durable, not just visible. `trustedRoot` is this store's own root (`deps.root()`) — see `mkdirNoSymlinks`. */
+/** Syncs a directory's entries to disk: opens it read-only and `fsync`s that descriptor, since a file's own sync does not cover the directory entry naming it. */
+function syncDirectory(dir: string): void {
+  const fd = openSync(dir, fsConstants.O_RDONLY)
+  try {
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/** Whole-file write via temp-then-rename: the temp file is `fsync`ed before the rename, and the directory holding the real name is `fsync`ed after it, so both the bytes and the name are synced. A failing directory sync throws and leaves the published record in place. `trustedRoot` is this store's own root (`deps.root()`) — see `mkdirNoSymlinks`. */
 function atomicWriteFile(path: string, contents: string, trustedRoot: string): void {
   mkdirNoSymlinks(dirname(path), 0o700, trustedRoot)
   const tmp = `${path}.tmp-${process.pid}-${randomUUID()}`
@@ -410,6 +470,7 @@ function atomicWriteFile(path: string, contents: string, trustedRoot: string): v
     closeSync(fd)
   }
   renameSync(tmp, path)
+  syncDirectory(dirname(path))
 }
 
 /**
@@ -439,17 +500,21 @@ function exclusiveCreateFile(
     closeSync(fd)
   }
   try {
-    linkSync(tmp, path)
+    try {
+      linkSync(tmp, path)
+    } catch (err) {
+      if (!isErrnoException(err, 'EEXIST')) throw err
+      return { created: false }
+    }
+    // Published; a failing directory sync throws and leaves the record in place.
+    syncDirectory(dirname(path))
     return { created: true }
-  } catch (err) {
-    if (!isErrnoException(err, 'EEXIST')) throw err
-    return { created: false }
   } finally {
     // Runs on every exit from the try above — both returns AND a rethrown
     // non-EEXIST error alike (a full disk, a permissions fault) — so the
     // private temp file is never left behind regardless of how `linkSync`
     // failed. The temp file already did its job by this point (its content
-    // is durably published at `path`, or it wasn't needed because someone
+    // is published at `path` and its bytes synced, or it wasn't needed because someone
     // else published first, or publishing itself failed and there is
     // nothing left to keep it for); a failure removing it is not this
     // call's own concern to surface, so it's swallowed here rather than
@@ -601,6 +666,321 @@ function transitionPath(root: string, task: number, epoch: number, seq: number):
   return join(transitionsDir(root, task, epoch), `${String(seq).padStart(6, '0')}.json`)
 }
 
+function taskLockPath(root: string, task: number): string {
+  return join(taskRoot(root, task), 'task.lock')
+}
+
+/** How long a call waits for a task's lock held by a live process before it throws `TaskLockTimeoutError`. A holder keeps the lock only across one check and one write, so a wait this long means the holder is stuck, not busy. */
+export const TASK_LOCK_WAIT_MS = 10_000
+
+/** The slice a waiting call sleeps between two attempts at the lock. */
+const TASK_LOCK_SLICE_MS = 5
+
+/** Bounds the nesting of dead-holder take-overs: each level exists only because a previous taker died mid-take-over. */
+const MAX_TAKEOVER_DEPTH = 8
+
+/**
+ * Who holds a task's lock (or a take-over of one): `token` names this one hold, so a take-over can tell the dead hold
+ * it found from a newer one at the same name. `processStart` is the holder process's start as
+ * `readLiveProcessStart` read it, so a waiter can tell the holder from a later process the system gave the same pid;
+ * it is absent on a holder written before it existed, and `null` when the holder could not read its own start.
+ */
+export type TaskLockHolder = {
+  pid: number
+  host: string
+  token: string
+  acquiredAt: string
+  processStart?: string | null
+}
+
+/** Reads the start of the process at `pid`, or `null` when it cannot be read. */
+export type ProcessStartReader = (pid: number) => string | null
+
+/** What one call to `acquireTaskLock` may set: how long it waits on a live holder, and how it reads a holder's process start. */
+export type TaskLockOptions = { waitMs?: number; readProcessStart?: ProcessStartReader }
+
+/** A hold of a task's lock. `tookOverFrom` names the dead holder this acquisition removed while waiting, or is `null` when it found the lock free or released. */
+export type TaskLockHold = { readonly tookOverFrom: TaskLockHolder | null; release(): void }
+
+function parseTaskLockHolder(raw: string | undefined): ParsedRecord<TaskLockHolder> {
+  if (raw === undefined) return { status: 'absent' }
+  try {
+    const value = JSON.parse(raw) as Partial<TaskLockHolder>
+    if (
+      typeof value.pid === 'number' &&
+      typeof value.host === 'string' &&
+      typeof value.token === 'string' &&
+      typeof value.acquiredAt === 'string'
+    ) {
+      const holder: TaskLockHolder = {
+        pid: value.pid,
+        host: value.host,
+        token: value.token,
+        acquiredAt: value.acquiredAt
+      }
+      if (typeof value.processStart === 'string' || value.processStart === null)
+        holder.processStart = value.processStart
+      return { status: 'ok', value: holder }
+    }
+    return { status: 'corrupt', reason: 'a lock holder lacks its pid, host, token or acquiredAt' }
+  } catch (err) {
+    return { status: 'corrupt', reason: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+function readTaskLockHolder(path: string): ParsedRecord<TaskLockHolder> {
+  return readRecord(path, parseTaskLockHolder)
+}
+
+/**
+ * Publishes `holder` at `path` only if nothing is there: its content is
+ * complete on a private temp file before one `linkSync` names it, so a
+ * waiter never reads a partial holder. Unlike `exclusiveCreateFile` nothing
+ * is `fsync`ed: a lock matters only while its holder runs, and a crash that
+ * loses it loses its holder too.
+ */
+function createLockFile(path: string, holder: TaskLockHolder, trustedRoot: string): boolean {
+  mkdirNoSymlinks(dirname(path), 0o700, trustedRoot)
+  const tmp = `${path}.claim-${process.pid}-${randomUUID()}`
+  const fd = openSync(tmp, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600)
+  try {
+    writeSync(fd, JSON.stringify(holder), null, 'utf8')
+  } finally {
+    closeSync(fd)
+  }
+  try {
+    linkSync(tmp, path)
+    return true
+  } catch (err) {
+    if (!isErrnoException(err, 'EEXIST')) throw err
+    return false
+  } finally {
+    try {
+      unlinkSync(tmp)
+    } catch {
+      // leftover temp file, harmless — never thrown from here
+    }
+  }
+}
+
+/** Signal 0 probes a process without touching it: `ESRCH` means no such process; any other answer, `EPERM` included, means one runs. */
+function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return !isErrnoException(err, 'ESRCH')
+  }
+}
+
+/**
+ * The start of the process at `pid`, fixed for that process's life. Where `/proc` has it (Linux) this is field 22 of
+ * `/proc/<pid>/stat`, in clock ticks since boot; Linux `ps` derives `lstart` from the current time minus the uptime,
+ * so two reads of one process can differ by a second, and `ps` is never read there. Elsewhere (macOS) `ps -o lstart=`
+ * reports a fixed start. `null` when neither can be read. The two sources carry different prefixes, so a value from
+ * one is never compared with a value from the other.
+ */
+export const readLiveProcessStart: ProcessStartReader = (pid) => {
+  if (!Number.isInteger(pid) || pid <= 0) return null
+  let stat: string | null = null
+  try {
+    stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+  } catch {
+    if (process.platform === 'linux') return null
+  }
+  if (stat !== null) {
+    // The fields after the parenthesised command name, which may itself hold spaces: state is field 3.
+    const ticks = stat
+      .slice(stat.lastIndexOf(')') + 2)
+      .split(' ')
+      .at(22 - 3)
+    return ticks === undefined || ticks === '' ? null : `ticks:${ticks}`
+  }
+  try {
+    // `lstart` is local time formatted by locale: a fixed TZ and locale make every process read the same string for
+    // the same process, and an absolute path keeps a `ps` earlier on PATH from answering instead.
+    const ps = spawnSync(existsSync('/bin/ps') ? '/bin/ps' : '/usr/bin/ps', ['-o', 'lstart=', '-p', String(pid)], {
+      encoding: 'utf8',
+      timeout: 2_000,
+      // `LC_ALL` overrides every inherited `LC_*` and `LANG`, and `TZ` the inherited zone.
+      env: { ...process.env, PATH: '/bin:/usr/bin', LC_ALL: 'C', TZ: 'UTC' }
+    })
+    const lstart = ps.status === 0 && typeof ps.stdout === 'string' ? ps.stdout.trim().replace(/\s+/g, ' ') : ''
+    return lstart === '' ? null : `lstart:${lstart}`
+  } catch {
+    return null
+  }
+}
+
+/** This process's own start, read once on its first lock and kept: a lock acquisition never starts a process. */
+let ownProcessStart: string | null | undefined
+
+function readOwnProcessStart(): string | null {
+  if (ownProcessStart === undefined) ownProcessStart = readLiveProcessStart(process.pid)
+  return ownProcessStart
+}
+
+/** The source prefix of a process start (`ticks:`, `lstart:`), so two starts read two different ways are never compared. */
+function startSource(start: string): string {
+  return start.slice(0, start.indexOf(':') + 1)
+}
+
+/** Decides whether a lock's holder is dead; see `holderLiveness`. */
+type HolderLiveness = { isDead(holder: TaskLockHolder): boolean }
+
+/**
+ * A holder is dead when it names this host and either no process has its pid, or the process now at its pid started
+ * at another time than the holder recorded: the holder died and the system gave its pid to another process. Whenever
+ * the holder cannot be told apart from the process at its pid it counts as live: a holder on another host, a holder
+ * with no recorded start, a start that cannot be read now, or two starts read two different ways. The start at a
+ * live holder's pid is read at most once per hold (per `token`) for the life of one checker, so a wait reads it once
+ * for each hold it meets, never on every slice.
+ */
+function holderLiveness(readProcessStart: ProcessStartReader): HolderLiveness {
+  const startsRead = new Map<string, string | null>()
+  return {
+    isDead(holder) {
+      if (holder.host !== osHostname() || holder.pid === process.pid) return false
+      if (!isPidAlive(holder.pid)) return true
+      const recorded = holder.processStart
+      if (typeof recorded !== 'string') return false
+      if (!startsRead.has(holder.token)) startsRead.set(holder.token, readProcessStart(holder.pid))
+      const now = startsRead.get(holder.token)
+      if (typeof now !== 'string' || startSource(now) !== startSource(recorded)) return false
+      return now !== recorded
+    }
+  }
+}
+
+/** A lock names the real process and host that hold it, never the injected `deps.pid`/`deps.hostname` an ownership record carries: only the real ones can be probed for liveness. */
+function newHolder(deps: ControlStoreDeps): TaskLockHolder {
+  return {
+    pid: process.pid,
+    host: osHostname(),
+    token: randomUUID(),
+    acquiredAt: deps.now().toISOString(),
+    processStart: readOwnProcessStart()
+  }
+}
+
+/**
+ * Removes the lock at `path` if it still holds `dead`, and reports whether
+ * this call removed it. The removal itself is exclusive: the remover first
+ * creates `<path>.takeover-<dead token>`, so of two waiters that both found
+ * the same dead hold only one removes it, and a waiter that found it late
+ * sees a different token (or none) at `path` and removes nothing. A
+ * take-over marker whose own creator died is itself taken over the same
+ * way. The marker is deleted once the removal is done.
+ */
+function removeDeadTaskLock(
+  deps: ControlStoreDeps,
+  path: string,
+  dead: TaskLockHolder,
+  depth: number,
+  liveness: HolderLiveness
+): boolean {
+  if (depth > MAX_TAKEOVER_DEPTH) {
+    throw new Error(`control-store: refusing to nest more than ${MAX_TAKEOVER_DEPTH} take-overs of ${path}`)
+  }
+  const marker = `${path}.takeover-${dead.token}`
+  if (!createLockFile(marker, newHolder(deps), deps.root())) {
+    const taker = readTaskLockHolder(marker)
+    if (taker.status === 'ok' && liveness.isDead(taker.value)) {
+      removeDeadTaskLock(deps, marker, taker.value, depth + 1, liveness)
+    }
+    return false
+  }
+  try {
+    const now = readTaskLockHolder(path)
+    if (now.status !== 'ok' || now.value.token !== dead.token) return false
+    unlinkSync(path)
+    return true
+  } finally {
+    try {
+      unlinkSync(marker)
+    } catch {
+      // a marker left behind names a token no later hold reuses — harmless
+    }
+  }
+}
+
+function sleepSyncMs(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+/**
+ * Takes `task`'s lock, waiting in `TASK_LOCK_SLICE_MS` slices while another
+ * process holds it. A dead holder's lock is removed (`removeDeadTaskLock`)
+ * and the wait goes on; a live holder is never displaced, and once
+ * `TASK_LOCK_WAIT_MS` has passed the call throws `TaskLockTimeoutError`.
+ * The caller must `release()` the hold on every path; `withTaskLock` does.
+ * Not re-entrant: a call already holding the lock that asks for it again
+ * waits on itself until the bound and throws. `options` sets the wait bound
+ * (default `TASK_LOCK_WAIT_MS`) and the reader of a holder's process start
+ * (default `readLiveProcessStart`).
+ */
+export function acquireTaskLock(deps: ControlStoreDeps, task: number, options: TaskLockOptions = {}): TaskLockHold {
+  const waitMs = options.waitMs ?? TASK_LOCK_WAIT_MS
+  const liveness = holderLiveness(options.readProcessStart ?? readLiveProcessStart)
+  const path = taskLockPath(deps.root(), task)
+  const mine = newHolder(deps)
+  const started = Date.now()
+  let tookOverFrom: TaskLockHolder | null = null
+  for (;;) {
+    if (createLockFile(path, mine, deps.root())) {
+      return {
+        tookOverFrom,
+        release: () => {
+          const there = readTaskLockHolder(path)
+          if (there.status !== 'ok' || there.value.token !== mine.token) return
+          try {
+            unlinkSync(path)
+          } catch (err) {
+            if (!isErrnoException(err, 'ENOENT')) throw err
+          }
+        }
+      }
+    }
+    const holder = readTaskLockHolder(path)
+    if (holder.status === 'absent') continue
+    if (holder.status === 'ok' && liveness.isDead(holder.value)) {
+      if (removeDeadTaskLock(deps, path, holder.value, 0, liveness)) {
+        tookOverFrom = holder.value
+        continue
+      }
+      // Another waiter is removing this dead hold: wait like any other.
+    }
+    const waited = Date.now() - started
+    if (waited >= waitMs) {
+      throw new TaskLockTimeoutError(
+        task,
+        holder.status === 'ok' ? { pid: holder.value.pid, host: holder.value.host } : null,
+        waited,
+        path
+      )
+    }
+    sleepSyncMs(TASK_LOCK_SLICE_MS)
+  }
+}
+
+/** Runs `body` under `task`'s lock and releases it on every path; a release failure never hides an error `body` threw. */
+function withTaskLock<T>(deps: ControlStoreDeps, task: number, body: () => T): T {
+  const hold = acquireTaskLock(deps, task)
+  let result: T
+  try {
+    result = body()
+  } catch (err) {
+    try {
+      hold.release()
+    } catch {
+      // the error body threw is the one the caller needs
+    }
+    throw err
+  }
+  hold.release()
+  return result
+}
+
 /** The highest validly-parsing ownership epoch on disk, and every epoch number that exists but fails to parse (a corrupt or torn epoch file) — surfaced so a caller can tell "no owner yet" apart from "an owner's record is unreadable". */
 export function readCurrentOwnership(
   deps: Pick<ControlStoreDeps, 'root'>,
@@ -680,9 +1060,15 @@ type ClaimOutcome =
  * and therefore reduce to two calls of THIS function with the identical
  * `epoch` argument — `local.test.ts` calls it directly, twice, with one
  * fixed epoch, to prove `O_EXCL` admits exactly one winner rather than
- * trusting the guarantee unverified.
+ * trusting the guarantee unverified. Takes the task's lock, as every claim
+ * does; `acquireOwnership`, which already holds it, calls `claimEpoch`.
  */
 export function attemptEpochClaim(deps: ControlStoreDeps, task: number, epoch: number, ownerId: string): ClaimOutcome {
+  return withTaskLock(deps, task, () => claimEpoch(deps, task, epoch, ownerId))
+}
+
+/** `attemptEpochClaim`'s body, run by a caller that already holds the task's lock. */
+function claimEpoch(deps: ControlStoreDeps, task: number, epoch: number, ownerId: string): ClaimOutcome {
   const path = ownershipEpochPath(deps.root(), task, epoch)
   const record: OwnershipRecord = {
     version: 1,
@@ -717,22 +1103,27 @@ export function attemptEpochClaim(deps: ControlStoreDeps, task: number, epoch: n
  * already validly held reports the real winner truthfully rather than
  * retrying past it (see `attemptEpochClaim`'s own doc for how that race
  * resolves); a corrupt, crash-orphaned claim is reclaimed and the same
- * epoch retried, bounded by `MAX_ACQUIRE_ATTEMPTS`.
+ * epoch retried, bounded by `MAX_ACQUIRE_ATTEMPTS`. The whole claim runs
+ * under the task's lock, so it never lands between another process's
+ * ownership check and the write that check guards.
  */
 export function acquireOwnership(deps: ControlStoreDeps, task: number, ownerId: string): AcquireResult {
-  for (let attempt = 0; attempt < MAX_ACQUIRE_ATTEMPTS; attempt++) {
-    const current = readCurrentOwnership(deps, task)
-    const nextEpoch = current.epoch + 1
-    const claim = attemptEpochClaim(deps, task, nextEpoch, ownerId)
-    if (claim.outcome === 'won') return { acquired: true, epoch: nextEpoch, record: claim.record }
-    if (claim.outcome === 'lost') {
-      return { acquired: false, currentEpoch: claim.record.epoch, currentOwnerId: claim.record.ownerId }
+  return withTaskLock(deps, task, () => {
+    for (let attempt = 0; attempt < MAX_ACQUIRE_ATTEMPTS; attempt++) {
+      const current = readCurrentOwnership(deps, task)
+      const nextEpoch = current.epoch + 1
+      const claim = claimEpoch(deps, task, nextEpoch, ownerId)
+      if (claim.outcome === 'won') return { acquired: true, epoch: nextEpoch, record: claim.record }
+      if (claim.outcome === 'lost') {
+        return { acquired: false, currentEpoch: claim.record.epoch, currentOwnerId: claim.record.ownerId }
+      }
+      // 'reclaim' — the slot is now clear; loop retries the same nextEpoch.
     }
-    // 'reclaim' — the slot is now clear; loop retries the same nextEpoch.
-  }
-  throw new Error(`control-store: could not acquire an epoch for task ${task} after ${MAX_ACQUIRE_ATTEMPTS} attempts`)
+    throw new Error(`control-store: could not acquire an epoch for task ${task} after ${MAX_ACQUIRE_ATTEMPTS} attempts`)
+  })
 }
 
+/** The ownership check every fenced write makes first. Its caller holds the task's lock from this check through its write, so no newer claim lands between the two. */
 function assertCurrentEpoch(deps: ControlStoreDeps, task: number, epoch: number): void {
   const current = readCurrentOwnership(deps, task)
   if (current.record === null || current.epoch !== epoch) {
@@ -744,10 +1135,12 @@ export type RunInput = Omit<RunRecord, 'version' | 'kind' | 'task'>
 
 /** Refuses (`StaleEpochWriteError`) unless `epoch` is still the task's current epoch — a run record can only be written by whoever currently owns the task. */
 export function writeRun(deps: ControlStoreDeps, task: number, epoch: number, input: RunInput): RunRecord {
-  assertCurrentEpoch(deps, task, epoch)
-  const record: RunRecord = { version: 1, kind: 'run', task, ...input }
-  atomicWriteFile(runPath(deps.root(), task, input.runId), JSON.stringify(record), deps.root())
-  return record
+  return withTaskLock(deps, task, () => {
+    assertCurrentEpoch(deps, task, epoch)
+    const record: RunRecord = { version: 1, kind: 'run', task, ...input }
+    atomicWriteFile(runPath(deps.root(), task, input.runId), JSON.stringify(record), deps.root())
+    return record
+  })
 }
 
 export function readRun(deps: Pick<ControlStoreDeps, 'root'>, task: number, runId: string): ParsedRecord<RunRecord> {
@@ -757,10 +1150,12 @@ export function readRun(deps: Pick<ControlStoreDeps, 'root'>, task: number, runI
 export type InputInput = Omit<InputRecord, 'version' | 'kind' | 'task'>
 
 export function writeInput(deps: ControlStoreDeps, task: number, epoch: number, input: InputInput): InputRecord {
-  assertCurrentEpoch(deps, task, epoch)
-  const record: InputRecord = { version: 1, kind: 'input', task, ...input }
-  atomicWriteFile(inputPath(deps.root(), task, input.runId), JSON.stringify(record), deps.root())
-  return record
+  return withTaskLock(deps, task, () => {
+    assertCurrentEpoch(deps, task, epoch)
+    const record: InputRecord = { version: 1, kind: 'input', task, ...input }
+    atomicWriteFile(inputPath(deps.root(), task, input.runId), JSON.stringify(record), deps.root())
+    return record
+  })
 }
 
 export function readInput(
@@ -843,17 +1238,19 @@ export function appendTransition(
   epoch: number,
   input: TransitionInput
 ): TransitionRecord {
-  assertCurrentEpoch(deps, task, epoch)
-  const root = deps.root()
-  const dir = transitionsDir(root, task, epoch)
-  let seq = existsSync(dir) ? readdirSync(dir).length : 0
-  for (let attempt = 0; attempt < MAX_ACQUIRE_ATTEMPTS; attempt++) {
-    const record: TransitionRecord = { version: 1, kind: 'transition', task, epoch, seq, ...input }
-    const result = exclusiveCreateFile(transitionPath(root, task, epoch, seq), JSON.stringify(record), root)
-    if (result.created) return record
-    seq++
-  }
-  throw new Error(`control-store: could not claim a transition seq for task ${task} epoch ${epoch}`)
+  return withTaskLock(deps, task, () => {
+    assertCurrentEpoch(deps, task, epoch)
+    const root = deps.root()
+    const dir = transitionsDir(root, task, epoch)
+    let seq = existsSync(dir) ? readdirSync(dir).length : 0
+    for (let attempt = 0; attempt < MAX_ACQUIRE_ATTEMPTS; attempt++) {
+      const record: TransitionRecord = { version: 1, kind: 'transition', task, epoch, seq, ...input }
+      const result = exclusiveCreateFile(transitionPath(root, task, epoch, seq), JSON.stringify(record), root)
+      if (result.created) return record
+      seq++
+    }
+    throw new Error(`control-store: could not claim a transition seq for task ${task} epoch ${epoch}`)
+  })
 }
 
 /** Every transition recorded for `epoch`, in `seq` order — a corrupt entry is surfaced as its own `'corrupt'` element, never dropped and never conflated with "no more transitions". */
@@ -880,6 +1277,17 @@ export type EffectInput = Omit<EffectRecord, 'version' | 'kind' | 'task' | 'key'
  * no longer holds `task`'s current epoch.
  */
 export function writeEffect(
+  deps: ControlStoreDeps,
+  task: number,
+  epoch: number,
+  key: string,
+  input: EffectInput
+): EffectRecord {
+  return withTaskLock(deps, task, () => writeEffectHeld(deps, task, epoch, key, input))
+}
+
+/** `writeEffect`'s body, run by a caller that already holds the task's lock. */
+function writeEffectHeld(
   deps: ControlStoreDeps,
   task: number,
   epoch: number,
@@ -932,7 +1340,9 @@ export function listStartedEffectKeys(deps: Pick<ControlStoreDeps, 'root'>, task
  * write here — a caller must hold the CURRENT epoch (the one cancellation
  * itself just acquired) for this to succeed. A key that no longer parses as
  * `'started'` (already advanced, or corrupt) is left untouched and simply
- * omitted from the return value.
+ * omitted from the return value. The read and the write run under one hold
+ * of the task's lock, so a record another owner advances to `'verified'` is
+ * never overwritten as `'uncertain'`.
  */
 export function markEffectUncertain(
   deps: ControlStoreDeps,
@@ -940,15 +1350,17 @@ export function markEffectUncertain(
   epoch: number,
   key: string
 ): EffectRecord | null {
-  const existing = readEffect(deps, task, key)
-  if (existing.status !== 'ok' || existing.value.status !== 'started') return null
-  return writeEffect(deps, task, epoch, key, {
-    operation: existing.value.operation,
-    target: existing.value.target,
-    inputVersion: existing.value.inputVersion,
-    payloadDigest: existing.value.payloadDigest,
-    status: 'uncertain',
-    recordedAt: deps.now().toISOString()
+  return withTaskLock(deps, task, () => {
+    const existing = readEffect(deps, task, key)
+    if (existing.status !== 'ok' || existing.value.status !== 'started') return null
+    return writeEffectHeld(deps, task, epoch, key, {
+      operation: existing.value.operation,
+      target: existing.value.target,
+      inputVersion: existing.value.inputVersion,
+      payloadDigest: existing.value.payloadDigest,
+      status: 'uncertain',
+      recordedAt: deps.now().toISOString()
+    })
   })
 }
 
@@ -1030,9 +1442,9 @@ const MAX_ESCALATION_COLLISION_ATTEMPTS = 8
  * self-resumed reasons (`objectives_changed`, `ruling_posted`,
  * `stale_driver`, `brief_superseded`, `policy_changed`), which dispatch no
  * developer and so never guarantee a new head — is never silently
- * overwritten (code review, round 2, MEDIUM: the earlier pause's own
- * reason/detail/evidence would otherwise become unrecoverable except
- * through chat history, exactly what O1 exists to avoid). Instead it claims
+ * overwritten: the earlier pause's own reason/detail/evidence would
+ * otherwise become unrecoverable except through chat history, which a
+ * recorded pause exists to make unnecessary. Instead it claims
  * the next free `<escalationId>-<n>` suffix via the same exclusive-create
  * discipline `attemptEpochClaim`/`appendTransition`'s own seq-slot claim
  * uses — never `atomicWriteFile` for this branch, so two colliding writers
@@ -1043,6 +1455,16 @@ const MAX_ESCALATION_COLLISION_ATTEMPTS = 8
  * back onto `PauseState` for exactly this reason.
  */
 export function writeEscalation(
+  deps: ControlStoreDeps,
+  task: number,
+  epoch: number,
+  input: EscalationInput
+): EscalationRecord {
+  return withTaskLock(deps, task, () => writeEscalationHeld(deps, task, epoch, input))
+}
+
+/** `writeEscalation`'s body, run by a caller that already holds the task's lock. */
+function writeEscalationHeld(
   deps: ControlStoreDeps,
   task: number,
   epoch: number,
@@ -1108,13 +1530,15 @@ export function consumeResolutionOnce(
   epoch: number,
   input: ResolutionInput
 ): ConsumeResolutionResult {
-  assertCurrentEpoch(deps, task, epoch)
-  const record: ResolutionRecord = { version: 1, kind: 'resolution', task, ...input }
-  const path = resolutionPath(deps.root(), task, input.escalationId)
-  const result = exclusiveCreateFile(path, JSON.stringify(record), deps.root())
-  if (result.created) return { outcome: 'consumed', record }
-  const existing = parseResolutionRecord(readIfExists(path))
-  return { outcome: 'already-consumed', record: existing.status === 'ok' ? existing.value : null }
+  return withTaskLock(deps, task, () => {
+    assertCurrentEpoch(deps, task, epoch)
+    const record: ResolutionRecord = { version: 1, kind: 'resolution', task, ...input }
+    const path = resolutionPath(deps.root(), task, input.escalationId)
+    const result = exclusiveCreateFile(path, JSON.stringify(record), deps.root())
+    if (result.created) return { outcome: 'consumed', record }
+    const existing = parseResolutionRecord(readIfExists(path))
+    return { outcome: 'already-consumed', record: existing.status === 'ok' ? existing.value : null }
+  })
 }
 
 export function readResolution(

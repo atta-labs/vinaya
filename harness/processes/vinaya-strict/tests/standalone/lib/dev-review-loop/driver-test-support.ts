@@ -4,17 +4,17 @@
  * module holds no state that outlives one test.
  */
 
-import { programCommandLine } from '../../../../tools/programs.js'
+import { programCommandLine } from '@harness/workflow/tools/programs.js'
 import { it } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { FAKE_CLAUDE_PROBE_ANSWER } from '../../../../../../kernel/isolation/dispatch/fake-sandbox-probe.js'
-import { DEFAULT_REVIEW_POLICY } from '../../../../tools/task-contract/review-policy'
-import { policyDigest } from '../../../../tools/task-contract/review-input-manifest'
-import { checkReviewGate } from '../../../../tools/review-gate'
+import { FAKE_CLAUDE_PROBE_ANSWER } from '@harness/kernel/isolation/dispatch/fake-sandbox-probe.js'
+import { DEFAULT_REVIEW_POLICY } from '@harness/workflow/tools/task-contract/review-policy'
+import { policyDigest } from '@harness/workflow/tools/task-contract/review-input-manifest'
+import { checkReviewGate } from '@harness/workflow/tools/review-gate'
 
 export const CLI_ROOT = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -393,8 +393,7 @@ export function runLoopNoPauseCommentRetry(home: string, cwd: string, path: stri
 }
 
 /**
- * Round 2 review, BLOCKER (task-run-v1 21, `#541`, O9); reconstruction source
- * updated by [task-files-v1] 4 (Issue #651): the reattach rebuilds round
+ * The reattach rebuilds round
  * numbering from the pull request's own principal-authored developer round
  * marker (`pr view --json comments`, replayed from `$HOME/.fake-gh-posted-
  * comments`), never from a log line — the local outbox this test separately
@@ -1158,7 +1157,7 @@ export function resolutionRecordPath(home: string, task: number, round: number, 
   return join(controlDir(home, task), 'resolution', `${task}-${round}-${head}.json`)
 }
 
-/** Every `epoch-NNNNNN.json` ownership claim on disk for `task`, sorted — used to prove a replayed/refused resolution attempt never bumps the shared epoch (code review, round 2, HIGH). */
+/** Every `epoch-NNNNNN.json` ownership claim on disk for `task`, sorted — used to prove a replayed/refused resolution attempt never bumps the shared epoch. */
 export function ownershipEpochFiles(home: string, task: number): string[] {
   const dir = join(controlDir(home, task), 'ownership')
   if (!existsSync(dir)) return []

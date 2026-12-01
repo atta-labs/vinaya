@@ -11,6 +11,10 @@
   // The kernel's Log schema module reaches `node:crypto` for the header
   // builder it also exports; without this flag the bundle does not build.
   "compatibility_flags": ["nodejs_compat"],
+  // The harness reaches the Log SDK by its package name; the Worker reads only the stored-event contract.
+  // The alias matches the exact name only, so the contract file's own import of the package's `/contract`
+  // entry resolves through the package's `workerd` condition, to source, with no build needed.
+  "alias": { "@attalabs/vinaya-log-sdk": "./src/log-sdk-contract.ts" },
   "durable_objects": {
     "bindings": [{ "name": "REPO_LOG", "class_name": "RepoLog" }]
   },

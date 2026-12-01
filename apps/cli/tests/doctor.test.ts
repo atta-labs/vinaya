@@ -1,4 +1,4 @@
-import { installVinayaCheckRegistry } from '../../../harness/processes/vinaya-strict/checks/registry'
+import { installVinayaCheckRegistry } from '@harness/workflow/checks/registry'
 installVinayaCheckRegistry()
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
@@ -19,16 +19,17 @@ import type { AgentSandboxProbeDeps, DoctorDeps, Finding } from '../src/commands
 import {
   credentialVarNames,
   logDestinationTargetFrom,
+  otlpAddressTargetFrom,
   probeLogDestinationServer,
   runDoctor,
   urlForDisplay,
   withoutCredentialValues
 } from '../src/commands/doctor.js'
-import type { VinayaConfig } from '../../../harness/processes/vinaya-strict/integration/config/compose.js'
+import type { VinayaConfig } from '@harness/workflow/integration/config/compose.js'
 import type { InitDeps } from '../src/commands/init.js'
 import { runInit } from '../src/commands/init.js'
-import { DOC_OWNERS_PATH } from '../../../harness/processes/vinaya-strict/tools/doc-owners'
-import { LEGACY_PACKAGES_FILE } from '../../../harness/processes/vinaya-strict/tools/legacy-paths'
+import { DOC_OWNERS_PATH } from '@harness/workflow/tools/doc-owners'
+import { LEGACY_PACKAGES_FILE } from '@harness/workflow/tools/legacy-paths'
 import {
   CHECKS_WORKFLOW_PATH,
   CLAUDE_POINTER_PATH,
@@ -38,24 +39,21 @@ import {
   GEMINI_SETTINGS_PATH,
   RETIRED_DOCTRINE_POINTER_PATH,
   REVIEW_WORKFLOW_PATH
-} from '../../../harness/processes/vinaya-strict/integration/artifacts.js'
-import { CLAUDE_COMMAND_PATH } from '../../../harness/processes/vinaya-strict/integration/claude-command-emitter.js'
+} from '@harness/workflow/integration/artifacts.js'
+import { CLAUDE_COMMAND_PATH } from '@harness/workflow/integration/claude-command-emitter.js'
 import {
   CLAUDE_SETTINGS_PATH,
   CLAUDE_STOP_HOOK_SCRIPT_PATH
-} from '../../../harness/processes/vinaya-strict/integration/claude-stop-hook-emitter.js'
-import { GEMINI_COMMAND_PATH } from '../../../harness/processes/vinaya-strict/integration/gemini-command-emitter.js'
-import type { LabelGateway } from '../../../harness/kernel/gates/ops.js'
+} from '@harness/workflow/integration/claude-stop-hook-emitter.js'
+import { GEMINI_COMMAND_PATH } from '@harness/workflow/integration/gemini-command-emitter.js'
+import type { LabelGateway } from '@harness/kernel/gates/ops.js'
+import { freshProjectsRegistry, PROJECTS_REGISTRY_PATH } from '@harness/workflow/artifacts/registry-write.js'
+import { claudeSandboxProbeArgs } from '@harness/kernel/isolation/worker-boundary.js'
 import {
-  freshProjectsRegistry,
-  PROJECTS_REGISTRY_PATH
-} from '../../../harness/processes/vinaya-strict/artifacts/registry-write.js'
-import {
-  claudeSandboxProbeArgs,
   type ConfinementPlatformDeps,
-  LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV,
-  SANDBOX_PROBE_MARKER
-} from '../../../harness/kernel/isolation/worker-boundary.js'
+  LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV
+} from '@harness/kernel/isolation/confinement.js'
+import { SANDBOX_PROBE_MARKER } from '@harness/kernel/isolation/sandbox-probe.js'
 
 let root: string
 
@@ -1321,10 +1319,9 @@ describe('vinaya doctor — brief-schema divergence', () => {
   })
 })
 
-// O4 (PR #410 review, MAJOR and MINOR): the `doctrine: <root> (<source>)`
-// line had zero automated coverage — only a manually-pasted CLI transcript
-// in that PR's own evidence — and `--json` carried no doctrineInfo signal
-// at all, an inconsistency with text mode for the same command.
+// The `doctrine: <root> (<source>)` line needs automated coverage, not a
+// hand-pasted CLI transcript, and `--json` must carry the same doctrineInfo
+// signal text mode prints, so the two modes of one command never disagree.
 describe('vinaya doctor — doctrine root/source line (PR #410 review)', () => {
   async function runDoctorJsonFull(overrides: Partial<DoctorDeps> = {}): Promise<{
     healthy: boolean
@@ -2052,6 +2049,137 @@ describe('vinaya doctor — the log destination works (Issue #793)', () => {
       expect(urlForDisplay('https://logs.example.com/events')).toBe('https://logs.example.com/events')
       expect(urlForDisplay('not a url at all')).toBe('<unparseable logs.url>')
     })
+  })
+})
+
+describe('vinaya doctor — the OpenTelemetry address (logs-otlp)', () => {
+  const ADDRESS = 'https://logs.example.com/v1/repos/acme/widget/otlp'
+  const VARIABLE = 'VINAYA_DOCTOR_OTLP_TEST_TOKEN'
+  const SECRET = 'otlp-secret-value-never-printed'
+  const otlp = { url: ADDRESS, headers: { authorization: `Bearer \${${VARIABLE}}` } }
+  const settings = { logs: { otlp } } as unknown as VinayaConfig
+
+  function otlpFinding(findings: Finding[]): Finding {
+    const found = findings.filter((f) => f.check === 'logs-otlp')
+    expect(found).toHaveLength(1)
+    return found[0] as Finding
+  }
+
+  // The finding tells a CI job from a person's machine by `GITHUB_ACTIONS` or `CI`, so each case sets them itself
+  // rather than inheriting whichever the runner that runs this suite carries.
+  const ciVariables = ['GITHUB_ACTIONS', 'CI'] as const
+  const ciBefore = new Map<string, string | undefined>()
+
+  beforeEach(() => {
+    for (const name of ciVariables) {
+      ciBefore.set(name, process.env[name])
+      delete process.env[name]
+    }
+  })
+
+  afterEach(() => {
+    delete process.env[VARIABLE]
+    for (const name of ciVariables) {
+      const value = ciBefore.get(name)
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  })
+
+  it('in a CI job with no log credential, reports the unresolved address at info, and doctor passes', async () => {
+    await runInit(['--yes'], initDeps())
+    process.env.GITHUB_ACTIONS = 'true'
+    const target = otlpAddressTargetFrom({
+      localConfig: settings,
+      trustAnchorConfig: settings,
+      unattended: false,
+      env: { GITHUB_ACTIONS: 'true' }
+    })
+    expect(target).toEqual({
+      address: { kind: 'none', reason: 'CI is missing an OpenTelemetry header credential' },
+      credentialVars: [VARIABLE]
+    })
+    const report = await runDoctorJson({ resolveOtlpTarget: async () => target })
+    const finding = otlpFinding(report.findings)
+    expect(finding.severity).toBe('info')
+    expect(finding.message).toContain('CI is missing an OpenTelemetry header credential')
+    expect(finding.message).toContain(`${VARIABLE}, which is not set`)
+    expect(report.healthy).toBe(true)
+  })
+
+  it('on a machine with neither GITHUB_ACTIONS nor CI set, still warns and names the variable to set', async () => {
+    await runInit(['--yes'], initDeps())
+    const target = otlpAddressTargetFrom({ localConfig: settings, trustAnchorConfig: null, unattended: false, env: {} })
+    const report = await runDoctorJson({ resolveOtlpTarget: async () => target })
+    const finding = otlpFinding(report.findings)
+    expect(finding.severity).toBe('warn')
+    expect(finding.message).toContain(`Set ${VARIABLE} to the ingest credential`)
+    expect(report.healthy).toBe(false)
+  })
+
+  it('names the address, the credential’s variable and that it is set, and never prints its value', async () => {
+    await runInit(['--yes'], initDeps())
+    process.env[VARIABLE] = SECRET
+    const target = otlpAddressTargetFrom({
+      localConfig: settings,
+      trustAnchorConfig: null,
+      unattended: false,
+      env: { [VARIABLE]: SECRET }
+    })
+    expect(target).toEqual({ address: { kind: 'address', url: ADDRESS }, credentialVars: [VARIABLE] })
+    const report = await runDoctorJson({ resolveOtlpTarget: async () => target })
+    const finding = otlpFinding(report.findings)
+    expect(finding.severity).toBe('ok')
+    expect(finding.message).toContain(ADDRESS)
+    expect(finding.message).toContain(`${VARIABLE}, which is set`)
+    expect(JSON.stringify(report)).not.toContain(SECRET)
+  })
+
+  it('warns, naming the variable, when the address is configured but its credential variable is not set', async () => {
+    await runInit(['--yes'], initDeps())
+    const target = otlpAddressTargetFrom({ localConfig: settings, trustAnchorConfig: null, unattended: false, env: {} })
+    // The sender's rule never posts unauthenticated: an unset credential resolves no address.
+    expect(target).toEqual({
+      address: { kind: 'none', reason: 'the logs.otlp headers name a credential variable that is not set' },
+      credentialVars: [VARIABLE]
+    })
+    const report = await runDoctorJson({ resolveOtlpTarget: async () => target })
+    const finding = otlpFinding(report.findings)
+    expect(finding.severity).toBe('warn')
+    expect(finding.message).toContain(`${VARIABLE}, which is not set`)
+    expect(finding.message).toContain('credential variable that is not set')
+  })
+
+  it('reports at info that this host resolves no address, with the reason the sender’s rule gives', async () => {
+    await runInit(['--yes'], initDeps())
+    const none = otlpAddressTargetFrom({
+      localConfig: { logs: {} } as VinayaConfig,
+      trustAnchorConfig: null,
+      unattended: false,
+      env: {}
+    })
+    expect(none.address).toEqual({ kind: 'none', reason: 'no logs.otlp address' })
+    const report = await runDoctorJson({ resolveOtlpTarget: async () => none })
+    const finding = otlpFinding(report.findings)
+    expect(finding.severity).toBe('info')
+    expect(finding.message).toContain('no logs.otlp address')
+  })
+
+  it('reads the default branch’s address for an unattended process, as the sender does', () => {
+    const anchored = otlpAddressTargetFrom({
+      localConfig: { logs: { otlp: { url: 'https://working-tree.example/otlp' } } } as unknown as VinayaConfig,
+      trustAnchorConfig: settings,
+      unattended: true,
+      env: { [VARIABLE]: SECRET }
+    })
+    expect(anchored).toEqual({ address: { kind: 'address', url: ADDRESS }, credentialVars: [VARIABLE] })
+    expect(JSON.stringify(anchored)).not.toContain(SECRET)
+  })
+
+  it('reports nothing when the host’s address is not asked for', async () => {
+    await runInit(['--yes'], initDeps())
+    const report = await runDoctorJson()
+    expect(report.findings.filter((f) => f.check === 'logs-otlp')).toHaveLength(0)
   })
 })
 

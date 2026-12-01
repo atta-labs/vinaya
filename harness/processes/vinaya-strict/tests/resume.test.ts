@@ -1,18 +1,30 @@
-import { fixtureDir } from '../../../kernel/conformance/unit/test-temp-fixture'
+import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import type { EscalationRecord, ResolutionRecord } from '../../../kernel/connectors/checkpoint/control-store/index'
-import { createRunControl, type RunControl, type SpawnedProcessLike } from '@atta/executor-agent-spawn'
-import { loadProcess } from '../../../../harness/kernel/dev-process-socket/loader/load-process'
-import type { ActionRegistry, ProcessAction } from '../../../../harness/kernel/loops/runtimes/atta-engine/run-process'
 import {
+  acquireOwnership,
+  type ControlStoreDeps,
+  defaultControlStoreDeps,
+  type EscalationRecord,
+  readCurrentOwnership,
+  readResolution,
+  type ResolutionRecord,
+  StaleEpochWriteError
+} from '@harness/kernel/connectors/checkpoint/control-store/index'
+import { createRunControl, type RunControl, type SpawnedProcessLike } from '@atta/executor-agent-spawn'
+import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
+import type { ActionRegistry, ProcessAction } from '@harness/kernel/loops/runtimes/atta-engine/run-process'
+import {
+  escalationIdFor,
   readDriverLock,
   ReplayedResolutionError,
+  resolveEscalation,
+  writeEscalationRecord,
   writePauseState,
   type PauseState
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
-import { loopLogPathFor } from '../../../kernel/log/client/loop-log'
+import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import { ACTION_BINDINGS, classifyGateResult, dispatchReviewers, type TaskInput } from '../executing/actions'
 import {
   parseResumeArgs,
@@ -389,7 +401,7 @@ for (const agent of AGENTS) {
           if (poll === 2) forge.prState = state
         })
         const result = await watchForRuling(runtimeDir, TASK, watch, new AbortController().signal)
-        expect(result).toEqual({ kind: 'ended', state: ended })
+        expect(result).toEqual({ kind: 'ended', state: ended, pr: PR })
         expect(watch.polls()).toBe(2)
         expect(forge.prStateReads.every((pr) => pr === PR)).toBe(true)
         expect(forge.claims).toEqual([])
@@ -405,7 +417,7 @@ for (const agent of AGENTS) {
         if (poll === 2) forge.prState = 'MERGED'
       })
       const result = await watchForRuling(runtimeDir, TASK, watch, new AbortController().signal)
-      expect(result).toEqual({ kind: 'ended', state: 'merged' })
+      expect(result).toEqual({ kind: 'ended', state: 'merged', pr: PR })
       // No pull request was read before the pause named one; the forge is read once, after the spaced wait.
       expect(forge.prStateReads).toEqual([PR])
       expect(forge.claims).toEqual([])
@@ -427,11 +439,15 @@ for (const agent of AGENTS) {
           }
         }
       })
+      const ends: Array<{ state: 'merged' | 'closed'; task: number; pr: number }> = []
+      first.options.lifecycle = { ...first.options.lifecycle, recordChangeEnded: (ended) => void ends.push(ended) }
       await runEngine(first.options)
       expect(forge.claims).toEqual([])
       expect(forge.prStateReads).toContain(PR)
       expect(first.spawns).toEqual(['develop'])
       expect(first.driverLog()).toContain('the pull request was merged while the run was halted; ending')
+      // The paused run's own watch recorded the merge, once, for the pull request the pause belongs to.
+      expect(ends).toEqual([{ state: 'merged', task: TASK, pr: PR }])
       expect(readDriverLock(first.runtimeDir, TASK)).toBeNull()
     })
 
@@ -811,5 +827,179 @@ describe('the watch for a ruling spaces its forge reads', () => {
     expect(reads).toBeGreaterThan(2)
     expect(forge.claims).toHaveLength(1)
     expect(forge.claims[0]!.by).toBe(`author-at-read-${reads}`)
+  })
+})
+
+describe('a run-engine --resume start ends the person span an earlier process asked', () => {
+  test('claimResume with the real resolver: one asked event, one whole person span, no handoff', async () => {
+    const harness = await import('./standalone/lib/dev-review-loop-harness')
+    const support = await import('./standalone/lib/person-span-support')
+    const { claimResume } = await import('../bin/run-lifecycle')
+    const { escalationIdFor } = await import('../loops/dev-review/standalone/dev-review-loop/pause-resume')
+    const world = harness.makeWorld()
+    try {
+      const facts = support.escalationFactsFor(world)
+      const escalationId = escalationIdFor(facts.task, facts.round, facts.head)
+      const deps: ResumeDeps = {
+        ...liveResumeDeps,
+        crossRunnerRefusal: () => null,
+        liveDriver: () => null,
+        infrastructureRetries: () => 0,
+        taskFromPrBody: () => facts.task,
+        fetchPrBody: () => `Closes #${facts.task}`,
+        readPauseState: () => ({
+          task: facts.task,
+          round: facts.round,
+          head: facts.head,
+          branch: facts.branch,
+          prNumber: facts.pr,
+          reason: 'escalation',
+          pausedAt: '2026-01-01T00:00:00.000Z',
+          agent: 'claude',
+          escalationId
+        }),
+        fetchRulings: () => ['Go ahead.'],
+        fetchIssueRulings: () => ['Go ahead.'],
+        fetchNewestRulingOrdinal: () => 1,
+        fetchNewestIssueRulingOrdinal: () => 1,
+        fetchNewestRulingAuthor: () => 'principal-1',
+        fetchNewestIssueRulingAuthor: () => 'principal-1'
+      }
+      const claim = await harness.withWorldEnv(world, async () => {
+        support.raiseInAnotherProcess(facts)
+        const claimed = claimResume(world.runtimeDir, { pr: world.prNumber }, deps)
+        await (await import('@harness/kernel/log/run-recorder')).runRecorder().drain()
+        return claimed
+      })
+      expect(claim.escalationId).toBe(escalationId)
+      const seen = support.personRecordsOf(world)
+      expect(seen.asked()).toHaveLength(1)
+      expect(seen.spans()).toHaveLength(1)
+      expect(seen.spans()[0]?.attributes).toMatchObject({
+        'vinaya.person.answer': 'resume',
+        'vinaya.person.answered_by': 'principal-1'
+      })
+      expect(seen.earlier()).toEqual([])
+    } finally {
+      harness.cleanupWorlds()
+    }
+  })
+})
+
+describe('resolving an escalation while a newer claim takes the ownership number', () => {
+  /**
+   * A control store whose root, read once `when` first holds, lets another claimant take the task's next ownership
+   * number before the read goes on: the claim under test then meets that newer number at its next store write.
+   */
+  async function racingStore(task: number, when: (base: ControlStoreDeps) => boolean) {
+    const { controlStoreRoot } = await import('@harness/kernel/effects/effects')
+    const base = defaultControlStoreDeps(controlStoreRoot)
+    let raced = false
+    const deps: ControlStoreDeps = {
+      ...base,
+      root: () => {
+        if (!raced && when(base)) {
+          raced = true
+          acquireOwnership(base, task, 'another-claimant')
+        }
+        return base.root()
+      }
+    }
+    return { deps, base, raced: () => raced }
+  }
+
+  type Pause = { task: number; pr: number | null; escalationId: string }
+
+  /** Runs `body` in a world whose pause's escalation record is written, and returns what stderr received. */
+  async function withEscalation<T>(body: (pause: Pause) => Promise<T>): Promise<{ result: T; stderr: string }> {
+    const harness = await import('./standalone/lib/dev-review-loop-harness')
+    const support = await import('./standalone/lib/person-span-support')
+    const world = harness.makeWorld()
+    const written: string[] = []
+    const write = process.stderr.write
+    try {
+      return await harness.withWorldEnv(world, async () => {
+        const facts = support.escalationFactsFor(world)
+        writeEscalationRecord(facts)
+        process.stderr.write = ((chunk: string | Uint8Array) => {
+          written.push(String(chunk))
+          return true
+        }) as typeof process.stderr.write
+        try {
+          const result = await body({
+            task: facts.task,
+            pr: facts.pr,
+            escalationId: escalationIdFor(facts.task, facts.round, facts.head)
+          })
+          return { result, stderr: written.join('') }
+        } finally {
+          process.stderr.write = write
+        }
+      })
+    } finally {
+      harness.cleanupWorlds()
+    }
+  }
+
+  test('a resume whose transition is refused after its own resolution was recorded returns that resolution', async () => {
+    const { result, stderr } = await withEscalation(async ({ task, pr, escalationId }) => {
+      const store = await racingStore(task, (base) => readResolution(base, task, escalationId).status === 'ok')
+      const resolved = resolveEscalation(task, escalationId, pr, 'resume', 'principal-1', `${pr}-1`, store.deps)
+      return {
+        resolved,
+        raced: store.raced(),
+        current: readCurrentOwnership(store.base, task),
+        recorded: readResolution(store.base, task, escalationId),
+        pr
+      }
+    })
+    expect(result.raced).toBe(true)
+    expect(result.current.record?.ownerId).toBe('another-claimant')
+    expect(result.resolved.epoch).toBe(result.current.epoch - 1)
+    expect(result.resolved.resolution).toMatchObject({
+      decision: 'resume',
+      authenticatedBy: 'principal-1',
+      authenticatedFrom: `${result.pr}-1`
+    })
+    expect(result.recorded).toEqual({ status: 'ok', value: result.resolved.resolution })
+    expect(stderr).toContain('is recorded, but its transition was refused')
+    expect(stderr).toContain('control-store: refusing a write')
+  })
+
+  test('a claim refused as stale before its resolution is recorded throws, and records nothing', async () => {
+    const { result } = await withEscalation(async ({ task, pr, escalationId }) => {
+      const store = await racingStore(
+        task,
+        (base) => readCurrentOwnership(base, task).record?.ownerId.includes(':resolution:') === true
+      )
+      let thrown: unknown = null
+      try {
+        resolveEscalation(task, escalationId, pr, 'resume', 'principal-1', `${pr}-1`, store.deps)
+      } catch (error) {
+        thrown = error
+      }
+      return { thrown, raced: store.raced(), recorded: readResolution(store.base, task, escalationId).status }
+    })
+    expect(result.raced).toBe(true)
+    expect(result.thrown).toBeInstanceOf(StaleEpochWriteError)
+    expect(result.recorded).toBe('absent')
+  })
+
+  test('a cancel after a recorded resume is refused as a replayed resolution, with the message it always had', async () => {
+    const { result } = await withEscalation(async ({ task, pr, escalationId }) => {
+      const store = await racingStore(task, (base) => readResolution(base, task, escalationId).status === 'ok')
+      const resumed = resolveEscalation(task, escalationId, pr, 'resume', 'principal-1', `${pr}-1`, store.deps)
+      let thrown: unknown = null
+      try {
+        resolveEscalation(task, escalationId, pr, 'cancel', 'principal-1', `${pr}-cancel`, store.base)
+      } catch (error) {
+        thrown = error
+      }
+      return { thrown, existing: resumed.resolution, task, escalationId }
+    })
+    expect(result.thrown).toBeInstanceOf(ReplayedResolutionError)
+    expect((result.thrown as Error).message).toBe(
+      `resolution refused — task ${result.task}'s escalation '${result.escalationId}' already has a consumed resolution (decision: resume, by ${result.existing.authenticatedBy}, at ${result.existing.consumedAt}) — the resume already happened; replay refused`
+    )
   })
 })

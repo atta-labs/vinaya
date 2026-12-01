@@ -1,7 +1,7 @@
 /**
  * `fenceStartedEffectsAsUncertain`'s own resilience to a concurrent
  * duplicate/replayed `--cancel` bumping the task's shared control-store
- * epoch mid-flight (code review, round 2, HIGH — `#556`): `resolveEscalation`
+ * epoch mid-flight: `resolveEscalation`
  * always calls `acquireOwnership` before it knows whether its own
  * resolution will be consumed or refused as a replay, so a losing call can
  * still advance the epoch a WINNING call is already fencing under. Exercised
@@ -10,9 +10,9 @@
  * `~/.vinaya/control-store/`, the same isolation `effects/executor.test.ts`
  * already uses for the identical reason.
  */
-import type { PauseReason } from '../../../../tools/dev-review-policy/types'
+import type { PauseReason } from '@harness/workflow/tools/dev-review-policy/types'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -21,8 +21,11 @@ import {
   defaultControlStoreDeps,
   readEffect,
   writeEffect
-} from '../../../../../../kernel/connectors/checkpoint/control-store/index'
-import { newestPrincipalRulingOrdinal, principalRulingMarker } from '../../../../tools/task-contract/ruling-ordinal'
+} from '@harness/kernel/connectors/checkpoint/control-store/index'
+import {
+  newestPrincipalRulingOrdinal,
+  principalRulingMarker
+} from '@harness/workflow/tools/task-contract/ruling-ordinal'
 
 import {
   type DriverWatchDeps,
@@ -32,14 +35,14 @@ import {
   readResolutionRecord,
   driverCarryArgs,
   runDriverLoop
-} from '../../../../loops/dev-review/standalone/dev-review-loop'
-import { MAX_AUTOMATIC_CONFLICT_REENTRIES } from '../../../../loops/dev-review/standalone/dev-review-loop/gate-reading'
-import type { DispatchHandle } from '../../../../loops/dev-review/dispatch/dispatch'
-import { drainLogSink } from '../../../../../../kernel/log/log-sink'
-import { MAX_INFRASTRUCTURE_RETRIES } from '../../../../loops/dev-review/standalone/dev-review-loop/round-assess'
-import { readEscalationPacket } from '../../../../loops/dev-review/run-control/read'
-import { type RunTaskDeps, runTask } from '../../../../loops/dev-review/run-control/task-run'
-import { LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV } from '../../../../../../kernel/isolation/worker-boundary'
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop'
+import { MAX_AUTOMATIC_CONFLICT_REENTRIES } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/gate-reading'
+import type { DispatchHandle } from '@harness/workflow/loops/dev-review/dispatch/dispatch'
+import { storedEvents, storedSpans } from '@harness/kernel/gates/checks/runner/local-copy-probe'
+import { MAX_INFRASTRUCTURE_RETRIES } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/round-assess'
+import { readEscalationPacket } from '@harness/workflow/loops/dev-review/run-control/read'
+import { type RunTaskDeps, runTask } from '@harness/workflow/loops/dev-review/run-control/task-run'
+import { LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV } from '@harness/kernel/isolation/confinement'
 import {
   cleanupWorlds,
   controlDir,
@@ -52,8 +55,14 @@ import {
   taskRunDir,
   withWorldEnv
 } from '../dev-review-loop-harness'
+import { buildReexecArgs } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/driver-helpers'
+import { spawnSync } from 'node:child_process'
+import { raiseInAnotherProcess } from '../person-span-support'
+import { runRecorder } from '@harness/kernel/log/run-recorder'
+import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import {
   consumeHostRepairPauseOnStart,
+  effortForRun,
   type EscalationFacts,
   escalationIdFor,
   isAutomaticRecoveryPause,
@@ -73,7 +82,7 @@ import {
   resolveEscalation,
   writeEscalationRecord,
   writePauseState
-} from '../../../../loops/dev-review/standalone/dev-review-loop/pause-resume'
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume'
 
 let dir: string
 let deps: ControlStoreDeps
@@ -905,18 +914,14 @@ describe('a sandbox capability refusal pauses once for the Operator and is never
 })
 
 /**
- * Round 2 review, MAJOR: the once-only, cancel-skip and replay-skip emission
- * logic (O1/O3) had no behavioral test — only a source-text grep (the
- * producer-coverage boundary in `log-callers.test.ts`) confirmed the event
- * NAMES exist, which would still pass with the `decision === 'resume'` guard
- * or the `existedBefore` idempotency check inverted or removed. These drive
- * `writeEscalationRecord`/`resolveEscalation` directly — in-process, isolated
- * the same way `runLoopInProcess` isolates a full loop run (`withWorldEnv`,
- * `dev-review-loop-harness.ts`) — and read back the REAL logged ndjson lines
- * (`outboxLines`), never a mock of `log()`.
+ * An escalation is a person the harness asks and, later, their answer: `writeEscalationRecord` writes
+ * `log.person.asked` and `resolveEscalation` writes `log.person.answered`. These drive both directly, in-process
+ * for the asking and in a second process for the answering, and read back what the run's local copy holds.
  */
-describe('writeEscalationRecord / resolveEscalation — the handoff Log family (O1-O3)', () => {
-  afterEach(cleanupWorlds)
+describe('writeEscalationRecord / resolveEscalation — the person the harness asks and their answer', () => {
+  afterEach(() => {
+    cleanupWorlds()
+  })
 
   function escalationFacts(world: LoopWorld, overrides: Partial<EscalationFacts> = {}): EscalationFacts {
     return {
@@ -937,38 +942,82 @@ describe('writeEscalationRecord / resolveEscalation — the handoff Log family (
     }
   }
 
-  function handoffEvents(world: LoopWorld): Array<Record<string, unknown>> {
-    return outboxLines(world).filter((e) => e.kind === 'handoff')
+  /** The local copy of one world, read with the shared reader. */
+  function copyOf(world: LoopWorld) {
+    const logs = join(world.runtimeDir, 'logs')
+    const folders = existsSync(logs)
+      ? readdirSync(logs, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => join(logs, entry.name))
+      : []
+    return {
+      asked: () => folders.flatMap((f) => storedEvents(f)).filter((e) => e.name === 'vinaya.person.asked'),
+      spans: () => folders.flatMap((f) => storedSpans(f)).filter((s) => s.name.startsWith('vinaya.person ')),
+      earlier: () => outboxLines(world).filter((e) => e.kind === 'handoff')
+    }
   }
 
-  it('O1: logs exactly one handoff raised event, carrying class/reason/requested_decision, and none again on an idempotent rerun of the identical pause', async () => {
+  /** Answers an escalation from a second process, as a later start or a task tool does. */
+  function resolveInAnotherProcess(
+    task: number,
+    escalationId: string,
+    pr: number | null,
+    decision: 'resume' | 'cancel',
+    by: string
+  ): void {
+    const module = join(import.meta.dir, '../../../../loops/dev-review/standalone/dev-review-loop/pause-resume.ts')
+    const script = `import { resolveEscalation } from ${JSON.stringify(module)}
+resolveEscalation(${task}, ${JSON.stringify(escalationId)}, ${JSON.stringify(pr)}, ${JSON.stringify(decision)}, ${JSON.stringify(by)}, 'from-another-process')
+process.exit(0)`
+    const run = spawnSyncBudgeted(process.execPath, ['-e', script], {
+      env: {
+        ...stripVinayaEnv(),
+        HOME: process.env.HOME,
+        VINAYA_RUNTIME_DIR: process.env.VINAYA_RUNTIME_DIR,
+        VINAYA_TASK: process.env.VINAYA_TASK,
+        VINAYA_REPO: process.env.VINAYA_REPO
+      },
+      cwd: process.cwd(),
+      encoding: 'utf8'
+    })
+    if (run.status !== 0) throw new Error(`the second process failed: ${run.stderr}`)
+  }
+
+  it('asks one person, with the ruling command to answer, and asks nothing again on an idempotent rerun of the identical pause', async () => {
     const world = makeWorld()
     const facts = escalationFacts(world)
 
     await withWorldEnv(world, async () => {
       writeEscalationRecord(facts)
-      // A rerun of the SAME pause instance — identical round/head/branch/pr/
-      // reason/detail — which the control store answers with the same
-      // canonical escalation id (`writeEscalation`, `@attalabs/process-vinaya`).
       writeEscalationRecord(facts)
-      // `log()` is fire-and-forget (queued, never awaited by its own
-      // caller) — drained here, still inside this world's own isolated
-      // env/cwd, so the write actually lands before `outboxLines` reads it.
-      await drainLogSink()
     })
 
-    const raised = handoffEvents(world).filter((e) => e.event === 'raised')
-    expect(raised).toHaveLength(1)
-    expect(raised[0]).toMatchObject({
-      kind: 'handoff',
-      event: 'raised',
-      class: 'authority',
-      reason: 'escalation',
-      requested_decision: 'a concrete, observed fact about this pause'
+    const seen = copyOf(world)
+    const asked = seen.asked()
+    expect(asked).toHaveLength(1)
+    expect(asked[0]?.attributes).toMatchObject({
+      'vinaya.person.kind': 'authority',
+      'vinaya.person.why': 'escalation',
+      'vinaya.person.decision': 'ruling',
+      'vinaya.person.how_to_answer': `vinaya pr rule ${world.prNumber} --file <ruling.md>`
     })
+    expect(seen.earlier()).toEqual([])
   })
 
-  it('O1: a genuinely different pause colliding on the same round/head still logs its own raised event', async () => {
+  it('gives the pause reason’s first next action as how to answer when the run has no pull request', async () => {
+    const world = makeWorld()
+    const facts = escalationFacts(world, { pr: null })
+
+    await withWorldEnv(world, async () => {
+      writeEscalationRecord(facts)
+    })
+
+    expect(copyOf(world).asked()[0]?.attributes['vinaya.person.how_to_answer']).toBe(
+      PAUSE_REASON_PROFILE.escalation.nextActions[0]
+    )
+  })
+
+  it('a genuinely different pause colliding on the same round and head asks its own person', async () => {
     const world = makeWorld()
     const facts = escalationFacts(world)
     const collidingFacts = escalationFacts(world, { detail: 'a different pause condition, same round and head' })
@@ -976,36 +1025,37 @@ describe('writeEscalationRecord / resolveEscalation — the handoff Log family (
     await withWorldEnv(world, async () => {
       writeEscalationRecord(facts)
       writeEscalationRecord(collidingFacts)
-      await drainLogSink()
     })
 
-    expect(handoffEvents(world).filter((e) => e.event === 'raised')).toHaveLength(2)
+    expect(copyOf(world).asked()).toHaveLength(2)
   })
 
-  it('O2: resolving with `resume` logs exactly one handoff resolved event, naming the resolution and who resolved it', async () => {
+  it('a resume resolved in another process ends the person span: one asked event and one whole span, no earlier-format handoff', async () => {
     const world = makeWorld()
     const facts = escalationFacts(world)
     const escalationId = escalationIdFor(facts.task, facts.round, facts.head)
 
     await withWorldEnv(world, async () => {
       writeEscalationRecord(facts)
-      resolveEscalation(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang', `${facts.pr}-1`)
-      await drainLogSink()
+      resolveInAnotherProcess(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang')
     })
 
-    const resolved = handoffEvents(world).filter((e) => e.event === 'resolved')
-    expect(resolved).toHaveLength(1)
-    expect(resolved[0]).toMatchObject({
-      kind: 'handoff',
-      event: 'resolved',
-      class: 'authority',
-      reason: 'escalation',
-      resolution: 'resume',
-      resolved_by: 'daniboomerang'
+    const seen = copyOf(world)
+    expect(seen.asked()).toHaveLength(1)
+    const spans = seen.spans()
+    expect(spans).toHaveLength(1)
+    expect(spans[0]?.name).toBe('vinaya.person authority')
+    expect(spans[0]?.attributes).toMatchObject({
+      'vinaya.person.why': 'escalation',
+      'vinaya.person.decision': 'ruling',
+      'vinaya.person.answer': 'resume',
+      'vinaya.person.answered_by': 'daniboomerang',
+      'vinaya.person.how_to_answer': `vinaya pr rule ${world.prNumber} --file <ruling.md>`
     })
+    expect(seen.earlier()).toEqual([])
   })
 
-  it('O3: a cancel records no resolved event at all, leaving the earlier raised event untouched', async () => {
+  it('a cancel writes no answer, leaving the one asked event', async () => {
     const world = makeWorld()
     const facts = escalationFacts(world)
     const escalationId = escalationIdFor(facts.task, facts.round, facts.head)
@@ -1013,14 +1063,14 @@ describe('writeEscalationRecord / resolveEscalation — the handoff Log family (
     await withWorldEnv(world, async () => {
       writeEscalationRecord(facts)
       resolveEscalation(facts.task, escalationId, facts.pr, 'cancel', 'daniboomerang', `${facts.pr}-1`)
-      await drainLogSink()
     })
 
-    expect(handoffEvents(world).filter((e) => e.event === 'resolved')).toEqual([])
-    expect(handoffEvents(world).filter((e) => e.event === 'raised')).toHaveLength(1)
+    const seen = copyOf(world)
+    expect(seen.spans()).toEqual([])
+    expect(seen.asked()).toHaveLength(1)
   })
 
-  it('O3: a replayed resolve is refused and logs no second resolved event', async () => {
+  it('a replayed resolve is refused and writes no second person span', async () => {
     const world = makeWorld()
     const facts = escalationFacts(world)
     const escalationId = escalationIdFor(facts.task, facts.round, facts.head)
@@ -1031,10 +1081,73 @@ describe('writeEscalationRecord / resolveEscalation — the handoff Log family (
       expect(() =>
         resolveEscalation(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang', `${facts.pr}-2`)
       ).toThrow()
-      await drainLogSink()
     })
 
-    expect(handoffEvents(world).filter((e) => e.event === 'resolved')).toHaveLength(1)
+    expect(copyOf(world).spans()).toHaveLength(1)
+  })
+
+  it('the host-repair start ends the person span another process asked, for a pause that has no pull request, from another process', async () => {
+    const world = makeWorld()
+    const facts = escalationFacts(world, { pr: null, reason: 'sandbox_refused' })
+    const escalationId = escalationIdFor(facts.task, facts.round, facts.head)
+
+    await withWorldEnv(world, async () => {
+      raiseInAnotherProcess(facts)
+      writePauseState(world.runtimeDir, {
+        task: facts.task,
+        round: facts.round,
+        head: facts.head,
+        branch: facts.branch,
+        prNumber: null,
+        reason: 'sandbox_refused',
+        pausedAt: '2026-01-01T00:00:00.000Z',
+        escalationId
+      })
+      expect(consumeHostRepairPauseOnStart(world.runtimeDir, facts.task)).toBe(true)
+      await runRecorder().drain()
+    })
+
+    const seen = copyOf(world)
+    expect(seen.asked()).toHaveLength(1)
+    expect(seen.spans()).toHaveLength(1)
+    expect(seen.spans()[0]?.attributes).toMatchObject({ 'vinaya.person.answered_by': 'driver-self' })
+    expect(seen.earlier()).toEqual([])
+  })
+
+  it('the next --resume start ends the person span another process asked: one asked event, one whole span, no handoff', async () => {
+    const world = makeWorld({ developerPushed: true })
+    const facts = escalationFacts(world)
+    const escalationId = escalationIdFor(facts.task, facts.round, facts.head)
+    await withWorldEnv(world, async () => {
+      raiseInAnotherProcess(facts)
+      writePauseState(world.runtimeDir, {
+        task: facts.task,
+        round: facts.round,
+        head: facts.head,
+        branch: facts.branch,
+        prNumber: world.prNumber,
+        reason: 'escalation',
+        pausedAt: '2026-01-01T00:00:00.000Z',
+        agent: 'claude',
+        escalationId
+      })
+    })
+    world.rulings = ['Go ahead.']
+    world.rulingOrdinal = 1
+    world.rulingAuthor = 'daniboomerang'
+    await runLoopInProcess(world, { resumePr: world.prNumber })
+    await withWorldEnv(world, async () => {
+      await runRecorder().drain()
+    })
+
+    const seen = copyOf(world)
+    expect(seen.asked()).toHaveLength(1)
+    expect(seen.spans().filter((s) => s.name === 'vinaya.person authority')).toHaveLength(1)
+    expect(seen.spans()[0]?.attributes).toMatchObject({
+      'vinaya.person.answer': 'resume',
+      'vinaya.person.answered_by': 'daniboomerang'
+    })
+    expect(seen.earlier()).toEqual([])
   })
 })
 
@@ -1308,5 +1421,180 @@ describe('runDriverLoop — the published pull request watch', () => {
       '--pause-on-conflict',
       'd'
     ])
+  })
+})
+
+// --- the run's effort -------------------------------------------------------------
+
+describe('effort — held across every way a run continues', () => {
+  afterEach(cleanupWorlds)
+
+  /** A pid that has definitely already exited, so a same-process resume never refuses itself as a running driver. */
+  function deadPid(): number {
+    const r = spawnSync('true', [])
+    return (r.pid ?? 999_999) + 1_000_000
+  }
+
+  type Seen = { role: string; effort: string | undefined }
+
+  function recordingDeps(world: LoopWorld, seen: Seen[]): Partial<LoopDeps> {
+    const base = makeInProcessDeps(world)
+    return {
+      dispatchRole: async (role, agent, prompt, opts) => {
+        seen.push({ role, effort: opts.effort })
+        return base.dispatchRole!(role, agent, prompt, opts)
+      }
+    }
+  }
+
+  function escalatingWorld(): LoopWorld {
+    return makeWorld({
+      developerPushed: true,
+      roleOutcomes: {
+        1: {
+          reviewer: {
+            findings: '',
+            report: 'ESCALATE: authority\nSUMMARY: needs a call.\n',
+            objectives: null,
+            sessionId: 'rev-1'
+          }
+        }
+      }
+    })
+  }
+
+  /** Pauses a run started at `startEffort`, then resumes it given `resumeEffort`; returns every dispatch each leg made. */
+  async function pauseThenResume(startEffort: LoopInput['effort'], resumeEffort: LoopInput['effort']) {
+    const world = escalatingWorld()
+    const first: Seen[] = []
+    const paused = await runLoopInProcess(
+      world,
+      { task: world.task, agent: 'claude', ...(startEffort ? { effort: startEffort } : {}) },
+      recordingDeps(world, first)
+    )
+    expect(paused.finalDecision).toMatchObject({ type: 'pause', reason: 'escalation' })
+    const held = readPauseState(world.runtimeDir, world.task)
+
+    world.rulings = ['Go ahead and fix it.']
+    world.rulingOrdinal = 1
+    world.rulingAuthor = 'daniboomerang'
+    world.roleOutcomes[1]!.reviewer = undefined
+    writeFileSync(
+      join(taskRunDir(world), 'driver.pid.json'),
+      JSON.stringify({ pid: deadPid(), startedAt: new Date(0).toISOString() }),
+      'utf8'
+    )
+    const second: Seen[] = []
+    const resumed = await runLoopInProcess(
+      world,
+      { resumePr: world.prNumber, agent: 'claude', ...(resumeEffort ? { effort: resumeEffort } : {}) },
+      recordingDeps(world, second)
+    )
+    return { first, second, held, resumed }
+  }
+
+  it('a fresh run given no effort launches both reviewers at medium, and holds it in the pause record', async () => {
+    // The task's branch is already pushed, so round 1 starts at the reviewers and the developer turn comes on resume.
+    const { first, second, held } = await pauseThenResume(undefined, undefined)
+    expect(first.map((s) => s.role).sort()).toEqual(['code-reviewer', 'security'])
+    expect(first.every((s) => s.effort === 'medium')).toBe(true)
+    expect(held?.effort).toBe('medium')
+    expect(second.map((s) => s.role)).toContain('developer')
+    expect(second.every((s) => s.effort === 'medium')).toBe(true)
+  })
+
+  it('a paused run resumed with no --effort keeps the held effort', async () => {
+    const { first, second, held, resumed } = await pauseThenResume('xhigh', undefined)
+    expect(first.every((s) => s.effort === 'xhigh')).toBe(true)
+    expect(held?.effort).toBe('xhigh')
+    expect(resumed.finalDecision.type).toBe('publish')
+    expect(second.length).toBeGreaterThan(0)
+    expect(second.every((s) => s.effort === 'xhigh')).toBe(true)
+  })
+
+  it('a paused run resumed with --effort high uses high, for the developer and both reviewers', async () => {
+    const { second, resumed } = await pauseThenResume('low', 'high')
+    expect(resumed.finalDecision.type).toBe('publish')
+    expect(second.map((s) => s.role)).toEqual(expect.arrayContaining(['developer', 'code-reviewer', 'security']))
+    expect(second.every((s) => s.effort === 'high')).toBe(true)
+  })
+
+  it('effortForRun: the one given, else the held one, else medium; a held value outside the levels is ignored', () => {
+    expect(effortForRun('high', 'low')).toBe('high')
+    expect(effortForRun(undefined, 'low')).toBe('low')
+    expect(effortForRun(undefined, undefined)).toBe('medium')
+    expect(effortForRun(undefined, 'max')).toBe('medium')
+  })
+
+  it('every printed resume command carries --effort', () => {
+    expect(noPushResumeArgv(7, 'task/issue-7', 'claude', 'opus', 'standalone', 'high')).toEqual([
+      'task',
+      'run',
+      '--issue',
+      '7',
+      '--agent',
+      'claude',
+      '--model',
+      'opus',
+      '--effort',
+      'high',
+      '--runner',
+      'standalone'
+    ])
+    expect(noPushResumeCommandFor(7, 'task/issue-7', 'codex', undefined, undefined, 'low')).toBe(
+      'vinaya task run --issue 7 --agent codex --effort low --runner standalone'
+    )
+    expect(renderPauseComment(682, 'infrastructure', undefined, { agent: 'codex', effort: 'high' })).toContain(
+      'vinaya-dev-review-loop --resume 682 --agent codex --effort high'
+    )
+    expect(
+      renderNoPushStopComment(631, 'task/issue-631', 'escalation', 'refused', { agent: 'claude', effort: 'xhigh' })
+    ).toContain('vinaya task run --issue 631 --agent claude --effort xhigh --runner standalone')
+  })
+
+  it("the driver's re-exec argv carries --effort, and none when the run names none", () => {
+    expect(buildReexecArgs({ task: 9001, agent: 'codex', model: 'm', effort: 'high' }, 9001)).toEqual([
+      'dev-review-loop',
+      '--task',
+      '9001',
+      '--agent',
+      'codex',
+      '--model',
+      'm',
+      '--effort',
+      'high'
+    ])
+    expect(buildReexecArgs({ task: 9001, agent: 'codex' }, 9001)).not.toContain('--effort')
+  })
+
+  it('the stale-driver hand-off of a published pull request carries the run effort', async () => {
+    const reexecs: string[][] = []
+    let baseReads = 0
+    const published: LoopResult = { finalDecision: { type: 'publish' }, prNumber: 42, task: 1621 }
+    await runDriverLoop(
+      { task: 1621, agent: 'claude', effort: 'high' },
+      {},
+      {
+        devReviewLoop: async () => published,
+        fetchPrState: () => 'OPEN',
+        fetchMergeableState: () => 'CONFLICTING',
+        readPauseState: () => null,
+        logEvent: () => {},
+        clearDriverLock: () => {},
+        gitRevParseOriginMain: () => (baseReads++ === 0 ? 'start' : 'moved'),
+        gitCommitsTouchingDriverPaths: () => ['abc apps/cli/src/lib/dev-review-loop.ts'],
+        pullDefaultBranch: () => ({ ok: true }),
+        reexecSelf: (args) => {
+          reexecs.push(args)
+          return 0
+        },
+        exitProcess: (() => {}) as never,
+        runtimeDir: () => '/nonexistent',
+        sleep: async () => {},
+        watchPollIntervalMs: 0
+      },
+      { conflictReentries: 1 }
+    )
+    expect(reexecs[0]).toEqual(expect.arrayContaining(['--effort', 'high']))
   })
 })

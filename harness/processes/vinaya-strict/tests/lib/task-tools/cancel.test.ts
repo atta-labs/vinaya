@@ -14,12 +14,14 @@ import {
   StaleEpochWriteError,
   writeEffect,
   writeEscalation
-} from '../../../../../kernel/connectors/checkpoint/control-store/index'
-import type { CallerContext } from '../../../integration/server.js'
-import { createTaskCancelHandler } from '../../../loops/dev-review/run-control/cancel.js'
-import type { CancelInput } from '../../../loops/dev-review/standalone/dev-review-loop.js'
-import { writePauseState } from '../../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
-import { isolatedConfigFixture } from '../../../../../kernel/conformance/unit/process-fixture'
+} from '@harness/kernel/connectors/checkpoint/control-store/index'
+import type { CallerContext } from '@harness/workflow/integration/server.js'
+import { createTaskCancelHandler } from '@harness/workflow/loops/dev-review/run-control/cancel.js'
+import type { CancelInput } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop.js'
+import { writePauseState } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
+import { isolatedConfigFixture } from '@harness/kernel/conformance/unit/process-fixture'
+import { type CommandRecord, type RecordScope, writeCommand } from '@harness/kernel/log/outside-log'
+import { isolatedLocalCopy } from '@harness/workflow/integration/log/client/local-copy-fixture'
 
 /**
  * `task_cancel` (task-operator-v1 4, O2) driven in-process against a real,
@@ -161,6 +163,8 @@ function harness(
     hostname?: string
     cancelResult?: { escalationId: string; fencedEffectKeys: string[] }
     cancelError?: Error
+    /** Replaces the capturing writer, so a test can write through the run's own handle. */
+    record?: (record: CommandRecord, scope: RecordScope) => void
   } = {}
 ) {
   const calls: CancelInput[] = []
@@ -189,10 +193,13 @@ function harness(
         fencedEffectKeys: overrides.cancelResult?.fencedEffectKeys ?? []
       }
     },
-    log: (e) => {
-      if (e.kind === 'operation')
-        events.push({ operation: e.operation, target: e.target ?? '', result: e.result, error_class: e.error_class })
-    }
+    record:
+      overrides.record ??
+      ((r, scope) => {
+        // The record names the task the handler acts on, as its scope, never as the process's environment.
+        expect(scope).toEqual({ task: ISSUE })
+        events.push({ operation: r.action, target: r.target ?? '', result: r.result, error_class: r.errorType ?? null })
+      })
   })
   return { handler, calls, events, prRulingReads }
 }
@@ -256,6 +263,28 @@ describe('task_cancel handler', () => {
     expect(events).toEqual([{ operation: 'task_cancel', target: `task:${ISSUE}`, result: 'ok', error_class: null }])
   })
 
+  it("writes one command.completed with its result to the run's local copy, filed under the task, and no earlier-format operation event (O2, O4)", async () => {
+    writePause()
+    writeEscalationFixture({ host: 'test-host' })
+    const copy = isolatedLocalCopy()
+    try {
+      const { handler } = harness({ hostname: 'test-host', record: writeCommand })
+      const result = await handler({ task: { issue: ISSUE }, reason: 'superseded' }, CALLER)
+      expect(result.ok).toBe(true)
+      const written = copy.events().filter((e) => e.name.startsWith('vinaya.command.'))
+      expect(written.map((e) => e.name)).toEqual(['vinaya.command.completed'])
+      expect(written[0]?.attributes).toMatchObject({
+        'vinaya.outside.action': 'task_cancel',
+        'vinaya.outside.target': `task:${ISSUE}`,
+        'vinaya.result': 'ok',
+        'vinaya.work.ref': String(ISSUE)
+      })
+      expect(copy.earlierFormatFiles()).toEqual([])
+    } finally {
+      copy.restore()
+    }
+  })
+
   it('reports pending when the run was dispatched on a different host', async () => {
     writePause()
     writeEscalationFixture({ host: 'a-different-host' })
@@ -284,7 +313,7 @@ describe('task_cancel handler', () => {
     writePause()
     writeEscalationFixture({ host: 'test-host' })
     const { ReplayedResolutionError } = await import(
-      '../../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
+      '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
     )
     const err = new ReplayedResolutionError(ISSUE, ESCALATION_ID, {
       version: 1,
@@ -308,7 +337,7 @@ describe('task_cancel handler', () => {
     writePause()
     writeEscalationFixture({ host: 'test-host' })
     const { ReplayedResolutionError } = await import(
-      '../../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
+      '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
     )
     const err = new ReplayedResolutionError(ISSUE, ESCALATION_ID, {
       version: 1,
@@ -390,7 +419,7 @@ describe('task_cancel handler', () => {
     writePause({ reason: 'stale_driver' })
     writeEscalationFixture({ host: 'test-host' })
     const { StaleEscalationError } = await import(
-      '../../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
+      '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
     )
     const err = new StaleEscalationError(ISSUE, ESCALATION_ID, 'no escalation record was ever written for it')
     const { handler } = harness({ hostname: 'test-host', cancelError: err })
@@ -405,12 +434,11 @@ describe('task_cancel handler', () => {
 })
 
 /**
- * Security review, round 3, HIGH: every test above injects a fake
- * `cancelDevReviewLoop`, so none of them ever exercised the REAL function's
- * own error-wrapping — which used to lose `ReplayedResolutionError`'s
- * identity (`new Error(...)` instead of rethrowing the same instance),
- * breaking `task_cancel`'s `instanceof` translation the instant it was
- * wired to the real default dependency. `cancelDevReviewLoop`'s own
+ * Every test above injects a fake `cancelDevReviewLoop`, so none of them
+ * exercises the REAL function's own error-wrapping — which must keep
+ * `ReplayedResolutionError`'s identity (rethrowing the same instance, never
+ * `new Error(...)`), or `task_cancel`'s `instanceof` translation breaks the
+ * instant it is wired to the real default dependency. `cancelDevReviewLoop`'s own
  * control-store reads default to this machine's real `~/.vinaya/` (`config.ts`'s
  * `GLOBAL_VINAYA_HOME` is a module-level constant frozen at first import —
  * `dev-review-loop.test.ts`'s own header explains why an in-process fixture
@@ -441,6 +469,39 @@ function findOutboxFile(root: string, name: string): string {
     }
   }
   throw new Error(`no file named ${name} found under ${root}`)
+}
+
+/** Every `command.completed` record under a folder's local copy: its action, target, result and the work reference it is filed under. */
+function commandRecordsUnder(root: string): Array<{ action: string; target: string; result: string; workRef: string }> {
+  const out: Array<{ action: string; target: string; result: string; workRef: string }> = []
+  const stack = [root]
+  const text = (list: Array<{ key: string; value: { stringValue?: string } }>, key: string): string =>
+    list.find((a) => a.key === key)?.value.stringValue ?? ''
+  while (stack.length > 0) {
+    const dir = stack.pop() as string
+    for (const entry of readdirSync(dir)) {
+      const full = join(dir, entry)
+      if (statSync(full).isDirectory()) stack.push(full)
+      else if (entry.endsWith('.logs.jsonl')) {
+        for (const line of readFileSync(full, 'utf8').split('\n').filter(Boolean)) {
+          for (const group of JSON.parse(line).resourceLogs ?? []) {
+            for (const scope of group.scopeLogs ?? []) {
+              for (const record of scope.logRecords ?? []) {
+                if (record.eventName !== 'vinaya.command.completed') continue
+                out.push({
+                  action: text(record.attributes, 'vinaya.outside.action'),
+                  target: text(record.attributes, 'vinaya.outside.target'),
+                  result: text(record.attributes, 'vinaya.result'),
+                  workRef: text(record.attributes, 'vinaya.work.ref')
+                })
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return out
 }
 
 /**
@@ -567,13 +628,11 @@ try {
     // exactly that: one process, one cancel for ISSUE, then a REAL
     // `task_resume` call (via `createTaskResumeHandler`, the actual code
     // path `server.ts` dispatches through) for a COMPLETELY DIFFERENT task.
-    // Round 2 review flagged an earlier version of this test for calling
-    // `log()` directly with `VINAYA_TASK` set by the fixture itself — a
-    // shape the real code path never took, since neither handler's own
-    // `emitOperationEvent` scoped `VINAYA_TASK` at all before this task's
-    // fix. Driving the real handler here means this test would have failed
-    // against that unfixed code (the ambient sentinel would have leaked into
-    // the 991 event) and now proves the fix.
+    // Calling `log()` directly with `VINAYA_TASK` set by the fixture itself
+    // would test a shape the real code path never takes: the variable is
+    // scoped by each handler's own `emitOperationEvent`. Driving the real
+    // handler here means a handler that stopped scoping it fails this test
+    // (the ambient sentinel would leak into the 991 event).
     const fixture = isolatedConfigFixture('vinaya-cancel-env-restore-')
     const home = fixture.home
     const scriptPath = join(import.meta.dir, `.cancel-env-restore-fixture-${process.pid}-${Date.now()}.ts`)
@@ -588,7 +647,7 @@ import { installVinayaLogSinkFactory } from '../../../integration/log/log-sink-f
 // This program is an entry point: it installs the process's Log sink factory, as the command line does.
 installVinayaLogSinkFactory()
 import { controlStoreRoot } from '../../../../../kernel/effects/effects.js'
-import { log } from '../../../../../kernel/log/log-sink.js'
+import { writeCommand } from '../../../../../kernel/log/outside-log.js'
 import { createTaskResumeHandler } from '../../../loops/dev-review/run-control/resume.js'
 
 const ISSUE = 558
@@ -669,31 +728,11 @@ const resumeHandler = createTaskResumeHandler({
   store: { claim: () => ({ claimed: false, record: { escalationId: '', caller: '', pr: 0, startedAt: '' } }), release: () => {} },
   launch: () => {},
   now: () => new Date().toISOString(),
-  log
+  record: writeCommand
 })
 const resumeOutcome = await resumeHandler({ task: { issue: OTHER_ISSUE } }, { caller: { id: 'other-caller' } })
 console.log('RESUME_REFUSED:' + (resumeOutcome.ok === false))
 
-function fileExistsUnder(root, name) {
-  if (!existsSync(root)) return false
-  const stack = [root]
-  while (stack.length > 0) {
-    const dir = stack.pop()
-    for (const entry of readdirSync(dir)) {
-      const full = join(dir, entry)
-      if (statSync(full).isDirectory()) stack.push(full)
-      else if (entry === name) return true
-    }
-  }
-  return false
-}
-
-const outboxRootPath = \`\${process.env.HOME}/.vinaya\`
-const deadline = Date.now() + 10000
-while (Date.now() < deadline) {
-  if (fileExistsUnder(outboxRootPath, \`\${OTHER_ISSUE}.ndjson\`)) break
-  await new Promise((resolve) => setTimeout(resolve, 20))
-}
 console.log('DONE')
 `
     writeFileSync(scriptPath, script)
@@ -709,20 +748,16 @@ console.log('DONE')
       // `~/.vinaya/outbox/` — searching the whole `~/.vinaya` tree keeps
       // this fixture robust to exactly which folder that resolves to.
       const outboxRoot = join(home, '.vinaya')
-      const otherOutboxPath = findOutboxFile(outboxRoot, '991.ndjson')
-      const cancelledOutboxPath = findOutboxFile(outboxRoot, '558.ndjson')
-      const otherLines = readFileSync(otherOutboxPath, 'utf8').trim().split('\n').filter(Boolean)
-      expect(otherLines).toHaveLength(1)
-      const otherEvent = JSON.parse(otherLines[0] as string) as { subject: { issue: number }; operation: string }
-      expect(otherEvent.subject.issue).toBe(991)
-      expect(otherEvent.operation).toBe('task_resume')
+      // The other task's own command record is filed under that task — its work reference — and not under the
+      // ambient one the process carried (`sentinel-task`), which the handler never touched.
+      const records = commandRecordsUnder(outboxRoot)
+      expect(records.map((r) => r.action)).toEqual(['task_resume'])
+      expect(records[0]).toMatchObject({ target: 'task:991', result: 'refused', workRef: '991' })
 
-      // The OTHER task's own operation event never lands in the cancelled
-      // task's outbox — no fabricated cross-task history.
-      const cancelledLines = readFileSync(cancelledOutboxPath, 'utf8').trim().split('\n').filter(Boolean)
-      expect(cancelledLines.every((l) => (JSON.parse(l) as { subject: { issue: number } }).subject.issue === 558)).toBe(
-        true
-      )
+      // The cancelled task's own record is the cancel on the run's Log handle: no earlier-format line lands for
+      // either task.
+      expect(() => findOutboxFile(outboxRoot, '558.ndjson')).toThrow()
+      expect(() => findOutboxFile(outboxRoot, '991.ndjson')).toThrow()
     } finally {
       rmSync(scriptPath, { force: true })
       rmSync(home, { recursive: true, force: true })

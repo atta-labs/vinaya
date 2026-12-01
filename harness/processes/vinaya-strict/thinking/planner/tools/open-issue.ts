@@ -48,32 +48,35 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { installProcess } from '../../../../../kernel/dev-process-socket/contract/install-process.js'
-import { CLI_OPERATION_STREAM, recordCliOperationAtExit } from '../../../../../kernel/log/client/cli-operation-log.js'
-import { logSync } from '../../../../../kernel/log/log-sink.js'
-import { vinayaProcessIntegration } from '../../../integration/process/process-integration.js'
+import { installProcess } from '@harness/kernel/dev-process-socket/contract/install-process.js'
+import { recordCliOperationAtExit } from '@harness/kernel/log/client/cli-operation-log.js'
+import { vinayaProcessIntegration } from '@harness/workflow/integration/process/process-integration.js'
 import { amendRationaleDeps } from './amend-rationale-deps'
 import {
   findMilestoneAttachTargetForSlug,
   hasExplicitMilestoneFlag,
   type MilestoneAttachTarget
-} from '../../../tools/task-contract/forge/fetch-milestone'
-import { findTrancheSlug, trancheLabel, trancheSlugLengthError } from '../../../tools/task-contract/forge/labels'
-import { parseRationaleDeps } from '../../../tools/task-contract/forge/parse-rationale-deps'
+} from '@harness/workflow/tools/task-contract/forge/fetch-milestone'
+import {
+  findTrancheSlug,
+  trancheLabel,
+  trancheSlugLengthError
+} from '@harness/workflow/tools/task-contract/forge/labels'
+import { parseRationaleDeps } from '@harness/workflow/tools/task-contract/forge/parse-rationale-deps'
 import {
   deriveBuiltinCrossCuttingDefaults,
   deriveWorkspacePackageDomains,
   parsePnpmWorkspaceYaml
-} from '../../../tools/task-contract/blast-radius-domains'
-import { validateTaskIssueOutcome } from '../../../tools/task-contract/forge/forge-write'
+} from '@harness/workflow/tools/task-contract/blast-radius-domains'
+import { validateTaskIssueOutcome } from '@harness/workflow/tools/task-contract/forge/forge-write'
 import {
   checkConflictCompleteness,
   isTaskIssueBodyShaped,
   isTaskIssueLabelSet,
   type TaskIssueFacts
-} from '../../../tools/task-contract/issue-validation'
-import { classifyLeftover } from '../../../tools/task-contract/bin/leftover-detection'
-import type { CheckError } from '../../../../../kernel/gates/checks/contract'
+} from '@harness/workflow/tools/task-contract/issue-validation'
+import { classifyLeftover } from '@harness/workflow/tools/task-contract/bin/leftover-detection'
+import type { CheckError } from '@harness/kernel/gates/checks/contract'
 
 const REPO_ROOT = join(import.meta.dirname, '../../../../../..')
 
@@ -216,6 +219,15 @@ function fetchForgeLabels(issueRef: string): string[] {
       `could not parse \`gh issue view ${issueRef} --json labels\` output — refusing to pass the edit through unvalidated.`
     )
   }
+}
+
+/** Why a hand create of a tranche task is refused. */
+const PUBLISH_ONLY_REASON =
+  'a tranche task is published only through the `plan_publish` tool, from the approved plan draft; this script does not create an Issue that carries a `vinaya/tranche:*` label (edit and --validate-only are unchanged).'
+
+/** The reason a create is refused (a tranche-labelled one; an edit never is), or `null` when it may go on. */
+export function createRefusalReason(labels: string[], isEdit: boolean): string | null {
+  return !isEdit && trancheSlugFromLabels(labels) !== null ? PUBLISH_ONLY_REASON : null
 }
 
 /** First `vinaya/tranche:<slug>` label's slug, or `null` when the set carries none. */
@@ -770,8 +782,7 @@ function ensureTrancheLabelExists(slug: string): void {
 /**
  * Whether the task-Issue content gate (rationale, blast-radius, project
  * registry, brief content, docs-read, Parts/Objectives/Surface, task-type)
- * applies at all. True on a `vinaya/tranche:*` label, same as before this
- * task, OR — O2/O3 (task 21, `#541`, round 2 review SECURITY HIGH) — a
+ * applies at all. True on a `vinaya/tranche:*` label, OR on a
  * labelless body that is still task-shaped: a legitimate backlog Issue,
  * never a Planner mistake to wave through unvalidated. Pulled out as its own
  * pure predicate (mirroring `apps/cli/src/lib/forge-write.ts`'s identical
@@ -817,7 +828,7 @@ export async function main(): Promise<void> {
     labels = [...new Set([...forgeLabels, ...labels])]
   }
 
-  // O2/O3 (task 21, `#541`, round 2 review SECURITY HIGH): a labelless
+  // A labelless
   // backlog Issue is task-shaped content too — gating this whole content
   // gate on the label alone let a labelless body through with NONE of
   // `checkIssueRationale`/`checkBlastRadiusScope`/`checkProjectsRegistered`/
@@ -904,6 +915,11 @@ export async function main(): Promise<void> {
     process.exit(0)
   }
 
+  // A tranche task is published only by `plan_publish`, from the approved
+  // draft; this script writes no Issue that carries a tranche label.
+  const refusal = createRefusalReason(labels, isEdit)
+  if (refusal !== null) fail(refusal)
+
   // Give the target tranche label a real chance to exist BEFORE `gh issue
   // create`/`edit` ships — otherwise a brand-new tranche's first Issue fails
   // outright at `gh` with `not found`, far from its actual cause.
@@ -940,10 +956,7 @@ if (import.meta.main) {
   process.chdir(REPO_ROOT)
   installProcess(vinayaProcessIntegration, ['log', 'config', 'checks'])
   recordCliOperationAtExit(['open-issue', ...process.argv.slice(2)], {
-    on: (event, handler) => process.on(event, handler),
-    logSync,
-    now: Date.now,
-    unattributedStream: CLI_OPERATION_STREAM
+    on: (event, handler) => process.on(event, handler)
   })
   await main()
 }

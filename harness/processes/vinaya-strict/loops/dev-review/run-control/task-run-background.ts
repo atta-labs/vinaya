@@ -32,7 +32,7 @@
 import { closeSync, constants as fsConstants, mkdirSync, openSync } from 'node:fs'
 import { hostname as osHostname } from 'node:os'
 import { dirname } from 'node:path'
-import { resolveRepo as realResolveRepo } from '../../../../../kernel/adapters/code-host/github/resolve-repo'
+import { resolveRepo as realResolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import {
   acquireOwnership,
   appendTransition,
@@ -44,10 +44,10 @@ import {
   type RunRecord,
   writeInput,
   writeRun
-} from '../../../../../kernel/connectors/checkpoint/control-store/index'
+} from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { launchSelfDetached } from './detached-launch.js'
-import { controlStoreRoot } from '../../../../../kernel/effects/effects.js'
-import { markProcessUnattended } from '../../../../../kernel/run-paths.js'
+import { controlStoreRoot } from '@harness/kernel/effects/effects.js'
+import { markProcessUnattended, runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
 import {
   type AgentVendor,
   captureSettledChildSnapshot,
@@ -56,8 +56,12 @@ import {
   type ProcessSnapshot,
   terminateChildWithGrace
 } from '../dispatch/dispatch.js'
-import { fenceStartedEffectsAsUncertain } from '../standalone/dev-review-loop/pause-resume.js'
-import { loopLogPathFor } from '../../../../../kernel/log/client/loop-log.js'
+import {
+  fenceStartedEffectsAsUncertain,
+  isDriverPidAlive,
+  readDriverLock
+} from '../standalone/dev-review-loop/pause-resume.js'
+import { loopLogPathFor } from '@harness/kernel/log/client/loop-log.js'
 import { defaultRunTaskDeps, resolveIssueForRunTask, type RunTaskInput } from './task-run.js'
 
 /** `bg-<task>-<epoch>` — a single path-safe segment (`control-store/local.ts`'s `SAFE_ID_SEGMENT`), unique per epoch so a restart's fresh `writeRun` never collides with a prior, now-stale attempt's own record. */
@@ -85,9 +89,9 @@ export class BackgroundUnsupportedError extends Error {}
  * WHO holds it — a real `host` name for the different-host case, or the
  * `ownerId` string `acquireOwnership` was called with (never mislabeled as a
  * host) when a race is lost and the winner's own `run` record cannot yet be
- * read back. Code review, round 2, MINOR: an earlier version always rendered
- * this as `on host '<value>'`, which named the composite `background:<host>:
- * <pid>` ownerId as if it were a bare host on the race-loss path.
+ * read back. Rendering every case as `on host '<value>'` would name the
+ * composite `background:<host>:<pid>` ownerId as if it were a bare host on
+ * the race-loss path.
  */
 export class ControllerConflictError extends Error {
   constructor(
@@ -111,6 +115,35 @@ export function readCurrentControllerRun(
   const runRead = readRun(deps, task, runIdFor(task, current.epoch))
   if (runRead.status !== 'ok') return null
   return { epoch: current.epoch, run: runRead.value }
+}
+
+/**
+ * The task's newest durably recorded background run, read downward from the
+ * current epoch. A live driver takes a fresh epoch for each of its effects,
+ * and those epochs carry no run record, so the run that launched the driver
+ * can sit below the current epoch. `null` when no epoch down to 1 holds a
+ * readable run record.
+ */
+export function readNewestRecordedControllerRun(
+  task: number,
+  deps: Pick<ControlStoreDeps, 'root'>
+): BackgroundControllerRun | null {
+  const current = readCurrentOwnership(deps, task)
+  for (let epoch = current.epoch; epoch >= 1; epoch--) {
+    const runRead = readRun(deps, task, runIdFor(task, epoch))
+    if (runRead.status === 'ok') return { epoch, run: runRead.value }
+  }
+  return null
+}
+
+/** The process holding the task's driver lock when it is alive, or `null` when no lock is held or its pid no longer answers. */
+export type LiveDriverHolder = { pid: number }
+
+/** The driver-lock answer every other actor that can take an epoch for a running task asks first: the lock in the runtime directory (not the control-store root), and a liveness probe of the pid it names. */
+function defaultLiveDriver(task: number): LiveDriverHolder | null {
+  const lock = readDriverLock(runtimeDirForThisRepo(), task)
+  if (!lock || !isDriverPidAlive(lock.pid)) return null
+  return { pid: lock.pid }
 }
 
 export type BackgroundLivenessDeps = Pick<ControlStoreDeps, 'hostname'> & {
@@ -241,7 +274,7 @@ async function defaultResolveLoopLogPath(task: number): Promise<string> {
  * a spawned child's `stdio` — closed by the caller immediately after `spawn`
  * returns; the child's own inherited copy of the descriptor stays open
  * regardless (POSIX `fork`/`exec` semantics), so closing ours here never
- * truncates or races the child's writes. Code review, round 2, MEDIUM: a
+ * truncates or races the child's writes. A
  * plain `openSync(path, 'a')` follows a symlink and creates a new file at
  * the process umask's default mode — the same hardening `loop-log.ts`'s
  * `appendLoopLogLine` already applies to this identical log family, applied
@@ -286,6 +319,8 @@ export type StartBackgroundRunDeps = {
   resolveLoopLogPath: (task: number) => Promise<string>
   checkHostSupervisionCapability: () => { supported: true } | { supported: false; reason: string }
   waitForStartup: () => Promise<void>
+  /** Whether a live process holds the task's driver lock; absent, the real driver lock in this repository's runtime directory is read. */
+  liveDriver?: (task: number) => LiveDriverHolder | null
 }
 
 function defaultStartBackgroundRunDeps(): StartBackgroundRunDeps {
@@ -331,7 +366,7 @@ export async function startBackgroundRun(
   input: RunTaskInput,
   deps: StartBackgroundRunDeps = defaultStartBackgroundRunDeps()
 ): Promise<BackgroundRunHandle> {
-  // Round 2 review (MAJOR) / security review (MEDIUM): a driver runs with no
+  // A driver runs with no
   // human watching, so it must resolve `runtimeDir` through the
   // default-branch gate rather than trusting the working tree. Marked FIRST,
   // before any path is resolved and before anything is dispatched, so the
@@ -350,6 +385,22 @@ export async function startBackgroundRun(
     isPidAlive: deps.isPidAlive,
     getProcessSnapshot: deps.getProcessSnapshot,
     matchesCapturedIdentity: deps.matchesCapturedIdentity
+  }
+
+  // A live driver owns the task: it takes a fresh epoch for each effect it
+  // writes, so taking the next epoch here would make its in-flight write
+  // stale. Asked before any controller reconciliation, so a run record that
+  // reads gone never leads to fencing while the driver is still posting.
+  const driver = (deps.liveDriver ?? defaultLiveDriver)(task)
+  if (driver) {
+    const newest = readNewestRecordedControllerRun(task, deps.controlStore)
+    if (newest && classifyBackgroundControllerLiveness(newest.run, livenessDeps) === 'live') {
+      return handleFromRun(newest.run, newest.epoch, logPath)
+    }
+    throw new ControllerConflictError(
+      task,
+      `a driver is running for it (pid ${driver.pid}) — follow it with \`vinaya task status\` rather than starting a second one`
+    )
   }
 
   const controller = readCurrentControllerRun(task, deps.controlStore)
@@ -394,6 +445,8 @@ export async function startBackgroundRun(
   // scratch), so dropping the flag here silently loses the operator's
   // explicit choice to the class-mapped/vendor-default model instead.
   if (input.model) argv.push('--model', input.model)
+  // The effort travels the same way: the detached child re-parses this argv from scratch.
+  if (input.effort) argv.push('--effort', input.effort)
   if (input.runner) argv.push('--runner', input.runner)
   if (input.flow) argv.push('--flow', input.flow)
   const fd = openLoopLogAppendFd(logPath)

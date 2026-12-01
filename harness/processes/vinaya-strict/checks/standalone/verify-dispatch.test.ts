@@ -89,7 +89,7 @@ const {
   resolveTargetRoot
 } = await import('./verify-dispatch')
 const { checkDispatchReadiness } = await import('../../tools/dispatch-gate')
-const { resetResolveRepoCache } = await import('../../../../kernel/adapters/code-host/github/resolve-repo')
+const { resetResolveRepoCache } = await import('@harness/kernel/adapters/code-host/github/resolve-repo')
 
 const tempDirs: string[] = []
 
@@ -399,12 +399,20 @@ describe('(d) sh()/shJson() other call sites are untouched', () => {
       "sh('git', ['ls-remote', '--heads', 'origin', branch])",
       "sh('git', ['fetch', 'origin', branch, '--quiet'])",
       "sh('git', ['log', '-1', '--format=%cI'])",
-      "'issue',\n    'view',",
-      "'--json',\n    'number,state,body,labels,milestone'",
       "'--json',\n      'number,headRefName,state,mergedAt',"
     ]) {
       expect(src).toContain(needle)
     }
+    // The task Issue's read goes through the shared three-outcome read, which
+    // keeps `gh`'s standard error; the same arguments as before, in one call.
+    const issueRead = src.match(/readTaskIssue<IssueJson>\(\s*\[([\s\S]*?)\],/)
+    expect(issueRead).not.toBeNull()
+    const issueReadArgs = issueRead?.[1] ?? ''
+    expect(issueReadArgs.replace(/\s+/g, ' ')).toContain("'issue', 'view', String(num), '-R'")
+    expect(issueReadArgs).toContain("'--json'")
+    expect(issueReadArgs).toContain("'number,state,body,labels,milestone'")
+    // No cache of results is kept here: a failed read must not be remembered.
+    expect(src).not.toContain('issueCache')
     // The capture helper is scoped to currentFindingCounts's two tool
     // invocations only — defined once, called exactly twice.
     const occurrences = src.split('captureStreams(').length - 1
@@ -470,7 +478,12 @@ describe('(e) every gh invocation carries an explicit repo target (Part 1, task 
     // the sixth. Back to 5: the open-Issues read of the prior-tranche archival
     // resolution moved to the forge-state modules, which read through the
     // async Issue list.
-    expect(ghCommands.length).toBe(5)
+    // 4, not 5: the task Issue's read moved to `readTaskIssue`, which is scanned below.
+    expect(ghCommands.length).toBe(4)
+    const taskIssueRead = src.match(/readTaskIssue<IssueJson>\(\s*\[([\s\S]*?)\],/)
+    expect(taskIssueRead).not.toBeNull()
+    expect(taskIssueRead?.[1]).toContain("'-R'")
+    expect(taskIssueRead?.[1]).toMatch(/`\$\{repo\.owner\}\/\$\{repo\.repo\}`/)
     for (const argsText of ghCommands) {
       if (argsText.includes("'graphql'")) {
         // `gh api` accepts no `-R`; the repo target is the `owner`/`repo` GraphQL variables.
@@ -562,7 +575,7 @@ describe('(#179) the shape guard rejects a number that is not a count', () => {
 })
 
 /**
- * PR #179 security review, MEDIUM. A forge-degraded `verify-coherence` run
+ * A forge-degraded `verify-coherence` run
  * reports a SMALLER `failed` count, honestly arrived at from the tranches it
  * could see. Read as a finding count it under-reports, and `--check-baseline`
  * would compare it as if it were complete.
@@ -689,12 +702,11 @@ describe('(#179) an outage reason outranks an incidental stderr line', () => {
 })
 
 /**
- * task 4, Issue #483, O3 — `resolvePremiseBriefText` is `--premise`'s
- * Issue-derived mode's own resolver, extracted so it never needs a spawned
- * `gh`/forge fixture to test (security review, PR #503 round 2, BLOCKER:
- * this exact seam previously matched only the literal retired-spelling frozen-brief marker,
- * so `--premise` hard-refused every dispatch of a task whose brief had been
- * corrected via `--supersede` — precisely the scenario that flag exists for).
+ * `resolvePremiseBriefText` is `--premise`'s Issue-derived mode's own
+ * resolver, extracted so it never needs a spawned `gh`/forge fixture to test.
+ * The seam must read every frozen-brief marker spelling, not only the literal
+ * retired one, or `--premise` hard-refuses every dispatch of a task whose brief had been
+ * corrected via `--supersede` — precisely the scenario that flag exists for.
  */
 describe('resolvePremiseBriefText (security review, PR #503 round 2, BLOCKER)', () => {
   const PRINCIPAL = 'daniboomerang'

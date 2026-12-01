@@ -27,18 +27,21 @@ import { bestEffortInputVersions } from './run-state.js'
  * `LoopRunContext`; the body is unchanged.
  */
 
-import { assessRound } from '../../../../tools/dev-review-policy/assess-round'
-import type { Observations } from '../../../../tools/dev-review-policy/types'
+import { assessRound } from '@harness/workflow/tools/dev-review-policy/assess-round'
+import type { Observations } from '@harness/workflow/tools/dev-review-policy/types'
 import { randomUUID } from 'node:crypto'
 import {
   buildReviewInputManifest,
   compareManifest,
   manifestAsEchoed,
   type ReviewInputManifest
-} from '../../../../tools/task-contract/review-input-manifest'
-import type { EscalationRecord } from '../../../../../../kernel/connectors/checkpoint/control-store/index'
+} from '@harness/workflow/tools/task-contract/review-input-manifest'
+import type { EscalationRecord } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { keepDriverLock } from './driver-lifecycle.js'
-import { appendDriverLine, appendRoleLine } from '../../../../../../kernel/log/client/loop-log.js'
+import { narrateAgentRecord } from '@harness/kernel/log/client/agent-record-line.js'
+import { appendDriverLine, appendRoleLine } from '@harness/kernel/log/client/loop-log.js'
+import { registeredSeatNames } from '@harness/workflow/executing/seat-names.js'
+import { runRecorder } from '@harness/kernel/log/run-recorder.js'
 import { checkPremiseAtHead, pollMergeableState, renderConflictPrompt } from './gate-reading.js'
 import { noPushPauseDetail, unpushedWorkResumeDetail } from './unpushed-work.js'
 import { describeObjectivesEdit } from './developer-dispatch.js'
@@ -61,7 +64,7 @@ import {
   writeReviewerCandidateInputs
 } from './reviewer-isolation.js'
 import { driverDecidedPauseEvents, MAX_GATE_STALLED_TURNS, pollUntil, routeCompletionEvents } from './round-assess.js'
-import type { PremiseReassertResult } from '../../../../tools/premise-reassert-logic.js'
+import type { PremiseReassertResult } from '@harness/workflow/tools/premise-reassert-logic.js'
 import { renderLiveWithdrawal, withdrawApprovedRound } from './live-check.js'
 import { writeEscalationRecord, writePauseState } from './pause-resume.js'
 import { absorbRateLimitedRed, withRateLimitWait } from './rate-limit-waits.js'
@@ -83,6 +86,8 @@ export async function runRoundLoop(c: LoopRunContext): Promise<LoopResult> {
     dispatchAgent,
 
     dispatchModel,
+
+    dispatchEffort,
 
     input,
 
@@ -165,8 +170,7 @@ export async function runRoundLoop(c: LoopRunContext): Promise<LoopResult> {
                 : // `isGateRedRetry` is false here only when this dispatch came from
                   // `assessVerdicts`' review-findings fallback, which requires
                   // `dispatch_reviewers` to have already run and set `lastReviewContext`
-                  // — so it is never null in this branch (code review, round 1, MINOR:
-                  // the prior 'CI was red...' fallback below this was unreachable).
+                  // — so it is never null in this branch, and no further fallback is needed.
                   `Round ${c.round} review findings:\n\n${c.lastReviewContext}\n`,
           handoff.length > 0
             ? `Finding ids in this handoff — cite the ones you address in your turn result's \`addressedFindingIds\`:\n${handoff.map((f) => `- ${f.id}: ${f.line}`).join('\n')}`
@@ -448,12 +452,12 @@ export async function runRoundLoop(c: LoopRunContext): Promise<LoopResult> {
       }
       c.firstPass = false
 
-      // O4/O7 (round 2 review, BLOCKER): mergeability is checked BEFORE
-      // the CI gate is ever waited on — `waitForGreenGate` below used to
-      // run unconditionally here, so even round 1 burned the full CI poll
-      // budget on a head that might already be `CONFLICTING`, and the
-      // mergeability read at the `dispatch_reviewers` branch (below) never
-      // ran until a whole extra iteration later. Checked here, every time
+      // Mergeability is checked BEFORE the CI gate is ever waited on —
+      // running `waitForGreenGate` below unconditionally would burn the full
+      // CI poll budget even in round 1 on a head that might already be
+      // `CONFLICTING`, and the mergeability read at the `dispatch_reviewers`
+      // branch (below) would not run until a whole extra iteration later.
+      // Checked here, every time
       // this branch runs (fresh round-1 entry, a conflict-retry, or a
       // genuine next round), so a conflicting head is sent back before any
       // CI wait, never after one.
@@ -707,9 +711,8 @@ export async function runRoundLoop(c: LoopRunContext): Promise<LoopResult> {
       // the process package, out of this task's declared Surface) — but
       // `driverDecidedPauseEvents` logs the same
       // `stop_condition_met`/`paused`/`round_ended`/`journal_finalized`
-      // events every policy-decided pause gets (a round-2 code-review MAJOR
-      // finding: the driver used to build this `pause` decision by hand
-      // and skip the log entirely). No verdict is held or published for
+      // events every policy-decided pause gets, so this `pause` decision is
+      // never built by hand and never skips the log. No verdict is held or published for
       // this round, and the round number does not advance.
       let verdicts: [{ verdict: RoundVerdictParse }, { verdict: RoundVerdictParse }] | null = null
       /** Set when one reviewer role failed while its sibling finished: names the sibling's kept verdict for the pause detail. */
@@ -721,16 +724,15 @@ export async function runRoundLoop(c: LoopRunContext): Promise<LoopResult> {
       // this copy is taken. `null` when no local worktree exists on
       // this machine (a fresh attach with nothing dispatched here yet)
       // OR the local worktree's own head no longer matches the round's
-      // resolved candidate sha (round 2 review, MAJOR: a diverged local
-      // worktree copied blind would hand both reviewers content the
-      // manifest's `headSha` never actually pinned, with nothing else
-      // in this mechanism positioned to catch it) — `dispatchReviewer`
-      // then omits `cwd` entirely, the same as every round before this
-      // task.
+      // resolved candidate sha, because a diverged local worktree copied
+      // blind would hand both reviewers content the manifest's `headSha`
+      // never actually pinned, with nothing else in this mechanism
+      // positioned to catch it — `dispatchReviewer` then omits `cwd`
+      // entirely.
       const candidateSourceDir = worktreePathForBranch(c)
       // `buildVerifiedReviewerCandidate` (reviewer-isolation.ts) checks
       // the worktree's head both before AND after the copy — the local
-      // worktree can advance mid-copy (round 2 review, MINOR), and a
+      // worktree can advance mid-copy, and a
       // candidate caught that way is discarded rather than handed to
       // both reviewers as bytes the manifest's own `headSha` never
       // actually pinned.
@@ -879,29 +881,36 @@ export async function runRoundLoop(c: LoopRunContext): Promise<LoopResult> {
         // its own `role_attempt` line is the only durable record of the
         // attempt at all. `usage`/`attempt` stay honestly unavailable at
         // this generic catch site, but `effect_id`/`duration_ms` are the
-        // failing attempt's own REAL values (round 2 review, MAJOR: a
-        // freshly minted id here could never be joined back to the
+        // failing attempt's own REAL values, because a freshly minted id
+        // here could never be joined back to the
         // `dispatch`/`role_attempt`/`usage` lines `dispatchRole` already
         // logged for that same attempt, and the whole round's elapsed
-        // time is not this attempt's own duration) — carried on the
+        // time is not this attempt's own duration — carried on the
         // thrown error by `buildVerdictFromReview`'s own `handle`
         // parameter (`ReviewerResultRejected`) or the last dispatch
         // attempt in `dispatchReviewer`'s retry loop
         // (`ReviewerInfrastructureFailure`). `null` only in the
         // structurally unreachable case where no attempt ever produced
         // a handle at all.
-        log({
-          kind: 'role_attempt',
-          event: 'attempted',
-          payload: {},
-          actor: err.role,
-          attempt: null,
-          effect_id: err.attemptEffectId ?? randomUUID(),
-          model: dispatchAgent,
-          outcome: err instanceof ReviewerInfrastructureFailure ? 'infrastructure_failed' : 'incomplete',
-          usage: null,
-          duration_ms: err.attemptDurationMs ?? d.now() - c.roundStartMs
-        })
+        // A reviewer that delivered no usable review ended its own turn as `dispatchRole` ended the launch, so the
+        // Log carries an infrastructure failure once. A result the loop rejected, or one written outside the
+        // reviewer's place, is one more agent turn on the run's Log handle, ended with why.
+        if (!(err instanceof ReviewerInfrastructureFailure)) {
+          const duration = err.attemptDurationMs ?? d.now() - c.roundStartMs
+          runRecorder()
+            .turn({
+              seat: err.role,
+              provider: dispatchAgent,
+              codingAgent: dispatchAgent,
+              round: c.round,
+              key: err.attemptEffectId ?? randomUUID(),
+              runId: c.runId,
+              ...(c.repo === null ? {} : { repository: `${c.repo.owner}/${c.repo.repo}` }),
+              startTime: d.now() - duration,
+              narrate: (record) => narrateAgentRecord(c.loopLogPath, record, registeredSeatNames())
+            })
+            .failed({ errorType: err instanceof ReviewerConfinementViolation ? 'wrote_outside_its_place' : 'rejected' })
+        }
         const stats = computeStats(c, head, c.roundStartMs)
         // No round verdict exists, so the round is never closed here: no
         // `round_ended` (whose only outcome on this path would claim
@@ -1158,7 +1167,7 @@ export async function runRoundLoop(c: LoopRunContext): Promise<LoopResult> {
       }
       publicationState.pendingConflictFiles = null
 
-      // O8 (round 2 review, BLOCKER): re-check staleness here too — a
+      // Re-check staleness here too — a
       // clean `dispatch_reviewers` → `publish` transition reaches this
       // point in the SAME iteration, with no loop-back to the top in
       // between, so the top-of-loop check alone never catches a base that
@@ -1247,8 +1256,7 @@ export async function runRoundLoop(c: LoopRunContext): Promise<LoopResult> {
       // confidence, reappearance, no_push, objectives_changed,
       // ruling_posted, brief_superseded, policy_changed) and clears the
       // lock exactly as before — UNLESS the caller is the watching
-      // driver itself (`retainDriverLock`, issue-711 O4, code review
-      // round 1, BLOCKER): it is not done at ANY pause reason, it is
+      // driver itself (`retainDriverLock`): it is not done at ANY pause reason, it is
       // about to poll and likely call back in here itself, so the lock
       // stays held regardless of which reason this round paused for.
       // `runDriverLoop`'s own watch loop is what releases it, once it
@@ -1265,8 +1273,8 @@ export async function runRoundLoop(c: LoopRunContext): Promise<LoopResult> {
       const pauseHead = d.resolveHead(branch)
       // O1: best-effort, same discipline as the crash-catch pause site —
       // written BEFORE `pause-state.json` so its own real `escalationId`
-      // (code review, round 2, MEDIUM — see `writeEscalation`'s own doc
-      // comment) can be carried on `PauseState`.
+      // (see `writeEscalation`'s own doc comment) can be carried on
+      // `PauseState`.
       let escalationRecord: EscalationRecord | null = null
       try {
         escalationRecord = writeEscalationRecord({
@@ -1304,6 +1312,7 @@ export async function runRoundLoop(c: LoopRunContext): Promise<LoopResult> {
         pausedAt: new Date().toISOString(),
         agent: dispatchAgent,
         ...(dispatchModel ? { model: dispatchModel } : {}),
+        effort: dispatchEffort,
         escalationId: escalationRecord?.escalationId,
         infrastructureRetries: c.infrastructureRetries
       })
@@ -1318,7 +1327,11 @@ export async function runRoundLoop(c: LoopRunContext): Promise<LoopResult> {
       // already takes, for the same reason: a comment can only be posted
       // against a pull request that exists, and this site is not
       // structurally guaranteed to have one.
-      const pauseInvocation = { agent: dispatchAgent, ...(dispatchModel ? { model: dispatchModel } : {}) }
+      const pauseInvocation = {
+        agent: dispatchAgent,
+        ...(dispatchModel ? { model: dispatchModel } : {}),
+        effort: dispatchEffort
+      }
       await logPauseCommentRetryIfNotable(
         c,
         c.round,

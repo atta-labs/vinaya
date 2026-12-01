@@ -1,6 +1,6 @@
 # @attalabs/vinaya-log-sdk
 
-Record workflow events as OpenTelemetry traces and logs, keep a local copy, and read or send that copy from your own application or shell. The SDK and its command run without a Vinaya installation.
+Record workflow events as OpenTelemetry traces and logs, keep a local copy, and read or send that copy from your own application or shell. The SDK and its command run without a Vinaya installation. The full description of the package (its model, every function, the local copy, sending and the rules a handle keeps) is in the [Log SDK spec](./specs/log-sdk.md).
 
 ## Install and record
 
@@ -59,6 +59,24 @@ Reuse the handle for the life of a run. Call `flush()` to flush processors durin
 - `logs.events` declares custom event names and their fields. Supply declarations inline under `destination.events` or in the config file.
 - Set `"logs": false` or pass `destination: false` to turn recording off. The handle still exposes the same methods.
 
+### Read the settings yourself
+
+The same settings reader `connect()` and the command line use is on the public entry, so a loop that sends or follows the Log reads settings the way the SDK does:
+
+- `resolveSettings({ repoRoot, repository?, vinayaHome?, passed? })` reads `log.config.json` or `vinaya.config.json` under `repoRoot`, applies the settings passed in, and returns `{ ok: true, settings, declarations }` or `{ ok: false, error }`.
+- `repoSegment(repository)` returns the `<owner>-<repo>` folder name the Log folder and the local copy key by, or `unresolved` when the repository is unknown or unsafe as a folder name.
+- `defaultRuntimeDir(repository, vinayaHome?)` returns the runtime directory used when none is set: `<vinayaHome>/runtime/<owner>-<repo>`, with `vinayaHome` defaulting to `~/.vinaya`.
+
+The types `PassedSettings`, `ResolvedSettings` and `SettingsResult` describe their arguments and results.
+
+### Read the fields of an emit command
+
+`readFields(args, readStdin)` reads the event name and the JSON object of a `vinaya-log emit`-style command from its arguments (`<event> --json '<object>'`) or, when `--json` is absent, from standard input, and returns `{ ok: true, name, fields }` or `{ ok: false }` with a `message` when the JSON was unreadable or not an object. `EMIT_USAGE` is the usage text such a command prints when the event is missing.
+
+### The version records carry
+
+Every record a handle writes carries the `version` field of this package's own `package.json`, as `vinaya.sdk.version` on its resource and as its instrumentation scope's version. The version is read from the package's manifest next to the module, so it is the same from the source and from the built package, and never a constant written into the code. The command-line package `@attalabs/vinaya` depends on this package at the same version.
+
 ## Record by subject
 
 | Subject | Methods |
@@ -95,7 +113,7 @@ const report = await sendLocalCopy({
 console.log(report.sent, report.setAside, report.failures)
 ```
 
-Supply the base folder and the same repository name used for recording. The sender posts to the collector's `/v1/traces` and `/v1/logs` endpoints and uses `.otlp-delivery` in the repository's local Log folder to track delivery. Call it again to pick up new data or retry delivery failures. Pass `headers` to authenticate to the collector.
+Supply the base folder and the same repository name used for recording. The sender posts to the collector's `/v1/traces` and `/v1/logs` endpoints and uses `.otlp-delivery` in the repository's local Log folder to track delivery. Call it again to pick up new data or retry delivery failures. Pass `headers` to authenticate to the collector. A line holding a record that fails the Log's contract (a `vinaya.*` span name, event name or attribute name outside the catalogue) is never posted: it is set aside with a rejected receipt naming the first failing name, listed in `report.setAside`, and not posted by a later send. A line that is valid JSON but holds no OTLP record is posted as before.
 
 ## Read, follow and narrate
 
@@ -114,7 +132,7 @@ for (const record of records) {
 if (gaps.length) console.warn(gaps)
 ```
 
-A folder source takes the repository's Log folder. To read from another system, use `createOtlpSource({ name, supply })`, where `supply(cursor)` returns OTLP JSON documents and the next cursor. Readers expose `pull()` for incremental reads, `readAll()` for a snapshot, and `follow({ signal })` as an async iterator. Save the returned `position` to resume later, and abort the signal to stop following. `narrate(record, seatNames, earlierRecords)` produces one human-readable narration line (a kind and a sentence) when it recognizes the record, and `null` otherwise; it never throws. It narrates every record type the SDK writes: the span ends (`invoke_workflow`, `vinaya.round`, `vinaya.phase`, `invoke_agent`, `execute_tool`, `vinaya.checks`, `vinaya.person`, `vinaya.pause`, with or without their filled-in part), every catalogue event, and a declared custom event. A step's agent is read from the `vinaya.agent.started` record among `earlierRecords` that has the step's parent span id; without one the step reads as "a role". A why, decision, stop rule, exit kind or result the wording does not know reads as its code. Content attributes are never narrated.
+A folder source takes the repository's Log folder. To read from another system, use `createOtlpSource({ name, supply })`, where `supply(cursor)` returns OTLP JSON documents and the next cursor. Readers expose `pull()` for incremental reads, `readAll()` for a snapshot, and `follow({ signal })` as an async iterator. Save the returned `position` to resume later, and abort the signal to stop following. `narrate(record, seatNames, earlierRecords)` produces one human-readable narration line (a kind and a sentence) when it recognizes the record, and `null` otherwise; it never throws. It narrates every record type the SDK writes: the span ends (`invoke_workflow`, `vinaya.round`, `vinaya.phase`, `invoke_agent`, `execute_tool`, `vinaya.checks`, `vinaya.person`, `vinaya.pause`, with or without their filled-in part), every catalogue event, and a declared custom event. A step's agent is read from the `vinaya.agent.started` record among `earlierRecords` that has the step's parent span id; without one the step reads as "a role". A why, decision, stop rule, exit kind or result the wording does not know reads as its code. Content attributes are never narrated. A record that fails the Log's contract (see `checkRecordContract`) is never handed: it is reported in `gaps` as kind `contract`, with its place, its writer and the first failing name, and the records around it are still handed.
 
 ## Command line
 

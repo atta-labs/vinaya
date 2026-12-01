@@ -811,7 +811,9 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     ],
     example: `{
   "planning": {
-    "collisionThreshold": 3
+    "collisionThreshold": 3,
+    "reviewRoundLimit": 2,
+    "reviewAgent": "same"
   }
 }`
   },
@@ -824,6 +826,24 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
       '`0` turns the refusal off entirely and leaves only the warning. Absent → `3`. The same comparison runs when a task is dispatched, scoped to open pull requests only; only the first fifty open pull requests are read, and the output says so when that bound was reached.'
     ],
     example: `{ "planning": { "collisionThreshold": 3 } }`
+  },
+  {
+    key: 'planning.reviewRoundLimit',
+    type: 'number (optional, positive integer)',
+    semantics: [
+      "How many independent review rounds a plan draft may spend before review stops and only the Principal decides. The count is kept with the stored draft of the tranche on this machine and is never reset: revising the draft, submitting it again or opening a new chat leaves the rounds spent as they were. After this many rounds without approval, `plan_review_start` is refused and `plan_review_status` shows the findings still open; `plan_review_decide` records the Principal's choice to allow one more round or to stop the plan.",
+      'Absent → `2`.'
+    ],
+    example: `{ "planning": { "reviewRoundLimit": 2 } }`
+  },
+  {
+    key: 'planning.reviewAgent',
+    type: '"same" | "different" (optional)',
+    semantics: [
+      'Which agent runs a plan review round. `same` reviews on the agent the Planner runs on; `different` reviews on the other agent (Claude Code when the Planner runs on Codex, Codex when it runs on Claude Code), so a plan is read by a second vendor. No model is chosen here: each agent runs its own default.',
+      'Absent → `same`.'
+    ],
+    example: `{ "planning": { "reviewAgent": "different" } }`
   },
   {
     key: 'prePush',
@@ -935,6 +955,7 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
       "Read from the default branch only by an unattended caller, the same rule `runtimeDir` carries: a `logs.folder`/`logs.url` the working tree declares but the default branch does not is refused, and the per-repository default folder is used instead — a pull request under review cannot redirect an unattended run's own telemetry by editing its own diff. An interactively-run command honours the working tree directly. `logs.folder` must also be an absolute path, for the same reason `runtimeDir` requires one.",
       "A CI job never falls back to a folder, credentialed or not: it delivers to the configured `logs.url` when this job's own environment resolves every referenced header credential to a real value, and otherwise records nothing for this run and says so in the job's own output — never a tracker, a code-host comment, or a CI artifact. A job holding no credential (a fork pull request; GitHub withholds repository secrets from one) is exactly this second case, not a failure.",
       '`logs.otlp` is an optional OpenTelemetry HTTP(S) base address with a required `url` and optional `headers` supporting ${VAR_NAME} references. It can stand alone or accompany `logs.folder` or `logs.url`. The log send command appends `/v1/traces` and `/v1/logs` to its path and preserves its query string. Interactive calls read the working tree. Unattended calls and CI read the default branch, and CI requires every referenced credential.',
+      "`logs.keepDays` is the number of whole days a run's local copy is kept, counted from each file's last write; at least 1, and 90 when absent. A run that opens a Log handle deletes the traces and logs files of its repository's local copy that were last written longer ago than the window, with their delivery state; newer files stay. An unattended run reads no working-tree setting for it and keeps the default window. A value below 1, or one that is not a whole number, is refused when the configuration loads, naming `logs.keepDays`.",
       '`logs.events` declares the repository\'s own log events by name, each `<namespace>.<event>` (lowercase, at most 64 characters; the `vinaya.` namespace is reserved) with at most 20 flat `fields`, each typed `"text"`, `"number"`, `"boolean"`, or a list of words the value must be one of. Every declared field is required; nested values and lists are never a value, and a text value is at most 500 characters. A declaration that breaks a rule is refused at load, naming the entry. A declared event is recorded as one `custom` line; an undeclared or malformed one writes none and records one `operation` refusal (`log.emit`) naming the reason and the field names, never the values. Not a destination, so not read from the default branch only.'
     ],
     example: `{

@@ -6,8 +6,9 @@
  * below under the same path it always had.
  */
 
-import type { PauseReason } from '../../../../tools/dev-review-policy/types'
-import { COMMENT_MARKER_PREFIX_CURRENT } from '../../../../tools/legacy-markers'
+import type { PauseReason } from '@harness/workflow/tools/dev-review-policy/types'
+import { COMMENT_MARKER_PREFIX_CURRENT } from '@harness/workflow/tools/legacy-markers'
+import { DEFAULT_DISPATCH_EFFORT, type DispatchEffort, isDispatchEffort } from '../../dispatch/dispatch.js'
 import { unlinkSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { dirname } from 'node:path'
@@ -27,24 +28,25 @@ import {
   type RoundHeadIdentity,
   StaleEpochWriteError,
   writeEscalation
-} from '../../../../../../kernel/connectors/checkpoint/control-store/index'
-import { parseTaskBranchIdentity } from '../../../../tools/task-contract/task-branch-identity'
+} from '@harness/kernel/connectors/checkpoint/control-store/index'
+import { parseTaskBranchIdentity } from '@harness/workflow/tools/task-contract/task-branch-identity'
 
-import { principalRulingMarker } from '../../../../tools/task-contract/ruling-ordinal'
-import type { RequestedAuthority } from '../../../../../../kernel/tools/catalog/task-tools'
+import { principalRulingMarker } from '@harness/workflow/tools/task-contract/ruling-ordinal'
+import type { RequestedAuthority } from '@harness/kernel/tools/catalog/task-tools'
 import {
   controlStoreRoot,
   createEffectExecutor,
   type EffectIdentity,
   type EffectReconciler,
   sha256Hex
-} from '../../../../../../kernel/effects/effects.js'
+} from '@harness/kernel/effects/effects.js'
 import {
   markedCommentBody,
   postMarkedCommentOrThrow,
   reconcileGhComment
-} from '../../../../tools/task-contract/forge/forge-write.js'
-import { log } from '../../../../../../kernel/log/log-sink.js'
+} from '@harness/workflow/tools/task-contract/forge/forge-write.js'
+import { writePersonAnswered, writePersonAsked } from '@harness/kernel/log/outside-log.js'
+import { spanIdFor } from '@attalabs/vinaya-log-sdk'
 import {
   isRateLimitPauseDetail,
   isUsageLimitPauseDetail,
@@ -52,8 +54,8 @@ import {
   MAX_INFRASTRUCTURE_RETRIES
 } from './round-assess.js'
 import { readIfExists } from './reviewer-dispatch.js'
-import { DRIVER_LOCK_FILENAME, ensureRunDir, runPath } from '../../../../../../kernel/run-paths.js'
-import { LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV } from '../../../../../../kernel/isolation/worker-boundary.js'
+import { DRIVER_LOCK_FILENAME, ensureRunDir, runPath } from '@harness/kernel/run-paths.js'
+import { LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV } from '@harness/kernel/isolation/confinement.js'
 
 /** O1 — the bound `postWithRetry`, below, retries a failed pause/escalation comment post against, in real usage; env-overridable for a fixture that wants sub-millisecond backoff. */
 export const PAUSE_COMMENT_RETRY_ATTEMPTS = 5
@@ -88,11 +90,11 @@ function sleepSyncMs(ms: number): void {
  * this driver makes) — this is the write-side counterpart, new here
  * because no write in this driver retried at all before this task.
  *
- * round 2 review, security MEDIUM: a `poster()` call that actually landed
+ * A `poster()` call that actually landed
  * remotely but threw locally (the response lost after the write went
  * through — the exact hazard `EffectExecutor`'s own doc comment names as
  * "remote success followed by a lost local acknowledgement duplicates the
- * write") used to be retried blind, inside this SAME `execute()` call,
+ * write") would otherwise be retried blind, inside this SAME `execute()` call,
  * with no chance to notice the first attempt already succeeded —
  * `EffectExecutor.postAndRecord` only reconciles against the remote on a
  * LATER, separate `execute()` call, never between two attempts this
@@ -216,7 +218,14 @@ export function pauseMarker(reason: PauseReason): string {
  * loop. An Atta Engine run resumes through `vinaya task run … --runner atta-engine`, never `dev-review-loop
  * --resume`, so its pause names that command (`resumeCommand`) and its no-pull-request form carries the runner.
  */
-export type PauseInvocation = { agent: string; model?: string; runner?: 'atta-engine'; resumeCommand?: string }
+export type PauseInvocation = {
+  agent: string
+  model?: string
+  /** The reasoning effort the run was launched with, carried onto every printed resume command. */
+  effort?: string
+  runner?: 'atta-engine'
+  resumeCommand?: string
+}
 
 export function renderPauseComment(
   prNumber: number,
@@ -226,7 +235,7 @@ export function renderPauseComment(
 ): string {
   const resume =
     invocation?.resumeCommand ??
-    `vinaya-dev-review-loop --resume ${prNumber}${invocation ? ` --agent ${invocation.agent}` : ''}${invocation?.model ? ` --model ${invocation.model}` : ''}`
+    `vinaya-dev-review-loop --resume ${prNumber}${invocation ? ` --agent ${invocation.agent}` : ''}${invocation?.model ? ` --model ${invocation.model}` : ''}${invocation?.effort ? ` --effort ${invocation.effort}` : ''}`
   return [
     `The dev-review-loop paused: ${reason}${detail ? ` — ${detail}` : ''}.`,
     '',
@@ -240,6 +249,16 @@ export function renderPauseComment(
     resume,
     '```'
   ].join('\n')
+}
+
+/**
+ * The effort a run takes: the `--effort` it is given, else the one the held pause records, else `medium` — the same
+ * precedence the model follows. A held value that is not one of the allowed levels (a record written by hand or by a
+ * newer build) is ignored rather than passed to an agent.
+ */
+export function effortForRun(given: DispatchEffort | undefined, held: string | undefined): DispatchEffort {
+  if (given !== undefined) return given
+  return isDispatchEffort(held) ? held : DEFAULT_DISPATCH_EFFORT
 }
 
 /**
@@ -271,7 +290,8 @@ export function noPushResumeArgv(
   branch: string,
   agent?: string,
   model?: string,
-  runner?: 'standalone' | 'atta-engine'
+  runner?: 'standalone' | 'atta-engine',
+  effort?: string
 ): string[] {
   const identity = parseTaskBranchIdentity(branch)
   const address =
@@ -282,6 +302,7 @@ export function noPushResumeArgv(
     ...address,
     ...(agent ? ['--agent', agent] : []),
     ...(model ? ['--model', model] : []),
+    ...(effort ? ['--effort', effort] : []),
     '--runner',
     runner ?? 'standalone'
   ]
@@ -316,9 +337,10 @@ export function noPushResumeCommandFor(
   branch: string,
   agent?: string,
   model?: string,
-  runner?: 'standalone' | 'atta-engine'
+  runner?: 'standalone' | 'atta-engine',
+  effort?: string
 ): string {
-  return `vinaya ${noPushResumeArgv(task, branch, agent, model, runner).map(shellQuote).join(' ')}`
+  return `vinaya ${noPushResumeArgv(task, branch, agent, model, runner, effort).map(shellQuote).join(' ')}`
 }
 
 /**
@@ -364,7 +386,14 @@ export function renderNoPushStopComment(
       `No Principal ruling is needed, and the loop does not retry this by itself: ${SANDBOX_REFUSED_COMMENT_REMEDY} Once the host is repaired, continue with:`,
       '',
       '```',
-      noPushResumeCommandFor(task, branch, invocation?.agent, invocation?.model, invocation?.runner),
+      noPushResumeCommandFor(
+        task,
+        branch,
+        invocation?.agent,
+        invocation?.model,
+        invocation?.runner,
+        invocation?.effort
+      ),
       '```'
     ].join('\n')
   }
@@ -377,7 +406,14 @@ export function renderNoPushStopComment(
       'No Principal ruling is needed. Once the limit has reset, continue with:',
       '',
       '```',
-      noPushResumeCommandFor(task, branch, invocation?.agent, invocation?.model, invocation?.runner),
+      noPushResumeCommandFor(
+        task,
+        branch,
+        invocation?.agent,
+        invocation?.model,
+        invocation?.runner,
+        invocation?.effort
+      ),
       '```'
     ].join('\n')
   }
@@ -395,7 +431,7 @@ export function renderNoPushStopComment(
     'Then continue with:',
     '',
     '```',
-    noPushResumeCommandFor(task, branch, invocation?.agent, invocation?.model, invocation?.runner),
+    noPushResumeCommandFor(task, branch, invocation?.agent, invocation?.model, invocation?.runner, invocation?.effort),
     '```',
     '',
     "The Operator's own `task_resume` clears this pause too, reading that same ruling from this Issue; `task_cancel` ends it instead."
@@ -408,8 +444,8 @@ export function renderNoPushStopComment(
  * record let `EffectExecutor` skip posting entirely (still `posted: true` —
  * the comment already exists), `1` on an ordinary first-try success or on a
  * failure that never reached `postWithRetry`/`reconcileRetry` at all (a
- * corrupt existing record, an epoch-acquisition failure — round 5 review,
- * MAJOR/MINOR: `attempts` is normalized to `1` rather than left at `0` for
+ * corrupt existing record, an epoch-acquisition failure — `attempts` is
+ * normalized to `1` rather than left at `0` for
  * these, since the `infrastructure_retry` schema requires a positive count
  * and `0` would otherwise be indistinguishable from the idempotent-skip
  * case above), and more once `postWithRetry`/`reconcileRetry` actually
@@ -474,15 +510,13 @@ export function postIssuePauseComment(
   )
   let attempts = 0
   try {
-    // round 5 review, MAJOR: `createEffectExecutor` (which can itself throw
-    // — a contended control-store epoch, e.g. two driver processes around a
-    // stale-driver re-exec handoff) used to be called BEFORE this `try`,
-    // so that throw escaped this function entirely, reaching the outer
-    // crash handler and clobbering `writePauseState`'s already-correct
-    // reason with a synthetic `'infrastructure'` one — the exact
-    // reason-clobbering failure O1 exists to eliminate. Now inside the try,
-    // exactly like every other `EffectExecutor` failure this function
-    // already catches.
+    // `createEffectExecutor` can itself throw — a contended control-store
+    // epoch, e.g. two driver processes around a stale-driver re-exec
+    // handoff. Called before this `try`, that throw would escape this
+    // function entirely, reaching the outer crash handler and clobbering
+    // `writePauseState`'s already-correct reason with a synthetic
+    // `'infrastructure'` one. It sits inside the try, exactly like every
+    // other `EffectExecutor` failure this function catches.
     const deps = defaultControlStoreDeps(controlStoreRoot)
     const executor = createEffectExecutor(deps, task, `dev-review-loop:${task}:${key}`)
     executor.execute({
@@ -498,14 +532,13 @@ export function postIssuePauseComment(
           }
         ),
       reconcile,
-      // round 2/round 4 review, MAJOR: a crash mid-post that left this
-      // effect's own record 'started', followed by a still-unreachable
-      // remote on THIS attempt's own `reconcile` read, used to skip
-      // `postWithRetry`'s bounded backoff loop entirely (`effects.ts`'s
-      // `reconcileExisting` consulted `reconcile` exactly once) — this
-      // widens that SAME bound to the reconcile read too, so this reachable
-      // double-failure combination gets the identical bounded retry O1
-      // promises for an ordinary post failure.
+      // A crash mid-post that left this effect's own record 'started',
+      // followed by a still-unreachable remote on THIS attempt's own
+      // `reconcile` read, would otherwise skip `postWithRetry`'s bounded
+      // backoff loop entirely (`effects.ts`'s `reconcileExisting` consults
+      // `reconcile` exactly once) — this widens that SAME bound to the
+      // reconcile read too, so this reachable double-failure combination
+      // gets the identical bounded retry an ordinary post failure gets.
       reconcileRetry: {
         attempts: retryAttempts,
         backoffMs: retryBackoffMs,
@@ -516,7 +549,7 @@ export function postIssuePauseComment(
     })
     return { attempts, posted: true }
   } catch {
-    // round 5 review, MINOR: a failure that never reaches `postWithRetry`
+    // A failure that never reaches `postWithRetry`
     // or `reconcileRetry` at all (a corrupt existing record,
     // `createEffectExecutor`'s own epoch-acquisition throw above, or any
     // other setup-time error) leaves `attempts` at its initial `0` —
@@ -535,8 +568,8 @@ export function postIssuePauseComment(
 
 /**
  * Keyed by `round-head`, the pause INSTANCE — not the fixed literal `'pause'`
- * a prior version used, which keyed the idempotency record by task alone
- * (a code-review BLOCKER finding): a task pauses, resumes, and pauses again
+ * that would key the idempotency record by task alone and so swallow a
+ * second pause: a task pauses, resumes, and pauses again
  * with a resumed loop still at the same `round` but a new `head` (the
  * resumed developer pushes fixes before pausing a second time), so `head`
  * is what tells two real pauses apart. A genuine rerun of the SAME pause —
@@ -585,8 +618,8 @@ export function postPauseComment(
   )
   let attempts = 0
   try {
-    // round 5 review, MAJOR: see `postIssuePauseComment`'s identical doc
-    // comment — `createEffectExecutor` moved inside this `try` too.
+    // See `postIssuePauseComment`'s identical doc comment —
+    // `createEffectExecutor` sits inside this `try` too.
     const deps = defaultControlStoreDeps(controlStoreRoot)
     const executor = createEffectExecutor(deps, task, `dev-review-loop:${task}:${key}`)
     executor.execute({
@@ -602,8 +635,8 @@ export function postPauseComment(
           }
         ),
       reconcile,
-      // See `postIssuePauseComment`'s identical doc comment (round 2/round
-      // 4 review, MAJOR): widens the SAME bounded backoff to a 'started'
+      // See `postIssuePauseComment`'s identical doc comment: widens the
+      // SAME bounded backoff to a 'started'
       // record's own reconcile read, not only to `poster`.
       reconcileRetry: {
         attempts: retryAttempts,
@@ -615,7 +648,7 @@ export function postPauseComment(
     })
     return { attempts, posted: true }
   } catch {
-    // round 5 review, MINOR: see `postIssuePauseComment`'s identical doc
+    // See `postIssuePauseComment`'s identical doc
     // comment — a failure this early leaves `attempts` at `0`, which the
     // `infrastructure_retry` schema's own `positive()` constraint forbids
     // logging; `1` here is honest (one whole attempt was made and failed
@@ -643,10 +676,11 @@ export type PauseState = {
   /** Vendor/model identity required to resume the same execution path. */
   agent?: string
   model?: string
+  /** The reasoning effort the run was launched with; absent on a record written before effort was held. */
+  effort?: string
   /**
    * The escalation record's OWN `escalationId` — not necessarily
-   * `escalationIdFor(task, round, head)` any more (code review, round 2,
-   * MEDIUM): `writeEscalation` claims a disambiguating `-<n>` suffix when a
+   * `escalationIdFor(task, round, head)`: `writeEscalation` claims a disambiguating `-<n>` suffix when a
    * genuinely different escalation collides on that natural key (a
    * self-resumed pause that hits a second, different pause condition before
    * the head moves), and this is the only place that real id is durably
@@ -659,7 +693,7 @@ export type PauseState = {
   escalationId?: string
   /**
    * The in-memory `infrastructureRetries` count at the moment of this pause
-   * (round 2 review, security HIGH) — a second, independent source for
+   * — a second, independent source for
    * `--resume`'s bound check, alongside `recoverLoopState`'s control-store
    * read. `writePauseState` is a plain `writeFileSync`, not the control
    * store's own effect-executor machinery `persistLoopState` swallows
@@ -747,10 +781,10 @@ export function pauseGrantsBareResume(held: PauseState): boolean {
  */
 export function missingEscalationNextStep(held: PauseState, bareResumable = pauseGrantsBareResume(held)): string {
   if (bareResumable && isHostRepairPause(held.reason)) {
-    return `This pause (${held.reason}) needs the host repaired, not a ruling. Once it is, continue it with \`${noPushResumeCommandFor(held.task, held.branch, held.agent, held.model)}\`.`
+    return `This pause (${held.reason}) needs the host repaired, not a ruling. Once it is, continue it with \`${noPushResumeCommandFor(held.task, held.branch, held.agent, held.model, undefined, held.effort)}\`.`
   }
   return bareResumable
-    ? `This is an automatic-recovery pause (${held.reason}) — no ruling is needed. Continue it with \`${noPushResumeCommandFor(held.task, held.branch, held.agent, held.model)}\`.`
+    ? `This is an automatic-recovery pause (${held.reason}) — no ruling is needed. Continue it with \`${noPushResumeCommandFor(held.task, held.branch, held.agent, held.model, undefined, held.effort)}\`.`
     : `No ruling can be bound to a ${held.reason} pause with no escalation record, so whether task ${held.task} continues or stops is a Principal decision.`
 }
 
@@ -861,7 +895,7 @@ export function recoverLoopState(
  * stale record is taken over rather than blocking forever.
  */
 /**
- * `token` (issue-711 O4, code review round 2, MAJOR/security LOW) — a
+ * `token` — a
  * per-acquisition identifier, never derived from the pid alone: a bare
  * `pid === process.pid` match is not proof of ownership — if the OS
  * reissues a crashed driver's exact pid to a fresh, unrelated
@@ -896,7 +930,7 @@ export function writeDriverLock(root: string, task: number, lock: DriverLock): v
 }
 
 /**
- * issue-711 O4, security review (MEDIUM): an ATOMIC claim — `wx` (exclusive
+ * An ATOMIC claim — `wx` (exclusive
  * create) fails outright if the file already exists, so two processes
  * racing to take an ABSENT (or just-cleared) lock can never both believe
  * they won: the filesystem's own exclusive-create guarantee decides it, a
@@ -1081,8 +1115,23 @@ export function escalationIdFor(task: number, round: number, head: string): stri
   return `${task}-${round}-${head}`
 }
 
+/** The decision every escalation asks a person for, as the code the Log records. */
+const PERSON_DECISION = 'ruling'
+
+/** The Log key naming one escalation: every process that asks or answers it derives the same span id from it. */
+export function personQuestionKey(escalationId: string): string {
+  return `person:${escalationId}`
+}
+
+/** What a person is told to do to answer: the ruling command when the run has a pull request, else the pause reason's first next action. */
+function howToAnswerFor(reason: string, pr: number | null): string {
+  if (pr !== null) return `vinaya pr rule ${pr} --file <ruling.md>`
+  const profile = (PAUSE_REASON_PROFILE as Record<string, { nextActions: string[] }>)[reason]
+  return profile?.nextActions[0] ?? 'resume or cancel'
+}
+
 /**
- * O1/O2 — the `handoff` Log family's `class`, derived from this pause's own
+ * The person's kind in the Log, derived from this pause's own
  * `requestedAuthority` (`PAUSE_REASON_PROFILE`, above): the one
  * classification already available at either of this module's two call
  * sites, since no caller threads a reviewer's own `ESCALATE: <class>` choice
@@ -1092,13 +1141,13 @@ export function escalationIdFor(task: number, round: number, head: string): stri
  * Principal has the AUTHORITY to make; an operator-addressed pause is a
  * mechanical PRODUCT/environment fix; a self-addressed pause is the loop's
  * own STRATEGY input moving underneath it. Takes `string`, not `PauseReason`
- * — the `resolved`-event call site re-derives this from an
+ * — the answer call site re-derives this from an
  * `EscalationRecord.reason`, which the control-store schema types as a plain
  * string — and falls back to `'strategy'` for a value outside today's
  * `PauseReason` union, which a durable record written under a future reason
  * could in principle carry.
  */
-function handoffClassFor(reason: string): 'authority' | 'strategy' | 'product' {
+function personKindFor(reason: string): 'authority' | 'strategy' | 'product' {
   const profile = (PAUSE_REASON_PROFILE as Record<string, { requestedAuthority: RequestedAuthority }>)[reason]
   if (profile?.requestedAuthority === 'principal') return 'authority'
   if (profile?.requestedAuthority === 'operator') return 'product'
@@ -1187,20 +1236,23 @@ export function writeEscalationRecord(facts: EscalationFacts): EscalationRecord 
   appendTransition(deps, facts.task, acquired.epoch, { from: 'running', to: 'paused', detail: facts.reason, at: now })
   // O1: logged only AFTER both control-store writes above succeed — a
   // failed write throws out of this function before reaching this line,
-  // recording no handoff. O3: exactly one `raised` per real escalation — a
+  // recording no question. Exactly one question per real escalation — a
   // new `escalationId` (none existed before, or a genuinely different pause
   // collided and claimed its own disambiguating suffix) is the one real
   // occurrence; an idempotent rerun of the identical instance, which keeps
-  // the SAME canonical id, logs nothing a second time.
+  // the SAME canonical id, asks nothing a second time.
   if (!existedBefore || record.escalationId !== escalationId) {
-    log({
-      kind: 'handoff',
-      event: 'raised',
-      payload: {},
-      class: handoffClassFor(facts.reason),
-      reason: facts.reason,
-      requested_decision: facts.detail ? sanitizePublicPauseDetail(facts.detail) : null
-    })
+    writePersonAsked(
+      {
+        kind: personKindFor(facts.reason),
+        key: personQuestionKey(record.escalationId),
+        why: facts.reason,
+        decision: PERSON_DECISION,
+        howToAnswer: howToAnswerFor(facts.reason, facts.pr),
+        startTime: new Date(now)
+      },
+      { task: facts.task, runId: facts.runId }
+    )
   }
   return record
 }
@@ -1209,13 +1261,13 @@ export function writeEscalationRecord(facts: EscalationFacts): EscalationRecord 
  * The durable escalation record for `escalationId`, or `null` — never
  * thrown; a caller that needs to distinguish absent from corrupt reads
  * `readEscalation` from `@attalabs/process-vinaya` directly. Takes the id itself,
- * never `(round, head)` alone (code review, round 2, MEDIUM) — a colliding
+ * never `(round, head)` alone — a colliding
  * escalation can live at a disambiguating `-<n>` suffix, so a caller reads
  * `PauseState.escalationId` (falling back to `escalationIdFor(task, round,
  * head)` only for a `PauseState` written before that field existed).
  *
  * `deps` defaults to the real global control store but is overridable
- * (code review, round 2, MEDIUM) — `task-tools/read.ts`'s own
+ * because `task-tools/read.ts`'s own
  * `readEscalationPacket` takes an explicit, fixture-testable outbox `root`
  * and must never let ITS OWN reads reach past that root into this
  * machine's real `~/.vinaya/control-store/` regardless.
@@ -1311,6 +1363,8 @@ export type ResolveEscalationResult = {
  * `StaleEscalationError`/`WrongTargetResolutionError`/
  * `ReplayedResolutionError` on any of the three refusal conditions O2
  * requires; a caller that wants a non-throwing form wraps this itself.
+ * Once this call's own resolution is recorded it returns that resolution: a
+ * transition refused afterwards as stale is reported on stderr, not thrown.
  *
  * `expectedPr` is `null` for a pause recorded before any pull request existed
  * — the wrong-target check below is an equality against the escalation's own
@@ -1343,7 +1397,7 @@ export function resolveEscalation(
   if (escalation.value.pr !== expectedPr) {
     throw new WrongTargetResolutionError(task, escalationId, escalation.value.pr, expectedPr)
   }
-  // Code review, round 2, HIGH: a concurrent duplicate/replayed resolution
+  // A concurrent duplicate/replayed resolution
   // attempt must never move state it was already consumed for — checked
   // BEFORE ever acquiring ownership, so a replay of an ALREADY-consumed
   // decision is refused without bumping the task's shared epoch at all. This
@@ -1373,29 +1427,41 @@ export function resolveEscalation(
   if (outcome.outcome === 'already-consumed') {
     throw new ReplayedResolutionError(task, escalationId, outcome.record)
   }
-  appendTransition(deps, task, acquired.epoch, {
-    from: 'paused',
-    to: decision === 'resume' ? 'resumed' : 'cancelled',
-    detail: authenticatedFrom,
-    at: now
-  })
-  // O2/O3: a `resolved` handoff only for an actual resolution — a
+  // The resolution above is this call's own and is on disk, so the claim stands from here on. A newer ownership
+  // number taken by another claimant between that record and this transition refuses the transition as stale; the
+  // refusal is reported and the result still returned, since the decision it would describe is already recorded.
+  try {
+    appendTransition(deps, task, acquired.epoch, {
+      from: 'paused',
+      to: decision === 'resume' ? 'resumed' : 'cancelled',
+      detail: authenticatedFrom,
+      at: now
+    })
+  } catch (err) {
+    if (!(err instanceof StaleEpochWriteError)) throw err
+    printDriverLockLine(
+      `task ${task}'s ${decision} resolution for escalation '${escalationId}' is recorded, but its transition was refused — ${err.message}; continuing`
+    )
+  }
+  // An answer only for an actual resolution — a
   // cancellation ends the escalation without anyone ruling on it, a
-  // different outcome this family does not record. Reached at most once per
+  // different outcome the Log does not record as an answer. Reached at most once per
   // escalation: `consumeResolutionOnce` above already refused a replay of an
   // already-consumed decision (`ReplayedResolutionError`, thrown before this
   // point), and the pre-check earlier in this function refuses one racing in
   // ahead of that.
   if (decision === 'resume') {
-    log({
-      kind: 'handoff',
-      event: 'resolved',
-      payload: {},
-      class: handoffClassFor(escalation.value.reason),
-      reason: escalation.value.reason,
-      resolution: outcome.record.decision,
-      resolved_by: outcome.record.authenticatedBy
-    })
+    writePersonAnswered(
+      {
+        kind: personKindFor(escalation.value.reason),
+        spanId: spanIdFor(escalation.value.runId, personQuestionKey(escalationId)),
+        why: escalation.value.reason,
+        decision: PERSON_DECISION,
+        answer: outcome.record.decision,
+        by: outcome.record.authenticatedBy
+      },
+      { task, runId: escalation.value.runId }
+    )
   }
   return { escalation: escalation.value, resolution: outcome.record, epoch: acquired.epoch }
 }
@@ -1452,9 +1518,8 @@ const MAX_FENCE_REACQUIRE_ATTEMPTS = 5
  * Best-effort per key otherwise: a key that no longer reads `'started'` by
  * the time this runs is simply skipped, never an error.
  *
- * **This call's OWN writes can still lose a narrower race (code review,
- * round 2, HIGH; narrowed in the same round's own fix).** `resolveEscalation`
- * now checks the durable resolution record BEFORE ever calling
+ * **This call's OWN writes can still lose a narrower race.** `resolveEscalation`
+ * checks the durable resolution record BEFORE ever calling
  * `acquireOwnership`, so an ordinary replay of an ALREADY-consumed decision
  * never bumps the epoch at all. What remains is the genuinely concurrent
  * case — two FIRST attempts racing past that check before either has

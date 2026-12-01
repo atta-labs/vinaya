@@ -1,10 +1,9 @@
 /**
- * Direct fixture coverage for `publication.ts`'s own manifest-binding gate
- * (round 2 review, security HIGH): `publishRound`'s two throw sites —
+ * Direct fixture coverage for `publication.ts`'s own manifest-binding gate:
+ * `publishRound`'s two throw sites —
  * "posted reviewer/security verdict does not bind to the round's manifest"
- * — sit on `bindingOfPosted`/`unboundFields`, which had no test anywhere in
- * the repo even though O3 (`#555`) names publication as one of the three
- * readers `compareManifest` must be fixture-proven under: base-only
+ * — sit on `bindingOfPosted`/`unboundFields`, and publication is one of the
+ * three readers `compareManifest` must be fixture-proven under: base-only
  * invalidation, a missing required echo refusing, and a stale field
  * refusing. `bindingOfPosted` deliberately never supplies `patchIdOf`
  * (its own doc comment) — a just-posted verdict must bind by exact
@@ -17,25 +16,25 @@ import {
   briefHash,
   policyDigest,
   type ReviewInputManifest
-} from '../../../../tools/task-contract/review-input-manifest'
+} from '@harness/workflow/tools/task-contract/review-input-manifest'
 import {
   consequentialFindings,
   DEFAULT_REVIEW_POLICY,
   evaluateCodeReview,
   evaluateSecurityReview,
   type ReviewPolicy
-} from '../../../../tools/task-contract/review-policy'
+} from '@harness/workflow/tools/task-contract/review-policy'
 import {
   extractCodeReviewVerdict,
   extractSecurityReviewVerdict
-} from '../../../../tools/task-contract/verdict-extraction'
-import { checkReviewGate } from '../../../../tools/review-gate'
-import type { VerdictExtraction } from '../../../../tools/task-contract/verdict-extraction'
+} from '@harness/workflow/tools/task-contract/verdict-extraction'
+import { checkReviewGate } from '@harness/workflow/tools/review-gate'
+import type { VerdictExtraction } from '@harness/workflow/tools/task-contract/verdict-extraction'
 import {
   bindingOfPosted,
   publicationComment,
   unboundFields
-} from '../../../../loops/dev-review/standalone/dev-review-loop/publication'
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/publication'
 
 const HEAD = 'a'.repeat(40)
 const BASE = 'f'.repeat(40)

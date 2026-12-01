@@ -7,7 +7,7 @@
  * `world.prState` and fast, near-zero poll/backoff intervals so a real
  * driver-watch cycle runs in test time, never a real wall-clock wait.
  *
- * Code review round 1 (BLOCKER/MEDIUM): the watching driver must hold the
+ * The watching driver must hold the
  * one-driver-per-task lock for its whole life, never clearing it between a
  * pause and the resumed round — the first test below asserts the lock is
  * present, naming this process, on every single poll tick, and that a
@@ -31,13 +31,13 @@ import {
   type LoopResult,
   resolveEscalation,
   runDriverLoop
-} from '../../../../loops/dev-review/standalone/dev-review-loop.js'
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop.js'
 import {
   type PauseState,
   readDriverLock,
   readPauseState,
   writeDriverLock
-} from '../../../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
 import {
   assertDispatchOrEscalate,
   DispatchUsageLimit,
@@ -46,12 +46,12 @@ import {
   rateLimitPauseDetail,
   spendsInfrastructureRetry,
   usageLimitPauseDetail
-} from '../../../../loops/dev-review/standalone/dev-review-loop/round-assess.js'
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/round-assess.js'
 import {
   renderNoPushStopComment,
   renderPauseComment
-} from '../../../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
-import type { DispatchHandle, UsageLimit } from '../../../../loops/dev-review/dispatch/dispatch.js'
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
+import type { DispatchHandle, UsageLimit } from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
 import {
   cleanupWorlds,
   controlDir,
@@ -59,12 +59,33 @@ import {
   makeWorld,
   runDriverLoopInProcess,
   runLoopInProcess,
+  runRecords,
   type LoopWorld,
   type RoleOutcome,
   defaultDeveloperTurnOutput
 } from '../dev-review-loop-harness.js'
 
 afterEach(cleanupWorlds)
+
+/**
+ * The watched pull request's end as the run's local copy holds it: one record of the state, none of the other, linked
+ * to the run's own trace and naming who ended it.
+ */
+function expectOneEnd(world: LoopWorld, state: 'merged' | 'closed'): void {
+  const other = state === 'merged' ? 'closed' : 'merged'
+  const records = runRecords(world)
+  const ended = records.events.filter((e) => e.eventName === `vinaya.change.${state}`)
+  expect(ended).toHaveLength(1)
+  expect(records.names.events).not.toContain(`vinaya.change.${other}`)
+  const attribute = (key: string) =>
+    ended[0].attributes?.find((a: { key: string }) => a.key === key)?.value?.stringValue
+  expect(attribute('vinaya.run.id')).toBe(world.runId)
+  // Only a merge names who ended it: the forge names no closer.
+  expect(attribute('vinaya.actor')).toBe(state === 'merged' ? 'octocat' : undefined)
+  // The same trace as the run's own start.
+  const start = records.events.find((e) => e.eventName === 'vinaya.run.started')
+  expect(ended[0].traceId).toBe(start.traceId)
+}
 
 /** The reviewer outcome for a round-1 `ESCALATE: authority` — the shortest real path into `pause{reason:'escalation'}`, the same shape `inproc-7.test.ts`'s own `makeEscalationWorld` uses. */
 const ESCALATE_REVIEWER: RoleOutcome = {
@@ -91,23 +112,22 @@ describe('runDriverLoop — issue-711 O4: a pause never ends the driver; it watc
       {
         sleep: async (ms) => {
           sleepCalls += 1
-          // Code review round 1 (BLOCKER): the lock this driver's own round
-          // 1 wrote must still be here, still naming THIS process, on every
+          // The lock this driver's own first round wrote must still be
+          // here, still naming THIS process, on every
           // single poll tick — the exact invariant a clear-then-resume gap
           // would break.
           const lock = readDriverLock(world.runtimeDir, world.task)
           lockNamedThisProcessOnEveryTick.push(lock !== null && lock.pid === process.pid)
 
           if (sleepCalls === 1) {
-            // Code review round 1 (BLOCKER): another owner for the SAME task
+            // Another owner for the SAME task
             // arriving while this one still watches is refused — simulated
             // with this live pid but without this run's ownership token,
             // then calling `devReviewLoop` fresh exactly as a second
             // `task run`/`dev-review-loop --task` would. This driver's own
             // real lock (pid + token) is captured first so it can be
-            // restored exactly — code review round 2 (MAJOR/security LOW)
-            // is precisely about that token mattering, so this test must
-            // never lose it either.
+            // restored exactly — the token is what tells this driver's own
+            // lock from a stranger's, so this test must never lose it.
             const ownLock = readDriverLock(world.runtimeDir, world.task)
             writeDriverLock(world.runtimeDir, world.task, { pid: process.pid, startedAt: new Date(0).toISOString() })
             await expect(runLoopInProcess(world, { task: world.task, agent: 'claude' })).rejects.toThrow(
@@ -149,9 +169,9 @@ describe('runDriverLoop — issue-711 O4: a pause never ends the driver; it watc
   it('never retries a resolution that was already consumed: it resumes again only on a strictly newer ruling', async () => {
     const world = makeEscalationWorld()
     const { ReplayedResolutionError } = await import(
-      '../../../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
+      '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
     )
-    const real = (await import('../../../../loops/dev-review/standalone/dev-review-loop.js')).devReviewLoop
+    const real = (await import('@harness/workflow/loops/dev-review/standalone/dev-review-loop.js')).devReviewLoop
     let attempts = 0
     let sleepCalls = 0
     let consumedNote = ''
@@ -207,9 +227,9 @@ describe('runDriverLoop — issue-711 O4: a pause never ends the driver; it watc
   it("follows the pause the run moved on to after a consumed resolution, and ends on that pause's own cancel", async () => {
     const world = makeEscalationWorld()
     const { ReplayedResolutionError, readPauseState: readPause } = await import(
-      '../../../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
+      '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
     )
-    const real = (await import('../../../../loops/dev-review/standalone/dev-review-loop.js')).devReviewLoop
+    const real = (await import('@harness/workflow/loops/dev-review/standalone/dev-review-loop.js')).devReviewLoop
     let replayed = false
     let attempts = 0
     let sleepCalls = 0
@@ -257,9 +277,9 @@ describe('runDriverLoop — issue-711 O4: a pause never ends the driver; it watc
   it('ends when the pull request merged while a consumed resolution was being skipped', async () => {
     const world = makeEscalationWorld()
     const { ReplayedResolutionError } = await import(
-      '../../../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
+      '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
     )
-    const real = (await import('../../../../loops/dev-review/standalone/dev-review-loop.js')).devReviewLoop
+    const real = (await import('@harness/workflow/loops/dev-review/standalone/dev-review-loop.js')).devReviewLoop
     let sleepCalls = 0
     const result = await runDriverLoopInProcess(
       world,
@@ -300,10 +320,12 @@ describe('runDriverLoop — issue-711 O4: a pause never ends the driver; it watc
     )
 
     expect(result.finalDecision).toEqual({ type: 'ended', reason: 'merged' })
+    // The run is paused and its watch sees the merge: one merge, linked to the run, and no close.
+    expectOneEnd(world, 'merged')
     // Round 1 stayed paused — no resumed dispatch ever ran.
     expect(world.dispatchCountByRole['code-reviewer']).toBe(1)
     expect(world.publishedRounds).toEqual([])
-    // Code review round 1 (BLOCKER): the driver's own lock — held through
+    // The driver's own lock — held through
     // the whole watch — is released the ONE place `devReviewLoop`'s own
     // `finally` never ran for: `runDriverLoop` clears it itself once the
     // watch loop decides the task is genuinely over.
@@ -326,7 +348,47 @@ describe('runDriverLoop — issue-711 O4: a pause never ends the driver; it watc
     )
 
     expect(result.finalDecision).toEqual({ type: 'ended', reason: 'closed' })
+    // Closed without merging: one close, linked to the run, and no merge.
+    expectOneEnd(world, 'closed')
     expect(readDriverLock(world.runtimeDir, world.task)).toBeNull()
+  })
+
+  it('records a published pull request that merges while the driver waits for the merge as one merge, linked to the run', async () => {
+    const world = makeWorld()
+    world.afterPublish = 'watch'
+    let polls = 0
+    const result = await runDriverLoopInProcess(
+      world,
+      { task: world.task, agent: 'claude' },
+      {},
+      {
+        sleep: async (ms) => {
+          if (++polls === 2) world.prState = 'MERGED'
+          await new Promise((r) => setTimeout(r, ms > 0 ? 1 : 0))
+        }
+      }
+    )
+    expect(result.finalDecision).toEqual({ type: 'publish' })
+    expectOneEnd(world, 'merged')
+  })
+
+  it('records a published pull request closed while the driver waits for the merge as one close, never a merge', async () => {
+    const world = makeWorld()
+    world.afterPublish = 'watch'
+    let polls = 0
+    const result = await runDriverLoopInProcess(
+      world,
+      { task: world.task, agent: 'claude' },
+      {},
+      {
+        sleep: async (ms) => {
+          if (++polls === 2) world.prState = 'CLOSED'
+          await new Promise((r) => setTimeout(r, ms > 0 ? 1 : 0))
+        }
+      }
+    )
+    expect(result.finalDecision).toEqual({ type: 'ended', reason: 'closed' })
+    expectOneEnd(world, 'closed')
   })
 
   it('ends the driver on --cancel’s own resolution, consumed while it watches — the same single-consumption escalation record `cancelDevReviewLoop` writes', async () => {
@@ -362,7 +424,7 @@ describe('runDriverLoop — issue-711 O4: a pause never ends the driver; it watc
 
     expect(result.finalDecision).toEqual({ type: 'ended', reason: 'cancelled' })
     expect(world.publishedRounds).toEqual([])
-    // Code review round 1 (BLOCKER): `--cancel` still ends the watcher AND
+    // `--cancel` still ends the watcher AND
     // its lock is still released — the SAME `runDriverLoop`-owned release
     // every other `'ended'` exit gets, never left dangling because this one
     // reason resolved through a different code path (`resolveEscalation`

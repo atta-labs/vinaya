@@ -3,13 +3,16 @@ import { identityOf, type OtelRecord, spanKeyOf } from './records.js'
 
 /** Something a reader could not hand, reported with its place. */
 export type ReadGap = {
-  kind: 'sequence' | 'file_missing' | 'unreadable_line' | 'unrecognised_document' | 'source_unavailable'
+  kind: 'sequence' | 'file_missing' | 'unreadable_line' | 'unrecognised_document' | 'source_unavailable' | 'contract'
   writerId: string | null
   place: string
   detail: string
 }
 
 export type Ordered = { ready: OtelRecord[]; gaps: ReadGap[]; duplicates: number }
+
+/** The number an SDK writer gives its first record: what a run read from its start expects first of each writer. */
+const FIRST_SEQUENCE = 1
 
 type Writer = {
   /** Whether the SDK stamped this writer's records with sequence numbers to follow. */
@@ -48,7 +51,19 @@ function range(from: number, to: number): string {
  *   in arrival order and never claims a gap.
  */
 export function createOrdering(
-  options: { patience?: number; fromStart?: boolean; firstSequence?: number; remember?: number; maxHeld?: number } = {}
+  options: {
+    patience?: number
+    fromStart?: boolean
+    firstSequence?: number
+    remember?: number
+    maxHeld?: number
+    /**
+     * Withholds a record that is ready to leave, reporting the gap it returns.
+     * The record still takes its place in its writer's sequence, so the
+     * records around it are not held behind a number that never comes.
+     */
+    withhold?: (record: OtelRecord) => ReadGap | null
+  } = {}
 ) {
   const patience = Math.max(1, options.patience ?? 2)
   const fromStart = options.fromStart ?? false
@@ -70,8 +85,9 @@ export function createOrdering(
   function writerOf(key: string, sequenced: boolean): Writer {
     let writer = writers.get(key)
     if (writer === undefined) {
-      // A run read from its start expects each writer's first number to be 0.
-      writer = { sequenced, next: fromStart ? (options.firstSequence ?? 0) : null, held: [], age: 0 }
+      // A run read from its start expects each writer's first number to be 1, the number every SDK writer gives its
+      // first record. A writer whose records start at 0, as a converted earlier copy's can, has its 0 handed as early.
+      writer = { sequenced, next: fromStart ? (options.firstSequence ?? FIRST_SEQUENCE) : null, held: [], age: 0 }
       writers.set(key, writer)
     }
     return writer
@@ -176,7 +192,12 @@ export function createOrdering(
         }
       } else writer.age = 0
     }
-    const ready = merge(queues)
+    const ready = merge(queues).filter((record) => {
+      const refusal = options.withhold?.(record) ?? null
+      if (refusal === null) return true
+      gaps.push(refusal)
+      return false
+    })
     track(ready)
     return { ready, gaps, duplicates }
   }

@@ -6,6 +6,26 @@
  * operation (however deep) is captured as a finding, not an exit.
  */
 
+import { runtimeDirForThisRepo } from '@harness/kernel/run-paths'
+import { draftFingerprint, type PlanDraft, parsePlanDraft } from '@harness/workflow/tools/plan-draft/draft'
+import { type DraftCheckReport, checkDraft } from '@harness/workflow/tools/plan-draft/check'
+import { type DraftPreview, previewDraft, publishedIssueOf } from '@harness/workflow/tools/plan-draft/preview'
+import { readPlanDraft, writePlanDraft } from '@harness/workflow/tools/plan-draft/store'
+import {
+  type CoordinatorDeps,
+  type CoordinatorFinding,
+  type DecideOutcome,
+  type DecisionChoice,
+  decidePlanReview,
+  planReviewStatus,
+  resolveReviewerAgent,
+  type ReviewStatus,
+  type StartOutcome,
+  startPlanReview,
+  type StatusOutcome
+} from '@harness/workflow/tools/plan-review/coordinator'
+import type { PlanReviewAgent } from '@harness/workflow/tools/plan-review/launch'
+import { loadConfig, resolveReviewAgent, resolveReviewRoundLimit } from '@harness/workflow/integration/config/compose'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,17 +33,25 @@ import {
   isForgeReadOversize,
   readIssueComments,
   readIssueFields
-} from '../../../../../kernel/adapters/code-host/github/forge-read.js'
-import { assembleAndRenderBrief, assembleAndRenderBriefForIssue } from '../../../tools/task-contract/brief-assembly.js'
-import { type FrozenBriefCandidate, resolveNewestFrozenBrief } from '../../../tools/task-contract/brief-validation'
-import { prepareTaskOrIssue } from '../../../tools/task-contract/dispatch-task.js'
-import { findTrancheSlug } from '../../../tools/task-contract/forge/labels'
-import { resolveTaskIssueRef } from '../../../tools/task-contract/forge/list-tasks'
+} from '@harness/kernel/adapters/code-host/github/forge-read.js'
+import {
+  assembleAndRenderBrief,
+  assembleAndRenderBriefForIssue
+} from '@harness/workflow/tools/task-contract/brief-assembly.js'
+import {
+  type FrozenBriefCandidate,
+  resolveNewestFrozenBrief
+} from '@harness/workflow/tools/task-contract/brief-validation'
+import { prepareTaskOrIssue } from '@harness/workflow/tools/task-contract/dispatch-task.js'
+import { findTrancheSlug } from '@harness/workflow/tools/task-contract/forge/labels'
+import { resolveTaskIssueRef } from '@harness/workflow/tools/task-contract/forge/list-tasks'
 import {
   type BodyResult,
+  type DraftRenderContext,
   ForgeArgError,
   captureRefusal,
   countMarkerComments,
+  documentationEditMarkerPrefixes,
   ensureTrancheLabelExistsOutcome,
   extractLabels,
   extractTitle,
@@ -42,20 +70,22 @@ import {
   resolvePrincipalsOrRefuse,
   runGhWriteOutcome,
   validateTaskIssueOutcome
-} from '../../../tools/task-contract/forge/forge-write'
-import type { CheckError } from '../../../../../kernel/gates/checks/contract'
+} from '@harness/workflow/tools/task-contract/forge/forge-write'
+import type { CheckError } from '@harness/kernel/gates/checks/contract'
+import { topLevelSectionText } from '@attalabs/harness/issue-documentation'
 import {
+  frozenSectionsChanged,
   isTaskIssueBodyShaped,
   isTaskIssueLabelSet,
   parseIssueParts,
   type SurfaceForcedSet
-} from '../../../tools/task-contract/issue-validation'
+} from '@harness/workflow/tools/task-contract/issue-validation'
 import {
   type Objective,
   objectivesOf,
   objectivesVersion,
   renderObjectives
-} from '../../../tools/task-contract/objectives'
+} from '@harness/workflow/tools/task-contract/objectives'
 
 export const RETRY_CREATE = 'task_issue_create'
 export const RETRY_EDIT = 'task_issue_edit'
@@ -158,9 +188,32 @@ async function gate(
  * every gate and returns without touching the forge.
  */
 export async function createIssue(
-  input: { ghArgs: string[]; validateOnly?: boolean },
+  input: {
+    ghArgs: string[]
+    validateOnly?: boolean
+    /** The tasks of the plan this Issue belongs to: given, a bare task number in its edges resolves against them. */
+    draftTasks?: DraftRenderContext['tasks']
+  },
   io: PlannerIo = {},
   forge: PlannerForge = realPlannerForge
+): Promise<IssueWriteOutcome> {
+  return writeIssue(input, io, forge, false)
+}
+
+/**
+ * The create path. `publishing` is set only by `publishApprovedTasks`: a hand
+ * create of a tranche-labelled Issue is refused after the gates and the
+ * validate-only return, so those still grade such a draft.
+ */
+async function writeIssue(
+  input: {
+    ghArgs: string[]
+    validateOnly?: boolean
+    draftTasks?: DraftRenderContext['tasks']
+  },
+  io: PlannerIo,
+  forge: PlannerForge,
+  publishing: boolean
 ): Promise<IssueWriteOutcome> {
   const { ghArgs } = input
   const located = locateBodyOutcome(ghArgs, RETRY_CREATE)
@@ -174,7 +227,14 @@ export async function createIssue(
   let warnings: CheckError[] = []
   if (isTaskIssueLabelSet(labels) || (body !== null && isTaskIssueBodyShaped(body))) {
     // No number exists until the write completes — null is fail-closed, never "old enough to skip".
-    const g = await gate(forge, io, [body, title, labels, RETRY_CREATE, null, { kind: 'create', ghArgs }])
+    const createSource = { kind: 'create', ghArgs } as const
+    const g = await gate(
+      forge,
+      io,
+      input.draftTasks === undefined
+        ? [body, title, labels, RETRY_CREATE, null, createSource]
+        : [body, title, labels, RETRY_CREATE, null, createSource, input.draftTasks]
+    )
     if (!g.ok) return g
     renderSkipped = g.renderSkipped
     warnings = g.warnings
@@ -183,6 +243,18 @@ export async function createIssue(
   if (input.validateOnly) return { ok: true, written: false, url: '', renderSkipped, warnings }
 
   const slugToEnsure = findTrancheSlug(labels)
+  if (!publishing && slugToEnsure) {
+    return refusedWith(
+      [
+        makeCheckError(
+          'plan-publish-only',
+          'a tranche task is written only by `plan_publish`, from the approved plan draft; `task_issue_create` does not create an Issue that carries a `vinaya/tranche:*` label',
+          'Submit and review the plan draft, then publish its approved tasks with `plan_publish`. A create without a tranche label, and `validateOnly`, are unchanged.'
+        )
+      ],
+      warnings
+    )
+  }
   if (slugToEnsure) {
     const errors = forge.ensureTrancheLabel(slugToEnsure)
     if (errors.length > 0) return refusedWith(errors, warnings)
@@ -366,12 +438,21 @@ const NEXT_HEADING_RE = /^##[ \t]/m
  * copied verbatim, never re-derived.
  */
 export function spliceObjectivesSection(body: string, renderedSection: string): string {
-  const heading = HEADING_RE.exec(body)
-  if (!heading) {
+  if (!HEADING_RE.test(body)) {
     throw new Error(
       'spliceObjectivesSection: no `## Objectives` heading — caller must validate with objectivesOf first.'
     )
   }
+  return spliceSection(body, 'Objectives', renderedSection)
+}
+
+/**
+ * Replaces the `## <headingName>` section (heading through the next `##`
+ * heading, or end of body) with `renderedSection`, copying every other byte of
+ * `body` verbatim. The caller has checked the heading exists.
+ */
+function spliceSection(body: string, headingName: string, renderedSection: string): string {
+  const heading = new RegExp(`^##[ \\t]*${headingName}[ \\t]*$`, 'im').exec(body) as RegExpExecArray
   const before = body.slice(0, heading.index)
   const afterHeadingStart = heading.index + heading[0].length
   const afterHeading = body.slice(afterHeadingStart)
@@ -508,7 +589,7 @@ function parseArgs(args: string[]): { json: boolean; issueRef: string; op: EditO
       )
     ])
   }
-  // Security review, round 2, HIGH: this same reason is later
+  // This same reason is later
   // handed to `prepareTask`'s own O6 supersede call, which refuses a
   // `\r`/`\n` reason for the header-corruption hazard `dispatch-task.ts`
   // documents at its own check. Checked here too, before ANY write, so a
@@ -699,6 +780,36 @@ export const realObjectivesDeps: ObjectivesDeps = {
   postComment: postMarkedComment
 }
 
+/**
+ * Writes `body` back to the Issue after a later step of a frozen section's
+ * change failed. A restore that itself fails throws one error naming both
+ * failures, so the caller learns the Issue and its frozen brief now disagree
+ * on `sectionNoun`.
+ */
+function restoreIssueBody(
+  forge: PlannerForge,
+  issueRef: string,
+  body: string,
+  cause: unknown,
+  sectionNoun: string
+): void {
+  const dir = mkdtempSync(join(tmpdir(), 'vinaya-frozen-section-restore-'))
+  const tmp = join(dir, 'body.md')
+  writeFileSync(tmp, body, 'utf8')
+  try {
+    const ghArgs = ['--body-file', tmp]
+    const written = forge.ghWrite(['issue', 'edit', issueRef], ghArgs, locateBody(ghArgs))
+    if (!written.ok) {
+      const why = cause instanceof Error ? cause.message : String(cause)
+      throw new Error(
+        `${why}\nRestoring Issue ${issueRef}'s previous body also failed (${written.errors.map((e) => e.message).join('; ')}): the Issue now holds the new ${sectionNoun} and its frozen brief the previous ${sectionNoun}.`
+      )
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 async function editObjectivesOrRefuse(args: string[], io: PlannerIo, deps: ObjectivesDeps): Promise<ObjectivesOutcome> {
   const { issueRef, op, reason, part } = parseArgs(args)
   deps.requirePrincipal(RETRY)
@@ -754,20 +865,88 @@ async function editObjectivesOrRefuse(args: string[], io: PlannerIo, deps: Objec
     finalBody = removePartLinesCitingOnly(finalBody, op.id)
   }
 
-  const dir = mkdtempSync(join(tmpdir(), 'vinaya-objectives-edit-'))
+  const newVersion = objectivesVersion(updated)
+  const k =
+    countMarkerComments(
+      comments.map((c) => c.body),
+      MARKER_PREFIXES
+    ) + 1
+  const written = await writeFrozenSection(
+    {
+      issueRef,
+      number,
+      title,
+      labels,
+      previousBody: body,
+      newBody: finalBody,
+      reason,
+      frozen: resolveNewestFrozenBrief(comments, allowlist),
+      retryCommand: RETRY,
+      sectionNoun: 'objectives',
+      recordMarker: `${MARKER_PREFIX}${k} -->`,
+      recordBody: [
+        'Previous:',
+        formatList(previous),
+        '',
+        'Now:',
+        formatList(updated),
+        '',
+        `Reason: ${reason}`,
+        `Version: ${newVersion}`
+      ].join('\n')
+    },
+    io,
+    deps
+  )
+  if (!written.ok) return written
+
+  return { ok: true, version: newVersion, url: written.url, supersedeUrl: written.supersedeUrl }
+}
+
+/** One frozen section's change, as the shared write path takes it. */
+type FrozenSectionWrite = {
+  issueRef: string
+  number: number
+  title: string
+  labels: string[]
+  /** The Issue body as read, put back when the superseding brief cannot be posted. */
+  previousBody: string
+  newBody: string
+  /** One line: it becomes the superseding brief's reason line. */
+  reason: string
+  /** The newest frozen brief, or `null` when the brief is not frozen yet — only a frozen brief is superseded. */
+  frozen: FrozenBriefCandidate | null
+  retryCommand: string
+  /** What a failed restore says the Issue and its frozen brief now disagree on. */
+  sectionNoun: string
+  recordMarker: string
+  recordBody: string
+}
+
+/**
+ * The write every Principal-only change of a frozen section shares: writes the
+ * new body through the whole Issue write gate with the frozen-section check
+ * skipped (the caller is the sanctioned path that check names), supersedes the
+ * frozen brief so it is rendered again from the written Issue, puts the
+ * previous body back when that supersede fails, and only then posts the record
+ * comment — so a failure before the record leaves no record behind.
+ */
+async function writeFrozenSection(
+  w: FrozenSectionWrite,
+  io: PlannerIo,
+  deps: ObjectivesDeps
+): Promise<{ ok: true; url: string; supersedeUrl: string | null } | { ok: false; findings: CheckError[] }> {
+  const dir = mkdtempSync(join(tmpdir(), 'vinaya-frozen-section-edit-'))
   const tmp = join(dir, 'body.md')
-  writeFileSync(tmp, finalBody, 'utf8')
+  writeFileSync(tmp, w.newBody, 'utf8')
   try {
     const ghArgs = ['--body-file', tmp]
-    // This command IS the sanctioned Objectives-change path the frozen-section
-    // gate names as its escape hatch: it rewrites `## Parts` in the same edit
-    // and posts its own superseding brief below.
     const written = await editLocated(
       {
-        issueRef,
+        issueRef: w.issueRef,
         ghArgs,
         bodyResult: locateBody(ghArgs),
-        retryCommand: RETRY,
+        retryCommand: w.retryCommand,
         skipFrozenSectionsCheck: true
       },
       io,
@@ -781,43 +960,503 @@ async function editObjectivesOrRefuse(args: string[], io: PlannerIo, deps: Objec
     rmSync(dir, { recursive: true, force: true })
   }
 
-  const newVersion = objectivesVersion(updated)
-
-  // If this task's brief is already frozen, the edit above just moved the
-  // Issue and the frozen brief out of agreement. Resolve and post the
-  // superseding brief BEFORE this edit's own audit comment below, so a
-  // failure here leaves no objectives comment behind at all. A
-  // tranche-labeled Issue supersedes through the tranche path; a backlog
-  // Issue (no tranche identity) through the `--issue` path.
+  // The write above moved the Issue and its frozen brief out of agreement.
+  // The superseding brief is posted BEFORE the record comment, so a failure
+  // here leaves no record behind at all. A tranche-labeled Issue supersedes
+  // through the tranche path; a backlog Issue (no tranche identity) through
+  // the Issue path.
   let supersedeUrl: string | null = null
-  const frozen = resolveNewestFrozenBrief(comments, allowlist)
-  if (frozen !== null) {
-    const taskRef = resolveTaskIssueRef(title, labels)
-    const result = await deps.supersede(
-      taskRef !== null
-        ? { tranche: taskRef.trancheSlug, n: Number.parseInt(taskRef.taskId, 10), supersede: { reason } }
-        : { issue: number, supersede: { reason } }
+  if (w.frozen !== null) {
+    const taskRef = resolveTaskIssueRef(w.title, w.labels)
+    const supersede = { reason: w.reason }
+    try {
+      const result = await deps.supersede(
+        taskRef !== null
+          ? { tranche: taskRef.trancheSlug, n: Number.parseInt(taskRef.taskId, 10), supersede }
+          : { issue: w.number, supersede }
+      )
+      supersedeUrl = result.commentUrl
+    } catch (err) {
+      // The superseding brief could not be posted: put the Issue body back, so
+      // the Issue and its frozen brief keep agreeing.
+      restoreIssueBody(deps.forge, w.issueRef, w.previousBody, err, w.sectionNoun)
+      throw err
+    }
+  }
+
+  const url = deps.postComment('issue', w.issueRef, w.recordMarker, w.recordBody)
+  return { ok: true, url, supersedeUrl }
+}
+
+// --- Documentation correction ------------------------------------------------
+
+const RETRY_DOCUMENTATION = 'task_documentation_edit'
+/** The Documentation record marker's opening, in every spelling, the current one first. */
+const DOCUMENTATION_MARKER_PREFIXES = documentationEditMarkerPrefixes()
+const DOCUMENTATION_MARKER_PREFIX = DOCUMENTATION_MARKER_PREFIXES[0] as string
+
+const DOCUMENTATION_HEADING_LINE_RE = /^##[ \t]*Documentation[ \t]*$/i
+
+/** The Issue, the whole new Documentation section (its heading optional) and the one-line reason. */
+export type DocumentationEditInput = { issue: number; documentation: string; reason: string }
+
+export type DocumentationOutcome =
+  | { ok: true; briefUrl: string; recordUrl: string }
+  | { ok: false; findings: CheckError[] }
+
+/**
+ * Replaces the `## Documentation` section of a task Issue whose brief is
+ * frozen. Principal-only. The new body passes the whole Issue write gate, every
+ * other frozen section stays as it was, the frozen brief is superseded with
+ * `reason`, and a marked record holds the previous lines, the new ones and the
+ * reason. A refusal anywhere beneath comes back as findings with nothing
+ * written.
+ */
+export async function editDocumentation(
+  input: DocumentationEditInput,
+  io: PlannerIo = {},
+  deps: ObjectivesDeps = realObjectivesDeps
+): Promise<DocumentationOutcome> {
+  const r = await captureRefusal(() => editDocumentationOrRefuse(input, io, deps))
+  return r.ok ? r.value : { ok: false, findings: r.errors }
+}
+
+/** The section's lines below its heading, trimmed at both ends; a leading `## Documentation` heading is dropped. */
+function documentationLines(section: string): string {
+  const lines = section.replace(/\r\n/g, '\n').trim().split('\n')
+  if (DOCUMENTATION_HEADING_LINE_RE.test((lines[0] ?? '').trim())) lines.shift()
+  return lines.join('\n').trim()
+}
+
+function refuseDocumentationArgs(message: string, recovery: string): never {
+  refuse([makeCheckError('forge-args', message, `${recovery} Then re-run \`${RETRY_DOCUMENTATION}\`.`)])
+}
+
+async function editDocumentationOrRefuse(
+  input: DocumentationEditInput,
+  io: PlannerIo,
+  deps: ObjectivesDeps
+): Promise<DocumentationOutcome> {
+  const { reason } = input
+  if (reason.trim().length === 0) {
+    refuseDocumentationArgs(
+      '`task_documentation_edit` requires a non-empty `reason`.',
+      'Give a one-line reason for the correction.'
     )
-    supersedeUrl = result.commentUrl
+  }
+  if (/[\r\n]/.test(reason)) {
+    refuseDocumentationArgs(
+      "`reason` must be a single line — it becomes one line of the superseding brief's header, and a newline in it would corrupt every reader's header-line count for that version.",
+      'Remove the newline from the reason.'
+    )
+  }
+  const lines = documentationLines(input.documentation)
+  if (lines.length === 0) {
+    refuseDocumentationArgs(
+      '`task_documentation_edit` requires the new `## Documentation` section: its source lines, or the `None` sentinel.',
+      'Give the whole new section.'
+    )
+  }
+  if (lines.split('\n').some((l) => /^##[ \t]/.test(l))) {
+    refuseDocumentationArgs(
+      'The new `## Documentation` section holds a `##` heading of its own, which would change another section of the Issue.',
+      'Give the Documentation lines only.'
+    )
+  }
+
+  deps.requirePrincipal(RETRY_DOCUMENTATION)
+
+  const issueRef = String(input.issue)
+  const { number, body, title, labels, comments } = deps.fetchIssue(issueRef)
+  const allowlist = deps.resolvePrincipals('principal-only', RETRY_DOCUMENTATION)
+  const frozen = resolveNewestFrozenBrief(comments, allowlist)
+  if (frozen === null) {
+    refuse([
+      makeCheckError(
+        'documentation-not-frozen',
+        `Issue ${issueRef} has no frozen brief, so its \`## Documentation\` section is not locked.`,
+        'Change the section with `task_issue_edit`, which edits any section before the brief is frozen.'
+      )
+    ])
+  }
+  const previousSection = topLevelSectionText(body, 'Documentation')
+  if (previousSection === null) {
+    refuse([
+      makeCheckError(
+        'documentation-parse',
+        `Issue ${issueRef} has no \`## Documentation\` section to correct.`,
+        'Escalate to the Principal: a frozen task Issue without a Documentation section cannot be corrected here.'
+      )
+    ])
+  }
+  const previous = documentationLines(previousSection)
+  if (previous === lines) {
+    refuseDocumentationArgs(
+      `The new \`## Documentation\` section of Issue ${issueRef} is the one it already holds.`,
+      'Give the corrected section.'
+    )
+  }
+
+  const newBody = spliceSection(body, 'Documentation', `## Documentation\n\n${lines}`)
+  // The frozen-section check is skipped for the write below, and that skip
+  // covers every frozen section: refuse here unless the Documentation section
+  // is the only one that moved.
+  const others = frozenSectionsChanged(body, newBody).filter((s) => s !== 'Documentation')
+  if (others.length > 0) {
+    refuse([
+      makeCheckError(
+        'issue-frozen-brief',
+        `Correcting the \`## Documentation\` section of Issue ${issueRef} would also change ${others.map((s) => `\`## ${s}\``).join(', ')}, which stays locked once frozen.`,
+        `Give the Documentation lines only, then re-run \`${RETRY_DOCUMENTATION}\`.`
+      )
+    ])
   }
 
   const k =
     countMarkerComments(
       comments.map((c) => c.body),
-      MARKER_PREFIXES
+      DOCUMENTATION_MARKER_PREFIXES
     ) + 1
-  const marker = `${MARKER_PREFIX}${k} -->`
-  const commentBody = [
-    'Previous:',
-    formatList(previous),
-    '',
-    'Now:',
-    formatList(updated),
-    '',
-    `Reason: ${reason}`,
-    `Version: ${newVersion}`
-  ].join('\n')
-  const url = deps.postComment('issue', issueRef, marker, commentBody)
+  const written = await writeFrozenSection(
+    {
+      issueRef,
+      number,
+      title,
+      labels,
+      previousBody: body,
+      newBody,
+      reason,
+      frozen,
+      retryCommand: RETRY_DOCUMENTATION,
+      sectionNoun: 'Documentation section',
+      recordMarker: `${DOCUMENTATION_MARKER_PREFIX}${k} -->`,
+      recordBody: ['Previous:', previous, '', 'Now:', lines, '', `Reason: ${reason}`].join('\n')
+    },
+    io,
+    deps
+  )
+  if (!written.ok) return written
+  return { ok: true, briefUrl: written.supersedeUrl as string, recordUrl: written.url }
+}
 
-  return { ok: true, version: newVersion, url, supersedeUrl }
+// --- the plan draft --------------------------------------------------------------
+
+/** What storing a draft returns: the one fingerprint covering all of it, or why it was refused. */
+export type DraftSubmitOutcome =
+  | { ok: true; tranche: string; fingerprint: string; tasks: number }
+  | { ok: false; errors: string[] }
+
+/** What reading a draft back returns. */
+export type DraftReadOutcome = { ok: true; draft: PlanDraft; fingerprint: string } | { ok: false; message: string }
+
+/** Validates `input` as a whole draft and stores it on this machine, replacing any earlier draft of the same tranche. */
+export function submitPlanDraft(input: unknown, runtimeDir: string = runtimeDirForThisRepo()): DraftSubmitOutcome {
+  const parsed = parsePlanDraft(input)
+  if (!parsed.ok) return { ok: false, errors: parsed.errors }
+  writePlanDraft(runtimeDir, parsed.draft)
+  return {
+    ok: true,
+    tranche: parsed.draft.tranche,
+    fingerprint: draftFingerprint(parsed.draft),
+    tasks: parsed.draft.tasks.length
+  }
+}
+
+/** The stored draft of `tranche`, with its fingerprint. */
+export function readStoredPlanDraft(tranche: string, runtimeDir: string = runtimeDirForThisRepo()): DraftReadOutcome {
+  if (!/^[a-z0-9][a-z0-9-]*$/i.test(tranche)) {
+    return { ok: false, message: `"${tranche}" is not a tranche slug (letters, digits and hyphens)` }
+  }
+  const draft = readPlanDraft(runtimeDir, tranche)
+  if (draft === null) return { ok: false, message: `no draft is stored for tranche "${tranche}" on this machine` }
+  return { ok: true, draft, fingerprint: draftFingerprint(draft) }
+}
+
+/** What checking the stored draft of a tranche returns: the findings of the whole plan, or why it could not be read. */
+export type DraftCheckOutcome = { ok: true; report: DraftCheckReport } | { ok: false; message: string }
+
+/** What previewing the stored draft of a tranche returns. */
+export type DraftPreviewOutcome = { ok: true; preview: DraftPreview } | { ok: false; message: string }
+
+/** Runs the full Issue write gate on every task of the tranche's stored draft, and the checks only the whole plan has. Writes nothing. */
+export async function checkStoredPlanDraft(
+  tranche: string,
+  runtimeDir: string = runtimeDirForThisRepo()
+): Promise<DraftCheckOutcome> {
+  const stored = readStoredPlanDraft(tranche, runtimeDir)
+  if (!stored.ok) return stored
+  return { ok: true, report: await checkDraft(stored.draft) }
+}
+
+/** The exact Issue and brief of each task of the tranche's stored draft (one task when `task` is given). Writes nothing. */
+export async function previewStoredPlanDraft(
+  tranche: string,
+  task?: number,
+  runtimeDir: string = runtimeDirForThisRepo()
+): Promise<DraftPreviewOutcome> {
+  const stored = readStoredPlanDraft(tranche, runtimeDir)
+  if (!stored.ok) return stored
+  if (task !== undefined && !stored.draft.tasks.some((t) => t.number === task)) {
+    return { ok: false, message: `the draft of "${tranche}" holds no task ${task}` }
+  }
+  return { ok: true, preview: await previewDraft(stored.draft, task === undefined ? null : [task]) }
+}
+
+// --- publishing an approved plan ---------------------------------------------------
+
+const CHECK_PUBLISH = 'plan-publish'
+
+/** One task of a publication: its number in the plan, the Issue it is, and the link the forge returned (absent for a task published earlier). */
+export type PublishedTask = { task: number; issue: number; url: string | null; alreadyPublished: boolean }
+
+export type PublishOutcome =
+  | { ok: true; tasks: PublishedTask[]; warnings: CheckError[] }
+  | {
+      ok: false
+      findings: CheckError[]
+      warnings: CheckError[]
+      /** The tasks written before the refusal; their Issue numbers stay recorded in the stored draft. */
+      published: PublishedTask[]
+    }
+
+/** The number the forge gave a written Issue, read from the link it returned; `null` when the link carries none. */
+function issueNumberOfLink(url: string): number | null {
+  const m = /\/issues\/(\d+)\/?\s*$/.exec(url.trim())
+  return m === null ? null : Number(m[1])
+}
+
+/**
+ * Writes the approved tasks of a tranche's stored draft as Issues, in task
+ * order: exactly the title, body and labels the preview shows, through the same
+ * write gate `task_issue_create` runs, with the draft's tasks given to the brief
+ * render so a bare task number in an edge resolves. Nothing is written unless
+ * the stored draft's current fingerprint is approved and every named task is an
+ * approved task. A task that already has an Issue number is reported, never
+ * written again. After each write the new Issue's number is recorded on that
+ * task in the stored draft; a refusal stops the publication at its task and
+ * keeps the numbers already recorded. Recording a number leaves the approval in
+ * force.
+ */
+export async function publishApprovedTasks(
+  input: { tranche: string; tasks?: readonly number[] },
+  io: PlannerIo = {},
+  forge: PlannerForge = realPlannerForge,
+  runtimeDir: string = runtimeDirForThisRepo(),
+  deps: Pick<CoordinatorDeps, 'runtimeDir' | 'readDraft' | 'roundLimit'> = realCoordinatorDeps(runtimeDir)
+): Promise<PublishOutcome> {
+  const stop = (message: string, recovery: string): PublishOutcome => ({
+    ok: false,
+    findings: [makeCheckError(CHECK_PUBLISH, message, recovery)],
+    warnings: [],
+    published: []
+  })
+  const stored = readStoredPlanDraft(input.tranche, runtimeDir)
+  if (!stored.ok) return stop(stored.message, 'Submit the draft with `plan_draft_submit` first.')
+  const reviewed = readStoredPlanReviewStatus(input.tranche, deps)
+  if (!reviewed.ok) return stop(reviewed.findings.map((f) => f.message).join('; '), 'Submit the draft first.')
+  const { status } = reviewed
+  if (!status.approved) {
+    return stop(
+      `the draft of "${input.tranche}" at ${status.fingerprint} is not approved, so nothing was written`,
+      'Review the draft with `plan_review_start` until `plan_review_status` reports its current fingerprint approved.'
+    )
+  }
+  const approved = new Set(status.approvedTasks)
+  const named = [...new Set(input.tasks ?? [...approved])].sort((a, b) => a - b)
+  const notApproved = named.filter((n) => !approved.has(n))
+  if (notApproved.length > 0) {
+    return stop(
+      `task ${notApproved.join(', ')} of "${input.tranche}" ${notApproved.length === 1 ? 'is' : 'are'} not an approved task, so nothing was written`,
+      'Name only tasks `plan_review_status` lists as approved, or name none to publish every approved task.'
+    )
+  }
+
+  let draft = stored.draft
+  const published: PublishedTask[] = []
+  const warnings: CheckError[] = []
+  const stopAt = (findings: CheckError[]): PublishOutcome => ({ ok: false, findings, warnings, published })
+
+  for (const number of named) {
+    const task = draft.tasks.find((t) => t.number === number)
+    if (task === undefined) continue
+    if (task.issue !== null) {
+      published.push({ task: number, issue: task.issue, url: null, alreadyPublished: true })
+      continue
+    }
+    const issue = publishedIssueOf(draft, task)
+    const dir = mkdtempSync(join(tmpdir(), 'plan-publish-'))
+    let written: IssueWriteOutcome
+    try {
+      const bodyFile = join(dir, 'body.md')
+      writeFileSync(bodyFile, issue.body, 'utf8')
+      written = await writeIssue(
+        {
+          ghArgs: ['--title', issue.title, '--body-file', bodyFile, ...issue.labels.flatMap((l) => ['--label', l])],
+          draftTasks: draft.tasks.map((t) => ({ id: String(t.number), issue: t.issue }))
+        },
+        io,
+        forge,
+        true
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+    if (!written.ok) {
+      warnings.push(...written.warnings)
+      return stopAt(written.findings)
+    }
+    warnings.push(...written.warnings)
+    const issueNumber = issueNumberOfLink(written.url)
+    if (issueNumber === null) {
+      return stopAt([
+        makeCheckError(
+          CHECK_PUBLISH,
+          `task ${number} was written as ${written.url === '' ? 'an Issue whose link the forge did not return' : written.url}, but its Issue number could not be read from that link, so the publication stopped`,
+          `Record the number by hand on task ${number} of the draft with \`plan_draft_submit\`, then publish the remaining tasks.`
+        )
+      ])
+    }
+    draft = { ...draft, tasks: draft.tasks.map((t) => (t.number === number ? { ...t, issue: issueNumber } : t)) }
+    writePlanDraft(runtimeDir, draft)
+    published.push({ task: number, issue: issueNumber, url: written.url, alreadyPublished: false })
+  }
+  return { ok: true, tasks: published, warnings }
+}
+
+// --- the plan review -------------------------------------------------------------
+
+/** How long one review round may run before it is stopped and not counted. */
+const REVIEW_ROUND_TIMEOUT_MS = 20 * 60 * 1000
+
+/**
+ * The agent the Planner runs on, read from the environment its own CLI gives a
+ * tool server: Codex marks its sessions with a `CODEX_` variable of its own, and
+ * anything else is Claude Code. No model is chosen here.
+ */
+export function plannerAgentFromEnv(env: Record<string, string | undefined> = process.env): PlanReviewAgent {
+  const codex = ['CODEX_THREAD_ID', 'CODEX_SANDBOX', 'CODEX_CI', 'CODEX_SANDBOX_NETWORK_DISABLED']
+  return codex.some((k) => (env[k] ?? '') !== '') && (env.CLAUDECODE ?? '') === '' ? 'codex' : 'claude-code'
+}
+
+/** The coordinator's dependencies as this repository and this machine give them. */
+export function realCoordinatorDeps(runtimeDir: string = runtimeDirForThisRepo()): CoordinatorDeps {
+  const config = loadConfig()
+  return {
+    runtimeDir,
+    readDraft: (tranche) => readPlanDraft(runtimeDir, tranche),
+    check: (draft) => checkDraft(draft),
+    repoRoot: process.cwd(),
+    roundLimit: resolveReviewRoundLimit(config),
+    agent: resolveReviewerAgent(resolveReviewAgent(config), plannerAgentFromEnv()),
+    timeoutMs: REVIEW_ROUND_TIMEOUT_MS
+  }
+}
+
+const isSlug = (tranche: string): boolean => /^[a-z0-9][a-z0-9-]*$/i.test(tranche)
+const notSlug = (tranche: string): { ok: false; findings: CoordinatorFinding[] } => ({
+  ok: false,
+  findings: [
+    {
+      check: 'plan-review',
+      message: `"${tranche}" is not a tranche slug (letters, digits and hyphens)`,
+      recovery: 'Name the tranche slug of the stored draft.'
+    }
+  ]
+})
+
+/** Starts one review round of the tranche's stored draft; refuses unless the draft was checked and a round is allowed. */
+export async function startStoredPlanReview(
+  tranche: string,
+  deps: CoordinatorDeps = realCoordinatorDeps()
+): Promise<StartOutcome> {
+  if (!isSlug(tranche)) return { ok: false, reason: 'no_draft', findings: notSlug(tranche).findings }
+  return startPlanReview(deps, tranche)
+}
+
+/** The stored review state of the tranche's draft, read for this draft's fingerprint. */
+export function readStoredPlanReviewStatus(
+  tranche: string,
+  deps: Pick<CoordinatorDeps, 'runtimeDir' | 'readDraft' | 'roundLimit'> = realCoordinatorDeps()
+): StatusOutcome {
+  if (!isSlug(tranche)) return notSlug(tranche)
+  return planReviewStatus(deps, tranche)
+}
+
+/** Where the live Issues of a draft's published tasks stand against the text the draft shows for them. */
+export type PublishedDrift = {
+  /** Tasks whose Issue still equals the draft's title and body. */
+  matching: number[]
+  /** Tasks whose Issue differs, and what differs. */
+  drifted: Array<{ task: number; issue: number; differs: 'title' | 'body' | 'both' }>
+  /** Tasks whose Issue could not be read: not compared, so neither matching nor drifted. */
+  unread: Array<{ task: number; issue: number; reason: string }>
+}
+
+export type StatusWithDriftOutcome =
+  | { ok: true; status: ReviewStatus & { drift: PublishedDrift } }
+  | { ok: false; findings: CoordinatorFinding[] }
+
+const normalizeLineEndings = (text: string): string => text.replace(/\r\n?/g, '\n')
+
+/** Reads one Issue's live title and body; throws when it cannot be read. */
+export type IssueTextReader = (issue: number) => { title: string; body: string }
+
+const readLiveIssueText: IssueTextReader = (issue) => {
+  const fields = readIssueFields<{ title?: string; body?: string }>(String(issue), 'title,body')
+  return { title: fields.title ?? '', body: fields.body ?? '' }
+}
+
+/**
+ * Compares each task of the draft that has an Issue number with the title and
+ * body the draft shows for it (line endings normalized; labels are not
+ * compared). Reads the forge only; writes nothing.
+ */
+export function publishedIssueDrift(draft: PlanDraft, read: IssueTextReader = readLiveIssueText): PublishedDrift {
+  const drift: PublishedDrift = { matching: [], drifted: [], unread: [] }
+  for (const task of [...draft.tasks].sort((a, b) => a.number - b.number)) {
+    if (task.issue === null) continue
+    const expected = publishedIssueOf(draft, task)
+    let live: { title: string; body: string }
+    try {
+      live = read(task.issue)
+    } catch (err) {
+      drift.unread.push({
+        task: task.number,
+        issue: task.issue,
+        reason: err instanceof Error ? err.message : String(err)
+      })
+      continue
+    }
+    const titleDiffers = normalizeLineEndings(live.title) !== normalizeLineEndings(expected.title)
+    const bodyDiffers = normalizeLineEndings(live.body) !== normalizeLineEndings(expected.body)
+    if (!titleDiffers && !bodyDiffers) drift.matching.push(task.number)
+    else {
+      const differs = titleDiffers && bodyDiffers ? 'both' : titleDiffers ? 'title' : 'body'
+      drift.drifted.push({ task: task.number, issue: task.issue, differs })
+    }
+  }
+  return drift
+}
+
+/** The stored review status, with the drift of the draft's published tasks. */
+export function readStoredPlanReviewStatusWithDrift(
+  tranche: string,
+  deps: Pick<CoordinatorDeps, 'runtimeDir' | 'readDraft' | 'roundLimit'> = realCoordinatorDeps(),
+  read: IssueTextReader = readLiveIssueText
+): StatusWithDriftOutcome {
+  const outcome = readStoredPlanReviewStatus(tranche, deps)
+  if (!outcome.ok) return outcome
+  const draft = deps.readDraft(tranche)
+  const drift: PublishedDrift =
+    draft === null ? { matching: [], drifted: [], unread: [] } : publishedIssueDrift(draft, read)
+  return { ok: true, status: { ...outcome.status, drift } }
+}
+
+/** Records the Principal's decision at the round limit. */
+export function decideStoredPlanReview(
+  input: { tranche: string; fingerprint: string; choice: DecisionChoice },
+  deps: Pick<CoordinatorDeps, 'runtimeDir' | 'readDraft' | 'roundLimit'> = realCoordinatorDeps()
+): DecideOutcome {
+  if (!isSlug(input.tranche)) return notSlug(input.tranche)
+  return decidePlanReview(deps, input)
 }

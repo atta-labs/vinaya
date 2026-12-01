@@ -24,7 +24,7 @@
  */
 
 import { describe, expect, it } from 'bun:test'
-import type { ResolutionRecord } from '../../../../kernel/connectors/checkpoint/control-store/index'
+import type { ResolutionRecord } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import {
   describeModelResolution,
   isAlreadyDispatchedError,
@@ -151,7 +151,7 @@ describe('runTask — O1: fresh task, one developer started', () => {
     )
 
     expect(calls).toEqual(['prepareTask', 'developerBranchFor', 'findOpenPrForBranch', 'assignIssue', 'devReviewLoop'])
-    expect(result).toEqual({ ...PUBLISH_RESULT, prUrl: null, branch: 'task/task-run-v1/2' })
+    expect(result).toEqual({ ...PUBLISH_RESULT, prUrl: null, branch: 'task/task-run-v1/2', effort: 'medium' })
   })
 
   it('never passes --agent-shaped data into prepareTask (Traps to avoid) — prepareTask only ever sees { tranche, n }', async () => {
@@ -182,7 +182,7 @@ describe('runTask — O1: fresh task, one developer started', () => {
         devReviewLoop: async () => pauseResult
       })
     )
-    expect(result).toEqual({ ...pauseResult, prUrl: null, branch: 'task/t/1' })
+    expect(result).toEqual({ ...pauseResult, prUrl: null, branch: 'task/t/1', effort: 'medium' })
   })
 
   it('prUrl is the real https://github.com/<owner>/<repo>/pull/<n> URL when the repo resolves', async () => {
@@ -299,7 +299,7 @@ describe("describeModelResolution (issue-661, O1) — the driver's first log lin
   })
 })
 
-// O1 (task-run-v1 21, #541, round 2 review MAJOR): the identical
+// The identical
 // composition story, off `{ issue }` instead of `{ tranche, n }` — a
 // backlog Issue with no tranche runs through `prepareIssueTask`/
 // `assembleAndRenderBriefForIssue` rather than `prepareTask`/
@@ -341,7 +341,7 @@ describe('runTask — O1 (task-run-v1 21, #541): a backlog Issue runs the identi
     )
 
     expect(calls).toEqual(['prepareIssueTask', 'developerBranchFor', 'findOpenPrForBranch', 'devReviewLoop'])
-    expect(result).toEqual({ ...PUBLISH_RESULT, prUrl: null, branch: 'task/issue-541' })
+    expect(result).toEqual({ ...PUBLISH_RESULT, prUrl: null, branch: 'task/issue-541', effort: 'medium' })
   })
 
   it('on an "already dispatched" refusal, re-resolves the Issue via assembleAndRenderBriefForIssue (read-only) and still calls devReviewLoop once', async () => {
@@ -369,7 +369,7 @@ describe('runTask — O1 (task-run-v1 21, #541): a backlog Issue runs the identi
     )
 
     expect(calls).toEqual(['prepareIssueTask', 'assembleAndRenderBriefForIssue', 'devReviewLoop'])
-    expect(result).toEqual({ ...PUBLISH_RESULT, prUrl: null, branch: 'task/issue-541' })
+    expect(result).toEqual({ ...PUBLISH_RESULT, prUrl: null, branch: 'task/issue-541', effort: 'medium' })
   })
 
   it('an open developer pull request refuses a second start on the --issue path too, never calling devReviewLoop', async () => {
@@ -438,7 +438,7 @@ describe('runTask — O3: already-frozen brief is reused, not re-posted', () => 
     )
 
     expect(calls).toEqual(['prepareTask', 'assembleAndRenderBrief', 'devReviewLoop'])
-    expect(result).toEqual({ ...PUBLISH_RESULT, prUrl: null, branch: 'task/task-run-v1/2' })
+    expect(result).toEqual({ ...PUBLISH_RESULT, prUrl: null, branch: 'task/task-run-v1/2', effort: 'medium' })
   })
 
   it('fails clearly (never starts the loop) when the already-dispatched re-resolution itself cannot derive the Issue', async () => {
@@ -1056,5 +1056,34 @@ describe('widenSurfaceRequestOf / widenSurfaceCommandFor', () => {
     expect(widenSurfaceCommandFor(77, 'task/t-v1/3', ['a/b', 'c/**'])).toBe(
       "vinaya task run t-v1 3 --runner standalone --widen-surface a/b,c/** --reason '<why the Surface widens>'"
     )
+  })
+})
+
+describe('vinaya task run ends the person span an earlier process asked', () => {
+  it('records a widen-surface resolution through its real default: one asked event, one whole person span, no handoff', async () => {
+    const harness = await import('../standalone/lib/dev-review-loop-harness')
+    const support = await import('../standalone/lib/person-span-support')
+    const { defaultRunTaskDeps } = await import('../../loops/dev-review/run-control/task-run')
+    const { escalationIdFor } = await import('../../loops/dev-review/standalone/dev-review-loop/pause-resume')
+    const world = harness.makeWorld()
+    try {
+      const facts = support.escalationFactsFor(world, { pr: null })
+      const escalationId = escalationIdFor(facts.task, facts.round, facts.head)
+      await harness.withWorldEnv(world, async () => {
+        support.raiseInAnotherProcess(facts)
+        defaultRunTaskDeps.widen?.recordResolution(facts.task, escalationId, 'principal-1', 'issue-ruling')
+        await (await import('@harness/kernel/log/run-recorder')).runRecorder().drain()
+      })
+      const seen = support.personRecordsOf(world)
+      expect(seen.asked()).toHaveLength(1)
+      expect(seen.spans()).toHaveLength(1)
+      expect(seen.spans()[0]?.attributes).toMatchObject({
+        'vinaya.person.answer': 'resume',
+        'vinaya.person.answered_by': 'principal-1'
+      })
+      expect(seen.earlier()).toEqual([])
+    } finally {
+      harness.cleanupWorlds()
+    }
   })
 })

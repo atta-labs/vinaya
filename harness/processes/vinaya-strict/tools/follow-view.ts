@@ -23,13 +23,13 @@ import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { repoSegment, resolveSettings } from '../../../../packages/log-sdk/src/writer/settings.js'
-import { isInsideRepo, isUnattendedProcess, repoRootSync, RUNTIME_DIR_ENV_KEY } from '../../../kernel/run-paths.js'
+import { repoSegment, resolveSettings } from '@attalabs/vinaya-log-sdk'
+import { isInsideRepo, isUnattendedProcess, repoRootSync, RUNTIME_DIR_ENV_KEY } from '@harness/kernel/run-paths.js'
 import { createRecordFollow, readTaskRuns } from './follow-records.js'
-import type { Role } from '../../../kernel/log/schema'
-import { type AgentLineMark, formatAgentLine, parseLineMeta } from '../../../kernel/adapters/agents/agent-line.js'
+import type { Role } from '@harness/kernel/log/schema'
+import { type AgentLineMark, formatAgentLine, parseLineMeta } from '@harness/kernel/adapters/agents/agent-line.js'
 import { ANSI_RESET, colourEnabled, LOOP_ANSI, ROLE_ANSI } from '../loops/dev-review/dispatch/dispatch.js'
-import { type LoopLogRepo, followLoopLog, loopLogPathFor, loopsRoot } from '../../../kernel/log/client/loop-log.js'
+import { type LoopLogRepo, followLoopLog, loopLogPathFor, loopsRoot } from '@harness/kernel/log/client/loop-log.js'
 
 // --- stages -----------------------------------------------------------------
 
@@ -622,6 +622,9 @@ export async function followTaskLog(repo: LoopLogRepo, issue: number, options: {
   await followTaskSources(path, folder, issue, viewOptions, print)
 }
 
+/** The longest a poll of the follow view waits for a discovery of the task's runs. */
+const DISCOVERY_BOUND_MS = 500
+
 /** Selects the task's source and feeds its records to the console renderer. */
 export async function followTaskSources(
   path: string,
@@ -629,13 +632,44 @@ export async function followTaskSources(
   issue: number,
   viewOptions: FollowViewOptions,
   print: (lines: string[]) => void,
-  follow = followLoopLog
+  follow = followLoopLog,
+  runs: Pick<ReturnType<typeof readTaskRuns>, 'discover' | 'poll'> = readTaskRuns(folder, issue, homedir()),
+  discoveryBound = DISCOVERY_BOUND_MS
 ): Promise<void> {
-  const runs = readTaskRuns(folder, issue, homedir())
+  // At most one discovery runs at a time; the follow waits for it no longer than the bound.
+  let discovering: Promise<void> | null = null
+  let discoveryFailure: unknown
+  const lookForRuns = async (): Promise<void> => {
+    if (discovering === null) {
+      const running: Promise<void> = runs
+        .discover()
+        .catch((error: unknown) => {
+          discoveryFailure ??= error
+        })
+        .finally(() => {
+          if (discovering === running) discovering = null
+        })
+      discovering = running
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      discovering,
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, discoveryBound)
+      })
+    ])
+    clearTimeout(timer)
+    if (discoveryFailure !== undefined) {
+      const error = discoveryFailure
+      discoveryFailure = undefined
+      throw error
+    }
+  }
   const split = lineSplitter()
   const view = createFollowView(viewOptions)
   const records = createRecordFollow(viewOptions)
-  let update = await runs.pull()
+  await lookForRuns()
+  let update = await runs.poll()
   let raw: string[] = []
   // The newest driver-log time printed as narration before a local copy appeared.
   let printedThrough = Number.NEGATIVE_INFINITY
@@ -676,7 +710,8 @@ export async function followTaskSources(
       }
       firstPoll = false
       await new Promise((resolve) => setTimeout(resolve, ms))
-      update = await runs.pull()
+      await lookForRuns()
+      update = await runs.poll()
     },
     tick() {
       const now = new Date()

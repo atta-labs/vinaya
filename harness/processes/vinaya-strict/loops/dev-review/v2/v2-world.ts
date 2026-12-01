@@ -1,28 +1,28 @@
-import { fixtureDir } from '../../../../../kernel/conformance/unit/test-temp-fixture'
+import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { execFileSync } from 'node:child_process'
 import {
   chooseTests,
   type FailedTestsRecord,
   recordFromRun
-} from '../../../../../kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests'
+} from '@harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import {
   DEFAULT_READY_PUSH_TIMEOUT_MINUTES,
   DEFAULT_REVIEW_POLICY,
   type ReviewPolicy
-} from '../../../tools/task-contract/review-policy'
-import { objectivesVersion } from '../../../tools/task-contract/objectives'
+} from '@harness/workflow/tools/task-contract/review-policy'
+import { objectivesVersion } from '@harness/workflow/tools/task-contract/objectives'
 import { createRunControl, type SpawnedProcessLike } from '@atta/executor-agent-spawn'
-import { loadProcess } from '../../../../../../harness/kernel/dev-process-socket/loader/load-process'
+import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import {
   keepLogLocal,
   QUIET_FORGE_GATES,
   SCENARIO_ENV_KEYS,
   testForge,
   useRuntimeDir
-} from '../../../tests/round-fakes'
-import type { ActionRegistry } from '../../../../../../harness/kernel/loops/runtimes/atta-engine/run-process'
+} from '@harness/workflow/tests/round-fakes'
+import type { ActionRegistry } from '@harness/kernel/loops/runtimes/atta-engine/run-process'
 import { clearDriverLock, pauseMarker, writePauseState } from '../standalone/dev-review-loop/pause-resume'
 import { cleanupAllReviewerIsolationArtifacts } from '../standalone/dev-review-loop/reviewer-isolation'
 import { parseMergeTreeConflictFiles } from '../standalone/dev-review-loop/gate-reading'
@@ -33,8 +33,8 @@ import {
   type EngineForge,
   type EngineRunOptions,
   type RunTrace
-} from '../../../bin/run-engine'
-import { createActions } from '../../../executing/actions'
+} from '@harness/workflow/bin/run-engine'
+import { createActions } from '@harness/workflow/executing/actions'
 import {
   createV2Actions,
   type ExplicitCommandsResult,
@@ -43,8 +43,8 @@ import {
   type V2Functions
 } from './v2-actions'
 import type { RequiredCiRead } from './ci-recovery'
-import type { DeveloperPromptFacts } from '../../../executing/developer-prompt'
-import { liveHandoffDeps, type HandoffDeps } from '../../../executing/handoff'
+import type { DeveloperPromptFacts } from '@harness/workflow/executing/developer-prompt'
+import { liveHandoffDeps, type HandoffDeps } from '@harness/workflow/executing/handoff'
 
 // A world for version 2 of the developer-review Flow (review locally, push once), driven end to end on the real
 // runner, the real v2 Flow and its real bound actions: a real git repository and worktree, a stand-in local check
@@ -99,6 +99,8 @@ export interface Scenario {
   developer?: (attempt: number, world: World) => Launch | undefined
   /** Deletes this test's Developer socket marker during this launch, exercising same-turn host replacement. */
   loseDeveloperToolsAt?: number
+  /** Takes each event the run hands its sink, as the runner's own sink does: a test routes them to the run's Log handle. */
+  onEvent?: (event: Record<string, unknown>) => void
   /** A reviewer's launches, by role and attempt; the default approves every objective, bound to its prompt. */
   reviewer?: (role: Role, attempt: number, world: World, prompt: string) => Launch | 'approve' | 'request-changes'
   /** Runs after the named step's action, with the world. */
@@ -110,8 +112,12 @@ export interface Scenario {
   /** End one driver after this checkpointed step, then construct a fresh task input and resume it. */
   /** `rulingResume`: a ruling resumes the run between the two legs, so the second leg's driver owes a round-test re-run. */
   restartAfter?: { step: string; beforeResume: () => void; rulingResume?: boolean }
-  /** When the first leg ended paused: runs the callback, then a second leg continues the run. */
-  continueAfterPause?: { beforeResume: () => void }
+  /**
+   * When a leg ended paused: runs the callback (given the number of the pause that ended, from 1), then another leg
+   * continues the run. `resumes` pauses and resumes the run that many times, default once; every leg but the last
+   * must end paused.
+   */
+  continueAfterPause?: { beforeResume: (pause: number) => void; resumes?: number }
   /** Runs once the world is built, before the driver starts: commits on the task branch, a moved default branch. */
   setUp?: (world: World) => void
   /**
@@ -611,7 +617,9 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     fresh.bound = {
       ...fresh.bound,
       localGateControl: () => ({ control: 'local-gate', active: true, detail: '', remedy: '' }),
-      probeAgentSandbox: async () => ({ ok: true })
+      probeAgentSandbox: async () => ({ ok: true }),
+      // The security-scan command is the default branch's trust-anchor config: none is declared here, so no read of the real GitHub.
+      resolveSecurityScanCommand: () => null
     }
     if (scenario.clock) fresh.clock = scenario.clock
     // A mergeability the forge never resolves spends its poll budget at once.
@@ -860,7 +868,13 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     handoffDeps,
     actions: actions(),
     control,
-    sink: { log: (event) => void rawEvents.push(event as Record<string, unknown>), drain: async () => {} },
+    sink: {
+      log: (event) => {
+        rawEvents.push(event as Record<string, unknown>)
+        scenario.onEvent?.(event as Record<string, unknown>)
+      },
+      drain: async () => {}
+    },
     ...(scenario.loseDeveloperToolsAt === undefined ? {} : { hostKey: `world-${basename(root)}` }),
     startHost: async ({ socketPath, role }) => {
       if (scenario.loseDeveloperToolsAt === undefined) return { close: async () => {} }
@@ -924,15 +938,17 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     result = await runEngine(engineOptions())
   }
   if (scenario.continueAfterPause) {
-    const firstTrace = JSON.parse(readFileSync(result.tracePath, 'utf8')) as RunTrace
-    if (firstTrace.outcome !== 'paused') throw new Error('the first driver did not end paused')
-    scenario.continueAfterPause.beforeResume()
-    // The first driver's process is this one, so its lock reads as a live driver; a real resume starts in a new process.
-    clearDriverLock(runtimeDir, TASK)
-    task = await makeTask()
-    control = createRunControl()
-    driverLegs += 1
-    result = await runEngine(engineOptions())
+    for (let pause = 1; pause <= (scenario.continueAfterPause.resumes ?? 1); pause += 1) {
+      const legTrace = JSON.parse(readFileSync(result.tracePath, 'utf8')) as RunTrace
+      if (legTrace.outcome !== 'paused') throw new Error(`driver leg ${driverLegs} did not end paused`)
+      scenario.continueAfterPause.beforeResume(pause)
+      // The earlier driver's process is this one, so its lock reads as a live driver; a real resume starts in a new process.
+      clearDriverLock(runtimeDir, TASK)
+      task = await makeTask()
+      control = createRunControl()
+      driverLegs += 1
+      result = await runEngine(engineOptions())
+    }
   }
   const trace = JSON.parse(readFileSync(result.tracePath, 'utf8')) as RunTrace
   const gateRuns = existsSync(join(root, 'gate-runs')) ? Number(readFileSync(join(root, 'gate-runs'), 'utf8')) : 0

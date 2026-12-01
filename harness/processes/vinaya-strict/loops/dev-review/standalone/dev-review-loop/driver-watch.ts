@@ -1,5 +1,5 @@
 import { devReviewLoop } from '../dev-review-loop.js'
-import type { Decision } from '../../../../tools/dev-review-policy/types'
+import type { Decision } from '@harness/workflow/tools/dev-review-policy/types'
 import type { LoopInput } from './driver-helpers.js'
 import type { LoopDeps } from './driver-deps.js'
 import type { LoopResult } from './driver-helpers.js'
@@ -14,13 +14,12 @@ import { gitCommitsTouchingDriverPaths } from './gate-reading.js'
 import { runtimeDir } from './reviewer-dispatch.js'
 import { findOpenPrForBranch } from './developer-dispatch.js'
 import { fetchMergeableState } from './gate-reading.js'
-import type { DevReviewLoopEventInput } from '../../../../tools/dev-review-policy/types'
+import type { DevReviewLoopEventInput } from '@harness/workflow/tools/dev-review-policy/types'
 import { defaultPullDefaultBranch } from './runtime-defaults.js'
 import { defaultReexecSelf } from './runtime-defaults.js'
 import { defaultSleep } from './runtime-defaults.js'
 import { gatePollEnvOverride } from './runtime-defaults.js'
 import { defaultReadRateLimitReset } from './runtime-defaults.js'
-import { log as logToDefaultSink } from '../../../../../../kernel/log/log-sink.js'
 import { writeDriverLock } from './pause-resume.js'
 
 import { isHostRepairPause } from './pause-resume.js'
@@ -31,18 +30,23 @@ import { usageLimitResetFromDetail } from './round-assess.js'
 import { MAX_AUTOMATIC_RATE_LIMIT_RESUMES } from './round-assess.js'
 import { usageLimitWaitMs } from './round-assess.js'
 import { rateLimitWaitMs } from './round-assess.js'
-import { isAgentVendor } from '../../dispatch/dispatch.js'
+import { isAgentVendor, isDispatchEffort } from '../../dispatch/dispatch.js'
 import { ReplayedResolutionError } from './pause-resume.js'
 import { spendsInfrastructureRetry } from './round-assess.js'
 import { MAX_INFRASTRUCTURE_RETRIES } from './round-assess.js'
 import { isAutomaticRecoveryPause } from './pause-resume.js'
-import { loopLogPathFor } from '../../../../../../kernel/log/client/loop-log.js'
-import { appendDriverLine } from '../../../../../../kernel/log/client/loop-log.js'
+import { loopLogPathFor } from '@harness/kernel/log/client/loop-log.js'
+import { appendDriverLine } from '@harness/kernel/log/client/loop-log.js'
 import { readPublishedPullRequest } from './gate-reading.js'
 import { MAX_AUTOMATIC_CONFLICT_REENTRIES } from './gate-reading.js'
-import { conflictReentryEvent } from './driver-lifecycle.js'
+import {
+  conflictReentryEvent,
+  recordWatchedChangeEnded,
+  taskRunId,
+  writeRunLifecycleEvent
+} from './driver-lifecycle.js'
 import { randomUUID } from 'node:crypto'
-import { narrateDriverEvent } from '../../../../../../kernel/log/client/loop-log.js'
+import { narrateDriverEvent } from '@harness/kernel/log/client/loop-log.js'
 import { conflictReentryBoundDetail } from './gate-reading.js'
 import { AGENT_VENDOR_NAMES } from '../../dispatch/dispatch.js'
 
@@ -140,8 +144,7 @@ export type DriverWatchDeps = {
   writePauseState: typeof writePauseState
   readResolutionRecord: typeof readResolutionRecord
   /**
-   * issue-711 O4 (code review round 1, BLOCKER; round 2, MAJOR/security
-   * LOW): `runDriverLoop` holds the one-driver-per-task lock for its
+   * `runDriverLoop` holds the one-driver-per-task lock for its
    * ENTIRE life, across every pause and every resume attempt this same
    * process makes (`LoopInput.retainDriverLock` — `devReviewLoop`'s own
    * doc comment — carrying the one random token this run generated at its
@@ -183,8 +186,10 @@ export type DriverWatchDeps = {
   findOpenPrForBranch: typeof findOpenPrForBranch
   /** The forge's mergeability of a published pull request, read on each watch tick — `UNKNOWN` is read again on the next. */
   fetchMergeableState: typeof fetchMergeableState
-  /** Where an automatic conflict re-entry's `conflict_reentry` event goes — the Vinaya Log. */
+  /** Where an automatic conflict re-entry goes — the run's Log handle, as `log.change.conflicted`. */
   logEvent: (event: DevReviewLoopEventInput) => void
+  /** Where a watched pull request's merge or close goes: the run's own Log record, linked to the run. */
+  recordChangeEnded: (ended: { state: 'merged' | 'closed'; task: number; pr: number }) => void
 }
 
 /** One driver run's count of automatic rate-limit resumes, kept across pauses so the bound survives each re-watch; keyed by the round the pauses belong to. */
@@ -212,7 +217,12 @@ export function defaultDriverWatchDeps(): DriverWatchDeps {
     now: () => Date.now(),
     findOpenPrForBranch,
     fetchMergeableState,
-    logEvent: (event) => logToDefaultSink(event)
+    logEvent: (event) => {
+      const task = (event as { task?: unknown }).task
+      if (typeof task !== 'number') return
+      writeRunLifecycleEvent(event, { runId: process.env.VINAYA_RUN_ID || taskRunId(runtimeDir(), task) })
+    },
+    recordChangeEnded: (ended) => recordWatchedChangeEnded(ended)
   }
 }
 
@@ -248,7 +258,8 @@ export function handOffStaleWatchingDriver(
         ...(watch ? driverCarryArgs(watch) : []),
         '--agent',
         continuation.agent,
-        ...(continuation.model ? ['--model', continuation.model] : [])
+        ...(continuation.model ? ['--model', continuation.model] : []),
+        ...(continuation.effort ? ['--effort', continuation.effort] : [])
       ]
     : null
   if (!args) throw new Error('stale watcher hand-off requires a resolved agent')
@@ -409,6 +420,7 @@ export async function watchPauseThenResume(
   const held = w.readPauseState(w.runtimeDir(), task)
   let agent = held?.agent
   let model = held?.model
+  let effort = held?.effort
   classifyRateLimitPause(
     held ?? { detail: pauseResult.finalDecision.type === 'pause' ? pauseResult.finalDecision.detail : undefined }
   )
@@ -443,6 +455,7 @@ export async function watchPauseThenResume(
     escalationId = current.escalationId
     agent = current.agent
     model = current.model
+    effort = current.effort
     infrastructureRetriesSpent = current.infrastructureRetries ?? 0
     bareRetryExhausted = false
     isBoundedRetry = current.reason === 'infrastructure' || current.reason === 'stale_driver'
@@ -461,8 +474,10 @@ export async function watchPauseThenResume(
     // watch: the pause's own comment says so and names the command that continues it.
     if (isUsageLimitPause && !isBoundedRetry) return { kind: 'unwatched' }
     const prState = watchReadOrFallback('pull-request state', () => w.fetchPrState(prNumber), 'OPEN' as const)
-    if (prState === 'MERGED') return { kind: 'ended', reason: 'merged' }
-    if (prState === 'CLOSED') return { kind: 'ended', reason: 'closed' }
+    if (prState === 'MERGED' || prState === 'CLOSED') {
+      w.recordChangeEnded({ state: prState === 'MERGED' ? 'merged' : 'closed', task, pr: prNumber })
+      return { kind: 'ended', reason: prState === 'MERGED' ? 'merged' : 'closed' }
+    }
 
     const watchedEscalationId = escalationId
     if (watchedEscalationId) {
@@ -503,7 +518,8 @@ export async function watchPauseThenResume(
       const continuation: LoopInput = {
         resumePr: prNumber,
         ...(agent !== undefined && isAgentVendor(agent) ? { agent } : {}),
-        ...(model ? { model } : {})
+        ...(model ? { model } : {}),
+        ...(isDispatchEffort(effort) ? { effort } : {})
       }
       if (handOffStaleWatchingDriver(baseHeadAtStart, continuation, task, driverLockToken, w))
         return { kind: 'unwatched' }
@@ -511,12 +527,10 @@ export async function watchPauseThenResume(
         const result = await w.devReviewLoop(
           {
             ...continuation,
-            // issue-711 O4 (code review round 1, BLOCKER/MEDIUM; round 2,
-            // MAJOR/security LOW): this call is the SAME process
-            // re-entering the SAME task's driver lock it has held, unbroken
-            // and under the SAME token, since it first paused — never
-            // cleared first any more (that briefly opened the task to a
-            // genuinely concurrent second driver). `devReviewLoop`'s own
+            // This call is the SAME process re-entering the SAME task's
+            // driver lock it has held, unbroken and under the SAME token,
+            // since it first paused — never cleared first, which would
+            // briefly open the task to a genuinely concurrent second driver. `devReviewLoop`'s own
             // entry gate recognizes its own pid AND its own token on the
             // existing lock and neither refuses nor re-races it.
             retainDriverLock: driverLockToken
@@ -643,9 +657,10 @@ export async function watchPrePrPauseThenResume(
   // request exists yet. This is the same bounded allowance `--resume` grants
   // them after a PR is available; the watcher owns only the wait and lock.
   const model = held.model ?? input.model
+  const effort = isDispatchEffort(held.effort) ? held.effort : input.effort
   const continuation: LoopInput = openPr
-    ? { resumePr: openPr.number, agent, ...(model ? { model } : {}) }
-    : { task, agent, ...(model ? { model } : {}) }
+    ? { resumePr: openPr.number, agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
+    : { task, agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
   if (handOffStaleWatchingDriver(baseHeadAtStart, continuation, task, driverLockToken, w)) return { kind: 'unwatched' }
   try {
     return {
@@ -709,6 +724,7 @@ export async function watchPublishedPullRequest(
     return { kind: 'unwatched' }
   }
   const model = input.model ?? held?.model
+  const effort = input.effort ?? (isDispatchEffort(held?.effort) ? held.effort : undefined)
   const loopLogPath = loopLogPathFor(null, task)
   appendDriverLine(loopLogPath, `Watching PR #${prNumber} after its publication, until it is merged or closed.`)
   while (true) {
@@ -717,9 +733,12 @@ export async function watchPublishedPullRequest(
       () => readPublishedPullRequest(prNumber, w),
       'watching' as const
     )
-    if (read === 'merged' || read === 'closed') return { kind: 'ended', reason: read }
+    if (read === 'merged' || read === 'closed') {
+      w.recordChangeEnded({ state: read, task, pr: prNumber })
+      return { kind: 'ended', reason: read }
+    }
     if (read === 'conflicting') {
-      const continuation: LoopInput = { task, agent, ...(model ? { model } : {}) }
+      const continuation: LoopInput = { task, agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
       const boundSpent = reentries.count >= MAX_AUTOMATIC_CONFLICT_REENTRIES
       if (boundSpent) {
         appendDriverLine(
@@ -795,8 +814,7 @@ export async function runDriverLoop(
   if (!watchDeps.gitRevParseOriginMain && loopDeps.gitRevParseOriginMain) {
     w.gitRevParseOriginMain = loopDeps.gitRevParseOriginMain
   }
-  // issue-711 O4 (code review round 1, BLOCKER; round 2, MAJOR/security
-  // LOW): ONE token for this whole driver run, generated once, here, and
+  // ONE token for this whole driver run, generated once, here, and
   // threaded into EVERY call this run makes (this first one and every
   // resume attempt `watchPauseThenResume` makes) via `retainDriverLock` —
   // this is what lets `devReviewLoop`'s own entry gate tell "this exact

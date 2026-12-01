@@ -53,7 +53,7 @@
 
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { PROGRAMS, programInvocation } from '../../../tools/programs.js'
+import { PROGRAMS, programInvocation } from '@harness/workflow/tools/programs.js'
 
 /** The serve program's source, repository-relative as the registration names it. */
 const SERVE_SOURCE = PROGRAMS.get('task-tools-serve')?.source ?? ''
@@ -70,8 +70,8 @@ import {
   acquireOwnership,
   consumeResolutionOnce,
   defaultControlStoreDeps
-} from '../../../../../kernel/connectors/checkpoint/control-store/index'
-import { tasksExecutionRoot } from '../../../../../kernel/run-paths.js'
+} from '@harness/kernel/connectors/checkpoint/control-store/index'
+import { tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import { claudeMcpJsonFile } from '../../adapters.js'
 
 const ISSUE = 9301
@@ -127,7 +127,7 @@ async function main(): Promise<void> {
     // filesystem root, so on a host whose `tmpdir` is the shared `/tmp` a
     // config planted there by any local user would become this server's
     // TRUSTED repo-local configuration — the one place `checks.*.run`
-    // commands are honoured (round 2 security review, MEDIUM). The sandbox's
+    // commands are honoured. The sandbox's
     // own configuration ends the walk inside the sandbox, and declares the
     // destination this script then reads, which also settles it for an
     // unattended classification: a local folder the default branch does not

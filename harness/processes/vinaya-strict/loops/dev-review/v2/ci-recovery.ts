@@ -4,7 +4,7 @@ import {
   ciStateLine,
   ciSummaryLine,
   firstFailingTest
-} from '../../../../../kernel/gates/ring0-hooks/pre-push/push-progress'
+} from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
 
 // The required-CI read of a version-2 run whose ready push deferred its selected tests: the strict current-head test
 // verdict, and the recovery classification of a failure. Only the configured workflow's run for the approved head
@@ -540,7 +540,7 @@ export function createCiProgress(write: (line: string) => void, now: () => numbe
         if (job.status !== 'completed' || emitted.has(job.id)) continue
         emitted.add(job.id)
         if (failed(job)) held.set(job.id, job)
-        else emit(ciJobLine({ name: job.name, ok: true, ms: duration(job) }))
+        else emit(ciJobLine({ name: job.name, ok: true, ms: duration(job), conclusion: job.conclusion }))
       }
     }),
     result: safe((read: RequiredCiRead) => {

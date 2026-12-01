@@ -28,7 +28,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import ts from 'typescript'
-import { spawnSyncBudgeted } from '../../../../kernel/conformance/unit/process-fixture.js'
+import { spawnSyncBudgeted } from '@harness/kernel/conformance/unit/process-fixture.js'
 
 const RECORDING = join(import.meta.dir, 'fixtures', 'recorded-headers.json')
 const REPOSITORY_ROOT = join(import.meta.dir, '..', '..', '..', '..', '..')
@@ -187,23 +187,21 @@ const SITES: Record<string, number> = {
   'harness/processes/vinaya-strict/integration/log/log-sink.test.ts installVinayaLogSinkFactory embedded': 1,
   'harness/processes/vinaya-strict/tests/integration/log/log-sink-factory.test.ts installVinayaLogSinkFactory embedded': 1,
   'harness/processes/vinaya-strict/tests/lib/task-tools/cancel.test.ts installVinayaLogSinkFactory embedded': 2,
-  // The Log sink's own tests, which build sinks of their own to read both formats' files.
+  // The Log sink's own tests, which build sinks of their own to read today's files.
   'harness/kernel/log/local-copy-exit.test.ts createLogSink code': 1,
-  'harness/kernel/log/local-copy-sending.test.ts createLogSink code': 1,
-  'harness/kernel/log/local-copy-writer.test.ts createLogSink code': 4,
+  'harness/kernel/log/local-copy-writer.test.ts createLogSink code': 3,
   // A taskless check run beside a test process, appending its gate events as any check run on the host does.
   'harness/processes/vinaya-strict/integration/conformance/unit/real-runtime-guard.test.ts installVinayaLogSinkFactory embedded': 1,
   'harness/processes/vinaya-strict/integration/gates/checks/fixtures/run-and-hang.ts installVinayaLogSinkFactory code': 1,
   // Kernel contract tests: each builds the Log client's own sink with a branch reader it gives itself.
-  'harness/processes/vinaya-strict/integration/gates/checks/runner-launch.test.ts createLogSink code': 1,
-  'harness/processes/vinaya-strict/integration/bin/log-emit.test.ts createLogSink code': 1,
-  'harness/processes/vinaya-strict/integration/log/client/log-custom.test.ts createLogSink code': 1,
   'harness/processes/vinaya-strict/integration/log/log-destination.test.ts createLogSink code': 4,
   'harness/processes/vinaya-strict/integration/log/log-destination.test.ts createLogSink embedded': 1,
-  'harness/processes/vinaya-strict/integration/log/log-sink.test.ts createLogSink code': 50,
-  'harness/processes/vinaya-strict/integration/log/log-sink.test.ts createLogSink embedded': 2,
+  'harness/processes/vinaya-strict/integration/log/log-sink.test.ts createLogSink code': 56,
+  'harness/processes/vinaya-strict/integration/log/log-sink.test.ts createLogSink embedded': 4,
   'harness/processes/vinaya-strict/integration/log/client/log-sync-folder-source.test.ts createLogSink code': 2,
   'harness/processes/vinaya-strict/integration/log/log-sink-doctrine-identity.test.ts createLogSink code': 1,
+  // The task tools server's start turns the branch fallback off: a sink whose own reader names a task's Issue shows it.
+  'harness/processes/vinaya-strict/tests/lib/task-tools/server.test.ts createLogSink code': 1,
   // Run for the Log client's own sink and the Engine runner's, each taken as a loop value and called once per case.
   'harness/processes/vinaya-strict/integration/log/client/log-sink-off.test.ts createLogSink reference': 1,
   // Samples the destination-isolation analyzer reads as text; nothing runs them.

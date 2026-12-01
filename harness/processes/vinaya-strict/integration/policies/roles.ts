@@ -5,17 +5,17 @@
  * these facts through the policies `vinaya-policies.ts` composes.
  */
 
-import type { TaskToolName } from '../../../../kernel/tools/catalog/task-tools'
+import type { TaskToolName } from '@harness/kernel/tools/catalog/task-tools'
 import { VINAYA_LOG_ROLE_NAMES } from '../log/log-roles'
-import type { BrokerRolePolicy } from '../../../../kernel/tools/host/broker.js'
-import type { ToolGrantPolicy } from '../../../../kernel/tools/role-grants.js'
-import type { RouterRolePolicy } from '../../../../kernel/tools/host/router.js'
-import type { BoundaryRolePolicy } from '../../../../kernel/isolation/worker-boundary.js'
+import type { BrokerRolePolicy } from '@harness/kernel/tools/host/broker.js'
+import type { ToolGrantPolicy } from '@harness/kernel/tools/role-grants.js'
+import type { RouterRolePolicy } from '@harness/kernel/tools/host/router.js'
+import type { BoundaryRolePolicy } from '@harness/kernel/isolation/worker-boundary.js'
 
 // --- tool grants (`harness/processes/vinaya-strict/loops/dev-review/dev-review-capabilities-contracts.md` §3) --
 
 /** The roles the driver dispatches against the tool server's grant table. The controller is listed so its empty grant is explicit, not implied. */
-export const GRANTED_ROLES = ['developer', 'code-reviewer', 'security', 'controller'] as const
+export const GRANTED_ROLES = ['developer', 'code-reviewer', 'security', 'plan-reviewer', 'controller'] as const
 
 export type GrantedRole = (typeof GRANTED_ROLES)[number]
 
@@ -38,6 +38,8 @@ export const ROLE_TOOL_GRANTS: Readonly<Record<GrantedRole, readonly string[]>> 
   ],
   'code-reviewer': ['read_source'],
   security: ['read_source'],
+  // The Plan reviewer reads and searches the code and its history with its own shell and holds no driver tool.
+  'plan-reviewer': [],
   controller: []
 }
 
@@ -110,8 +112,8 @@ export function isOperatorGranted(tool: string): tool is OperatorGrantedTool {
 // --- the Planner's tool grant, the boundary its seat enforces -----------------
 
 /**
- * The complete, closed set of tools the Planner seat is granted — the six
- * Planner tools (`thinking/planner/tools/planner-tools.ts`), and nothing else.
+ * The complete, closed set of tools the Planner seat is granted — the Planner
+ * tools (`thinking/planner/tools/planner-tools.ts`), and nothing else.
  * The Planner is granted no task tool and the Operator no Planner tool: each
  * seat serves only its own catalog entries, and a test binds the two grants
  * in both directions.
@@ -121,8 +123,17 @@ export const PLANNER_TOOL_GRANT = [
   'task_issue_edit',
   'task_issue_surface',
   'task_objectives_edit',
+  'task_documentation_edit',
   'brief_render',
-  'task_issue_validate'
+  'task_issue_validate',
+  'plan_draft_submit',
+  'plan_draft_read',
+  'plan_draft_check',
+  'plan_draft_preview',
+  'plan_review_start',
+  'plan_review_status',
+  'plan_review_decide',
+  'plan_publish'
 ] as const
 
 export type PlannerGrantedTool = (typeof PLANNER_TOOL_GRANT)[number]

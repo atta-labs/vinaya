@@ -20,33 +20,65 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { taskToolError, type TaskToolError } from '../../../../../kernel/tools/catalog/task-tools'
-import type { SeatCallResult, SeatHandler } from '../../../../../kernel/tools/host/seat-host.js'
-import type { McpToolListEntry } from '../../../../../kernel/tools/mcp-protocol.js'
-import type { CheckError } from '../../../../../kernel/gates/checks/contract'
+import { taskToolError, type TaskToolError } from '@harness/kernel/tools/catalog/task-tools'
+import type { SeatCallResult, SeatHandler } from '@harness/kernel/tools/host/seat-host.js'
+import type { McpToolListEntry } from '@harness/kernel/tools/mcp-protocol.js'
+import type { CheckError } from '@harness/kernel/gates/checks/contract'
 import {
+  checkStoredPlanDraft,
   createIssue,
+  editDocumentation,
   editIssue,
   editObjectives,
+  previewStoredPlanDraft,
   printIssueSurface,
+  readStoredPlanDraft,
   renderBrief,
+  submitPlanDraft,
   type BriefInput as BriefAddress,
   type BriefOutcome,
+  type DocumentationEditInput,
+  type DocumentationOutcome,
+  type DraftCheckOutcome,
+  type DraftPreviewOutcome,
+  type DraftReadOutcome,
+  type DraftSubmitOutcome,
+  decideStoredPlanReview,
+  publishApprovedTasks,
+  readStoredPlanReviewStatusWithDrift,
+  startStoredPlanReview,
+  type PublishOutcome,
   type IssueWriteOutcome,
   type ObjectivesOutcome,
   type SurfaceOutcome
 } from './planner-operations'
+import { PlanDraftSchema } from '@harness/workflow/tools/plan-draft/draft'
+import type {
+  DecideOutcome,
+  DecisionChoice,
+  StartOutcome,
+  StatusOutcome
+} from '@harness/workflow/tools/plan-review/coordinator'
 
 // --- names ------------------------------------------------------------------
 
-/** The six tools the Planner's seat is granted, in the order the seat lists them. */
+/** The tools the Planner's seat is granted, in the order the seat lists them. */
 export const PLANNER_TOOL_NAMES = [
   'task_issue_create',
   'task_issue_edit',
   'task_issue_surface',
   'task_objectives_edit',
+  'task_documentation_edit',
   'brief_render',
-  'task_issue_validate'
+  'task_issue_validate',
+  'plan_draft_submit',
+  'plan_draft_read',
+  'plan_draft_check',
+  'plan_draft_preview',
+  'plan_review_start',
+  'plan_review_status',
+  'plan_review_decide',
+  'plan_publish'
 ] as const
 
 export type PlannerToolName = (typeof PLANNER_TOOL_NAMES)[number]
@@ -146,6 +178,10 @@ const ObjectivesInput = z.discriminatedUnion('op', [
     .strict()
 ])
 
+const DocumentationInput = z
+  .object({ issue: issueNumber, documentation: z.string().min(1), reason: z.string().min(1) })
+  .strict()
+
 const BriefInput = z
   .object({
     tranche: z.string().min(1).optional(),
@@ -162,6 +198,20 @@ const BriefInput = z
     { message: 'give either an Issue number alone, or a tranche with a task id — one address per call' }
   )
 
+const DraftReadInput = z.object({ tranche: z.string().min(1) }).strict()
+const DraftCheckInput = DraftReadInput
+const DraftPreviewInput = z.object({ tranche: z.string().min(1), task: issueNumber.optional() }).strict()
+const PublishInput = z.object({ tranche: z.string().min(1), tasks: z.array(issueNumber).min(1).optional() }).strict()
+const ReviewStartInput = DraftReadInput
+const ReviewStatusInput = DraftReadInput
+const ReviewDecideInput = z
+  .object({
+    tranche: z.string().min(1),
+    fingerprint: z.string().min(1),
+    choice: z.enum(['allow_one_more', 'stop'])
+  })
+  .strict()
+
 // --- JSON Schemas (the wire needs them; Zod 3 ships no exporter) ---------------
 
 const str = { type: 'string', minLength: 1 } as const
@@ -176,6 +226,103 @@ const FINDING_JSON_SCHEMA = {
 } as const
 const FINDINGS_ARRAY = { type: 'array', items: FINDING_JSON_SCHEMA } as const
 
+/** A review finding as the coordinator stores it: open, resolved or a note, with the id a confirmation names. */
+const STORED_FINDING_JSON_SCHEMA = {
+  type: 'object',
+  properties: {
+    id: { type: 'string' },
+    round: { type: 'integer' },
+    question: { type: 'integer' },
+    task: { type: ['integer', 'null'] },
+    state: { enum: ['open', 'resolved', 'note'] },
+    resolution: { type: 'string', description: 'What would resolve it.' },
+    evidence: { type: 'array', items: { type: 'object' } },
+    resolvedInRound: { type: ['integer', 'null'] }
+  },
+  required: ['id', 'round', 'question', 'task', 'state', 'resolution', 'evidence', 'resolvedInRound'],
+  additionalProperties: false
+} as const
+
+/** Where a plan's review stands for the stored draft's current fingerprint. */
+const REVIEW_STATUS_JSON_SCHEMA = {
+  type: 'object',
+  properties: {
+    tranche: { type: 'string' },
+    fingerprint: { type: 'string' },
+    roundsSpent: { type: 'integer' },
+    roundsAllowed: { type: 'integer' },
+    roundLimit: { type: 'integer' },
+    approved: {
+      type: 'boolean',
+      description: 'True only when the latest round judged this exact fingerprint and approved it.'
+    },
+    stale: {
+      type: 'boolean',
+      description: 'A round exists but judged a different fingerprint: its verdict does not apply.'
+    },
+    lastVerdict: { enum: ['approved', 'not_approved', null] },
+    approvedTasks: { type: 'array', items: { type: 'integer' } },
+    openFindings: { type: 'array', items: STORED_FINDING_JSON_SCHEMA },
+    notes: { type: 'array', items: STORED_FINDING_JSON_SCHEMA },
+    resolvedFindings: { type: 'array', items: STORED_FINDING_JSON_SCHEMA },
+    stopped: { type: 'boolean' },
+    limitReached: { type: 'boolean', description: 'Review has stopped: only the Principal decides what follows.' },
+    nextScope: { type: ['object', 'null'], description: 'What the next round judges; null before the first round.' },
+    decisions: { type: 'array', items: { type: 'object' } },
+    drift: {
+      type: 'object',
+      description:
+        "Each published task of the draft against its live Issue's title and body: `matching` tasks, `drifted` tasks (naming title, body or both) and `unread` tasks whose Issue could not be read.",
+      properties: {
+        matching: { type: 'array', items: { type: 'integer' } },
+        drifted: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              task: { type: 'integer' },
+              issue: { type: 'integer' },
+              differs: { enum: ['title', 'body', 'both'] }
+            },
+            required: ['task', 'issue', 'differs'],
+            additionalProperties: false
+          }
+        },
+        unread: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { task: { type: 'integer' }, issue: { type: 'integer' }, reason: { type: 'string' } },
+            required: ['task', 'issue', 'reason'],
+            additionalProperties: false
+          }
+        }
+      },
+      required: ['matching', 'drifted', 'unread'],
+      additionalProperties: false
+    }
+  },
+  required: [
+    'tranche',
+    'fingerprint',
+    'roundsSpent',
+    'roundsAllowed',
+    'roundLimit',
+    'approved',
+    'stale',
+    'lastVerdict',
+    'approvedTasks',
+    'openFindings',
+    'notes',
+    'resolvedFindings',
+    'stopped',
+    'limitReached',
+    'nextScope',
+    'decisions'
+  ],
+  additionalProperties: false
+} as const
+
 const WRITTEN_OUTPUT = {
   type: 'object',
   properties: {
@@ -185,6 +332,61 @@ const WRITTEN_OUTPUT = {
     warnings: FINDINGS_ARRAY
   },
   required: ['written', 'url', 'renderSkipped', 'warnings'],
+  additionalProperties: false
+} as const
+
+const DRAFT_JSON_SCHEMA = {
+  type: 'object',
+  properties: {
+    schemaVersion: { const: 1 },
+    tranche: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9-]*$' },
+    revision: { type: 'string', pattern: '^[0-9a-f]{40}$', description: 'A commit of the default branch.' },
+    reviewQuestionVersion: str,
+    tasks: {
+      type: 'array',
+      minItems: 1,
+      items: {
+        type: 'object',
+        properties: {
+          number: { ...issueSchema, description: 'The tranche task number, stable before and after publication.' },
+          issue: { type: ['integer', 'null'], minimum: 1, description: "The published Issue's number; null before." },
+          title: str,
+          body: str,
+          labels: labelsSchema
+        },
+        required: ['number', 'issue', 'title', 'body', 'labels'],
+        additionalProperties: false
+      }
+    },
+    scope: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          item: str,
+          disposition: {
+            oneOf: [
+              {
+                type: 'object',
+                properties: { kind: { const: 'delivered' }, task: issueSchema },
+                required: ['kind', 'task'],
+                additionalProperties: false
+              },
+              {
+                type: 'object',
+                properties: { kind: { const: 'left-out' }, reason: str },
+                required: ['kind', 'reason'],
+                additionalProperties: false
+              }
+            ]
+          }
+        },
+        required: ['item', 'disposition'],
+        additionalProperties: false
+      }
+    }
+  },
+  required: ['schemaVersion', 'tranche', 'revision', 'reviewQuestionVersion', 'tasks', 'scope'],
   additionalProperties: false
 } as const
 
@@ -221,6 +423,20 @@ export const PLANNER_TOOL_INPUT_JSON_SCHEMAS: Record<PlannerToolName, Record<str
     required: ['op', 'issue', 'reason'],
     additionalProperties: false
   },
+  task_documentation_edit: {
+    type: 'object',
+    properties: {
+      issue: issueSchema,
+      documentation: {
+        ...str,
+        description:
+          'The whole new `## Documentation` section: its source lines, or the `None` sentinel; the heading may be left out.'
+      },
+      reason: { ...str, description: "One line: it becomes the superseding brief's reason." }
+    },
+    required: ['issue', 'documentation', 'reason'],
+    additionalProperties: false
+  },
   brief_render: {
     type: 'object',
     properties: {
@@ -245,6 +461,66 @@ export const PLANNER_TOOL_INPUT_JSON_SCHEMAS: Record<PlannerToolName, Record<str
     },
     required: ['mode', 'body'],
     additionalProperties: false
+  },
+  plan_draft_submit: DRAFT_JSON_SCHEMA,
+  plan_draft_read: {
+    type: 'object',
+    properties: { tranche: { ...str, description: 'The tranche slug of the draft to read.' } },
+    required: ['tranche'],
+    additionalProperties: false
+  },
+  plan_draft_check: {
+    type: 'object',
+    properties: { tranche: { ...str, description: 'The tranche slug of the stored draft to check.' } },
+    required: ['tranche'],
+    additionalProperties: false
+  },
+  plan_draft_preview: {
+    type: 'object',
+    properties: {
+      tranche: { ...str, description: 'The tranche slug of the stored draft to preview.' },
+      task: { ...issueSchema, description: 'One task number of the draft; omitted, every task is previewed.' }
+    },
+    required: ['tranche'],
+    additionalProperties: false
+  },
+  plan_review_start: {
+    type: 'object',
+    properties: { tranche: { ...str, description: 'The tranche slug of the stored draft to review.' } },
+    required: ['tranche'],
+    additionalProperties: false
+  },
+  plan_review_status: {
+    type: 'object',
+    properties: { tranche: { ...str, description: 'The tranche slug of the stored draft.' } },
+    required: ['tranche'],
+    additionalProperties: false
+  },
+  plan_review_decide: {
+    type: 'object',
+    properties: {
+      tranche: { ...str, description: 'The tranche slug of the stored draft.' },
+      fingerprint: { ...str, description: "The draft's current fingerprint, which the decision is given for." },
+      choice: {
+        enum: ['allow_one_more', 'stop'],
+        description: "The Principal's choice at the round limit: one more round, or stop the plan."
+      }
+    },
+    required: ['tranche', 'fingerprint', 'choice'],
+    additionalProperties: false
+  },
+  plan_publish: {
+    type: 'object',
+    properties: {
+      tranche: { ...str, description: 'The tranche slug of the stored, approved draft to publish.' },
+      tasks: {
+        type: 'array',
+        items: issueSchema,
+        description: 'Task numbers to publish; omitted, every approved task is published.'
+      }
+    },
+    required: ['tranche'],
+    additionalProperties: false
   }
 }
 
@@ -265,6 +541,15 @@ export const PLANNER_TOOL_OUTPUT_JSON_SCHEMAS: Record<PlannerToolName, Record<st
     required: ['version', 'url', 'supersedeUrl'],
     additionalProperties: false
   },
+  task_documentation_edit: {
+    type: 'object',
+    properties: {
+      briefUrl: { type: 'string', description: 'The new frozen brief version, rendered from the corrected Issue.' },
+      recordUrl: { type: 'string', description: 'The record comment: the previous lines, the new ones and the reason.' }
+    },
+    required: ['briefUrl', 'recordUrl'],
+    additionalProperties: false
+  },
   brief_render: {
     type: 'object',
     properties: {
@@ -277,6 +562,143 @@ export const PLANNER_TOOL_OUTPUT_JSON_SCHEMAS: Record<PlannerToolName, Record<st
     },
     required: ['brief', 'waiting'],
     additionalProperties: false
+  },
+  plan_draft_submit: {
+    type: 'object',
+    properties: {
+      tranche: { type: 'string' },
+      fingerprint: { type: 'string', description: 'One fingerprint covering the whole draft.' },
+      tasks: { type: 'integer' }
+    },
+    required: ['tranche', 'fingerprint', 'tasks'],
+    additionalProperties: false
+  },
+  plan_draft_read: {
+    type: 'object',
+    properties: { draft: DRAFT_JSON_SCHEMA, fingerprint: { type: 'string' } },
+    required: ['draft', 'fingerprint'],
+    additionalProperties: false
+  },
+  plan_draft_check: {
+    type: 'object',
+    properties: {
+      fingerprint: { type: 'string', description: 'The fingerprint of the draft that was checked.' },
+      warnings: { ...FINDINGS_ARRAY, description: 'Findings that do not block; a blocking one is a refusal instead.' }
+    },
+    required: ['fingerprint', 'warnings'],
+    additionalProperties: false
+  },
+  plan_draft_preview: {
+    type: 'object',
+    properties: {
+      fingerprint: { type: 'string' },
+      revision: { type: 'string', description: 'The commit the briefs were rendered at.' },
+      tasks: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            task: issueSchema,
+            issue: {
+              type: 'object',
+              properties: { title: { type: 'string' }, body: { type: 'string' }, labels: labelsSchema },
+              required: ['title', 'body', 'labels'],
+              additionalProperties: false
+            },
+            brief: { type: 'string' },
+            waiting: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Each reason the task cannot start yet; empty when it can.'
+            }
+          },
+          required: ['task', 'issue', 'brief', 'waiting'],
+          additionalProperties: false
+        }
+      }
+    },
+    required: ['fingerprint', 'revision', 'tasks'],
+    additionalProperties: false
+  },
+  plan_review_start: {
+    type: 'object',
+    properties: {
+      round: { type: 'integer', description: 'The number of this round among all rounds spent on the tranche.' },
+      fingerprint: { type: 'string', description: 'The fingerprint of the draft the round judged.' },
+      agent: { enum: ['claude-code', 'codex'] },
+      verdict: { enum: ['approved', 'not_approved'], description: 'Derived by the harness from the validated answer.' },
+      findings: { type: 'array', items: STORED_FINDING_JSON_SCHEMA, description: 'The findings this round made.' },
+      resolved: {
+        type: 'array',
+        items: STORED_FINDING_JSON_SCHEMA,
+        description: 'Findings this round resolved with a valid confirmation.'
+      },
+      openFindings: {
+        type: 'array',
+        items: STORED_FINDING_JSON_SCHEMA,
+        description: 'Every blocking finding still open after the round.'
+      },
+      roundsSpent: { type: 'integer' },
+      roundsAllowed: { type: 'integer' }
+    },
+    required: [
+      'round',
+      'fingerprint',
+      'agent',
+      'verdict',
+      'findings',
+      'resolved',
+      'openFindings',
+      'roundsSpent',
+      'roundsAllowed'
+    ],
+    additionalProperties: false
+  },
+  plan_review_status: {
+    type: 'object',
+    properties: { status: REVIEW_STATUS_JSON_SCHEMA },
+    required: ['status'],
+    additionalProperties: false
+  },
+  plan_review_decide: {
+    type: 'object',
+    properties: {
+      decision: {
+        type: 'object',
+        description: 'The decision as stored: its fingerprint, its choice and the rounds then spent.'
+      },
+      status: REVIEW_STATUS_JSON_SCHEMA
+    },
+    required: ['decision', 'status'],
+    additionalProperties: false
+  },
+  plan_publish: {
+    type: 'object',
+    properties: {
+      tasks: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            task: issueSchema,
+            issue: { ...issueSchema, description: "The task's Issue number." },
+            url: {
+              type: ['string', 'null'],
+              description: 'The link the forge returned; null for a task published earlier.'
+            },
+            alreadyPublished: {
+              type: 'boolean',
+              description: 'True when the task had an Issue before this call and was not written.'
+            }
+          },
+          required: ['task', 'issue', 'url', 'alreadyPublished'],
+          additionalProperties: false
+        }
+      },
+      warnings: { type: 'array', items: { type: 'object' }, description: 'Warning findings the write gate raised.' }
+    },
+    required: ['tasks', 'warnings'],
+    additionalProperties: false
   }
 }
 
@@ -288,8 +710,17 @@ const DESCRIPTIONS: Record<PlannerToolName, string> = {
   task_issue_edit: `Edit a task Issue's title, body or labels through the Issue write gate (the same gates \`task_issue_validate\` dry-runs for an edit). Returns the Issue's link. ${REFUSAL_NOTE}`,
   task_issue_surface: `Report what a draft Issue body's Boundary pins force on its Surface. Writes nothing. ${REFUSAL_NOTE}`,
   task_objectives_edit: `Add, drop or replace one objective of an Issue's \`## Objectives\` (Principal only); supersedes a frozen brief when one exists. Returns the new objectives version. ${REFUSAL_NOTE}`,
+  task_documentation_edit: `Replace the \`## Documentation\` section of a task Issue whose brief is frozen (Principal only), with a one-line reason. The new body passes the whole Issue write gate and every other section stays as it was; the frozen brief is superseded from the corrected Issue, and a record comment holds the previous lines, the new ones and the reason. Refused for an Issue with no frozen brief, which \`task_issue_edit\` edits. Returns the new brief comment and the record comment. ${REFUSAL_NOTE}`,
   brief_render: `Preview a task's brief from its Issue, addressed by a tranche with a task id or by an Issue number alone. A task waiting on an unmerged dependency or an open conflicting task still renders in full, with each reason it cannot start yet in \`waiting\`; a refusal lists the facts it could not find. Writes nothing. ${REFUSAL_NOTE}`,
-  task_issue_validate: `Dry-run the Issue write gate for a create or an edit: runs exactly the gates create and edit run, writes nothing, and returns the findings in the same encoding as the other tools. ${REFUSAL_NOTE}`
+  task_issue_validate: `Dry-run the Issue write gate for a create or an edit: runs exactly the gates create and edit run, writes nothing, and returns the findings in the same encoding as the other tools. ${REFUSAL_NOTE}`,
+  plan_draft_submit: `Store a whole plan draft — every task's title, body and labels, the task list, the agreed scope and the captured revision — on this machine, replacing any earlier draft of the same tranche. Writes no Issue and nothing to the repository. Returns the one fingerprint covering all of it. ${REFUSAL_NOTE}`,
+  plan_draft_read: `Read back the stored draft of a tranche, with its fingerprint. Writes nothing. ${REFUSAL_NOTE}`,
+  plan_draft_check: `Check the stored draft of a tranche as a whole: the full Issue write gate on every task as publication would run it, plus tasks that change the same files without a declared conflict, an edge naming a task the draft does not hold, a dependency cycle, a deferred fact whose producer is not a dependency, and every agreed-scope item delivered once or left out. It reads the code at the draft's captured revision, never the working tree. Writes nothing. ${REFUSAL_NOTE}`,
+  plan_draft_preview: `Preview the exact Issue (title, body, labels) and the exact brief of each task of the stored draft, as the Developer will read them, rendered from the code at the draft's captured revision. A task waiting on an unmerged dependency still previews in full, with each reason in \`waiting\`. Writes nothing. ${REFUSAL_NOTE}`,
+  plan_review_start: `Start one independent review round of the stored draft of a tranche. Refused unless the draft was checked as a whole at its current fingerprint with no blocking finding, and the round limit allows another round. The harness runs one fresh read-only reviewer session, validates its answer, derives the verdict and stores the result with the round; the reviewer never decides the verdict. A later round judges only each finding still open, the tasks whose text changed since the last round and their related tasks. A round that produced no valid review is refused and not counted. Writes nothing to the repository. ${REFUSAL_NOTE}`,
+  plan_review_status: `Read the stored review state of a tranche's draft: the rounds spent and allowed, whether the current fingerprint is approved (an earlier approval of a different fingerprint is stale and does not apply), each finding open, resolved or a note, the tasks whose approval still holds, what the next round judges, and the drift of each published task: whether its live Issue title or body still equals the draft's preview (matching, drifted, or unread when the Issue could not be read). Writes nothing. ${REFUSAL_NOTE}`,
+  plan_review_decide: `Record the Principal's decision once the round limit is reached for the draft's current fingerprint: allow one more round, or stop the plan. Records that a decision was given and for which fingerprint, never who gave it. Refused when the limit is not reached or the fingerprint is not the stored draft's. ${REFUSAL_NOTE}`,
+  plan_publish: `Publish the approved tasks of a tranche's stored draft as Issues, in task order: each one's exact preview title, body and labels, through the same Issue write gate \`task_issue_create\` runs, with the draft's tasks given to the brief render so a bare task number in an edge resolves. Refused, writing nothing, when no draft is stored, when the draft's current fingerprint is not approved or when a named task is not approved. A task that already has an Issue number is reported and not written again. Each new Issue's number is recorded on its task in the stored draft, which leaves the approval in force; a refusal stops at its task and keeps the numbers already recorded. Returns each task's number, Issue number and link, and the gate's warnings. ${REFUSAL_NOTE}`
 }
 
 /** The Planner seat's catalog entries, in the order the seat lists them. */
@@ -307,16 +738,34 @@ export type PlannerOperations = {
   createIssue: (input: { ghArgs: string[]; validateOnly?: boolean }) => Promise<IssueWriteOutcome>
   editIssue: (input: { args: string[]; validateOnly?: boolean }) => Promise<IssueWriteOutcome>
   editObjectives: (args: string[]) => Promise<ObjectivesOutcome>
+  editDocumentation: (input: DocumentationEditInput) => Promise<DocumentationOutcome>
   printIssueSurface: (args: string[]) => SurfaceOutcome
   renderBrief: (input: BriefAddress) => Promise<BriefOutcome>
+  submitPlanDraft: (input: unknown) => DraftSubmitOutcome
+  readPlanDraft: (tranche: string) => DraftReadOutcome
+  checkPlanDraft: (tranche: string) => Promise<DraftCheckOutcome>
+  previewPlanDraft: (tranche: string, task?: number) => Promise<DraftPreviewOutcome>
+  startPlanReview: (tranche: string) => Promise<StartOutcome>
+  planReviewStatus: (tranche: string) => StatusOutcome
+  decidePlanReview: (input: { tranche: string; fingerprint: string; choice: DecisionChoice }) => DecideOutcome
+  publishPlan: (input: { tranche: string; tasks?: readonly number[] }) => Promise<PublishOutcome>
 }
 
 export const realPlannerOperations: PlannerOperations = {
   createIssue: (input) => createIssue(input),
   editIssue: (input) => editIssue(input),
   editObjectives: (args) => editObjectives(args),
+  editDocumentation: (input) => editDocumentation(input),
   printIssueSurface,
-  renderBrief: (input) => renderBrief(input)
+  renderBrief: (input) => renderBrief(input),
+  submitPlanDraft: (input) => submitPlanDraft(input),
+  readPlanDraft: (tranche) => readStoredPlanDraft(tranche),
+  checkPlanDraft: (tranche) => checkStoredPlanDraft(tranche),
+  previewPlanDraft: (tranche, task) => previewStoredPlanDraft(tranche, task),
+  startPlanReview: (tranche) => startStoredPlanReview(tranche),
+  planReviewStatus: (tranche) => readStoredPlanReviewStatusWithDrift(tranche),
+  decidePlanReview: (input) => decideStoredPlanReview(input),
+  publishPlan: (input) => publishApprovedTasks(input)
 }
 
 /** Writes a body to a scratch file the library reads (`--body-file`), and removes it when the operation is over. */
@@ -457,6 +906,11 @@ export function plannerToolHandlers(
       if (!outcome.ok) return refused(outcome.findings.map(fromCheckError))
       return succeeded({ version: outcome.version, url: outcome.url, supersedeUrl: outcome.supersedeUrl })
     }),
+    task_documentation_edit: guarded(DocumentationInput, async (v) => {
+      const outcome = await ops.editDocumentation({ issue: v.issue, documentation: v.documentation, reason: v.reason })
+      if (!outcome.ok) return refused(outcome.findings.map(fromCheckError))
+      return succeeded({ briefUrl: outcome.briefUrl, recordUrl: outcome.recordUrl })
+    }),
     brief_render: guarded(BriefInput, async (v) => {
       const outcome = await ops.renderBrief(
         v.issue !== undefined
@@ -481,6 +935,96 @@ export function plannerToolHandlers(
         )
       }
       return succeeded({ brief: outcome.brief, waiting: outcome.waiting })
+    }),
+    plan_draft_submit: guarded(PlanDraftSchema, (v) => {
+      const outcome = ops.submitPlanDraft(v)
+      if (!outcome.ok) {
+        return refused(
+          outcome.errors.map((e) => finding('plan-draft', e, 'Correct the draft, then submit the whole draft again.'))
+        )
+      }
+      return succeeded({ tranche: outcome.tranche, fingerprint: outcome.fingerprint, tasks: outcome.tasks })
+    }),
+    plan_draft_read: guarded(DraftReadInput, (v) => {
+      const outcome = ops.readPlanDraft(v.tranche)
+      if (!outcome.ok) {
+        return refused([finding('plan-draft', outcome.message, 'Submit the draft with `plan_draft_submit` first.')])
+      }
+      return succeeded({ draft: outcome.draft, fingerprint: outcome.fingerprint })
+    }),
+    plan_draft_check: guarded(DraftCheckInput, async (v) => {
+      const outcome = await ops.checkPlanDraft(v.tranche)
+      if (!outcome.ok) {
+        return refused([finding('plan-draft', outcome.message, 'Submit the draft with `plan_draft_submit` first.')])
+      }
+      const { report } = outcome
+      const all = [
+        ...report.tasks.flatMap((t) =>
+          t.findings.map((e) => fromCheckError({ ...e, message: `task ${t.task}: ${e.message}` }))
+        ),
+        ...report.cross.map(fromCheckError),
+        ...report.coverage.map(fromCheckError)
+      ]
+      if (report.blocking) return refused(all)
+      return succeeded({ fingerprint: report.fingerprint, warnings: all })
+    }),
+    plan_draft_preview: guarded(DraftPreviewInput, async (v) => {
+      const outcome = await ops.previewPlanDraft(v.tranche, v.task)
+      if (!outcome.ok) {
+        return refused([finding('plan-draft', outcome.message, 'Submit the draft with `plan_draft_submit` first.')])
+      }
+      const { preview } = outcome
+      if (!preview.ok) {
+        return refused([...preview.findings, ...preview.tasks.flatMap((t) => t.findings)].map(fromCheckError))
+      }
+      return succeeded({
+        fingerprint: preview.fingerprint,
+        revision: preview.revision,
+        tasks: preview.tasks.map((t) => ({ task: t.task, issue: t.issue, brief: t.brief, waiting: t.waiting }))
+      })
+    }),
+    plan_review_start: guarded(ReviewStartInput, async (v) => {
+      const outcome = await ops.startPlanReview(v.tranche)
+      if (!outcome.ok) return refused(outcome.findings)
+      return succeeded({
+        round: outcome.round,
+        fingerprint: outcome.fingerprint,
+        agent: outcome.agent,
+        verdict: outcome.verdict,
+        findings: outcome.findings,
+        resolved: outcome.resolved,
+        openFindings: outcome.openFindings,
+        roundsSpent: outcome.roundsSpent,
+        roundsAllowed: outcome.roundsAllowed
+      })
+    }),
+    plan_review_status: guarded(ReviewStatusInput, (v) => {
+      const outcome = ops.planReviewStatus(v.tranche)
+      if (!outcome.ok) return refused(outcome.findings)
+      return succeeded({ status: outcome.status })
+    }),
+    plan_review_decide: guarded(ReviewDecideInput, (v) => {
+      const outcome = ops.decidePlanReview(v)
+      if (!outcome.ok) return refused(outcome.findings)
+      return succeeded({ decision: outcome.decision, status: outcome.status })
+    }),
+    plan_publish: guarded(PublishInput, async (v) => {
+      const outcome = await ops.publishPlan(v)
+      if (!outcome.ok) {
+        const done = outcome.published.filter((t) => !t.alreadyPublished)
+        const kept =
+          done.length === 0
+            ? []
+            : [
+                finding(
+                  'plan-publish',
+                  `published before the refusal: ${done.map((t) => `task ${t.task} as Issue #${t.issue}`).join(', ')}; their numbers stay recorded in the draft`,
+                  'Fix the refused task in the draft, then publish again: a task with an Issue number is not written twice.'
+                )
+              ]
+        return refused([...outcome.findings.map(fromCheckError), ...kept])
+      }
+      return succeeded({ tasks: outcome.tasks, warnings: outcome.warnings.map(fromCheckError) })
     })
   }
 }

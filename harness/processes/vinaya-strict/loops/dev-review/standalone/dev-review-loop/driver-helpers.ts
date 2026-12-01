@@ -1,15 +1,15 @@
-import type { VerdictObservation } from '../../../../tools/dev-review-policy/types'
-import type { DeferredFindingEntry } from '../../../../tools/task-contract/forge/forge-write.js'
-import type { AgentVendor } from '../../dispatch/dispatch.js'
-import type { Decision } from '../../../../tools/dev-review-policy/types'
-import { loopLogPathFor } from '../../../../../../kernel/log/client/loop-log.js'
+import type { VerdictObservation } from '@harness/workflow/tools/dev-review-policy/types'
+import type { DeferredFindingEntry } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
+import type { AgentVendor, DispatchEffort } from '../../dispatch/dispatch.js'
+import type { Decision } from '@harness/workflow/tools/dev-review-policy/types'
+import { loopLogPathFor } from '@harness/kernel/log/client/loop-log.js'
 import { sweepModernTasksAsync } from '../../run-control/task-sweep.js'
-import { appendDriverLine } from '../../../../../../kernel/log/client/loop-log.js'
+import { appendDriverLine } from '@harness/kernel/log/client/loop-log.js'
 import { defaultTaskSweepAsyncDeps } from '../../run-control/task-sweep.js'
-import type { IssueSurface } from '../../../../tools/task-contract/issue-validation'
-import type { OpenedAgentConfigEntry } from '../../../../../../kernel/isolation/worker-boundary.js'
-import { agentOwnConfigDirs } from '../../../../../../kernel/isolation/worker-boundary.js'
-import { globCoversPath } from '../../../../tools/task-contract/issue-validation'
+import type { IssueSurface } from '@harness/workflow/tools/task-contract/issue-validation'
+import type { OpenedAgentConfigEntry } from '@harness/kernel/isolation/worker-boundary.js'
+import { agentOwnConfigDirs } from '@harness/kernel/isolation/worker-boundary.js'
+import { globCoversPath } from '@harness/workflow/tools/task-contract/issue-validation'
 import { packageRoot } from '../../../../../../../apps/cli/src/lib/package-root.js'
 import { resolve } from 'node:path'
 import { join } from 'node:path'
@@ -59,8 +59,7 @@ export function deferredEntriesForRound(round: number, verdicts: VerdictObservat
  * `devReviewLoop` caller that never resolved one — `dispatchRole` already
  * treats an absent `model` as "run this vendor's own default," unchanged.
  *
- * `retainDriverLock` (issue-711 O4, code review round 1, BLOCKER; round 2,
- * MAJOR/security LOW) — set ONLY by `runDriverLoop`'s own internal calls
+ * `retainDriverLock` — set ONLY by `runDriverLoop`'s own internal calls
  * (both the first and every resume attempt), never by the CLI or a direct
  * caller: it carries the one-driver-per-task lock TOKEN `runDriverLoop`
  * itself generated once, at its own start, and tells THIS call "keep the
@@ -88,6 +87,12 @@ export function deferredEntriesForRound(round: number, verdicts: VerdictObservat
 export type LoopInput = {
   json?: boolean
   model?: string
+  /**
+   * The reasoning effort every agent turn of the run (the developer and both
+   * reviewers) is launched with. A fresh start takes `medium` when none is
+   * given; a resume takes the held effort when none is given.
+   */
+  effort?: DispatchEffort
   retainDriverLock?: string
   pauseOnConflict?: string
 } & ({ task: number; agent: AgentVendor } | { resumePr: number; agent?: AgentVendor })
@@ -97,7 +102,7 @@ export type LoopResult = { finalDecision: Decision; prNumber: number; task: numb
 /**
  * The exact argv `checkStaleDriver`'s re-exec hands to a fresh `vinaya
  * dev-review-loop` process — pulled out as its own pure function
- * (a round-2 review MINOR finding) so the one thing that
+ * so the one thing that
  * actually regresses easily — a flag silently dropped across the restart —
  * is unit-testable without driving the whole re-exec/driver-lock path.
  * Carries the ORIGINAL invocation's `--json` intent through: dropping it
@@ -135,6 +140,7 @@ export function buildReexecArgs(input: LoopInput, task: number): string[] {
     '--agent',
     input.agent,
     ...(input.model ? ['--model', input.model] : []),
+    ...(input.effort ? ['--effort', input.effort] : []),
     ...(input.json ? ['--json'] : [])
   ]
 }

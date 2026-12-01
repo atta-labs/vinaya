@@ -4,8 +4,8 @@ import {
   restoreRoleRegistry,
   saveRoleRegistry,
   type RoleRegistrySnapshot
-} from '../../../../kernel/log/roles'
-import { LogEventSchema } from '../../../../kernel/log/schema'
+} from '@harness/kernel/log/roles'
+import { LogEventSchema } from '@harness/kernel/log/schema'
 import { spawnSync } from 'node:child_process'
 import {
   existsSync,
@@ -24,7 +24,7 @@ import {
   spawnBudgetedAsync,
   spawnSyncBudgeted,
   stripVinayaEnv
-} from '../../../../kernel/conformance/unit/process-fixture.js'
+} from '@harness/kernel/conformance/unit/process-fixture.js'
 import {
   createDefaultLogSinkSlot,
   createLogSink,
@@ -41,8 +41,8 @@ import {
   type LogSinkFactory,
   type LogSink,
   type LogSinkOverrides
-} from '../../../../kernel/log/log-sink.js'
-import { registerDeferredLogSinkFactory } from '../../../../kernel/log/deferred-sink-factory.js'
+} from '@harness/kernel/log/log-sink.js'
+import { registerDeferredLogSinkFactory } from '@harness/kernel/log/deferred-sink-factory.js'
 import { vinayaProcessIntegration } from '../process/process-integration.js'
 
 // The sink attributes only a registered role; this file registers the one it uses and puts the registry back.
@@ -1183,6 +1183,7 @@ describe('logSync — recording an event as the process ends (O1, O2, O3, O5)', 
   it('O2: the real default sink spawns no process at all, and the line lands before process.exit', () => {
     const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'vinaya-logsync-nospawn-')))
     const logSinkModule = join(import.meta.dir, '..', '..', '..', '..', 'kernel', 'log', 'log-sink.ts')
+    const logWriterModule = join(import.meta.dir, '..', '..', 'tests', 'default-sink-writes.ts')
     const logSinkFactoryModule = join(import.meta.dir, 'log-sink-factory.ts')
     // The working tree declares a server: with the repository unknown, the
     // line must still go to a folder, never to a queue no drain reads.
@@ -1212,7 +1213,7 @@ for (const name of ['spawn', 'spawnSync']) {
 await (await import(${JSON.stringify(join(import.meta.dir, '..', '..', '..', '..', '..', 'harness', 'processes', 'vinaya-strict', 'integration', 'config', 'compose.ts'))})).installVinayaConfigProvider()
 const { installVinayaLogSinkFactory } = await import(${JSON.stringify(logSinkFactoryModule)})
 installVinayaLogSinkFactory()
-const { logSync } = await import(${JSON.stringify(logSinkModule)})
+const { logSync } = await import(${JSON.stringify(logWriterModule)})
 logSync({ kind: 'dispatch', event: 'dispatched', payload: {}, target_role: 'developer', model: 'sonnet', effect_id: 'cold-exit', prompt_hash: 'sha256:abc' })
 process.stdout.write(JSON.stringify({ calls }))
 process.exit(0)`
@@ -1643,7 +1644,7 @@ describe('log-sink — the default sink is built lazily from an installed factor
     const probe = join(scratch, 'probe.ts')
     writeFileSync(
       probe,
-      `import { drainLogSink, log, resetDefaultLogSinkContext } from ${JSON.stringify(logSinkModule)}\n` +
+      `import { resetDefaultLogSinkContext } from ${JSON.stringify(logSinkModule)}\nimport { drainLogSink, log } from ${JSON.stringify(join(import.meta.dir, '..', '..', 'tests', 'default-sink-writes.ts'))}\n` +
         '// Nothing is built yet, so draining and resetting have nothing to act on and refuse nothing.\n' +
         'await drainLogSink()\n' +
         'resetDefaultLogSinkContext()\n' +
@@ -1659,4 +1660,212 @@ describe('log-sink — the default sink is built lazily from an installed factor
     expect(run.status).not.toBe(0)
     expect(run.stderr).toContain('installDefaultLogSinkFactory')
   }, 30_000)
+})
+
+describe('log-sink — a drain counts the records the sink lost (O1, O2, O3, O4, O5)', () => {
+  const LOG_SINK_MODULE = join(import.meta.dir, '..', '..', '..', '..', 'kernel', 'log', 'log-sink.ts')
+  const CONFIG_MODULE = join(import.meta.dir, '..', 'config', 'compose.ts')
+  const countLines = (messages: string[]): string[] => messages.filter((m) => m.includes('the log lost'))
+
+  /** A sink whose folder sits under a regular file, so every write fails. */
+  function blockedSink(messages: string[]): { sink: LogSink; dir: string } {
+    const { dir, deps } = testDeps({ stderr: (m) => messages.push(m) })
+    writeFileSync(join(dir, 'blocked'), 'x')
+    const sink = createLogSink({
+      ...deps,
+      resolveLogDestination: () => ({ kind: 'folder', folder: join(dir, 'blocked') })
+    })
+    return { sink, dir }
+  }
+
+  it('a sink whose every write fails writes its one warning, then at drain one line with the count and the first reason', async () => {
+    const messages: string[] = []
+    const { sink } = blockedSink(messages)
+    for (let i = 0; i < 10; i++) expect(() => sink.log({ ...DISPATCHED, effect_id: `e${i}` })).not.toThrow()
+    await sink.drain()
+    expect(messages).toHaveLength(2)
+    expect(messages[0]).toContain('log outbox write failed')
+    expect(messages[1]).toContain('the log lost 10 record(s)')
+    expect(messages[1]).toContain('first failure: log outbox write failed')
+    // The line holds a count and a reason, never record content.
+    expect(messages[1]).not.toContain('e0')
+    expect(messages[1]).not.toContain('dispatched')
+  })
+
+  it('a later drain writes nothing when nothing more was lost, and only the new loss when more was', async () => {
+    const messages: string[] = []
+    const { sink } = blockedSink(messages)
+    sink.log(DISPATCHED)
+    sink.log(DISPATCHED)
+    await sink.drain()
+    await sink.drain()
+    expect(countLines(messages)).toHaveLength(1)
+    expect(countLines(messages)[0]).toContain('lost 2 record(s)')
+    sink.logSync(DISPATCHED)
+    await sink.drain()
+    expect(countLines(messages)).toHaveLength(2)
+    expect(countLines(messages)[1]).toContain('lost 1 record(s)')
+    // Still one warning: the count is said at drain, never per record.
+    expect(messages).toHaveLength(3)
+  })
+
+  it('an invalid payload is counted, with its refusal as the reason', async () => {
+    const messages: string[] = []
+    const { sink, dir } = (() => {
+      const t = testDeps({ stderr: (m) => messages.push(m) })
+      return { sink: createLogSink(t.deps), dir: t.dir }
+    })()
+    sink.log({ ...DISPATCHED, extraKey: 'not allowed' } as never)
+    await sink.drain()
+    expect(existsSync(join(dir, 'outbox'))).toBe(false)
+    expect(countLines(messages)).toHaveLength(1)
+    expect(countLines(messages)[0]).toContain('lost 1 record(s)')
+    expect(countLines(messages)[0]).toContain('first failure: log() refused an invalid payload')
+  })
+
+  it('a failure thrown inside the call is counted', async () => {
+    const messages: string[] = []
+    const { deps } = testDeps({
+      stderr: (m) => messages.push(m),
+      unresolvedLogDestination: () => {
+        throw new Error('boom')
+      }
+    })
+    const sink = createLogSink(deps)
+    expect(() => sink.logSync(DISPATCHED)).not.toThrow()
+    await sink.drain()
+    expect(countLines(messages)).toHaveLength(1)
+    expect(countLines(messages)[0]).toContain(
+      'lost 1 record(s) it could not write — first failure: logSync() failed — boom'
+    )
+  })
+
+  it('a sink that lost nothing writes no count line', async () => {
+    const messages: string[] = []
+    const { deps } = testDeps({ stderr: (m) => messages.push(m) })
+    const sink = createLogSink(deps)
+    sink.log(DISPATCHED)
+    await sink.drain()
+    expect(messages).toEqual([])
+  })
+
+  it('a sink under a destination that records nothing writes only its own line, no count', async () => {
+    const messages: string[] = []
+    const { deps } = testDeps({
+      stderr: (m) => messages.push(m),
+      resolveLogDestination: () => ({ kind: 'none', reason: 'no log server is configured' })
+    })
+    const sink = createLogSink(deps)
+    sink.log(DISPATCHED)
+    await sink.drain()
+    // Settled on `none` now, so `logSync` records nothing too.
+    sink.logSync(DISPATCHED)
+    await sink.drain()
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toContain('not recording')
+  })
+
+  it('a drain whose count line cannot be written does not throw', async () => {
+    const { dir, deps } = testDeps({
+      stderr: () => {
+        throw new Error('stderr closed')
+      }
+    })
+    writeFileSync(join(dir, 'blocked'), 'x')
+    const sink = createLogSink({
+      ...deps,
+      resolveLogDestination: () => ({ kind: 'folder', folder: join(dir, 'blocked') })
+    })
+    expect(() => sink.log(DISPATCHED)).not.toThrow()
+    await expect(sink.drain()).resolves.toBeUndefined()
+  })
+
+  // Run in a child with its own HOME: the drain reads the machine's retry queue.
+  it('a sink whose server delivery failed and queued the record writes no count line', async () => {
+    const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'vinaya-lost-queued-')))
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'vinaya-lost-queued-home-')))
+    // The drain reads the queue of the repository its own checkout names.
+    spawnSync('git', ['init', '--quiet'], { cwd })
+    spawnSync('git', ['remote', 'add', 'origin', 'git@github.com:test-owner/test-repo.git'], { cwd })
+    // Nothing listens on the discard port, so every delivery is refused.
+    const url = 'http://127.0.0.1:9/ingest'
+    const script = join(cwd, 'queued.ts')
+    writeFileSync(
+      script,
+      `await (await import(${JSON.stringify(CONFIG_MODULE)})).installVinayaConfigProvider()\nimport { createLogSink } from ${JSON.stringify(LOG_SINK_MODULE)}
+const stderr = []
+const sink = createLogSink({
+  env: () => ({ VINAYA_ROLE: 'developer', VINAYA_TASK: '404' }),
+  resolveRepo: async () => ({ owner: 'test-owner', repo: 'test-repo' }),
+  resolveBranchIssue: async () => null,
+  stderr: (m) => stderr.push(m),
+  resolveLogDestination: () => ({ kind: 'server', url: ${JSON.stringify(url)} })
+})
+sink.log({ kind: 'dispatch', event: 'dispatched', payload: {}, target_role: 'developer', model: 'sonnet', effect_id: 'queued', prompt_hash: 'sha256:abc' })
+await sink.drain()
+await sink.drain()
+console.log(JSON.stringify({ stderr }))
+`
+    )
+    const r = await spawnBudgetedAsync(
+      ['bun', script],
+      { cwd, env: { ...stripVinayaEnv(), HOME: home } },
+      undefined,
+      'lost-queued'
+    )
+    expect(r.status).toBe(0)
+    const out = JSON.parse(r.stdout.trim().split('\n').at(-1) as string) as { stderr: string[] }
+    expect(out.stderr).toHaveLength(1)
+    expect(out.stderr[0]).toContain('queued in the local outbox')
+    expect(countLines(out.stderr)).toEqual([])
+    // The failed drain holds the line aside in the same bucket for its next attempt.
+    const bucket = join(home, '.vinaya', 'outbox', 'test-owner-test-repo')
+    const held = readdirSync(bucket)
+      .filter((name) => name.startsWith('404.'))
+      .map((name) => readFileSync(join(bucket, name), 'utf8'))
+      .join('')
+    expect(held).toContain('"effect_id":"queued"')
+  }, 60_000)
+
+  // The default process stderr: no `stderr` is injected, so every sink shares its one-warning gate.
+  it('with the default process stderr, the count line is written although the process already wrote its one warning', async () => {
+    const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'vinaya-lost-default-')))
+    writeFileSync(join(cwd, 'blocked'), 'x')
+    const script = join(cwd, 'default-gate.ts')
+    writeFileSync(
+      script,
+      `await (await import(${JSON.stringify(CONFIG_MODULE)})).installVinayaConfigProvider()\nimport { createLogSink } from ${JSON.stringify(LOG_SINK_MODULE)}
+const build = () => createLogSink({
+  env: () => ({ VINAYA_ROLE: 'developer', VINAYA_TASK: '404' }),
+  resolveRepo: async () => ({ owner: 'test-owner', repo: 'test-repo' }),
+  resolveBranchIssue: async () => null,
+  resolveLogDestination: () => ({ kind: 'folder', folder: ${JSON.stringify(join(cwd, 'blocked'))} })
+})
+const event = { kind: 'dispatch', event: 'dispatched', payload: {}, target_role: 'developer', model: 'sonnet', effect_id: 'e', prompt_hash: 'sha256:abc' }
+const first = build()
+first.log(event)
+first.log(event)
+first.log(event)
+await first.drain()
+// A second sink's own first warning is a second warning for this process: the gate drops it, never its count.
+const second = build()
+second.log({ ...event, extraKey: 'not allowed' })
+await second.drain()
+`
+    )
+    const r = await spawnBudgetedAsync(
+      ['bun', script],
+      { cwd, env: { ...stripVinayaEnv(), HOME: cwd } },
+      undefined,
+      'lost-default-gate'
+    )
+    expect(r.status).toBe(0)
+    const lines = r.stderr.split('\n').filter(Boolean)
+    expect(lines).toHaveLength(3)
+    expect(lines[0]).toContain('log outbox write failed')
+    expect(lines[1]).toContain('the log lost 3 record(s)')
+    expect(lines[1]).toContain('first failure: log outbox write failed')
+    expect(lines[2]).toContain('the log lost 1 record(s)')
+    expect(lines[2]).toContain('first failure: log() refused an invalid payload')
+  }, 60_000)
 })

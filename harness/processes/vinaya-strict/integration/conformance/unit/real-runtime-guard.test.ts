@@ -14,25 +14,31 @@ import { describe, expect, it } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawnSyncBudgeted, stripVinayaEnv } from '../../../../../kernel/conformance/unit/process-fixture'
+import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import {
   exemptPrefixes,
+  isLocalCopyDeliveryState,
   isLogCacheReaderIndex,
+  isPlanDraftsPath,
   isSanctionedAppend,
   liveTaskPrefixes,
+  PLAN_DRAFTS_DIRNAME as GUARD_PLAN_DRAFTS_DIRNAME,
   PROCESS_START_MS,
   realRuntimeDir,
   SANCTIONED_APPEND_STREAMS,
   touchedSince
-} from '../../../../../kernel/conformance/unit/real-runtime-guard-core'
-import { TEST_TEMP_ROOT_ENV } from '../../../../../kernel/conformance/unit/test-temp'
-import { GATE_STREAM } from '../../../../../kernel/gates/checks/runner'
+} from '@harness/kernel/conformance/unit/real-runtime-guard-core'
+import { TEST_TEMP_ROOT_ENV } from '@harness/kernel/conformance/unit/test-temp'
+import { GATE_STREAM } from '@harness/kernel/gates/checks/runner'
 import {
   JUNIT_CONFIGURED_ENV,
   JUNIT_REPORT_ENV,
   junitRunConfig
-} from '../../../../../kernel/gates/ring0-hooks/pre-push/junit-store'
-import { CLI_OPERATION_STREAM } from '../../../../../kernel/log/client/cli-operation-log'
+} from '@harness/kernel/gates/ring0-hooks/pre-push/junit-store'
+import { CLI_OPERATION_STREAM } from '@harness/kernel/log/client/cli-operation-log'
+import { PLAN_DRAFTS_DIRNAME } from '@harness/kernel/run-paths'
+import { writePlanDraft } from '@harness/workflow/tools/plan-draft/store'
+import { emptyReviewState, writeReviewState } from '@harness/workflow/tools/plan-review/coordinator'
 
 /** The CLI's own entry point, run from source as the shipped program runs it. */
 const CLI_ENTRY = join(import.meta.dir, '..', '..', '..', '..', '..', '..', 'apps', 'cli', 'src', 'index.ts')
@@ -119,6 +125,61 @@ describe('real runtime directory guard', () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+
+  it("ignores another process's delivery state of a local copy, never a record written into the copy", async () => {
+    const root = mkdtempSync(join(tmpdir(), 'real-runtime-guard-'))
+    try {
+      const folder = join(root, 'logs', 'acme-widgets')
+      mkdirSync(folder, { recursive: true })
+      await Bun.sleep(30)
+      const since = Date.now()
+      await Bun.sleep(30)
+      // Another process on the host delivers the repository's local copy: its receipts and staged lines.
+      mkdirSync(join(folder, '.otlp-delivery', 'staged'), { recursive: true })
+      writeFileSync(join(folder, '.otlp-delivery', 'line.sent'), 'x')
+      writeFileSync(join(folder, '.otlp-delivery', 'staged', 'line.json'), 'x')
+      expect(touchedSince(root, since, [])).toEqual([])
+      // A record a test writes into the copy, under a name no segment carries, stays judged.
+      writeFileSync(join(folder, 'stray.jsonl'), 'y')
+      expect(touchedSince(root, since, [])).toEqual([join('logs', 'acme-widgets', 'stray.jsonl')])
+      expect(isLocalCopyDeliveryState(join('logs', 'acme-widgets', '.otlp-delivery', 'line.sent'))).toBe(true)
+      expect(isLocalCopyDeliveryState(join('tasks-execution', 'acme-widgets', '.otlp-delivery', 'x'))).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("ignores a Planner's stored draft and review state, never a file beside the plan drafts folder", async () => {
+    const root = mkdtempSync(join(tmpdir(), 'real-runtime-guard-'))
+    try {
+      mkdirSync(join(root, 'tasks-execution'), { recursive: true })
+      await Bun.sleep(30)
+      const since = Date.now()
+      await Bun.sleep(30)
+      // The folder is born during the run, as are the tranche's folder, both stored files and their staging files.
+      writePlanDraft(root, { tranche: 'new-plan' } as unknown as Parameters<typeof writePlanDraft>[1])
+      writeReviewState(root, emptyReviewState('new-plan'))
+      const tranche = join(root, PLAN_DRAFTS_DIRNAME, 'new-plan')
+      writeFileSync(join(tranche, `draft.json.${process.pid}.tmp`), 'x')
+      writeFileSync(join(tranche, `review-state.json.${process.pid}.tmp`), 'x')
+      expect(touchedSince(root, since, [])).toEqual([])
+      // A sibling whose name only starts the same way, and a task folder, stay judged.
+      mkdirSync(join(root, `${PLAN_DRAFTS_DIRNAME}-old`))
+      writeFileSync(join(root, `${PLAN_DRAFTS_DIRNAME}-old`, 'x'), 'y')
+      writeFileSync(join(root, 'tasks-execution', 'stray'), 'y')
+      expect(touchedSince(root, since, []).sort()).toEqual(
+        [`${PLAN_DRAFTS_DIRNAME}-old`, join(`${PLAN_DRAFTS_DIRNAME}-old`, 'x'), join('tasks-execution', 'stray')].sort()
+      )
+      expect(isPlanDraftsPath(join(PLAN_DRAFTS_DIRNAME, 'new-plan', 'draft.json'))).toBe(true)
+      expect(isPlanDraftsPath(join('tasks-execution', PLAN_DRAFTS_DIRNAME, 'x'))).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("holds the plan drafts folder's name equal to the run paths module's", () => {
+    expect(GUARD_PLAN_DRAFTS_DIRNAME).toBe(PLAN_DRAFTS_DIRNAME)
   })
 
   it('does not flag a directory whose only change is an exempt entry added inside it', () => {
@@ -345,6 +406,8 @@ describe('real runtime directory guard', () => {
   })
 
   // A real producer, run beside a test process whose real runtime directory is a fixture, and the preload's end-of-run check.
+  /** Names a producer whose events land in the run's local copy files rather than in a stream file. */
+  const LOCAL_COPY = 'local-copy'
   const producerRun = (producer: (work: string) => string[], stream: string) => {
     const home = mkdtempSync(join(tmpdir(), 'guard-home-'))
     const work = mkdtempSync(join(tmpdir(), 'guard-producer-probe-'))
@@ -368,8 +431,10 @@ describe('real runtime directory guard', () => {
             "  if (r.exitCode !== 0) throw new Error('producer failed: ' + r.stderr.toString())",
             "  const folders = readdirSync(join(ROOT, 'logs'))",
             "  if (folders.length !== 1) throw new Error('expected one repository folder, found ' + folders.join(' '))",
-            `  const file = join(ROOT, 'logs', folders[0], ${JSON.stringify(`${stream}.ndjson`)})`,
-            "  if (!existsSync(file)) throw new Error('the producer wrote no event to its stream: ' + readdirSync(join(ROOT, 'logs', folders[0])).join(' '))",
+            stream === LOCAL_COPY
+              ? "  const wrote = readdirSync(join(ROOT, 'logs', folders[0])).some((n) => /^[^~]+~[^~]+~\\d{12}\\.(logs|traces)\\.jsonl$/.test(n))"
+              : `  const wrote = existsSync(join(ROOT, 'logs', folders[0], ${JSON.stringify(`${stream}.ndjson`)}))`,
+            "  if (!wrote) throw new Error('the producer wrote no event to its stream: ' + readdirSync(join(ROOT, 'logs', folders[0])).join(' '))",
             "  if (existsSync(join(ROOT, 'logs', folders[0], 'none.ndjson'))) throw new Error('the producer wrote the shared none.ndjson')",
             "  console.log('PRODUCER_FOLDER=' + folders[0])",
             leak ? "  writeFileSync(join(ROOT, 'logs', folders[0], '9.ndjson'), 'x')" : '',
@@ -407,11 +472,11 @@ describe('real runtime directory guard', () => {
     }
   }
 
-  it('passes a run while a taskless CLI command appends its operation event, and fails one that also leaks beside it', () => {
-    producerRun(() => ['bun', CLI_ENTRY, 'version'], CLI_OPERATION_STREAM)
+  it('passes a run while a taskless CLI command writes its command record to the local copy, and fails one that also leaks beside it', () => {
+    producerRun(() => ['bun', CLI_ENTRY, 'version'], LOCAL_COPY)
   }, 60_000)
 
-  it('passes a run while a taskless check run appends its gate events, and fails one that also leaks beside it', () => {
+  it('passes a run while a taskless check run writes its local copy, and fails one that also leaks beside it', () => {
     const integration = join(import.meta.dir, '..', '..')
     const kernel = join(import.meta.dir, '..', '..', '..', '..', '..', 'kernel')
     producerRun((work) => {
@@ -425,14 +490,14 @@ describe('real runtime directory guard', () => {
           `import { drainLogSink } from ${JSON.stringify(join(kernel, 'log', 'log-sink.ts'))}`,
           'installVinayaLogSinkFactory()',
           'installVinayaConfigProvider()',
-          // one failing check: the run records its `checked` and `summary` gate events, naming no Issue
+          // one failing check: the run writes its checks span and not-passed event to the run's local copy
           "await runChecks([{ name: 'probe-fails', run: 'false', scope: 'full' }], { parallel: 1, diffOnly: false, changedFiles: null, defaultTimeoutMs: 10000 })",
           'await drainLogSink()',
           ''
         ].join('\n')
       )
       return ['bun', script]
-    }, GATE_STREAM)
+    }, LOCAL_COPY)
   }, 60_000)
 
   // The preload's own end-of-run check, in a child test process whose real runtime directory is a fixture.
@@ -465,7 +530,7 @@ describe('real runtime directory guard', () => {
         )
       expect(preload).not.toContain("'../../gates/")
       writeFileSync(join(work, 'test-env-preload.ts'), preload)
-      const kernelImport = "import '../../../kernel/conformance/unit/test-env-preload.ts'"
+      const kernelImport = "import '@harness/kernel/conformance/unit/test-env-preload.ts'"
       const processPreload = readFileSync(join(integration, 'test-preload.ts'), 'utf-8')
       expect(processPreload).toContain(kernelImport)
       writeFileSync(
@@ -473,7 +538,7 @@ describe('real runtime directory guard', () => {
         processPreload
           .replace(kernelImport, "import './test-env-preload.ts'")
           .replace(
-            "import('../../../kernel/dev-process-socket/contract/install-process.js')",
+            "import('@harness/kernel/dev-process-socket/contract/install-process.js')",
             `import(${JSON.stringify(join(kernelRoot, 'dev-process-socket', 'contract', 'install-process.ts'))})`
           )
           .replace(

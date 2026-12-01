@@ -21,6 +21,7 @@
 
 import type { IssueDocumentation } from '@attalabs/harness/issue-documentation'
 import { packagesNamedIn } from './brief-validation'
+import { carriedSectionHeading, rationaleFieldPattern } from './issue-sections'
 import { deriveSection7 } from './derive-section7'
 import { NEW_FILES_ONLY_PREMISE } from './premise-check'
 import type { GateCutovers } from './gate-cutovers'
@@ -46,10 +47,12 @@ import { applyTierFloor, deriveTierFromDiff, readTierFromPrBody } from './pr-tie
  */
 function renderDocumentation(documentation: IssueDocumentation): string {
   if (documentation.kind === 'none') {
-    return ['## Documentation', '', 'None — no normative external source governs this task.'].join('\n')
+    return [carriedSectionHeading('Documentation'), '', 'None — no normative external source governs this task.'].join(
+      '\n'
+    )
   }
   return [
-    '## Documentation',
+    carriedSectionHeading('Documentation'),
     '',
     ...documentation.sources.map((s) => {
       const citation = s.objectiveIds.length > 0 ? ` (${s.objectiveIds.map((id) => `O${id}`).join(', ')})` : ''
@@ -73,12 +76,13 @@ function renderDocumentation(documentation: IssueDocumentation): string {
  */
 function renderPremises(premises: readonly IssuePremise[]): string {
   return [
-    '## Premises',
+    carriedSectionHeading('Premises'),
     '',
     'Checked against the code when this task Issue was cut, and again against the default branch at dispatch — facts, not claims.',
     '',
     ...premises.map((p) => {
-      const prefix = p.afterIssue === null ? '' : `after #${p.afterIssue}: `
+      const prefix =
+        p.afterIssue !== null ? `after #${p.afterIssue}: ` : p.afterTask !== null ? `after task ${p.afterTask}: ` : ''
       return `- ${prefix}\`${p.path}\` contains \`${p.text}\``
     })
   ].join('\n')
@@ -101,15 +105,15 @@ export type RationaleFieldKey =
  * from a file outside this task's boundary.
  */
 const RATIONALE_FIELD_PATTERNS: Record<RationaleFieldKey, string> = {
-  boundary: 'Boundary',
-  dependencyRationale: 'Dependency rationale|Depends[- ]on',
-  trapsToAvoid: 'Traps',
-  suggestedAgentClass: '(?:Suggested\\s+)?agent-class',
-  stopAndEscalate: 'Stop-and-escalate'
+  boundary: rationaleFieldPattern('boundary'),
+  dependencyRationale: rationaleFieldPattern('dependencyRationale'),
+  trapsToAvoid: rationaleFieldPattern('trapsToAvoid'),
+  suggestedAgentClass: rationaleFieldPattern('suggestedAgentClass'),
+  stopAndEscalate: rationaleFieldPattern('stopAndEscalate')
 }
 
 /** The label the Issue write gate reads the docs field by (`checkRationaleNamesDocs`). Not in the table above: the field is carried when present, never required here. */
-const DOCS_TO_KEEP_COHERENT_PATTERN = 'Docs to keep coherent|§7'
+const DOCS_TO_KEEP_COHERENT_PATTERN = rationaleFieldPattern('docsToKeepCoherent')
 
 const RATIONALE_FIELD_NAMES: Record<RationaleFieldKey, string> = {
   boundary: 'Boundary',
@@ -294,6 +298,13 @@ export type BriefFacts = {
    * stands owes no premise.
    */
   premises: IssuePremise[]
+  /**
+   * The text of the brief's check decisions section (`issue-validation.ts`'s
+   * `checkDecisionsText`): the Planner's decisions for the repository's
+   * checks. Absent or `null` when the Issue carries none, and the section is
+   * then omitted.
+   */
+  checkDecisions?: string | null
   /**
    * The resolved gate cutovers (`resolveGateCutovers`, `harness/processes/vinaya-strict/integration/config/compose.ts`).
    * The renderer's missing-fact refusal for a missing `## Objectives`/
@@ -551,10 +562,9 @@ function renderSection3(facts: BriefFacts): string {
 // this repo's own `harness/processes/vinaya-strict/tools/sources` already uses,
 // with no `tests`/`specs` ancestor to name) has no directory form
 // `hasTestPathForConsumer`'s `testDirRe` accepts, but its own `.test.<ext>`
-// path already matches `filePathRe` — a prior version of this fallback
-// named the bare containing directory instead, satisfying neither regex and
-// producing a brief `checkConsumerTests` rejected, reopening the exact class
-// of bug O6 exists to close (round `2` review, BLOCKER).
+// path already matches `filePathRe` — naming the bare containing directory
+// instead would satisfy neither regex and produce a brief
+// `checkConsumerTests` rejects.
 function nearestTestDir(path: string): string {
   const segments = path.split('/')
   let idx = -1
@@ -1097,6 +1107,9 @@ export function renderBrief(facts: BriefFacts, template: string): RenderResult {
       ? [withCli(renderDocumentation(facts.documentation)), '']
       : []),
     ...(facts.premises.length > 0 ? [renderPremises(facts.premises), ''] : []),
+    ...(facts.checkDecisions != null && facts.checkDecisions !== ''
+      ? [withCli([carriedSectionHeading('Check decisions'), '', facts.checkDecisions].join('\n')), '']
+      : []),
     withCli(renderSection2(facts)),
     '',
     withCli(renderSection3(facts)),

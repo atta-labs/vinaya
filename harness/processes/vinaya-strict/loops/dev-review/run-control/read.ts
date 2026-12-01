@@ -25,13 +25,13 @@
  * which stays inside the value for a caller that wants it.
  */
 
-import { defaultControlStoreDeps } from '../../../../../kernel/connectors/checkpoint/control-store/index'
+import { defaultControlStoreDeps } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import type {
   Freshness,
   TaskConfidence,
   TaskEscalationPacket,
   TaskPhaseHistory
-} from '../../../../../kernel/tools/catalog/task-tools'
+} from '@harness/kernel/tools/catalog/task-tools'
 import {
   escalationIdFor,
   noPushResumeCommandFor,
@@ -53,7 +53,7 @@ import {
   type TaskLoopState,
   type TaskStatusRow
 } from './task-status.js'
-import { tasksExecutionRoot } from '../../../../../kernel/run-paths.js'
+import { tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import { widenSurfaceContinuationFor } from './task-run.js'
 import { engineContinuationCommand, readTaskRunner } from './task-run-engine.js'
 import { describeUsageLimitPause } from '../standalone/dev-review-loop/round-assess.js'
@@ -192,11 +192,10 @@ export function whereTheRunIs(row: TaskStatusRow): {
  * schema directly) — they are set here, once, rather than through the
  * generic `Observed<T>` wrapper above, which would double them.
  *
- * `runIdentity`/`inputVersions` come from the durable `EscalationRecord`
- * (code review, round 2, MEDIUM: this was the one read path meant to serve
- * a recipient with no chat history, and it never read the control-store
- * record a prior round added — only `pause-state.json`'s own, narrower
- * fields) — `null` on either when no record exists yet for this pause (a
+ * `runIdentity`/`inputVersions` come from the durable `EscalationRecord`,
+ * because this read path serves a recipient with no chat history and
+ * `pause-state.json`'s own fields are narrower — `null` on either when no
+ * record exists yet for this pause (a
  * `PauseState` written before that adoption, or a best-effort escalation
  * write that itself failed at pause time; the pause itself is still fully
  * reported either way, just without those two extra facts). Read through a
@@ -258,11 +257,12 @@ export function readEscalationPacket(root: string, task: number): TaskEscalation
               issue: pause.task,
               pr: pause.prNumber,
               agent: pause.agent === 'codex' ? 'codex' : 'claude',
-              ...(pause.model ? { model: pause.model } : {})
+              ...(pause.model ? { model: pause.model } : {}),
+              ...(pause.effort ? { effort: pause.effort } : {})
             })
           : pause.prNumber === null
-            ? noPushResumeCommandFor(pause.task, pause.branch, pause.agent, pause.model)
-            : resumeCommandFor(pause.prNumber)
+            ? noPushResumeCommandFor(pause.task, pause.branch, pause.agent, pause.model, undefined, pause.effort)
+            : resumeCommandFor(pause.prNumber, undefined, undefined, pause.effort)
       }`
     ],
     runIdentity: escalation ? { runId: escalation.runId, pid: escalation.pid, host: escalation.host } : null,

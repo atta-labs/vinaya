@@ -24,9 +24,9 @@ import {
   NO_TRUST_ANCHOR_REPO_MESSAGE,
   readLocalOverrideFile,
   type TrustAnchorFetcher
-} from '../../../../kernel/config/loader/config-loader.js'
-import { isSafeRepoRelPath, type KernelConfig } from '../../../../kernel/config/schema/config-schema.js'
-import type { GlobalOnlyKey, ProcessConfigSection } from '../../../../kernel/config/schema/process-config-section.js'
+} from '@harness/kernel/config/loader/config-loader.js'
+import { isSafeRepoRelPath, type KernelConfig } from '@harness/kernel/config/schema/config-schema.js'
+import type { GlobalOnlyKey, ProcessConfigSection } from '@harness/kernel/config/schema/process-config-section.js'
 import {
   outsideRepositoryReason,
   ProseRulesSchema,
@@ -553,7 +553,9 @@ export const VINAYA_CONFIG_FRAGMENT = {
   // a merge-authority decision like `principals`/`reviewPolicy`.
   planning: z
     .object({
-      collisionThreshold: z.number().int().nonnegative().optional()
+      collisionThreshold: z.number().int().nonnegative().optional(),
+      reviewRoundLimit: z.number().int().positive().optional(),
+      reviewAgent: z.enum(['same', 'different']).optional()
     })
     .optional(),
   // The pre-push hook's test-file selector (`lib/test-selector.ts`) chooses
@@ -927,6 +929,24 @@ export function resolveCollisionThreshold(config: VinayaSectionConfig | null): n
   return config?.planning?.collisionThreshold ?? DEFAULT_COLLISION_THRESHOLD
 }
 
+/** How many independent review rounds a plan may spend, across every revision of it, before the Principal decides. */
+export const DEFAULT_REVIEW_ROUND_LIMIT = 2
+
+/** Which agent reviews a plan: the one the Planner runs on, or the other one. */
+export const REVIEW_AGENT_SETTINGS = ['same', 'different'] as const
+export type ReviewAgentSetting = (typeof REVIEW_AGENT_SETTINGS)[number]
+export const DEFAULT_REVIEW_AGENT: ReviewAgentSetting = 'same'
+
+/** The resolved `planning.reviewRoundLimit`: the declared value when set, else `DEFAULT_REVIEW_ROUND_LIMIT`. */
+export function resolveReviewRoundLimit(config: VinayaSectionConfig | null): number {
+  return config?.planning?.reviewRoundLimit ?? DEFAULT_REVIEW_ROUND_LIMIT
+}
+
+/** The resolved `planning.reviewAgent`: the declared value when set, else `DEFAULT_REVIEW_AGENT`. */
+export function resolveReviewAgent(config: VinayaSectionConfig | null): ReviewAgentSetting {
+  return config?.planning?.reviewAgent ?? DEFAULT_REVIEW_AGENT
+}
+
 /**
  * ⚠️ **Read this before changing anything about how `principals` is
  * resolved.** Three consecutive attempts at this got it wrong, each fixing
@@ -1002,8 +1022,8 @@ export type PrincipalsUnresolvedKind = 'not-configured' | 'read-failed'
 export class PrincipalsUnresolvedError extends Error {
   readonly kind: PrincipalsUnresolvedKind
 
-  constructor(kind: PrincipalsUnresolvedKind, message: string) {
-    super(message)
+  constructor(kind: PrincipalsUnresolvedKind, message: string, options?: { cause?: unknown }) {
+    super(message, options)
     this.name = 'PrincipalsUnresolvedError'
     this.kind = kind
   }
@@ -1053,7 +1073,9 @@ export function createTrustedPrincipalsResolver(reads: TrustedPrincipalsReads) {
       if (isMissingFileError(err)) throw principalsNotConfigured('the default branch has no vinaya.config.json')
       throw new PrincipalsUnresolvedError(
         'read-failed',
-        `could not read "principals" from vinaya.config.json on the default branch: ${fetchFailureReason(err)}`
+        `could not read "principals" from vinaya.config.json on the default branch: ${fetchFailureReason(err)}`,
+        // The original error rides as the cause so the driver's classifier can tell a connection failure from it.
+        { cause: err }
       )
     }
     const unusable = { why: '' }

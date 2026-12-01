@@ -4,11 +4,13 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'bun:test'
-import { logQuiet } from '../../../../kernel/adapters/agents/agent-line.js'
-import { appendRoleLine } from '../../../../kernel/log/client/loop-log.js'
+import { logQuiet } from '@harness/kernel/adapters/agents/agent-line.js'
+import { appendRoleLine } from '@harness/kernel/log/client/loop-log.js'
 import { quietLogWriter } from '../../../../../apps/cli/src/commands/task-status.js'
 import {
   applyQuiet,
+  attachedRunNotice,
+  effortForFlags,
   parseFlags,
   parseWidenSurface,
   pauseResumeCommand
@@ -220,7 +222,7 @@ describe('vinaya task run --issue — argv parsing (task-run-v1 task 15, O1)', (
 // `dev-review-loop --resume <pr>`; the one pause with no pull request yet — the
 // pre-first-push escalation, `prNumber` `0` or `-1` — continues with a fresh
 // `vinaya task run` in whichever address form its own branch takes, never a
-// broken `--resume 0`/`--resume -1`. Round 2 review: the form is the SAME
+// broken `--resume 0`/`--resume -1`. The form comes from the SAME
 // `noPushResumeArgv` builder the pause comment uses, so a tranche task (whose
 // `--issue <n>` form the brief-assembler refuses) gets the working
 // `task run <tranche> <n>`, not a hardcoded `--issue <n>`.
@@ -367,5 +369,74 @@ describe('vinaya task run --widen-surface — argv parsing', () => {
     const r = runCli(['task', 'run', 'task-run-v1', '2', '--agent', 'claude', '--widen-surface', 'a/b'])
     expect(r.status).toBe(2)
     expect(r.stderr).toContain('--widen-surface requires --reason <text>')
+  })
+})
+
+describe('vinaya task run --effort — argv parsing', () => {
+  it.each(['low', 'medium', 'high', 'xhigh'])('accepts --effort %s on the standalone runner', (level) => {
+    expect(effortForFlags(parseFlags(['--effort', level]))).toEqual({ effort: level })
+  })
+
+  it('names no effort when the flag is absent, so a fresh run takes the default and a resume keeps the held one', () => {
+    expect(effortForFlags(parseFlags([]))).toEqual({})
+  })
+
+  it.each(['max', 'minimal', 'MEDIUM', ''])('refuses --effort %p with the one message', (level) => {
+    expect(effortForFlags(parseFlags(['--effort', level]))).toEqual({
+      error: '--effort takes one of low, medium, high, xhigh.'
+    })
+  })
+
+  it('refuses a bare --effort with no value', () => {
+    expect(effortForFlags(parseFlags(['--effort']))).toEqual({
+      error: '--effort takes one of low, medium, high, xhigh.'
+    })
+  })
+
+  it('takes the same levels for an Engine run, which has no runner-specific refusal', () => {
+    expect(effortForFlags(parseFlags(['--effort', 'high']))).toEqual({ effort: 'high' })
+    expect(effortForFlags(parseFlags([]))).toEqual({})
+  })
+
+  it('is a known flag, never refused as unrecognized', () => {
+    expect(parseFlags(['--effort', 'high']).unknown).toEqual([])
+  })
+
+  it('exits 2 on --effort max before anything launches', () => {
+    const r = runCli(['task', 'run', 'task-run-v1', '2', '--agent', 'claude', '--effort', 'max'])
+    expect(r.status).toBe(2)
+    expect(r.stderr).toContain('--effort takes one of low, medium, high, xhigh.')
+  })
+
+  it('exits 2 on --effort max with --runner atta-engine, with the same message as the standalone runner', () => {
+    const r = runCli([
+      'task',
+      'run',
+      'task-run-v1',
+      '2',
+      '--agent',
+      'claude',
+      '--runner',
+      'atta-engine',
+      '--effort',
+      'max'
+    ])
+    expect(r.status).toBe(2)
+    expect(r.stderr).toContain('--effort takes one of low, medium, high, xhigh.')
+  })
+
+  it('carries --effort onto the printed resume and background commands', () => {
+    expect(
+      pauseResumeCommand({ prNumber: 501, task: 785, branch: 'task/issue-785' }, { agent: 'claude', effort: 'high' })
+    ).toBe('vinaya-dev-review-loop --resume 501 --agent claude --effort high')
+    expect(
+      pauseResumeCommand(
+        { prNumber: 0, task: 512, branch: 'task/task-run-v1/3' },
+        { agent: 'codex', model: 'gpt-5.6-terra', effort: 'xhigh' }
+      )
+    ).toBe('vinaya task run task-run-v1 3 --agent codex --model gpt-5.6-terra --effort xhigh --runner standalone')
+    expect(attachedRunNotice({ issue: 9, agent: 'claude', effort: 'low' }, true)).toContain(
+      '--agent claude --effort low --background'
+    )
   })
 })

@@ -8,7 +8,7 @@
  * `1` and each known-bad variant `0`; the trial entry records an agent part
  * on a fake process run; and the held-out path refuses without its approval.
  */
-import { fixtureDir } from '../../../../kernel/conformance/unit/test-temp-fixture'
+import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {
@@ -26,6 +26,7 @@ import { join, relative } from 'node:path'
 import {
   gradeTrial,
   type GradingSpec,
+  HIDDEN_TEST_REPORT_FILE,
   HIDDEN_TEST_STDERR_FILE,
   HIDDEN_TEST_STDOUT_FILE,
   measureChange,
@@ -72,7 +73,7 @@ import {
 } from '../../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
 import { ENGINE_DEV_TOOLS_SERVER } from '../engine-role-step'
 import { HARBOR_TRIAL_BACKENDS, type HarborCaseFile, harborTrialCommand, runHarborTrial } from '../harbor-trial'
-import type { NeutralCase } from '../../../../kernel/evals/neutral-case'
+import type { NeutralCase } from '@harness/kernel/evals/neutral-case'
 import {
   type ContainerTrialRecord,
   GRADING_CODEX_PACKAGE,
@@ -81,10 +82,10 @@ import {
   type VinayaProcessSteps
 } from '../step-one'
 import { renderCase, VINAYA_RENDERER_VERSION } from '../vinaya-renderer'
-import { stripVinayaEnv } from '../../../../kernel/conformance/unit/process-fixture'
+import { stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import { DERIVED_FILE_DIGESTS, HELD_OUT_IDS } from './generic-suites'
-import { DEV_TOOLS_MCP_SERVER_NAME } from '../../../../kernel/tools/dev-tools-names'
-import type { DevToolContext } from '../../../../kernel/tools/dev-tools-server'
+import { DEV_TOOLS_MCP_SERVER_NAME } from '@harness/kernel/tools/dev-tools-names'
+import type { DevToolContext } from '@harness/kernel/tools/dev-tools-server'
 import { developmentCases } from './generic-suites'
 import { KNOWN_BAD_VARIANTS, referenceRecord } from './vinaya-trial-records'
 
@@ -375,6 +376,61 @@ describe('the converter', () => {
     // The verifier script joins the grading script's standard error to the standard output Harbor keeps.
     expect(TEST_SCRIPT).toContain('--out /logs/verifier 2>&1')
   }, 120_000)
+
+  it('keeps each hidden-test runner report, with a failed test and its assertion message, in the verifier log directory', async () => {
+    const tree = tempDir('harbor-verifier-report-tree-')
+    writeFileSync(join(tree, 'package.json'), '{"name":"verifier-report-fixture","private":true}\n')
+    const tests = tempDir('harbor-verifier-report-tests-')
+    mkdirSync(join(tests, 'hidden'), { recursive: true })
+    writeFileSync(
+      join(tests, 'hidden', 'fails.test.ts'),
+      [
+        "import { expect, it } from 'bun:test'",
+        "it('fails on its marker assertion', () => {",
+        "  expect('hidden-assertion-marker').toBe('something else')",
+        '})',
+        ''
+      ].join('\n')
+    )
+    writeFileSync(
+      join(tests, 'hidden', 'passes.test.ts'),
+      ["import { expect, it } from 'bun:test'", "it('passes plainly', () => {", '  expect(1).toBe(1)', '})', ''].join(
+        '\n'
+      )
+    )
+    run('git', ['init', '--quiet'], { cwd: tree })
+    run('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '--allow-empty', '-m', 'base'], {
+      cwd: tree
+    })
+    const answer = folders().find((f) => f.caseFile.case.kind === 'answer') as ReturnType<typeof folders>[number]
+    const spec: GradingSpec = {
+      schemaVersion: 1,
+      suite: answer.suite,
+      case: answer.caseFile.case,
+      testFiles: ['fails.test.ts', 'passes.test.ts']
+    }
+    const verifier = tempDir('harbor-verifier-report-logs-')
+    const printed: string[] = []
+    const kept = await runHiddenTests(
+      tree,
+      tests,
+      spec,
+      120_000,
+      runnerOutputLog(verifier, (text) => printed.push(text))
+    )
+    const report = readFileSync(join(verifier, HIDDEN_TEST_REPORT_FILE), 'utf8')
+    const [failed, passed] = report.split('== passes.test.ts\n') as [string, string]
+    expect(failed.startsWith('== fails.test.ts\n')).toBe(true)
+    expect(failed).toContain('fails on its marker assertion')
+    expect(failed).toContain('hidden-assertion-marker')
+    expect(passed).toContain('passes plainly')
+    expect(passed).not.toContain('hidden-assertion-marker')
+    // The report stays in its file; only the two runner output streams are printed.
+    expect(printed.join('')).not.toContain('<testsuites')
+    // The results are the same as a run that keeps no output.
+    const plain = await runHiddenTests(tree, tests, spec, 120_000)
+    expect(kept.results).toEqual(plain.results)
+  }, 240_000)
 
   it('converts Codex tasks with only the subscription hosts, installing and checking both pinned CLIs', async () => {
     const out = tempDir('harbor-tasks-codex-')

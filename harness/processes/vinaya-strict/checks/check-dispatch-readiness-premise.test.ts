@@ -9,7 +9,7 @@ import { firstPushArchivalReadiness } from './bin/check-first-push-dispatch'
 import { priorTrancheArchivalFindings } from './bin/check-dispatch-readiness'
 import { resolveSiblingConflictFacts } from './sibling-conflict-facts'
 import { reassertPremiseFile } from '../tools/premise-reassert-logic'
-import { containedAbs } from '../../../kernel/gates/ops'
+import { containedAbs } from '@harness/kernel/gates/ops'
 
 /**
  * Bin-level regression for the `PREMISE_FILE` wiring (task 10, #59). The
@@ -39,7 +39,7 @@ async function run(env: Record<string, string>, args: string[] = []): Promise<{ 
 }
 
 /**
- * `runIssueMode` (task-run-v1 21, #541, O2, round 2 review MAJOR): a
+ * `runIssueMode`: a
  * `task/issue-<n>` branch resolves `checkDispatchReadiness` straight off the
  * Issue itself — no topology row, no Milestone. A fake `gh` on `PATH`
  * answers `gh issue view <n> --json number,state,body,labels`; no other
@@ -58,7 +58,7 @@ function writeFakeGh(dir: string, issueJson: Record<string, unknown> | null): vo
     p,
     `#!/bin/sh
 if [ "$1" = "issue" ] && [ "$2" = "view" ]; then
-${body === null ? '  exit 1' : `  printf '%s' '${body.replace(/'/g, "'\\''")}'\n  exit 0`}
+${body === null ? "  echo 'GraphQL: Could not resolve to an issue or pull request with the number of 1. (repository.issue)' >&2\n  exit 1" : `  printf '%s' '${body.replace(/'/g, "'\\''")}'\n  exit 0`}
 fi
 if [ "$1" = "api" ]; then
   case "$2" in

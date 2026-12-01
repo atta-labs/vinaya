@@ -155,6 +155,11 @@
     "owner": "@attalabs/harness"
   },
   {
+    "file": "harness/kernel/connectors/git/git-dirs.ts",
+    "reason": "Kernel code that still names a role or the process; counted by the ratchet until its wording is generic.",
+    "owner": "@attalabs/harness"
+  },
+  {
     "file": "harness/kernel/effects/effects.ts",
     "reason": "Kernel code that still names a role or the process; counted by the ratchet until its wording is generic.",
     "owner": "@attalabs/harness"
@@ -230,6 +235,11 @@
     "owner": "@attalabs/harness"
   },
   {
+    "file": "harness/kernel/isolation/confinement.ts",
+    "reason": "Kernel code that still names a role or the process; counted by the ratchet until its wording is generic.",
+    "owner": "@attalabs/harness"
+  },
+  {
     "file": "harness/kernel/isolation/isolation-probe.ts",
     "reason": "Kernel code that still names a role or the process; counted by the ratchet until its wording is generic.",
     "owner": "@attalabs/harness"
@@ -256,11 +266,6 @@
   },
   {
     "file": "harness/kernel/log/client/loop-log.ts",
-    "reason": "Kernel code that still names a role or the process; counted by the ratchet until its wording is generic.",
-    "owner": "@attalabs/harness"
-  },
-  {
-    "file": "harness/kernel/log/client/narration.ts",
     "reason": "Kernel code that still names a role or the process; counted by the ratchet until its wording is generic.",
     "owner": "@attalabs/harness"
   },

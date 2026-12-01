@@ -34,7 +34,7 @@ import {
   VINAYA_HOME
 } from '../harbor-tasks'
 import { type HarborCaseFile, runHarborTrial } from '../harbor-trial'
-import type { NeutralCase } from '../../../../kernel/evals/neutral-case'
+import type { NeutralCase } from '@harness/kernel/evals/neutral-case'
 import {
   CLAUDE_HARNESS_INTERNAL_TOOLS,
   layerGTrace,
@@ -43,10 +43,10 @@ import {
   type VinayaProcessSteps
 } from '../step-one'
 import { renderCase, type VinayaTrialRecord } from '../vinaya-renderer'
-import { claudeDevToolName } from '../../../../kernel/tools/dev-tools-registration'
-import type { DevToolContext } from '../../../../kernel/tools/dev-tools-server'
-import { DEV_TOOL_NAMES } from '../../../../kernel/tools/tool-catalog'
-import { stripVinayaEnv } from '../../../../kernel/conformance/unit/process-fixture'
+import { claudeDevToolName } from '@harness/kernel/tools/dev-tools-registration'
+import type { DevToolContext } from '@harness/kernel/tools/dev-tools-server'
+import { DEV_TOOL_NAMES } from '@harness/kernel/tools/tool-catalog'
+import { stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import {
   loadCaseFile as loadDeveloperCaseFile,
   runTests
@@ -483,10 +483,11 @@ describe('the Vinaya CLI installed at image build', () => {
     expect(install).toContain(`(cd ${VINAYA_HOME} && ${CHANGE_CASE_INSTALL})`)
     expect(install).toContain(`> ${ARCHIVE_DIGEST_PATH}`)
     expect(VINAYA_HOME).toBe('/opt/vinaya')
-    const probe = dockerfile.split('\n').find((line) => line.includes('checkLinuxCodexSandboxTools')) as string
+    const probe = dockerfile.split('\n').find((line) => line.includes('checkLinuxSandboxTools')) as string
     expect(probe).toContain(`RUN cd ${VINAYA_HOME} && bun -e `)
+    expect(probe).toContain('import { checkLinuxSandboxTools } from "./harness/kernel/isolation/confinement.ts"')
     expect(probe).toContain('from "./harness/kernel/isolation/worker-boundary.ts"')
-    expect(probe).toContain('const tools = checkLinuxCodexSandboxTools()')
+    expect(probe).toContain('const tools = checkLinuxSandboxTools(LINUX_CODEX_SANDBOX_TOOLS)')
     expect(probe).toContain('if (!tools.available) throw new Error(')
     expect(dockerfile.indexOf(probe)).toBeGreaterThan(dockerfile.indexOf(install))
   })

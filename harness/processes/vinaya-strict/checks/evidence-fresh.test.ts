@@ -2,14 +2,14 @@ import { execFileSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { anchoredRegion } from '../../../kernel/gates/checks/anchored-region'
+import { anchoredRegion } from '@harness/kernel/gates/checks/anchored-region'
 import { describe, expect, it } from 'bun:test'
 import { REGION_PREFIXES } from '../tools/legacy-markers'
 import { programForBin } from '../tools/programs'
 import { EVIDENCE_PLACEHOLDER_TEXT, compareEvidenceBlock } from './evidence-fresh-logic'
-import { type ResolvedRegion, ScanContext, resolveAnchoredRegion } from '../../../kernel/gates/checks/scan-context'
+import { type ResolvedRegion, ScanContext, resolveAnchoredRegion } from '@harness/kernel/gates/checks/scan-context'
 import { type GroupCCommandResult, renderGroupC } from '../tools/pr-report/bin/pr-report'
-import { EVIDENCE_SUMMARY_PREFIX, summariseNumstat } from '../../../kernel/connectors/git/numstat'
+import { EVIDENCE_SUMMARY_PREFIX, summariseNumstat } from '@harness/kernel/connectors/git/numstat'
 
 const HEAD = 'a'.repeat(40)
 const NUMSTAT = '2\t1\tharness/processes/vinaya-strict/tools/pr-report/bin/pr-report.ts\n1\t0\tapps/cli/src/index.ts'
@@ -199,7 +199,7 @@ describe('compareEvidenceBlock — the untouched placeholder (O1)', () => {
     expect(result.status).toBe('fail')
   })
 
-  // Security review, HIGH: a real, already-posted block hand-edited back to
+  // A real, already-posted block hand-edited back to
   // the exact placeholder text must never re-exempt itself from the
   // fabrication check just by reverting to that literal string — the
   // exemption is for a genuinely fresh head, not a re-writable escape hatch.

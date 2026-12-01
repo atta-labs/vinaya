@@ -22,6 +22,9 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { classifyDocumentationSource, parseIssueDocumentation } from '@attalabs/harness/issue-documentation'
+import { documentationSourceId } from '@harness/kernel/tools/fetch-documentation'
+import { normalizeSourceIdentity } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/turn-result'
 import { readGeneratedArtifactSources } from '../generated-artifacts'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -32,7 +35,8 @@ import {
   isForgeReadOversize,
   readIssueBody,
   readIssueComments
-} from '../../../../../kernel/adapters/code-host/github/forge-read'
+} from '@harness/kernel/adapters/code-host/github/forge-read'
+import { resolveAliasedPath } from '@harness/kernel/imports/alias-table.js'
 import { checkQuotedCommandsExist } from '../named-commands'
 import { checkConditionWordsNeedPremise, checkProsePathsExist } from '../prose-facts'
 import {
@@ -66,6 +70,7 @@ import {
   checkNewLoopFilesCoverInvariantMap,
   checkDocumentationReadable,
   checkDocumentationPathsExist,
+  type IssueSectionResult,
   isNonPublicHost,
   type DocumentationProbe,
   type PinnedFileImporters,
@@ -82,11 +87,14 @@ import {
   frozenSectionsChanged,
   isTaskIssueBodyShaped,
   isTaskIssueLabelSet,
+  objectivesEditCommentRefusal,
   parseIssueSurface,
   type ProjectPath,
   type TaskFileFacts,
   type TaskSurfaceFacts
 } from '../issue-validation'
+import { checkKnownIssueSections } from '../issue-sections'
+import { checkTestPlanProof } from '../test-plan-proof'
 import {
   checkAutonomyClause,
   checkClosesNPresence as checkBriefClosesN,
@@ -112,6 +120,7 @@ import type { GateCutovers } from '../gate-cutovers'
 import { checkMilestoneShape } from '../milestone-validation'
 import {
   DEFERRED_FINDINGS_MARKER,
+  DOCUMENTATION_EDIT_MARKER,
   OBJECTIVES_VERSION_MARKER,
   PRINCIPAL_RULING_MARKER,
   markerSpellings
@@ -132,7 +141,7 @@ import { CHANGESET_RELEASE_BRANCH, isChangesetsReleasePr } from '../../review-ga
 import { classifyProseFile, DEFAULT_SPEC_PATHS, normalizeSpecPath } from '../../reader-resolvable-prose'
 import type { DispatchBlockerClass } from '../../dispatch-gate'
 import { DOC_OWNERS_PATH } from '../../doc-owners'
-import { globToRegex } from '../../../../../kernel/gates/glob-to-regex'
+import { globToRegex } from '@harness/kernel/gates/glob-to-regex'
 import {
   assembleAndRenderBrief,
   assembleAndRenderBriefForIssue,
@@ -151,17 +160,17 @@ import {
   resolveMilestoneAttachTarget
 } from './fetch-milestone'
 import { parseRationaleDeps } from './parse-rationale-deps'
-import { COMMANDS } from '../../../integration/commands.js'
-import { CONFIG_REFERENCE } from '../../../integration/config-reference.js'
-import { CORE_CHECK_RING, coreCheckRegistry } from '../../../checks/registry'
-import { resolveChecks } from '../../../../../kernel/gates/checks/resolver'
-import { defaultParallelism, runChecks } from '../../../../../kernel/gates/checks/runner'
+import { COMMANDS } from '@harness/workflow/integration/commands.js'
+import { CONFIG_REFERENCE } from '@harness/workflow/integration/config-reference.js'
+import { CORE_CHECK_RING, coreCheckRegistry } from '@harness/workflow/checks/registry'
+import { resolveChecks } from '@harness/kernel/gates/checks/resolver'
+import { defaultParallelism, runChecks } from '@harness/kernel/gates/checks/runner'
 import {
   CHECK_SCHEMA_VERSION,
   type CheckError,
   type CheckSpec,
   emitCheckError
-} from '../../../../../kernel/gates/checks/contract'
+} from '@harness/kernel/gates/checks/contract'
 import {
   type BriefBuiltin,
   type BriefSection,
@@ -174,10 +183,11 @@ import {
   resolveGateCutovers,
   resolveReleaseActor,
   resolveTrustedPrincipals
-} from '../../../integration/config/compose'
-import { printJson } from '../../../../../kernel/effects/envelope'
-import type { EffectIdentity, EffectReconcileResult } from '../../../../../kernel/effects/effects.js'
-import { sha256Hex } from '../../../../../kernel/effects/effects.js'
+} from '@harness/workflow/integration/config/compose'
+import { printJson } from '@harness/kernel/effects/envelope'
+import { writeForgeRefused, writeForgeValidated, writeForgeWritten } from '@harness/kernel/log/outside-log.js'
+import type { EffectIdentity, EffectReconcileResult } from '@harness/kernel/effects/effects.js'
+import { sha256Hex } from '@harness/kernel/effects/effects.js'
 
 // ---------------------------------------------------------------------------
 // Arg errors — a malformed `--body-file` is a refusal in the CheckError shape,
@@ -206,6 +216,33 @@ export type BodyResult = {
  * string, not two independent reads of the same path (empty for a stream on
  * the second read). Returns null when no body flag is present.
  */
+/**
+ * A run delivers one source per Documentation line, under the id
+ * `prepareSources` gives it, and accepts a completed result only when each
+ * cited source equals a delivered id after `normalizeSourceIdentity`. A line
+ * whose source text, so normalized, differs from the normalized id the run
+ * would deliver for it (two paths, a path and a symbol) can never be cited,
+ * so it is refused here with the run's own functions. Passes the `None`
+ * sentinel, a section that does not parse, and a source no run can locate
+ * (reported elsewhere).
+ */
+export function checkDocumentationSourcesDeliverable(body: string): IssueSectionResult {
+  const documentation = parseIssueDocumentation(body)
+  if (!documentation.ok || documentation.value.kind === 'none') return { status: 'pass', errors: [] }
+  const errors: string[] = []
+  for (const { source } of documentation.value.sources) {
+    const locator = classifyDocumentationSource(source)
+    if (locator.kind === 'unresolvable') continue
+    const deliveredId = locator.kind === 'repository' ? locator.path : documentationSourceId(source)
+    if (normalizeSourceIdentity(source) !== normalizeSourceIdentity(deliveredId)) {
+      errors.push(
+        `issue-validation Documentation/one-source: "${source}" is not one source — a run delivers \`${deliveredId}\` for it, and the Developer must cite the source text exactly, so the two can never match. Give each source its own line, and put a symbol name after the dash.`
+      )
+    }
+  }
+  return { status: errors.length > 0 ? 'fail' : 'pass', errors }
+}
+
 export function locateBody(args: string[]): BodyResult | null {
   for (let i = 0; i < args.length; i++) {
     const a = args[i] as string
@@ -332,8 +369,61 @@ export function captureRefusalSync<T>(fn: () => T): { ok: true; value: T } | { o
   }
 }
 
-/** Emits every finding as a JSON line on stderr, then exits 1. Nothing reached the forge. Inside a `captureRefusal` scope it throws the findings instead. */
+/**
+ * The write the gate is working on, as the Log names it: the action and its target, set when a write is checked and
+ * read by the refusal or the write that follows. Only the action, its target and the refusal reason are ever
+ * recorded — never the body of a write.
+ */
+type WriteInView = { action: string; target: string }
+let writeInView: WriteInView | null = null
+const UNKNOWN_WRITE_TARGET = 'unknown'
+
+/** Runs one Log write for the gate; a Log that cannot be written never changes what the gate decides. */
+function recordForge(write: () => void): void {
+  try {
+    write()
+  } catch {
+    // Observation only: the Log never controls a forge write.
+  }
+}
+
+/** Records a refusal as `log.forge.refused`: the write in view (or the gate's own action) and why, as the names of the checks that refused. */
+function recordForgeRefusal(errors: CheckError[]): void {
+  const view = writeInView
+  writeInView = null
+  const why = [...new Set(errors.map((e) => e.check))].join(',') || 'refused'
+  recordForge(() =>
+    writeForgeRefused({
+      action: view?.action ?? 'forge-write',
+      target: view?.target ?? UNKNOWN_WRITE_TARGET,
+      why
+    })
+  )
+}
+
+/** The action a gh write is recorded under: its command and subcommand, such as `issue edit`. */
+export function ghWriteAction(ghCmd: string[]): string {
+  return ghCmd.slice(0, 2).join(' ')
+}
+
+/**
+ * Records a forge write that was made, as `log.forge.written`. The action and target the gate named when it checked
+ * the write win; a write that was never checked here (a caller that went straight to the forge) names its own.
+ */
+export function recordForgeWritten(own: { action: string; target: string }): void {
+  const view = writeInView
+  writeInView = null
+  recordForge(() =>
+    writeForgeWritten({
+      action: view?.action ?? own.action,
+      target: view !== null && view.target !== UNKNOWN_WRITE_TARGET ? view.target : own.target
+    })
+  )
+}
+
+/** Emits every finding as a JSON line on stderr, then exits 1. Nothing reached the forge. Inside a `captureRefusal` scope it throws the findings instead. Either way the refusal is recorded as `log.forge.refused`. */
 export function refuse(errors: CheckError[]): never {
+  recordForgeRefusal(errors)
   if (refusalScope.getStore()) throw new RefusalCaptured(errors)
   for (const e of errors) emitCheckError(e)
   process.exit(1)
@@ -685,6 +775,20 @@ function customRecovery(section: CustomSection, retryCommand: string): string {
  * `CheckError`; an empty array means the write may proceed.
  */
 export function validateForgeWrite(input: ForgeValidationInput): CheckError[] {
+  // A write left in view by an earlier check never carries into this one.
+  writeInView = null
+  const errors = checkForgeWrite(input)
+  // The write now in view: its command and its branch when it has one (a pull request); a title is free text and is never recorded. The body
+  // is never named. A write that passes is recorded as validated; one that does not is recorded when it is refused.
+  writeInView = { action: input.retryCommand, target: input.branch || UNKNOWN_WRITE_TARGET }
+  if (errors.length === 0) {
+    const view = writeInView
+    recordForge(() => writeForgeValidated(view))
+  }
+  return errors
+}
+
+function checkForgeWrite(input: ForgeValidationInput): CheckError[] {
   const errors: CheckError[] = []
   // Resolved once per write from the working-tree config (an absent
   // `gateCutovers` key → no cutover → the `objectives`/`briefSections`
@@ -837,7 +941,7 @@ export async function runBodyChecks(
  * able to exit underneath it (`pr-report-engine.ts`'s
  * `bodyCheckRefusalMessage`, called from the developer-review loop's own
  * long-lived driver, where `refuse()`'s `process.exit(1)` would kill the
- * whole driver instead of just this one write, round 3 review MAJOR/HIGH).
+ * whole driver instead of just this one write).
  */
 export async function collectBodyCheckErrors(
   body: string,
@@ -1343,14 +1447,25 @@ function normalizeRelative(path: string): string {
  * a path in this tree; `packageImporters` resolves a workspace package's name
  * by shared binding instead.
  */
-function resolvedSpecifiers(importerFile: string, line: string): string[] {
+function resolvedSpecifiers(importerFile: string, line: string, root: string): string[] {
   const dir = importerFile.includes('/') ? importerFile.slice(0, importerFile.lastIndexOf('/')) : ''
   const out: string[] = []
-  for (const m of line.matchAll(/['"](\.[^'"]*)['"]/g)) {
-    const spec = stripImportableExtension(m[1] as string)
-    out.push(normalizeRelative(`${dir}/${spec}`))
+  for (const m of line.matchAll(/['"]([^'"]*)['"]/g)) {
+    const resolved = resolveSpecifierPath(dir, m[1] as string, root)
+    if (resolved !== null) out.push(resolved)
   }
   return out
+}
+
+/**
+ * The repository path (extension dropped) a relative or aliased specifier names from a file in `dir`; `null` for
+ * anything else, a package name included. An alias resolves through the repository's own alias table, which is empty
+ * in a repository that declares none.
+ */
+function resolveSpecifierPath(dir: string, specifier: string, root: string): string | null {
+  if (specifier.startsWith('.')) return normalizeRelative(`${dir}/${stripImportableExtension(specifier)}`)
+  const aliased = resolveAliasedPath(root, specifier)
+  return aliased === null ? null : normalizeRelative(stripImportableExtension(aliased))
 }
 
 /** A workspace package's import specifier (`@scope/pkg`, `@scope/pkg/log`) and the tracked index file it resolves to. */
@@ -1423,15 +1538,21 @@ function ownExports(text: string): Set<string> {
  * `export { … } from './<module>'` (an alias matches by its alias) and, for
  * `export * from './<module>'`, the module's own exports.
  */
-function reexportedBindings(indexFile: string, indexText: string, target: string, pinnedText: string): Set<string> {
+function reexportedBindings(
+  indexFile: string,
+  indexText: string,
+  target: string,
+  pinnedText: string,
+  root: string
+): Set<string> {
   const dir = indexFile.includes('/') ? indexFile.slice(0, indexFile.lastIndexOf('/')) : ''
-  const resolve = (spec: string) => normalizeRelative(`${dir}/${stripImportableExtension(spec)}`)
+  const resolve = (spec: string) => resolveSpecifierPath(dir, spec, root)
   const names = new Set<string>()
-  for (const m of indexText.matchAll(/export\s+(?:type\s+)?\{([^}]*)\}\s*from\s*['"](\.[^'"]*)['"]/g)) {
+  for (const m of indexText.matchAll(/export\s+(?:type\s+)?\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]/g)) {
     if (resolve(m[2] as string) !== target) continue
     for (const b of bindingList(m[1] as string)) names.add(b.alias)
   }
-  for (const m of indexText.matchAll(/export\s+(?:type\s+)?\*\s*from\s*['"](\.[^'"]*)['"]/g)) {
+  for (const m of indexText.matchAll(/export\s+(?:type\s+)?\*\s*from\s*['"]([^'"]+)['"]/g)) {
     if (resolve(m[1] as string) !== target) continue
     for (const name of ownExports(pinnedText)) names.add(name)
   }
@@ -1461,7 +1582,9 @@ function packageImporters(root: string, pinned: string, target: string): string[
     }
     // A subpath whose export target is the pinned module itself exposes its own exports.
     const bindings =
-      entry.index === pinned ? ownExports(pinnedText) : reexportedBindings(entry.index, indexText, target, pinnedText)
+      entry.index === pinned
+        ? ownExports(pinnedText)
+        : reexportedBindings(entry.index, indexText, target, pinnedText, root)
     if (bindings.size === 0) continue
     const quoted = escapeForExtendedRegex(entry.specifier)
     const candidates = git(['-C', root, 'grep', '-lE', `['"]${quoted}['"]`, '--', ...IMPORT_SEARCH_PATHSPEC])
@@ -1569,7 +1692,7 @@ export function readPinnedFileImporters(body: string, root: string = repoRoot())
       const lineStart = hit.indexOf(':', cut + 1)
       const text = lineStart === -1 ? '' : hit.slice(lineStart + 1)
       const target = file.slice(0, -extension.length)
-      if (resolvedSpecifiers(importer, text).includes(target)) importers.add(importer)
+      if (resolvedSpecifiers(importer, text, root).includes(target)) importers.add(importer)
     }
     for (const importer of packageImporters(root, file, file.slice(0, -extension.length))) importers.add(importer)
     for (const reader of pathStringReaders(root, file)) importers.add(reader)
@@ -1741,6 +1864,8 @@ export function readCheckoutFile(path: string, root: string = repoRoot()): strin
 const CHECK_ISSUE_CONTENT = 'issue-content'
 
 const ISSUE_CONTENT_RECOVERY = {
+  knownIssueSections:
+    'Delete the section named above from the Issue body, or rename it to a known section — content the Developer needs belongs in a rationale field, or in an in-repository source listed under `## Documentation`. Then re-run `{cmd}`.',
   generatedArtifacts:
     'Add the named directory glob to `in:` and regenerate the named file with `vinaya upgrade`, then re-run `{cmd}`.',
   blastRadius:
@@ -1791,8 +1916,12 @@ const ISSUE_CONTENT_RECOVERY = {
     "Add the named directory globs to `## Surface`'s `in:` list so the loop invariant map's fixture and spec can map the new file, or pin an existing loop file instead. Then re-run `{cmd}`.",
   testPlanDeveloperRunnable:
     'Rewrite the named `## Test plan` line as a command the Developer runs inside its sandbox — a test file of its own or a `vinaya-check` command that proves the same outcome — or move the step to a `**[principal]**` item when only the Principal can perform it. Then re-run `{cmd}`.',
+  testPlanProof:
+    "Make the `## Test plan` and the `## Objectives` name each other: end each fenced line with its observable and then the ids it proves, `bun test <test file> → 0 fail (O1, O2)`; put each `**[principal]**` or `**[live]**` item's ids in one code span, `(O1)` in backticks; and give every objective at least one line or item. Replace the `unit-tests-only` sentinel with fenced lines naming the test files. Then re-run `{cmd}`.",
   documentationPathsExist:
     'Correct the named `## Documentation` path to a file the repository contains, or drop the source if it does not exist yet. Then re-run `{cmd}`.',
+  documentationSourcesDeliverable:
+    'Give each `## Documentation` source its own line, with one code-spanned path or one URL before the dash, and move a symbol name after the dash. Then re-run `{cmd}`.',
   documentationReadable:
     'Put the knowledge the unreadable URL carries into an in-repository spec and cite the spec in `## Documentation` instead of the URL. Then re-run `{cmd}`.',
   issuePremises:
@@ -1917,6 +2046,7 @@ export function validateIssueContent(input: IssueContentInput): CheckError[] {
       'projectsRegistered'
     ],
     [checkNoBriefContent(input.body).errors, 'noBriefContent'],
+    [checkKnownIssueSections(input.body).errors, 'knownIssueSections'],
     [checkRationaleNamesDocs(input.body).errors, 'rationaleNamesDocs'],
     [checkSurfaceGlobsResolve(input.body, input.resolvesToFile).errors, 'surfaceGlobsResolve'],
     [checkPartsCiteDefinedObjectives(input.body).errors, 'partsCiteObjectives'],
@@ -1950,7 +2080,9 @@ export function validateIssueContent(input: IssueContentInput): CheckError[] {
     [checkNewTestFilesCoverShards(input.body, input.trackedFiles ?? []).errors, 'newTestFilesCoverShards'],
     [checkNewLoopFilesCoverInvariantMap(input.body, input.trackedFiles ?? []).errors, 'newLoopFilesCoverInvariantMap'],
     [checkTestPlanDeveloperRunnable(input.body, input.commandReference).errors, 'testPlanDeveloperRunnable'],
+    [checkTestPlanProof(input.body).errors, 'testPlanProof'],
     [checkDocumentationPathsExist(input.body, input.readFile).errors, 'documentationPathsExist'],
+    [checkDocumentationSourcesDeliverable(input.body).errors, 'documentationSourcesDeliverable'],
     [checkIssuePremises(input.body, input.readFile).errors, 'issuePremises'],
     [checkPremiseDependencyDeclared(input.body).errors, 'premiseDependencyDeclared'],
     [checkBoundaryClaimsNeedPremise(input.body).errors, 'boundaryClaimsNeedPremise'],
@@ -2046,7 +2178,9 @@ export function runGhWriteOutcome(
   const { finalArgs, cleanup } = resolveShippableArgs(ghArgs, bodyResult)
   try {
     const out = execFileSync('gh', [...ghCmd, ...finalArgs], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
-    return { ok: true, url: out.trim() }
+    const url = out.trim()
+    recordForgeWritten({ action: ghWriteAction(ghCmd), target: url || UNKNOWN_WRITE_TARGET })
+    return { ok: true, url }
   } catch (cause) {
     return {
       ok: false,
@@ -2185,9 +2319,10 @@ export function fetchForgeIssueContext(
  * seam-is-dormant-when-absent posture this file uses elsewhere), and compares
  * the pre-edit body against `newBody` via `frozenSectionsChanged` (never
  * against the frozen comment's own rendered text — see that function's own
- * doc comment for why). Names the frozen comment's URL and
- * `task_objectives_edit` as the sanctioned path for an Objectives
- * change; `## Surface`/`## Parts`/`## Documentation` have no self-serve edit path once frozen.
+ * doc comment for why). Names the frozen comment's URL,
+ * `task_objectives_edit` as the sanctioned path for an Objectives change and
+ * `task_documentation_edit` for a Documentation change; `## Surface`/`## Parts`
+ * have no self-serve edit path once frozen.
  *
  * `skipCheck`, when true, is `task_objectives_edit`'s own escape hatch: that
  * command IS the sanctioned way to change `## Objectives` on a frozen task
@@ -2204,25 +2339,47 @@ export function frozenSectionChangeOutcome(
   issueRef: string,
   newBody: string | null,
   retryCommand: string,
-  skipCheck = false
+  skipCheck = false,
+  readContext: (
+    issueRef: string,
+    retryCommand: string
+  ) => { body: string; comments: FrozenBriefCandidateWithUrl[] } = fetchForgeIssueContext,
+  readAllowlist: (check: string, retryCommand: string) => string[] = resolvePrincipalsOrRefuse
 ): CheckError[] {
   if (skipCheck || newBody === null) return []
   const read = captureRefusalSync(() => ({
-    context: fetchForgeIssueContext(issueRef, retryCommand),
-    allowlist: resolvePrincipalsOrRefuse('issue-frozen-brief', retryCommand)
+    context: readContext(issueRef, retryCommand),
+    allowlist: readAllowlist('issue-frozen-brief', retryCommand)
   }))
   if (!read.ok) return read.errors
   const { context, allowlist } = read.value
   const frozen = resolveNewestFrozenBrief(context.comments, allowlist)
-  if (frozen === null) return []
+  if (frozen === null) {
+    // Not frozen yet: `## Objectives` stays tied to the newest objectives-edit comment, if any.
+    const refusal = objectivesEditCommentRefusal(
+      context.body,
+      newBody,
+      context.comments,
+      allowlist,
+      objectivesVersionMarkerPrefixes()
+    )
+    if (refusal === null) return []
+    return [
+      makeCheckError(
+        'issue-objectives-edit',
+        refusal,
+        `Use \`task_objectives_edit\` for the Objectives change, or revert \`## Objectives\` in the body, then re-run \`${retryCommand}\`.`
+      )
+    ]
+  }
   const changed = frozenSectionsChanged(context.body, newBody)
   if (changed.length === 0) return []
   const sections = changed.map((s) => `\`## ${s}\``).join(', ')
   return [
     makeCheckError(
       'issue-frozen-brief',
-      `This task Issue's brief is already frozen — the frozen comment is at ${frozen.url}. This edit changes ${sections}, which is locked once frozen. Use \`task_objectives_edit\` for an Objectives change; \`## Surface\`/\`## Parts\`/\`## Documentation\` have no self-serve edit path once frozen — escalate to the Planner to supersede the frozen brief.`,
-      `Revert the ${sections} change(s) in the body, or use \`task_objectives_edit\` for an Objectives change, then re-run \`${retryCommand}\`.`
+      `This task Issue's brief is already frozen — the frozen comment is at ${frozen.url}. This edit changes ${sections}, which is locked once frozen. Use \`task_objectives_edit\` for an Objectives change and \`task_documentation_edit\` for a Documentation change; \`## Surface\`/\`## Parts\` have no self-serve edit path once frozen — escalate to the Planner to supersede the frozen brief.`,
+      `Revert the ${sections} change(s) in the body, or use \`task_objectives_edit\` for an Objectives change or \`task_documentation_edit\` for a Documentation change, then re-run \`${retryCommand}\`.`
     )
   ]
 }
@@ -2349,12 +2506,11 @@ function resolveLabelMilestoneFromForge(labels: string[]): string | null {
  * label, no explicit flag) still resolves a real target instead of leaving
  * O5 dormant.
  *
- * Security review, round 2, HIGH: the prior version only ever
- * read the explicit flag, so a normal `task_issue_create --label
- * vinaya/tranche:<slug>` — the label-driven auto-attach path
- * `resolveMilestoneAttachArgs` itself resolves at write time — left
- * `milestoneTitle` `null` and the overlap check dead on `create` in the
- * common case. Same fail-open-to-dormant posture as
+ * Reading only the explicit flag is not enough: a normal
+ * `task_issue_create --label vinaya/tranche:<slug>` — the label-driven
+ * auto-attach path `resolveMilestoneAttachArgs` itself resolves at write
+ * time — would leave `milestoneTitle` `null` and the overlap check dead on
+ * `create` in the common case. Same fail-open-to-dormant posture as
  * `resolveMilestoneAttachArgs`: a lookup failure degrades to "no Milestone
  * known" rather than refusing a create over a `gh api` hiccup.
  */
@@ -2375,10 +2531,9 @@ function resolveMilestoneTitleForCreate(ghArgs: string[], labels: string[]): str
  * outside it, so the query itself (not just a client-side filter afterward)
  * only ever returns candidates that could actually matter.
  *
- * Security review, round 2, MEDIUM: the prior version queried
- * `gh issue list` repo-wide with a flat `--limit 200` and filtered by
- * Milestone client-side — a genuinely overlapping sibling past the 200th
- * open Issue repo-wide was silently missed. Scoping the query itself to the
+ * Querying `gh issue list` repo-wide with a flat `--limit 200` and
+ * filtering by Milestone client-side would silently miss a genuinely
+ * overlapping sibling past the 200th open Issue repo-wide. Scoping the query itself to the
  * Milestone shrinks the realistic result size by orders of magnitude for any
  * repo with more than one active Milestone; `--limit` is raised well past
  * any plausible single-Milestone open-Issue count as a second margin, and
@@ -2402,9 +2557,9 @@ function resolveMilestoneTitleForCreate(ghArgs: string[], labels: string[]): str
  * write still refuses (a `forge-fetch` finding is never dropped), it just no
  * longer erases what came before it.
  */
-type FetchSiblingsResult = { ok: true; siblings: TaskSurfaceFacts[] } | { ok: false; error: CheckError }
+export type FetchSiblingsResult = { ok: true; siblings: TaskSurfaceFacts[] } | { ok: false; error: CheckError }
 
-function fetchOpenTaskSurfaceSiblings(
+export function fetchOpenTaskSurfaceSiblings(
   milestoneTitle: string,
   excludeIssueNumber: number | null,
   retryCommand: string
@@ -2493,7 +2648,7 @@ export const MAX_COLLISION_PULL_REQUESTS = 50
 export type CollisionScope = 'issues-and-pull-requests' | 'pull-requests'
 
 export type CollisionPeers = { peers: TaskFileFacts[]; capHit: boolean }
-type FetchCollisionPeersResult = { ok: true; value: CollisionPeers } | { ok: false; error: CheckError }
+export type FetchCollisionPeersResult = { ok: true; value: CollisionPeers } | { ok: false; error: CheckError }
 
 /** One open Issue, exactly as `gh issue list --json number,body,labels` returns it. */
 export type OpenIssueRow = { number: number; body: string; labels: Array<{ name: string }> }
@@ -2514,7 +2669,7 @@ export type OpenPullRow = {
  * renderer's own functions (`brief-render.ts` and `brief-assembly.ts`
  * respectively, the pair that builds a brief's own §4 file list), so what the
  * collision gate calls "this task's files" is by construction the same set
- * the dispatched brief will pin — never a second parser of the same prose.
+ * the frozen brief will pin — never a second parser of the same prose.
  */
 export function pinnedFilesOf(body: string, allTrackedFiles: string[]): string[] {
   return resolveBoundaryPaths(extractBoundaryFilePaths(parseRationaleFields(body).boundary ?? ''), allTrackedFiles)
@@ -2639,7 +2794,7 @@ export function buildCollisionPeers(
   return peers
 }
 
-function fetchCollisionPeers(
+export function fetchCollisionPeers(
   scope: CollisionScope,
   subjectIssueNumber: number | null,
   allTrackedFiles: string[],
@@ -2830,12 +2985,21 @@ function taskIdFromTitle(title: string): string | null {
   return /^\[[a-z0-9._-]+\]\s+(\S+)\s+—/.exec(title)?.[1] ?? null
 }
 
-async function validateRenderedBriefForIssue(input: {
+/**
+ * The tasks of a plan draft, handed to the plan-time render so a task's
+ * `Depends-on` and `Conflicts-with` resolve inside the draft: a bare number
+ * names the draft's task of that number, a `#<n>` a published Issue. A render
+ * given one is always a tranche-draft render, whatever the Issue number.
+ */
+export type DraftRenderContext = { tasks: readonly { id: string; issue: number | null }[] }
+
+export async function validateRenderedBriefForIssue(input: {
   issueNumber: number | null
   title: string
   body: string
   labels: string[]
   retryCommand: string
+  draft?: DraftRenderContext
 }): Promise<RenderedBriefValidation> {
   const renderable = canRenderBriefFromHere()
   if (!renderable.ok) return { errors: [], skipped: renderable.reason }
@@ -2852,7 +3016,7 @@ async function validateRenderedBriefForIssue(input: {
   // must assert every premise is the dispatch one (`dispatch-task.ts`), which
   // passes no scope and so gets `'all'`.
   if (trancheSlug !== null) {
-    if (input.issueNumber === null) {
+    if (input.issueNumber === null || input.draft !== undefined) {
       // O2 — a tranche CREATE has no Issue number for the tranche path
       // (`assembleAndRenderBrief`) to look up yet, so render it as a DRAFT:
       // the draft sentinel `assembleAndRenderBriefForIssue` already uses for
@@ -2869,7 +3033,15 @@ async function validateRenderedBriefForIssue(input: {
       rendered = await assembleAndRenderBriefForIssue(
         DRAFT_ISSUE_SENTINEL,
         { title: input.title, body: input.body, labels: input.labels },
-        { skipFreshness: true, premiseScope: 'none', trancheDraft: { slug: trancheSlug, taskId } }
+        {
+          skipFreshness: true,
+          premiseScope: 'none',
+          trancheDraft: {
+            slug: trancheSlug,
+            taskId,
+            ...(input.draft !== undefined ? { tasks: input.draft.tasks } : {})
+          }
+        }
       )
     } else {
       const taskId = await resolveTrancheTaskId(trancheSlug, input.issueNumber)
@@ -2960,14 +3132,33 @@ export type TaskIssueValidationDeps = {
   readIssueMilestone?: (issueRef: string) => IssueMilestoneRead
   /** The open Milestone the labels' tranche resolves to; defaults to the forge lookup. */
   resolveLabelMilestone?: (labels: string[]) => string | null
+  /**
+   * The open task Issues the `## Surface` overlap gate compares against.
+   * Omitted, they are read from the forge for the body's Milestone, and the
+   * gate is dormant when no Milestone is known — exactly as a body checked
+   * alone. Given, it is called whatever the Milestone, so a caller holding its
+   * own sibling set (a plan not yet published) supplies it.
+   */
+  fetchSiblings?: (
+    milestoneTitle: string | null,
+    excludeIssueNumber: number | null,
+    retryCommand: string
+  ) => FetchSiblingsResult
+  /** The open task Issues and pull requests the pinned-file collision gate compares against; omitted, they are read from the forge. */
+  fetchPeers?: (
+    scope: CollisionScope,
+    subjectIssueNumber: number | null,
+    allTrackedFiles: string[],
+    retryCommand: string
+  ) => FetchCollisionPeersResult
 }
 
-const defaultTaskIssueValidationDeps: Required<TaskIssueValidationDeps> = {
+const defaultTaskIssueValidationDeps = {
   computeRenderedBriefErrors: validateRenderedBriefForIssue,
   runIssueChecks,
   readIssueMilestone: readIssueMilestoneFromForge,
   resolveLabelMilestone: resolveLabelMilestoneFromForge
-}
+} satisfies TaskIssueValidationDeps
 
 /**
  * **O1 — runs every gate group over the SAME body/title/labels and returns
@@ -2996,7 +3187,7 @@ export async function collectTaskIssueErrors(
   depsIn: TaskIssueValidationDeps = defaultTaskIssueValidationDeps,
   collisionScope: CollisionScope = 'issues-and-pull-requests'
 ): Promise<{ errors: CheckError[]; renderSkipped: string | null }> {
-  const deps: Required<TaskIssueValidationDeps> = { ...defaultTaskIssueValidationDeps, ...depsIn }
+  const deps = { ...defaultTaskIssueValidationDeps, ...depsIn }
   const errors: CheckError[] = []
 
   const sections = resolveSections('issue', retryCommand)
@@ -3026,8 +3217,10 @@ export async function collectTaskIssueErrors(
   // contributes to, rather than refusing immediately and discarding the
   // schema group's findings already pushed above.
   let milestoneSiblings: TaskSurfaceFacts[] | null = null
-  if (milestoneTitle !== null) {
-    const siblingsResult = fetchOpenTaskSurfaceSiblings(milestoneTitle, issueNumber, retryCommand)
+  if (milestoneTitle !== null || deps.fetchSiblings !== undefined) {
+    const siblingsResult = deps.fetchSiblings
+      ? deps.fetchSiblings(milestoneTitle, issueNumber, retryCommand)
+      : fetchOpenTaskSurfaceSiblings(milestoneTitle as string, issueNumber, retryCommand)
     if (siblingsResult.ok) {
       milestoneSiblings = siblingsResult.siblings
     } else {
@@ -3046,7 +3239,12 @@ export async function collectTaskIssueErrors(
   const subjectFiles = pinnedFilesOf(body, allTrackedFiles)
   let collisionPeers: CollisionPeers | null = null
   if (subjectFiles.length > 0) {
-    const peersResult = fetchCollisionPeers(collisionScope, issueNumber, allTrackedFiles, retryCommand)
+    const peersResult = (deps.fetchPeers ?? fetchCollisionPeers)(
+      collisionScope,
+      issueNumber,
+      allTrackedFiles,
+      retryCommand
+    )
     if (peersResult.ok) collisionPeers = peersResult.value
     else errors.push(peersResult.error)
   }
@@ -3149,7 +3347,9 @@ export async function validateTaskIssueOutcome(
   labels: string[],
   retryCommand: string,
   issueNumber: number | null,
-  milestoneSource?: MilestoneSource
+  milestoneSource?: MilestoneSource,
+  /** The tasks of a plan not yet all published: given, the brief render resolves a bare task number against them. */
+  draftTasks?: DraftRenderContext['tasks']
 ): Promise<{ errors: CheckError[]; blocking: boolean; renderSkipped: string | null }> {
   if (body === null) {
     return {
@@ -3165,7 +3365,21 @@ export async function validateTaskIssueOutcome(
     }
   }
   const collected = await captureRefusal(() =>
-    collectTaskIssueErrors(body, title, labels, retryCommand, issueNumber, milestoneSource)
+    collectTaskIssueErrors(
+      body,
+      title,
+      labels,
+      retryCommand,
+      issueNumber,
+      milestoneSource,
+      draftTasks === undefined
+        ? undefined
+        : {
+            ...defaultTaskIssueValidationDeps,
+            computeRenderedBriefErrors: (input) =>
+              validateRenderedBriefForIssue({ ...input, draft: { tasks: draftTasks } })
+          }
+    )
   )
   if (!collected.ok) return { errors: collected.errors, blocking: true, renderSkipped: null }
   const { errors, renderSkipped } = collected.value
@@ -3348,6 +3562,11 @@ export function objectivesVersionMarkerPrefixes(): readonly string[] {
   return markerSpellings(OBJECTIVES_VERSION_MARKER).map((m) => `<!-- ${m}:v`)
 }
 
+/** The opening of a Documentation correction's record marker, in every spelling, the current one first — the writer posts the first; `k` counts them all. */
+export function documentationEditMarkerPrefixes(): readonly string[] {
+  return markerSpellings(DOCUMENTATION_EDIT_MARKER).map((m) => `<!-- ${m}:v`)
+}
+
 /** The exact bytes `postMarkedComment` posts — exported so a caller computing a payload digest for reconciliation (`EffectIdentity.payloadDigest`, `harness/kernel/effects/effects.ts`) hashes the SAME string this function actually sends, rather than a hand-reconstructed copy that could drift from it. */
 export function markedCommentBody(marker: string, body: string): string {
   return `${marker}\n${body}\n`
@@ -3411,8 +3630,8 @@ export function postMarkedComment(kind: 'issue' | 'pr', ref: string, marker: str
  * postedBody)`) for a re-fetched comment against what this process itself
  * posted, but author-filtered first through the SAME `isPrincipal`/
  * `resolveTrustedPrincipals` machinery `principalBodies` (`review-post.ts`)
- * already uses for exactly this trust boundary (security review, round 2,
- * HIGH): every effect this reconciler is wired to reconciles a comment THIS
+ * already uses for exactly this trust boundary: every effect this
+ * reconciler is wired to reconciles a comment THIS
  * process itself posted as an allowlisted principal, so a byte-identical
  * body from anyone else is not evidence of that — without this filter, any
  * actor able to comment on `ref` could pre-post a spoofed body and have

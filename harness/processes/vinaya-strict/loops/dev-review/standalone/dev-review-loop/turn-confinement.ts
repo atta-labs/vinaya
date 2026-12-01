@@ -1,31 +1,31 @@
 import type { LoopRunContext } from './run-context.js'
-import type { Role } from '../../../../../../kernel/log/schema'
-import { configPath } from '../../../../integration/config/compose.js'
-import { createWorkerBoundary } from '../../../../../../kernel/isolation/worker-boundary.js'
-import { vinayaWorkerBoundaryPolicies } from '../../../../integration/policies/vinaya-policies.js'
+import type { Role } from '@harness/kernel/log/schema'
+import { configPath } from '@harness/workflow/integration/config/compose.js'
+import { createWorkerBoundary } from '@harness/kernel/isolation/worker-boundary.js'
+import { vinayaWorkerBoundaryPolicies } from '@harness/workflow/integration/policies/vinaya-policies.js'
 
-import { startTurnWriteAttribution } from '../../../../../../kernel/isolation/worker-boundary.js'
-import { taskControlDir } from '../../../../../../kernel/isolation/worker-boundary.js'
+import { startTurnWriteAttribution } from '@harness/kernel/isolation/worker-boundary.js'
+import { taskControlDir } from '@harness/kernel/isolation/worker-boundary.js'
 import { documentationReceiptsPathForTask } from './developer-context.js'
-import type { CredentialFinding } from '../../../../../../kernel/isolation/worker-boundary.js'
-import { findCredentialPatterns } from '../../../../../../kernel/isolation/worker-boundary.js'
+import type { CredentialFinding } from '@harness/kernel/isolation/worker-boundary.js'
+import { findCredentialPatterns } from '@harness/kernel/isolation/worker-boundary.js'
 
 import type { DispatchHandle } from '../../dispatch/dispatch.js'
-import { runPath } from '../../../../../../kernel/run-paths.js'
+import { runPath } from '@harness/kernel/run-paths.js'
 import { readIfExists } from './reviewer-dispatch.js'
 import { developerWrittenTextFromVendorOutput } from '../../dispatch/dispatch.js'
 import { worktreePathForBranch } from './developer-prompts.js'
 import { existsSync } from 'node:fs'
-import { addedDiffLines } from '../../../../../../kernel/isolation/worker-boundary.js'
+import { addedDiffLines } from '@harness/kernel/isolation/worker-boundary.js'
 
 /**
- * O11 (round 2 review, MAJOR): whether THIS prompt carries the context
+ * Whether THIS prompt carries the context
  * block above is never gated on `devResumeId !== null` (the vendor
  * session's own `-r <id>` eligibility) — a `--resume <pr>` run's very
  * first developer dispatch (the ruling-resume prompt) has no durable
  * resume record either (this driver never reads one for that path,
- * only the `existingPr` attach branch does), so gating on it silently
- * skipped the context block for exactly the prompt's own Origin
+ * only the `existingPr` attach branch does), so gating on it would silently
+ * skip the context block for exactly the prompt's own Origin
  * note was about. Every `dispatchDeveloper` call defaults
  * to carrying it; the one call site that must NOT (the genuinely fresh
  * round-1 dispatch, opening a brand-new session onto a brand-new
@@ -76,7 +76,7 @@ export function snapshotTurnConfinement(c: LoopRunContext, role: Role, roundNum:
  * snapshotted for `role` (no dispatch of it has happened yet this loop) —
  * never a reason to treat this check as silently passed OR to refuse a
  * turn for a problem this check does not itself diagnose. Keyed by role
- * (round 2 review, MAJOR) so `code-reviewer` and `security`'s
+ * so `code-reviewer` and `security`'s
  * concurrent dispatches never read each other's snapshot.
  */
 export function checkTurnConfinement(

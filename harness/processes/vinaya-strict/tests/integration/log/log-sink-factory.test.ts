@@ -9,8 +9,8 @@ import { describe, expect, it } from 'bun:test'
 import { mkdtempSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawnSyncBudgeted, stripVinayaEnv } from '../../../../../kernel/conformance/unit/process-fixture.js'
-import { createVinayaLogSink, resolveVinayaLogAppendPath } from '../../../integration/log/log-sink-factory.js'
+import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture.js'
+import { createVinayaLogSink, resolveVinayaLogAppendPath } from '@harness/workflow/integration/log/log-sink-factory.js'
 
 const DISPATCHED = {
   kind: 'dispatch' as const,
@@ -76,7 +76,7 @@ describe('the process Log sink factory', () => {
   it('installed by an entry point, it is the factory the bare log() builds its sink from', () => {
     const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'vinaya-factory-install-')))
     const factory = join(import.meta.dir, '..', '..', '..', 'integration', 'log', 'log-sink-factory.ts')
-    const logSink = join(import.meta.dir, '../../../../../kernel/log/log-sink.ts')
+    const logSink = join(import.meta.dir, '../../default-sink-writes.ts')
     const probe = join(scratch, 'probe.ts')
     writeFileSync(
       probe,

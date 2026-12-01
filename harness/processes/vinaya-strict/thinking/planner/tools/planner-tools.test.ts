@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { TaskToolErrorSchema } from '../../../../../kernel/tools/catalog/task-tools'
-import { makeCheckError } from '../../../tools/task-contract/forge/forge-write'
+import { TaskToolErrorSchema } from '@harness/kernel/tools/catalog/task-tools'
+import { makeCheckError } from '@harness/workflow/tools/task-contract/forge/forge-write'
 import { PLANNER_TOOL_ENTRIES, PLANNER_TOOL_NAMES, plannerToolHandlers, type PlannerOperations } from './planner-tools'
 
 const finding = (check: string) => makeCheckError(check, `${check} message`, `${check} recovery`)
@@ -40,6 +40,10 @@ function stubOps(
       calls.push({ op: 'objectives', arg: args })
       return { ok: true, version: 'v2', url: 'https://example.test/issues/9#c', supersedeUrl: null }
     },
+    editDocumentation: async (input) => {
+      calls.push({ op: 'documentation', arg: input })
+      return { ok: true, briefUrl: 'https://example.test/issues/9#brief', recordUrl: 'https://example.test/issues/9#r' }
+    },
     printIssueSurface: (args) => {
       calls.push({ op: 'surface', arg: args, body: bodyOf(args) })
       return { ok: true, set: { forced: [] } as never, json: false, text: 'surface text' }
@@ -47,6 +51,53 @@ function stubOps(
     renderBrief: async (input) => {
       calls.push({ op: 'brief', arg: input })
       return { ok: true, brief: '# brief', waiting: [] }
+    },
+    submitPlanDraft: (input) => {
+      calls.push({ op: 'draft-submit', arg: input })
+      return { ok: true, tranche: 'sample-plan', fingerprint: 'sha256:abc', tasks: 1 }
+    },
+    readPlanDraft: (tranche) => {
+      calls.push({ op: 'draft-read', arg: tranche })
+      return { ok: false, message: `no draft is stored for tranche "${tranche}" on this machine` }
+    },
+    checkPlanDraft: async (tranche) => {
+      calls.push({ op: 'draft-check', arg: tranche })
+      return { ok: false, message: `no draft is stored for tranche "${tranche}" on this machine` }
+    },
+    previewPlanDraft: async (tranche, task) => {
+      calls.push({ op: 'draft-preview', arg: { tranche, task } })
+      return { ok: false, message: `no draft is stored for tranche "${tranche}" on this machine` }
+    },
+    startPlanReview: async (tranche) => {
+      calls.push({ op: 'review-start', arg: tranche })
+      return {
+        ok: false,
+        reason: 'no_draft',
+        findings: [{ check: 'plan-review', message: 'no draft is stored', recovery: 'Submit the draft first.' }]
+      }
+    },
+    planReviewStatus: (tranche) => {
+      calls.push({ op: 'review-status', arg: tranche })
+      return {
+        ok: false,
+        findings: [{ check: 'plan-review', message: 'no draft is stored', recovery: 'Submit the draft first.' }]
+      }
+    },
+    decidePlanReview: (input) => {
+      calls.push({ op: 'review-decide', arg: input })
+      return {
+        ok: false,
+        findings: [{ check: 'plan-review', message: 'the round limit is not reached', recovery: 'Start a round.' }]
+      }
+    },
+    publishPlan: async (input) => {
+      calls.push({ op: 'publish', arg: input })
+      return {
+        ok: false,
+        findings: [makeCheckError('plan-publish', 'the draft is not approved', 'Review it first.')],
+        warnings: [],
+        published: []
+      }
     },
     ...over
   }
@@ -63,13 +114,374 @@ const refusalFindings = (r: Awaited<ReturnType<typeof call>>) => {
   return JSON.parse(r.error.detail as string) as { check: string; message: string; recovery: string }[]
 }
 
+const DRAFT = {
+  schemaVersion: 1,
+  tranche: 'sample-plan',
+  revision: 'a'.repeat(40),
+  reviewQuestionVersion: 'q1',
+  tasks: [{ number: 1, issue: null, title: 'First', body: 'Body', labels: ['vinaya/tranche:sample-plan'] }],
+  scope: [{ item: 'Everything', disposition: { kind: 'delivered', task: 1 } }]
+}
+
+describe('the plan draft tools', () => {
+  it('plan_draft_submit hands a whole draft to the store and returns its fingerprint', async () => {
+    const ops = stubOps()
+    const r = await call(ops, 'plan_draft_submit', DRAFT)
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.result).toEqual({ tranche: 'sample-plan', fingerprint: 'sha256:abc', tasks: 1 })
+    expect(ops.calls.map((c) => c.op)).toEqual(['draft-submit'])
+  })
+
+  it('plan_draft_submit refuses a malformed draft before it reaches the store', async () => {
+    const ops = stubOps()
+    const r = await call(ops, 'plan_draft_submit', { ...DRAFT, revision: 'main' })
+    expect(r.ok).toBe(false)
+    expect(refusalFindings(r)[0]?.check).toBe('tool-input')
+    expect(ops.calls).toEqual([])
+  })
+
+  it('plan_draft_submit refuses a scope item delivered by a task the draft lacks', async () => {
+    const r = await call(stubOps(), 'plan_draft_submit', {
+      ...DRAFT,
+      scope: [{ item: 'X', disposition: { kind: 'delivered', task: 9 } }]
+    })
+    expect(r.ok).toBe(false)
+  })
+
+  it('plan_draft_read returns the stored draft and its fingerprint, and refuses an absent one', async () => {
+    const present = await call(
+      stubOps({ readPlanDraft: () => ({ ok: true, draft: DRAFT as never, fingerprint: 'sha256:abc' }) }),
+      'plan_draft_read',
+      { tranche: 'sample-plan' }
+    )
+    expect(present.ok).toBe(true)
+    if (present.ok) expect(present.result).toEqual({ draft: DRAFT, fingerprint: 'sha256:abc' })
+    const absent = await call(stubOps(), 'plan_draft_read', { tranche: 'sample-plan' })
+    expect(absent.ok).toBe(false)
+    expect(refusalFindings(absent)[0]?.check).toBe('plan-draft')
+  })
+})
+
+describe('the plan draft check and preview tools', () => {
+  const blocking = finding('plan-draft-collision')
+  const warning = makeCheckError('plan-draft-collision', 'only a warning', 'no action', 'warning')
+
+  it('are on the Planner seat', () => {
+    expect(PLANNER_TOOL_NAMES).toContain('plan_draft_check')
+    expect(PLANNER_TOOL_NAMES).toContain('plan_draft_preview')
+    expect(PLANNER_TOOL_ENTRIES.map((e) => e.name)).toContain('plan_draft_check')
+    expect(PLANNER_TOOL_ENTRIES.map((e) => e.name)).toContain('plan_draft_preview')
+  })
+
+  it('plan_draft_check refuses a blocking finding as validation errors carrying check, message and recovery', async () => {
+    const r = await call(
+      stubOps({
+        checkPlanDraft: async () => ({
+          ok: true,
+          report: {
+            fingerprint: 'sha256:abc',
+            tasks: [{ task: 2, findings: [blocking] }],
+            cross: [finding('plan-draft-cycle')],
+            coverage: [finding('plan-draft-scope')],
+            blocking: true
+          }
+        })
+      }),
+      'plan_draft_check',
+      { tranche: 'sample-plan' }
+    )
+    const findings = refusalFindings(r)
+    expect(findings.map((f) => f.check)).toEqual(['plan-draft-collision', 'plan-draft-cycle', 'plan-draft-scope'])
+    expect(findings[0]?.message).toBe('task 2: plan-draft-collision message')
+    expect(findings.every((f) => f.recovery.length > 0)).toBe(true)
+  })
+
+  it('plan_draft_check succeeds with the warnings when nothing blocks', async () => {
+    const r = await call(
+      stubOps({
+        checkPlanDraft: async () => ({
+          ok: true,
+          report: {
+            fingerprint: 'sha256:abc',
+            tasks: [{ task: 1, findings: [warning] }],
+            cross: [],
+            coverage: [],
+            blocking: false
+          }
+        })
+      }),
+      'plan_draft_check',
+      { tranche: 'sample-plan' }
+    )
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect((r.result as { fingerprint: string }).fingerprint).toBe('sha256:abc')
+      expect((r.result as { warnings: unknown[] }).warnings).toHaveLength(1)
+    }
+  })
+
+  it('plan_draft_check refuses an absent draft, naming the check and the fix', async () => {
+    const f = refusalFindings(await call(stubOps(), 'plan_draft_check', { tranche: 'sample-plan' }))
+    expect(f[0]?.check).toBe('plan-draft')
+    expect(f[0]?.recovery).toContain('plan_draft_submit')
+  })
+
+  it('plan_draft_preview returns each task’s exact Issue and brief with its waiting reasons', async () => {
+    const ops = stubOps({
+      previewPlanDraft: async () => ({
+        ok: true,
+        preview: {
+          fingerprint: 'sha256:abc',
+          revision: 'a'.repeat(40),
+          findings: [],
+          ok: true,
+          tasks: [
+            {
+              task: 2,
+              issue: { title: '[sample-plan] 2 — Second', body: 'Body', labels: ['vinaya/tranche:sample-plan'] },
+              brief: '# brief',
+              waiting: ['dependency 1 has not merged'],
+              findings: []
+            }
+          ]
+        }
+      })
+    })
+    const r = await call(ops, 'plan_draft_preview', { tranche: 'sample-plan', task: 2 })
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      const result = r.result as { tasks: { task: number; brief: string; waiting: string[] }[] }
+      expect(result.tasks[0]).toMatchObject({ task: 2, brief: '# brief', waiting: ['dependency 1 has not merged'] })
+    }
+  })
+
+  it('plan_draft_preview refuses a task that cannot render as validation errors', async () => {
+    const r = await call(
+      stubOps({
+        previewPlanDraft: async () => ({
+          ok: true,
+          preview: {
+            fingerprint: 'sha256:abc',
+            revision: 'a'.repeat(40),
+            findings: [],
+            ok: false,
+            tasks: [
+              {
+                task: 1,
+                issue: { title: 't', body: 'b', labels: [] },
+                brief: null,
+                waiting: [],
+                findings: [finding('plan-draft-preview')]
+              }
+            ]
+          }
+        })
+      }),
+      'plan_draft_preview',
+      { tranche: 'sample-plan' }
+    )
+    expect(refusalFindings(r)[0]).toEqual({
+      check: 'plan-draft-preview',
+      message: 'plan-draft-preview message',
+      recovery: 'plan-draft-preview recovery'
+    })
+  })
+
+  it('refuse input that names no tranche', async () => {
+    expect(refusalFindings(await call(stubOps(), 'plan_draft_preview', { task: 1 }))[0]?.check).toBe('tool-input')
+    expect(refusalFindings(await call(stubOps(), 'plan_draft_check', {}))[0]?.check).toBe('tool-input')
+  })
+})
+
+describe('the plan review tools', () => {
+  const STATUS = {
+    tranche: 'sample-plan',
+    fingerprint: 'sha256:abc',
+    roundsSpent: 2,
+    roundsAllowed: 2,
+    roundLimit: 2,
+    approved: false,
+    stale: false,
+    lastVerdict: 'not_approved',
+    approvedTasks: [],
+    openFindings: [],
+    notes: [],
+    resolvedFindings: [],
+    stopped: false,
+    limitReached: true,
+    nextScope: null,
+    decisions: []
+  }
+
+  it('are on the Planner seat', () => {
+    for (const name of ['plan_review_start', 'plan_review_status', 'plan_review_decide'] as const) {
+      expect(PLANNER_TOOL_NAMES).toContain(name)
+    }
+  })
+
+  it('list and serve plan_publish, which returns each task’s number, Issue and link', async () => {
+    expect(PLANNER_TOOL_NAMES).toContain('plan_publish')
+    expect(PLANNER_TOOL_ENTRIES.map((e) => e.name)).toContain('plan_publish')
+    const ops = stubOps({
+      publishPlan: async () => ({
+        ok: true,
+        tasks: [{ task: 1, issue: 41, url: 'https://example.test/issues/41', alreadyPublished: false }],
+        warnings: []
+      })
+    })
+    const r = await call(ops, 'plan_publish', { tranche: 'sample-plan', tasks: [1] })
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.result).toEqual({
+        tasks: [{ task: 1, issue: 41, url: 'https://example.test/issues/41', alreadyPublished: false }],
+        warnings: []
+      })
+    }
+  })
+
+  it('plan_publish refuses with the findings, and names the Issues written before a refusal', async () => {
+    expect(refusalFindings(await call(stubOps(), 'plan_publish', { tranche: 'sample-plan' }))[0]?.check).toBe(
+      'plan-publish'
+    )
+    const half = stubOps({
+      publishPlan: async () => ({
+        ok: false,
+        findings: [finding('brief-shape')],
+        warnings: [],
+        published: [{ task: 1, issue: 41, url: 'https://example.test/issues/41', alreadyPublished: false }]
+      })
+    })
+    const findings = refusalFindings(await call(half, 'plan_publish', { tranche: 'sample-plan' }))
+    expect(findings.map((f) => f.check)).toEqual(['brief-shape', 'plan-publish'])
+    expect(findings[1]?.message).toContain('task 1 as Issue #41')
+    expect(refusalFindings(await call(stubOps(), 'plan_publish', { tasks: [1] }))[0]?.check).toBe('tool-input')
+  })
+
+  it('plan_review_start returns the round, its verdict and its findings', async () => {
+    const ops = stubOps({
+      startPlanReview: async () => ({
+        ok: true,
+        round: 1,
+        fingerprint: 'sha256:abc',
+        agent: 'codex',
+        verdict: 'not_approved',
+        findings: [],
+        openFindings: [],
+        resolved: [],
+        roundsSpent: 1,
+        roundsAllowed: 2,
+        scope: null
+      })
+    })
+    const r = await call(ops, 'plan_review_start', { tranche: 'sample-plan' })
+    expect(r.ok).toBe(true)
+    if (r.ok) expect((r.result as { verdict: string; round: number }).verdict).toBe('not_approved')
+  })
+
+  it('plan_review_start refuses as validation errors, one finding each', async () => {
+    const r = await call(stubOps(), 'plan_review_start', { tranche: 'sample-plan' })
+    expect(r.ok).toBe(false)
+    expect(refusalFindings(r)[0]?.check).toBe('plan-review')
+  })
+
+  it('plan_review_status returns the drift of the published tasks, and a status without it stays valid', async () => {
+    const drift = {
+      matching: [1],
+      drifted: [{ task: 2, issue: 12, differs: 'both' }],
+      unread: [{ task: 3, issue: 13, reason: 'unreadable' }]
+    }
+    const withDrift = await call(
+      stubOps({ planReviewStatus: () => ({ ok: true, status: { ...STATUS, drift } as never }) }),
+      'plan_review_status',
+      { tranche: 'sample-plan' }
+    )
+    expect(withDrift.ok).toBe(true)
+    if (withDrift.ok) expect(withDrift.result).toEqual({ status: { ...STATUS, drift } })
+    const decided = await call(
+      stubOps({
+        decidePlanReview: () => ({ ok: true, status: STATUS as never, decision: { choice: 'stop' } as never })
+      }),
+      'plan_review_decide',
+      { tranche: 'sample-plan', fingerprint: 'sha256:abc', choice: 'stop' }
+    )
+    expect(decided.ok).toBe(true)
+  })
+
+  it('plan_review_status returns the status and refuses an absent draft', async () => {
+    const present = await call(
+      stubOps({ planReviewStatus: () => ({ ok: true, status: STATUS as never }) }),
+      'plan_review_status',
+      { tranche: 'sample-plan' }
+    )
+    expect(present.ok).toBe(true)
+    if (present.ok) expect(present.result).toEqual({ status: STATUS })
+    expect(refusalFindings(await call(stubOps(), 'plan_review_status', { tranche: 'sample-plan' }))[0]?.check).toBe(
+      'plan-review'
+    )
+  })
+
+  it('plan_review_decide records a decision against the fingerprint it names', async () => {
+    const ops = stubOps({
+      decidePlanReview: (input) => ({
+        ok: true,
+        status: STATUS as never,
+        decision: { fingerprint: input.fingerprint, choice: input.choice, afterRounds: 2 }
+      })
+    })
+    const r = await call(ops, 'plan_review_decide', {
+      tranche: 'sample-plan',
+      fingerprint: 'sha256:abc',
+      choice: 'allow_one_more'
+    })
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect((r.result as { decision: unknown }).decision).toEqual({
+        fingerprint: 'sha256:abc',
+        choice: 'allow_one_more',
+        afterRounds: 2
+      })
+    }
+  })
+
+  it('plan_review_decide refuses, as a validation error, a decision the limit does not call for', async () => {
+    const ops = stubOps()
+    const r = await call(ops, 'plan_review_decide', {
+      tranche: 'sample-plan',
+      fingerprint: 'sha256:abc',
+      choice: 'stop'
+    })
+    expect(refusalFindings(r)[0]?.message).toContain('not reached')
+    expect(ops.calls.map((c) => c.op)).toEqual(['review-decide'])
+  })
+
+  it('refuse input without a tranche, a fingerprint or a known choice', async () => {
+    expect(refusalFindings(await call(stubOps(), 'plan_review_start', {}))[0]?.check).toBe('tool-input')
+    expect(
+      refusalFindings(await call(stubOps(), 'plan_review_decide', { tranche: 'sample-plan', choice: 'stop' }))[0]?.check
+    ).toBe('tool-input')
+    expect(
+      refusalFindings(
+        await call(stubOps(), 'plan_review_decide', { tranche: 'a', fingerprint: 'sha256:abc', choice: 'approve' })
+      )[0]?.check
+    ).toBe('tool-input')
+  })
+})
+
 describe('the Planner tool entries', () => {
-  it('are the six tools, each with an input and an output schema', () => {
+  it('are each tool of the seat, each with an input and an output schema', () => {
     expect(PLANNER_TOOL_ENTRIES.map((e) => e.name)).toEqual([...PLANNER_TOOL_NAMES])
     for (const entry of PLANNER_TOOL_ENTRIES) {
       expect(entry.inputSchema.type).toBe('object')
       expect(entry.outputSchema?.type).toBe('object')
     }
+  })
+
+  it('list the Documentation correction with a description and its schemas', () => {
+    const entry = PLANNER_TOOL_ENTRIES.find((e) => e.name === 'task_documentation_edit')
+    expect(entry?.description).toContain('Principal only')
+    expect(entry?.description).toContain('`## Documentation`')
+    expect(entry?.inputSchema.required).toEqual(['issue', 'documentation', 'reason'])
+    expect(entry?.outputSchema?.required).toEqual(['briefUrl', 'recordUrl'])
   })
 
   it('describe the Issue writers without a retired command word', () => {
@@ -128,6 +540,37 @@ describe('success returns the library’s outcome', () => {
     expect(ops.calls[0]?.arg).toEqual(['9', '--replace', 'O2', 'S', '--reason', 'why'])
     await call(ops, 'task_objectives_edit', { op: 'add', issue: 9, sentence: 'S', reason: 'why', part: 'P' })
     expect(ops.calls[1]?.arg).toEqual(['9', '--add', 'S', '--part', 'P', '--reason', 'why'])
+  })
+  it('task_documentation_edit passes the Issue, the section and the reason, and returns both comments', async () => {
+    const ops = stubOps()
+    const r = await call(ops, 'task_documentation_edit', {
+      issue: 9,
+      documentation: '- `a/one.md` — what it governs (O1)',
+      reason: 'the source moved'
+    })
+    expect(r).toEqual({
+      ok: true,
+      result: { briefUrl: 'https://example.test/issues/9#brief', recordUrl: 'https://example.test/issues/9#r' }
+    })
+    expect(ops.calls).toEqual([
+      {
+        op: 'documentation',
+        arg: { issue: 9, documentation: '- `a/one.md` — what it governs (O1)', reason: 'the source moved' }
+      }
+    ])
+  })
+  it('task_documentation_edit refuses an input with no reason before the operation runs', async () => {
+    const ops = stubOps()
+    const r = await call(ops, 'task_documentation_edit', { issue: 9, documentation: 'None' })
+    expect(refusalFindings(r)[0]?.check).toBe('tool-input')
+    expect(ops.calls).toEqual([])
+  })
+  it('task_documentation_edit returns the operation’s refusal with every finding', async () => {
+    const ops = stubOps({
+      editDocumentation: async () => ({ ok: false, findings: [finding('first-check'), finding('second-check')] })
+    })
+    const r = await call(ops, 'task_documentation_edit', { issue: 9, documentation: 'None', reason: 'r' })
+    expect(refusalFindings(r).map((f) => f.check)).toEqual(['first-check', 'second-check'])
   })
   it('brief_render returns the rendered text', async () => {
     const ops = stubOps()

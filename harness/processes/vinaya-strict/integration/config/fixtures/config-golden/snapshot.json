@@ -185,6 +185,9 @@
               "harness/kernel/adapters/agents/claude-code/loop-narration-claude.ts",
               "harness/kernel/effects/effects.ts",
               "harness/kernel/effects/envelope.ts",
+              "harness/kernel/connectors/git/git-dirs.ts",
+              "harness/kernel/isolation/confinement.ts",
+              "harness/kernel/isolation/sandbox-probe.ts",
               "harness/kernel/isolation/worker-boundary.ts",
               "harness/kernel/issue-documentation.ts",
               "harness/kernel/log/client/cli-operation-log.ts",
@@ -600,6 +603,9 @@
             "harness/kernel/adapters/agents/claude-code/loop-narration-claude.ts",
             "harness/kernel/effects/effects.ts",
             "harness/kernel/effects/envelope.ts",
+            "harness/kernel/connectors/git/git-dirs.ts",
+            "harness/kernel/isolation/confinement.ts",
+            "harness/kernel/isolation/sandbox-probe.ts",
             "harness/kernel/isolation/worker-boundary.ts",
             "harness/kernel/log/client/cli-operation-log.ts",
             "harness/kernel/log/client/log-cache-sqlite.ts",
@@ -765,6 +771,36 @@
                 "means": "state the decision in plain words instead of citing a decision identifier",
                 "scopes": ["spec", "source-comment"],
                 "severity": "error"
+              },
+              {
+                "id": "comment-review-round",
+                "pattern": "\\bround[ -][0-9]+ (?:security |code )?review\\b|\\bround [0-9]+/round [0-9]+ review\\b|\\breview,? round [0-9]+\\b",
+                "flags": "i",
+                "means": "say what the code guards against and why, instead of naming the review round that asked for it",
+                "scopes": ["source-comment"],
+                "severity": "error"
+              },
+              {
+                "id": "comment-review-severity",
+                "pattern": "\\breview,? \\(?(?:BLOCKER|CRITICAL|MAJOR|MEDIUM|HIGH)\\b|\\breview round [0-9]+,? \\(?(?:BLOCKER|CRITICAL|MAJOR|MEDIUM|HIGH)\\b",
+                "means": "say what the code guards against and why, instead of quoting a review finding's severity",
+                "scopes": ["source-comment"],
+                "severity": "error"
+              },
+              {
+                "id": "comment-task-number",
+                "pattern": "\\(task [0-9]+\\)",
+                "means": "say what the code guards against and why, instead of naming the numbered task that added it",
+                "scopes": ["source-comment"],
+                "severity": "error"
+              },
+              {
+                "id": "comment-dispatched-brief",
+                "pattern": "\\bdispatched brief\\b",
+                "flags": "i",
+                "means": "say what the code guards against and why, instead of citing what a dispatched brief asked for",
+                "scopes": ["source-comment"],
+                "severity": "error"
               }
             ]
           }
@@ -812,6 +848,12 @@
         "runner": "atta-engine",
         "logs": {
           "url": "https://vinaya-log-server.estevez-dani.workers.dev/v1/repos/atta-labs/vinaya/events",
+          "otlp": {
+            "url": "https://vinaya-log-server.estevez-dani.workers.dev/v1/repos/atta-labs/vinaya/otlp",
+            "headers": {
+              "authorization": "Bearer ${VINAYA_LOG_TOKEN}"
+            }
+          },
           "headers": {
             "authorization": "Bearer ${VINAYA_LOG_TOKEN}"
           },
@@ -1055,6 +1097,9 @@
                     "harness/kernel/adapters/agents/claude-code/loop-narration-claude.ts",
                     "harness/kernel/effects/effects.ts",
                     "harness/kernel/effects/envelope.ts",
+                    "harness/kernel/connectors/git/git-dirs.ts",
+                    "harness/kernel/isolation/confinement.ts",
+                    "harness/kernel/isolation/sandbox-probe.ts",
                     "harness/kernel/isolation/worker-boundary.ts",
                     "harness/kernel/issue-documentation.ts",
                     "harness/kernel/log/client/cli-operation-log.ts",
@@ -1470,6 +1515,9 @@
                   "harness/kernel/adapters/agents/claude-code/loop-narration-claude.ts",
                   "harness/kernel/effects/effects.ts",
                   "harness/kernel/effects/envelope.ts",
+                  "harness/kernel/connectors/git/git-dirs.ts",
+                  "harness/kernel/isolation/confinement.ts",
+                  "harness/kernel/isolation/sandbox-probe.ts",
                   "harness/kernel/isolation/worker-boundary.ts",
                   "harness/kernel/log/client/cli-operation-log.ts",
                   "harness/kernel/log/client/log-cache-sqlite.ts",
@@ -1635,6 +1683,36 @@
                       "means": "state the decision in plain words instead of citing a decision identifier",
                       "scopes": ["spec", "source-comment"],
                       "severity": "error"
+                    },
+                    {
+                      "id": "comment-review-round",
+                      "pattern": "\\bround[ -][0-9]+ (?:security |code )?review\\b|\\bround [0-9]+/round [0-9]+ review\\b|\\breview,? round [0-9]+\\b",
+                      "flags": "i",
+                      "means": "say what the code guards against and why, instead of naming the review round that asked for it",
+                      "scopes": ["source-comment"],
+                      "severity": "error"
+                    },
+                    {
+                      "id": "comment-review-severity",
+                      "pattern": "\\breview,? \\(?(?:BLOCKER|CRITICAL|MAJOR|MEDIUM|HIGH)\\b|\\breview round [0-9]+,? \\(?(?:BLOCKER|CRITICAL|MAJOR|MEDIUM|HIGH)\\b",
+                      "means": "say what the code guards against and why, instead of quoting a review finding's severity",
+                      "scopes": ["source-comment"],
+                      "severity": "error"
+                    },
+                    {
+                      "id": "comment-task-number",
+                      "pattern": "\\(task [0-9]+\\)",
+                      "means": "say what the code guards against and why, instead of naming the numbered task that added it",
+                      "scopes": ["source-comment"],
+                      "severity": "error"
+                    },
+                    {
+                      "id": "comment-dispatched-brief",
+                      "pattern": "\\bdispatched brief\\b",
+                      "flags": "i",
+                      "means": "say what the code guards against and why, instead of citing what a dispatched brief asked for",
+                      "scopes": ["source-comment"],
+                      "severity": "error"
                     }
                   ]
                 }
@@ -1682,6 +1760,12 @@
               "runner": "atta-engine",
               "logs": {
                 "url": "https://vinaya-log-server.estevez-dani.workers.dev/v1/repos/atta-labs/vinaya/events",
+                "otlp": {
+                  "url": "https://vinaya-log-server.estevez-dani.workers.dev/v1/repos/atta-labs/vinaya/otlp",
+                  "headers": {
+                    "authorization": "Bearer ${VINAYA_LOG_TOKEN}"
+                  }
+                },
                 "headers": {
                   "authorization": "Bearer ${VINAYA_LOG_TOKEN}"
                 },
@@ -9568,6 +9652,124 @@
         }
       ],
       "detail": "decisionRecords.path: must stay inside the repository — no `..` segment"
+    },
+    {
+      "value": {
+        "logs": {
+          "keepDays": 30
+        }
+      },
+      "accepted": true,
+      "data": {
+        "logs": {
+          "keepDays": 30
+        }
+      },
+      "resolved": {
+        "resolveReviewPolicy": {
+          "value": {
+            "codeReviewThreshold": "BLOCKER",
+            "securityThreshold": "HIGH",
+            "maxRounds": 3,
+            "maxTaskMinutes": 180,
+            "readyPushTimeoutMinutes": 20
+          }
+        },
+        "resolveGateCutovers": {
+          "value": {
+            "objectivesSinceIssue": null,
+            "briefSectionsSinceIssue": null,
+            "documentationSinceIssue": null,
+            "briefRulesSincePr": null,
+            "agentBoxesRefusedSincePr": null
+          }
+        },
+        "resolveCollisionThreshold": {
+          "value": 3
+        },
+        "resolveReleaseActor": {
+          "value": "github-actions[bot]"
+        },
+        "resolveSecurityScanCommand": {
+          "value": null
+        },
+        "resolveRuntimeDirSetting": {
+          "value": null
+        },
+        "resolveTrustAnchorRuntimeDir": {
+          "value": null
+        },
+        "resolveLogsSetting": {
+          "value": null
+        },
+        "resolveTrustAnchorLogsDestination": {
+          "value": null
+        },
+        "resolveLogsHeaderValues": {
+          "value": null
+        },
+        "resolveAgentVendors": {
+          "value": ["skills", "claude", "gemini"]
+        },
+        "isDefaultedAgentVendorPath": {
+          "value": [true, true, true, true, false]
+        },
+        "resolveTaskRunner": {
+          "value": "atta-engine"
+        },
+        "lintEnvDeclarations": {
+          "value": []
+        },
+        "decisionRecordsPathIssue": {
+          "value": null
+        },
+        "resolveTrustedPrincipals": {
+          "error": "no Principal is configured (vinaya.config.json on the default branch sets no \"principals\") — add \"principals\": [...] to vinaya.config.json on the default branch.",
+          "kind": "not-configured"
+        },
+        "loadTrustAnchorConfig": {
+          "result": {
+            "value": {
+              "logs": {
+                "keepDays": 30
+              }
+            }
+          },
+          "stdout": ""
+        }
+      }
+    },
+    {
+      "value": {
+        "logs": {
+          "keepDays": 0
+        }
+      },
+      "accepted": false,
+      "issues": [
+        {
+          "code": "too_small",
+          "path": ["logs", "keepDays"],
+          "message": "must be at least 1"
+        }
+      ],
+      "detail": "logs.keepDays: must be at least 1"
+    },
+    {
+      "value": {
+        "logs": {
+          "keepDays": 1.5
+        }
+      },
+      "accepted": false,
+      "issues": [
+        {
+          "code": "invalid_type",
+          "path": ["logs", "keepDays"],
+          "message": "must be a whole number of days"
+        }
+      ],
+      "detail": "logs.keepDays: must be a whole number of days"
     }
   ]
 }

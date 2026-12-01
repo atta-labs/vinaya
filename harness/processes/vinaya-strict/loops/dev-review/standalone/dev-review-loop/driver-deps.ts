@@ -26,36 +26,36 @@ import type { createTaskWorktree } from './developer-dispatch.js'
 import type { AgentVendor } from '../../dispatch/dispatch.js'
 import type { ResumeRecord } from '../../dispatch/dispatch.js'
 
-import type { LogSinkDeps } from '../../../../../../kernel/log/log-sink.js'
-import type { IssueSurface } from '../../../../tools/task-contract/issue-validation'
+import type { LogSinkDeps } from '@harness/kernel/log/log-sink.js'
+import type { IssueSurface } from '@harness/workflow/tools/task-contract/issue-validation'
 import type { SecurityScanRun } from './reviewer-dispatch.js'
 
-import type { ReconstructedJournal } from '../../../../tools/dev-review-policy/journal-reconstruction'
+import type { ReconstructedJournal } from '@harness/workflow/tools/dev-review-policy/journal-reconstruction'
 import type { readWorktreeHead } from './gate-reading.js'
 
 import type { fetchDeveloperStop } from './developer-dispatch.js'
 import type { fetchMergeableState } from './gate-reading.js'
 import type { fetchConflictingFiles } from './gate-reading.js'
 import type { gitCommitsTouchingDriverPaths } from './gate-reading.js'
-import type { postMarkedComment } from '../../../../tools/task-contract/forge/forge-write.js'
+import type { postMarkedComment } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
 import type { postPauseComment } from './pause-resume.js'
 import type { postIssuePauseComment } from './pause-resume.js'
 import type { publishRound } from './publication.js'
-import type { DeferredFindingEntry } from '../../../../tools/task-contract/forge/forge-write.js'
-import type { DeferredFindingsIssueRef } from '../../../../tools/task-contract/forge/forge-write.js'
+import type { DeferredFindingEntry } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
+import type { DeferredFindingsIssueRef } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
 import type { fetchPrBody } from './developer-dispatch.js'
 import type { MergedDefaultCommit } from './git-defaults.js'
 import type { DefaultTipClassification } from './git-defaults.js'
 import type { RebaseOntoTipResult } from './git-defaults.js'
 import type { MergeDefaultTipResult } from './git-defaults.js'
 import type { CommitWorktreeResult } from './git-defaults.js'
-import type { validatePrBodyForCreate } from '../../../../tools/pull-request/bin/pr.js'
-import type { DevToolContext } from '../../../../../../kernel/tools/dev-tools-server.js'
-import type { GrantedRole } from '../../../../integration/policies/roles.js'
-import type { BridgeInvocation } from '../../../../../../kernel/tools/dev-tools-registration.js'
-import type { FetchDocumentationDeps } from '../../../../../../kernel/tools/fetch-documentation.js'
-import type { SourceProviderDeps } from '../../../../../../kernel/tools/source-provider.js'
-import type { DevPullRequestView } from '../../../../../../kernel/tools/dev-tools-server.js'
+import type { validatePrBodyForCreate } from '@harness/workflow/tools/pull-request/bin/pr.js'
+import type { DevToolContext } from '@harness/kernel/tools/dev-tools-server.js'
+import type { GrantedRole } from '@harness/workflow/integration/policies/roles.js'
+import type { BridgeInvocation } from '@harness/kernel/tools/dev-tools-registration.js'
+import type { FetchDocumentationDeps } from '@harness/kernel/tools/fetch-documentation.js'
+import type { SourceProviderDeps } from '@harness/kernel/tools/source-provider.js'
+import type { DevPullRequestView } from '@harness/kernel/tools/dev-tools-server.js'
 import type { LiveRunner } from './live-check.js'
 import type { LiveCheckoutPreparer } from './live-check.js'
 
@@ -271,15 +271,6 @@ export type LoopDeps = {
    * reachable.
    */
   isGitHubReachable?: () => Promise<boolean>
-  /**
-   * O1 (driver liveness): starts the driver's liveness heartbeat — a repeating timer
-   * that fires `cb` every `intervalMs` while the process is alive, returning
-   * a function that stops it. The production default is a real `setInterval`
-   * whose handle is `.unref()`'d, so it NEVER keeps the process alive once
-   * the loop's own work is done (Traps). Injected so a test drives the
-   * callback on a fake clock, with no real timer and no five-minute wait.
-   */
-  setHeartbeat: (cb: () => void, intervalMs: number) => () => void
   prPollMaxAttempts: number
   prPollIntervalMs: number
   gatePollMaxAttempts: number
@@ -326,7 +317,7 @@ export type LoopDeps = {
     branch: string
   ) => Promise<{ ok: true; gatesFailed: boolean } | { ok: false; reason: string }>
   /**
-   * O1 (widened after a round-3 review found a MAJOR/HIGH gap): called from the
+   * Called from the
    * driver's own `SIGTERM`/`SIGINT` handlers, before it exits. Terminates
    * whichever of `developer`/`code-reviewer`/`security`'s launches is
    * genuinely in flight and marks its launch record `interrupted` — never

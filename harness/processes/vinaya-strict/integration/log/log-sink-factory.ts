@@ -18,13 +18,15 @@ import {
   type LogSink,
   type LogSinkDeps,
   resolveLogAppendPath
-} from '../../../../kernel/log/log-sink.js'
+} from '@harness/kernel/log/log-sink.js'
+import { registerCliVersionSource } from '@harness/kernel/log/run-identity.js'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { cliPackageRoot } from '../../../../../apps/cli/src/lib/package-root.js'
 import './log-roles'
 import { resolveBranchIssue } from './branch-issue.js'
 import { vinayaDoctrineIdentity } from './doctrine-version.js'
+import { writeRunLifecycleEvent } from '../../loops/dev-review/standalone/dev-review-loop/driver-lifecycle.js'
 
 type BranchReadInputs = Pick<Partial<LogSinkDeps>, 'cwd' | 'env'>
 
@@ -51,11 +53,14 @@ function branchReader(inputs: BranchReadInputs): LogSinkDeps['resolveBranchIssue
 export function createVinayaLogSink(overrides: Partial<LogSinkDeps> = {}): LogSink {
   const vinayaVersion = overrides.vinayaVersion ?? readVinayaVersion
   const doctrineIdentity = overrides.doctrineIdentity ?? vinayaDoctrineIdentity
+  // A run's lifecycle is written through the run's Log handle, whichever runner's sink the event is logged to.
+  const routeEvent = overrides.routeEvent ?? ((event, where) => writeRunLifecycleEvent(event, where))
   if (overrides.resolveBranchIssue !== undefined) {
     return createLogSink({
       ...overrides,
       vinayaVersion,
       doctrineIdentity,
+      routeEvent,
       resolveBranchIssue: overrides.resolveBranchIssue
     })
   }
@@ -63,12 +68,13 @@ export function createVinayaLogSink(overrides: Partial<LogSinkDeps> = {}): LogSi
     ...overrides,
     vinayaVersion,
     doctrineIdentity,
+    routeEvent,
     resolveBranchIssue: branchReader(overrides),
     shareBranchIssue: true
   })
 }
 
-function readVinayaVersion(): string {
+export function readVinayaVersion(): string {
   try {
     const pkg = JSON.parse(readFileSync(join(cliPackageRoot(), 'package.json'), 'utf8')) as {
       version?: string
@@ -103,5 +109,6 @@ export function resolveVinayaLogAppendPath(
 
 /** Installs `createVinayaLogSink` as the factory the Log client's default sink is built from. */
 export function installVinayaLogSinkFactory(): void {
+  registerCliVersionSource(readVinayaVersion)
   installDefaultLogSinkFactory(createVinayaLogSink)
 }

@@ -1,31 +1,31 @@
 import { assessRound } from '../tools/dev-review-policy/assess-round'
 import { initialLoopState, type LoopState, type Observations } from '../tools/dev-review-policy/types'
-import { fixtureDir } from '../../../kernel/conformance/unit/test-temp-fixture'
+import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { describe, expect, test } from 'bun:test'
 import { MemorySaver } from '@langchain/langgraph'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { parse } from 'yaml'
 
 import { buildReviewInputManifest } from '../tools/task-contract/review-input-manifest'
 import { DEFAULT_REVIEW_POLICY } from '../tools/task-contract/review-policy'
-import { buildHeader } from '../../../kernel/log/envelope'
-import { DevReviewLoopEventSchema, HandoffEventSchema, RoleAttemptEventSchema } from '../../../kernel/log/schema'
+import { buildHeader } from '@harness/kernel/log/envelope'
+import { DevReviewLoopEventSchema, HandoffEventSchema, RoleAttemptEventSchema } from '@harness/kernel/log/schema'
 import { createRunControl, type RunOutcome, type SpawnedProcessLike } from '@atta/executor-agent-spawn'
-import { loadProcess } from '../../../../harness/kernel/dev-process-socket/loader/load-process'
+import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import {
   resumeProcessRun,
   startProcessRun,
   type ActionRegistry,
   type ProcessRunOptions
-} from '../../../../harness/kernel/loops/runtimes/atta-engine/run-process'
+} from '@harness/kernel/loops/runtimes/atta-engine/run-process'
 import {
   createLogTranslator,
   recordingActions,
   type LogEventInput,
   type LogTranslator
-} from '../../../../harness/kernel/log/client/translate'
-import { loadRoleGrants } from '../../../../harness/kernel/adapters/agents/manifest'
+} from '@harness/kernel/log/client/translate'
+import { loadRoleGrants } from '@harness/kernel/adapters/agents/manifest'
 import { VINAYA_LAUNCHED_ROLES } from '../integration/policies/launched-roles'
 import {
   ACTION_BINDINGS,
@@ -35,11 +35,13 @@ import {
   encodeLoopState,
   type TaskInput
 } from '../executing/actions'
-import { encodeExecutionRound } from '../../../../harness/kernel/loops/runtimes/atta-engine/checkpoint-round'
+import { encodeExecutionRound } from '@harness/kernel/loops/runtimes/atta-engine/checkpoint-round'
 import { AGENT_STEP_ROLES, createVinayaLogProducers, handoffHaltReason } from '../executing/log-events'
 import { LOG_INVENTORY } from '../executing/log-inventory'
 import { createHandoff } from '../executing/handoff'
 import { recordedHandoff } from './handoff-fakes'
+import { writeRunLifecycleEvent } from '../loops/dev-review/standalone/dev-review-loop/driver-lifecycle'
+import { attributeOf, createRunLifecycleWorld, eventNameOf } from './run-lifecycle-world'
 
 const processFolder = resolve(import.meta.dir, '..')
 const loaded = loadProcess(processFolder, { flow: 'v1' })
@@ -83,12 +85,15 @@ describe('the log inventory', () => {
     expect(named.filter((name) => !known.has(name))).toEqual([])
   })
 
-  test('no row is dropped: the role attempt and the unpushed-work resume are written by the deciding steps', () => {
+  test('only the role attempt and the heartbeat are dropped: an agent turn is a span, and liveness is the run alive event; the unpushed-work resume is written by a deciding step', () => {
     const dropped = LOG_INVENTORY.flatMap((row) => (row.status === 'dropped' ? [row] : []))
-    expect(dropped).toEqual([])
+    expect(dropped.map((row) => `${row.family}/${row.events.join(',')}`)).toEqual([
+      'dev_review_loop/driver_heartbeat',
+      'role_attempt/attempted'
+    ])
+    expect(dropped[1]?.status === 'dropped' && dropped[1].reason).toContain('invoke_agent span')
     const from = (family: string, event: string) =>
       rowsFor(family, event).map((row) => (row.status === 'produced' ? row.from : row.status))
-    expect(from('role_attempt', 'attempted')).toEqual([expect.stringMatching(/^the validate-reviewer-outputs step/)])
     expect(from('dev_review_loop', 'unpushed_work_resume')).toEqual([
       expect.stringMatching(/^the validate-developer-output step/)
     ])
@@ -185,6 +190,8 @@ interface Scenario {
   /** What each pass of the assess-round step reports. */
   assess?: Array<{ exitCode: number; stdout: string }>
   onAction?: (step: string) => void
+  /** Takes each event the translator emits, as the sink would. */
+  emit?: (event: LogEventInput) => void
 }
 
 function fakeAgent(): SpawnedProcessLike {
@@ -285,9 +292,10 @@ function setup(scenario: Scenario = {}) {
 
   const startSlices: LogEventInput[][] = []
   const emitted: Array<{ event: LogEventInput; enveloped: Record<string, unknown> }> = []
-  const translator: LogTranslator = createLogTranslator(createVinayaLogProducers(config), (event) =>
+  const translator: LogTranslator = createLogTranslator(createVinayaLogProducers(config), (event) => {
     emitted.push({ event, enveloped: { ...event, ...envelope(emitted.length) } })
-  )
+    scenario.emit?.(event)
+  })
 
   const roles = createRoleLaunchers({ vendor: 'claude-code', generatedRoot: fixtureDir('log-roles-') })
   // The role launcher stubs are plain spawn stubs: nothing here hands them the emit function.
@@ -443,7 +451,15 @@ describe('the Engine path writes the review loop events from the run', () => {
       expect(Object.keys(launcher).sort()).toEqual(['allowedPermissions', 'buildArgs', 'command', 'env'])
     }
     for (const role of VINAYA_LAUNCHED_ROLES) {
-      const grants = loadRoleGrants(resolve(import.meta.dir, '..', 'executing', role, 'grants.yaml'))
+      const grants = loadRoleGrants(
+        join(
+          existsSync(resolve(import.meta.dir, '..', 'executing', role))
+            ? resolve(import.meta.dir, '..', 'executing')
+            : resolve(import.meta.dir, '..', 'thinking'),
+          role,
+          'grants.yaml'
+        )
+      )
       const allowed = [
         ...Object.entries(grants.tools.claude).flatMap(([tool, decision]) => (decision === 'allow' ? [tool] : [])),
         ...Object.entries(grants.tools.codex).flatMap(([tool, decision]) => (decision === 'allow' ? [tool] : [])),
@@ -597,7 +613,7 @@ describe('the deciding steps write their own rows', () => {
     return (events ?? []).map((event) => `${event.kind}/${event.event}`)
   }
 
-  test('a reviewer with no usable review on its fresh retry writes its role attempt, then the pause', async () => {
+  test('a reviewer with no usable review on its fresh retry writes the pause and no role attempt, its turn being a span on the run Log handle', async () => {
     const task = {
       runtimeDir: fixtureDir('log-reviewers-'),
       issueNumber: 1570,
@@ -635,8 +651,6 @@ describe('the deciding steps write their own rows', () => {
       } as never
     })
     expect(written('validate-reviewer-outputs', result)).toEqual([
-      'role_attempt/attempted',
-      'role_attempt/attempted',
       'dev_review_loop/stop_condition_met',
       'dev_review_loop/paused',
       'dev_review_loop/journal_finalized'
@@ -742,9 +756,235 @@ describe('the handoff writes its rows', () => {
   })
 })
 
+describe('the Engine path writes the run lifecycle through the run Log handle', () => {
+  test('a start, a pause, a resume in a new leg and an end give one run span and one pause span, and alive carries the round and phase', async () => {
+    const world = createRunLifecycleWorld()
+    const where = { runId: 'run-1', repository: 'atta-labs/vinaya' }
+    let recorder = world.process()
+    const control = createRunControl()
+    const run = setup({
+      onAction: (step) => {
+        if (step === 'validate-developer-output') control.halt('stop here')
+      },
+      emit: (event) =>
+        void writeRunLifecycleEvent(event as never, where, { recorder, runtimeDir: () => world.runtimeDir })
+    })
+    run.options.control = control
+    // The runner starts the run on its handle as the first leg begins, before any step has been assessed.
+    writeRunLifecycleEvent(
+      {
+        kind: 'dev_review_loop',
+        payload: {},
+        loop_id: config.loopId,
+        event: 'loop_started',
+        task: config.task,
+        policy: { max_rounds: 3, reviewers: ['code-reviewer', 'security'], models: { developer: 'opus' } }
+      } as never,
+      where,
+      { recorder, runtimeDir: () => world.runtimeDir, round: 2 }
+    )
+    const paused = await runLeg(run.translator, () => startProcessRun(run.options), { resumed: false })
+    expect(paused.reason).toBe('paused')
+    // The Engine records stage changes: the run is in review of round 2 when two minutes pass with no record.
+    recorder.stageChanged({ stage: 'review', round: 2 }, where.runId)
+    world.advance(121_000)
+    await recorder.drain()
+    const alive = world.events().filter((e) => eventNameOf(e) === 'vinaya.run.alive')
+    expect(alive).toHaveLength(1)
+    expect(attributeOf(alive[0], 'vinaya.round.number')).toBe(2)
+    expect(attributeOf(alive[0], 'vinaya.phase.name')).toBe('review')
+
+    // The next leg is a new process: it carries on the same run and ends the pause the first one began.
+    recorder = world.process()
+    const resumed = await runLeg(
+      run.translator,
+      () => resumeProcessRun({ ...run.options, control: undefined }, paused.identity),
+      { resumed: true }
+    )
+    expect(resumed.reason).toBe('completed')
+    await recorder.drain()
+
+    expect(world.events().filter((e) => eventNameOf(e) === 'vinaya.run.started')).toHaveLength(1)
+    const runSpans = world.spans().filter((s) => s.name.startsWith('invoke_workflow'))
+    expect(runSpans).toHaveLength(1)
+    expect(attributeOf(runSpans[0], 'vinaya.run.outcome')).toBe('ready')
+    const pauses = world.spans().filter((s) => s.name === 'vinaya.pause')
+    expect(pauses).toHaveLength(1)
+    expect(attributeOf(pauses[0], 'vinaya.pause.by')).toBe('person')
+    // No two run ids: every record of both legs is on the one run.
+    expect(
+      new Set(
+        world
+          .events()
+          .map((e) => attributeOf(e, 'vinaya.run.id'))
+          .filter(Boolean)
+      )
+    ).toEqual(new Set(['run-1']))
+    expect(world.errors).toEqual([])
+  })
+})
+
+describe('the Engine path writes rounds, review and the change through the run Log handle', () => {
+  const where = { runId: 'run-1', repository: 'atta-labs/vinaya' }
+  const loopStarted = {
+    kind: 'dev_review_loop',
+    payload: {},
+    loop_id: config.loopId,
+    event: 'loop_started',
+    task: config.task,
+    policy: { max_rounds: 3, reviewers: ['code-reviewer', 'security'], models: { developer: 'opus' } }
+  }
+
+  test('two rounds are two round spans, each with its review, and no earlier-format line carries them', async () => {
+    const world = createRunLifecycleWorld()
+    const recorder = world.process()
+    const routed: string[] = []
+    const run = setup({
+      assess: assessments([false, true]),
+      emit: (event) => {
+        if (writeRunLifecycleEvent(event as never, where, { recorder, runtimeDir: () => world.runtimeDir }))
+          routed.push(String(event.event))
+      }
+    })
+    writeRunLifecycleEvent(loopStarted as never, where, { recorder, runtimeDir: () => world.runtimeDir })
+    const outcome = await runLeg(run.translator, () => startProcessRun(run.options), { resumed: false })
+    expect(outcome.reason).toBe('completed')
+    await recorder.drain()
+
+    expect(world.errors).toEqual([])
+    // Every round, review and gate-read event the run emitted was written through the handle.
+    for (const name of ['round_started', 'round_ended', 'gate_result_read', 'verdicts_read', 'findings_compared'])
+      expect(routed.filter((n) => n === name)).toHaveLength(2)
+    expect(
+      world
+        .spans()
+        .filter((s) => s.name.startsWith('vinaya.round'))
+        .map((s) => s.name)
+        .sort()
+    ).toEqual(['vinaya.round 1', 'vinaya.round 2'])
+    const names = world.events().map(eventNameOf)
+    expect(names.filter((n) => n === 'vinaya.review.verdicts')).toHaveLength(2)
+    expect(names.filter((n) => n === 'vinaya.checks.read')).toHaveLength(2)
+    expect(names.filter((n) => n === 'vinaya.review.findings_compared')).toHaveLength(2)
+  })
+
+  test('a round the first leg opened and a later leg ended is one round span', async () => {
+    const world = createRunLifecycleWorld()
+    let recorder = world.process()
+    const control = createRunControl()
+    const run = setup({
+      onAction: (step) => {
+        if (step === 'validate-developer-output') control.halt('stop here')
+      },
+      emit: (event) =>
+        void writeRunLifecycleEvent(event as never, where, { recorder, runtimeDir: () => world.runtimeDir })
+    })
+    run.options.control = control
+    // The first leg starts the run on its handle with round 1 open, then halts before the round is assessed.
+    writeRunLifecycleEvent(loopStarted as never, where, {
+      recorder,
+      runtimeDir: () => world.runtimeDir,
+      round: 1
+    })
+    const paused = await runLeg(run.translator, () => startProcessRun(run.options), { resumed: false })
+    expect(paused.reason).toBe('paused')
+    await recorder.drain()
+
+    // The next leg is a new process: it ends the round the first one opened.
+    recorder = world.process()
+    const resumed = await runLeg(
+      run.translator,
+      () => resumeProcessRun({ ...run.options, control: undefined }, paused.identity),
+      { resumed: true }
+    )
+    expect(resumed.reason).toBe('completed')
+    await recorder.drain()
+
+    const rounds = world.spans().filter((s) => s.name === 'vinaya.round 1')
+    expect(rounds).toHaveLength(1)
+    expect(attributeOf(rounds[0], 'vinaya.round.outcome')).toBe('green')
+    expect(world.errors).toEqual([])
+  })
+})
+
+describe("the Engine path writes the loop's own checks through the run Log handle", () => {
+  const where = { runId: 'run-1', repository: 'atta-labs/vinaya' }
+  const loopEvent = (fields: Record<string, unknown>) =>
+    ({ kind: 'dev_review_loop', payload: {}, loop_id: config.loopId, ...fields }) as never
+  const nanos = (span: any, key: 'startTimeUnixNano' | 'endTimeUnixNano'): bigint => BigInt(span[key])
+
+  test('local checks, a CI read and a rerun are checks spans with their own time, and no earlier-format line', async () => {
+    const world = createRunLifecycleWorld()
+    const recorder = world.process()
+    const options = { recorder, runtimeDir: () => world.runtimeDir }
+    const written = [
+      loopEvent({ event: 'loop_started', task: config.task, policy: { max_rounds: 3, reviewers: [], models: {} } }),
+      loopEvent({ event: 'local_checks_run', round: 1, head: 'abc', passed: false, wall_ms: 1500 }),
+      loopEvent({
+        event: 'ready_push',
+        round: 1,
+        head: 'abc',
+        outcome: 'passed',
+        selected: 3,
+        failed: 0,
+        rerun: true,
+        wall_ms: 4000
+      }),
+      loopEvent({
+        event: 'failed_tests_rerun',
+        round: 1,
+        head: 'abc',
+        rerun_of: 'def',
+        failed_files: 1,
+        affected_files: 2,
+        full_count: 9
+      }),
+      loopEvent({
+        event: 'ci_result_read',
+        round: 1,
+        pr: 7,
+        head: 'abc',
+        conclusion: 'red',
+        failing_checks: ['lint'],
+        wait_ms: 2000
+      })
+    ].map((event) => writeRunLifecycleEvent(event, where, options))
+    // Every one of them was written through the handle: no earlier-format line is left to write.
+    expect(written).toEqual([true, true, true, true, true])
+    await recorder.drain()
+    expect(world.errors).toEqual([])
+
+    const spans = world.spans().filter((s) => s.name.startsWith('vinaya.checks'))
+    expect(spans.map((s) => s.name).sort()).toEqual(['vinaya.checks ci', 'vinaya.checks local', 'vinaya.checks rerun'])
+    const local = spans.find((s) => s.name === 'vinaya.checks local')
+    expect(attributeOf(local, 'vinaya.result')).toBe('failed')
+    expect(nanos(local, 'endTimeUnixNano') - nanos(local, 'startTimeUnixNano')).toBe(1_500_000_000n)
+    const ci = spans.find((s) => s.name === 'vinaya.checks ci')
+    expect(attributeOf(ci, 'vinaya.result')).toBe('red')
+    expect(attributeOf(ci, 'vinaya.checks.wait_ms')).toBe(2000)
+    expect(nanos(ci, 'endTimeUnixNano') - nanos(ci, 'startTimeUnixNano')).toBe(2_000_000_000n)
+    const rerun = spans.find((s) => s.name === 'vinaya.checks rerun')
+    expect(attributeOf(rerun, 'vinaya.checks.rerun_failed')).toBe(1)
+    expect(attributeOf(rerun, 'vinaya.checks.rerun_affected')).toBe(2)
+    expect(attributeOf(rerun, 'vinaya.checks.rerun_total')).toBe(9)
+    expect(nanos(rerun, 'endTimeUnixNano') - nanos(rerun, 'startTimeUnixNano')).toBe(4_000_000_000n)
+  })
+
+  test('a CI read with a conclusion the Log does not know writes nothing', () => {
+    const world = createRunLifecycleWorld()
+    const options = { recorder: world.process(), runtimeDir: () => world.runtimeDir }
+    writeRunLifecycleEvent(
+      loopEvent({ event: 'ci_result_read', round: 1, pr: 7, head: 'abc', conclusion: 'unpushed', wait_ms: 1 }),
+      where,
+      options
+    )
+    expect(world.spans().filter((s) => s.name.startsWith('vinaya.checks'))).toEqual([])
+  })
+})
+
 describe('every produced row has a producer that wrote it', () => {
   test('each event a produced row names was written by a run or a producer above', () => {
-    // The runner writes the heartbeat and the exit record; its own suite runs them.
+    // The run's liveness is the Log handle's own alive; the runner writes only the exit record, which its own suite runs.
     const missing = LOG_INVENTORY.flatMap((row) =>
       row.status === 'produced' && !row.from.startsWith('the runner')
         ? row.events.map((event) => `${row.family}/${event}`)

@@ -19,6 +19,7 @@ import type { GeneratedArtifactSources } from './generated-artifacts'
  */
 
 import {
+  classifyEdge,
   findLetteredEdgeIds,
   findPlainTextEdgeLabels,
   parseRationaleDeps,
@@ -27,8 +28,8 @@ import {
 } from './forge/parse-rationale-deps'
 import { hasLabel, LABELS } from './forge/labels'
 import { projectFieldFromBody, projectsFromBody } from './forge/list-tasks'
-import { maskCode } from '../../../../kernel/adapters/code-host/github/strip-code'
-import { anchoredRegion, anchoredRegionBounds, stripCode } from '../../../../kernel/gates/checks/anchored-region'
+import { maskCode } from '@harness/kernel/adapters/code-host/github/strip-code'
+import { anchoredRegion, anchoredRegionBounds, stripCode } from '@harness/kernel/gates/checks/anchored-region'
 import { REGION_PREFIX_CURRENT, REGION_PREFIXES } from '../legacy-markers'
 import { checkTestPlan, extractFencedBlocks } from './brief-validation'
 import { type ClaimBinding, type ClaimVoice, evaluateClaimBindings } from '../doc-claim'
@@ -36,6 +37,7 @@ import { DOC_OWNERS_PATH, isUrlPointer, parseDocOwners, pointerToPath } from '..
 import { globsOverlap } from './derive-section7'
 import { DOCTRINE_PATH_PATTERN_SOURCE } from '../doctrine/doctrine-map'
 import { objectivesOf, objectivesVersion } from './objectives'
+import { isPrincipal } from './waiver-label'
 import {
   DOCUMENTATION_SOURCE_SCHEME_RE,
   documentationSourcePath,
@@ -49,6 +51,7 @@ import { normalizeTouchedPath } from '@attalabs/harness/tools/host/touched-path'
 import { isProtectedAdminPath } from './protected-paths'
 import { isValidCitedFilePath } from '../quoted-command'
 import { locateTestPlanSection } from './test-plan-section'
+import { stripObjectiveIdSpans } from './test-plan-proof'
 
 export type IssueSectionResult = { status: 'pass' | 'fail'; errors: string[] }
 
@@ -717,9 +720,9 @@ function isWholeSuiteTestPlanLine(line: string): boolean {
   return false
 }
 
-/** A `[live]` item's command: the item's text, one enclosing code span removed. */
+/** A `[live]` item's command: the item's text without its objective-id code span, one enclosing code span removed. */
 function liveCommand(text: string): string {
-  const trimmed = text.trim()
+  const trimmed = stripObjectiveIdSpans(text)
   const span = /^(`+)(.+)\1$/.exec(trimmed)
   return span ? (span[2] as string).trim() : trimmed
 }
@@ -976,18 +979,29 @@ export type IssuePremise = {
   text: string
   /** The Issue number of an `after #<n>:` prefix — `null` for a premise that must hold now. */
   afterIssue: number | null
+  /**
+   * The tranche task number of an `after task <n>:` prefix — `null` for any
+   * other premise. The same deferral as `afterIssue`, for a plan not yet
+   * published: the task that makes the fact true has no Issue number yet, only
+   * its place in the tranche. A premise carries one prefix or none, so
+   * `afterIssue` and `afterTask` are never both set.
+   */
+  afterTask: number | null
   /** The premise's own line, verbatim, so a refusal quotes what the Planner wrote. */
   line: string
 }
 
 /**
  * One premise line: `` `<path>` contains `<text>` ``, optionally prefixed
- * `after #<n>:`, optionally bulleted. The text capture is greedy to the LAST
+ * `after #<n>:` (a published Issue) or `after task <n>:` (a task of the
+ * tranche), optionally bulleted. The text capture is greedy to the LAST
  * backtick on the line, so a literal containing backticks survives — the same
  * reason `doc-claim.ts` reads its value off the original line rather than a
- * masked one.
+ * masked one. The `#` form reads exactly as it always did; `task <n>` is a
+ * different prefix, never a spelling of it.
  */
-const ISSUE_PREMISE_LINE_RE = /^[-*]?[ \t]*(?:after[ \t]+#(\d+)[ \t]*:[ \t]*)?`([^`\n]+)`[ \t]+contains[ \t]+`(.+)`$/i
+const ISSUE_PREMISE_LINE_RE =
+  /^[-*]?[ \t]*(?:after[ \t]+(?:#(\d+)|task[ \t]+(\d+))[ \t]*:[ \t]*)?`([^`\n]+)`[ \t]+contains[ \t]+`(.+)`$/i
 
 /**
  * Parses the optional `## Premises` section. An Issue without the heading has
@@ -1012,11 +1026,11 @@ export function parseIssuePremises(body: string): ParsedIssueSection<IssuePremis
     const m = ISSUE_PREMISE_LINE_RE.exec(line)
     if (!m) {
       errors.push(
-        `\`${line}\` is not a premise — write one premise per line as \`<path>\` contains \`<text>\`, optionally prefixed \`after #<n>:\` when a task that has not merged yet is what makes it true.`
+        `\`${line}\` is not a premise — write one premise per line as \`<path>\` contains \`<text>\`, optionally prefixed \`after #<n>:\` (or \`after task <n>:\` in a plan not yet published) when a task that has not merged yet is what makes it true.`
       )
       continue
     }
-    const [, afterRaw, path, text] = m
+    const [, afterRaw, afterTaskRaw, path, text] = m
     if (!isValidCitedFilePath(path as string)) {
       errors.push(
         `\`${line}\` names \`${path}\`, which is not a repository-relative path inside the repository (absolute paths and \`..\` traversal are refused).`
@@ -1027,6 +1041,7 @@ export function parseIssuePremises(body: string): ParsedIssueSection<IssuePremis
       path: path as string,
       text: text as string,
       afterIssue: afterRaw === undefined ? null : Number.parseInt(afterRaw, 10),
+      afterTask: afterTaskRaw === undefined ? null : Number.parseInt(afterTaskRaw, 10),
       line
     })
   }
@@ -1098,7 +1113,7 @@ export function checkIssuePremises(body: string, fileReader: (path: string) => s
 
   const dueNow = parsed.value
     .map((premise, index) => ({ premise, index }))
-    .filter(({ premise }) => premise.afterIssue === null)
+    .filter(({ premise }) => premise.afterIssue === null && premise.afterTask === null)
 
   const errors = checkPremisesHold(dueNow, fileReader).map((m) => `issue-validation Premises: ${m}`)
   return { status: errors.length > 0 ? 'fail' : 'pass', errors }
@@ -1120,12 +1135,28 @@ export function checkPremiseDependencyDeclared(body: string): IssueSectionResult
     parseRationaleDeps(body).dependsOn.map((edge) => (splitSlugQualifiedEdge(edge)?.bareId ?? edge).replace(/^#/, ''))
   )
 
-  const errors = parsed.value
-    .filter((premise) => premise.afterIssue !== null && !declared.has(String(premise.afterIssue)))
-    .map(
-      (premise) =>
-        `issue-validation Premises: \`${premise.line}\` defers to #${premise.afterIssue}, but the Dependency rationale declares no \`Depends-on\` on it — a premise another task has to make true is a dependency, not a note.`
-    )
+  // `after task <n>:` is satisfied only by a bare task number: `#<n>` names an
+  // Issue, and an Issue number is never a task number.
+  const declaredTasks = new Set(
+    parseRationaleDeps(body)
+      .dependsOn.map(classifyEdge)
+      .flatMap((ref) => (ref?.kind === 'task' ? [ref.number] : []))
+  )
+
+  const errors = [
+    ...parsed.value
+      .filter((premise) => premise.afterIssue !== null && !declared.has(String(premise.afterIssue)))
+      .map(
+        (premise) =>
+          `issue-validation Premises: \`${premise.line}\` defers to #${premise.afterIssue}, but the Dependency rationale declares no \`Depends-on\` on it — a premise another task has to make true is a dependency, not a note.`
+      ),
+    ...parsed.value
+      .filter((premise) => premise.afterTask !== null && !declaredTasks.has(premise.afterTask))
+      .map(
+        (premise) =>
+          `issue-validation Premises: \`${premise.line}\` defers to task ${premise.afterTask}, but the Dependency rationale declares no \`Depends-on: ${premise.afterTask}\` — a premise another task has to make true is a dependency, not a note.`
+      )
+  ]
 
   return { status: errors.length > 0 ? 'fail' : 'pass', errors }
 }
@@ -1149,9 +1180,9 @@ const BOUNDARY_EXISTING_STATE_RE = /\b(already|currently|wired)\b/i
  * `inlineSpans: 'keep'` is load-bearing, not tidiness. `stripCode`'s DEFAULT
  * mode blanks inline backtick spans, and a Boundary states this kind of claim
  * in exactly that shape — "the signal is `already wired`, inert" — so the
- * default stripped the trigger words out of the very sentence the gate exists
- * to catch and passed the Issue with no premise at all (round 2 security
- * review, HIGH). Fenced and indented blocks are still removed: a trigger word
+ * default would strip the trigger words out of the very sentence the gate
+ * exists to catch and pass the Issue with no premise at all. Fenced and
+ * indented blocks are still removed: a trigger word
  * inside a worked example is not a claim about this task's surface, which is
  * the one exemption this check does want.
  */
@@ -2759,8 +2790,11 @@ export function checkCrossTaskValuesPinned(body: string, existsInTree: (token: s
   if (dependsOn.length === 0) return { status: 'pass', errors: [] }
   const declared = new Set(dependsOn.map((edge) => (splitSlugQualifiedEdge(edge)?.bareId ?? edge).replace(/^#/, '')))
   const premises = parseIssuePremises(body)
+  const declaredTasks = new Set(dependsOn.flatMap((edge) => (classifyEdge(edge)?.kind === 'task' ? [edge.trim()] : [])))
   const pinned = (premises.ok ? premises.value : []).filter(
-    (p) => p.afterIssue !== null && declared.has(String(p.afterIssue))
+    (p) =>
+      (p.afterIssue !== null && declared.has(String(p.afterIssue))) ||
+      (p.afterTask !== null && declaredTasks.has(String(p.afterTask)))
   )
 
   const sources: Array<{ where: string; text: string }> = []
@@ -2952,10 +2986,10 @@ function flagsIn(span: string): string[] {
  * of this binary at all.
  *
  * The BINARY's case is folded: a CLI name written `Vinaya` at the start of a
- * sentence is the same invocation as `vinaya`, and compared exactly, one
- * capital letter made the span parse as no invocation at all — an Issue could
+ * sentence is the same invocation as `vinaya`. Compared exactly, one capital
+ * letter would make the span parse as no invocation at all — an Issue could
  * introduce a wholly undocumented command, Surface never reaching the command
- * reference, by capitalising it (round 5 security review).
+ * reference, by capitalising it.
  *
  * The COMMAND WORDS must still be lower-case as written, and that is not an
  * oversight. A capitalised word run after the binary is how a proper name is
@@ -3410,14 +3444,65 @@ export type PinnedCheckDecision = { check: string; covers: string; decided: bool
 /** One pinned file and the decision state of each check that covers it. */
 export type PinnedFileCheckDecisions = { file: string; checks: PinnedCheckDecision[]; unresolved: string[] }
 
+/** One check decision found in a body: the check's name, where the match starts, and its text to the end of that line. */
+export type CheckDecision = { check: string; index: number; text: string }
+
 /**
- * Does the body carry a decision for `check`? A decision names the check in
- * backticks and follows it with `:` or a dash and a sentence saying how the
+ * Finds every check decision in `body` for the given check names. A decision
+ * names the check in backticks and follows it with `:` or a dash (a hyphen, an
+ * en dash or an em dash) and a sentence of at least three words saying how the
  * change satisfies it. A bare mention in a list of names is not a decision.
+ * The match may run past the end of a line, because the space before the
+ * separator and the spaces between the words may be line breaks; the returned
+ * `text` stops at the end of the line the name is on. The Issue write gate's
+ * decision rule and the brief's check decisions read this one function, so they
+ * cannot disagree.
  */
+export function findCheckDecisions(body: string, checks: readonly string[]): CheckDecision[] {
+  const found: CheckDecision[] = []
+  for (const check of checks) {
+    const escaped = check.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const re = new RegExp(`\`${escaped}\`\\s*(?::|—|–|-)\\s*\\S+(?:\\s+\\S+){2}`, 'g')
+    for (const m of body.matchAll(re)) {
+      const index = m.index ?? 0
+      const eol = body.indexOf('\n', index)
+      found.push({ check, index, text: body.slice(index, eol === -1 ? body.length : eol).trimEnd() })
+    }
+  }
+  return found.sort((a, b) => a.index - b.index)
+}
+
 function hasCheckDecision(body: string, check: string): boolean {
-  const escaped = check.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(`\`${escaped}\`\\s*(?::|—|–|-)\\s*\\S+(?:\\s+\\S+){2,}`).test(body)
+  return findCheckDecisions(body, [check]).length > 0
+}
+
+/**
+ * The text of the brief's check decisions section for an Issue body: the whole
+ * text of each level-two section headed `Check decisions` or `Covering checks`,
+ * then each decision found anywhere else in the body, once. `null` when the
+ * Issue carries neither.
+ */
+export function checkDecisionsText(body: string, checks: readonly string[]): string | null {
+  const headings = [...maskCode(body).matchAll(/^##[ \t]+(\S.*?)[ \t]*#*[ \t]*$/gm)]
+  const ranges: Array<{ start: number; end: number }> = []
+  const parts: string[] = []
+  headings.forEach((m, i) => {
+    const name = m[1]!
+      .trim()
+      .replace(/[:\s]+$/, '')
+      .toLowerCase()
+    if (name !== 'check decisions' && name !== 'covering checks') return
+    const at = m.index ?? 0
+    const end = i + 1 < headings.length ? (headings[i + 1]!.index ?? body.length) : body.length
+    ranges.push({ start: at, end })
+    const text = body.slice(at + m[0].length, end).trim()
+    if (text !== '') parts.push(text)
+  })
+  for (const d of findCheckDecisions(body, checks)) {
+    if (ranges.some((r) => d.index >= r.start && d.index < r.end)) continue
+    parts.push(d.text)
+  }
+  return parts.length > 0 ? parts.join('\n\n') : null
 }
 
 /** Decides, for every pinned file, whether each check covering it carries a decision in the body. */
@@ -3859,4 +3944,57 @@ export function frozenSectionsChanged(oldBody: string, newBody: string): FrozenS
   }
 
   return changed
+}
+
+/** A comment as the objectives-edit decision reads it: its body and its author login (`null` for a deleted account). */
+export type ObjectivesEditCandidate = { body: string; author: string | null }
+
+/**
+ * The `Version:` line of the newest principal-authored objectives-edit comment,
+ * or `null` when the Issue carries none. `markerPrefixes` are the opening of
+ * the objectives-version marker in every spelling (the writer owns them);
+ * `comments` are in posting order, so the last match is the newest, the same
+ * comment the review loop takes a task's objectives from. A matching comment
+ * with no readable `Version:` line yields an empty string, which no body
+ * version equals.
+ */
+export function newestObjectivesEditVersion(
+  comments: readonly ObjectivesEditCandidate[],
+  allowlist: readonly string[],
+  markerPrefixes: readonly string[]
+): string | null {
+  let newest: string | null = null
+  for (const c of comments) {
+    if (!isPrincipal(c.author, allowlist as string[])) continue
+    const firstLine = c.body.split('\n')[0] ?? ''
+    if (!markerPrefixes.some((p) => firstLine.startsWith(p))) continue
+    newest = /^Version:[ \t]*(\S+)[ \t]*$/m.exec(c.body)?.[1] ?? ''
+  }
+  return newest
+}
+
+/**
+ * Decides whether an edit of a not-yet-frozen task Issue may change
+ * `## Objectives` once the Issue carries a principal objectives-edit comment.
+ * The loop takes objectives from that comment and the review gate from the
+ * body, so a plain body edit that moves them apart is refused; the sanctioned
+ * path is `task_objectives_edit`, which writes both. Returns the refusal
+ * message, or `null` when the edit may proceed: no edit comment, `## Objectives`
+ * unchanged, the current body's `## Objectives` unparsable (a by-hand repair),
+ * or the new body's objectives equal to the newest comment's `Version:`.
+ */
+export function objectivesEditCommentRefusal(
+  oldBody: string,
+  newBody: string,
+  comments: readonly ObjectivesEditCandidate[],
+  allowlist: readonly string[],
+  markerPrefixes: readonly string[]
+): string | null {
+  const recorded = newestObjectivesEditVersion(comments, allowlist, markerPrefixes)
+  if (recorded === null) return null
+  if (!objectivesOf(oldBody).ok) return null
+  if (!frozenSectionsChanged(oldBody, newBody).includes('Objectives')) return null
+  const next = objectivesOf(newBody)
+  if (next.ok && objectivesVersion(next.objectives) === recorded) return null
+  return "This task Issue carries an objectives-edit comment, and the loop takes the task's objectives from it. This edit changes `## Objectives`, which would leave the Issue body and that comment on different versions. Use `task_objectives_edit` to change objectives; it writes the body and the comment together."
 }

@@ -6,8 +6,8 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildPrincipalTestPlanWaitErrors } from '../../checks/bin/check-principal-test-plan-wait'
-import { CHECK_SCHEMA_VERSION, type CheckError } from '../../../../kernel/gates/checks/contract'
-import { sha256Hex } from '../../../../kernel/effects/effects'
+import { CHECK_SCHEMA_VERSION, type CheckError } from '@harness/kernel/gates/checks/contract'
+import { sha256Hex } from '@harness/kernel/effects/effects'
 import {
   DEFAULT_COLLISION_THRESHOLD,
   checkIntroducedCommandsCovered,
@@ -16,12 +16,15 @@ import {
   checkTestPlanDeveloperRunnable
 } from '../../tools/task-contract/issue-validation'
 import {
+  captureRefusalSync,
   collectTaskIssueErrors,
   DEFERRED_FINDINGS_LABEL,
   deferredFindingsMarker,
   type GhRunner,
   isPendingOnlyFailure,
   readCommandReference,
+  recordForgeWritten,
+  refuse,
   readPinnedFileImporters,
   renderDeferredFindingsIssueBody,
   tokenExistsInTree,
@@ -35,6 +38,8 @@ import {
 import { readFileSync } from 'node:fs'
 import { resolveMilestoneAttachTarget } from '../../tools/task-contract/forge/fetch-milestone'
 import { COMMANDS } from '../../integration/commands.js'
+import { currentRunId } from '@harness/kernel/log/log-sink'
+import { isolatedLocalCopy } from '../../integration/log/client/local-copy-fixture'
 
 const CLI_ROOT = join(import.meta.dir, '..', '..', '..', '..', '..', 'apps', 'cli')
 const REPO_ROOT = join(CLI_ROOT, '..', '..')
@@ -328,13 +333,12 @@ describe('the issueRationale builtin grades the single-fix form when the labels 
 })
 
 // ---------------------------------------------------------------------------
-// Round-3 review finding (MEDIUM) — a `gh` fetch failure inside the O5
-// sibling-overlap lookup used to call `refuse()` directly, discarding every
-// finding `collectTaskIssueErrors` had already pushed into its union (the
-// schema group's own findings, computed just before this lookup runs) —
-// recreating the exact stop-at-first-group cost O1 exists to remove, one
-// layer down inside the content group. The fetch failure must fold into the
-// SAME union instead.
+// A `gh` fetch failure inside the sibling-overlap lookup must fold into the
+// SAME union `collectTaskIssueErrors` builds, never call `refuse()`
+// directly: that would discard every finding already pushed into the union
+// (the schema group's own findings, computed just before this lookup runs)
+// and stop at the first failing group, one layer down inside the content
+// group.
 // ---------------------------------------------------------------------------
 
 describe('a gh fetch failure inside the content group folds into the union instead of discarding prior findings', () => {
@@ -403,7 +407,7 @@ exit 1
 })
 
 // ---------------------------------------------------------------------------
-// Round-3 review finding (MINOR) — the O2 audit below exercises
+// The audit below exercises
 // `validateForgeWrite`'s and `validateIssueContent`'s real output, but the
 // rendered-brief-shape group's real (non-injected) output was only ever
 // proven compliant by a hand-built fixture. This drives the REAL render
@@ -766,7 +770,9 @@ describe('an unmerged Depends-on folds into the write gate as informational, nev
     '',
     '## Test plan',
     '',
-    'Test Plan: unit-tests-only',
+    '```',
+    'bun test apps/cli/tests/lib/forge-write.test.ts → 0 fail (O1)',
+    '```',
     '',
     '## Stop conditions',
     '',
@@ -868,12 +874,11 @@ exit 1
     expect(blocking).toEqual([])
   })
 
-  // Round 2 review, BLOCKER — the plan-time premise gate filtered deferred
-  // premises out, and then this SAME write re-checked them, unfiltered,
-  // through the pre-write brief render. These two run the whole
-  // `issue create`/`issue edit` aggregation with the REAL render path (default
-  // deps), which is the only place that regression was ever visible: a unit
-  // test of the content gate alone cannot see it.
+  // The plan-time premise gate filters deferred premises out, and this SAME
+  // write must not re-check them, unfiltered, through the pre-write brief
+  // render. These two run the whole `issue create`/`issue edit` aggregation
+  // with the REAL render path (default deps), the only place such a
+  // mismatch is visible: a unit test of the content gate alone cannot see it.
   const bodyWithDeferredPremise = bodyWithOpenDependency.replace(
     RATIONALE_WITH_OPEN_DEPENDENCY,
     [
@@ -1131,6 +1136,17 @@ describe('validateIssueContent refuses an unregistered project, an unrunnable Te
     expect(gate(issueBody({ project: 'nonexistent' }), [])).toEqual([])
   })
 
+  it('refuses a body with an unlisted level-two section, naming its heading and where the content goes', () => {
+    const errors = gate(`${issueBody({})}\n\n## Developer notes\n\nWatch the cache.\n`)
+    expect(errors.length).toBe(1)
+    const [e] = errors as [CheckError]
+    expect(e.message).toContain('## Developer notes')
+    expect(e.message).toContain('`## Premises`')
+    expect(e.message).toContain('rationale field')
+    expect(e.message).toContain('## Documentation')
+    expect(recoveryNamesItsFix(e)).toBe(true)
+  })
+
   it('refuses a Test plan line that merges a pull request, naming the line', () => {
     const line = 'gh pr merge 12 --squash'
     const errors = gate(issueBody({ testPlanLine: line }))
@@ -1192,7 +1208,7 @@ describe('the Developer-runnable rule reads the command reference, never a typed
 })
 
 // ---------------------------------------------------------------------------
-// `reconcileGhComment` (security review, round 2, HIGH) — the `gh`-backed
+// `reconcileGhComment` — the `gh`-backed
 // `EffectReconciler` `harness/kernel/effects/effects.ts`'s `EffectExecutor` calls
 // on recovery. A fake `gh` answers `{issue,pr} view --json comments` with a
 // fixed comment list, and the default branch's `vinaya.config.json` with
@@ -2100,5 +2116,87 @@ describe('collectTaskIssueErrors — Milestone attach on edit', () => {
     expect(target?.title).toBe(TARGET)
     const { attach } = await run({ kind: 'edit', issueRef: '7' }, { ok: true, title: TARGET }, target?.title ?? null)
     expect(attach).toEqual([])
+  })
+})
+
+/**
+ * The forge write gate records every write it checks, refuses or makes through the Log: `log.forge.validated` when a
+ * write passes the check, `log.forge.refused` with why when it refuses one, `log.forge.written` once the write is
+ * made. Only the action, its target and the reason are recorded — never the body — and a write made outside any task
+ * run carries this process's own run id.
+ */
+describe('the forge write gate records through the Log (O3)', () => {
+  const BODY = 'a body that must never reach the Log: SECRET-BODY-TEXT'
+  const write = (title: string) => ({
+    body: BODY,
+    title,
+    sections: [],
+    changedFiles: [],
+    retryCommand: 'task_issue_create',
+    branch: 'fix/some-change'
+  })
+
+  it('a passing write records validated, then written, naming the action and its target and nothing of the body', () => {
+    const copy = isolatedLocalCopy()
+    try {
+      expect(validateForgeWrite(write('Fix(log): A passing title'))).toEqual([])
+      recordForgeWritten({ action: 'issue create', target: 'https://example.test/issues/1' })
+      const forge = copy.events().filter((e) => e.name.startsWith('vinaya.forge.'))
+      expect(forge.map((e) => e.name)).toEqual(['vinaya.forge.validated', 'vinaya.forge.written'])
+      for (const e of forge)
+        expect(e.attributes).toMatchObject({
+          'vinaya.outside.action': 'task_issue_create',
+          'vinaya.outside.target': 'fix/some-change'
+        })
+      expect(JSON.stringify(copy.events())).not.toContain('SECRET-BODY-TEXT')
+      expect(copy.earlierFormatFiles()).toEqual([])
+    } finally {
+      copy.restore()
+    }
+  })
+
+  it('a refused write records refused with why, as the names of the checks that refused, and no validated record', () => {
+    const copy = isolatedLocalCopy()
+    try {
+      const errors = validateForgeWrite(write('not a valid title'))
+      expect(errors.length).toBeGreaterThan(0)
+      const outcome = captureRefusalSync(() => refuse(errors))
+      expect(outcome.ok).toBe(false)
+      const forge = copy.events().filter((e) => e.name.startsWith('vinaya.forge.'))
+      expect(forge.map((e) => e.name)).toEqual(['vinaya.forge.refused'])
+      expect(forge[0]?.attributes).toMatchObject({
+        'vinaya.outside.action': 'task_issue_create',
+        'vinaya.outside.target': 'fix/some-change',
+        'vinaya.reason': 'forge-title'
+      })
+      expect(JSON.stringify(copy.events())).not.toContain('SECRET-BODY-TEXT')
+    } finally {
+      copy.restore()
+    }
+  })
+
+  it("a write made outside any task run carries this process's own run id", () => {
+    const copy = isolatedLocalCopy()
+    try {
+      validateForgeWrite(write('Fix(log): A passing title'))
+      const files = copy.copyFiles().filter((f) => f.endsWith('.logs.jsonl'))
+      expect(files.length).toBeGreaterThan(0)
+      for (const file of files) expect(file.split('~')[0]).toBe(currentRunId())
+    } finally {
+      copy.restore()
+    }
+  })
+
+  it('a Log that cannot be written never changes what the gate answers', () => {
+    const copy = isolatedLocalCopy()
+    try {
+      // The runtime directory is a file, so nothing can be written under it.
+      rmSync(copy.runtimeDir, { recursive: true, force: true })
+      writeFileSync(copy.runtimeDir, 'not a directory')
+      expect(validateForgeWrite(write('Fix(log): A passing title'))).toEqual([])
+      expect(captureRefusalSync(() => refuse(validateForgeWrite(write('not a valid title')))).ok).toBe(false)
+    } finally {
+      copy.restore()
+    }
   })
 })

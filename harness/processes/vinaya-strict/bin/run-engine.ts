@@ -6,10 +6,11 @@ import {
   type LoopState
 } from '../tools/dev-review-policy/types'
 import type { PauseReason } from '../tools/dev-review-policy/types'
-import { installProcess } from '../../../kernel/dev-process-socket/contract/install-process'
+import { loopStartedEvent } from '../tools/dev-review-policy/assess-round'
+import { installProcess } from '@harness/kernel/dev-process-socket/contract/install-process'
 import { vinayaProcessIntegration } from '../integration/process/process-integration'
 import { Database } from 'bun:sqlite'
-import type { RoleName } from '../../../../harness/kernel/adapters/agents/manifest'
+import type { RoleName } from '@harness/kernel/adapters/agents/manifest'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -21,7 +22,7 @@ import {
   type ControlStoreDeps,
   defaultControlStoreDeps,
   writeExecutionRoundMirror
-} from '../../../kernel/connectors/checkpoint/control-store/index'
+} from '@harness/kernel/connectors/checkpoint/control-store/index'
 
 import { buildReviewInputManifest, type ReviewInputManifest } from '../tools/task-contract/review-input-manifest'
 import {
@@ -37,7 +38,7 @@ import {
   readPinnedFileImporters,
   postMarkedCommentOrThrow
 } from '../tools/task-contract/forge/forge-write'
-import { readIssueComments } from '../../../kernel/adapters/code-host/github/forge-read'
+import { readIssueComments } from '@harness/kernel/adapters/code-host/github/forge-read'
 import { DEFAULT_READY_PUSH_TIMEOUT_MINUTES, DEFAULT_REVIEW_POLICY } from '../tools/task-contract/review-policy'
 import {
   createRunControl,
@@ -47,17 +48,17 @@ import {
   type SpawnFn,
   type StepNodeResult
 } from '@atta/executor-agent-spawn'
-import { sessionIdOf } from '../../../../harness/kernel/adapters/agents/structured-result'
-import { loadProcess, type LoadedProcess } from '../../../../harness/kernel/dev-process-socket/loader/load-process'
+import { sessionIdOf } from '@harness/kernel/adapters/agents/structured-result'
+import { loadProcess, type LoadedProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import {
   CheckpointCorruptError,
   type CheckpointRefusal,
   SqliteCheckpointer
-} from '../../../../harness/kernel/loops/runtimes/atta-engine/sqlite-checkpointer'
+} from '@harness/kernel/loops/runtimes/atta-engine/sqlite-checkpointer'
 import {
   readAgentProvenance,
   type AgentCheckpointProvenance
-} from '../../../../harness/kernel/loops/runtimes/atta-engine/checkpoint-round'
+} from '@harness/kernel/loops/runtimes/atta-engine/checkpoint-round'
 import {
   DispatchUsageLimit,
   isUsageLimitPauseDetail,
@@ -66,7 +67,7 @@ import {
 import {
   mirrorExecutionRoundOnCommit,
   readEffectiveResumedStateFrom
-} from '../../../../harness/kernel/loops/runtimes/atta-engine/checkpoint-round'
+} from '@harness/kernel/loops/runtimes/atta-engine/checkpoint-round'
 import {
   resumeProcessRun,
   startProcessRun,
@@ -75,15 +76,16 @@ import {
   type RoleLauncher,
   type StepPrompt,
   type AgentRedispatch
-} from '../../../../harness/kernel/loops/runtimes/atta-engine/run-process'
+} from '@harness/kernel/loops/runtimes/atta-engine/run-process'
 import {
   createLogTranslator,
   recordingActions,
   type EmitLogEvent,
   type LegOutcome,
   type NodeLifecycle
-} from '../../../../harness/kernel/log/client/translate'
+} from '@harness/kernel/log/client/translate'
 import { createVinayaLogProducers, handoffHaltReason, STEP_FAILED } from '../executing/log-events'
+import { registeredSeatNames } from '../executing/seat-names'
 import { createHandoff, liveHandoffDeps, type Handoff, type HandoffDeps } from '../executing/handoff'
 import {
   ciRedReentryBoundDetail,
@@ -119,12 +121,11 @@ import {
 import { publishRound } from '../loops/dev-review/standalone/dev-review-loop/publication'
 import {
   createWorkerBoundary,
-  LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV,
-  linuxUnixSocketFilterOptIn,
   startTurnWriteAttribution,
   taskControlDir,
   type TurnWriteAttribution
-} from '../../../kernel/isolation/worker-boundary'
+} from '@harness/kernel/isolation/worker-boundary'
+import { LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV, linuxUnixSocketFilterOptIn } from '@harness/kernel/isolation/confinement'
 import { vinayaToolGrantPolicy, vinayaWorkerBoundaryPolicies } from '../integration/policies/vinaya-policies'
 import { configPath } from '../integration/config/compose'
 import {
@@ -134,24 +135,31 @@ import {
   requiredSourcesPromptBlock,
   sourceReceiptsPath,
   sourceStoreDir
-} from '../../../kernel/source-manifest'
+} from '@harness/kernel/source-manifest'
 import {
   prepareSources,
   RequiredSourcesUnavailable,
   realSourceProviderDeps
-} from '../../../kernel/tools/source-provider'
+} from '@harness/kernel/tools/source-provider'
 import { briefHash as briefHashOf, policyDigest as policyDigestOf } from '../tools/task-contract/review-input-manifest'
 import { extractSourceRevision } from '../tools/task-contract/brief-render'
 
-import { runRecorder } from '../../../kernel/log/run-recorder'
-import { reviewerDevToolContext, type DevToolContext, type DevToolResult } from '../../../kernel/tools/dev-tools-server'
-import { createReadSourceTool } from '../../../kernel/tools/read-source'
+import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
+import {
+  type AgentTurn,
+  type AgentTurnStart,
+  type RunRecorder,
+  reviewInputVersions,
+  runRecorder
+} from '@harness/kernel/log/run-recorder'
+import { reviewerDevToolContext, type DevToolContext, type DevToolResult } from '@harness/kernel/tools/dev-tools-server'
+import { createReadSourceTool } from '@harness/kernel/tools/read-source'
 import {
   drainLogSink,
   LOG_FOLDER_ONLY_ENV,
   type LogSinkDeps,
   type LaunchLogAttribution
-} from '../../../kernel/log/log-sink'
+} from '@harness/kernel/log/log-sink'
 import { createVinayaLogSink } from '../integration/log/log-sink-factory'
 import { setEngineLogIdentity } from './engine-log-identity'
 import {
@@ -172,6 +180,7 @@ import {
   restoreExecutionRound,
   restoreExecutionRoundBeforeDispatch,
   type ExecutionRoundRestore,
+  resumeEffort,
   resumeModel,
   taskSwitchCommand,
   revisionMovedLine,
@@ -191,9 +200,9 @@ import {
 import {
   conflictReentryEvent,
   createDriverExitRecorder,
-  DRIVER_HEARTBEAT_INTERVAL_MS,
-  defaultSetHeartbeat,
-  emitDriverHeartbeat
+  recordWatchedChangeEnded,
+  taskRunId,
+  writeRunLifecycleEvent
 } from '../loops/dev-review/standalone/dev-review-loop/driver-lifecycle'
 import {
   clearDriverLock,
@@ -201,7 +210,7 @@ import {
   PAUSE_REASON_PROFILE,
   readPauseState
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
-import { formatAgentLine } from '../../../kernel/adapters/agents/agent-line'
+import { formatAgentLine } from '@harness/kernel/adapters/agents/agent-line'
 import { formatStageLine, type Stage, type StageChange } from '../tools/follow-view'
 import { defaultTaskSweepAsyncDeps, sweepModernTasksAsync } from '../loops/dev-review/run-control/task-sweep'
 import {
@@ -211,8 +220,13 @@ import {
   appendRunStartMarker,
   loopLogPathFor,
   narrateDriverEvent
-} from '../../../kernel/log/client/loop-log'
-import { type AgentStreamRenderer, createAgentStreamRenderer } from '../../../kernel/adapters/agents/agent-stream'
+} from '@harness/kernel/log/client/loop-log'
+import { narrateAgentRecord } from '@harness/kernel/log/client/agent-record-line'
+import {
+  type AgentStep,
+  type AgentStreamRenderer,
+  createAgentStreamRenderer
+} from '@harness/kernel/adapters/agents/agent-stream'
 import { CLI_ENTRY_ENV } from '../tools/cli-entry'
 import { cliEntryFor, processFolderFor, programFile, programSourceIn } from '../tools/programs'
 import { pollMergeableState } from '../loops/dev-review/standalone/dev-review-loop/gate-reading'
@@ -224,9 +238,13 @@ import {
   recordRunnerDeveloperLaunch,
   renderClaudeEvent,
   renderCodexEvent,
-  classifyRoleAttemptOutcome,
+  recordUsage,
   readDispatchUsage,
   terminateChildWithGrace,
+  DEFAULT_DISPATCH_EFFORT,
+  DISPATCH_EFFORT_REFUSAL,
+  parseDispatchEffort,
+  type DispatchEffort,
   type DispatchUsageReading,
   type UsageLimit
 } from '../loops/dev-review/dispatch/dispatch'
@@ -239,8 +257,8 @@ import {
   startReplaceableDevToolsHost,
   type DevToolsHost,
   type ReplaceableDevToolsHost
-} from '../../../kernel/tools/host/dev-tools-host'
-import { devToolsSocketPath } from '../../../kernel/tools/dev-tools-registration'
+} from '@harness/kernel/tools/host/dev-tools-host'
+import { devToolsSocketPath } from '@harness/kernel/tools/dev-tools-registration'
 import {
   attributeDriverToolCalls,
   createLivePublicationState,
@@ -283,7 +301,7 @@ import {
   latestHeldCleanVerdict,
   persistManifestRecord
 } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
-import { RUNTIME_DIR_ENV_KEY, resetRuntimeDirCache, runtimeDirForRepoAsync } from '../../../kernel/run-paths'
+import { RUNTIME_DIR_ENV_KEY, resetRuntimeDirCache, runtimeDirForRepoAsync } from '@harness/kernel/run-paths'
 import {
   defaultDeps,
   defaultGitWorktreeUntrackedPaths,
@@ -293,8 +311,8 @@ import {
 } from '../loops/dev-review/standalone/dev-review-loop'
 import { parseReviewResult, type ReviewResult } from '../executing/code-reviewer/review-result'
 import type { ReviewerPromptFacts } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
-import { agentEnvAllowlist } from '../../../../harness/kernel/adapters/agents/launch-env'
-import { grantVariables } from '../../../../harness/kernel/adapters/agents/variables'
+import { agentEnvAllowlist } from '@harness/kernel/adapters/agents/launch-env'
+import { grantVariables } from '@harness/kernel/adapters/agents/variables'
 import { ghPullRequestView } from '../executing/pull-request-env'
 import {
   createVinayaReviewInputStager,
@@ -332,7 +350,7 @@ import {
   type TaskInput
 } from '../executing/actions'
 import { createV2Actions, V2_ACTION_BINDINGS, V2_DECISIONS } from '../loops/dev-review/v2/v2-actions'
-import { runCli } from '../../../../harness/kernel/gates/checks/run-checks'
+import { runCli } from '@harness/kernel/gates/checks/run-checks'
 import { checkReadyBaseline } from '../loops/dev-review/v2/ready-baseline'
 import { readTrustedReadyTestsPolicy, readTrustedRequiredCiPolicy } from '../tools/pre-push-ready-policy'
 import {
@@ -341,6 +359,7 @@ import {
   liveV2Functions,
   readFetchedMainTip,
   readyGateEvidence,
+  haltRecordStore,
   stagedPullRequestStore,
   sweepReadyGateRuns,
   storagePushLogEvent,
@@ -353,7 +372,7 @@ import {
   type ToolPlanRepair
 } from '../loops/dev-review/v2/flow-v2-live'
 import { readUnpushedWorkDetail, type UnpushedWork } from '../loops/dev-review/standalone/dev-review-loop/unpushed-work'
-import { hookRoutingRepairLine, repairLocalGateControl } from '../../../kernel/gates/local-gate-control'
+import { hookRoutingRepairLine, repairLocalGateControl } from '@harness/kernel/gates/local-gate-control'
 import {
   createShadowRecorder,
   refusedAttemptsPath,
@@ -380,6 +399,8 @@ export interface EngineArgs {
   dryRun: boolean
   /** The agent model for every role whose grants say `process-supplied`; absent leaves the vendor's default. */
   model?: string
+  /** The reasoning effort every role's agent launches at; absent runs at the default, `medium`. */
+  effort?: DispatchEffort
   /** The flow key the run chooses (`v1`, `v2`); absent takes the process's default flow. */
   flow?: string
   /** The runtime directory of a shadow run of the task, beside its live run; absent runs the task live. */
@@ -387,7 +408,7 @@ export interface EngineArgs {
 }
 
 const USAGE =
-  'Usage: run-engine.ts --task <n> --agent <claude|codex> [--model <id>] [--flow <key>] [--dry-run] [--shadow <dir>]'
+  'Usage: run-engine.ts --task <n> --agent <claude|codex> [--model <id>] [--effort <level>] [--flow <key>] [--dry-run] [--shadow <dir>]'
 
 /** A flow key as the process contract spells one. */
 const FLOW_KEY = /^[a-z0-9][a-z0-9-]*$/
@@ -397,12 +418,17 @@ export function parseArgs(argv: readonly string[]): EngineArgs {
   let agent: Agent | undefined
   let dryRun = false
   let model: string | undefined
+  let effort: DispatchEffort | undefined
   let flow: string | undefined
   let shadow: string | undefined
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i]
     if (flag === '--dry-run') dryRun = true
-    else if (flag === '--flow') {
+    else if (flag === '--effort') {
+      const value = parseDispatchEffort(argv[++i])
+      if (value === null) throw new Error(`${DISPATCH_EFFORT_REFUSAL} ${USAGE}`)
+      effort = value
+    } else if (flag === '--flow') {
       const value = argv[++i] ?? ''
       if (!FLOW_KEY.test(value)) throw new Error(`--flow takes a flow key such as v1 or v2. ${USAGE}`)
       flow = value
@@ -430,6 +456,7 @@ export function parseArgs(argv: readonly string[]): EngineArgs {
     agent,
     dryRun,
     ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
     ...(flow ? { flow } : {}),
     ...(shadow ? { shadow } : {})
   }
@@ -441,20 +468,28 @@ export interface ResumeArgs {
   agent?: Agent
   /** The model for the resumed run; absent takes the one the run's checkpoint recorded. */
   model?: string
+  /** The effort for the resumed run; absent takes the one the run's checkpoint recorded, else `medium`. */
+  effort?: DispatchEffort
   /** The flow key for the resumed run; absent takes the one the run recorded. A different one is refused. */
   flow?: string
 }
 
-const RESUME_USAGE = 'Usage: run-engine.ts --resume <pr> [--agent <claude|codex>] [--model <id>] [--flow <key>]'
+const RESUME_USAGE =
+  'Usage: run-engine.ts --resume <pr> [--agent <claude|codex>] [--model <id>] [--effort <level>] [--flow <key>]'
 
 export function parseResumeArgs(argv: readonly string[]): ResumeArgs {
   let resume: number | undefined
   let agent: Agent | undefined
   let model: string | undefined
+  let effort: DispatchEffort | undefined
   let flow: string | undefined
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i]
-    if (flag === '--flow') {
+    if (flag === '--effort') {
+      const value = parseDispatchEffort(argv[++i])
+      if (value === null) throw new Error(`${DISPATCH_EFFORT_REFUSAL} ${RESUME_USAGE}`)
+      effort = value
+    } else if (flag === '--flow') {
       const value = argv[++i] ?? ''
       if (!FLOW_KEY.test(value)) throw new Error(`--flow takes a flow key such as v1 or v2. ${RESUME_USAGE}`)
       flow = value
@@ -473,7 +508,13 @@ export function parseResumeArgs(argv: readonly string[]): ResumeArgs {
     } else throw new Error(`Unknown argument "${flag}". ${RESUME_USAGE}`)
   }
   if (resume === undefined) throw new Error(RESUME_USAGE)
-  return { resume, ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(flow ? { flow } : {}) }
+  return {
+    resume,
+    ...(agent ? { agent } : {}),
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
+    ...(flow ? { flow } : {})
+  }
 }
 
 /**
@@ -501,6 +542,31 @@ export function recordedCheckpointModel(runtimeDir: string, task: number): strin
   }
 }
 
+/**
+ * The effort the newest checkpoint of the task's run recorded; undefined when the run has none, the checkpoint
+ * predates the effort, or its file cannot be read (the run itself refuses that checkpoint when it starts).
+ */
+export function recordedCheckpointEffort(runtimeDir: string, task: number): string | undefined {
+  const file = checkpointPath(runDirectory(runtimeDir, task))
+  if (!existsSync(file)) return undefined
+  let saver: SqliteCheckpointer
+  try {
+    saver = new SqliteCheckpointer({ path: file, revision: 'unknown' })
+  } catch (error) {
+    if (error instanceof CheckpointCorruptError) return undefined
+    throw error
+  }
+  try {
+    const effort = saver.latestEffort(runIdentityOfTask(task, currentRunGeneration(saver, task)).threadId)
+    return effort === null || effort === '' ? undefined : effort
+  } catch (error) {
+    if (error instanceof CheckpointCorruptError) return undefined
+    throw error
+  } finally {
+    saver.close()
+  }
+}
+
 export interface ResumeEngineInput {
   args: ResumeArgs
   runtimeDir: string
@@ -511,7 +577,8 @@ export interface ResumeEngineInput {
 
 /**
  * `--resume <pr>`: settles the task, the agent and the authenticated resolution (`claimResume`), then continues the
- * halted run from its checkpoint with the model `--model` names, else the one the checkpoint recorded.
+ * halted run from its checkpoint with the model `--model` names, else the one the checkpoint recorded, and with the
+ * effort `--effort` names, else the one the checkpoint recorded, else `medium`.
  */
 export async function resumeEngine(input: ResumeEngineInput): Promise<EngineRunResult> {
   const claim = claimResume(
@@ -520,12 +587,14 @@ export async function resumeEngine(input: ResumeEngineInput): Promise<EngineRunR
     input.deps ?? liveResumeDeps
   )
   const model = resumeModel(input.args.model, recordedCheckpointModel(input.runtimeDir, claim.task))
+  const effort = resumeEffort(input.args.effort, recordedCheckpointEffort(input.runtimeDir, claim.task))
   const flow = continuationFlow(input.runtimeDir, claim.task, input.args.flow)
   return input.run({
     task: claim.task,
     agent: claim.agent,
     dryRun: false,
     ...(model ? { model } : {}),
+    effort,
     ...(flow ? { flow } : {})
   })
 }
@@ -980,7 +1049,7 @@ export function tolerateReviewerExit(
 
 /** Whether a launch is one of the reviewer roles' generated launches under `generatedRoot`. */
 export function isReviewerLaunch(generatedRoot: string) {
-  const roots = ['code-reviewer', 'security-reviewer'].map((role) => join(generatedRoot, role))
+  const roots = ['code-reviewer', 'security-reviewer', 'plan-reviewer'].map((role) => join(generatedRoot, role))
   return (args: readonly string[], env: Readonly<Record<string, string | undefined>> | undefined): boolean =>
     roots.some(
       (root) =>
@@ -1021,19 +1090,28 @@ export function withReviewerWorkingDirectory(
   }
 }
 
-/** Builds the renderer for one agent launch from the vendor and the directory the launch runs in. */
-export type AgentRendererFor = (agent: Agent, worktree: string) => AgentStreamRenderer
+/**
+ * Builds the renderer for one agent launch from the vendor and the directory the launch runs in; `observe` takes the
+ * steps the stream shows, to record them under the launch's agent turn.
+ */
+export type AgentRendererFor = (
+  agent: Agent,
+  worktree: string,
+  observe?: (step: AgentStep) => void
+) => AgentStreamRenderer
 
 /** The standalone dispatch's own renderer: the vendor's translator, falling back to its `renderEvent`. */
-const standaloneRendererFor: AgentRendererFor = (agent, worktree) =>
+const standaloneRendererFor: AgentRendererFor = (agent, worktree, observe) =>
   createAgentStreamRenderer(
     agent,
     { worktree, home: homedir() },
     agent === 'claude' ? renderClaudeEvent : renderCodexEvent,
     Date.now,
-    // A launch of this runner has no dispatch effect, so no agent span to place a step under: nothing is recorded.
-    runRecorder().steps(undefined).observe
+    observe
   )
+
+/** The agent turn each launch's child opened, so the tee that renders its stream records the steps under it. */
+const launchTurns = new WeakMap<object, AgentTurn>()
 
 /**
  * Tees each agent launch's stdout into the task's driver log while the agent runs, as the standalone dispatch does:
@@ -1057,7 +1135,11 @@ export function withAgentNarration(
     try {
       const role = launchRoleOf(roots, args, options?.env)
       if (role === undefined || !child.stdout) return child
-      const renderer = (narration.rendererFor ?? standaloneRendererFor)(narration.agent, options?.cwd ?? process.cwd())
+      const renderer = (narration.rendererFor ?? standaloneRendererFor)(
+        narration.agent,
+        options?.cwd ?? process.cwd(),
+        launchTurns.get(child)?.steps.observe
+      )
       const decoder = new StringDecoder('utf8')
       // Whatever has arrived since the last complete line: a chunk can split one.
       let carry = ''
@@ -1084,21 +1166,27 @@ export function withAgentNarration(
   }
 }
 
-/**
- * Whether a Log event is one an agent launch writes when it ends (its `role_attempt` and `usage`), rather than one the
- * loop writes: a launch's attempt names the agent as its actor, the loop's own attempts name a role.
- */
-export const isAgentLaunchEvent = (event: { kind?: unknown; actor?: unknown }): boolean =>
-  event.kind === 'usage' || (event.kind === 'role_attempt' && (event.actor === 'claude' || event.actor === 'codex'))
-
 /** What one role's agent launch used, as `withDispatchUsage` reports it when the launch ends. */
 export interface LaunchUsage {
   role: HeldVerdictRole | 'developer'
+  /** The coding agent the launch ran. */
+  agent: Agent
+  /** Whether the launch continued an earlier session: for Claude, exactly when its arguments carry `--resume`. */
+  resumed: boolean
   reading: DispatchUsageReading
   exitCode: number | null
   durationMs: number
   attribution?: LaunchLogAttribution
+  /** The launch's agent turn, opened when it was spawned; the report ends it. */
+  turn?: AgentTurn
 }
+
+/** Opens one launch's agent turn when it is spawned: the role it runs, the attribution it was claimed under, and when it started. */
+export type StartLaunchTurn = (
+  role: LaunchUsage['role'],
+  attribution: LaunchLogAttribution | undefined,
+  startedAt: number
+) => AgentTurn | undefined
 
 /** The most of a launch's stdout kept at each end: the session id and model are printed first, the usage line last. */
 const USAGE_STDOUT_KEEP = 4 * 1024 * 1024
@@ -1115,7 +1203,8 @@ export function withDispatchUsage(
   agent: Agent,
   onUsage: (launch: LaunchUsage) => void,
   now: () => number = Date.now,
-  attributionOf?: (role: LaunchUsage['role']) => LaunchLogAttribution
+  attributionOf?: (role: LaunchUsage['role']) => LaunchLogAttribution,
+  startTurn?: StartLaunchTurn
 ): SpawnFn {
   const roots = {
     developer: join(generatedRoot, 'developer'),
@@ -1129,6 +1218,9 @@ export function withDispatchUsage(
       if (role === undefined || !child.stdout) return child
       const attribution = attributionOf?.(role)
       const startedAt = now()
+      // The launch's agent turn opens here, where the process is spawned, and ends in this same process when it closes.
+      const turn = startTurn?.(role, attribution, startedAt)
+      if (turn !== undefined) launchTurns.set(child, turn)
       const decoder = new StringDecoder('utf8')
       let head = ''
       let tail = ''
@@ -1140,7 +1232,16 @@ export function withDispatchUsage(
       child.on('close', (code: number | null) => {
         try {
           const reading = readDispatchUsage(agent, { tail, head })
-          onUsage({ role, reading, exitCode: code, durationMs: now() - startedAt, attribution })
+          onUsage({
+            role,
+            agent,
+            resumed: agent === 'claude' && args.includes('--resume'),
+            reading,
+            exitCode: code,
+            durationMs: now() - startedAt,
+            attribution,
+            turn
+          })
         } catch {
           // Reading usage never ends the run it observes.
         }
@@ -1196,36 +1297,65 @@ export function claimLaunchAttribution(
 }
 
 /**
- * The `role_attempt` and `usage` events one ended launch writes, as the standalone dispatch writes them for its own:
- * the launch's attempt names the agent that ran it as its actor, where the loop's own attempts name the role.
+ * The seat an Engine launch's agent sits in, as the standalone dispatch names it: the attribution it was claimed
+ * under names it, and a launch with none is named from its role.
  */
-export function launchUsageEvents(launch: LaunchUsage, agent: Agent, effectId: string, requestedModel: string | null) {
-  const model = launch.reading.model ?? (requestedModel === null ? null : `requested:${requestedModel}`)
-  return [
-    {
-      kind: 'role_attempt',
-      event: 'attempted',
-      payload: {},
-      actor: agent,
-      attempt: launch.attribution?.attempt ?? null,
-      effect_id: effectId,
-      model,
-      outcome: classifyRoleAttemptOutcome(false, false, false, launch.exitCode),
-      usage: launch.reading.usage,
-      duration_ms: launch.durationMs
-    },
-    {
-      kind: 'usage',
-      event: 'observed',
-      payload: {},
-      model,
-      source: launch.reading.source,
-      semantics: 'cumulative',
-      units: launch.reading.units.units,
-      unknown_reason: launch.reading.units.unknownReason,
-      duration_ms: launch.durationMs
-    }
-  ] as const
+export function launchSeatOf(role: LaunchUsage['role'], attribution?: LaunchLogAttribution): string {
+  return attribution?.role ?? (role === 'reviewer' ? 'code-reviewer' : role)
+}
+
+/**
+ * Opens the agent turn of one launch: an `invoke_agent` span for its seat, written as the standalone dispatch writes
+ * its own, with the launch's attempt and the model it asked for.
+ */
+export function startLaunchTurn(
+  input: {
+    agent: Agent
+    model: string | null
+    loopId: string
+    recorder?: RunRecorder
+    inputs?: AgentTurnStart['inputs']
+  },
+  role: LaunchUsage['role'],
+  attribution: LaunchLogAttribution | undefined,
+  startedAt: number
+): AgentTurn {
+  const seat = launchSeatOf(role, attribution)
+  return (input.recorder ?? runRecorder()).turn({
+    seat,
+    provider: input.agent,
+    codingAgent: input.agent,
+    ...(input.model === null ? {} : { model: input.model }),
+    ...(attribution?.round === undefined ? {} : { round: attribution.round }),
+    key: `${input.loopId}:${seat}:${attribution?.attempt ?? startedAt}`,
+    startTime: startedAt,
+    // The versions of the review inputs the launch was dispatched with; a launch with none writes none.
+    ...(input.inputs === undefined ? {} : { inputs: input.inputs })
+  })
+}
+
+/**
+ * Ends one launch's agent turn when its process closes: the tokens it used, or why they are not known, then what
+ * came out of it, or how it failed. A launch that ran into the vendor's usage limit names the reset time.
+ */
+export function endLaunchTurn(launch: LaunchUsage, limit: UsageLimit | null): void {
+  const turn = launch.turn
+  if (turn === undefined) return
+  recordUsage(turn, launch.reading.cacheUsage, launch.reading.units, { agent: launch.agent, resumed: launch.resumed })
+  const attempt = launch.attribution?.attempt ?? null
+  if (launch.exitCode === 0) {
+    turn.returned({
+      outcome: 'done',
+      attempt,
+      ...(launch.reading.model === null ? {} : { responseModel: launch.reading.model })
+    })
+    return
+  }
+  turn.failed({
+    errorType: limit === null ? 'crash' : 'usage_limit',
+    attempt,
+    ...(limit === null || limit.resetAtMs === null ? {} : { resetAt: new Date(limit.resetAtMs).toISOString() })
+  })
 }
 
 /**
@@ -1452,6 +1582,8 @@ export function tracedActions(
 export interface LogSinkLike {
   log: (event: never, attribution?: LaunchLogAttribution) => void
   drain: () => Promise<void>
+  /** The id every record of the run carries; the run's Log handle is connected with it. */
+  runId?: string
 }
 
 export interface EngineRunOptions {
@@ -1469,6 +1601,8 @@ export interface EngineRunOptions {
   /** Replaces the actions built from `taskInput`; for a run that must not reach the forge. */
   actions?: ActionRegistry
   sink: LogSinkLike
+  /** The recorder each launch's agent turn is written through; absent, the process's own. */
+  turnRecorder?: RunRecorder
   startHost: (options: Parameters<typeof startDevToolsHost>[0]) => Promise<Pick<DevToolsHost, 'close'>>
   devToolsContext: DevToolContext
   /** Told every Engine event, unaltered, before the trace and the Log see it. */
@@ -1505,7 +1639,11 @@ export interface EngineRunOptions {
   /** Replaces the writers and forge posts a pause hands off to; for a run that must not reach them. */
   handoffDeps?: HandoffDeps
   /** Replaces the driver log's agent-stream renderer or event narration; the standalone loop's own by default. */
-  narration?: { rendererFor?: AgentRendererFor; narrateEvent?: typeof narrateDriverEvent }
+  narration?: {
+    rendererFor?: AgentRendererFor
+    narrateEvent?: typeof narrateDriverEvent
+    narrateAgentRecord?: typeof narrateAgentRecord
+  }
   /** The key the role hosts' sockets are derived from; `engine-<task>` unless a run beside the live one needs its own. */
   hostKey?: string
   /**
@@ -1537,8 +1675,6 @@ export async function liveSweepTasks(
 }
 
 export interface EngineLifecycleOptions {
-  /** Starts the driver heartbeat timer; replaced by a test that drives the callback on its own clock. */
-  setHeartbeat?: (cb: () => void, intervalMs: number) => () => void
   pid?: number
   isPidAlive?: (pid: number) => boolean
   now?: () => Date
@@ -1557,6 +1693,11 @@ export interface EngineLifecycleOptions {
    * conflict with the default branch; absent ends the runner at completion.
    */
   publishedWatch?: PublishedWatch
+  /** Where a watched pull request's merge or close is recorded: the run's own Log record, linked to the run. */
+  recordChangeEnded?: (ended: { state: 'merged' | 'closed'; task: number; pr: number }) => void
+  /** The recorder and the forge read the default merge or close record uses; absent, the process's own. */
+  changeRecorder?: Pick<RunRecorder, 'handle'>
+  readChangeEnd?: (pr: number) => { when?: number; by?: string }
   /**
    * Where the execution round is mirrored and the effect records a resume checks it against; absent, a resume still
    * restores the round from its checkpoint but writes and checks no mirror.
@@ -1651,12 +1792,47 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
   if (options.process.flowKey === 'v2') await sweepReadyGateRuns()
   const out = options.out ?? ((line: string) => process.stdout.write(`${line}\n`))
   const { args } = options
+  // Every role's agent launches at this effort; a run that names none takes the default.
+  const runEffort = args.effort ?? DEFAULT_DISPATCH_EFFORT
+  // The repository the run's Log handle files its records under.
+  const resolvedRepo = await resolveRepo().catch(() => null)
   const lifecycle = options.lifecycle ?? {}
   out(`loopId ${options.loopId}`)
   const runDir = runDirectory(options.runtimeDir, args.task)
   mkdirSync(runDir, { recursive: true })
   const tracePath = join(runDir, 'trace.json')
   const trace = createTraceRecorder({ task: args.task, agent: args.agent, loopId: options.loopId })
+  // The driver started this work, so its records read parent-attributed; say so before the first record.
+  runRecorder().launching()
+  // The run's Log handle: the id every record of the run carries, the repository, and the driver log each agent
+  // record is narrated into as it is written.
+  runRecorder().bind({
+    effort: runEffort,
+    ...(options.sink.runId === undefined ? {} : { runId: options.sink.runId }),
+    ...(resolvedRepo === null ? {} : { repository: `${resolvedRepo.owner}/${resolvedRepo.repo}` }),
+    narrate: (record) =>
+      (options.narration?.narrateAgentRecord ?? narrateAgentRecord)(
+        loopLogPathFor(null, args.task, options.runtimeDir),
+        record,
+        registeredSeatNames()
+      )
+  })
+  // The run starts on its Log handle as the first leg begins, so its liveness is written through the first Developer
+  // turn too. A process that continues the run carries it on: the handle writes no second start.
+  try {
+    const loopState = options.taskInput?.loopState
+    if (loopState !== undefined && options.sink.runId !== undefined)
+      writeRunLifecycleEvent(
+        loopStartedEvent(loopState),
+        {
+          runId: options.sink.runId,
+          ...(resolvedRepo === null ? {} : { repository: `${resolvedRepo.owner}/${resolvedRepo.repo}` })
+        },
+        { round: options.taskInput?.reviewRound?.() ?? 1 }
+      )
+  } catch {
+    // A run that cannot be started on its handle still runs.
+  }
   const producers = createVinayaLogProducers({
     loopId: options.loopId,
     task: args.task,
@@ -1674,7 +1850,6 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     options.narration?.narrateEvent
   )
   const translator = createLogTranslator(producers, sinkLog as unknown as EmitLogEvent)
-  let launchSeq = 0
   const narrate = (line: string): void => appendLoopLogLine(logPath, `${new Date().toISOString()}  ${line}`)
   // Version 2's stage-change lines, into the driver log only: a node's start, a pause, the focused checks at ready and
   // the published watch each move the run to its stage, and a repeat of the current stage writes nothing.
@@ -1746,7 +1921,6 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
   const handoffLog = (event: DevReviewLoopEventInput): void => {
     deferredHandoffEvents.push(event)
   }
-  let currentNode: string | null = null
   let prNumber = 0
   let signalled: 'SIGINT' | 'SIGTERM' | null = null
   /** Set when the ruling watch found the pause resolved as a cancel: the run ends and leaves no lock. */
@@ -1754,27 +1928,24 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
   /** Set when the ruling watch found the pause's pull request merged or closed: the run ends and leaves no lock. */
   let endedByWatch = false
   let described = 'starting'
-  let stopHeartbeat: () => void = () => {}
+  const recordChangeEnded = (ended: { state: 'merged' | 'closed'; task: number; pr: number }): void =>
+    (
+      lifecycle.recordChangeEnded ??
+      ((e) =>
+        recordWatchedChangeEnded(e, {
+          ...(options.sink.runId === undefined ? {} : { runId: options.sink.runId }),
+          ...(resolvedRepo === null ? {} : { repository: `${resolvedRepo.owner}/${resolvedRepo.repo}` }),
+          ...(lifecycle.changeRecorder === undefined ? {} : { recorder: lifecycle.changeRecorder }),
+          ...(lifecycle.readChangeEnd === undefined ? {} : { readEnd: lifecycle.readChangeEnd })
+        }))
+    )(ended)
   const recordExit = createDriverExitRecorder({
     loopId: options.loopId,
     task: args.task,
     loopLogPath: logPath,
     describeDecision: () => described,
-    stopHeartbeat: () => stopHeartbeat(),
     log
   })
-  stopHeartbeat = (lifecycle.setHeartbeat ?? defaultSetHeartbeat)(
-    () =>
-      emitDriverHeartbeat({
-        loopId: options.loopId,
-        task: args.task,
-        round: options.taskInput?.reviewRound?.() ?? 1,
-        phase: currentNode,
-        prNumber,
-        log
-      }),
-    DRIVER_HEARTBEAT_INTERVAL_MS
-  )
   const stopSignals =
     lifecycle.handleSignals === false
       ? () => {}
@@ -1842,6 +2013,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         runId: options.loopId,
         agent: args.agent,
         ...(args.model ? { model: args.model } : {}),
+        effort: runEffort,
         round: () => taskForHandoff?.reviewRound?.() ?? 1,
         head: () => {
           try {
@@ -1867,6 +2039,15 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
   // A resumed leg hands its own pauses off afresh: one handoff answers for one leg.
   let handoff = makeHandoff()
   if (taskForHandoff) taskForHandoff.handoff = handoff
+  // The time the run sat halted for a pause, on the clock a round is measured on: a pause handoff opens a halt and the
+  // next leg, in this process or a new one, closes it. A halt that is no pause (a control halt, a signal) opens none.
+  const halts = haltRecordStore(runDir)
+  const haltClock = (): number => (taskForHandoff?.v2?.now ?? Date.now)()
+  if (taskForHandoff)
+    taskForHandoff.haltedIntervals = () =>
+      halts
+        .read()
+        .flatMap((halt) => (halt.endedAt === undefined ? [] : [{ startedAt: halt.startedAt, endedAt: halt.endedAt }]))
   /** An error the run could not absorb is a pause for the infrastructure, never a failed run. */
   const handOffError = (message: string): LegOutcome => {
     const round = taskForHandoff?.reviewRound?.() ?? 1
@@ -1895,6 +2076,8 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
   let error: string | undefined
   try {
     const storeDir = developerSourceStoreDir(options.runtimeDir, args.task)
+    const requiredSourceTexts = (): string[] =>
+      readRequiredSourceManifest(storeDir)?.sources.map((source) => source.requirementText) ?? []
     const reviewerContext = reviewerDevToolContext(async (readInput) => {
       const manifest = readRequiredSourceManifest(storeDir)
       if (manifest === null) return refusal('read_source', 'the required-source manifest is unavailable')
@@ -1974,6 +2157,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           : undefined,
         mcpCommands,
         model: args.model,
+        effort: runEffort,
         allowUnixSockets: options.allowUnixSockets === true,
         ...(devToolsTimeoutSec === undefined ? {} : { devToolsTimeoutSec }),
         stageCodexLogin: true,
@@ -2013,6 +2197,15 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         return sandboxProbePlanFor(vendor, developer, join(runDir, 'generated', 'developer'), taskInput.worktreePath)
       }
     }
+    // Each round's review inputs, kept as its reviewers were dispatched against them: read from what the round's
+    // dispatch step recorded (a fresh snapshot, or on a retry the round's earlier one), and on a resumed run from the
+    // checkpoint's recorded dispatch. The launch turns of the round record their versions from this manifest, never
+    // from a second forge read.
+    const roundReviewInputs = new Map<number, ReviewRoundInputs>()
+    const keepDispatchedInputs = (results: Readonly<Record<string, StepNodeResult>>): void => {
+      const dispatched = recordedDispatch(results)
+      if (dispatched?.inputs) roundReviewInputs.set(dispatched.round, dispatched.inputs)
+    }
     // Every flow's shared actions, and version 2's own beside them; a flow binds only the ones it names.
     const base = options.actions ?? { ...createActions(options.taskInput), ...createV2Actions(options.taskInput) }
     // The pull request found by the reconcile step is the one the heartbeat reports.
@@ -2028,6 +2221,8 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           if (context.nodeId === 'validate-reviewer-outputs' || context.nodeId === 'validate-developer-output')
             restoreCheckpointUsage(options.taskInput, args.agent, context.results)
           const result = await action(context)
+          if (context.nodeId === 'dispatch-reviewers')
+            keepDispatchedInputs({ 'dispatch-reviewers': result as StepNodeResult })
           if (context.nodeId === 'reconcile-external-state') {
             try {
               const found = (JSON.parse(result.stdout ?? 'null') as { number?: unknown } | null)?.number
@@ -2055,6 +2250,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         revision,
         model: args.model,
         agent: args.agent,
+        effort: runEffort,
         flow: options.process.flowKey,
         // The round is mirrored once the saver's own write has committed; a failed mirror stops the next step.
         ...(mirror
@@ -2116,16 +2312,27 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     }
     // Each role launch's tokens: recorded for the verdict's Tokens line, and written to the Log as the standalone does.
     const onLaunchUsage = (launch: LaunchUsage): void => {
-      launchSeq += 1
       options.taskInput?.recordUsage?.(launch.role, launch.reading.usage)
-      const requested = args.model ?? null
-      for (const event of launchUsageEvents(
-        launch,
-        args.agent,
-        `${options.loopId}:${launch.role}:${launchSeq}`,
-        requested
-      ))
-        sinkLog(event, launch.attribution)
+      endLaunchTurn(launch, usageLimit)
+    }
+    // Each launch's agent turn opens where its process is spawned, on the run's Log handle.
+    // A reviewer launch's turn records the versions of the manifest its round was dispatched against.
+    const turnStarter: StartLaunchTurn = (role, attribution, startedAt) => {
+      const reviewRound = attribution?.round ?? options.taskInput?.reviewRound?.() ?? 1
+      const inputs =
+        role === 'developer' ? undefined : reviewInputVersions(roundReviewInputs.get(reviewRound)?.manifest)
+      return startLaunchTurn(
+        {
+          agent: args.agent,
+          model: args.model ?? null,
+          loopId: options.loopId,
+          ...(options.turnRecorder === undefined ? {} : { recorder: options.turnRecorder }),
+          ...(inputs === undefined ? {} : { inputs })
+        },
+        role,
+        attribution,
+        startedAt
+      )
     }
     const automaticResumes: AutomaticResumes = { usageLimit: 0 }
     // This runner's automatic conflict re-entries of the published pull request.
@@ -2158,6 +2365,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     const runLeg = async (): Promise<void> => {
       outcome = null
       error = undefined
+      halts.close(haltClock())
       pausedFor = undefined
       usageLimit = null
       if (refusedFile !== null) {
@@ -2240,14 +2448,18 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       // A checkpoint resume continues the round with the finding ids its handoff gave the Developer, read back from
       // the checkpointed results: the task input of a restarted process starts with none, and no action runs
       // between the handoff and the Developer's launch to set them.
-      if (choice.kind === 'resume' && options.taskInput?.developerContext) {
-        const resumed = await readEffectiveResumedStateFrom(saver, identity.threadId)
-        if (resumed !== null)
-          options.taskInput.developerContext = {
-            ...options.taskInput.developerContext,
-            knownFindingIds: knownFindingIdsOf(resumed.results)
-          }
-      }
+      // If the checkpoint already holds the Developer output, validation skips prompt preparation and needs
+      // the manifest saved for that turn. A new launch refreshes the list after preparing its own prompt.
+      const resumed = choice.kind === 'resume' ? await readEffectiveResumedStateFrom(saver, identity.threadId) : null
+      // A resumed round's reviewers launch against the inputs its dispatch recorded before the pause; no action takes
+      // them again, so they are kept here for the launch turns.
+      if (resumed !== null) keepDispatchedInputs(resumed.results)
+      if (resumed !== null && options.taskInput?.developerContext)
+        options.taskInput.developerContext = {
+          ...options.taskInput.developerContext,
+          knownFindingIds: knownFindingIdsOf(resumed.results),
+          requiredSources: requiredSourceTexts()
+        }
       // What a re-run reads before it dispatches: the prior launch, the round journal and any held verdict.
       const recovery = lifecycle.recovery ? recoverRun(lifecycle.recovery) : null
       if (recovery !== null && options.taskInput) {
@@ -2315,9 +2527,18 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
                     // Each Developer turn records the head it starts from and its launch, as the standalone loop does
                     // at each dispatch. `develop` is an agent step, so the action wrapper below never sees it.
                     const begun = await options.beginDeveloperTurn?.()
+                    const facts = await developerFacts()
+                    // Prompt preparation refreshes the manifest on every turn, including after a checkpoint resume.
+                    // Use it for both the launch schema and validation, even when the brief changed during the pause.
+                    if (options.taskInput?.developerContext) {
+                      options.taskInput.developerContext = {
+                        ...options.taskInput.developerContext,
+                        requiredSources: requiredSourceTexts()
+                      }
+                    }
                     // A conflict turn already leads with its recorded conflict: the pre-turn merge adds no second one.
                     return withDefaultMergeConflict(
-                      developerPrompt(rendered, await developerFacts(), results, context),
+                      developerPrompt(rendered, facts, results, context),
                       developerTurnKind(results) === 'conflict' ? null : (begun?.conflictFiles ?? null)
                     )
                   },
@@ -2354,7 +2575,8 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
                   onLaunchUsage,
                   Date.now,
                   (role) =>
-                    claimLaunchAttribution(runDir, identity.threadId, role, options.taskInput.reviewRound?.() ?? 1)
+                    claimLaunchAttribution(runDir, identity.threadId, role, options.taskInput.reviewRound?.() ?? 1),
+                  turnStarter
                 ),
                 join(runDir, 'generated'),
                 {
@@ -2375,7 +2597,6 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           onEvent: (event) => {
             const lifecycleEvent = event as NodeLifecycle
             if (lifecycleEvent.type === 'node:start') {
-              currentNode = lifecycleEvent.nodeId
               const stage = V2_NODE_STAGES[lifecycleEvent.nodeId]
               if (stage !== undefined) narrateStage({ round: stageRound(), stage })
             }
@@ -2409,12 +2630,14 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         legOutcome = handOffError(error)
         translator.endLeg(legOutcome)
       }
+      if (legOutcome?.reason === 'paused' && pausedFor !== undefined) halts.open(haltClock())
       if (lifecycle.publishedWatch && legOutcome?.reason === 'completed' && signalled === null) {
         const published = prNumber > 0 ? prNumber : openPullRequest()
         if (published === null) break
         narrate(`watching PR #${published} after its publication, until it is merged or closed`)
         narrateStage({ round: stageRound(), stage: 'waiting_merge' })
         const read = await watchPublishedPullRequest(published, lifecycle.publishedWatch, stopWatching.signal, narrate)
+        if (read === 'merged' || read === 'closed') recordChangeEnded({ state: read, task: args.task, pr: published })
         if (read !== 'conflicting' && read !== 'red') {
           narrate(read === 'stopped' ? 'the watch was stopped; ending' : `PR #${published} was ${read}; ending`)
           break
@@ -2506,6 +2729,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         // A person merged or closed the pull request while the run was halted: nothing is left to continue, no
         // resolution is claimed, and the driver lock is released.
         endedByWatch = true
+        recordChangeEnded({ state: watched.state, task: args.task, pr: watched.pr })
         narrate(`the pull request was ${watched.state} while the run was halted; ending`)
       } else if (watched.kind === 'consumed') narrate('another process claimed the resolution and owns the run; ending')
       else if (watched.kind === 'refused') narrate(`the resolution was refused: ${watched.message}`)
@@ -2803,8 +3027,9 @@ export interface EngineForge {
 
 /**
  * Blocks the calling thread for `ms`. The forge reads the round makes are synchronous, so the retry wait is too; it
- * only runs inside the retry bound (three minutes in all), and only the two newest-ruling reads use it — every other
- * forge read and push pauses at once, as before.
+ * only runs inside the retry bound (285 seconds in all), and only the reads `retryingForge` wraps use it — every
+ * other forge read and push pauses at once, as before. The wait is an `Atomics.wait` on the driver's one thread, so
+ * for up to 285 seconds the driver answers no signal and writes no line; that is accepted for these synchronous reads.
  */
 export function blockingSleep(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
@@ -2836,12 +3061,23 @@ export function retryForgeRead<T>(read: () => T, sleep: (ms: number) => void = b
   }
 }
 
-/** The forge with its newest-ruling reads retried across a connection failure — the first read every round makes. */
+/**
+ * The forge with the reads a round makes once retried across a connection failure: the two newest-ruling reads, the
+ * frozen brief, the Issue's objectives, the source revision, the rulings reads, the pull request body and the loop
+ * history. Writes, polled reads and reads whose callers already take a default on failure are left as they are.
+ */
 export function retryingForge(forge: EngineForge, sleep?: (ms: number) => void): EngineForge {
   return {
     ...forge,
     fetchNewestRulingOrdinal: (prNumber) => retryForgeRead(() => forge.fetchNewestRulingOrdinal(prNumber), sleep),
-    fetchNewestIssueRulingOrdinal: (issue) => retryForgeRead(() => forge.fetchNewestIssueRulingOrdinal(issue), sleep)
+    fetchNewestIssueRulingOrdinal: (issue) => retryForgeRead(() => forge.fetchNewestIssueRulingOrdinal(issue), sleep),
+    fetchFrozenBrief: (...args) => retryForgeRead(() => forge.fetchFrozenBrief(...args), sleep),
+    resolveIssueObjectives: (...args) => retryForgeRead(() => forge.resolveIssueObjectives(...args), sleep),
+    fetchSourceRevision: (...args) => retryForgeRead(() => forge.fetchSourceRevision(...args), sleep),
+    fetchIssueRulingsAfterBrief: (...args) => retryForgeRead(() => forge.fetchIssueRulingsAfterBrief(...args), sleep),
+    fetchRulings: (...args) => retryForgeRead(() => forge.fetchRulings(...args), sleep),
+    prBody: (...args) => retryForgeRead(() => forge.prBody(...args), sleep),
+    fetchLoopHistory: (...args) => retryForgeRead(() => forge.fetchLoopHistory(...args), sleep)
   }
 }
 
@@ -3349,6 +3585,8 @@ export const developerSourceStoreDir = (runtimeDir: string, task: number): strin
 export function liveDeveloperFacts(input: {
   /** A complete forge replacing the live one; absent means the live forge. */
   forge?: EngineForge
+  /** Replaces the wait between retries of a forge connection failure, so a test never sleeps. */
+  forgeRetrySleep?: (ms: number) => void
   policy?: typeof reviewPolicyForLoop
   task: number
   repoRoot: string
@@ -3362,7 +3600,7 @@ export function liveDeveloperFacts(input: {
   takeRulingsOwed?: () => boolean
 }): () => Promise<DeveloperPromptFacts> {
   const { task, repoRoot, runtimeDir, branch, worktreePath } = input
-  const forge: EngineForge = retryingForge(input.forge ?? liveForge)
+  const forge: EngineForge = retryingForge(input.forge ?? liveForge, input.forgeRetrySleep)
   return async () => {
     const policy = (input.policy ?? reviewPolicyForLoop)()
     const brief = forge.fetchFrozenBrief(task)
@@ -3479,9 +3717,11 @@ export function liveRecovery(input: {
   taskInput: Awaited<ReturnType<typeof liveTaskInput>>
   /** A complete forge replacing the live one; absent means the live forge. */
   forge?: EngineForge
+  /** Replaces the wait between retries of a forge connection failure, so a test never sleeps. */
+  forgeRetrySleep?: (ms: number) => void
   repo?: { owner: string; repo: string } | null
 }): RecoveryDeps {
-  const forge: EngineForge = retryingForge(input.forge ?? liveForge)
+  const forge: EngineForge = retryingForge(input.forge ?? liveForge, input.forgeRetrySleep)
   const { args, runtimeDir, taskInput } = input
   return {
     prNumber: () => forge.findOpenPrForBranch(taskInput.branch)?.number ?? null,
@@ -3530,7 +3770,9 @@ async function runLive(
   recordRunFlow(runtimeDir, args.task, loaded.flowKey)
   configureEngineLogEnvironment()
   setEngineLogIdentity(loaded, args.agent)
-  const sink = createEngineLogSink()
+  const sink = createEngineLogSink({ runId: taskRunId(runtimeDir, args.task) })
+  // The run's records, whichever sink writes them, belong to the one run this task names.
+  process.env.VINAYA_RUN_ID = sink.runId
   const loopId = randomUUID()
   process.env.VINAYA_RUN = loopId
   const repo = liveRepo()
@@ -3601,7 +3843,7 @@ async function runLive(
               throw new Error('could not obtain a fresh default-branch tip for the Evidence comparison')
             const body = await readyGateEvidence({
               ...(evidenceBase ? { base: evidenceBase } : {}),
-              body: liveForge.prBody(pr),
+              body: (taskInput.bound?.fetchPrBody ?? liveForge.prBody)(pr),
               head,
               resultPath: store.gateResultPath,
               worktreePath: taskInput.worktreePath
@@ -3930,7 +4172,12 @@ export async function main(argv: readonly string[]): Promise<number> {
     })
     return result.exitCode
   }
-  const parsed = parseArgs(argv)
+  const named = parseArgs(argv)
+  // --task also continues an existing checkpoint, which keeps its effort unless `--effort` names another.
+  const parsed: EngineArgs = {
+    ...named,
+    effort: resumeEffort(named.effort, recordedCheckpointEffort(runtimeDir, named.task))
+  }
   // --task also continues an existing checkpoint; only a new generation may choose another flow.
   const flow = continuationFlow(runtimeDir, parsed.task, parsed.flow)
   const { args, loaded } = withLoadedFlow<EngineArgs>({ ...parsed, ...(flow ? { flow } : {}) }, processFolder)

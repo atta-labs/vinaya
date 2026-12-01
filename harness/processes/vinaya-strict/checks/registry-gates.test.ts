@@ -6,11 +6,11 @@ import { describe, expect, it } from 'bun:test'
 import { programCommandLine } from '../tools/programs.js'
 import { checkG7, reachesProducer } from './registry-checks'
 import { parseEnforcementRegistry } from '../tools/registry-parse'
-import { findCrossingFiles, globCandidateFiles } from '../../../kernel/gates/checks/github-crossing-files.js'
+import { findCrossingFiles, globCandidateFiles } from '@harness/kernel/gates/checks/github-crossing-files.js'
 import { blockingGateFiles, gatherLogProducerGraph, readG7Exemptions } from './log-producer-graph.js'
 import { buildInitOps } from '../integration/artifacts.js'
 import { COMMENT_MARKER_PREFIX } from '../tools/legacy-markers.js'
-import { HOOK_DIRS, initHookPaths } from '../../../kernel/gates/ring0-hooks/init-hook-paths.js'
+import { HOOK_DIRS, initHookPaths } from '@harness/kernel/gates/ring0-hooks/init-hook-paths.js'
 
 // Task `vinaya-adopter-portability-v1` 2 (Issue #232): before this fix, an
 // absent doctrine `enforcement.md` made `check-registry-gates.ts` exit 0 with
@@ -173,10 +173,15 @@ describe('registry-gates G7 — anything that can block or write to the forge re
       const reached = blockingFiles.filter((f) => reachesProducer(f, producers, imports))
       expect(crossingFiles).toHaveLength(0)
       expect(blockingFiles).toHaveLength(16)
-      expect(reached).toHaveLength(3)
+      expect(reached).toHaveLength(4)
       expect(reached).toContain('harness/processes/vinaya-strict/thinking/planner/tools/open-issue.ts')
+      // `verify-dispatch.ts` reaches a producer through the connection classifier its Issue read calls.
+      expect(reached).toContain('harness/processes/vinaya-strict/checks/standalone/verify-dispatch.ts')
+      // `task-run.ts` is a blocking gate that reaches a producer by importing the escalation resolver, which writes the
+      // person's answer through the run's Log handle.
+      expect(reached).toContain('harness/processes/vinaya-strict/loops/dev-review/run-control/task-run.ts')
       const exemptions = readG7Exemptions(repoRoot)
-      expect(Object.keys(exemptions)).toHaveLength(13)
+      expect(Object.keys(exemptions)).toHaveLength(12)
       const result = checkG7({
         enforcementMapPresent: true,
         crossingFiles,
@@ -199,9 +204,9 @@ describe('registry-gates G7 — anything that can block or write to the forge re
     }
   })
 
-  it("loads exactly today's thirteen path-to-reason pairs from the committed data file", () => {
+  it("loads exactly today's twelve path-to-reason pairs from the committed data file", () => {
     const checkBin =
-      'a check bin: it runs only as a child of `vinaya check`, whose runner records one gate event per attempt, so no import of the sink is needed'
+      'a check bin: it runs only as a child of `vinaya check`, whose runner writes each check run through the run Log handle, so no import of the Log is needed'
     const script =
       'a standalone script outside the CLI package: the import resolution cannot follow it and no CLI source imports it; invoked directly, it records nothing of its own'
     expect(readG7Exemptions(repoRoot)).toEqual({
@@ -211,9 +216,8 @@ describe('registry-gates G7 — anything that can block or write to the forge re
       'harness/processes/vinaya-strict/checks/bin/check-main-branch-refusal.ts': checkBin,
       'harness/processes/vinaya-strict/checks/bin/check-token-collection-wired.ts': checkBin,
       'harness/kernel/gates/checks/resolver.ts':
-        'the pure step that decides which checks `vinaya check` runs; the runner it feeds records each run and the invocation records its own operation at exit',
+        'the pure step that decides which checks `vinaya check` runs; the runner it feeds writes each run through the run Log handle and the invocation records its own command at exit',
       'harness/processes/vinaya-strict/tools/pull-request/bin/open-pr.ts': script,
-      'harness/processes/vinaya-strict/checks/standalone/verify-dispatch.ts': script,
       'harness/processes/vinaya-strict/checks/standalone/verify-task.ts': script,
       'harness/processes/vinaya-strict/checks/standalone/check-branch-topology.ts': script,
       'harness/processes/vinaya-strict/checks/standalone/check-push-target.ts': script,
@@ -299,16 +303,19 @@ describe('registry-gates G7 — anything that can block or write to the forge re
     expect(result.stderr.toString()).not.toContain('registry-gates.G7')
   }, 20_000)
 
-  it('follows a check program through the kernel to the kernel sink', () => {
+  it("follows a check program through the kernel to a kernel file that writes through the run's Log handle", () => {
     const root = initFixture('registry-gates-g7-kernel')
     const checkBin = 'harness/processes/vinaya-strict/checks/bin/check-demo.ts'
     try {
       mkdirSync(join(root, 'harness/processes/vinaya-strict/checks/bin'), { recursive: true })
       mkdirSync(join(root, 'harness/kernel/log'), { recursive: true })
-      writeFileSync(join(root, 'harness/kernel/log/log-sink.ts'), 'export function log(): void {}\n')
+      writeFileSync(
+        join(root, 'harness/kernel/log/run-recorder.ts'),
+        'export function runRecorder(): { handle: () => undefined } {\n  return { handle: () => undefined }\n}\n'
+      )
       writeFileSync(
         join(root, 'harness/kernel/control.ts'),
-        "import { log } from './log/log-sink.js'\nexport const runControl = log\n"
+        "import { runRecorder } from './log/run-recorder.js'\nexport const runControl = (): unknown => runRecorder().handle()\n"
       )
       writeFileSync(
         join(root, checkBin),
@@ -316,7 +323,6 @@ describe('registry-gates G7 — anything that can block or write to the forge re
       )
       const { producers, imports } = gatherLogProducerGraph(root)
       expect(producers.has('harness/kernel/control.ts')).toBe(true)
-      expect(producers.has('apps/cli/src/lib/log-sink.ts')).toBe(false)
       expect(reachesProducer(checkBin, producers, imports)).toBe(true)
       const result = checkG7({
         enforcementMapPresent: true,
@@ -334,36 +340,89 @@ describe('registry-gates G7 — anything that can block or write to the forge re
     }
   })
 
-  it('leaves kernel tests and non-TypeScript files out of the graph', () => {
-    const root = initFixture('registry-gates-g7-kernel-tests')
+  it('counts a file that writes through the run Log handle as a producer, so a gate reaching only the handle passes', () => {
+    const root = initFixture('registry-gates-g7-run-handle')
+    const checkBin = 'harness/processes/vinaya-strict/checks/bin/check-demo.ts'
+    const forgeWriter = 'harness/processes/vinaya-strict/forge-demo.ts'
     try {
+      mkdirSync(join(root, 'harness/processes/vinaya-strict/checks/bin'), { recursive: true })
       mkdirSync(join(root, 'harness/kernel/log'), { recursive: true })
-      mkdirSync(join(root, 'harness/kernel/tests'), { recursive: true })
-      writeFileSync(join(root, 'harness/kernel/log/log-sink.ts'), 'export function log(): void {}\n')
-      for (const [path, specifier] of [
-        ['tests/helper.ts', '../log/log-sink.js'],
-        ['control.test.ts', './log/log-sink.js'],
-        ['control.js', './log/log-sink.js']
-      ] as const) {
-        writeFileSync(join(root, 'harness/kernel', path), `import { log } from '${specifier}'\nlog()\n`)
-      }
+      // No earlier-format writer is imported anywhere below: only the run's Log handle.
+      writeFileSync(
+        join(root, 'harness/kernel/log/run-recorder.ts'),
+        'export function runRecorder(): { handle: () => undefined } {\n  return { handle: () => undefined }\n}\n'
+      )
+      writeFileSync(
+        join(root, forgeWriter),
+        "import { runRecorder } from '../../kernel/log/run-recorder.js'\nexport const write = (): unknown => runRecorder().handle()\n"
+      )
+      writeFileSync(join(root, checkBin), "import { write } from '../../forge-demo.js'\nwrite()\n")
       const { producers, imports } = gatherLogProducerGraph(root)
-      expect([...producers]).toEqual(['harness/kernel/log/log-sink.ts'])
-      expect([...imports.keys()]).toEqual(['harness/kernel/log/log-sink.ts'])
+      expect(producers.has(forgeWriter)).toBe(true)
+      expect(producers.has('harness/kernel/log/run-recorder.ts')).toBe(true)
+      expect(reachesProducer(checkBin, producers, imports)).toBe(true)
+      const result = checkG7({
+        enforcementMapPresent: true,
+        crossingFiles: [],
+        blockingFiles: [checkBin],
+        producers,
+        imports,
+        exemptions: {},
+        existsFn: (p) => existsSync(join(root, p))
+      })
+      expect(result.findings).toEqual([])
+      expect(result.status).toBe('pass')
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
   })
 
-  it('keeps the CLI sink as the fallback when neither sink exists', () => {
+  it("a file that only names the run's Log handle without taking it from the recorder is no producer", () => {
+    const root = initFixture('registry-gates-g7-run-handle-absent')
+    const checkBin = 'harness/processes/vinaya-strict/checks/bin/check-demo.ts'
+    try {
+      mkdirSync(join(root, 'harness/processes/vinaya-strict/checks/bin'), { recursive: true })
+      writeFileSync(join(root, checkBin), 'const runRecorder = () => undefined\nrunRecorder()\n')
+      const { producers, imports } = gatherLogProducerGraph(root)
+      expect(producers.has(checkBin)).toBe(false)
+      expect(reachesProducer(checkBin, producers, imports)).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('leaves kernel tests and non-TypeScript files out of the graph', () => {
+    const root = initFixture('registry-gates-g7-kernel-tests')
+    try {
+      mkdirSync(join(root, 'harness/kernel/log'), { recursive: true })
+      mkdirSync(join(root, 'harness/kernel/tests'), { recursive: true })
+      writeFileSync(join(root, 'harness/kernel/log/run-recorder.ts'), 'export function runRecorder(): void {}\n')
+      for (const [path, specifier] of [
+        ['tests/helper.ts', '../log/run-recorder.js'],
+        ['control.test.ts', './log/run-recorder.js'],
+        ['control.js', './log/run-recorder.js']
+      ] as const) {
+        writeFileSync(join(root, 'harness/kernel', path), `import { runRecorder } from '${specifier}'\nrunRecorder()\n`)
+      }
+      const { producers, imports } = gatherLogProducerGraph(root)
+      expect([...producers]).toEqual(['harness/kernel/log/run-recorder.ts'])
+      expect([...imports.keys()]).toEqual(['harness/kernel/log/run-recorder.ts'])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("counts a file that imports an earlier-format sink's log as no producer", () => {
     const root = initFixture('registry-gates-g7-no-sink')
     const checkBin = 'harness/processes/vinaya-strict/checks/bin/check-demo.ts'
     try {
       mkdirSync(join(root, 'harness/processes/vinaya-strict/checks/bin'), { recursive: true })
-      writeFileSync(join(root, checkBin), "import { log } from '../../lib/log-sink.js'\nlog()\n")
+      mkdirSync(join(root, 'harness/kernel/log'), { recursive: true })
+      writeFileSync(join(root, 'harness/kernel/log/log-sink.ts'), 'export function log(): void {}\n')
+      writeFileSync(join(root, checkBin), "import { log } from '../../../../kernel/log/log-sink.js'\nlog()\n")
       const { producers, imports } = gatherLogProducerGraph(root)
-      expect([...producers]).toEqual(['apps/cli/src/lib/log-sink.ts'])
-      expect(imports.get(checkBin)).toEqual([])
+      expect([...producers]).toEqual([])
+      expect(imports.get(checkBin)).toEqual(['harness/kernel/log/log-sink.ts'])
       expect(reachesProducer(checkBin, producers, imports)).toBe(false)
       const result = checkG7({
         enforcementMapPresent: true,
@@ -381,7 +440,7 @@ describe('registry-gates G7 — anything that can block or write to the forge re
     }
   })
 
-  it("follows a check program's import through a process folder to the sink, and leaves that folder's tests out", () => {
+  it("follows a check program's import through a process folder to the run's Log handle, and leaves that folder's tests out", () => {
     const root = join(tmpdir(), `vinaya-g7-process-folder-${Date.now()}-${Math.random().toString(36).slice(2)}`)
     const checkBin = 'harness/processes/vinaya-strict/checks/bin/check-demo.ts'
     const processModule = join(root, 'harness', 'processes', 'demo', 'run-control.ts')
@@ -403,18 +462,21 @@ describe('registry-gates G7 — anything that can block or write to the forge re
       return { producers, result }
     }
     try {
-      write(join(root, 'apps', 'cli', 'src', 'lib', 'log-sink.ts'), 'export function log(): void {}\n')
+      write(
+        join(root, 'harness', 'kernel', 'log', 'run-recorder.ts'),
+        'export function runRecorder(): { handle: () => undefined } {\n  return { handle: () => undefined }\n}\n'
+      )
       write(
         join(root, checkBin),
         "import { runControl } from '../../../../../harness/processes/demo/run-control.js'\nrunControl()\n"
       )
       write(
         processModule,
-        "import { log } from '../../../apps/cli/src/lib/log-sink.js'\nexport function runControl(): void {\n  log()\n}\n"
+        "import { runRecorder } from '../../kernel/log/run-recorder.js'\nexport function runControl(): void {\n  runRecorder().handle()\n}\n"
       )
       write(
         join(root, 'harness', 'processes', 'demo', 'tests', 'helper.ts'),
-        "import { log } from '../../../kernel/log/log-sink.js'\nexport const helper = log\n"
+        "import { runRecorder } from '../../../kernel/log/run-recorder.js'\nexport const helper = runRecorder\n"
       )
 
       const withModule = evaluate()

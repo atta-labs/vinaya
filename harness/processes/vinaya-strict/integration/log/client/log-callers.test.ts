@@ -22,9 +22,14 @@ import ts from 'typescript'
  *  - Every `kind`/`event` pair the schema declares has a producer boundary
  *    that really emits it (`PRODUCER_BOUNDARIES`), or is named in
  *    `LOG_COVERAGE_EXEMPTIONS`.
- *  - Each event family has one row in `FAMILY_OWNERS`: the file or few files
- *    that may emit it. A file that emits a family outside its row fails, and
- *    so does a row naming a file that no longer emits it.
+ *  - Each subject the harness writes through the run's Log handle has one row
+ *    in `SUBJECT_OWNERS`: the file or few files that write it. A file that
+ *    writes a subject outside its row fails, and so does a row naming a file
+ *    that no longer writes it. `FAMILY_OWNERS` lists only the files that still
+ *    build earlier-format events as data for the sink to route to the handle;
+ *    the harness writes no earlier-format line for them
+ *    (`harness/kernel/tests/architecture.test.ts` refuses a source that imports
+ *    the earlier-format writer).
  */
 
 const REPO_ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..', '..', '..', '..')
@@ -119,22 +124,23 @@ const LOG_SEND_PATH = 'harness/processes/vinaya-strict/integration/bin/log-send.
 const LOG_SELFTEST_PATH = 'harness/processes/vinaya-strict/integration/bin/log-selftest.ts'
 /**
  * The writer of a consumer's own declared events: it checks one event
- * against `logs.events` and calls `log()` once — a `custom` line, or the
- * `operation` refusal naming why none was written. It never touches the
- * outbox path itself, so it joins `CALLER_ALLOWLIST` alone.
+ * against `logs.events` and writes through the run's Log handle — a
+ * `log.custom.recorded` record, or the `log.command.completed` refusal
+ * naming why none was written. It never touches the outbox path itself, so
+ * it joins `CALLER_ALLOWLIST` alone.
  */
 const LOG_CUSTOM_PATH = 'harness/kernel/log/client/log-custom.ts'
 /**
  * `vinaya log emit <event>` is `LOG_CUSTOM_PATH`'s
  * `emitCustomEvent` for a caller that is not Vinaya code at all — a script, a
  * CI step, another agent runtime. Like `LOG_SEND_PATH` and `LOG_SELFTEST_PATH`
- * it is NOT a producer of its own: the one `log()` call any successful
- * invocation makes happens inside `emitCustomEvent`, already allowlisted
- * above. It separately resolves the destination it just recorded toward, the
+ * it is NOT a producer of its own: the one record any invocation writes
+ * is written inside `emitCustomEvent`, already allowlisted above, and the run
+ * recorder's drain sends the local copy. It separately resolves the destination it just recorded toward, the
  * SAME way a live event does, importing the sink's pure `resolveLogDestinationFrom`,
  * `withDeadline`, `LOG_DESTINATION_ANCHOR_DEADLINE_MS` and the
- * `ResolvedLogDestination` type, plus `drainLogSink` to wait for its own write
- * to land before the process exits. Same "imports the sink's pure helpers,
+ * `ResolvedLogDestination` type, and drains through the run recorder to wait
+ * for its own write to land before the process exits. Same "imports the sink's pure helpers,
  * never `log()` directly" shape as `LOG_SEND_PATH`/`LOG_SELFTEST_PATH`.
  */
 const LOG_EMIT_PATH = 'harness/processes/vinaya-strict/integration/bin/log-emit.ts'
@@ -165,6 +171,13 @@ const LOG_SYNC_PATH = 'harness/kernel/log/client/log-sync.ts'
  */
 const LOG_SINK_FACTORY_PATH = 'harness/processes/vinaya-strict/integration/log/log-sink-factory.ts'
 const LOG_BRANCH_ISSUE_PATH = 'harness/processes/vinaya-strict/integration/log/branch-issue.ts'
+/**
+ * The task tools server serves several tasks from the main checkout, so its
+ * start imports the sink's `setBranchIssueFallback` and turns the
+ * branch-derived Issue fallback off. It calls no `log()`, builds no sink and
+ * never touches the outbox path.
+ */
+const TASK_TOOLS_SERVER_PATH = 'harness/processes/vinaya-strict/integration/server.ts'
 /** Exactly what `DOCTOR_PATH` is allowed to take from the sink module (sorted). */
 const DOCTOR_SINK_IMPORTS = [
   'FolderFallbackRecord',
@@ -205,7 +218,8 @@ const CALLER_ALLOWLIST = new Set([
   CLI_OPERATION_LOG_PATH,
   LOG_SYNC_PATH,
   LOG_SINK_FACTORY_PATH,
-  LOG_BRANCH_ISSUE_PATH
+  LOG_BRANCH_ISSUE_PATH,
+  TASK_TOOLS_SERVER_PATH
 ])
 const OUTBOX_TRUNCATE_ALLOWLIST = new Set([LOG_WEBHOOK_DRAIN_LIB_PATH])
 const OUTBOX_HELD_VERDICT_ALLOWLIST = new Set([
@@ -611,17 +625,6 @@ type ProducerBoundary = {
 
 const PRODUCER_BOUNDARIES: ProducerBoundary[] = [
   {
-    name: 'dispatchRole — every per-attempt exit path (pre-spawn refusal, spawn crash, timeout, clean exit)',
-    files: [DISPATCH_PATH],
-    requires: [
-      { kind: 'dispatch', event: 'dispatched' },
-      { kind: 'dispatch', event: 'outcome_received' },
-      { kind: 'dispatch', event: 'dispatch_failed' },
-      { kind: 'role_attempt', event: 'attempted' },
-      { kind: 'usage', event: 'observed' }
-    ]
-  },
-  {
     name: "assessRound's pure round-decision layer",
     files: [ASSESS_ROUND_PATH],
     requires: [
@@ -637,7 +640,7 @@ const PRODUCER_BOUNDARIES: ProducerBoundary[] = [
     ]
   },
   {
-    name: 'devReviewLoop driver — resume, cancel, unpushed-work resume and a failed reviewer report',
+    name: 'devReviewLoop driver — resume, cancel and unpushed-work resume',
     files: [
       DEV_REVIEW_LOOP_SETUP_PATH,
       DEV_REVIEW_LOOP_CANCEL_PATH,
@@ -651,16 +654,14 @@ const PRODUCER_BOUNDARIES: ProducerBoundary[] = [
       { kind: 'dev_review_loop', event: 'resumed' },
       { kind: 'dev_review_loop', event: 'unpushed_work_resume' },
       { kind: 'dev_review_loop', event: 'cancelled' },
-      { kind: 'dev_review_loop', event: 'infrastructure_retry' },
-      { kind: 'role_attempt', event: 'attempted' }
+      { kind: 'dev_review_loop', event: 'infrastructure_retry' }
     ]
   },
   {
     // Shared by the standalone loop and the Engine runner.
-    name: 'devReviewLoop driver lifecycle — the liveness heartbeat, the single exit record and the conflict re-entry',
+    name: 'devReviewLoop driver lifecycle — the single exit record and the conflict re-entry',
     files: [DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH],
     requires: [
-      { kind: 'dev_review_loop', event: 'driver_heartbeat' },
       { kind: 'dev_review_loop', event: 'driver_exited' },
       { kind: 'dev_review_loop', event: 'conflict_reentry' }
     ]
@@ -677,45 +678,6 @@ const PRODUCER_BOUNDARIES: ProducerBoundary[] = [
       { kind: 'dev_review_loop', event: 'pr_opened' },
       { kind: 'dev_review_loop', event: 'ci_result_read' },
       { kind: 'dev_review_loop', event: 'phase_time' }
-    ]
-  },
-  {
-    name: 'runChecks — one gate `summary` per run, a `checked` observation per check that did not pass',
-    files: [RUNNER_PATH],
-    requires: [
-      { kind: 'gate', event: 'summary' },
-      { kind: 'gate', event: 'checked' }
-    ]
-  },
-  {
-    name: 'EffectExecutor — one final `verified` observation per idempotent external write',
-    files: [EFFECTS_PATH],
-    requires: [{ kind: 'effect', event: 'verified' }]
-  },
-  {
-    name: 'broker — authenticate*Invocation / requestEffect',
-    files: [BROKER_PATH],
-    requires: [{ kind: 'operation', event: 'completed' }]
-  },
-  {
-    name: 'emitCustomEvent — a declared event recorded, or its refusal',
-    files: [LOG_CUSTOM_PATH],
-    requires: [
-      { kind: 'custom', event: 'recorded' },
-      { kind: 'operation', event: 'completed' }
-    ]
-  },
-  {
-    name: 'task-tools cancel/resume handlers',
-    files: [TASK_TOOLS_CANCEL_PATH, TASK_TOOLS_RESUME_PATH],
-    requires: [{ kind: 'operation', event: 'completed' }]
-  },
-  {
-    name: 'pause-resume — a human handoff raised at the escalation record write, resolved at the resolution record',
-    files: [DEV_REVIEW_LOOP_PAUSE_RESUME_PATH],
-    requires: [
-      { kind: 'handoff', event: 'raised' },
-      { kind: 'handoff', event: 'resolved' }
     ]
   }
 ]
@@ -734,6 +696,37 @@ const LOG_COVERAGE_EXEMPTIONS: RequiredEvent[] = [
   // before a write recorded one final event still reads; nothing emits them.
   { kind: 'effect', event: 'attempted' },
   { kind: 'effect', event: 'observed' },
+  // An outside action's final outcome is written through the run's Log handle, `log.action.verified`
+  // (`SUBJECT_OWNERS.action`); the earlier `verified` event stays in the schema so a line stored before that still
+  // reads, and nothing emits it.
+  { kind: 'effect', event: 'verified' },
+  // An agent turn and its usage are written through the run's Log handle, an `invoke_agent` span carrying its
+  // tokens (`SUBJECT_OWNERS`); the earlier `dispatch`, `role_attempt` and `usage` events stay in the schema so a
+  // line stored before that still reads, and nothing emits them.
+  { kind: 'dispatch', event: 'dispatched' },
+  { kind: 'dispatch', event: 'outcome_received' },
+  { kind: 'dispatch', event: 'dispatch_failed' },
+  { kind: 'role_attempt', event: 'attempted' },
+  { kind: 'usage', event: 'observed' },
+  // A run of checks is written through the run's Log handle, a `vinaya.checks {where}` span and one not-passed
+  // event per check that did not pass (`SUBJECT_OWNERS.checks`); the earlier `gate` events stay in the schema so a
+  // line stored before that still reads, and nothing emits them.
+  { kind: 'gate', event: 'checked' },
+  { kind: 'gate', event: 'summary' },
+  // The Log handle sends a run's alive itself, so the driver's own heartbeat is never written; the event stays in the
+  // schema so a line stored before that still reads.
+  { kind: 'dev_review_loop', event: 'driver_heartbeat' },
+  // A person the harness asks and their answer are written through the run's Log handle, a `vinaya.person {kind}`
+  // span (`SUBJECT_OWNERS.person`); the earlier `handoff` events stay in the schema so a line stored before that
+  // still reads, and nothing emits them.
+  { kind: 'handoff', event: 'raised' },
+  { kind: 'handoff', event: 'resolved' },
+  // A team's declared event is written through the run's Log handle, `log.custom.recorded`, and the refusal of one
+  // the declarations turn away is `log.command.completed` (`SUBJECT_OWNERS.custom`, `SUBJECT_OWNERS.command`); the
+  // earlier `custom` and `operation` events stay in the schema so a line stored before that still reads, and nothing
+  // emits them.
+  { kind: 'custom', event: 'recorded' },
+  { kind: 'operation', event: 'completed' },
   { kind: 'forge_write', event: 'validated' },
   { kind: 'forge_write', event: 'refused' },
   { kind: 'forge_write', event: 'written' }
@@ -868,9 +861,11 @@ describe('log coverage — every schema event maps to a producer boundary', () =
  * wrapper, named in `FAMILY_EMITTERS`.
  */
 const FAMILY_OWNERS: Record<string, readonly string[]> = {
-  dispatch: [DISPATCH_PATH],
-  role_attempt: [DISPATCH_PATH, DEV_REVIEW_LOOP_ROUND_LOOP_PATH],
-  usage: [DISPATCH_PATH],
+  // The schema keeps these so an old line still parses; an agent turn and its usage are written through the run's
+  // Log handle, and `SUBJECT_OWNERS` names who writes them.
+  dispatch: [],
+  role_attempt: [],
+  usage: [],
   dev_review_loop: [
     DEV_REVIEW_LOOP_SETUP_PATH,
     DEV_REVIEW_LOOP_CANCEL_PATH,
@@ -881,19 +876,23 @@ const FAMILY_OWNERS: Record<string, readonly string[]> = {
     DEV_REVIEW_LOOP_ROUND_LOOP_PATH,
     DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH
   ],
-  gate: [RUNNER_PATH],
-  effect: [EFFECTS_PATH],
-  handoff: [DEV_REVIEW_LOOP_PAUSE_RESUME_PATH],
-  custom: [LOG_CUSTOM_PATH],
-  operation: [
-    DISPATCH_PATH,
-    BROKER_PATH,
-    LOG_CUSTOM_PATH,
-    TASK_TOOLS_RESUME_PATH,
-    TASK_TOOLS_CANCEL_PATH,
-    CLI_OPERATION_LOG_PATH
-  ],
-  // The schema keeps `forge_write` so an old line still parses; no file emits it.
+  // The check runner writes a run of checks through the run's Log handle (`SUBJECT_OWNERS.checks`); the schema keeps
+  // the family so an old line still parses.
+  gate: [],
+  // An outside action is written through the run's Log handle (`SUBJECT_OWNERS.action`); the schema keeps the
+  // family so an old line still parses.
+  effect: [],
+  // A person the harness asks is written through the run's Log handle (`SUBJECT_OWNERS.person`); the schema keeps the
+  // family so an old line still parses.
+  handoff: [],
+  // A team's declared event is written through the run's Log handle (`SUBJECT_OWNERS.custom`); the schema keeps the
+  // family so an old line still parses.
+  custom: [],
+  // Every command the harness records, a refused custom event included, is written through the run's Log handle
+  // (`SUBJECT_OWNERS.command`); the schema keeps the family so an old line still parses.
+  operation: [],
+  // A forge write is recorded through the run's Log handle (`SUBJECT_OWNERS.forge`); the schema keeps the family so
+  // an old line still parses, and no file emits it.
   forge_write: []
 }
 
@@ -1043,6 +1042,367 @@ function familiesDeclaredBySchema(schemaSource: string): string[] {
   return families
 }
 
+/**
+ * Per-subject ownership for what the harness writes through the run's Log handle rather than as an earlier-format
+ * event: an agent turn (an `invoke_agent` span, opened through the recorder's `turn`), and the tokens on it. A file
+ * writes the agents subject when it opens a turn, and the usage subject when it records tokens on one. The walk
+ * reads the syntax tree, so a name in a string or a comment is never a write. A file named for a subject must write
+ * it, and a file that writes it must be named.
+ */
+const RUN_ENGINE_PATH = 'harness/processes/vinaya-strict/bin/run-engine.ts'
+const ACTIONS_PATH = 'harness/processes/vinaya-strict/executing/actions.ts'
+/** The one module whose functions write an outside action, a command or a forge write through the process's own run handle. */
+const OUTSIDE_LOG_PATH = 'harness/kernel/log/outside-log.ts'
+const FORGE_WRITE_PATH = 'harness/processes/vinaya-strict/tools/task-contract/forge/forge-write.ts'
+const CLI_SERVICES_PATH = 'harness/processes/vinaya-strict/integration/cli-services.ts'
+const SUBJECT_OWNERS: Record<string, readonly string[]> = {
+  agents: [DISPATCH_PATH, RUN_ENGINE_PATH, DEV_REVIEW_LOOP_ROUND_LOOP_PATH, ACTIONS_PATH],
+  usage: [DISPATCH_PATH, RUN_ENGINE_PATH],
+  // A run's lifecycle: its start, end, pause, resume, cancel, retry, stop rule and exit, both runners alike, written
+  // from the one driver lifecycle module; the earlier `loop_started`, `journal_finalized`, `paused`, `resumed`,
+  // `cancelled`, `infrastructure_retry`, `stop_condition_met`, `driver_heartbeat` and `driver_exited` lines are
+  // never written for them (`FAMILY_OWNERS` still names who builds those events, as data).
+  run: [DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH],
+  // A run's rounds and phases: each round one `vinaya.round {n}` span, each phase's time; the earlier `round_started`,
+  // `round_ended` and `phase_time` lines are never written for them.
+  round: [DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH],
+  // A round's review, its gate read and its stated confidence; the earlier `verdicts_read`, `findings_compared` and
+  // `gate_result_read` lines are never written for them.
+  review: [DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH],
+  // The change: saved, pushed, opened, conflicted, recovered, and the merge or close from the run's own watch of its
+  // pull request; the earlier `storage_push`, `ready_push`, `pr_opened`, `conflict_reentry` and
+  // `unpushed_work_resume` lines are never written for them.
+  change: [DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH],
+  // Checks: a run of the registered checks (its span and each check that did not pass) from the check runner, and the
+  // loop's own local checks, CI read and failed-test rerun from the driver lifecycle module; the earlier `gate`
+  // `checked` and `summary` lines and the `local_checks_run`, `ci_result_read` and `failed_tests_rerun` lines are never
+  // written for them.
+  checks: [RUNNER_PATH, DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH],
+  // An outside action's final outcome: the effect executor's one `log.action.verified` per write, through the
+  // outside-log writer; the earlier `effect` `verified` line is never written for it.
+  action: [OUTSIDE_LOG_PATH, EFFECTS_PATH],
+  // A command that finished: the dispatch sandbox probes (the handle, directly), the broker's authentication and
+  // effects, the task tools' resume and cancel, and the one record per CLI invocation (its exit handler and the
+  // registration that points it at the writer); the earlier `operation` lines are never written for them.
+  command: [
+    OUTSIDE_LOG_PATH,
+    DISPATCH_PATH,
+    BROKER_PATH,
+    TASK_TOOLS_RESUME_PATH,
+    TASK_TOOLS_CANCEL_PATH,
+    CLI_OPERATION_LOG_PATH,
+    CLI_SERVICES_PATH,
+    LOG_CUSTOM_PATH
+  ],
+  // A team's declared custom event, and the refusal of one the declarations turn away (a command), written by the one
+  // custom-event writer that `vinaya-log-emit` calls too; the earlier `custom` lines are never written for them.
+  custom: [LOG_CUSTOM_PATH],
+  // A forge write: validated, refused and written, recorded at the forge write gate through the outside-log writer;
+  // the earlier `forge_write` lines are never written for them.
+  forge: [OUTSIDE_LOG_PATH, FORGE_WRITE_PATH],
+  // A person asked and their answer: the escalation record writer's `log.person.asked` and the escalation resolver's
+  // `log.person.answered`, through the outside-log writer; the earlier `handoff` lines are never written for them.
+  person: [OUTSIDE_LOG_PATH, DEV_REVIEW_LOOP_PAUSE_RESUME_PATH]
+}
+
+/** The writer functions of the outside-log module, by the subject each writes; naming one anywhere but its import is a write of that subject. */
+const OUTSIDE_WRITERS: ReadonlyMap<string, string> = new Map(
+  Object.entries({
+    writeAction: 'action',
+    writeCommand: 'command',
+    writeForgeValidated: 'forge',
+    writeForgeRefused: 'forge',
+    writeForgeWritten: 'forge',
+    writePersonAsked: 'person',
+    writePersonAnswered: 'person'
+  })
+)
+
+/** The functions of the forge subject on the run's Log handle. */
+const FORGE_FUNCTIONS: ReadonlySet<string> = new Set(['validated', 'refused', 'written'])
+
+/** The functions of the round and phase subject on the run's Log handle, by the object that holds them. */
+const ROUND_FUNCTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
+  round: new Set(['started', 'ended']),
+  phase: new Set(['ended'])
+}
+
+/** The functions of the review subject (the review, the checks read, the stated confidence), by their object. */
+const REVIEW_FUNCTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
+  review: new Set(['verdicts', 'findingsCompared']),
+  checks: new Set(['read']),
+  agent: new Set(['confidenceStated'])
+}
+
+/** The functions of the checks subject on the run's Log handle: a run of checks, one not passed, and the loop's own. */
+const CHECKS_FUNCTIONS: ReadonlySet<string> = new Set(['ran', 'notPassed', 'local', 'ci', 'rerun'])
+
+/** The functions of the change subject on the run's Log handle. */
+const CHANGE_FUNCTIONS: ReadonlySet<string> = new Set([
+  'saved',
+  'pushed',
+  'opened',
+  'conflicted',
+  'recovered',
+  'merged',
+  'closed',
+  'reverted',
+  'incident'
+])
+
+/** The functions of the run subject on the run's Log handle. */
+const RUN_FUNCTIONS: ReadonlySet<string> = new Set([
+  'started',
+  'ended',
+  'alive',
+  'paused',
+  'resumed',
+  'cancelled',
+  'retried',
+  'stopRuleMet',
+  'exited'
+])
+
+type SubjectWrite = { file: string; subject: string }
+
+/** The source the subject scan reads: the harness process and the kernel, whole, so a new writer anywhere in them is found. */
+function subjectScanFiles(): [string, string][] {
+  return [
+    ...sourceFiles(join(REPO_ROOT, 'harness/processes/vinaya-strict'), 'harness/processes/vinaya-strict'),
+    ...sourceFiles(join(REPO_ROOT, 'harness/kernel'), 'harness/kernel')
+  ].filter(([rel]) => !rel.split('/').includes('tests') && rel !== 'harness/kernel/log/run-recorder.ts')
+}
+
+/** The subjects a source text writes through the run's Log handle, read from its syntax tree. */
+function subjectWritesOf(rel: string, source: string): SubjectWrite[] {
+  const sf = ts.createSourceFile(rel, source, ts.ScriptTarget.Latest, true)
+  const found = new Set<string>()
+  const visit = (n: ts.Node): void => {
+    if (ts.isCallExpression(n)) {
+      const callee = n.expression
+      if (ts.isPropertyAccessExpression(callee)) {
+        const object = callee.expression
+        // `runRecorder().turn(...)` opens a turn; `<handle>.agent.sent(...)` does too.
+        // The recorder may be the process's own or one handed in (`(input.recorder ?? runRecorder()).turn(...)`).
+        if (callee.name.text === 'turn' && /\brunRecorder\(\)/.test(object.getText(sf))) found.add('agents')
+        if (callee.name.text === 'sent' && ts.isPropertyAccessExpression(object) && object.name.text === 'agent')
+          found.add('agents')
+        // `<handle>.run.started(...)` and the run's other functions record its lifecycle.
+        if (RUN_FUNCTIONS.has(callee.name.text) && ts.isPropertyAccessExpression(object) && object.name.text === 'run')
+          found.add('run')
+        // `<handle>.round.started(...)`, `<handle>.round.ended(...)` and `<handle>.phase.ended(...)`.
+        if (ts.isPropertyAccessExpression(object) && ROUND_FUNCTIONS[object.name.text]?.has(callee.name.text))
+          found.add('round')
+        // `<handle>.review.verdicts(...)`, `<handle>.checks.read(...)` and `<handle>.agent.confidenceStated(...)`.
+        if (ts.isPropertyAccessExpression(object) && REVIEW_FUNCTIONS[object.name.text]?.has(callee.name.text))
+          found.add('review')
+        // `<handle>.checks.ran(...)`, `.notPassed(...)`, `.local(...)`, `.ci(...)` and `.rerun(...)`.
+        if (
+          CHECKS_FUNCTIONS.has(callee.name.text) &&
+          ts.isPropertyAccessExpression(object) &&
+          object.name.text === 'checks'
+        )
+          found.add('checks')
+        // `<handle>.change.opened(...)` and the change's other functions.
+        if (
+          CHANGE_FUNCTIONS.has(callee.name.text) &&
+          ts.isPropertyAccessExpression(object) &&
+          object.name.text === 'change'
+        )
+          found.add('change')
+        // `<handle>.action.verified(...)`, `<handle>.command.completed(...)` and `<handle>.forge.<function>(...)`.
+        if (callee.name.text === 'verified' && ts.isPropertyAccessExpression(object) && object.name.text === 'action')
+          found.add('action')
+        if (callee.name.text === 'completed' && ts.isPropertyAccessExpression(object) && object.name.text === 'command')
+          found.add('command')
+        if (
+          FORGE_FUNCTIONS.has(callee.name.text) &&
+          ts.isPropertyAccessExpression(object) &&
+          object.name.text === 'forge'
+        )
+          found.add('forge')
+        // `<handle>.custom.recorded(...)`.
+        if (callee.name.text === 'recorded' && ts.isPropertyAccessExpression(object) && object.name.text === 'custom')
+          found.add('custom')
+        // `<handle>.person.asked(...)` and `<handle>.person.answered(...)`.
+        if (
+          (callee.name.text === 'asked' || callee.name.text === 'answered') &&
+          ts.isPropertyAccessExpression(object) &&
+          object.name.text === 'person'
+        )
+          found.add('person')
+        // `<turn>.usage(...)` and `<handle>.usage.recorded(...)` record tokens.
+        if (callee.name.text === 'usage') found.add('usage')
+        if (callee.name.text === 'recorded' && ts.isPropertyAccessExpression(object) && object.name.text === 'usage')
+          found.add('usage')
+      } else if (ts.isIdentifier(callee) && callee.text === 'recordUsage') {
+        // The one helper that puts a launch's tokens on its turn.
+        found.add('usage')
+      }
+    }
+    // A reference to one of the outside-log writers — called, handed on as a default or a dependency — is a write of
+    // its subject; the import that brings it in is not.
+    if (
+      ts.isIdentifier(n) &&
+      OUTSIDE_WRITERS.has(n.text) &&
+      !ts.isImportSpecifier(n.parent) &&
+      !ts.isExportSpecifier(n.parent)
+    )
+      found.add(OUTSIDE_WRITERS.get(n.text) as string)
+    ts.forEachChild(n, visit)
+  }
+  visit(sf)
+  return [...found].sort().map((subject) => ({ file: rel, subject }))
+}
+
+/** A file writing a subject it is not named for, and a row naming a file that does not write it. */
+function subjectViolations(
+  owners: Readonly<Record<string, readonly string[]>>,
+  writes: readonly SubjectWrite[],
+  existingFiles: ReadonlySet<string>
+): string[] {
+  const violations: string[] = []
+  for (const { file, subject } of writes) {
+    if (!(owners[subject] ?? []).includes(file))
+      violations.push(`${file} writes the ${subject} subject but is not one of its owners`)
+  }
+  const written = new Set(writes.map((w) => `${w.file}\0${w.subject}`))
+  for (const [subject, files] of Object.entries(owners)) {
+    for (const file of files) {
+      if (!existingFiles.has(file)) violations.push(`${subject} names ${file}, which does not exist`)
+      else if (!written.has(`${file}\0${subject}`))
+        violations.push(`${subject} names ${file}, which no longer writes it`)
+    }
+  }
+  return violations
+}
+
+describe('log-callers — agents and usage are written through the run handle, only from their owning files', () => {
+  const files = subjectScanFiles()
+  const existing = new Set(files.map(([rel]) => rel))
+  const writes = files.flatMap(([rel, abs]) => subjectWritesOf(rel, readFileSync(abs, 'utf8')))
+
+  it('every write of a subject is from a file named for it, and every named file still writes it', () => {
+    expect(subjectViolations(SUBJECT_OWNERS, writes, existing)).toEqual([])
+  })
+
+  it('a write from a file outside the row fails, naming the file and the subject', () => {
+    const planted: SubjectWrite[] = [...writes, { file: RUNNER_PATH, subject: 'agents' }]
+    expect(subjectViolations(SUBJECT_OWNERS, planted, existing)).toEqual([
+      `${RUNNER_PATH} writes the agents subject but is not one of its owners`
+    ])
+  })
+
+  it('a row naming a file that no longer writes its subject fails', () => {
+    const owners = { ...SUBJECT_OWNERS, usage: [...(SUBJECT_OWNERS.usage as string[]), ACTIONS_PATH] }
+    expect(subjectViolations(owners, writes, existing)).toEqual([
+      `usage names ${ACTIONS_PATH}, which no longer writes it`
+    ])
+  })
+
+  it('a row naming a file that does not exist fails', () => {
+    const owners = {
+      ...SUBJECT_OWNERS,
+      agents: [...(SUBJECT_OWNERS.agents as string[]), 'harness/kernel/not-a-file.ts']
+    }
+    expect(subjectViolations(owners, writes, existing)).toEqual([
+      'agents names harness/kernel/not-a-file.ts, which does not exist'
+    ])
+  })
+
+  it('reads the syntax tree: a name in a string or a comment is not a write, and a turn and its tokens are', () => {
+    const quiet = [
+      "// runRecorder().turn({ seat: 'developer' })",
+      'const text = "turn.usage({})"',
+      'export const f = () => text'
+    ].join('\n')
+    expect(subjectWritesOf('harness/kernel/x.ts', quiet)).toEqual([])
+    const loud = [
+      "import { runRecorder } from './run-recorder.js'",
+      "export function a() { const turn = runRecorder().turn({ seat: 'developer' }); turn.usage({ inputTokens: 1 }) }"
+    ].join('\n')
+    expect(subjectWritesOf('harness/kernel/x.ts', loud).map((w) => w.subject)).toEqual(['agents', 'usage'])
+  })
+
+  it('finds a round, a review, a checks read, a confidence and a change by their functions on the handle', () => {
+    const source = [
+      'export function a(log: any) {',
+      '  log.round.started({ number: 1 })',
+      '  log.phase.ended({ phase: "review" })',
+      '  log.review.verdicts({})',
+      '  log.checks.read({ green: true })',
+      '  log.agent.confidenceStated({})',
+      '  log.change.merged({})',
+      '}'
+    ].join('\n')
+    expect(subjectWritesOf('harness/kernel/x.ts', source).map((w) => w.subject)).toEqual(['change', 'review', 'round'])
+  })
+
+  it('finds a run of checks, a check not passed and the loop checks by their functions on the handle', () => {
+    const source = [
+      'export function a(log: any) {',
+      '  log.checks.ran({})',
+      '  log.checks.notPassed({})',
+      '  log.checks.local({})',
+      '  log.checks.ci({})',
+      '  log.checks.rerun({})',
+      '}'
+    ].join('\n')
+    expect(subjectWritesOf('harness/kernel/x.ts', source).map((w) => w.subject)).toEqual(['checks'])
+  })
+
+  it('finds an action, a command and a forge write by their functions on the handle, and by the outside-log writers', () => {
+    const onHandle = [
+      'export function a(log: any) {',
+      '  log.action.verified({})',
+      '  log.command.completed({})',
+      '  log.forge.validated({})',
+      '  log.forge.refused({})',
+      '  log.forge.written({})',
+      '}'
+    ].join('\n')
+    expect(subjectWritesOf('harness/kernel/x.ts', onHandle).map((w) => w.subject)).toEqual([
+      'action',
+      'command',
+      'forge'
+    ])
+    const byWriter = [
+      "import { writeCommand, writeForgeWritten } from './outside-log.js'",
+      'export const defaults = { record: writeCommand }',
+      'export function b() { writeForgeWritten({ action: "x", target: "y" }) }'
+    ].join('\n')
+    expect(subjectWritesOf('harness/kernel/x.ts', byWriter).map((w) => w.subject)).toEqual(['command', 'forge'])
+    const importOnly = "import { writeAction } from './outside-log.js'\nexport const x = 1"
+    expect(subjectWritesOf('harness/kernel/x.ts', importOnly)).toEqual([])
+  })
+
+  it('names the owners of the action, command and forge subjects, each with the outside-log writer', () => {
+    for (const subject of ['action', 'command', 'forge', 'person'])
+      expect(SUBJECT_OWNERS[subject]).toContain(OUTSIDE_LOG_PATH)
+    expect(SUBJECT_OWNERS.action).toEqual([OUTSIDE_LOG_PATH, EFFECTS_PATH])
+    expect(SUBJECT_OWNERS.forge).toEqual([OUTSIDE_LOG_PATH, FORGE_WRITE_PATH])
+    expect(SUBJECT_OWNERS.person).toEqual([OUTSIDE_LOG_PATH, DEV_REVIEW_LOOP_PAUSE_RESUME_PATH])
+  })
+
+  it('names the custom-event writer as the one owner of the custom subject, and an owner of the command subject', () => {
+    expect(SUBJECT_OWNERS.custom).toEqual([LOG_CUSTOM_PATH])
+    expect(SUBJECT_OWNERS.command).toContain(LOG_CUSTOM_PATH)
+    expect(FAMILY_OWNERS.custom).toEqual([])
+    expect(FAMILY_OWNERS.operation).toEqual([])
+    const source = 'export function f(log: any) { log.custom.recorded("a.b", {}) }'
+    expect(subjectWritesOf('harness/kernel/x.ts', source).map((w) => w.subject)).toEqual(['custom'])
+  })
+
+  it('names the owners of the checks subject: the check runner and the driver lifecycle module', () => {
+    expect(SUBJECT_OWNERS.checks).toEqual([RUNNER_PATH, DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH])
+  })
+
+  it('names the owner of the round, review and change subjects', () => {
+    for (const subject of ['round', 'review', 'change'])
+      expect(SUBJECT_OWNERS[subject]).toEqual([DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH])
+  })
+})
+
 describe('log-callers — each family is emitted only from its owning files', () => {
   const declaredFamilies = new Set(familiesDeclaredBySchema(readFileSync(join(REPO_ROOT, SCHEMA_PATH), 'utf8')))
   const files = allSourceFiles()
@@ -1066,14 +1426,14 @@ describe('log-callers — each family is emitted only from its owning files', ()
   })
 
   it('a row naming a file that no longer emits its family fails', () => {
-    const owners = { ...FAMILY_OWNERS, gate: [RUNNER_PATH, EFFECTS_PATH] }
+    const owners = { ...FAMILY_OWNERS, gate: [EFFECTS_PATH] }
     expect(ownershipViolations(owners, emissions, existing)).toEqual([
       `gate names ${EFFECTS_PATH}, which no longer emits it`
     ])
   })
 
   it('a row naming a file that does not exist fails', () => {
-    const owners = { ...FAMILY_OWNERS, gate: [RUNNER_PATH, 'apps/cli/src/lib/not-a-file.ts'] }
+    const owners = { ...FAMILY_OWNERS, gate: ['apps/cli/src/lib/not-a-file.ts'] }
     expect(ownershipViolations(owners, emissions, existing)).toEqual([
       'gate names apps/cli/src/lib/not-a-file.ts, which does not exist'
     ])

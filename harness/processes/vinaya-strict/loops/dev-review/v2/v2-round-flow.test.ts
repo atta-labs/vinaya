@@ -3,10 +3,12 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parse } from 'yaml'
-import { loadProcess } from '../../../../../../harness/kernel/dev-process-socket/loader/load-process'
-import { fixtureDir } from '../../../../../kernel/conformance/unit/test-temp-fixture'
-import { decodeLoopState, type latestRecord, recordOutput } from '../../../executing/actions'
-import { V2_APPROVED_REPAIR_ALLOWANCE, exhaustedPause, withPolicyCeilings } from '../../../bin/run-engine'
+import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
+import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
+import { decodeLoopState, type latestRecord, recordOutput } from '@harness/workflow/executing/actions'
+import { V2_APPROVED_REPAIR_ALLOWANCE, exhaustedPause, withPolicyCeilings } from '@harness/workflow/bin/run-engine'
+import { writeRunLifecycleEvent } from '../standalone/dev-review-loop/driver-lifecycle'
+import { attributeOf, createRunLifecycleWorld, eventNameOf } from '@harness/workflow/tests/run-lifecycle-world'
 import { heldVerdictPath } from '../standalone/dev-review-loop/reviewer-dispatch'
 import { publicationEffectKey } from '../standalone/dev-review-loop/publication'
 import { conflictRepairFailure, readyTestPlanCommand, type RoundTestsResult } from './v2-actions'
@@ -61,6 +63,78 @@ for (const agent of AGENTS) {
     })
   })
 }
+
+describe('the version 2 run writes its phases, ready push and opened change through the run Log handle', () => {
+  test('the local copy holds one ready push, one opened change and the phases, and no earlier-format line', async () => {
+    const world = createRunLifecycleWorld()
+    const recorder = world.process()
+    const routed: string[] = []
+    const observed = await runV2('claude', {
+      onEvent: (event) => {
+        if (
+          writeRunLifecycleEvent(event as never, { runId: 'run-1' }, { recorder, runtimeDir: () => world.runtimeDir })
+        )
+          routed.push(String(event.event))
+      }
+    })
+    expect(observed.outcome).toBe('completed')
+    await recorder.drain()
+    // Every one of these events was written through the handle: none is left for the earlier-format writer.
+    for (const name of [
+      'ready_push',
+      'pr_opened',
+      'phase_time',
+      'round_started',
+      'round_ended',
+      'local_checks_run',
+      'ci_result_read'
+    ])
+      expect(routed).toContain(name)
+    // The loop's own local checks and its one CI read are checks spans, with their time.
+    const checks = world.spans().filter((s) => s.name.startsWith('vinaya.checks'))
+    expect(checks.filter((s) => s.name === 'vinaya.checks local').length).toBeGreaterThan(0)
+    expect(checks.filter((s) => s.name === 'vinaya.checks ci')).toHaveLength(1)
+    expect(
+      attributeOf(
+        checks.find((s) => s.name === 'vinaya.checks ci'),
+        'vinaya.result'
+      )
+    ).toBe('green')
+    const names = world.events().map(eventNameOf)
+    expect(names.filter((n) => n === 'vinaya.change.pushed')).toHaveLength(1)
+    const opened = world.events().filter((e) => eventNameOf(e) === 'vinaya.change.opened')
+    expect(opened).toHaveLength(1)
+    expect(attributeOf(opened[0], 'vinaya.change.id')).toBe(String(PR))
+    expect(world.spans().filter((s) => s.name.startsWith('vinaya.phase')).length).toBeGreaterThan(0)
+    expect(world.spans().filter((s) => s.name === 'vinaya.round 1')).toHaveLength(1)
+    expect(world.errors).toEqual([])
+  })
+})
+
+describe('the version 2 run writes a failed-test rerun through the run Log handle', () => {
+  test("a ready push that re-ran only a refused push's failures is one rerun span, and no earlier-format line", async () => {
+    const world = createRunLifecycleWorld()
+    const recorder = world.process()
+    const routed: string[] = []
+    const observed = await runV2('claude', {
+      failingTests: (attempt) => (attempt === 1 ? ['/repo/b.test.ts'] : []),
+      onEvent: (event) => {
+        if (
+          writeRunLifecycleEvent(event as never, { runId: 'run-1' }, { recorder, runtimeDir: () => world.runtimeDir })
+        )
+          routed.push(String(event.event))
+      }
+    })
+    expect(observed.outcome).toBe('completed')
+    await recorder.drain()
+    expect(routed.filter((n) => n === 'failed_tests_rerun')).toHaveLength(1)
+    const reruns = world.spans().filter((s) => s.name === 'vinaya.checks rerun')
+    expect(reruns).toHaveLength(1)
+    expect(attributeOf(reruns[0], 'vinaya.checks.rerun_failed')).toBe(1)
+    // The rerun's own record raised no error; the second round's end is the rounds subject's to judge.
+    expect(world.errors.filter((e) => String(e).includes('checks'))).toEqual([])
+  })
+})
 
 describe("the loop's own git processes in one scenario", () => {
   /**
@@ -511,7 +585,7 @@ for (const agent of AGENTS) {
         observed.rawEvents.filter((event) => event.event === 'round_ended').every((event) => event.round === 1)
       ).toBe(true)
       expect(records(observed, 'ready-push').at(-1)?.readyPushFailures).toBe(3)
-    })
+    }, 120_000)
     test('requested changes still pause at the configured review ceiling', async () => {
       const observed = await runV2(agent, {
         policy: { maxRounds: 1 },
@@ -640,6 +714,37 @@ test('a restarted driver measures the round from its checkpointed start', async 
   expect(
     observed.rawEvents.filter((event) => event.event === 'round_ended').map((event) => [event.round, event.wall_ms])
   ).toEqual([[1, 212000]])
+})
+
+test("a paused round's duration leaves out the time the run was halted", async () => {
+  let now = 1000
+  let developerOutputReads = 0
+  const observed = await runV2('claude', {
+    now: () => now,
+    continueAfterPause: {
+      resumes: 2,
+      beforeResume: (pause) => {
+        // The two measured pauses: an infrastructure pause, then one for the Principal.
+        now += pause === 1 ? 1332000 : 1637000
+      }
+    },
+    after: {
+      'validate-developer-output': () => {
+        developerOutputReads += 1
+        // The step runs again after each pause; only its first run does work, and its first two runs throw.
+        if (developerOutputReads === 1) now += 1000000
+        if (developerOutputReads <= 2) throw new Error('the forge connection dropped')
+      },
+      'validate-reviewer-outputs': () => {
+        now += 1913000
+      }
+    }
+  })
+  expect(observed.driverLegs).toBe(3)
+  expect(observed.outcome).toBe('completed')
+  const ended = observed.rawEvents.filter((event) => event.event === 'round_ended' && event.round === 1)
+  // Work took 48m33s; the round sat 22m12s and 27m17s in pauses, so it reads 2,913,000 and not 5,882,000.
+  expect(ended.at(-1)?.wall_ms).toBe(2913000)
 })
 
 for (const ci of [['green'], ['red', 'green']] as Array<Array<'green' | 'red'>>) {

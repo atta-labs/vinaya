@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { resolveGitDir } from '../../isolation/worker-boundary'
+import { resolveGitDir } from '../../connectors/git/git-dirs'
 
 /**
  * The real paths behind the `${...}` placeholders a role's grants file names:

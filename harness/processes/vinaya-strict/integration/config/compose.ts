@@ -1,7 +1,7 @@
-import { CustomEventDeclarationsSchema } from '../../../../kernel/log/custom'
+import { CustomEventDeclarationsSchema } from '@harness/kernel/log/custom'
 import { z } from 'zod'
-import { CHECK_SCHEMA_VERSION, emitCheckError } from '../../../../kernel/gates/checks/contract.js'
-import { AGENT_VENDORS, type AgentVendor } from '../../../../kernel/adapters/agents/agent-vendors.js'
+import { CHECK_SCHEMA_VERSION, emitCheckError } from '@harness/kernel/gates/checks/contract.js'
+import { AGENT_VENDORS, type AgentVendor } from '@harness/kernel/adapters/agents/agent-vendors.js'
 import {
   type ConfigLoadResult as KernelConfigLoadResult,
   createConfigLoader,
@@ -10,8 +10,8 @@ import {
   type TrustAnchorFetcher,
   trustAnchorRepo,
   trustAnchorRepoAsync
-} from '../../../../kernel/config/loader/config-loader.js'
-import { type ConfigProvider, installConfigProvider } from '../../../../kernel/config/loader/config-provider.js'
+} from '@harness/kernel/config/loader/config-loader.js'
+import { type ConfigProvider, installConfigProvider } from '@harness/kernel/config/loader/config-provider.js'
 import {
   hookBlockPathRule,
   KERNEL_CHECK_ENTRY_FIELDS,
@@ -30,8 +30,8 @@ import {
   resolveTrustAnchorLogsDestination as kernelResolveTrustAnchorLogsDestination,
   resolveTrustAnchorRuntimeDir as kernelResolveTrustAnchorRuntimeDir,
   type TaskRunner
-} from '../../../../kernel/config/schema/config-schema.js'
-import { orderedShape } from '../../../../kernel/config/schema/process-config-section.js'
+} from '@harness/kernel/config/schema/config-schema.js'
+import { orderedShape } from '@harness/kernel/config/schema/process-config-section.js'
 import {
   BRIEF_BUILTINS,
   type BriefBuiltin,
@@ -60,6 +60,8 @@ import {
   resolveGateCutovers as sectionResolveGateCutovers,
   resolveLocalPacingOverride,
   resolveReleaseActor as sectionResolveReleaseActor,
+  resolveReviewAgent as sectionResolveReviewAgent,
+  resolveReviewRoundLimit as sectionResolveReviewRoundLimit,
   resolveReviewPolicy as sectionResolveReviewPolicy,
   resolveSecurityScanCommand as sectionResolveSecurityScanCommand,
   type TokensCollectDeclaration,
@@ -314,7 +316,10 @@ export function readRepoCiSetup(repoRoot: string): string | null {
  * (`resolveReleaseActor`, `resolveReviewPolicy`). Every failure returns `null`.
  * `fetcher` is injectable for tests ONLY.
  */
-export const loadTrustAnchorConfig: (fetcher?: TrustAnchorFetcher) => VinayaConfig | null = loader.loadTrustAnchorConfig
+export const loadTrustAnchorConfig: (
+  fetcher?: TrustAnchorFetcher,
+  options?: { quiet?: boolean }
+) => VinayaConfig | null = loader.loadTrustAnchorConfig
 
 /** `loadTrustAnchorConfig`, but a genuine forge-read failure other than a missing file is re-thrown. */
 export const loadTrustAnchorConfigOrThrow: (fetcher?: TrustAnchorFetcher) => VinayaConfig | null =
@@ -347,6 +352,8 @@ export const resolveSecurityScanCommand: (config: VinayaConfig | null) => readon
   sectionResolveSecurityScanCommand
 export const resolveGateCutovers: (config: VinayaConfig | null) => GateCutovers = sectionResolveGateCutovers
 export const resolveCollisionThreshold: (config: VinayaConfig | null) => number = sectionResolveCollisionThreshold
+export const resolveReviewRoundLimit: (config: VinayaConfig | null) => number = sectionResolveReviewRoundLimit
+export const resolveReviewAgent: (config: VinayaConfig | null) => 'same' | 'different' = sectionResolveReviewAgent
 export const resolveRuntimeDirSetting: (config: VinayaConfig | null) => string | null = kernelResolveRuntimeDirSetting
 export const resolveTrustAnchorRuntimeDir: (
   localRuntimeDir: string,
@@ -401,7 +408,7 @@ export type {
 // ── The provider kernel code reads through ─────────────────────────────────
 
 // Kernel readers in a program that holds this composition return `VinayaConfig`.
-declare module '../../../../kernel/config/loader/config-provider.js' {
+declare module '@harness/kernel/config/loader/config-provider.js' {
   interface ComposedConfigRegistry {
     config: VinayaConfig
   }
@@ -411,7 +418,7 @@ declare module '../../../../kernel/config/loader/config-provider.js' {
 export const vinayaConfigProvider: ConfigProvider = {
   homeDir: VINAYA_HOME,
   loadConfig: () => loadConfig(),
-  loadTrustAnchorConfig: () => loadTrustAnchorConfig(),
+  loadTrustAnchorConfig: (options) => loadTrustAnchorConfig(undefined, options),
   loadTrustAnchorConfigAsync: (fetcher, options) => loadTrustAnchorConfigAsync(fetcher, options)
 }
 

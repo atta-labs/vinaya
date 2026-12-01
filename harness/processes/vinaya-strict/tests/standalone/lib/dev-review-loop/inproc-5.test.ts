@@ -8,8 +8,11 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
-import { newestPrincipalRulingOrdinal } from '../../../../tools/task-contract/ruling-ordinal'
-import { recordedBeyondSurfacePaths, withBeyondSurfaceBlock } from '../../../../tools/task-contract/issue-validation'
+import { newestPrincipalRulingOrdinal } from '@harness/workflow/tools/task-contract/ruling-ordinal'
+import {
+  recordedBeyondSurfacePaths,
+  withBeyondSurfaceBlock
+} from '@harness/workflow/tools/task-contract/issue-validation'
 import {
   cleanupWorlds,
   controlDir,
@@ -19,7 +22,6 @@ import {
   developerPublishesTwiceViaToolsDeps,
   makeInProcessDeps,
   makeWorld,
-  outboxLines,
   roundDir,
   runLoopInProcess,
   taskRunDir,
@@ -31,18 +33,18 @@ import {
   blockedTurnOutput,
   handoffIdsInPrompt
 } from '../dev-review-loop-harness.js'
-import type { LoopDeps } from '../../../../loops/dev-review/standalone/dev-review-loop.js'
+import type { LoopDeps } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop.js'
 import {
   CI_PARENT_WAIT_MAX_MS,
   CI_PARENT_WAIT_POLL_MS
-} from '../../../../loops/dev-review/standalone/dev-review-loop/stop-decision.js'
-import type { DeveloperTurnOutput } from '../../../../loops/dev-review/standalone/dev-review-loop/turn-result.js'
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/stop-decision.js'
+import type { DeveloperTurnOutput } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/turn-result.js'
 import {
   rulingsAfterNewestBrief,
   TaskWorktreeDivergedError,
   type MarkerComment
-} from '../../../../loops/dev-review/standalone/dev-review-loop/developer-dispatch.js'
-import type { DispatchHandle } from '../../../../loops/dev-review/dispatch/dispatch.js'
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-dispatch.js'
+import type { DispatchHandle } from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
 
 afterEach(cleanupWorlds)
 
@@ -407,7 +409,7 @@ describe('devReviewLoop — O2 (#543): unpushed real work is resumed once, then 
 
     // The resume must ALSO land in the real `dev_review_loop` journal, not
     // only the marked PR comment above.
-    const resumeEvent = outboxLines(world).find((l) => l.event === 'unpushed_work_resume') as
+    const resumeEvent = world.runEvents.find((l) => l.event === 'unpushed_work_resume') as
       | Record<string, unknown>
       | undefined
     expect(resumeEvent).toBeDefined()
@@ -435,9 +437,7 @@ describe('devReviewLoop — O2 (#543): unpushed real work is resumed once, then 
     expect((result.finalDecision as { detail: string }).detail).toBe(
       `push never landed on ${world.branch}: head ${world.head} unchanged; 2 commit(s) ahead of the remote, worktree clean`
     )
-    const conditions = outboxLines(world)
-      .filter((l) => l.event === 'stop_condition_met')
-      .map((l) => l.condition)
+    const conditions = world.runEvents.filter((l) => l.event === 'stop_condition_met').map((l) => l.condition)
     expect(conditions).toContain('repeat_failure')
     const pauseState = JSON.parse(readFileSync(join(controlDir(world), 'pause-state.json'), 'utf8')) as Record<
       string,
@@ -459,9 +459,7 @@ describe('devReviewLoop — O2 (#543): unpushed real work is resumed once, then 
     const result = await runLoopInProcessSafe(world, deps, { gatePollMaxAttempts: 2, gatePollIntervalMs: 5 })
 
     expect(result.finalDecision).toMatchObject({ type: 'pause', reason: 'no_push' })
-    const conditions = outboxLines(world)
-      .filter((l) => l.event === 'stop_condition_met')
-      .map((l) => l.condition)
+    const conditions = world.runEvents.filter((l) => l.event === 'stop_condition_met').map((l) => l.condition)
     expect(conditions).not.toContain('repeat_failure')
   })
 })
@@ -1380,7 +1378,7 @@ describe('devReviewLoop — a conflicting head is sent back to the developer, ne
     // CI is never waited on for a head that starts this round already
     // CONFLICTING — mergeability is checked before `waitForGreenGate` ever
     // reads the gate.
-    expect(outboxLines(world).some((l) => l.event === 'gate_result_read')).toBe(false)
+    expect(world.runEvents.some((l) => l.event === 'gate_result_read')).toBe(false)
 
     // The fresh brief, then two conflict-retry dispatches (the bound) —
     // never a reviewer prompt anywhere.

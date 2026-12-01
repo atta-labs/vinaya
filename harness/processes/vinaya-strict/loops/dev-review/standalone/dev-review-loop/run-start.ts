@@ -10,12 +10,12 @@ import { announcePr } from './run-logging.js'
 import { reconcileDeveloperResume } from './developer-context.js'
 import { applyLoopHistory } from './run-state.js'
 
-import { runPath } from '../../../../../../kernel/run-paths.js'
+import { runPath } from '@harness/kernel/run-paths.js'
 import { existsSync } from 'node:fs'
 import { computeStats } from './round-report.js'
 import { logEvents } from './run-logging.js'
 import { driverDecidedPauseEvents } from './round-assess.js'
-import { ensureRunDir } from '../../../../../../kernel/run-paths.js'
+import { ensureRunDir } from '@harness/kernel/run-paths.js'
 import { dirname } from 'node:path'
 import { writeFileSync } from 'node:fs'
 import { afterDeveloperTurnBeforePrPoll } from './developer-prompts.js'
@@ -30,21 +30,21 @@ import { keptWorkNote } from './developer-prompts.js'
 import { turnResultInstruction } from './turn-result.js'
 import { dispatchDeveloper } from './developer-turn.js'
 import { DeveloperStopSignal } from './developer-dispatch.js'
-import type { EscalationRecord } from '../../../../../../kernel/connectors/checkpoint/control-store/index'
+import type { EscalationRecord } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { writeEscalationRecord } from './pause-resume.js'
 import { bestEffortInputVersions } from './run-state.js'
-import { nextRoundNumber } from '../../../../tools/dev-review-policy/journal-reconstruction'
+import { nextRoundNumber } from '@harness/workflow/tools/dev-review-policy/journal-reconstruction'
 import type { HeldCleanVerdict } from './reviewer-dispatch.js'
 import { latestHeldCleanVerdict } from './reviewer-dispatch.js'
 
 import { withRateLimitWait } from './rate-limit-waits.js'
-import type { ReviewInputManifest } from '../../../../tools/task-contract/review-input-manifest'
-import { buildReviewInputManifest } from '../../../../tools/task-contract/review-input-manifest'
+import type { ReviewInputManifest } from '@harness/workflow/tools/task-contract/review-input-manifest'
+import { buildReviewInputManifest } from '@harness/workflow/tools/task-contract/review-input-manifest'
 
-import { compareManifest } from '../../../../tools/task-contract/review-input-manifest'
-import { manifestAsEchoed } from '../../../../tools/task-contract/review-input-manifest'
+import { compareManifest } from '@harness/workflow/tools/task-contract/review-input-manifest'
+import { manifestAsEchoed } from '@harness/workflow/tools/task-contract/review-input-manifest'
 
-import { isConcludedJournal } from '../../../../tools/dev-review-policy/journal-reconstruction'
+import { isConcludedJournal } from '@harness/workflow/tools/dev-review-policy/journal-reconstruction'
 import { cleanupAllStagedAgentConfigs } from './reviewer-isolation.js'
 import { unboundFields } from './publication.js'
 import { runRoundLoop } from './round-loop.js'
@@ -54,8 +54,8 @@ import { absorbGitHubOutage } from './rate-limit-waits.js'
 import { absorbRateLimit } from './rate-limit-waits.js'
 import { DeveloperTurnResultPause } from './turn-result.js'
 import { DispatchSandboxRefused } from './round-assess.js'
-import { RequiredSourcesUnavailable } from '../../../../../../kernel/tools/source-provider.js'
-import type { DevReviewLoopEventInput } from '../../../../tools/dev-review-policy/types'
+import { RequiredSourcesUnavailable } from '@harness/kernel/tools/source-provider.js'
+import type { DevReviewLoopEventInput } from '@harness/workflow/tools/dev-review-policy/types'
 import { driverCrashEvents } from './round-assess.js'
 import type { DriverErrorClass } from './stop-decision.js'
 import { isGitHubRateLimitError } from './round-assess.js'
@@ -65,14 +65,27 @@ import { rateLimitPauseDetail } from './round-assess.js'
 import { RateLimitWaitsSpent } from './round-assess.js'
 import type { StopEvent } from './stop-decision.js'
 import { pauseForDriverError } from './stop-decision.js'
-import { keepDriverLock } from './driver-lifecycle.js'
+import { keepDriverLock, startRoundOnHandle, writeRunLifecycleEvent } from './driver-lifecycle.js'
+import { loopStartedEvent } from '@harness/workflow/tools/dev-review-policy/assess-round'
 import { spendsInfrastructureRetry } from './round-assess.js'
 
 export async function startRun(c: LoopRunContext): Promise<LoopResult> {
-  const { d, root, task, branch, dispatchAgent, dispatchModel, config, runId, recordDriverExited, pauseBoundRuling } = c
+  const {
+    d,
+    root,
+    task,
+    branch,
+    dispatchAgent,
+    dispatchModel,
+    dispatchEffort,
+    config,
+    runId,
+    recordDriverExited,
+    pauseBoundRuling
+  } = c
   try {
     // A corrupt control-store loop-state record is refused HERE, first
-    // thing inside the `try` (round 2 review, BLOCKER) — never at the
+    // thing inside the `try` — never at the
     // earlier `recoverLoopState` call site, which sits before this `try`
     // even starts and would let the throw escape uncaught. Thrown here,
     // it reaches the SAME outer `catch` below as every other setup
@@ -96,6 +109,12 @@ export async function startRun(c: LoopRunContext): Promise<LoopResult> {
     c.policy = d.reviewPolicy()
     config.maxRounds = c.policy.maxRounds
     config.maxTaskMinutes = c.policy.maxTaskMinutes
+    // The run starts on its Log handle before the first Developer turn, so its liveness covers that turn too. A
+    // process that continues the run carries it on: the handle writes no second start.
+    writeRunLifecycleEvent(loopStartedEvent({ ...c.state, config }), {
+      runId: c.runId,
+      ...(c.repo === null ? {} : { repository: `${c.repo.owner}/${c.repo.repo}` })
+    })
     c.repoRoot = d.repoRoot()
     c.baseHeadAtStart = d.gitRevParseOriginMain()
 
@@ -178,7 +197,8 @@ export async function startRun(c: LoopRunContext): Promise<LoopResult> {
             c.resumeFrom.detail,
             {
               agent: dispatchAgent,
-              ...(dispatchModel ? { model: dispatchModel } : {})
+              ...(dispatchModel ? { model: dispatchModel } : {}),
+              effort: dispatchEffort
             }
           )
         )
@@ -205,15 +225,14 @@ export async function startRun(c: LoopRunContext): Promise<LoopResult> {
         reconcileDeveloperResume(c, true)
         applyLoopHistory(c)
 
-        // O4 (task 3): a prior process may have
-        // dispatched round k's reviewers, held REQUEST-CHANGES verdicts on
+        // A prior process may have dispatched round k's reviewers, held REQUEST-CHANGES verdicts on
         // disk, and dispatched the developer — then crashed or was
         // restarted before ever observing whether the developer pushed a
         // fix. Left alone, `round` stays at its default of 1 and this
         // attach would re-run round 1's OWN gate check on a head that may
-        // be several real rounds deep (previously, every attach
-        // after a fix push re-delivered round 1's stale findings and
-        // drifted into a confidence-collapse pause). Recovered here
+        // be several real rounds deep, so every attach after a fix push
+        // would re-deliver round 1's stale findings and drift into a
+        // confidence-collapse pause. Recovered here
         // instead, from the durable, machine-local held-verdict files.
         const held = latestHeldRequestChanges(root, task)
         if (held) {
@@ -336,6 +355,7 @@ export async function startRun(c: LoopRunContext): Promise<LoopResult> {
                 pausedAt: new Date().toISOString(),
                 agent: dispatchAgent,
                 ...(dispatchModel ? { model: dispatchModel } : {}),
+                effort: dispatchEffort,
                 infrastructureRetries: c.infrastructureRetries
               })
               await logPauseCommentRetryIfNotable(
@@ -343,7 +363,8 @@ export async function startRun(c: LoopRunContext): Promise<LoopResult> {
                 c.round,
                 d.postIssuePauseComment(task, branch, c.round, 'escalation', detail, {
                   agent: dispatchAgent,
-                  ...(dispatchModel ? { model: dispatchModel } : {})
+                  ...(dispatchModel ? { model: dispatchModel } : {}),
+                  effort: dispatchEffort
                 })
               )
               c.decision = { type: 'pause', reason: 'escalation', detail }
@@ -410,11 +431,10 @@ export async function startRun(c: LoopRunContext): Promise<LoopResult> {
             // posted a refusal/escalation instead — end the loop now, on the
             // Issue (there is no PR to comment on), never entering the poll.
             const detail = err.detail
-            // O1 (round 2 review, security MEDIUM): the local record is
-            // written BEFORE the post here too — this is the one pause/
-            // escalation call site in this file that used to post straight
-            // to the forge with no prior `writeEscalationRecord`/
-            // `writePauseState`, unlike every other one. `head: 'unknown'`
+            // The local record is written BEFORE the post here too, as at
+            // every other pause/escalation call site in this file, so a
+            // post that lands is never left without its
+            // `writeEscalationRecord`/`writePauseState`. `head: 'unknown'`
             // mirrors the crash-handler's own sentinel (above) — no branch
             // ever reached the remote here, so there is no real head to
             // resolve. Best-effort exactly like the general pause branch:
@@ -455,6 +475,7 @@ export async function startRun(c: LoopRunContext): Promise<LoopResult> {
               pausedAt: new Date().toISOString(),
               agent: dispatchAgent,
               ...(dispatchModel ? { model: dispatchModel } : {}),
+              effort: dispatchEffort,
               escalationId: escalationRecord?.escalationId,
               infrastructureRetries: c.infrastructureRetries
             })
@@ -467,7 +488,11 @@ export async function startRun(c: LoopRunContext): Promise<LoopResult> {
                 c.round,
                 'escalation',
                 detail,
-                { agent: dispatchAgent, ...(dispatchModel ? { model: dispatchModel } : {}) },
+                {
+                  agent: dispatchAgent,
+                  ...(dispatchModel ? { model: dispatchModel } : {}),
+                  effort: dispatchEffort
+                },
                 escalationRecord?.rulingOrdinal
               )
             )
@@ -509,6 +534,11 @@ export async function startRun(c: LoopRunContext): Promise<LoopResult> {
     // record survived — the control store and the forge markers together
     // are the round-history source, never the Log.
     if (c.recoveredLoopState.status === 'ok') c.round = Math.max(c.round, c.recoveredLoopState.value.round)
+    // The round is settled: the run's handle holds it open, so its alive carries it.
+    startRoundOnHandle(
+      { runId: c.runId, ...(c.repo === null ? {} : { repository: `${c.repo.owner}/${c.repo.repo}` }) },
+      c.round
+    )
 
     // Held back from `logEvents` until `publishRound` (below) actually
     // succeeds — `assessRound`'s one `journal_finalized`/`merged_ready` event
@@ -536,12 +566,12 @@ export async function startRun(c: LoopRunContext): Promise<LoopResult> {
      */
 
     /**
-     * O10 (round 2 review, BLOCKER): every event this driver emits is
+     * Every event this driver emits is
      * whatever `logEvents` is explicitly told to log — nothing synthesizes
      * the terminal event a genuinely uncaught error skips on its own. Left
-     * alone, a crash mid-round left the log with `loop_started` and
+     * alone, a crash mid-round would leave the log with `loop_started` and
      * `round_started` but no `paused`/`journal_finalized` at all,
-     * permanently — exactly the shape O10 calls a test failure.
+     * permanently — a log that never ends.
      * Deliberately `driverCrashEvents`, never `driverDecidedPauseEvents`:
      * the latter also fabricates a `round_ended`, wrong the moment the
      * crash strikes AFTER a real one already logged (`publishRound`
@@ -584,9 +614,8 @@ export async function startRun(c: LoopRunContext): Promise<LoopResult> {
         //    the existing re-run behavior for an unmoved head — a genuine
         //    fresh round, its own `publishRound` call discovering nothing
         //    new to post via its own idempotent effect keys — is
-        //    unaffected, on purpose (round 2 review: this exact path,
-        //    unshortcut, is load-bearing test behavior elsewhere in this
-        //    suite).
+        //    unaffected, on purpose: this exact path, unshortcut, is
+        //    load-bearing test behavior elsewhere in this suite.
         //  - `heldClean.round === round` — `round` here already reflects
         //    every OTHER recovery this function ran above (the
         //    `historyApplies` forge-marker bump, the control-store
@@ -890,6 +919,7 @@ export async function startRun(c: LoopRunContext): Promise<LoopResult> {
         pausedAt: new Date().toISOString(),
         agent: dispatchAgent,
         ...(dispatchModel ? { model: dispatchModel } : {}),
+        effort: dispatchEffort,
         escalationId: escalationRecord?.escalationId,
         infrastructureRetries: c.infrastructureRetries
       })
@@ -899,7 +929,11 @@ export async function startRun(c: LoopRunContext): Promise<LoopResult> {
       // nothing was ever opened against. Recorded on the task Issue
       // instead, the one forge location that is always addressable for a
       // task with no open PR yet.
-      const invocation = { agent: dispatchAgent, ...(dispatchModel ? { model: dispatchModel } : {}) }
+      const invocation = {
+        agent: dispatchAgent,
+        ...(dispatchModel ? { model: dispatchModel } : {}),
+        effort: dispatchEffort
+      }
       const postResult =
         c.prNumber <= 0
           ? d.postIssuePauseComment(

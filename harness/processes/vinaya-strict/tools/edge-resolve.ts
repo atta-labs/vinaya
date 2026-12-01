@@ -20,7 +20,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import type { DispatchDependsOnFact } from './dispatch-gate'
-import { execErrorText } from '../../../kernel/adapters/code-host/github/github-rate-limit'
+import { execErrorText } from '@harness/kernel/adapters/code-host/github/github-rate-limit'
 import { deriveTrancheFromForge } from './task-contract/forge/derive-from-forge'
 import { fetchForgeFacts } from './task-contract/forge/fetch-forge-facts'
 import { splitSlugQualifiedEdge } from './task-contract/forge/parse-rationale-deps'
@@ -309,6 +309,40 @@ export async function resolveEdge(
     closedByActor: null,
     resolved: false
   }
+}
+
+/**
+ * Resolve one edge of a task in a plan draft. A bare tranche task number names
+ * the draft's task of that number — and only a bare number does: `#<n>` is
+ * always a published Issue and reads the forge, so task 5 and Issue #5 never
+ * stand for one another. A draft task not yet published has no Issue, so it
+ * has not merged: the edge resolves, to a target nothing has landed for. A
+ * draft task that already has an Issue resolves through that Issue. Every
+ * other shape resolves as `resolveEdge` always did.
+ */
+export async function resolveDraftEdge(
+  id: string,
+  draftTasks: readonly EdgeTaskRef[],
+  repo: EdgeRepo,
+  resolveSibling?: SiblingTrancheResolver
+): Promise<ResolvedEdge> {
+  const token = id.trim()
+  const named = /^\d+$/.test(token) ? draftTasks.find((t) => t.id === token) : undefined
+  if (named) {
+    if (named.issue === null) {
+      return {
+        issue: null,
+        merged: false,
+        open: false,
+        issueState: null,
+        stateReason: null,
+        closedByActor: null,
+        resolved: true
+      }
+    }
+    return resolveEdge(`#${named.issue}`, new Map(), new Map(), repo, resolveSibling)
+  }
+  return resolveEdge(id, new Map(), new Map(), repo, resolveSibling)
 }
 
 /**

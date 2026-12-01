@@ -1,5 +1,5 @@
 /**
- * `vinaya task run <tranche> <n> --agent <claude|codex> [--model <model>]` — argv
+ * `vinaya task run <tranche> <n> --agent <claude|codex> [--model <model>] [--effort <level>]` — argv
  * parsing around `runTask` (`lib/task-run.js`), plus `colourLoopLine`
  * (`lib/dispatch.js`) to role-colour its two summary lines the same way
  * `dev-review-loop`'s own equivalent lines already are, and the two continuation
@@ -40,7 +40,7 @@
  * (`lib/backend-rollback.js`), which refuses a task whose recorded runner is
  * not `atta-engine`.
  *
- * Exit codes (round 2 security review, HIGH): `0` publish OR a watched
+ * Exit codes: `0` publish OR a watched
  * pause's own genuine end (`'ended'` — merged, closed, or `--cancel`), `1`
  * the one un-watchable pause above, `2` a usage/argv error, `3` any other
  * failure (a refused preparation, an open-PR refusal, an internal contract
@@ -53,25 +53,23 @@
  * operator action rather than a signal.
  */
 
-import { colourLoopLine } from '../../../../harness/processes/vinaya-strict/loops/dev-review/dispatch/dispatch.js'
 import {
-  DISPATCH_AGENTS,
-  type DispatchAgent
-} from '../../../../harness/processes/vinaya-strict/tools/task-contract/dispatch-task.js'
-import {
-  loadConfig,
-  loadTaskRunner,
-  type TaskRunner
-} from '../../../../harness/processes/vinaya-strict/integration/config/compose.js'
+  colourLoopLine,
+  DISPATCH_EFFORT_REFUSAL,
+  type DispatchEffort,
+  parseDispatchEffort
+} from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
+import { DISPATCH_AGENTS, type DispatchAgent } from '@harness/workflow/tools/task-contract/dispatch-task.js'
+import { loadConfig, loadTaskRunner, type TaskRunner } from '@harness/workflow/integration/config/compose.js'
 import {
   engineStartRefusal,
   runTask,
   type RunTaskResult,
   type RunTaskOutcome
-} from '../../../../harness/processes/vinaya-strict/loops/dev-review/run-control/task-run.js'
-import { startBackgroundRun } from '../../../../harness/processes/vinaya-strict/loops/dev-review/run-control/task-run-background.js'
-import { resumeCommandFor } from '../../../../harness/processes/vinaya-strict/loops/dev-review/run-control/task-status.js'
-import { noPushResumeCommandFor } from '../../../../harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
+} from '@harness/workflow/loops/dev-review/run-control/task-run.js'
+import { startBackgroundRun } from '@harness/workflow/loops/dev-review/run-control/task-run-background.js'
+import { resumeCommandFor } from '@harness/workflow/loops/dev-review/run-control/task-status.js'
+import { noPushResumeCommandFor } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
 
 /** Any failure other than a usage/argv error or a policy `pause` — see the module doc comment's exit-code table. */
 const TASK_RUN_FAILURE_EXIT_CODE = 3
@@ -81,6 +79,7 @@ const KNOWN_FLAGS = [
   '--issue',
   '--background',
   '--model',
+  '--effort',
   '--quiet',
   '--widen-surface',
   '--reason',
@@ -100,6 +99,8 @@ type ParsedFlags = {
   background: boolean
   quiet: boolean
   model: string | undefined
+  effort: string | undefined
+  effortFlagPresent: boolean
   widenSurface: string | undefined
   widenSurfaceFlagPresent: boolean
   reason: string | undefined
@@ -110,11 +111,10 @@ type ParsedFlags = {
 
 /**
  * `unknown` collects any `--flag`-shaped or stray token this parser does
- * not recognize — round 2 security review, MEDIUM: this command was not
- * given the same treatment `dispatch.ts`'s own `parseArgs` was, found live
- * on that sibling command, where an unrecognized flag was silently dropped
- * while every other flag still took effect. Refusing here closes the same
- * gap rather than reintroducing it on a second command.
+ * not recognize, and the command refuses it, the same as `dispatch.ts`'s
+ * own `parseArgs` does: a parser that silently dropped an unrecognized flag
+ * while every other flag still took effect would run a command the caller
+ * never asked for. Refusing here keeps that gap closed on this command too.
  *
  * `agentFlagPresent` distinguishes `--agent` never given at all (falls back
  * to `dispatch.agent` in config) from `--agent` given with no value (a
@@ -132,6 +132,8 @@ export function parseFlags(rest: string[]): ParsedFlags {
   let background = false
   let quiet = false
   let model: string | undefined
+  let effort: string | undefined
+  let effortFlagPresent = false
   let widenSurface: string | undefined
   let widenSurfaceFlagPresent = false
   let reason: string | undefined
@@ -161,6 +163,9 @@ export function parseFlags(rest: string[]): ParsedFlags {
       quiet = true
     } else if (a === '--model') {
       model = rest[++i]
+    } else if (a === '--effort') {
+      effortFlagPresent = true
+      effort = rest[++i]
     } else if (a === '--widen-surface') {
       widenSurfaceFlagPresent = true
       widenSurface = rest[++i]
@@ -179,6 +184,8 @@ export function parseFlags(rest: string[]): ParsedFlags {
     background,
     quiet,
     model,
+    effort,
+    effortFlagPresent,
     widenSurface,
     widenSurfaceFlagPresent,
     reason,
@@ -218,9 +225,32 @@ export function applyQuiet(parsed: Pick<ParsedFlags, 'quiet'>): void {
 }
 
 const USAGE = [
-  `Usage: vinaya task run <tranche> <n> --agent ${DISPATCH_AGENTS.join(' | ')} [--background] [--quiet] [--model <model>] [--runner <standalone|atta-engine>] [--flow <v1|v2>] [--widen-surface <glob,...> --reason <text>] [--rollback]`,
-  `   or: vinaya task run --issue <n> --agent ${DISPATCH_AGENTS.join(' | ')} [--background] [--quiet] [--model <model>] [--runner <standalone|atta-engine>] [--flow <v1|v2>] [--widen-surface <glob,...> --reason <text>] [--rollback]`
+  `Usage: vinaya task run <tranche> <n> --agent ${DISPATCH_AGENTS.join(' | ')} [--background] [--quiet] [--model <model>] [--effort <low|medium|high|xhigh>] [--runner <standalone|atta-engine>] [--flow <v1|v2>] [--widen-surface <glob,...> --reason <text>] [--rollback]`,
+  `   or: vinaya task run --issue <n> --agent ${DISPATCH_AGENTS.join(' | ')} [--background] [--quiet] [--model <model>] [--effort <low|medium|high|xhigh>] [--runner <standalone|atta-engine>] [--flow <v1|v2>] [--widen-surface <glob,...> --reason <text>] [--rollback]`
 ].join('\n')
+
+/**
+ * `--effort <level>`: the reasoning effort every agent turn of a standalone run takes. `undefined` when the flag is
+ * absent (a fresh run then takes `medium` and a continued one keeps its held effort); a refusal message for a missing
+ * or unknown level. Both runners take the same levels.
+ */
+export function effortForFlags(
+  parsed: Pick<ParsedFlags, 'effort' | 'effortFlagPresent'>
+): { effort?: DispatchEffort } | { error: string } {
+  if (!parsed.effortFlagPresent) return {}
+  const effort = parseDispatchEffort(parsed.effort)
+  if (effort === null) return { error: DISPATCH_EFFORT_REFUSAL }
+  return { effort }
+}
+
+function effortOrExit(parsed: ParsedFlags): { effort?: DispatchEffort } {
+  const result = effortForFlags(parsed)
+  if ('error' in result) {
+    console.error(`vinaya task run: ${result.error}`)
+    process.exit(2)
+  }
+  return result
+}
 
 /**
  * `--rollback` runs the terminate-and-restart procedure in this process and always restarts on the standalone
@@ -352,7 +382,7 @@ function resolveAgentOrReport(parsed: ParsedFlags): DispatchAgent | null {
  * <n>` for a tranche task, `task run --issue <n>` for a backlog one. That form
  * is rendered by `noPushResumeCommandFor` — the SAME `noPushResumeArgv` builder
  * the Issue pause comment and `task-tools`' permitted-next-actions already use,
- * never a second copy that hardcodes one address form (round 2 review: the
+ * never a second copy that hardcodes one address form (the
  * `--issue <n>` form alone is refused for a `vinaya/tranche:*` Issue, so a
  * tranche task needs the `<tranche> <n>` form). Either way it carries the
  * `--agent`/`--model` this run was invoked with unchanged (O1), and it never
@@ -362,14 +392,25 @@ function resolveAgentOrReport(parsed: ParsedFlags): DispatchAgent | null {
  */
 export function pauseResumeCommand(
   result: Pick<RunTaskResult, 'prNumber' | 'task' | 'branch'>,
-  invocation: { agent: DispatchAgent; model?: string }
+  invocation: { agent: DispatchAgent; model?: string; effort?: string }
 ): string {
-  if (result.prNumber > 0) return resumeCommandFor(result.prNumber, invocation.agent, invocation.model)
-  return noPushResumeCommandFor(result.task, result.branch, invocation.agent, invocation.model)
+  if (result.prNumber > 0)
+    return resumeCommandFor(result.prNumber, invocation.agent, invocation.model, invocation.effort)
+  return noPushResumeCommandFor(
+    result.task,
+    result.branch,
+    invocation.agent,
+    invocation.model,
+    undefined,
+    invocation.effort
+  )
 }
 
 /** The publish/pause summary — shared by the tranche-keyed and `--issue` invocations, which differ only in how `result` was obtained. */
-function reportRunTaskResult(result: RunTaskResult, invocation: { agent: DispatchAgent; model?: string }): void {
+function reportRunTaskResult(
+  result: RunTaskResult,
+  invocation: { agent: DispatchAgent; model?: string; effort?: string }
+): void {
   // `prUrl` is `null` only when the repo genuinely could not be resolved
   // (`lib/task-run.ts`'s own `resolvePrUrl` doc comment) — falls back to the
   // bare `PR #<n>` form rather than printing a broken/missing URL.
@@ -434,8 +475,9 @@ export function attachedRunNotice(input: Parameters<typeof runTask>[0], stdinIsT
   if (!stdinIsTty) return null
   const address = 'tranche' in input ? `${input.tranche} ${input.n}` : `--issue ${input.issue}`
   const model = input.model ? ` --model ${input.model}` : ''
+  const effort = input.effort ? ` --effort ${input.effort}` : ''
   const runner = input.runner ? ` --runner ${input.runner}` : ''
-  return `vinaya task run: this run is attached to this terminal and stops when the terminal closes. To keep it running after the terminal closes, use: vinaya task run ${address} --agent ${input.agent}${model}${runner} --background`
+  return `vinaya task run: this run is attached to this terminal and stops when the terminal closes. To keep it running after the terminal closes, use: vinaya task run ${address} --agent ${input.agent}${model}${effort}${runner} --background`
 }
 
 async function runAndReport(input: Parameters<typeof runTask>[0]): Promise<void> {
@@ -453,7 +495,11 @@ async function runAndReport(input: Parameters<typeof runTask>[0]): Promise<void>
     process.exitCode = result.exitCode
     return
   }
-  reportRunTaskResult(result, { agent: input.agent, ...(input.model ? { model: input.model } : {}) })
+  reportRunTaskResult(result, {
+    agent: input.agent,
+    ...(input.model ? { model: input.model } : {}),
+    ...(result.effort ? { effort: result.effort } : {})
+  })
 }
 
 /**
@@ -518,13 +564,14 @@ export async function taskRunCommand(args: string[]): Promise<void> {
     const runner = runnerOrExit(parsed)
     const flow = flowOrExit(parsed, runner)
     const widen = widenSurfaceOrExit(parsed)
+    const effort = effortOrExit(parsed)
     engineStartOrExit({ runner, ...flow, ...rollback })
     applyQuiet(parsed)
     if (parsed.background) {
-      await runBackgroundAndReport({ issue: issueN, agent, model: parsed.model, runner, ...flow, ...widen })
+      await runBackgroundAndReport({ issue: issueN, agent, model: parsed.model, runner, ...flow, ...widen, ...effort })
       return
     }
-    await runAndReport({ issue: issueN, agent, model: parsed.model, runner, ...flow, ...widen, ...rollback })
+    await runAndReport({ issue: issueN, agent, model: parsed.model, runner, ...flow, ...widen, ...effort, ...rollback })
     return
   }
 
@@ -554,17 +601,37 @@ export async function taskRunCommand(args: string[]): Promise<void> {
   const runner = runnerOrExit(parsed)
   const flow = flowOrExit(parsed, runner)
   const widen = widenSurfaceOrExit(parsed)
+  const effort = effortOrExit(parsed)
   engineStartOrExit({ runner, ...flow, ...rollback })
   applyQuiet(parsed)
   if (parsed.background) {
-    await runBackgroundAndReport({ tranche: trancheSlug, n, agent, model: parsed.model, runner, ...flow, ...widen })
+    await runBackgroundAndReport({
+      tranche: trancheSlug,
+      n,
+      agent,
+      model: parsed.model,
+      runner,
+      ...flow,
+      ...widen,
+      ...effort
+    })
     return
   }
-  await runAndReport({ tranche: trancheSlug, n, agent, model: parsed.model, runner, ...flow, ...widen, ...rollback })
+  await runAndReport({
+    tranche: trancheSlug,
+    n,
+    agent,
+    model: parsed.model,
+    runner,
+    ...flow,
+    ...widen,
+    ...effort,
+    ...rollback
+  })
 }
 
-import type { SurfaceExemption } from '../../../../harness/processes/vinaya-strict/tools/pr-report/surface-exemption'
+import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  'task run': { date: '2026-09-30', callsToday: 8, retiresVia: 'sharedCommandShell' }
+  'task run': { date: '2026-09-30', callsToday: 9, retiresVia: 'sharedCommandShell' }
 }

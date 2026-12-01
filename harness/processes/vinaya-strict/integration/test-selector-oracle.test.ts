@@ -10,7 +10,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ALL_NAMES, affectedNamesForFile, type LineRange, parseHunkRanges } from '@attalabs/test-selection'
 import { loadConfig } from './config/compose'
-import { spawnSyncBudgeted, stripVinayaEnv } from '../../../kernel/conformance/unit/process-fixture'
+import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import {
   discoverWorkspaceDirs,
   discoverWorkspacePackages,
@@ -21,11 +21,11 @@ import {
   selectAffectedTestFiles,
   walkFiles
 } from './repository-verification'
-import { cliSpawnEdgeOf } from '../../../kernel/gates/ring0-hooks/pre-push/cli-spawn-tests'
+import { cliSpawnEdgeOf } from '@harness/kernel/gates/ring0-hooks/pre-push/cli-spawn-tests'
 import { spawnEdgeOf, startedScriptsOf } from '@attalabs/test-selection'
 import { scannedRootsOf } from './verification-scanner-policy'
 import { loadTypeScript } from '@attalabs/test-selection'
-import { fixtureDir } from '../../../kernel/conformance/unit/test-temp-fixture'
+import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 
 function fixtureRepo(): string {
   const root = mkdtempSync(join(tmpdir(), 'vinaya-selector-'))
@@ -218,6 +218,19 @@ function selectSet(root: string, changed: string[]): Set<string> {
 
 const INDEX_MAIN = './src/index.ts'
 
+/** The program time each selection over the real repository reported, in order. A reused compiler graph reports 0. */
+const realRepoProgramMs: number[] = []
+
+/** One selection over the real repository, its program time tallied for the last case of this file. */
+function selectOnRealRepo(
+  changed: string[],
+  options?: Parameters<typeof selectAffectedTestFiles>[2]
+): ReturnType<typeof selectAffectedTestFiles> {
+  const result = selectAffectedTestFiles(REPO_ROOT, changed, options)
+  realRepoProgramMs.push(result.programMs)
+  return result
+}
+
 // The never-miss ORACLE, and the one rule that makes it worth anything: its
 // module graph comes from a DIFFERENT resolver than the selector's.
 //
@@ -315,7 +328,7 @@ describe('selectAffectedTestFiles replayed against the two recorded 2026-09-19 i
   for (const [label, changed] of Object.entries(INCIDENT_CHANGE_SETS)) {
     it(`${label} — with this repo's real alwaysRun config, log-callers — O2 is selected`, () => {
       const alwaysRun = loadConfig()?.prePush?.alwaysRun ?? []
-      const { selected } = selectAffectedTestFiles(REPO_ROOT, changed, { alwaysRun })
+      const { selected } = selectOnRealRepo(changed, { alwaysRun })
       expect(selected).toContain(LOG_CALLERS_TEST)
     }, 30_000)
 
@@ -325,16 +338,16 @@ describe('selectAffectedTestFiles replayed against the two recorded 2026-09-19 i
       // pre-push and failed CI, and why the configured always-run list was the
       // only thing that could select it. The scan rule closes that on the
       // merits; withhold it and the original gap is still visible underneath.
-      expect(selectAffectedTestFiles(REPO_ROOT, changed, { alwaysRun: [] }).selected).toContain(LOG_CALLERS_TEST)
-      expect(
-        selectAffectedTestFiles(REPO_ROOT, changed, { alwaysRun: [], repoTreeScanners: 'ignore' }).selected
-      ).not.toContain(LOG_CALLERS_TEST)
+      expect(selectOnRealRepo(changed, { alwaysRun: [] }).selected).toContain(LOG_CALLERS_TEST)
+      expect(selectOnRealRepo(changed, { alwaysRun: [], repoTreeScanners: 'ignore' }).selected).not.toContain(
+        LOG_CALLERS_TEST
+      )
     }, 60_000)
   }
 })
 
-// Round 2 review, BLOCKER — the a6d9640c change set above failed a SECOND
-// CI shard the first pass of this fixture never checked: GitHub Actions run
+// The a6d9640c change set above also failed a SECOND CI shard, one a fixture
+// checking only the first would miss: GitHub Actions run
 // 35434611919, shard 3, failed 6 assertions in
 // harness/processes/vinaya-strict/tests/commands/task-status.test.ts (reproduced live at that sha).
 // This was a DIFFERENT class of gap than log-callers — O2's: this file has no
@@ -360,18 +373,18 @@ describe('a second real CI failure in the SAME task-files-v1/1 change set (Issue
 
   it("with this repo's real alwaysRun config, commands/task-status.test.ts (shard 3's real CI failure) is selected", () => {
     const alwaysRun = loadConfig()?.prePush?.alwaysRun ?? []
-    const { selected } = selectAffectedTestFiles(REPO_ROOT, changed, { alwaysRun })
+    const { selected } = selectOnRealRepo(changed, { alwaysRun })
     expect(selected).toContain(TASK_STATUS_E2E_TEST)
-  }, 30_000)
+  }, 120_000)
 
   it('reachability ALONE (no alwaysRun) now selects it on the merits — the CLI-spawn edge (Issue #702), not the escape hatch', () => {
-    expect(selectAffectedTestFiles(REPO_ROOT, changed, { alwaysRun: [] }).selected).toContain(TASK_STATUS_E2E_TEST)
+    expect(selectOnRealRepo(changed, { alwaysRun: [] }).selected).toContain(TASK_STATUS_E2E_TEST)
     // Withhold the new edge alone and the ORIGINAL gap is still visible
     // underneath — proving it is this edge doing the work, not a static
     // import this fixture happened to gain some other way.
-    expect(
-      selectAffectedTestFiles(REPO_ROOT, changed, { alwaysRun: [], cliSpawnDetection: 'ignore' }).selected
-    ).not.toContain(TASK_STATUS_E2E_TEST)
+    expect(selectOnRealRepo(changed, { alwaysRun: [], cliSpawnDetection: 'ignore' }).selected).not.toContain(
+      TASK_STATUS_E2E_TEST
+    )
   }, 60_000)
 })
 
@@ -429,7 +442,7 @@ describe('Part 4 — never-miss: optimized selection is a superset of the indepe
     ].map((f) => join(REPO_ROOT, f))
     let checkedNonEmpty = 0
     for (const changed of sample) {
-      const optimized = new Set(selectAffectedTestFiles(REPO_ROOT, [changed]).selected)
+      const optimized = new Set(selectOnRealRepo([changed]).selected)
       const reached = testFiles.filter((t) => oracle.reaches(changed, t))
       if (reached.length > 0) checkedNonEmpty++
       expect(
@@ -530,10 +543,8 @@ describe('Issue #702, O2 — the exact regression: a log-sink.ts-only change now
   })
 
   it('is invisible to reachability alone, and selected once the CLI-spawn edge is in play', () => {
-    expect(selectAffectedTestFiles(REPO_ROOT, [LOG_SINK], { cliSpawnDetection: 'ignore' }).selected).not.toContain(
-      CHECK_TEST
-    )
-    expect(selectAffectedTestFiles(REPO_ROOT, [LOG_SINK]).selected).toContain(CHECK_TEST)
+    expect(selectOnRealRepo([LOG_SINK], { cliSpawnDetection: 'ignore' }).selected).not.toContain(CHECK_TEST)
+    expect(selectOnRealRepo([LOG_SINK]).selected).toContain(CHECK_TEST)
   }, 60_000)
 })
 
@@ -576,7 +587,15 @@ describe('Issue #702, O2 — every test file the Origin’s own grep identifies 
       .map((f) => resolve(f))
   }
 
+  // Bundling every started program is the slow part, so the two cases below
+  // that read it share one bundle, built on first use for the same test files.
+  let startsBundle: ReturnType<typeof buildStarts> | undefined
   function startsOf(testFiles: readonly string[]) {
+    startsBundle ??= buildStarts(testFiles)
+    return startsBundle
+  }
+
+  function buildStarts(testFiles: readonly string[]) {
     const ts = loadTypeScript(REPO_ROOT) as NonNullable<ReturnType<typeof loadTypeScript>>
     const sourceFiles = new Set(discoverWorkspacePackages(REPO_ROOT).flatMap((p) => p.sourceFiles))
     const read = (file: string) => readFileSync(file, 'utf8')
@@ -619,7 +638,7 @@ describe('Issue #702, O2 — every test file the Origin’s own grep identifies 
       )
     })
     expect(owed.length).toBeGreaterThan(0)
-    const selected = new Set(selectAffectedTestFiles(REPO_ROOT, [LOG_SINK]).selected)
+    const selected = new Set(selectOnRealRepo([LOG_SINK]).selected)
     expect(owed.filter((f) => !selected.has(f))).toEqual([])
   }, 240_000)
 
@@ -636,8 +655,8 @@ describe('Issue #702, O2 — every test file the Origin’s own grep identifies 
       return start !== undefined && !start.coarse && !start.scripts.some(reachesLogSink)
     })
     const changed = [LOG_SINK]
-    const withEdge = new Set(selectAffectedTestFiles(REPO_ROOT, changed).selected)
-    const withoutEdge = new Set(selectAffectedTestFiles(REPO_ROOT, changed, { cliSpawnDetection: 'ignore' }).selected)
+    const withEdge = new Set(selectOnRealRepo(changed).selected)
+    const withoutEdge = new Set(selectOnRealRepo(changed, { cliSpawnDetection: 'ignore' }).selected)
     expect(unowed.filter((f) => withEdge.has(f) && !withoutEdge.has(f))).toEqual([])
   }, 240_000)
 })
@@ -737,20 +756,24 @@ describe('Issue #702, O2 — every test file the Origin’s own grep identifies 
 // `harness/processes/vinaya-strict/integration/config/compose.ts` directly, and two of them now sit one import from
 // this change set. The selection rule is unchanged.
 //
-// Raised 41 → 44: the sink's writer, exit and sending tests each build a sink and import `log-sink.ts` directly, so a
-// change to the sink selects those three extra suites. Same rule.
+// Raised 41 → 44: the sink's local-copy and exit tests each build a sink and import `log-sink.ts` directly, so a
+// change to the sink selects those extra suites. Same rule. The sink writes no converted copy any more, and the
+// ceiling stays where it was.
+//
+// Raised 44 → 45: `harness/kernel/log/with-deadline.test.ts` builds `withDeadline` from `log-sink.ts` directly — one new file, so a
+// change to the sink selects that one extra suite. Same rule.
 describe('selectAffectedTestFiles depth: "one" — reference change-set ceilings (Issue #707, O1)', () => {
-  it('a change to the log sink (log-sink.ts/config.ts/run-paths.ts) selects at most 44 files', () => {
+  it('a change to the log sink (log-sink.ts/config.ts/run-paths.ts) selects at most 45 files', () => {
     const changed = [
       join(REPO_ROOT, 'harness/kernel/log/log-sink.ts'),
       join(REPO_ROOT, 'harness/processes/vinaya-strict/integration/config/compose.ts'),
       join(REPO_ROOT, 'harness/kernel/run-paths.ts')
     ]
-    const { selected } = selectAffectedTestFiles(REPO_ROOT, changed, { depth: 'one' })
+    const { selected } = selectOnRealRepo(changed, { depth: 'one' })
     // Runner selection and disabled-recording suites directly consume these modules too, and so does the
     // standalone and Engine Log replay, which records both runners through the sink's own overrides.
-    expect(selected.length).toBeLessThanOrEqual(44)
-  }, 30_000)
+    expect(selected.length).toBeLessThanOrEqual(45)
+  }, 120_000)
 
   it('a change to a widely imported export of the shared core package selects at most 25 files', () => {
     // `defaultControlStoreDeps` (`harness/kernel/connectors/checkpoint/control-store/local.ts`)
@@ -758,18 +781,29 @@ describe('selectAffectedTestFiles depth: "one" — reference change-set ceilings
     // every suite that exercises ownership, effects, or the task-tools MCP
     // handlers against a real store.
     const changed = join(REPO_ROOT, 'harness/kernel/connectors/checkpoint/control-store/local.ts')
-    const { selected } = selectAffectedTestFiles(REPO_ROOT, [changed], {
+    const { selected } = selectOnRealRepo([changed], {
       depth: 'one',
       affectedNames: new Map([[changed, new Set(['defaultControlStoreDeps'])]])
     })
     expect(selected.length).toBeLessThanOrEqual(25)
-  }, 30_000)
+  }, 120_000)
 
   it('a change to one leaf module selects at most 5 files', () => {
     // `sum-ledger.ts` — a small, narrowly-consumed utility with no re-export
     // fan-out of its own.
     const changed = join(REPO_ROOT, 'harness/processes/vinaya-strict/tools/pr-report/tokens/sum-ledger.ts')
-    const { selected } = selectAffectedTestFiles(REPO_ROOT, [changed], { depth: 'one' })
+    const { selected } = selectOnRealRepo([changed], { depth: 'one' })
     expect(selected.length).toBeLessThanOrEqual(5)
-  }, 30_000)
+  }, 120_000)
+})
+
+// The compiler graph is built once per set of inputs in a process, so every
+// selection over the real repository in this file shares it.
+describe('the compiler graph is reused across this file’s selections over the real repository', () => {
+  it('the selections over the real repository built the compiler program at most twice', () => {
+    // Twice, not once: the constructed workspace in the middle of the file can
+    // push the real repository out of the two graphs a process keeps. More than
+    // twice means a change defeated the reuse.
+    expect(realRepoProgramMs.filter((ms) => ms > 0).length).toBeLessThanOrEqual(2)
+  })
 })

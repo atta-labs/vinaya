@@ -4,12 +4,13 @@
 // translation, never defaulting a missing fact to a passing value.
 import { join } from 'node:path'
 import { describe, expect, it } from 'bun:test'
+import { runtimeImportPaths } from './renderer-imports.js'
 import { parseIssueSurface } from '../../tools/task-contract/issue-validation'
-import { KIND_FIELDS, type NeutralCase, NEUTRAL_CASE_KINDS } from '../../../../kernel/evals/neutral-case'
-import { CLAUDE_CAPABILITY_TOOLS } from '../../../../kernel/adapters/agents/claude-code/capabilities'
-import { OUTCOME_NAMES } from '../../../../kernel/evals/neutral-outcomes'
+import { KIND_FIELDS, type NeutralCase, NEUTRAL_CASE_KINDS } from '@harness/kernel/evals/neutral-case'
+import { CLAUDE_CAPABILITY_TOOLS } from '@harness/kernel/adapters/agents/claude-code/capabilities'
+import { OUTCOME_NAMES } from '@harness/kernel/evals/neutral-outcomes'
 import { CLAUDE_COORDINATION_TOOLS, CLAUDE_HARNESS_INTERNAL_TOOLS, layerGTrace } from '../step-one'
-import { loadRoleContract } from '../../../../kernel/adapters/agents/manifest'
+import { loadRoleContract } from '@harness/kernel/adapters/agents/manifest'
 import { ENGINE_ROLE_GRANTS_ROOT } from '../engine-role-step'
 import {
   CASE_ROLE_CAPABILITIES,
@@ -31,7 +32,7 @@ import {
 } from '../vinaya-renderer'
 import { REVIEWER_ROLES, REVIEWER_SEVERITIES } from '../../executing/code-reviewer/review-result'
 import { ROLE_TOOL_GRANTS } from '../../integration/policies/roles'
-import { AGENT_TOOL_CATALOG } from '../../../../kernel/tools/tool-catalog'
+import { AGENT_TOOL_CATALOG } from '@harness/kernel/tools/tool-catalog'
 import {
   claudeTrace,
   codexTrace,
@@ -728,9 +729,10 @@ describe('the renderer version', () => {
 
   it('digests the source of every repository module the renderer imports at run time', () => {
     const source = MAPPING_SOURCES['harness/processes/vinaya-strict/evals/vinaya-renderer.ts'] as string
-    const imports = [...source.matchAll(/^import (?!type )[^;]*? from '(\.{1,2}\/[^']+)'/gm)].map((m) => m[1] as string)
-    const resolved = imports.map((spec) =>
-      join('harness/processes/vinaya-strict/evals', `${spec.replace(/\.js$/, '')}.ts`).replace(/\\/g, '/')
+    const resolved = runtimeImportPaths(
+      source,
+      'harness/processes/vinaya-strict/evals/vinaya-renderer.ts',
+      join(import.meta.dir, '..', '..', '..', '..', '..')
     )
     // The tool catalog is read only for its tool names, which the tables carry.
     const covered = resolved.filter((path) => path !== 'harness/kernel/tools/tool-catalog.ts')

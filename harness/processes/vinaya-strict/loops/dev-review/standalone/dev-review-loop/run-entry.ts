@@ -7,7 +7,8 @@ import { crossRunnerRefusal } from '../../run-control/task-run-engine.js'
 import { noPushResumeCommandFor } from './pause-resume.js'
 import { bindPauseToPullRequest } from './pause-resume.js'
 import { escalationPrOf } from './pause-resume.js'
-import { isAgentVendor } from '../../dispatch/dispatch.js'
+import { DEFAULT_DISPATCH_EFFORT, isAgentVendor } from '../../dispatch/dispatch.js'
+import { effortForRun } from './pause-resume.js'
 import type { AgentVendor } from '../../dispatch/dispatch.js'
 import { readDeveloperModelRuns } from './developer-dispatch.js'
 import { writeDeveloperModelRuns } from './developer-dispatch.js'
@@ -24,19 +25,21 @@ import { WrongTargetResolutionError } from './pause-resume.js'
 import { ReplayedResolutionError } from './pause-resume.js'
 import { readDriverLock } from './pause-resume.js'
 import { isDriverPidAlive } from './pause-resume.js'
-import { concludedLoopRefusal } from '../../../../tools/dev-review-policy/journal-reconstruction'
+import { concludedLoopRefusal } from '@harness/workflow/tools/dev-review-policy/journal-reconstruction'
 
-import { pauseBoundRulingFromResolution } from '../../../../tools/task-contract/review-input-manifest'
+import { pauseBoundRulingFromResolution } from '@harness/workflow/tools/task-contract/review-input-manifest'
 import { readResolutionRecord } from './pause-resume.js'
 
 import { writePauseState } from './pause-resume.js'
 
 import { issueTitleOrNone } from './developer-dispatch.js'
 
-import { createVinayaLogSink } from '../../../../integration/log/log-sink-factory.js'
-import { loopLogPathFor } from '../../../../../../kernel/log/client/loop-log.js'
-import { appendRunStartMarker } from '../../../../../../kernel/log/client/loop-log.js'
+import { createVinayaLogSink } from '@harness/workflow/integration/log/log-sink-factory.js'
+import { runRecorder } from '@harness/kernel/log/run-recorder.js'
+import { loopLogPathFor } from '@harness/kernel/log/client/loop-log.js'
+import { appendRunStartMarker } from '@harness/kernel/log/client/loop-log.js'
 import { randomUUID } from 'node:crypto'
+import { taskRunId } from './driver-lifecycle.js'
 import { printDriverLockLine } from './pause-resume.js'
 import { clearDriverLock } from './pause-resume.js'
 import { acquireDriverLockAtomic } from './pause-resume.js'
@@ -57,6 +60,9 @@ export async function initializeRunEntry(c: LoopRunContext): Promise<void> {
   c.dispatchAgent = input.agent ?? 'claude'
 
   c.dispatchModel = input.model
+
+  // The effort given, else `medium`; a resume below reads the held one before falling back.
+  c.dispatchEffort = input.effort ?? DEFAULT_DISPATCH_EFFORT
 
   /** True when `--resume` named a different agent than the one the task ran on: the first Developer turn then opens a fresh session, so it is handed the brief and the task's state. */
   c.agentSwitched = false
@@ -97,7 +103,7 @@ export async function initializeRunEntry(c: LoopRunContext): Promise<void> {
       const openPr = d.findOpenPrForBranch(held.branch)
       if (openPr?.number !== resumePr) {
         throw new Error(
-          `devReviewLoop --resume: task ${closesTask}'s held pause state records no pull request — it paused before one existed — and PR #${resumePr} is not the open pull request on its branch \`${held.branch}\`. Continue it with \`${openPr ? `vinaya-dev-review-loop --resume ${openPr.number}` : noPushResumeCommandFor(closesTask, held.branch, held.agent, held.model)}\`.`
+          `devReviewLoop --resume: task ${closesTask}'s held pause state records no pull request — it paused before one existed — and PR #${resumePr} is not the open pull request on its branch \`${held.branch}\`. Continue it with \`${openPr ? `vinaya-dev-review-loop --resume ${openPr.number}` : noPushResumeCommandFor(closesTask, held.branch, held.agent, held.model, undefined, held.effort)}\`.`
         )
       }
       held = bindPauseToPullRequest(root, held, resumePr)
@@ -131,6 +137,9 @@ export async function initializeRunEntry(c: LoopRunContext): Promise<void> {
     c.dispatchAgent = input.agent ?? (held.agent as AgentVendor)
     process.env.VINAYA_RUNTIME = c.dispatchAgent
     c.dispatchModel = c.agentSwitched ? input.model : (input.model ?? held.model)
+    // Effort levels are the same for both agents, so a switch keeps the held effort. A record written before effort
+    // was held names none, and takes the default.
+    c.dispatchEffort = effortForRun(input.effort, held.effort)
     if (readDeveloperModelRuns(root, closesTask).length === 0 && held.agent !== undefined) {
       writeDeveloperModelRuns(root, closesTask, [
         { model: held.model ?? held.agent, firstRound: 1, lastRound: held.round }
@@ -150,12 +159,12 @@ export async function initializeRunEntry(c: LoopRunContext): Promise<void> {
     // other reason. `'corrupt'` is read as "budget unknown, be
     // conservative" here — never as `0` — so a control-store read failure
     // can never itself grant an unbounded bare-command resume. Floored
-    // against `held.infrastructureRetries` (round 2 review, security HIGH):
+    // against `held.infrastructureRetries`:
     // `held` is `writePauseState`'s own plain `writeFileSync` record, a
     // different write path than `persistLoopState`'s control-store one, so
     // a `persistLoopState` write that silently failed at the very pause
     // `held` itself records still leaves this floor intact — the
-    // control-store read alone can no longer heal a real count down to `0`
+    // control-store read alone can never heal a real count down to `0`
     // (or any lower number) just because its own write never landed.
     const recoveredForResume = recoverLoopState(closesTask)
     const controlStoreInfrastructureRetries =
@@ -175,8 +184,8 @@ export async function initializeRunEntry(c: LoopRunContext): Promise<void> {
       ((held.reason === 'infrastructure' || held.reason === 'stale_driver') &&
         infrastructureRetriesSoFar < MAX_INFRASTRUCTURE_RETRIES)
     // `held.escalationId` is the escalation's OWN real id — a disambiguating
-    // suffix when `writeEscalation` had to claim one (code review, round 2,
-    // MEDIUM); the natural key is still correct whenever no collision ever
+    // suffix when `writeEscalation` had to claim one; the natural key is
+    // still correct whenever no collision ever
     // happened, and for a `PauseState` written before this field existed.
     const resumeEscalationId = held.escalationId ?? escalationIdFor(closesTask, held.round, held.head)
     // A pause that needs a ruling, whose escalation has no durable record, is
@@ -328,11 +337,12 @@ export async function initializeRunEntry(c: LoopRunContext): Promise<void> {
     if (c.agentSwitched) {
       // The resume is accepted: the held record names the agent that runs
       // from here on, so the Operator's read and the next printed resume
-      // command follow it.
+      // command follow it. The effort stays: its levels are the same for both agents.
       const { model: _heldModel, ...heldWithoutModel } = held
       writePauseState(root, {
         ...heldWithoutModel,
         agent: c.dispatchAgent,
+        effort: c.dispatchEffort,
         ...(c.dispatchModel ? { model: c.dispatchModel } : {})
       })
     }
@@ -386,12 +396,17 @@ export async function initializeRunEntry(c: LoopRunContext): Promise<void> {
   // run-start marker and a line saying the sweep is running land in the
   // loop log AND on stderr first. A driver that still has many folders
   // left to classify must never look silent while it works through them.
-  const sink = createVinayaLogSink(d.logSink)
+  const sink = createVinayaLogSink({ ...d.logSink, runId: taskRunId(root, c.task) })
   c.log = sink.log
   c.runId = sink.runId
   c.drainLoopLogSink = sink.drain
 
-  if (!process.env.VINAYA_RUN_ID) process.env.VINAYA_RUN_ID = c.runId
+  // The run's records, whichever sink writes them, belong to the one run this task names.
+  process.env.VINAYA_RUN_ID = c.runId
+  // The driver started this work, so its records read parent-attributed; say so before the first record.
+  runRecorder().launching()
+  // So is every record the harness writes through the process's own Log handle: an outside action, a command.
+  runRecorder().bind({ runId: c.runId })
 
   // O3: two independent sink instances can both have a `log()` call in
   // flight when this driver is about to exit — this closure's own
@@ -435,8 +450,7 @@ export async function initializeRunEntry(c: LoopRunContext): Promise<void> {
   // over rather than left blocking forever (Traps to avoid: no lease, no
   // timestamp expiry — liveness is the only test).
   //
-  // issue-711 O4 (code review round 1, BLOCKER/MEDIUM; round 2, MAJOR/
-  // security LOW): a lock naming THIS process's own pid is treated as
+  // A lock naming THIS process's own pid is treated as
   // already mine — never refused, never re-raced — ONLY when its `token`
   // ALSO matches the one `retainDriverLock` carries. A bare pid match is
   // NOT proof of ownership on its own: the OS can reissue a crashed

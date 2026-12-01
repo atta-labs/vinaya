@@ -31,39 +31,34 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { execFileSync, spawn } from 'node:child_process'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync
-} from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
-import { sourceManifestPath, sourceReceiptsPath } from '../../../../../kernel/source-manifest.js'
+import { join } from 'node:path'
+import { sourceManifestPath, sourceReceiptsPath } from '@harness/kernel/source-manifest.js'
 import {
   createDispatchCapabilityTable,
   type DispatchCapabilityTable,
   startDevToolsHost
-} from '../../../../../kernel/tools/host/dev-tools-host.js'
-import { devToolsSocketRoot } from '../../../../../kernel/tools/dev-tools-registration.js'
+} from '@harness/kernel/tools/host/dev-tools-host.js'
+import { devToolsSocketRoot } from '@harness/kernel/tools/dev-tools-registration.js'
 import {
   type CapabilityRefusalEvent,
   type DevToolContext,
   devToolError
-} from '../../../../../kernel/tools/dev-tools-server.js'
-import { expectGradingSandboxDenies, proveGradingSandbox } from '../../../evals/suites/grading-sandbox-proof.js'
+} from '@harness/kernel/tools/dev-tools-server.js'
+import {
+  expectGradingSandboxDenies,
+  proveGradingSandbox
+} from '@harness/workflow/evals/suites/grading-sandbox-proof.js'
 import { listingRevealsSocket, reachDriverSocketUnderOptIn } from './driver-socket-reach.js'
+import { suiteImports as walkSuiteImports } from './suite-imports.js'
 import {
   spawnBudgetedAsync,
   spawnSyncBudgeted,
   stripVinayaEnv
-} from '../../../../../kernel/conformance/unit/process-fixture.js'
+} from '@harness/kernel/conformance/unit/process-fixture.js'
 import { VINAYA_LAUNCHED_ROLES } from '../../policies/launched-roles.js'
-import { createRoleLaunchers, sandboxProbePlanFor } from '../../../executing/actions.js'
+import { createRoleLaunchers, sandboxProbePlanFor } from '@harness/workflow/executing/actions.js'
 import { commandsTheTextsName, DOCTRINE_SOURCES, isSuiteInput, REPO_ROOT } from './command-sources.js'
 import {
   AGENTS,
@@ -140,6 +135,48 @@ describe('sandbox mount setup retry', () => {
     })
     expect(twice).toEqual(vanished)
     expect(calls).toBe(2)
+  })
+
+  it('retries a read-only remount whose destination vanished once, whatever the reason says', async () => {
+    const outputs = [
+      "bwrap: Can't mount tmpfs on /newroot/cache/.aws: No such file or directory\n",
+      'bwrap: Can\'t remount readonly on /newroot/tmp/.agents: Unable to find "/newroot/tmp/.agents" in mount table\n',
+      'bwrap: Can\'t remount readonly on /newroot/tmp/.aws: Unable to remount destination "/newroot/tmp/.aws" with correct flags: No such file or directory\n'
+    ]
+    for (const output of outputs) {
+      let calls = 0
+      const success = { exitCode: 0, output: 'command ran' }
+      expect(await retrySandboxMountSetup(async () => (++calls === 1 ? { exitCode: 1, output } : success))).toEqual(
+        success
+      )
+      expect(calls).toBe(2)
+    }
+  })
+
+  it('does not retry a mount line followed by a second line of output', async () => {
+    const result = {
+      exitCode: 1,
+      output:
+        'bwrap: Can\'t remount readonly on /newroot/tmp/.aws: Unable to remount destination "/newroot/tmp/.aws" with correct flags: No such file or directory\nsecond line\n'
+    }
+    let calls = 0
+    expect(
+      await retrySandboxMountSetup(async () => {
+        calls++
+        return result
+      })
+    ).toEqual(result)
+    expect(calls).toBe(1)
+  })
+
+  it('does not retry a mount line about a path outside the sandbox root', async () => {
+    const result = { exitCode: 1, output: "bwrap: Can't mount tmpfs on /tmp/x: No such file or directory\n" }
+    let calls = 0
+    await retrySandboxMountSetup(async () => {
+      calls++
+      return result
+    })
+    expect(calls).toBe(1)
   })
 
   it('still fails when mount setup fails twice', async () => {
@@ -887,24 +924,12 @@ describe('Engine containment probes — the command, canary, deny-rule and launc
 
 /** The suite's helper modules under `apps/cli/tests/` are followed, `src/` and package modules are not. */
 function suiteImports(): { modules: Set<string>; packages: Set<string> } {
-  const modules = new Set<string>()
-  const packages = new Set<string>()
-  const queue = ['command-sources.ts', 'sandbox-conformance.test.ts', 'sandbox-launch.ts'].map((f) =>
-    join(import.meta.dir, f)
+  return walkSuiteImports(
+    ['command-sources.ts', 'sandbox-conformance.test.ts', 'sandbox-launch.ts', 'suite-imports.ts'].map((f) =>
+      join(import.meta.dir, f)
+    ),
+    REPO_ROOT
   )
-  for (const file of queue) {
-    const source = readFileSync(file, 'utf8')
-    for (const m of source.matchAll(/^(?:import|export)\b[^'"]*?from\s+'([^']+)'/gms)) {
-      const specifier = m[1] ?? ''
-      if (specifier.startsWith('@attalabs/')) packages.add(specifier)
-      if (!specifier.startsWith('.')) continue
-      const ts = resolve(dirname(file), specifier.replace(/\.js$/, '.ts'))
-      const rel = relative(REPO_ROOT, ts)
-      modules.add(rel)
-      if (rel.startsWith('apps/cli/tests/') && !queue.includes(ts) && existsSync(ts)) queue.push(ts)
-    }
-  }
-  return { modules, packages }
 }
 
 describe('sandbox conformance — the inputs the skip decision watches', () => {
@@ -925,6 +950,30 @@ describe('sandbox conformance — the inputs the skip decision watches', () => {
       (p) => !isSuiteInput(`packages/${p.slice('@attalabs/'.length)}/src/index.ts`)
     )
     expect(uncovered).toEqual([])
+  })
+
+  it('lists the file an aliased import names, as it lists the file a relative import names', () => {
+    const root = mkdtempSync(join(tmpdir(), 'suite-imports-alias-'))
+    try {
+      mkdirSync(join(root, 'packages/typescript-config'), { recursive: true })
+      writeFileSync(
+        join(root, 'packages/typescript-config/base.json'),
+        JSON.stringify({ compilerOptions: { paths: { '@harness/kernel/*': ['../../harness/kernel/*'] } } })
+      )
+      mkdirSync(join(root, 'apps/cli/tests/lib'), { recursive: true })
+      const start = join(root, 'apps/cli/tests/lib/start.ts')
+      writeFileSync(
+        start,
+        "import { a } from '@harness/kernel/conformance/unit/process-fixture.js'\nexport const x = a\n"
+      )
+      expect([...walkSuiteImports([start], root).modules]).toEqual([
+        'harness/kernel/conformance/unit/process-fixture.ts'
+      ])
+      rmSync(join(root, 'packages'), { recursive: true })
+      expect([...walkSuiteImports([start], root).modules]).toEqual([])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   it('covers the lockfile, the repository config and the CI workflow file', () => {

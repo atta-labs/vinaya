@@ -12,8 +12,9 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { CheckSpec } from '../../../../kernel/gates/checks/contract'
-import { runChecks } from '../../../../kernel/gates/checks/runner'
+import type { CheckSpec } from '@harness/kernel/gates/checks/contract'
+import { runChecks } from '@harness/kernel/gates/checks/runner'
+import { classifyDriverError } from '../../loops/dev-review/standalone/dev-review-loop/stop-decision'
 import { DEFAULT_REVIEW_POLICY } from '../../tools/task-contract/review-policy'
 import {
   isCanonicalHookBlockPath,
@@ -1146,8 +1147,8 @@ describe('VinayaConfigSchema.tokens — additive-only', () => {
     expect(parsed.success).toBe(false)
   })
 
-  // Round 3 (security review, PR #303): the grammar narrowed from "any
-  // shell command" to exactly "<interpreter> <script-path>" so content
+  // The grammar is exactly "<interpreter> <script-path>", never "any
+  // shell command", so content
   // pinning is rigorous, not heuristic.
   it('rejects a single token with no script path', () => {
     const parsed = VinayaConfigSchema.safeParse({ tokens: { collect: 'node' } })
@@ -1182,7 +1183,7 @@ describe('VinayaConfigSchema.tokens — additive-only', () => {
 })
 
 /**
- * Security review, HIGH: `runtimeDir` carries no repository segment — only
+ * `runtimeDir` carries no repository segment — only
  * `defaultRuntimeDir` adds one — so honouring it from the machine-global
  * config would collapse every repository on the host into one tree, and two
  * repositories' identically-numbered tasks would share a driver lock,
@@ -1690,6 +1691,27 @@ describe('resolveTrustedPrincipals — the refusing Principal resolver', () => {
     })
     expect(unauthenticated.kind).toBe('read-failed')
     expect(unauthenticated.message).toContain('gh auth login required')
+  })
+
+  it('a read-failed error carries the original error as its cause, so a connection failure classifies as one', () => {
+    const original = execFileLikeError('error connecting to api.github.com\ncheck your internet connection')
+    const err = refusal(() => {
+      throw original
+    })
+    expect(err.kind).toBe('read-failed')
+    expect(err.cause).toBe(original)
+    expect(classifyDriverError(err)).toBe('forge_connection')
+  })
+
+  it('a missing configuration stays not-configured and is not a connection failure', () => {
+    const missing = refusal(() => {
+      throw execFileLikeError('gh: Not Found (HTTP 404)')
+    })
+    expect(missing.kind).toBe('not-configured')
+    expect(classifyDriverError(missing)).not.toBe('forge_connection')
+    const noPrincipals = refusal(() => b64({ reviewPolicy: { codeReviewThreshold: 'MAJOR' } }))
+    expect(noPrincipals.kind).toBe('not-configured')
+    expect(classifyDriverError(noPrincipals)).not.toBe('forge_connection')
   })
 
   it('a configured list is returned as-is — never the built-in Principal', () => {

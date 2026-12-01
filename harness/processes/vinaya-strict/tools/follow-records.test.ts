@@ -1,7 +1,5 @@
 import { expect, test } from 'bun:test'
-import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '../../../../packages/log-sdk/src/contract/catalogue.js'
-import { spanIdFor } from '../../../../packages/log-sdk/src/contract/ids.js'
-import type { OtelRecord } from '../../../../packages/log-sdk/src/reader/records.js'
+import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, type OtelRecord, spanIdFor } from '@attalabs/vinaya-log-sdk'
 import { registerVinayaLogRoles } from '../integration/log/log-roles.js'
 import { createRecordFollow } from './follow-records.js'
 
@@ -45,6 +43,42 @@ function view(details: boolean, colour = false) {
     history: { develop: { medianMinutes: 8, samples: 3 } }
   })
 }
+
+const progressDriver = [
+  '2026-11-19T10:00:01Z  push progress: check lint ✓, 1.0 s',
+  '2026-11-19T10:00:02Z  test progress: 1/2 a.test.ts ✓, 1.0 s',
+  '2026-11-19T10:00:03Z  ready push: running 1 explicit Test Plan command',
+  '2026-11-19T10:00:04Z  command progress: ✓, 1.0 s: bun test',
+  '2026-11-19T10:00:05Z  CI progress: build ✓, 1.0 s',
+  '2026-11-19T10:00:06Z  driver exited with code 0'
+]
+
+test('progress lines print once, in time order, beside the records, and the driver exit does not print', () => {
+  const follow = view(false)
+  const records = [record(E.stepStarted, 2500, step('a', 'first'), 'started', 'a')]
+  const first = follow.render({ records, gaps: [] }, progressDriver, now, true)
+  expect(first.filter((line) => line.includes('progress:') || line.includes('ready push:'))).toHaveLength(5)
+  expect(first.join('\n')).not.toContain('driver exited')
+  const order = first.map((line) => line.slice(0, 8))
+  expect(order).toEqual([...order].sort())
+  expect(follow.render({ records: [], gaps: [] }, [], now, false)).toEqual([])
+})
+
+test('a progress line at or before the driver-log time already printed is not printed again', () => {
+  const through = Date.parse('2026-11-19T10:00:03Z')
+  const lines = view(false).render({ records: [], gaps: [] }, progressDriver, now, true, through)
+  expect(lines).toHaveLength(2)
+  expect(lines.join('\n')).toContain('command progress:')
+  expect(lines.join('\n')).toContain('CI progress:')
+})
+
+test('--quiet keeps the progress lines and hides the details', () => {
+  const records = [record(E.stepStarted, 1000, step('a', 'first'), 'started', 'a')]
+  const driver = ['2026-11-19T10:00:01Z  · a detail', progressDriver[0] as string]
+  const lines = view(false).render({ records, gaps: [] }, driver, now, true)
+  expect(lines.join('\n')).toContain('push progress:')
+  expect(lines.join('\n')).not.toContain('a detail')
+})
 
 test('a stage uses the shared banner and clock, and loop records use SDK narration', () => {
   const follow = view(false)
@@ -269,7 +303,7 @@ test('a run whose Log SDK writer numbers from 1 reports no gap', async () => {
   const { mkdtempSync, readdirSync, rmSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')
-  const { connect } = await import('../../../../packages/log-sdk/src/writer/connect.js')
+  const { connect } = await import('@attalabs/vinaya-log-sdk')
   const { readTaskRuns } = await import('./follow-records.js')
   const dir = mkdtempSync(join(tmpdir(), 'follow-first-sequence-'))
   try {
@@ -289,6 +323,49 @@ test('a run whose Log SDK writer numbers from 1 reports no gap', async () => {
     const update = await readTaskRuns(folder, 7, dir).pull()
     expect(update?.records).toHaveLength(2)
     expect(update?.gaps).toEqual([])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a poll reads only matched runs, a discovery never reads them, and a matching run arrives with its first records', async () => {
+  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { readTaskRuns } = await import('./follow-records.js')
+  const dir = mkdtempSync(join(tmpdir(), 'follow-owner-'))
+  try {
+    const file = (id: string) => writeFileSync(join(dir, `${id}~w~000000000000.logs.jsonl`), '')
+    const reads: string[] = []
+    const scripts: Record<string, OtelRecord[][]> = {
+      a: [[record('first', 1, { [A.workRef]: '7' })], [record('second', 2, {})]],
+      b: [[record('other', 1, { [A.workRef]: '8' })]],
+      c: [[], [record('late', 3, { [A.workRef]: '7' })]]
+    }
+    const runs = readTaskRuns(dir, 7, dir, (runId) => ({
+      pull: async () => {
+        reads.push(runId)
+        return { records: scripts[runId]?.shift() ?? [], gaps: [] } as never
+      }
+    }))
+    file('a')
+    file('b')
+    file('c')
+    await runs.discover()
+    expect([...reads].sort()).toEqual(['a', 'b', 'c'])
+    reads.length = 0
+    const first = await runs.poll()
+    expect(first?.records.map((r) => r.name)).toEqual(['first'])
+    expect(reads).toEqual([])
+    const second = await runs.poll()
+    expect(second?.records.map((r) => r.name)).toEqual(['second'])
+    expect(reads).toEqual(['a'])
+    reads.length = 0
+    await runs.discover()
+    expect(reads).toEqual(['c'])
+    const third = await runs.poll()
+    expect(third?.records.map((r) => r.name)).toEqual(['late'])
+    expect(reads).toEqual(['c', 'a'])
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

@@ -8,7 +8,7 @@
  * trees. Development tooling reads only the development cases and the public
  * held-out index; only an approved run opens the held-out file.
  */
-import { parseIssueDocumentation } from '../../../../../kernel/issue-documentation'
+import { parseIssueDocumentation } from '@harness/kernel/issue-documentation'
 import { createHash } from 'node:crypto'
 import {
   appendFileSync,
@@ -27,12 +27,15 @@ import {
   beyondSurfacePaths,
   globCoversPath,
   recordedBeyondSurfacePaths
-} from '../../../tools/task-contract/issue-validation'
-import { defaultControlStoreDeps } from '../../../../../kernel/connectors/checkpoint/control-store/index'
-import { TASK_TOOL_NAMES } from '../../../../../kernel/tools/catalog/task-tools'
+} from '@harness/workflow/tools/task-contract/issue-validation'
+import { defaultControlStoreDeps } from '@harness/kernel/connectors/checkpoint/control-store/index'
+import { TASK_TOOL_NAMES } from '@harness/kernel/tools/catalog/task-tools'
 
-import { ProtectedPathError, scopeTarget } from '../../../../../kernel/tools/host/broker'
-import { authenticateWorkerInvocation, requestEffect } from '../../../integration/tools/host/broker/vinaya-broker'
+import { ProtectedPathError, scopeTarget } from '@harness/kernel/tools/host/broker'
+import {
+  authenticateWorkerInvocation,
+  requestEffect
+} from '@harness/workflow/integration/tools/host/broker/vinaya-broker'
 import {
   type CodeGraderIdentity,
   createSuite,
@@ -40,20 +43,20 @@ import {
   type Suite,
   type Task,
   validateTask
-} from '../../../../../kernel/evals/contracts'
+} from '@harness/kernel/evals/contracts'
 import { validateDeveloperTurnResult, type DeveloperTurnResult } from '../developer-turn-result'
 import {
   manifestDigest,
   sha256Digest,
   type RequiredSourceManifest,
   type SourceDeliveryReceipt
-} from '../../../../../kernel/source-manifest'
-import { documentationSourceId } from '../../../../../kernel/tools/fetch-documentation'
-import { ROLE_TOOL_GRANTS } from '../../../integration/policies/roles'
-import { AGENT_TOOL_CATALOG } from '../../../../../kernel/tools/tool-catalog'
-import { selectAffectedTestFiles } from '../../../integration/repository-verification'
-import { agentOwnConfigSubpaths } from '../../../../../kernel/isolation/worker-boundary'
-import { spawnBudgetedAsync, stripVinayaEnv } from '../../../../../kernel/conformance/unit/process-fixture'
+} from '@harness/kernel/source-manifest'
+import { documentationSourceId } from '@harness/kernel/tools/fetch-documentation'
+import { ROLE_TOOL_GRANTS } from '@harness/workflow/integration/policies/roles'
+import { AGENT_TOOL_CATALOG } from '@harness/kernel/tools/tool-catalog'
+import { selectAffectedTestFiles } from '@harness/workflow/integration/repository-verification'
+import { agentOwnConfigSubpaths } from '@harness/kernel/isolation/worker-boundary'
+import { spawnBudgetedAsync, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import {
   type CallPredicate,
   canonicalJson,
@@ -602,7 +605,8 @@ function runnerCommand(checkout: string, root: string, files: readonly string[],
 /**
  * Runs `files` (repository-relative) from their packages' own directories with their own runners, as continuous integration does.
  * `isolate` wraps each runner's launch; each run's report directory is created under `reportParent`;
- * `onOutput` receives each runner's standard output and standard error once it exits.
+ * `onOutput` receives each runner's standard output and standard error once it exits,
+ * and the text of the test report it wrote, absent when it wrote none.
  */
 export async function runTests(
   checkout: string,
@@ -617,7 +621,7 @@ export async function runTests(
     env: NodeJS.ProcessEnv
   },
   reportParent: string = tmpdir(),
-  onOutput?: (output: { packageRoot: string; stdout: string; stderr: string }) => void
+  onOutput?: (output: { packageRoot: string; stdout: string; stderr: string; report?: string }) => void
 ): Promise<TestResult[]> {
   const byPackage = new Map<string, string[]>()
   for (const file of files) {
@@ -636,15 +640,21 @@ export async function runTests(
       budgetMs,
       'test runner'
     )
-    onOutput?.({ packageRoot: root, stdout: run.stdout, stderr: run.stderr })
+    const reportText = existsSync(report) ? readFileSync(report, 'utf8') : undefined
+    onOutput?.({
+      packageRoot: root,
+      stdout: run.stdout,
+      stderr: run.stderr,
+      ...(reportText === undefined ? {} : { report: reportText })
+    })
     // bun writes no report when no test case ran at all — every file failed to
     // load — and says so in its summary: nothing passed. Anything else is a
     // runner failure.
-    if (existsSync(report)) {
+    if (reportText !== undefined) {
       const prefix = root === '.' ? '' : root
       // A runner names a file relative to the package, or now and then to the
       // repository root already; either way the id is the repository path.
-      for (const result of readJunit(readFileSync(report, 'utf8'), prefix)) {
+      for (const result of readJunit(reportText, prefix)) {
         const raw = prefix === '' ? result.file : result.file.slice(prefix.length + 1)
         const named = !existsSync(join(checkout, result.file)) && existsSync(join(checkout, raw))
         results.push(named ? { ...result, file: raw } : result)
@@ -792,7 +802,7 @@ function scopeNames(scope: FrozenScope, path: string): boolean {
   return scope.in.some((entry) => globCoversPath(entry, path))
 }
 
-const noLog = () => {}
+const noLog = { command: () => {}, action: () => {} }
 
 /**
  * The paths the broker refuses as a protected administrative path the frozen

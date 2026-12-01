@@ -1,12 +1,12 @@
-import type { ControlStoreDeps } from '../../../../../../kernel/connectors/checkpoint/control-store/index'
-import type { DispatchTeeRecoveryDeps } from '../../../../loops/dev-review/dispatch/dispatch'
-import { vinayaBrokerPolicies } from '../../../policies/vinaya-policies'
+import type { ControlStoreDeps } from '@harness/kernel/connectors/checkpoint/control-store/index'
+import type { DispatchTeeRecoveryDeps } from '@harness/workflow/loops/dev-review/dispatch/dispatch'
+import { vinayaBrokerPolicies } from '@harness/workflow/integration/policies/vinaya-policies'
 import {
   type BrokerEffectRequest,
-  type BrokerLogEvent,
+  type BrokerRecords,
   createBroker,
   type InvocationContext
-} from '../../../../../../kernel/tools/host/broker'
+} from '@harness/kernel/tools/host/broker'
 
 /**
  * The broker the tests drive, built the way every production builder builds
@@ -17,16 +17,16 @@ import {
 export function authenticateWorkerInvocation(
   env: Readonly<Record<string, string | undefined>>,
   launchRecordDeps?: DispatchTeeRecoveryDeps,
-  logEvent?: BrokerLogEvent
+  records?: BrokerRecords
 ): InvocationContext {
-  return createBroker(vinayaBrokerPolicies({ launchRecordDeps })).authenticateWorkerInvocation(env, logEvent)
+  return createBroker(vinayaBrokerPolicies({ launchRecordDeps })).authenticateWorkerInvocation(env, records)
 }
 
 export function requestEffect(
   deps: ControlStoreDeps,
   context: InvocationContext,
   request: BrokerEffectRequest,
-  logEvent?: BrokerLogEvent
+  records?: BrokerRecords
 ): string {
-  return createBroker(vinayaBrokerPolicies()).requestEffect(deps, context, request, logEvent)
+  return createBroker(vinayaBrokerPolicies()).requestEffect(deps, context, request, records)
 }

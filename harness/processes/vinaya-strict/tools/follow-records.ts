@@ -1,19 +1,21 @@
 import { readdir } from 'node:fs/promises'
 import {
+  agentSpanIdFor,
   ATTRIBUTE_NAMES as A,
+  createFolderSource,
+  createReader,
   EVENT_NAMES as E,
-  SPAN_NAMES as S
-} from '../../../../packages/log-sdk/src/contract/catalogue.js'
-import { spanIdFor } from '../../../../packages/log-sdk/src/contract/ids.js'
-import { agentSpanIdFor } from '../../../../packages/log-sdk/src/contract/convert-map.js'
-import { narrate } from '../../../../packages/log-sdk/src/narration/narrate.js'
-import { createFolderSource } from '../../../../packages/log-sdk/src/reader/folder-source.js'
-import type { OtelRecord } from '../../../../packages/log-sdk/src/reader/records.js'
-import { createReader, type ReaderUpdate } from '../../../../packages/log-sdk/src/reader/source.js'
-import { type AgentLineMark, renderNarratedUpdate } from '../../../kernel/adapters/agents/agent-line.js'
-import type { ActionKind } from '../../../kernel/adapters/agents/claude-code/loop-narration-claude.js'
-import { lookupRole, registeredRoles } from '../../../kernel/log/roles.js'
-import type { Role } from '../../../kernel/log/schema.js'
+  narrate,
+  type OtelRecord,
+  type ReaderUpdate,
+  SPAN_NAMES as S,
+  spanIdFor
+} from '@attalabs/vinaya-log-sdk'
+import { isProgressLine } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress.js'
+import { type AgentLineMark, renderNarratedUpdate } from '@harness/kernel/adapters/agents/agent-line.js'
+import type { ActionKind } from '@harness/kernel/adapters/agents/claude-code/loop-narration-claude.js'
+import { lookupRole, registeredRoles } from '@harness/kernel/log/roles.js'
+import type { Role } from '@harness/kernel/log/schema.js'
 import {
   createFollowRenderer,
   type DriverLogLine,
@@ -22,44 +24,77 @@ import {
   parseDriverLogLine
 } from './follow-view.js'
 
-/** Follow each matching run from the beginning, keeping its reader across polls. */
-export function readTaskRuns(folder: string, issue: number, home: string) {
-  const runs = new Map<string, { pull: () => Promise<ReaderUpdate>; matches?: boolean; gaps: ReaderUpdate['gaps'] }>()
+type RunReader = { pull: () => Promise<ReaderUpdate> }
+
+/**
+ * Follow each matching run from the beginning, keeping its reader across polls.
+ *
+ * A discovery lists the folder and reads each run not yet known to belong to the task. A run it finds
+ * matching moves to the poll, which owns it from then on, together with the records of that first read.
+ * A poll reads only the runs already matched, so it never waits for a discovery.
+ */
+export function readTaskRuns(
+  folder: string,
+  issue: number,
+  home: string,
+  makeReader: (runId: string) => RunReader = (runId) =>
+    // A Log SDK writer numbers its records from 1; a converted earlier writer from 0 reads as early, not missing.
+    createReader(createFolderSource({ folder, runId, home }), { home, patience: 1, firstSequence: 1 })
+) {
+  const undecided = new Map<string, { reader: RunReader; gaps: ReaderUpdate['gaps'] }>()
+  const seen = new Set<string>()
+  const matched: RunReader[] = []
+  let handedOver: { run: RunReader; records: OtelRecord[]; gaps: ReaderUpdate['gaps'] }[] = []
+  const discover = async (): Promise<void> => {
+    const names = await readdir(folder).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return []
+      throw error
+    })
+    for (const name of names) {
+      const runId = /^([A-Za-z0-9][A-Za-z0-9._-]*)~[A-Za-z0-9._-]+~\d{12}\.(?:logs|traces)\.jsonl$/.exec(name)?.[1]
+      if (!runId || runId.includes('..') || seen.has(runId)) continue
+      seen.add(runId)
+      undecided.set(runId, { reader: makeReader(runId), gaps: [] })
+    }
+    for (const [runId, run] of [...undecided]) {
+      const update = await run.reader.pull()
+      // A run's work reference is fixed. An empty or torn first write can be retried.
+      const refs = update.records.map((record) => record.attributes[A.workRef]).filter((ref) => ref != null)
+      if (refs.length === 0) {
+        run.gaps.push(...update.gaps)
+        continue
+      }
+      undecided.delete(runId)
+      if (refs.includes(String(issue)))
+        handedOver.push({ run: run.reader, records: update.records, gaps: [...run.gaps, ...update.gaps] })
+    }
+  }
+  const poll = async (): Promise<Pick<ReaderUpdate, 'records' | 'gaps'> | null> => {
+    const batches: OtelRecord[][] = []
+    const gaps: ReaderUpdate['gaps'] = []
+    const arrived = handedOver
+    handedOver = []
+    for (const hand of arrived) {
+      matched.push(hand.run)
+      if (hand.records.length > 0) batches.push(hand.records)
+      gaps.push(...hand.gaps)
+    }
+    const fresh = new Set(arrived.map((hand) => hand.run))
+    for (const run of matched) {
+      if (fresh.has(run)) continue
+      const update = await run.pull()
+      if (update.records.length > 0) batches.push(update.records)
+      gaps.push(...update.gaps)
+    }
+    return matched.length > 0 ? { records: mergeRuns(batches), gaps } : null
+  }
   return {
+    discover,
+    poll,
+    /** One discovery, then one poll. */
     async pull(): Promise<Pick<ReaderUpdate, 'records' | 'gaps'> | null> {
-      const names = await readdir(folder).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT') return []
-        throw error
-      })
-      for (const name of names) {
-        const runId = /^([A-Za-z0-9][A-Za-z0-9._-]*)~[A-Za-z0-9._-]+~\d{12}\.(?:logs|traces)\.jsonl$/.exec(name)?.[1]
-        if (!runId || runId.includes('..') || runs.has(runId)) continue
-        // A Log SDK writer numbers its records from 1; a converted earlier writer from 0 reads as early, not missing.
-        const reader = createReader(createFolderSource({ folder, runId, home }), {
-          home,
-          patience: 1,
-          firstSequence: 1
-        })
-        runs.set(runId, { pull: reader.pull, gaps: [] })
-      }
-      const batches: OtelRecord[][] = []
-      const gaps: ReaderUpdate['gaps'] = []
-      for (const run of runs.values()) {
-        if (run.matches === false) continue
-        const update = await run.pull()
-        if (run.matches === undefined) {
-          // A run's work reference is fixed. An empty or torn first write can be retried.
-          const refs = update.records.map((record) => record.attributes[A.workRef]).filter((ref) => ref != null)
-          if (refs.length > 0) run.matches = refs.includes(String(issue))
-          if (run.matches === undefined) run.gaps.push(...update.gaps)
-          if (!run.matches) continue
-          gaps.push(...run.gaps)
-          run.gaps = []
-        }
-        if (update.records.length > 0) batches.push(update.records)
-        gaps.push(...update.gaps)
-      }
-      return [...runs.values()].some((run) => run.matches) ? { records: mergeRuns(batches), gaps } : null
+      await discover()
+      return poll()
     }
   }
 }
@@ -445,6 +480,17 @@ export function createRecordFollow(options: FollowViewOptions) {
         )
       )
       lines.unshift(...attachDetails(rawDetails, steps, through))
+      // The push progress reader writes to the driver log only: print those lines once, in time order.
+      const progress: DriverLogLine[] = []
+      for (const text of rawDetails) {
+        const line = parseDriverLogLine(text)
+        if (line.kind === 'runner' && line.at > through && isProgressLine(line.text)) progress.push(line)
+      }
+      if (progress.length > 0) {
+        const trailing = lines.filter((line) => line.kind === 'step-detail')
+        const timed = lines.filter((line) => line.kind !== 'step-detail')
+        lines.splice(0, lines.length, ...trailing, ...inTimeOrder(timed, progress))
+      }
       return renderer.render(lines.map(escapeRecordLine), now, backlog)
     },
     tick: renderer.tick

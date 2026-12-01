@@ -1,16 +1,21 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
+import { narrate } from '@attalabs/vinaya-log-sdk'
+import { narrateAgentRecord } from '@harness/kernel/log/client/agent-record-line'
+import type { NarrationKind } from '@harness/kernel/log/client/narration'
 import {
+  appendDriverLine,
   appendLoopLogLine,
   appendRoleLine,
   appendRunStartMarker,
   LOOP_LOG_MAX_BYTES,
   loopLogPathFor,
+  marksByKind,
   narrateDriverEvent
-} from '../../../../../kernel/log/client/loop-log'
-import { devReviewLoop, type LoopDeps } from '../../../loops/dev-review/standalone/dev-review-loop.js'
+} from '@harness/kernel/log/client/loop-log'
+import { devReviewLoop, type LoopDeps } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop.js'
 import {
   cleanupWorlds,
   makeInProcessDeps,
@@ -19,7 +24,7 @@ import {
   runLoopInProcess,
   withWorldEnv,
   defaultDeveloperTurnOutput
-} from '../../../tests/standalone/lib/dev-review-loop-harness.js'
+} from '@harness/workflow/tests/standalone/lib/dev-review-loop-harness.js'
 
 const tempDirs: string[] = []
 afterEach(() => {
@@ -99,6 +104,55 @@ describe('appendLoopLogLine', () => {
     appendLoopLogLine(path, 'this line must not be appended')
     const content = readFileSync(path, 'utf8')
     expect(content).not.toContain('this line must not be appended')
+  })
+})
+
+describe('the driver-log module and the Log SDK', () => {
+  it('names no Log SDK path, so the round-test progress observer loads without it', () => {
+    const source = readFileSync(join(import.meta.dir, '../../../../../kernel/log/client/loop-log.ts'), 'utf8')
+    expect(source).not.toContain('log-sdk')
+  })
+
+  it('names the Log SDK in no file of the client directory but the agent-record and narration modules', () => {
+    const clientDir = join(import.meta.dir, '../../../../../kernel/log/client')
+    const naming = readdirSync(clientDir)
+      .filter((file) => file.endsWith('.ts') && !file.endsWith('.test.ts'))
+      .filter((file) => readFileSync(join(clientDir, file), 'utf8').includes('@attalabs/vinaya-log-sdk'))
+    expect([...naming].sort()).toEqual(['agent-record-line.ts', 'narration.ts'])
+  })
+})
+
+describe('narrateAgentRecord', () => {
+  const record = {
+    kind: 'event',
+    name: 'vinaya.round.started',
+    startTime: null,
+    time: '1',
+    attributes: { 'vinaya.round.number': 2 }
+  }
+
+  it('writes into the driver log the line, with the mark, the Log SDK narrates for the record', () => {
+    const path = join(tempDir('loop-log-agent-'), '521.log')
+    const narrated = narrate(record, {})
+    expect(narrated).not.toBeNull()
+    const expectedPath = join(tempDir('loop-log-agent-'), 'expected.log')
+    const stderr = console.error
+    console.error = () => {}
+    try {
+      narrateAgentRecord(path, record, {})
+      appendDriverLine(expectedPath, narrated?.text as string, marksByKind[narrated?.kind as NarrationKind])
+    } finally {
+      console.error = stderr
+    }
+    const withoutTime = (file: string): string => readFileSync(file, 'utf8').replace(/^\S+/, '')
+    expect(withoutTime(path)).toBe(withoutTime(expectedPath))
+    expect(readFileSync(path, 'utf8').trim().split('\n')).toHaveLength(1)
+  })
+
+  it('writes nothing for a record with no wording', () => {
+    const path = join(tempDir('loop-log-agent-'), '521.log')
+    narrateAgentRecord(path, { ...record, name: 'vinaya.unknown' }, {})
+    expect(existsSync(path)).toBe(false)
   })
 })
 
@@ -189,9 +243,10 @@ describe('devReviewLoop — the host attribution set at loop start', () => {
     expect(seenHosts.length).toBeGreaterThan(0)
     expect(seenHosts.every((h) => h === 'loop')).toBe(true)
 
-    const lines = outboxLines(world)
-    expect(lines.length).toBeGreaterThan(0)
-    expect(lines.every((l) => (l.meta as { host?: string } | undefined)?.host === 'loop')).toBe(true)
+    // The round, its review and the run's lifecycle are records on the run's Log handle, which carry no host; every
+    // earlier-format line the run still writes keeps it.
+    expect(world.runEvents.length).toBeGreaterThan(0)
+    expect(outboxLines(world).every((l) => (l.meta as { host?: string } | undefined)?.host === 'loop')).toBe(true)
 
     expect(hostAfterReturn).toBeUndefined()
   })
@@ -220,9 +275,8 @@ describe('devReviewLoop — the host attribution set at loop start', () => {
     expect(seenHosts.length).toBeGreaterThan(0)
     expect(seenHosts.every((h) => h === 'hook')).toBe(true)
 
-    const lines = outboxLines(world)
-    expect(lines.length).toBeGreaterThan(0)
-    expect(lines.every((l) => (l.meta as { host?: string } | undefined)?.host === 'hook')).toBe(true)
+    expect(world.runEvents.length).toBeGreaterThan(0)
+    expect(outboxLines(world).every((l) => (l.meta as { host?: string } | undefined)?.host === 'hook')).toBe(true)
 
     expect(hostAfterReturn).toBe('hook')
   })
@@ -338,6 +392,7 @@ describe('narrateDriverEvent', () => {
     loop_id: loopId,
     event: 'gate_result_read',
     round: 2,
+    head: 'abc',
     green: true,
     confidence_value: 80,
     extra_turn_spent: true
@@ -347,6 +402,11 @@ describe('narrateDriverEvent', () => {
     loop_id: loopId,
     event: 'round_ended',
     round: 2,
+    base_head: 'abc',
+    head: 'abd',
+    files_changed: 0,
+    insertions: 0,
+    deletions: 0,
     wall_ms: 61000,
     outcome: 'green'
   }
@@ -387,7 +447,14 @@ describe('narrateDriverEvent', () => {
     try {
       narrateDriverEvent(
         path,
-        { kind: 'dev_review_loop', loop_id: loopId, event: 'paused', round: 3, reason_code: 'max_rounds' },
+        {
+          kind: 'dev_review_loop',
+          loop_id: loopId,
+          event: 'paused',
+          round: 3,
+          reason: 'escalation',
+          reason_code: 'max_rounds'
+        },
         [],
         521
       )
@@ -431,12 +498,10 @@ describe('devReviewLoop — the driver lines of a whole run', () => {
     expect(driverLog).toMatch(/Round 1 verdicts: /)
     expect(driverLog).toMatch(/Round 1 ended after \d+m \d+s: approved\./)
     expect(driverLog).not.toMatch(/sweep — /)
-    // The Log events are the sequence the driver wrote before its lines were narrated.
-    expect(
-      outboxLines(world)
-        .filter((l) => l.kind === 'dev_review_loop')
-        .map((l) => l.event)
-    ).toEqual([
+    // The Log events are the sequence the driver wrote before its lines were narrated: the round, its review and the
+    // run's lifecycle, as the loop built them for the run's Log handle, and no earlier-format line for any of them.
+    expect(outboxLines(world).filter((l) => l.kind === 'dev_review_loop')).toEqual([])
+    expect(world.runEvents.map((l) => l.event)).toEqual([
       'loop_started',
       'round_started',
       'gate_result_read',

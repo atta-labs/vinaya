@@ -34,7 +34,7 @@ import { briefHash } from './review-input-manifest'
 import { isPrincipal } from './waiver-label'
 import { boundaryPinnedFiles, parseIssueSurface } from './issue-validation'
 import { parseRationaleFields } from './brief-render'
-import { decideIssueAssignment } from '../../../../kernel/adapters/tracker/github-issues/issue-assignment'
+import { decideIssueAssignment } from '@harness/kernel/adapters/tracker/github-issues/issue-assignment'
 import {
   dispatchRole,
   isAgentClass,
@@ -56,9 +56,9 @@ import {
   waitForDependencies,
   type DependencyWaitClock
 } from './plan-repair'
-import type { CheckError } from '../../../../kernel/gates/checks/contract'
-import { isForgeReadOversize, readIssueComments } from '../../../../kernel/adapters/code-host/github/forge-read.js'
-import { emitCheckError } from '../../../../kernel/gates/checks/contract'
+import type { CheckError } from '@harness/kernel/gates/checks/contract'
+import { isForgeReadOversize, readIssueComments } from '@harness/kernel/adapters/code-host/github/forge-read.js'
+import { emitCheckError } from '@harness/kernel/gates/checks/contract'
 
 export { FROZEN_BRIEF_V1_MARKER, contentAfterTwoLines } from './brief-validation'
 export { briefHash } from './review-input-manifest'
@@ -629,7 +629,7 @@ export function assignIssueAtRunStart(issue: number, deps: IssueAssignmentDeps =
  * must be non-empty and single-line regardless of which path is preparing
  * the task, same authorization/corruption reasoning either way.
  *
- * A security-review MEDIUM finding: the reason is spliced into a
+ * The reason is spliced into a
  * SINGLE header line (`Supersedes: <url> — <reason>`) that every reader
  * (`frozenBriefContent`/`contentAfterNLines`) counts as exactly one of the
  * fixed three header lines for a v2+ comment. A `\n`/`\r` in the reason
@@ -747,8 +747,17 @@ export async function prepareTask(
       ? (issue: number, body: string, labels: string[]) => deps.repairIssue!(issue, body, labels, retryCommand)
       : undefined
   const result = await waitForDependencies(
-    () => deps.assembleAndRenderBrief(tranche, String(n), undefined, undefined, { beforeIssueRender }),
+    () =>
+      deps.assembleAndRenderBrief(tranche, String(n), undefined, undefined, {
+        beforeIssueRender,
+        ...(supersede ? { preview: true } : {})
+      }),
     (r) =>
+      // A supersede (an objectives or Surface edit on a task already in flight)
+      // renders as a preview: an unmerged dependency or an open conflicting task
+      // only gates starting a task, never re-freezing its brief, so it is listed as
+      // waiting instead of refusing, and the edit never waits on it.
+      !supersede &&
       !r.ok &&
       !!r.dispatchBlockerDetails?.length &&
       r.dispatchBlockerDetails.every((b) => b.class === 'depends-on-not-merged') &&
@@ -800,7 +809,9 @@ export async function prepareTask(
     // before this version's comment body is built.
     if (supersede.surfaceIn && supersede.surfaceIn.length > 0) {
       await deps.widenSurface(issue, supersede.surfaceIn, retryCommand)
-      const reRendered = await deps.assembleAndRenderBrief(tranche, String(n))
+      // A preview, like the render above: the widened brief is posted while a
+      // dependency or conflicting task is still open.
+      const reRendered = await deps.assembleAndRenderBrief(tranche, String(n), undefined, undefined, { preview: true })
       if (!reRendered.ok) {
         throw new DispatchTaskError(
           `\`## Surface\` widened, but the task no longer renders a valid brief afterward:\n${reRendered.missing.map((m) => `  - ${m}`).join('\n')}`
@@ -894,8 +905,17 @@ export async function prepareIssueTask(
       ? (issue: number, body: string, labels: string[]) => deps.repairIssue!(issue, body, labels, retryCommand)
       : undefined
   const result = await waitForDependencies(
-    () => deps.assembleAndRenderBriefForIssue(n, undefined, { beforeIssueRender }),
+    () =>
+      deps.assembleAndRenderBriefForIssue(n, undefined, {
+        beforeIssueRender,
+        ...(supersede ? { preview: true } : {})
+      }),
     (r) =>
+      // A supersede (an objectives or Surface edit on a task already in flight)
+      // renders as a preview: an unmerged dependency or an open conflicting task
+      // only gates starting a task, never re-freezing its brief, so it is listed as
+      // waiting instead of refusing, and the edit never waits on it.
+      !supersede &&
       !r.ok &&
       !!r.dispatchBlockerDetails?.length &&
       r.dispatchBlockerDetails.every((b) => b.class === 'depends-on-not-merged') &&
@@ -932,7 +952,9 @@ export async function prepareIssueTask(
     }
     if (supersede.surfaceIn && supersede.surfaceIn.length > 0) {
       await deps.widenSurface(issue, supersede.surfaceIn, retryCommand)
-      const reRendered = await deps.assembleAndRenderBriefForIssue(n)
+      // A preview, like the render above: the widened brief is posted while a
+      // dependency or conflicting task is still open.
+      const reRendered = await deps.assembleAndRenderBriefForIssue(n, undefined, { preview: true })
       if (!reRendered.ok) {
         throw new DispatchTaskError(
           `\`## Surface\` widened, but the task no longer renders a valid brief afterward:\n${reRendered.missing.map((m) => `  - ${m}`).join('\n')}`
@@ -1081,8 +1103,8 @@ export async function dispatchTask(
         task: prep.issue,
         promptFile,
         model: resolvedModel,
-        // O1/O3 (task 3): this call is `vinaya
-        // task run`'s own unattended loop starting the Developer — nobody is
+        // This call is `vinaya task run`'s own unattended loop starting the
+        // Developer — nobody is
         // watching each tool call, so it must run inside the proven boundary
         // (`DispatchOpts.unattended`'s own doc comment).
         unattended: true

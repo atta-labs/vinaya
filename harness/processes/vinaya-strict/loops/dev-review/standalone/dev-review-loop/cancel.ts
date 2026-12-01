@@ -10,12 +10,12 @@ import { fetchNewestIssueRulingOrdinal } from './developer-dispatch.js'
 import { fetchNewestIssueRulingAuthor } from './developer-dispatch.js'
 import { findOpenPrForBranch } from './developer-dispatch.js'
 import { runtimeDir } from './reviewer-dispatch.js'
-import type { LogSinkDeps } from '../../../../../../kernel/log/log-sink.js'
-import { resolveRepo } from '../../../../../../kernel/adapters/code-host/github/resolve-repo'
-import { resolveVinayaLogAppendPath } from '../../../../integration/log/log-sink-factory.js'
+import type { LogSinkDeps } from '@harness/kernel/log/log-sink.js'
+import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
+import { resolveVinayaLogAppendPath } from '@harness/workflow/integration/log/log-sink-factory.js'
 import { defaultSleep } from './runtime-defaults.js'
 import { defaultTerminateInFlightLaunchesOnShutdown } from './runtime-defaults.js'
-import { markProcessUnattended } from '../../../../../../kernel/run-paths.js'
+import { markProcessUnattended } from '@harness/kernel/run-paths.js'
 import { bindPauseToPullRequest } from './pause-resume.js'
 import { escalationPrOf } from './pause-resume.js'
 import { escalationIdFor } from './pause-resume.js'
@@ -30,9 +30,10 @@ import { missingEscalationNextStep } from './pause-resume.js'
 import { cleanupAllStagedAgentConfigs } from './reviewer-isolation.js'
 import { fenceStartedEffectsAsUncertain } from './pause-resume.js'
 import { randomUUID } from 'node:crypto'
-import type { DevReviewLoopEventInput } from '../../../../tools/dev-review-policy/types'
+import type { DevReviewLoopEventInput } from '@harness/workflow/tools/dev-review-policy/types'
 import { sizeOfSafe } from './round-assess.js'
-import { createVinayaLogSink } from '../../../../integration/log/log-sink-factory.js'
+import { createVinayaLogSink } from '@harness/workflow/integration/log/log-sink-factory.js'
+import { taskRunId } from './driver-lifecycle.js'
 import { waitForOwnLoopLine } from './round-assess.js'
 
 // --- cancel (O3) -------------------------------------------------------
@@ -114,7 +115,7 @@ export function defaultCancelDeps(): CancelDeps {
  * instant it tries, never silently landing after cancellation.
  */
 export async function cancelDevReviewLoop(input: CancelInput, deps: Partial<CancelDeps> = {}): Promise<CancelResult> {
-  // Round 2 review (MAJOR) / security review (MEDIUM): a driver runs with no
+  // A driver runs with no
   // human watching, so it must resolve `runtimeDir` through the
   // default-branch gate rather than trusting the working tree. Marked FIRST,
   // before any path is resolved and before anything is dispatched, so the
@@ -185,17 +186,16 @@ export async function cancelDevReviewLoop(input: CancelInput, deps: Partial<Canc
   }
   // See the identical comment on the `--resume` path above.
   const escalationId = held.escalationId ?? escalationIdFor(task, held.round, held.head)
-  // Code review, round 2, MAJOR: the operator-typed `--agent` flag used to
-  // decide what gets terminated with nothing persisted to check it against.
-  // The escalation record now carries the agent the run was ACTUALLY
+  // The operator-typed `--agent` flag never decides on its own what gets
+  // terminated, since nothing typed is checked against anything persisted.
+  // The escalation record carries the agent the run was ACTUALLY
   // dispatched under (`EscalationFacts.agent`, written at pause time) — read
   // (peeked, never consumed) BEFORE `resolveEscalation` below so a mismatch
   // is refused before the resolution is ever consumed, not after: a
   // mistyped or stale `--agent` must never leave a genuine cancel decision
   // silently recorded while still refusing to act on it. `undefined` only
   // for an escalation record written before this field existed; that legacy
-  // case falls back to trusting the operator-supplied value, same as before
-  // this fix.
+  // case falls back to trusting the operator-supplied value.
   const peekedEscalation = readEscalationRecord(task, escalationId)
   const dispatchedAgent = peekedEscalation?.agent
   if (dispatchedAgent !== undefined && dispatchedAgent !== input.agent) {
@@ -260,11 +260,10 @@ export async function cancelDevReviewLoop(input: CancelInput, deps: Partial<Canc
   // function is a one-shot CLI command's own process (safe to mutate for its
   // remaining lifetime either way) but is ALSO called in-process, unchanged,
   // from `task-tools/cancel.ts` inside the shared, multi-task `vinaya
-  // task-tools serve` MCP server (round 2 security review, HIGH): leaving
-  // these globals mutated after this call returns would silently misattribute
-  // every later `log()` call in that process — including a completely
-  // different task's own `task_resume` — into THIS task's outbox, exactly
-  // the fabricated cross-task history O1/O3 forbid.
+  // task-tools serve` MCP server: leaving these globals mutated after this
+  // call returns would silently misattribute every later `log()` call in
+  // that process — including a completely different task's own
+  // `task_resume` — into THIS task's outbox, a fabricated cross-task history.
   const prevTask = process.env.VINAYA_TASK
   const prevRun = process.env.VINAYA_RUN
   process.env.VINAYA_TASK = String(task)
@@ -285,7 +284,7 @@ export async function cancelDevReviewLoop(input: CancelInput, deps: Partial<Canc
   // destination once, on its first write, so in a long-lived process whose
   // first write resolved another repo this line would land away from
   // `cancelOutboxPath` and the wait below would run out its bound.
-  const cancelSink = createVinayaLogSink({ ...d.logSink, resolveRepo: async () => repo })
+  const cancelSink = createVinayaLogSink({ ...d.logSink, resolveRepo: async () => repo, runId: taskRunId(root, task) })
   try {
     cancelSink.log(cancelEvent)
     await waitForOwnLoopLine(cancelOutboxPath, priorSize, cancelSink.runId, cancelEvent, d.sleep)

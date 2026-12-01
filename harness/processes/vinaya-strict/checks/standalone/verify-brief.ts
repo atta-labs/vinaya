@@ -59,7 +59,7 @@ import {
   objectivesOf
 } from '../../tools/task-contract/objectives'
 import { readTierFromPrBody } from '../../tools/task-contract/pr-tier'
-import { extractIssue } from '../../../../kernel/adapters/code-host/github/extract-issue'
+import { extractIssue } from '@harness/kernel/adapters/code-host/github/extract-issue'
 import { REGION_PREFIXES } from '../../tools/legacy-markers'
 import { readConfigObjectivesSinceIssue } from '../../tools/task-contract/objectives-cutover-config'
 import { readConfigPrincipals } from '../../tools/task-contract/principals-config'
@@ -129,8 +129,7 @@ const TASK_BRANCH_PATTERN = /^task\/[^/]+\/[^/]+$/
  * `--body-file` with a fumbled path (shell glob, tab-completion miss, wrong arg
  * order) would fall through to the empty-`PR_BODY` branch and exit 0, handing the
  * Planner a green on a brief nobody graded — the exact failure class this
- * gate exists to eliminate, reintroduced through its own new entry point
- * (PR #631 review MAJOR).
+ * gate exists to eliminate, reintroduced through its own new entry point.
  */
 type FlagRead = { state: 'absent' } | { state: 'value'; value: string } | { state: 'missing-value' }
 

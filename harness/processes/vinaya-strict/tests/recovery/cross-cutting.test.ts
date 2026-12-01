@@ -2,18 +2,18 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join, resolve } from 'node:path'
-import { generateCodexConfig } from '../../../../../harness/kernel/adapters/agents/codex/config'
-import { loadRoleGrants } from '../../../../../harness/kernel/adapters/agents/manifest'
+import { generateCodexConfig } from '@harness/kernel/adapters/agents/codex/config'
+import { loadRoleGrants } from '@harness/kernel/adapters/agents/manifest'
 import { VINAYA_LAUNCHED_ROLES } from '../../integration/policies/launched-roles'
-import { readEffects } from '../../../../kernel/connectors/checkpoint/control-store/index'
-import { createTestTempRun, makeFixtureDir, sweepAbandoned } from '../../../../kernel/conformance/unit/test-temp'
-import { fixtureDir } from '../../../../kernel/conformance/unit/test-temp-fixture'
+import { readEffects } from '@harness/kernel/connectors/checkpoint/control-store/index'
+import { createTestTempRun, makeFixtureDir, sweepAbandoned } from '@harness/kernel/conformance/unit/test-temp'
+import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { checkpointFile, createWorld, expectCleanRun, leg, TASK, threadOf } from './engine-recovery-world'
 import {
   readEffectiveResumedState,
   readExecutionRound
-} from '../../../../../harness/kernel/loops/runtimes/atta-engine/checkpoint-round'
-import { loopLogPathFor } from '../../../../kernel/log/client/loop-log'
+} from '@harness/kernel/loops/runtimes/atta-engine/checkpoint-round'
+import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import {
   cleanupWorlds,
   makeInProcessDeps,
@@ -24,16 +24,19 @@ import { ALL_RUNNERS, ENGINE_RUNNERS } from './runners'
 
 // Recovery cases that cross launch, checkpoint, broker and test-storage boundaries.
 
-const EXECUTING = join(import.meta.dir, '../../executing')
+const roleFolder = (role: string): string =>
+  [join(import.meta.dir, '../../executing', role), join(import.meta.dir, '../../thinking', role)].find((dir) =>
+    existsSync(dir)
+  ) as string
 
 describe.each(ENGINE_RUNNERS)('%s', (runner) => {
   // A Codex role whose dev-tools bridge cannot start must fail its own start, not run without publish or checks.
   for (const role of VINAYA_LAUNCHED_ROLES)
     test(`a Codex ${role} launch requires its dev-tools server`, () => {
-      const generated = generateCodexConfig(loadRoleGrants(join(EXECUTING, role, 'grants.yaml')), {
+      const generated = generateCodexConfig(loadRoleGrants(join(roleFolder(role), 'grants.yaml')), {
         generatedDir: `/gen/${role}`,
         outputSchemaPath: `/schema/${role}.json`,
-        outputSchema: JSON.parse(readFileSync(join(EXECUTING, role, 'output.schema.json'), 'utf8')),
+        outputSchema: JSON.parse(readFileSync(join(roleFolder(role), 'output.schema.json'), 'utf8')),
         mcpCommand: '/bridge',
         variables: { WORKTREE: '/wt', SCRATCH: '/scratch', BUN_INSTALL_CACHE: '/bun', GIT_COMMON_DIR: '/git' }
       })

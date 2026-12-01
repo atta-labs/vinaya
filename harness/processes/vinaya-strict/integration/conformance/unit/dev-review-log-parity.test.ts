@@ -2,11 +2,15 @@ import { describe, expect, it } from 'bun:test'
 import { join, resolve } from 'node:path'
 import { readFileSync } from 'node:fs'
 import { parse } from 'yaml'
-import { loadProcess } from '../../../../../kernel/dev-process-socket/loader/load-process.js'
-import corpus from '../../../fixtures/dev-review-engine-scenarios.json'
-import { currentRunId, type LogSinkDeps, type ResolvedLogDestination } from '../../../../../kernel/log/log-sink.js'
-import { RUNTIME_DIR_ENV_KEY } from '../../../../../kernel/run-paths.js'
-import { type CorpusSink, storedEngineScenario, storedStandaloneScenario } from '../../../tests/engine-corpus-store.js'
+import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process.js'
+import corpus from '@harness/workflow/fixtures/dev-review-engine-scenarios.json'
+import { currentRunId, type LogSinkDeps, type ResolvedLogDestination } from '@harness/kernel/log/log-sink.js'
+import { RUNTIME_DIR_ENV_KEY } from '@harness/kernel/run-paths.js'
+import {
+  type CorpusSink,
+  storedEngineScenario,
+  storedStandaloneScenario
+} from '@harness/workflow/tests/engine-corpus-store.js'
 
 /** The shared sink, recording to the scenario's own Log folder whatever the machine's config names. */
 const recording = (env: NodeJS.ProcessEnv): ResolvedLogDestination => ({
@@ -44,18 +48,11 @@ const STRUCTURAL_EXCLUSIONS: Readonly<Record<string, string>> = {
  * the replay leaves out of the standalone Log for a scenario the corpus maps to it. Each must still remove a line:
  * a mapping whose defect standalone no longer shows fails the replay.
  */
-const STANDALONE_DEFECTS: Readonly<Record<string, (lines: Line[]) => Line[]>> = {
-  // A round revisited after a red gate starts again in standalone's Log; the Engine starts each round once.
-  'DEF-03': (lines) => {
-    const started = new Set<string>()
-    return lines.filter((l) => {
-      if (l.kind !== 'dev_review_loop' || l.event !== 'round_started') return true
-      const round = `${String((l.meta as Line | undefined)?.run_id)}:${String(l.round)}`
-      if (started.has(round)) return false
-      started.add(round)
-      return true
-    })
-  }
+const STANDALONE_DEFECTS: Readonly<Record<string, ((lines: Line[]) => Line[]) | null>> = {
+  // A round revisited after a red gate starts again in standalone's Log; the Engine starts each round once. Round
+  // starts are records on the run's Log handle now, so no earlier-format line carries the defect and there is nothing
+  // left to leave out of the lines; the architecture exit gate still asserts the scenario shows the defect (a repeated round start in the loop's own events), so it stays checked there.
+  'DEF-03': null
 }
 
 /** The run identity fields: their values name this run, so only whether each is present is compared. */
@@ -187,10 +184,9 @@ describe('standalone and Engine Log replay', () => {
         all.push(`${scenario.id} ${scenario.expectedDefect}: standalone no longer shows the defect; remove its mapping`)
       for (const agent of ['claude', 'codex'] as const) {
         const engine = (await storedEngineScenario(scenario.id, agent, { sink: STORED_RECORDING_SINK })).logLines ?? []
-        if (STRUCTURAL_EXCLUSIONS[scenario.id] !== undefined) {
-          if (engine.length === 0 || standalone.length === 0) all.push(`${scenario.id} (${agent}) recorded no Log`)
-          continue
-        }
+        // A structurally different scenario is not compared line by line. Its pause is a person asked on the run's Log
+        // handle, which leaves no earlier-format line, so a scenario of this kind may record none.
+        if (STRUCTURAL_EXCLUSIONS[scenario.id] !== undefined) continue
         for (const d of differences(engine, standalone)) all.push(`${scenario.id} (${agent}) ${d}`)
       }
     }

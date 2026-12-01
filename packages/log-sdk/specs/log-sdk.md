@@ -1,0 +1,180 @@
+# Log SDK — recording, keeping, sending and reading a workflow's events
+
+Status: draft
+
+Everything below ships.
+
+`@attalabs/vinaya-log-sdk` records the events of a workflow run as OpenTelemetry traces and logs, keeps a local copy of what it wrote, sends that copy to an OTLP/HTTP collector, and reads and narrates it back. It runs without a Vinaya installation: any application or shell script can use it, through the `connect` function or the `vinaya-log` command.
+
+Its users are the Vinaya command line, which records every run through it and depends on this package at the same version; the Log server and any other OTLP/HTTP collector, which receive what it sends; and adopters who record their own workflows and declare their own events.
+
+It is telemetry, never authority. Nothing in a run waits on the Log to decide, and a failure in it never stops the run.
+
+## 1. The OpenTelemetry model
+
+- **A run is a trace.** The trace id derives from the run id alone, so every process that writes for the run lands in the same trace.
+- **Spans nest.** The run is the root span `invoke_workflow {process}`; a round `vinaya.round {n}` nests under it; an agent `invoke_agent {seat}` under its round; and a step `execute_tool {tool}` under its agent. Pauses (`vinaya.pause`), people asked (`vinaya.person {kind}`), checks (`vinaya.checks {where}`) and phases (`vinaya.phase {phase}`) are spans under the run or round they belong to.
+- **Events are log records** named `vinaya.<subject>.<what>`, linked to the span they happened in. A declared custom event has its own `<namespace>.<name>`.
+- **Every span start writes a started event** of its own (`vinaya.run.started`, `vinaya.round.started`, `vinaya.agent.started`, `vinaya.pause.started`, `vinaya.person.asked` and the like), so a reader sees a span that never ended. A call that ends a span the process did not start writes the span whole, from that started event.
+- **Names come from the catalogue.** Standard names are the OpenTelemetry and GenAI ones (`gen_ai.agent.name`, `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.tool.name`, `gen_ai.tool.call.id`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens`, `error.type`); every other name is `vinaya.*`.
+- **The resource is set once per run:** the repository, the SDK's own version as `vinaya.sdk.version`, `os.type`, `vinaya.ci`, and each part of the identity the caller gave (`vinaya.runner.name`, `vinaya.runner.version`, `vinaya.cli.version`, `vinaya.flow.id`, `vinaya.flow.version`, `vinaya.process.digest`, `vinaya.settings.digest`). A part not given is not written.
+
+The GenAI conventions version the SDK stamps on its records is:
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:export const GENAI_CONVENTIONS_VERSION = 'semantic-conventions-genai@main-2026-11-18' -->
+
+## 2. The functions
+
+`connect(options)` returns the handle. Every other function is a method of the handle, named `log.<subject>.<method>`. The table is the whole surface: each function has a row, and each row a function.
+
+| Function | OpenTelemetry | Records |
+| -- | -- | -- |
+| `connect` | — | Opens the Log: destination, credential, declared events |
+| `log.run.started` | span `invoke_workflow {process}` starts (the trace's root) | Work reference and title, process and its version, round limit, seats, model per seat |
+| `log.run.ended` | that span ends | Rounds, total time, time to green, files changed, ready or stopped |
+| `log.run.alive` | event `vinaya.run.alive` | Sent automatically when an open run has written nothing for two minutes: round, phase |
+| `log.run.stageChanged` | event `vinaya.run.stage_changed` | Develop, local checks, review, ready push, focused checks, change opened, waiting on CI, waiting for merge, paused for a person |
+| `log.run.paused` | span `vinaya.pause` starts | Round, why |
+| `log.run.resumed` | that span ends | By a person or by the run |
+| `log.run.cancelled` | event `vinaya.run.cancelled` | Round, by a person |
+| `log.run.retried` | event `vinaya.run.retried` | What failed, tries, recovered or not |
+| `log.run.stopRuleMet` | event `vinaya.run.stop_rule_met` | Approved, round limit, no progress, escalated, person stop, confidence, a fixed finding came back, same finding, same failure, time budget |
+| `log.run.exited` | event `vinaya.run.exited` | Finished, paused, restarted, error, signal; exit code; error kind |
+| `log.round.started` | span `vinaya.round {n}` starts | Round, starting commit |
+| `log.round.ended` | that span ends | Files changed, lines added and removed, outcome |
+| `log.phase.ended` | span `vinaya.phase {phase}` | Developer, local checks, review, push, CI, other; step |
+| `log.agent.sent` | span `invoke_agent {seat}` starts | `gen_ai.agent.name` (the seat), `gen_ai.provider.name`, `gen_ai.request.model`, the coding agent and its version, the effort the turn was given (`vinaya.agent.effort`), round |
+| `log.agent.stepStarted` | span `execute_tool {tool}` starts, under the agent | `gen_ai.tool.name`, `gen_ai.tool.call.id`; kind (reading, searching, editing, creating, removing, running tests, type-checking, git, GitHub, tool request, skill, fetching, delegating, reporting, running, writing, checking, publishing); file or command |
+| `log.agent.stepEnded` | that span ends | Worked or failed (`error.type`), first error line |
+| `log.agent.returned` | the agent span ends | What came out (change opened, round pushed, verdict, escalation, plan, done), attempt, `gen_ai.response.model` |
+| `log.agent.failed` | the agent span ends with `error.type` | Timeout, crash, refused, wrote outside its place, usage limit with reset time |
+| `log.agent.confidenceStated` | event `vinaya.agent.confidence_stated` | Confidence 0–100 or not given, its reason, after an extra turn |
+| `log.usage.recorded` | on the agent span | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens`; cost when known, exact or estimated; or why unknown. The one place for tokens. With tokens and no cost, `vinaya.usage.cost_unknown_reason` says why the cost is unknown; a cost never rides with it, and the reason for unknown usage (`vinaya.usage.unknown_reason`) still drops every figure |
+| `log.review.verdicts` | event `vinaya.review.verdicts` | Each seat's verdict, blocking count, each finding (identity, severity, place, blocking or not) |
+| `log.review.findingsCompared` | event `vinaya.review.findings_compared` | Findings open, resolved, new, recurring |
+| `log.checks.ran` | span `vinaya.checks {where}` | Where (hook, local, push, CI); ran, passed, failed, skipped, which failed |
+| `log.checks.notPassed` | event `vinaya.checks.not_passed` | One check, its version, its result, the reason |
+| `log.checks.read` | event `vinaya.checks.read` | Round, checks green or not |
+| `log.checks.local` | span `vinaya.checks local` | Passed or not |
+| `log.checks.ci` | span `vinaya.checks ci` | Green, red, pending or skipped; failing checks; wait time |
+| `log.checks.rerun` | span `vinaya.checks rerun` | Failed tests run again: failed, affected, total |
+| `log.change.saved` | event `vinaya.change.saved` | Branch, commit |
+| `log.change.pushed` | event `vinaya.change.pushed` | Passed or refused, tests picked, failed, time |
+| `log.change.opened` | event `vinaya.change.opened` | The change, its commit |
+| `log.change.conflicted` | event `vinaya.change.conflicted` | Sent back after a conflict, which re-entry |
+| `log.change.recovered` | event `vinaya.change.recovered` | Unsaved work picked up |
+| `log.change.merged` | event `vinaya.change.merged` | When, by whom; linked to the run's trace |
+| `log.change.closed` | event `vinaya.change.closed` | Closed without merging: when, by whom; linked to the run's trace |
+| `log.change.reverted` | event `vinaya.change.reverted` | When, why |
+| `log.change.incident` | event `vinaya.change.incident` | Severity, link |
+| `log.person.asked` | span `vinaya.person {kind}` starts | Kind (authority, strategy, product), why, the decision asked for; how to answer, when the loop records it (short text, for example the command to run) |
+| `log.person.answered` | that span ends | The answer, who gave it |
+| `log.forge.validated` | event `vinaya.forge.validated` | A forge write checked before it is made |
+| `log.forge.refused` | event `vinaya.forge.refused` | A forge write refused, and why |
+| `log.forge.written` | event `vinaya.forge.written` | A forge write made |
+| `log.action.verified` | event `vinaya.action.verified` | One outside action: success, failure, uncertain |
+| `log.command.completed` | event `vinaya.command.completed` | A command: ok, error, refused, timeout, cancelled, unavailable |
+| `log.custom.recorded` | event `<namespace>.<name>` | A declared event and its fields; the record is marked reported whatever the handle's provenance. A refused event writes no such record: it writes one `vinaya.command.completed` record, action `log.emit`, result `refused`, the refusal's reason as its error type, and the event's name as target only when it is shaped like a declared name |
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/agent.ts contains:[A.agentEffort]: options.effort, -->
+
+The handle also has `flush()`, `shutdown()` and `writeSpan()` (a span whose start and end times the caller already has), which record nothing of their own.
+
+An open run that has written nothing for two minutes writes `vinaya.run.alive` by itself, until `log.run.ended` or `shutdown`. The interval is:
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/run.ts contains:export const HEARTBEAT_MS = 2 * 60 * 1000 -->
+
+When another process already wrote the run's started record to the run's local copy, `log.run.started` writes no second start: the handle carries that run on, nesting under the same run span.
+
+## 3. The local copy
+
+Recording writes under `<base folder>/<owner>-<repo>`, with `unresolved` for the repository segment when no safe name is known. The base folder is `logs.folder` when set to an absolute path outside the repository, and `<runtimeDir>/logs` otherwise.
+
+Each writer of a run has its own numbered segments, so two processes never write the same file. Each line is one OTLP JSON document, and a line once written is never changed. The names are `<run>~<writer>~<index>.traces.jsonl` and `<run>~<writer>~<index>.logs.jsonl`, the index padded to twelve digits:
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/local-copy/file-exporters.ts contains:const INDEX_WIDTH = 12 -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/local-copy/file-exporters.ts contains:~${writerId}~${'0'.repeat(INDEX_WIDTH)}.traces.jsonl -->
+
+A run id that is not safe as a file-name part is written as `unresolved`.
+
+A writer keeps at most one open file per signal: a run that alternates spans and events appends to the same traces file and the same logs file, and a signal moves to a new file only when its file would pass 8 MiB or after a failed write. Both signals share the writer's index counter, which advances only when a file is created, so a writer's files are numbered without a gap; record order is each record's sequence number, never file order. A copy written before this rule moved to the next index on every signal change too, and reads the same way.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/local-copy/file-exporters.ts contains:const active = new Map<Signal, Segment>() -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/local-copy/file-exporters.ts contains:const MAX_BYTES = 8 * 1024 * 1024 -->
+
+The local copy is cleaned after the keep window, `logs.keepDays` (§ 5). When a handle opens with recording on, it deletes from the repository's folder every traces and logs file last written longer ago than the window, together with that file's delivery state (§ 4); every newer file stays, the handle's own included. Age is the file's last write, never the run id or the name. It looks at nothing outside the folder and follows no symbolic link, runs at most once per process for one folder, and a failure goes to `onError` without stopping the handle. Sending never deletes.
+
+## 4. Sending
+
+`sendLocalCopy({ folder, repository, url, headers?, home? })` posts each line of the local copy to the collector's `/v1/traces` or `/v1/logs`, as OTLP/HTTP with a JSON body (`Content-Type: application/json`, as the OTLP specification requires for JSON). It applies redaction again to every string value in a line's parsed JSON before posting, regardless of line size. The `home` option defaults to the process's home directory. The local copy and the original line bytes used for receipts stay intact. A `2xx` response marks the line sent. A response below `400`, at `500` or above, or one of `401`, `403`, `404`, `408` and `429`, or a failed connection or timeout, leaves the line to be tried again by the next call and is reported in `failures`. Any other `4xx` response sets the line aside (below).
+
+Delivery state is kept in `.otlp-delivery` inside the repository's folder, with a receipt per line: a line sent once is not sent again, and a line set aside has a rejected receipt and is never posted by a later call. A segment missing from the middle of a writer's numbering is reported as lost. The report holds `sent`, `setAside` and `failures`.
+
+A send does no work for what an earlier send finished. One summary in `.otlp-delivery`, `finished-files.json`, lists each local-copy file staged to its end with the size it had then; a send reads it once, takes each file's size and last write from a stat that opens nothing, and neither reads nor marks again a file the summary lists at its size on disk now. A record whose `.sent` or rejected receipt is in the folder's listing is not opened again. The summary is replaced whole after each send's staging; when it is missing or unreadable, the send judges each file from its own size markers and writes the summary back, and the `.sent` receipts in the listing keep a delivered record from being posted again. A removed file the summary lists is not reported as lost.
+
+A send stages files newest first by last write and posts each record as soon as it is staged, then posts what earlier sends staged and left unsent; it never waits for the whole local copy to be staged. Up to eight requests are in flight at once, each still one record with its own receipt, so a refused record is set aside on its own and a resend is still stored once. A send stopped by its deadline or by the process ending keeps every receipt it wrote.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/sender/send.ts contains:export const FINISHED_FILES = 'finished-files.json' -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/sender/send.ts contains:export const REQUESTS_IN_FLIGHT = 8 -->
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/sender/send.ts contains:const state = join(directory, '.otlp-delivery') -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/sender/send.ts contains:const retryableClientStatuses = new Set([401, 403, 404, 408, 429]) -->
+
+A line is set aside, with a rejected receipt and an entry in `setAside` (not in `failures`), when it is not valid JSON, when its record fails the contract (a `vinaya.*` span, event or attribute name outside the catalogue; the entry names the first failing name), or when the collector answers with a `4xx` status that is not in the retried set above. Valid JSON with no `vinaya.*` names also goes through redaction before posting.
+
+The contract check the sender runs on a line — `reservedNamesOf` to collect a document's `vinaya.*` names and `checkReservedNames` to find the first one outside the catalogue — is exported from the package, together with `traceIdFor`, the run's trace id. The stored-record contract module re-exports all three, so a receiver that loads only the contract modules, such as the Log server's Worker, checks a received record exactly as the sender checked it and selects one run's records by the same trace id.
+
+The package declares two public entries. The root entry, `@attalabs/vinaya-log-sdk`, holds everything this document describes. The contract entry, `@attalabs/vinaya-log-sdk/contract`, holds the stored-event contract alone: what the custom-event, redaction, schema and store contract modules export, the store module's re-exported record check and trace id included, and nothing else. Every name it exports is also exported by the root entry. It loads no Node module a Worker runtime lacks: its one Node module is `node:crypto`, for the trace id, which a Worker has under `nodejs_compat`. Like the root entry, it names its source under the `source` and `bun` conditions and its built files under `types`, `import` and `default`; it also names its source under `workerd`, so a Worker's bundler reads it with no build of the package. The Log server's Worker reads it; the command line and the harness import the package by its root name only.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract-entry.ts contains:export * from './contract/store.js' -->
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/store.ts contains:export { checkReservedNames, type ReservedName, reservedNamesOf } from './check.js' -->
+
+## 5. Settings
+
+`connect()` reads `log.config.json` in `repoRoot` (the working directory by default) or, when that is absent, the `logs` and `runtimeDir` keys of `vinaya.config.json`; what the caller passes overrides both. The same reader is public as `resolveSettings`.
+
+- `runtimeDir` — absolute path of the runtime directory; default `<vinayaHome>/runtime/<owner>-<repo>`, `vinayaHome` being `~/.vinaya`.
+- `logs.folder` — the base folder of § 3.
+- `logs.keepDays` — whole days the local copy is kept after each file's last write; at least 1, default 90, any other value refused when the settings load, naming the key. A caller may pass `keepDays` to `connect()`, which replaces the file's value, as a passed destination replaces the file's `logs`.
+- `logs.otlp.url` and `logs.otlp.headers` — the collector, for the caller to give `sendLocalCopy`.
+- `logs.events` — the declared custom events and their fields.
+- `logs: false`, or `destination: false` — the handle records nothing and keeps every function.
+
+A passed destination still replaces a file's `logs: false`, so a caller that passes one reads the off switch itself. The Vinaya harness does: with `logs: false` it opens no handle and passes no destination, also for a process handed its runtime directory and for an unattended process, which is also turned off by the default branch's settings.
+
+## 6. Reading and narrating
+
+`createReader` over `createFolderSource` (the local copy) or `createOtlpSource` (any system that supplies OTLP JSON) returns the records in order. `pull()` reads incrementally, `readAll()` takes a snapshot, and `follow({ signal })` is an async iterator; a saved `position` resumes a read. A read from a run's start expects each writer's first record to be numbered 1, the number every SDK writer gives its first record, so a writer read from its start reports no gap; `firstSequence` names another first number. A writer whose records start at 0, as an earlier copy converted to the contract can, has its record 0 handed as early, so it is still read in full with no gap. A record that fails the contract is not handed out: it is reported in `gaps` as kind `contract` with its place, writer and first failing name.
+
+The folder source keeps, for each writer, a place in each signal's files, since both of a writer's open files can still grow: a follow that polls between a span written to one file and an event written to the other hands both, each once. A last line without its newline waits for the writer to finish it, and is reported as abandoned (kind `unreadable_line`) only once the same writer has a later file of the same signal. A position saved by the earlier source, one place per writer, is still read: as that place for both signals, so a follow resumed from it on a copy written in the earlier layout skips and repeats no record. The source saves its position in the new form.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/reader/folder-source.ts contains:if (place !== undefined) places.set(writer, { traces: place, logs: place }) -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/reader/folder-source.ts contains:segment.index !== lastOf.get(segment.signal) -->
+
+`narrate(record, seatNames, earlier)` returns one line, a kind and a sentence, for any record the SDK writes, and `null` for anything else. It never throws. `seatNames` maps a seat to the reading's name for it; a step's agent is read from the agent's started record among `earlier`. A value the wording does not know reads as its code. The signature is:
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/narration/narrate.ts contains:export function narrate( -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/narration/narrate.ts contains:seatNames?: SeatNames, -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/narration/narrate.ts contains:earlier: readonly unknown[] = [] -->
+
+## 7. The rules every handle keeps
+
+- **It never throws.** A failure goes to `onError`; a handle that could not open records nothing and still has every function. A refused custom event is recorded as a refusal record and also reaches `onError`; recording the refusal never throws.
+- **Provenance is the handle's, except for a team's own event.** Every record a handle writes carries the handle's provenance; a declared custom event is always reported.
+- **Absent is absent.** A field not given is not written, never an empty value or a default.
+- **No content is recorded.** Prompts, replies and file contents are not attributes; only names, counts, results and short reasons are.
+- **Free text is capped at 500 characters** after redaction; a longer value is cut so that it ends with `…`, which counts within the 500. A declared custom event's text field over the cap is refused.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/custom.ts contains:export const CUSTOM_TEXT_MAX_LENGTH = 500 -->
+
+- **Every record is checked again** against the contract before it is sent and when it is read (§ 4, § 6).
+- **Redaction runs before writing, sending and reading.** It replaces recognized secrets and shortens a whole home directory to `~` at the start of a string or after whitespace, a quote, `=`, `:` or `(`. It ignores trailing separators in the configured home and recognizes colon-separated path lists. With home `/home/al`, `file=/home/al/work` becomes `file=~/work` and `PATH=/home/al:/usr/bin` becomes `PATH=~:/usr/bin`. A path that only shares a prefix with the home directory stays intact: `/home/alice/work` and `/home/al-backup` are not changed. Inside quotes, whitespace belongs to the name, so `file="/home/al ice/work"` stays intact; an unquoted `/home/al ice` is shortened to `~ ice`, because whitespace ends a bare path.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/redact.ts contains:out = out.replace(new RegExp(bare + '|' + quoted, 'g'), '$1$2~') -->
+
+- **One version is shared with the CLI.** Records carry the version of this package's own manifest, as `vinaya.sdk.version` and as the instrumentation scope's version; the command-line package depends on this package at that same version.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/version.ts contains:export const SDK_VERSION: string = manifest.version -->
+
+- **Narration uses the reading's seat names** (§ 6).

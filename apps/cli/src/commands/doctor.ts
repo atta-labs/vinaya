@@ -11,34 +11,34 @@
 import { execFileSync } from 'node:child_process'
 import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
-import type { CheckSpec } from '../../../../harness/kernel/gates/checks/contract.js'
-import { installedCheckRegistry } from '../../../../harness/kernel/gates/checks/registry'
+import type { CheckSpec } from '@harness/kernel/gates/checks/contract.js'
+import { installedCheckRegistry } from '@harness/kernel/gates/checks/registry'
 import {
   bareKeyRejectedDiagnostic,
   overriddenReplacesCoreDiagnostic,
   resolveChecks
-} from '../../../../harness/kernel/gates/checks/resolver.js'
+} from '@harness/kernel/gates/checks/resolver.js'
 import {
   deriveBuiltinCrossCuttingDefaults,
   deriveWorkspacePackageDomains,
   LEGACY_PACKAGES_FILE,
   parsePnpmWorkspaceYaml
-} from '../../../../harness/processes/vinaya-strict/tools/task-contract/blast-radius-domains'
-import { parseRegistry } from '../../../../harness/processes/vinaya-strict/tools/task-contract/parse-registry'
+} from '@harness/workflow/tools/task-contract/blast-radius-domains'
+import { parseRegistry } from '@harness/workflow/tools/task-contract/parse-registry'
 import {
   classifyDocOwnersManifest,
   DOC_OWNERS_PATH,
   isUrlPointer,
   parseDocOwners,
   pointerToPath
-} from '../../../../harness/processes/vinaya-strict/tools/doc-owners'
-import { isCodeFile } from '../../../../harness/processes/vinaya-strict/tools/file-classify'
-import { globToRegex } from '../../../../harness/kernel/gates/glob-to-regex'
-import { hardenedMeteringDeps } from '../../../../harness/kernel/adapters/agents/claude-code/metering-io-guard'
+} from '@harness/workflow/tools/doc-owners'
+import { isCodeFile } from '@harness/workflow/tools/file-classify'
+import { globToRegex } from '@harness/kernel/gates/glob-to-regex'
+import { hardenedMeteringDeps } from '@harness/kernel/adapters/agents/claude-code/metering-io-guard'
 import {
   type MeteringCapability,
   resolveMeteringCapability
-} from '../../../../harness/kernel/adapters/agents/claude-code/claude-code-transcript'
+} from '@harness/kernel/adapters/agents/claude-code/claude-code-transcript'
 import {
   buildInitOps,
   CHECKS_FOLDER_PLACEHOLDER_PATH,
@@ -53,15 +53,12 @@ import {
   ROLES_FOLDER_PLACEHOLDER_PATH,
   starterConfig,
   TRACKED_HOOK_DIR
-} from '../../../../harness/processes/vinaya-strict/integration/artifacts.js'
-import { CLAUDE_COMMAND_PATH } from '../../../../harness/processes/vinaya-strict/integration/claude-command-emitter.js'
-import { CLAUDE_SETTINGS_PATH } from '../../../../harness/processes/vinaya-strict/integration/claude-stop-hook-emitter.js'
-import { GEMINI_COMMAND_PATH } from '../../../../harness/processes/vinaya-strict/integration/gemini-command-emitter.js'
-import {
-  type DoctrineSource,
-  resolveDoctrineRootInfo
-} from '../../../../harness/processes/vinaya-strict/tools/doctrine/resolve-doctrine.js'
-import { detectVendoredVinaya } from '../../../../harness/processes/vinaya-strict/tools/self-host.js'
+} from '@harness/workflow/integration/artifacts.js'
+import { CLAUDE_COMMAND_PATH } from '@harness/workflow/integration/claude-command-emitter.js'
+import { CLAUDE_SETTINGS_PATH } from '@harness/workflow/integration/claude-stop-hook-emitter.js'
+import { GEMINI_COMMAND_PATH } from '@harness/workflow/integration/gemini-command-emitter.js'
+import { type DoctrineSource, resolveDoctrineRootInfo } from '@harness/workflow/tools/doctrine/resolve-doctrine.js'
+import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'
 import {
   type BriefSection,
   GLOBAL_CONFIG_PATH,
@@ -79,8 +76,8 @@ import {
   type VinayaConfig,
   VinayaConfigSchema,
   lintEnvDeclarations
-} from '../../../../harness/processes/vinaya-strict/integration/config/compose.js'
-import { resolveRepo } from '../../../../harness/kernel/adapters/code-host/github/resolve-repo'
+} from '@harness/workflow/integration/config/compose.js'
+import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import {
   describeFolderFallback,
   type FolderFallbackRecord,
@@ -91,14 +88,15 @@ import {
   type ResolvedLogDestination,
   resolveLogDestinationFrom,
   withDeadline
-} from '../../../../harness/kernel/log/log-sink.js'
+} from '@harness/kernel/log/log-sink.js'
 import {
   localSchemaDigest,
   schemaDigestFromStats,
   schemaDigestMismatch
-} from '../../../../harness/kernel/log/client/log-schema-digest.js'
-import { statsUrlFrom } from '../../../../harness/kernel/log/client/log-sync-server-source.js'
-import { isUnattendedProcess, repoRootSync, runtimeDirForRepoAsync } from '../../../../harness/kernel/run-paths.js'
+} from '@harness/kernel/log/client/log-schema-digest.js'
+import { statsUrlFrom } from '@harness/kernel/log/client/log-sync-server-source.js'
+import { resolveOtlpAddress } from '@harness/kernel/log/otlp-address.js'
+import { isUnattendedProcess, repoRootSync, runtimeDirForRepoAsync } from '@harness/kernel/run-paths.js'
 import {
   branchProtectionConfigured,
   type BranchProtectionState,
@@ -110,22 +108,21 @@ import {
   readCoreHooksPath,
   type RepoInfo,
   resolveHookDir
-} from '../../../../harness/kernel/connectors/git/detect.js'
-import { localGateControl } from '../../../../harness/kernel/gates/local-gate-control.js'
-import { printJson } from '../../../../harness/kernel/effects/envelope.js'
-import { planGhPathFix } from '../../../../harness/kernel/adapters/code-host/github/gh-path.js'
-import { checksMissingEnvDeclaration, envDeclarationWarning } from '../../../../harness/kernel/gates/checks/env-lint.js'
-import { PROJECTS_REGISTRY_PATH } from '../../../../harness/processes/vinaya-strict/artifacts/registry-write.js'
-import { markerLines, renderBlock, resolveManagedBlockPath } from '../../../../harness/kernel/gates/ops.js'
+} from '@harness/kernel/connectors/git/detect.js'
+import { localGateControl } from '@harness/kernel/gates/local-gate-control.js'
+import { printJson } from '@harness/kernel/effects/envelope.js'
+import { planGhPathFix } from '@harness/kernel/adapters/code-host/github/gh-path.js'
+import { checksMissingEnvDeclaration, envDeclarationWarning } from '@harness/kernel/gates/checks/env-lint.js'
+import { PROJECTS_REGISTRY_PATH } from '@harness/workflow/artifacts/registry-write.js'
+import { markerLines, renderBlock, resolveManagedBlockPath } from '@harness/kernel/gates/ops.js'
 import { packageRoot } from '../lib/package-root.js'
-import { probeClaudeSandboxOnHost } from '../../../../harness/processes/vinaya-strict/loops/dev-review/dispatch/dispatch.js'
+import { probeClaudeSandboxOnHost } from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
+import { realConfinementPlatformDeps } from '@harness/kernel/isolation/worker-boundary.js'
 import {
   type ConfinementPlatformDeps,
-  LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV,
-  realConfinementPlatformDeps,
-  runRealSandboxProbe,
-  type SandboxProbeRunner
-} from '../../../../harness/kernel/isolation/worker-boundary.js'
+  LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV
+} from '@harness/kernel/isolation/confinement.js'
+import { runRealSandboxProbe, type SandboxProbeRunner } from '@harness/kernel/isolation/sandbox-probe.js'
 
 export type DoctorDeps = {
   detectRepo: () => Promise<RepoInfo | null>
@@ -149,6 +146,58 @@ export type DoctorDeps = {
   readLastLogFallback?: () => Promise<FolderFallbackRecord | null>
   /** The host facts and runner the dispatch's own sandbox probe uses. Omitted, no probe runs and no finding is reported: only `realDeps` reads the real host, so a test fixture never starts an agent. */
   agentSandboxProbe?: AgentSandboxProbeDeps
+  /** The OpenTelemetry address this host resolves, through the sender's own rule, and the variables its credential is read from — see `OtlpAddressTarget`. Omitted, no `[logs-otlp]` finding is reported: only `realDeps` reads the host's settings. */
+  resolveOtlpTarget?: () => Promise<OtlpAddressTarget>
+}
+
+/**
+ * What the `[logs-otlp]` finding reports: whether this host resolves an OpenTelemetry address, and the `${VAR}` names
+ * its `logs.otlp.headers` read the credential from. The resolved header values are never carried here, so no
+ * credential can reach the report.
+ */
+export type OtlpAddressTarget = {
+  address: { kind: 'address'; url: string } | { kind: 'none'; reason: string }
+  credentialVars: string[]
+}
+
+/**
+ * The pure half of the `[logs-otlp]` finding's resolution: the address through `resolveOtlpAddress`, the same rule
+ * every send of a local copy goes through, and the variables named by the `logs.otlp.headers` of the settings that
+ * rule reads — the default branch's when the process is unattended or on CI, the working tree's otherwise.
+ */
+export function otlpAddressTargetFrom(input: {
+  localConfig: VinayaConfig | null
+  trustAnchorConfig: VinayaConfig | null
+  unattended: boolean
+  env: NodeJS.ProcessEnv
+}): OtlpAddressTarget {
+  const decision = resolveOtlpAddress(input)
+  const anchored = input.unattended || Boolean(input.env.GITHUB_ACTIONS || input.env.CI)
+  const logs = (anchored ? input.trustAnchorConfig : input.localConfig)?.logs
+  const headers = logs ? logs.otlp?.headers : undefined
+  const names = new Set<string>()
+  for (const value of Object.values(headers ?? {})) {
+    for (const match of value.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g)) names.add(match[1] as string)
+  }
+  return {
+    address: decision.kind === 'address' ? { kind: 'address', url: decision.url } : decision,
+    credentialVars: [...names]
+  }
+}
+
+/** The I/O half: this host's settings, read the way the sender's own address decision reads them. */
+export async function resolveOtlpTargetForDoctor(): Promise<OtlpAddressTarget> {
+  const localConfig = loadConfig()
+  const unattended = isUnattendedProcess(process.env)
+  const anchored = unattended || Boolean(process.env.GITHUB_ACTIONS || process.env.CI)
+  const trustAnchorConfig = anchored
+    ? await withDeadline(
+        loadTrustAnchorConfigAsync(undefined, { quiet: true }),
+        LOG_DESTINATION_ANCHOR_DEADLINE_MS,
+        null
+      )
+    : null
+  return otlpAddressTargetFrom({ localConfig, trustAnchorConfig, unattended, env: process.env })
 }
 
 /** What the `agent-sandbox` finding reads from the host — each swapped by a test to prove the finding's outcomes without a Linux host or a real agent. */
@@ -358,6 +407,7 @@ export function realDeps(): DoctorDeps {
     readLastLogFallback: readLastLogFallbackReal,
     readLogServerDigest: readLogServerDigestReal,
     localSchemaDigest,
+    resolveOtlpTarget: resolveOtlpTargetForDoctor,
     agentSandboxProbe: {
       confinementPlatform: realConfinementPlatformDeps,
       claudeBinary: () => executableOnPath('claude'),
@@ -1512,6 +1562,60 @@ function logCredentialSourceFinding(credentialVars: readonly string[], env: Node
   )
 }
 
+/**
+ * The `[logs-otlp]` finding, beside `[logs]`: whether this host resolves an OpenTelemetry address for its run's
+ * records, and when it does, which environment variable the credential is read from and whether it is set. Only the
+ * variable's presence is inspected; its value is never read into the report. No address is `info` — the records stay
+ * in the local copy, which is a sanctioned outcome — and an address whose credential variable is unset is `warn`,
+ * because every send is then refused and retried until it is set. In a CI job (`GITHUB_ACTIONS` or `CI` set, the test
+ * the address rule applies) an unset credential is `info`: a job that holds no log secret is a sanctioned outcome.
+ */
+async function diagnoseOtlpAddress(deps: DoctorDeps): Promise<Finding[]> {
+  if (deps.resolveOtlpTarget === undefined) return []
+  const { address, credentialVars } = await deps.resolveOtlpTarget()
+  const missing = credentialVars.filter((name) => !process.env[name])
+  const named = credentialVars
+    .map((name) => (missing.includes(name) ? `${name}, which is not set` : `${name}, which is set`))
+    .join('; ')
+  const never = '(the value itself is never read into this report)'
+  if (address.kind === 'none') {
+    const none = `no OpenTelemetry address resolves on this host — ${address.reason}. This host's run records stay in its local copy.`
+    // An address refused only for its unset credential is fixed by setting that variable, so it is named and warned of.
+    // A CI job that holds no log secret — a fork's pull request, a release pull request a bot opens — is a sanctioned
+    // outcome, as the `[logs]` finding reports it: the same CI test the address rule applies makes it information.
+    if (missing.length > 0) {
+      if (process.env.GITHUB_ACTIONS || process.env.CI) {
+        return [
+          info(
+            'logs-otlp',
+            `${none} Its credential is read from ${named} ${never}; a CI job that holds no log credential keeps its records local.`
+          )
+        ]
+      }
+      return [
+        warn(
+          'logs-otlp',
+          `${none} Its credential is read from ${named} ${never}. Set ${missing.join(', ')} to the ingest credential to send them.`
+        )
+      ]
+    }
+    return [info('logs-otlp', none)]
+  }
+  const where = `this host's run records are sent to the OpenTelemetry address ${urlForDisplay(address.url)}`
+  if (credentialVars.length === 0) {
+    return [ok('logs-otlp', `${where}; its headers read no credential from the environment.`)]
+  }
+  if (missing.length > 0) {
+    return [
+      warn(
+        'logs-otlp',
+        `${where}; its credential is read from ${named} ${never}. Set ${missing.join(', ')} to the ingest credential — until then every send is refused and the records wait in the local copy.`
+      )
+    ]
+  }
+  return [ok('logs-otlp', `${where}; its credential is read from ${named} ${never}.`)]
+}
+
 async function diagnoseLogDestination(deps: DoctorDeps): Promise<Finding[]> {
   const { destination, credentialVars } = await deps.resolveLogDestination()
   const source = logCredentialSourceFinding(credentialVars, process.env)
@@ -1786,6 +1890,7 @@ export async function runDoctor(args: string[], deps: DoctorDeps): Promise<numbe
   findings.push(diagnoseCodeowners(repo.repoRoot))
   findings.push(...diagnoseTestCi(repo.repoRoot))
   findings.push(...(await diagnoseLogDestination(deps)))
+  findings.push(...(await diagnoseOtlpAddress(deps)))
   findings.push(...(await diagnoseLastLogFallback(deps)))
   findings.push(...(await diagnoseAgentSandbox(deps, repo.repoRoot)))
 
@@ -1804,7 +1909,7 @@ export async function doctorCommand(args: string[]): Promise<void> {
   process.exit(await runDoctor(args, realDeps()))
 }
 
-import type { SurfaceExemption } from '../../../../harness/processes/vinaya-strict/tools/pr-report/surface-exemption'
+import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
   doctor: { date: '2026-09-05', callsToday: 24, retiresVia: 'sharedCommandShell' }

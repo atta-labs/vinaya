@@ -13,36 +13,27 @@ import {
 } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { homedir, tmpdir } from 'node:os'
-import { chmodSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { chmodSync, utimesSync } from 'node:fs'
+import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { CREDENTIAL_HOME_ROUTES, credentialDenyRead } from '@harness/kernel/adapters/agents/claude-code/settings'
 import { addCodexWritableDirs } from '../../loops/dev-review/dispatch/dispatch'
-import { devToolsSocketRoot } from '../../../../kernel/tools/dev-tools-registration'
+import { devToolsSocketRoot } from '@harness/kernel/tools/dev-tools-registration'
 import {
-  buildWorkerEnv,
   CLAUDE_CONTAINER_TOKEN_ENV,
-  containerBoundaryRefusal,
   containerClaudeLogin,
-  type ContainerBoundaryProbe,
   resolveCodexAccessToken,
   resolveOAuthConfigSourceDir,
   stageCodexPolicyHome,
+  refreshStagedCodexLogin,
   CODEX_POLICY_RULES_FILE,
-  SUBSCRIPTION_LOGIN_AGENTS,
-  stageOAuthCredential,
-  WORKER_ENV_ALLOWLIST_KEYS,
-  readRealClaudeKeychainCredential,
   buildClaudeSandboxSettings,
   resolveClaudeConfinement,
-  checkLinuxSandboxTools,
   CLAUDE_SANDBOX_ALLOWED_DOMAINS,
   CLAUDE_SANDBOX_EXCLUDED_COMMANDS,
   claudeRunsCommandUnsandboxed,
   DOCUMENTATION_HOSTS,
   LINUX_CLAUDE_SANDBOX_TOOLS,
-  resolveGitFirstPath,
-  resolveGitCommonDir,
-  resolveGitDir,
   agentOwnConfigDirs,
   agentOwnConfigSubpaths,
   resolveOpenedAgentConfigPaths,
@@ -50,19 +41,27 @@ import {
   CLAUDE_OWN_CONFIG_SUBPATHS,
   CODEX_OWN_CONFIG_SUBPATHS,
   buildCodexSandboxConfigToml,
-  resolveBunInstallCacheDir,
   resolveCodexConfinement,
-  checkLinuxCodexSandboxTools,
   LINUX_CODEX_SANDBOX_TOOLS,
   snapshotProtectedPaths,
   changedProtectedPaths,
   createWorkerBoundary,
   RECOGNIZED_CREDENTIAL_PATTERNS,
   findCredentialPatterns,
-  type LinuxSandboxToolDeps,
-  type ConfinementRequest,
   type ProtectedPathEntry
-} from '../../../../kernel/isolation/worker-boundary'
+} from '@harness/kernel/isolation/worker-boundary'
+import {
+  buildWorkerEnv,
+  containerBoundaryRefusal,
+  type ContainerBoundaryProbe,
+  WORKER_ENV_ALLOWLIST_KEYS,
+  checkLinuxSandboxTools,
+  resolveGitFirstPath,
+  resolveBunInstallCacheDir,
+  type LinuxSandboxToolDeps,
+  type ConfinementRequest
+} from '@harness/kernel/isolation/confinement'
+import { resolveGitCommonDir, resolveGitDir } from '@harness/kernel/connectors/git/git-dirs'
 import { readlinkSync, lstatSync } from 'node:fs'
 import { vinayaWorkerBoundaryPolicies } from '../policies/vinaya-policies'
 
@@ -159,12 +158,6 @@ describe('buildWorkerEnv — O2 allowlist, never a spread', () => {
     for (const key of WORKER_ENV_ALLOWLIST_KEYS) {
       expect(/API_KEY|TOKEN|SECRET|PASSWORD/i.test(key), `${key} is credential-shaped`).toBe(false)
     }
-  })
-})
-
-describe('SUBSCRIPTION_LOGIN_AGENTS — no agent authenticates with an API key', () => {
-  it('names exactly the agents whose subscription login this module can stage', () => {
-    expect([...SUBSCRIPTION_LOGIN_AGENTS]).toEqual(['claude', 'codex'])
   })
 })
 
@@ -299,129 +292,6 @@ describe('resolveOAuthConfigSourceDir — O1 (Issue #640)', () => {
   })
 })
 
-describe('stageOAuthCredential — O1 (Issue #640)', () => {
-  it('returns null, and writes nothing, when no credential file exists at the source', () => {
-    const scratchTmpDir = tempDir('vinaya-wb-oauth-stage-none-')
-    const result = stageOAuthCredential({}, '/home/dev', scratchTmpDir, {
-      readOAuthCredentialFile: () => null,
-      readClaudeKeychainCredential: () => null
-    })
-    expect(result).toBeNull()
-    expect(existsSync(join(scratchTmpDir, 'claude-config'))).toBe(false)
-  })
-
-  it('stages a scoped COPY of the credential contents into scratchTmpDir, never the real source path', () => {
-    const scratchTmpDir = tempDir('vinaya-wb-oauth-stage-copy-')
-    const fixtureContents = JSON.stringify({ accessToken: 'fixture-not-a-real-oauth-token' })
-    let requestedPath: string | null = null
-    const result = stageOAuthCredential({}, '/home/dev', scratchTmpDir, {
-      readOAuthCredentialFile: (path) => {
-        requestedPath = path
-        return fixtureContents
-      }
-    })
-    expect(requestedPath).toBe(join('/home/dev', '.claude', '.credentials.json'))
-    expect(result).not.toBeNull()
-    const stagedPath = join(result!.configDir, '.credentials.json')
-    expect(stagedPath.startsWith(scratchTmpDir)).toBe(true)
-    // A copy, never the real credential: not the source file, and nothing under the source's own config folder.
-    expect(stagedPath).not.toBe(join('/home/dev', '.claude', '.credentials.json'))
-    expect(stagedPath.startsWith(`${join('/home/dev', '.claude')}/`)).toBe(false)
-    expect(readFileSync(stagedPath, 'utf8')).toBe(fixtureContents)
-  })
-
-  it('stages the copy in scratch even when the temporary folder sits inside the real home', () => {
-    // Some hosts keep their temporary folder under the home folder (a TMPDIR of ~/tmp).
-    const realHome = tempDir('vinaya-wb-oauth-home-')
-    const scratchTmpDir = join(realHome, 'tmp', 'scratch')
-    mkdirSync(scratchTmpDir, { recursive: true })
-    const fixtureContents = JSON.stringify({ accessToken: 'fixture-not-a-real-oauth-token' })
-    const source = join(realHome, '.claude', '.credentials.json')
-    const result = stageOAuthCredential({}, realHome, scratchTmpDir, {
-      readOAuthCredentialFile: (path) => (path === source ? fixtureContents : null)
-    })
-    expect(result).not.toBeNull()
-    const stagedPath = join(result!.configDir, '.credentials.json')
-    expect(stagedPath.startsWith(`${scratchTmpDir}/`)).toBe(true)
-    expect(stagedPath).not.toBe(source)
-    expect(stagedPath.startsWith(`${join(realHome, '.claude')}/`)).toBe(false)
-    expect(readFileSync(stagedPath, 'utf8')).toBe(fixtureContents)
-  })
-
-  it('reads from CLAUDE_CONFIG_DIR when the source env sets one, rather than the <realHome>/.claude default', () => {
-    const scratchTmpDir = tempDir('vinaya-wb-oauth-stage-override-')
-    let requestedPath: string | null = null
-    stageOAuthCredential({ CLAUDE_CONFIG_DIR: '/custom/config' }, '/home/dev', scratchTmpDir, {
-      readOAuthCredentialFile: (path) => {
-        requestedPath = path
-        return '{}'
-      }
-    })
-    expect(requestedPath).toBe(join('/custom/config', '.credentials.json'))
-  })
-
-  it('O1: stages the Keychain login as .credentials.json at mode 0600 when the config dir has no file', () => {
-    const scratchTmpDir = tempDir('vinaya-wb-oauth-stage-keychain-')
-    const login = { accessToken: 'fixture-not-a-real-access-token', refreshToken: 'fixture-not-a-real-refresh-token' }
-    const payload = JSON.stringify({ claudeAiOauth: login, mcpOAuth: { server: { accessToken: 'mcp-fixture' } } })
-    const result = stageOAuthCredential({}, '/home/dev', scratchTmpDir, {
-      readOAuthCredentialFile: () => null,
-      readClaudeKeychainCredential: () => payload
-    })
-    expect(result).not.toBeNull()
-    const stagedPath = join(result!.configDir, '.credentials.json')
-    expect(stagedPath.startsWith(scratchTmpDir)).toBe(true)
-    // Only the subscription login, never the unrelated MCP tokens the same Keychain item carries.
-    expect(JSON.parse(readFileSync(stagedPath, 'utf8'))).toEqual({ claudeAiOauth: login })
-    expect(lstatSync(stagedPath).mode & 0o777).toBe(0o600)
-  })
-
-  it('O1: a credentials file in the config dir wins over the Keychain, and the Keychain is not needed', () => {
-    const scratchTmpDir = tempDir('vinaya-wb-oauth-stage-file-wins-')
-    const fileContents = JSON.stringify({ claudeAiOauth: { accessToken: 'from-the-file' } })
-    const result = stageOAuthCredential({}, '/home/dev', scratchTmpDir, {
-      readOAuthCredentialFile: () => fileContents,
-      readClaudeKeychainCredential: () => JSON.stringify({ claudeAiOauth: { accessToken: 'from-the-keychain' } })
-    })
-    expect(readFileSync(join(result!.configDir, '.credentials.json'), 'utf8')).toBe(fileContents)
-  })
-
-  it('O1: a Keychain payload that is not JSON, or has no claudeAiOauth login, stages nothing', () => {
-    for (const payload of [
-      'not json at all',
-      JSON.stringify({ mcpOAuth: {} }),
-      JSON.stringify({ claudeAiOauth: 'x' })
-    ]) {
-      const scratchTmpDir = tempDir('vinaya-wb-oauth-stage-badkeychain-')
-      const result = stageOAuthCredential({}, '/home/dev', scratchTmpDir, {
-        readOAuthCredentialFile: () => null,
-        readClaudeKeychainCredential: () => payload
-      })
-      expect(result, payload).toBeNull()
-      expect(existsSync(join(scratchTmpDir, 'claude-config'))).toBe(false)
-    }
-  })
-
-  it('O1: the real Keychain read never throws, and is null off macOS', () => {
-    const value = readRealClaudeKeychainCredential()
-    if (process.platform !== 'darwin') expect(value).toBeNull()
-    else expect(value === null || typeof value === 'string').toBe(true)
-  })
-
-  it('falls back to a real file read when no readOAuthCredentialFile dep is given', () => {
-    const scratchTmpDir = tempDir('vinaya-wb-oauth-stage-realread-')
-    const result = stageOAuthCredential(
-      { CLAUDE_CONFIG_DIR: '/definitely/does/not/exist' },
-      '/home/dev',
-      scratchTmpDir,
-      {
-        readClaudeKeychainCredential: () => null
-      }
-    )
-    expect(result).toBeNull()
-  })
-})
-
 describe('agentOwnConfigSubpaths / agentConfigProtectedSubpaths (O3)', () => {
   it("names exactly .claude and .mcp.json for 'claude', and .codex and .agents for 'codex'", () => {
     expect(agentOwnConfigSubpaths('claude')).toEqual([...CLAUDE_OWN_CONFIG_SUBPATHS])
@@ -520,6 +390,9 @@ describe('resolveBunInstallCacheDir — round 4 Principal ruling: the bun instal
 
 describe('stageCodexPolicyHome — Issue #884 round 2 (F1): the floor rides a non-boundary Codex dispatch too', () => {
   const RULES = 'prefix_rule(pattern = ["sudo"], decision = "forbidden", justification = "x")\n'
+  // An environment with no CODEX_HOME, so the login is read from `.codex`
+  // under the fixture home whatever the test process's own environment holds.
+  const NO_CODEX_HOME = {}
 
   function operatorHome(prefix: string, opts: { auth?: boolean; extraRule?: boolean } = {}): string {
     const realHome = tempDir(prefix)
@@ -540,7 +413,7 @@ describe('stageCodexPolicyHome — Issue #884 round 2 (F1): the floor rides a no
     const realHome = operatorHome('vinaya-codex-policy-op-', { extraRule: true })
     const targetDir = join(tempDir('vinaya-codex-policy-target-'), 'codex-home')
 
-    const result = stageCodexPolicyHome({ targetDir, realHome, execpolicyRules: RULES })
+    const result = stageCodexPolicyHome({ targetDir, realHome, env: NO_CODEX_HOME, execpolicyRules: RULES })
     expect(result).not.toBeNull()
     expect(result?.codexHome).toBe(targetDir)
 
@@ -562,15 +435,15 @@ describe('stageCodexPolicyHome — Issue #884 round 2 (F1): the floor rides a no
   it('returns null when the operator has no auth.json to re-home from (keychain-only login), never overriding CODEX_HOME', () => {
     const realHome = operatorHome('vinaya-codex-policy-noauth-', { auth: false })
     const targetDir = join(tempDir('vinaya-codex-policy-noauth-target-'), 'codex-home')
-    expect(stageCodexPolicyHome({ targetDir, realHome, execpolicyRules: RULES })).toBeNull()
+    expect(stageCodexPolicyHome({ targetDir, realHome, env: NO_CODEX_HOME, execpolicyRules: RULES })).toBeNull()
   })
 
   it('is idempotent across a resumed turn that reuses the same run-scoped path', () => {
     const realHome = operatorHome('vinaya-codex-policy-resume-')
     const targetDir = join(tempDir('vinaya-codex-policy-resume-target-'), 'codex-home')
-    expect(stageCodexPolicyHome({ targetDir, realHome, execpolicyRules: RULES })).not.toBeNull()
+    expect(stageCodexPolicyHome({ targetDir, realHome, env: NO_CODEX_HOME, execpolicyRules: RULES })).not.toBeNull()
     // A second call (a resumed turn) must not throw on the already-symlinked entries.
-    const second = stageCodexPolicyHome({ targetDir, realHome, execpolicyRules: RULES })
+    const second = stageCodexPolicyHome({ targetDir, realHome, env: NO_CODEX_HOME, execpolicyRules: RULES })
     expect(second).not.toBeNull()
     expect(readFileSync(join(targetDir, 'rules', CODEX_POLICY_RULES_FILE), 'utf8')).toBe(RULES)
   })
@@ -585,6 +458,7 @@ describe('stageCodexPolicyHome — Issue #884 round 2 (F1): the floor rides a no
       const result = stageCodexPolicyHome({
         targetDir,
         realHome,
+        env: NO_CODEX_HOME,
         execpolicyRules: RULES,
         sandboxConfigToml: SANDBOX_TOML
       })
@@ -602,6 +476,7 @@ describe('stageCodexPolicyHome — Issue #884 round 2 (F1): the floor rides a no
       const result = stageCodexPolicyHome({
         targetDir,
         realHome,
+        env: NO_CODEX_HOME,
         execpolicyRules: RULES,
         sandboxConfigToml: SANDBOX_TOML
       })
@@ -619,7 +494,13 @@ describe('stageCodexPolicyHome — Issue #884 round 2 (F1): the floor rides a no
       mkdirSync(join(realHome, '.codex', 'sessions'), { recursive: true })
       const targetDir = join(tempDir('vinaya-codex-sandbox-target-other-'), 'codex-home')
 
-      stageCodexPolicyHome({ targetDir, realHome, execpolicyRules: RULES, sandboxConfigToml: SANDBOX_TOML })
+      stageCodexPolicyHome({
+        targetDir,
+        realHome,
+        env: NO_CODEX_HOME,
+        execpolicyRules: RULES,
+        sandboxConfigToml: SANDBOX_TOML
+      })
       expect(existsSync(join(targetDir, 'plugins'))).toBe(false)
       expect(existsSync(join(targetDir, 'sessions'))).toBe(false)
       // `rules/` still exists as a real directory, carrying the operator's
@@ -635,10 +516,177 @@ describe('stageCodexPolicyHome — Issue #884 round 2 (F1): the floor rides a no
       const realHome = operatorHome('vinaya-codex-sandbox-omitted-')
       const targetDir = join(tempDir('vinaya-codex-sandbox-omitted-target-'), 'codex-home')
 
-      const result = stageCodexPolicyHome({ targetDir, realHome, execpolicyRules: RULES })
+      const result = stageCodexPolicyHome({ targetDir, realHome, env: NO_CODEX_HOME, execpolicyRules: RULES })
       expect(result).not.toBeNull()
       expect(lstatSync(join(targetDir, 'auth.json')).isSymbolicLink()).toBe(true)
       expect(lstatSync(join(targetDir, 'config.toml')).isSymbolicLink()).toBe(true)
+    })
+  })
+})
+
+describe('the operator Codex login is read from the directory CODEX_HOME names, else .codex under the home', () => {
+  const RULES = 'prefix_rule(pattern = ["sudo"], decision = "forbidden", justification = "x")\n'
+  const SANDBOX_TOML = 'sandbox_mode = "workspace-write"\n'
+
+  // A home whose `.codex` holds a login, and a separate Codex directory that
+  // CODEX_HOME can name. Neither is the test process's own login.
+  function fixture(opts: { codexHomeAuth?: boolean } = {}) {
+    const realHome = tempDir('vinaya-codex-home-resolve-')
+    mkdirSync(join(realHome, '.codex', 'rules'), { recursive: true })
+    writeFileSync(join(realHome, '.codex', 'auth.json'), '{"tokens":{"access_token":"home-token"}}')
+    writeFileSync(join(realHome, '.codex', 'home-only.json'), '{}')
+    writeFileSync(
+      join(realHome, '.codex', 'rules', 'home.rules'),
+      'prefix_rule(pattern = ["a"], decision = "prompt")\n'
+    )
+    const codexHome = tempDir('vinaya-codex-home-resolve-env-')
+    mkdirSync(join(codexHome, 'rules'), { recursive: true })
+    if (opts.codexHomeAuth !== false) {
+      writeFileSync(join(codexHome, 'auth.json'), '{"tokens":{"access_token":"env-token"}}')
+    }
+    writeFileSync(join(codexHome, 'env-only.json'), '{}')
+    writeFileSync(join(codexHome, 'rules', 'env.rules'), 'prefix_rule(pattern = ["b"], decision = "prompt")\n')
+    const targetDir = join(tempDir('vinaya-codex-home-resolve-target-'), 'codex-home')
+    return { realHome, codexHome, targetDir }
+  }
+
+  function setMtime(path: string, seconds: number): void {
+    utimesSync(path, seconds, seconds)
+  }
+
+  describe('staging', () => {
+    it('with CODEX_HOME set, copies the login from that directory', () => {
+      const { realHome, codexHome, targetDir } = fixture()
+      const staged = stageCodexPolicyHome({
+        targetDir,
+        realHome,
+        execpolicyRules: RULES,
+        sandboxConfigToml: SANDBOX_TOML,
+        env: { CODEX_HOME: codexHome }
+      })
+      expect(staged).not.toBeNull()
+      expect(lstatSync(join(targetDir, 'auth.json')).isSymbolicLink()).toBe(false)
+      expect(readFileSync(join(targetDir, 'auth.json'), 'utf8')).toContain('env-token')
+      expect(lstatSync(join(targetDir, 'rules', 'env.rules')).isSymbolicLink()).toBe(true)
+      expect(existsSync(join(targetDir, 'rules', 'home.rules'))).toBe(false)
+    })
+
+    it("with CODEX_HOME set, links the operator's own entries from that directory", () => {
+      const { realHome, codexHome, targetDir } = fixture()
+      const staged = stageCodexPolicyHome({
+        targetDir,
+        realHome,
+        execpolicyRules: RULES,
+        env: { CODEX_HOME: codexHome }
+      })
+      expect(staged).not.toBeNull()
+      expect(readlinkSync(join(targetDir, 'auth.json'))).toBe(join(codexHome, 'auth.json'))
+      expect(readlinkSync(join(targetDir, 'env-only.json'))).toBe(join(codexHome, 'env-only.json'))
+      expect(existsSync(join(targetDir, 'home-only.json'))).toBe(false)
+      expect(readlinkSync(join(targetDir, 'rules', 'env.rules'))).toBe(join(codexHome, 'rules', 'env.rules'))
+      expect(existsSync(join(targetDir, 'rules', 'home.rules'))).toBe(false)
+    })
+
+    it('with CODEX_HOME unset, takes the login and entries from .codex under the home directory', () => {
+      const { realHome, targetDir } = fixture()
+      const staged = stageCodexPolicyHome({ targetDir, realHome, execpolicyRules: RULES, env: {} })
+      expect(staged).not.toBeNull()
+      expect(readlinkSync(join(targetDir, 'auth.json'))).toBe(join(realHome, '.codex', 'auth.json'))
+      expect(readlinkSync(join(targetDir, 'home-only.json'))).toBe(join(realHome, '.codex', 'home-only.json'))
+      expect(existsSync(join(targetDir, 'env-only.json'))).toBe(false)
+    })
+
+    it("with no environment passed, never reads the process environment's CODEX_HOME: a made-up home stages its own login", () => {
+      const { realHome, codexHome, targetDir } = fixture()
+      const saved = process.env.CODEX_HOME
+      process.env.CODEX_HOME = codexHome
+      try {
+        const staged = stageCodexPolicyHome({
+          targetDir,
+          realHome,
+          execpolicyRules: RULES,
+          sandboxConfigToml: SANDBOX_TOML
+        })
+        expect(staged).not.toBeNull()
+        expect(readFileSync(join(targetDir, 'auth.json'), 'utf8')).toContain('home-token')
+      } finally {
+        if (saved === undefined) delete process.env.CODEX_HOME
+        else process.env.CODEX_HOME = saved
+      }
+    })
+
+    it('with CODEX_HOME naming a directory without a login, returns null and never reads the home directory login', () => {
+      const { realHome, codexHome, targetDir } = fixture({ codexHomeAuth: false })
+      expect(
+        stageCodexPolicyHome({ targetDir, realHome, execpolicyRules: RULES, env: { CODEX_HOME: codexHome } })
+      ).toBeNull()
+      expect(
+        stageCodexPolicyHome({
+          targetDir,
+          realHome,
+          execpolicyRules: RULES,
+          sandboxConfigToml: SANDBOX_TOML,
+          env: { CODEX_HOME: codexHome }
+        })
+      ).toBeNull()
+      expect(existsSync(join(targetDir, 'auth.json'))).toBe(false)
+    })
+  })
+
+  describe('refreshing', () => {
+    function staged(): { realHome: string; codexHome: string; stagedHome: string } {
+      const { realHome, codexHome, targetDir } = fixture()
+      mkdirSync(targetDir, { recursive: true })
+      writeFileSync(join(targetDir, 'auth.json'), '{"tokens":{"access_token":"stale-token"}}')
+      setMtime(join(targetDir, 'auth.json'), 1_000)
+      return { realHome, codexHome, stagedHome: targetDir }
+    }
+
+    it('with CODEX_HOME set, compares and copies the login in that directory', () => {
+      const { realHome, codexHome, stagedHome } = staged()
+      setMtime(join(codexHome, 'auth.json'), 2_000)
+      // The home directory's login is older: only CODEX_HOME's is compared.
+      setMtime(join(realHome, '.codex', 'auth.json'), 500)
+      expect(refreshStagedCodexLogin({ realHome, codexHome: stagedHome, env: { CODEX_HOME: codexHome } })).toBe(true)
+      expect(readFileSync(join(stagedHome, 'auth.json'), 'utf8')).toContain('env-token')
+    })
+
+    it('with CODEX_HOME set to a directory whose login is older, leaves the copy even when the home directory login is newer', () => {
+      const { realHome, codexHome, stagedHome } = staged()
+      setMtime(join(codexHome, 'auth.json'), 500)
+      setMtime(join(realHome, '.codex', 'auth.json'), 2_000)
+      expect(refreshStagedCodexLogin({ realHome, codexHome: stagedHome, env: { CODEX_HOME: codexHome } })).toBe(false)
+      expect(readFileSync(join(stagedHome, 'auth.json'), 'utf8')).toContain('stale-token')
+    })
+
+    it('with CODEX_HOME unset, compares and copies the login in .codex under the home directory', () => {
+      const { realHome, stagedHome } = staged()
+      setMtime(join(realHome, '.codex', 'auth.json'), 2_000)
+      expect(refreshStagedCodexLogin({ realHome, codexHome: stagedHome, env: {} })).toBe(true)
+      expect(readFileSync(join(stagedHome, 'auth.json'), 'utf8')).toContain('home-token')
+    })
+
+    it("with no environment passed, never reads the process environment's CODEX_HOME", () => {
+      const { realHome, codexHome, stagedHome } = staged()
+      setMtime(join(codexHome, 'auth.json'), 2_000)
+      setMtime(join(realHome, '.codex', 'auth.json'), 500)
+      const saved = process.env.CODEX_HOME
+      process.env.CODEX_HOME = codexHome
+      try {
+        expect(refreshStagedCodexLogin({ realHome, codexHome: stagedHome })).toBe(false)
+        expect(readFileSync(join(stagedHome, 'auth.json'), 'utf8')).toContain('stale-token')
+      } finally {
+        if (saved === undefined) delete process.env.CODEX_HOME
+        else process.env.CODEX_HOME = saved
+      }
+    })
+
+    it('with CODEX_HOME naming a directory without a login, returns false and never reads the home directory login', () => {
+      const { realHome, stagedHome } = staged()
+      const empty = tempDir('vinaya-codex-home-resolve-empty-')
+      setMtime(join(realHome, '.codex', 'auth.json'), 2_000)
+      expect(refreshStagedCodexLogin({ realHome, codexHome: stagedHome, env: { CODEX_HOME: empty } })).toBe(false)
+      expect(readFileSync(join(stagedHome, 'auth.json'), 'utf8')).toContain('stale-token')
     })
   })
 })
@@ -701,18 +749,50 @@ describe('buildClaudeSandboxSettings — O2 the generated sandbox block', () => 
     expect(Object.keys(settings.sandbox.filesystem).sort()).toEqual(['allowRead', 'allowWrite', 'denyRead'])
   })
 
-  it('O1: denies exactly the five named credential locations through sandbox.credentials.files in deny mode', () => {
+  it('O1/O3: denies every route of the one credential list under the real home through sandbox.credentials.files in deny mode', () => {
     const settings = buildClaudeSandboxSettings(request())
     const realHome = realpathSync(homedir())
     const paths = settings.sandbox.credentials.files.map((f) => f.path)
-    expect(paths).toEqual([
+    expect(paths).toEqual(CREDENTIAL_HOME_ROUTES.map((route) => join(realHome, route)))
+    for (const route of CREDENTIAL_HOME_ROUTES) expect(paths).toContain(join(realHome, route))
+    for (const f of settings.sandbox.credentials.files) expect(f.mode).toBe('deny')
+  })
+
+  it('O2: the loop dispatch and an Engine role deny the same credential routes under the same home', () => {
+    const settings = buildClaudeSandboxSettings(request())
+    const realHome = realpathSync(homedir())
+    const engineDenied = credentialDenyRead({ HOME: realHome })
+    expect(engineDenied).toEqual(CREDENTIAL_HOME_ROUTES.map((route) => join(realHome, route)))
+    expect(settings.sandbox.credentials.files.map((f) => f.path)).toEqual(engineDenied)
+  })
+
+  it('O1: still covers every location the loop dispatch denied before, the gh token file among them', () => {
+    const settings = buildClaudeSandboxSettings(request())
+    const realHome = realpathSync(homedir())
+    const denied = settings.sandbox.credentials.files.map((f) => f.path)
+    const covered = (path: string): boolean => denied.some((d) => path === d || path.startsWith(`${d}${sep}`))
+    for (const path of [
       join(realHome, '.ssh'),
       join(realHome, '.aws'),
       join(realHome, '.config', 'gh', 'hosts.yml'),
       join(realHome, '.codex', 'auth.json'),
       join(realHome, '.claude', '.credentials.json')
-    ])
-    for (const f of settings.sandbox.credentials.files) expect(f.mode).toBe('deny')
+    ]) {
+      expect(covered(path)).toBe(true)
+    }
+  })
+
+  it('O4: no denied route is, or contains, a directory the dispatch grants', () => {
+    const scratchDir = tempDir('vinaya-claude-settings-scratch-')
+    const settings = buildClaudeSandboxSettings(request({ scratchDir }))
+    const granted = settings.sandbox.filesystem.allowWrite
+    expect(granted).toContain(realpathSync(scratchDir))
+    for (const { path: denied } of settings.sandbox.credentials.files) {
+      for (const dir of granted) {
+        expect(dir).not.toBe(denied)
+        expect(dir.startsWith(`${denied}${sep}`)).toBe(false)
+      }
+    }
   })
 
   it('O1: keeps the home readable except named credentials and the driver-tool socket root', () => {
@@ -757,18 +837,18 @@ describe('checkLinuxSandboxTools — O5 detection (fakes, never a real install c
   }
 
   it('reports available when both bwrap and socat resolve', () => {
-    const result = checkLinuxSandboxTools(deps([...LINUX_CLAUDE_SANDBOX_TOOLS]))
+    const result = checkLinuxSandboxTools(LINUX_CLAUDE_SANDBOX_TOOLS, deps([...LINUX_CLAUDE_SANDBOX_TOOLS]))
     expect(result).toEqual({ available: true, missing: [] })
   })
 
   it('names bwrap as missing when only socat resolves', () => {
-    const result = checkLinuxSandboxTools(deps(['socat']))
+    const result = checkLinuxSandboxTools(LINUX_CLAUDE_SANDBOX_TOOLS, deps(['socat']))
     expect(result.available).toBe(false)
     expect(result.missing).toEqual(['bwrap'])
   })
 
   it('names both as missing when neither resolves', () => {
-    const result = checkLinuxSandboxTools(deps([]))
+    const result = checkLinuxSandboxTools(LINUX_CLAUDE_SANDBOX_TOOLS, deps([]))
     expect(result.available).toBe(false)
     expect(result.missing).toEqual(['bwrap', 'socat'])
   })
@@ -781,7 +861,7 @@ describe('checkLinuxSandboxTools — O5 detection (fakes, never a real install c
     // on one runner's image rather than to this module's own behavior. The
     // real behavior under test — detection without ever installing anything
     // (Principal ruling, 2026-10-02) — is already proven with fakes, above.
-    const result = checkLinuxSandboxTools()
+    const result = checkLinuxSandboxTools(LINUX_CLAUDE_SANDBOX_TOOLS)
     expect(result.available).toBe(result.missing.length === 0)
     for (const tool of result.missing) expect(LINUX_CLAUDE_SANDBOX_TOOLS).toContain(tool)
   })
@@ -828,7 +908,7 @@ describe('resolveClaudeConfinement — O1/O2/O5 the Claude half of the provider-
     if (!result.confined) {
       expect(result.warning).toContain('bwrap')
       expect(result.warning.toLowerCase()).not.toContain('install this for you')
-      // O5 (round 2 review, MAJOR): structural, for a caller logging the
+      // Structural, for a caller logging the
       // fact to the Vinaya Log rather than parsing `warning`'s own prose.
       expect(result.missingTools).toEqual(['bwrap'])
     }
@@ -1020,18 +1100,18 @@ describe('checkLinuxCodexSandboxTools — O4 detection (fakes, never a real inst
   }
 
   it('reports available when bwrap resolves', () => {
-    const result = checkLinuxCodexSandboxTools(deps([...LINUX_CODEX_SANDBOX_TOOLS]))
+    const result = checkLinuxSandboxTools(LINUX_CODEX_SANDBOX_TOOLS, deps([...LINUX_CODEX_SANDBOX_TOOLS]))
     expect(result).toEqual({ available: true, missing: [] })
   })
 
   it('names bwrap as missing when absent — never socat, which Codex own network proxy does not need', () => {
-    const result = checkLinuxCodexSandboxTools(deps([]))
+    const result = checkLinuxSandboxTools(LINUX_CODEX_SANDBOX_TOOLS, deps([]))
     expect(result.available).toBe(false)
     expect(result.missing).toEqual(['bwrap'])
   })
 
   it("socat presence alone does not satisfy this check — it is Claude's own egress-bridge tool, not Codex's", () => {
-    const result = checkLinuxCodexSandboxTools(deps(['socat']))
+    const result = checkLinuxSandboxTools(LINUX_CODEX_SANDBOX_TOOLS, deps(['socat']))
     expect(result.available).toBe(false)
     expect(result.missing).toEqual(['bwrap'])
   })
@@ -1110,16 +1190,15 @@ describe('resolveCodexConfinement — O1/O2/O4/O5 the Codex half of the provider
  * session's tool routes — not merely that the generated JSON says so. The
  * same "do not test the policy by reading the file only" posture
  * `harness/processes/vinaya-strict/integration/conformance/live-matrix/permission-policy-live-smoke.ts` already
- * established for the permission layer (round 2 of that task found a
+ * established for the permission layer (a live run there found a
  * path-scoped `permissions.allow` entry that never actually granted a real
  * `Write`/`Edit` call), applied here to the sandbox layer instead.
  *
- * Round 2 review, BLOCKER: the fixture this replaces hand-built a settings
- * file from `buildClaudeSandboxSettings` alone — omitting the role
- * `permissions.allow`/`deny` and the write-access/background-deny
- * `PreToolUse` hooks `writeDispatchSettings` also writes — and placed
- * `worktreeDir` in a bare OS temp dir OUTSIDE `homedir()`, which a
- * production worktree never is. Fixed by extracting the REAL file through
+ * A settings file hand-built from `buildClaudeSandboxSettings` alone would
+ * omit the role `permissions.allow`/`deny` and the write-access/background-deny
+ * `PreToolUse` hooks `writeDispatchSettings` also writes, and a `worktreeDir`
+ * in a bare OS temp dir OUTSIDE `homedir()` is a place a production worktree
+ * never is. So this fixture extracts the REAL file through
  * the REAL `vinaya dispatch developer --agent claude --unattended` CLI
  * command (the same extraction shape `permission-policy-live-smoke.ts`'s
  * own `extractRealDeveloperSettingsFile` already uses, for the identical
@@ -1393,7 +1472,7 @@ describe.skipIf(!process.env.VINAYA_LIVE_CLAUDE_SANDBOX_SMOKE)(
     })
 
     /**
-     * O3 (round 2 review, MAJOR): proves the EFFECTIVE result survives a
+     * Proves the EFFECTIVE result survives a
      * second, competing settings source — never only the one file this
      * dispatch wrote. A project-level `.claude/settings.json`, which Claude
      * Code discovers from `cwd` on its own (no extra flag needed), tries

@@ -22,10 +22,10 @@
  * carries it; none of them is ever estimated.
  */
 
-import { isPublishedSummaryComment } from '../../../tools/dev-review-policy/journal-reconstruction'
-import { parseSummaryConfidenceRows } from '../../../tools/dev-review-policy/render-summary'
-import type { PauseReason } from '../../../tools/dev-review-policy/types'
-import { FROZEN_BRIEF_MARKER, markerSpellings } from '../../../tools/legacy-markers'
+import { isPublishedSummaryComment } from '@harness/workflow/tools/dev-review-policy/journal-reconstruction'
+import { parseSummaryConfidenceRows } from '@harness/workflow/tools/dev-review-policy/render-summary'
+import type { PauseReason } from '@harness/workflow/tools/dev-review-policy/types'
+import { FROZEN_BRIEF_MARKER, markerSpellings } from '@harness/workflow/tools/legacy-markers'
 import { execFileSync } from 'node:child_process'
 import { readFileSync, readdirSync } from 'node:fs'
 import { hostname } from 'node:os'
@@ -34,23 +34,23 @@ import {
   type TaskConfidence,
   type TaskNextAction,
   type TaskPhaseHistory
-} from '../../../../../kernel/tools/catalog/task-tools'
+} from '@harness/kernel/tools/catalog/task-tools'
 import {
   defaultControlStoreDeps,
   readEffects,
   readLoopState
-} from '../../../../../kernel/connectors/checkpoint/control-store/index'
-import { isPrincipal } from '../../../tools/task-contract/waiver-label'
+} from '@harness/kernel/connectors/checkpoint/control-store/index'
+import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label'
 
-import { resolveNewestFrozenBrief } from '../../../tools/task-contract/brief-validation'
-import { taskPhaseLabel } from '../../../tools/task-phase-history'
-import { resolveTaskIssueRef } from '../../../tools/task-contract/forge/list-tasks'
-import { resolveTrustedPrincipals, type TaskRunner } from '../../../integration/config/compose.js'
+import { resolveNewestFrozenBrief } from '@harness/workflow/tools/task-contract/brief-validation'
+import { taskPhaseLabel } from '@harness/workflow/tools/task-phase-history'
+import { resolveTaskIssueRef } from '@harness/workflow/tools/task-contract/forge/list-tasks'
+import { resolveTrustedPrincipals, type TaskRunner } from '@harness/workflow/integration/config/compose.js'
 import { readEngineRun, readTaskRunner, type EngineRunReading } from './task-run-engine.js'
 import { findOpenPrForBranch, runtimeDir } from '../standalone/dev-review-loop.js'
-import { DRIVER_LOCK_FILENAME, runPath, tasksExecutionRoot } from '../../../../../kernel/run-paths.js'
-import { loopLogPathFor, loopsRoot, type LoopLogRepo } from '../../../../../kernel/log/client/loop-log.js'
-import { newestStage, OVER_TYPICAL_MARK, PAUSED_STAGE_ACTOR, STAGES } from '../../../tools/follow-view.js'
+import { DRIVER_LOCK_FILENAME, runPath, tasksExecutionRoot } from '@harness/kernel/run-paths.js'
+import { loopLogPathFor, loopsRoot, type LoopLogRepo } from '@harness/kernel/log/client/loop-log.js'
+import { newestStage, OVER_TYPICAL_MARK, PAUSED_STAGE_ACTOR, STAGES } from '@harness/workflow/tools/follow-view.js'
 import { confidenceFromRecords, readTurnResultRecords } from '../standalone/dev-review-loop/turn-result.js'
 import {
   phaseHistoryLookup,
@@ -365,6 +365,7 @@ type PauseState = {
   pausedAt: string
   agent?: string
   model?: string
+  effort?: string
 }
 
 /** This file's own narrow copy of the pause read (its header's split between forge-touching entry points and pure outbox reads), including the shared reader's non-positive-sentinel normalization — a record already on disk can carry `-1` for "no pull request", and a second reader that disagreed about that value is how the sentinel survived being fixed in one place. */
@@ -753,8 +754,8 @@ function claimPostdatesLock(claimStartedAt: string, lockStartedAt: string): bool
 }
 
 /** `vinaya dev-review-loop --resume <pr>` — the exact string `renderPauseComment`/`task run` already print, rendered fresh from the pr number rather than duplicated as a literal in each caller. */
-export function resumeCommandFor(prNumber: number, agent?: string, model?: string): string {
-  return `vinaya-dev-review-loop --resume ${prNumber}${agent ? ` --agent ${agent}` : ''}${model ? ` --model ${model}` : ''}`
+export function resumeCommandFor(prNumber: number, agent?: string, model?: string, effort?: string): string {
+  return `vinaya-dev-review-loop --resume ${prNumber}${agent ? ` --agent ${agent}` : ''}${model ? ` --model ${model}` : ''}${effort ? ` --effort ${effort}` : ''}`
 }
 
 // --- O2: last round's verdict lines ---------------------------------------
@@ -1884,6 +1885,8 @@ export function gatherSingleTaskStatus(tranche: string, id: string): SingleTaskS
   const verdictLines = lastRoundVerdictLines(root, ref.issue)
   const pause = readPauseState(root, ref.issue)
   const resumeCommand =
-    row.state.kind === 'paused' && row.pr ? resumeCommandFor(row.pr.number, pause?.agent, pause?.model) : null
+    row.state.kind === 'paused' && row.pr
+      ? resumeCommandFor(row.pr.number, pause?.agent, pause?.model, pause?.effort)
+      : null
   return { kind: 'ok', row, table: renderTaskStatusTable([row]), verdictLines, resumeCommand }
 }

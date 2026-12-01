@@ -1,15 +1,17 @@
-import { isEntryPoint } from '../../../../../kernel/gates/checks/entry-point.js'
+import { isEntryPoint } from '@harness/kernel/gates/checks/entry-point.js'
 import { execFileSync } from 'node:child_process'
 import { parsePremiseBlock } from '../../task-contract/premise-check'
-import { printJson } from '../../../../../kernel/effects/envelope'
+import { printJson } from '@harness/kernel/effects/envelope'
 import {
   type BodyResult,
   collectBodyCheckErrors,
   ForgeArgError,
   extractTitle,
+  ghWriteAction,
   locateBody,
   makeCheckError,
   parseIssueNumberFromRef,
+  recordForgeWritten,
   refuse,
   resolveSections,
   resolveShippableArgs,
@@ -17,7 +19,7 @@ import {
 } from '../../task-contract/forge/forge-write'
 import { checkBareDigits } from '../../body-bare-digits-logic'
 import { FROZEN_BRIEF_MARKER } from '../../legacy-markers'
-import type { CheckError } from '../../../../../kernel/gates/checks/contract'
+import type { CheckError } from '@harness/kernel/gates/checks/contract'
 
 const RETRY_CREATE = 'vinaya-pr create --validate-only …'
 const RETRY_EDIT = 'vinaya-pr edit <n> --validate-only …'
@@ -71,6 +73,7 @@ function runGhWrite(ghCmd: string[], ghArgs: string[], bodyResult: BodyResult | 
   try {
     const out = execFileSync('gh', [...ghCmd, ...finalArgs], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
     const url = out.trim()
+    recordForgeWritten({ action: ghWriteAction(ghCmd), target: url || 'unknown' })
     if (json) printJson({ validated: true, written: true, url })
     else if (url) process.stdout.write(`${url}\n`)
     return url
@@ -148,10 +151,9 @@ const LEGACY_BRIEF_MARKERS = [`<!-- ${FROZEN_BRIEF_MARKER.old}:start -->`, `<!--
 /**
  * Line-anchored, not a whole-body substring search: the real, structural
  * marker this retires always sat alone on its own line, immediately
- * preceding `## Reference — the dispatched brief`. A body that merely
- * *describes* the retired convention in prose — this very PR's own body
- * included, wrapped in backticks — must not trip the same refusal a real
- * leftover marker does (found live authoring this task's own PR body).
+ * preceding the body's brief Reference heading. A body that merely
+ * *describes* the retired convention in prose, wrapped in backticks, must
+ * not trip the same refusal a real leftover marker does.
  */
 function hasLegacyBriefMarkerLine(body: string, marker: string): boolean {
   const escaped = marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

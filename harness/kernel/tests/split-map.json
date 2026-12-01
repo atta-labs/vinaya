@@ -1,0 +1,7 @@
+{
+  "harness/kernel/isolation/worker-boundary.ts": [
+    "harness/kernel/isolation/confinement.ts",
+    "harness/kernel/isolation/sandbox-probe.ts",
+    "harness/kernel/connectors/git/git-dirs.ts"
+  ]
+}

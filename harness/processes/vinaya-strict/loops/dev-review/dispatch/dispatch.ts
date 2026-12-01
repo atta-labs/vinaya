@@ -52,8 +52,8 @@
  * nothing to report — never a bare `null` with no account of why.
  */
 
-import { parseIssueDocumentation, type IssueDocumentationSource } from '../../../../../kernel/issue-documentation.js'
-import { randomUUID, createHash } from 'node:crypto'
+import { parseIssueDocumentation, type IssueDocumentationSource } from '@harness/kernel/issue-documentation.js'
+import { randomUUID } from 'node:crypto'
 import {
   accessSync,
   constants as fsConstants,
@@ -74,16 +74,13 @@ import {
   type SweepDeps,
   sweepOwnedDirs,
   writeOwnerMarker
-} from '../../../../../kernel/conformance/unit/test-temp'
+} from '@harness/kernel/conformance/unit/test-temp'
 import { execFileSync, spawn } from 'node:child_process'
-import { resolveRepo } from '../../../../../kernel/adapters/code-host/github/resolve-repo'
+import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import { homedir, hostname as osHostname, tmpdir } from 'node:os'
-import { summarizeTranscript } from '../../../../../kernel/adapters/agents/claude-code/claude-code-transcript'
-import { redact } from '../../../../../kernel/log/redact'
-import {
-  DOCUMENTATION_READ_MIN_SIZE,
-  FETCH_DOCUMENTATION_TOOL
-} from '../../../../../kernel/tools/fetch-documentation.js'
+import { summarizeTranscript } from '@harness/kernel/adapters/agents/claude-code/claude-code-transcript'
+import { redact } from '@harness/kernel/log/redact'
+import { DOCUMENTATION_READ_MIN_SIZE, FETCH_DOCUMENTATION_TOOL } from '@harness/kernel/tools/fetch-documentation.js'
 import {
   countedSourceIds,
   readRequiredSourceManifest,
@@ -91,23 +88,22 @@ import {
   SOURCE_STORE_DIRNAME,
   sourceReceiptsPath,
   sourceStoreDir
-} from '../../../../../kernel/source-manifest.js'
-import type { TranscriptSummary } from '../../../../../kernel/adapters/agents/claude-code/transcript-summary'
-import type { Role, RoleAttemptOutcome } from '../../../../../kernel/log/schema'
-import { drainLogSpool } from '../../../../../kernel/log/log-sink.js'
-import { runRecorder } from '../../../../../kernel/log/run-recorder.js'
-import { createVinayaLogSink, resolveVinayaLogAppendPath } from '../../../integration/log/log-sink-factory.js'
+} from '@harness/kernel/source-manifest.js'
+import type { TranscriptSummary } from '@harness/kernel/adapters/agents/claude-code/transcript-summary'
+import type { Role, RoleAttemptOutcome } from '@harness/kernel/log/schema'
+import { drainLogSpool } from '@harness/kernel/log/log-sink.js'
+import type { LogHandle } from '@attalabs/vinaya-log-sdk'
+import { type AgentTurn, reviewInputVersions, runRecorder } from '@harness/kernel/log/run-recorder.js'
+import { createVinayaLogSink } from '@harness/workflow/integration/log/log-sink-factory.js'
 // The command line installs the process's sink factory through the dispatch module it already loads.
-export { installVinayaLogSinkFactory } from '../../../integration/log/log-sink-factory.js'
-import { appendRoleLine } from '../../../../../kernel/log/client/loop-log.js'
-import { createAgentStreamRenderer } from '../../../../../kernel/adapters/agents/agent-stream.js'
-import {
-  formatAgentDetails,
-  formatAgentLine,
-  type AgentLineMark
-} from '../../../../../kernel/adapters/agents/agent-line.js'
-import { developerTurnResultJsonSchema } from '../../../executing/developer/developer-turn-result.js'
-import { reviewResultJsonSchema, type ReviewerRole } from '../../../executing/code-reviewer/review-result.js'
+export { installVinayaLogSinkFactory } from '@harness/workflow/integration/log/log-sink-factory.js'
+import { narrateAgentRecord } from '@harness/kernel/log/client/agent-record-line.js'
+import { appendRoleLine } from '@harness/kernel/log/client/loop-log.js'
+import { registeredSeatNames } from '@harness/workflow/executing/seat-names.js'
+import { createAgentStreamRenderer } from '@harness/kernel/adapters/agents/agent-stream.js'
+import { formatAgentDetails, formatAgentLine, type AgentLineMark } from '@harness/kernel/adapters/agents/agent-line.js'
+import { developerTurnResultJsonSchema } from '@harness/workflow/executing/developer/developer-turn-result.js'
+import { reviewResultJsonSchema, type ReviewerRole } from '@harness/workflow/executing/code-reviewer/review-result.js'
 import {
   type DeliveredDocumentation,
   type DeveloperTurnOutput,
@@ -116,7 +112,7 @@ import {
   readClaudeTurnOutput,
   readCodexTurnOutput
 } from '../standalone/dev-review-loop/turn-result.js'
-import { loadConfig } from '../../../integration/config/compose.js'
+import { loadConfig } from '@harness/workflow/integration/config/compose.js'
 import {
   RUN_AREA_DIRNAMES,
   runPath,
@@ -126,7 +122,7 @@ import {
   type RunScope,
   scopeFromSegment,
   tasksExecutionRoot
-} from '../../../../../kernel/run-paths.js'
+} from '@harness/kernel/run-paths.js'
 import { basename, dirname, join } from 'node:path'
 import {
   CLAUDE_KEYCHAIN_SERVICE,
@@ -136,31 +132,34 @@ import {
   type OpenedAgentConfigEntry,
   resolveOpenedAgentConfigPaths,
   buildCodexHooksMarketplace,
+  containerClaudeLogin,
+  probeAgentSandbox,
+  REAL_WORKER_BOUNDARY_DEPS,
+  type SandboxProbePlan,
+  resolveClaudeConfinement,
+  resolveCodexConfinement,
+  reuseStagedCodexHome,
+  stageCodexPolicyHome,
+  type ClaudeSandboxSettings
+} from '@harness/kernel/isolation/worker-boundary.js'
+import {
   buildWorkerEnv,
   containerBoundaryRefusal,
-  containerClaudeLogin,
   type ContainerBoundaryProbe,
   LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV,
   REAL_CONTAINER_BOUNDARY_PROBE,
-  probeAgentSandbox,
-  REAL_WORKER_BOUNDARY_DEPS,
-  runRealSandboxProbe,
-  type SandboxProbePlan,
-  type SandboxProbeRunner,
   resolveBunInstallCacheDir,
-  resolveClaudeConfinement,
-  resolveCodexConfinement,
-  resolveGitCommonDir,
-  resolveGitDir,
-  reuseStagedCodexHome,
-  stageCodexPolicyHome,
-  type ClaudeSandboxSettings,
   type ConfinementPlatformDeps,
-  type ConfinementRequest,
+  type ConfinementRequest
+} from '@harness/kernel/isolation/confinement.js'
+import {
+  runRealSandboxProbe,
+  type SandboxProbeRunner,
   type SandboxProbeResult
-} from '../../../../../kernel/isolation/worker-boundary.js'
-import { agentControlsRefusal } from '../../../../../kernel/gates/enforcement-controls.js'
-import { repoRoot } from '../../../../../kernel/connectors/git/diff-evidence.js'
+} from '@harness/kernel/isolation/sandbox-probe.js'
+import { resolveGitCommonDir, resolveGitDir } from '@harness/kernel/connectors/git/git-dirs.js'
+import { agentControlsRefusal } from '@harness/kernel/gates/enforcement-controls.js'
+import { repoRoot } from '@harness/kernel/connectors/git/diff-evidence.js'
 import {
   type BridgeInvocation,
   CLAUDE_DEV_TOOLS_ENV,
@@ -168,7 +167,7 @@ import {
   codexDevToolsConfigToml,
   devToolsMcpConfigFileBody,
   watchClaudeDevToolsStart
-} from '../../../../../kernel/tools/dev-tools-registration.js'
+} from '@harness/kernel/tools/dev-tools-registration.js'
 
 /**
  * Terminal colour, applied only at the point a line is written to a real
@@ -266,6 +265,13 @@ export type DispatchOpts = {
    * might otherwise have resolved — this function never re-derives one.
    */
   model?: string
+  /**
+   * The reasoning effort to run at, passed through each vendor's own per-run
+   * argument: Claude Code's `--effort <level>`, Codex's
+   * `-c model_reasoning_effort="<level>"`. Omitted entirely when none is
+   * given: the vendor then runs at its own configured default.
+   */
+  effort?: DispatchEffort
   /**
    * The prompt's source file path — required by the brief's stated shape.
    * Unused by any of the three vendors' own invocation today (all three
@@ -802,9 +808,8 @@ export function wholeSuiteTestCommandDetectorSource(): string {
     // actually reaches — `bun test # apps/cli/foo.test.ts` and
     // `bun test; echo apps/cli/foo.test.ts` both still run a bare `bun test`
     // as their effective first command. Judging the whole raw string let
-    // both through (security review, found live); judging one statement at
-    // a time, comments stripped, does not. A newline is a statement
-    // separator here too (round 4 security review, HIGH, found live): a
+    // both through; judging one statement at a time, comments stripped,
+    // does not. A newline is a statement separator here too: a
     // command whose text embeds `\n` followed by a forbidden git subcommand
     // otherwise passes as one un-split statement, since `;`/`&&`/`||` never
     // appear in it at all.
@@ -843,7 +848,7 @@ export const SUITE_RUN_DENY_REASON =
   'Dispatched sessions cannot run a test runner with no test-file argument — name the specific *.test.*/*.spec.* file(s) this Part proves. The pre-push hook’s selected-tests run and CI are the only sanctioned whole-suite runs.'
 
 /**
- * Round 3 security review, HIGH — found live: `buildRolePermissions`'s own
+ * `buildRolePermissions`'s own
  * `deny` entries (`Bash(git push --force*)`, `Bash(git commit --no-verify*)`,
  * etc.) are literal command-string-PREFIX matches, exactly like every other
  * entry the settings-file engine supports (this file's own doc comment on
@@ -1476,8 +1481,8 @@ const DISPATCH_BASH_MAX_TIMEOUT_MS = '1800000'
  * enumerated subcommands O7 actually needs (`gh pr create/edit/view/comment/
  * diff`, `gh issue view/comment`) — `gh` runs outside the sandbox
  * (`CLAUDE_SANDBOX_EXCLUDED_COMMANDS`), so this allow-list was the only
- * remaining gate against `gh api`/`gh pr merge`/`gh secret`/`gh repo` (round
- * 2 security review, HIGH) — and added a `Bash(git pull:*)` permission.
+ * remaining gate against `gh api`/`gh pr merge`/`gh secret`/`gh repo` —
+ * and added a `Bash(git pull:*)` permission.
  * The exclusion list is now empty; both fetch and pull run sandboxed because
  * Git can execute a worker-chosen program during a fetch.
  * `writeDispatchSettings`'s own first lifecycle line for a role names it, so
@@ -1572,8 +1577,8 @@ const MACHINE_STATE_DENY_RULES: readonly string[] = [
  * classifier exactly as before this task; only a role's own doctrine-named
  * commands get an explicit answer.
  *
- * **This function covers Bash only — never `Write`/`Edit`.** A round-2 review
- * live-verified that `permissions.allow` entries shaped `Write(<path>/**)` /
+ * **This function covers Bash only — never `Write`/`Edit`.** A live check
+ * showed that `permissions.allow` entries shaped `Write(<path>/**)` /
  * `Edit(<path>/**)` / `Write(<exact/file>)` do NOT grant a real, non-interactive
  * `Write`/`Edit` call on the installed binary (2.1.258): every path-scoped
  * variant tried (a trailing `/**`, `/*`, a bare directory, a `//`-prefixed
@@ -1841,8 +1846,8 @@ export type WriteAccessScope =
  * folder is this dispatch's to write. Ignored for every other role: a
  * reviewer/security dispatch's own `exact-files` scope is unaffected.
  *
- * **`developerFiles` is resolved through its own PARENT, never `real()`
- * (round 2 review, MAJOR).** Every entry is a file that does not exist yet
+ * **`developerFiles` is resolved through its own PARENT, never
+ * `real()`.** Every entry is a file that does not exist yet
  * at scope-build time (the Developer has not written it this round) — `real()`'s
  * `realpathSync(p)` throws on the whole, not-yet-existing path and falls back
  * to it RAW, unresolved. `writeAccessHookScript`'s own live comparison, below,
@@ -2078,13 +2083,12 @@ export function writeAccessHookScript(dir: string): string {
  * function's own doc comment for why a settings-file path pattern could not
  * carry this grant instead.
  *
- * **This call's own directory is scoped by `role` (round-2 security review,
- * CRITICAL fix).** Before this fix, `dir` was keyed by task/PR scope alone —
- * a single `settings.json` (and the hook scripts and per-run files beside
- * it) shared by EVERY role dispatched for the same task. `dev-review-loop.ts`
- * dispatches its code-reviewer and security roles CONCURRENTLY
- * (`Promise.all`), each calling this function with a DIFFERENT `role` —
- * whichever call's `writeFileSync` landed last won for
+ * **This call's own directory is scoped by `role`.** Keyed by task/PR scope
+ * alone, `dir` would hold a single `settings.json` (and the hook scripts and
+ * per-run files beside it) shared by EVERY role dispatched for the same
+ * task. `dev-review-loop.ts` dispatches its code-reviewer and security roles
+ * CONCURRENTLY (`Promise.all`), each calling this function with a DIFFERENT
+ * `role` — whichever call's `writeFileSync` landed last would win for
  * BOTH already-spawned `claude --settings <path>` processes, since both
  * pointed at the identical path and the vendor process reads it at its own
  * startup, not at the moment this function returns. That race could hand
@@ -2399,6 +2403,8 @@ function parseCodexUsage(stdout: string): { input: number; output: number } | nu
 export type UsageObservation = {
   units: { input: number | null; output: number | null; cache: number | null }
   unknownReason: string | null
+  /** The cost in US dollars the vendor's own terminal result line reported, or `null` when it reported none. Never `0` for a missing figure. */
+  costUsd: number | null
 }
 type UsageUnitsParser = (stdout: string) => UsageObservation
 
@@ -2424,6 +2430,7 @@ export function parseClaudeUsageUnits(stdout: string): UsageObservation {
           cache_creation_input_tokens?: unknown
           cache_read_input_tokens?: unknown
         }
+        total_cost_usd?: unknown
       }
       const u = obj.usage
       if (u && typeof u.input_tokens === 'number' && typeof u.output_tokens === 'number') {
@@ -2431,7 +2438,10 @@ export function parseClaudeUsageUnits(stdout: string): UsageObservation {
         const cacheRead = typeof u.cache_read_input_tokens === 'number' ? u.cache_read_input_tokens : 0
         return {
           units: { input: u.input_tokens, output: u.output_tokens, cache: cacheCreation + cacheRead },
-          unknownReason: null
+          unknownReason: null,
+          // The cost rides on the same terminal result object as the tokens, never summed across lines.
+          costUsd:
+            typeof obj.total_cost_usd === 'number' && Number.isFinite(obj.total_cost_usd) ? obj.total_cost_usd : null
         }
       }
     } catch {
@@ -2440,7 +2450,8 @@ export function parseClaudeUsageUnits(stdout: string): UsageObservation {
   }
   return {
     units: NO_USAGE_UNITS,
-    unknownReason: 'claude emitted no stream-json line carrying a `usage.input_tokens`/`usage.output_tokens` pair'
+    unknownReason: 'claude emitted no stream-json line carrying a `usage.input_tokens`/`usage.output_tokens` pair',
+    costUsd: null
   }
 }
 
@@ -2470,7 +2481,8 @@ const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/
 export function readClaudeTranscriptUsage(sessionId: string | null, configDir: string): UsageObservation {
   const unknown = (why: string): UsageObservation => ({
     units: NO_USAGE_UNITS,
-    unknownReason: `session transcript fallback: ${why}`
+    unknownReason: `session transcript fallback: ${why}`,
+    costUsd: null
   })
   if (sessionId === null)
     return unknown('the dispatch never learned a session identifier, so no transcript could be located')
@@ -2513,7 +2525,8 @@ export function readClaudeTranscriptUsage(sessionId: string | null, configDir: s
         output: c.outputTokens,
         cache: c.cacheCreationInputTokens + c.cacheReadInputTokens
       },
-      unknownReason: null
+      unknownReason: null,
+      costUsd: null
     }
   }
   return unknown(`no transcript for session ${sessionId} under ${projectsDir}`)
@@ -2538,7 +2551,8 @@ export function resolveClaudeUsageUnits(
   return {
     observation: {
       units: NO_USAGE_UNITS,
-      unknownReason: `${streamUnits.unknownReason}; ${fromTranscript.unknownReason}`
+      unknownReason: `${streamUnits.unknownReason}; ${fromTranscript.unknownReason}`,
+      costUsd: null
     },
     source: 'stream'
   }
@@ -2566,7 +2580,11 @@ export function parseCodexUsageUnits(stdout: string): UsageObservation {
         const u = obj.usage
         if (typeof u.input_tokens === 'number' && typeof u.output_tokens === 'number') {
           const cache = typeof u.cached_input_tokens === 'number' ? u.cached_input_tokens : null
-          return { units: { input: u.input_tokens, output: u.output_tokens, cache }, unknownReason: null }
+          return {
+            units: { input: u.input_tokens, output: u.output_tokens, cache },
+            unknownReason: null,
+            costUsd: null
+          }
         }
       }
     } catch {
@@ -2575,7 +2593,8 @@ export function parseCodexUsageUnits(stdout: string): UsageObservation {
   }
   return {
     units: NO_USAGE_UNITS,
-    unknownReason: 'codex emitted no parseable `turn.completed` event carrying a usage pair'
+    unknownReason: 'codex emitted no parseable `turn.completed` event carrying a usage pair',
+    costUsd: null
   }
 }
 
@@ -3253,7 +3272,7 @@ export function captureSettledChildSnapshot(
  * or corrupt record is likewise left alone: there is no in-flight launch to
  * account for.
  *
- * Round 4 security review, HIGH: the signal handlers register early — a
+ * The signal handlers register early — a
  * driver killed before it ever reaches its OWN recovery step still has this
  * called on its next start's shutdown, against whatever record is on disk,
  * which could be a stale one an EARLIER process instance left behind
@@ -3525,8 +3544,9 @@ export function recoverUsageFromDispatchTee(deps: DispatchTeeRecoveryDeps): Disp
 type VendorSpec = {
   binary: string
   /** `model` appended via this vendor's own `--model` flag when given, omitted entirely otherwise — never a separate switch elsewhere. */
-  args: (model?: string) => string[]
-  resumeArgs: (id: string, model?: string) => string[]
+  args: (model?: string, effort?: DispatchEffort) => string[]
+  /** `effort` is this vendor's own per-run reasoning-effort argument, omitted entirely when none is given. */
+  resumeArgs: (id: string, model?: string, effort?: DispatchEffort) => string[]
   parseUsage: UsageParser
   /** The `usage` family's own richer read of the SAME stdout `parseUsage` scans — input/output/cache, honest `unknownReason` when nothing was observed. */
   parseUsageUnits: UsageUnitsParser
@@ -3627,15 +3647,24 @@ const VENDOR_TABLE: Record<AgentVendor, VendorSpec> = {
     // established flags, never before them — no vendor here parses these
     // options positionally, confirmed by the existing resume-argv tests
     // this task leaves passing unchanged when no model is given.
-    args: (model) => ['-p', '--verbose', '--output-format', 'stream-json', ...(model ? ['--model', model] : [])],
-    resumeArgs: (id, model) => [
+    // `--effort <level>` follows the model flag, on a first launch and a resume alike.
+    args: (model, effort) => [
+      '-p',
+      '--verbose',
+      '--output-format',
+      'stream-json',
+      ...(model ? ['--model', model] : []),
+      ...(effort ? ['--effort', effort] : [])
+    ],
+    resumeArgs: (id, model, effort) => [
       '-p',
       '-r',
       id,
       '--verbose',
       '--output-format',
       'stream-json',
-      ...(model ? ['--model', model] : [])
+      ...(model ? ['--model', model] : []),
+      ...(effort ? ['--effort', effort] : [])
     ],
     parseUsage: parseClaudeUsage,
     parseUsageUnits: parseClaudeUsageUnits,
@@ -3659,7 +3688,10 @@ const VENDOR_TABLE: Record<AgentVendor, VendorSpec> = {
     // the JSONL/stdin protocol below. Reviewer scratch directories are not Git
     // repositories, so unattended roles also skip Codex's interactive repo
     // trust check; the Vinaya worker boundary still supplies confinement.
-    args: (model) => [
+    // The effort goes on the command line as `-c model_reasoning_effort="<level>"`,
+    // never in Codex's config file, so `--strict-config` still sees a known key.
+    // The `--json -` stdin marker stays last.
+    args: (model, effort) => [
       'exec',
       '--sandbox',
       'workspace-write',
@@ -3667,6 +3699,7 @@ const VENDOR_TABLE: Record<AgentVendor, VendorSpec> = {
       '--dangerously-bypass-hook-trust',
       '--skip-git-repo-check',
       ...(model ? ['--model', model] : []),
+      ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []),
       '--json',
       '-'
     ],
@@ -3674,7 +3707,7 @@ const VENDOR_TABLE: Record<AgentVendor, VendorSpec> = {
     // it resumes the session's established tool policy. Keep the resume argv
     // to Codex's documented subcommand shape rather than passing an invalid
     // flag after a successful first turn.
-    resumeArgs: (id, model) => [
+    resumeArgs: (id, model, effort) => [
       'exec',
       'resume',
       id,
@@ -3682,6 +3715,7 @@ const VENDOR_TABLE: Record<AgentVendor, VendorSpec> = {
       '--dangerously-bypass-hook-trust',
       '--skip-git-repo-check',
       ...(model ? ['--model', model] : []),
+      ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []),
       '--json',
       '-'
     ],
@@ -3765,14 +3799,41 @@ export function resolveClassModel(agent: AgentVendor, agentClass: AgentClass): s
   return VENDOR_TABLE[agent].classModels[agentClass] ?? null
 }
 
+/** The effort levels both agents accept for one run. Claude Code also offers `max` and Codex also knows `minimal`; neither is allowed here. */
+export const DISPATCH_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh'] as const
+
+/** One effort level a run may take. */
+export type DispatchEffort = (typeof DISPATCH_EFFORT_LEVELS)[number]
+
+/** The effort a run takes when none is named. */
+export const DEFAULT_DISPATCH_EFFORT: DispatchEffort = 'medium'
+
+/** The refusal text for a `--effort` value outside the allowed levels. */
+export const DISPATCH_EFFORT_REFUSAL = `--effort takes one of ${DISPATCH_EFFORT_LEVELS.join(', ')}.`
+
+/** True when `value` is one of the allowed effort levels. */
+export function isDispatchEffort(value: unknown): value is DispatchEffort {
+  return typeof value === 'string' && (DISPATCH_EFFORT_LEVELS as readonly string[]).includes(value)
+}
+
+/** The effort a `--effort` value names, or `null` when it is missing or outside the allowed levels. */
+export function parseDispatchEffort(value: string | undefined): DispatchEffort | null {
+  return isDispatchEffort(value) ? value : null
+}
+
 /** A fresh session's argv exactly as a dispatch builds it — for a live proof that must not hand-build different flags. */
-export function vendorSessionArgs(agent: AgentVendor, model?: string): string[] {
-  return VENDOR_TABLE[agent].args(model)
+export function vendorSessionArgs(agent: AgentVendor, model?: string, effort?: DispatchEffort): string[] {
+  return VENDOR_TABLE[agent].args(model, effort)
 }
 
 /** A resumed session's argv exactly as a dispatch builds it, for the same reason as `vendorSessionArgs`. */
-export function vendorResumeArgs(agent: AgentVendor, resumeId: string, model?: string): string[] {
-  return VENDOR_TABLE[agent].resumeArgs(resumeId, model)
+export function vendorResumeArgs(
+  agent: AgentVendor,
+  resumeId: string,
+  model?: string,
+  effort?: DispatchEffort
+): string[] {
+  return VENDOR_TABLE[agent].resumeArgs(resumeId, model, effort)
 }
 
 /**
@@ -3792,8 +3853,48 @@ function resolveExecutable(binary: string): string | null {
   }
 }
 
-function promptHashOf(prompt: string): string {
-  return `sha256:${createHash('sha256').update(prompt).digest('hex')}`
+/** The short codes a turn's missing cost is recorded under. */
+export const COST_UNKNOWN_REASONS = {
+  /** A Claude turn that resumed a session: its reported figure accumulates across the conversation, so it is not recorded. */
+  cumulativeOnResume: 'cumulative_on_resume',
+  /** A Claude turn whose stream carried no cost figure. */
+  notReported: 'not_reported',
+  /** A Codex turn: its stream never reports a cost. */
+  notReportedByAgent: 'not_reported_by_agent'
+} as const
+
+/**
+ * Why an observed turn has no recorded cost, decided in this order: a resumed Claude turn (its figure accumulates, so
+ * it would count twice), else a Claude turn whose stream carried no figure; a Codex turn is always not reported.
+ */
+export function costUnknownReasonOf(agent: AgentVendor, resumed: boolean): string {
+  if (agent !== 'claude') return COST_UNKNOWN_REASONS.notReportedByAgent
+  return resumed ? COST_UNKNOWN_REASONS.cumulativeOnResume : COST_UNKNOWN_REASONS.notReported
+}
+
+/**
+ * Writes one launch's usage on its agent turn: the figures the vendor's own stream gave, the cache read as its own
+ * figure, and the reason when nothing was observed — never a zero for an unread unit. A fresh Claude turn whose stream
+ * reported a cost records it as an estimate; any other observed turn records why its cost is unknown, never a zero.
+ * A turn whose usage was not observed records neither.
+ */
+export function recordUsage(
+  turn: Pick<AgentTurn, 'usage'>,
+  cacheUsage: { read: number; creation: number } | null | undefined,
+  observation: UsageObservation,
+  launch: { agent: AgentVendor; resumed: boolean }
+): void {
+  const { units, unknownReason, costUsd } = observation
+  const observed = unknownReason === null
+  const costAmount = observed && launch.agent === 'claude' && !launch.resumed ? costUsd : null
+  turn.usage({
+    inputTokens: units.input,
+    outputTokens: units.output,
+    cacheReadInputTokens: cacheUsage?.read ?? units.cache,
+    ...(unknownReason === null ? {} : { unknownReason }),
+    ...(costAmount === null ? {} : { cost: { amount: costAmount, kind: 'estimated' as const } }),
+    ...(observed && costAmount === null ? { costUnknownReason: costUnknownReasonOf(launch.agent, launch.resumed) } : {})
+  })
 }
 
 /** What one agent launch used, read from its own stdout the way every dispatch reads it. */
@@ -3861,121 +3962,18 @@ export function classifyRoleAttemptOutcome(
   return exitCode === 0 ? 'completed' : 'incomplete'
 }
 
-/**
- * `log()` is fire-and-forget (`log-sink.ts`'s own `.then()` chain, no
- * returned promise — task 1's shipped, frozen interface). Without waiting
- * for a line to actually land, a caller that exits promptly after a failed
- * dispatch (`dispatchCommand`'s own `process.exit(1)`) can abandon the write
- * mid-flight, silently losing the very `dispatch_failed` line O2 requires.
- * This mirrors `apps/cli/src/commands/log.ts`'s `waitForOwnLine` discipline
- * (that helper is private to that file, so this is its own scoped copy),
- * matched on `run_id` + `effect_id` + `kind` + `event` — not `run_id` alone.
- *
- * **`run_id` alone is not unique to one dispatch (a code-review finding).**
- * A dispatched role's own `vinaya dispatch` call (a nested
- * dispatch — no loop feature required, reachable today) inherits its
- * parent's `VINAYA_RUN_ID` via the child's env (by design, so a report can
- * join every line under one run) — `createLogSink`'s own `runId = deps.env().
- * VINAYA_RUN_ID || randomUUID()` picks that inherited value straight back
- * up. Two dispatches sharing one `run_id` racing this same outbox file could
- * match EACH OTHER's `dispatched`/`outcome_received` line on `run_id` +
- * `kind` + `event` alone, resolving early on a line that was never this
- * call's own — reintroducing the exact "a concurrent process's write read as
- * mine" bug class this polling exists to close (`log.ts`'s own
- * `tailHasOwnLine` doc comment). `effect_id` (`randomUUID()`, generated once
- * per `dispatchRole` call, present on every line that call logs) is the
- * value actually unique per invocation; matching on it too closes this.
- */
-function hasOwnDispatchLine(path: string, priorSize: number, runId: string, effectId: string, event: string): boolean {
-  let buf: Buffer
-  try {
-    buf = readFileSync(path)
-  } catch {
-    return false
-  }
-  if (buf.byteLength <= priorSize) return false
-  for (const raw of buf.subarray(priorSize).toString('utf8').split('\n')) {
-    if (!raw) continue
-    try {
-      const obj = JSON.parse(raw) as {
-        meta?: { run_id?: unknown }
-        effect_id?: unknown
-        kind?: unknown
-        event?: unknown
-      }
-      if (obj.meta?.run_id === runId && obj.effect_id === effectId && obj.kind === 'dispatch' && obj.event === event) {
-        return true
-      }
-    } catch {
-      // not a JSON line — never trusted blindly
-    }
-  }
-  return false
-}
-
-async function waitForDispatchLine(
-  path: string,
-  priorSize: number,
-  runId: string,
-  effectId: string,
-  event: string,
-  timeoutMs = 2000
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    if (hasOwnDispatchLine(path, priorSize, runId, effectId, event)) return
-    await new Promise((r) => setTimeout(r, 5))
-  }
-  // Best-effort durability wait, not a correctness gate — `log()` itself
-  // never throws, and a timeout here (an unwritable outbox, an unresolvable
-  // repo) is already `log()`'s own silently-warned failure mode.
-}
-
-function sizeOfSafe(path: string): number {
-  try {
-    return readFileSync(path).byteLength
-  } catch {
-    return 0
-  }
-}
-
-/**
- * Round 6 security review: the environment decision for a confined Codex
- * child's spawn, extracted so it is unit-testable without a real confined
- * dispatch. The live-verified defect this closes:
- *
- * CRITICAL — `codexHomeDir` (when set) already carries a real, working
- * `auth.json` written by `codex login --with-access-token`; ALSO setting
- * `CODEX_ACCESS_TOKEN` on that exact process breaks bearer auth entirely
- * (every turn: HTTP 401 "Missing bearer or basic authentication in
- * header"), while `CODEX_HOME` alone authenticates correctly. This never
- * sets `CODEX_ACCESS_TOKEN`, and no credential value of any kind reaches a
- * confined child's environment — the staged `CODEX_HOME` is the whole
- * route.
- */
-/**
- * Round 6 review, MAJOR: a failed `codex login --with-access-token` step
- * (`worker-boundary.ts`'s `Codex subscription login failed:` reason) is the
- * SAME class of authentication failure as the bounded preflight's own
- * refusal (`Codex subscription authentication preflight failed:`) — both
- * mean no usable Codex session was established — and must classify the
- * same way, not fall through to the generic `startup-failed`. Extracted so
- * the classification is unit-testable without a real boundary refusal.
- */
+/** Classifies the live Codex preflight and hook-install refusals. */
 export function codexBoundaryFailureReason(agent: AgentVendor, boundaryFailureReason: string): DispatchFailureReason {
   if (agent !== 'codex') return 'startup-failed'
-  if (
-    boundaryFailureReason.startsWith('Codex subscription authentication preflight failed:') ||
-    boundaryFailureReason.startsWith('Codex subscription login failed:')
-  ) {
+  if (boundaryFailureReason.startsWith('Codex subscription authentication preflight failed:')) {
     return 'authentication-failed'
   }
-  // Round 7 review, BLOCKER: a failed `codex plugin marketplace add`/`codex
-  // plugin add` step (`worker-boundary.ts`'s `Codex documentation-gate hook
-  // install failed:`) means the Documentation read-gate could not be wired
-  // for this dispatch — a hook-setup failure, not an authentication one; the
-  // brief's own O3 requires refusing rather than silently downgrading the
-  // gate when hook/configuration setup fails.
+  // A failed `codex plugin marketplace add`/`codex plugin add` step
+  // (`worker-boundary.ts`'s `Codex documentation-gate hook install failed:`)
+  // means the Documentation read-gate could not be wired for this dispatch —
+  // a hook-setup failure, not an authentication one; a dispatch refuses
+  // rather than silently downgrading the gate when hook/configuration setup
+  // fails.
   if (boundaryFailureReason.startsWith('Codex documentation-gate hook install failed:')) {
     return 'hook-setup-failed'
   }
@@ -4326,12 +4324,8 @@ export async function dispatchRole(
   prompt: string,
   opts: DispatchOpts
 ): Promise<DispatchHandle> {
-  // Shared with `resolveVinayaLogAppendPath` below, verbatim — the sink's own
-  // destination resolution reads `VINAYA_ROLE` to decide whether THIS call
-  // counts as unattended (`isUnattendedProcess`), so the two must see the
-  // identical synthetic env or they can resolve two different destinations
-  // whenever a human runs `vinaya dispatch` by hand with a non-default
-  // `logs` setting still only declared locally.
+  // The sink's own destination resolution reads `VINAYA_ROLE` to decide whether THIS call counts as unattended
+  // (`isUnattendedProcess`), so its `operation` events see the synthetic environment of this dispatch.
   // Construction reads the environment before the launch record exists.
   let sinkAttempt: number | undefined
   const sinkEnv = (): NodeJS.ProcessEnv => ({
@@ -4342,7 +4336,7 @@ export async function dispatchRole(
     ...(opts.pr !== undefined ? { VINAYA_PR: String(opts.pr) } : {}),
     VINAYA_ATTEMPT: sinkAttempt === undefined ? undefined : String(sinkAttempt)
   })
-  const { log, runId } = createVinayaLogSink({
+  const { drain, runId } = createVinayaLogSink({
     env: sinkEnv,
     provenance: 'parent_attributed',
     inputVersions: () => opts.inputVersions
@@ -4357,16 +4351,9 @@ export async function dispatchRole(
     ? { command: opts.devToolsBridge.command, args: [...opts.devToolsBridge.args] }
     : null
 
-  // Mirrors `log()`'s own repo resolution so this file knows where to poll
-  // for its own lines. Primes `resolveRepo()`'s process-wide cache, so
-  // `log()`'s own internal call below resolves the identical value — the
-  // one case that could still diverge is an `VINAYA_REPO`/remote value that
-  // fails `log-sink.ts`'s private `isSafeRepoSegment` guard (an
-  // intentionally malicious value), where the wait below simply times out
-  // harmlessly rather than mis-locating the file.
+  // The repository the run's Log handle files its records under: the same one `log()`'s own resolution reaches, as
+  // `resolveRepo()` caches it for the process.
   const repo = await resolveRepo().catch(() => null)
-  const issue = opts.task ?? null
-  const outboxPath = await resolveVinayaLogAppendPath(repo, issue, { env: sinkEnv })
 
   const effectId = randomUUID()
   const vendor = VENDOR_TABLE[agent]
@@ -4379,18 +4366,6 @@ export async function dispatchRole(
     for (const detail of formatAgentDetails(details)) process.stderr.write(`${detail}\n`)
     if (opts.roleLogPath) appendRoleLine(opts.roleLogPath, role, plainWords, details, resolvedMark)
   }
-  const roundField = opts.round !== undefined ? { round: opts.round } : {}
-  // O2: never the vendor name (`agent`) — that is the defect this task
-  // closes. This is a REQUEST label, never an observation: `requested:<x>`
-  // when a model was named, `'default'` when none was — both explicitly
-  // marked placeholders for "here is what was asked for, not confirmed as
-  // what ran," distinguishable on read from the bare, unprefixed model name
-  // `outcomeModel` below records once the vendor's own receipt confirms it.
-  // Used for every log line before the child's own report can be read
-  // (`dispatched`, every `dispatch_failed` path) and as the fallback for
-  // `outcome_received` when the vendor gives no receipt at all (Codex,
-  // always; Claude, on an unparseable payload).
-  const resolvedModel = opts.model !== undefined ? `requested:${opts.model}` : 'default'
 
   // O1: persist the launch intent — run, attempt, role — BEFORE anything
   // else can spawn, refuse, or fail. From here on every exit path patches
@@ -4429,26 +4404,60 @@ export async function dispatchRole(
   writeLaunchRecord(launch)
   sinkAttempt = launch.attempt
 
+  // The agent turn is one `invoke_agent` span on the run's Log handle: it opens when the agent is sent, or at the
+  // moment a dispatch is refused, and ends once, with what came out of it or with why it failed.
+  const repository = repo === null ? undefined : `${repo.owner}/${repo.repo}`
+  // The dispatch starts the agent, so it says so before its first record.
+  runRecorder().launching()
+  /** One command record on the same handle as the turn: an infrastructure fact a refusal can follow. A Log that cannot be written never changes the dispatch. */
+  const writeCommandRecord = (record: Parameters<LogHandle['command']['completed']>[0]): void => {
+    try {
+      runRecorder()
+        .handle(runId, repository, opts.task === undefined ? undefined : String(opts.task))
+        ?.command.completed(record)
+    } catch {
+      // Observation only.
+    }
+  }
+  let turn: AgentTurn | undefined
+  // The versions of the review inputs this dispatch was handed, from the caller's manifest and never read again: the
+  // turn's records carry exactly what the agent is judged against, and a dispatch handed none writes none.
+  const turnInputs = reviewInputVersions(opts.inputVersions)
+  const beginTurn = (): AgentTurn => {
+    turn ??= runRecorder().turn({
+      seat: role,
+      provider: agent,
+      codingAgent: agent,
+      ...(opts.model === undefined ? {} : { model: opts.model }),
+      ...(opts.round === undefined ? {} : { round: opts.round }),
+      effort: opts.effort ?? DEFAULT_DISPATCH_EFFORT,
+      key: effectId,
+      runId,
+      ...(repository === undefined ? {} : { repository }),
+      ...(opts.task === undefined ? {} : { workRef: String(opts.task) }),
+      ...(turnInputs === undefined ? {} : { inputs: turnInputs }),
+      startTime: start,
+      // The driver log shows the line the Log SDK's `narrate` gives for each of the turn's records.
+      ...(opts.roleLogPath === undefined
+        ? {}
+        : { narrate: (record) => narrateAgentRecord(opts.roleLogPath as string, record, registeredSeatNames()) })
+    })
+    return turn
+  }
+  /** A turn that ends before any vendor process started: refused, its usage unknown for that reason. */
+  const refuseTurn = (unknownReason: string): void => {
+    const refused = beginTurn()
+    refused.usage({ unknownReason })
+    refused.failed({ errorType: 'refused', attempt: launch.attempt })
+  }
+
   // A reviewer's result is valid only from a fresh session: refused before
   // any spawn, so a resumed reviewer session can never deliver a review.
   if (isReviewerResume(role, opts.resumeId)) {
     const durationMs = Date.now() - start
-    const priorSize = sizeOfSafe(outboxPath)
-    log({
-      kind: 'dispatch',
-      event: 'dispatch_failed',
-      payload: {},
-      target_role: role,
-      model: resolvedModel,
-      ...roundField,
-      effect_id: effectId,
-      reason: 'refused',
-      usage: null,
-      duration_ms: durationMs
-    })
+    refuseTurn('dispatch refused before any vendor process started (a reviewer cannot resume a session)')
     writeLifecycle(`[vinaya dispatch ${effectId}] ${role} via ${agent}: refused — ${REVIEWER_RESUME_REFUSED_REASON}`)
     patchLaunch({ status: 'interrupted', finishedAt: new Date().toISOString(), failureReason: 'refused' })
-    await waitForDispatchLine(outboxPath, priorSize, runId, effectId, 'dispatch_failed')
     return {
       exitCode: null,
       durationMs,
@@ -4468,49 +4477,13 @@ export async function dispatchRole(
     const foreignVendor = identifyVendorFromModelShape(opts.model)
     if (foreignVendor !== null && foreignVendor !== agent) {
       const durationMs = Date.now() - start
-      const priorSize = sizeOfSafe(outboxPath)
-      log({
-        kind: 'dispatch',
-        event: 'dispatch_failed',
-        payload: {},
-        target_role: role,
-        model: resolvedModel,
-        ...roundField,
-        effect_id: effectId,
-        reason: 'refused',
-        usage: null,
-        duration_ms: durationMs
-      })
-      log({
-        kind: 'role_attempt',
-        event: 'attempted',
-        payload: {},
-        actor: agent,
-        attempt: launch.attempt,
-        effect_id: effectId,
-        model: resolvedModel,
-        outcome: classifyRoleAttemptOutcome(true, false, false, null),
-        usage: null,
-        duration_ms: durationMs
-      })
-      log({
-        kind: 'usage',
-        event: 'observed',
-        payload: {},
-        model: resolvedModel,
-        source: agent,
-        semantics: 'cumulative',
-        units: NO_USAGE_UNITS,
-        unknown_reason: 'dispatch refused before any vendor process started (model shape mismatch)',
-        duration_ms: durationMs
-      })
+      refuseTurn('dispatch refused before any vendor process started (model shape mismatch)')
       writeLifecycle(
         `[vinaya dispatch ${effectId}] ${role} via ${agent}: refused — model '${opts.model}' is a ${foreignVendor} model; ` +
           `${agent} does not accept it. ${agent} accepts its own model names (never a ${foreignVendor} alias or a ` +
           `'${foreignVendor}-' full name).`
       )
       patchLaunch({ status: 'interrupted', finishedAt: new Date().toISOString(), failureReason: 'refused' })
-      await waitForDispatchLine(outboxPath, priorSize, runId, effectId, 'dispatch_failed')
       return {
         exitCode: null,
         durationMs,
@@ -4526,44 +4499,8 @@ export async function dispatchRole(
   const binaryPath = resolveExecutable(vendor.binary)
   if (binaryPath === null) {
     const durationMs = Date.now() - start
-    const priorSize = sizeOfSafe(outboxPath)
-    log({
-      kind: 'dispatch',
-      event: 'dispatch_failed',
-      payload: {},
-      target_role: role,
-      model: resolvedModel,
-      ...roundField,
-      effect_id: effectId,
-      reason: 'refused',
-      usage: null,
-      duration_ms: durationMs
-    })
-    log({
-      kind: 'role_attempt',
-      event: 'attempted',
-      payload: {},
-      actor: agent,
-      attempt: launch.attempt,
-      effect_id: effectId,
-      model: resolvedModel,
-      outcome: classifyRoleAttemptOutcome(true, false, false, null),
-      usage: null,
-      duration_ms: durationMs
-    })
-    log({
-      kind: 'usage',
-      event: 'observed',
-      payload: {},
-      model: resolvedModel,
-      source: agent,
-      semantics: 'cumulative',
-      units: NO_USAGE_UNITS,
-      unknown_reason: 'dispatch refused before any vendor process started (binary not resolvable on PATH)',
-      duration_ms: durationMs
-    })
+    refuseTurn('dispatch refused before any vendor process started (binary not resolvable on PATH)')
     patchLaunch({ status: 'interrupted', finishedAt: new Date().toISOString(), failureReason: 'refused' })
-    await waitForDispatchLine(outboxPath, priorSize, runId, effectId, 'dispatch_failed')
     return {
       exitCode: null,
       durationMs,
@@ -4575,7 +4512,7 @@ export async function dispatchRole(
     }
   }
 
-  // O1 (task 4): Codex's own `workspace-write` sandbox needs a scratch
+  // Codex's own `workspace-write` sandbox needs a scratch
   // directory "alongside the primary workspace" (`codex exec --help`'s own
   // `--add-dir` wording — the task worktree itself is the implicit, always-
   // writable primary workspace, so it needs no explicit grant) — minted
@@ -4620,7 +4557,11 @@ export async function dispatchRole(
     role === 'developer' && opts.cwd !== undefined
       ? resolveOpenedAgentConfigPaths(opts.cwd, opts.agentConfigOpened ?? [])
       : []
-  const vendorArgs = opts.resumeId ? vendor.resumeArgs(opts.resumeId, opts.model) : vendor.args(opts.model)
+  // A dispatch resumes a vendor session exactly when it builds the vendor's resume arguments.
+  const dispatchLaunch = { agent, resumed: Boolean(opts.resumeId) }
+  const vendorArgs = opts.resumeId
+    ? vendor.resumeArgs(opts.resumeId, opts.model, opts.effort)
+    : vendor.args(opts.model, opts.effort)
   const baseArgs =
     agent === 'codex'
       ? addCodexWritableDirs(
@@ -4637,7 +4578,7 @@ export async function dispatchRole(
           opts.developerFiles ?? []
         )
       : vendorArgs
-  // O1/O2/O4 (task 4): Codex's own confinement decision — resolved through
+  // Codex's own confinement decision — resolved through
   // the SAME provider-neutral interface Claude already uses
   // (`ConfinementRequest`/`resolveCodexConfinement`, `worker-boundary.ts`)
   // rather than wrapping the whole process in the hand-built Seatbelt
@@ -4646,10 +4587,10 @@ export async function dispatchRole(
   // from this file now — deleting them is a later task, by Principal
   // decision; this task only stops APPLYING that profile to Codex). Unlike
   // Claude, a `codexConfinement.ok === false` result is always a pre-spawn
-  // REFUSAL (O4), never a silent unconfined fallback — Codex carries no
+  // REFUSAL, never a silent unconfined fallback — Codex carries no
   // per-dispatch floor outside this boundary the way Claude's settings file
   // does.
-  // O1/O2/O5 (task 3): Claude's own confinement decision — resolved through
+  // Claude's own confinement decision — resolved through
   // the provider-neutral interface (`ConfinementRequest`/
   // `resolveClaudeConfinement`) rather than this function branching on
   // platform itself. `null` for every non-Claude agent and every attended
@@ -4675,28 +4616,22 @@ export async function dispatchRole(
       : null
   if (claudeConfinement !== null && !claudeConfinement.confined) {
     // O5: named in the run's own output (`writeLifecycle`, which mirrors to
-    // the terminal and `roleLogPath`'s driver.log) AND the Vinaya Log.
-    // Round 2 review, MAJOR: `writeLifecycle` alone never reaches the Log —
-    // it never calls `log()` — so this ALSO records a real `operation`
-    // event, the same established "an infrastructure-level fact, not a
-    // dispatch outcome" family `broker.ts`'s own `operationEvent` helper
-    // already writes (`kind: 'operation'`, `event: 'completed'`); `result:
-    // 'unavailable'` is this family's own documented answer for exactly
-    // this case — a mechanism that could not be established. `target`
-    // names the missing tool(s), never a free-text message (the schema's
-    // own fields carry no prose slot, and `OperationResult` already says
-    // WHAT happened); the full warning text stays in `writeLifecycle`'s own
-    // line, which is what an operator actually reads.
+    // the terminal and `roleLogPath`'s driver.log) AND the Log.
+    // `writeLifecycle` alone never reaches the Log, so this ALSO writes one
+    // `log.command.completed` record, an infrastructure-level fact rather
+    // than a dispatch outcome; `result: 'unavailable'` is its answer for
+    // exactly this case — a mechanism that could not be established.
+    // `target` names the missing tool(s), never a free-text message; the full
+    // warning text stays in `writeLifecycle`'s own line, which is what an
+    // operator actually reads.
     writeLifecycle(`[vinaya dispatch ${effectId}] ${role} via ${agent}: WARNING — ${claudeConfinement.warning}`)
-    log({
-      kind: 'operation',
-      event: 'completed',
-      payload: {},
-      operation: 'claude-sandbox-confinement',
-      target: claudeConfinement.missingTools.length > 0 ? claudeConfinement.missingTools.join(',') : null,
+    writeCommandRecord({
+      action: 'claude-sandbox-confinement',
       result: 'unavailable',
-      error_class: null
+      ...(claudeConfinement.missingTools.length > 0 ? { target: claudeConfinement.missingTools.join(',') } : {})
     })
+    // A refusal can end the process right after; the earlier queue has nothing else to wait on, so land this line.
+    await drain()
   }
   // O1/O2/O4: resolved once, here — `null` for every non-Codex agent and
   // every attended dispatch. The actual pre-spawn REFUSAL this carries when
@@ -4805,14 +4740,14 @@ export async function dispatchRole(
   // unattended alike — so the floor rides every Codex dispatch the way a
   // Claude dispatch's deny policy rides `--settings`.
   const codexExecpolicyRules = agent === 'codex' ? buildCodexExecpolicyRules(role) : null
-  // O1–O3, O7 (task 4): the `CODEX_HOME` that carries the floor, below, is
+  // The `CODEX_HOME` that carries the floor, below, is
   // the SAME home an unattended dispatch's own sandbox/network-proxy policy
   // (`codexConfinement`, above) stages into — one staging call, one home,
   // for both concerns. `null` when the operator has no `~/.codex/auth.json`
   // to re-home from — the lifecycle line then says the floor was not applied
   // rather than claiming a protection that is not there.
-  // O1–O3, O7 (task 4): this task's own staged `CODEX_HOME` — the
-  // sandbox/network-proxy policy plus a COPY (never a symlink, O7) of the
+  // This task's own staged `CODEX_HOME` — the
+  // sandbox/network-proxy policy plus a COPY (never a symlink) of the
   // operator's real `auth.json` for an unattended dispatch (persistent
   // across rounds, like Claude's own staged config dir — `codexStagedConfigDir`,
   // keyed by role+agent exactly as `claudeConfinement`'s sibling staging is);
@@ -4837,8 +4772,7 @@ export async function dispatchRole(
             runId
           )
       : null
-  // O2 (round 2 review, Reviewer MAJOR / Security HIGH, F1, unchanged by this
-  // task): a round whose task-scoped home already carries a staged session
+  // A round whose task-scoped home already carries a staged session
   // reuses it rather than re-running the auth preflight/hooks-install chain —
   // `codex plugin add` is not idempotent against an already-installed
   // plugin, so reuse is also the only safe path. Only ever true for the
@@ -4848,7 +4782,7 @@ export async function dispatchRole(
   // not newer: a re-login since the home was staged replaces the copy.
   const reusedCodexHome =
     codexHomeTargetDir !== null && codexStagedConfigDir !== undefined
-      ? reuseStagedCodexHome({ realHome: homedir(), codexHome: codexHomeTargetDir })
+      ? reuseStagedCodexHome({ realHome: homedir(), codexHome: codexHomeTargetDir, env: process.env })
       : null
   const codexHomeAlreadyStaged = reusedCodexHome !== null
   let codexHomeFailureReason: string | null = null
@@ -4857,6 +4791,9 @@ export async function dispatchRole(
     const staged = stageCodexPolicyHome({
       targetDir: codexHomeTargetDir as string,
       realHome: homedir(),
+      // Staged from the real home, so the login is wherever this process's
+      // own CODEX_HOME names, else `.codex` under the home directory.
+      env: process.env,
       execpolicyRules: codexExecpolicyRules,
       ...(codexRequireIsolation && codexConfinement?.ok === true
         ? {
@@ -4876,13 +4813,12 @@ export async function dispatchRole(
       if (codexRequireIsolation) codexHomeFailureReason = missingSubscriptionLoginReason('codex')
     } else {
       codexHomeDir = staged.codexHome
-      // O1 (round 2 review, BLOCKER, unchanged by this task): prove the
-      // freshly-staged (copied, O7) credential actually authenticates
+      // Prove the freshly-staged (copied) credential actually authenticates
       // BEFORE the real dispatch — a session that cannot be used would
       // otherwise hang silently to the dispatch's own timeout ceiling with
       // zero output. Only for an unattended dispatch freshly staging this
       // round; an attended dispatch's machine-state-only home carries no
-      // sandbox policy to prove and ran no preflight before this task either.
+      // sandbox policy to prove and runs no preflight.
       if (codexRequireIsolation) {
         const preflight = REAL_WORKER_BOUNDARY_DEPS.runCodexAuthPreflight!({
           binaryPath,
@@ -4894,8 +4830,7 @@ export async function dispatchRole(
           codexHomeFailureReason = `Codex subscription authentication preflight failed: ${preflight.reason}`
           codexHomeDir = null
         } else if (codexHooksPath !== null) {
-          // O3 (round 7 review, BLOCKER, unchanged by this task): the
-          // Documentation read-gate's hooks plugin, installed into this
+          // The Documentation read-gate's hooks plugin, installed into this
           // SAME staged home — see `buildCodexHooksMarketplace`'s own doc
           // comment for why a bare `hooks.json` write is never discovered.
           const hooksContent = readFileSync(codexHooksPath, 'utf8')
@@ -5009,46 +4944,31 @@ export async function dispatchRole(
     // no floor on the Claude side either. Before the Documentation read-gate's
     // own fix such a dispatch ran silently; an absence this consequential is stated in the
     // log, in the same first lifecycle position where a Claude dispatch names
-    // its policy (round 4 security review, MEDIUM).
+    // its policy.
     writeLifecycle(
       `[vinaya dispatch ${effectId}] ${role} via ${agent}: NO permission policy — machine-state commands (keychain, services, global settings) are NOT denied for this agent; only claude carries policy ${PERMISSION_POLICY_VERSION}`
     )
   }
-  // Round 5 review, MEDIUM: an unattended Claude dispatch whose settings
-  // write failed (a disk/permission fault under this task's own hooks
-  // directory) previously dropped `--settings` silently and launched
-  // anyway — the PreToolUse background-deny hook the brief names a trap to
-  // preserve would never load, with no refusal and no surfaced error,
-  // unlike O3's own boundary-unavailable path. Fail closed here the same
-  // way: refuse before any spawn, exactly as the binary-not-resolvable and
+  // An unattended Claude dispatch whose settings write failed (a
+  // disk/permission fault under this task's own hooks directory) would
+  // otherwise drop `--settings` silently and launch anyway — the PreToolUse
+  // background-deny hook would never load, with no refusal and no surfaced
+  // error. Fail closed here the same way as the boundary-unavailable path:
+  // refuse before any spawn, exactly as the binary-not-resolvable and
   // boundary-unavailable refusals below do. Unlike `codexRequireIsolation`
-  // (gated to Codex's own OS-level boundary, task 3 does not touch), this
-  // settings file carries the background-deny hook on EVERY unattended
-  // Claude dispatch regardless of platform or sandbox availability — task
-  // 3 removes the old platform-gated condition on this half of the check,
-  // which previously left a Linux Claude dispatch free to launch unguarded
-  // when the write failed.
+  // (gated to Codex's own OS-level boundary), this settings file carries the
+  // background-deny hook on EVERY unattended Claude dispatch regardless of
+  // platform or sandbox availability, so a Linux Claude dispatch whose write
+  // failed never launches unguarded.
   if (
     (agent === 'claude' && opts.unattended === true && dispatchSettingsPath === null) ||
     (agent === 'codex' && opts.unattended === true && codexRequireIsolation && codexHooksPath === null)
   ) {
     const failureReason: DispatchFailureReason = 'hook-setup-failed'
     const durationMs = Date.now() - start
-    const priorSize = sizeOfSafe(outboxPath)
-    log({
-      kind: 'dispatch',
-      event: 'dispatch_failed',
-      payload: {},
-      target_role: role,
-      model: resolvedModel,
-      ...roundField,
-      effect_id: effectId,
-      // The forge envelope has only the generic pre-spawn `refused` event;
-      // the launch record/handle retain the actionable terminal subtype.
-      reason: 'refused',
-      usage: null,
-      duration_ms: durationMs
-    })
+    // The Log has only the generic pre-spawn `refused` error type;
+    // the launch record/handle retain the actionable terminal subtype.
+    refuseTurn('dispatch refused before any vendor process started (the background-deny hook could not be set up)')
     writeLifecycle(
       `[vinaya dispatch ${effectId}] ${role} via ${agent}: refused — unattended start requires the PreToolUse ` +
         "background-deny hook's settings file, which could not be written into this task's own hooks directory"
@@ -5058,7 +4978,6 @@ export async function dispatchRole(
     // is never reached from this `return`.
     if (claudeScratchDir !== null) releaseClaudeScratchDir(claudeScratchDir, writeLifecycle)
     patchLaunch({ status: 'interrupted', finishedAt: new Date().toISOString(), failureReason })
-    await waitForDispatchLine(outboxPath, priorSize, runId, effectId, 'dispatch_failed')
     return {
       exitCode: null,
       durationMs,
@@ -5069,7 +4988,7 @@ export async function dispatchRole(
       effectId
     }
   }
-  // O1/O4 (task 4): an unattended Codex dispatch refuses before any spawn
+  // An unattended Codex dispatch refuses before any spawn
   // when its own sandbox/network-proxy mechanism is unavailable, or this
   // task's own staged `CODEX_HOME` (credential, auth preflight, hooks
   // install) could not be established — named above as
@@ -5180,15 +5099,9 @@ export async function dispatchRole(
       if (!probe.ok) sandboxProbeError = probe.error
     }
     if (sandboxProbeError !== null) {
-      log({
-        kind: 'operation',
-        event: 'completed',
-        payload: {},
-        operation: 'linux-sandbox-probe',
-        target: agent,
-        result: 'unavailable',
-        error_class: null
-      })
+      writeCommandRecord({ action: 'linux-sandbox-probe', target: agent, result: 'unavailable' })
+      // The refusal that follows can end the process; land this line first.
+      await drain()
     }
   }
   if (
@@ -5205,19 +5118,7 @@ export async function dispatchRole(
         ? 'refused'
         : codexBoundaryFailureReason(agent, codexUnattendedFailureReason!)
     const durationMs = Date.now() - start
-    const priorSize = sizeOfSafe(outboxPath)
-    log({
-      kind: 'dispatch',
-      event: 'dispatch_failed',
-      payload: {},
-      target_role: role,
-      model: resolvedModel,
-      ...roundField,
-      effect_id: effectId,
-      reason: 'refused',
-      usage: null,
-      duration_ms: durationMs
-    })
+    refuseTurn('dispatch refused before any vendor process started (the confinement or a required control was not met)')
     writeLifecycle(
       unconfinedClaude
         ? `[vinaya dispatch ${effectId}] ${role} via ${agent}: refused — unattended Claude requires a confined worker sandbox while driver-run dev-tools are available; ${claudeConfinement?.warning ?? 'confinement unavailable'}${claudeVerdict.reason === null ? '' : ` The container is not the boundary: ${claudeVerdict.reason}.`}`
@@ -5243,7 +5144,6 @@ export async function dispatchRole(
     }
     if (claudeScratchDir !== null) releaseClaudeScratchDir(claudeScratchDir, writeLifecycle)
     patchLaunch({ status: 'interrupted', finishedAt: new Date().toISOString(), failureReason })
-    await waitForDispatchLine(outboxPath, priorSize, runId, effectId, 'dispatch_failed')
     // The probe's refusal travels typed, beside the shared `'refused'`
     // reason, only when it is the cause the refusal line above names.
     const sandboxProbeRefusal =
@@ -5325,27 +5225,15 @@ export async function dispatchRole(
     ? [...turnResultArgs([...baseArgs, ...devToolsClaudeArgs]), '--settings', dispatchSettingsPath]
     : turnResultArgs([...baseArgs, ...devToolsClaudeArgs])
 
-  {
-    const priorSize = sizeOfSafe(outboxPath)
-    log({
-      kind: 'dispatch',
-      event: 'dispatched',
-      payload: {},
-      target_role: role,
-      model: resolvedModel,
-      ...roundField,
-      effect_id: effectId,
-      prompt_hash: promptHashOf(prompt)
-    })
-    await waitForDispatchLine(outboxPath, priorSize, runId, effectId, 'dispatched')
-  }
+  // The agent is sent: its turn is one `invoke_agent` span, written to the run's local copy before this returns.
+  const agentTurn = beginTurn()
 
   const dispatchConfig = loadConfig()?.dispatch
   const timeoutMs = resolveDispatchTimeoutMs(role, dispatchConfig)
   const killGraceMs = dispatchConfig?.killGraceMs ?? SIGKILL_GRACE_MS
 
   return new Promise<DispatchHandle>((resolve) => {
-    // O1/O2 (task 4): Codex is no longer wrapped in `sandbox-exec -f <profile>
+    // Codex is never wrapped in `sandbox-exec -f <profile>
     // <binary> <args…>` — it spawns its own binary directly, exactly like an
     // attended dispatch always has, carrying its OWN confinement (sandbox
     // mode, writable roots, network proxy) through its staged `CODEX_HOME`
@@ -5375,7 +5263,7 @@ export async function dispatchRole(
       // stops to ask. Set for EVERY dispatched role, beside the attribution
       // above, never only the developer.
       VINAYA_DRIVER_PID: String(process.pid),
-      // Round 2 review, MAJOR: the runtime directory THIS trusted controller
+      // The runtime directory THIS trusted controller
       // already resolved, so the child never resolves one of its own and the
       // two can never disagree. A child that re-derived it would reach a
       // different answer whenever `loadTrustAnchorConfig()` came back null
@@ -5396,7 +5284,7 @@ export async function dispatchRole(
       stdio: ['pipe', 'pipe', 'pipe'],
       ...(spawnCwd ? { cwd: spawnCwd } : {}),
       env: codexRequireIsolation
-        ? // O1/O2 (task 4): the SAME named-allowlist discipline the old
+        ? // The SAME named-allowlist discipline the old
           // Seatbelt wrap used (`buildWorkerEnv`, never a blanket spread) —
           // an operator secret outside this allowlist (a forge token, a
           // cloud credential) must not reach a tool Codex itself spawns,
@@ -5415,12 +5303,12 @@ export async function dispatchRole(
             ...(logSpoolDir !== null ? { VINAYA_LOG_SPOOL_DIR: logSpoolDir } : {})
           })
         : claudeConfinement?.confined === true
-          ? // Round 2 security review, CRITICAL: a confined Claude dispatch
-            // was spawned through the UNCONFINED branch below (a bare
-            // `{ ...process.env }` spread) — Claude Code's own sandbox
-            // confines only its tools' filesystem and network, never their
-            // ENVIRONMENT, so every operator secret in this process's own
-            // env (a forge token, a cloud credential) reached the Bash
+          ? // A confined Claude dispatch never spawns through the
+            // UNCONFINED branch below (a bare `{ ...process.env }` spread):
+            // Claude Code's own sandbox confines only its tools' filesystem
+            // and network, never their ENVIRONMENT, so every operator secret
+            // in this process's own env (a forge token, a cloud credential)
+            // would reach the Bash
             // tool's own child/subagent/MCP processes and could be
             // exfiltrated over any of the sandbox's ALLOWED hosts (a `git
             // push` to an attacker-controlled repo on `github.com`, say —
@@ -5459,7 +5347,7 @@ export async function dispatchRole(
             : {
                 ...process.env,
                 ...attribution,
-                // O1 (round 2 review, F1, unchanged by this task): an attended
+                // An attended
                 // Codex dispatch points at the run-scoped `CODEX_HOME`
                 // `stageCodexPolicyHome` built (the operator's `~/.codex`
                 // symlinked through, plus this run's rules), so the
@@ -5500,9 +5388,9 @@ export async function dispatchRole(
     // O5. This is read by the heartbeat below to stop reporting
     // elapsed time about a process that is gone; it is set well before
     // `finish()` runs (which only happens after `handleChildExit`'s own
-    // awaits complete), closing the race the round-2 security review found:
-    // `finish()` alone clearing the timer left a window where the heartbeat
-    // could still fire once for an already-dead child.
+    // awaits complete), closing a race: `finish()` alone clearing the timer
+    // would leave a window where the heartbeat could still fire once for an
+    // already-dead child.
     let childExited = false
     let killTimer: ReturnType<typeof setTimeout> | undefined
     let stdoutBuf = ''
@@ -5562,7 +5450,7 @@ export async function dispatchRole(
     // back rather than parsed and discarded.
     let renderCarry = ''
     // Each step the stream shows is also recorded on the OpenTelemetry side, under this dispatch's agent span.
-    const stepRecording = runRecorder().steps(effectId, runId)
+    const stepRecording = agentTurn.steps
     const streamRenderer = createAgentStreamRenderer(
       agent,
       { worktree: opts.cwd ?? process.cwd(), home: homedir() },
@@ -5612,7 +5500,7 @@ export async function dispatchRole(
           )) {
             process.stderr.write(`${colourAgentLine(role, words, process.stderr, mark)}\n`)
             for (const detail of formatAgentDetails(details)) process.stderr.write(`${detail}\n`)
-            // Security (round 2 review, HIGH): the words and details are agent
+            // The words and details are agent
             // output, the same untrusted-bytes hazard `openOutputTee`'s `redact`
             // pass exists for — `appendRoleLine` redacts before it reaches disk.
             if (opts.roleLogPath) appendRoleLine(opts.roleLogPath, role, words, details, mark, { callId, commandFrom })
@@ -5723,7 +5611,7 @@ export async function dispatchRole(
       }
     }
 
-    async function finish(handle: DispatchHandle, event: string, priorSize: number): Promise<void> {
+    async function finish(handle: DispatchHandle): Promise<void> {
       if (settled) return
       settled = true
       disarmCeiling()
@@ -5763,10 +5651,6 @@ export async function dispatchRole(
           // best-effort, same reasoning as above.
         }
       }
-      // The corresponding `log()` call already ran, with `priorSize` taken
-      // right before it — this just confirms it landed before the caller
-      // can possibly exit the process out from under it.
-      await waitForDispatchLine(outboxPath, priorSize, runId, effectId, event)
       resolve({ ...handle, stderr: stderrBuf })
     }
 
@@ -5779,51 +5663,21 @@ export async function dispatchRole(
       clearTimeout(firstWaitTimer)
       if (heartbeatTimer) clearInterval(heartbeatTimer)
       const durationMs = Date.now() - start
-      const priorSize = sizeOfSafe(outboxPath)
-      log({
-        kind: 'dispatch',
-        event: 'dispatch_failed',
-        payload: {},
-        target_role: role,
-        model: resolvedModel,
-        ...roundField,
-        effect_id: effectId,
-        reason: 'crash',
-        usage: null,
-        duration_ms: durationMs
-      })
-      log({
-        kind: 'role_attempt',
-        event: 'attempted',
-        payload: {},
-        actor: agent,
-        attempt: launch.attempt,
-        effect_id: effectId,
-        model: resolvedModel,
-        outcome: classifyRoleAttemptOutcome(false, false, true, null),
-        usage: null,
-        duration_ms: durationMs
-      })
-      log({
-        kind: 'usage',
-        event: 'observed',
-        payload: {},
-        model: resolvedModel,
-        source: agent,
-        semantics: 'cumulative',
-        units: NO_USAGE_UNITS,
-        unknown_reason: 'the vendor process errored before any output could be read',
-        duration_ms: durationMs
-      })
+      agentTurn.usage({ unknownReason: 'the vendor process errored before any output could be read' })
+      agentTurn.failed({ errorType: 'crash', attempt: launch.attempt })
       // O1: an interrupted attempt keeps its intent record — patched, never
       // deleted; any session id already bound mid-stream is preserved by the
       // merge, so recovery can still resume it.
       patchLaunch({ status: 'interrupted', finishedAt: new Date().toISOString(), failureReason: 'crash' })
-      void finish(
-        { exitCode: null, durationMs, usage: null, resumeId: null, timedOut: false, failureReason: 'crash', effectId },
-        'dispatch_failed',
-        priorSize
-      )
+      void finish({
+        exitCode: null,
+        durationMs,
+        usage: null,
+        resumeId: null,
+        timedOut: false,
+        failureReason: 'crash',
+        effectId
+      })
     })
 
     async function handleChildExit(code: number | null, durationMs: number): Promise<void> {
@@ -5850,8 +5704,7 @@ export async function dispatchRole(
       const {
         usage,
         cacheUsage,
-        units: usageUnits,
-        source: usageSource
+        units: usageUnits
       } = readDispatchUsage(agent, {
         tail: stdoutTail,
         head: stdoutBuf,
@@ -5859,10 +5712,9 @@ export async function dispatchRole(
       })
       // The SAME survives-the-manner-of-death
       // treatment `usage` already gets, extended to the vendor's own model
-      // receipt and the richer `usage`-family units — read once here, from
-      // the same buffer, and reused by whichever branch below actually logs.
+      // receipt and the richer usage units — read once here, from
+      // the same buffer, and reused by whichever branch below actually records.
       const reportedModel = vendor.parseModel(stdoutBuf)
-      const attemptModel = reportedModel ?? resolvedModel
       // O5: this dispatch never produced a working vendor
       // session — checked against the SAME two sources every other resumeId
       // read in this function already uses (the stream-bound `launch.resumeId`,
@@ -5871,42 +5723,8 @@ export async function dispatchRole(
       const neverBoundSession = launch.resumeId === null && vendor.parseResumeId(stdoutBuf) === null
 
       if (timedOut) {
-        const priorSize = sizeOfSafe(outboxPath)
-        log({
-          kind: 'dispatch',
-          event: 'dispatch_failed',
-          payload: {},
-          target_role: role,
-          model: resolvedModel,
-          ...roundField,
-          effect_id: effectId,
-          reason: 'timeout',
-          usage,
-          duration_ms: durationMs
-        })
-        log({
-          kind: 'role_attempt',
-          event: 'attempted',
-          payload: {},
-          actor: agent,
-          attempt: launch.attempt,
-          effect_id: effectId,
-          model: attemptModel,
-          outcome: classifyRoleAttemptOutcome(false, true, false, code),
-          usage,
-          duration_ms: durationMs
-        })
-        log({
-          kind: 'usage',
-          event: 'observed',
-          payload: {},
-          model: attemptModel,
-          source: usageSource,
-          semantics: 'cumulative',
-          units: usageUnits.units,
-          unknown_reason: usageUnits.unknownReason,
-          duration_ms: durationMs
-        })
+        recordUsage(agentTurn, cacheUsage, usageUnits, dispatchLaunch)
+        agentTurn.failed({ errorType: 'timeout', attempt: launch.attempt })
         // O1: keep the intent record, and bind whatever session the child did
         // report before the ceiling killed it (mid-stream, or a final line in
         // `stdoutBuf`) — an interrupted attempt no longer loses its session.
@@ -5940,11 +5758,16 @@ export async function dispatchRole(
           failureReason,
           resumeId: launch.resumeId ?? vendor.parseResumeId(stdoutBuf)
         })
-        void finish(
-          { exitCode: code, durationMs, usage, cacheUsage, resumeId: null, timedOut: true, failureReason, effectId },
-          'dispatch_failed',
-          priorSize
-        )
+        void finish({
+          exitCode: code,
+          durationMs,
+          usage,
+          cacheUsage,
+          resumeId: null,
+          timedOut: true,
+          failureReason,
+          effectId
+        })
         return
       }
 
@@ -5954,49 +5777,13 @@ export async function dispatchRole(
       const usageLimit = detectUsageLimit(agent, stdoutBuf, code, Date.now())
       const devToolsStartFailure = devToolsStart.failure()
       if (code !== 0 || usageLimit !== null || devToolsStartFailure !== null) {
-        const priorSize = sizeOfSafe(outboxPath)
-        log({
-          kind: 'dispatch',
-          event: 'dispatch_failed',
-          payload: {},
-          target_role: role,
-          model: resolvedModel,
-          ...roundField,
-          effect_id: effectId,
-          reason: usageLimit !== null ? 'usage_limit' : 'crash',
-          ...(usageLimit !== null
-            ? {
-                usage_limit: {
-                  agent: usageLimit.agent,
-                  reset_at: usageLimit.resetAtMs === null ? null : new Date(usageLimit.resetAtMs).toISOString()
-                }
-              }
-            : {}),
-          usage,
-          duration_ms: durationMs
-        })
-        log({
-          kind: 'role_attempt',
-          event: 'attempted',
-          payload: {},
-          actor: agent,
+        recordUsage(agentTurn, cacheUsage, usageUnits, dispatchLaunch)
+        agentTurn.failed({
+          errorType: usageLimit !== null ? 'usage_limit' : 'crash',
           attempt: launch.attempt,
-          effect_id: effectId,
-          model: attemptModel,
-          outcome: classifyRoleAttemptOutcome(false, false, true, code),
-          usage,
-          duration_ms: durationMs
-        })
-        log({
-          kind: 'usage',
-          event: 'observed',
-          payload: {},
-          model: attemptModel,
-          source: usageSource,
-          semantics: 'cumulative',
-          units: usageUnits.units,
-          unknown_reason: usageUnits.unknownReason,
-          duration_ms: durationMs
+          ...(usageLimit !== null && usageLimit.resetAtMs !== null
+            ? { resetAt: new Date(usageLimit.resetAtMs).toISOString() }
+            : {})
         })
         // O1: same as the timeout path — interrupted, intent kept, session
         // bound from whatever the child managed to report before it crashed.
@@ -6025,21 +5812,17 @@ export async function dispatchRole(
           failureReason,
           resumeId: launch.resumeId ?? vendor.parseResumeId(stdoutBuf)
         })
-        void finish(
-          {
-            exitCode: code,
-            durationMs,
-            usage,
-            cacheUsage,
-            resumeId: null,
-            timedOut: false,
-            failureReason,
-            ...(usageLimit !== null ? { usageLimit } : {}),
-            effectId
-          },
-          'dispatch_failed',
-          priorSize
-        )
+        void finish({
+          exitCode: code,
+          durationMs,
+          usage,
+          cacheUsage,
+          resumeId: null,
+          timedOut: false,
+          failureReason,
+          ...(usageLimit !== null ? { usageLimit } : {}),
+          effectId
+        })
         return
       }
 
@@ -6065,58 +5848,23 @@ export async function dispatchRole(
       // a real observation once reported). Falls back to the pre-completion
       // request label (`resolvedModel`) only when this vendor emits no
       // receipt (Codex, always) or the payload didn't parse.
-      const priorSize = sizeOfSafe(outboxPath)
-      log({
-        kind: 'dispatch',
-        event: 'outcome_received',
-        payload: {},
-        target_role: role,
-        model: attemptModel,
-        ...roundField,
-        effect_id: effectId,
-        // O1: no invented forge identifier — see module doc.
-        outcome: { type: 'completed' },
-        usage,
-        duration_ms: durationMs
-      })
-      log({
-        kind: 'role_attempt',
-        event: 'attempted',
-        payload: {},
-        actor: agent,
+      recordUsage(agentTurn, cacheUsage, usageUnits, dispatchLaunch)
+      agentTurn.returned({
+        outcome: 'done',
         attempt: launch.attempt,
-        effect_id: effectId,
-        model: attemptModel,
-        outcome: classifyRoleAttemptOutcome(false, false, false, code),
+        ...(reportedModel === null ? {} : { responseModel: reportedModel })
+      })
+      void finish({
+        exitCode: code,
+        durationMs,
         usage,
-        duration_ms: durationMs
+        cacheUsage,
+        resumeId,
+        timedOut: false,
+        effectId,
+        ...developerTurnFacts(),
+        ...reviewerTurnFacts()
       })
-      log({
-        kind: 'usage',
-        event: 'observed',
-        payload: {},
-        model: attemptModel,
-        source: usageSource,
-        semantics: 'cumulative',
-        units: usageUnits.units,
-        unknown_reason: usageUnits.unknownReason,
-        duration_ms: durationMs
-      })
-      void finish(
-        {
-          exitCode: code,
-          durationMs,
-          usage,
-          cacheUsage,
-          resumeId,
-          timedOut: false,
-          effectId,
-          ...developerTurnFacts(),
-          ...reviewerTurnFacts()
-        },
-        'outcome_received',
-        priorSize
-      )
     }
 
     // `exit`, never `close`: `close` waits for every stdio stream to see
@@ -6155,4 +5903,4 @@ export async function dispatchRole(
   })
 }
 
-export { installVinayaCheckRegistry } from '../../../checks/registry.js'
+export { installVinayaCheckRegistry } from '@harness/workflow/checks/registry.js'

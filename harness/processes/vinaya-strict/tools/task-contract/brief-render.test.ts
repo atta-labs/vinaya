@@ -3,7 +3,9 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { checkBriefSections, checkConsumerTests, checkPremiseCoverage, checkWorktreeStep0 } from './brief-validation'
 import { NEW_FILES_ONLY_PREMISE } from './premise-check'
+import { ISSUE_SECTIONS, RATIONALE_FIELD_SPECS } from './issue-sections'
 import {
+  checkDecisionsText,
   checkIssueRationale,
   parseIssueParts,
   parseIssueStopConditions,
@@ -626,6 +628,17 @@ describe('renderBrief', () => {
     expect(result.brief).toContain('- [ ] **[principal]** Verify in a real browser.')
   })
 
+  it('§9 carries a `[principal]` item marked `After merge:` unchanged', () => {
+    const item = 'After merge: open the portal and look at the page.'
+    const result = renderBrief(
+      baseFacts({ testPlan: { kind: 'commands', lines: ['bun test → 0 fail'], principal: [item], live: [] } }),
+      TEMPLATE
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.brief).toContain(`- [ ] **[principal]** ${item}`)
+  })
+
   it('§9 emits each `[live]` item as an unboxed line after the `[principal]` boxes, and the Issue parser reads it back', () => {
     const live =
       'VINAYA_LIVE_CONFORMANCE=1 bun test harness/processes/vinaya-strict/integration/isolation/sandbox-conformance/claude.test.ts'
@@ -785,7 +798,7 @@ describe('renderBrief', () => {
     expect(validated.status).toBe('pass')
   })
 
-  // Round 2 review, BLOCKER: the covering file can be a COLOCATED test
+  // The covering file can be a COLOCATED test
   // (`packages/widgets/src/foo.test.ts`, the layout `packages/widgets` and
   // `packages/core` already use in this repo) with no `tests`/`specs`
   // ancestor to name — the prior fallback named the file's bare containing
@@ -1125,6 +1138,73 @@ describe('renderBrief — end-to-end from a real Issue body (#426 fixture)', () 
   })
 })
 
+describe('renderBrief — the `## Check decisions` section', () => {
+  const NAMES = ['changeset-coverage', 'doc-claims', 'atta-labs/process-version-bump']
+  const render = (body: string, overrides: Partial<BriefFacts> = {}) => {
+    const result = renderBrief(baseFacts({ checkDecisions: checkDecisionsText(body, NAMES), ...overrides }), TEMPLATE)
+    expect(result.ok).toBe(true)
+    return result.ok ? result.brief : ''
+  }
+  const sectionOf = (brief: string): string => {
+    const at = brief.indexOf('## Check decisions')
+    return at === -1 ? '' : brief.slice(at, brief.indexOf('\n## ', at + 1))
+  }
+
+  it('omits the heading when the Issue carries no decision and no such section', () => {
+    const brief = render('## Documentation\n\n- `changeset-coverage` is only named here (O1)\n')
+    expect(brief).not.toContain('## Check decisions')
+  })
+
+  it('carries decisions written at a line start, as a list item, inside a sentence and for a configuration-only check, each from its name to the end of its line', () => {
+    const brief = render(
+      [
+        '**Traps to avoid** — do not skip it.',
+        '`changeset-coverage`: one patch changeset for the package.',
+        '- `doc-claims` — no marker is added or removed here.',
+        'The Planner notes `atta-labs/process-version-bump` - no bump is required by this change, so none is made.',
+        ''
+      ].join('\n')
+    )
+    const section = sectionOf(brief)
+    expect(section).toContain('`changeset-coverage`: one patch changeset for the package.')
+    expect(section).toContain('`doc-claims` — no marker is added or removed here.')
+    expect(section).toContain('`atta-labs/process-version-bump` - no bump is required by this change, so none is made.')
+    expect(section).not.toContain('The Planner notes')
+    expect(brief.indexOf('## Check decisions')).toBeLessThan(brief.indexOf('## 2. Context'))
+  })
+
+  it('carries a Covering checks section whole, and lists its decision once', () => {
+    const brief = render(
+      '## Covering checks\n\nThe checks below cover the pinned files:\n`doc-claims`: no claim marker is added here.\n'
+    )
+    const section = sectionOf(brief)
+    expect(section).toContain('The checks below cover the pinned files:')
+    expect(section.split('`doc-claims`: no claim marker is added here.').length - 1).toBe(1)
+  })
+
+  it('writes a quoted command the way the rendered-for repository runs it', () => {
+    const brief = render('`doc-claims`: run `vinaya check doc-claims` before publishing.\n', {
+      cliInvocation: 'npx --yes @attalabs/vinaya@9.9.9'
+    })
+    expect(sectionOf(brief)).toContain('run `npx --yes @attalabs/vinaya@9.9.9 check doc-claims` before')
+  })
+
+  it('leaves out a Documentation entry, a bare mention and a code span that names no check', () => {
+    const brief = render(
+      [
+        '## Documentation',
+        '',
+        '- `harness/some/page.md` — the page the task reads (O1)',
+        '',
+        'The task touches `doc-claims` and `changeset-coverage`.',
+        '`not-a-check`: a sentence of several words.',
+        ''
+      ].join('\n')
+    )
+    expect(brief).not.toContain('## Check decisions')
+  })
+})
+
 /**
  * The Issue's premises render under their own
  * heading, so a Developer reads them as checked facts rather than as more
@@ -1146,6 +1226,7 @@ describe('renderBrief — the `## Premises` section', () => {
             path: 'packages/core/src/fixture.ts',
             text: 'export function fixture(',
             afterIssue: null,
+            afterTask: null,
             line: '`packages/core/src/fixture.ts` contains `export function fixture(`'
           }
         ]
@@ -1167,6 +1248,7 @@ describe('renderBrief — the `## Premises` section', () => {
             path: 'packages/core/src/fixture.ts',
             text: 'drainOutbox',
             afterIssue: 841,
+            afterTask: null,
             line: 'after #841: `packages/core/src/fixture.ts` contains `drainOutbox`'
           }
         ]
@@ -1183,7 +1265,13 @@ describe('renderBrief — the `## Premises` section', () => {
     const result = renderBrief(
       baseFacts({
         premises: [
-          { path: 'packages/core/src/fixture.ts', text: 'fixture', afterIssue: null, line: '`x` contains `y`' }
+          {
+            path: 'packages/core/src/fixture.ts',
+            text: 'fixture',
+            afterIssue: null,
+            afterTask: null,
+            line: '`x` contains `y`'
+          }
         ]
       }),
       TEMPLATE
@@ -1324,5 +1412,100 @@ describe('the render and both templates carry no retired instruction', () => {
     expect(text).toContain(
       '## 6. Numbered parts — publish once with `publish_changes` when every Part is done, then `open_pull_request`'
     )
+  })
+})
+
+describe('renderBrief — every carried Issue section reaches the brief (the shared section list)', () => {
+  const marker = (name: string): string => `MARK-${name}-MARK`
+  const field = (label: string, name: string): string => `**${label}** — ${marker(name)} prose for the field.`
+  const body = [
+    "## Planner's rationale",
+    '',
+    `${field('Boundary', 'boundary')} Pinned files: \`packages/core/src/fixture.ts\`.`,
+    '',
+    field('Sizing', 'sizing'),
+    '',
+    field('Project(s) + blast radius', 'blast'),
+    '',
+    field('Dependency rationale', 'dependency'),
+    '',
+    field('Traps to avoid', 'traps'),
+    '',
+    field('Suggested agent-class', 'agentclass'),
+    '',
+    field('Stop-and-escalate', 'escalate'),
+    '',
+    field('Docs to keep coherent', 'docs')
+  ].join('\n')
+
+  const renderFilled = (): string => {
+    const result = renderBrief(
+      baseFacts({
+        rationale: parseRationaleFields(body),
+        objectives: [{ id: 'O1', text: `${marker('objective')} outcome.` }],
+        documentation: {
+          kind: 'sources',
+          sources: [{ source: `docs/${marker('doc')}.md`, mechanism: 'the mechanism', objectiveIds: [1] }]
+        },
+        premises: [
+          {
+            path: 'a.ts',
+            text: marker('premise'),
+            afterIssue: null,
+            afterTask: null,
+            line: `\`a.ts\` contains \`${marker('premise')}\``
+          }
+        ],
+        surface: { in: ['packages/core/src'], out: [`packages/${marker('surface')}`] },
+        parts: [{ n: 1, objectiveIds: [1], text: `${marker('part')} work.` }],
+        testPlan: { kind: 'commands', lines: [`bun test ${marker('testplan')} → 0 fail`], principal: [], live: [] },
+        checkDecisions: `\`doc-claims\`: ${marker('checks')} decided here.`,
+        stopConditions: [`${marker('stop')} condition.`]
+      }),
+      TEMPLATE
+    )
+    expect(result.ok).toBe(true)
+    return result.ok ? result.brief : ''
+  }
+
+  const CONTENT: Record<string, string> = {
+    Objectives: 'objective',
+    Documentation: 'doc',
+    Premises: 'premise',
+    'Check decisions': 'checks',
+    'Covering checks': 'checks',
+    Surface: 'surface',
+    Parts: 'part',
+    'Test plan': 'testplan',
+    'Stop conditions': 'stop'
+  }
+
+  it('finds each carried section content under its brief part, and nothing of a section that stays on the Issue', () => {
+    const brief = renderFilled()
+    for (const s of ISSUE_SECTIONS) {
+      if (s.disposition === 'carried') {
+        expect(brief).toContain(s.briefPart!)
+        expect(brief).toContain(marker(CONTENT[s.heading]!))
+      } else {
+        expect(brief).not.toContain(`## ${s.heading}`)
+      }
+    }
+  })
+
+  it('finds the content of each rationale field the brief reads, and none of the fields it does not', () => {
+    const brief = renderFilled()
+    const names: Record<string, string> = {
+      boundary: 'boundary',
+      dependencyRationale: 'dependency',
+      trapsToAvoid: 'traps',
+      suggestedAgentClass: 'agentclass',
+      stopAndEscalate: 'escalate',
+      docsToKeepCoherent: 'docs',
+      sizing: 'sizing',
+      blastRadius: 'blast'
+    }
+    for (const f of RATIONALE_FIELD_SPECS) {
+      expect(brief.includes(marker(names[f.key]!))).toBe(f.readByBrief)
+    }
   })
 })

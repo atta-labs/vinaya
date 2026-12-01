@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { programCommandLine } from '../../../../tools/programs.js'
+import { programCommandLine } from '@harness/workflow/tools/programs.js'
 import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
@@ -15,8 +15,14 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { spawnSyncBudgeted } from '../../../../../../kernel/conformance/unit/process-fixture.js'
-import { FAKE_CLAUDE_PROBE_ANSWER } from '../../../../../../kernel/isolation/dispatch/fake-sandbox-probe.js'
+import {
+  agentTurnsOf,
+  commandRecordsOf,
+  earlierOperationLinesOf,
+  localCopyFolderOf
+} from '@harness/workflow/tests/lib/dispatch/dispatch-fixtures.js'
+import { spawnSyncBudgeted } from '@harness/kernel/conformance/unit/process-fixture.js'
+import { FAKE_CLAUDE_PROBE_ANSWER } from '@harness/kernel/isolation/dispatch/fake-sandbox-probe.js'
 
 /**
  * O3: `--unattended` (`DispatchOpts.unattended`) marks a `vinaya dispatch`
@@ -93,10 +99,9 @@ function buildFixture(): Fixture {
 }
 
 /**
- * Issue #660, O3 round 3 (security review, HIGH) — all three real `vinaya
- * dispatch --unattended` fixtures below spread `...process.env` straight
- * into the spawned child with no `VINAYA_*` stripping and no
- * `execFileSync` timeout: the same `VINAYA_RUNTIME_DIR` leak/no-budget
+ * None of the three real `vinaya dispatch --unattended` fixtures below may
+ * spread `...process.env` straight into the spawned child with no `VINAYA_*`
+ * stripping and no `execFileSync` timeout: that is the same `VINAYA_RUNTIME_DIR` leak/no-budget
  * pattern already fixed in `apps/cli/tests/lib/dispatch.test.ts`'s own
  * `stripVinayaEnv` + budget.
  */
@@ -156,6 +161,8 @@ function outboxLines(home: string): unknown[] {
   // `~/.vinaya/outbox/` this fixture resolves to `unresolved` (no git
   // origin in the scratch `cwd`).
   const p = join(home, '.vinaya', 'runtime', 'unresolved', 'logs', 'unresolved', 'none.ndjson')
+  // An agent turn writes no earlier-format line, so a run may leave no file at all.
+  if (!existsSync(p)) return []
   return readFileSync(p, 'utf8')
     .trim()
     .split('\n')
@@ -179,9 +186,9 @@ describe('vinaya dispatch --unattended — Claude confinement', () => {
       expect(result.status, `stderr: ${result.stderr}`).toBe(0)
       expect(existsSync(fixture.markerFile)).toBe(true)
 
-      const lines = outboxLines(fixture.home) as Array<{ event?: string }>
-      expect(lines.find((l) => l.event === 'dispatched')).toBeDefined()
-      expect(lines.find((l) => l.event === 'dispatch_failed')).toBeUndefined()
+      const turns = agentTurnsOf(localCopyFolderOf(fixture.home))
+      expect(turns).toHaveLength(1)
+      expect(turns[0]?.errorType).not.toBe('refused')
     }
   )
 
@@ -196,7 +203,7 @@ describe('vinaya dispatch --unattended — Claude confinement', () => {
       // `resolveClaudeConfinement`'s `warning` field, not observable through
       // this subprocess harness. What IS observable here, through the
       // fixture's own isolated outbox: the dispatch refuses before the vendor
-      // starts, AND (round 2 review, MAJOR) the missing confinement
+      // starts, AND the missing confinement
       // reaches the Vinaya Log itself, not only `writeLifecycle`'s own
       // stderr/driver.log mirror — a real `operation`/`completed` line,
       // read back from the SAME fixture `HOME` every other assertion in
@@ -207,20 +214,19 @@ describe('vinaya dispatch --unattended — Claude confinement', () => {
       expect(result.status, 'host fact simulated: linux with no bwrap or socat on PATH').not.toBe(0)
       expect(existsSync(fixture.markerFile)).toBe(false)
 
-      const lines = outboxLines(fixture.home) as Array<{
-        kind?: string
-        event?: string
-        operation?: string
-        result?: string
-        target?: string | null
-      }>
-      const confinementLine = lines.find((l) => l.kind === 'operation' && l.operation === 'claude-sandbox-confinement')
-      expect(confinementLine).toBeDefined()
-      expect(confinementLine?.event).toBe('completed')
-      expect(confinementLine?.result).toBe('unavailable')
+      const confinementRecords = commandRecordsOf(localCopyFolderOf(fixture.home)).filter(
+        (c) => c.action === 'claude-sandbox-confinement'
+      )
+      expect(confinementRecords).toHaveLength(1)
+      const confinement = confinementRecords[0]
+      expect(confinement?.result).toBe('unavailable')
       // Host fact simulated: Linux with neither bwrap nor socat on PATH.
-      expect(confinementLine?.target, 'host fact simulated: linux with no bwrap or socat on PATH').toContain('bwrap')
-      expect(lines.find((l) => l.event === 'dispatch_failed')).toBeDefined()
+      expect(confinement?.target, 'host fact simulated: linux with no bwrap or socat on PATH').toContain('bwrap')
+      // No earlier-format operation line is written beside the record.
+      expect(earlierOperationLinesOf(join(fixture.home, '.vinaya'))).toEqual([])
+      const turns = agentTurnsOf(localCopyFolderOf(fixture.home))
+      expect(turns).toHaveLength(1)
+      expect(turns[0]?.errorType).toBe('refused')
     }
   )
 
@@ -288,9 +294,9 @@ describe('vinaya dispatch --unattended — Claude confinement', () => {
     expect(result.status).toBe(0)
     expect(existsSync(fixture.markerFile)).toBe(true)
 
-    const lines = outboxLines(fixture.home) as Array<{ event?: string }>
-    expect(lines.find((l) => l.event === 'dispatched')).toBeDefined()
-    expect(lines.find((l) => l.event === 'outcome_received')).toBeDefined()
+    const turns = agentTurnsOf(localCopyFolderOf(fixture.home))
+    expect(turns).toHaveLength(1)
+    expect(turns[0]?.outcome).toBeDefined()
   })
 })
 
@@ -479,13 +485,13 @@ describe('vinaya dispatch --unattended — O4 a Codex start never runs outside t
     expect(result.status).not.toBe(0)
     expect(existsSync(fixture.markerFile), 'the codex binary must never be spawned').toBe(false)
     expect(result.stderr).toContain('refused')
-    // O4 (task 4): Codex's own sandbox/network-proxy mechanism, resolved
+    // Codex's own sandbox/network-proxy mechanism, resolved
     // through `resolveCodexConfinement`, replaced the hand-built Seatbelt
     // boundary's own "worker isolation boundary" refusal wording.
     expect(result.stderr).toContain("Codex's own sandbox and network proxy")
-    const lines = outboxLines(fixture.home) as Array<{ event?: string; reason?: string }>
-    expect(lines.find((l) => l.event === 'dispatch_failed')?.reason).toBe('refused')
-    expect(lines.find((l) => l.event === 'dispatched')).toBeUndefined()
+    const turns = agentTurnsOf(localCopyFolderOf(fixture.home))
+    expect(turns).toHaveLength(1)
+    expect(turns[0]?.errorType).toBe('refused')
   })
 
   it.skipIf(process.platform === 'darwin')(

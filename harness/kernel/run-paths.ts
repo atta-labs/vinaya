@@ -85,6 +85,16 @@ export const DRIVER_LOCK_FILENAME = 'driver.pid.json'
  */
 export type RunScope = number | { pr: number } | 'unscoped'
 
+/** The folder, beside `tasks-execution`, holding one folder per plan being drafted. It is not under `tasks-execution` on purpose: that directory is swept as finished or abandoned tasks, and a draft is neither. */
+export const PLAN_DRAFTS_DIRNAME = 'plan-drafts'
+
+/**
+ * A plan being drafted, addressed by its tranche slug. One folder per slug, so
+ * a second draft of the same tranche replaces the first. The slug must be a
+ * safe path segment; any other value is refused rather than spliced in.
+ */
+export type PlanScope = { plan: string }
+
 /** A location inside a task folder. Every run file this repository writes is one of these. */
 export type RunFileLocation =
   /** The task folder itself, or a file sitting at its root (today, only the driver lock). */
@@ -211,8 +221,8 @@ export function tasksExecutionRoot(runtimeDir: string): string {
  * else in this repository joins a run-file path — `run-paths-only.test.ts`
  * fails the build if anything does.
  */
-export function runPath(runtimeDir: string, scope: RunScope, location: RunFileLocation): string {
-  const dir = join(runtimeDir, TASKS_EXECUTION_DIRNAME, scopeSegment(scope))
+export function runPath(runtimeDir: string, scope: RunScope | PlanScope, location: RunFileLocation): string {
+  const dir = scopeDir(runtimeDir, scope)
   switch (location.area) {
     case 'task':
       return location.file ? join(dir, location.file) : dir
@@ -235,6 +245,18 @@ export function runPath(runtimeDir: string, scope: RunScope, location: RunFileLo
       return location.file ? join(areaDir, location.file) : areaDir
     }
   }
+}
+
+function scopeDir(runtimeDir: string, scope: RunScope | PlanScope): string {
+  if (typeof scope === 'object' && 'plan' in scope) {
+    if (!isSafeRepoSegment(scope.plan)) {
+      throw new Error(
+        `a plan scope names a tranche slug that is not a safe path segment: ${JSON.stringify(scope.plan)}`
+      )
+    }
+    return join(runtimeDir, PLAN_DRAFTS_DIRNAME, scope.plan)
+  }
+  return join(runtimeDir, TASKS_EXECUTION_DIRNAME, scopeSegment(scope))
 }
 
 /**
@@ -267,10 +289,9 @@ export function scopeFromSegment(segment: string): RunScope {
  * Set by every driver on ITSELF, first thing, before it resolves a single
  * path — `markProcessUnattended` below is the one writer, and
  * `devReviewLoop`/`cancelDevReviewLoop`/`runTask`/`startBackgroundRun` are
- * its callers. Round 2 review (MAJOR) and security review (MEDIUM) both
- * found this key exported with no writer at all, which left the driver —
- * the one caller the default-branch rule exists to protect — classified
- * ATTENDED and honouring the working tree's `runtimeDir` unchecked.
+ * its callers. Without a writer, the driver — the one caller the
+ * default-branch rule exists to protect — would be classified ATTENDED and
+ * honour the working tree's `runtimeDir` unchecked.
  */
 export const UNATTENDED_ENV_KEY = 'VINAYA_UNATTENDED'
 
@@ -468,15 +489,15 @@ let memoizedThisRepo: string | null = null
  * against — the production entry point every seam that has no repo in hand
  * already reaches for.
  *
- * Memoized in its OWN right, not just through `runtimeDirForRepo` (round 2
- * review, MAJOR). Resolving the repo is itself a `git` fork, and this
- * function is handed to `defaultControlStoreDeps` as a CALLBACK: the control
- * store invokes `deps.root()` at twenty separate sites — twice per
- * `writeEffect`, twice per `acquireOwnership` attempt — so evaluating the
- * repo before reaching the cache turned what used to be a pure string join
- * into several subprocess forks per control-store operation, and hundreds
- * per loop round. Worse, a transient fork failure yields the `unresolved`
- * segment, so an epoch check and the write it guards could resolve two
+ * Memoized in its OWN right, not just through `runtimeDirForRepo`.
+ * Resolving the repo is itself a `git` fork, and this function is handed to
+ * `defaultControlStoreDeps` as a CALLBACK: the control store invokes
+ * `deps.root()` at twenty separate sites — twice per `writeEffect`, twice
+ * per `acquireOwnership` attempt — so evaluating the repo before reaching
+ * the cache would turn a pure string join into several subprocess forks per
+ * control-store operation, and hundreds per loop round. Worse, a transient
+ * fork failure yields the `unresolved` segment, so an epoch check and the
+ * write it guards could resolve two
  * different trees inside one `writeEffect`. Caching the answer removes both:
  * the fork happens at most once per process, and every later call returns
  * the identical string.
@@ -492,11 +513,11 @@ export function runtimeDirForThisRepo(): string {
  * that already exists.
  *
  * Every run-file directory goes through here rather than a bare
- * `mkdirSync(..., { recursive: true })` (security review, MEDIUM). While
- * these paths all sat under `~/.vinaya/outbox` — itself `0700` — a lax mode
- * on a child was moot; under a configurable `runtimeDir` whose documented
- * example is `/var/lib/vinaya/runs` it is not. With a `umask` of `002` a
- * no-mode `mkdirSync` produces `0775`, which would let any other local
+ * `mkdirSync(..., { recursive: true })`. Under `~/.vinaya/outbox` — itself
+ * `0700` — a lax mode on a child would be moot; under a configurable
+ * `runtimeDir` whose documented example is `/var/lib/vinaya/runs` it is
+ * not. With a `umask` of `002` a no-mode `mkdirSync` produces `0775`, which
+ * would let any other local
  * account read an unpublished security verdict, replace a
  * `rounds/<n>/reviewer.md` that `publishRound` later posts verbatim, or
  * plant a `driver.pid.json`. `recursive: true` applies `mode` only to
@@ -509,7 +530,7 @@ export function runtimeDirForThisRepo(): string {
  * co-tenant able to plant a low-mode child under a shared `runtimeDir` can
  * instead pre-plant a symlink at any missing ancestor, which a bare
  * `mkdirSync(..., { recursive: true })` treats as already-present and
- * silently follows (security review, CRITICAL); every writer that reaches
+ * silently follows; every writer that reaches
  * this directory next then operates inside whatever real directory that
  * symlink resolves to. `mkdirNoSymlinks` refuses instead of following.
  *

@@ -1,19 +1,19 @@
-import type { Confidence } from '../../../../tools/dev-review-policy/types'
-import type { PauseReason } from '../../../../tools/dev-review-policy/types'
-import type { DevReviewLoopEventInput } from '../../../../tools/dev-review-policy/types'
+import type { Confidence } from '@harness/workflow/tools/dev-review-policy/types'
+import type { PauseReason } from '@harness/workflow/tools/dev-review-policy/types'
+import type { DevReviewLoopEventInput } from '@harness/workflow/tools/dev-review-policy/types'
 
-import { gh } from '../../../../tools/pr-report/pr-report-engine.js'
+import { gh } from '@harness/workflow/tools/pr-report/pr-report-engine.js'
 import { isGitHubConnectionFailure } from './round-assess.js'
 
 import { sanitizePublicPauseDetail } from './pause-resume.js'
 import { execFileSync } from 'node:child_process'
-import { programForWords } from '../../../../tools/programs.js'
-import { cliEntryPath } from '../../../../tools/cli-entry.js'
-import { programFile } from '../../../../tools/programs.js'
+import { programForWords } from '@harness/workflow/tools/programs.js'
+import { cliEntryPath } from '@harness/workflow/tools/cli-entry.js'
+import { programFile } from '@harness/workflow/tools/programs.js'
 import { spawnSync } from 'node:child_process'
-import { obtainFreshReportBase } from '../../../../tools/pr-report/pr-report-engine.js'
-import { buildReport } from '../../../../tools/pr-report/pr-report-engine.js'
-import { runReportForOpenPr } from '../../../../tools/pr-report/pr-report-engine.js'
+import { obtainFreshReportBase } from '@harness/workflow/tools/pr-report/pr-report-engine.js'
+import { buildReport } from '@harness/workflow/tools/pr-report/pr-report-engine.js'
+import { runReportForOpenPr } from '@harness/workflow/tools/pr-report/pr-report-engine.js'
 import type { AgentVendor } from '../../dispatch/dispatch.js'
 import { terminateLaunchedChildOnShutdown as realTerminateLaunchedChildOnShutdown } from '../../dispatch/dispatch.js'
 import type { LoopDeps } from './driver-deps.js'
@@ -45,7 +45,7 @@ import { createTaskWorktree } from './developer-dispatch.js'
 import { createTaskWorktreeFromRemote } from './developer-dispatch.js'
 import { readResumeRecord as realReadResumeRecord } from '../../dispatch/dispatch.js'
 import { runtimeDir } from './reviewer-dispatch.js'
-import { resolveVinayaLogAppendPath } from '../../../../integration/log/log-sink-factory.js'
+import { resolveVinayaLogAppendPath } from '@harness/workflow/integration/log/log-sink-factory.js'
 import { defaultRepoRoot } from './git-defaults.js'
 import { defaultGitRevParseOriginMain } from './git-defaults.js'
 import { defaultGitIsAncestor } from './git-defaults.js'
@@ -54,14 +54,13 @@ import { defaultGitFetch } from './git-defaults.js'
 import { defaultGitDiffShortstat } from './git-defaults.js'
 import { defaultGitUnifiedDiff } from './git-defaults.js'
 import { resolveTrustAnchorSecurityScanCommand } from './security-scan-command.js'
-import { loadTrustAnchorConfig } from '../../../../integration/config/compose.js'
+import { loadTrustAnchorConfig } from '@harness/workflow/integration/config/compose.js'
 import { defaultGitChangedPaths } from './git-defaults.js'
 import { defaultRunSecurityScanSubprocess } from './git-defaults.js'
 import { defaultResolveTaskSurface } from './git-defaults.js'
-import { resolveRoleDoctrineText } from '../../../../integration/roles/plan.js'
+import { resolveRoleDoctrineText } from '@harness/workflow/integration/roles/plan.js'
 import { resolveDeveloperDoctrineText } from './developer-dispatch.js'
 import { fetchLoopHistory } from './journal-history.js'
-import { defaultSetHeartbeat } from './driver-lifecycle.js'
 import { readWorktreeHead } from './gate-reading.js'
 import { readUnpushedWorkDetail } from './unpushed-work.js'
 import { defaultReadWorktreeBranch } from './git-defaults.js'
@@ -77,7 +76,7 @@ import { defaultGitWorktreeDiffText } from './git-defaults.js'
 import { defaultBuildVendoredCliIfMissing } from './developer-defaults.js'
 import { defaultInstallWorktreeDependencies } from './developer-defaults.js'
 import { defaultCommitWorktree } from './developer-defaults.js'
-import { validatePrBodyForCreate } from '../../../../tools/pull-request/bin/pr.js'
+import { validatePrBodyForCreate } from '@harness/workflow/tools/pull-request/bin/pr.js'
 import { defaultPushTaskBranch } from './developer-defaults.js'
 import { defaultOpenTaskPullRequest } from './developer-defaults.js'
 import { defaultStartDevTools } from './developer-defaults.js'
@@ -94,11 +93,11 @@ import { fetchMergeableState } from './gate-reading.js'
 import { fetchConflictingFiles } from './gate-reading.js'
 import { gitCommitsTouchingDriverPaths } from './gate-reading.js'
 import { defaultSweepTasksAtStart } from './driver-helpers.js'
-import { postMarkedComment } from '../../../../tools/task-contract/forge/forge-write.js'
+import { postMarkedComment } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
 import { postPauseComment } from './pause-resume.js'
 import { postIssuePauseComment } from './pause-resume.js'
 import { publishRound } from './publication.js'
-import { upsertDeferredFindingsIssue } from '../../../../tools/task-contract/forge/forge-write.js'
+import { upsertDeferredFindingsIssue } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
 import { fetchPrBody } from './developer-dispatch.js'
 import { defaultPatchIdOf } from './git-defaults.js'
 
@@ -302,7 +301,7 @@ export async function defaultRunEvidenceReport(
 }
 
 /**
- * O1 (widened after a round-3 review found a MAJOR/HIGH gap): every role this driver ever
+ * Every role this driver ever
  * dispatches through `dispatchRole` — developer AND both reviewers, which
  * run concurrently — is a candidate for an in-flight launch a shutdown
  * signal could orphan. `terminateInFlightLaunchesOnShutdown`'s default
@@ -384,7 +383,6 @@ export function defaultDeps(): LoopDeps {
     now: () => Date.now(),
     readRateLimitReset: defaultReadRateLimitReset,
     isGitHubReachable: defaultIsGitHubReachable,
-    setHeartbeat: defaultSetHeartbeat,
     // O3: env-overridable the same way the gate poll
     // budget already is (`gatePollEnvOverride`'s own doc comment) — a real
     // subprocess test exercising the PR-poll timeout path needs this in

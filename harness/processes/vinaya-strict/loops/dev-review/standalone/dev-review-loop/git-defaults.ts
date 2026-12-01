@@ -1,19 +1,19 @@
 import { sh } from './gate-reading.js'
 import { execFileSync } from 'node:child_process'
 import { clearGitReadMemo, runGit } from '../../v2/git-read-memo.js'
-import { resolveMergeBase } from '../../../../tools/pr-report/pr-report-engine.js'
+import { resolveMergeBase } from '@harness/workflow/tools/pr-report/pr-report-engine.js'
 import type { SecurityScanRun } from './reviewer-dispatch.js'
 import { mkdtempSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { WORKER_ENV_ALLOWLIST_KEYS } from '../../../../../../kernel/isolation/worker-boundary.js'
+import { WORKER_ENV_ALLOWLIST_KEYS } from '@harness/kernel/isolation/confinement.js'
 import { rmSync } from 'node:fs'
-import type { IssueSurface } from '../../../../tools/task-contract/issue-validation'
-import { parseIssueSurface } from '../../../../tools/task-contract/issue-validation'
-import { patchIdAt } from '../../../../../../kernel/connectors/git/patch-id.js'
+import type { IssueSurface } from '@harness/workflow/tools/task-contract/issue-validation'
+import { parseIssueSurface } from '@harness/workflow/tools/task-contract/issue-validation'
+import { patchIdAt } from '@harness/kernel/connectors/git/patch-id.js'
 import { z } from 'zod'
-import { DevReviewLoopEventSchema } from '../../../../../../kernel/log/schema'
-import type { DevReviewLoopEventInput } from '../../../../tools/dev-review-policy/types'
+import { DevReviewLoopEventSchema } from '@harness/kernel/log/schema'
+import type { DevReviewLoopEventInput } from '@harness/workflow/tools/dev-review-policy/types'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -137,7 +137,7 @@ export function scanStreamToString(stream: Buffer | string | null | undefined): 
 export function defaultRunSecurityScanSubprocess(command: readonly string[], scanTargetDir: string): SecurityScanRun {
   const exe = command[0]
   if (exe === undefined) return { ok: false, reason: 'the configured securityScan.command is empty' }
-  // Round-2 security review, HIGH: the scan target is a PULL-REQUEST-AUTHORED
+  // The scan target is a PULL-REQUEST-AUTHORED
   // checkout, so it must never steer the subprocess's own config resolution.
   // `npx --yes <pkg>@<ver>` reads `.npmrc` from the process cwd AND its
   // ancestors AND from `$HOME`; a pull request that committed an `.npmrc`
@@ -673,7 +673,7 @@ export function ownChangesRangeBase(worktreePath: string, pushedBase: string | n
  * failure, so the scan simply has nothing to read rather than treating an
  * unreadable diff as clean.
  *
- * Round 3 review, LOW: `git diff` never lists an untracked file regardless
+ * `git diff` never lists an untracked file regardless
  * of flags, so a recognized credential value written into a brand-new
  * unstaged file would otherwise reach the driver's commit unscanned. Each
  * untracked file's own raw content (`git ls-files --others

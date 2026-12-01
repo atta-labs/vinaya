@@ -1,9 +1,11 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, sep } from 'node:path'
 import ts from 'typescript'
+import type { PathAliasTable } from '@attalabs/test-selection'
+import { readAliasTable } from '@harness/kernel/imports/alias-table.js'
 import { parse } from 'yaml'
 import {
   BASELINE_PATH,
@@ -12,6 +14,7 @@ import {
   compareWithBaseline,
   countSource,
   countTree,
+  importsOfAnApp,
   importsOfAProcess,
   importsThroughForwarding,
   OWNERSHIP_MAP_PATH,
@@ -20,13 +23,14 @@ import {
   readBaseline,
   readOwnershipMap,
   SOURCE_FILE,
+  SPLIT_MAP_PATH,
   serializeBaseline,
   sourceFiles,
   WRITE_COMMAND,
   workingTree
 } from './architecture-ratchet'
 
-export { importsOfAProcess, sourceFiles }
+export { importsOfAnApp, importsOfAProcess, sourceFiles }
 
 // The harness is generic machinery: it knows no process. A file under
 // `harness/` that imports from `processes/`, by relative path or by the
@@ -39,21 +43,14 @@ const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(['"`])([^'"
 
 // Nor does it reach into an application: a file under `harness/` that imports
 // from `apps/` would make the generic machinery depend on one product's code.
-export function importsOfAnApp(source: string): string[] {
-  const offending: string[] = []
-  for (const match of source.matchAll(SPECIFIER)) {
-    const specifier = match[2] ?? ''
-    if (specifier.startsWith('.') && specifier.split('/').includes('apps')) offending.push(specifier)
-  }
-  return offending
-}
+// The scan itself (`importsOfAnApp`) lives beside the ratchet's other specifier reading.
 
 describe('harness never imports an app', () => {
   test('no file under harness/ imports from apps/', () => {
     const violations: string[] = []
     for (const file of sourceFiles(harnessRoot)) {
       if (file === import.meta.path) continue
-      for (const specifier of importsOfAnApp(readFileSync(file, 'utf8'))) {
+      for (const specifier of importsOfAnApp(readFileSync(file, 'utf8'), readAliasTable(REPOSITORY_ROOT))) {
         violations.push(`${file.slice(harnessRoot.length + 1)} imports ${specifier}`)
       }
     }
@@ -73,7 +70,7 @@ describe('harness never imports a process', () => {
     for (const file of sourceFiles(harnessRoot)) {
       // This file names the forbidden specifiers as data, so it is not scanned.
       if (file === import.meta.path) continue
-      for (const specifier of importsOfAProcess(readFileSync(file, 'utf8'))) {
+      for (const specifier of importsOfAProcess(readFileSync(file, 'utf8'), readAliasTable(REPOSITORY_ROOT))) {
         violations.push(`${file.slice(harnessRoot.length + 1)} imports ${specifier}`)
       }
     }
@@ -89,8 +86,197 @@ describe('harness never imports a process', () => {
     expect(importsOfAProcess("import { x } from './local'\nimport y from 'node:fs'")).toEqual([])
   })
 
+  test('the scan counts an aliased process import exactly as the relative one', () => {
+    const aliases = readAliasTable(REPOSITORY_ROOT)
+    expect(importsOfAProcess("import { x } from '@harness/workflow/checks/gate.js'", aliases)).toEqual([
+      '@harness/workflow/checks/gate.js'
+    ])
+    expect(importsOfAProcess("const m = await import('@harness/workflow/loops/a.js')", aliases)).toEqual([
+      '@harness/workflow/loops/a.js'
+    ])
+    expect(importsOfAProcess("import { x } from '@harness/kernel/gates/gate.js'", aliases)).toEqual([])
+    expect(importsOfAnApp("import { x } from '@harness/kernel/gates/gate.js'", aliases)).toEqual([])
+    // With no table an aliased specifier is just a package-shaped name, as before.
+    expect(importsOfAProcess("import { x } from '@harness/workflow/checks/gate.js'")).toEqual([])
+    const apps: PathAliasTable = [{ prefix: '@app/', directory: 'apps/cli/src/' }]
+    expect(importsOfAnApp("import { x } from '@app/lib/thing.js'", apps)).toEqual(['@app/lib/thing.js'])
+    expect(countSource("import { x } from '@harness/workflow/checks/gate.js'", [], aliases)).toBe(1)
+    expect(countSource("import { x } from '../../harness/processes/vinaya-strict/checks/gate.js'", [], aliases)).toBe(1)
+  })
+
+  test('a CLI source whose process import is rewritten to the alias keeps its count; a kernel file importing it is counted', () => {
+    const files = {
+      'packages/typescript-config/base.json': JSON.stringify({
+        compilerOptions: { paths: { '@harness/workflow/*': ['../../harness/processes/vinaya-strict/*'] } }
+      }),
+      'apps/cli/src/lib/relative.ts':
+        "import { gate } from '../../../../harness/processes/vinaya-strict/checks/gate.js'\n",
+      'apps/cli/src/lib/aliased.ts': "import { gate } from '@harness/workflow/checks/gate.js'\n",
+      'harness/kernel/gates/kernel.ts': "import { gate } from '@harness/workflow/checks/gate.js'\n"
+    }
+    const { root } = plantedRepository(files, false)
+    expect(countTree(root)).toEqual({
+      'apps/cli/src/lib/relative.ts': 1,
+      'apps/cli/src/lib/aliased.ts': 1,
+      'harness/kernel/gates/kernel.ts': 1
+    })
+    // Without the table, the aliased specifiers are not counted: the reading is the table's.
+    const bare = plantedRepository({ ...files, 'packages/typescript-config/base.json': '{}' }, false)
+    expect(countTree(bare.root)).toEqual({ 'apps/cli/src/lib/relative.ts': 1 })
+  })
+
   test('no file under harness/ reaches a process through a forwarding entry of the ownership map', () => {
     expect(importsThroughForwarding(REPOSITORY_ROOT)).toEqual([])
+  })
+})
+
+// The harness writes no earlier-format Log event. The Log goes through the Log SDK's handle, so no source file
+// imports the earlier-format sink's write functions (`log`, `logSync`, `logWithOptions`) or the Log SDK's live
+// earlier-format converter. The Log server's self-test posts one fixed earlier-format line of its own and is the one
+// file named here; the sink keeps its queue drain and its readers, which are not writes.
+
+/** The earlier-format writers a source file may not reach for. */
+const EARLIER_WRITER_NAMES = new Set(['log', 'logSync', 'logWithOptions', 'defaultLogSink'])
+const EARLIER_CONVERTER_NAMES = new Set(['createLiveEarlierConverter', 'createLocalCopyWriter'])
+/** The one source that posts an earlier-format line, to check that the Log server still accepts the format it stores. */
+const EARLIER_FORMAT_SELFTEST = 'harness/processes/vinaya-strict/integration/bin/log-selftest.ts'
+
+/** What a source text imports of the earlier-format writer or converter, by name. */
+export function earlierFormatWrites(source: string): string[] {
+  const found: string[] = []
+  const sf = ts.createSourceFile('source.ts', source, ts.ScriptTarget.Latest, true)
+  sf.forEachChild((node) => {
+    if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) return
+    const specifier = node.moduleSpecifier.text
+    const base = specifier.replace(/\.js$/, '')
+    if (base.endsWith('/convert-live')) found.push(`imports the live converter (${specifier})`)
+    const bindings = node.importClause?.namedBindings
+    if (bindings !== undefined && ts.isNamespaceImport(bindings) && base.endsWith('/log-sink'))
+      found.push('imports the whole earlier-format sink as a namespace')
+    if (bindings === undefined || !ts.isNamedImports(bindings)) return
+    for (const element of bindings.elements) {
+      const imported = (element.propertyName ?? element.name).text
+      if (base.endsWith('/log-sink') && EARLIER_WRITER_NAMES.has(imported))
+        found.push(`imports the earlier-format writer's ${imported}`)
+      if (EARLIER_CONVERTER_NAMES.has(imported)) found.push(`imports ${imported}`)
+    }
+  })
+  return found
+}
+
+describe('the harness writes no earlier-format Log event', () => {
+  test('no source of the harness or the command line calls the earlier-format writer or its live converter', () => {
+    const violations: string[] = []
+    for (const root of ['harness', 'apps/cli/src']) {
+      for (const file of sourceFiles(join(REPOSITORY_ROOT, root))) {
+        const path = relative(REPOSITORY_ROOT, file).split(sep).join('/')
+        if (path === import.meta.path.slice(REPOSITORY_ROOT.length + 1) || path === EARLIER_FORMAT_SELFTEST) continue
+        if (/\.test\.[tj]sx?$/.test(path) || path.split('/').includes('tests') || path.includes('/fixtures/')) continue
+        for (const write of earlierFormatWrites(readFileSync(file, 'utf8'))) violations.push(`${path} ${write}`)
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
+  test('the scan names a planted writer or converter import', () => {
+    expect(earlierFormatWrites("import { log } from '../log/log-sink.js'")).toEqual([
+      "imports the earlier-format writer's log"
+    ])
+    expect(earlierFormatWrites("import { logSync as sync, currentRunId } from './log-sink'")).toEqual([
+      "imports the earlier-format writer's logSync"
+    ])
+    expect(earlierFormatWrites("import { createLiveEarlierConverter } from '../x/convert-live.js'")).toEqual([
+      'imports the live converter (../x/convert-live.js)',
+      'imports createLiveEarlierConverter'
+    ])
+    expect(earlierFormatWrites("import { defaultLogSink } from './log-sink.js'")).toEqual([
+      "imports the earlier-format writer's defaultLogSink"
+    ])
+    expect(earlierFormatWrites("import * as sink from './log-sink.js'")).toEqual([
+      'imports the whole earlier-format sink as a namespace'
+    ])
+    expect(earlierFormatWrites("import { drainLogSink, outboxPathFor } from './log-sink.js'")).toEqual([])
+  })
+})
+
+// The Log SDK is a package: the harness and the command line reach it by its name and its public entry only,
+// never by a relative path into its folder and never by a deep subpath of the package. The Log server's Worker,
+// which cannot load the root entry, may also reach the package's one declared contract entry.
+const LOG_SDK_NAME = '@attalabs/vinaya-log-sdk'
+const LOG_SDK_CONTRACT_ENTRY = `${LOG_SDK_NAME}/contract`
+
+export function logSdkImportsOffPublicEntry(source: string, allowedSubpaths: readonly string[] = []): string[] {
+  const offending: string[] = []
+  for (const match of source.matchAll(SPECIFIER)) {
+    const specifier = match[2] ?? ''
+    const relativeIntoPackage = specifier.startsWith('.') && /(^|\/)packages\/log-sdk(\/|$)/.test(specifier)
+    const deepSubpath = specifier.startsWith(`${LOG_SDK_NAME}/`) && !allowedSubpaths.includes(specifier)
+    if (relativeIntoPackage || deepSubpath) offending.push(specifier)
+  }
+  return offending
+}
+
+describe('the harness and the command line import the Log SDK by name only', () => {
+  test('no source or test of the harness or the command line imports the Log SDK by a relative path or a deep subpath', () => {
+    const violations: string[] = []
+    for (const root of ['harness', 'apps/cli']) {
+      for (const file of sourceFiles(join(REPOSITORY_ROOT, root))) {
+        if (file === import.meta.path) continue
+        const path = relative(REPOSITORY_ROOT, file).split(sep).join('/')
+        for (const specifier of logSdkImportsOffPublicEntry(readFileSync(file, 'utf8')))
+          violations.push(`${path} imports ${specifier}`)
+      }
+    }
+    expect(violations).toEqual([])
+  })
+
+  test('the scan names a planted relative or deep import and accepts the package name', () => {
+    expect(logSdkImportsOffPublicEntry("import { a } from '../../../packages/log-sdk/src/index.js'")).toEqual([
+      '../../../packages/log-sdk/src/index.js'
+    ])
+    expect(logSdkImportsOffPublicEntry("export * from '../../packages/log-sdk/src/contract/store'")).toEqual([
+      '../../packages/log-sdk/src/contract/store'
+    ])
+    expect(
+      logSdkImportsOffPublicEntry("const m = await import('@attalabs/vinaya-log-sdk/src/writer/connect.js')")
+    ).toEqual(['@attalabs/vinaya-log-sdk/src/writer/connect.js'])
+    expect(logSdkImportsOffPublicEntry("import { connect } from '@attalabs/vinaya-log-sdk'")).toEqual([])
+    expect(logSdkImportsOffPublicEntry("import pkg from '@attalabs/vinaya-log-sdk/package.json'")).toEqual([
+      '@attalabs/vinaya-log-sdk/package.json'
+    ])
+    expect(logSdkImportsOffPublicEntry("export * from '@attalabs/vinaya-log-sdk/contract'")).toEqual([
+      '@attalabs/vinaya-log-sdk/contract'
+    ])
+  })
+})
+
+describe('the Log server imports the Log SDK by its name or its declared contract entry only', () => {
+  test('no file of the Log server names a path inside the Log SDK or a subpath other than the contract entry', () => {
+    const violations: string[] = []
+    for (const file of sourceFiles(join(REPOSITORY_ROOT, 'apps/log-server'))) {
+      const path = relative(REPOSITORY_ROOT, file).split(sep).join('/')
+      for (const specifier of logSdkImportsOffPublicEntry(readFileSync(file, 'utf8'), [LOG_SDK_CONTRACT_ENTRY]))
+        violations.push(`${path} imports ${specifier}`)
+    }
+    expect(violations).toEqual([])
+  })
+
+  test('the server scan refuses a planted relative path and an undeclared subpath and accepts the contract entry', () => {
+    const scan = (source: string) => logSdkImportsOffPublicEntry(source, [LOG_SDK_CONTRACT_ENTRY])
+    expect(scan("export * from '../../../packages/log-sdk/src/contract/store.js'")).toEqual([
+      '../../../packages/log-sdk/src/contract/store.js'
+    ])
+    expect(scan("import { redact } from '@attalabs/vinaya-log-sdk/src/contract/redact.js'")).toEqual([
+      '@attalabs/vinaya-log-sdk/src/contract/redact.js'
+    ])
+    expect(scan("import pkg from '@attalabs/vinaya-log-sdk/package.json'")).toEqual([
+      '@attalabs/vinaya-log-sdk/package.json'
+    ])
+    expect(scan("import { x } from '@attalabs/vinaya-log-sdk/contract/store'")).toEqual([
+      '@attalabs/vinaya-log-sdk/contract/store'
+    ])
+    expect(scan("export * from '@attalabs/vinaya-log-sdk/contract'")).toEqual([])
+    expect(scan("import { redact } from '@attalabs/vinaya-log-sdk'")).toEqual([])
   })
 })
 
@@ -313,6 +499,273 @@ describe('the base comparison', () => {
     const { root, base } = plantedRepository({ 'apps/cli/src/a.ts': 'the developer and the reviewer' })
     commitBaseline(root, { 'apps/cli/src/a.ts': 'the developer' })
     expect(compareBase(root, base)).toMatchObject({ failures: [], baseTotal: 2, headTotal: 1 })
+  })
+})
+
+describe('the base comparison of declared splits', () => {
+  const old = 'harness/kernel/gates/whole.ts'
+  const first = 'harness/kernel/gates/first.ts'
+  const second = 'harness/kernel/gates/second.ts'
+  const unrelated = 'harness/kernel/gates/unrelated.ts'
+  const original = '// developer reviewer planner\n'
+  const splitMap = (...destinations: string[]): string => JSON.stringify({ [old]: destinations })
+
+  test('pools the counts of the remaining old file and both new destinations', () => {
+    const { root, base } = plantedRepository({ [old]: original })
+    commit(root, {
+      [old]: '// developer\n',
+      [first]: '// reviewer\n',
+      [second]: '// planner\n',
+      [SPLIT_MAP_PATH]: splitMap(first, second)
+    })
+    expect(compareBase(root, base)).toMatchObject({ failures: [], baseTotal: 3, headTotal: 3 })
+
+    commit(root, { [second]: '// planner operator\n' })
+    expect(compareBase(root, base).failures).toEqual([
+      expect.stringContaining(
+        `split of ${old} (${old}, ${first}, ${second}): combined count 4, combined base entries 3`
+      ),
+      expect.stringContaining('total: counts 4, base 3')
+    ])
+  })
+
+  test('an existing destination contributes its own base entry once', () => {
+    const { root, base } = plantedRepository({ [old]: original, [first]: '// operator\n' })
+    commit(root, {
+      [old]: '// developer\n',
+      [first]: '// operator reviewer\n',
+      [second]: '// planner\n',
+      [SPLIT_MAP_PATH]: splitMap(first, second, first)
+    })
+    expect(compareBase(root, base)).toMatchObject({ failures: [], baseTotal: 4, headTotal: 4 })
+
+    commit(root, { [first]: '// operator reviewer architect\n', [second]: '// planner\n' })
+    expect(compareBase(root, base).failures[0]).toContain('combined count 5, combined base entries 4')
+  })
+
+  test('a destination paired as a rename contributes no additional base allowance', () => {
+    const { root, base } = plantedRepository({ [old]: `${original}${BODY}\n`, [unrelated]: '// operator\n' })
+    commit(root, {
+      ...move(root, old, first, `// developer reviewer\n${BODY}\n`),
+      [second]: '// planner\n',
+      [SPLIT_MAP_PATH]: splitMap(first, second)
+    })
+    expect(run(root, ['diff', '--find-renames', '--name-status', base, 'HEAD'])).toContain(`${old}\t${first}`)
+    expect(compareBase(root, base)).toMatchObject({ failures: [], baseTotal: 4, headTotal: 4 })
+
+    commit(root, { [second]: '// planner operator\n', [unrelated]: null })
+    expect(compareBase(root, base).failures).toEqual([
+      expect.stringContaining(
+        `split of ${old} (${old}, ${first}, ${second}): combined count 4, combined base entries 3`
+      )
+    ])
+  })
+
+  test('a rename destination is a new path even when git pairs every new path', () => {
+    const { root, base } = plantedRepository({ [old]: `${original}${BODY}\n`, [first]: '// operator\n' })
+    commit(root, {
+      ...move(root, old, second, `// developer reviewer\n${BODY}\n`),
+      [first]: '// operator planner\n',
+      [SPLIT_MAP_PATH]: splitMap(first, second)
+    })
+    expect(run(root, ['diff', '--find-renames', '--name-status', base, 'HEAD'])).toContain(`${old}\t${second}`)
+    expect(compareBase(root, base)).toMatchObject({ failures: [], baseTotal: 4, headTotal: 4 })
+  })
+
+  test('a stale entry is refused against the commit that first added its destination', () => {
+    const { root, base } = plantedRepository({ [old]: original })
+    const split = commitBaseline(root, {
+      [old]: '// developer\n',
+      [first]: '// reviewer planner\n',
+      [SPLIT_MAP_PATH]: splitMap(first)
+    })
+    expect(compareBase(root, base).failures).toEqual([])
+    commit(root, { [unrelated]: 'export {}\n' })
+    writeFileSync(join(root, SPLIT_MAP_PATH), '{}\n')
+    expect(compareBase(root, split).failures).toEqual([
+      expect.stringContaining(`${old}" — no destination was added by this change. Remove the stale entry.`)
+    ])
+  })
+
+  test.each([
+    { pairing: 'Git', destination: first, body: BODY },
+    { pairing: 'same-name fallback', destination: 'harness/kernel/isolation/whole.ts', body: 'export {}' }
+  ])('refuses a $pairing rename that would share a base entry outside the split', ({ destination, body }) => {
+    const { root, base } = plantedRepository({ [old]: `${original}${BODY}\n`, [unrelated]: original })
+    commit(root, {
+      ...move(root, old, destination, `${original}${body}\n`),
+      [unrelated]: null,
+      [second]: original,
+      [SPLIT_MAP_PATH]: splitMap(second)
+    })
+    expect(compareBase(root, base).failures).toEqual([
+      expect.stringContaining(`rename destination ${destination}. Include the rename destination in this split`)
+    ])
+
+    commit(root, { [SPLIT_MAP_PATH]: splitMap(second, destination) })
+    expect(compareBase(root, base).failures).toEqual([
+      expect.stringContaining('combined count 6, combined base entries 3')
+    ])
+  })
+
+  test('an uncommitted declaration grants no split allowance', () => {
+    const { root, base } = plantedRepository({ [old]: original, [SPLIT_MAP_PATH]: '{}\n' })
+    commit(root, { [old]: '', [first]: original })
+    writeFileSync(join(root, SPLIT_MAP_PATH), splitMap(first))
+    expect(compareBase(root, base).failures).toEqual([expect.stringContaining(`${first}: counts 3, base 0`)])
+  })
+
+  test('an uncounted same-name fallback destination can coexist with a split', () => {
+    const fallback = 'harness/kernel/isolation/whole.ts'
+    const { root, base } = plantedRepository({ [old]: `${original}${BODY}\n` })
+    commit(root, {
+      [old]: null,
+      [first]: original,
+      [fallback]: 'export {}\n',
+      [SPLIT_MAP_PATH]: splitMap(first)
+    })
+    expect(run(root, ['diff', '--find-renames', '--name-status', base, 'HEAD'])).toContain(`A\t${fallback}`)
+    expect(compareBase(root, base)).toMatchObject({ failures: [], baseTotal: 3, headTotal: 3 })
+  })
+
+  test('only an ownership transfer needed to cover the owner count conflicts with the split', () => {
+    const forwarder = 'harness/kernel/isolation/whole.ts'
+    const owner = 'harness/kernel/isolation/owner.ts'
+    const { root, base } = plantedRepository({ [old]: `${original}${BODY}\n`, [owner]: '// developer\n' })
+    commit(root, {
+      [old]: null,
+      [first]: original,
+      [forwarder]: "export * from './owner'\n",
+      [SPLIT_MAP_PATH]: splitMap(first),
+      [OWNERSHIP_MAP_PATH]: JSON.stringify({ [forwarder]: owner })
+    })
+    expect(compareBase(root, base)).toMatchObject({ failures: [], baseTotal: 4, headTotal: 4 })
+
+    commit(root, { [first]: '// developer reviewer\n', [owner]: '// developer planner\n' })
+    const { failures } = compareBase(root, base)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]).toContain(`ownership-map transfer from ${forwarder} to ${owner} needs a pooled base entry`)
+    expect(failures[0]).toContain('Remove the split declaration or the conflicting ownership-map entry.')
+  })
+
+  test('disjoint splits can pass when Git pairs a path in one with a destination in the other', () => {
+    const { root, base } = plantedRepository({ [old]: `${original}${BODY}\n`, [unrelated]: original })
+    commit(root, {
+      ...move(root, old, first),
+      [unrelated]: '',
+      [second]: original,
+      [SPLIT_MAP_PATH]: JSON.stringify({ [old]: [second], [unrelated]: [first] })
+    })
+    expect(run(root, ['diff', '--find-renames', '--name-status', base, 'HEAD'])).toContain(`${old}\t${first}`)
+    expect(compareBase(root, base)).toMatchObject({ failures: [], baseTotal: 6, headTotal: 6 })
+  })
+
+  test.each([
+    { encoding: 'literal', key: JSON.stringify(old) },
+    { encoding: 'escaped', key: `"\\u0068${old.slice(1)}"` }
+  ])('refuses a repeated old path with a $encoding key', ({ key }) => {
+    const { root, base } = plantedRepository({ [old]: original })
+    commit(root, {
+      [old]: '',
+      [first]: 'export {}\n',
+      [second]: original,
+      [SPLIT_MAP_PATH]: `{${JSON.stringify(old)}: [${JSON.stringify(first)}], ${key}: [${JSON.stringify(second)}]}`
+    })
+    expect(compareBase(root, base).failures).toEqual([
+      expect.stringContaining(`for "${old}" — the old path is repeated. Combine its destinations into one entry.`)
+    ])
+  })
+
+  test('refuses a symlink committed at the split map path', () => {
+    const { root, base } = plantedRepository({ [old]: original, [SPLIT_MAP_PATH]: '{}\n' })
+    const path = join(root, SPLIT_MAP_PATH)
+    rmSync(path)
+    writeFileSync(join(dirname(path), 'other.json'), splitMap(first))
+    symlinkSync('other.json', path)
+    commit(root, { [old]: '', [first]: original })
+    expect(compareBase(root, base).failures).toEqual([
+      expect.stringContaining(`${SPLIT_MAP_PATH} refused. Commit a regular JSON file`)
+    ])
+  })
+
+  test('escapes line breaks in a refused destination path', () => {
+    const { root, base } = plantedRepository({ [old]: original })
+    commit(root, { [first]: original, [SPLIT_MAP_PATH]: splitMap(first, `${second}\n`) })
+    const { failures } = compareBase(root, base)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]).toContain(`"${second}\\n" is outside the head scan`)
+    expect(failures[0]).not.toContain('\n')
+  })
+
+  test('an unnamed file still has its own allowance even when the split leaves room', () => {
+    const { root, base } = plantedRepository({ [old]: original })
+    commit(root, {
+      [old]: '',
+      [first]: '// developer\n',
+      [unrelated]: '// operator\n',
+      [SPLIT_MAP_PATH]: splitMap(first)
+    })
+    expect(compareBase(root, base).failures).toEqual([
+      expect.stringContaining(`${unrelated}: counts 1, base 0 — a file with no base entry counts above zero`)
+    ])
+  })
+
+  test.each([
+    { name: 'a malformed destination list', map: { [old]: first }, entry: old, remedy: 'use a nonempty array' },
+    {
+      name: 'an old path without a base entry',
+      map: { [second]: [first] },
+      entry: second,
+      remedy: 'Use an old path with a base entry'
+    },
+    {
+      name: 'its own old path as a destination',
+      map: { [old]: [old, first] },
+      entry: old,
+      remedy: 'Remove it from the destinations'
+    },
+    {
+      name: 'a shared destination',
+      map: { [old]: [first], [unrelated]: [first] },
+      entry: unrelated,
+      remedy: `the entry for ${old}. List the path in only one split entry`
+    },
+    {
+      name: 'a destination used as another old path',
+      map: { [old]: [unrelated, first], [unrelated]: [second] },
+      entry: unrelated,
+      remedy: `the entry for ${old}. List the path in only one split entry`
+    },
+    {
+      name: 'a missing destination',
+      map: { [old]: [first, 'harness/kernel/gates/missing.ts'] },
+      entry: old,
+      remedy: 'List only scanned destination files'
+    }
+  ])('refuses a split with $name and gives a remedy', ({ map, entry, remedy }) => {
+    const { root, base } = plantedRepository({ [old]: original, [unrelated]: original })
+    commit(root, { [first]: 'export {}\n', [second]: 'export {}\n', [SPLIT_MAP_PATH]: JSON.stringify(map) })
+    const { failures } = compareBase(root, base)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]).toContain(`split map entry refused for "${entry}"`)
+    expect(failures[0]).toContain(remedy)
+  })
+
+  test.each([
+    { side: 'old path', ownership: { [first]: unrelated } },
+    { side: 'owner', ownership: { [unrelated]: first } }
+  ])('refuses a split destination that is an ownership map $side', ({ ownership }) => {
+    const { root, base } = plantedRepository({ [old]: original })
+    commit(root, {
+      [old]: '',
+      [first]: Object.hasOwn(ownership, first) ? "export * from './unrelated'\n" : '// developer\n',
+      [unrelated]: Object.hasOwn(ownership, first) ? '// developer\n' : "export * from './first'\n",
+      [SPLIT_MAP_PATH]: splitMap(first),
+      [OWNERSHIP_MAP_PATH]: JSON.stringify(ownership)
+    })
+    expect(compareBase(root, base).failures).toEqual([
+      expect.stringContaining(`for "${old}" — ${first} is in the ownership map. Keep the path in only one map.`)
+    ])
   })
 })
 

@@ -14,14 +14,15 @@ import {
   cancelDevReviewLoop,
   taskFromPrBody,
   type LoopDeps
-} from '../../../../loops/dev-review/standalone/dev-review-loop.js'
-import { readPauseState } from '../../../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop.js'
+import { readPauseState } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
 import {
   cleanupWorlds,
   controlDir as ipControlDir,
   makeInProcessDeps,
   makeWorld,
   outboxLines as ipOutboxLines,
+  runRecords,
   roundDir as ipRoundDir,
   runLoopInProcess,
   type LoopWorld,
@@ -93,11 +94,16 @@ describe('devReviewLoop — --cancel (O3)', () => {
     const cancelled = await cancelInProcess(world)
     expect(cancelled.task).toBe(world.task)
 
-    const cancelledEvents = ipOutboxLines(world).filter((l) => l.event === 'cancelled')
+    // The cancel is written through the run's Log handle, on the run the paused process wrote, never as an earlier line.
+    expect(ipOutboxLines(world).filter((l) => l.event === 'cancelled')).toEqual([])
+    const records = runRecords(world)
+    const cancelledEvents = records.events.filter((e) => e.eventName === 'vinaya.run.cancelled')
     expect(cancelledEvents).toHaveLength(1)
-    const cancelledEvent = cancelledEvents[0] as { kind: string; round: number; by: string; subject: { issue: number } }
-    expect(cancelledEvent).toMatchObject({ kind: 'dev_review_loop', round: 1, by: 'principal' })
-    expect(cancelledEvent.subject.issue).toBe(world.task)
+    const round = cancelledEvents[0].attributes.find((a: { key: string }) => a.key === 'vinaya.round.number')
+    expect(Number(round?.value.intValue)).toBe(1)
+    // The run's one span ends with the cancel; no second start was written.
+    expect(records.names.events.filter((name) => name === 'vinaya.run.started')).toHaveLength(1)
+    expect(records.names.spans.filter((name) => name.startsWith('invoke_workflow'))).toHaveLength(1)
   })
 
   it('refuses to cancel with no Principal ruling authenticating it', async () => {
@@ -227,10 +233,9 @@ describe('devReviewLoop — round 1 blocked, round 2 genuinely resumes', () => {
     const round2Prompt = developerPrompts[1] as string
     expect(round2Prompt).toMatch(/BLOCKER/)
     expect(round2Prompt).toMatch(/deliberate round-1 blocker/)
-    // O11 (task-run-v1 21, #541, round 2 review MAJOR): the round-findings
-    // resume prompt names the task/branch/worktree/head context AND the
-    // exact tool expected — not just "push fixes" in prose. O4: the tool is
-    // the driver-run `publish_changes`, not a self-push.
+    // The round-findings resume prompt names the task/branch/worktree/head
+    // context AND the exact tool expected — not just "push fixes" in prose.
+    // The tool is the driver-run `publish_changes`, not a self-push.
     expect(round2Prompt).toMatch(new RegExp(`^Resuming task Issue #${world.task}\\.$`, 'm'))
     expect(round2Prompt).toMatch(new RegExp(`^Branch: \`${world.branch}\`$`, 'm'))
     expect(round2Prompt).toMatch(/^Worktree: `.*\.worktrees\//m)
@@ -246,7 +251,7 @@ describe('devReviewLoop — round 1 blocked, round 2 genuinely resumes', () => {
     // event's own `findings` array — not just the rendered comment —
     // carrying its real, uncapped severity, the scale it's read against,
     // and that it counted as blocking under this repo's default policy.
-    const round1VerdictsRead = ipOutboxLines(world).find(
+    const round1VerdictsRead = world.runEvents.find(
       (l) => l.kind === 'dev_review_loop' && l.event === 'verdicts_read' && (l as { round: number }).round === 1
     ) as { findings: Array<Record<string, unknown>> } | undefined
     expect(round1VerdictsRead?.findings).toEqual([
@@ -260,9 +265,11 @@ describe('devReviewLoop — round 1 blocked, round 2 genuinely resumes', () => {
       }
     ])
 
-    const lines = ipOutboxLines(world)
-    const loopEvents = lines.filter((l) => l.kind === 'dev_review_loop').map((l) => l.event)
-    expect(loopEvents).toEqual([
+    const lines = world.runEvents
+    // The run's lifecycle, its rounds and its review are written through the run's Log handle, so no earlier-format
+    // line carries them.
+    expect(ipOutboxLines(world).filter((l) => l.kind === 'dev_review_loop')).toEqual([])
+    expect(world.runEvents.map((l) => l.event)).toEqual([
       'loop_started',
       'round_started',
       'gate_result_read',
@@ -279,6 +286,15 @@ describe('devReviewLoop — round 1 blocked, round 2 genuinely resumes', () => {
       // #949, O2: the driver's clean-publish exit event, last.
       'driver_exited'
     ])
+    const records = runRecords(world)
+    // Two rounds are two round spans, one each, however many records each round holds.
+    expect(records.names.spans.filter((name) => name === 'vinaya.round 1')).toHaveLength(1)
+    expect(records.names.spans.filter((name) => name === 'vinaya.round 2')).toHaveLength(1)
+    expect(records.names.events.filter((name) => name === 'vinaya.round.started')).toHaveLength(2)
+    expect(records.names.events.filter((name) => name === 'vinaya.run.started')).toHaveLength(1)
+    expect(records.names.events.filter((name) => name === 'vinaya.run.stop_rule_met')).toHaveLength(1)
+    expect(records.names.events.filter((name) => name === 'vinaya.run.exited')).toHaveLength(1)
+    expect(records.names.spans.filter((name) => name.startsWith('invoke_workflow'))).toHaveLength(1)
     const rounds = lines.filter((l) => l.event === 'round_started').map((l) => (l as Record<string, unknown>).round)
     expect(rounds).toEqual([1, 2])
   })
@@ -308,7 +324,7 @@ describe('devReviewLoop — a paused loop for reason escalation still logs its c
     // unconditional filter, and only the `publish` branch ever flushed it —
     // so a `pause` never logged it. Fixed: `routeCompletionEvents` only
     // defers for a `publish` decision.
-    const journalFinalized = ipOutboxLines(world).find((l) => l.event === 'journal_finalized') as
+    const journalFinalized = world.runEvents.find((l) => l.event === 'journal_finalized') as
       | Record<string, unknown>
       | undefined
     expect(journalFinalized).toBeDefined()
