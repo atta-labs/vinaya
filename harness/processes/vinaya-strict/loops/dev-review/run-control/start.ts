@@ -147,11 +147,15 @@ import {
   rulingAuthenticatesResume
 } from '../standalone/dev-review-loop/pause-resume.js'
 import {
+  checkTaskDispatchReadiness,
+  developerBranchFor,
   fetchIssueRulings,
   fetchNewestIssueRulingOrdinal,
   fetchNewestRulingOrdinal,
-  fetchRulings
+  fetchRulings,
+  findOpenPrForBranch
 } from '../standalone/dev-review-loop/developer-dispatch.js'
+import { freshStartReadinessRefusal, type StartReadiness } from './start-readiness.js'
 import { ensureRunDir, runPath, runtimeDirForThisRepo, tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import { repoRoot as gitRepoRoot } from '@harness/kernel/connectors/git/diff-evidence.js'
 import {
@@ -192,6 +196,8 @@ export type StartRecord = {
  * default is a machine-local file store.
  */
 export type RequestStore = {
+  /** The claim a request identity already holds, or `null` — read without writing, so a start can tell a replay from a fresh start before it claims. Absent, every identity reads as unclaimed. */
+  existing?: (requestId: string) => StartRecord | null
   claim: (record: StartRecord) => { claimed: boolean; record: StartRecord }
   /** Rewrites a record this caller already claimed — how a launch's own child pid joins the claim it was launched under. Never creates a claim: a request identity nobody holds is left alone. */
   update: (record: StartRecord) => void
@@ -200,7 +206,25 @@ export type RequestStore = {
 
 export type { LaunchResult }
 
+/**
+ * What a fresh start is judged on before any claim is written: the facts that make a start a continuation instead
+ * (an open pull request on the task's branch, a held pause) and the task's dispatch-readiness check. A task the
+ * check reads not ready is refused, except one whose only finding is an unmerged dependency or whose forge read did
+ * not complete — the run's own readiness step decides those.
+ */
+export type StartReadinessDeps = {
+  /** The task's developer branch, the address the pull request and the readiness check are read against. */
+  branchFor: (issue: number) => string
+  /** Is a pull request open on this branch? A start with one is a continuation. */
+  openPullRequest: (branch: string) => boolean
+  /** Does this task hold a pause? A start with one is a continuation. */
+  heldPause: (issue: number) => boolean
+  check: (branch: string) => StartReadiness
+}
+
 export type TaskStartDeps = {
+  /** The fresh-start readiness check. Absent, a start is never checked here. */
+  readiness?: StartReadinessDeps
   /** The local checkout's stable identity for the request-identity computation — never network-resolved, see this file's own header. */
   repoRoot: () => string | null
   store: RequestStore
@@ -502,6 +526,13 @@ export function normalizeStartRecord(parsed: unknown): StartRecord | null {
 }
 
 export const defaultRequestStore: RequestStore = {
+  existing(requestId) {
+    try {
+      return normalizeStartRecord(JSON.parse(readFileSync(startRecordPath(requestId), 'utf8')))
+    } catch {
+      return null
+    }
+  },
   claim(record) {
     const path = startRecordPath(record.requestId)
     try {
@@ -1243,6 +1274,12 @@ function claimAddressFor(ref: TaskToolRef): TaskAddress {
 }
 
 export const defaultTaskStartDeps: TaskStartDeps = {
+  readiness: {
+    branchFor: (issue) => developerBranchFor(issue),
+    openPullRequest: (branch) => findOpenPrForBranch(branch) !== null,
+    heldPause: (issue) => readPauseState(runtimeDirForThisRepo(), issue) !== null,
+    check: (branch) => checkTaskDispatchReadiness(branch)
+  },
   // Never null in practice: falls back to the server's own cwd (constant for
   // the process lifetime) when the git lookup itself fails, so the identity
   // is always deterministic even outside a git checkout.
@@ -1282,6 +1319,31 @@ export const defaultTaskStartDeps: TaskStartDeps = {
 
 function payloadDigestOf(payload: unknown): string {
   return createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 16)
+}
+
+/**
+ * The refusal a not-ready FRESH start answers with, or `null` when the start may go on: no readiness dependency, a
+ * continuation (an open pull request on the task's branch, a held pause), a ready task, a task whose only finding
+ * is an unmerged dependency, or a check whose forge read did not complete. A read that throws refuses nothing: the
+ * run's own readiness step reads again.
+ */
+function freshStartRefusal(
+  target: TaskToolRef,
+  issue: number,
+  readiness: StartReadinessDeps | undefined
+): TaskToolError | null {
+  if (readiness === undefined) return null
+  try {
+    if (readiness.heldPause(issue)) return null
+    const branch = readiness.branchFor(issue)
+    if (readiness.openPullRequest(branch)) return null
+    const refusal = freshStartReadinessRefusal(readiness.check(branch))
+    return refusal === null
+      ? null
+      : taskToolError('precondition', `task_start: ${describeTaskRef(target)} — ${refusal}`)
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -1332,6 +1394,17 @@ export function createTaskStartHandler(
     // status read that reaches a claim parses all of it.
     deps.pruneClaims()
 
+    // A fresh start is read for dispatch readiness BEFORE its claim is written, so a not-ready task never holds a
+    // claim, a lock or a pause. A request that already holds a claim is a replay and is answered from it, never
+    // checked again.
+    let resolvedAhead: ReturnType<typeof resolveStartTarget> | null = null
+    if (deps.readiness !== undefined && (deps.store.existing?.(requestId) ?? null) === null) {
+      resolvedAhead = resolveStartTarget(target, deps)
+      if (!resolvedAhead.ok) return { ok: false, error: resolvedAhead.error }
+      const notReady = freshStartRefusal(target, resolvedAhead.issue, deps.readiness)
+      if (notReady !== null) return { ok: false, error: notReady }
+    }
+
     let claim = deps.store.claim(buildRecord())
 
     // O3: a claim old enough that its own launch must already have concluded
@@ -1359,6 +1432,12 @@ export function createTaskStartHandler(
         // proof of death — treated as alive so a glitch never doubles a launch.
         const staleAlive = staleIssue === null || deps.isRunAlive(staleIssue)
         if (!staleAlive) {
+          // The superseding start is a fresh one: the task is read for readiness before the dead claim is replaced.
+          const notReady = staleIssue === null ? null : freshStartRefusal(target, staleIssue, deps.readiness)
+          if (notReady !== null) {
+            deps.store.release(claim.record.requestId)
+            return { ok: false, error: notReady }
+          }
           deps.store.release(claim.record.requestId)
           claim = deps.store.claim(buildRecord())
         }
@@ -1366,7 +1445,7 @@ export function createTaskStartHandler(
     }
 
     if (claim.claimed) {
-      const resolved = resolveStartTarget(target, deps)
+      const resolved = resolvedAhead ?? resolveStartTarget(target, deps)
       if (!resolved.ok) {
         // Refused before launching, so the claim this call just wrote must not
         // outlive it — a released identity is one a corrected retry can reclaim.
