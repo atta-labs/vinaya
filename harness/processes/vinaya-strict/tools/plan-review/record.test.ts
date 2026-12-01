@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import { COMMENT_MARKER_PREFIX } from '../legacy-markers'
 import {
   type IssueText,
   issueTextHash,
@@ -71,7 +72,7 @@ describe('the record text', () => {
       ...record,
       related: [...record.related].sort((a, b) => a.issue - b.issue)
     })
-    expect(parsePlanReviewRecord(body.replace('vinaya:', 'aeg:'))).not.toBeNull()
+    expect(parsePlanReviewRecord(body.replace('vinaya:', `${COMMENT_MARKER_PREFIX.old}:`))).not.toBeNull()
     expect(parsePlanReviewRecord(body.replace('plan-review:v1', 'plan-review:v2'))).toBeNull()
   })
 })
@@ -145,7 +146,11 @@ describe('judgePlanReviewRecord', () => {
   })
 
   it('reads a record posted under the retired prefix', () => {
-    const retired = posted(recordOf(11, [12]), 'maintainer', PLAN_REVIEW_RECORD_MARKER.replace('vinaya:', 'aeg:'))
+    const retired = posted(
+      recordOf(11, [12]),
+      'maintainer',
+      PLAN_REVIEW_RECORD_MARKER.replace('vinaya:', `${COMMENT_MARKER_PREFIX.old}:`)
+    )
     expect(judge(11, [retired])).toEqual({ state: 'current' })
     expect(newestPlanReviewRecord([retired], PRINCIPALS)?.questionVersion).toBe(QUESTIONS)
   })
