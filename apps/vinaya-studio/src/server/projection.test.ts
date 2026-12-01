@@ -1,15 +1,22 @@
 import { describe, expect, test } from 'bun:test'
-import type {
-  FeedLine,
-  ReviewerVerdict,
-  RoundPicture,
-  TaskPicture
+import {
+  type FeedLine,
+  PULL_REQUEST_STATES,
+  type ReviewerVerdict,
+  type RoundPicture,
+  SEAT_STATES,
+  TASK_STATES,
+  type TaskPicture
 } from '../../../../harness/processes/vinaya-strict/tools/mission-control/picture.ts'
 import {
   parseServerMessage,
+  PULL_REQUEST_STATE_NAMES,
   REVIEWER_ROLES_MAX,
+  SEAT_STATE_NAMES,
+  SEATS_PER_ROUND_MAX,
   STORY_ID_PATTERN,
   STORY_PER_TASK_MAX,
+  TASK_STATE_NAMES,
   TEXT_MAX
 } from '../lib/mission-control-protocol.ts'
 import type { RepositorySnapshot } from './picture-service.ts'
@@ -45,6 +52,11 @@ export function internalTask(over: Partial<TaskPicture> = {}): TaskPicture {
         outcome: null,
         checksGreen: true,
         agents: { developer: 'working' },
+        seats: [
+          { seat: 'developer', state: 'working' },
+          { seat: 'code-reviewer', state: 'not_started' },
+          { seat: 'accessibility', state: 'no_word' }
+        ],
         confidence: { value: 80, unavailable: false, extraTurnSpent: false },
         reviewers: [
           {
@@ -59,6 +71,7 @@ export function internalTask(over: Partial<TaskPicture> = {}): TaskPicture {
       }
     ],
     pr: 12,
+    prState: 'in_review',
     nowLine: 'Round 1 is running',
     lastSign: 1234,
     whoActs: 'the loop',
@@ -80,8 +93,9 @@ export function internalTask(over: Partial<TaskPicture> = {}): TaskPicture {
     models: { developer: 'opus' },
     machine: MACHINE,
     reviewerRoles: ['code-reviewer'],
+    runSeats: ['developer', 'code-reviewer'],
     loopIds: ['loop-1'],
-    signals: { pause: null, handoff: null, stop: null, endedReady: false, exit: null, wait: null },
+    signals: { pause: null, handoff: null, stop: null, endedReady: false, exit: null, wait: null, change: null },
     gateReads: {
       '1': {
         findings: [{ text: SENTINELS.finding, reasoning: SENTINELS.reasoning, file: SENTINELS.path }],
@@ -139,6 +153,47 @@ describe('projection', () => {
       blocking: 1,
       shared: false
     })
+  })
+
+  test('the eight states, the seat names and states and the pull request state are carried', () => {
+    for (const state of TASK_STATES) {
+      expect(taskView(internalTask({ state })).state).toBe(state)
+    }
+    expect(TASK_STATE_NAMES).toEqual(TASK_STATES)
+    expect(SEAT_STATE_NAMES).toEqual(SEAT_STATES)
+    expect(PULL_REQUEST_STATE_NAMES).toEqual(PULL_REQUEST_STATES)
+    const view = taskView(internalTask())
+    expect(view.prState).toBe('in_review')
+    expect(view.rounds[0]?.seats).toEqual([
+      { seat: 'developer', state: 'working' },
+      { seat: 'code-reviewer', state: 'not_started' },
+      { seat: 'accessibility', state: 'no_word' }
+    ])
+    for (const prState of PULL_REQUEST_STATES) {
+      expect(taskView(internalTask({ prState })).prState).toBe(prState)
+    }
+    expect(taskView(internalTask({ pr: null, prState: null })).prState).toBeNull()
+  })
+
+  test('a seat name is bounded and the seats of a round are bounded', () => {
+    const base = internalTask().rounds[0] as RoundPicture
+    const seats = Array.from({ length: SEATS_PER_ROUND_MAX + 4 }, (_, i) => ({
+      seat: `s${i}`.padEnd(TEXT_MAX * 2, 'x'),
+      state: 'done' as const
+    }))
+    const view = taskView(internalTask({ rounds: [{ ...base, seats }] }))
+    expect(view.rounds[0]?.seats).toHaveLength(SEATS_PER_ROUND_MAX)
+    for (const s of view.rounds[0]?.seats ?? []) expect(s.seat.length).toBeLessThanOrEqual(TEXT_MAX)
+  })
+
+  test('the protocol check refuses a seat state or a pull request state it does not know', () => {
+    const frame = (task: object) => JSON.stringify({ v: 1, type: 'task', generation: 1, repository: 'r1', task })
+    const good = taskView(internalTask({ state: 'merged', prState: 'merged' }))
+    expect(parseServerMessage(frame(good))).not.toBeNull()
+    expect(parseServerMessage(frame({ ...good, prState: 'abandoned' }))).toBeNull()
+    expect(parseServerMessage(frame({ ...good, state: 'archived' }))).toBeNull()
+    const badSeat = { ...good, rounds: [{ ...good.rounds[0], seats: [{ seat: 'developer', state: 'sleeping' }] }] }
+    expect(parseServerMessage(frame(badSeat))).toBeNull()
   })
 
   test('the recorded machine and reviewer roles are carried; a missing machine is unknown, never invented', () => {

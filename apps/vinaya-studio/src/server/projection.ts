@@ -16,6 +16,7 @@ import type {
 } from '../lib/mission-control-protocol.ts'
 import {
   REVIEWER_ROLES_MAX,
+  SEATS_PER_ROUND_MAX,
   STORY_PER_TASK_MAX,
   TASKS_PER_REPOSITORY_MAX,
   TEXT_MAX
@@ -48,6 +49,7 @@ function roundView(round: RoundPicture): RoundView {
     outcome: round.outcome,
     checksGreen: round.checksGreen,
     agents: { ...round.agents },
+    seats: round.seats.slice(0, SEATS_PER_ROUND_MAX).map((s) => ({ seat: text(s.seat), state: s.state })),
     confidence: round.confidence?.value ?? null,
     reviewers: round.reviewers.map((r) => ({
       role: text(r.role),
@@ -88,6 +90,7 @@ export function taskView(task: TaskPicture): TaskView {
     reason: nullableText(task.reason),
     decision: nullableText(task.decision),
     pr: task.pr,
+    prState: task.prState,
     nowLine: text(task.nowLine),
     lastSign: task.lastSign,
     whoActs: text(task.whoActs),
