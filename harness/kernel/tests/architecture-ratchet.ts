@@ -587,12 +587,15 @@ export function renames(root: string, base: string, { sameNameFallback = true } 
 
 type Split = { old: string; paths: string[]; allowance: number; effective: number }
 
-function readSplitMap(root: string): { entries: Record<string, unknown>; duplicates: Set<string> } | null {
-  const entry = git(root, ['ls-tree', 'HEAD', '--', SPLIT_MAP_PATH])
+type SplitMap = { entries: Record<string, unknown>; duplicates: Set<string> }
+
+/** The split map committed at `rev`, or null when the file there is not a regular JSON object file. */
+function readSplitMap(root: string, rev: string): SplitMap | null {
+  const entry = git(root, ['ls-tree', rev, '--', SPLIT_MAP_PATH])
   if (entry === '') return { entries: {}, duplicates: new Set() }
   if (!/^100(?:644|755) blob /.test(entry)) return null
   try {
-    const source = git(root, ['show', `HEAD:${SPLIT_MAP_PATH}`])
+    const source = git(root, ['show', `${rev}:${SPLIT_MAP_PATH}`])
     const parsed: unknown = JSON.parse(source)
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
 
@@ -625,8 +628,15 @@ function quoteSplitPath(path: string): string {
 
 const displaySplitPath = (path: string): string => (/[^\w@./-]/.test(path) ? quoteSplitPath(path) : path)
 
+/** Whether the base split map holds an entry for `old` with exactly these destinations, in the same order. */
+function carriedFromBase(baseSplitMap: SplitMap | null, old: string, destinations: unknown): boolean {
+  if (baseSplitMap === null || !Object.hasOwn(baseSplitMap.entries, old)) return false
+  return JSON.stringify(baseSplitMap.entries[old]) === JSON.stringify(destinations)
+}
+
 function splitGroups(
-  splitMap: ReturnType<typeof readSplitMap>,
+  splitMap: SplitMap | null,
+  baseSplitMap: SplitMap | null,
   baseBaseline: Baseline,
   headFiles: string[],
   baseTree: Tree,
@@ -652,6 +662,9 @@ function splitGroups(
   const scanned = new Set(headFiles)
   const owned = new Set([...Object.keys(ownership), ...Object.values(ownership)])
   for (const [old, destinations] of Object.entries(splitMap.entries)) {
+    // An entry identical in the base split map was declared by an earlier change. Its files are not pooled:
+    // each is compared against its own base entry, like any file outside a split.
+    if (carriedFromBase(baseSplitMap, old, destinations)) continue
     const refuse = (reason: string): void => {
       refusals.push(`split map entry refused for ${quoteSplitPath(old)} — ${reason}`)
     }
@@ -913,7 +926,9 @@ export function compareBase(root: string, base: string): BaseComparison {
   const sources: Sources = { base: (path) => gitShow(root, base, path), head: readHead }
 
   const headFiles = scannedFiles(root)
-  const splits = splitGroups(readSplitMap(root), baseBaseline, headFiles, baseTree, changes, map)
+  // The base split map is read only to recognise an entry carried unchanged from it.
+  const [headSplitMap, baseSplitMap] = [readSplitMap(root, 'HEAD'), readSplitMap(root, base)]
+  const splits = splitGroups(headSplitMap, baseSplitMap, baseBaseline, headFiles, baseTree, changes, map)
   const failures = [...ownershipRefusals(map, readHead, headTree), ...splits.refusals]
   if (failures.length > 0) return { notice: null, failures, baseTotal: total(baseBaseline), headTotal: 0 }
 
