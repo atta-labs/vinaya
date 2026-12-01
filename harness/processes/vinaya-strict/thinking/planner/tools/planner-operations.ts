@@ -7,9 +7,22 @@
  */
 
 import { runtimeDirForThisRepo } from '@harness/kernel/run-paths'
-import { draftFingerprint, type PlanDraft, parsePlanDraft } from '@harness/workflow/tools/plan-draft/draft'
+import {
+  draftFingerprint,
+  draftFromIssues,
+  type PlanDraft,
+  type PublishedIssue as ForgeIssue,
+  parsePlanDraft
+} from '@harness/workflow/tools/plan-draft/draft'
 import { type DraftCheckReport, checkDraft } from '@harness/workflow/tools/plan-draft/check'
-import { type DraftPreview, previewDraft, publishedIssueOf } from '@harness/workflow/tools/plan-draft/preview'
+import {
+  defaultBranchCommit,
+  type DraftPreview,
+  previewDraft,
+  publishedIssueOf,
+  standaloneTrancheSlug
+} from '@harness/workflow/tools/plan-draft/preview'
+import { PLAN_REVIEW_QUESTION_VERSION } from '@harness/workflow/tools/plan-review/result'
 import { readPlanDraft, writePlanDraft } from '@harness/workflow/tools/plan-draft/store'
 import {
   type CoordinatorDeps,
@@ -1209,6 +1222,80 @@ export function submitPlanDraft(input: unknown, runtimeDir: string = runtimeDirF
     fingerprint: draftFingerprint(parsed.draft),
     tasks: parsed.draft.tasks.length
   }
+}
+
+const CHECK_FROM_ISSUES = 'plan-draft'
+
+/**
+ * Builds a draft from Issues already published and stores it, the way a plan
+ * written before drafts existed enters review. `tranche` reads the tranche's
+ * open Issues; `issue` reads one Issue outside any tranche, stored under
+ * `issue-<n>`. Each task keeps its Issue number. The revision is the default
+ * branch's commit in this checkout, never the working tree. Writes nothing to
+ * the forge, and nothing at all when it refuses: no open Issue, a title that is
+ * not a tranche task title, an Issue that cannot be read, or no default branch.
+ */
+export function draftPlanFromIssues(
+  input: { tranche?: string; issue?: number },
+  forge: Pick<PlannerForge, 'readIssue' | 'listOpenIssuesWithLabel'> = realPlannerForge,
+  runtimeDir: string = runtimeDirForThisRepo(),
+  readRevision: () => string | null = () => defaultBranchCommit()
+): DraftSubmitOutcome {
+  const fail = (...errors: string[]): DraftSubmitOutcome => ({ ok: false, errors })
+  if ((input.tranche === undefined) === (input.issue === undefined)) {
+    return fail('name either a tranche slug or one Issue number, not both and not neither')
+  }
+  let slug: string
+  let issues: ForgeIssue[]
+  if (input.tranche !== undefined) {
+    slug = input.tranche
+    if (!isSlug(slug)) return fail(`"${slug}" is not a tranche slug (letters, digits and hyphens)`)
+    let listed: Array<LiveIssue & { number: number }>
+    try {
+      listed = forge.listOpenIssuesWithLabel(trancheLabel(slug))
+    } catch (err) {
+      return fail(
+        `the open Issues of "${slug}" could not be read (a failed read, not an empty tranche): ${errorText(err)}`
+      )
+    }
+    if (listed.length === 0) return fail(`tranche "${slug}" has no open task Issue, so no draft was stored`)
+    const notTask = listed.filter((i) => !TITLE_PATTERN.test(i.title))
+    if (notTask.length > 0) {
+      return fail(
+        ...notTask.map(
+          (i) => `Issue #${i.number} is titled "${i.title}", not "[<tranche>] <n> — <title>", so no draft was stored`
+        )
+      )
+    }
+    issues = listed
+  } else {
+    const number = input.issue as number
+    slug = standaloneTrancheSlug(number)
+    let live: LiveIssue
+    try {
+      live = forge.readIssue(number)
+    } catch (err) {
+      return fail(`Issue #${number} could not be read (a failed read, not a missing Issue): ${errorText(err)}`)
+    }
+    if (TITLE_PATTERN.test(live.title)) {
+      return fail(
+        `Issue #${number} is titled "${live.title}", a tranche task title: draft it by its tranche slug, not by its number`
+      )
+    }
+    issues = [{ number, ...live }]
+  }
+  const revision = readRevision()
+  if (revision === null) {
+    return fail("the default branch's commit could not be read from this checkout, so no draft was stored")
+  }
+  const built = draftFromIssues({
+    tranche: slug,
+    revision,
+    reviewQuestionVersion: PLAN_REVIEW_QUESTION_VERSION,
+    issues
+  })
+  if (!built.ok) return fail(...built.errors)
+  return submitPlanDraft(built.draft, runtimeDir)
 }
 
 /** The stored draft of `tranche`, with its fingerprint. */

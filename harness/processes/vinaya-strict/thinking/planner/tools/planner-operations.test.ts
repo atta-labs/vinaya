@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { draftFingerprint, type PlanDraft } from '@harness/workflow/tools/plan-draft/draft'
 import { publishedIssueOf } from '@harness/workflow/tools/plan-draft/preview'
+import { PLAN_REVIEW_QUESTION_VERSION } from '@harness/workflow/tools/plan-review/result'
 import { readPlanDraft, writePlanDraft } from '@harness/workflow/tools/plan-draft/store'
 import {
   emptyReviewState,
@@ -23,6 +24,7 @@ import {
   type ObjectivesDeps,
   type PlannerForge,
   createIssue,
+  draftPlanFromIssues,
   editDocumentation,
   editIssue,
   editObjectives,
@@ -1091,5 +1093,180 @@ describe('the review status drift of published tasks', () => {
       expect(out.status.drift.unread.map((x) => x.task)).toEqual([2])
     }
     rmSync(dir, { recursive: true, force: true })
+  })
+})
+
+describe('draftPlanFromIssues', () => {
+  const REVISION = 'c'.repeat(40)
+  const issue = (number: number, title: string, labels: string[] = ['vinaya/tranche:demo']) => ({
+    number,
+    title,
+    body: `Body of ${number}.`,
+    labels
+  })
+  const forgeOf = (issues: ReturnType<typeof issue>[], over: Partial<PlannerForge> = {}) =>
+    stubForge({
+      listOpenIssuesWithLabel: () => issues,
+      readIssue: (n) => {
+        const found = issues.find((i) => i.number === n)
+        if (found === undefined) throw new Error('not found')
+        return found
+      },
+      ...over
+    })
+  let dir = ''
+  const fresh = () => {
+    dir = mkdtempSync(join(tmpdir(), 'plan-from-issues-'))
+    return dir
+  }
+  const cleanup = () => rmSync(dir, { recursive: true, force: true })
+
+  it('stores a tranche’s open task Issues as a draft with each Issue number recorded and returns its fingerprint', () => {
+    const d = fresh()
+    const forge = forgeOf([issue(22, '[demo] 2 — Second'), issue(21, '[demo] 1 — First')])
+    const out = draftPlanFromIssues({ tranche: 'demo' }, forge, d, () => REVISION)
+    const stored = readPlanDraft(d, 'demo') as PlanDraft
+    expect(out).toEqual({ ok: true, tranche: 'demo', fingerprint: draftFingerprint(stored), tasks: 2 })
+    expect(stored.revision).toBe(REVISION)
+    expect(stored.reviewQuestionVersion).toBe(PLAN_REVIEW_QUESTION_VERSION)
+    expect(stored.tasks.map((t) => [t.number, t.issue, t.title])).toEqual([
+      [1, 21, 'First'],
+      [2, 22, 'Second']
+    ])
+    expect(forge.calls).toEqual([])
+    cleanup()
+  })
+
+  it('stores one Issue outside a tranche under issue-<n>, titled and labelled as the Issue is', () => {
+    const d = fresh()
+    const out = draftPlanFromIssues({ issue: 7 }, forgeOf([issue(7, 'A backlog fix', ['bug'])]), d, () => REVISION)
+    expect(out).toMatchObject({ ok: true, tranche: 'issue-7', tasks: 1 })
+    const stored = readPlanDraft(d, 'issue-7') as PlanDraft
+    expect(stored.tasks[0]).toMatchObject({ number: 1, issue: 7, title: 'A backlog fix', labels: ['bug'] })
+    cleanup()
+  })
+
+  it('refuses a tranche with no open task Issue and stores nothing', () => {
+    const d = fresh()
+    const out = draftPlanFromIssues({ tranche: 'demo' }, forgeOf([]), d, () => REVISION)
+    expect(out.ok).toBe(false)
+    if (!out.ok) expect(out.errors[0]).toContain('no open task Issue')
+    expect(readPlanDraft(d, 'demo')).toBeNull()
+    cleanup()
+  })
+
+  it('refuses an Issue whose title is not a tranche task title, even a lone one, and stores nothing', () => {
+    const d = fresh()
+    const out = draftPlanFromIssues({ tranche: 'demo' }, forgeOf([issue(5, 'Not a task title')]), d, () => REVISION)
+    expect(out.ok).toBe(false)
+    if (!out.ok) expect(out.errors[0]).toContain('Issue #5 is titled "Not a task title"')
+    expect(readPlanDraft(d, 'demo')).toBeNull()
+    cleanup()
+  })
+
+  it('refuses a tranche task Issue named by number alone', () => {
+    const d = fresh()
+    const out = draftPlanFromIssues({ issue: 5 }, forgeOf([issue(5, '[demo] 1 — First')]), d, () => REVISION)
+    expect(out.ok).toBe(false)
+    if (!out.ok) expect(out.errors[0]).toContain('draft it by its tranche slug')
+    cleanup()
+  })
+
+  it('reports a read failure as a failed read, never as an empty tranche or a missing Issue', () => {
+    const d = fresh()
+    const boom = () => {
+      throw new Error('gh: HTTP 502')
+    }
+    const listed = draftPlanFromIssues(
+      { tranche: 'demo' },
+      forgeOf([], { listOpenIssuesWithLabel: boom }),
+      d,
+      () => REVISION
+    )
+    const read = draftPlanFromIssues({ issue: 7 }, forgeOf([], { readIssue: boom }), d, () => REVISION)
+    for (const out of [listed, read]) {
+      expect(out.ok).toBe(false)
+      if (!out.ok) {
+        expect(out.errors[0]).toContain('failed read')
+        expect(out.errors[0]).toContain('HTTP 502')
+        expect(out.errors[0]).not.toContain('no open task Issue')
+      }
+    }
+    expect(readPlanDraft(d, 'demo')).toBeNull()
+    expect(readPlanDraft(d, 'issue-7')).toBeNull()
+    cleanup()
+  })
+
+  it('refuses when the default branch’s commit cannot be read, and when the address is neither or both', () => {
+    const d = fresh()
+    const forge = forgeOf([issue(21, '[demo] 1 — First')])
+    expect(draftPlanFromIssues({ tranche: 'demo' }, forge, d, () => null).ok).toBe(false)
+    expect(draftPlanFromIssues({}, forge, d, () => REVISION).ok).toBe(false)
+    expect(draftPlanFromIssues({ tranche: 'demo', issue: 1 }, forge, d, () => REVISION).ok).toBe(false)
+    expect(readPlanDraft(d, 'demo')).toBeNull()
+    cleanup()
+  })
+
+  it('goes through approval to publication with every task already published and nothing written', async () => {
+    const d = fresh()
+    const forge = forgeOf([issue(21, '[demo] 1 — First'), issue(22, '[demo] 2 — Second')])
+    draftPlanFromIssues({ tranche: 'demo' }, forge, d, () => REVISION)
+    const stored = readPlanDraft(d, 'demo') as PlanDraft
+    const fingerprint = draftFingerprint(stored)
+    writeReviewState(d, {
+      ...emptyReviewState('demo'),
+      rounds: [
+        {
+          round: 1,
+          fingerprint,
+          agent: 'codex',
+          scope: null,
+          review: {
+            schemaVersion: 1,
+            draftFingerprint: fingerprint,
+            questionVersion: PLAN_REVIEW_QUESTION_VERSION,
+            revision: REVISION,
+            summary: 'reviewed',
+            answers: [],
+            findings: [],
+            confirmations: []
+          },
+          verdict: 'approved',
+          approvedTasks: [1, 2],
+          taskHashes: Object.fromEntries(stored.tasks.map((t) => [String(t.number), taskHash(t)]))
+        }
+      ],
+      approvals: [{ fingerprint, afterRounds: 1 }]
+    })
+    const deps = { runtimeDir: d, readDraft: (t: string) => readPlanDraft(d, t), roundLimit: 2 }
+    const out = await publishApprovedTasks({ tranche: 'demo' }, {}, forge, d, deps)
+    expect(out.ok).toBe(true)
+    if (out.ok) {
+      expect(out.tasks.map((t) => [t.task, t.issue, t.alreadyPublished])).toEqual([
+        [1, 21, true],
+        [2, 22, true]
+      ])
+    }
+    expect(forge.calls).toEqual([])
+    cleanup()
+  })
+
+  it('compares each built task with its Issue’s own text, a standalone one without a tranche title or label', () => {
+    const d = fresh()
+    const standalone = issue(7, 'A backlog fix', ['bug'])
+    draftPlanFromIssues({ issue: 7 }, forgeOf([standalone]), d, () => REVISION)
+    const stored = readPlanDraft(d, 'issue-7') as PlanDraft
+    expect(publishedIssueOf(stored, stored.tasks[0] as PlanDraft['tasks'][number])).toEqual({
+      title: 'A backlog fix',
+      body: standalone.body,
+      labels: ['bug']
+    })
+    expect(publishedIssueDrift(stored, () => standalone).matching).toEqual([1])
+    const tranche = [issue(21, '[demo] 1 — First'), issue(22, '[demo] 2 — Second')]
+    draftPlanFromIssues({ tranche: 'demo' }, forgeOf(tranche), d, () => REVISION)
+    const built = readPlanDraft(d, 'demo') as PlanDraft
+    const read = (n: number) => tranche.find((i) => i.number === n) as (typeof tranche)[number]
+    expect(publishedIssueDrift(built, read).matching).toEqual([1, 2])
+    cleanup()
   })
 })

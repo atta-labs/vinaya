@@ -129,6 +129,7 @@ describe("the Planner seat's grant", () => {
     'brief_render',
     'task_issue_validate',
     'plan_draft_submit',
+    'plan_draft_from_issues',
     'plan_draft_read',
     'plan_draft_check',
     'plan_draft_preview',

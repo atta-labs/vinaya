@@ -56,6 +56,10 @@ function stubOps(
       calls.push({ op: 'draft-submit', arg: input })
       return { ok: true, tranche: 'sample-plan', fingerprint: 'sha256:abc', tasks: 1 }
     },
+    draftPlanFromIssues: (input) => {
+      calls.push({ op: 'draft-from-issues', arg: input })
+      return { ok: true, tranche: input.tranche ?? `issue-${input.issue}`, fingerprint: 'sha256:def', tasks: 1 }
+    },
     readPlanDraft: (tranche) => {
       calls.push({ op: 'draft-read', arg: tranche })
       return { ok: false, message: `no draft is stored for tranche "${tranche}" on this machine` }
@@ -153,6 +157,37 @@ describe('the plan draft tools', () => {
       scope: [{ item: 'X', disposition: { kind: 'delivered', task: 9 } }]
     })
     expect(r.ok).toBe(false)
+  })
+
+  it('plan_draft_from_issues is listed and served, for a tranche or one Issue, and returns the fingerprint', async () => {
+    expect(PLANNER_TOOL_NAMES).toContain('plan_draft_from_issues')
+    expect(PLANNER_TOOL_ENTRIES.map((e) => e.name)).toContain('plan_draft_from_issues')
+    const ops = stubOps()
+    const byTranche = await call(ops, 'plan_draft_from_issues', { tranche: 'sample-plan' })
+    const byIssue = await call(ops, 'plan_draft_from_issues', { issue: 12 })
+    expect(byTranche.ok && byTranche.result).toEqual({ tranche: 'sample-plan', fingerprint: 'sha256:def', tasks: 1 })
+    expect(byIssue.ok && byIssue.result).toEqual({ tranche: 'issue-12', fingerprint: 'sha256:def', tasks: 1 })
+    expect(ops.calls.map((c) => c.arg)).toEqual([{ tranche: 'sample-plan' }, { issue: 12 }])
+  })
+
+  it('plan_draft_from_issues refuses both addresses and neither before reaching the forge', async () => {
+    const ops = stubOps()
+    for (const input of [{}, { tranche: 'sample-plan', issue: 12 }]) {
+      const r = await call(ops, 'plan_draft_from_issues', input)
+      expect(r.ok).toBe(false)
+      expect(refusalFindings(r)[0]?.check).toBe('tool-input')
+    }
+    expect(ops.calls).toEqual([])
+  })
+
+  it('plan_draft_from_issues returns each reason the operation refused with', async () => {
+    const r = await call(
+      stubOps({ draftPlanFromIssues: () => ({ ok: false, errors: ['Issue #9 could not be read'] }) }),
+      'plan_draft_from_issues',
+      { issue: 9 }
+    )
+    expect(r.ok).toBe(false)
+    expect(refusalFindings(r)[0]).toMatchObject({ check: 'plan-draft', message: 'Issue #9 could not be read' })
   })
 
   it('plan_draft_read returns the stored draft and its fingerprint, and refuses an absent one', async () => {

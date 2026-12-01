@@ -38,7 +38,23 @@ export const CHECK_DRAFT_PREVIEW = 'plan-draft-preview'
 /** The Issue a draft task becomes: its title in the tranche's `[<slug>] <n> — <title>` form, its body verbatim, and its labels with the tranche's own. */
 export type PublishedIssue = { title: string; body: string; labels: string[] }
 
+/** The tranche slug a draft built from one Issue outside any tranche carries, the name the brief render gives such an Issue. */
+export const standaloneTrancheSlug = (issue: number): string => `issue-${issue}`
+
+/** Whether `task` is the one task of a draft built from a single Issue outside any tranche. */
+function isStandaloneTask(draft: PlanDraft, task: DraftTask): boolean {
+  return (
+    task.issue !== null &&
+    draft.tasks.length === 1 &&
+    task.number === 1 &&
+    draft.tranche === standaloneTrancheSlug(task.issue) &&
+    !TITLE_PATTERN.test(task.title)
+  )
+}
+
 export function publishedIssueOf(draft: PlanDraft, task: DraftTask): PublishedIssue {
+  // A standalone Issue is compared as it is: it has no tranche prefix and carries no tranche label.
+  if (isStandaloneTask(draft, task)) return { title: task.title, body: task.body, labels: [...task.labels] }
   const title = TITLE_PATTERN.test(task.title) ? task.title : `[${draft.tranche}] ${task.number} — ${task.title}`
   const own = trancheLabel(draft.tranche)
   return { title, body: task.body, labels: task.labels.includes(own) ? [...task.labels] : [...task.labels, own] }
@@ -64,6 +80,18 @@ function defaultBranchRef(cwd: string): string | null {
   }
   return null
 }
+
+/** The commit the default branch points at in this checkout, read locally; `null` when the checkout names no default branch. */
+export function defaultBranchCommit(cwd: string = process.cwd()): string | null {
+  const top = git(cwd, ['rev-parse', '--show-toplevel'])
+  if (!top.ok) return null
+  const ref = defaultBranchRef(top.out)
+  if (ref === null) return null
+  const commit = git(top.out, ['rev-parse', '--verify', '-q', `${ref}^{commit}`])
+  return commit.ok && COMMIT_ID.test(commit.out) ? commit.out : null
+}
+
+const COMMIT_ID = /^[0-9a-f]{40}$/
 
 export type StagedRevision = { ok: true; dir: string; dispose: () => void } | { ok: false; finding: CheckError }
 
