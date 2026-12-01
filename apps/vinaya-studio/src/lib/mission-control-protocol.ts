@@ -47,9 +47,22 @@ export const TASK_STATE_NAMES = [
   'stopped_itself',
   'needs_a_look',
   'running',
-  'ready_to_merge'
+  'ready_to_merge',
+  'merged',
+  'closed'
 ] as const
 export type TaskStateName = (typeof TASK_STATE_NAMES)[number]
+
+/** What a seat of a round is doing, as the board's glyphs show it. */
+export const SEAT_STATE_NAMES = ['not_started', 'working', 'done', 'changes_requested', 'needs_you', 'no_word'] as const
+export type SeatStateName = (typeof SEAT_STATE_NAMES)[number]
+
+/** Where a task's pull request stands: in review, approved by every reviewer, merged, or closed without merging. */
+export const PULL_REQUEST_STATE_NAMES = ['in_review', 'approved', 'merged', 'closed'] as const
+export type PullRequestStateName = (typeof PULL_REQUEST_STATE_NAMES)[number]
+
+/** The most seats one round sends. */
+export const SEATS_PER_ROUND_MAX = 16
 
 export type FindingCountsView = { blocking: number; nonBlocking: number; unclassified: number }
 
@@ -83,6 +96,8 @@ export type RoundView = {
   outcome: 'green' | 'changes_requested' | 'escalated' | null
   checksGreen: boolean | null
   agents: Record<string, 'working' | 'done' | 'escalated' | 'failed'>
+  /** The round's seats by their recorded names, each with its state; empty when the source records no seats. */
+  seats: { seat: string; state: SeatStateName }[]
   confidence: number | null
   reviewers: ReviewerView[]
   findings: FindingCountsView | null
@@ -97,6 +112,8 @@ export type TaskView = {
   reason: string | null
   decision: string | null
   pr: number | null
+  /** The pull request's state; `null` while the task has no pull request. */
+  prState: PullRequestStateName | null
   nowLine: string
   lastSign: number
   whoActs: string
@@ -159,8 +176,24 @@ function isReviewer(v: unknown): v is ReviewerView {
   )
 }
 
+function isSeat(v: unknown): boolean {
+  return (
+    isRecord(v) &&
+    isBoundedText(v.seat) &&
+    typeof v.state === 'string' &&
+    (SEAT_STATE_NAMES as readonly string[]).includes(v.state)
+  )
+}
+
 function isRound(v: unknown): boolean {
-  return isRecord(v) && Array.isArray(v.reviewers) && v.reviewers.every(isReviewer)
+  return (
+    isRecord(v) &&
+    Array.isArray(v.reviewers) &&
+    v.reviewers.every(isReviewer) &&
+    Array.isArray(v.seats) &&
+    v.seats.length <= SEATS_PER_ROUND_MAX &&
+    v.seats.every(isSeat)
+  )
 }
 
 function isStoryEntry(v: unknown): v is StoryEntryView {
@@ -207,6 +240,8 @@ function isTask(v: unknown): v is TaskView {
     isNullableText(v.reason) &&
     isNullableText(v.decision) &&
     isNullableInt(v.pr) &&
+    (v.prState === null ||
+      (typeof v.prState === 'string' && (PULL_REQUEST_STATE_NAMES as readonly string[]).includes(v.prState))) &&
     typeof v.nowLine === 'string' &&
     typeof v.lastSign === 'number' &&
     typeof v.whoActs === 'string' &&

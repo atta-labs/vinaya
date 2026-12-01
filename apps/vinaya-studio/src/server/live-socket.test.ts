@@ -21,6 +21,7 @@ function task(n: number, over: Partial<TaskPicture> = {}): TaskPicture {
     decision: null,
     rounds: [],
     pr: null,
+    prState: null,
     nowLine: 'running',
     lastSign: n,
     whoActs: 'the loop',
@@ -32,8 +33,9 @@ function task(n: number, over: Partial<TaskPicture> = {}): TaskPicture {
     attentionSince: null,
     machine: 'mac',
     reviewerRoles: [],
+    runSeats: [],
     loopIds: [],
-    signals: { pause: null, handoff: null, stop: null, endedReady: false, exit: null, wait: null },
+    signals: { pause: null, handoff: null, stop: null, endedReady: false, exit: null, wait: null, change: null },
     gateReads: { '1': { finding: SECRET_FINDING } },
     ...over
   }
@@ -213,6 +215,7 @@ describe('live socket endpoint', () => {
             outcome: 'changes_requested',
             checksGreen: true,
             agents: {},
+            seats: [],
             confidence: null,
             reviewers: [own, shared],
             findings: null

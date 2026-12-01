@@ -41,7 +41,9 @@ const STATE_LABELS: Record<TaskStateName, string> = {
   stopped_itself: 'Stopped itself',
   needs_a_look: 'Needs a look',
   running: 'Running',
-  ready_to_merge: 'Ready to merge'
+  ready_to_merge: 'Ready to merge',
+  merged: 'Merged',
+  closed: 'Closed'
 }
 
 const STATE_VARIANTS: Record<TaskStateName, BadgeProps['variant']> = {
@@ -50,7 +52,9 @@ const STATE_VARIANTS: Record<TaskStateName, BadgeProps['variant']> = {
   stopped_itself: 'secondary',
   needs_a_look: 'outline',
   running: 'label',
-  ready_to_merge: 'outline'
+  ready_to_merge: 'outline',
+  merged: 'secondary',
+  closed: 'secondary'
 }
 
 const COLUMNS = ['Repository', 'Task', 'State', 'Now', 'Who', 'Pull request', 'Last sign'] as const

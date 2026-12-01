@@ -19,6 +19,7 @@ function task(n: number, over: Partial<TaskView> = {}): TaskView {
     reason: null,
     decision: null,
     pr: null,
+    prState: null,
     nowLine: 'Round 1 under way',
     lastSign: NOW - 2 * MIN,
     whoActs: 'developer',

@@ -10,18 +10,32 @@ Mission Control is Studio's landing screen. It is a live board with one row per 
 
 ## States
 
-Every task is in exactly one of six states. The board sorts them in this order:
+Every task is in exactly one of eight states. The board sorts them in this order:
 
 1. **Needs you** — a loop paused for a decision only a person can make. The row shows why, how long it has waited, and the exact command to run.
 2. **Presumed dead** — no sign of life for ten minutes, and no exit.
 3. **Stopped itself** — the loop stopped by its own rules. The row shows the reason.
 4. **Needs a look** — the loop paused for a reason Studio does not recognise. The row shows the last decision, word for word.
 5. **Running** — the loop is working.
-6. **Ready to merge** — the loop ended ready. Studio never says a task is merged.
+6. **Ready to merge** — the loop ended ready.
+7. **Merged** — the loop's own record says the pull request was merged. Studio never asks the forge: a task is merged only when the loop wrote that record.
+8. **Closed** — the loop's own record says the pull request was closed without merging.
+
+A merged or closed task stays on the board for one hour after that record, then leaves it.
+
+## Where the picture comes from
+
+The board is read from the Log's OpenTelemetry records: a run's records say what the loop is doing, and the board holds nothing the records do not say. A task is known by the work reference its run's records carry, and a record that names none belongs to the task its run was first seen on. A fact no record carries is shown as unknown.
+
+Each round shows its seats: the Developer, code review, security, and any other seat by the name it was recorded under. A seat is **not started**, **working**, **done**, **changes requested**, **needs a person** or **no word back**, as its agent's records and its review verdict say.
+
+The pull request carries its own state: **in review**, **approved** by every reviewer of the newest round, **merged**, or **closed** without merging.
+
+The story's lines are the Log's own narration of the records. They carry no reasoning, no finding text and no raw attribute: a step's file or command, a finding's place and a reason's text never reach the board.
 
 ## Silence
 
-Silence is a state. A task that has said nothing for five minutes turns amber. At ten minutes it is presumed dead. Studio works this out on a clock, so a task can change state while no event arrives.
+Silence is a state. A task that has said nothing for five minutes turns amber. At ten minutes it is presumed dead. Every record of a run, the two-minute sign of life the run writes by itself included, moves the task's last sign. Studio works silence out on its own clock, so a task can change state while no record arrives, and a record's arrival alone never turns a task amber or dead.
 
 ## The top of the board
 
@@ -135,7 +149,7 @@ Every frame is JSON and names `"v":1`. The page rejects any other version or any
 
 - **Server frames.** `snapshot` carries every repository and every task and starts a new *generation*. `task` carries one whole changed task, keyed by repository and task. `status` carries a repository's connection and coverage. `keepalive` carries nothing. A `task` or `status` frame names the generation of the snapshot it follows; a page ignores one from any other generation. A page replaces tasks whole and never patches them.
 - **Repository ids.** A repository is named on the wire by an opaque id (`r1`, `r2`, ... in launch order) and its remote's name. Its local folder never leaves the server.
-- **What a task carries.** An explicit allowlist, built field by field: number, title, state, amber, reason, decision, pull request, the one line saying what is happening, last sign, who acts, the command, model, the recorded machine (a bounded display name, `null` when unknown), the reviewer roles the policy named (at most 16), when the current wait for a person began (`attentionSince`, `null` when the task is not waiting or the time is unknown), a bounded story, each round's outcome, checks, agents, confidence, reviewers' outcomes, blocking counts and whether each verdict's findings are the reviewer's own or shared with the round (`shared`, sent as it is recorded, never inferred from a count), finding counts, and token sums. Recorded gate payloads, finding text, reasoning, loop identities, run ids, local paths, credential headers and the launch or session secret never reach the page. Text is cut at 500 characters and a repository sends at most 10000 tasks.
+- **What a task carries.** An explicit allowlist, built field by field: number, title, state (one of the eight), amber, reason, decision, pull request and its state (in review, approved, merged or closed; `null` while there is no pull request), the one line saying what is happening, last sign, who acts, the command, model, the recorded machine (a bounded display name, `null` when unknown), the reviewer roles the policy named (at most 16), when the current wait for a person began (`attentionSince`, `null` when the task is not waiting or the time is unknown), a bounded story, each round's outcome, checks, agents, its seats (each seat's recorded name, at most 16, with its state), confidence, reviewers' outcomes, blocking counts and whether each verdict's findings are the reviewer's own or shared with the round (`shared`, sent as it is recorded, never inferred from a count), finding counts, and token sums. Recorded gate payloads, finding text, reasoning, loop identities, run ids, local paths, credential headers and the launch or session secret never reach the page. Text is cut at 500 characters and a repository sends at most 10000 tasks.
 - **The story.** The newest 50 narrated events of a task, oldest first; never a full event log. Each entry carries an opaque identity (a hash of the source event's own identity, the same on every snapshot, replacement and reconnect, never a run id, a path or a counter), its recorded time (`null` when unknown), the narration kind, the narration text, whether a person has to answer it (`personNeeded`, worked out by the server) and the command recorded for that event, which a later event never rewrites. The text is the Log's own narration generated from permitted facts only: an escalation's class, a pause or stop reason the narration does not know and any recorded payload text never appear in it. The page checks every added field and its bound, and drops the socket on a frame that fails.
 - **The waiting age.** `attentionSince` is the time the event that opened the current wait was received, kept through heartbeats, repeated records and reconnects. Amber at five minutes and presumed dead at ten minutes belong to the server's one clock alone; a paused or stopped task is never silent, and a presumed-dead task's wait begins at the ten-minute line.
 - **Keep-alive.** The server sends a `keepalive` every twenty seconds. It proves the socket and nothing else: it is never a sign of life of any task and never moves silence. A page that hears nothing for fifty seconds drops the socket.

@@ -27,6 +27,7 @@ function taskView(n: number, over: Partial<TaskView> = {}): TaskView {
     reason: null,
     decision: null,
     pr: null,
+    prState: null,
     nowLine: 'running',
     lastSign: n,
     whoActs: 'the loop',
@@ -336,11 +337,11 @@ describe('the board fields of a task frame are validated, whole, with their boun
     expect(accepted({ reviewerRoles: Array.from({ length: REVIEWER_ROLES_MAX + 1 }, () => 'r') })).toBe(false)
     expect(accepted({ reviewerRoles: ['r'.repeat(TEXT_MAX + 1)] })).toBe(false)
     const reviewer = { role: 'tests', outcome: 'changes_requested', blocking: 1, shared: false }
-    expect(accepted({ rounds: [{ n: 1, reviewers: [reviewer] }] })).toBe(true)
-    expect(accepted({ rounds: [{ n: 1, reviewers: [{ ...reviewer, shared: true }] }] })).toBe(true)
-    expect(accepted({ rounds: [{ n: 1, reviewers: [{ ...reviewer, shared: undefined }] }] })).toBe(false)
-    expect(accepted({ rounds: [{ n: 1, reviewers: [{ ...reviewer, outcome: 'maybe' }] }] })).toBe(false)
-    expect(accepted({ rounds: [{ n: 1, reviewers: [{ ...reviewer, blocking: -1 }] }] })).toBe(false)
+    expect(accepted({ rounds: [{ n: 1, seats: [], reviewers: [reviewer] }] })).toBe(true)
+    expect(accepted({ rounds: [{ n: 1, seats: [], reviewers: [{ ...reviewer, shared: true }] }] })).toBe(true)
+    expect(accepted({ rounds: [{ n: 1, seats: [], reviewers: [{ ...reviewer, shared: undefined }] }] })).toBe(false)
+    expect(accepted({ rounds: [{ n: 1, seats: [], reviewers: [{ ...reviewer, outcome: 'maybe' }] }] })).toBe(false)
+    expect(accepted({ rounds: [{ n: 1, seats: [], reviewers: [{ ...reviewer, blocking: -1 }] }] })).toBe(false)
   })
 
   test('a reconnect snapshot keeps story identity and own and shared attribution as received', () => {
@@ -348,7 +349,7 @@ describe('the board fields of a task frame are validated, whole, with their boun
     const shared = { role: 'security', outcome: 'changes_requested', blocking: null, shared: true }
     const view = taskView(1, {
       story: [entry as TaskView['story'][number]],
-      rounds: [{ n: 1, reviewers: [own, shared] } as unknown as TaskView['rounds'][number]]
+      rounds: [{ n: 1, seats: [], reviewers: [own, shared] } as unknown as TaskView['rounds'][number]]
     })
     const h = harness()
     h.connection.connect()

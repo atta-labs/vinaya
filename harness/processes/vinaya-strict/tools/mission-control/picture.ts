@@ -5,22 +5,39 @@
  * is milliseconds since the epoch, as the caller handed it in; nothing here
  * reads a clock.
  *
- * The six states and the rules that pick one are in `./README.md`.
+ * The eight states and the rules that pick one are in `./README.md`.
  */
 
+import type { OtelRecord } from '@attalabs/vinaya-log-sdk'
 import type { NarrationKind } from '@harness/kernel/log/client/narration'
 import type { NormalizedLine } from '@harness/kernel/log/sync/row'
 
-/** The six states, in the order a screen lists them: the first needs a person most. */
+/** The eight states, in the order a screen lists them: the first needs a person most. */
 export const TASK_STATES = [
   'needs_you',
   'presumed_dead',
   'stopped_itself',
   'needs_a_look',
   'running',
-  'ready_to_merge'
+  'ready_to_merge',
+  'merged',
+  'closed'
 ] as const
 export type TaskState = (typeof TASK_STATES)[number]
+
+/** A merged or closed task leaves the picture this long after the loop's record of the end. */
+export const CHANGE_LEAVES_AFTER_MS = 60 * 60_000
+
+/** What one seat is doing in one round, as the board's glyphs show it. */
+export const SEAT_STATES = ['not_started', 'working', 'done', 'changes_requested', 'needs_you', 'no_word'] as const
+export type SeatState = (typeof SEAT_STATES)[number]
+
+/** One seat of a round: the seat's recorded name and its state. */
+export type SeatPicture = { seat: string; state: SeatState }
+
+/** Where a task's pull request stands: in review, approved by every reviewer, merged, or closed without merging. */
+export const PULL_REQUEST_STATES = ['in_review', 'approved', 'merged', 'closed'] as const
+export type PullRequestState = (typeof PULL_REQUEST_STATES)[number]
 
 /** A loop silent this long is shown with its amber warning while it still reads as running: one heartbeat interval. */
 export const AMBER_AFTER_MS = 5 * 60_000
@@ -46,6 +63,16 @@ export type FindingCounts = {
   unclassified: number
   /** How many findings carried each reported severity, as reported. */
   severities: Record<string, number>
+}
+
+/**
+ * One record of the Log's OpenTelemetry model as the record reading takes it: the record as the log SDK's reader
+ * handed it, its position in the Log, and the time it was received. Position is the order — never the time.
+ */
+export type RecordEvent = {
+  position: number
+  receivedAt: number
+  record: OtelRecord
 }
 
 export type ReviewerOutcome = 'approve' | 'changes_requested' | 'not_reviewed'
@@ -105,6 +132,11 @@ export type RoundPicture = {
   /** Whether the round's checks passed at its newest gate read; `null` before one. */
   checksGreen: boolean | null
   agents: Record<string, AgentState>
+  /**
+   * The round's seats in the order they are shown: the run's recorded seats first, then any other seat by its
+   * recorded name. Empty when the reading that built the picture records no seats (the line reading).
+   */
+  seats: SeatPicture[]
   confidence: Confidence | null
   reviewers: ReviewerVerdict[]
   /** Every finding of the round, from its verdicts read; `null` before one. */
@@ -157,6 +189,8 @@ export type TaskSignals = {
    * a repeated record never restarts it. `null` while the task is running on events alone.
    */
   wait: { since: number | null } | null
+  /** The loop's own record that the pull request was merged or closed without merging, with that record's time. */
+  change: { state: 'merged' | 'closed'; at: number } | null
 }
 
 export type TaskPicture = {
@@ -173,6 +207,8 @@ export type TaskPicture = {
   decision: string | null
   rounds: RoundPicture[]
   pr: number | null
+  /** The pull request's state; `null` while the task has no pull request. */
+  prState: PullRequestState | null
   /** One short line saying what is happening now. */
   nowLine: string
   /** When the newest event of this task was received. */
@@ -197,6 +233,8 @@ export type TaskPicture = {
   machine: string | null
   /** The reviewer roles the loop's policy named; empty when no start record was read. */
   reviewerRoles: string[]
+  /** The seats the run recorded at its start, the Developer's first; empty when no start record was read. */
+  runSeats: string[]
   /** The loops recorded for this task. */
   loopIds: string[]
   signals: TaskSignals
