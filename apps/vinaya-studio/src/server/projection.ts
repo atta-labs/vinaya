@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { CUSTOM_TEXT_MAX_LENGTH } from '@attalabs/vinaya-log-sdk'
 import type {
   FeedLine,
   FindingCounts,
@@ -21,7 +22,6 @@ import {
   REVIEWER_ROLES_MAX,
   SEATS_PER_ROUND_MAX,
   STORY_PER_TASK_MAX,
-  TASK_SOURCES_MAX,
   TASKS_PER_REPOSITORY_MAX,
   TERMINAL_PAGE_MAX,
   TEXT_MAX
@@ -39,6 +39,28 @@ function text(value: string): string {
   return value.length > TEXT_MAX ? `${value.slice(0, TEXT_MAX - 3)}...` : value
 }
 const nullableText = (value: string | null): string | null => (value === null ? null : text(value))
+
+/** The Log marks shortened attributes with an ellipsis. A partial address could point to a different task. */
+function trackerAddress(value: string | null): string | null {
+  if (value === null || value.length > TEXT_MAX) return null
+  // The writer leaves room for the ellipsis and, when necessary, drops an entire surrogate pair.
+  return value.length >= CUSTOM_TEXT_MAX_LENGTH - 1 && value.endsWith('…') ? null : value
+}
+
+/** Only repository-relative paths belong in the source disclosure. */
+function isSourcePath(source: string): boolean {
+  const path = source.trim()
+  return (
+    path.length > 0 &&
+    !path.startsWith('/') &&
+    !path.startsWith('~') &&
+    !/^[a-z][a-z0-9+.-]*:/i.test(path) &&
+    !path.includes('://') &&
+    !path.includes('\\') &&
+    !path.includes('?') &&
+    !path.split('/').includes('..')
+  )
+}
 
 function counts(value: FindingCounts | null): FindingCountsView | null {
   return value === null
@@ -91,12 +113,11 @@ export function taskView(task: TaskPicture): TaskView {
   return {
     task: task.task,
     title: nullableText(task.title),
-    // A shortened URL could point to a different task.
-    trackerUrl: task.trackerUrl !== null && task.trackerUrl.length <= TEXT_MAX ? task.trackerUrl : null,
+    trackerUrl: trackerAddress(task.trackerUrl),
     tracker: nullableText(task.tracker),
     group: nullableText(task.group),
     milestone: nullableText(task.milestone),
-    sources: task.sources.slice(0, TASK_SOURCES_MAX).map(text),
+    sources: task.sources.filter(isSourcePath).map(text),
     state: task.state,
     amber: task.amber,
     reason: nullableText(task.reason),

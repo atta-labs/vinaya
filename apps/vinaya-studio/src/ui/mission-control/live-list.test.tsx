@@ -1,10 +1,17 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { connect, createFolderSource, createReader } from '@attalabs/vinaya-log-sdk'
 import { JSDOM } from 'jsdom'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ConnectionSocket, MissionControlState, RepositoryState } from '@/lib/mission-control-connection'
 import type { CoverageView, StatusView, TaskView } from '@/lib/mission-control-protocol'
+import { taskView } from '@/server/projection'
+import { emptyPicture } from '../../../../../harness/processes/vinaya-strict/tools/mission-control/picture'
+import { reduceAllRecords } from '../../../../../harness/processes/vinaya-strict/tools/mission-control/reading'
 import { ageText, boardStatus, LiveList, MissionControlLiveList } from './live-list'
 
 const NOW = Date.parse('2026-11-01T10:30:00.000Z')
@@ -83,6 +90,41 @@ describe('the live list rows', () => {
     const untitled = out.split('data-task="2"')[1] ?? ''
     expect(untitled).toContain('data-cell="title">Task<')
     expect(untitled).toContain('acme/widgets #2')
+  })
+
+  it('renders a plain title when the Log shortened the recorded tracker address', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'studio-tracker-address-'))
+    const folder = join(root, 'logs')
+    const repoRoot = join(root, 'repo')
+    mkdirSync(repoRoot)
+    try {
+      const runId = 'studio-tracker-address'
+      const log = connect({
+        runId,
+        repository: 'acme/widgets',
+        repoRoot,
+        runtimeDir: join(root, 'runtime'),
+        destination: { folder },
+        workRef: '1'
+      })
+      const title = 'Recorded tracker task'
+      log.run.started({ work: { title, url: `https://tracker.example/${'a'.repeat(500)}/issues/1` } })
+      await log.shutdown()
+      const reader = createReader(createFolderSource({ folder: join(folder, 'acme-widgets'), runId }))
+      const { records } = await reader.readAll()
+      const picture = reduceAllRecords(
+        emptyPicture(),
+        records.map((record, index) => ({ record, position: index + 1, receivedAt: NOW }))
+      )
+      const recorded = picture.tasks[0]
+      if (!recorded) throw new Error('Expected a task from the recorded run')
+      expect(recorded.trackerUrl?.endsWith('…')).toBe(true)
+      const view = taskView(recorded)
+      expect(view.trackerUrl).toBeNull()
+      expect(html(stateOf([repo('widgets', [view])]))).toContain(`data-cell="title">${title}<`)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   it('lays the row out left to right: state icon, title and label, rounds, pull request, now-line, last sign', () => {
@@ -584,6 +626,8 @@ describe('the connected list', () => {
 
   it('opens only web tracker addresses and discloses the sources recorded at run start', async () => {
     const trackerUrl = 'https://tracker.example/tasks/1'
+    const firstSource = 'docs/start.md'
+    const sources = [firstSource, ...Array.from({ length: 50 }, (_, index) => `docs/source-${index}.md`)]
     const state = stateOf([
       repo('widgets', [
         task(1, {
@@ -591,7 +635,7 @@ describe('the connected list', () => {
           trackerUrl,
           group: 'Board',
           milestone: 'Studio',
-          sources: ['docs/a.md', 'docs/b.md']
+          sources
         }),
         task(2, { trackerUrl: 'javascript:alert(1)' }),
         task(3, { trackerUrl: 'http://tracker.example/tasks/3' }),
@@ -618,13 +662,13 @@ describe('the connected list', () => {
       expect(container.querySelector('[data-task="4"] a')).toBeNull()
 
       const trigger = row.querySelector('button') as HTMLButtonElement
-      expect(trigger.textContent).toBe('Sources (2)')
+      expect(trigger.textContent).toBe('Sources (51)')
       expect(trigger.getAttribute('aria-expanded')).toBe('false')
-      expect(row.textContent).not.toContain('docs/a.md')
+      expect(row.textContent).not.toContain(firstSource)
       await act(async () => trigger.click())
       expect(trigger.getAttribute('aria-expanded')).toBe('true')
-      expect(Array.from(row.querySelectorAll('li'), (path) => path.textContent)).toEqual(['docs/a.md', 'docs/b.md'])
-      expect(container.querySelector('[data-board-part="feed"]')?.textContent).not.toContain('docs/a.md')
+      expect(Array.from(row.querySelectorAll('li'), (path) => path.textContent)).toEqual(sources)
+      expect(container.querySelector('[data-board-part="feed"]')?.textContent).not.toContain(firstSource)
     } finally {
       await act(async () => root.unmount())
     }

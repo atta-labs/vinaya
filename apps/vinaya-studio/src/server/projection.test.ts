@@ -17,7 +17,6 @@ import {
   SEATS_PER_ROUND_MAX,
   STORY_ID_PATTERN,
   STORY_PER_TASK_MAX,
-  TASK_SOURCES_MAX,
   TASK_STATE_NAMES,
   TEXT_MAX
 } from '../lib/mission-control-protocol.ts'
@@ -168,18 +167,41 @@ describe('projection', () => {
     }
   })
 
-  test('bounds the source list and display text without shortening the tracker address', () => {
+  test('keeps every repository-relative document path in order and excludes unsafe source locators', () => {
+    const sources = Array.from({ length: 51 }, (_, index) => `docs/source-${index}.md`)
+    sources.push('./docs/Design notes.md', '.claude/rules/ui-components.md')
+    const excluded = [
+      '/mnt/work/repo/docs/design.md',
+      ' /opt/private/notes.md',
+      'C:/private/notes.md',
+      'C:private/notes.md',
+      '\\\\host\\share\\notes.md',
+      '//host/share/notes.md',
+      '~/private/notes.md',
+      'docs/../../private/notes.md',
+      'file:///mnt/private/notes.md',
+      'https://example.test/docs/notes.md?credential=private-value',
+      'docs/notes.md?credential=private-value'
+    ]
+    const view = taskView(internalTask({ sources: [...excluded, ...sources] }))
+    expect(view.sources).toEqual(sources)
+    const frame = { v: 1, type: 'task', generation: 1, repository: 'r1', task: view } as const
+    expect(parseServerMessage(JSON.stringify(frame))).toEqual(frame)
+  })
+
+  test('bounds display text without shortening the tracker address', () => {
     const long = 'a'.repeat(TEXT_MAX + 1)
     const view = taskView(
       internalTask({
         trackerUrl: `https://tracker.example/${long}`,
         group: long,
-        sources: Array.from({ length: TASK_SOURCES_MAX + 1 }, () => long)
+        sources: [long]
       })
     )
     expect(view.trackerUrl).toBeNull()
+    const fullAddress = 'https://tracker.example/tasks/…'
+    expect(taskView(internalTask({ trackerUrl: fullAddress })).trackerUrl).toBe(fullAddress)
     expect(view.group).toHaveLength(TEXT_MAX)
-    expect(view.sources).toHaveLength(TASK_SOURCES_MAX)
     expect(view.sources[0]).toHaveLength(TEXT_MAX)
   })
 
