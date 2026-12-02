@@ -92,7 +92,14 @@ Only two things move on the board: the working glyph and the running dots. A pau
 
 ## The feed
 
-One live feed, shared by the whole board, with two views only: **Following** and **Attention**.
+One live feed, shared by the whole board, with two views only: **Following** and **Attention only**.
+
+- **A line.** Newest at the bottom. Each line carries its time (UTC, to the second; "unknown" when none was recorded), its task (the task number, with the repository's name when the board holds more than one repository), one mark and a few plain words. The words are the Log's own narration, carried on the task's story; the page words nothing itself and shows no field the narration left out. A line is known by its story identity, never by its text, so a snapshot that carries the same line again adds no second line and two lines with the same words stay two lines.
+- **The marks.** A chevron for starting, working and information lines, a tick for done, a cross for failed, a warning triangle for waiting, paused and blocked, and an outlined raised hand for a line a person has to answer, whatever its kind. Every mark is a line icon with a text name on hover and for assistive technology; never an emoji.
+- **Following.** The default view. It keeps the newest line in view as lines arrive and lets go as soon as the reader scrolls up, so a new line never pulls the reader back down. Scrolling to the end, or choosing Following again, follows again.
+- **Attention only.** Shows only the warning lines and the person-needed lines. A person-needed line also carries the next command as it was recorded for that event, and no other line shows a command.
+- **Opened late.** The feed holds the recent stretch the board read. When a repository declares that it began mid-history, or a task's story is at its bound, the feed says that older lines are not shown.
+- **Never in the feed.** An agent's reasoning, a finding's text, one line per check, cost as a headline, a time axis, a raw attribute or a secret.
 
 ## The drawer
 

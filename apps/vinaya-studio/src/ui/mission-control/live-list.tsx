@@ -18,9 +18,18 @@ import {
   Text,
   Toggle
 } from '@vinaya/ui'
-import { type UIEvent, useEffect, useRef, useState } from 'react'
+import { Check, ChevronRight, Hand, TriangleAlert, X } from 'lucide-react'
+import { type ReactNode, type UIEvent, useEffect, useRef, useState } from 'react'
 import type { MissionControlState, RepositoryState } from '@/lib/mission-control-connection'
-import { type RoundView, TASK_STATE_NAMES, type TaskStateName, type TaskView } from '@/lib/mission-control-protocol'
+import {
+  type NarrationKindName,
+  type RoundView,
+  STORY_PER_TASK_MAX,
+  type StoryEntryView,
+  TASK_STATE_NAMES,
+  type TaskStateName,
+  type TaskView
+} from '@/lib/mission-control-protocol'
 import { type UseMissionControlOptions, useMissionControl } from '@/lib/use-mission-control'
 
 /**
@@ -331,6 +340,205 @@ function RoundColumn({ round, animated }: { round: RoundView | undefined; animat
   )
 }
 
+/** The feed's marks. A line shows exactly one; a person-needed line shows the raised hand whatever its kind. */
+export type FeedMarkName = 'chevron' | 'tick' | 'cross' | 'warning' | 'person'
+
+const FEED_MARK_LABELS: Record<FeedMarkName, string> = {
+  chevron: 'Progress',
+  tick: 'Done',
+  cross: 'Failed',
+  warning: 'Warning',
+  person: 'Needs a person'
+}
+
+/** The mark by the line's narration kind and the server's person-needed flag. The page words nothing itself. */
+export function feedMarkOf(entry: Pick<StoryEntryView, 'kind' | 'personNeeded'>): FeedMarkName {
+  if (entry.personNeeded) return 'person'
+  const kind: NarrationKindName = entry.kind
+  switch (kind) {
+    case 'done':
+      return 'tick'
+    case 'failed':
+      return 'cross'
+    case 'waiting':
+    case 'paused':
+    case 'blocked':
+      return 'warning'
+    case 'starting':
+    case 'working':
+    case 'information':
+      return 'chevron'
+  }
+}
+
+function FeedMark({ mark }: { mark: FeedMarkName }): ReactNode {
+  const props = { 'aria-hidden': true, className: 'size-4' } as const
+  switch (mark) {
+    case 'chevron':
+      return <ChevronRight {...props} className='size-4 text-muted-foreground' />
+    case 'tick':
+      return <Check {...props} className='size-4 text-success' />
+    case 'cross':
+      return <X {...props} className='size-4 text-destructive' />
+    case 'warning':
+      return <TriangleAlert {...props} className='size-4 text-warning' />
+    case 'person':
+      return <Hand {...props} className='size-4 text-warning' />
+  }
+}
+
+export type FeedView = 'following' | 'attention'
+
+export type FeedLine = {
+  /** The line's identity: repository, task and the story entry's opaque identity. Never its text. */
+  key: string
+  entry: StoryEntryView
+  task: TaskView
+  repository: RepositoryState
+  mark: FeedMarkName
+}
+
+/** A line the Attention view keeps: a warning or a person-needed line. */
+export function isAttentionLine(line: Pick<FeedLine, 'mark'>): boolean {
+  return line.mark === 'warning' || line.mark === 'person'
+}
+
+/**
+ * Every task's story lines in one list, oldest first, so the newest is last. A line is known by its identity, so a
+ * snapshot that carries it again adds nothing. A line with no recorded time keeps its place after the task's
+ * previous line.
+ */
+export function feedLines(state: MissionControlState): FeedLine[] {
+  const seen = new Set<string>()
+  const lines: (FeedLine & { at: number; order: number })[] = []
+  let order = 0
+  for (const repository of Object.values(state.repositories)) {
+    for (const task of Object.values(repository.tasks)) {
+      let previous = 0
+      for (const entry of task.story) {
+        const key = `${repository.id}:${task.task}:${entry.id}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        const at = entry.at ?? previous
+        previous = at
+        lines.push({ key, entry, task, repository, mark: feedMarkOf(entry), at, order: order++ })
+      }
+    }
+  }
+  return lines.sort((a, b) => a.at - b.at || a.order - b.order)
+}
+
+/** Whether the feed starts mid-history: a repository declares a limit, or a task's story is at its bound. */
+function feedIsPartial(state: MissionControlState): boolean {
+  return Object.values(state.repositories).some(
+    (repository) =>
+      repository.coverage.limits.length > 0 ||
+      Object.values(repository.tasks).some((task) => task.story.length >= STORY_PER_TASK_MAX)
+  )
+}
+
+/** The reader is at the newest line when the feed is within a line's height of its end. */
+const FEED_BOTTOM_SLACK_PX = 8
+
+const FEED_VIEW_LABELS: Record<FeedView, string> = { following: 'Following', attention: 'Attention only' }
+
+function Feed({ state }: { state: MissionControlState }) {
+  const [view, setView] = useState<FeedView>('following')
+  const [following, setFollowing] = useState(true)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const all = feedLines(state)
+  const lines = view === 'attention' ? all.filter(isAttentionLine) : all
+  const repos = Object.values(state.repositories)
+  const newest = lines[lines.length - 1]?.key ?? null
+
+  // The newest line stays in view while the reader has not scrolled up.
+  useEffect(() => {
+    const el = scrollRef.current
+    if (following && el) el.scrollTop = el.scrollHeight
+  }, [following, newest, view])
+
+  const onScroll = (event: UIEvent<HTMLDivElement>) => {
+    const el = event.currentTarget
+    const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight <= FEED_BOTTOM_SLACK_PX
+    setFollowing(atEnd)
+  }
+
+  return (
+    <Card variant='flat' aria-label='Live feed' data-board-part='feed' className='flex flex-col gap-2 px-4 py-3'>
+      <div className='flex flex-wrap items-center gap-2' role='group' aria-label='Feed view'>
+        {(Object.keys(FEED_VIEW_LABELS) as FeedView[]).map((name) => (
+          <Toggle
+            key={name}
+            size='sm'
+            variant='outline'
+            pressed={view === name && (name === 'attention' || following)}
+            onClick={() => {
+              setView(name)
+              if (name === 'following') setFollowing(true)
+            }}
+            data-feed-view={name}
+          >
+            {FEED_VIEW_LABELS[name]}
+          </Toggle>
+        ))}
+      </div>
+      {feedIsPartial(state) ? (
+        <Text as='p' size='sm' tone='muted' data-feed-notice='older-not-shown'>
+          Older lines are not shown: the feed starts at the recent stretch the board read.
+        </Text>
+      ) : null}
+      <div
+        ref={scrollRef}
+        role='log'
+        aria-label='Feed lines'
+        onScroll={onScroll}
+        className='flex max-h-72 flex-col gap-1 overflow-y-auto'
+        data-feed-lines=''
+        data-feed-view-name={view}
+        data-following={following ? 'true' : 'false'}
+      >
+        {lines.length === 0 ? (
+          <Text as='span' size='sm' tone='muted' data-feed-empty=''>
+            {view === 'attention' ? 'Nothing needs attention.' : 'No story lines yet.'}
+          </Text>
+        ) : (
+          lines.map((line) => (
+            <div
+              key={line.key}
+              className='flex flex-wrap items-baseline gap-x-3 gap-y-0.5'
+              data-feed-line={line.key}
+              data-feed-mark={line.mark}
+            >
+              <Text as='span' size='xs' tone='muted' family='mono' data-feed-part='time'>
+                {updateTimeText(line.entry.at)}
+              </Text>
+              <Text as='span' size='xs' tone='muted' family='mono' data-feed-part='task'>
+                {repos.length > 1 ? `${repositoryName(line.repository)} ` : ''}#{line.task.task}
+              </Text>
+              <span
+                role='img'
+                aria-label={FEED_MARK_LABELS[line.mark]}
+                title={FEED_MARK_LABELS[line.mark]}
+                className='inline-flex size-4 items-center self-center'
+              >
+                <FeedMark mark={line.mark} />
+              </span>
+              <Text as='span' size='sm' data-feed-part='text'>
+                {line.entry.text}
+              </Text>
+              {line.entry.personNeeded && line.entry.command ? (
+                <Text as='span' size='xs' family='mono' data-feed-part='command'>
+                  {line.entry.command}
+                </Text>
+              ) : null}
+            </div>
+          ))
+        )}
+      </div>
+    </Card>
+  )
+}
+
 export type LiveListProps = {
   state: MissionControlState
   /** The page's local clock, for ages. */
@@ -591,6 +799,7 @@ export function LiveList({ state, now, onRetry }: LiveListProps) {
           </Table>
         </div>
       </Card>
+      <Feed state={state} />
     </section>
   )
 }
