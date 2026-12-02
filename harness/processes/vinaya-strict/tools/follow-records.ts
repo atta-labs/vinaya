@@ -18,6 +18,13 @@ import { emptyRecordMemory, rememberAgent, terminalText, translateRecord } from 
 
 type RunReader = { pull: () => Promise<ReaderUpdate> }
 
+/** A push summary that the follower can defer until the next Log poll. */
+export function isTaggedPushSummary(line: DriverLogLine): boolean {
+  return (
+    line.kind === 'runner' && line.pushId !== undefined && /^test progress: \d+(?:\/\d+)? files done, /.test(line.text)
+  )
+}
+
 /**
  * Follow each matching run from the beginning, keeping its reader across polls.
  *
@@ -282,7 +289,8 @@ export function createRecordFollow(options: FollowViewOptions) {
       rawDetails: readonly string[],
       now: Date,
       backlog: boolean,
-      through = Number.NEGATIVE_INFINITY
+      through = Number.NEGATIVE_INFINITY,
+      deferredSummaries: ReadonlySet<string> = new Set()
     ) {
       const lines: DriverLogLine[] = update.gaps.map((gap) => ({
         kind: 'runner',
@@ -299,7 +307,7 @@ export function createRecordFollow(options: FollowViewOptions) {
       for (const text of rawDetails) {
         const line = parseDriverLogLine(text)
         if (line.kind !== 'runner' || !isProgressLine(line.text)) continue
-        if (line.at > through) driverProgress.push(line)
+        if (line.at > through || deferredSummaries.has(text)) driverProgress.push(line)
         else rememberFallback(line)
       }
       for (const record of update.records) {

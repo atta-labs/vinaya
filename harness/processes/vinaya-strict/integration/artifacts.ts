@@ -1824,17 +1824,22 @@ if [ -n "$VINAYA_SELECTED_TESTS" ]; then
   VINAYA_PROGRESS_COPIER=""
   if [ -n "$VINAYA_PROGRESS" ]; then
     VINAYA_PROGRESS_TOTAL=$(printf '%s\\n' "$VINAYA_SELECTED_TESTS" | grep -c .)
-    ${progress} follow "$VINAYA_TEST_LOG" "tests-$$" "$VINAYA_PROGRESS_TOTAL" </dev/null >/dev/null 2>&1 &
+    ${progress} follow "$VINAYA_TEST_LOG" "tests-$$" "$VINAYA_PROGRESS_TOTAL" --selection "$VINAYA_TEST_STARTED" --capture >/dev/null 2>&1 <<VINAYA_PROGRESS_SELECTION &
+$VINAYA_SELECTED_TESTS
+VINAYA_PROGRESS_SELECTION
     VINAYA_PROGRESS_COPIER=$!
   fi
   echo "$VINAYA_SELECTED_TESTS" | xargs ${libBinInvocation(selfHost, 'harness/kernel/gates/ring0-hooks/pre-push/pre-push-record-tests.ts', 'vinaya-record-tests')} run > "$VINAYA_TEST_LOG" 2>&1
   VINAYA_TEST_STATUS=$?
   if [ -n "$VINAYA_PROGRESS_COPIER" ]; then
+    VINAYA_PROGRESS_ENDED=$(date +%s)
     # Stop the copier, then drain the copy to the capture's end (bounded)
     # before anything reads, caches or removes the capture.
     kill "$VINAYA_PROGRESS_COPIER" 2>/dev/null
     wait "$VINAYA_PROGRESS_COPIER" 2>/dev/null
-    ${progress} finish "$VINAYA_TEST_LOG" "tests-$$" "$VINAYA_PROGRESS_TOTAL" "$VINAYA_TEST_STATUS" </dev/null >/dev/null 2>&1 || true
+    ${progress} finish "$VINAYA_TEST_LOG" "tests-$$" "$VINAYA_PROGRESS_TOTAL" "$VINAYA_TEST_STATUS" --selection "$VINAYA_TEST_STARTED" "$VINAYA_PROGRESS_ENDED" --capture >/dev/null 2>&1 <<VINAYA_PROGRESS_SELECTION || true
+$VINAYA_SELECTED_TESTS
+VINAYA_PROGRESS_SELECTION
   fi
   cat "$VINAYA_TEST_LOG"
   VINAYA_TEST_ELAPSED=$(( $(date +%s) - VINAYA_TEST_STARTED ))

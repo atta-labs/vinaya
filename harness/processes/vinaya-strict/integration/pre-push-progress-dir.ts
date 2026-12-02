@@ -59,7 +59,8 @@ function testsStart(
   stream: string,
   total: string | undefined,
   readSelection: boolean,
-  started: string | undefined
+  started: string | undefined,
+  capture: boolean
 ): ProgressRecord {
   const count = Number(total)
   const selected = (readSelection ? readFileSync(0, 'utf8') : '')
@@ -73,7 +74,7 @@ function testsStart(
     stream,
     total: Number.isInteger(count) && count > 0 ? count : null,
     label: 'selected tests',
-    ...(readSelection && selected.length === count ? { selected } : {}),
+    ...(readSelection && selected.length === count ? { selected, ...(capture ? { source: 'capture' } : {}) } : {}),
     ...(at === undefined ? {} : { at })
   }
 }
@@ -102,18 +103,26 @@ async function main(argv: string[]): Promise<void> {
       return
     }
     case 'follow': {
-      const [capture, stream, total, selection, started] = args
+      const [capture, stream, total, selection, started, source] = args
       if (!capture || !stream || !isProgressStreamName(stream)) return
-      appendProgressRecord(dir, `${stream}.ndjson`, testsStart(stream, total, selection === '--selection', started))
+      appendProgressRecord(
+        dir,
+        `${stream}.ndjson`,
+        testsStart(stream, total, selection === '--selection', started, source === '--capture')
+      )
       await follow(dir, capture, stream)
       return
     }
     case 'finish': {
-      const [capture, stream, total, status, selection, started, ended] = args
+      const [capture, stream, total, status, selection, started, ended, source] = args
       if (!capture || !stream || !isProgressStreamName(stream)) return
       const at = epochMs(ended) ?? Date.now()
       // A copier stopped before it started wrote no start record: this one carries the total either way.
-      appendProgressRecord(dir, `${stream}.ndjson`, testsStart(stream, total, selection === '--selection', started))
+      appendProgressRecord(
+        dir,
+        `${stream}.ndjson`,
+        testsStart(stream, total, selection === '--selection', started, source === '--capture')
+      )
       copyCaptureTail({ capture, dir, stream, deadline: Date.now() + FINAL_DRAIN_BOUND_MS })
       appendProgressRecord(dir, `${stream}.ndjson`, {
         v: 1,

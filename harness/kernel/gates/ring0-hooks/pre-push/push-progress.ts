@@ -67,7 +67,16 @@ export const PROGRESS_SUMMARY_INTERVAL_MS = 60_000
 /** One record, one line of a writer's `.ndjson` file. */
 export type ProgressRecord =
   | { v: 1; kind: 'check'; name: string; outcome: CheckProgressOutcome; ms: number }
-  | { v: 1; kind: 'tests-start'; stream: string; total: number | null; label: string; at?: number; selected?: string[] }
+  | {
+      v: 1
+      kind: 'tests-start'
+      stream: string
+      total: number | null
+      label: string
+      at?: number
+      selected?: string[]
+      source?: 'capture'
+    }
   | { v: 1; kind: 'tests-end'; stream: string; at?: number; result?: 'passed' | 'failed' }
   | { v: 1; kind: 'tests-group'; stream: string; executed: string[]; failed: string[] }
   | { v: 1; kind: 'commands-start'; count: number }
@@ -1019,6 +1028,7 @@ type StreamState = {
 
 type PushTally = {
   startedAt: number
+  fromCapture: boolean
   selection: Set<string>
   observed: Set<string>
   reportedFailures: Set<string>
@@ -1182,6 +1192,9 @@ export class ProgressReader {
     const pushStream = state.push ? stream : undefined
     if (file.outcome === 'interrupted') this.emit(testFileLine(file, null), pushStream)
     else if (state.tally.add(file, group)) {
+      // The selected Bun command has no structured group writer. Count its closed files within the hook's selection.
+      if (state.push?.fromCapture && group === null)
+        this.observeFile(stream, state.push, file.file, file.outcome === 'fail')
       this.emit(testFileLine(file, state.tally.position), pushStream)
     }
   }
@@ -1233,6 +1246,7 @@ export class ProgressReader {
         ) {
           state.push = {
             startedAt: typeof record.at === 'number' && Number.isFinite(record.at) ? record.at : this.now(),
+            fromCapture: record.source === 'capture',
             selection: new Set(record.selected),
             observed: new Set(),
             reportedFailures: new Set()

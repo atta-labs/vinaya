@@ -199,6 +199,66 @@ describe('the CI job line', () => {
 })
 
 describe('the reader', () => {
+  it('records selected Bun files while the non-native hook copies its capture', () => {
+    const { dir } = runtimeWithProgress()
+    const moments: TestRunMoment[] = []
+    const stream = 'tests-17'
+    const reader = new ProgressReader(
+      dir,
+      () => {},
+      () => 4_000,
+      (moment) => moments.push(moment)
+    )
+    appendProgressRecord(dir, `${stream}.ndjson`, {
+      v: 1,
+      kind: 'tests-start',
+      stream,
+      total: 2,
+      label: 'selected tests',
+      selected: ['a.test.ts', 'b.test.ts'],
+      source: 'capture',
+      at: 1_000
+    })
+    appendProgressBytes(
+      dir,
+      `${stream}.out`,
+      [
+        'a.test.ts:',
+        '(pass) A [2ms]',
+        'other.test.ts:',
+        '(fail) Other [1ms]',
+        'b.test.ts:',
+        '(fail) B [3ms]',
+        'Ran 3 tests across 3 files.',
+        ''
+      ].join('\n')
+    )
+    reader.scan()
+    expect(moments).toEqual([
+      { stream, total: 2, moment: 'started' },
+      { stream, total: 2, moment: 'progress', done: 1, failed: 0 },
+      { stream, total: 2, moment: 'file_failed', file: 'b.test.ts', done: 2, failed: 1 },
+      { stream, total: 2, moment: 'progress', done: 2, failed: 1 }
+    ])
+    appendProgressRecord(dir, `${stream}.ndjson`, {
+      v: 1,
+      kind: 'tests-end',
+      stream,
+      result: 'failed',
+      at: 3_000
+    })
+    reader.close()
+    expect(moments.at(-1)).toEqual({
+      stream,
+      total: 2,
+      moment: 'ended',
+      result: 'failed',
+      done: 2,
+      failed: 1,
+      ms: 2_000
+    })
+  })
+
   it('reports structured push moments alongside the original file lines', () => {
     const { dir } = runtimeWithProgress()
     const lines: string[] = []
