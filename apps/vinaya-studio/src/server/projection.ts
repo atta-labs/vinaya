@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto'
-import { CUSTOM_TEXT_MAX_LENGTH } from '@attalabs/vinaya-log-sdk'
 import type {
   FeedLine,
   FindingCounts,
@@ -40,11 +39,22 @@ function text(value: string): string {
 }
 const nullableText = (value: string | null): string | null => (value === null ? null : text(value))
 
-/** The Log marks shortened attributes with an ellipsis. A partial address could point to a different task. */
+const CREDENTIAL_PARAMETER =
+  /(?:^|[_-])(?:authorization|token|secret|password|passwd|credentials?|signature|sig)(?:$|[_-])|^(?:oauth|api|access|client|private)[_-]?(?:key|token|secret)$/i
+
+/** Keep filesystem locators and credentials out of the task frame. */
 function trackerAddress(value: string | null): string | null {
-  if (value === null || value.length > TEXT_MAX) return null
-  // The writer leaves room for the ellipsis and, when necessary, drops an entire surrogate pair.
-  return value.length >= CUSTOM_TEXT_MAX_LENGTH - 1 && value.endsWith('…') ? null : value
+  if (value === null || value.length > TEXT_MAX || value.includes('<redacted>')) return null
+  const address = URL.parse(value)
+  if (!address || (address.protocol !== 'https:' && address.protocol !== 'http:')) return null
+  if (address.username || address.password) return null
+  const fragmentParams = new URLSearchParams(address.hash.slice(1))
+  for (const params of [address.searchParams, fragmentParams]) {
+    for (const name of params.keys()) {
+      if (CREDENTIAL_PARAMETER.test(name)) return null
+    }
+  }
+  return value
 }
 
 /** Only repository-relative paths belong in the source disclosure. */
@@ -57,7 +67,6 @@ function isSourcePath(source: string): boolean {
     !/^[a-z][a-z0-9+.-]*:/i.test(path) &&
     !path.includes('://') &&
     !path.includes('\\') &&
-    !path.includes('?') &&
     !path.split('/').includes('..')
   )
 }

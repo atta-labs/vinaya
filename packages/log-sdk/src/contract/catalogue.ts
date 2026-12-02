@@ -110,6 +110,7 @@ export const ATTRIBUTE_NAMES = {
   workCommit: 'vinaya.work.commit',
   workTracker: 'vinaya.work.tracker',
   workUrl: 'vinaya.work.url',
+  workUrlIntact: 'vinaya.work.url_intact',
   workGroup: 'vinaya.work.group',
   workMilestone: 'vinaya.work.milestone',
   workSources: 'vinaya.work.sources',

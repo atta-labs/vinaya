@@ -169,7 +169,7 @@ describe('projection', () => {
 
   test('keeps every repository-relative document path in order and excludes unsafe source locators', () => {
     const sources = Array.from({ length: 51 }, (_, index) => `docs/source-${index}.md`)
-    sources.push('./docs/Design notes.md', '.claude/rules/ui-components.md')
+    sources.push('./docs/Design notes.md', 'docs/What changed?.md', '.claude/rules/ui-components.md')
     const excluded = [
       '/mnt/work/repo/docs/design.md',
       ' /opt/private/notes.md',
@@ -180,8 +180,7 @@ describe('projection', () => {
       '~/private/notes.md',
       'docs/../../private/notes.md',
       'file:///mnt/private/notes.md',
-      'https://example.test/docs/notes.md?credential=private-value',
-      'docs/notes.md?credential=private-value'
+      'https://example.test/docs/notes.md?credential=private-value'
     ]
     const view = taskView(internalTask({ sources: [...excluded, ...sources] }))
     expect(view.sources).toEqual(sources)
@@ -203,6 +202,24 @@ describe('projection', () => {
     expect(taskView(internalTask({ trackerUrl: fullAddress })).trackerUrl).toBe(fullAddress)
     expect(view.group).toHaveLength(TEXT_MAX)
     expect(view.sources[0]).toHaveLength(TEXT_MAX)
+  })
+
+  test('keeps non-web addresses and tracker credentials off the wire', () => {
+    for (const trackerUrl of [
+      'file:///mnt/private/notes.md',
+      '/mnt/private/notes.md',
+      'https://user@tracker.example/tasks/7',
+      'https://user:example-password@tracker.example/tasks/7',
+      'https://tracker.example/tasks/7?access%5Ftoken=example-value',
+      'https://tracker.example/tasks/7#access_token=example-value',
+      'https://tracker.example/tasks/7?token=<redacted>'
+    ]) {
+      const wire = JSON.stringify(taskView(internalTask({ trackerUrl })))
+      expect(wire).toContain('"trackerUrl":null')
+      expect(wire).not.toContain(trackerUrl)
+    }
+    const trackerUrl = 'https://tracker.example/tasks/7?view=summary#details'
+    expect(taskView(internalTask({ trackerUrl })).trackerUrl).toBe(trackerUrl)
   })
 
   test('a task carries presentation fields and no sentinel from any internal field', () => {

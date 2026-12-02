@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { connect, createFolderSource, createReader } from '@attalabs/vinaya-log-sdk'
+import { ATTRIBUTE_NAMES as A, connect, createFolderSource, createReader } from '@attalabs/vinaya-log-sdk'
 import { JSDOM } from 'jsdom'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -92,7 +92,16 @@ describe('the live list rows', () => {
     expect(untitled).toContain('acme/widgets #2')
   })
 
-  it('renders a plain title when the Log shortened the recorded tracker address', async () => {
+  const trackerBase = 'https://tracker.example/'
+  const ellipsisAddress = (length: number) => `${trackerBase}${'a'.repeat(length - trackerBase.length - 1)}…`
+
+  const trackerCases: { address: string; intact: boolean }[] = [
+    { address: ellipsisAddress(499), intact: true },
+    { address: ellipsisAddress(500), intact: true },
+    { address: `${trackerBase}${'a'.repeat(500)}/issues/1`, intact: false },
+    { address: `${trackerBase}${'a'.repeat(498 - trackerBase.length)}😀/issues/1`, intact: false }
+  ]
+  it.each(trackerCases)('uses the recorded URL integrity to decide whether to link %#', async ({ address, intact }) => {
     const root = mkdtempSync(join(tmpdir(), 'studio-tracker-address-'))
     const folder = join(root, 'logs')
     const repoRoot = join(root, 'repo')
@@ -108,20 +117,31 @@ describe('the live list rows', () => {
         workRef: '1'
       })
       const title = 'Recorded tracker task'
-      log.run.started({ work: { title, url: `https://tracker.example/${'a'.repeat(500)}/issues/1` } })
+      log.run.started({ work: { title, url: address } })
       await log.shutdown()
       const reader = createReader(createFolderSource({ folder: join(folder, 'acme-widgets'), runId }))
       const { records } = await reader.readAll()
+      expect(records[0]?.attributes[A.workUrlIntact]).toBe(intact)
       const picture = reduceAllRecords(
         emptyPicture(),
         records.map((record, index) => ({ record, position: index + 1, receivedAt: NOW }))
       )
       const recorded = picture.tasks[0]
       if (!recorded) throw new Error('Expected a task from the recorded run')
-      expect(recorded.trackerUrl?.endsWith('…')).toBe(true)
       const view = taskView(recorded)
-      expect(view.trackerUrl).toBeNull()
-      expect(html(stateOf([repo('widgets', [view])]))).toContain(`data-cell="title">${title}<`)
+      expect(view.trackerUrl).toBe(intact ? address : null)
+      const rendered = html(stateOf([repo('widgets', [view])]))
+      if (intact) expect(rendered).toContain(`href="${new URL(address).href}"`)
+      else expect(rendered).toContain(`data-cell="title">${title}<`)
+      const legacy = reduceAllRecords(
+        emptyPicture(),
+        records.map((record, index) => {
+          const attributes = { ...record.attributes }
+          delete attributes[A.workUrlIntact]
+          return { record: { ...record, attributes }, position: index + 1, receivedAt: NOW }
+        })
+      )
+      expect(legacy.tasks[0]?.trackerUrl).toBeNull()
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -626,7 +646,7 @@ describe('the connected list', () => {
 
   it('opens only web tracker addresses and discloses the sources recorded at run start', async () => {
     const trackerUrl = 'https://tracker.example/tasks/1'
-    const firstSource = 'docs/start.md'
+    const firstSource = 'docs/What changed?.md'
     const sources = [firstSource, ...Array.from({ length: 50 }, (_, index) => `docs/source-${index}.md`)]
     const state = stateOf([
       repo('widgets', [

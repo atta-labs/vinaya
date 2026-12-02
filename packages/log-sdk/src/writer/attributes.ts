@@ -112,6 +112,12 @@ export function sanitize(
     if (FORBIDDEN_CONTENT_ATTRIBUTES.includes(name)) continue
     if (!ALL_ATTRIBUTE_NAMES.includes(name)) throw new Error(`attribute "${name}" is not in the catalogue`)
     if (value === undefined) continue
+    if (name === ATTRIBUTE_NAMES.workUrl && typeof value === 'string') {
+      const address = bound(redact(value, core.home))
+      out[name] = address
+      out[ATTRIBUTE_NAMES.workUrlIntact] = address === value
+      continue
+    }
     out[name] =
       typeof value === 'string'
         ? bound(redact(value, core.home))
