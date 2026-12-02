@@ -25,6 +25,7 @@ export const TASKS_PER_REPOSITORY_MAX = 10_000
 /** The newest story entries one task sends, and the most reviewer roles one task names. A story is never a full event log. */
 export const STORY_PER_TASK_MAX = 50
 export const REVIEWER_ROLES_MAX = 16
+export const TASK_SOURCES_MAX = 50
 /** The shape of an opaque story-entry identity: a truncated hash, never a run id, a path or a counter. */
 export const STORY_ID_PATTERN = /^[0-9a-f]{24}$/
 
@@ -110,6 +111,11 @@ export type RoundView = {
 export type TaskView = {
   task: number
   title: string | null
+  trackerUrl: string | null
+  tracker: string | null
+  group: string | null
+  milestone: string | null
+  sources: string[]
   state: TaskStateName
   amber: boolean
   reason: string | null
@@ -243,6 +249,13 @@ function isTask(v: unknown): v is TaskView {
     isRecord(v) &&
     isInt(v.task) &&
     isNullableText(v.title) &&
+    isNullableBoundedText(v.trackerUrl) &&
+    isNullableBoundedText(v.tracker) &&
+    isNullableBoundedText(v.group) &&
+    isNullableBoundedText(v.milestone) &&
+    Array.isArray(v.sources) &&
+    v.sources.length <= TASK_SOURCES_MAX &&
+    v.sources.every(isBoundedText) &&
     typeof v.state === 'string' &&
     (TASK_STATE_NAMES as readonly string[]).includes(v.state) &&
     typeof v.amber === 'boolean' &&

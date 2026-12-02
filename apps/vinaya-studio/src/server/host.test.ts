@@ -150,6 +150,11 @@ describe('the terminal endpoint', () => {
     return {
       task,
       title: null,
+      trackerUrl: null,
+      tracker: null,
+      group: null,
+      milestone: null,
+      sources: [],
       state: 'running',
       amber: false,
       reason: null,

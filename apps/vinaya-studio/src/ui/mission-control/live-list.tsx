@@ -6,7 +6,11 @@ import {
   Badge,
   Button,
   Card,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
   Heading,
+  NextLink,
   PullRequestIcon,
   Table,
   TableBody,
@@ -19,7 +23,7 @@ import {
   Toggle
 } from '@vinaya/ui'
 import { Check, ChevronRight, Hand, TriangleAlert, X } from 'lucide-react'
-import { type ReactNode, type UIEvent, useEffect, useRef, useState } from 'react'
+import { type ReactNode, type UIEvent, useEffect, useId, useRef, useState } from 'react'
 import type { MissionControlState, RepositoryState } from '@/lib/mission-control-connection'
 import {
   type NarrationKindName,
@@ -78,6 +82,94 @@ const TASK_WORD = 'Task'
 /** The recorded title, or the word "Task" for a run that recorded none. */
 function titleOf(task: TaskView): string {
   return task.title ?? TASK_WORD
+}
+
+function trackerHref(address: string | null): string | null {
+  if (!address) return null
+  try {
+    const url = new URL(address)
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null
+  } catch {
+    return null
+  }
+}
+
+function TaskIdentity({ repository, task, titleWidth }: Row & { titleWidth: number }) {
+  const provenanceId = useId()
+  const title = titleOf(task)
+  const href = trackerHref(task.trackerUrl)
+  const hasSources = task.sources.length > 0
+  const hasMetadata = task.group || task.milestone || hasSources
+  return (
+    <div className='flex max-w-[40ch] flex-col gap-0.5'>
+      <div className='flex flex-col' style={{ width: `${titleWidth}ch` }}>
+        <Text as='span' size='sm' className='truncate' title={title} data-cell='title'>
+          {href ? (
+            <NextLink
+              variant='link'
+              href={href}
+              prefetch={false}
+              target='_blank'
+              rel='noopener noreferrer'
+              aria-describedby={provenanceId}
+            >
+              {title}
+            </NextLink>
+          ) : (
+            title
+          )}
+        </Text>
+      </div>
+      {href || hasMetadata ? (
+        <Text as='span' size='xs' tone='muted' id={provenanceId}>
+          As recorded at the run's start
+        </Text>
+      ) : null}
+      <div className='flex flex-wrap items-baseline gap-x-2 gap-y-0.5'>
+        <Text
+          as='span'
+          size='xs'
+          tone='muted'
+          family='mono'
+          className='truncate'
+          style={{ maxWidth: `${titleWidth}ch` }}
+          data-cell='label'
+        >
+          {repositoryName(repository)} #{task.task} · {task.model ?? 'model unknown'}
+        </Text>
+        {task.group ? (
+          <Text as='span' size='xs' tone='muted' className='wrap-anywhere'>
+            Group: {task.group}
+          </Text>
+        ) : null}
+        {task.milestone ? (
+          <Text as='span' size='xs' tone='muted' className='wrap-anywhere'>
+            Milestone: {task.milestone}
+          </Text>
+        ) : null}
+        {hasSources ? (
+          <Collapsible className='min-w-0'>
+            <CollapsibleTrigger asChild>
+              <Button variant='outline' size='xs' aria-describedby={provenanceId}>
+                Sources ({task.sources.length})
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              <ul className='flex flex-col gap-0.5 pt-1'>
+                {task.sources.map((source, index) => (
+                  <li key={`${index}:${source}`}>
+                    <Text as='span' size='xs' family='mono' tone='muted' className='wrap-anywhere'>
+                      {source}
+                    </Text>
+                  </li>
+                ))}
+              </ul>
+            </CollapsibleContent>
+          </Collapsible>
+        ) : null}
+      </div>
+    </div>
+  )
 }
 
 /** Whether a merged or closed row has outlived its hour, against the page's clock. Only the change's own time counts. */
@@ -756,14 +848,7 @@ export function LiveList({ state, now, onRetry }: LiveListProps) {
                       <TaskStateIcon state={task.state} animated={!motionPaused} />
                     </TableCell>
                     <TableCell data-cell='task'>
-                      <div className='flex flex-col gap-0.5' style={{ width: `${titleWidth}ch` }}>
-                        <Text as='span' size='sm' className='truncate' title={titleOf(task)} data-cell='title'>
-                          {titleOf(task)}
-                        </Text>
-                        <Text as='span' size='xs' tone='muted' family='mono' className='truncate' data-cell='label'>
-                          {repositoryName(repository)} #{task.task} · {task.model ?? 'model unknown'}
-                        </Text>
-                      </div>
+                      <TaskIdentity repository={repository} task={task} titleWidth={titleWidth} />
                     </TableCell>
                     <TableCell data-cell='rounds'>
                       <div className={ROUNDS_SCROLL_CLASS} data-rounds-scroll=''>

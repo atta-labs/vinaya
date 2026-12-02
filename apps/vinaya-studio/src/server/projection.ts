@@ -21,6 +21,7 @@ import {
   REVIEWER_ROLES_MAX,
   SEATS_PER_ROUND_MAX,
   STORY_PER_TASK_MAX,
+  TASK_SOURCES_MAX,
   TASKS_PER_REPOSITORY_MAX,
   TERMINAL_PAGE_MAX,
   TEXT_MAX
@@ -90,6 +91,12 @@ export function taskView(task: TaskPicture): TaskView {
   return {
     task: task.task,
     title: nullableText(task.title),
+    // A shortened URL could point to a different task.
+    trackerUrl: task.trackerUrl !== null && task.trackerUrl.length <= TEXT_MAX ? task.trackerUrl : null,
+    tracker: nullableText(task.tracker),
+    group: nullableText(task.group),
+    milestone: nullableText(task.milestone),
+    sources: task.sources.slice(0, TASK_SOURCES_MAX).map(text),
     state: task.state,
     amber: task.amber,
     reason: nullableText(task.reason),

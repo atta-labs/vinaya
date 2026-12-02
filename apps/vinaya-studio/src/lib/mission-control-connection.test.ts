@@ -22,6 +22,11 @@ function taskView(n: number, over: Partial<TaskView> = {}): TaskView {
   return {
     task: n,
     title: `Task ${n}`,
+    trackerUrl: null,
+    tracker: null,
+    group: null,
+    milestone: null,
+    sources: [],
     state: 'running',
     amber: false,
     reason: null,

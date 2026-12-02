@@ -17,6 +17,7 @@ import {
   SEATS_PER_ROUND_MAX,
   STORY_ID_PATTERN,
   STORY_PER_TASK_MAX,
+  TASK_SOURCES_MAX,
   TASK_STATE_NAMES,
   TEXT_MAX
 } from '../lib/mission-control-protocol.ts'
@@ -41,6 +42,11 @@ export function internalTask(over: Partial<TaskPicture> = {}): TaskPicture {
   return {
     task: 7,
     title: 'A task',
+    trackerUrl: null,
+    tracker: null,
+    group: null,
+    milestone: null,
+    sources: [],
     state: 'running',
     amber: false,
     reason: null,
@@ -139,6 +145,44 @@ export function snapshotOf(tasks: TaskPicture[], over: Partial<RepositorySnapsho
 }
 
 describe('projection', () => {
+  test('projects the recorded work fields on task frames and validates them on the wire', () => {
+    const work = {
+      trackerUrl: 'https://tracker.example/tasks/7',
+      tracker: 'github',
+      group: 'board',
+      milestone: 'Studio',
+      sources: ['docs/a.md', 'docs/b.md']
+    }
+    const view = taskView(internalTask(work))
+    const frame = { v: 1, type: 'task', generation: 1, repository: 'r1', task: view } as const
+    expect(view).toMatchObject(work)
+    expect(parseServerMessage(JSON.stringify(frame))).toEqual(frame)
+    for (const invalid of [
+      { trackerUrl: 42 },
+      { tracker: [] },
+      { group: false },
+      { milestone: {} },
+      { sources: [0] }
+    ]) {
+      expect(parseServerMessage(JSON.stringify({ ...frame, task: { ...view, ...invalid } }))).toBeNull()
+    }
+  })
+
+  test('bounds the source list and display text without shortening the tracker address', () => {
+    const long = 'a'.repeat(TEXT_MAX + 1)
+    const view = taskView(
+      internalTask({
+        trackerUrl: `https://tracker.example/${long}`,
+        group: long,
+        sources: Array.from({ length: TASK_SOURCES_MAX + 1 }, () => long)
+      })
+    )
+    expect(view.trackerUrl).toBeNull()
+    expect(view.group).toHaveLength(TEXT_MAX)
+    expect(view.sources).toHaveLength(TASK_SOURCES_MAX)
+    expect(view.sources[0]).toHaveLength(TEXT_MAX)
+  })
+
   test('a task carries presentation fields and no sentinel from any internal field', () => {
     const wire = JSON.stringify(taskView(internalTask()))
     for (const sentinel of Object.values(SENTINELS)) expect(wire).not.toContain(sentinel)

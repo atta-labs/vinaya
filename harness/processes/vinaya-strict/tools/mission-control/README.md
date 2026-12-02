@@ -49,6 +49,7 @@ The driver records a heartbeat at most every five minutes, and an open run's wri
 ## What the picture holds for each task
 
 - its title from the loop's start record, or none
+- its tracker address (`trackerUrl`), tracker name, group, milestone and source document paths from the run's start record. Missing fields are `null` or an empty list for sources. A new run takes its own start values, and an opening window that misses the start leaves these fields unknown.
 - its state, its amber warning, its recorded reason and, for needs a look, the last decision
 - its rounds: each agent's state, the Developer's stated confidence, the round's time, and each reviewer's verdict with its blocking and non-blocking finding counts and severities. A reviewer's findings are its own only when the record says which reviewer reported them, and its blocking count is its own whenever a record states it. Otherwise every reviewer in the round shares one mark and the round's counts.
 - its seats: for each round, the seats in the order shown, each with one of not started, working, done, changes requested, needs a person, or no word back.

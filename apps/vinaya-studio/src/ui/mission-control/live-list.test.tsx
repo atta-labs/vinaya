@@ -14,6 +14,11 @@ function task(n: number, over: Partial<TaskView> = {}): TaskView {
   return {
     task: n,
     title: `Task ${n}`,
+    trackerUrl: null,
+    tracker: null,
+    group: null,
+    milestone: null,
+    sources: [],
     state: 'running',
     amber: false,
     reason: null,
@@ -77,6 +82,7 @@ describe('the live list rows', () => {
     expect(out).toContain('Ship it')
     const untitled = out.split('data-task="2"')[1] ?? ''
     expect(untitled).toContain('data-cell="title">Task<')
+    expect(untitled).not.toContain('<a ')
     expect(untitled).toContain('acme/widgets #2')
   })
 
@@ -541,12 +547,21 @@ class FakeSocket implements ConnectionSocket {
 }
 
 describe('the connected list', () => {
-  const globals = ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'IS_REACT_ACT_ENVIRONMENT'] as const
+  const globals = [
+    'window',
+    'document',
+    'navigator',
+    'HTMLElement',
+    'Node',
+    'requestAnimationFrame',
+    'cancelAnimationFrame',
+    'IS_REACT_ACT_ENVIRONMENT'
+  ] as const
   const saved = new Map<string, unknown>()
   let dom: JSDOM
 
   beforeAll(() => {
-    dom = new JSDOM('<!doctype html><div id="root"></div>')
+    dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true })
     for (const key of globals) saved.set(key, (globalThis as Record<string, unknown>)[key])
     Object.assign(globalThis, {
       window: dom.window,
@@ -554,6 +569,8 @@ describe('the connected list', () => {
       navigator: dom.window.navigator,
       HTMLElement: dom.window.HTMLElement,
       Node: dom.window.Node,
+      requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
+      cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
       IS_REACT_ACT_ENVIRONMENT: true
     })
   })
@@ -564,6 +581,52 @@ describe('the connected list', () => {
       else (globalThis as Record<string, unknown>)[key] = value
     }
     dom.window.close()
+  })
+
+  it('opens only web tracker addresses and discloses the sources recorded at run start', async () => {
+    const trackerUrl = 'https://tracker.example/tasks/1'
+    const state = stateOf([
+      repo('widgets', [
+        task(1, {
+          title: 'Ship it',
+          trackerUrl,
+          group: 'Board',
+          milestone: 'Studio',
+          sources: ['docs/a.md', 'docs/b.md']
+        }),
+        task(2, { trackerUrl: 'javascript:alert(1)' }),
+        task(3, { trackerUrl: 'http://tracker.example/tasks/3' })
+      ])
+    ])
+    const container = dom.window.document.getElementById('root') as HTMLElement
+    const root = createRoot(container)
+    try {
+      await act(async () => root.render(createElement(LiveList, { state, now: NOW })))
+      const row = container.querySelector('[data-task="1"]') as HTMLElement
+      const link = row.querySelector('[data-cell="title"] a')
+      expect(link?.textContent).toBe('Ship it')
+      expect(link?.getAttribute('href')).toBe(trackerUrl)
+      expect(link?.getAttribute('target')).toBe('_blank')
+      expect(link?.getAttribute('rel')).toBe('noopener noreferrer')
+      const provenance = dom.window.document.getElementById(link?.getAttribute('aria-describedby') ?? '')
+      expect(provenance?.textContent).toBe("As recorded at the run's start")
+      expect(row.textContent).toContain('Group: Board')
+      expect(row.textContent).toContain('Milestone: Studio')
+      expect(container.querySelector('[data-task="2"] [data-cell="title"]')?.textContent).toBe('Task 2')
+      expect(container.querySelector('[data-task="2"] a')).toBeNull()
+      expect(container.querySelector('[data-task="3"] a')?.getAttribute('href')).toBe('http://tracker.example/tasks/3')
+
+      const trigger = row.querySelector('button') as HTMLButtonElement
+      expect(trigger.textContent).toBe('Sources (2)')
+      expect(trigger.getAttribute('aria-expanded')).toBe('false')
+      expect(row.textContent).not.toContain('docs/a.md')
+      await act(async () => trigger.click())
+      expect(trigger.getAttribute('aria-expanded')).toBe('true')
+      expect(Array.from(row.querySelectorAll('li'), (path) => path.textContent)).toEqual(['docs/a.md', 'docs/b.md'])
+      expect(container.querySelector('[data-board-part="feed"]')?.textContent).not.toContain('docs/a.md')
+    } finally {
+      await act(async () => root.unmount())
+    }
   })
 
   it('updates a row from a task frame without a reload and never opens a socket of its own beyond the one given', async () => {

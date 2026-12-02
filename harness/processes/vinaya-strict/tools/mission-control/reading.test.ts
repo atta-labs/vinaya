@@ -2,7 +2,13 @@ import { afterAll, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { connect, createFolderSource, createReader, type LogHandle } from '@attalabs/vinaya-log-sdk'
+import {
+  ATTRIBUTE_NAMES as A,
+  connect,
+  createFolderSource,
+  createReader,
+  type LogHandle
+} from '@attalabs/vinaya-log-sdk'
 import {
   AMBER_AFTER_MS,
   CHANGE_LEAVES_AFTER_MS,
@@ -44,6 +50,16 @@ const RUN_SEATS = [
   { seat: 'security' }
 ]
 
+const START_WORK = {
+  url: 'https://tracker.example/tasks/88',
+  tracker: 'github',
+  group: 'board',
+  milestone: 'Studio',
+  sources: ['docs/a.md', 'docs/b.md']
+}
+
+const UNKNOWN_WORK = { trackerUrl: null, tracker: null, group: null, milestone: null, sources: [] }
+
 function openLog(runId: string, task: number | null, governed = false): LogHandle {
   return connect({
     runId,
@@ -58,14 +74,17 @@ function openLog(runId: string, task: number | null, governed = false): LogHandl
 }
 
 /** Starts a task's run on a handle of the SDK's own writer; `governed` writes the loop's own records. */
-function startRun(task: number, over: { seats?: typeof RUN_SEATS; title?: string; governed?: boolean } = {}) {
+function startRun(
+  task: number,
+  over: { seats?: typeof RUN_SEATS; title?: string; governed?: boolean; work?: typeof START_WORK } = {}
+) {
   runCounter += 1
   const runId = `run-${task}-${runCounter}`
   const log = openLog(runId, task, over.governed ?? false)
   log.run.started({
     process: 'vinaya-strict',
     roundLimit: 5,
-    work: { title: over.title ?? `Task ${task}` },
+    work: { title: over.title ?? `Task ${task}`, ...over.work },
     seats: over.seats ?? RUN_SEATS
   })
   return { runId, log }
@@ -167,8 +186,33 @@ describe('the record reading — O1, the same task facts as the line reading', (
       runSeats: [],
       command: null,
       rounds: [],
-      title: null
+      title: null,
+      ...UNKNOWN_WORK
     })
+  })
+
+  it('reads work fields from the run start and ignores different stamps on later records', async () => {
+    const { runId, log } = startRun(88, { work: START_WORK })
+    log.round.started({ number: 1 })
+    const [start, ...later] = await recordsOf(runId)
+    if (!start) throw new Error('Expected a run start record')
+    const updated = later.map((event) => ({
+      ...event,
+      record: {
+        ...event.record,
+        attributes: {
+          ...event.record.attributes,
+          [A.workUrl]: 'https://tracker.example/updated',
+          [A.workTracker]: 'updated tracker',
+          [A.workGroup]: 'updated group',
+          [A.workMilestone]: 'updated milestone',
+          [A.workSources]: ['docs/updated.md']
+        }
+      }
+    }))
+    const { url: trackerUrl, ...work } = START_WORK
+    expect(only(reduceAllRecords(emptyPicture(), [start, ...updated]))).toMatchObject({ trackerUrl, ...work })
+    expect(only(reduceAllRecords(emptyPicture(), updated))).toMatchObject(UNKNOWN_WORK)
   })
 
   it("the Developer's tokens are summed from the turn that recorded them and an unknown turn stays unknown", async () => {
@@ -217,7 +261,7 @@ describe('the record reading — O1, the same task facts as the line reading', (
   })
 
   it("a later run of the same task starts the task over: its rounds, pull request and wait are the new run's", async () => {
-    const first = startRun(88)
+    const first = startRun(88, { work: START_WORK })
     first.log.change.opened({ change: '5' })
     first.log.change.closed({ when: T0 })
     const second = startRun(88)
@@ -227,7 +271,7 @@ describe('the record reading — O1, the same task facts as the line reading', (
       (await recordsOf(second.runId, T0 + 10 * MIN)).map((e, i) => ({ ...e, position: 1000 + i }))
     )
     const task = only(picture)
-    expect(task).toMatchObject({ state: 'running', pr: null, prState: null })
+    expect(task).toMatchObject({ state: 'running', pr: null, prState: null, ...UNKNOWN_WORK })
     expect(task.rounds.map((r) => r.n)).toEqual([1])
     expect(task.loopIds).toHaveLength(2)
   })

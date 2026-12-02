@@ -27,6 +27,11 @@ function task(n: number, over: Partial<TaskPicture> = {}): TaskPicture {
   return {
     task: n,
     title: `Task ${n}`,
+    trackerUrl: null,
+    tracker: null,
+    group: null,
+    milestone: null,
+    sources: [],
     state: 'running',
     amber: false,
     reason: null,
