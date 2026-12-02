@@ -3,11 +3,31 @@
  * a failed start read records none of it and is not followed by a second read for the title alone.
  */
 
-import { fetchIssueLabels } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-dispatch.js'
+import {
+  branchLookupsAfterStart,
+  developerBranchAndTitleFor,
+  fetchIssueLabels,
+  issueStartWithLabels
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-dispatch.js'
+import { BRANCH, FAKE_GH_START_READ, TASK } from './driver-test-support.js'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { cleanupWorlds, makeInProcessDeps, makeWorld, runLoopInProcess } from '../dev-review-loop-harness.js'
 
 afterEach(cleanupWorlds)
+
+describe('the fake gh answers the start read as the same Issue its other answers describe', () => {
+  it('derives the branch the fixtures expect from the one start read alone', () => {
+    const read = issueStartWithLabels(TASK, () => JSON.parse(FAKE_GH_START_READ))
+    const lookups = branchLookupsAfterStart(
+      read,
+      () => 'unused',
+      () => {
+        throw new Error('the labels read must not run after a successful start read')
+      }
+    )
+    expect(developerBranchAndTitleFor(TASK, lookups.fetchTitle, lookups.fetchLabels).branch).toBe(BRANCH)
+  })
+})
 
 const loopStarted = (events: Array<Record<string, unknown>>) => events.find((e) => e.event === 'loop_started')
 
