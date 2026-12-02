@@ -637,3 +637,166 @@ describe('the connected list', () => {
     await act(async () => root.unmount())
   })
 })
+
+const hex = (n: number) => n.toString(16).padStart(24, '0')
+
+function line(n: number, over: Partial<TaskView['story'][number]> = {}): TaskView['story'][number] {
+  return {
+    id: hex(n),
+    at: NOW - (100 - n) * 1000,
+    kind: 'working',
+    text: `Line ${n}`,
+    personNeeded: false,
+    command: null,
+    ...over
+  }
+}
+
+const feedOrder = (out: string) => [...out.matchAll(/data-feed-line="([^"]+)"/g)].map((m) => m[1])
+const marksOf = (out: string) => [...out.matchAll(/data-feed-mark="(\w+)"/g)].map((m) => m[1])
+const COMMAND = 'vinaya pr rule 5 --file <ruling.md>'
+
+describe('the live feed', () => {
+  it('shares one feed across tasks, oldest first, with time, task, one mark and the narrated words', () => {
+    const out = html(
+      stateOf([
+        repo('widgets', [
+          task(1, { story: [line(1, { kind: 'starting' }), line(3, { kind: 'done', text: 'Round 1 done' })] }),
+          task(2, { story: [line(2, { kind: 'failed', text: 'Check failed' })] })
+        ])
+      ])
+    )
+    expect(feedOrder(out)).toEqual([`widgets:1:${hex(1)}`, `widgets:2:${hex(2)}`, `widgets:1:${hex(3)}`])
+    expect(marksOf(out)).toEqual(['chevron', 'cross', 'tick'])
+    expect(out).toContain('Round 1 done')
+    expect(out).toContain('10:28:21 UTC')
+    expect(out).toContain('#2')
+    expect(out).not.toMatch(/[\u{1F300}-\u{1FAFF}☀-➿]/u)
+  })
+
+  it('marks waiting, paused and blocked lines as warnings and a person-needed line as a raised hand', () => {
+    const out = html(
+      stateOf([
+        repo('widgets', [
+          task(1, {
+            story: [
+              line(1, { kind: 'blocked' }),
+              line(2, { kind: 'paused', personNeeded: true, command: COMMAND }),
+              line(3, { kind: 'information' })
+            ]
+          })
+        ])
+      ])
+    )
+    expect(marksOf(out)).toEqual(['warning', 'person', 'chevron'])
+  })
+
+  it('adds no duplicate line when a snapshot carries the same entries again, and does not de-duplicate by text', () => {
+    const entries = [line(1, { text: 'Same words' }), line(2, { text: 'Same words' })]
+    const once = html(stateOf([repo('widgets', [task(1, { story: entries })])]))
+    const again = html(stateOf([repo('widgets', [task(1, { story: [...entries, ...entries] })])]))
+    expect(feedOrder(once)).toHaveLength(2)
+    expect(feedOrder(again)).toEqual(feedOrder(once))
+  })
+
+  it('says older lines are not shown when the source declares a limit or a story is at its bound', () => {
+    expect(html(stateOf([repo('widgets', [task(1, { story: [line(1)] })])]))).not.toContain('data-feed-notice')
+    const limited = html(
+      stateOf([
+        repo('widgets', [task(1, { story: [line(1)] })], {
+          coverage: { complete: false, limits: [{ kind: 'opening', detail: 'Older records are not shown.' }] }
+        })
+      ])
+    )
+    expect(limited).toContain('data-feed-notice="older-not-shown"')
+    const full = html(
+      stateOf([repo('widgets', [task(1, { story: Array.from({ length: 50 }, (_, i) => line(i + 1)) })])])
+    )
+    expect(full).toContain('data-feed-notice="older-not-shown"')
+  })
+
+  it('shows the recorded command on a person-needed line only, and no reasoning, finding text or raw field', () => {
+    const out = html(
+      stateOf([
+        repo('widgets', [
+          task(1, {
+            reason: 'secret reasoning',
+            decision: 'finding text here',
+            story: [
+              line(1, { personNeeded: true, command: COMMAND, kind: 'paused', text: 'Paused for a ruling' }),
+              line(2, { command: 'vinaya hidden', text: 'Plain line' })
+            ]
+          })
+        ])
+      ])
+    )
+    expect(out.match(/data-feed-part="command"/g)).toHaveLength(1)
+    expect(out).toContain('--file &lt;ruling.md&gt;')
+    expect(out).not.toContain('vinaya hidden')
+    const feed = out.slice(out.indexOf('data-board-part="feed"'))
+    expect(feed).not.toContain('secret reasoning')
+    expect(feed).not.toContain('finding text here')
+    expect(feed).not.toMatch(/token|cost|attribute/i)
+  })
+
+  it('shows Attention only with warning and person-needed lines, and lets go of Following on a scroll up', async () => {
+    const dom = new JSDOM('<!doctype html><div id="root"></div>')
+    const g = globalThis as Record<string, unknown>
+    const saved = { window: g.window, document: g.document, IS: g.IS_REACT_ACT_ENVIRONMENT }
+    g.window = dom.window
+    g.document = dom.window.document
+    g.IS_REACT_ACT_ENVIRONMENT = true
+    try {
+      const container = dom.window.document.getElementById('root') as HTMLElement
+      const root = createRoot(container)
+      const story = [
+        line(1),
+        line(2, { kind: 'blocked', text: 'Blocked' }),
+        line(3, { kind: 'paused', personNeeded: true, command: COMMAND, text: 'Needs ruling' }),
+        line(4, { kind: 'done' })
+      ]
+      const render = (extra: TaskView['story']) =>
+        act(async () =>
+          root.render(
+            createElement(LiveList, {
+              state: stateOf([repo('widgets', [task(1, { story: [...story, ...extra] })])]),
+              now: NOW
+            })
+          )
+        )
+      await render([])
+      const feed = () => container.querySelector('[data-feed-lines]') as HTMLElement
+      const scrollTo = (top: number) =>
+        act(async () => {
+          feed().scrollTop = top
+          feed().dispatchEvent(new dom.window.Event('scroll'))
+        })
+      expect(feed().getAttribute('data-following')).toBe('true')
+
+      Object.defineProperty(feed(), 'scrollHeight', { configurable: true, value: 1000 })
+      Object.defineProperty(feed(), 'clientHeight', { configurable: true, value: 200 })
+      // the reader scrolls up: Following lets go, and a new line does not pull the view down
+      await scrollTo(100)
+      expect(feed().getAttribute('data-following')).toBe('false')
+      await render([line(5)])
+      expect(feed().scrollTop).toBe(100)
+      // back at the end, Following holds again and keeps the newest line in view
+      await scrollTo(800)
+      expect(feed().getAttribute('data-following')).toBe('true')
+      await render([line(5), line(6)])
+      expect(feed().scrollTop).toBe(1000)
+
+      const attention = container.querySelector('[data-feed-view="attention"]') as HTMLElement
+      await act(async () => attention.click())
+      expect(
+        [...container.querySelectorAll('[data-feed-line]')].map((el) => el.getAttribute('data-feed-mark'))
+      ).toEqual(['warning', 'person'])
+      expect(container.querySelector('[data-feed-part="command"]')?.textContent).toBe(COMMAND)
+      await act(async () => root.unmount())
+    } finally {
+      g.window = saved.window
+      g.document = saved.document
+      g.IS_REACT_ACT_ENVIRONMENT = saved.IS
+    }
+  })
+})
