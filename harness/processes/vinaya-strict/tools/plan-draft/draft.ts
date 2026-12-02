@@ -43,6 +43,14 @@ const TaskSchema = z
   })
   .strict()
 
+/** A task of the tranche whose Issue is closed: its number and Issue, nothing else. */
+const ClosedTaskSchema = z
+  .object({
+    number: z.number().int().min(1),
+    issue: z.number().int().min(1)
+  })
+  .strict()
+
 const ScopeItemSchema = z
   .object({
     item: z.string().min(1),
@@ -63,6 +71,13 @@ export const PlanDraftSchema = z
     /** The version of the review questions the draft will be reviewed under. */
     reviewQuestionVersion: z.string().min(1),
     tasks: z.array(TaskSchema).min(1),
+    /**
+     * The tranche's tasks whose Issues are closed, read when the draft is built
+     * from Issues. They are never reviewed, previewed or published and are not
+     * part of the fingerprint; they let an edge or a deferred premise that
+     * names one resolve. Absent on a draft written by hand.
+     */
+    closedTasks: z.array(ClosedTaskSchema).optional(),
     scope: z.array(ScopeItemSchema)
   })
   .strict()
@@ -73,6 +88,17 @@ export const PlanDraftSchema = z
         ctx.addIssue({ code: 'custom', path: ['tasks', i, 'number'], message: `task number ${t.number} appears twice` })
       }
       numbers.add(t.number)
+    }
+    const closed = new Set<number>()
+    for (const [i, c] of (draft.closedTasks ?? []).entries()) {
+      if (numbers.has(c.number) || closed.has(c.number)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['closedTasks', i, 'number'],
+          message: `closed task number ${c.number} is already held by the draft`
+        })
+      }
+      closed.add(c.number)
     }
     const items = new Set<string>()
     for (const [i, s] of draft.scope.entries()) {
@@ -93,6 +119,19 @@ export const PlanDraftSchema = z
 export type PlanDraft = z.infer<typeof PlanDraftSchema>
 export type DraftTask = PlanDraft['tasks'][number]
 export type DraftScopeItem = PlanDraft['scope'][number]
+export type ClosedTask = NonNullable<PlanDraft['closedTasks']>[number]
+
+/**
+ * The tasks the brief render resolves an edge against: the draft's own tasks
+ * and the tranche's closed ones, as `{ id, issue }`. The check and the preview
+ * both take their task list from here, so they cannot disagree.
+ */
+export function renderTaskList(draft: PlanDraft): Array<{ id: string; issue: number | null }> {
+  return [
+    ...draft.tasks.map((t) => ({ id: String(t.number), issue: t.issue })),
+    ...(draft.closedTasks ?? []).map((c) => ({ id: String(c.number), issue: c.issue }))
+  ]
+}
 
 /** A malformed draft, as the findings a reader can act on — never a throw. */
 export type DraftParse = { ok: true; draft: PlanDraft } | { ok: false; errors: string[] }
@@ -162,6 +201,8 @@ export type DraftFromIssuesInput = {
   reviewQuestionVersion: string
   /** A tranche's open task Issues, or one standalone Issue. */
   issues: readonly PublishedIssue[]
+  /** The tranche's closed task Issues; recorded apart from the tasks, never drafted. */
+  closedIssues?: readonly PublishedIssue[]
   scope?: readonly DraftScopeItem[]
 }
 
@@ -199,12 +240,22 @@ export function draftFromIssues(input: DraftFromIssuesInput): DraftParse {
     tasks.push({ number, issue: issue.number, title, body: issue.body, labels: [...issue.labels] })
   }
   if (errors.length > 0) return { ok: false, errors }
+  const held = new Set(tasks.map((t) => t.number))
+  const closedTasks: ClosedTask[] = []
+  for (const issue of input.closedIssues ?? []) {
+    const m = TITLE_PATTERN.exec(issue.title)
+    if (!m || m[1] !== input.tranche || !/^\d+$/.test(m[2] as string)) continue
+    const number = Number.parseInt(m[2] as string, 10)
+    if (held.has(number) || closedTasks.some((c) => c.number === number)) continue
+    closedTasks.push({ number, issue: issue.number })
+  }
   return parsePlanDraft({
     schemaVersion: PLAN_DRAFT_SCHEMA_VERSION,
     tranche: input.tranche,
     revision: input.revision,
     reviewQuestionVersion: input.reviewQuestionVersion,
     tasks: tasks.sort((a, b) => a.number - b.number),
+    ...(closedTasks.length > 0 ? { closedTasks: closedTasks.sort((a, b) => a.number - b.number) } : {}),
     scope: input.scope ?? []
   })
 }
@@ -232,7 +283,7 @@ export type DraftEdges = {
  * A number is never read as an Issue and an Issue never as a number.
  */
 export function resolveDraftEdges(draft: PlanDraft): DraftEdges[] {
-  const known = new Set(draft.tasks.map((t) => t.number))
+  const known = new Set([...draft.tasks.map((t) => t.number), ...(draft.closedTasks ?? []).map((c) => c.number)])
   return [...draft.tasks]
     .sort((a, b) => a.number - b.number)
     .map((t) => {

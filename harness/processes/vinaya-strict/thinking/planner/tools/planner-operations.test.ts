@@ -75,6 +75,7 @@ function stubForge(
       throw new Error('this test reads no Issue back')
     },
     listOpenIssuesWithLabel: () => [],
+    listClosedIssuesWithLabel: () => [],
     ...over
   }
   return Object.assign(forge, { calls, posted })
@@ -1341,6 +1342,47 @@ describe('draftPlanFromIssues', () => {
       [2, 22, 'Second']
     ])
     expect(forge.calls).toEqual([])
+    cleanup()
+  })
+
+  it('records a tranche’s closed tasks apart from its tasks, with the fingerprint the open tasks alone give', () => {
+    const d = fresh()
+    const open = [issue(23, '[demo] 3 — Third')]
+    const closed = [issue(21, '[demo] 1 — First'), issue(22, '[demo] 2 — Second'), issue(90, '[other] 1 — Elsewhere')]
+    const withClosed = draftPlanFromIssues(
+      { tranche: 'demo' },
+      forgeOf(open, { listClosedIssuesWithLabel: () => closed }),
+      d,
+      () => REVISION
+    )
+    const stored = readPlanDraft(d, 'demo') as PlanDraft
+    expect(stored.tasks.map((t) => t.number)).toEqual([3])
+    expect(stored.closedTasks).toEqual([
+      { number: 1, issue: 21 },
+      { number: 2, issue: 22 }
+    ])
+    const d2 = fresh()
+    const without = draftPlanFromIssues({ tranche: 'demo' }, forgeOf(open), d2, () => REVISION)
+    expect(withClosed).toEqual(without)
+    expect(readPlanDraft(d2, 'demo')?.closedTasks).toBeUndefined()
+    rmSync(d2, { recursive: true, force: true })
+    cleanup()
+  })
+
+  it('refuses, storing nothing, when the closed Issues cannot be read', () => {
+    const d = fresh()
+    const boom = () => {
+      throw new Error('gh: HTTP 502')
+    }
+    const out = draftPlanFromIssues(
+      { tranche: 'demo' },
+      forgeOf([issue(23, '[demo] 3 — Third')], { listClosedIssuesWithLabel: boom }),
+      d,
+      () => REVISION
+    )
+    expect(out.ok).toBe(false)
+    if (!out.ok) expect(out.errors[0]).toContain('closed Issues')
+    expect(readPlanDraft(d, 'demo')).toBeNull()
     cleanup()
   })
 
