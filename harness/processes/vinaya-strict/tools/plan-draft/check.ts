@@ -22,7 +22,7 @@
  */
 
 import type { CheckError } from '@harness/kernel/gates/checks/contract'
-import { listTrackedFiles } from '@harness/workflow/tools/task-contract/brief-assembly.js'
+import { listTrackedFiles, readFileAtRevision } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import {
   captureRefusal,
   collectTaskIssueErrors,
@@ -40,13 +40,21 @@ import {
 import { classifyEdge, parseRationaleDeps } from '@harness/workflow/tools/task-contract/forge/parse-rationale-deps'
 import {
   checkFileCollisions,
+  checkPremisesHold,
   checkSurfaceOverlap,
   parseIssuePremises,
   parseIssueSurface,
   type TaskSurfaceFacts
 } from '@harness/workflow/tools/task-contract/issue-validation'
 import { loadConfig, resolveCollisionThreshold } from '@harness/workflow/integration/config/compose'
-import { type DraftEdges, type DraftTask, draftFingerprint, type PlanDraft, resolveDraftEdges } from './draft'
+import {
+  type DraftEdges,
+  type DraftTask,
+  draftFingerprint,
+  type PlanDraft,
+  renderTaskList,
+  resolveDraftEdges
+} from './draft'
 import { inStagedRevision, publishedIssueOf } from './preview'
 
 export const CHECK_DRAFT_EDGES = 'plan-draft-edges'
@@ -145,6 +153,7 @@ function cycleFindings(edges: readonly DraftEdges[]): CheckError[] {
 
 function deferredFindings(draft: PlanDraft, edges: readonly DraftEdges[]): CheckError[] {
   const held = new Set(draft.tasks.map((t) => t.number))
+  const closed = new Set((draft.closedTasks ?? []).map((c) => c.number))
   const out: CheckError[] = []
   for (const task of draft.tasks) {
     const parsed = parseIssuePremises(task.body)
@@ -152,7 +161,7 @@ function deferredFindings(draft: PlanDraft, edges: readonly DraftEdges[]): Check
     const mine = edges.find((e) => e.task === task.number)
     for (const premise of parsed.value) {
       if (premise.afterTask === null) continue
-      if (!held.has(premise.afterTask)) {
+      if (!held.has(premise.afterTask) && !closed.has(premise.afterTask)) {
         out.push(
           makeCheckError(
             CHECK_DRAFT_DEFERRED,
@@ -160,6 +169,26 @@ function deferredFindings(draft: PlanDraft, edges: readonly DraftEdges[]): Check
             'Name the task that produces the fact in `after task <n>:`, or write the premise without the deferral if it already holds.'
           )
         )
+      } else if (closed.has(premise.afterTask) && !mine?.dependsOnTasks.includes(premise.afterTask)) {
+        out.push(
+          makeCheckError(
+            CHECK_DRAFT_DEFERRED,
+            `${label(task.number)} defers a premise to task ${premise.afterTask} (\`${premise.line}\`), but does not declare \`Depends-on: ${premise.afterTask}\` — the task that produces a fact is a dependency, not a note.`,
+            `Add \`Depends-on: ${premise.afterTask}\` to ${label(task.number)}'s Dependency rationale, then submit the draft again.`
+          )
+        )
+      } else if (closed.has(premise.afterTask)) {
+        // A closed Issue does not prove the fact shipped: the premise is checked as a present fact at the captured revision.
+        const refused = checkPremisesHold([{ premise, index: 0 }], (path) => readFileAtRevision(draft.revision, path))
+        for (const m of refused) {
+          out.push(
+            makeCheckError(
+              CHECK_DRAFT_DEFERRED,
+              `${label(task.number)} defers a premise to task ${premise.afterTask}, which is closed, but the premise does not hold at the draft's revision (\`${premise.line}\`): ${m}`,
+              'Correct the premise, or name the open task that produces the fact in `after task <n>:`, then submit the draft again.'
+            )
+          )
+        }
       } else if (!mine?.dependsOnTasks.includes(premise.afterTask)) {
         out.push(
           makeCheckError(
@@ -312,7 +341,7 @@ function publishedRefFor(task: DraftTask, ownSlug: string): (ref: string) => str
 function gateDepsFor(draft: PlanDraft, task: DraftTask, deps: DraftCheckDeps): TaskIssueValidationDeps {
   const rename = publishedRefFor(task, draft.tranche)
   const ownIssue = task.issue === null ? null : String(task.issue)
-  const tasks = draft.tasks.map((t) => ({ id: String(t.number), issue: t.issue }))
+  const tasks = renderTaskList(draft)
   return {
     runIssueChecks,
     computeRenderedBriefErrors: (input) => validateRenderedBriefForIssue({ ...input, draft: { tasks } }),

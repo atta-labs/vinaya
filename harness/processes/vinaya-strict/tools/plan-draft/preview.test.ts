@@ -202,6 +202,36 @@ describe('the draft preview', () => {
     expect(preview.tasks).toHaveLength(1)
   })
 
+  it('hands the render the closed tasks beside the draft’s own, and previews only the draft’s own', async () => {
+    const draft: PlanDraft = {
+      ...draftOf(fx.revision, [{ body: taskBody({ depends: '7' }) }]),
+      closedTasks: [{ number: 7, issue: 70 }]
+    }
+    const seen: unknown[] = []
+    const assemble = (async (_n: number, _i: unknown, opts: { trancheDraft?: { tasks: unknown } }) => {
+      seen.push(opts.trancheDraft?.tasks)
+      return { ok: true as const, brief: 'brief', issue: 1 }
+    }) as unknown as typeof assembleAndRenderBriefForIssue
+    const preview = await previewDraft(draft, null, { assemble })
+    expect(preview.tasks.map((t) => t.task)).toEqual([1])
+    expect(seen).toEqual([
+      [
+        { id: '1', issue: null },
+        { id: '7', issue: 70 }
+      ]
+    ])
+  })
+
+  it('hands the render only the draft’s own tasks when it records no closed task', async () => {
+    const seen: unknown[] = []
+    const assemble = (async (_n: number, _i: unknown, opts: { trancheDraft?: { tasks: unknown } }) => {
+      seen.push(opts.trancheDraft?.tasks)
+      return { ok: true as const, brief: 'brief', issue: 1 }
+    }) as unknown as typeof assembleAndRenderBriefForIssue
+    await previewDraft(draftOf(fx.revision, [{ body: taskBody() }]), null, { assemble })
+    expect(seen).toEqual([[{ id: '1', issue: null }]])
+  })
+
   it('names a missing fact as a finding for the task and still previews the others', async () => {
     const draft = draftOf(fx.revision, [
       { body: taskBody() },

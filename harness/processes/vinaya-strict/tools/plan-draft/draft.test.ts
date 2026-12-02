@@ -241,6 +241,57 @@ describe('resolveDraftEdges', () => {
   })
 })
 
+describe('closed tasks of a draft', () => {
+  const closed = { closedTasks: [{ number: 7, issue: 70 }] }
+  const withEdge = (edge: string): PlanDraft =>
+    draft({
+      ...closed,
+      tasks: [{ number: 1, issue: null, title: 'First', body: rationale(`\`Depends-on: ${edge}\``), labels: [] }]
+    })
+
+  it('resolves a bare number and an own-slug number naming a closed task without an unknown task', () => {
+    for (const edge of ['7', 'sample-plan 7']) {
+      const edges = resolveDraftEdges(withEdge(edge))[0]!
+      expect(edges.dependsOnTasks).toEqual([7])
+      expect(edges.unknownTasks).toEqual([])
+    }
+  })
+
+  it('still names a number with no Issue, open or closed, as a task the draft does not hold', () => {
+    expect(resolveDraftEdges(withEdge('8'))[0]!.unknownTasks).toEqual([8])
+    const hand = withEdge('7')
+    delete hand.closedTasks
+    expect(resolveDraftEdges(hand)[0]!.unknownTasks).toEqual([7])
+  })
+
+  it('leaves the fingerprint as the draft without them gives it, and parses a draft without the field', () => {
+    const base = draft()
+    expect(draftFingerprint(draft(closed))).toBe(draftFingerprint(base))
+    expect(parsePlanDraft(base).ok).toBe(true)
+    expect(parsePlanDraft(draft(closed)).ok).toBe(true)
+  })
+
+  it('refuses a closed task whose number an open task already holds', () => {
+    expect(parsePlanDraft(draft({ closedTasks: [{ number: 1, issue: 70 }] })).ok).toBe(false)
+  })
+
+  it('builds the closed tasks from closed Issues of the same tranche only, never as tasks', () => {
+    const issue = (number: number, title: string) => ({ number, title, body: 'x', labels: [] })
+    const built = draftFromIssues({
+      tranche: 'sample-plan',
+      revision: REVISION,
+      reviewQuestionVersion: 'q1',
+      issues: [issue(12, '[sample-plan] 2 — Open')],
+      closedIssues: [issue(11, '[sample-plan] 1 — Done'), issue(90, '[other] 1 — Elsewhere'), issue(91, 'No title')]
+    })
+    expect(built.ok).toBe(true)
+    if (built.ok) {
+      expect(built.draft.tasks.map((t) => t.number)).toEqual([2])
+      expect(built.draft.closedTasks).toEqual([{ number: 1, issue: 11 }])
+    }
+  })
+})
+
 describe('the draft store', () => {
   let dir: string
   beforeEach(() => {

@@ -154,6 +154,8 @@ export interface PlannerForge {
   readIssue: (issue: number) => LiveIssue
   /** Lists the open Issues that carry `label`; throws when they cannot be read. */
   listOpenIssuesWithLabel: (label: string) => Array<LiveIssue & { number: number }>
+  /** Lists the closed Issues that carry `label`, whatever the reason they closed; throws when they cannot be read. A forge without it records no closed task. */
+  listClosedIssuesWithLabel?: (label: string) => Array<LiveIssue & { number: number }>
   /** Reads an Issue's comments, oldest first; throws when they cannot be read. */
   readComments: (issue: number) => RecordComment[]
   /** Posts `body` under the marker line `marker` as a comment on an Issue and edits nothing else; returns the comment's link, and throws when it cannot be posted. */
@@ -175,35 +177,41 @@ const readLiveIssue = (issue: number): LiveIssue => {
   return { title: fields.title ?? '', body: fields.body ?? '', labels: (fields.labels ?? []).map((l) => l.name) }
 }
 
-const listLiveIssuesWithLabel = (label: string): Array<LiveIssue & { number: number }> => {
-  const out = runBounded(
-    ghRunner,
-    [
-      'issue',
-      'list',
-      '--label',
-      label,
-      '--state',
-      'open',
-      '--limit',
-      String(LABEL_LOOKUP_LIMIT),
-      '--json',
-      'number,title,body,labels'
-    ],
-    `the open Issues labelled ${label}`,
-    0
-  )
-  return (JSON.parse(out) as RawIssue[]).map((i) => ({
-    number: i.number ?? Number.NaN,
-    title: i.title ?? '',
-    body: i.body ?? '',
-    labels: (i.labels ?? []).map((l) => l.name)
-  }))
-}
+const listLiveIssuesWithLabelIn =
+  (state: 'open' | 'closed') =>
+  (label: string): Array<LiveIssue & { number: number }> => {
+    const out = runBounded(
+      ghRunner,
+      [
+        'issue',
+        'list',
+        '--label',
+        label,
+        '--state',
+        state,
+        '--limit',
+        String(LABEL_LOOKUP_LIMIT),
+        '--json',
+        'number,title,body,labels'
+      ],
+      `the ${state} Issues labelled ${label}`,
+      0
+    )
+    return (JSON.parse(out) as RawIssue[]).map((i) => ({
+      number: i.number ?? Number.NaN,
+      title: i.title ?? '',
+      body: i.body ?? '',
+      labels: (i.labels ?? []).map((l) => l.name)
+    }))
+  }
+
+const listLiveIssuesWithLabel = listLiveIssuesWithLabelIn('open')
+const listClosedLiveIssuesWithLabel = listLiveIssuesWithLabelIn('closed')
 
 export const realPlannerForge: PlannerForge = {
   readIssue: readLiveIssue,
   listOpenIssuesWithLabel: listLiveIssuesWithLabel,
+  listClosedIssuesWithLabel: listClosedLiveIssuesWithLabel,
   readComments: (issue) => readIssueComments(issue).map((c) => ({ body: c.body, author: c.author?.login ?? null })),
   postComment: (issue, marker, body) => postMarkedCommentOrThrow('issue', String(issue), marker, body),
   principals: () => resolveTrustedPrincipals(),
@@ -1262,7 +1270,7 @@ export function submitPlanDraft(input: unknown, runtimeDir: string = runtimeDirF
  */
 export function draftPlanFromIssues(
   input: { tranche?: string; issue?: number },
-  forge: Pick<PlannerForge, 'readIssue' | 'listOpenIssuesWithLabel'> = realPlannerForge,
+  forge: Pick<PlannerForge, 'readIssue' | 'listOpenIssuesWithLabel' | 'listClosedIssuesWithLabel'> = realPlannerForge,
   runtimeDir: string = runtimeDirForThisRepo(),
   readRevision: () => string | null = () => defaultBranchCommit()
 ): DraftSubmitOutcome {
@@ -1272,6 +1280,7 @@ export function draftPlanFromIssues(
   }
   let slug: string
   let issues: ForgeIssue[]
+  let closedIssues: ForgeIssue[] = []
   if (input.tranche !== undefined) {
     slug = input.tranche
     if (!isSlug(slug)) return fail(`"${slug}" is not a tranche slug (letters, digits and hyphens)`)
@@ -1293,6 +1302,13 @@ export function draftPlanFromIssues(
       )
     }
     issues = listed
+    try {
+      closedIssues = forge.listClosedIssuesWithLabel?.(trancheLabel(slug)) ?? []
+    } catch (err) {
+      return fail(
+        `the closed Issues of "${slug}" could not be read (a failed read, not a tranche with none closed): ${errorText(err)}`
+      )
+    }
   } else {
     const number = input.issue as number
     slug = standaloneTrancheSlug(number)
@@ -1319,7 +1335,8 @@ export function draftPlanFromIssues(
     tranche: slug,
     revision,
     reviewQuestionVersion: PLAN_REVIEW_QUESTION_VERSION,
-    issues
+    issues,
+    closedIssues
   })
   if (!built.ok) return fail(...built.errors)
   return submitPlanDraft(built.draft, runtimeDir)

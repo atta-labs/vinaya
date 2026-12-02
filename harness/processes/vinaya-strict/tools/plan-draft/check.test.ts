@@ -185,6 +185,51 @@ describe('the draft check', () => {
     expect(report.cross.some((e) => e.check === 'plan-draft-deferred-fact' && e.message.includes('task 7'))).toBe(true)
   })
 
+  describe('a closed task of the tranche', () => {
+    const withClosed = (tasks: Bodies): PlanDraft => ({
+      ...draftOf(revision, tasks),
+      closedTasks: [{ number: 7, issue: 70 }]
+    })
+    const edgeFindings = (r: Awaited<ReturnType<typeof checkDraft>>) =>
+      r.cross.filter((e) => e.check === 'plan-draft-edges')
+
+    it('resolves a bare and an own-slug edge to it without calling it a task the draft does not hold', async () => {
+      for (const name of ['7', 'sample-plan 7']) {
+        const report = await checkDraft(withClosed([{ depends: name, conflicts: name, pins: ['src/d.ts'] }]), OFFLINE)
+        expect(edgeFindings(report)).toEqual([])
+      }
+    })
+
+    it('still refuses a number with no Issue', async () => {
+      const report = await checkDraft(withClosed([{ depends: '8', pins: ['src/d.ts'] }]), OFFLINE)
+      expect(edgeFindings(report).some((e) => e.message.includes('task 8'))).toBe(true)
+    })
+
+    it('passes a deferred premise that is true at the revision', async () => {
+      const draft = withClosed([
+        { depends: '7', premise: 'after task 7: `src/d.ts` contains `export const d = 1`', pins: ['src/d.ts'] }
+      ])
+      const report = await checkDraft(draft, OFFLINE)
+      expect(report.cross.filter((e) => e.check === 'plan-draft-deferred-fact')).toEqual([])
+    })
+
+    it('refuses, naming the premise, one that is false at the revision — closing the task proves nothing', async () => {
+      const draft = withClosed([
+        { depends: '7', premise: 'after task 7: `src/d.ts` contains `export const never = 1`', pins: ['src/d.ts'] }
+      ])
+      const report = await checkDraft(draft, OFFLINE)
+      const found = report.cross.filter((e) => e.check === 'plan-draft-deferred-fact')
+      expect(found).toHaveLength(1)
+      expect(found[0]?.message).toContain('export const never = 1')
+      expect(report.blocking).toBe(true)
+    })
+
+    it('checks a draft without closed tasks as before', async () => {
+      const report = await checkDraft(draftOf(revision, [{ depends: '7', pins: ['src/d.ts'] }]), OFFLINE)
+      expect(edgeFindings(report).some((e) => e.message.includes('task 7'))).toBe(true)
+    })
+  })
+
   it('accepts a declared conflict, a resolvable edge and a produced deferred fact', async () => {
     const draft = draftOf(revision, [
       { conflicts: '2' },

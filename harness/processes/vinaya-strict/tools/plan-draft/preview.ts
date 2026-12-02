@@ -30,7 +30,7 @@ import {
 import { makeCheckError } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
 import { trancheLabel } from '@harness/workflow/tools/task-contract/forge/labels'
 import { TITLE_PATTERN } from '@harness/workflow/tools/task-contract/forge/list-tasks'
-import { type DraftTask, draftFingerprint, type PlanDraft } from './draft'
+import { type DraftTask, draftFingerprint, type PlanDraft, renderTaskList } from './draft'
 
 export const CHECK_DRAFT_REVISION = 'plan-draft-revision'
 export const CHECK_DRAFT_PREVIEW = 'plan-draft-preview'
@@ -208,7 +208,7 @@ export async function renderDraftTask(
     trancheDraft: {
       slug: draft.tranche,
       taskId: String(task.number),
-      tasks: draft.tasks.map((t) => ({ id: String(t.number), issue: t.issue }))
+      tasks: renderTaskList(draft)
     }
   })
 }
