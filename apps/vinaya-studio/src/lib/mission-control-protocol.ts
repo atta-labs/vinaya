@@ -114,6 +114,8 @@ export type TaskView = {
   pr: number | null
   /** The pull request's state; `null` while the task has no pull request. */
   prState: PullRequestStateName | null
+  /** When the loop recorded the pull request merged or closed; `null` while it is neither. */
+  prStateSince: number | null
   nowLine: string
   lastSign: number
   whoActs: string
@@ -246,6 +248,7 @@ function isTask(v: unknown): v is TaskView {
     isNullableInt(v.pr) &&
     (v.prState === null ||
       (typeof v.prState === 'string' && (PULL_REQUEST_STATE_NAMES as readonly string[]).includes(v.prState))) &&
+    isNullableTime(v.prStateSince) &&
     typeof v.nowLine === 'string' &&
     typeof v.lastSign === 'number' &&
     typeof v.whoActs === 'string' &&

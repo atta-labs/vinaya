@@ -91,6 +91,7 @@ export function taskView(task: TaskPicture): TaskView {
     decision: nullableText(task.decision),
     pr: task.pr,
     prState: task.prState,
+    prStateSince: task.prStateSince,
     nowLine: text(task.nowLine),
     lastSign: task.lastSign,
     whoActs: text(task.whoActs),

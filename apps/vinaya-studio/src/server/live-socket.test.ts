@@ -33,6 +33,7 @@ function task(n: number, over: Partial<TaskPicture> = {}): TaskPicture {
     rounds: [],
     pr: null,
     prState: null,
+    prStateSince: null,
     nowLine: 'running',
     lastSign: n,
     whoActs: 'the loop',

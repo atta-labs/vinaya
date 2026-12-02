@@ -196,6 +196,8 @@ export type TaskPicture = {
   pr: number | null
   /** The pull request's state; `null` while the task has no pull request. */
   prState: PullRequestState | null
+  /** When the loop recorded the pull request merged or closed; `null` while it is neither. */
+  prStateSince: number | null
   /** One short line saying what is happening now. */
   nowLine: string
   /** When the newest event of this task was received. */

@@ -20,6 +20,7 @@ function task(n: number, over: Partial<TaskView> = {}): TaskView {
     decision: null,
     pr: null,
     prState: null,
+    prStateSince: null,
     nowLine: 'Round 1 under way',
     lastSign: NOW - 2 * MIN,
     whoActs: 'developer',
@@ -71,24 +72,229 @@ describe('the live list rows', () => {
     expect(out.match(/data-task-row/g)).toHaveLength(2)
   })
 
-  it('shows the recorded title, or says it was not recorded', () => {
+  it('shows the recorded title, or "Task" with the label when none was recorded', () => {
     const out = html(stateOf([repo('widgets', [task(1, { title: 'Ship it' }), task(2, { title: null })])]))
     expect(out).toContain('Ship it')
-    expect(out).toContain('Title not recorded')
+    const untitled = out.split('data-task="2"')[1] ?? ''
+    expect(untitled).toContain('data-cell="title">Task<')
+    expect(untitled).toContain('acme/widgets #2')
   })
 
-  it('shows state label, now-line, model, pull request and age, and says unknown for what is missing', () => {
-    const known = html(stateOf([repo('widgets', [task(3, { state: 'ready_to_merge', pr: 42, model: 'opus' })])]))
-    expect(known).toContain('Ready to merge')
-    expect(known).toContain('Round 1 under way')
-    expect(known).toContain('developer / opus')
-    expect(known).toContain('#42')
-    expect(known).toContain('2m ago')
+  it('lays the row out left to right: state icon, title and label, rounds, pull request, now-line, last sign', () => {
+    const out = html(
+      stateOf([repo('widgets', [task(3, { state: 'ready_to_merge', pr: 42, prState: 'approved', model: 'opus' })])])
+    )
+    const row = out.split('data-task-row')[1] ?? ''
+    const at = (needle: string) => row.indexOf(needle)
+    const order = [
+      'data-state-icon="ready_to_merge"',
+      'data-cell="title"',
+      'data-cell="rounds"',
+      'data-pr-icon="approved"',
+      'data-cell="now"',
+      'data-cell="last-sign"'
+    ]
+    const positions = order.map(at)
+    expect(positions.every((p) => p >= 0)).toBe(true)
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions)
+    // the state is named on hover and to assistive technology, with no word beside the icon
+    expect(row).toContain('title="Ready to merge"')
+    expect(row).toContain('acme/widgets #3 · opus')
+    expect(row).toContain('Round 1 under way')
+    expect(row).toContain('2m ago')
+    expect(row).not.toContain('confidence')
+  })
+
+  it('says unknown for what is missing', () => {
     const unknown = html(stateOf([repo('widgets', [task(3, { model: null, pr: null, lastSign: 0 })])]))
     expect(unknown).toContain('model unknown')
-    expect(unknown).toContain('data-cell="pr">unknown')
-    expect(unknown).toContain('data-cell="last-sign">unknown')
+    expect(unknown).toContain('data-pr-icon="none"')
+    expect(unknown).toContain('data-cell="last-sign"')
+    expect(unknown).toContain('>unknown<')
     expect(unknown).not.toContain('0s ago')
+  })
+})
+
+const round = (n: number, seats: { seat: string; state: TaskView['rounds'][number]['seats'][number]['state'] }[]) => ({
+  n,
+  startedAt: null,
+  endedAt: null,
+  wallMs: null,
+  outcome: null,
+  checksGreen: null,
+  agents: {},
+  seats,
+  confidence: null,
+  reviewers: [],
+  findings: null
+})
+
+describe('seat glyphs', () => {
+  it('gives each known seat its mark and an unnamed seat the plain dot with its name underneath', () => {
+    const out = html(
+      stateOf([
+        repo('widgets', [
+          task(1, {
+            rounds: [
+              round(1, [
+                { seat: 'developer', state: 'done' },
+                { seat: 'code-reviewer', state: 'done' },
+                { seat: 'security', state: 'working' },
+                { seat: 'accessibility', state: 'not_started' }
+              ])
+            ]
+          })
+        ])
+      ])
+    )
+    const marks = [...out.matchAll(/data-mark="(\w+)"/g)].map((m) => m[1])
+    expect(marks).toEqual(['developer', 'review', 'security', 'dot'])
+    expect(out).toContain('>accessibility</span>')
+  })
+
+  it('tells all six states apart by shape and by a text equivalent, with no colour needed', () => {
+    const states = ['not_started', 'working', 'done', 'changes_requested', 'needs_you', 'no_word'] as const
+    const out = html(
+      stateOf([
+        repo('widgets', [
+          task(1, {
+            rounds: [
+              round(
+                1,
+                states.map((state) => ({ seat: 'developer', state }))
+              )
+            ]
+          })
+        ])
+      ])
+    )
+    const glyphs = out.match(/<span[^>]*data-glyph=""[\s\S]*?<\/svg>/g) ?? []
+    expect(glyphs).toHaveLength(6)
+    const shapes = glyphs.map((g) => g.match(/<polygon[^>]*>/)?.[0].replace(/class="[^"]*"/, '') ?? '')
+    const withBadge = glyphs.map((g) => g.includes('<circle') || g.includes('M5 19 19 5'))
+    // every state has its own outline thickness, dash and extra marks: no two look alike once colour is removed
+    const signature = glyphs.map((g, i) => `${shapes[i]}|${withBadge[i]}|${g.includes('fill-transparent')}`)
+    expect(new Set(signature).size).toBe(6)
+    for (const label of ['not started', 'working', 'done', 'changes requested', 'needs a person', 'no word back']) {
+      expect(out).toContain(`aria-label="developer: ${label}"`)
+    }
+  })
+
+  it('heads the rounds R1, R2 and on, and keeps the identity columns outside the sideways scroll', () => {
+    const rounds = [1, 2, 3, 4, 5].map((n) => round(n, [{ seat: 'developer', state: 'done' }]))
+    const out = html(stateOf([repo('widgets', [task(1, { rounds })])]))
+    expect(out).toContain('>R1<')
+    expect(out).toContain('>R5<')
+    expect(out).toContain('w-[21rem]')
+    expect(out).toContain('overflow-x-auto')
+    // identity (state icon, title) comes before and outside the row's scroller
+    const row = out.slice(out.indexOf('data-task-row'))
+    expect(row.indexOf('data-state-icon')).toBeLessThan(row.indexOf('data-rounds-scroll'))
+    expect(row.indexOf('data-cell="title"')).toBeLessThan(row.indexOf('data-rounds-scroll'))
+  })
+
+  it('bounds the title column by the longest title up to a maximum and offers the full title on hover', () => {
+    const long = 'A'.repeat(90)
+    const out = html(stateOf([repo('widgets', [task(1, { title: long }), task(2, { title: 'Short' })])]))
+    expect(out).toContain('width:40ch')
+    expect(out).toContain(`title="${long}"`)
+    expect(out).toContain('truncate')
+    const short = html(stateOf([repo('widgets', [task(2, { title: 'Short' })])]))
+    expect(short).toContain('width:5ch')
+  })
+})
+
+describe('pull request icon and leaving rows', () => {
+  it('is dim in review, lit when approved, ticked when merged and crossed when closed', () => {
+    const out = html(
+      stateOf([
+        repo('widgets', [
+          task(1, { pr: 1, prState: 'in_review' }),
+          task(2, { pr: 2, prState: 'approved' }),
+          task(3, { pr: 3, prState: 'merged', state: 'merged', prStateSince: NOW - MIN }),
+          task(4, { pr: 4, prState: 'closed', state: 'closed', prStateSince: NOW - MIN })
+        ])
+      ])
+    )
+    for (const s of ['in_review', 'approved', 'merged', 'closed']) expect(out).toContain(`data-pr-icon="${s}"`)
+    expect(out).toContain('text-muted-foreground/50')
+    expect(out).toContain('text-success')
+  })
+
+  it('keeps a merged or closed row for one hour after its own record, then drops it', () => {
+    const merged = (n: number, since: number | null, lastSign: number) =>
+      task(n, { state: 'merged', prState: 'merged', prStateSince: since, lastSign })
+    const out = html(
+      stateOf([
+        repo('widgets', [
+          merged(1, NOW - 59 * MIN, NOW - 2 * 60 * MIN),
+          merged(2, NOW - 61 * MIN, NOW - MIN),
+          { ...merged(3, NOW - 61 * MIN, NOW), state: 'closed', prState: 'closed' }
+        ])
+      ])
+    )
+    const kept = [...out.matchAll(/data-task="(\d+)"/g)].map((m) => m[1])
+    expect(kept).toEqual(['1'])
+  })
+})
+
+describe('last sign and motion', () => {
+  it('is amber when the task says amber, red when presumed dead, and never worked out by the page', () => {
+    const out = html(
+      stateOf([
+        repo('widgets', [
+          task(1, { amber: true, lastSign: NOW - 60 * MIN }),
+          task(2, { state: 'presumed_dead' }),
+          task(3, { lastSign: NOW - 600 * MIN })
+        ])
+      ])
+    )
+    const tones = [...out.matchAll(/data-last-sign-tone="(\w+)"/g)].map((m) => m[1])
+    // task 2's state ranks first, then 1 and 3 by number: red, amber, none (a long silence the server did not flag)
+    expect(tones).toEqual(['red', 'amber', 'none'])
+  })
+
+  it('moves only the working glyph and the running dots, and the pause switch stops both', async () => {
+    const dom = new JSDOM('<!doctype html><div id="root"></div>')
+    const g = globalThis as Record<string, unknown>
+    const saved = { window: g.window, document: g.document, IS: g.IS_REACT_ACT_ENVIRONMENT }
+    g.window = dom.window
+    g.document = dom.window.document
+    g.IS_REACT_ACT_ENVIRONMENT = true
+    try {
+      const container = dom.window.document.getElementById('root') as HTMLElement
+      const root = createRoot(container)
+      const state = stateOf([
+        repo('widgets', [
+          task(1, {
+            state: 'running',
+            rounds: [
+              round(1, [
+                { seat: 'developer', state: 'working' },
+                { seat: 'code-reviewer', state: 'done' },
+                { seat: 'security', state: 'needs_you' }
+              ])
+            ]
+          })
+        ])
+      ])
+      await act(async () => root.render(createElement(LiveList, { state, now: NOW })))
+      // only the working glyph and the three running dots pulse; reduced motion switches these classes off in CSS
+      expect(container.querySelectorAll('[data-glyph][data-pulse]')).toHaveLength(1)
+      expect(container.querySelector('[data-running-dots]')?.getAttribute('data-running-dots')).toBe('moving')
+      expect(container.innerHTML.match(/motion-safe:animate-pulse/g)).toHaveLength(4)
+      const toggle = container.querySelector('[data-board-control="pause-motion"]') as HTMLElement
+      await act(async () => toggle.click())
+      expect(container.querySelector('[data-board-status]')?.getAttribute('data-motion')).toBe('paused')
+      expect(container.querySelectorAll('[data-glyph][data-pulse]')).toHaveLength(0)
+      expect(container.querySelector('[data-running-dots]')?.getAttribute('data-running-dots')).toBe('still')
+      expect(container.innerHTML).not.toContain('motion-safe:animate-pulse')
+      await act(async () => root.unmount())
+    } finally {
+      g.window = saved.window
+      g.document = saved.document
+      g.IS_REACT_ACT_ENVIRONMENT = saved.IS
+    }
   })
 
   it('orders rows by the state rank the server uses, then repository, then task number', () => {
@@ -403,7 +609,7 @@ describe('the connected list', () => {
       })
     })
     expect(container.querySelector('[data-task="7"]')?.getAttribute('data-state')).toBe('presumed_dead')
-    expect(container.textContent).toContain('Presumed dead')
+    expect(container.querySelector('[data-state-icon="presumed_dead"]')?.getAttribute('title')).toBe('Presumed dead')
     // a change only the server's silence clock made: counts and strip move with no event and no reload
     const value = (name: string) => container.querySelector(`[data-count="${name}"] [data-count-value]`)?.textContent
     expect(value('presumed_dead')).toBe('1')
@@ -418,7 +624,7 @@ describe('the connected list', () => {
     expect(value('running')).toBe('1')
     expect(value('presumed_dead')).toBe('0')
     expect(container.querySelector('[data-chip]')).toBeNull()
-    expect(container.querySelector('[data-cell="quiet"]')).not.toBeNull()
+    expect(container.querySelector('[data-last-sign-tone="amber"]')).not.toBeNull()
 
     await act(async () => {
       sockets[0]?.onclose?.()
