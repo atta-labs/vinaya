@@ -293,6 +293,8 @@ export function createRunRecorder(deps: RunRecorderDeps) {
           onEnd: (span: ReadableSpan) => {
             if (span.name === SPAN_NAMES.agent || span.name.startsWith(`${SPAN_NAMES.agent} `))
               narrateRecord(spanRecordOf(span), span.spanContext().spanId)
+            // Every ended span asks for a send, so a step inside a running turn reaches the server while it runs.
+            sendSoon(place)
           }
         }
       ],
@@ -302,6 +304,8 @@ export function createRunRecorder(deps: RunRecorderDeps) {
           onEmit: (record: ReadableLogRecord) => {
             if (record.eventName === EVENT_NAMES.agentStarted)
               narrateRecord(startedRecordOf(record), record.spanContext?.spanId)
+            // Every record asks for a send; the sender coalesces the requests to one send per interval.
+            sendSoon(place)
           }
         }
       ],
