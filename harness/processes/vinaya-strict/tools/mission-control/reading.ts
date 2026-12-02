@@ -5,7 +5,9 @@
  * reads one record, and `tick(picture, now)` lets time pass. Neither reads a
  * clock, the disk or the network, and nothing here imports a Node built-in
  * itself; the imports are the log SDK (record names, the record type and its
- * narration) and the kernel Log's table of pause reasons.
+ * narration), the kernel Log's table of pause reasons, and the one record
+ * translation the shell follower shares (`../record-lines.ts`), which gives
+ * each task its terminal lines apart from its story.
  *
  * It reads only the Log. A task enters the picture with any record of a run
  * that names its task.
@@ -22,6 +24,7 @@ import {
   type SeatNames
 } from '@attalabs/vinaya-log-sdk'
 import { reasonWaitsOn } from '@harness/kernel/log/client/narration'
+import { emptyRecordMemory, rememberAgent, translateRecord } from '../record-lines'
 import {
   AMBER_AFTER_MS,
   CHANGE_LEAVES_AFTER_MS,
@@ -222,7 +225,10 @@ function newTask(task: number, at: number): TaskPicture {
     runSeats: [],
     loopIds: [],
     signals: { pause: null, handoff: null, stop: null, endedReady: false, exit: null, wait: null, change: null },
-    gateReads: {}
+    gateReads: {},
+    terminal: [],
+    terminalLeftOut: 0,
+    terminalMemory: emptyRecordMemory()
   }
 }
 
@@ -828,6 +834,20 @@ function addStory(task: TaskPicture, record: OtelRecord, event: RecordEvent): Ta
   return { ...task, feed: [...task.feed, entry] }
 }
 
+/**
+ * The task with the record's terminal line, if the record has one: the shell follower's own translation
+ * (`translateRecord`), its step's file or command included. The line goes on the task's terminal, never into its
+ * story, and the memory the translation carries goes with the task.
+ */
+function addTerminal(task: TaskPicture, record: OtelRecord): TaskPicture {
+  const known = rememberAgent(task.terminalMemory, record)
+  const { memory, translation } = translateRecord(known, record)
+  const line = translation?.terminal ?? null
+  if (line === null) return memory === task.terminalMemory ? task : { ...task, terminalMemory: memory }
+  const n = (task.terminal.at(-1)?.n ?? task.terminalLeftOut) + 1
+  return { ...task, terminalMemory: memory, terminal: [...task.terminal, { ...line, n }] }
+}
+
 /** The records that follow a run's end and say nothing about the board: a revert and an incident. */
 const READ_PAST: ReadonlySet<string> = new Set([E.changeReverted, E.changeIncident])
 
@@ -858,6 +878,7 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
   task = readOtelRecord(task, record, event)
   task = withWait(task, event.receivedAt)
   task = addStory(task, record, event)
+  task = addTerminal(task, record)
 
   const loops =
     record.traceId !== '' && read.loops[record.traceId] !== id ? { ...read.loops, [record.traceId]: id } : read.loops

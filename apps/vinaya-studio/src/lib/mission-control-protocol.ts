@@ -103,7 +103,10 @@ export type RoundView = {
   findings: FindingCountsView | null
 }
 
-/** One task, as the page may see it: presentation fields only. Never a gate read, a finding's text or a feed line. */
+/**
+ * One task, as the page may see it: presentation fields only. Never a gate read, a finding's text, a feed line or a
+ * terminal line: a step's file or command is served only by the terminal endpoint below.
+ */
 export type TaskView = {
   task: number
   title: string | null
@@ -319,6 +322,76 @@ export function parseServerMessage(text: string): ServerMessage | null {
     default:
       return null
   }
+}
+
+// ---------------------------------------------------------------------------
+// The terminal endpoint: one task's terminal lines, over plain HTTP, never on the WebSocket
+
+/** One task's terminal lines, paged after a cursor: `GET <route>?repository=<id>&task=<n>&after=<cursor>`. */
+export const TERMINAL_ROUTE = '/api/mission-control/terminal'
+/** The most terminal lines one page carries. */
+export const TERMINAL_PAGE_MAX = 500
+/** The marks a terminal line carries: the shell follower's own. */
+export const TERMINAL_MARK_NAMES = ['working', 'done', 'failed', 'waiting', 'round'] as const
+export type TerminalMarkName = (typeof TERMINAL_MARK_NAMES)[number]
+
+/**
+ * One terminal line, as `vinaya task status --follow` words it: `n` is its number in the task's record order (the
+ * cursor), `at` its recorded time, `seat` the seat's title (`Loop` for the loop's own lines), `round` its round when
+ * recorded, and `detail` a failed step's first error line. A step's file or command reaches the page only here.
+ */
+export type TerminalLineView = {
+  n: number
+  at: number
+  mark: TerminalMarkName
+  seat: string
+  round: number | null
+  words: string
+  detail: string | null
+}
+
+/**
+ * One page of a task's terminal: the lines after the cursor, oldest first; `next`, the cursor to ask from next;
+ * `more`, whether lines after this page are already held; and `leftOut`, how many lines after the cursor were dropped
+ * to keep the task's bound, so the page never reads as complete when it is not.
+ */
+export type TerminalPageView = {
+  lines: TerminalLineView[]
+  next: number
+  more: boolean
+  leftOut: number
+}
+
+function isTerminalLine(v: unknown): v is TerminalLineView {
+  return (
+    isRecord(v) &&
+    isInt(v.n) &&
+    v.n > 0 &&
+    typeof v.at === 'number' &&
+    Number.isFinite(v.at) &&
+    typeof v.mark === 'string' &&
+    (TERMINAL_MARK_NAMES as readonly string[]).includes(v.mark) &&
+    isBoundedText(v.seat) &&
+    isNullableInt(v.round) &&
+    isBoundedText(v.words) &&
+    isNullableBoundedText(v.detail)
+  )
+}
+
+/** Reads one terminal page; `null` for anything that is not exactly one, with every line bounded and in order. */
+export function parseTerminalPage(text: string): TerminalPageView | null {
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (!isRecord(raw) || !Array.isArray(raw.lines) || raw.lines.length > TERMINAL_PAGE_MAX) return null
+  if (!raw.lines.every(isTerminalLine) || !isInt(raw.next) || raw.next < 0) return null
+  if (typeof raw.more !== 'boolean' || !isInt(raw.leftOut) || raw.leftOut < 0) return null
+  const lines = raw.lines as TerminalLineView[]
+  if (lines.some((line, i) => i > 0 && line.n <= (lines[i - 1] as TerminalLineView).n)) return null
+  return { lines, next: raw.next, more: raw.more, leftOut: raw.leftOut }
 }
 
 /** Reads one browser frame. The only message the server accepts is `resync`; every other shape is refused. */

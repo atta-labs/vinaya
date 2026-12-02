@@ -1,8 +1,22 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import type { EventEmitter } from 'node:events'
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import { type IncomingMessage, request, type ServerResponse } from 'node:http'
 import { WebSocket } from 'ws'
-import { createStudioHost, LIVE_HELLO, LIVE_ROUTE, type NextFactory, type StudioHost, TASK_LIST_ROUTE } from './host'
+import type { TaskPicture, TerminalEntry } from '@harness/workflow/tools/mission-control/picture.ts'
+import { emptyRecordMemory } from '@harness/workflow/tools/record-lines.ts'
+import { parseTerminalPage, TERMINAL_PAGE_MAX } from '../lib/mission-control-protocol.ts'
+import {
+  createStudioHost,
+  createTerminalRoute,
+  LIVE_HELLO,
+  LIVE_ROUTE,
+  type NextFactory,
+  type StudioHost,
+  TASK_LIST_ROUTE,
+  TERMINAL_ROUTE
+} from './host'
+import type { RepositorySnapshot } from './picture-service.ts'
+import { BOOTSTRAP_ROUTE, createLaunchSecret } from './session.ts'
 
 const hosts: StudioHost[] = []
 afterEach(async () => {
@@ -102,6 +116,12 @@ describe('createStudioHost', () => {
     expect((await fetch(url, { headers: { origin: `http://127.0.0.1:${port}` } })).status).toBe(200)
   })
 
+  test('with no picture service, the terminal endpoint knows no task', async () => {
+    const { port } = await start({ repositories: [] })
+    const res = await fetch(`http://127.0.0.1:${port}${TERMINAL_ROUTE}?repository=r1&task=7`)
+    expect(res.status).toBe(404)
+  })
+
   test('close ends open sockets and the listener within the grace', async () => {
     const { host, port } = await start()
     const { ws } = await opened(`ws://127.0.0.1:${port}${LIVE_ROUTE}`)
@@ -111,5 +131,137 @@ describe('createStudioHost', () => {
     await closed
     expect(Date.now() - started).toBeLessThan(4_000)
     await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow()
+  })
+})
+
+describe('the terminal endpoint', () => {
+  const ROOT = '/Users/someone/repos/widgets'
+
+  function terminalTask(task: number, count: number, leftOut = 0): TaskPicture {
+    const terminal: TerminalEntry[] = Array.from({ length: count }, (_, i) => ({
+      n: leftOut + i + 1,
+      at: 1_000 + i,
+      mark: 'working',
+      seat: 'Developer',
+      round: 1,
+      words: `Reading ${ROOT}/src/file-${leftOut + i + 1}.ts`,
+      detail: null
+    }))
+    return {
+      task,
+      title: null,
+      state: 'running',
+      amber: false,
+      reason: null,
+      decision: null,
+      rounds: [],
+      pr: null,
+      prState: null,
+      prStateSince: null,
+      nowLine: 'Running.',
+      lastSign: 1,
+      whoActs: 'the loop',
+      command: null,
+      feed: [],
+      tokens: {},
+      model: null,
+      models: {},
+      attentionSince: null,
+      machine: null,
+      reviewerRoles: [],
+      runSeats: [],
+      loopIds: [],
+      signals: { pause: null, handoff: null, stop: null, endedReady: false, exit: null, wait: null, change: null },
+      gateReads: {},
+      terminal,
+      terminalLeftOut: leftOut,
+      terminalMemory: emptyRecordMemory()
+    }
+  }
+
+  function service(tasks: TaskPicture[]) {
+    const snapshot = { repository: ROOT, picture: { tasks } } as unknown as RepositorySnapshot
+    return { snapshot: (root: string) => (root === ROOT ? snapshot : null) }
+  }
+
+  async function startWithSession(tasks: TaskPicture[]) {
+    const secret = createLaunchSecret()
+    const repositories = [{ root: ROOT }]
+    const host = createStudioHost({
+      dir: '.',
+      hostname: '127.0.0.1',
+      port: 0,
+      dev: false,
+      next: fakeNext({ hmr: [] }),
+      session: { secret },
+      compose: (c) => c.route(TERMINAL_ROUTE, createTerminalRoute(service(tasks), repositories))
+    })
+    hosts.push(host)
+    const port = await host.listen()
+    const signIn = await send(port, `${BOOTSTRAP_ROUTE}?token=${secret}`)
+    const cookie = String(signIn.headers['set-cookie']).split(';')[0] as string
+    return { port, cookie }
+  }
+
+  type Reply = { status: number; headers: Record<string, string | string[] | undefined>; body: string }
+
+  function send(port: number, path: string, headers: Record<string, string> = {}): Promise<Reply> {
+    return new Promise((resolve, reject) => {
+      const req = request(
+        { host: '127.0.0.1', port, path, method: 'GET', headers: { host: `127.0.0.1:${port}`, ...headers } },
+        (res) => {
+          let body = ''
+          res.on('data', (d) => (body += d))
+          res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }))
+        }
+      )
+      req.on('error', reject)
+      req.end()
+    })
+  }
+
+  test('pages one task’s lines after a cursor, at most 500 a page, with the next cursor', async () => {
+    const { port, cookie } = await startWithSession([terminalTask(7, 1_200)])
+    const at = (after: number) => send(port, `${TERMINAL_ROUTE}?repository=r1&task=7&after=${after}`, { cookie })
+    const first = parseTerminalPage((await at(0)).body)
+    expect(first?.lines).toHaveLength(TERMINAL_PAGE_MAX)
+    expect(first?.lines[0]?.n).toBe(1)
+    expect(first).toMatchObject({ next: 500, more: true, leftOut: 0 })
+    const last = parseTerminalPage((await at(1_000)).body)
+    expect(last?.lines.map((l) => l.n)).toEqual(Array.from({ length: 200 }, (_, i) => 1_001 + i))
+    expect(last).toMatchObject({ next: 1_200, more: false })
+    const none = parseTerminalPage((await at(1_200)).body)
+    expect(none).toEqual({ lines: [], next: 1_200, more: false, leftOut: 0 })
+    // The repository's own folder never reaches the page: a step's file reads relative to it.
+    expect(last?.lines[0]?.words).toBe('Reading src/file-1001.ts')
+    expect((await at(0)).body).not.toContain(ROOT)
+  })
+
+  test('lines the task’s bound dropped are declared left out, never answered as complete', async () => {
+    const { port, cookie } = await startWithSession([terminalTask(7, 10, 40)])
+    const page = parseTerminalPage((await send(port, `${TERMINAL_ROUTE}?repository=r1&task=7`, { cookie })).body)
+    expect(page).toMatchObject({ leftOut: 40, next: 50, more: false })
+    expect(page?.lines[0]?.n).toBe(41)
+  })
+
+  test('refuses a request with no session, a foreign Origin or a foreign Host', async () => {
+    const { port, cookie } = await startWithSession([terminalTask(7, 3)])
+    const path = `${TERMINAL_ROUTE}?repository=r1&task=7`
+    expect((await send(port, path)).status).toBe(401)
+    expect((await send(port, path, { cookie, origin: 'http://evil.example' })).status).toBe(403)
+    expect((await send(port, path, { cookie, host: `evil.example:${port}` })).status).toBe(403)
+    const ok = await send(port, path, { cookie, origin: `http://127.0.0.1:${port}` })
+    expect(ok.status).toBe(200)
+    expect(ok.headers['cache-control']).toBe('no-store')
+  })
+
+  test('an unknown repository or task is not found, and a malformed address is refused', async () => {
+    const { port, cookie } = await startWithSession([terminalTask(7, 3)])
+    const status = async (query: string) => (await send(port, `${TERMINAL_ROUTE}?${query}`, { cookie })).status
+    expect(await status('repository=r1&task=8')).toBe(404)
+    expect(await status('repository=r2&task=7')).toBe(404)
+    expect(await status('repository=..%2Fetc&task=7')).toBe(400)
+    expect(await status('repository=r1&task=7&after=-1')).toBe(400)
+    expect(await status('repository=r1&task=7')).toBe(200)
   })
 })
