@@ -82,7 +82,6 @@ describe('the live list rows', () => {
     expect(out).toContain('Ship it')
     const untitled = out.split('data-task="2"')[1] ?? ''
     expect(untitled).toContain('data-cell="title">Task<')
-    expect(untitled).not.toContain('<a ')
     expect(untitled).toContain('acme/widgets #2')
   })
 
@@ -595,7 +594,8 @@ describe('the connected list', () => {
           sources: ['docs/a.md', 'docs/b.md']
         }),
         task(2, { trackerUrl: 'javascript:alert(1)' }),
-        task(3, { trackerUrl: 'http://tracker.example/tasks/3' })
+        task(3, { trackerUrl: 'http://tracker.example/tasks/3' }),
+        task(4)
       ])
     ])
     const container = dom.window.document.getElementById('root') as HTMLElement
@@ -615,6 +615,7 @@ describe('the connected list', () => {
       expect(container.querySelector('[data-task="2"] [data-cell="title"]')?.textContent).toBe('Task 2')
       expect(container.querySelector('[data-task="2"] a')).toBeNull()
       expect(container.querySelector('[data-task="3"] a')?.getAttribute('href')).toBe('http://tracker.example/tasks/3')
+      expect(container.querySelector('[data-task="4"] a')).toBeNull()
 
       const trigger = row.querySelector('button') as HTMLButtonElement
       expect(trigger.textContent).toBe('Sources (2)')
