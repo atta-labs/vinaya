@@ -8,7 +8,7 @@ import {
   TASK_STATES,
   type TaskPicture
 } from '../../../../harness/processes/vinaya-strict/tools/mission-control/picture.ts'
-import { emptyRecordMemory } from '../../../../harness/processes/vinaya-strict/tools/record-lines.ts'
+import { emptyRecordMemory } from '@harness/workflow/tools/record-lines.ts'
 import {
   parseServerMessage,
   PULL_REQUEST_STATE_NAMES,

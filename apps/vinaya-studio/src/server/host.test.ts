@@ -2,11 +2,8 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import type { EventEmitter } from 'node:events'
 import { type IncomingMessage, request, type ServerResponse } from 'node:http'
 import { WebSocket } from 'ws'
-import type {
-  TaskPicture,
-  TerminalEntry
-} from '../../../../harness/processes/vinaya-strict/tools/mission-control/picture.ts'
-import { emptyRecordMemory } from '../../../../harness/processes/vinaya-strict/tools/record-lines.ts'
+import type { TaskPicture, TerminalEntry } from '@harness/workflow/tools/mission-control/picture.ts'
+import { emptyRecordMemory } from '@harness/workflow/tools/record-lines.ts'
 import { parseTerminalPage, TERMINAL_PAGE_MAX } from '../lib/mission-control-protocol.ts'
 import {
   createStudioHost,
