@@ -1,0 +1,60 @@
+/**
+ * The standalone loop's fresh start reads its task Issue once and records the task as it was then in `loop_started`;
+ * a failed start read records none of it and is not followed by a second read for the title alone.
+ */
+
+import { afterEach, describe, expect, it } from 'bun:test'
+import { cleanupWorlds, makeInProcessDeps, makeWorld, runLoopInProcess } from '../dev-review-loop-harness.js'
+
+afterEach(cleanupWorlds)
+
+const loopStarted = (events: Array<Record<string, unknown>>) => events.find((e) => e.event === 'loop_started')
+
+describe('the standalone start records the task as it was when the run started', () => {
+  it('records the five fields from the one Issue read', async () => {
+    const world = makeWorld()
+    const reads: number[] = []
+    await runLoopInProcess(world, undefined, {
+      fetchIssueStart: (n) => {
+        reads.push(n)
+        return {
+          title: 'A task',
+          url: 'https://github.com/acme/repo/issues/7',
+          labels: [{ name: 'vinaya/tranche:studio-v1' }],
+          milestone: { title: 'Studio' },
+          body: '## Documentation\n\n- `docs/a.md` — governs: x\n- `docs/b.md` — governs: y\n'
+        }
+      }
+    })
+    expect(reads).toEqual([world.task])
+    expect(loopStarted(world.runEvents)).toMatchObject({
+      title: 'A task',
+      tracker: 'github',
+      url: 'https://github.com/acme/repo/issues/7',
+      group: 'studio-v1',
+      milestone: 'Studio',
+      sources: ['docs/a.md', 'docs/b.md']
+    })
+  })
+
+  it('records none when the start read fails, and reads the title no second time', async () => {
+    const world = makeWorld()
+    let titleReads = 0
+    const base = makeInProcessDeps(world)
+    await runLoopInProcess(world, undefined, {
+      fetchIssueStart: () => {
+        throw new Error('could not reach the forge')
+      },
+      fetchIssueTitle: (n) => {
+        titleReads += 1
+        return base.fetchIssueTitle?.(n) ?? ''
+      }
+    })
+    const started = loopStarted(world.runEvents)
+    expect(started).toBeDefined()
+    for (const key of ['title', 'tracker', 'url', 'group', 'milestone', 'sources']) {
+      expect(started && key in started).toBe(false)
+    }
+    expect(titleReads).toBe(0)
+  })
+})

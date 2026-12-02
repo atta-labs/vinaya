@@ -383,6 +383,8 @@ export async function initializeRunEntry(c: LoopRunContext): Promise<void> {
     const start = d.fetchIssueStart === undefined ? {} : issueStartOrNone(c.task, d.fetchIssueStart)
     const { title: startTitle, ...taskStart } = start
     c.taskStart = taskStart
+    // A start read that was made and gave nothing failed: no second Issue read follows it for the title alone.
+    const startFailed = d.fetchIssueStart !== undefined && Object.keys(start).length === 0
     let titleRead = false
     c.branch = d.developerBranchFor(c.task, (n) => {
       titleRead = true
@@ -390,7 +392,7 @@ export async function initializeRunEntry(c: LoopRunContext): Promise<void> {
       c.taskTitle = title
       return title
     })
-    if (!titleRead) c.taskTitle = startTitle ?? issueTitleOrNone(c.task, d.fetchIssueTitle)
+    if (!titleRead) c.taskTitle = startTitle ?? (startFailed ? undefined : issueTitleOrNone(c.task, d.fetchIssueTitle))
     process.env.VINAYA_RUNTIME = c.dispatchAgent
   }
 
