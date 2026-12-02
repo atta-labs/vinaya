@@ -492,6 +492,17 @@ export function issueStartOrNone(
   issueNumber: number,
   read: IssueStartRead = fetchIssueStart
 ): { title?: string } & TaskStartFacts {
+  return issueStartWithLabels(issueNumber, read).start
+}
+
+/**
+ * `issueStartOrNone`, also returning the label names the same read gave, so a branch derivation reuses them instead
+ * of reading the Issue again. `labels` is absent when the read failed or gave none, and the derivation then reads them.
+ */
+export function issueStartWithLabels(
+  issueNumber: number,
+  read: IssueStartRead = fetchIssueStart
+): { start: { title?: string } & TaskStartFacts; labels?: string[] } {
   try {
     const issue = read(issueNumber)
     const out: { title?: string } & TaskStartFacts = {}
@@ -510,9 +521,35 @@ export function issueStartOrNone(
         if (sources.length > 0) out.sources = sources
       }
     }
-    return out
+    const labels = Array.isArray(issue.labels) ? issue.labels.map((l) => l.name) : undefined
+    return { start: out, ...(labels === undefined ? {} : { labels }) }
   } catch {
-    return {}
+    return { start: {} }
+  }
+}
+
+/**
+ * The lookups a branch derivation makes after a start read: the labels and title the start read already gave, and,
+ * when that read failed, the labels read as the fallback and a title read only where the branch shape needs one.
+ */
+export function branchLookupsAfterStart(
+  startRead: { start: { title?: string }; labels?: string[] } | undefined,
+  fetchTitle: IssueTitleRead,
+  fetchLabels: (n: number) => string[]
+): { fetchTitle: IssueTitleRead; fetchLabels: (n: number) => string[] } {
+  if (startRead === undefined) return { fetchTitle, fetchLabels }
+  const { start, labels } = startRead
+  const title = start.title
+  return {
+    fetchLabels: labels === undefined ? fetchLabels : () => labels,
+    fetchTitle:
+      title !== undefined
+        ? () => title
+        : (n, options) => {
+            // A best-effort title read for a branch that needs none is not repeated after a failed start read.
+            if (options?.once) throw new Error('the start read failed; no second title read')
+            return fetchTitle(n, options)
+          }
   }
 }
 

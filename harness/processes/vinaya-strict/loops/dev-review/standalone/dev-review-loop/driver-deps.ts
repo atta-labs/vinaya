@@ -103,7 +103,11 @@ export type LoopDeps = {
   /** O2: the frozen brief's own source revision, named to the reviewer as a fact. */
   fetchSourceRevision: typeof fetchSourceRevision
   /** `fetchTitle` replaces the Issue title read the derivation makes, so the caller keeps the title it read. */
-  developerBranchFor: (issueNumber: number, fetchTitle?: (n: number) => string) => string
+  developerBranchFor: (
+    issueNumber: number,
+    fetchTitle?: (n: number, options?: { once?: boolean }) => string,
+    fetchLabels?: (n: number) => string[]
+  ) => string
   /**
    * Runs the task's dispatch-readiness gate from this (unsandboxed) driver
    * process, before every Developer turn — `dispatchDeveloperOnce` calls

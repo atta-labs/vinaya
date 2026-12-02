@@ -116,9 +116,12 @@ import {
 import { postMarkedComment } from '../tools/task-contract/forge/forge-write'
 import {
   developerBranchAndTitleFor,
+  branchLookupsAfterStart,
+  fetchIssueLabels,
   fetchIssueStart,
+  fetchIssueTitle,
   type IssueStartRead,
-  issueStartOrNone,
+  issueStartWithLabels,
   developerBranchFor
 } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
 import { publishRound } from '../loops/dev-review/standalone/dev-review-loop/publication'
@@ -3250,11 +3253,19 @@ export async function liveTaskInput(
   // The same read gives the task's tracker facts, which `loop_started` records as they were at the run's start.
   // A caller that replaces the title read replaces this one too, unless it supplies its own.
   const startRead = lookups.fetchStart ?? (lookups.fetchTitle === undefined ? fetchIssueStart : undefined)
-  const { title: startTitle, ...taskStart } = startRead === undefined ? {} : issueStartOrNone(args.task, startRead)
+  const read = startRead === undefined ? undefined : issueStartWithLabels(args.task, startRead)
+  const { title: startTitle, ...taskStart } = read?.start ?? {}
+  // The branch comes from the labels and title that one read gave; a failed read falls back to the labels read, and
+  // the best-effort title read for a backlog task is not repeated after it.
+  const branchLookups = branchLookupsAfterStart(
+    read,
+    lookups.fetchTitle ?? fetchIssueTitle,
+    lookups.fetchLabels ?? fetchIssueLabels
+  )
   const { branch, title: derivedTitle } = developerBranchAndTitleFor(
     args.task,
-    lookups.fetchTitle ?? (startTitle === undefined ? undefined : () => startTitle),
-    lookups.fetchLabels
+    branchLookups.fetchTitle,
+    branchLookups.fetchLabels
   )
   const taskTitle = derivedTitle ?? startTitle
   const titled = {

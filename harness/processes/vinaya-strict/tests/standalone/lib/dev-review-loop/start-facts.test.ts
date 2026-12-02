@@ -3,6 +3,7 @@
  * a failed start read records none of it and is not followed by a second read for the title alone.
  */
 
+import { fetchIssueLabels } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-dispatch.js'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { cleanupWorlds, makeInProcessDeps, makeWorld, runLoopInProcess } from '../dev-review-loop-harness.js'
 
@@ -56,5 +57,42 @@ describe('the standalone start records the task as it was when the run started',
       expect(started && key in started).toBe(false)
     }
     expect(titleReads).toBe(0)
+  })
+
+  it('derives the branch from the labels the one start read gave, reading the Issue once', async () => {
+    const world = makeWorld()
+    let starts = 0
+    const labelReads = 0
+    let seenLabels: string[] = []
+    await runLoopInProcess(world, undefined, {
+      fetchIssueStart: () => {
+        starts += 1
+        return { title: '[studio-v1] 3 \u2014 A task', url: 'u', labels: [{ name: 'vinaya/tranche:studio-v1' }] }
+      },
+      developerBranchFor: (n, fetchTitle, fetchLabels) => {
+        seenLabels = fetchLabels?.(n) ?? []
+        fetchTitle?.(n)
+        return world.branch
+      }
+    })
+    void labelReads
+    expect(starts).toBe(1)
+    expect(seenLabels).toEqual(['vinaya/tranche:studio-v1'])
+  })
+
+  it('falls back to the labels read only when the start read failed', async () => {
+    const world = makeWorld()
+    let seen: unknown
+    await runLoopInProcess(world, undefined, {
+      fetchIssueStart: () => {
+        throw new Error('could not reach the forge')
+      },
+      developerBranchFor: (_n, _t, fetchLabels) => {
+        seen = fetchLabels
+        return world.branch
+      }
+    })
+    // Only the fallback hands the derivation the Issue labels read itself.
+    expect(seen).toBe(fetchIssueLabels)
   })
 })

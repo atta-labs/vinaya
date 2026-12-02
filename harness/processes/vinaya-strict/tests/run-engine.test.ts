@@ -1173,7 +1173,7 @@ describe('agent-step failures and the live task context', () => {
         reads.push(n)
         if (n === 11) throw new Error('gh issue view: could not reach the forge')
         return {
-          title: 'A task',
+          title: n === 9 ? '[studio-v1] 3 — A task' : 'A task',
           url: `https://github.com/acme/repo/issues/${n}`,
           labels: n === 9 ? [{ name: 'vinaya/tranche:studio-v1' }] : [],
           milestone: n === 9 ? { title: 'Studio' } : null,
@@ -1201,6 +1201,43 @@ describe('agent-step failures and the live task context', () => {
     expect(failed.branch).toBe('task/issue-11')
     expect('taskStart' in failed.loopState.config).toBe(false)
     expect(reads).toEqual([9, 10, 11])
+  })
+
+  test('a fresh start derives its branch from the one start read, and a failed read falls back to the labels read', async () => {
+    let starts = 0
+    let labelReads = 0
+    let titleReads = 0
+    const lookups = {
+      policy: () => ({ maxRounds: 4, maxTaskMinutes: 90 }) as never,
+      fetchLabels: () => {
+        labelReads += 1
+        return []
+      },
+      fetchStart: (n: number) => {
+        starts += 1
+        if (n === 12) throw new Error('could not reach the forge')
+        return {
+          title: '[engine-harness-v1] 5 \u2014 The Engine runs one task',
+          url: 'u',
+          labels: [{ name: 'vinaya/tranche:engine-harness-v1' }]
+        }
+      },
+      forge: testForge()
+    }
+    const input = (task: number, extra = {}) =>
+      liveTaskInput({ task, agent: 'claude', dryRun: false }, '/repo', '/runtime', 'l', { ...lookups, ...extra })
+    const tranche = await input(1564)
+    expect(tranche.branch).toBe('task/engine-harness-v1/5')
+    expect([starts, labelReads]).toEqual([1, 0])
+    // A failed start read falls back to the labels read, and no best-effort title read follows it.
+    const failed = await input(12, {
+      fetchTitle: () => {
+        titleReads += 1
+        return 'unused'
+      }
+    })
+    expect(failed.branch).toBe('task/issue-12')
+    expect([starts, labelReads, titleReads]).toEqual([2, 1, 0])
   })
 
   test('a fresh run that names no flow hands its reviewers the pull request body the Developer staged', async () => {

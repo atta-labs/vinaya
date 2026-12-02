@@ -341,7 +341,7 @@ export function defaultDeps(): LoopDeps {
     fetchFrozenBrief,
     resolveIssueObjectives,
     fetchSourceRevision,
-    developerBranchFor: (n, fetchTitle) => developerBranchFor(n, fetchTitle),
+    developerBranchFor: (n, fetchTitle, fetchLabels) => developerBranchFor(n, fetchTitle, fetchLabels),
     // `VINAYA_DEV_REVIEW_LOOP_FAKE_DISPATCH_READINESS=1` exists only so a
     // real subprocess test (`dev-review-loop.test.ts`'s own fixtures, which
     // carry no real forge identity by design — VINAYA_REPO deleted, the fake
