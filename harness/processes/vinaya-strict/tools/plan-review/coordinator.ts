@@ -241,8 +241,11 @@ export function reviewStatus(draft: PlanDraft, state: ReviewState, roundLimit: n
   const approved = last !== undefined && last.fingerprint === fingerprint && last.verdict === 'approved'
   const principalApproved = state.approvals.some((a) => a.fingerprint === fingerprint)
   const stopped = state.decisions.some((d) => d.fingerprint === fingerprint && d.choice === 'stop')
-  const allows = state.decisions.filter((d) => d.fingerprint === fingerprint && d.choice === 'allow_one_more').length
-  const roundsAllowed = roundLimit + allows
+  const allows = state.decisions.filter((d) => d.fingerprint === fingerprint && d.choice === 'allow_one_more')
+  // One decision allows exactly one round after the rounds spent when it was given; the
+  // newest decision for this fingerprint sets the allowance, which never falls below the limit.
+  const newestAllow = allows[allows.length - 1]
+  const roundsAllowed = newestAllow === undefined ? roundLimit : Math.max(roundLimit, newestAllow.afterRounds + 1)
   const roundsSpent = state.rounds.length
   const now = hashesOf(draft)
   return {
