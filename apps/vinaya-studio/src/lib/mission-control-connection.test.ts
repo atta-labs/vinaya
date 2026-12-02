@@ -28,6 +28,7 @@ function taskView(n: number, over: Partial<TaskView> = {}): TaskView {
     decision: null,
     pr: null,
     prState: null,
+    prStateSince: null,
     nowLine: 'running',
     lastSign: n,
     whoActs: 'the loop',

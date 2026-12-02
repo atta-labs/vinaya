@@ -1,5 +1,16 @@
 // Every component in the library: the Ariakit-based interactive and display components under shadcn's names and
 // props, the typography and layout pieces, and the logo.
+export {
+  ACTIVITY_GLYPH_STATE_LABELS,
+  ActivityGlyph,
+  type ActivityGlyphMark,
+  type ActivityGlyphProps,
+  type ActivityGlyphState,
+  PullRequestIcon,
+  type PullRequestIconState,
+  TaskStateIcon,
+  type TaskStateIconName
+} from './activity-glyph'
 export { Badge, type BadgeProps, type BadgeSize, type BadgeTone, type BadgeVariant } from './badge'
 export {
   Breadcrumb,

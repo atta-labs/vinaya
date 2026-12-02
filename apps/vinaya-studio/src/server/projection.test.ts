@@ -72,6 +72,7 @@ export function internalTask(over: Partial<TaskPicture> = {}): TaskPicture {
     ],
     pr: 12,
     prState: 'in_review',
+    prStateSince: null,
     nowLine: 'Round 1 is running',
     lastSign: 1234,
     whoActs: 'the loop',
@@ -164,6 +165,8 @@ describe('projection', () => {
       expect(taskView(internalTask({ prState })).prState).toBe(prState)
     }
     expect(taskView(internalTask({ pr: null, prState: null })).prState).toBeNull()
+    expect(taskView(internalTask()).prStateSince).toBeNull()
+    expect(taskView(internalTask({ prState: 'merged', prStateSince: 5_000 })).prStateSince).toBe(5_000)
   })
 
   test('a seat name is bounded and the seats of a round are bounded', () => {

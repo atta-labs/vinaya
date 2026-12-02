@@ -533,6 +533,28 @@ describe('the record reading — O4, pull request state', () => {
     expect(only(await readRun(runId)).prState).toBe('merged')
   })
 
+  it('a merged and a closed record set the time the pull request state began; a later record leaves it; none carries null', async () => {
+    const merged = startRun(40)
+    merged.log.change.opened({ change: '95' })
+    expect(only(await readRun(merged.runId)).prStateSince).toBeNull()
+    openLog(merged.runId, 40).change.merged({ when: T0 + MIN, by: 'someone' })
+    const mergedTask = only(await readRun(merged.runId))
+    expect(mergedTask.prStateSince).toBe(mergedTask.signals.change?.at ?? Number.NaN)
+    expect(mergedTask.prStateSince).toBeGreaterThan(0)
+    openLog(merged.runId, 40).run.exited({ kind: 'finished', code: 0 })
+    const later = only(await readRun(merged.runId))
+    expect(later.lastSign).toBeGreaterThanOrEqual(mergedTask.lastSign)
+    expect(later.prStateSince).toBe(mergedTask.prStateSince)
+
+    const closed = startRun(41)
+    closed.log.change.opened({ change: '96' })
+    openLog(closed.runId, 41).change.closed({ when: T0 + MIN })
+    const closedTask = only(await readRun(closed.runId))
+    expect(closedTask.prState).toBe('closed')
+    expect(closedTask.prStateSince).toBe(closedTask.signals.change?.at ?? Number.NaN)
+    expect(closedTask.prStateSince).toBeGreaterThan(0)
+  })
+
   it('a task with no pull request has no pull request state', async () => {
     const { runId, log } = startRun(26)
     log.round.started({ number: 1 })

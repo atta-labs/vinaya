@@ -1,23 +1,26 @@
 'use client'
 
 import {
+  ActivityGlyph,
+  type ActivityGlyphMark,
   Badge,
-  type BadgeProps,
   Button,
   Card,
   Heading,
+  PullRequestIcon,
   Table,
   TableBody,
   TableCell,
   TableHead,
   TableHeader,
   TableRow,
+  TaskStateIcon,
   Text,
   Toggle
 } from '@vinaya/ui'
-import { useEffect, useState } from 'react'
+import { type UIEvent, useEffect, useRef, useState } from 'react'
 import type { MissionControlState, RepositoryState } from '@/lib/mission-control-connection'
-import { TASK_STATE_NAMES, type TaskStateName, type TaskView } from '@/lib/mission-control-protocol'
+import { type RoundView, TASK_STATE_NAMES, type TaskStateName, type TaskView } from '@/lib/mission-control-protocol'
 import { type UseMissionControlOptions, useMissionControl } from '@/lib/use-mission-control'
 
 /**
@@ -37,29 +40,45 @@ export type BoardStatusKind =
 
 export type BoardStatus = { kind: BoardStatusKind; label: string; detail: string }
 
-const STATE_LABELS: Record<TaskStateName, string> = {
-  needs_you: 'Needs you',
-  presumed_dead: 'Presumed dead',
-  stopped_itself: 'Stopped itself',
-  needs_a_look: 'Needs a look',
-  running: 'Running',
-  ready_to_merge: 'Ready to merge',
-  merged: 'Merged',
-  closed: 'Closed'
+const COLUMNS = ['State', 'Task', 'Rounds', 'Pull request', 'Now', 'Last sign'] as const
+
+/** A merged or closed task stays this long after the loop's record of the end, then leaves the board. */
+export const CHANGE_STAYS_MS = 60 * 60_000
+
+/** The widest a title column grows, in characters. A longer title ends in an ellipsis and shows in full on hover. */
+export const TITLE_MAX_CH = 40
+
+/** The seat's mark by its recorded name. A seat the board has no mark for is the plain dot, never an invented mark. */
+export function seatMark(seat: string): ActivityGlyphMark {
+  switch (seat.toLowerCase()) {
+    case 'developer':
+      return 'developer'
+    case 'code-reviewer':
+    case 'code-review':
+      return 'review'
+    case 'security':
+    case 'security-reviewer':
+      return 'security'
+    default:
+      return 'dot'
+  }
 }
 
-const STATE_VARIANTS: Record<TaskStateName, BadgeProps['variant']> = {
-  needs_you: 'default',
-  presumed_dead: 'destructive',
-  stopped_itself: 'secondary',
-  needs_a_look: 'outline',
-  running: 'label',
-  ready_to_merge: 'outline',
-  merged: 'secondary',
-  closed: 'secondary'
+const TASK_WORD = 'Task'
+
+/** The recorded title, or the word "Task" for a run that recorded none. */
+function titleOf(task: TaskView): string {
+  return task.title ?? TASK_WORD
 }
 
-const COLUMNS = ['Repository', 'Task', 'State', 'Now', 'Who', 'Pull request', 'Last sign'] as const
+/** Whether a merged or closed row has outlived its hour, against the page's clock. Only the change's own time counts. */
+function hasLeft(task: TaskView, now: number): boolean {
+  return (
+    (task.prState === 'merged' || task.prState === 'closed') &&
+    task.prStateSince !== null &&
+    now - task.prStateSince >= CHANGE_STAYS_MS
+  )
+}
 
 /** The upstream says its credential was refused or missing. The protocol carries the source's own words, not a code. */
 const CREDENTIAL_WORDS = /credential|unauthori[sz]ed|forbidden|\b40[13]\b/i
@@ -155,10 +174,12 @@ export function ageText(now: number, lastSign: number): string {
 type Row = { repository: RepositoryState; task: TaskView }
 
 /** The server's order: by state rank, then by task number; repositories keep their launch order within that. */
-function orderedRows(state: MissionControlState): Row[] {
+function orderedRows(state: MissionControlState, now: number): Row[] {
   const rows: Row[] = []
   for (const repository of Object.values(state.repositories)) {
-    for (const task of Object.values(repository.tasks)) rows.push({ repository, task })
+    for (const task of Object.values(repository.tasks)) {
+      if (!hasLeft(task, now)) rows.push({ repository, task })
+    }
   }
   const rank = (name: TaskStateName) => TASK_STATE_NAMES.indexOf(name)
   return rows.sort(
@@ -280,6 +301,36 @@ const DOT_CLASSES: Record<Pulse['tone'], string> = {
   idle: 'bg-muted-foreground'
 }
 
+/** Three round columns fit; the rest scroll sideways. */
+const ROUND_COLUMN_CLASS = 'flex w-28 shrink-0 items-center justify-center gap-1'
+const ROUNDS_SCROLL_CLASS = 'flex w-[21rem] overflow-x-auto [scrollbar-width:none]'
+
+function roundNumbers(last: number): number[] {
+  return Array.from({ length: last }, (_, i) => i + 1)
+}
+
+/** Amber when the server says the task has been quiet too long, red when it presumes the loop dead; never counted here. */
+function lastSignTone(task: TaskView): 'amber' | 'red' | 'none' {
+  if (task.state === 'presumed_dead') return 'red'
+  return task.amber ? 'amber' : 'none'
+}
+
+function lastSignClass(task: TaskView): string {
+  const tone = lastSignTone(task)
+  return tone === 'red' ? 'text-destructive' : tone === 'amber' ? 'text-warning' : ''
+}
+
+/** One round's seats as hexagons, each in the state the record reading gave it. A round the task never reached is empty. */
+function RoundColumn({ round, animated }: { round: RoundView | undefined; animated: boolean }) {
+  return (
+    <div className={ROUND_COLUMN_CLASS} data-round-cell={round?.n}>
+      {round?.seats.map((s) => (
+        <ActivityGlyph key={s.seat} mark={seatMark(s.seat)} state={s.state} seat={s.seat} animated={animated} />
+      ))}
+    </div>
+  )
+}
+
 export type LiveListProps = {
   state: MissionControlState
   /** The page's local clock, for ages. */
@@ -291,8 +342,11 @@ export type LiveListProps = {
 export function LiveList({ state, now, onRetry }: LiveListProps) {
   const status = boardStatus(state)
   const repos = Object.values(state.repositories)
-  const rows = orderedRows(state)
+  const rows = orderedRows(state, now)
   const names = repos.map(repositoryName)
+  const lastRound = Math.max(0, ...rows.flatMap(({ task }) => task.rounds.map((r) => r.n)))
+  const titleWidth = Math.min(TITLE_MAX_CH, Math.max(TASK_WORD.length, ...rows.map(({ task }) => titleOf(task).length)))
+  const listRef = useRef<HTMLDivElement>(null)
   const counts = stateCounts(rows)
   const chips = waitingChips(state)
   const pulse = pulseOf(state, status)
@@ -305,6 +359,23 @@ export function LiveList({ state, now, onRetry }: LiveListProps) {
     const row = document.querySelector(`[data-task-row][data-repository="${repository}"][data-task="${task}"]`)
     if (row && 'scrollIntoView' in row) (row as HTMLElement).scrollIntoView({ block: 'nearest' })
   }, [focused])
+
+  // The newest round comes into view when a round is added; the identity columns stay where they are.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new round is the trigger, not a value read inside
+  useEffect(() => {
+    for (const el of listRef.current?.querySelectorAll<HTMLElement>('[data-rounds-scroll]') ?? []) {
+      el.scrollLeft = el.scrollWidth
+    }
+  }, [lastRound])
+
+  // Every row's rounds scroll as one, so the R1, R2 headers stay over their columns.
+  const syncRounds = (event: UIEvent<HTMLDivElement>) => {
+    const source = event.target as HTMLElement
+    if (!source.hasAttribute('data-rounds-scroll')) return
+    for (const el of listRef.current?.querySelectorAll<HTMLElement>('[data-rounds-scroll]') ?? []) {
+      if (el !== source && el.scrollLeft !== source.scrollLeft) el.scrollLeft = source.scrollLeft
+    }
+  }
 
   return (
     <section
@@ -430,79 +501,95 @@ export function LiveList({ state, now, onRetry }: LiveListProps) {
         })}
       </Card>
       <Card variant='flat' data-board-part='list'>
-        <Table aria-label='Tasks'>
-          <TableHeader>
-            <TableRow>
-              {COLUMNS.map((column) => (
-                <TableHead key={column}>{column}</TableHead>
-              ))}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rows.length === 0 ? (
+        <div ref={listRef} onScrollCapture={syncRounds}>
+          <Table aria-label='Tasks'>
+            <TableHeader>
               <TableRow>
-                <TableCell colSpan={COLUMNS.length}>
-                  <Text size='sm' tone='muted' data-board-empty={status.kind}>
-                    {emptyText(status)}
-                  </Text>
-                </TableCell>
+                {COLUMNS.map((column) =>
+                  column === 'Rounds' ? (
+                    <TableHead key={column}>
+                      <div className={ROUNDS_SCROLL_CLASS} data-rounds-scroll='' data-rounds-head=''>
+                        {roundNumbers(lastRound).map((n) => (
+                          <span key={n} className={ROUND_COLUMN_CLASS} data-round-head={n}>
+                            R{n}
+                          </span>
+                        ))}
+                        {lastRound === 0 ? <span className='text-xs'>Rounds</span> : null}
+                      </div>
+                    </TableHead>
+                  ) : (
+                    <TableHead key={column}>
+                      {column === 'State' ? <span className='sr-only'>State</span> : column}
+                    </TableHead>
+                  )
+                )}
               </TableRow>
-            ) : (
-              rows.map(({ repository, task }) => (
-                <TableRow
-                  key={`${repository.id}:${task.task}`}
-                  data-task-row=''
-                  data-repository={repository.id}
-                  data-task={task.task}
-                  data-state={task.state}
-                  data-focused={focused === `${repository.id}:${task.task}` ? '' : undefined}
-                >
-                  <TableCell>
-                    <Text as='span' size='sm' family='mono'>
-                      {repositoryName(repository)}
-                    </Text>
-                  </TableCell>
-                  <TableCell>
-                    <Text as='span' size='sm' data-cell='task'>
-                      #{task.task} {task.title ?? 'Title not recorded'}
-                    </Text>
-                  </TableCell>
-                  <TableCell>
-                    <Badge size='xs' variant={STATE_VARIANTS[task.state]} data-cell='state'>
-                      {STATE_LABELS[task.state]}
-                    </Badge>
-                    {task.amber ? (
-                      <Text as='span' size='xs' tone='muted' data-cell='quiet'>
-                        {' '}
-                        quiet
-                      </Text>
-                    ) : null}
-                  </TableCell>
-                  <TableCell>
-                    <Text as='span' size='sm' data-cell='now'>
-                      {task.nowLine || 'unknown'}
-                    </Text>
-                  </TableCell>
-                  <TableCell>
-                    <Text as='span' size='sm' family='mono' data-cell='who'>
-                      {task.whoActs || 'unknown'} / {task.model ?? 'model unknown'}
-                    </Text>
-                  </TableCell>
-                  <TableCell>
-                    <Text as='span' size='sm' family='mono' data-cell='pr'>
-                      {task.pr === null ? 'unknown' : `#${task.pr}`}
-                    </Text>
-                  </TableCell>
-                  <TableCell>
-                    <Text as='span' size='sm' tone='muted' data-cell='last-sign'>
-                      {ageText(now, task.lastSign)}
+            </TableHeader>
+            <TableBody>
+              {rows.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={COLUMNS.length}>
+                    <Text size='sm' tone='muted' data-board-empty={status.kind}>
+                      {emptyText(status)}
                     </Text>
                   </TableCell>
                 </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
+              ) : (
+                rows.map(({ repository, task }) => (
+                  <TableRow
+                    key={`${repository.id}:${task.task}`}
+                    data-task-row=''
+                    data-repository={repository.id}
+                    data-task={task.task}
+                    data-state={task.state}
+                    data-focused={focused === `${repository.id}:${task.task}` ? '' : undefined}
+                  >
+                    <TableCell data-cell='state'>
+                      <TaskStateIcon state={task.state} animated={!motionPaused} />
+                    </TableCell>
+                    <TableCell data-cell='task'>
+                      <div className='flex flex-col gap-0.5' style={{ width: `${titleWidth}ch` }}>
+                        <Text as='span' size='sm' className='truncate' title={titleOf(task)} data-cell='title'>
+                          {titleOf(task)}
+                        </Text>
+                        <Text as='span' size='xs' tone='muted' family='mono' className='truncate' data-cell='label'>
+                          {repositoryName(repository)} #{task.task} · {task.model ?? 'model unknown'}
+                        </Text>
+                      </div>
+                    </TableCell>
+                    <TableCell data-cell='rounds'>
+                      <div className={ROUNDS_SCROLL_CLASS} data-rounds-scroll=''>
+                        {roundNumbers(lastRound).map((n) => (
+                          <RoundColumn key={n} round={task.rounds.find((r) => r.n === n)} animated={!motionPaused} />
+                        ))}
+                      </div>
+                    </TableCell>
+                    <TableCell data-cell='pr' data-pr={task.pr ?? undefined}>
+                      <PullRequestIcon state={task.prState} />
+                    </TableCell>
+                    <TableCell>
+                      <Text as='span' size='sm' data-cell='now'>
+                        {task.nowLine || 'unknown'}
+                      </Text>
+                    </TableCell>
+                    <TableCell>
+                      <Text
+                        as='span'
+                        size='sm'
+                        tone='muted'
+                        className={lastSignClass(task)}
+                        data-cell='last-sign'
+                        data-last-sign-tone={lastSignTone(task)}
+                      >
+                        {ageText(now, task.lastSign)}
+                      </Text>
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </div>
       </Card>
     </section>
   )

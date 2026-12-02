@@ -169,6 +169,7 @@ function settle(task: TaskPicture, now: number | null): TaskPicture {
     ...standing,
     ...whoAndCommand(task, standing.state),
     prState: prStateOf(task),
+    prStateSince: task.signals.change?.at ?? null,
     attentionSince: attentionOf(task, standing.state),
     nowLine: nowLineOf(task, standing)
   }
@@ -206,6 +207,7 @@ function newTask(task: number, at: number): TaskPicture {
     rounds: [],
     pr: null,
     prState: null,
+    prStateSince: null,
     nowLine: 'Running.',
     lastSign: at,
     whoActs: LOOP,
