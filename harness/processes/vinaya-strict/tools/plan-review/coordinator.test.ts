@@ -548,6 +548,71 @@ describe('the round limit', () => {
     if (!outcome.ok) expect(outcome.reason).toBe('limit')
   })
 
+  describe('one decision allows exactly one round after the rounds spent', () => {
+    const still = { tasks: [], confirmations: [{ finding: 'r1-f1', status: 'open' as const }] }
+    const allow = (h: ReturnType<typeof harness>, fingerprint: string) =>
+      decidePlanReview(h.deps(), { tranche: 'demo-v1', fingerprint, choice: 'allow_one_more' })
+
+    async function spendFour(h: ReturnType<typeof harness>) {
+      await spendTwo(h)
+      const fingerprint = draftFingerprint(makeDraft())
+      for (let i = 0; i < 2; i++) {
+        allow(h, fingerprint)
+        h.answer(still)
+        await h.start()
+      }
+      expect(statusOf(h).roundsSpent).toBe(4)
+      expect(statusOf(h).limitReached).toBe(true)
+    }
+
+    test('4 spent with a limit of 2 allows 5 after one decision, and the next round runs', async () => {
+      writePlanDraft(runtimeDir, makeDraft())
+      const h = harness()
+      await spendFour(h)
+      allow(h, draftFingerprint(makeDraft()))
+      expect(statusOf(h).roundsAllowed).toBe(5)
+      h.answer(still)
+      expect((await h.start()).ok).toBe(true)
+      expect(statusOf(h).limitReached).toBe(true)
+    })
+
+    test('an edited fingerprint at 4 spent reports the limit reached and allows 5 after one decision', async () => {
+      writePlanDraft(runtimeDir, makeDraft())
+      const h = harness()
+      await spendFour(h)
+      writePlanDraft(runtimeDir, makeDraft({ task1: rationale('`Depends-on: —` `Conflicts-with: —` revised') }))
+      const edited = statusOf(h)
+      expect(edited.roundsSpent).toBe(4)
+      expect(edited.roundsAllowed).toBe(2)
+      expect(edited.limitReached).toBe(true)
+      expect(allow(h, edited.fingerprint).ok).toBe(true)
+      expect(statusOf(h).roundsAllowed).toBe(5)
+      expect(statusOf(h).limitReached).toBe(false)
+    })
+
+    test('a second decision at the same rounds spent is refused and does not stack', async () => {
+      writePlanDraft(runtimeDir, makeDraft())
+      const h = harness()
+      await spendTwo(h)
+      const fingerprint = draftFingerprint(makeDraft())
+      expect(allow(h, fingerprint).ok).toBe(true)
+      expect(allow(h, fingerprint).ok).toBe(false)
+      expect(statusOf(h).roundsAllowed).toBe(3)
+    })
+
+    test('a decision for an earlier fingerprint allows nothing for the current one', async () => {
+      writePlanDraft(runtimeDir, makeDraft())
+      const h = harness()
+      await spendFour(h)
+      const earlier = draftFingerprint(makeDraft())
+      allow(h, earlier)
+      writePlanDraft(runtimeDir, makeDraft({ task1: rationale('`Depends-on: —` `Conflicts-with: —` revised') }))
+      const status = statusOf(h)
+      expect(status.roundsAllowed).toBe(2)
+      expect(status.limitReached).toBe(true)
+    })
+  })
+
   test('stopping the plan refuses every round for that fingerprint', async () => {
     writePlanDraft(runtimeDir, makeDraft())
     const h = harness()
