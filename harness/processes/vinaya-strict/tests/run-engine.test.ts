@@ -1163,6 +1163,46 @@ describe('agent-step failures and the live task context', () => {
     expect(reads).toEqual([1564, 9, 11])
   })
 
+  test('the loop state carries the task facts from the one Issue read at loop start', async () => {
+    const reads: number[] = []
+    const lookups = {
+      policy: () => ({ maxRounds: 4, maxTaskMinutes: 90 }) as never,
+      fetchLabels: () => [],
+      fetchTitle: () => 'unused',
+      fetchStart: (n: number) => {
+        reads.push(n)
+        if (n === 11) throw new Error('gh issue view: could not reach the forge')
+        return {
+          title: 'A task',
+          url: `https://github.com/acme/repo/issues/${n}`,
+          labels: n === 9 ? [{ name: 'vinaya/tranche:studio-v1' }] : [],
+          milestone: n === 9 ? { title: 'Studio' } : null,
+          body: n === 9 ? '## Documentation\n\n- `docs/a.md` — governs: x\n- `docs/b.md` — governs: y\n' : ''
+        }
+      },
+      forge: testForge()
+    }
+    const input = (task: number) =>
+      liveTaskInput({ task, agent: 'claude', dryRun: false }, '/repo', '/runtime', 'l', lookups)
+    expect((await input(9)).loopState.config.taskStart).toEqual({
+      tracker: 'github',
+      url: 'https://github.com/acme/repo/issues/9',
+      group: 'studio-v1',
+      milestone: 'Studio',
+      sources: ['docs/a.md', 'docs/b.md']
+    })
+    // An Issue with no tranche label, no milestone and no Documentation lines records none of those.
+    expect((await input(10)).loopState.config.taskStart).toEqual({
+      tracker: 'github',
+      url: 'https://github.com/acme/repo/issues/10'
+    })
+    // A failed read records none of them, and the loop still starts.
+    const failed = await input(11)
+    expect(failed.branch).toBe('task/issue-11')
+    expect('taskStart' in failed.loopState.config).toBe(false)
+    expect(reads).toEqual([9, 10, 11])
+  })
+
   test('a fresh run that names no flow hands its reviewers the pull request body the Developer staged', async () => {
     // A fake task: a fresh run of task 9001 started with no --flow, no pull request open yet, and a body the
     // Developer staged. The process's default flow is v2, so the reviewers must read that staged body.

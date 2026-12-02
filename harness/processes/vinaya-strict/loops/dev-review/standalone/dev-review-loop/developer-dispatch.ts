@@ -65,6 +65,8 @@ import {
 import { hookRoutingRepairLine, repairLocalGateControl } from '@harness/kernel/gates/local-gate-control.js'
 import { appendDriverLine, loopLogPathFor } from '@harness/kernel/log/client/loop-log.js'
 import { ensureRunDir, runPath } from '@harness/kernel/run-paths.js'
+import { documentationSourcePath, parseIssueDocumentation } from '@harness/kernel/issue-documentation.js'
+import type { TaskStartFacts } from '@harness/workflow/tools/dev-review-policy/types'
 import { sh } from './gate-reading.js'
 import { decideStop } from './stop-decision.js'
 import {
@@ -460,6 +462,58 @@ export type IssueTitleRead = (issueNumber: number, options?: { once?: boolean })
 export function fetchIssueTitle(issueNumber: number, options: { once?: boolean } = {}): string {
   const out = sh('gh', ['issue', 'view', String(issueNumber), '--json', 'title'], options.once ? { attempts: 1 } : {})
   return (JSON.parse(out) as { title: string }).title
+}
+
+/** The one Issue read a fresh loop start makes: its title, address, labels, milestone and body. */
+export type IssueStartRead = (issueNumber: number) => {
+  title?: string | null
+  url?: string | null
+  labels?: { name: string }[] | null
+  milestone?: { title?: string | null } | null
+  body?: string | null
+}
+
+/** One attempt, no retry backoff: a failed read only means the run records none of these. */
+export function fetchIssueStart(issueNumber: number): ReturnType<IssueStartRead> {
+  const out = sh('gh', ['issue', 'view', String(issueNumber), '--json', 'title,url,labels,milestone,body'], {
+    attempts: 1
+  })
+  return JSON.parse(out) as ReturnType<IssueStartRead>
+}
+
+const TRANCHE_LABEL_PREFIX = 'vinaya/tranche:'
+
+/**
+ * What the run records about its task as it was when the run started, from one Issue read: the title, the tracker
+ * `github`, the Issue's address, its tranche slug, its milestone's title and the paths its `## Documentation`
+ * section lists. A read that fails, or a field it lacks, leaves that field out; it never refuses the start.
+ */
+export function issueStartOrNone(
+  issueNumber: number,
+  read: IssueStartRead = fetchIssueStart
+): { title?: string } & TaskStartFacts {
+  try {
+    const issue = read(issueNumber)
+    const out: { title?: string } & TaskStartFacts = {}
+    if (typeof issue.title === 'string' && issue.title.length > 0) out.title = issue.title
+    out.tracker = 'github'
+    if (typeof issue.url === 'string' && issue.url.length > 0) out.url = issue.url
+    const tranche = (issue.labels ?? []).find((l) => l.name.startsWith(TRANCHE_LABEL_PREFIX))
+    const slug = tranche?.name.slice(TRANCHE_LABEL_PREFIX.length)
+    if (slug) out.group = slug
+    const milestone = issue.milestone?.title
+    if (typeof milestone === 'string' && milestone.length > 0) out.milestone = milestone
+    if (typeof issue.body === 'string') {
+      const documentation = parseIssueDocumentation(issue.body)
+      if (documentation.ok && documentation.value.kind === 'sources') {
+        const sources = documentation.value.sources.map((s) => documentationSourcePath(s.source))
+        if (sources.length > 0) out.sources = sources
+      }
+    }
+    return out
+  } catch {
+    return {}
+  }
 }
 
 export function fetchIssueLabels(issueNumber: number): string[] {

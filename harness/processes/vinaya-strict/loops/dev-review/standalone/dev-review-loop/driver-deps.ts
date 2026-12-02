@@ -20,7 +20,7 @@ import type { fetchSourceRevision } from './developer-dispatch.js'
 
 import type { checkTaskDispatchReadiness } from './developer-dispatch.js'
 import type { findOpenPrForBranch } from './developer-dispatch.js'
-import type { fetchIssueTitle } from './developer-dispatch.js'
+import type { fetchIssueTitle, IssueStartRead } from './developer-dispatch.js'
 import type { createTaskWorktree } from './developer-dispatch.js'
 
 import type { AgentVendor } from '../../dispatch/dispatch.js'
@@ -116,6 +116,12 @@ export type LoopDeps = {
   findOpenPrForBranch: typeof findOpenPrForBranch
   /** O3: the task Issue's own title — used verbatim as the pull request's title when the publication step opens it. */
   fetchIssueTitle: typeof fetchIssueTitle
+  /**
+   * The one Issue read a fresh start makes for the run's task facts (tracker, address, tranche, milestone, source
+   * documents) and, with it, the title. Optional with no default in a test harness: absent, a start reads the title
+   * alone, as it always did.
+   */
+  fetchIssueStart?: IssueStartRead
   /**
    * O1: creates this task's own worktree (`.worktrees/<branch>`, cut from
    * `origin/main`'s tip; an existing one is reused, and moved to the default

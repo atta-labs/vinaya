@@ -40,7 +40,7 @@ import { fetchSourceRevision } from './developer-dispatch.js'
 import { developerBranchFor } from './developer-dispatch.js'
 import { checkTaskDispatchReadiness } from './developer-dispatch.js'
 import { findOpenPrForBranch } from './developer-dispatch.js'
-import { fetchIssueTitle } from './developer-dispatch.js'
+import { fetchIssueStart, fetchIssueTitle } from './developer-dispatch.js'
 import { createTaskWorktree } from './developer-dispatch.js'
 import { createTaskWorktreeFromRemote } from './developer-dispatch.js'
 import { readResumeRecord as realReadResumeRecord } from '../../dispatch/dispatch.js'
@@ -360,6 +360,7 @@ export function defaultDeps(): LoopDeps {
         : checkTaskDispatchReadiness,
     findOpenPrForBranch,
     fetchIssueTitle,
+    fetchIssueStart,
     createTaskWorktree,
     createTaskWorktreeFromRemote,
     readResumeRecord: (task, agent, repo) => realReadResumeRecord('developer', agent, repo, task),

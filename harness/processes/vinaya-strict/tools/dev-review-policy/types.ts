@@ -368,12 +368,38 @@ export type RoundRecord = {
 
 export type Journal = { rounds: RoundRecord[] }
 
+/**
+ * The task as its tracker named it when the run started: the tracker's name, the task's address, its group, its
+ * milestone and the document paths it was planned from. Each is absent when the start read gave none.
+ */
+export type TaskStartFacts = {
+  tracker?: string
+  url?: string
+  group?: string
+  milestone?: string
+  sources?: string[]
+}
+
+/** The start facts a loop config carries, with nothing absent or empty, ready to spread into `loop_started`. */
+export function taskStartFields(config: { taskStart?: TaskStartFacts | undefined }): TaskStartFacts {
+  const start = config.taskStart ?? {}
+  const out: TaskStartFacts = {}
+  for (const key of ['tracker', 'url', 'group', 'milestone'] as const) {
+    const value = start[key]
+    if (typeof value === 'string' && value.length > 0) out[key] = value
+  }
+  if (Array.isArray(start.sources) && start.sources.length > 0) out.sources = [...start.sources]
+  return out
+}
+
 export type LoopConfig = {
   /** Set once by the driver at loop start (`startLoop`, spec §16) — never generated here; this module has no random source. */
   loopId: string
   task: number
   /** The task Issue's title, taken by the driver from the Issue read it already makes at loop start — absent when that read gave none. Recorded in `loop_started`, and kept in the recorded loop state so a restarted loop names it again. */
   title?: string
+  /** The task's tracker facts, taken from the same one Issue read at loop start and kept in the recorded loop state, so a restarted loop carries the values of the run's start and never reads them again. */
+  taskStart?: TaskStartFacts
   reviewers: string[]
   models: Record<string, string>
   /** The round cap — resolved by the driver from `ReviewPolicy.maxRounds` (repository config), never read here: this module has no config read of its own. */

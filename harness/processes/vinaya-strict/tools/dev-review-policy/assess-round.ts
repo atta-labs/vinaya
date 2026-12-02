@@ -84,6 +84,7 @@ import {
   type RoundRecord,
   type RoundStats,
   type TaskClock,
+  taskStartFields,
   type VerdictObservation
 } from './types'
 
@@ -101,6 +102,7 @@ export function loopStartedEvent(state: LoopState): DevReviewLoopEventInput {
     event: 'loop_started',
     task: state.config.task,
     ...(state.config.title === undefined ? {} : { title: state.config.title }),
+    ...taskStartFields(state.config),
     policy: {
       // Repository policy, resolved once by the driver into
       // `LoopConfig.maxRounds` — never a hardcoded constant here.

@@ -116,6 +116,9 @@ import {
 import { postMarkedComment } from '../tools/task-contract/forge/forge-write'
 import {
   developerBranchAndTitleFor,
+  fetchIssueStart,
+  type IssueStartRead,
+  issueStartOrNone,
   developerBranchFor
 } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
 import { publishRound } from '../loops/dev-review/standalone/dev-review-loop/publication'
@@ -3208,6 +3211,8 @@ export async function liveTaskInput(
   lookups: {
     fetchTitle?: (n: number) => string
     fetchLabels?: (n: number) => string[]
+    /** Replaces the one Issue read that gives the run its task facts. */
+    fetchStart?: IssueStartRead
     policy?: typeof reviewPolicyForLoop
     /** Replaces every forge read and write, for a run that must not reach the forge; absent means the live forge. */
     forge?: EngineForge
@@ -3242,8 +3247,20 @@ export async function liveTaskInput(
   const parentBranch = parentBranchOncePerRun(forge.resolveParentBranch)
   // Tranche tasks live on `task/<tranche>/<n>`, backlog tasks on `task/issue-<n>`.
   // The same Issue read hands back the task's title, which `loop_started` records; absent when no title was read.
-  const { branch, title: taskTitle } = developerBranchAndTitleFor(args.task, lookups.fetchTitle, lookups.fetchLabels)
-  const titled = taskTitle ? { title: taskTitle } : {}
+  // The same read gives the task's tracker facts, which `loop_started` records as they were at the run's start.
+  // A caller that replaces the title read replaces this one too, unless it supplies its own.
+  const startRead = lookups.fetchStart ?? (lookups.fetchTitle === undefined ? fetchIssueStart : undefined)
+  const { title: startTitle, ...taskStart } = startRead === undefined ? {} : issueStartOrNone(args.task, startRead)
+  const { branch, title: derivedTitle } = developerBranchAndTitleFor(
+    args.task,
+    lookups.fetchTitle ?? (startTitle === undefined ? undefined : () => startTitle),
+    lookups.fetchLabels
+  )
+  const taskTitle = derivedTitle ?? startTitle
+  const titled = {
+    ...(taskTitle ? { title: taskTitle } : {}),
+    ...(Object.keys(taskStart).length === 0 ? {} : { taskStart })
+  }
   const worktreePath = join(repoRoot, '.worktrees', branch)
   const repairPath = join(taskControlDir(runtimeDir, args.task), 'plan-repairs.json')
   const readRepairs = (): ToolPlanRepair[] => {

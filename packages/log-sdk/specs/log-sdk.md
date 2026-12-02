@@ -27,10 +27,12 @@ The GenAI conventions version the SDK stamps on its records is:
 
 `connect(options)` returns the handle. Every other function is a method of the handle, named `log.<subject>.<method>`. The table is the whole surface: each function has a row, and each row a function.
 
+The work block of `log.run.started` names the task the run is for: `ref`, `title`, `change` and `commit`, and five optional fields: `tracker` (the tracker's name, such as `github`), `url` (the task's address in its tracker), `group` (the batch the task belongs to), `milestone` (the larger goal it serves) and `sources` (the document paths the task was planned from). Each is written on every record of the run once the start names it, and is absent when no start names it; a run carried on in a later process keeps the ones its own start recorded. The work fields record the task as it was when the run started; no reader treats them as the task's current state.
+
 | Function | OpenTelemetry | Records |
 | -- | -- | -- |
 | `connect` | — | Opens the Log: destination, credential, declared events |
-| `log.run.started` | span `invoke_workflow {process}` starts (the trace's root) | Work reference and title, process and its version, round limit, seats, model per seat |
+| `log.run.started` | span `invoke_workflow {process}` starts (the trace's root) | Work reference, title, tracker, address, group, milestone and source documents, process and its version, round limit, seats, model per seat |
 | `log.run.ended` | that span ends | Rounds, total time, time to green, files changed, ready or stopped |
 | `log.run.alive` | event `vinaya.run.alive` | Sent automatically when an open run has written nothing for two minutes: round, phase |
 | `log.run.stageChanged` | event `vinaya.run.stage_changed` | Develop, local checks, review, ready push, focused checks, change opened, waiting on CI, waiting for merge, paused for a person |

@@ -116,9 +116,24 @@ export function carryOn(core: WriterCore, options: StartRun): SpanParent | undef
   const start = latestOpenStart(records, E.runStarted, core.traceId, (r) => r.spanId === spanId)
   if (start === undefined) return undefined
   const ref = { traceId: start.traceId, spanId: start.spanId }
-  for (const key of ['ref', 'title', 'change', 'commit'] as const) {
+  for (const key of ['ref', 'title', 'change', 'commit', 'tracker', 'url', 'group', 'milestone'] as const) {
     const value = options.work?.[key]
     if (value !== undefined) core.work[key] = value
+  }
+  if (options.work?.sources !== undefined) core.work.sources = options.work.sources
+  // A later process that names none of the start fields keeps the ones the run's own start recorded.
+  for (const [key, name] of [
+    ['tracker', A.workTracker],
+    ['url', A.workUrl],
+    ['group', A.workGroup],
+    ['milestone', A.workMilestone]
+  ] as const) {
+    const recorded = start.attributes[name]
+    if (core.work[key] === undefined && typeof recorded === 'string') core.work[key] = recorded
+  }
+  const recordedSources = start.attributes[A.workSources]
+  if (core.work.sources === undefined && Array.isArray(recordedSources)) {
+    core.work.sources = recordedSources.filter((s): s is string => typeof s === 'string')
   }
   for (const key of ['brief', 'objectives', 'ruling', 'policy'] as const) {
     const value = options.inputs?.[key]

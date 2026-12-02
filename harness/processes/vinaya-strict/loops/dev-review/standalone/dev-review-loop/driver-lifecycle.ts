@@ -181,12 +181,22 @@ export function writeRunLifecycleEvent(
       if (startedHandles.has(log)) break
       startedHandles.add(log)
       const title = textOf(e.title)
+      const work: Record<string, string | string[]> = {}
+      if (title !== undefined) work.title = title
+      for (const key of ['tracker', 'url', 'group', 'milestone'] as const) {
+        const value = textOf(e[key])
+        if (value !== undefined) work[key] = value
+      }
+      if (Array.isArray(e.sources)) {
+        const sources = e.sources.filter((s): s is string => typeof s === 'string')
+        if (sources.length > 0) work.sources = sources
+      }
       const name = process.env.VINAYA_PROCESS_ID
       const version = process.env.VINAYA_PROCESS_VERSION
       log.run.started({
         process: name || 'vinaya-strict',
         ...(version ? { processVersion: version } : {}),
-        ...(title === undefined ? {} : { work: { title } }),
+        ...(Object.keys(work).length === 0 ? {} : { work }),
         ...(policy.max_rounds === undefined ? {} : { roundLimit: policy.max_rounds }),
         seats
       })

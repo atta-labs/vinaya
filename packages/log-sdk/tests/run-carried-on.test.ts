@@ -201,3 +201,22 @@ test('a handle that carries on stops its alive at shutdown', async () => {
   timers.advance(300_000)
   expect(later.logs.getFinishedLogRecords().filter((e) => e.eventName === E.alive)).toEqual([])
 })
+
+test('a later process keeps the five start work fields', () => {
+  const { first, later } = twoProcesses('carried-work-fields')
+  const work = {
+    ref: '9',
+    tracker: 'github',
+    url: 'https://github.com/acme/repo/issues/9',
+    group: 'batch-a',
+    milestone: 'Goal',
+    sources: ['docs/a.md']
+  }
+  first.handle.run.started({ process: 'acme', work, startTime: T0 })
+  later.handle.run.started({ process: 'acme', work })
+  later.handle.run.alive()
+  const alive = later.logs.getFinishedLogRecords().at(-1)
+  for (const [k, v] of Object.entries(work)) {
+    expect(alive?.attributes['vinaya.work.' + k]).toEqual(v)
+  }
+})

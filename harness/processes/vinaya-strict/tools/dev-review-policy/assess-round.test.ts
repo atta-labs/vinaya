@@ -1279,3 +1279,26 @@ describe('assessRound — the task time budget (O1, O2)', () => {
     expect(decisions[0]).toEqual(expect.objectContaining({ type: 'pause', reason: 'time_budget' }))
   })
 })
+
+describe('loop_started names the task as it was at the run start', () => {
+  const taskStart = {
+    tracker: 'github',
+    url: 'https://github.com/acme/repo/issues/1570',
+    group: 'studio-v1',
+    milestone: 'Studio',
+    sources: ['docs/a.md', 'docs/b.md']
+  }
+  const started = (config: LoopConfig) =>
+    assessRound(initialLoopState(config), fakeGate(1, true)).events.find(
+      (e) => (e as { event?: string }).event === 'loop_started'
+    ) as Record<string, unknown>
+
+  it('carries the start facts the loop configuration kept', () => {
+    expect(started({ ...CONFIG, taskStart })).toMatchObject(taskStart)
+  })
+
+  it('carries none when the start read gave none', () => {
+    const event = started(CONFIG)
+    for (const key of ['tracker', 'url', 'group', 'milestone', 'sources']) expect(key in event).toBe(false)
+  })
+})

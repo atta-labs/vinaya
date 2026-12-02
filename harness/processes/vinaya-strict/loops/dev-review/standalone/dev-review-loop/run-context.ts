@@ -1,3 +1,4 @@
+import type { TaskStartFacts } from '@harness/workflow/tools/dev-review-policy/types'
 import type { PauseState } from './pause-resume.js'
 import type { readDriverLock, recoverLoopState } from './pause-resume.js'
 import type { ReconstructedJournal } from '@harness/workflow/tools/dev-review-policy/journal-reconstruction'
@@ -100,6 +101,8 @@ export type LoopRunContext = {
   liveCheckedHead: string | null
   approvedBriefContent: string | null
   taskTitle: string | undefined
+  /** The task facts the one fresh-start Issue read gave; empty on a resume, whose Log run already holds them. */
+  taskStart: TaskStartFacts
   resumeFrom: PauseState | null
   agentSwitched: boolean
   resumeHeadAlreadyMoved: boolean
