@@ -69,6 +69,7 @@ export type ProgressRecord =
   | { v: 1; kind: 'check'; name: string; outcome: CheckProgressOutcome; ms: number }
   | { v: 1; kind: 'tests-start'; stream: string; total: number | null; label: string; at?: number; selected?: string[] }
   | { v: 1; kind: 'tests-end'; stream: string; at?: number; result?: 'passed' | 'failed' }
+  | { v: 1; kind: 'tests-group'; stream: string; executed: string[]; failed: string[] }
   | { v: 1; kind: 'commands-start'; count: number }
   | { v: 1; kind: 'command'; command: string; outcome: CommandProgressOutcome; ms: number }
 
@@ -308,6 +309,10 @@ export function parseProgressRecord(line: string): ProgressRecord | null {
           : null
       case 'tests-end':
         return typeof value.stream === 'string' ? (value as ProgressRecord) : null
+      case 'tests-group':
+        return typeof value.stream === 'string' && isStrings(value.executed) && isStrings(value.failed)
+          ? (value as ProgressRecord)
+          : null
       case 'commands-start':
         return typeof value.count === 'number' ? (value as ProgressRecord) : null
       case 'command':
@@ -630,7 +635,7 @@ const VITEST_FILE_LINE = /^\s*([✓×❯✗])\s+(?:\|[^|]*\|\s+)?(\S+\.(?:test|s
 /** One event of a test run's output: a file closed, or a runner group's report reconciled its files. */
 export type TestOutputEvent =
   | { kind: 'file'; file: FileProgress; group: string | null }
-  | { kind: 'group-end'; end: TestGroupEnd; scheduled?: readonly string[] }
+  | { kind: 'group-end'; end: TestGroupEnd }
 
 /**
  * Incremental parser of a test run's whole output. Without group lines it is the closed-block rule of
@@ -678,8 +683,7 @@ export class TestOutputParser {
     }
     if (marker?.kind === 'end') {
       for (const file of this.bun.closeOpen()) events.push(this.fileEvent(file))
-      const scheduled = this.group?.group === marker.end.group ? this.group.tests : undefined
-      events.push({ kind: 'group-end', end: marker.end, ...(scheduled ? { scheduled } : {}) })
+      events.push({ kind: 'group-end', end: marker.end })
       this.group = null
       this.bun.accept = () => null
       return
@@ -1010,14 +1014,14 @@ type StreamState = {
   ended: boolean
   lastSummaryAt: number
   push?: PushTally
+  pendingGroups?: Extract<ProgressRecord, { kind: 'tests-group' }>[]
 }
 
 type PushTally = {
   startedAt: number
   selection: Set<string>
-  observed: Map<string, boolean>
+  observed: Set<string>
   reportedFailures: Set<string>
-  failed: number
 }
 
 type TestCounts = { total: number; done: number; failed: number }
@@ -1095,7 +1099,7 @@ export class ProgressReader {
   }
 
   private counts(push: PushTally): TestCounts {
-    return { total: push.selection.size, done: push.observed.size, failed: push.failed }
+    return { total: push.selection.size, done: push.observed.size, failed: push.reportedFailures.size }
   }
 
   private stream(stream: string, total: number | null = null): StreamState {
@@ -1145,39 +1149,39 @@ export class ProgressReader {
   }
 
   /** The capture is test output. Only paths in the hook's selection can affect the Log tally. */
-  private observeFile(stream: string, push: PushTally, name: string, failed: boolean, reconciled = false): void {
+  private observeFile(stream: string, push: PushTally, name: string, failed: boolean): void {
     const file = name.replace(/^\.\//, '')
     if (!push.selection.has(file)) return
-    const previous = push.observed.get(file)
-    if (previous !== undefined && (!reconciled || previous === failed)) return
-    push.observed.set(file, failed)
-    push.failed += Number(failed) - Number(previous === true)
-    const common = { stream, ...this.counts(push) }
+    const previous = push.observed.has(file)
+    push.observed.add(file)
     if (failed && !push.reportedFailures.has(file)) {
       push.reportedFailures.add(file)
-      this.moment({ ...common, moment: 'file_failed', file })
+      this.moment({ stream, ...this.counts(push), moment: 'file_failed', file })
     }
-    if (previous === undefined) this.moment({ ...common, moment: 'progress' })
+    if (!previous) this.moment({ stream, ...this.counts(push), moment: 'progress' })
+  }
+
+  private observeGroup(push: PushTally, record: Extract<ProgressRecord, { kind: 'tests-group' }>): void {
+    const failed = new Set(record.failed)
+    const executed = new Set(record.executed)
+    for (const file of executed) this.observeFile(record.stream, push, file, failed.has(file))
+    // A runner can fail a selected file without producing a readable execution report.
+    for (const file of failed) {
+      if (executed.has(file) || !push.selection.has(file) || push.reportedFailures.has(file)) continue
+      push.reportedFailures.add(file)
+      this.moment({ stream: record.stream, moment: 'file_failed', file, ...this.counts(push) })
+    }
   }
 
   private outputEvent(stream: string, state: StreamState, event: TestOutputEvent): void {
     if (event.kind === 'group-end') {
       state.tally.reconcile(event.end.group, event.end.executed, event.end.failed)
-      if (state.push && event.scheduled) {
-        const failed = new Set(event.end.failed)
-        const scheduled = new Set(event.scheduled)
-        // Account for each selected file when a group reports a batch without individual file lines.
-        for (const file of event.end.executed) {
-          if (scheduled.has(file)) this.observeFile(stream, state.push, file, failed.has(file), true)
-        }
-      }
       return
     }
     const { file, group } = event
     const pushStream = state.push ? stream : undefined
     if (file.outcome === 'interrupted') this.emit(testFileLine(file, null), pushStream)
     else if (state.tally.add(file, group)) {
-      if (state.push) this.observeFile(stream, state.push, file.file, file.outcome === 'fail')
       this.emit(testFileLine(file, state.tally.position), pushStream)
     }
   }
@@ -1230,17 +1234,29 @@ export class ProgressReader {
           state.push = {
             startedAt: typeof record.at === 'number' && Number.isFinite(record.at) ? record.at : this.now(),
             selection: new Set(record.selected),
-            observed: new Map(),
-            reportedFailures: new Set(),
-            failed: 0
+            observed: new Set(),
+            reportedFailures: new Set()
           }
           this.moment({ stream: record.stream, moment: 'started', total: state.push.selection.size })
+          for (const group of state.pendingGroups ?? []) this.observeGroup(state.push, group)
+          delete state.pendingGroups
         }
         return
       }
       case 'tests-end':
         if (isProgressStreamName(record.stream)) this.endStream(record.stream, record)
         return
+      case 'tests-group': {
+        if (!this.observe || !isProgressStreamName(record.stream)) return
+        const state = this.stream(record.stream)
+        if (state.ended) return
+        if (state.push) this.observeGroup(state.push, record)
+        else {
+          state.pendingGroups ??= []
+          state.pendingGroups.push(record)
+        }
+        return
+      }
       case 'commands-start':
         this.emit(commandsStartLine(record.count))
         return

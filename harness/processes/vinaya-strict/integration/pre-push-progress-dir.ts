@@ -11,7 +11,7 @@
  * - `follow <capture> <stream> <total>` — the copier: appends what the hook's test-output capture gains to the
  *   progress copy `<stream>.out`, until the hook stops it or the hook is gone. The capture itself is only read.
  * - `finish <capture> <stream> <total> [exit status]` — drains the capture and records the command's outcome.
- * With `--selection` as their last argument, both commands read the hook's frozen selection on standard input.
+ * Native pushes pass `--selection <start epoch seconds> [end epoch seconds]` and the frozen selection on stdin.
  */
 import { readFileSync } from 'node:fs'
 import { isAbsolute, relative } from 'node:path'
@@ -50,19 +50,31 @@ async function follow(dir: string, capture: string, stream: string): Promise<voi
 }
 
 /** A copy's start record: the selection's file count, when the hook knows one. */
-function testsStart(stream: string, total: string | undefined, readSelection: boolean): ProgressRecord {
+function epochMs(seconds: string | undefined): number | undefined {
+  const value = Number(seconds)
+  return Number.isSafeInteger(value) && value > 0 ? value * 1_000 : undefined
+}
+
+function testsStart(
+  stream: string,
+  total: string | undefined,
+  readSelection: boolean,
+  started: string | undefined
+): ProgressRecord {
   const count = Number(total)
   const selected = (readSelection ? readFileSync(0, 'utf8') : '')
     .split('\n')
     .filter(Boolean)
     .map((path) => (isAbsolute(path) ? relative(process.cwd(), path) : path.replace(/^\.\//, '')))
+  const at = epochMs(started)
   return {
     v: 1,
     kind: 'tests-start',
     stream,
     total: Number.isInteger(count) && count > 0 ? count : null,
     label: 'selected tests',
-    ...(selected.length === count ? { selected } : {})
+    ...(readSelection && selected.length === count ? { selected } : {}),
+    ...(at === undefined ? {} : { at })
   }
 }
 
@@ -90,22 +102,24 @@ async function main(argv: string[]): Promise<void> {
       return
     }
     case 'follow': {
-      const [capture, stream, total, selection] = args
+      const [capture, stream, total, selection, started] = args
       if (!capture || !stream || !isProgressStreamName(stream)) return
-      appendProgressRecord(dir, `${stream}.ndjson`, testsStart(stream, total, selection === '--selection'))
+      appendProgressRecord(dir, `${stream}.ndjson`, testsStart(stream, total, selection === '--selection', started))
       await follow(dir, capture, stream)
       return
     }
     case 'finish': {
-      const [capture, stream, total, status, selection] = args
+      const [capture, stream, total, status, selection, started, ended] = args
       if (!capture || !stream || !isProgressStreamName(stream)) return
+      const at = epochMs(ended) ?? Date.now()
       // A copier stopped before it started wrote no start record: this one carries the total either way.
-      appendProgressRecord(dir, `${stream}.ndjson`, testsStart(stream, total, selection === '--selection'))
+      appendProgressRecord(dir, `${stream}.ndjson`, testsStart(stream, total, selection === '--selection', started))
       copyCaptureTail({ capture, dir, stream, deadline: Date.now() + FINAL_DRAIN_BOUND_MS })
       appendProgressRecord(dir, `${stream}.ndjson`, {
         v: 1,
         kind: 'tests-end',
         stream,
+        at,
         ...(status !== undefined && /^\d+$/.test(status) ? { result: Number(status) === 0 ? 'passed' : 'failed' } : {})
       })
       return

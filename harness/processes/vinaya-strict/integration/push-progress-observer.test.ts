@@ -92,7 +92,7 @@ const runDir = () => join(base, 'runtime', 'engine-runs', String(TASK))
 const logPath = () => join(base, 'runtime', 'tasks-execution', String(TASK), 'output', 'driver.log')
 const driverLog = () => (existsSync(logPath()) ? readFileSync(logPath(), 'utf8') : '')
 
-it.each([2, 9])(
+it.each([2, 9, 60])(
   'records bounded tenths and named failures for a live push with %i failing files',
   async (failures) => {
     const dir = join(runDir(), 'progress')
@@ -108,7 +108,7 @@ it.each([2, 9])(
       label: 'selected tests',
       selected
     })
-    const batch = failures === 9 ? 200 : 0
+    const batch = failures === 2 ? 0 : 200
     const output = Array.from(
       selected.slice(batch),
       (file, i) => `${file}:\n(${i + batch < failures ? 'fail' : 'pass'}) Result [1ms]\n`
@@ -126,6 +126,16 @@ it.each([2, 9])(
           ].join('\n')
         : ''
     appendProgressBytes(dir, `${stream}.out`, `${output}Ran ${total} tests across ${total} files.\n${report}`)
+    const groups = batch > 0 ? [selected.slice(0, batch), selected.slice(batch)] : selected.map((file) => [file])
+    for (const executed of groups) {
+      appendProgressRecord(dir, `${stream}.ndjson`, {
+        v: 1,
+        kind: 'tests-group',
+        stream,
+        executed,
+        failed: executed.filter((file) => selected.indexOf(file) < failures)
+      })
+    }
     const child = spawnBudgetedAsync(
       [
         process.execPath,
@@ -157,12 +167,12 @@ it.each([2, 9])(
       .split('\n')
       .map((line) => JSON.parse(line) as ChangePushProgress)
     const names = events.filter((e) => e.moment === 'file_failed').map((e) => e.file)
-    expect(events).toHaveLength(12 + failures)
+    expect(events).toHaveLength(12 + Math.min(failures, 9))
     expect(events[0]).toMatchObject({ moment: 'started', total })
     expect(events.filter((e) => e.moment === 'progress').map((e) => e.done)).toEqual(
       Array.from({ length: 10 }, (_, i) => Math.ceil((total * (i + 1)) / 10))
     )
-    expect(names).toEqual(selected.slice(0, failures))
+    expect(names).toEqual(selected.slice(0, Math.min(failures, 9)))
     expect(events.at(-1)).toMatchObject({ moment: 'ended', done: total, failed: failures, result: 'failed' })
     expect(events.every((event) => event.pushId === events[0]?.pushId)).toBe(true)
     expect(driverLog().split('\n').filter(Boolean)).toHaveLength(total - batch)

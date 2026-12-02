@@ -1733,19 +1733,23 @@ if [ -f ${REPOSITORY_LOCAL_RUN} ]; then
   VINAYA_SELECTED_TESTS="$(bun ${REPOSITORY_LOCAL_RUN} select)" || exit 1
   VINAYA_TEST_LOG="$(mktemp "\${TMPDIR:-/tmp}/vinaya-tests.XXXXXX")" || exit 1
   VINAYA_PROGRESS_COPIER=""
+  VINAYA_PROGRESS_STREAM=""
   if [ -n "$VINAYA_PROGRESS" ] && [ -n "$VINAYA_SELECTED_TESTS" ]; then
     VINAYA_PROGRESS_TOTAL=$(printf '%s\\n' "$VINAYA_SELECTED_TESTS" | grep -c .)
-    ${progress} follow "$VINAYA_TEST_LOG" "tests-$$" "$VINAYA_PROGRESS_TOTAL" --selection >/dev/null 2>&1 <<VINAYA_PROGRESS_SELECTION &
+    VINAYA_PROGRESS_STREAM="tests-$$"
+    VINAYA_PROGRESS_STARTED=$(date +%s)
+    ${progress} follow "$VINAYA_TEST_LOG" "$VINAYA_PROGRESS_STREAM" "$VINAYA_PROGRESS_TOTAL" --selection "$VINAYA_PROGRESS_STARTED" >/dev/null 2>&1 <<VINAYA_PROGRESS_SELECTION &
 $VINAYA_SELECTED_TESTS
 VINAYA_PROGRESS_SELECTION
     VINAYA_PROGRESS_COPIER=$!
   fi
-  bun ${REPOSITORY_LOCAL_RUN} run --log "$VINAYA_TEST_LOG" > "$VINAYA_TEST_LOG" 2>&1
+  VINAYA_PUSH_PROGRESS_STREAM="$VINAYA_PROGRESS_STREAM" bun ${REPOSITORY_LOCAL_RUN} run --log "$VINAYA_TEST_LOG" > "$VINAYA_TEST_LOG" 2>&1
   VINAYA_TEST_STATUS=$?
   if [ -n "$VINAYA_PROGRESS_COPIER" ]; then
+    VINAYA_PROGRESS_ENDED=$(date +%s)
     kill "$VINAYA_PROGRESS_COPIER" 2>/dev/null
     wait "$VINAYA_PROGRESS_COPIER" 2>/dev/null
-    ${progress} finish "$VINAYA_TEST_LOG" "tests-$$" "$VINAYA_PROGRESS_TOTAL" "$VINAYA_TEST_STATUS" --selection >/dev/null 2>&1 <<VINAYA_PROGRESS_SELECTION || true
+    ${progress} finish "$VINAYA_TEST_LOG" "$VINAYA_PROGRESS_STREAM" "$VINAYA_PROGRESS_TOTAL" "$VINAYA_TEST_STATUS" --selection "$VINAYA_PROGRESS_STARTED" "$VINAYA_PROGRESS_ENDED" >/dev/null 2>&1 <<VINAYA_PROGRESS_SELECTION || true
 $VINAYA_SELECTED_TESTS
 VINAYA_PROGRESS_SELECTION
   fi
@@ -1820,9 +1824,7 @@ if [ -n "$VINAYA_SELECTED_TESTS" ]; then
   VINAYA_PROGRESS_COPIER=""
   if [ -n "$VINAYA_PROGRESS" ]; then
     VINAYA_PROGRESS_TOTAL=$(printf '%s\\n' "$VINAYA_SELECTED_TESTS" | grep -c .)
-    ${progress} follow "$VINAYA_TEST_LOG" "tests-$$" "$VINAYA_PROGRESS_TOTAL" --selection >/dev/null 2>&1 <<VINAYA_PROGRESS_SELECTION &
-$VINAYA_SELECTED_TESTS
-VINAYA_PROGRESS_SELECTION
+    ${progress} follow "$VINAYA_TEST_LOG" "tests-$$" "$VINAYA_PROGRESS_TOTAL" </dev/null >/dev/null 2>&1 &
     VINAYA_PROGRESS_COPIER=$!
   fi
   echo "$VINAYA_SELECTED_TESTS" | xargs ${libBinInvocation(selfHost, 'harness/kernel/gates/ring0-hooks/pre-push/pre-push-record-tests.ts', 'vinaya-record-tests')} run > "$VINAYA_TEST_LOG" 2>&1
@@ -1832,9 +1834,7 @@ VINAYA_PROGRESS_SELECTION
     # before anything reads, caches or removes the capture.
     kill "$VINAYA_PROGRESS_COPIER" 2>/dev/null
     wait "$VINAYA_PROGRESS_COPIER" 2>/dev/null
-    ${progress} finish "$VINAYA_TEST_LOG" "tests-$$" "$VINAYA_PROGRESS_TOTAL" "$VINAYA_TEST_STATUS" --selection >/dev/null 2>&1 <<VINAYA_PROGRESS_SELECTION || true
-$VINAYA_SELECTED_TESTS
-VINAYA_PROGRESS_SELECTION
+    ${progress} finish "$VINAYA_TEST_LOG" "tests-$$" "$VINAYA_PROGRESS_TOTAL" "$VINAYA_TEST_STATUS" </dev/null >/dev/null 2>&1 || true
   fi
   cat "$VINAYA_TEST_LOG"
   VINAYA_TEST_ELAPSED=$(( $(date +%s) - VINAYA_TEST_STARTED ))

@@ -112,7 +112,7 @@ test('a live push record arriving on the next poll suppresses its waiting driver
   ])
 })
 
-test('after driver fallback prints, a later Log discovery keeps that push on the driver log', () => {
+test('late Log discovery prints distinct push moments and suppresses only the duplicate failure', () => {
   const follow = view(false)
   const empty = { records: [], gaps: [] }
   const failure = '2026-11-19T10:00:02Z [push=live]  test progress: 1/2 a.test.ts ✗, 1.0 s'
@@ -127,14 +127,33 @@ test('after driver fallback prints, a later Log discovery keeps that push on the
     [A.changePushId]: 'another',
     [A.changePushMoment]: 'started'
   })
+  const start = record(E.changePushProgress, 1000, {
+    [A.changePushId]: 'live',
+    [A.changePushMoment]: 'started',
+    [A.changeTestsPicked]: 2
+  })
+  const progress = record(E.changePushProgress, 2000, {
+    [A.changePushId]: 'live',
+    [A.changePushMoment]: 'progress',
+    [A.changeTestsPicked]: 2,
+    [A.changeTestsDone]: 1,
+    [A.changeTestsFailed]: 1
+  })
+  const end = record(E.changePushProgress, 5000, {
+    [A.changePushId]: 'live',
+    [A.changePushMoment]: 'ended',
+    [A.result]: 'failed'
+  })
   const laterFile = '2026-11-19T10:00:04Z [push=live]  test progress: 2/2 b.test.ts ✓, 1.0 s'
-  expect(follow.render({ records: [late, other], gaps: [] }, [laterFile], now, false)).toEqual([
+  expect(follow.render({ records: [start, late, progress, other, end], gaps: [] }, [laterFile], now, false)).toEqual([
+    '10:00:01  ◆ Loop   Push tests started: 2 files.',
+    '10:00:02  ▸ Loop   Push tests 1/2 done, 1 failing.',
     '10:00:03  ◆ Loop   Push tests started.',
-    '10:00:04  ▸ Loop   test progress: 2/2 b.test.ts ✓, 1.0 s'
+    '10:00:05  ✕ Loop   Push tests failed.'
   ])
 })
 
-test('a push already printed in the driver-only view stays on fallback after the Log appears', () => {
+test('driver-only fallback suppresses its matching failure but preserves an earlier distinct Log start', () => {
   const follow = view(false)
   const raw = ['2026-11-19T10:00:02Z [push=live]  test progress: 1/2 a.test.ts ✗, 1.0 s']
   const late = record(E.changePushProgress, 3000, {
@@ -142,7 +161,13 @@ test('a push already printed in the driver-only view stays on fallback after the
     [A.changePushMoment]: 'file_failed',
     [A.changeTestFile]: 'a.test.ts'
   })
-  expect(follow.render({ records: [late], gaps: [] }, raw, now, false, now.getTime() + 2000)).toEqual([])
+  const start = record(E.changePushProgress, 1000, {
+    [A.changePushId]: 'live',
+    [A.changePushMoment]: 'started'
+  })
+  expect(follow.render({ records: [start, late], gaps: [] }, raw, now, false, now.getTime() + 2000)).toEqual([
+    '10:00:01  ◆ Loop   Push tests started.'
+  ])
 })
 
 test('a progress line at or before the driver-log time already printed is not printed again', () => {

@@ -22,18 +22,24 @@ const POLL_MS = 200
 const MAX_LIFETIME_MS = 3 * 60 * 60 * 1000
 
 const PROGRESS_STEPS = 10
+const FAILED_FILE_LIMIT = 9
 
 type RecordProgress = (progress: ChangePushProgress) => void
 
-/** Keep one record per failing file, plus the start, end and up to ten progress updates. */
+/** Keep the start, end, up to ten milestones and the first nine failing paths. The end counts every failure. */
 function selectMoments(pushId: string, record: RecordProgress): RecordProgress {
   let step = 0
+  let namedFailures = 0
   return (event) => {
     if (event.moment === 'progress') {
       if (!event.total || event.total < 1) return
       const next = Math.min(PROGRESS_STEPS, Math.floor(((event.done ?? 0) * PROGRESS_STEPS) / event.total))
       if (next <= step) return
       step = next
+    }
+    if (event.moment === 'file_failed') {
+      if (namedFailures >= FAILED_FILE_LIMIT) return
+      namedFailures += 1
     }
     record({ ...event, pushId })
   }
