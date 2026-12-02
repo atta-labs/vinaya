@@ -112,6 +112,39 @@ test('a live push record arriving on the next poll suppresses its waiting driver
   ])
 })
 
+test('after driver fallback prints, a later Log discovery keeps that push on the driver log', () => {
+  const follow = view(false)
+  const empty = { records: [], gaps: [] }
+  const failure = '2026-11-19T10:00:02Z [push=live]  test progress: 1/2 a.test.ts ✗, 1.0 s'
+  expect(follow.render(empty, [failure], now, false)).toEqual([])
+  expect(follow.render(empty, [], now, false)).toEqual(['10:00:02  ▸ Loop   test progress: 1/2 a.test.ts ✗, 1.0 s'])
+  const late = record(E.changePushProgress, 2000, {
+    [A.changePushId]: 'live',
+    [A.changePushMoment]: 'file_failed',
+    [A.changeTestFile]: 'a.test.ts'
+  })
+  const other = record(E.changePushProgress, 3000, {
+    [A.changePushId]: 'another',
+    [A.changePushMoment]: 'started'
+  })
+  const laterFile = '2026-11-19T10:00:04Z [push=live]  test progress: 2/2 b.test.ts ✓, 1.0 s'
+  expect(follow.render({ records: [late, other], gaps: [] }, [laterFile], now, false)).toEqual([
+    '10:00:03  ◆ Loop   Push tests started.',
+    '10:00:04  ▸ Loop   test progress: 2/2 b.test.ts ✓, 1.0 s'
+  ])
+})
+
+test('a push already printed in the driver-only view stays on fallback after the Log appears', () => {
+  const follow = view(false)
+  const raw = ['2026-11-19T10:00:02Z [push=live]  test progress: 1/2 a.test.ts ✗, 1.0 s']
+  const late = record(E.changePushProgress, 3000, {
+    [A.changePushId]: 'live',
+    [A.changePushMoment]: 'file_failed',
+    [A.changeTestFile]: 'a.test.ts'
+  })
+  expect(follow.render({ records: [late], gaps: [] }, raw, now, false, now.getTime() + 2000)).toEqual([])
+})
+
 test('a progress line at or before the driver-log time already printed is not printed again', () => {
   const through = Date.parse('2026-11-19T10:00:03Z')
   const lines = view(false).render({ records: [], gaps: [] }, progressDriver, now, true, through)

@@ -20,6 +20,7 @@ import {
   type FileProgress,
   PROGRESS_SUMMARY_INTERVAL_MS,
   ProgressReader,
+  type ProgressRecord,
   progressMarkerText,
   resolveProgressDir,
   TestOutputParser,
@@ -209,8 +210,16 @@ describe('the reader', () => {
       (moment) => moments.push(moment)
     )
     const stream = 'tests-1'
-    const common = { stream, selectedPush: true, total: 2 }
-    const start = { v: 1, kind: 'tests-start', stream, total: 2, label: 'selected tests', at: 1_000 } as const
+    const common = { stream, total: 2 }
+    const start = {
+      v: 1,
+      kind: 'tests-start',
+      stream,
+      total: 2,
+      label: 'selected tests',
+      at: 1_000,
+      selected: ['a.test.ts', 'b.test.ts']
+    } satisfies ProgressRecord
     appendProgressRecord(dir, `${stream}.ndjson`, start)
     reader.scan()
     appendProgressBytes(
@@ -219,7 +228,7 @@ describe('the reader', () => {
       'a.test.ts:\n(pass) A [2ms]\nb.test.ts:\n(fail) B [3ms]\nRan 2 tests across 2 files.\n'
     )
     appendProgressRecord(dir, `${stream}.ndjson`, { ...start, at: 3_000 })
-    appendProgressRecord(dir, `${stream}.ndjson`, { v: 1, kind: 'tests-end', stream, at: 3_000 })
+    appendProgressRecord(dir, `${stream}.ndjson`, { v: 1, kind: 'tests-end', stream, at: 3_000, result: 'failed' })
     reader.close()
     expect(moments).toEqual([
       { ...common, moment: 'started' },
@@ -231,6 +240,53 @@ describe('the reader', () => {
     expect(lines).toEqual([
       'test progress: 1/2 a.test.ts ✓, 2 ms',
       'test progress: 2/2 b.test.ts ✗, 3 ms — first failing test: B'
+    ])
+  })
+
+  it.each(['failed', undefined] as const)('uses the hook result %s and only reports selected group files', (result) => {
+    const { dir } = runtimeWithProgress()
+    const moments: TestRunMoment[] = []
+    const stream = 'tests-17'
+    const reader = new ProgressReader(
+      dir,
+      () => {},
+      () => 3_000,
+      (moment) => moments.push(moment)
+    )
+    appendProgressRecord(dir, `${stream}.ndjson`, {
+      v: 1,
+      kind: 'tests-start',
+      stream,
+      total: 1,
+      label: 'selected tests',
+      selected: ['a.test.ts'],
+      at: 1_000
+    })
+    appendProgressBytes(
+      dir,
+      `${stream}.out`,
+      [
+        testGroupStartLine({ group: 'native', runner: 'bun', cwd: '.', tests: ['a.test.ts', 'unselected.test.ts'] }),
+        testGroupEndLine({
+          group: 'native',
+          executed: ['unselected.test.ts', 'a.test.ts', 'a.test.ts'],
+          failed: ['unselected.test.ts']
+        }),
+        ''
+      ].join('\n')
+    )
+    appendProgressRecord(dir, `${stream}.ndjson`, {
+      v: 1,
+      kind: 'tests-end',
+      stream,
+      at: 3_000,
+      ...(result ? { result } : {})
+    })
+    reader.close()
+    expect(moments).toEqual([
+      { stream, total: 1, moment: 'started' },
+      { stream, total: 1, moment: 'progress', done: 1, failed: 0 },
+      { stream, total: 1, moment: 'ended', done: 1, failed: 0, ms: 2_000, ...(result ? { result } : {}) }
     ])
   })
 

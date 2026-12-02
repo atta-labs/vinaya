@@ -67,8 +67,8 @@ export const PROGRESS_SUMMARY_INTERVAL_MS = 60_000
 /** One record, one line of a writer's `.ndjson` file. */
 export type ProgressRecord =
   | { v: 1; kind: 'check'; name: string; outcome: CheckProgressOutcome; ms: number }
-  | { v: 1; kind: 'tests-start'; stream: string; total: number | null; label: string; at?: number }
-  | { v: 1; kind: 'tests-end'; stream: string; at?: number }
+  | { v: 1; kind: 'tests-start'; stream: string; total: number | null; label: string; at?: number; selected?: string[] }
+  | { v: 1; kind: 'tests-end'; stream: string; at?: number; result?: 'passed' | 'failed' }
   | { v: 1; kind: 'commands-start'; count: number }
   | { v: 1; kind: 'command'; command: string; outcome: CommandProgressOutcome; ms: number }
 
@@ -630,7 +630,7 @@ const VITEST_FILE_LINE = /^\s*([✓×❯✗])\s+(?:\|[^|]*\|\s+)?(\S+\.(?:test|s
 /** One event of a test run's output: a file closed, or a runner group's report reconciled its files. */
 export type TestOutputEvent =
   | { kind: 'file'; file: FileProgress; group: string | null }
-  | { kind: 'group-end'; end: TestGroupEnd }
+  | { kind: 'group-end'; end: TestGroupEnd; scheduled?: readonly string[] }
 
 /**
  * Incremental parser of a test run's whole output. Without group lines it is the closed-block rule of
@@ -678,7 +678,8 @@ export class TestOutputParser {
     }
     if (marker?.kind === 'end') {
       for (const file of this.bun.closeOpen()) events.push(this.fileEvent(file))
-      events.push({ kind: 'group-end', end: marker.end })
+      const scheduled = this.group?.group === marker.end.group ? this.group.tests : undefined
+      events.push({ kind: 'group-end', end: marker.end, ...(scheduled ? { scheduled } : {}) })
       this.group = null
       this.bun.accept = () => null
       return
@@ -1008,16 +1009,22 @@ type StreamState = {
   tally: TestRunTally
   ended: boolean
   lastSummaryAt: number
-  startedAt?: number
-  selectedPush?: boolean
-  failures?: Set<string>
+  push?: PushTally
 }
 
-type TestCounts = { total?: number; done: number; failed: number }
+type PushTally = {
+  startedAt: number
+  selection: Set<string>
+  observed: Map<string, boolean>
+  reportedFailures: Set<string>
+  failed: number
+}
 
-/** Structured observations of a test stream, alongside its driver-log narration. */
-export type TestRunMoment = { stream: string; selectedPush: boolean } & (
-  | { moment: 'started'; total?: number }
+type TestCounts = { total: number; done: number; failed: number }
+
+/** Structured observations of selected push tests, alongside their driver-log narration. */
+export type TestRunMoment = { stream: string } & (
+  | { moment: 'started'; total: number }
   | ({ moment: 'file_failed'; file: string } & TestCounts)
   | ({ moment: 'progress' } & TestCounts)
   | ({ moment: 'ended'; result?: 'passed' | 'failed'; ms: number } & TestCounts)
@@ -1061,7 +1068,7 @@ export class ProgressReader {
     for (const [stream, state] of this.streams) {
       if (state.ended || now - state.lastSummaryAt < PROGRESS_SUMMARY_INTERVAL_MS) continue
       state.lastSummaryAt = now
-      this.emit(testSummaryLine(state.tally), state.selectedPush ? stream : undefined)
+      this.emit(testSummaryLine(state.tally), state.push ? stream : undefined)
     }
   }
 
@@ -1087,8 +1094,8 @@ export class ProgressReader {
     }
   }
 
-  private counts(tally: TestRunTally): TestCounts {
-    return { ...(tally.total === null ? {} : { total: tally.total }), done: tally.done, failed: tally.failed }
+  private counts(push: PushTally): TestCounts {
+    return { total: push.selection.size, done: push.observed.size, failed: push.failed }
   }
 
   private stream(stream: string, total: number | null = null): StreamState {
@@ -1137,34 +1144,40 @@ export class ProgressReader {
     for (const event of state.parser.feed(text)) this.outputEvent(stream, state, event)
   }
 
-  private observeFiles(stream: string, state: StreamState, failed: readonly string[]): void {
-    if (!this.observe || state.startedAt === undefined) return
-    const common = { stream, selectedPush: state.selectedPush === true, ...this.counts(state.tally) }
-    state.failures ??= new Set()
-    const seen = state.failures
-    for (const file of failed) {
-      if (seen.has(file)) continue
-      seen.add(file)
+  /** The capture is test output. Only paths in the hook's selection can affect the Log tally. */
+  private observeFile(stream: string, push: PushTally, name: string, failed: boolean, reconciled = false): void {
+    const file = name.replace(/^\.\//, '')
+    if (!push.selection.has(file)) return
+    const previous = push.observed.get(file)
+    if (previous !== undefined && (!reconciled || previous === failed)) return
+    push.observed.set(file, failed)
+    push.failed += Number(failed) - Number(previous === true)
+    const common = { stream, ...this.counts(push) }
+    if (failed && !push.reportedFailures.has(file)) {
+      push.reportedFailures.add(file)
       this.moment({ ...common, moment: 'file_failed', file })
     }
-    this.moment({ ...common, moment: 'progress' })
+    if (previous === undefined) this.moment({ ...common, moment: 'progress' })
   }
 
   private outputEvent(stream: string, state: StreamState, event: TestOutputEvent): void {
     if (event.kind === 'group-end') {
       state.tally.reconcile(event.end.group, event.end.executed, event.end.failed)
-      this.observeFiles(
-        stream,
-        state,
-        event.end.failed.filter((file) => event.end.executed.includes(file))
-      )
+      if (state.push && event.scheduled) {
+        const failed = new Set(event.end.failed)
+        const scheduled = new Set(event.scheduled)
+        // Account for each selected file when a group reports a batch without individual file lines.
+        for (const file of event.end.executed) {
+          if (scheduled.has(file)) this.observeFile(stream, state.push, file, failed.has(file), true)
+        }
+      }
       return
     }
     const { file, group } = event
-    const pushStream = state.selectedPush ? stream : undefined
+    const pushStream = state.push ? stream : undefined
     if (file.outcome === 'interrupted') this.emit(testFileLine(file, null), pushStream)
     else if (state.tally.add(file, group)) {
-      this.observeFiles(stream, state, file.outcome === 'fail' ? [file.file] : [])
+      if (state.push) this.observeFile(stream, state.push, file.file, file.outcome === 'fail')
       this.emit(testFileLine(file, state.tally.position), pushStream)
     }
   }
@@ -1175,18 +1188,15 @@ export class ProgressReader {
     this.readCopy(stream)
     for (const event of state.parser.end()) this.outputEvent(stream, state, event)
     state.ended = true
-    if (state.startedAt === undefined) return
-    const counts = this.counts(state.tally)
-    // A drained copy can describe the observed test results. It carries no push verdict.
-    const result = counts.failed > 0 ? 'failed' : end && counts.done === counts.total ? 'passed' : undefined
+    if (!state.push) return
+    const result = end?.result === 'passed' || end?.result === 'failed' ? end.result : undefined
     const endedAt = typeof end?.at === 'number' && Number.isFinite(end.at) ? end.at : this.now()
     this.moment({
       stream,
-      selectedPush: state.selectedPush === true,
       moment: 'ended',
-      ...counts,
+      ...this.counts(state.push),
       ...(result === undefined ? {} : { result }),
-      ms: Math.max(0, endedAt - state.startedAt)
+      ms: Math.max(0, endedAt - state.push.startedAt)
     })
   }
 
@@ -1209,15 +1219,22 @@ export class ProgressReader {
         if (!isProgressStreamName(record.stream)) return
         const state = this.stream(record.stream, record.total)
         if (state.tally.total === null) state.tally.total = record.total
-        if (state.startedAt === undefined && !state.ended) {
-          state.startedAt = typeof record.at === 'number' && Number.isFinite(record.at) ? record.at : this.now()
-          state.selectedPush = record.label === 'selected tests' && /^tests-\d+$/.test(record.stream)
-          this.moment({
-            stream: record.stream,
-            selectedPush: state.selectedPush,
-            moment: 'started',
-            ...(record.total === null ? {} : { total: record.total })
-          })
+        if (
+          this.observe &&
+          !state.push &&
+          !state.ended &&
+          record.label === 'selected tests' &&
+          /^tests-\d+$/.test(record.stream) &&
+          isStrings(record.selected)
+        ) {
+          state.push = {
+            startedAt: typeof record.at === 'number' && Number.isFinite(record.at) ? record.at : this.now(),
+            selection: new Set(record.selected),
+            observed: new Map(),
+            reportedFailures: new Set(),
+            failed: 0
+          }
+          this.moment({ stream: record.stream, moment: 'started', total: state.push.selection.size })
         }
         return
       }

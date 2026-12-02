@@ -3,6 +3,7 @@ import {
   ATTRIBUTE_NAMES as A,
   createFolderSource,
   createReader,
+  EVENT_NAMES as E,
   type OtelRecord,
   type ReaderUpdate
 } from '@attalabs/vinaya-log-sdk'
@@ -163,6 +164,7 @@ export function createRecordFollow(options: FollowViewOptions) {
   let stepRecordsSeen = false
   let waitingSteps: { step: Step; poll: number }[] = []
   const recordedPushes = new Set<string>()
+  const fallbackPushes = new Set<string>()
   let waitingProgress: Extract<DriverLogLine, { kind: 'runner' }>[] = []
 
   function driverStep(line: Primary): Step | undefined {
@@ -268,10 +270,19 @@ export function createRecordFollow(options: FollowViewOptions) {
       poll += 1
       const printed: DriverLogLine[] = []
       const narrated: DriverLogLine[] = []
+      const driverProgress: Extract<DriverLogLine, { kind: 'runner' }>[] = []
+      for (const text of rawDetails) {
+        const line = parseDriverLogLine(text)
+        if (line.kind !== 'runner' || !isProgressLine(line.text)) continue
+        if (line.at > through) driverProgress.push(line)
+        else if (line.pushId) fallbackPushes.add(line.pushId)
+      }
       for (const record of update.records) {
         const pushId = word(record.attributes[A.changePushId])
-        if (record.name === E.changePushProgress && record.attributes[A.provenance] !== 'reported' && pushId)
+        if (record.name === E.changePushProgress && record.attributes[A.provenance] !== 'reported' && pushId) {
+          if (fallbackPushes.has(pushId)) continue
           recordedPushes.add(pushId)
+        }
         const translated = translate(record)
         if (!translated) continue
         if (translated.step) stepRecordsSeen = true
@@ -293,18 +304,19 @@ export function createRecordFollow(options: FollowViewOptions) {
         )
       )
       lines.unshift(...attachDetails(rawDetails, steps, through))
-      // Prefer records for this push alone. A tagged line can reach this view just after a poll of the Log, so
-      // let that poll catch up before printing the fallback. Untagged progress already uses the driver log.
+      // Give the Log one poll to catch up with a tagged line. Once fallback prints for a push, keep that source
+      // for the rest of this follow session so a late read cannot print the same test progress again.
       const progress: DriverLogLine[] = []
       const pendingProgress = waitingProgress
       waitingProgress = []
       for (const line of pendingProgress) {
-        if (!line.pushId || !recordedPushes.has(line.pushId)) progress.push(line)
+        if (line.pushId && !recordedPushes.has(line.pushId)) {
+          fallbackPushes.add(line.pushId)
+          progress.push(line)
+        }
       }
-      for (const text of rawDetails) {
-        const line = parseDriverLogLine(text)
-        if (line.kind !== 'runner' || line.at <= through || !isProgressLine(line.text)) continue
-        if (!line.pushId) progress.push(line)
+      for (const line of driverProgress) {
+        if (!line.pushId || fallbackPushes.has(line.pushId)) progress.push(line)
         else if (!recordedPushes.has(line.pushId)) waitingProgress.push(line)
       }
       if (progress.length > 0) {

@@ -78,7 +78,9 @@ if [ -f scripts/test-suites/local-run.ts ]; then
   VINAYA_PROGRESS_COPIER=""
   if [ -n "$VINAYA_PROGRESS" ] && [ -n "$VINAYA_SELECTED_TESTS" ]; then
     VINAYA_PROGRESS_TOTAL=$(printf '%s\n' "$VINAYA_SELECTED_TESTS" | grep -c .)
-    bun harness/processes/vinaya-strict/integration/pre-push-progress-dir.ts follow "$VINAYA_TEST_LOG" "tests-$$" "$VINAYA_PROGRESS_TOTAL" </dev/null >/dev/null 2>&1 &
+    bun harness/processes/vinaya-strict/integration/pre-push-progress-dir.ts follow "$VINAYA_TEST_LOG" "tests-$$" "$VINAYA_PROGRESS_TOTAL" --selection >/dev/null 2>&1 <<VINAYA_PROGRESS_SELECTION &
+$VINAYA_SELECTED_TESTS
+VINAYA_PROGRESS_SELECTION
     VINAYA_PROGRESS_COPIER=$!
   fi
   bun scripts/test-suites/local-run.ts run --log "$VINAYA_TEST_LOG" > "$VINAYA_TEST_LOG" 2>&1
@@ -86,7 +88,9 @@ if [ -f scripts/test-suites/local-run.ts ]; then
   if [ -n "$VINAYA_PROGRESS_COPIER" ]; then
     kill "$VINAYA_PROGRESS_COPIER" 2>/dev/null
     wait "$VINAYA_PROGRESS_COPIER" 2>/dev/null
-    bun harness/processes/vinaya-strict/integration/pre-push-progress-dir.ts finish "$VINAYA_TEST_LOG" "tests-$$" "$VINAYA_PROGRESS_TOTAL" </dev/null >/dev/null 2>&1 || true
+    bun harness/processes/vinaya-strict/integration/pre-push-progress-dir.ts finish "$VINAYA_TEST_LOG" "tests-$$" "$VINAYA_PROGRESS_TOTAL" "$VINAYA_TEST_STATUS" --selection >/dev/null 2>&1 <<VINAYA_PROGRESS_SELECTION || true
+$VINAYA_SELECTED_TESTS
+VINAYA_PROGRESS_SELECTION
   fi
   cat "$VINAYA_TEST_LOG"
   rm -f "$VINAYA_TEST_LOG"
@@ -159,7 +163,9 @@ if [ -n "$VINAYA_SELECTED_TESTS" ]; then
   VINAYA_PROGRESS_COPIER=""
   if [ -n "$VINAYA_PROGRESS" ]; then
     VINAYA_PROGRESS_TOTAL=$(printf '%s\n' "$VINAYA_SELECTED_TESTS" | grep -c .)
-    bun harness/processes/vinaya-strict/integration/pre-push-progress-dir.ts follow "$VINAYA_TEST_LOG" "tests-$$" "$VINAYA_PROGRESS_TOTAL" </dev/null >/dev/null 2>&1 &
+    bun harness/processes/vinaya-strict/integration/pre-push-progress-dir.ts follow "$VINAYA_TEST_LOG" "tests-$$" "$VINAYA_PROGRESS_TOTAL" --selection >/dev/null 2>&1 <<VINAYA_PROGRESS_SELECTION &
+$VINAYA_SELECTED_TESTS
+VINAYA_PROGRESS_SELECTION
     VINAYA_PROGRESS_COPIER=$!
   fi
   echo "$VINAYA_SELECTED_TESTS" | xargs bun harness/kernel/gates/ring0-hooks/pre-push/pre-push-record-tests.ts run > "$VINAYA_TEST_LOG" 2>&1
@@ -169,7 +175,9 @@ if [ -n "$VINAYA_SELECTED_TESTS" ]; then
     # before anything reads, caches or removes the capture.
     kill "$VINAYA_PROGRESS_COPIER" 2>/dev/null
     wait "$VINAYA_PROGRESS_COPIER" 2>/dev/null
-    bun harness/processes/vinaya-strict/integration/pre-push-progress-dir.ts finish "$VINAYA_TEST_LOG" "tests-$$" "$VINAYA_PROGRESS_TOTAL" </dev/null >/dev/null 2>&1 || true
+    bun harness/processes/vinaya-strict/integration/pre-push-progress-dir.ts finish "$VINAYA_TEST_LOG" "tests-$$" "$VINAYA_PROGRESS_TOTAL" "$VINAYA_TEST_STATUS" --selection >/dev/null 2>&1 <<VINAYA_PROGRESS_SELECTION || true
+$VINAYA_SELECTED_TESTS
+VINAYA_PROGRESS_SELECTION
   fi
   cat "$VINAYA_TEST_LOG"
   VINAYA_TEST_ELAPSED=$(( $(date +%s) - VINAYA_TEST_STARTED ))

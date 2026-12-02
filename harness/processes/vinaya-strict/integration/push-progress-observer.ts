@@ -22,23 +22,18 @@ const POLL_MS = 200
 const MAX_LIFETIME_MS = 3 * 60 * 60 * 1000
 
 const PROGRESS_STEPS = 10
-const NAMED_FAILURE_LIMIT = 8
 
 type RecordProgress = (progress: ChangePushProgress) => void
 
-/** One observer follows one push. Keep its start and end, up to ten progress updates and eight named failures. */
+/** Keep one record per failing file, plus the start, end and up to ten progress updates. */
 function selectMoments(pushId: string, record: RecordProgress): RecordProgress {
   let step = 0
-  let failures = 0
   return (event) => {
     if (event.moment === 'progress') {
       if (!event.total || event.total < 1) return
       const next = Math.min(PROGRESS_STEPS, Math.floor(((event.done ?? 0) * PROGRESS_STEPS) / event.total))
       if (next <= step) return
       step = next
-    } else if (event.moment === 'file_failed') {
-      if (failures >= NAMED_FAILURE_LIMIT) return
-      failures += 1
     }
     record({ ...event, pushId })
   }
@@ -80,8 +75,7 @@ export async function observePushProgress(argv: readonly string[], recordProgres
   const pushId = randomUUID()
   let selectedStream: string | undefined
   let record: RecordProgress | undefined
-  const observe = ({ stream, selectedPush, ...event }: TestRunMoment): void => {
-    if (!selectedPush) return
+  const observe = ({ stream, ...event }: TestRunMoment): void => {
     if (event.moment === 'started' && selectedStream === undefined) {
       selectedStream = stream
       const write = openRecorder?.()
