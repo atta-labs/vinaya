@@ -8,6 +8,17 @@ type Independent = { runId?: string; when?: TimeInput }
 
 export type ChangeSaved = { branch?: string; commit?: string }
 export type ChangePushed = { result: 'passed' | 'refused'; picked?: number; failed?: number; ms?: number }
+const pushMoments = ['started', 'file_failed', 'progress', 'ended'] as const
+export type ChangePushProgress = {
+  moment: (typeof pushMoments)[number]
+  pushId?: string
+  total?: number
+  done?: number
+  failed?: number
+  file?: string
+  result?: 'passed' | 'failed'
+  ms?: number
+}
 export type ChangeOpened = { change: string; commit?: string }
 export type ChangeConflicted = { reentry?: number }
 export type ChangeMerged = Independent & { by?: string }
@@ -36,6 +47,21 @@ export function pushed(core: WriterCore, d: ChangePushed): void {
     [A.result]: d.result,
     [A.changeTestsPicked]: d.picked,
     [A.changeTestsFailed]: d.failed,
+    [A.changePushMs]: d.ms
+  })
+}
+
+/** A selected-test moment on the run, with only the counts that are known. */
+export function pushProgress(core: WriterCore, d: ChangePushProgress): void {
+  if (!pushMoments.includes(d.moment)) throw new Error('unknown push progress moment')
+  onRun(core, E.changePushProgress, {
+    [A.changePushMoment]: d.moment,
+    [A.changePushId]: d.pushId,
+    [A.changeTestsPicked]: d.total,
+    [A.changeTestsDone]: d.done,
+    [A.changeTestsFailed]: d.failed,
+    [A.changeTestFile]: d.file,
+    [A.result]: d.result,
     [A.changePushMs]: d.ms
   })
 }

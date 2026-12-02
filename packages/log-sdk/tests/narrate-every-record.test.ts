@@ -124,6 +124,11 @@ const cases: Case[] = [
   { type: E.changeSaved, record: record(E.changeSaved, {}), kind: 'information' },
   { type: E.changePushed, record: record(E.changePushed, { [A.result]: 'passed' }), kind: 'done' },
   { type: `${E.changePushed} (refused)`, record: record(E.changePushed, { [A.result]: 'refused' }), kind: 'failed' },
+  {
+    type: E.changePushProgress,
+    record: record(E.changePushProgress, { [A.changePushMoment]: 'started' }),
+    kind: 'starting'
+  },
   { type: E.changeOpened, record: record(E.changeOpened, { [A.change]: '318' }), kind: 'done' },
   { type: E.changeConflicted, record: record(E.changeConflicted, { [A.change]: '318' }), kind: 'working' },
   { type: E.changeRecovered, record: record(E.changeRecovered, {}), kind: 'information' },
@@ -133,6 +138,22 @@ const cases: Case[] = [
   { type: E.changeIncident, record: record(E.changeIncident, { [A.workChange]: '318' }), kind: 'failed' },
   { type: 'a declared custom event', record: record('acme.deployed', { region: 'eu' }), kind: 'information' }
 ]
+
+test('each push progress moment reads as one plain line', () => {
+  const text = (moment: string, attrs: OtelRecord['attributes']) =>
+    narrate(record(E.changePushProgress, { [A.changePushMoment]: moment, ...attrs }), names)?.text
+  expect(text('started', { [A.changeTestsPicked]: 584 })).toBe('Push tests started: 584 files.')
+  expect(text('progress', { [A.changeTestsPicked]: 584, [A.changeTestsDone]: 350, [A.changeTestsFailed]: 0 })).toBe(
+    'Push tests 350/584 done, 0 failing.'
+  )
+  expect(text('file_failed', { [A.changeTestFile]: 'harness/kernel/log/run-recorder.test.ts' })).toBe(
+    'Push test failed: harness/kernel/log/run-recorder.test.ts.'
+  )
+  expect(text('file_failed', { [A.changeTestFile]: 'a\u2028b\nc.test.ts' })).toBe('Push test failed: a b c.test.ts.')
+  expect(text('ended', { [A.result]: 'passed', [A.changeTestsDone]: 584, [A.changePushMs]: 842_000 })).toBe(
+    'Push tests passed: 584 files in 14m 2s.'
+  )
+})
 
 test('every record type the Log SDK writes gives one line of its assigned kind', () => {
   const covered = new Set(cases.map((c) => c.type.split(' ')[0]))

@@ -25,7 +25,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { repoSegment, resolveSettings } from '@attalabs/vinaya-log-sdk'
 import { isInsideRepo, isUnattendedProcess, repoRootSync, RUNTIME_DIR_ENV_KEY } from '@harness/kernel/run-paths.js'
-import { createRecordFollow, readTaskRuns } from './follow-records.js'
+import { createRecordFollow, isTaggedPushSummary, readTaskRuns } from './follow-records.js'
 import type { Role } from '@harness/kernel/log/schema'
 import { type AgentLineMark, formatAgentLine, parseLineMeta } from '@harness/kernel/adapters/agents/agent-line.js'
 import { ANSI_RESET, colourEnabled, LOOP_ANSI, ROLE_ANSI } from '../loops/dev-review/dispatch/dispatch.js'
@@ -98,7 +98,7 @@ export type DriverLogLine =
     }
   | { kind: 'detail'; at: number; meta: Record<string, string | true>; text: string }
   /** The runner's own narration: an ISO time and plain words, no mark. */
-  | { kind: 'runner'; at: number; text: string }
+  | { kind: 'runner'; at: number; text: string; pushId?: string }
   /** The driver's terminal copy of a line the file already holds. */
   | { kind: 'copy' }
   | { kind: 'untimed'; text: string }
@@ -124,7 +124,7 @@ export function parseDriverLogLine(line: string): DriverLogLine {
         label: primary[2] as string,
         words: primary[3] as string
       }
-    return { kind: 'runner', at, text: rest }
+    return { kind: 'runner', at, text: rest, ...(typeof meta.push === 'string' ? { pushId: meta.push } : {}) }
   }
   if (TERMINAL_COPY.test(line)) return { kind: 'copy' }
   return { kind: 'untimed', text: line }
@@ -652,6 +652,17 @@ export async function followTaskSources(
         printedThrough = parsed.at
     }
   }
+  let waitingSummaries: string[] = []
+  let readySummaries: string[] = []
+  const driverLines = (lines: string[]): string[] => {
+    const ready = lines.filter((line) => {
+      if (!isTaggedPushSummary(parseDriverLogLine(line))) return true
+      waitingSummaries.push(line)
+      return false
+    })
+    notePrinted(ready)
+    return ready
+  }
   let recordBacklog = true
   let firstPoll = true
   await follow(path, {
@@ -660,8 +671,7 @@ export async function followTaskSources(
       // Kept even under --quiet: the driver log's step lines stand in for a runner that records no steps.
       raw.push(...lines)
       if (update === null) {
-        notePrinted(lines)
-        print(view.backlog(lines, new Date()))
+        print(view.backlog(driverLines(lines), new Date()))
       }
     },
     write(chunk) {
@@ -669,8 +679,7 @@ export async function followTaskSources(
       // Kept even under --quiet: the driver log's step lines stand in for a runner that records no steps.
       raw.push(...lines)
       if (update === null) {
-        notePrinted(lines)
-        print(view.push(lines, new Date()))
+        print(view.push(driverLines(lines), new Date()))
       }
     },
     // A legacy backlog prints immediately. Once a copy exists, flush its backlog before waiting.
@@ -681,6 +690,8 @@ export async function followTaskSources(
         recordBacklog = false
       }
       firstPoll = false
+      readySummaries = waitingSummaries
+      waitingSummaries = []
       await new Promise((resolve) => setTimeout(resolve, ms))
       await lookForRuns()
       update = await runs.poll()
@@ -688,10 +699,14 @@ export async function followTaskSources(
     tick() {
       const now = new Date()
       if (update === null) {
+        notePrinted(readySummaries)
+        if (readySummaries.length > 0) print(view.push(readySummaries, now))
+        readySummaries = []
         print(view.tick(now))
         return
       }
-      print(records.render(update, raw, now, recordBacklog, printedThrough))
+      print(records.render(update, raw, now, recordBacklog, printedThrough, new Set(readySummaries)))
+      readySummaries = []
       raw = []
       recordBacklog = false
       print(records.tick(now))

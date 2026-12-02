@@ -544,6 +544,53 @@ describe('a discovery that outlasts its bound', () => {
     provenance: 'governed'
   })
 
+  test.each([1, 2])(
+    'push Log narration wins when the copy is discovered %i polls after driver fallback begins',
+    async (delay) => {
+      let polls = 0
+      const runs = {
+        async discover() {},
+        async poll() {
+          if (polls++ < delay) return null
+          return {
+            records: [
+              {
+                ...stageRecord(),
+                name: 'vinaya.change.push_progress',
+                time: String(BigInt(NOW.getTime()) * 1_000_000n),
+                attributes: {
+                  'vinaya.change.push_id': 'late-push',
+                  'vinaya.change.push_moment': 'ended',
+                  'vinaya.change.tests_done': 12,
+                  'vinaya.result': 'failed'
+                }
+              }
+            ],
+            gaps: []
+          }
+        }
+      }
+      const output: string[] = []
+      const summary = Buffer.from(
+        `${new Date(NOW.getTime() + 2000).toISOString()} [push=late-push]  test progress: 5/12 files done, 0 failing, 1.0 s per file\n`
+      )
+      const follow = async (
+        _path: string,
+        deps: Partial<import('@harness/kernel/log/client/loop-log.js').FollowLoopLogDeps> = {}
+      ) => {
+        deps.writeBacklog?.(summary)
+        for (let poll = 0; poll < delay; poll++) {
+          await deps.sleep?.(0)
+          deps.tick?.()
+        }
+      }
+      const options = { colour: false, details: false, timeZone: 'UTC' }
+      await followTaskSources('driver.log', '/none', 9, options, (lines) => output.push(...lines), follow, runs, 0)
+      expect(output.filter((line) => line.includes('files done'))).toHaveLength(delay - 1)
+      expect(output.at(-1)).toContain('Push tests failed: 12 files.')
+    }
+  )
+
   test('driver-log lines print on their own poll, one discovery runs, and the switch repeats and drops no line', async () => {
     let release: () => void = () => {}
     const held = new Promise<void>((resolve) => {

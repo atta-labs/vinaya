@@ -37,6 +37,7 @@ export const subjects = {
   change: {
     saved: true,
     pushed: true,
+    pushProgress: true,
     opened: true,
     conflicted: true,
     recovered: true,
@@ -57,7 +58,7 @@ export const commands = new Map(
     Object.keys(methods).map(
       (method) =>
         [
-          group === 'custom' ? 'emit' : group + ' ' + method.replace(/[A-Z]/g, (letter) => '-' + letter.toLowerCase()),
+          group === 'custom' ? 'emit' : `${group} ${method.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`,
           { group: group as keyof Subjects, method }
         ] as const
     )
@@ -140,7 +141,7 @@ async function findStart(
   const reader = createReader(createFolderSource({ folder, runId: handle.runId, canonicalFolder: true }))
   const { records } = await reader.readAll()
   const start = latestOpenStart(records, event, handle.traceId, (r) => matches(r, fields, handle))
-  if (start === undefined) throw new MissingStart('missing start: ' + event)
+  if (start === undefined) throw new MissingStart(`missing start: ${event}`)
   return { start, records }
 }
 

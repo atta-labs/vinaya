@@ -359,6 +359,7 @@
             "ChangeIncident",
             "ChangeMerged",
             "ChangeOpened",
+            "ChangePushProgress",
             "ChangePushed",
             "ChangeReverted",
             "ChangeSaved",
@@ -660,7 +661,7 @@
             "ALL_ATTRIBUTE_NAMES": ["const ALL_ATTRIBUTE_NAMES: readonly string[]"],
             "ALL_EVENT_NAMES": ["const ALL_EVENT_NAMES: readonly string[]"],
             "ALL_SPAN_NAMES": ["const ALL_SPAN_NAMES: readonly string[]"],
-            "ATTRIBUTE_NAMES": ["sha256:cdf2358debbecd95725b5cfc47f34b2f8f4a7e053a50fcf003469cafab6446e3"],
+            "ATTRIBUTE_NAMES": ["sha256:29e1044e5a660d0d840c1af64ab4ec914ab57194d18b04d0033cca057701b976"],
             "ActionVerified": [
               "type ActionVerified = { action: string; target: string; result: 'success' | 'failure' | 'uncertain'; errorType?: string; };"
             ],
@@ -697,6 +698,9 @@
             "ChangeIncident": ["type ChangeIncident = Independent & { severity?: string; link?: string; };"],
             "ChangeMerged": ["type ChangeMerged = Independent & { by?: string; };"],
             "ChangeOpened": ["type ChangeOpened = { change: string; commit?: string; };"],
+            "ChangePushProgress": [
+              "type ChangePushProgress = { moment: (typeof pushMoments)[number]; pushId?: string; total?: number; done?: number; failed?: number; file?: string; result?: 'passed' | 'failed'; ms?: number; };"
+            ],
             "ChangePushed": [
               "type ChangePushed = { result: 'passed' | 'refused'; picked?: number; failed?: number; ms?: number; };"
             ],
@@ -752,7 +756,7 @@
             "EARLIER_EVENT_PREFIX": ["const EARLIER_EVENT_PREFIX = \"vinaya.earlier.\""],
             "EARLIER_WRITER_PREFIX": ["const EARLIER_WRITER_PREFIX = \"earlier:\""],
             "EMIT_USAGE": ["const EMIT_USAGE: string"],
-            "EVENT_NAMES": ["sha256:59ed106c963c85b813207f6c662037df4ff31d7a70cc6b3a642d9dc753d031bb"],
+            "EVENT_NAMES": ["sha256:232ab42d5ff30ba61233c3d8c6c28ff7ac02120d40227b57dd665f4d2a85228c"],
             "EarlierOpenStart": ["type EarlierOpenStart = { spanKey: string; startTimeUnixNano: string; };"],
             "EarlierOtlpDocuments": [
               "type EarlierOtlpDocuments = { traces: { resourceSpans: { resource: Resource; scopeSpans: { scope: typeof scope; spans: Span[]; }[]; }[]; }; logs: { resourceLogs: { resource: Resource; scopeLogs: { scope: typeof scope; logRecords: LogRecord[]; }[]; }[]; }; };"
@@ -837,7 +841,7 @@
             ],
             "LogEvent": ["type LogEvent = z.infer<typeof LogEventSchema>;"],
             "LogEventSchema": ["sha256:bc6f5dfbcb645fb0d27197799c02cad391b7978bb89e006b777b33c476e3a91a"],
-            "LogHandle": ["sha256:478b48f5db6585e4755d6024cd72bf1f01215761f859f1a59471f85f4f605c3d"],
+            "LogHandle": ["sha256:4b7ef22407b3aa796d1e47d836dcfc150a78e42596496572b06650c65b5a4b04"],
             "LogStore": [
               "interface LogStore { /** Idempotently append records (raw ndjson strings or event objects). Redacts at this write (sink) boundary. */ append(records: readonly (string | object)[]): AppendOutcome; /** Read one page from `cursor` (validation + provenance + unknown-version preservation + transport-boundary redaction). */ readPage(cursor: number | null, limit: number): ReadPage; /** Remove exactly the named identities. Returns how many were present and removed. */ acknowledge(identities: readonly RecordIdentity[]): number; /** How many records are currently held. */ size(): number; }"
             ],

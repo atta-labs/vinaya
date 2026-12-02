@@ -53,6 +53,19 @@ function runAdopterHook(mode: string, runner: string | null): { status: number |
   return { status: run.status, out: `${run.stdout}${run.stderr}`, ran }
 }
 
+test('the generated self-hosted selected-test path gives both progress commands the frozen selection', () => {
+  const body = prePush({ dir: 'apps/cli', bin: 'apps/cli/dist/index.js' })
+  const selected = body.slice(body.indexOf('VINAYA_SELECTED_TESTS=', body.indexOf('exit "$VINAYA_TEST_STATUS"')))
+  const selectionInput = '<<VINAYA_PROGRESS_SELECTION'
+  for (const action of ['follow', 'finish']) {
+    const line = selected.split('\n').find((text) => text.includes(`pre-push-progress-dir.ts ${action} `))
+    expect(line).toContain('--selection "$VINAYA_TEST_STARTED"')
+    expect(line).toContain('--capture')
+    expect(line).toContain(selectionInput)
+    expect(selected).toContain(`${line}\n$VINAYA_SELECTED_TESTS\nVINAYA_PROGRESS_SELECTION`)
+  }
+})
+
 describe('the adopter pre-push hook and its test runner', () => {
   test('a ready push with no declared runner prints the no-local-tests line and passes', () => {
     const result = runAdopterHook('ready', null)

@@ -164,6 +164,7 @@ export type LogHandle = {
   readonly change: {
     saved(d?: change.ChangeSaved): void
     pushed(d: change.ChangePushed): void
+    pushProgress(d: change.ChangePushProgress): void
     opened(d: change.ChangeOpened): void
     conflicted(d?: change.ChangeConflicted): void
     recovered(): void
@@ -467,6 +468,7 @@ export function connect(options: ConnectOptions): LogHandle {
     change: {
       saved: g((d?: change.ChangeSaved) => change.saved(core, d)),
       pushed: g((d: change.ChangePushed) => change.pushed(core, d)),
+      pushProgress: g((d: change.ChangePushProgress) => change.pushProgress(core, d)),
       opened: g((d: change.ChangeOpened) => change.opened(core, d)),
       conflicted: g((d?: change.ChangeConflicted) => change.conflicted(core, d)),
       recovered: g(() => change.recovered(core)),

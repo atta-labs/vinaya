@@ -1,5 +1,14 @@
 import { expect, test } from 'bun:test'
-import { ATTRIBUTE_NAMES as A, spanIdFor, traceIdFor } from '../src/index.js'
+import {
+  ATTRIBUTE_NAMES as A,
+  type ChangePushProgress,
+  checkRecordContract,
+  CUSTOM_TEXT_MAX_LENGTH,
+  EVENT_NAMES as E,
+  type OtelRecord,
+  spanIdFor,
+  traceIdFor
+} from '../src/index.js'
 import { harness } from './helpers.js'
 
 test('change moments carry their fields and final events correlate only with an explicit run', () => {
@@ -59,4 +68,40 @@ test('merged, reverted, incident and closed link to the handle run unless a run 
   expect(records[3]?.hrTime[0]).toBe(3)
   expect(records[4]?.spanContext?.traceId).toBe(traceIdFor('other-run'))
   expect(records[4]?.attributes[A.runId]).toBe('other-run')
+})
+
+test('push test progress attaches bounded, contract-checked moments to the run', () => {
+  const { handle, logs, errors } = harness()
+  const moments: ChangePushProgress[] = [
+    { moment: 'started', total: 4 },
+    { moment: 'file_failed', total: 4, done: 1, failed: 1, file: 'x'.repeat(600) },
+    { moment: 'progress', total: 4, done: 2, failed: 1 },
+    { moment: 'ended', total: 4, done: 4, failed: 1, result: 'failed', ms: 2500 }
+  ]
+  for (const moment of moments) handle.change.pushProgress({ ...moment, pushId: 'a-push' })
+  handle.change.pushProgress({ moment: 'unexpected' as ChangePushProgress['moment'] })
+  expect(errors).toHaveLength(1)
+  const records = logs.getFinishedLogRecords()
+  expect(records.map((r) => r.attributes[A.changePushMoment])).toEqual(moments.map((m) => m.moment))
+  for (const record of records) {
+    expect(record.eventName).toBe(E.changePushProgress)
+    expect(record.spanContext?.traceId).toBe(traceIdFor('run-1'))
+    expect(record.spanContext?.spanId).toBe(spanIdFor('run-1', 'run'))
+    expect(record.attributes[A.changePushId]).toBe('a-push')
+    expect(
+      checkRecordContract({
+        kind: 'event',
+        name: E.changePushProgress,
+        attributes: record.attributes as OtelRecord['attributes'],
+        resource: {}
+      })
+    ).toBeNull()
+  }
+  expect(records[0]?.attributes[A.changeTestsPicked]).toBe(4)
+  expect(records[0]?.attributes[A.changeTestsDone]).toBeUndefined()
+  expect(records[1]?.attributes[A.changeTestFile]).toBe(`${'x'.repeat(CUSTOM_TEXT_MAX_LENGTH - 1)}…`)
+  expect(records[2]?.attributes[A.changeTestsDone]).toBe(2)
+  expect(records[2]?.attributes[A.changeTestsFailed]).toBe(1)
+  expect(records[3]?.attributes[A.changePushMs]).toBe(2500)
+  expect(records[3]?.attributes[A.result]).toBe('failed')
 })
