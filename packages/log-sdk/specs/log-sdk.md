@@ -160,6 +160,8 @@ The folder source keeps, for each writer, a place in each signal's files, since 
 <!-- VINAYA:CLAIM: packages/log-sdk/src/narration/narrate.ts contains:seatNames?: SeatNames, -->
 <!-- VINAYA:CLAIM: packages/log-sdk/src/narration/narrate.ts contains:earlier: readonly unknown[] = [] -->
 
+An `other` phase span whose `vinaya.phase.step` is a bounded code token names that step when it ends, as in `prepare-sources ended.` or `prepare-sources failed (boom).`. Other phase ends use the phase as the subject, as in `The review phase ended.` or `The other phase failed (boom).`.
+
 ## 7. The rules every handle keeps
 
 - **It never throws.** A failure goes to `onError`; a handle that could not open records nothing and still has every function. A refused custom event is recorded as a refusal record and also reaches `onError`; recording the refusal never throws.

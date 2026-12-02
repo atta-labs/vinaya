@@ -358,7 +358,10 @@ function moreLines(
   if (record.kind === 'span') {
     if (isSpanOf(record, S.run)) return runEndedLine(textOf(a[A.runOutcome]))
     if (isSpanOf(record, S.pause)) return pauseEndedLine(codeOf(a[A.pauseBy]))
-    if (isSpanOf(record, S.phase)) return phaseEndedLine(textOf(a[A.phaseName]) ?? partOf(record, S.phase), error)
+    if (isSpanOf(record, S.phase)) {
+      const phase = textOf(a[A.phaseName]) ?? partOf(record, S.phase)
+      return phaseEndedLine(phase, error, phase === 'other' ? codeOf(a[A.phaseStep]) : null)
+    }
     if (isSpanOf(record, S.agent))
       return agentFailedLine(seatSubject(a[A.agentName] ?? a[A.seat] ?? partOf(record, S.agent), seatNames), error)
     if (isSpanOf(record, S.step)) return stepEndedLine(textOf(a[A.toolName]) ?? partOf(record, S.step), error)
