@@ -76,6 +76,7 @@ test('every name a handle function writes is in the catalogue', () => {
   handle.checks.read({ green: true })
   handle.change.saved()
   handle.change.pushed({ result: 'passed' })
+  handle.change.pushProgress({ moment: 'started' })
   handle.change.opened({ change: 'pr-1' })
   handle.change.conflicted()
   handle.change.recovered()

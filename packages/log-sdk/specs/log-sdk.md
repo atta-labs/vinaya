@@ -60,6 +60,7 @@ The GenAI conventions version the SDK stamps on its records is:
 | `log.checks.rerun` | span `vinaya.checks rerun` | Failed tests run again: failed, affected, total |
 | `log.change.saved` | event `vinaya.change.saved` | Branch, commit |
 | `log.change.pushed` | event `vinaya.change.pushed` | Passed or refused, tests picked, failed, time |
+| `log.change.pushProgress` | event `vinaya.change.push_progress` | Selected push tests started, a file failed, progress, or tests ended. Optional push ID, total, files done, files failing, failing path, test result, and elapsed time. Text uses the SDK's 500-character bound. Vinaya's observer writes at most twenty records per push: start, up to ten updates at tenths of the selection, up to eight named failures, and end with the observed totals. |
 | `log.change.opened` | event `vinaya.change.opened` | The change, its commit |
 | `log.change.conflicted` | event `vinaya.change.conflicted` | Sent back after a conflict, which re-entry |
 | `log.change.recovered` | event `vinaya.change.recovered` | Unsaved work picked up |

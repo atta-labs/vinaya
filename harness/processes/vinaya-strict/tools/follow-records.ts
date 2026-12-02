@@ -225,6 +225,8 @@ export function createRecordFollow(options: FollowViewOptions) {
   )
   let stepRecordsSeen = false
   let waitingSteps: { step: Step; poll: number }[] = []
+  const recordedPushes = new Set<string>()
+  let waitingProgress: Extract<DriverLogLine, { kind: 'runner' }>[] = []
 
   function driverStep(line: Primary): Step | undefined {
     const call = word(line.meta.call)
@@ -459,6 +461,9 @@ export function createRecordFollow(options: FollowViewOptions) {
       const printed: DriverLogLine[] = []
       const narrated: DriverLogLine[] = []
       for (const record of update.records) {
+        const pushId = word(record.attributes[A.changePushId])
+        if (record.name === E.changePushProgress && record.attributes[A.provenance] !== 'reported' && pushId)
+          recordedPushes.add(pushId)
         const translated = translate(record)
         if (!translated) continue
         if (translated.step) stepRecordsSeen = true
@@ -480,11 +485,19 @@ export function createRecordFollow(options: FollowViewOptions) {
         )
       )
       lines.unshift(...attachDetails(rawDetails, steps, through))
-      // The push progress reader writes to the driver log only: print those lines once, in time order.
+      // Prefer records for this push alone. A tagged line can reach this view just after a poll of the Log, so
+      // let that poll catch up before printing the fallback. Untagged progress already uses the driver log.
       const progress: DriverLogLine[] = []
+      const pendingProgress = waitingProgress
+      waitingProgress = []
+      for (const line of pendingProgress) {
+        if (!line.pushId || !recordedPushes.has(line.pushId)) progress.push(line)
+      }
       for (const text of rawDetails) {
         const line = parseDriverLogLine(text)
-        if (line.kind === 'runner' && line.at > through && isProgressLine(line.text)) progress.push(line)
+        if (line.kind !== 'runner' || line.at <= through || !isProgressLine(line.text)) continue
+        if (!line.pushId) progress.push(line)
+        else if (!recordedPushes.has(line.pushId)) waitingProgress.push(line)
       }
       if (progress.length > 0) {
         const trailing = lines.filter((line) => line.kind === 'step-detail')

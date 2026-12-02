@@ -122,7 +122,7 @@ export type DriverLogLine =
     }
   | { kind: 'detail'; at: number; meta: Record<string, string | true>; text: string }
   /** The runner's own narration: an ISO time and plain words, no mark. */
-  | { kind: 'runner'; at: number; text: string }
+  | { kind: 'runner'; at: number; text: string; pushId?: string }
   /** The driver's terminal copy of a line the file already holds. */
   | { kind: 'copy' }
   | { kind: 'untimed'; text: string }
@@ -148,7 +148,7 @@ export function parseDriverLogLine(line: string): DriverLogLine {
         label: primary[2] as string,
         words: primary[3] as string
       }
-    return { kind: 'runner', at, text: rest }
+    return { kind: 'runner', at, text: rest, ...(typeof meta.push === 'string' ? { pushId: meta.push } : {}) }
   }
   if (TERMINAL_COPY.test(line)) return { kind: 'copy' }
   return { kind: 'untimed', text: line }

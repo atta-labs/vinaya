@@ -23,6 +23,7 @@ import {
   progressMarkerText,
   resolveProgressDir,
   TestOutputParser,
+  type TestRunMoment,
   TestRunTally,
   testFileLine,
   testGroupEndLine,
@@ -197,6 +198,42 @@ describe('the CI job line', () => {
 })
 
 describe('the reader', () => {
+  it('reports structured push moments alongside the original file lines', () => {
+    const { dir } = runtimeWithProgress()
+    const lines: string[] = []
+    const moments: TestRunMoment[] = []
+    const reader = new ProgressReader(
+      dir,
+      (line) => lines.push(line),
+      () => 3_000,
+      (moment) => moments.push(moment)
+    )
+    const stream = 'tests-1'
+    const common = { stream, selectedPush: true, total: 2 }
+    const start = { v: 1, kind: 'tests-start', stream, total: 2, label: 'selected tests', at: 1_000 } as const
+    appendProgressRecord(dir, `${stream}.ndjson`, start)
+    reader.scan()
+    appendProgressBytes(
+      dir,
+      `${stream}.out`,
+      'a.test.ts:\n(pass) A [2ms]\nb.test.ts:\n(fail) B [3ms]\nRan 2 tests across 2 files.\n'
+    )
+    appendProgressRecord(dir, `${stream}.ndjson`, { ...start, at: 3_000 })
+    appendProgressRecord(dir, `${stream}.ndjson`, { v: 1, kind: 'tests-end', stream, at: 3_000 })
+    reader.close()
+    expect(moments).toEqual([
+      { ...common, moment: 'started' },
+      { ...common, moment: 'progress', done: 1, failed: 0 },
+      { ...common, moment: 'file_failed', done: 2, failed: 1, file: 'b.test.ts' },
+      { ...common, moment: 'progress', done: 2, failed: 1 },
+      { ...common, moment: 'ended', done: 2, failed: 1, result: 'failed', ms: 2_000 }
+    ])
+    expect(lines).toEqual([
+      'test progress: 1/2 a.test.ts ✓, 2 ms',
+      'test progress: 2/2 b.test.ts ✗, 3 ms — first failing test: B'
+    ])
+  })
+
   it('writes each closed file as it appears, and the 60-second line only while the run is open', () => {
     const { dir } = runtimeWithProgress()
     let now = 1_000

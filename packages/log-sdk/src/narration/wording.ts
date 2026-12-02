@@ -326,7 +326,7 @@ export function stageChangedLine(stage: string | null, round: number | null): Na
   const code = codeOf(stage)
   const words = code === null ? null : (STAGE_WORDS[code] ?? code)
   const text = words === null ? `${roundLabel(round)}: the stage changed.` : `${roundLabel(round)}: ${words}.`
-  return line(code !== null && code.startsWith('paused_') && code in STAGE_WORDS ? 'waiting' : 'information', text)
+  return line(code?.startsWith('paused_') && code in STAGE_WORDS ? 'waiting' : 'information', text)
 }
 
 export function pauseEndedLine(by: string | null): NarrationLine {
@@ -439,6 +439,46 @@ export function changePushedLine(result: string | null): NarrationLine {
   if (result === 'passed') return line('done', 'The push passed its checks.')
   if (result === 'refused') return line('failed', 'The push was refused.')
   return line('information', 'The work was pushed.')
+}
+
+export function changePushProgressLine(d: {
+  moment: string | null
+  total: number | null
+  done: number | null
+  failed: number | null
+  file: string | null
+  result: string | null
+  ms: unknown
+}): NarrationLine {
+  const files = (count: number): string => `${count} file${count === 1 ? '' : 's'}`
+  switch (d.moment) {
+    case 'started':
+      return line('starting', d.total === null ? 'Push tests started.' : `Push tests started: ${files(d.total)}.`)
+    case 'file_failed': {
+      const file = d.file?.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ')
+      return line('failed', file ? `Push test failed: ${file}.` : 'A push test failed.')
+    }
+    case 'progress': {
+      const done = d.done === null ? '' : d.total === null ? `${files(d.done)} done` : `${d.done}/${d.total} done`
+      const counts = [done, d.failed === null ? '' : `${d.failed} failing`].filter(Boolean).join(', ')
+      return line('working', counts ? `Push tests ${counts}.` : 'Push tests running.')
+    }
+    case 'ended': {
+      const result = d.result === 'passed' || d.result === 'failed' ? d.result : 'ended'
+      const count = d.done ?? d.total
+      const took = duration(d.ms)
+      const tally = [count === null ? '' : files(count), d.failed ? `${d.failed} failing` : '']
+        .filter(Boolean)
+        .join(', ')
+      const summary = [tally, took === null ? '' : `in ${took}`].filter(Boolean).join(' ')
+      return line(
+        result === 'passed' ? 'done' : result === 'failed' ? 'failed' : 'information',
+        summary ? `Push tests ${result}: ${summary}.` : `Push tests ${result}.`
+      )
+    }
+    default:
+      return line('information', 'Push test progress recorded.')
+  }
 }
 
 export function changeOpenedLine(change: string | null): NarrationLine {

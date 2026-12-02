@@ -538,9 +538,7 @@ describe('the real manifest resolves at its configured path', () => {
   })
 
   // This repo's own installed manifest is a separate claim. It shipped as the
-  // empty starter until the repo's first real binding landed
-  // (atta-labs/vinaya#17), so "zero bindings" is no longer the invariant —
-  // asserting it would mean every future binding breaks this test. What is
+  // empty starter until the repo's first real binding landed. What is
   // durable is that the installed manifest parses cleanly and carries no
   // DANGLING pointer: an in-repo pointer that does not exist on disk is a hard
   // C5 FAIL on every PR that fires the binding, and this is the cheapest place

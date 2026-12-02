@@ -9,6 +9,7 @@ import {
   changeMergedLine,
   changeOpenedLine,
   changePushedLine,
+  changePushProgressLine,
   changeRecoveredLine,
   changeRevertedLine,
   changeSavedLine,
@@ -420,6 +421,16 @@ function moreLines(
       return changeSavedLine(textOf(a[A.branch]))
     case E.changePushed:
       return changePushedLine(textOf(a[A.result]))
+    case E.changePushProgress:
+      return changePushProgressLine({
+        moment: textOf(a[A.changePushMoment]),
+        total: wholeOf(a[A.changeTestsPicked]),
+        done: wholeOf(a[A.changeTestsDone]),
+        failed: wholeOf(a[A.changeTestsFailed]),
+        file: textOf(a[A.changeTestFile]),
+        result: textOf(a[A.result]),
+        ms: a[A.changePushMs]
+      })
     case E.changeOpened:
       return changeOpenedLine(changeOf(a))
     case E.changeRecovered:

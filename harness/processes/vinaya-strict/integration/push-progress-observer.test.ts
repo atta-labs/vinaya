@@ -13,7 +13,10 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { ChangePushProgress } from '@attalabs/vinaya-log-sdk'
 import {
+  appendProgressBytes,
+  appendProgressRecord,
   beginProgressSession,
   PROGRESS_MARKER,
   type startProgressObserver
@@ -44,6 +47,7 @@ const FAKE_HOOK = ownFile(
   'fake-pre-push-hook.sh'
 )
 const PROGRAMS_MODULE = ownFile('..', 'tools', 'programs.ts')
+const OBSERVER = ownFile('push-progress-observer.ts')
 const TASK = 9
 
 let base: string
@@ -85,6 +89,59 @@ const runDir = () => join(base, 'runtime', 'engine-runs', String(TASK))
 /** The task's driver log under the same runtime directory: where the driver's own wiring points the observer. */
 const logPath = () => join(base, 'runtime', 'tasks-execution', String(TASK), 'output', 'driver.log')
 const driverLog = () => (existsSync(logPath()) ? readFileSync(logPath(), 'utf8') : '')
+
+it.each([2, 30])(
+  'records bounded tenths and named failures for a live push with %i failing files',
+  async (failures) => {
+    const dir = join(runDir(), 'progress')
+    mkdirSync(dir, { recursive: true })
+    const stream = 'tests-42'
+    const total = 584
+    appendProgressRecord(dir, `${stream}.ndjson`, { v: 1, kind: 'tests-start', stream, total, label: 'selected tests' })
+    const output = Array.from(
+      { length: total },
+      (_, i) => `tests/${i}.test.ts:\n(${i < failures ? 'fail' : 'pass'}) Result [1ms]\n`
+    ).join('')
+    appendProgressBytes(dir, `${stream}.out`, `${output}Ran ${total} tests across ${total} files.\n`)
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        '-e',
+        `
+      import { observePushProgress } from ${JSON.stringify(OBSERVER)}
+      await observePushProgress(${JSON.stringify([dir, logPath(), String(process.pid)])},
+        (progress) => console.log(JSON.stringify(progress)))
+    `
+      ],
+      { env: childEnv(), stdout: 'pipe', stderr: 'inherit' }
+    )
+    const capture = new Response(child.stdout).text()
+    try {
+      const deadline = Date.now() + 10_000
+      while (!driverLog().includes('584/584') && child.exitCode === null && Date.now() < deadline) await Bun.sleep(25)
+      expect(driverLog()).toContain('test progress: 584/584 tests/583.test.ts ✓, 1 ms')
+      appendProgressRecord(dir, `${stream}.ndjson`, { v: 1, kind: 'tests-end', stream })
+    } finally {
+      child.kill('SIGTERM')
+      await child.exited
+    }
+    const events = (await capture)
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as ChangePushProgress)
+    const names = events.filter((e) => e.moment === 'file_failed').map((e) => e.file)
+    expect(events).toHaveLength(12 + Math.min(failures, 8))
+    expect(events[0]).toMatchObject({ moment: 'started', total })
+    expect(events.filter((e) => e.moment === 'progress').map((e) => e.done)).toEqual(
+      Array.from({ length: 10 }, (_, i) => Math.ceil((total * (i + 1)) / 10))
+    )
+    expect(names).toEqual(Array.from({ length: Math.min(failures, 8) }, (_, i) => `tests/${i}.test.ts`))
+    expect(events.at(-1)).toMatchObject({ moment: 'ended', done: total, failed: failures, result: 'failed' })
+    expect(events.every((event) => event.pushId === events[0]?.pushId)).toBe(true)
+    expect(driverLog().split('\n').filter(Boolean)).toHaveLength(total)
+  },
+  20_000
+)
 const git = (cwd: string, ...args: string[]) => {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8' })
   if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`)
@@ -127,7 +184,7 @@ function testScript(pause: number, failing = false): void {
 
 /** The time a driver-log line was written, by its leading timestamp. */
 function lineTime(line: string | undefined): number {
-  return Date.parse((line ?? '').split('  ')[0] ?? '')
+  return Date.parse((line ?? '').split(' ')[0] ?? '')
 }
 
 function liveObservers(): number[] {
