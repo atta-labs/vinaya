@@ -10,6 +10,7 @@
 
 import type { OtelRecord } from '@attalabs/vinaya-log-sdk'
 import type { NarrationKind } from '@harness/kernel/log/client/narration'
+import type { RecordMemory, TerminalLine } from '../record-lines'
 
 /** The eight states, in the order a screen lists them: the first needs a person most. */
 export const TASK_STATES = [
@@ -229,7 +230,20 @@ export type TaskPicture = {
   signals: TaskSignals
   /** The newest gate read of each round, kept so a round's end line states its confidence as the terminal does. */
   gateReads: Record<string, Record<string, unknown>>
+  /**
+   * The task's terminal lines, oldest first: every record the shell follower prints, through the same translation
+   * (`../record-lines.ts`), steps with their file or command included. Kept apart from the story and never on the live
+   * picture the board receives; only the terminal endpoint serves them.
+   */
+  terminal: TerminalEntry[]
+  /** Terminal lines dropped from the front to keep the bound: the first kept line is number `terminalLeftOut + 1`. */
+  terminalLeftOut: number
+  /** What the terminal translation remembers of the task's earlier records. */
+  terminalMemory: RecordMemory
 }
+
+/** One terminal line, numbered from 1 in the order the task's records were read; a number is never reused. */
+export type TerminalEntry = TerminalLine & { n: number }
 
 export type Picture = {
   /** The time of the newest tick; `null` before the first. */

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { connect } from '@attalabs/vinaya-log-sdk'
 import { WebSocket } from 'ws'
 import type { TaskPicture } from '../../../../harness/processes/vinaya-strict/tools/mission-control/picture.ts'
+import { emptyRecordMemory } from '../../../../harness/processes/vinaya-strict/tools/record-lines.ts'
 import { KEEPALIVE_MS, parseServerMessage, type ServerMessage } from '../lib/mission-control-protocol.ts'
 import { createStudioHost, LIVE_ROUTE, type StudioHost } from './host.ts'
 import { createLiveSocket, type LiveSocket } from './live-socket.ts'
@@ -49,6 +50,9 @@ function task(n: number, over: Partial<TaskPicture> = {}): TaskPicture {
     loopIds: [],
     signals: { pause: null, handoff: null, stop: null, endedReady: false, exit: null, wait: null, change: null },
     gateReads: { '1': { finding: SECRET_FINDING } },
+    terminal: [],
+    terminalLeftOut: 0,
+    terminalMemory: emptyRecordMemory(),
     ...over
   }
 }

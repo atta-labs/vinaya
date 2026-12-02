@@ -2,7 +2,10 @@ import { EventEmitter } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { type WebSocket, WebSocketServer } from 'ws'
+import { TERMINAL_ROUTE } from '../lib/mission-control-protocol.ts'
 import { LIVE_HELLO, LIVE_ROUTE } from './live-protocol.ts'
+import type { PictureService } from './picture-service.ts'
+import { terminalPage } from './projection.ts'
 import { type RepositoryView, repositoryViews, type StudioRepository } from './repositories.ts'
 import { BOOTSTRAP_ROUTE, createSessionGuard, type SessionDecision } from './session.ts'
 
@@ -19,6 +22,56 @@ export const TASK_LIST_ROUTE = '/api/mission-control/tasks'
 
 /** The repositories this launch observes and the state of each one's Log source. It carries no credential. */
 export const REPOSITORIES_ROUTE = '/api/mission-control/repositories'
+
+export { TERMINAL_ROUTE }
+
+/** What the terminal endpoint reads: the shared picture service's snapshot of one repository. */
+export type TerminalSource = Pick<PictureService, 'snapshot'>
+
+function answerJson(res: ServerResponse, status: number, body: unknown): void {
+  res.statusCode = status
+  res.setHeader('content-type', 'application/json')
+  res.setHeader('cache-control', 'no-store')
+  res.end(JSON.stringify(body))
+}
+
+const WHOLE = /^\d{1,15}$/
+
+/**
+ * The terminal endpoint: one task's terminal lines after a cursor, read from the shared picture service. The host's
+ * session, Host and Origin checks run before it, as for every application route. A repository is named by its wire id
+ * (`r1`, `r2`, ... in launch order), never its path; an unknown repository or task is not found, and with no service
+ * every task is unknown. Only `GET` is answered.
+ */
+export function createTerminalRoute(
+  service: TerminalSource | null,
+  repositories: readonly Pick<StudioRepository, 'root'>[]
+): RouteHandler {
+  return (req, res) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.setHeader('allow', 'GET')
+      answerJson(res, 405, { error: 'only GET is answered' })
+      return
+    }
+    const query = new URL(req.url ?? '/', 'http://studio.invalid').searchParams
+    const repository = query.get('repository') ?? ''
+    const task = query.get('task') ?? ''
+    const after = query.get('after') ?? '0'
+    const index = /^r[1-9]\d{0,5}$/.test(repository) ? Number(repository.slice(1)) - 1 : -1
+    if (index < 0 || !WHOLE.test(task) || !WHOLE.test(after)) {
+      answerJson(res, 400, { error: 'name a repository id, a task number and a whole-number cursor' })
+      return
+    }
+    const root = repositories[index]?.root
+    const snapshot = root === undefined || service === null ? null : service.snapshot(root)
+    const found = snapshot?.picture.tasks.find((t) => t.task === Number(task))
+    if (root === undefined || found === undefined) {
+      answerJson(res, 404, { error: 'no such task in this repository' })
+      return
+    }
+    answerJson(res, 200, terminalPage(found, Number(after), root))
+  }
+}
 
 /** How long `close()` waits for connections to end before it destroys them. */
 export const CLOSE_GRACE_MS = 3_000
@@ -155,6 +208,8 @@ export function createStudioHost(options: StudioHostOptions): StudioHost {
     res.setHeader('cache-control', 'no-store')
     res.end(JSON.stringify({ repositories: views }))
   })
+  // With no picture service every task is unknown; Studio's own start registers the endpoint over its service.
+  composition.route(TERMINAL_ROUTE, createTerminalRoute(null, repositories))
   options.compose?.(composition)
 
   function refuseRequest(res: ServerResponse, decision: Extract<SessionDecision, { ok: false }>): void {
