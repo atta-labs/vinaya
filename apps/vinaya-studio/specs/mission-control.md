@@ -5,6 +5,7 @@ Mission Control is Studio's landing screen. It is a live board with one row per 
 ## What it never shows
 
 - An agent's reasoning, or a finding's text. For findings it shows counts and severity only.
+- A step's file or command, anywhere but a task's terminal lines. The board, the story, the feed and the live WebSocket never carry one.
 - A value it does not know. Unknown is shown as unknown, never guessed.
 - An emoji. Every icon is a line icon from one icon set.
 
@@ -31,7 +32,7 @@ Each round shows its seats: the Developer, code review, security, and any other 
 
 The pull request carries its own state: **in review**, **approved** by every reviewer of the newest round, **merged**, or **closed** without merging.
 
-The story's lines are the Log's own narration of the records. They carry no reasoning, no finding text and no raw attribute: a step's file or command, a finding's place and a reason's text never reach the board.
+The story's lines are the Log's own narration of the records. They carry no reasoning, no finding text and no raw attribute: a step's file or command, a finding's place and a reason's text never reach the board. A step's file or command reaches the browser only on the task's terminal lines, below.
 
 ## Silence
 
@@ -114,6 +115,16 @@ Choosing a row opens a drawer beside the board, with:
 
 Each task has its own page with its full event log.
 
+## The terminal
+
+A task's terminal is what `vinaya task status --follow` prints for it, read by Studio from the same records.
+
+- **One translation.** The record reading keeps each task's terminal lines apart from its story, in record order: every step's start and finish, every stage change and every other record the Log narrates. Both the reading and the shell follower turn a record into a line through the one translation in `harness/processes/vinaya-strict/tools/record-lines.ts` (`translateRecord`), so for the same records they show the same words and the same marks. A step's words are the agent line's own wording; every other record's words are the Log's narration; a stage change reads as the follower's banner words (the round, the stage and, for a paused stage, the reason and who must act), without the stage's typical length on the shell's machine. A run's start and a cancellation print no line, as in the shell.
+- **A line.** Its number in the task's record order, its recorded time, its mark (working, done, failed, waiting or round), its seat (the recorded seat's title, `Agent` for a step whose seat no record names, `Loop` for the loop's own lines), its round when recorded, its words and, for a failed step, the first error line it recorded. A step's seat is its own recorded seat, else the seat of the agent it runs under.
+- **What it never carries.** An agent's reasoning, a finding's text, a credential or the launch secret. Every text has its control characters escaped as the shell view escapes them, the repository's own folder taken out of it, and is cut at 500 characters.
+- **Bounds.** A task keeps its newest 5000 terminal lines. Older lines are dropped and counted, and a reader asking from before them is told how many are left out, never answered as if complete.
+- **The page.** `/task/<repository>/<task>`, with the repository named by its wire id, lists the task's terminal lines, oldest at the top and newest at the bottom: the time (UTC, to the second), the mark as a line icon named on hover, the seat, the round, the words and a failed step's error line beneath it. While it is open it asks the terminal endpoint for the lines after the newest it holds every two seconds, at once again while the endpoint says more are held, and adds them at the bottom. It says when older lines are left out, when the task is not in the picture, and when a read failed, keeping the lines it has.
+
 ## How events reach the page
 
 1. **One source per repository** is read as the repository's Log grows: its Log server's records route, or the run copies in its Log folder.
@@ -130,7 +141,7 @@ One server-owned service holds one shared picture per selected repository. It ow
 - **Opening a log folder.** The service lists the repository's Log folder for run copies (`<run>~<writer>~<index>.<signal>.jsonl`), reads the 50 most recently written runs, each through the Log SDK's folder source (`createFolderSource`) and its own reader, and interleaves them by recorded time without changing each run's own order. Older runs are declared opening-limited, saying how many are not shown. Every later listing adds the runs that started since, read from their start.
 - **Following.** Every two seconds the service reads every source again from exactly the position each reader kept. A record already applied, by its identity, adds nothing: a record the route serves twice, a read retried after a failure, and a reopening leave the picture as it was. A read that fails after some pages succeeded applies those pages, then states the failure; the next read starts at the failed page, so nothing read is lost. Every request refuses a redirect rather than following it, so the read headers never reach another address.
 - **Time.** Records read while opening keep their recorded time; a record read while following takes the local receipt time. After a failed read, until the source is caught up again, no record is taken as newer than its recorded time. An unreadable recorded time is unknown freshness, never a sign of life. Only the thirty-second clock moves silence.
-- **Bounds.** 200 feed entries per task, 100000 remembered record identities, 10000 tasks and 1000 rounds per task. When one runs out the source stops being read, the picture is kept, and coverage is declared capacity-limited, never live or complete.
+- **Bounds.** 200 feed entries and 5000 terminal lines per task, each dropping its oldest and the terminal counting what it dropped; 100000 remembered record identities, 10000 tasks and 1000 rounds per task. When one of these last three runs out the source stops being read, the picture is kept, and coverage is declared capacity-limited, never live or complete.
 - **Source failures.** A failure is stated for its repository alone, with its cause, and never shown as an empty board: a configuration with no usable source, a read credential with no value in the environment, a refused credential (the variable to set is named, never its value), an unreachable server or a route answering an error, and a Log folder that does not exist yet or cannot be listed (its path is never in the words). A failed opening is tried again on every read until it succeeds; a failed read while following shows the repository reconnecting and keeps its picture. Records a reader could not read, and gaps in a writer's records, are declared as coverage limits. Closing stops the clock and the reads.
 
 ## The live list
@@ -154,6 +165,7 @@ When several repositories disagree, the worst standing is the headline, and each
 ## The live endpoints
 
 - **`/api/mission-control/live`** — the WebSocket above, open only to a page holding the launch session. A host with no picture service answers one fixed greeting frame, `{"type":"hello"}`, and carries no repository data; Studio's own start registers the live endpoint below in its place.
+- **`/api/mission-control/terminal?repository=<id>&task=<n>&after=<cursor>`** — one task's terminal lines after the cursor, an HTTP `GET` behind the same launch session and the same Host and Origin checks as every other route: a request without the session is refused, and one with a foreign Host or Origin too. It answers the lines numbered after the cursor in record order, at most 500 a page, with `next` (the cursor to ask from next), `more` (whether lines after this page are already held) and `leftOut` (how many lines after the cursor the task's bound dropped). An unknown repository or task is not found, a malformed address is refused, and a host with no picture service knows no task. It reads the one shared picture service and never opens a source of its own. Terminal lines never travel on the live WebSocket.
 
 ## The live protocol
 
@@ -170,4 +182,4 @@ Every frame is JSON and names `"v":1`. The page rejects any other version or any
 - **What the page may send.** One frame, `resync`, which answers with a fresh snapshot. Any other frame, or one over 256 bytes, closes the connection. Nothing a page sends runs a command.
 - **`/api/mission-control/tasks`** — the minimum live task list, an HTTP `GET` answering `{"tasks":[]}` until the picture is wired in.
 
-Neither endpoint stores or describes task topology: which task depends on which, and in what order they run, stay with the repository's Issues.
+No endpoint stores or describes task topology: which task depends on which, and in what order they run, stay with the repository's Issues.

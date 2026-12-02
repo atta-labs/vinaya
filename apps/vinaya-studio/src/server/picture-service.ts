@@ -56,6 +56,8 @@ export const DEFAULT_RECENT_RUNS = 50
 export const RECORDS_PAGE_MAX = 1_000
 /** Narrated feed entries kept per task; older narration is dropped, state signals and round facts never are. */
 export const FEED_CAP = 200
+/** Terminal lines kept per task; older lines are dropped, counted, and declared left out by the terminal endpoint. */
+export const TERMINAL_CAP = 5_000
 /** Pages one read takes from a server before it waits for the next poll. */
 const PAGES_PER_READ = 50
 
@@ -698,8 +700,17 @@ export function createPictureService(options: PictureServiceOptions): PictureSer
           exhaust(repo, 'rounds per task')
           return null
         }
-        if (changed.feed.length > FEED_CAP) {
-          const trimmed = { ...changed, feed: changed.feed.slice(-FEED_CAP) }
+        const overFeed = changed.feed.length > FEED_CAP
+        const overTerminal = changed.terminal.length > TERMINAL_CAP
+        if (overFeed || overTerminal) {
+          // The oldest terminal lines leave first, and how many left is kept so the endpoint declares them.
+          const dropped = Math.max(0, changed.terminal.length - TERMINAL_CAP)
+          const trimmed = {
+            ...changed,
+            feed: overFeed ? changed.feed.slice(-FEED_CAP) : changed.feed,
+            terminal: overTerminal ? changed.terminal.slice(dropped) : changed.terminal,
+            terminalLeftOut: changed.terminalLeftOut + dropped
+          }
           after = { ...after, tasks: after.tasks.map((t) => (t.task === id ? trimmed : t)) }
         }
       }

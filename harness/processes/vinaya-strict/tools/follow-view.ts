@@ -30,36 +30,12 @@ import type { Role } from '@harness/kernel/log/schema'
 import { type AgentLineMark, formatAgentLine, parseLineMeta } from '@harness/kernel/adapters/agents/agent-line.js'
 import { ANSI_RESET, colourEnabled, LOOP_ANSI, ROLE_ANSI } from '../loops/dev-review/dispatch/dispatch.js'
 import { type LoopLogRepo, followLoopLog, loopLogPathFor, loopsRoot } from '@harness/kernel/log/client/loop-log.js'
+import { isStage, STAGES, type Stage, stageWords } from './record-lines.js'
 
 // --- stages -----------------------------------------------------------------
 
-/** The stages a version-2 run moves between, each with the words a reader sees. */
-export const STAGES = {
-  develop: 'develop',
-  local_checks: 'local checks',
-  review: 'review',
-  ready_push: 'ready push',
-  focused_checks: 'focused checks at ready',
-  pr_opened: 'pull request opened',
-  required_ci: 'waiting on required CI',
-  waiting_merge: 'waiting for merge',
-  paused_developer: 'paused for the Developer',
-  paused_operator: 'paused for the Operator',
-  paused_principal: 'paused for the Principal'
-} as const
-
-export type Stage = keyof typeof STAGES
-
-/** Who must act on a paused stage. */
-export const PAUSED_STAGE_ACTOR: Readonly<Partial<Record<Stage, string>>> = {
-  paused_developer: 'the Developer',
-  paused_operator: 'the Operator',
-  paused_principal: 'the Principal'
-}
-
-export function isStage(value: unknown): value is Stage {
-  return typeof value === 'string' && Object.hasOwn(STAGES, value)
-}
+// The stages and their words live with the one record translation the terminal and Mission Control share.
+export { isStage, PAUSED_STAGE_ACTOR, STAGES, type Stage } from './record-lines.js'
 
 /** The mark on a stage that has already run past twice what it typically takes here. */
 export const OVER_TYPICAL_MARK = '⚠'
@@ -393,11 +369,7 @@ export function createFollowRenderer(options: FollowViewOptions) {
   }
 
   const banner = (change: StageChange & { at: number }): string => {
-    const actor = PAUSED_STAGE_ACTOR[change.stage]
-    const parts = [`Round ${change.round}`, STAGES[change.stage]]
-    if (actor !== undefined) parts.push(change.reason ?? 'no reason recorded', `${actor} must act`)
-    parts.push(typicalText(change.stage))
-    return loopLine(change.at, `━━ ${parts.join(' · ')} ━━`, 'round')
+    return loopLine(change.at, `━━ ${stageWords(change)} · ${typicalText(change.stage)} ━━`, 'round')
   }
 
   /** Follows one parsed line's effect on the stage and the open actions; returns a banner for a stage change. */

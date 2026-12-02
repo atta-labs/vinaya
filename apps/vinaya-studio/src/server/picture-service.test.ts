@@ -12,8 +12,10 @@ import {
   type PictureServiceEvent,
   type RecordFeed,
   type SourceFactory,
+  TERMINAL_CAP,
   TICK_INTERVAL_MS
 } from './picture-service.ts'
+import { terminalPage } from './projection.ts'
 import type { StudioRepository } from './repositories.ts'
 
 // ---------------------------------------------------------------------------
@@ -36,7 +38,8 @@ function logFolder() {
 async function writeRun(
   folder: ReturnType<typeof logFolder>,
   task: number,
-  write: (log: LogHandle) => void = () => {}
+  write: (log: LogHandle) => void = () => {},
+  governed = false
 ): Promise<string> {
   runs += 1
   const runId = `run-${task}-${runs}`
@@ -46,7 +49,8 @@ async function writeRun(
     repoRoot: join(folder.root, 'repo'),
     runtimeDir: join(folder.root, 'runtime'),
     destination: { folder: folder.logs },
-    workRef: String(task)
+    workRef: String(task),
+    ...(governed ? { provenance: 'governed' as const } : {})
   })
   log.run.started({
     process: 'vinaya-strict',
@@ -477,6 +481,46 @@ describe('the clock, the branch and the bounds', () => {
     b.timers.fire(TICK_INTERVAL_MS)
     expect(b.snapshot().branch).toBeNull()
     expect(b.events.at(-1)?.type).toBe('snapshot')
+  })
+
+  test('a task past 5000 terminal lines keeps the newest 5000 and declares the rest left out', async () => {
+    const folder = logFolder()
+    await writeRun(
+      folder,
+      71,
+      (log) => {
+        log.agent.sent({ seat: 'developer', round: 1 })
+        for (let i = 0; i < 2_600; i += 1) {
+          const step = log.agent.stepStarted({
+            tool: 'Read',
+            callId: `call-${i}`,
+            kind: 'reading',
+            target: `src/file-${i}.ts`
+          })
+          log.agent.stepEnded(step)
+        }
+        log.agent.returned({ outcome: 'done' })
+      },
+      true
+    )
+    const b = boot([folderRepository(folder.repoDir)], createRealSourceFactory())
+    await b.service.start()
+    const task = b.snapshot().picture.tasks.find((t) => t.task === 71)
+    if (task === undefined) throw new Error('task 71 was not read')
+    expect(task.terminal).toHaveLength(TERMINAL_CAP)
+    const first = task.terminal[0]?.n ?? 0
+    const last = task.terminal.at(-1)?.n ?? 0
+    expect(task.terminalLeftOut).toBeGreaterThan(0)
+    expect(first).toBe(task.terminalLeftOut + 1)
+    expect(last - first + 1).toBe(TERMINAL_CAP)
+    // The newest lines are the ones kept: the last step's finish is the last step line.
+    expect(task.terminal.some((line) => line.words.includes('src/file-2599.ts'))).toBe(true)
+    expect(task.terminal.some((line) => line.words.includes('src/file-0.ts'))).toBe(false)
+    // Read from the start, the endpoint's page declares the dropped lines instead of answering as complete.
+    const page = terminalPage(task, 0, '/repos/widgets')
+    expect(page).toMatchObject({ leftOut: task.terminalLeftOut, more: true })
+    expect(page.lines[0]?.n).toBe(first)
+    await b.service.close()
   })
 
   test('a spent identity budget stops reading and declares the picture capacity-limited', async () => {

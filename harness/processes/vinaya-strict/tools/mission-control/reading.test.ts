@@ -13,6 +13,8 @@ import {
   TASK_STATES,
   type TaskPicture
 } from './picture'
+import { createRecordFollow } from '../follow-records'
+import type { TerminalLine } from '../record-lines'
 import * as reading from './reading'
 import { reduceAllRecords, reduceRecord, tick } from './reading'
 
@@ -42,7 +44,7 @@ const RUN_SEATS = [
   { seat: 'security' }
 ]
 
-function openLog(runId: string, task: number | null): LogHandle {
+function openLog(runId: string, task: number | null, governed = false): LogHandle {
   return connect({
     runId,
     repository: 'acme/widgets',
@@ -50,15 +52,16 @@ function openLog(runId: string, task: number | null): LogHandle {
     runtimeDir: join(logRoot, 'runtime'),
     destination: { folder: join(logRoot, 'logs') },
     ...(task === null ? {} : { workRef: String(task) }),
+    ...(governed ? { provenance: 'governed' as const } : {}),
     onError: (error) => writeErrors.push(error)
   })
 }
 
-/** Starts a task's run on a handle of the SDK's own writer. */
-function startRun(task: number, over: { seats?: typeof RUN_SEATS; title?: string } = {}) {
+/** Starts a task's run on a handle of the SDK's own writer; `governed` writes the loop's own records. */
+function startRun(task: number, over: { seats?: typeof RUN_SEATS; title?: string; governed?: boolean } = {}) {
   runCounter += 1
   const runId = `run-${task}-${runCounter}`
-  const log = openLog(runId, task)
+  const log = openLog(runId, task, over.governed ?? false)
   log.run.started({
     process: 'vinaya-strict',
     roundLimit: 5,
@@ -664,17 +667,105 @@ describe("the record reading — O6, the story is the SDK's narration of permitt
   })
 })
 
+describe('the terminal lines — one translation with the shell follower', () => {
+  const VIEW_MARKS: Record<TerminalLine['mark'], string> = {
+    working: '▸',
+    done: '✓',
+    failed: '✕',
+    waiting: '◌',
+    round: '◆'
+  }
+  const clock = (at: number) => new Date(at).toISOString().slice(11, 19)
+
+  /** A run with every kind of line: stages, a pause, steps that pass and fail, narration of the loop's own records. */
+  function busyRun(task: number) {
+    const { runId, log } = startRun(task, { governed: true })
+    log.run.stageChanged({ to: 'develop', round: 1 })
+    log.round.started({ number: 1 })
+    log.agent.sent({ seat: 'developer', round: 1 })
+    const read = log.agent.stepStarted({ tool: 'Read', callId: 'c1', kind: 'reading', target: 'src/a.ts' })
+    log.agent.stepEnded(read)
+    const test = log.agent.stepStarted({ tool: 'Bash', callId: 'c2', kind: 'running_tests', target: 'bun test a' })
+    log.agent.stepEnded(test, { errorType: 'failed', errorLine: 'expected 1, got 2' })
+    const odd = log.agent.stepStarted({ tool: 'Bash', callId: 'c3', kind: 'running', target: 'echo \u0007bell' })
+    log.agent.stepEnded(odd)
+    log.agent.confidenceStated({ confidence: 70 })
+    log.agent.returned({ outcome: 'done' })
+    log.checks.read({ round: 1, green: false })
+    log.run.paused({ round: 1, why: 'developer_turn_blocked' })
+    log.run.stageChanged({ from: 'develop', to: 'paused_principal', round: 1 })
+    return runId
+  }
+
+  it("a replayed run's terminal lines are the follower's lines for the same records, steps included", async () => {
+    const runId = busyRun(2501)
+    const events = await recordsOf(runId)
+    const task = only(reduceAllRecords(emptyPicture(), events))
+    const follower = createRecordFollow({ colour: false, details: true, timeZone: 'UTC' })
+    const printed = follower
+      .render({ records: events.map((e) => e.record), gaps: [] }, [], new Date(T0), false)
+      .map((text) =>
+        text.replace(/ \(started \d{2}:\d{2}:\d{2}\)$/, '').replace(/━━ (.*) · typical unavailable ━━$/, '$1')
+      )
+    const terminal = task.terminal.map((l) => `${clock(l.at)}  ${VIEW_MARKS[l.mark]} ${l.seat}   ${l.words}`)
+    expect(terminal).toEqual(printed)
+    // Every line is numbered in record order, and steps carry their seat, their file or command, and their round.
+    expect(task.terminal.map((l) => l.n)).toEqual(task.terminal.map((_, i) => i + 1))
+    const steps = task.terminal.filter((l) => l.seat === 'Developer' && /src\/a\.ts|bun test a|bell/.test(l.words))
+    expect(steps).toHaveLength(6)
+    expect(steps.every((l) => l.round === 1)).toBe(true)
+    expect(task.terminal.find((l) => l.words === 'Reading src/a.ts')?.mark).toBe('working')
+    const failed = task.terminal.find((l) => l.mark === 'failed' && l.words.includes('bun test a'))
+    expect(failed?.detail).toBe('expected 1, got 2')
+    expect(task.terminal.filter((l) => l.detail !== null)).toHaveLength(1)
+    // A stage change reads as the follower's banner words, a paused stage with its reason and who must act.
+    expect(task.terminal.map((l) => l.words)).toContain('Round 1 · develop')
+    expect(task.terminal.map((l) => l.words)).toContain(
+      'Round 1 · paused for the Principal · developer_turn_blocked · the Principal must act'
+    )
+    // A control character in a command is escaped as the shell view escapes it.
+    expect(task.terminal.map((l) => l.words)).toContain('Running echo \\u0007bell')
+  })
+
+  it('the story carries no step target: a step reaches only the terminal lines', async () => {
+    const runId = busyRun(2502)
+    const task = only(await readRun(runId))
+    const story = JSON.stringify(task.feed)
+    for (const target of ['src/a.ts', 'bun test a', 'bell', 'expected 1, got 2']) {
+      expect(story).not.toContain(target)
+      expect(JSON.stringify(task.terminal)).toContain(target)
+    }
+  })
+
+  it('a step under a seat with no recorded name reads as Agent, never a guessed seat', async () => {
+    const { runId, log } = startRun(2503, { governed: true })
+    log.round.started({ number: 1 })
+    const step = log.agent.stepStarted({ tool: 'Read', callId: 'c9', kind: 'reading', target: 'src/b.ts' })
+    log.agent.stepEnded(step)
+    const task = only(await readRun(runId))
+    expect(task.terminal.filter((l) => l.words.includes('src/b.ts')).map((l) => l.seat)).toEqual(['Agent', 'Agent'])
+  })
+})
+
 describe('the reading is bundlable', () => {
-  it('imports only the log SDK, the kernel narration and its own picture — no Node built-in, no I/O', () => {
+  it('imports only the log SDK, the kernel narration, the shared record translation and its own picture — no Node built-in, no I/O', () => {
     for (const file of ['reading.ts', 'picture.ts']) {
       const source = readFileSync(join(import.meta.dir, file), 'utf8')
       const specifiers = [...source.matchAll(/^import\s[^'"]*['"]([^'"]+)['"]/gm)].map((m) => m[1])
       for (const specifier of specifiers) {
-        expect(['@attalabs/vinaya-log-sdk', '@harness/kernel/log/client/narration', './picture']).toContain(
-          specifier as string
-        )
+        expect([
+          '@attalabs/vinaya-log-sdk',
+          '@harness/kernel/log/client/narration',
+          '../record-lines',
+          './picture'
+        ]).toContain(specifier as string)
       }
     }
+    // The shared translation imports no Node built-in either, and nothing that reads a file or a clock.
+    const shared = readFileSync(join(import.meta.dir, '..', 'record-lines.ts'), 'utf8')
+    const specifiers = [...shared.matchAll(/^import\s[^'"]*['"]([^'"]+)['"]/gm)].map((m) => m[1])
+    expect(specifiers.filter((s) => (s as string).startsWith('node:'))).toEqual([])
+    expect(specifiers).not.toContain('./follow-view.js')
   })
 })
 
