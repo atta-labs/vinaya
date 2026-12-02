@@ -1,28 +1,16 @@
 import { readdir } from 'node:fs/promises'
 import {
-  agentSpanIdFor,
   ATTRIBUTE_NAMES as A,
   createFolderSource,
   createReader,
-  EVENT_NAMES as E,
-  narrate,
   type OtelRecord,
-  type ReaderUpdate,
-  SPAN_NAMES as S,
-  spanIdFor
+  type ReaderUpdate
 } from '@attalabs/vinaya-log-sdk'
 import { isProgressLine } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress.js'
-import { type AgentLineMark, renderNarratedUpdate } from '@harness/kernel/adapters/agents/agent-line.js'
-import type { ActionKind } from '@harness/kernel/adapters/agents/claude-code/loop-narration-claude.js'
 import { lookupRole, registeredRoles } from '@harness/kernel/log/roles.js'
 import type { Role } from '@harness/kernel/log/schema.js'
-import {
-  createFollowRenderer,
-  type DriverLogLine,
-  type FollowViewOptions,
-  isStage,
-  parseDriverLogLine
-} from './follow-view.js'
+import { createFollowRenderer, type DriverLogLine, type FollowViewOptions, parseDriverLogLine } from './follow-view.js'
+import { emptyRecordMemory, rememberAgent, terminalText, translateRecord } from './record-lines.js'
 
 type RunReader = { pull: () => Promise<ReaderUpdate> }
 
@@ -133,54 +121,12 @@ function inTimeOrder(first: DriverLogLine[], second: DriverLogLine[]): DriverLog
   return out
 }
 
-const marks: Record<NonNullable<ReturnType<typeof narrate>>['kind'], AgentLineMark> = {
-  starting: 'round',
-  working: 'working',
-  done: 'done',
-  failed: 'failed',
-  waiting: 'waiting',
-  paused: 'waiting',
-  blocked: 'waiting',
-  information: 'working'
-}
-const actionKinds: ReadonlySet<string> = new Set([
-  'reading',
-  'searching',
-  'editing',
-  'creating',
-  'removing',
-  'running_tests',
-  'type_checking',
-  'git',
-  'github',
-  'tool_request',
-  'skill',
-  'fetching',
-  'delegating',
-  'reporting',
-  'running',
-  'checking',
-  'publishing',
-  'working'
-])
-
 const word = (value: unknown): string | undefined => (typeof value === 'string' && value !== '' ? value : undefined)
 const timeOf = (record: OtelRecord): number => Number(BigInt(record.time) / 1_000_000n)
-const spanNamed = (record: OtelRecord, name: string): boolean =>
-  record.kind === 'span' && (record.name === name || record.name.startsWith(`${name} `))
 
 type Primary = Extract<DriverLogLine, { kind: 'primary' }>
 type Step = { call: string; line: Primary }
 type Detail = { at: number; call?: string; label: string; text: string; poll: number }
-
-function terminalText(text: string): string {
-  return Array.from(text, (character) => {
-    const code = character.codePointAt(0) ?? 0
-    return code < 32 || (code >= 127 && code <= 159) || code === 0x2028 || code === 0x2029
-      ? `\\u${code.toString(16).padStart(4, '0')}`
-      : character
-  }).join('')
-}
 
 function escapeRecordLine(line: DriverLogLine): DriverLogLine {
   if (line.kind === 'primary') {
@@ -200,17 +146,8 @@ function escapeRecordLine(line: DriverLogLine): DriverLogLine {
 
 export function createRecordFollow(options: FollowViewOptions) {
   const renderer = createFollowRenderer(options)
-  const seatNames = Object.fromEntries(
-    registeredRoles().flatMap((name) => {
-      const role = lookupRole(name)
-      return role === undefined ? [] : [[name, role] as const]
-    })
-  )
-  const agents = new Map<string, Map<string, string>>()
-  const agentsRunIds = new Map<string, string>()
-  const stepSeats = new Map<string, Role>()
-  const earlier = new Map<string, OtelRecord[]>()
-  const pauseReasons = new Map<string, string>()
+  // What the shared translation remembers of the records already read (`./record-lines.ts`).
+  let memory = emptyRecordMemory()
   const previousSteps: Step[] = []
   let pending: Detail[] = []
   let owner: Primary | undefined
@@ -233,132 +170,13 @@ export function createRecordFollow(options: FollowViewOptions) {
     return { call, line: { ...line, role, details: [] } }
   }
 
-  function seat(record: OtelRecord, call: string | undefined): Role | undefined {
-    const a = record.attributes
-    const direct = word(a[A.agentName]) ?? word(a[A.seat])
-    if (direct !== undefined && lookupRole(direct)) return direct as Role
-    if (record.parentSpanId !== null) {
-      for (const [effect, role] of agents.get(record.traceId) ?? []) {
-        const runId = agentsRunIds.get(record.traceId)
-        if (runId && agentSpanIdFor(runId, effect) === record.parentSpanId) return role as Role
-      }
-    }
-    const runAgents = agents.get(record.traceId)
-    const runId = word(a[A.runId])
-    if (runAgents && call && runId) {
-      for (const [effect, role] of runAgents) {
-        if (spanIdFor(runId, `step:${effect}:${call}`) === record.spanId) return role as Role
-      }
-    }
-    return undefined
-  }
-
+  /** One record through the shared translation; the memory it leaves is the next record's. */
   function translate(record: OtelRecord): { line: DriverLogLine; step?: Step } | undefined {
-    const a = record.attributes
-    const at = timeOf(record)
-    const round = a[A.roundNumber] ?? a[A.round]
-    // A reported record is never governed loop activity: no banner, no loop narration, no run reset, only a marked line.
-    if (a[A.provenance] === 'reported') {
-      return {
-        line: {
-          kind: 'primary',
-          at,
-          mark: 'working',
-          label: 'Reported',
-          words: `${record.name} (reported, not governed)`,
-          meta: {}
-        }
-      }
-    }
-    if (record.name === E.runStarted || record.name === E.cancelled) {
-      return { line: { kind: 'reset', run: record.traceId } }
-    }
-    if (record.name === E.pauseStarted) {
-      const reason = word(a[A.pauseWhy])
-      if (reason) pauseReasons.set(record.traceId, reason)
-    }
-    const stage = a[A.stageTo]
-    if (record.name === E.stageChanged && isStage(stage) && typeof round === 'number') {
-      const reason = word(a[A.pauseWhy]) ?? pauseReasons.get(record.traceId)
-      return {
-        line: {
-          kind: 'primary',
-          at,
-          mark: 'round',
-          label: 'Loop',
-          words: '',
-          run: record.traceId,
-          meta: {
-            stage,
-            round: String(round),
-            ...(stage.startsWith('paused_') && reason ? { reason } : {})
-          }
-        }
-      }
-    }
-    if (record.name === E.stepStarted || spanNamed(record, S.step)) {
-      const call = word(a[A.toolCallId])
-      const recordedKind = word(a[A.stepKind])
-      const subject = word(a[A.stepTarget]) ?? word(a[A.toolName])
-      if (!call || !recordedKind || !subject) return undefined
-      const kind = actionKinds.has(recordedKind) ? (recordedKind as ActionKind) : 'working'
-      const key = `${record.traceId}/${record.spanId}`
-      const role = seat(record, call) ?? stepSeats.get(key)
-      if (record.kind === 'span') stepSeats.delete(key)
-      else if (role) stepSeats.set(key, role)
-      const errorType = word(a[A.errorType])
-      const confidence = a[A.confidence]
-      const failedCount = /^(\d+) failed$/.exec(word(a[A.stepErrorLine]) ?? '')?.[1]
-      const parts =
-        record.kind === 'span'
-          ? renderNarratedUpdate({
-              type: 'result',
-              id: call,
-              kind,
-              subject,
-              ok: errorType === undefined,
-              durationMs: Number(BigInt(record.time) - BigInt(record.startTime ?? record.time)) / 1_000_000,
-              ...(failedCount !== undefined ? { failedTests: Number(failedCount) } : {})
-            })
-          : renderNarratedUpdate({
-              type: 'action',
-              id: call,
-              kind,
-              subject,
-              at,
-              ...(kind === 'reporting' && typeof confidence === 'number' ? { confidence } : {})
-            })
-      const line: Primary = {
-        kind: 'primary',
-        at,
-        label: (role && lookupRole(role)?.title) || 'Agent',
-        mark: parts.mark,
-        words: parts.words,
-        meta: { call: `${record.traceId}/${call}` },
-        details: [],
-        ...(role ? { role } : {})
-      }
-      return { line, step: { call, line } }
-    }
-    const history = earlier.get(record.traceId) ?? []
-    const narration = narrate(record, seatNames, history)
-    if (record.name === E.confidenceStated || record.name === E.checkRead) {
-      history.push(record)
-      earlier.set(record.traceId, history)
-    }
-    if (!narration) return undefined
-    return {
-      line: {
-        kind: 'primary',
-        at,
-        label: 'Loop',
-        mark: marks[narration.kind],
-        words: narration.text,
-        meta: {},
-        run: record.traceId,
-        endsStage: record.name === E.exited
-      }
-    }
+    const out = translateRecord(memory, record)
+    memory = out.memory
+    if (out.translation === undefined) return undefined
+    const { line, call } = out.translation
+    return call !== undefined && line.kind === 'primary' ? { line, step: { call, line } } : { line }
   }
 
   /** The driver log's step lines to show this poll: none once the run records its steps. */
@@ -443,18 +261,8 @@ export function createRecordFollow(options: FollowViewOptions) {
         text: `Log gap (${gap.kind}) at ${gap.place}: ${gap.detail}`
       }))
       const steps: Step[] = []
-      for (const record of update.records) {
-        if (record.attributes[A.provenance] === 'reported') continue
-        if (record.name !== E.agentStarted && !spanNamed(record, S.agent)) continue
-        const id = word(record.attributes[A.agentId])
-        const role = seat(record, undefined)
-        const runId = word(record.attributes[A.runId])
-        if (runId) agentsRunIds.set(record.traceId, runId)
-        if (!id || !role) continue
-        const run = agents.get(record.traceId) ?? new Map()
-        run.set(id, role)
-        agents.set(record.traceId, run)
-      }
+      // Every agent of the batch is known before any record is translated, so a step finds the agent it runs under.
+      for (const record of update.records) memory = rememberAgent(memory, record)
       poll += 1
       const printed: DriverLogLine[] = []
       const narrated: DriverLogLine[] = []

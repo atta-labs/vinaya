@@ -8,6 +8,7 @@ import {
   TASK_STATES,
   type TaskPicture
 } from '../../../../harness/processes/vinaya-strict/tools/mission-control/picture.ts'
+import { emptyRecordMemory } from '@harness/workflow/tools/record-lines.ts'
 import {
   parseServerMessage,
   PULL_REQUEST_STATE_NAMES,
@@ -20,7 +21,7 @@ import {
   TEXT_MAX
 } from '../lib/mission-control-protocol.ts'
 import type { RepositorySnapshot } from './picture-service.ts'
-import { repositoryView, storyId, taskView } from './projection.ts'
+import { repositoryView, storyId, taskView, terminalPage } from './projection.ts'
 
 export const SENTINELS = {
   finding: 'SENTINEL-FINDING-TEXT-9f3',
@@ -29,7 +30,8 @@ export const SENTINELS = {
   header: 'Bearer SENTINEL-CREDENTIAL-HEADER',
   secret: 'SENTINEL-BOOTSTRAP-SECRET-u8q',
   runId: 'run-SENTINEL-RUN-ID:42',
-  feed: 'SENTINEL-FEED-LINE'
+  feed: 'SENTINEL-FEED-LINE',
+  stepTarget: 'bun test SENTINEL-STEP-TARGET.ts'
 }
 
 /** Machine is a deliberately permitted display field, so it is not a sentinel: its own test asserts it. */
@@ -104,6 +106,19 @@ export function internalTask(over: Partial<TaskPicture> = {}): TaskPicture {
         token: SENTINELS.secret
       }
     },
+    terminal: [
+      {
+        n: 1,
+        at: 1,
+        mark: 'failed',
+        seat: 'Developer',
+        round: 1,
+        words: `Failed running ${SENTINELS.stepTarget} after 1.0s`,
+        detail: SENTINELS.stepTarget
+      }
+    ],
+    terminalLeftOut: 0,
+    terminalMemory: emptyRecordMemory(),
     ...over
   }
 }
@@ -132,6 +147,38 @@ describe('projection', () => {
     expect(wire).not.toContain('loopIds')
     expect(wire).not.toContain('signals')
     expect(wire).not.toContain('severities')
+  })
+
+  test('the live task picture carries no terminal line and no step target; only the terminal page does', () => {
+    const task = internalTask()
+    const live = JSON.stringify(repositoryView('r1', snapshotOf([task])))
+    expect(live).not.toContain('SENTINEL-STEP-TARGET')
+    expect(live).not.toContain('terminal')
+    const message = parseServerMessage(
+      JSON.stringify({ v: 1, type: 'task', generation: 1, repository: 'r1', task: taskView(task) })
+    )
+    expect(JSON.stringify(message)).not.toContain('SENTINEL-STEP-TARGET')
+    const page = terminalPage(task, 0, SENTINELS.path)
+    expect(page.lines[0]).toEqual({
+      n: 1,
+      at: 1,
+      mark: 'failed',
+      seat: 'Developer',
+      round: 1,
+      words: `Failed running ${SENTINELS.stepTarget} after 1.0s`,
+      detail: SENTINELS.stepTarget
+    })
+  })
+
+  test('a terminal line is cut at 500 characters and the repository folder is taken out of it', () => {
+    const long = `Reading ${SENTINELS.path}/src/${'a'.repeat(TEXT_MAX * 2)}.ts`
+    const task = internalTask({
+      terminal: [{ n: 1, at: 1, mark: 'working', seat: 'Developer', round: null, words: long, detail: null }]
+    })
+    const line = terminalPage(task, 0, SENTINELS.path).lines[0]
+    expect(line?.words.length).toBe(TEXT_MAX)
+    expect(line?.words.startsWith('Reading src/aaa')).toBe(true)
+    expect(JSON.stringify(line)).not.toContain(SENTINELS.path)
   })
 
   test('a task keeps the fields the board and detail need', () => {

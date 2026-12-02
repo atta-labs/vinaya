@@ -1,4 +1,4 @@
-import { createStudioHost, LIVE_ROUTE } from './host.ts'
+import { createStudioHost, createTerminalRoute, LIVE_ROUTE, TERMINAL_ROUTE } from './host.ts'
 import { createLiveSocket, type LiveSocketEndpoint } from './live-socket.ts'
 import { createPictureService, type PictureService } from './picture-service.ts'
 import { type LaunchContext, parseLaunchContext, resolveStudioRepositories } from './repositories.ts'
@@ -66,6 +66,8 @@ const host = createStudioHost({
     // The page's WebSocket reads the one shared service; it never opens a source of its own.
     live = createLiveSocket({ service: pictures, repositories: composition.repositories })
     composition.socket(LIVE_ROUTE, (socket) => live?.handler(socket))
+    // One task's terminal lines, paged over HTTP from the same service; never on the WebSocket.
+    composition.route(TERMINAL_ROUTE, createTerminalRoute(pictures, composition.repositories))
     void pictures.start()
   }
 })
