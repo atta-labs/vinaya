@@ -190,7 +190,9 @@ test('a turn is one invoke_agent span with its usage and its steps under it, gov
     expect(keys.filter((k) => !k.startsWith('gen_ai.usage.'))).toEqual([])
     if (span !== agent) expect(keys).toEqual([])
   }
-  expect(sent).toHaveLength(1)
+  // Every record asks for a send, all for the one place the run's handle opened with.
+  expect(sent.length).toBeGreaterThan(1)
+  expect(new Set(sent.map((place: any) => place.folder)).size).toBe(1)
 })
 
 test('a failed turn ends with its error type and a usage that is not known keeps its reason and no figure', () => {
@@ -280,6 +282,25 @@ test('a step left open when the turn ends is closed as interrupted', () => {
   turn.failed({ errorType: 'crash' })
   const step = spans().find((s) => s.name === 'execute_tool Bash')
   expect(attribute(step, 'error.type')).toBe('interrupted')
+})
+
+test('a step started mid-turn and a stage change each ask for a send before the turn ends', () => {
+  const { recorder, errors, sent } = setup()
+  recorder.stageChanged({ stage: 'develop', round: 1 })
+  const afterStage = sent.length
+  expect(afterStage).toBeGreaterThan(0)
+  const turn = recorder.turn({ seat: 'developer', key: 'turn-mid' })
+  const afterStart = sent.length
+  turn.steps.observe({ type: 'start', id: 'c1', tool: 'Bash', kind: 'running', target: 'ls', at: 1_000 })
+  turn.steps.observe({ type: 'result', id: 'c1', kind: 'running', target: 'ls', ok: true, durationMs: 5, at: 1_005 })
+  const afterStep = sent.length
+  expect(afterStep).toBeGreaterThan(afterStart)
+  recorder.stageChanged({ stage: 'review', round: 1 })
+  expect(sent.length).toBeGreaterThan(afterStep)
+  const beforeEnd = sent.length
+  turn.returned({ outcome: 'done' })
+  expect(sent.length).toBeGreaterThan(beforeEnd)
+  expect(errors).toEqual([])
 })
 
 test('the drain sends the local copy through the shared sender', async () => {
