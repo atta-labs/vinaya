@@ -349,8 +349,8 @@ export function retriedLine(detail: {
     : line('failed', `Retried ${what}: it did not recover${tries}.`)
 }
 
-export function phaseEndedLine(phase: string | null, errorType: string | null): NarrationLine {
-  const label = phase === null ? 'The phase' : `The ${phase} phase`
+export function phaseEndedLine(phase: string | null, errorType: string | null, step: string | null): NarrationLine {
+  const label = step ?? (phase === null ? 'The phase' : `The ${phase} phase`)
   return errorType === null ? line('done', `${label} ended.`) : line('failed', `${label} failed (${errorType}).`)
 }
 

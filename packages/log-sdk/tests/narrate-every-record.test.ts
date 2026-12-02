@@ -147,6 +147,22 @@ test('every record type the Log SDK writes gives one line of its assigned kind',
   }
 })
 
+test.each([
+  { phase: 'other', step: 'prepare-sources', label: 'prepare-sources' },
+  { phase: 'other', step: 'prepare sources', label: 'The other phase' },
+  { phase: 'other', step: 'a'.repeat(65), label: 'The other phase' },
+  { phase: 'other', step: null, label: 'The other phase' },
+  { phase: 'review', step: 'prepare-sources', label: 'The review phase' }
+])('uses "$label" for phase $phase with step $step', ({ phase, step, label }) => {
+  const name = `${S.phase} ${phase}`
+  const attributes: OtelRecord['attributes'] = step === null ? {} : { [A.phaseStep]: step }
+  expect(narrate(end(name, attributes))).toEqual({ kind: 'done', text: `${label} ended.` })
+  expect(narrate(end(name, { ...attributes, [A.phaseName]: phase, [A.errorType]: 'boom' }))).toEqual({
+    kind: 'failed',
+    text: `${label} failed (boom).`
+  })
+})
+
 test('the six examples of the narration section read word for word', () => {
   expect(narrate(record(E.roundStarted, { [A.roundNumber]: 2 }), names)?.text).toBe('Round 2 started.')
 
