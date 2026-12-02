@@ -75,6 +75,18 @@ export function developerDir(home: string, round: number, task: number = TASK): 
 }
 
 export const BRANCH = `task/dev-review-loop-v1/${TASK}`
+
+/**
+ * What the fake `gh` answers to the one start read (`--json title,url,labels,milestone,body`): the same Issue its
+ * separate title and labels answers describe, so a branch derived from this read is the one the fixtures expect.
+ */
+export const FAKE_GH_START_READ = JSON.stringify({
+  title: `[dev-review-loop-v1] ${TASK} \u2014 test task`,
+  url: `https://github.com/acme/repo/issues/${TASK}`,
+  labels: [{ name: 'vinaya/tranche:x' }],
+  milestone: null,
+  body: ''
+})
 export const HEAD_SHA = 'a'.repeat(40)
 export const BASE_SHA = 'b'.repeat(40)
 
@@ -205,6 +217,10 @@ if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "t
   printf '%s\\n' '{"title":"[dev-review-loop-v1] ${TASK} \\u2014 test task"}'
   exit 0
 fi
+if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "title,url,labels,milestone,body" ]; then
+  printf '%s\\n' '${FAKE_GH_START_READ}'
+  exit 0
+fi
 if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "labels" ]; then
   printf '%s\n' '{"labels":[{"name":"vinaya/tranche:x"}]}'
   exit 0
@@ -299,6 +315,10 @@ if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "c
 fi
 if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "title" ]; then
   printf '%s\\n' '{"title":"[dev-review-loop-v1] ${TASK} \\u2014 test task"}'
+  exit 0
+fi
+if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "title,url,labels,milestone,body" ]; then
+  printf '%s\\n' '${FAKE_GH_START_READ}'
   exit 0
 fi
 if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "labels" ]; then
@@ -442,6 +462,10 @@ if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "t
   printf '%s\\n' '{"title":"[dev-review-loop-v1] ${TASK} \\u2014 test task"}'
   exit 0
 fi
+if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "title,url,labels,milestone,body" ]; then
+  printf '%s\\n' '${FAKE_GH_START_READ}'
+  exit 0
+fi
 if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "labels" ]; then
   printf '%s\n' '{"labels":[{"name":"vinaya/tranche:x"}]}'
   exit 0
@@ -545,6 +569,10 @@ if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "c
 fi
 if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "title" ]; then
   printf '%s\\n' '{"title":"[dev-review-loop-v1] ${TASK} \\u2014 test task"}'
+  exit 0
+fi
+if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "title,url,labels,milestone,body" ]; then
+  printf '%s\\n' '${FAKE_GH_START_READ}'
   exit 0
 fi
 if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "labels" ]; then
@@ -994,6 +1022,10 @@ if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "t
   printf '%s\\n' '{"title":"[dev-review-loop-v1] ${TASK} \\u2014 test task"}'
   exit 0
 fi
+if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "title,url,labels,milestone,body" ]; then
+  printf '%s\\n' '${FAKE_GH_START_READ}'
+  exit 0
+fi
 if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "labels" ]; then
   printf '%s\n' '{"labels":[{"name":"vinaya/tranche:x"}]}'
   exit 0
@@ -1079,6 +1111,10 @@ if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "c
 fi
 if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "title" ]; then
   printf '%s\\n' '{"title":"[dev-review-loop-v1] ${TASK} \\u2014 test task"}'
+  exit 0
+fi
+if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "title,url,labels,milestone,body" ]; then
+  printf '%s\\n' '${FAKE_GH_START_READ}'
   exit 0
 fi
 if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "labels" ]; then
@@ -1250,6 +1286,10 @@ if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "c
 fi
 if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "title" ]; then
   printf '%s\\n' '{"title":"[dev-review-loop-v1] ${TASK} \\u2014 test task"}'
+  exit 0
+fi
+if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "title,url,labels,milestone,body" ]; then
+  printf '%s\\n' '${FAKE_GH_START_READ}'
   exit 0
 fi
 if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "labels" ]; then
@@ -1424,6 +1464,10 @@ if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "t
   printf '%s\\n' '{"title":"[dev-review-loop-v1] ${TASK} \\u2014 test task"}'
   exit 0
 fi
+if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "title,url,labels,milestone,body" ]; then
+  printf '%s\\n' '${FAKE_GH_START_READ}'
+  exit 0
+fi
 if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "labels" ]; then
   printf '%s\n' '{"labels":[{"name":"vinaya/tranche:x"}]}'
   exit 0
@@ -1503,6 +1547,10 @@ if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "c
 fi
 if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "title" ]; then
   printf '%s\\n' '{"title":"[dev-review-loop-v1] ${TASK} \\u2014 test task"}'
+  exit 0
+fi
+if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "title,url,labels,milestone,body" ]; then
+  printf '%s\\n' '${FAKE_GH_START_READ}'
   exit 0
 fi
 if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "labels" ]; then
@@ -1891,6 +1939,10 @@ if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "t
   printf '%s\\n' '{"title":"[dev-review-loop-v1] ${TASK} \\u2014 test task"}'
   exit 0
 fi
+if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "title,url,labels,milestone,body" ]; then
+  printf '%s\\n' '${FAKE_GH_START_READ}'
+  exit 0
+fi
 if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "labels" ]; then
   printf '%s\n' '{"labels":[{"name":"vinaya/tranche:x"}]}'
   exit 0
@@ -2002,6 +2054,10 @@ if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "t
   printf '%s\\n' '{"title":"[dev-review-loop-v1] ${TASK} \\u2014 test task"}'
   exit 0
 fi
+if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "title,url,labels,milestone,body" ]; then
+  printf '%s\\n' '${FAKE_GH_START_READ}'
+  exit 0
+fi
 if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "labels" ]; then
   printf '%s\n' '{"labels":[{"name":"vinaya/tranche:x"}]}'
   exit 0
@@ -2106,6 +2162,10 @@ if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "c
 fi
 if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "title" ]; then
   printf '%s\\n' '{"title":"[dev-review-loop-v1] ${TASK} \\u2014 test task"}'
+  exit 0
+fi
+if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "title,url,labels,milestone,body" ]; then
+  printf '%s\\n' '${FAKE_GH_START_READ}'
   exit 0
 fi
 if [ "$1" = "issue" ] && [ "$2" = "view" ] && [ "$4" = "--json" ] && [ "$5" = "labels" ]; then

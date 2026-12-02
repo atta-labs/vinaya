@@ -661,7 +661,7 @@
             "ALL_ATTRIBUTE_NAMES": ["const ALL_ATTRIBUTE_NAMES: readonly string[]"],
             "ALL_EVENT_NAMES": ["const ALL_EVENT_NAMES: readonly string[]"],
             "ALL_SPAN_NAMES": ["const ALL_SPAN_NAMES: readonly string[]"],
-            "ATTRIBUTE_NAMES": ["sha256:3c3891c4ed8e1ca43aa7d037b22bf37d84d4e370f8676c4e5ceb5122ce0fe897"],
+            "ATTRIBUTE_NAMES": ["sha256:29e1044e5a660d0d840c1af64ab4ec914ab57194d18b04d0033cca057701b976"],
             "ActionVerified": [
               "type ActionVerified = { action: string; target: string; result: 'success' | 'failure' | 'uncertain'; errorType?: string; };"
             ],
@@ -749,7 +749,7 @@
             "CustomFieldValue": ["type CustomFieldValue = string | number | boolean;"],
             "DEFAULT_KEEP_DAYS": ["const DEFAULT_KEEP_DAYS = 90"],
             "DevReviewLoopEvent": ["type DevReviewLoopEvent = z.infer<typeof DevReviewLoopEventSchema>;"],
-            "DevReviewLoopEventSchema": ["sha256:bc65af46fb58b5e6f4acb6bfe35d8a671b494eca52fd473d6066cb952ca6dea4"],
+            "DevReviewLoopEventSchema": ["sha256:8012e496520223d8be0f32c9deab6358bd76af9344973a8db6ab3c65a839f35d"],
             "DispatchEvent": ["type DispatchEvent = z.infer<typeof DispatchEventSchema>;"],
             "DispatchEventSchema": ["sha256:68135bd14f895f9085d656e4349ab48dd8dc4c882a5c33252e99ef0f6a9523ec"],
             "DispatchOutcome": ["type DispatchOutcome = z.infer<typeof DispatchOutcomeSchema>;"],
@@ -840,7 +840,7 @@
               "type LocalCopyReport = { sent: number; setAside: Array<{ file: string; offset: number; reason: string; }>; failures: Array<{ file?: string; offset?: number; reason: string; }>; };"
             ],
             "LogEvent": ["type LogEvent = z.infer<typeof LogEventSchema>;"],
-            "LogEventSchema": ["sha256:2ffe4ff1583ef6829b692aa7d53631c6e2453bae0aae6a1c0f02c9bc2fb55cfb"],
+            "LogEventSchema": ["sha256:bc6f5dfbcb645fb0d27197799c02cad391b7978bb89e006b777b33c476e3a91a"],
             "LogHandle": ["sha256:4b7ef22407b3aa796d1e47d836dcfc150a78e42596496572b06650c65b5a4b04"],
             "LogStore": [
               "interface LogStore { /** Idempotently append records (raw ndjson strings or event objects). Redacts at this write (sink) boundary. */ append(records: readonly (string | object)[]): AppendOutcome; /** Read one page from `cursor` (validation + provenance + unknown-version preservation + transport-boundary redaction). */ readPage(cursor: number | null, limit: number): ReadPage; /** Remove exactly the named identities. Returns how many were present and removed. */ acknowledge(identities: readonly RecordIdentity[]): number; /** How many records are currently held. */ size(): number; }"
@@ -993,7 +993,7 @@
             ],
             "UsageUnits": ["type UsageUnits = z.infer<typeof UsageUnitsSchema>;"],
             "Work": [
-              "type Work = { ref?: string | undefined; title?: string | undefined; change?: string | undefined; commit?: string | undefined; };"
+              "type Work = { ref?: string | undefined; title?: string | undefined; change?: string | undefined; commit?: string | undefined; /** The tracker's name, such as `github`. */ tracker?: string | undefined; /** The task's address in its tracker. */ url?: string | undefined; /** The batch the task belongs to. */ group?: string | undefined; /** The larger goal the task serves. */ milestone?: string | undefined; /** The document paths the task was planned from. */ sources?: string[] | undefined; };"
             ],
             "WorkSchema": [
               "const WorkSchema: z.ZodObject<{ ref: z.ZodNullable<z.ZodString>; repo: z.ZodNullable<z.ZodString>; change: z.ZodNullable<z.ZodString>; revision: z.ZodNullable<z.ZodString>; }, \"strict\", z.ZodTypeAny, { repo: string | null; ref: string | null; change: string | null; revision: string | null; }, { repo: string | null; ref: string | null; change: string | null; revision: string | null; }>"
@@ -1266,7 +1266,7 @@
             "CustomFieldType": ["type CustomFieldType = 'text' | 'number' | 'boolean' | string[];"],
             "CustomFieldValue": ["type CustomFieldValue = string | number | boolean;"],
             "DevReviewLoopEvent": ["type DevReviewLoopEvent = z.infer<typeof DevReviewLoopEventSchema>;"],
-            "DevReviewLoopEventSchema": ["sha256:bc65af46fb58b5e6f4acb6bfe35d8a671b494eca52fd473d6066cb952ca6dea4"],
+            "DevReviewLoopEventSchema": ["sha256:8012e496520223d8be0f32c9deab6358bd76af9344973a8db6ab3c65a839f35d"],
             "DispatchEvent": ["type DispatchEvent = z.infer<typeof DispatchEventSchema>;"],
             "DispatchEventSchema": ["sha256:68135bd14f895f9085d656e4349ab48dd8dc4c882a5c33252e99ef0f6a9523ec"],
             "DispatchOutcome": ["type DispatchOutcome = z.infer<typeof DispatchOutcomeSchema>;"],
@@ -1317,7 +1317,7 @@
               "const LineageSchema: z.ZodObject<{ run: z.ZodNullable<z.ZodString>; attempt: z.ZodNullable<z.ZodNumber>; parent: z.ZodNullable<z.ZodString>; }, \"strict\", z.ZodTypeAny, { run: string | null; attempt: number | null; parent: string | null; }, { run: string | null; attempt: number | null; parent: string | null; }>"
             ],
             "LogEvent": ["type LogEvent = z.infer<typeof LogEventSchema>;"],
-            "LogEventSchema": ["sha256:2ffe4ff1583ef6829b692aa7d53631c6e2453bae0aae6a1c0f02c9bc2fb55cfb"],
+            "LogEventSchema": ["sha256:bc6f5dfbcb645fb0d27197799c02cad391b7978bb89e006b777b33c476e3a91a"],
             "LogStore": [
               "interface LogStore { /** Idempotently append records (raw ndjson strings or event objects). Redacts at this write (sink) boundary. */ append(records: readonly (string | object)[]): AppendOutcome; /** Read one page from `cursor` (validation + provenance + unknown-version preservation + transport-boundary redaction). */ readPage(cursor: number | null, limit: number): ReadPage; /** Remove exactly the named identities. Returns how many were present and removed. */ acknowledge(identities: readonly RecordIdentity[]): number; /** How many records are currently held. */ size(): number; }"
             ],

@@ -804,6 +804,14 @@ export function makeInProcessDeps(world: LoopWorld): Partial<LoopDeps> {
     findOpenPrForBranch: (branch) =>
       world.developerPushed || world.prOpened ? { number: world.prNumber, branch } : null,
     fetchIssueTitle: (_issue) => world.issueTitle,
+    // The one start read answers from the world, so no fixture reaches the real GitHub CLI.
+    fetchIssueStart: (issue) => ({
+      title: world.issueTitle,
+      url: `https://github.com/acme/repo/issues/${issue}`,
+      labels: [],
+      milestone: null,
+      body: ''
+    }),
     // O1/O2: record the round-1 worktree/remote-branch creation so a test can
     // assert it fires exactly on the genuinely-fresh path and never on an
     // attach/reentry.

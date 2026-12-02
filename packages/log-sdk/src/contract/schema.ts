@@ -428,6 +428,15 @@ export const DevReviewLoopEventSchema = z.discriminatedUnion('event', [
       // records none, and every line written before the field existed parses
       // exactly as it always did.
       title: z.string().optional(),
+      // The task as the tracker named it when the run started: the tracker's
+      // name, the task's address, its group, its milestone and the document
+      // paths it was planned from. Each is optional and additive, so a line
+      // written before them parses exactly as it always did.
+      tracker: z.string().optional(),
+      url: z.string().optional(),
+      group: z.string().optional(),
+      milestone: z.string().optional(),
+      sources: z.array(z.string()).optional(),
       policy: z
         .object({
           max_rounds: z.number().int().nonnegative(),

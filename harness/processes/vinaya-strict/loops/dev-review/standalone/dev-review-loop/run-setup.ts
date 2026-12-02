@@ -101,6 +101,7 @@ export async function initializeRunBody(c: LoopRunContext): Promise<void> {
     loopId: c.loopId,
     task: c.task,
     ...(c.taskTitle ? { title: c.taskTitle } : {}),
+    ...(Object.keys(c.taskStart).length === 0 ? {} : { taskStart: c.taskStart }),
     // `loop_started`'s own schema constrains `policy.reviewers`/`policy.models`
     // keys to `RoleSchema` (`schema.ts`) — the DOCTRINE role vocabulary
     // (`code-reviewer`), not `VerdictObservation.role`'s separate

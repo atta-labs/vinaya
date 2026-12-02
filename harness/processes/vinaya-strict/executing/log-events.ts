@@ -1,4 +1,4 @@
-import type { DevReviewLoopEventInput, LoopConfig } from '../tools/dev-review-policy/types'
+import { type DevReviewLoopEventInput, type LoopConfig, taskStartFields } from '../tools/dev-review-policy/types'
 import type { LogEventInput, LogProducers, RecordedSteps, RunEndContext } from '@harness/kernel/log/client/translate'
 import { decodeExecutionRound } from '@harness/kernel/loops/runtimes/atta-engine/checkpoint-round'
 import type { DriverExitReason } from '../loops/dev-review/standalone/dev-review-loop/driver-lifecycle'
@@ -109,7 +109,7 @@ function readLiveOutcome(steps: RecordedSteps): LiveOutcome | null {
 
 /** The loop state fields a resumed leg's restart events name, as the deciding steps record them. */
 interface RecordedLoopState {
-  config: Pick<LoopConfig, 'task' | 'title' | 'maxRounds' | 'reviewers' | 'models'>
+  config: Pick<LoopConfig, 'task' | 'title' | 'taskStart' | 'maxRounds' | 'reviewers' | 'models'>
   pending: { round: number; stats: { baseHead: string } } | null
 }
 
@@ -199,6 +199,8 @@ export function createVinayaLogProducers(
         task: state.config.task,
         // The title the recorded state kept from the Issue read at loop start, so a restarted run still names it.
         ...(typeof state.config.title === 'string' ? { title: state.config.title } : {}),
+        // The task facts the recorded state kept from the one Issue read at loop start.
+        ...taskStartFields(state.config),
         policy: { max_rounds: state.config.maxRounds, reviewers: state.config.reviewers, models: state.config.models }
       }),
       ...(baseHead === null

@@ -65,6 +65,8 @@ import {
 import { hookRoutingRepairLine, repairLocalGateControl } from '@harness/kernel/gates/local-gate-control.js'
 import { appendDriverLine, loopLogPathFor } from '@harness/kernel/log/client/loop-log.js'
 import { ensureRunDir, runPath } from '@harness/kernel/run-paths.js'
+import { documentationSourcePath, parseIssueDocumentation } from '@harness/kernel/issue-documentation.js'
+import type { TaskStartFacts } from '@harness/workflow/tools/dev-review-policy/types'
 import { sh } from './gate-reading.js'
 import { decideStop } from './stop-decision.js'
 import {
@@ -460,6 +462,95 @@ export type IssueTitleRead = (issueNumber: number, options?: { once?: boolean })
 export function fetchIssueTitle(issueNumber: number, options: { once?: boolean } = {}): string {
   const out = sh('gh', ['issue', 'view', String(issueNumber), '--json', 'title'], options.once ? { attempts: 1 } : {})
   return (JSON.parse(out) as { title: string }).title
+}
+
+/** The one Issue read a fresh loop start makes: its title, address, labels, milestone and body. */
+export type IssueStartRead = (issueNumber: number) => {
+  title?: string | null
+  url?: string | null
+  labels?: { name: string }[] | null
+  milestone?: { title?: string | null } | null
+  body?: string | null
+}
+
+/** One attempt, no retry backoff: a failed read only means the run records none of these. */
+export function fetchIssueStart(issueNumber: number): ReturnType<IssueStartRead> {
+  const out = sh('gh', ['issue', 'view', String(issueNumber), '--json', 'title,url,labels,milestone,body'], {
+    attempts: 1
+  })
+  return JSON.parse(out) as ReturnType<IssueStartRead>
+}
+
+const TRANCHE_LABEL_PREFIX = 'vinaya/tranche:'
+
+/**
+ * What the run records about its task as it was when the run started, from one Issue read: the title, the tracker
+ * `github`, the Issue's address, its tranche slug, its milestone's title and the paths its `## Documentation`
+ * section lists. A read that fails, or a field it lacks, leaves that field out; it never refuses the start.
+ */
+export function issueStartOrNone(
+  issueNumber: number,
+  read: IssueStartRead = fetchIssueStart
+): { title?: string } & TaskStartFacts {
+  return issueStartWithLabels(issueNumber, read).start
+}
+
+/**
+ * `issueStartOrNone`, also returning the label names the same read gave, so a branch derivation reuses them instead
+ * of reading the Issue again. `labels` is absent when the read failed or gave none, and the derivation then reads them.
+ */
+export function issueStartWithLabels(
+  issueNumber: number,
+  read: IssueStartRead = fetchIssueStart
+): { start: { title?: string } & TaskStartFacts; labels?: string[] } {
+  try {
+    const issue = read(issueNumber)
+    const out: { title?: string } & TaskStartFacts = {}
+    if (typeof issue.title === 'string' && issue.title.length > 0) out.title = issue.title
+    out.tracker = 'github'
+    if (typeof issue.url === 'string' && issue.url.length > 0) out.url = issue.url
+    const tranche = (issue.labels ?? []).find((l) => l.name.startsWith(TRANCHE_LABEL_PREFIX))
+    const slug = tranche?.name.slice(TRANCHE_LABEL_PREFIX.length)
+    if (slug) out.group = slug
+    const milestone = issue.milestone?.title
+    if (typeof milestone === 'string' && milestone.length > 0) out.milestone = milestone
+    if (typeof issue.body === 'string') {
+      const documentation = parseIssueDocumentation(issue.body)
+      if (documentation.ok && documentation.value.kind === 'sources') {
+        const sources = documentation.value.sources.map((s) => documentationSourcePath(s.source))
+        if (sources.length > 0) out.sources = sources
+      }
+    }
+    const labels = Array.isArray(issue.labels) ? issue.labels.map((l) => l.name) : undefined
+    return { start: out, ...(labels === undefined ? {} : { labels }) }
+  } catch {
+    return { start: {} }
+  }
+}
+
+/**
+ * The lookups a branch derivation makes after a start read: the labels and title the start read already gave, and,
+ * when that read failed, the labels read as the fallback and a title read only where the branch shape needs one.
+ */
+export function branchLookupsAfterStart(
+  startRead: { start: { title?: string }; labels?: string[] } | undefined,
+  fetchTitle: IssueTitleRead,
+  fetchLabels: (n: number) => string[]
+): { fetchTitle: IssueTitleRead; fetchLabels: (n: number) => string[] } {
+  if (startRead === undefined) return { fetchTitle, fetchLabels }
+  const { start, labels } = startRead
+  const title = start.title
+  return {
+    fetchLabels: labels === undefined ? fetchLabels : () => labels,
+    fetchTitle:
+      title !== undefined
+        ? () => title
+        : (n, options) => {
+            // A best-effort title read for a branch that needs none is not repeated after a failed start read.
+            if (options?.once) throw new Error('the start read failed; no second title read')
+            return fetchTitle(n, options)
+          }
+  }
 }
 
 export function fetchIssueLabels(issueNumber: number): string[] {

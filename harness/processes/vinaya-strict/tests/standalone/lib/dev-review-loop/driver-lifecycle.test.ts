@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { issueStartOrNone } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-dispatch'
 import * as lifecycle from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/driver-lifecycle'
 import {
   createDriverExitRecorder,
@@ -585,5 +586,83 @@ describe('seeding the loop from the forge journal', () => {
     const seeded = seedLoopHistory({ fetchLoopHistory: () => history, prNumber: null, state: before })
     expect(seeded.historyApplies).toBe(false)
     expect(seeded.state).toBe(before)
+  })
+})
+
+describe('the run start names its task as it was when the run started', () => {
+  const where = { runId: 'run-1', repository: 'atta-labs/vinaya' }
+  const startEvent = (extra: Record<string, unknown>): DevReviewLoopEventInput =>
+    ({
+      kind: 'dev_review_loop',
+      payload: {},
+      loop_id: 'l1',
+      event: 'loop_started',
+      task: 7,
+      policy: { max_rounds: 5, reviewers: [] },
+      ...extra
+    }) as unknown as DevReviewLoopEventInput
+  const runSpan = async (extra: Record<string, unknown>) => {
+    const world = createRunLifecycleWorld()
+    const recorder = world.process()
+    writeRunLifecycleEvent(startEvent(extra), where, { recorder, runtimeDir: () => world.runtimeDir })
+    await recorder.drain()
+    return world.events().find((e) => eventNameOf(e) === 'vinaya.run.started')
+  }
+
+  it('passes the five fields into the run start', async () => {
+    const started = await runSpan({
+      tracker: 'github',
+      url: 'https://github.com/acme/repo/issues/7',
+      group: 'studio-v1',
+      milestone: 'Studio',
+      sources: ['docs/a.md', 'docs/b.md']
+    })
+    expect(attributeOf(started, 'vinaya.work.tracker')).toBe('github')
+    expect(attributeOf(started, 'vinaya.work.url')).toBe('https://github.com/acme/repo/issues/7')
+    expect(attributeOf(started, 'vinaya.work.group')).toBe('studio-v1')
+    expect(attributeOf(started, 'vinaya.work.milestone')).toBe('Studio')
+    const sources = (
+      started as { attributes?: { key: string; value: { arrayValue?: { values: { stringValue: string }[] } } }[] }
+    ).attributes?.find((a) => a.key === 'vinaya.work.sources')
+    expect(sources?.value.arrayValue?.values.map((v) => v.stringValue)).toEqual(['docs/a.md', 'docs/b.md'])
+  })
+
+  it('records none when the event names none', async () => {
+    const started = await runSpan({})
+    for (const key of ['tracker', 'url', 'group', 'milestone', 'sources']) {
+      expect(attributeOf(started, `vinaya.work.${key}`)).toBeUndefined()
+    }
+  })
+
+  it('reads the facts from one Issue: tranche, milestone and Documentation paths; none of them when absent; none on a failed read', () => {
+    const full = issueStartOrNone(7, () => ({
+      title: 'A task',
+      url: 'https://github.com/acme/repo/issues/7',
+      labels: [{ name: 'bug' }, { name: 'vinaya/tranche:studio-v1' }],
+      milestone: { title: 'Studio' },
+      body: '## Documentation\n\n- `docs/a.md#top` — governs: x\n- `docs/b.md` — governs: y\n'
+    }))
+    expect(full).toEqual({
+      title: 'A task',
+      tracker: 'github',
+      url: 'https://github.com/acme/repo/issues/7',
+      group: 'studio-v1',
+      milestone: 'Studio',
+      sources: ['docs/a.md', 'docs/b.md']
+    })
+    expect(
+      issueStartOrNone(8, () => ({
+        title: 'Bare',
+        url: 'https://github.com/acme/repo/issues/8',
+        labels: [],
+        milestone: null,
+        body: '## Documentation\n\nNone\n'
+      }))
+    ).toEqual({ title: 'Bare', tracker: 'github', url: 'https://github.com/acme/repo/issues/8' })
+    expect(
+      issueStartOrNone(9, () => {
+        throw new Error('could not reach the forge')
+      })
+    ).toEqual({})
   })
 })

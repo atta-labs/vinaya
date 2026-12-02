@@ -76,6 +76,11 @@
     ],
     "addedSinceBaseline": [
       {
+        "path": "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/start-facts.test.ts",
+        "kind": "test",
+        "reason": "Proves the standalone start reads the task Issue once, records the task facts in loop_started, and derives the branch from that read's labels."
+      },
+      {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/run-context.ts",
         "kind": "implementation",
         "reason": "The per-run context object the round loop and the helpers moved out of the driver share, so each can live in its own module without closing over the driver's locals; created once per run, never at module level."
@@ -1448,7 +1453,10 @@
           "symbol": "developerBranchFor"
         }
       ],
-      "tests": ["harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/developer-dispatch.test.ts"],
+      "tests": [
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/developer-dispatch.test.ts",
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/start-facts.test.ts"
+      ],
       "loopSpec": [],
       "reason": "The branch name is the developer doctrine's whole addressing scheme for a task's state.",
       "scope": "product"

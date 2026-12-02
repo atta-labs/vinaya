@@ -32,7 +32,12 @@ import { readResolutionRecord } from './pause-resume.js'
 
 import { writePauseState } from './pause-resume.js'
 
-import { issueTitleOrNone } from './developer-dispatch.js'
+import {
+  branchLookupsAfterStart,
+  fetchIssueLabels,
+  issueStartWithLabels,
+  issueTitleOrNone
+} from './developer-dispatch.js'
 
 import { createVinayaLogSink } from '@harness/workflow/integration/log/log-sink-factory.js'
 import { runRecorder } from '@harness/kernel/log/run-recorder.js'
@@ -56,6 +61,7 @@ export async function initializeRunEntry(c: LoopRunContext): Promise<void> {
   c.prNumber = -1
   // resolved below, before any use — never read while -1
   c.resumeFrom = null
+  c.taskStart = {}
 
   c.dispatchAgent = input.agent ?? 'claude'
 
@@ -378,14 +384,27 @@ export async function initializeRunEntry(c: LoopRunContext): Promise<void> {
     c.task = input.task
     // A tranche task's branch derivation reads the title, and hands it back here, so the loop records it without a
     // second read. A backlog task's derivation reads no title: its one title read is the one below.
+    // The run's task facts come from one Issue read, whose title a branch derivation that needs one reuses.
+    const read = d.fetchIssueStart === undefined ? undefined : issueStartWithLabels(c.task, d.fetchIssueStart)
+    const { title: startTitle, ...taskStart } = read?.start ?? {}
+    c.taskStart = taskStart
+    // The branch comes from the labels and title this one read gave; a failed read falls back to the labels read, and
+    // the best-effort title read below is not repeated after it.
+    const lookups = branchLookupsAfterStart(read, d.fetchIssueTitle, fetchIssueLabels)
     let titleRead = false
-    c.branch = d.developerBranchFor(c.task, (n) => {
-      titleRead = true
-      const title = d.fetchIssueTitle(n)
-      c.taskTitle = title
-      return title
-    })
-    if (!titleRead) c.taskTitle = issueTitleOrNone(c.task, d.fetchIssueTitle)
+    c.branch = d.developerBranchFor(
+      c.task,
+      (n, options) => {
+        titleRead = true
+        const title = lookups.fetchTitle(n, options)
+        c.taskTitle = title
+        return title
+      },
+      lookups.fetchLabels
+    )
+    if (!titleRead) {
+      c.taskTitle = read === undefined ? issueTitleOrNone(c.task, d.fetchIssueTitle) : startTitle
+    }
     process.env.VINAYA_RUNTIME = c.dispatchAgent
   }
 

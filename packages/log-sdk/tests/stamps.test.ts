@@ -258,3 +258,32 @@ test('usage with an unknown reason records the reason and no figure', () => {
   expect(span?.attributes['vinaya.usage.unknown_reason']).toBe('not_reported')
   expect('gen_ai.usage.input_tokens' in (span?.attributes ?? {})).toBe(false)
 })
+
+const FIVE = {
+  tracker: 'github',
+  url: 'https://github.com/acme/repo/issues/9',
+  group: 'batch-a',
+  milestone: 'Goal',
+  sources: ['docs/a.md', 'docs/b.md']
+}
+
+test('the five start work fields ride on every record once named, and none appear when not named', () => {
+  const named = harness()
+  named.handle.run.started({ work: { ref: '9', ...FIVE } })
+  named.handle.run.alive()
+  for (const r of named.logs.getFinishedLogRecords()) {
+    expect(r.attributes['vinaya.work.tracker']).toBe('github')
+    expect(r.attributes['vinaya.work.url']).toBe(FIVE.url)
+    expect(r.attributes['vinaya.work.group']).toBe('batch-a')
+    expect(r.attributes['vinaya.work.milestone']).toBe('Goal')
+    expect(r.attributes['vinaya.work.sources']).toEqual(FIVE.sources)
+  }
+  const bare = harness()
+  bare.handle.run.started({ work: { ref: '9' } })
+  bare.handle.run.alive()
+  for (const r of bare.logs.getFinishedLogRecords()) {
+    for (const k of ['tracker', 'url', 'group', 'milestone', 'sources']) {
+      expect(`vinaya.work.${k}` in r.attributes).toBe(false)
+    }
+  }
+})

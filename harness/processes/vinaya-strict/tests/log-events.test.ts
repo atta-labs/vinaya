@@ -1080,4 +1080,46 @@ describe('loop_started names the task title', () => {
     expect(untitled && 'title' in untitled).toBe(false)
     expectParses(untitled)
   })
+
+  test('a restarted leg carries the task facts its recorded loop state kept, and a state without them none', () => {
+    const taskStart = {
+      tracker: 'github',
+      url: 'https://github.com/acme/repo/issues/1570',
+      group: 'studio-v1',
+      milestone: 'Studio',
+      sources: ['docs/a.md', 'docs/b.md']
+    }
+    const recorded = (state: LoopState) => ({
+      'assess-gate': {
+        exitCode: 0,
+        stderr: '',
+        stdout: JSON.stringify({
+          seq: 1,
+          state: JSON.parse(encodeLoopState(state)),
+          decision: { type: 'dispatch_reviewers' },
+          events: [
+            {
+              kind: 'dev_review_loop',
+              payload: {},
+              loop_id: 'loop-test',
+              event: 'round_started',
+              round: 1,
+              base_head: 'b'
+            }
+          ]
+        })
+      }
+    })
+    const restart = (state: LoopState) => {
+      const producer = createVinayaLogProducers(config)
+      producer.legStarted!({ resumed: true, steps: {} })
+      return producer.nodeCompleted!({ nodeId: 'assess-gate', runId: 'r', attempt: 1, steps: recorded(state) }) ?? []
+    }
+    const kept = loopStarted(restart(initialLoopState({ ...config, taskStart })))
+    expect(kept).toMatchObject(taskStart)
+    expectParses(kept)
+    const none = loopStarted(restart(initialLoopState(config)))
+    for (const key of ['tracker', 'url', 'group', 'milestone', 'sources']) expect(none && key in none).toBe(false)
+    expectParses(none)
+  })
 })

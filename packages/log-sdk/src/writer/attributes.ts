@@ -32,6 +32,16 @@ export type Work = {
   title?: string | undefined
   change?: string | undefined
   commit?: string | undefined
+  /** The tracker's name, such as `github`. */
+  tracker?: string | undefined
+  /** The task's address in its tracker. */
+  url?: string | undefined
+  /** The batch the task belongs to. */
+  group?: string | undefined
+  /** The larger goal the task serves. */
+  milestone?: string | undefined
+  /** The document paths the task was planned from. */
+  sources?: string[] | undefined
 }
 
 /** The versions of what the run was given; each is carried on every record once it is named. */
@@ -137,6 +147,11 @@ function contextStamps(core: WriterCore): Attrs {
     [ATTRIBUTE_NAMES.workTitle]: work.title,
     [ATTRIBUTE_NAMES.workChange]: work.change,
     [ATTRIBUTE_NAMES.workCommit]: work.commit,
+    [ATTRIBUTE_NAMES.workTracker]: work.tracker,
+    [ATTRIBUTE_NAMES.workUrl]: work.url,
+    [ATTRIBUTE_NAMES.workGroup]: work.group,
+    [ATTRIBUTE_NAMES.workMilestone]: work.milestone,
+    [ATTRIBUTE_NAMES.workSources]: work.sources,
     [ATTRIBUTE_NAMES.round]: moment.round,
     [ATTRIBUTE_NAMES.seat]: moment.seat,
     [ATTRIBUTE_NAMES.inputBrief]: inputText(inputs.brief),

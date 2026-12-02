@@ -22,7 +22,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/developer-dispatch.ts",
-        "sha256": "6c67741aa60395681d1f370b8042ef2342f1a706de6d509bad83c7c718e7559d"
+        "sha256": "86fb6f6ec7e34b1896d2e1dd61b46fb3bebb9a183f3559fe6ba819943fc45fae"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/developer-publication.ts",
@@ -30,7 +30,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/driver-lifecycle.ts",
-        "sha256": "e0cc42d272987dd7cd74e499e0f24b5665d7384b563bf0edea007d396d1eb498"
+        "sha256": "c53cfb53fd09ad77ccc8cba1de1568a861aa154818b6c95affd79dd224101455"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/gate-reading.ts",
@@ -82,7 +82,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/run-context.ts",
-        "sha256": "0d6e1556722a048cde41d6093a2ce1645003342dce05b01c637d10a716871ff1"
+        "sha256": "464aa43f1e4c83186682fff9c0ec8e6e4f177925500fdd9f7d254dffd583a54e"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/security-scan-command.ts",
@@ -126,7 +126,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/driver-deps.ts",
-        "sha256": "9209dd089e9e935eb074635f1ccf4b0103cd78738d0c97a6dfcde330af964add"
+        "sha256": "67282cd795a145fdd2eeafe495dde049a83820222aa061c189e7ed4bd66ef556"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/driver-helpers.ts",
@@ -142,7 +142,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/run-entry.ts",
-        "sha256": "08bbfd9d9c40335c57531e6ab36337416807736324f78970010206c92bb7ffb8"
+        "sha256": "cc673bc0adf51348b9fbac45ce9f51da56eab609595e32998324cff5d5beb76a"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/run-logging.ts",
@@ -150,7 +150,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/run-setup.ts",
-        "sha256": "2e9b7b503f17c68249249011aed1fd5d0ed4f3aa132ba5123ebca552801ea1b8"
+        "sha256": "8a1fdc6b329d0a9079c3485a9ea69b502c42d07bdb7eb3006b7655061177f37f"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/run-start.ts",
@@ -162,7 +162,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/runtime-defaults.ts",
-        "sha256": "b27f091821a70c488172c72f0dab41d061bfd8f7ccc07d80c28390643ec2c3b8"
+        "sha256": "e541d421ed41486cba071760c42d15836b0aab3e86217065a60bfc4b7636809c"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/stale-driver.ts",
@@ -174,7 +174,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/tools/dev-review-policy/assess-round.ts",
-        "sha256": "7a587fcbdb688b461665269f72a50187470d446f19e6ed2ca2338746f1694b8f"
+        "sha256": "2fa874df0571fc1eb58b7a136fdf11d820a5d2af9a2b7e41884ddb60295e8943"
       },
       {
         "path": "harness/processes/vinaya-strict/tools/dev-review-policy/fakes.ts",
@@ -190,7 +190,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/tools/dev-review-policy/types.ts",
-        "sha256": "f71de999377e698e6fca66cd354ea9eb151c099d5241cb0618b4ddb5ea02a710"
+        "sha256": "1c3e25bd445ddd668ae1957f7eb081a1524e15099d99fe8784f17a749312d201"
       }
     ]
   },
