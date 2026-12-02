@@ -59,6 +59,11 @@ import {
 // The context is read under the same environment the selection read it under, so a plan and its run agree.
 import { runEnvironment } from '../../harness/kernel/gates/ring0-hooks/pre-push/junit-store.js'
 import {
+  appendProgressRecord,
+  isProgressStreamName,
+  resolveProgressDirLive
+} from '../../harness/kernel/gates/ring0-hooks/pre-push/push-progress.js'
+import {
   defaultTestRunCache,
   recordGreenTestRun
 } from '../../harness/processes/vinaya-strict/tools/pr-report/pr-report-engine.js'
@@ -500,6 +505,7 @@ export async function runFrozenPlan(
     context?: () => string | null
     roots?: readonly string[]
     groupRecord?: GroupRecordWriter
+    onProgress?: (outcome: GroupOutcome) => void
     now?: () => Date
     /** Run every group even after one fails, so each passing group is confirmed; a push stops at the first. */
     allGroups?: boolean
@@ -528,6 +534,11 @@ export async function runFrozenPlan(
   const finished: GroupOutcome[] = []
   const onGroupEnd = (outcome: GroupOutcome) => {
     finished.push(outcome)
+    try {
+      deps.onProgress?.(outcome)
+    } catch {
+      // Progress is best-effort.
+    }
     if (!writing || writer === undefined) return
     try {
       if (state() !== before || contextNow() !== contextBefore) {
@@ -773,6 +784,21 @@ function selectCommand(repoRoot: string): number {
 
 async function runCommand(repoRoot: string, logPath: string | undefined, allGroups = false): Promise<number> {
   const started = Date.now()
+  const progressStream = process.env.VINAYA_PUSH_PROGRESS_STREAM
+  delete process.env.VINAYA_PUSH_PROGRESS_STREAM
+  let progressDir: string | null = null
+  if (progressStream && isProgressStreamName(progressStream)) {
+    try {
+      const { installProcess } = await import('../../harness/kernel/dev-process-socket/contract/install-process.js')
+      const { vinayaProcessIntegration } = await import(
+        '../../harness/processes/vinaya-strict/integration/process/process-integration.js'
+      )
+      installProcess(vinayaProcessIntegration, ['config'])
+      progressDir = resolveProgressDirLive(repoRoot)
+    } catch {
+      // Test execution continues when progress recording is unavailable.
+    }
+  }
   // An unreadable setting refuses the run before anything starts or any record changes.
   let concurrency: number
   try {
@@ -793,6 +819,19 @@ async function runCommand(repoRoot: string, logPath: string | undefined, allGrou
   const outcome = await runFrozenPlan(repoRoot, note.native, {
     allGroups,
     concurrency,
+    ...(progressDir && progressStream
+      ? {
+          onProgress: ({ executed, failed }) => {
+            appendProgressRecord(progressDir, `${progressStream}.ndjson`, {
+              v: 1,
+              kind: 'tests-group',
+              stream: progressStream,
+              executed,
+              failed
+            })
+          }
+        }
+      : {}),
     groupRecord: {
       head: note.head,
       branch: currentBranch(repoRoot),

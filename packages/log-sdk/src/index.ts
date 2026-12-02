@@ -98,6 +98,7 @@ export type {
   ChangeMerged,
   ChangeOpened,
   ChangePushed,
+  ChangePushProgress,
   ChangeReverted,
   ChangeSaved
 } from './writer/change.js'

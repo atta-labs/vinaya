@@ -1,18 +1,29 @@
 import { readdir } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import {
   ATTRIBUTE_NAMES as A,
   createFolderSource,
   createReader,
+  CUSTOM_TEXT_MAX_LENGTH,
+  EVENT_NAMES as E,
   type OtelRecord,
-  type ReaderUpdate
+  type ReaderUpdate,
+  redact
 } from '@attalabs/vinaya-log-sdk'
-import { isProgressLine } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress.js'
+import { isProgressLine, plainText } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress.js'
 import { lookupRole, registeredRoles } from '@harness/kernel/log/roles.js'
 import type { Role } from '@harness/kernel/log/schema.js'
 import { createFollowRenderer, type DriverLogLine, type FollowViewOptions, parseDriverLogLine } from './follow-view.js'
 import { emptyRecordMemory, rememberAgent, terminalText, translateRecord } from './record-lines.js'
 
 type RunReader = { pull: () => Promise<ReaderUpdate> }
+
+/** A push summary that the follower can defer until the next Log poll. */
+export function isTaggedPushSummary(line: DriverLogLine): boolean {
+  return (
+    line.kind === 'runner' && line.pushId !== undefined && /^test progress: \d+(?:\/\d+)? files done, /.test(line.text)
+  )
+}
 
 /**
  * Follow each matching run from the beginning, keeping its reader across polls.
@@ -162,6 +173,31 @@ export function createRecordFollow(options: FollowViewOptions) {
   )
   let stepRecordsSeen = false
   let waitingSteps: { step: Step; poll: number }[] = []
+  const recordedPushes = new Set<string>()
+  const shownFailures = new Map<string, Set<string>>()
+  let waitingProgress: Extract<DriverLogLine, { kind: 'runner' }>[] = []
+
+  function rememberFallback(line: Extract<DriverLogLine, { kind: 'runner' }>): void {
+    if (!line.pushId) return
+    const file =
+      /^test progress: \d+(?:\/\d+)? (.+) ✗, (?:\?|[\d.]+ (?:ms|s|min \d+ s))(?: — first failing test: .*|$)/.exec(
+        line.text
+      )?.[1]
+    if (!file) return
+    const seen = shownFailures.get(line.pushId) ?? new Set()
+    seen.add(redact(file.replace(/^\.\//, ''), homedir()))
+    shownFailures.set(line.pushId, seen)
+  }
+
+  function alreadyShown(pushId: string, file: string | undefined): boolean {
+    if (!file) return false
+    const seen = shownFailures.get(pushId)
+    if (!seen) return false
+    const path = plainText(file)
+    if (seen.has(path)) return true
+    if (path.length < CUSTOM_TEXT_MAX_LENGTH - 1 || !path.endsWith('…')) return false
+    return [...seen].some((name) => name.length > CUSTOM_TEXT_MAX_LENGTH && name.startsWith(path.slice(0, -1)))
+  }
 
   function driverStep(line: Primary): Step | undefined {
     const call = word(line.meta.call)
@@ -253,7 +289,8 @@ export function createRecordFollow(options: FollowViewOptions) {
       rawDetails: readonly string[],
       now: Date,
       backlog: boolean,
-      through = Number.NEGATIVE_INFINITY
+      through = Number.NEGATIVE_INFINITY,
+      deferredSummaries: ReadonlySet<string> = new Set()
     ) {
       const lines: DriverLogLine[] = update.gaps.map((gap) => ({
         kind: 'runner',
@@ -266,11 +303,29 @@ export function createRecordFollow(options: FollowViewOptions) {
       poll += 1
       const printed: DriverLogLine[] = []
       const narrated: DriverLogLine[] = []
+      const driverProgress: Extract<DriverLogLine, { kind: 'runner' }>[] = []
+      for (const text of rawDetails) {
+        const line = parseDriverLogLine(text)
+        if (line.kind !== 'runner' || !isProgressLine(line.text)) continue
+        if (line.at > through || deferredSummaries.has(text)) driverProgress.push(line)
+        else rememberFallback(line)
+      }
       for (const record of update.records) {
+        const pushId = word(record.attributes[A.changePushId])
+        const pushProgress =
+          record.name === E.changePushProgress && record.attributes[A.provenance] !== 'reported' && pushId
+        if (pushProgress) {
+          recordedPushes.add(pushProgress)
+          if (
+            record.attributes[A.changePushMoment] === 'file_failed' &&
+            alreadyShown(pushProgress, word(record.attributes[A.changeTestFile]))
+          )
+            continue
+        }
         const translated = translate(record)
         if (!translated) continue
         if (translated.step) stepRecordsSeen = true
-        if (timeOf(record) <= through) {
+        if (!pushProgress && timeOf(record) <= through) {
           printed.push(translated.line)
           continue
         }
@@ -288,11 +343,20 @@ export function createRecordFollow(options: FollowViewOptions) {
         )
       )
       lines.unshift(...attachDetails(rawDetails, steps, through))
-      // The push progress reader writes to the driver log only: print those lines once, in time order.
+      // Give the Log one poll to catch up with a tagged line. When records arrive, switch to them and skip
+      // only a failing file the fallback already printed.
       const progress: DriverLogLine[] = []
-      for (const text of rawDetails) {
-        const line = parseDriverLogLine(text)
-        if (line.kind === 'runner' && line.at > through && isProgressLine(line.text)) progress.push(line)
+      const pendingProgress = waitingProgress
+      waitingProgress = []
+      for (const line of pendingProgress) {
+        if (line.pushId && !recordedPushes.has(line.pushId)) {
+          rememberFallback(line)
+          progress.push(line)
+        }
+      }
+      for (const line of driverProgress) {
+        if (!line.pushId) progress.push(line)
+        else if (!recordedPushes.has(line.pushId)) waitingProgress.push(line)
       }
       if (progress.length > 0) {
         const trailing = lines.filter((line) => line.kind === 'step-detail')

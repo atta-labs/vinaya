@@ -354,6 +354,32 @@ const ROWS: Row[] = [
     call: (h) => h.change.pushed({ result: 'refused', picked: 20, failed: 1, ms: 5000 })
   },
   {
+    row: 'log.change.pushProgress',
+    event: 'vinaya.change.push_progress',
+    fields: [
+      'vinaya.change.push_moment',
+      'vinaya.change.push_id',
+      'vinaya.change.tests_picked',
+      'vinaya.change.tests_done',
+      'vinaya.change.tests_failed',
+      'vinaya.change.test_file',
+      'vinaya.result',
+      'vinaya.change.push_ms'
+    ],
+    setup: run,
+    call: (h) =>
+      h.change.pushProgress({
+        moment: 'ended',
+        pushId: 'push-1',
+        total: 20,
+        done: 20,
+        failed: 1,
+        file: 'tests/example.test.ts',
+        result: 'failed',
+        ms: 5000
+      })
+  },
+  {
     row: 'log.change.opened',
     event: 'vinaya.change.opened',
     fields: ['vinaya.change.id', 'vinaya.change.commit'],
