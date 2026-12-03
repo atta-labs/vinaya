@@ -3,10 +3,13 @@
 # platform-specific security behavior, and the Linux job cannot exercise the
 # macOS sandbox (Seatbelt).
 #
-# It runs exactly as it did inside `ci.yml`: on every pull request and every
-# push to `main`, the same steps, the suite's own skip rule — on a pull
-# request whose diff changes none of the suite's inputs it runs no command in
-# either sandbox and passes in seconds. It is advisory, outside the CI plan
+# A Linux job runs the decision entry point in
+# `harness/processes/vinaya-strict/integration/isolation/sandbox-conformance/sandbox-launch.ts`,
+# which calls the suite's `conformanceSkipReason` rule in the same file. On
+# a pull request whose diff touches none of the suite's inputs, GitHub skips
+# the macOS job before requesting a runner. The suite runs on every push to
+# `main` and whenever the pull-request diff cannot be computed.
+# It is advisory, outside the CI plan
 # (`scripts/ci/impact-plan.ts`) and the `Vinaya CI` aggregate: in its own
 # workflow, so the CI run the review loop reads completes without it while a
 # macOS runner queues, and its suite's failure is recorded in the job summary
@@ -26,8 +29,29 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  sandbox-conformance-needed:
+    name: Decide whether the macOS sandbox suite is needed
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      needed: ${{ steps.decision.outputs.needed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Check the pull request for sandbox suite inputs
+        id: decision
+        run: bun harness/processes/vinaya-strict/integration/isolation/sandbox-conformance/sandbox-launch.ts >> "$GITHUB_OUTPUT"
+
   sandbox-conformance-macos:
     name: Sandbox conformance (macOS)
+    needs: sandbox-conformance-needed
+    if: needs.sandbox-conformance-needed.outputs.needed == 'true'
     runs-on: macos-latest
     permissions:
       contents: read

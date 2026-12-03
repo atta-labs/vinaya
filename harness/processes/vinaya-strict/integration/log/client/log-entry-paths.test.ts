@@ -118,6 +118,8 @@ const workflowWithoutProducers = [
   "workflow:ci.yml:record-reads:Record this shard's test reads",
   'workflow:ci.yml:record-reads-merge:Install dependencies',
   'workflow:ci.yml:record-reads-merge:Merge the shards into one record',
+  'workflow:sandbox-conformance-macos.yml:sandbox-conformance-needed:Install dependencies',
+  'workflow:sandbox-conformance-macos.yml:sandbox-conformance-needed:Check the pull request for sandbox suite inputs',
   'workflow:sandbox-conformance-macos.yml:sandbox-conformance-macos:Install dependencies',
   "workflow:sandbox-conformance-macos.yml:sandbox-conformance-macos:Install the checks' own tool",
   'workflow:sandbox-conformance-macos.yml:sandbox-conformance-macos:Run the suite under both sandboxes',
@@ -418,7 +420,7 @@ describe('log entry-path producer inventory', () => {
 
   it("keeps today's no-producer list explicit and shrinking", () => {
     const noProducer = inventory.filter((row) => row.noProducer)
-    expect(noProducer).toHaveLength(132)
+    expect(noProducer).toHaveLength(134)
     expect(noProducer.every((row) => row.noProducer!.trim().length > 0)).toBe(true)
   })
 })
