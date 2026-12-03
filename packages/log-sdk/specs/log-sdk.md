@@ -170,7 +170,6 @@ An `other` phase span whose `vinaya.phase.step` is a bounded code token names th
 - **Absent is absent.** A field not given is not written, never an empty value or a default.
 - **No content is recorded.** Prompts, replies and file contents are not attributes; only names, counts, results and short reasons are.
 - **Free text is capped at 500 characters** after redaction; a longer value is cut so that it ends with `…`, which counts within the 500. A declared custom event's text field over the cap is refused.
-- **Work source locators retain their length** after redaction so readers can display the full path and fragment.
 
 <!-- VINAYA:CLAIM: packages/log-sdk/src/contract/custom.ts contains:export const CUSTOM_TEXT_MAX_LENGTH = 500 -->
 

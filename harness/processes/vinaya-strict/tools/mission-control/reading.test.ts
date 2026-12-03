@@ -2,8 +2,7 @@ import { afterAll, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { connect, createFolderSource, createReader, EVENT_NAMES as E, type LogHandle } from '@attalabs/vinaya-log-sdk'
-import { issueStartOrNone } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-dispatch'
+import { connect, createFolderSource, createReader, type LogHandle } from '@attalabs/vinaya-log-sdk'
 import {
   AMBER_AFTER_MS,
   CHANGE_LEAVES_AFTER_MS,
@@ -118,41 +117,15 @@ describe('the record reading — O1, the same task facts as the line reading', (
   it('reads work details from the start and clears them for a new run that recorded none', async () => {
     const runId = 'work-fields-at-start'
     const log = openLog(runId, 20)
+    const sources = ['docs/What changed?.md', 'docs/Windows\\Linux.md']
     const trackerUrl = 'https://example.com/issues/20?show_signature=1'
-    const longSource = `https://example.com/${'section/'.repeat(75)}guide#setup`
-    const work = issueStartOrNone(20, () => ({
-      url: trackerUrl,
-      labels: [{ name: 'vinaya/tranche:board' }],
-      milestone: { title: 'Studio' },
-      body: [
-        '## Documentation',
-        '- `docs/What changed?.md#notes` (local copy) — Notes',
-        '- https://example.com/guide#setup — Guide',
-        `- ${longSource} — Long guide`,
-        '- https://:fixture@example.com/reference#api — Reference',
-        '- https://reader@example.com/manual#intro — Manual'
-      ].join('\n')
-    }))
-    log.run.started({ work })
+    log.run.started({
+      work: { url: trackerUrl, tracker: 'github', group: 'board', milestone: 'Studio', sources }
+    })
     log.run.ended({ outcome: 'ready' })
     const events = await recordsOf(runId)
     const picture = reduceAllRecords(emptyPicture(), events)
-    const fields = {
-      trackerUrl,
-      tracker: 'github',
-      group: 'board',
-      milestone: 'Studio',
-      sources: [
-        'docs/What changed?.md#notes',
-        'https://example.com/guide#setup',
-        longSource,
-        'https://example.com/reference#api',
-        'https://example.com/manual#intro'
-      ]
-    }
-    expect(only(picture)).toMatchObject(fields)
-    const laterRecords = events.filter(({ record }) => record.name !== E.runStarted)
-    expect(only(reduceAllRecords(emptyPicture(), laterRecords))).toMatchObject(fields)
+    expect(only(picture)).toMatchObject({ trackerUrl, tracker: 'github', group: 'board', milestone: 'Studio', sources })
 
     const later = startRun(20)
     const laterEvents = await recordsOf(later.runId)

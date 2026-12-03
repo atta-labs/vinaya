@@ -648,7 +648,7 @@ describe('the run start names its task as it was when the run started', () => {
       url: 'https://github.com/acme/repo/issues/7',
       group: 'studio-v1',
       milestone: 'Studio',
-      sources: ['docs/a.md#top', 'docs/b.md']
+      sources: ['docs/a.md', 'docs/b.md']
     })
     expect(
       issueStartOrNone(8, () => ({

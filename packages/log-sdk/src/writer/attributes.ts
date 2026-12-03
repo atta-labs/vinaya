@@ -102,7 +102,7 @@ function bound(text: string): string {
   return `${text.slice(0, end)}…`
 }
 
-/** Drops forbidden attributes, redacts strings, and bounds display text while preserving source locators. */
+/** Checks names against the catalogue, drops content attributes and undefined values, redacts strings, then caps each at 500 characters. */
 export function sanitize(
   core: Pick<WriterCore, 'home'>,
   attrs: Attrs
@@ -112,15 +112,11 @@ export function sanitize(
     if (FORBIDDEN_CONTENT_ATTRIBUTES.includes(name)) continue
     if (!ALL_ATTRIBUTE_NAMES.includes(name)) throw new Error(`attribute "${name}" is not in the catalogue`)
     if (value === undefined) continue
-    const clean = (text: string) => {
-      const redacted = redact(text, core.home)
-      return name === ATTRIBUTE_NAMES.workSources ? redacted : bound(redacted)
-    }
     out[name] =
       typeof value === 'string'
-        ? clean(value)
+        ? bound(redact(value, core.home))
         : Array.isArray(value)
-          ? (value.map((v) => (typeof v === 'string' ? clean(v) : v)) as string[] | boolean[])
+          ? (value.map((v) => (typeof v === 'string' ? bound(redact(v, core.home)) : v)) as string[] | boolean[])
           : value
   }
   return out

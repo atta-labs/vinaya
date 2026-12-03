@@ -65,7 +65,7 @@ import {
 import { hookRoutingRepairLine, repairLocalGateControl } from '@harness/kernel/gates/local-gate-control.js'
 import { appendDriverLine, loopLogPathFor } from '@harness/kernel/log/client/loop-log.js'
 import { ensureRunDir, runPath } from '@harness/kernel/run-paths.js'
-import { classifyDocumentationSource, parseIssueDocumentation } from '@harness/kernel/issue-documentation.js'
+import { documentationSourcePath, parseIssueDocumentation } from '@harness/kernel/issue-documentation.js'
 import type { TaskStartFacts } from '@harness/workflow/tools/dev-review-policy/types'
 import { sh } from './gate-reading.js'
 import { decideStop } from './stop-decision.js'
@@ -483,19 +483,6 @@ export function fetchIssueStart(issueNumber: number): ReturnType<IssueStartRead>
 
 const TRANCHE_LABEL_PREFIX = 'vinaya/tranche:'
 
-/** Capture the source spelling, with any web URL credentials removed before it enters the Log. */
-function recordedDocumentationSource(source: string): string {
-  const address =
-    classifyDocumentationSource(source).kind === 'url' ? source : (/`([^`]+)`/.exec(source)?.[1] ?? source).trim()
-  const locator = classifyDocumentationSource(address)
-  if (locator.kind !== 'url') return address
-  const url = URL.parse(locator.url)
-  if (!url || (!url.username && !url.password)) return address
-  url.username = ''
-  url.password = ''
-  return url.href
-}
-
 /**
  * What the run records about its task as it was when the run started, from one Issue read: the title, the tracker
  * `github`, the Issue's address, its tranche slug, its milestone's title and the paths its `## Documentation`
@@ -530,7 +517,7 @@ export function issueStartWithLabels(
     if (typeof issue.body === 'string') {
       const documentation = parseIssueDocumentation(issue.body)
       if (documentation.ok && documentation.value.kind === 'sources') {
-        const sources = documentation.value.sources.map((s) => recordedDocumentationSource(s.source))
+        const sources = documentation.value.sources.map((s) => documentationSourcePath(s.source))
         if (sources.length > 0) out.sources = sources
       }
     }

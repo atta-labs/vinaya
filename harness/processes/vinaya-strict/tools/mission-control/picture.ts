@@ -192,8 +192,6 @@ export type TaskPicture = {
   group?: string | null
   milestone?: string | null
   sources?: string[]
-  /** The run supplying work details, and whether its authoritative start has been read. */
-  workDetailsRun?: { traceId: string; started: boolean }
   state: TaskState
   /** A running task silent for five minutes or more. Only ever `true` while `state` is `running`. */
   amber: boolean

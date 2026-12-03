@@ -602,7 +602,7 @@ describe('the connected list', () => {
             [A.workUrl]: url,
             [A.workGroup]: 'Board',
             [A.workMilestone]: 'Studio',
-            [A.workSources]: ['docs/What changed?.md#notes', 'https://example.com/guide#setup', '../secret.md']
+            [A.workSources]: ['docs/What changed?.md', 'release:notes.md', '../secret.md']
           },
           resource: {},
           seq: null,
@@ -640,8 +640,8 @@ describe('the connected list', () => {
       await act(async () => sources?.click())
       expect(sources?.getAttribute('aria-expanded')).toBe('true')
       expect(Array.from(row?.querySelectorAll('li') ?? [], (item) => item.textContent)).toEqual([
-        'docs/What changed?.md#notes',
-        'https://example.com/guide#setup'
+        'docs/What changed?.md',
+        'release:notes.md'
       ])
     } finally {
       await act(async () => root.unmount())

@@ -68,8 +68,6 @@ From left to right:
 - **Last sign.** When the task last said anything. Amber when the server flags the task amber, red when its state is presumed dead; the page never counts the silence itself.
 
 A task's link, group, milestone and sources are shown as the run recorded them at its start, never as the task's current state.
-The run preserves fragments in documentation sources and removes embedded web URL usernames and passwords when it records them.
-Studio removes embedded usernames and passwords from older recorded web sources before displaying them.
 
 ## Agent glyphs
 
