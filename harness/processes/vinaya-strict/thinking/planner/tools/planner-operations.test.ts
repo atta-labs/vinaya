@@ -1255,6 +1255,31 @@ describe('publishApprovedTasks', () => {
       cleanup()
     })
 
+    it('adopts an Issue created in the same second the publication began', async () => {
+      const stored = single({ publicationStartedAt: '2026-01-01T12:00:00.900Z' })
+      const deps = setup([1], stored)
+      const preview = publishedIssueOf(stored, stored.tasks[0] as PlanDraft['tasks'][number])
+      const { forge, written, live } = recordingForge()
+      live.set(60, { ...preview })
+      forge.listOpenIssues = asListed(live, '2026-01-01T12:00:00Z')
+      const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+      expect(out.ok && out.tasks.map((t) => [t.issue, t.alreadyPublished])).toEqual([[60, true]])
+      expect(written).toEqual([])
+      cleanup()
+    })
+
+    it('stops, naming a failed forge write with the findings it gave, and records no Issue', async () => {
+      const deps = setup([1], single())
+      const { forge } = recordingForge({
+        ghWrite: () => ({ ok: false, errors: [finding('forge-write')], cause: new Error('gh exploded') })
+      })
+      const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+      expect(out.ok).toBe(false)
+      expect(!out.ok && out.findings[0]?.check).toBe('forge-write')
+      expect((readPlanDraft(dir, TRANCHE) as PlanDraft).tasks[0]?.issue).toBeNull()
+      cleanup()
+    })
+
     it('never adopts an Issue that carries a tranche label', async () => {
       const stored = single({ publicationStartedAt: PAST })
       const deps = setup([1], stored)

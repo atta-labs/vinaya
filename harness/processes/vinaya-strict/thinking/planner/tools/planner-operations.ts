@@ -172,6 +172,9 @@ export type LiveIssue = { title: string; body: string; labels: string[] }
 /** Maximum number of Issues one label lookup reads. */
 const LABEL_LOOKUP_LIMIT = 1000
 
+/** How far the forge's clock may differ from this machine's when an Issue's creation is compared with a publication's start. */
+const SINGLE_ISSUE_SKEW_MS = 120_000
+
 type RawIssue = { number?: number; title?: string; body?: string; labels?: Array<{ name: string }> }
 
 const readLiveIssue = (issue: number): LiveIssue => {
@@ -1703,7 +1706,18 @@ export async function publishApprovedTasks(
             )
           ])
         }
-        const began = Date.parse(draft.publicationStartedAt as string)
+        if (listed.length >= LABEL_LOOKUP_LIMIT) {
+          return stopAt([
+            makeCheckError(
+              CHECK_PUBLISH,
+              `the open Issues reached the ${LABEL_LOOKUP_LIMIT} the forge read returns, so the Issue the interrupted publication of "${draft.tranche}" wrote cannot be ruled in or out and nothing more was written`,
+              'Find the Issue the interrupted publication wrote, record its number on the draft task with `plan_draft_submit`, then call `plan_publish` again.'
+            )
+          ])
+        }
+        // The forge reports creation to the whole second and its clock is not this machine's, so the start is
+        // truncated to the second and given a small margin; the other conditions keep a foreign Issue out.
+        const began = Math.floor(Date.parse(draft.publicationStartedAt as string) / 1000) * 1000 - SINGLE_ISSUE_SKEW_MS
         found = listed.filter(
           (i) =>
             findTrancheSlug(i.labels) === null &&
