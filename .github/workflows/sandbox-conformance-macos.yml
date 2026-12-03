@@ -3,7 +3,7 @@
 # platform-specific security behavior, and the Linux job cannot exercise the
 # macOS sandbox (Seatbelt).
 #
-# A Linux job runs the decision entry point in
+# A Linux job checks whether the suite is needed by running
 # `harness/processes/vinaya-strict/integration/isolation/sandbox-conformance/sandbox-launch.ts`,
 # which calls the suite's `conformanceSkipReason` rule in the same file. On
 # a pull request whose diff touches none of the suite's inputs, GitHub skips
