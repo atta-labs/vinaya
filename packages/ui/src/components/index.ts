@@ -74,6 +74,18 @@ export {
   DialogTitle,
   DialogTrigger
 } from './dialog'
+export {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger
+} from './dropdown-menu'
 export { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './popover'
 export { RadioGroup, type RadioGroupProps, RadioItem, type RadioItemProps } from './radio-group'
 export { Separator, type SeparatorProps } from './separator'
