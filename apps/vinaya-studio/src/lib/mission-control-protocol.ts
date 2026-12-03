@@ -64,6 +64,12 @@ export type PullRequestStateName = (typeof PULL_REQUEST_STATE_NAMES)[number]
 /** The most seats one round sends. */
 export const SEATS_PER_ROUND_MAX = 16
 
+/** The most roles one round sends tokens for, and the largest round limit a run may name. */
+export const ROLES_PER_ROUND_MAX = 16
+export const ROUND_LIMIT_MAX = 1_000
+
+export type TokensView = Record<string, { input: number | null; output: number | null; unknownTurns: number }>
+
 export type FindingCountsView = { blocking: number; nonBlocking: number; unclassified: number }
 
 export type ReviewerView = {
@@ -86,6 +92,8 @@ export type StoryEntryView = {
   text: string
   personNeeded: boolean
   command: string | null
+  /** An entry made from an ended span: its length in ms; `null` for a point event or a span not yet ended. */
+  lengthMs?: number | null
 }
 
 export type RoundView = {
@@ -97,10 +105,12 @@ export type RoundView = {
   checksGreen: boolean | null
   agents: Record<string, 'working' | 'done' | 'escalated' | 'failed'>
   /** The round's seats by their recorded names, each with its state; empty when the source records no seats. */
-  seats: { seat: string; state: SeatStateName }[]
+  seats: { seat: string; state: SeatStateName; startedAt?: number | null; endedAt?: number | null }[]
   confidence: number | null
   reviewers: ReviewerView[]
   findings: FindingCountsView | null
+  /** Tokens by role from this round's agent turns only (at most 16 roles); unknown stays `null`, never zero. */
+  tokens?: TokensView
 }
 
 /**
@@ -116,6 +126,14 @@ export type TaskView = {
   group?: string | null
   milestone?: string | null
   sources?: string[]
+  /** When the current run started, from its started record; `null` when unknown. */
+  startedAt?: number | null
+  /** The round limit the current run recorded; `null` when it recorded none. */
+  roundLimit?: number | null
+  /** When the task first ended ready in the current run; `null` while it is not ready. */
+  readyAt?: number | null
+  /** Total ms waited on a person over the waits that have ended in the current run; the open wait is not in it. */
+  waitedMs?: number
   state: TaskStateName
   amber: boolean
   reason: string | null
@@ -139,7 +157,7 @@ export type TaskView = {
   /** The newest narrated events, oldest first. */
   story: StoryEntryView[]
   rounds: RoundView[]
-  tokens: Record<string, { input: number | null; output: number | null; unknownTurns: number }>
+  tokens: TokensView
 }
 
 export type ConnectionName = 'opening' | 'catching-up' | 'live' | 'reconnecting' | 'stopped' | 'unavailable'
@@ -191,18 +209,41 @@ function isReviewer(v: unknown): v is ReviewerView {
   )
 }
 
+/** A time or length in ms: absent on an earlier frame, else a finite non-negative number or `null`. */
+const isOptionalTime = (v: unknown): boolean => v === undefined || isNullableTime(v)
+const isCount = (v: unknown): boolean => isInt(v) && (v as number) >= 0
+
 function isSeat(v: unknown): boolean {
   return (
     isRecord(v) &&
     isBoundedText(v.seat) &&
     typeof v.state === 'string' &&
-    (SEAT_STATE_NAMES as readonly string[]).includes(v.state)
+    (SEAT_STATE_NAMES as readonly string[]).includes(v.state) &&
+    isOptionalTime(v.startedAt) &&
+    isOptionalTime(v.endedAt)
+  )
+}
+
+function isTokens(v: unknown): boolean {
+  if (!isRecord(v)) return false
+  const roles = Object.entries(v)
+  return (
+    roles.length <= ROLES_PER_ROUND_MAX &&
+    roles.every(
+      ([role, t]) =>
+        isBoundedText(role) &&
+        isRecord(t) &&
+        (t.input === null || isCount(t.input)) &&
+        (t.output === null || isCount(t.output)) &&
+        isCount(t.unknownTurns)
+    )
   )
 }
 
 function isRound(v: unknown): boolean {
   return (
     isRecord(v) &&
+    (v.tokens === undefined || isTokens(v.tokens)) &&
     Array.isArray(v.reviewers) &&
     v.reviewers.every(isReviewer) &&
     Array.isArray(v.seats) &&
@@ -221,7 +262,8 @@ function isStoryEntry(v: unknown): v is StoryEntryView {
     (NARRATION_KIND_NAMES as readonly string[]).includes(v.kind) &&
     isBoundedText(v.text) &&
     typeof v.personNeeded === 'boolean' &&
-    isNullableBoundedText(v.command)
+    isNullableBoundedText(v.command) &&
+    isOptionalTime(v.lengthMs)
   )
 }
 
@@ -255,6 +297,12 @@ function isTask(v: unknown): v is TaskView {
     (v.milestone === undefined || isNullableText(v.milestone)) &&
     (v.sources === undefined ||
       (Array.isArray(v.sources) && v.sources.every((source) => typeof source === 'string'))) &&
+    isOptionalTime(v.startedAt) &&
+    (v.roundLimit === undefined ||
+      v.roundLimit === null ||
+      (isInt(v.roundLimit) && v.roundLimit >= 1 && v.roundLimit <= ROUND_LIMIT_MAX)) &&
+    isOptionalTime(v.readyAt) &&
+    (v.waitedMs === undefined || (typeof v.waitedMs === 'number' && Number.isFinite(v.waitedMs) && v.waitedMs >= 0)) &&
     typeof v.state === 'string' &&
     (TASK_STATE_NAMES as readonly string[]).includes(v.state) &&
     typeof v.amber === 'boolean' &&

@@ -2,7 +2,16 @@ import { afterAll, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { connect, createFolderSource, createReader, type LogHandle } from '@attalabs/vinaya-log-sdk'
+import {
+  ATTRIBUTE_NAMES as A,
+  connect,
+  EVENT_NAMES as E,
+  createFolderSource,
+  createReader,
+  identityOf,
+  type LogHandle,
+  SPAN_NAMES as S
+} from '@attalabs/vinaya-log-sdk'
 import {
   AMBER_AFTER_MS,
   CHANGE_LEAVES_AFTER_MS,
@@ -10,6 +19,7 @@ import {
   type Picture,
   PRESUMED_DEAD_AFTER_MS,
   type RecordEvent,
+  type SeatPicture,
   TASK_STATES,
   type TaskPicture
 } from './picture'
@@ -21,6 +31,11 @@ import { reduceAllRecords, reduceRecord, tick } from './reading'
 function only(picture: Picture): TaskPicture {
   expect(picture.tasks).toHaveLength(1)
   return picture.tasks[0] as TaskPicture
+}
+
+/** A round's seats as the board draws them: name and state, without the turn times. */
+function seatStates(seats: SeatPicture[] | undefined) {
+  return seats?.map(({ seat, state }) => ({ seat, state }))
 }
 
 const T0 = Date.parse('2026-11-01T10:00:00.000Z')
@@ -432,7 +447,7 @@ describe('the record reading — O3, seats', () => {
     turn(log, 'developer', 1)
     turn(log, 'code-reviewer', 1, 'open')
     const working = only(await readRun(runId))
-    expect(working.rounds[0]?.seats).toEqual([
+    expect(seatStates(working.rounds[0]?.seats)).toEqual([
       { seat: 'developer', state: 'done' },
       { seat: 'code-reviewer', state: 'working' },
       { seat: 'security', state: 'not_started' }
@@ -461,12 +476,12 @@ describe('the record reading — O3, seats', () => {
     turn(log, 'developer', 2, 'escalated')
     turn(log, 'code-reviewer', 2, 'failed')
     const task = only(await readRun(runId))
-    expect(task.rounds[0]?.seats).toEqual([
+    expect(seatStates(task.rounds[0]?.seats)).toEqual([
       { seat: 'developer', state: 'done' },
       { seat: 'code-reviewer', state: 'changes_requested' },
       { seat: 'security', state: 'done' }
     ])
-    expect(task.rounds[1]?.seats).toEqual([
+    expect(seatStates(task.rounds[1]?.seats)).toEqual([
       { seat: 'developer', state: 'needs_you' },
       { seat: 'code-reviewer', state: 'no_word' },
       { seat: 'security', state: 'not_started' }
@@ -489,7 +504,7 @@ describe('the record reading — O3, seats', () => {
     const { runId, log } = startRun(22)
     log.round.started({ number: 1 })
     turn(log, 'accessibility', 1)
-    expect(only(await readRun(runId)).rounds[0]?.seats).toEqual([
+    expect(seatStates(only(await readRun(runId)).rounds[0]?.seats)).toEqual([
       { seat: 'developer', state: 'not_started' },
       { seat: 'code-reviewer', state: 'not_started' },
       { seat: 'security', state: 'not_started' },
@@ -803,5 +818,153 @@ describe('the records are the only reading', () => {
     const source = readFileSync(join(import.meta.dir, 'reading.ts'), 'utf8')
     expect(source).not.toContain('@harness/kernel/log/sync')
     expect(source).not.toContain('DatasetRow')
+  })
+})
+
+describe('the record reading — the run, turn, token, story and wait times', () => {
+  const msOf = (nanos: string | null): number => Number(BigInt(nanos as string) / 1_000_000n)
+  const named = (events: RecordEvent[], name: string) => events.filter((e) => e.record.name === name)
+  const shifted = (events: RecordEvent[], by: number) => events.map((e) => ({ ...e, position: e.position + by }))
+
+  it('keeps the run start and round limit from the started record; a second run replaces both, a bare one clears them', async () => {
+    const first = startRun(80)
+    first.log.run.ended({ outcome: 'ready' })
+    const firstEvents = await recordsOf(first.runId, T0 + 5 * MIN)
+    const startRecord = named(firstEvents, E.runStarted)[0] as RecordEvent
+    const one = only(reduceAllRecords(emptyPicture(), firstEvents))
+    // The started record's own time, not when the reading first saw the task.
+    expect(one.startedAt).toBe(msOf(startRecord.record.time))
+    expect(one.startedAt).not.toBe(startRecord.receivedAt)
+    expect(one.roundLimit).toBe(5)
+
+    const second = openLog('second-run-80', 80)
+    second.run.started({ process: 'vinaya-strict', roundLimit: 7 })
+    const secondEvents = shifted(await recordsOf('second-run-80'), firstEvents.length)
+    const afterFirst = reduceAllRecords(emptyPicture(), firstEvents)
+    const two = only(reduceAllRecords(afterFirst, secondEvents))
+    expect(two.roundLimit).toBe(7)
+    expect(two.startedAt).toBe(msOf((named(secondEvents, E.runStarted)[0] as RecordEvent).record.time))
+
+    const bare = openLog('bare-run-80', 80)
+    bare.run.started({})
+    const bareEvents = shifted(await recordsOf('bare-run-80'), firstEvents.length + secondEvents.length)
+    const three = only(reduceAllRecords(reduceAllRecords(afterFirst, secondEvents), bareEvents))
+    expect(three.roundLimit).toBeNull()
+    expect(three.startedAt).not.toBeNull()
+  })
+
+  it('the ready time is the first ended-ready record, does not move on a repeat and clears for a new run', async () => {
+    const { runId, log } = startRun(81)
+    log.round.started({ number: 1 })
+    expect(only(await readRun(runId)).readyAt).toBeNull()
+    log.run.stopRuleMet({ rule: 'approved' })
+    log.run.ended({ outcome: 'ready', rounds: 1 })
+    const events = await recordsOf(runId)
+    const task = only(reduceAllRecords(emptyPicture(), events))
+    const rule = named(events, E.stopRuleMet)[0] as RecordEvent
+    expect(task.signals.endedReady).toBe(true)
+    expect(task.readyAt).toBe(msOf(rule.record.time))
+
+    const next = openLog('next-run-81', 81)
+    next.run.started({ process: 'vinaya-strict', roundLimit: 3 })
+    const nextEvents = shifted(await recordsOf('next-run-81'), events.length)
+    expect(only(reduceAllRecords(reduceAllRecords(emptyPicture(), events), nextEvents)).readyAt).toBeNull()
+  })
+
+  it("each seat keeps its turn's start and end; a running turn has no end and an unseen seat neither", async () => {
+    const { runId, log } = startRun(82)
+    log.round.started({ number: 1 })
+    turn(log, 'developer', 1)
+    turn(log, 'code-reviewer', 1, 'open')
+    const events = await recordsOf(runId)
+    const seats = only(reduceAllRecords(emptyPicture(), events)).rounds[0]?.seats ?? []
+    const bySeat = (name: string) => seats.find((s) => s.seat === name)
+    const sent = named(events, E.agentStarted)
+    const developerSpan = events.find((e) => e.record.kind === 'span' && e.record.name.startsWith(S.agent))
+    expect(sent).toHaveLength(2)
+    expect(bySeat('developer')?.startedAt).toBe(msOf((sent[0] as RecordEvent).record.time))
+    expect(bySeat('developer')?.endedAt).toBe(msOf(developerSpan?.record.time as string))
+    expect(bySeat('code-reviewer')?.startedAt).toBe(msOf((sent[1] as RecordEvent).record.time))
+    expect(bySeat('code-reviewer')?.endedAt).toBeNull()
+    expect(bySeat('security')).toMatchObject({ state: 'not_started', startedAt: null, endedAt: null })
+  })
+
+  it('tokens split by round and sum to the task totals, and a record read twice adds nothing', async () => {
+    const { runId, log } = startRun(83)
+    log.round.started({ number: 1 })
+    log.agent.sent({ seat: 'developer', round: 1 })
+    log.usage.recorded({ inputTokens: 100, outputTokens: 20 })
+    log.agent.returned({ outcome: 'done' })
+    log.round.ended({ outcome: 'changes_requested' })
+    log.round.started({ number: 2 })
+    log.agent.sent({ seat: 'developer', round: 2 })
+    log.usage.recorded({ inputTokens: 7, outputTokens: 3 })
+    log.agent.returned({ outcome: 'done' })
+    log.agent.sent({ seat: 'developer', round: 2 })
+    log.usage.recorded({ unknownReason: 'not_reported' })
+    log.agent.returned({ outcome: 'done' })
+    const events = await recordsOf(runId)
+    const task = only(reduceAllRecords(emptyPicture(), events))
+    expect(task.rounds[0]?.tokens).toEqual({ developer: { input: 100, output: 20, unknownTurns: 0 } })
+    expect(task.rounds[1]?.tokens).toEqual({ developer: { input: 7, output: 3, unknownTurns: 1 } })
+    expect(task.tokens).toEqual({ developer: { input: 107, output: 23, unknownTurns: 1 } })
+    const again = only(reduceAllRecords(reduceAllRecords(emptyPicture(), events), events))
+    expect(again.rounds.map((r) => r.tokens)).toEqual(task.rounds.map((r) => r.tokens))
+    expect(again.tokens).toEqual(task.tokens)
+  })
+
+  it('a turn that names no round adds to the task totals only', async () => {
+    const { runId, log } = startRun(84)
+    log.round.started({ number: 1 })
+    log.agent.sent({ seat: 'developer', round: 1 })
+    log.usage.recorded({ inputTokens: 9, outputTokens: 4 })
+    log.agent.returned({ outcome: 'done' })
+    const events = (await recordsOf(runId)).map((e) => {
+      if (e.record.kind !== 'span' || !e.record.name.startsWith(S.agent)) return e
+      const { [A.round]: _round, [A.roundNumber]: _number, ...attributes } = e.record.attributes
+      return { ...e, record: { ...e.record, attributes } }
+    })
+    const task = only(reduceAllRecords(emptyPicture(), events))
+    expect(task.tokens).toEqual({ developer: { input: 9, output: 4, unknownTurns: 0 } })
+    expect(task.rounds[0]?.tokens).toEqual({})
+  })
+
+  it('a story entry from an ended span carries its length and one from a point event carries none', async () => {
+    const { runId, log } = startRun(85)
+    log.round.started({ number: 1 })
+    turn(log, 'developer', 1)
+    log.round.ended({ outcome: 'green' })
+    const events = await recordsOf(runId)
+    const task = only(reduceAllRecords(emptyPicture(), events))
+    const span = events.find((e) => e.record.kind === 'span' && e.record.name.startsWith(S.round)) as RecordEvent
+    const entry = task.feed.find((f) => f.id === identityOf(span.record))
+    expect(entry?.lengthMs).toBe(msOf(span.record.time) - msOf(span.record.startTime))
+    const started = named(events, E.roundStarted)[0] as RecordEvent
+    expect(task.feed.find((f) => f.id === identityOf(started.record))?.lengthMs).toBeNull()
+  })
+
+  it('two ended waits sum into the total, the open wait is left out and a new run starts it at zero', async () => {
+    const { runId, log } = startRun(86)
+    // A pause is keyed by its round, so each wait sits in a round of its own.
+    for (const round of [1, 2]) {
+      log.round.started({ number: round })
+      log.run.paused({ round, why: 'developer_turn_blocked' })
+      log.run.resumed({ by: 'person' })
+    }
+    log.round.started({ number: 3 })
+    log.run.paused({ round: 3, why: 'developer_turn_blocked' })
+    const events = await recordsOf(runId, T0, 1000)
+    const [p1, p2, p3] = named(events, E.pauseStarted).map((e) => e.receivedAt) as [number, number, number]
+    const ended = events.filter((e) => e.record.kind === 'span' && e.record.name.startsWith(S.pause))
+    const [r1, r2] = ended.map((e) => e.receivedAt) as [number, number]
+    const task = only(reduceAllRecords(emptyPicture(), events))
+    expect(task.waitedMs).toBe(r1 - p1 + (r2 - p2))
+    expect(task.waitedMs).toBeGreaterThan(0)
+    expect(task.attentionSince).toBe(p3)
+
+    const next = openLog('next-run-86', 86)
+    next.run.started({ process: 'vinaya-strict', roundLimit: 3 })
+    const nextEvents = shifted(await recordsOf('next-run-86'), events.length)
+    expect(only(reduceAllRecords(reduceAllRecords(emptyPicture(), events), nextEvents)).waitedMs).toBe(0)
   })
 })
