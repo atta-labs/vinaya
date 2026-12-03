@@ -27,7 +27,7 @@ const SECRET = 'A'.repeat(43)
 /** Launches with a fixed repository, so a test that is not about repositories needs no git checkout. */
 function launchStudio(cwd: string, args: string[], deps: StudioDeps = {}) {
   return launchStudioWith(cwd, args, {
-    repositories: () => ({ repositories: [{ root: '/work/repo', remote: null }] }),
+    repositories: () => ({ repositories: [{ root: '/work/repo', remote: { owner: 'acme', repo: 'widgets' } }] }),
     secret: SECRET,
     ...deps
   })
@@ -376,15 +376,38 @@ describe('studio launch repositories', () => {
     })
   })
 
-  test('two explicit checkouts are both selected, each with its own identity; a repeat is dropped; no remote is null', () => {
+  test('two explicit checkouts are both selected, each with its own identity; a repeat is dropped', () => {
     const one = gitRepo('https://github.com/acme/one')
-    const two = gitRepo(null)
+    const two = gitRepo('https://github.com/acme/two')
     expect(resolveLaunchRepositories('/', [one, two, join(one, '.')])).toEqual({
       repositories: [
         { root: one, remote: { owner: 'acme', repo: 'one' } },
-        { root: two, remote: null }
+        { root: two, remote: { owner: 'acme', repo: 'two' } }
       ]
     })
+  })
+
+  test('a checkout with no origin is refused, naming its folder', () => {
+    const bare = gitRepo(null)
+    const result = resolveLaunchRepositories('/', [bare])
+    expect('error' in result && result.error).toContain(bare)
+    expect('error' in result && result.error).toContain('no "origin" remote')
+  })
+
+  test('an origin that names no owner and repository is refused, naming its folder', () => {
+    const odd = gitRepo('nonsense')
+    const result = resolveLaunchRepositories('/', [odd])
+    expect('error' in result && result.error).toContain(odd)
+  })
+
+  test('two checkouts of one owner/repo are refused, naming both folders', () => {
+    const one = gitRepo('https://github.com/acme/widgets')
+    const two = gitRepo('git@github.com:acme/widgets.git')
+    const result = resolveLaunchRepositories('/', [one, two])
+    const message = 'error' in result ? result.error : ''
+    expect(message).toContain(one)
+    expect(message).toContain(two)
+    expect(message).toContain('acme/widgets')
   })
 
   test('a path outside any checkout is an error naming it', () => {

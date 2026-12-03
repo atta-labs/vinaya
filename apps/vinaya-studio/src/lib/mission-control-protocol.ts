@@ -339,7 +339,7 @@ export function parseServerMessage(text: string): ServerMessage | null {
 // ---------------------------------------------------------------------------
 // The terminal endpoint: one task's terminal lines, over plain HTTP, never on the WebSocket
 
-/** One task's terminal lines, paged after a cursor: `GET <route>?repository=<id>&task=<n>&after=<cursor>`. */
+/** One task's terminal lines, paged after a cursor: `GET <route>?owner=<owner>&repo=<repo>&task=<n>&after=<cursor>`. */
 export const TERMINAL_ROUTE = '/api/mission-control/terminal'
 /** The most terminal lines one page carries. */
 export const TERMINAL_PAGE_MAX = 500

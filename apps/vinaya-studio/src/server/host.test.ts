@@ -118,7 +118,7 @@ describe('createStudioHost', () => {
 
   test('with no picture service, the terminal endpoint knows no task', async () => {
     const { port } = await start({ repositories: [] })
-    const res = await fetch(`http://127.0.0.1:${port}${TERMINAL_ROUTE}?repository=r1&task=7`)
+    const res = await fetch(`http://127.0.0.1:${port}${TERMINAL_ROUTE}?owner=acme&repo=widgets&task=7`)
     expect(res.status).toBe(404)
   })
 
@@ -184,9 +184,13 @@ describe('the terminal endpoint', () => {
     return { snapshot: (root: string) => (root === ROOT ? snapshot : null) }
   }
 
-  async function startWithSession(tasks: TaskPicture[]) {
+  async function startWithSession(
+    tasks: TaskPicture[],
+    repositories: { root: string; remote: { owner: string; repo: string } | null }[] = [
+      { root: ROOT, remote: { owner: 'acme', repo: 'widgets' } }
+    ]
+  ) {
     const secret = createLaunchSecret()
-    const repositories = [{ root: ROOT }]
     const host = createStudioHost({
       dir: '.',
       hostname: '127.0.0.1',
@@ -222,7 +226,8 @@ describe('the terminal endpoint', () => {
 
   test('pages one task’s lines after a cursor, at most 500 a page, with the next cursor', async () => {
     const { port, cookie } = await startWithSession([terminalTask(7, 1_200)])
-    const at = (after: number) => send(port, `${TERMINAL_ROUTE}?repository=r1&task=7&after=${after}`, { cookie })
+    const at = (after: number) =>
+      send(port, `${TERMINAL_ROUTE}?owner=acme&repo=widgets&task=7&after=${after}`, { cookie })
     const first = parseTerminalPage((await at(0)).body)
     expect(first?.lines).toHaveLength(TERMINAL_PAGE_MAX)
     expect(first?.lines[0]?.n).toBe(1)
@@ -239,14 +244,16 @@ describe('the terminal endpoint', () => {
 
   test('lines the task’s bound dropped are declared left out, never answered as complete', async () => {
     const { port, cookie } = await startWithSession([terminalTask(7, 10, 40)])
-    const page = parseTerminalPage((await send(port, `${TERMINAL_ROUTE}?repository=r1&task=7`, { cookie })).body)
+    const page = parseTerminalPage(
+      (await send(port, `${TERMINAL_ROUTE}?owner=acme&repo=widgets&task=7`, { cookie })).body
+    )
     expect(page).toMatchObject({ leftOut: 40, next: 50, more: false })
     expect(page?.lines[0]?.n).toBe(41)
   })
 
   test('refuses a request with no session, a foreign Origin or a foreign Host', async () => {
     const { port, cookie } = await startWithSession([terminalTask(7, 3)])
-    const path = `${TERMINAL_ROUTE}?repository=r1&task=7`
+    const path = `${TERMINAL_ROUTE}?owner=acme&repo=widgets&task=7`
     expect((await send(port, path)).status).toBe(401)
     expect((await send(port, path, { cookie, origin: 'http://evil.example' })).status).toBe(403)
     expect((await send(port, path, { cookie, host: `evil.example:${port}` })).status).toBe(403)
@@ -258,10 +265,30 @@ describe('the terminal endpoint', () => {
   test('an unknown repository or task is not found, and a malformed address is refused', async () => {
     const { port, cookie } = await startWithSession([terminalTask(7, 3)])
     const status = async (query: string) => (await send(port, `${TERMINAL_ROUTE}?${query}`, { cookie })).status
-    expect(await status('repository=r1&task=8')).toBe(404)
-    expect(await status('repository=r2&task=7')).toBe(404)
-    expect(await status('repository=..%2Fetc&task=7')).toBe(400)
-    expect(await status('repository=r1&task=7&after=-1')).toBe(400)
-    expect(await status('repository=r1&task=7')).toBe(200)
+    expect(await status('owner=acme&repo=widgets&task=8')).toBe(404)
+    expect(await status('owner=acme&repo=other&task=7')).toBe(404)
+    expect(await status('owner=other&repo=widgets&task=7')).toBe(404)
+    expect(await status('repository=r1&task=7')).toBe(404)
+    expect(await status('owner=r1&repo=&task=7')).toBe(404)
+    expect(await status('owner=..&repo=%2Fetc&task=7')).toBe(404)
+    expect(await status('owner=acme&repo=widgets&task=7&after=-1')).toBe(400)
+    expect(await status('owner=acme&repo=widgets&task=7')).toBe(200)
+  })
+
+  test('a repository is found by its name whatever the launch order, and one with no remote is never found', async () => {
+    const other = { root: '/elsewhere', remote: { owner: 'acme', repo: 'gadgets' } }
+    const mine = { root: ROOT, remote: { owner: 'acme', repo: 'widgets' } }
+    for (const order of [
+      [other, mine],
+      [mine, other]
+    ]) {
+      const { port, cookie } = await startWithSession([terminalTask(7, 3)], order)
+      const status = async (query: string) => (await send(port, `${TERMINAL_ROUTE}?${query}`, { cookie })).status
+      expect(await status('owner=acme&repo=widgets&task=7')).toBe(200)
+      expect(await status('owner=acme&repo=gadgets&task=7')).toBe(404)
+    }
+    const bare = await startWithSession([terminalTask(7, 3)], [{ root: ROOT, remote: null }])
+    const res = await send(bare.port, `${TERMINAL_ROUTE}?owner=null&repo=null&task=7`, { cookie: bare.cookie })
+    expect(res.status).toBe(404)
   })
 })

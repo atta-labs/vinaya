@@ -36,7 +36,7 @@ describe('the terminal lines', () => {
   it('render oldest first with time, mark, seat, round and words, and a failed step’s error line beneath', () => {
     const html = renderToStaticMarkup(
       createElement(TerminalView, {
-        repository: 'r1',
+        repository: 'acme/widgets',
         task: 7,
         reading: 'open',
         leftOut: 0,
@@ -64,7 +64,13 @@ describe('the terminal lines', () => {
 
   it('says how many older lines are not shown, and an unknown time reads unknown', () => {
     const html = renderToStaticMarkup(
-      createElement(TerminalView, { repository: 'r1', task: 7, reading: 'open', leftOut: 12, lines: [line(13)] })
+      createElement(TerminalView, {
+        repository: 'acme/widgets',
+        task: 7,
+        reading: 'open',
+        leftOut: 12,
+        lines: [line(13)]
+      })
     )
     expect(html).toContain('12 older lines are not shown.')
     expect(clockText(0)).toBe('unknown')
@@ -115,7 +121,9 @@ describe('the live terminal page', () => {
     }
     const container = document.getElementById('root') as HTMLElement
     const root = createRoot(container)
-    await act(async () => root.render(createElement(TaskTerminal, { repository: 'r1', task: 7, read, pollMs: 5 })))
+    await act(async () =>
+      root.render(createElement(TaskTerminal, { repository: 'acme/widgets', task: 7, read, pollMs: 5 }))
+    )
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 60))
     })
@@ -131,7 +139,9 @@ describe('the live terminal page', () => {
     const container = document.getElementById('root') as HTMLElement
     const root = createRoot(container)
     const read: TerminalFetch = async () => 'not-found'
-    await act(async () => root.render(createElement(TaskTerminal, { repository: 'r1', task: 9, read, pollMs: 1_000 })))
+    await act(async () =>
+      root.render(createElement(TaskTerminal, { repository: 'acme/widgets', task: 9, read, pollMs: 1_000 }))
+    )
     expect(container.querySelector('[data-terminal-reading="not-found"]')).not.toBeNull()
     await act(async () => root.unmount())
   })

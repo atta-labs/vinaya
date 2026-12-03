@@ -671,7 +671,9 @@ describe('the connected list', () => {
       v: 1,
       type: 'snapshot',
       generation: 1,
-      repositories: [{ id: 'r1', remote: 'acme/widgets', branch: null, status: LIVE, coverage: COMPLETE, tasks }]
+      repositories: [
+        { id: 'acme/widgets', remote: 'acme/widgets', branch: null, status: LIVE, coverage: COMPLETE, tasks }
+      ]
     })
     await act(async () => {
       sockets[0]?.onmessage?.({ data: JSON.stringify(view([task(7)])) })
@@ -685,7 +687,7 @@ describe('the connected list', () => {
           v: 1,
           type: 'task',
           generation: 1,
-          repository: 'r1',
+          repository: 'acme/widgets',
           task: task(7, { state: 'presumed_dead' })
         })
       })
@@ -696,11 +698,17 @@ describe('the connected list', () => {
     const value = (name: string) => container.querySelector(`[data-count="${name}"] [data-count-value]`)?.textContent
     expect(value('presumed_dead')).toBe('1')
     expect(value('running')).toBe('0')
-    expect(container.querySelector('[data-chip="r1:7"]')).not.toBeNull()
+    expect(container.querySelector('[data-chip="acme/widgets:7"]')).not.toBeNull()
 
     await act(async () => {
       sockets[0]?.onmessage?.({
-        data: JSON.stringify({ v: 1, type: 'task', generation: 1, repository: 'r1', task: task(7, { amber: true }) })
+        data: JSON.stringify({
+          v: 1,
+          type: 'task',
+          generation: 1,
+          repository: 'acme/widgets',
+          task: task(7, { amber: true })
+        })
       })
     })
     expect(value('running')).toBe('1')
