@@ -191,11 +191,11 @@ describe('projection', () => {
 
   test('the live task picture carries no terminal line and no step target; only the terminal page does', () => {
     const task = internalTask()
-    const live = JSON.stringify(repositoryView('r1', snapshotOf([task])))
+    const live = JSON.stringify(repositoryView('acme/widgets', snapshotOf([task])))
     expect(live).not.toContain('SENTINEL-STEP-TARGET')
     expect(live).not.toContain('terminal')
     const message = parseServerMessage(
-      JSON.stringify({ v: 1, type: 'task', generation: 1, repository: 'r1', task: taskView(task) })
+      JSON.stringify({ v: 1, type: 'task', generation: 1, repository: 'acme/widgets', task: taskView(task) })
     )
     expect(JSON.stringify(message)).not.toContain('SENTINEL-STEP-TARGET')
     const page = terminalPage(task, 0, SENTINELS.path)
@@ -268,7 +268,8 @@ describe('projection', () => {
   })
 
   test('the protocol check refuses a seat state or a pull request state it does not know', () => {
-    const frame = (task: object) => JSON.stringify({ v: 1, type: 'task', generation: 1, repository: 'r1', task })
+    const frame = (task: object) =>
+      JSON.stringify({ v: 1, type: 'task', generation: 1, repository: 'acme/widgets', task })
     const good = taskView(internalTask({ state: 'merged', prState: 'merged' }))
     expect(parseServerMessage(frame(good))).not.toBeNull()
     expect(parseServerMessage(frame({ ...good, prState: 'abandoned' }))).toBeNull()
@@ -374,24 +375,24 @@ describe('projection', () => {
       v: 1,
       type: 'task',
       generation: 1,
-      repository: 'r1',
+      repository: 'acme/widgets',
       task: taskView(internalTask({ state: 'needs_you', attentionSince: 99 }))
     })
     expect(parseServerMessage(message)).not.toBeNull()
   })
 
   test('a repository is named by an opaque id; its root, start position and diagnostics never appear', () => {
-    const wire = JSON.stringify(repositoryView('r1', snapshotOf([internalTask()])))
+    const wire = JSON.stringify(repositoryView('acme/widgets', snapshotOf([internalTask()])))
     for (const sentinel of Object.values(SENTINELS)) expect(wire).not.toContain(sentinel)
-    expect(wire).toContain('"id":"r1"')
+    expect(wire).toContain('"id":"acme/widgets"')
     expect(wire).toContain('acme/widgets')
     expect(wire).not.toContain('diagnostics')
   })
 
   test('the repository view carries its checked-out branch, and null when the branch is unknown', () => {
-    const known = repositoryView('r1', snapshotOf([]))
+    const known = repositoryView('acme/widgets', snapshotOf([]))
     expect(known.branch).toBe('feature/board')
-    const unknown = repositoryView('r1', snapshotOf([], { branch: null }))
+    const unknown = repositoryView('acme/widgets', snapshotOf([], { branch: null }))
     expect(unknown.branch).toBeNull()
     for (const view of [known, unknown]) {
       const frame = JSON.stringify({ v: 1, type: 'snapshot', generation: 1, repositories: [view] })
@@ -406,7 +407,7 @@ describe('projection', () => {
 
   test('coverage limits and connection state are carried so a partial picture is never read as live', () => {
     const view = repositoryView(
-      'r1',
+      'acme/widgets',
       snapshotOf([], {
         status: { live: false, connection: 'reconnecting', reason: 'the source dropped' },
         coverage: {

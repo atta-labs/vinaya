@@ -160,7 +160,7 @@ export function bootstrapUrl(origin: string, secret: string): string {
   return `${origin}${BOOTSTRAP_ROUTE}?token=${secret}`
 }
 
-export type LaunchRepository = { root: string; remote: { owner: string; repo: string } | null }
+export type LaunchRepository = { root: string; remote: { owner: string; repo: string } }
 
 /** Every `--repo <path>` / `--repo=<path>`, in order. A flag with no value is an error. */
 export function parseRepoFlags(args: string[]): { paths: string[] } | { error: string } {
@@ -213,7 +213,22 @@ export function resolveLaunchRepositories(
     const root = realpathSync(top)
     if (repositories.some((r) => r.root === root)) continue
     const url = git(root, ['remote', 'get-url', 'origin'])
-    repositories.push({ root, remote: url ? remoteIdentity(url) : null })
+    if (!url) {
+      return {
+        error: `${root} has no "origin" remote, so Studio cannot name it. Add one with: git remote add origin <url>`
+      }
+    }
+    const remote = remoteIdentity(url)
+    if (!remote) {
+      return { error: `${root} has an "origin" remote (${url}) that does not name an owner and a repository.` }
+    }
+    const twin = repositories.find((r) => r.remote.owner === remote.owner && r.remote.repo === remote.repo)
+    if (twin) {
+      return {
+        error: `${root} and ${twin.root} are both checkouts of ${remote.owner}/${remote.repo}. Launch one checkout of each repository.`
+      }
+    }
+    repositories.push({ root, remote })
   }
   return { repositories }
 }

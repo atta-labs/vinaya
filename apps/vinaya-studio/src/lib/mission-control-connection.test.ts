@@ -46,7 +46,7 @@ function taskView(n: number, over: Partial<TaskView> = {}): TaskView {
 
 function repo(tasks: TaskView[], live = true): RepositoryView {
   return {
-    id: 'r1',
+    id: 'acme/widgets',
     remote: 'acme/widgets',
     branch: 'main',
     status: { live, connection: live ? 'live' : 'reconnecting', reason: null },
@@ -58,7 +58,7 @@ function repo(tasks: TaskView[], live = true): RepositoryView {
 const snapshot = (generation: number, tasks: TaskView[], live = true) =>
   JSON.stringify({ v: 1, type: 'snapshot', generation, repositories: [repo(tasks, live)] })
 const delta = (generation: number, task: TaskView) =>
-  JSON.stringify({ v: 1, type: 'task', generation, repository: 'r1', task })
+  JSON.stringify({ v: 1, type: 'task', generation, repository: 'acme/widgets', task })
 
 class FakeSocket implements ConnectionSocket {
   onopen: (() => void) | null = null
@@ -126,12 +126,12 @@ describe('mission control connection', () => {
     const s = h.sockets[0] as FakeSocket
     s.receive(snapshot(1, [taskView(1), taskView(2)]))
     expect(h.connection.getState().phase).toBe('open')
-    expect(Object.keys(h.connection.getState().repositories.r1?.tasks ?? {})).toEqual(['1', '2'])
+    expect(Object.keys(h.connection.getState().repositories['acme/widgets']?.tasks ?? {})).toEqual(['1', '2'])
     s.receive(delta(1, taskView(2, { state: 'needs_you', nowLine: 'paused' })))
-    expect(h.connection.getState().repositories.r1?.tasks[2]?.state).toBe('needs_you')
-    expect(h.connection.getState().repositories.r1?.tasks[1]?.state).toBe('running')
+    expect(h.connection.getState().repositories['acme/widgets']?.tasks[2]?.state).toBe('needs_you')
+    expect(h.connection.getState().repositories['acme/widgets']?.tasks[1]?.state).toBe('running')
     s.receive(snapshot(2, [taskView(3)]))
-    expect(Object.keys(h.connection.getState().repositories.r1?.tasks ?? {})).toEqual(['3'])
+    expect(Object.keys(h.connection.getState().repositories['acme/widgets']?.tasks ?? {})).toEqual(['3'])
   })
 
   test('a frame from an older generation is ignored', () => {
@@ -140,14 +140,14 @@ describe('mission control connection', () => {
     const s = h.sockets[0] as FakeSocket
     s.receive(snapshot(2, [taskView(1)]))
     s.receive(delta(1, taskView(1, { state: 'needs_you' })))
-    expect(h.connection.getState().repositories.r1?.tasks[1]?.state).toBe('running')
+    expect(h.connection.getState().repositories['acme/widgets']?.tasks[1]?.state).toBe('running')
   })
 
   test('wrong versions, unknown types and malformed frames drop the socket and never change the picture', () => {
     for (const bad of [
       JSON.stringify({ v: 2, type: 'snapshot', generation: 1, repositories: [] }),
       JSON.stringify({ v: 1, type: 'execute', command: 'x' }),
-      JSON.stringify({ v: 1, type: 'task', generation: 1, repository: 'r1', task: { task: 1 } }),
+      JSON.stringify({ v: 1, type: 'task', generation: 1, repository: 'acme/widgets', task: { task: 1 } }),
       'not json',
       42
     ]) {
@@ -157,7 +157,7 @@ describe('mission control connection', () => {
       s.receive(snapshot(1, [taskView(1)]))
       s.receive(bad)
       expect(h.connection.getState().phase).toBe('reconnecting')
-      expect(h.connection.getState().repositories.r1?.tasks[1]?.state).toBe('running')
+      expect(h.connection.getState().repositories['acme/widgets']?.tasks[1]?.state).toBe('running')
     }
   })
 
@@ -170,7 +170,7 @@ describe('mission control connection', () => {
     h.advance(5000)
     first.drop()
     expect(h.connection.getState()).toMatchObject({ phase: 'reconnecting', lastUpdateAt: at, attempts: 1 })
-    expect(h.connection.getState().repositories.r1?.tasks[1]).toBeDefined()
+    expect(h.connection.getState().repositories['acme/widgets']?.tasks[1]).toBeDefined()
     h.fire(RECONNECT_DELAYS_MS[0] as number)
     expect(h.sockets).toHaveLength(2)
     const second = h.sockets[1] as FakeSocket
@@ -188,7 +188,7 @@ describe('mission control connection', () => {
     ;(h.sockets[1] as FakeSocket).receive(snapshot(1, [taskView(9)]))
     const state = h.connection.getState()
     expect(state).toMatchObject({ phase: 'open', attempts: 0 })
-    expect(Object.keys(state.repositories.r1?.tasks ?? {})).toEqual(['9'])
+    expect(Object.keys(state.repositories['acme/widgets']?.tasks ?? {})).toEqual(['9'])
   })
 
   test('a replaced socket is ignored for good, including late frames and late closes', () => {
@@ -205,7 +205,7 @@ describe('mission control connection', () => {
     handlers.close?.()
     expect(old.onmessage).toBeNull()
     expect(h.connection.getState().phase).toBe('open')
-    expect(Object.keys(h.connection.getState().repositories.r1?.tasks ?? {})).toEqual(['2'])
+    expect(Object.keys(h.connection.getState().repositories['acme/widgets']?.tasks ?? {})).toEqual(['2'])
   })
 
   test('keep-alives hold the socket open but are never an update to any task', () => {
@@ -232,7 +232,7 @@ describe('mission control connection', () => {
     const h = harness()
     h.connection.connect()
     ;(h.sockets[0] as FakeSocket).receive(snapshot(1, [taskView(1)], false))
-    expect(h.connection.getState().repositories.r1?.status.live).toBe(false)
+    expect(h.connection.getState().repositories['acme/widgets']?.status.live).toBe(false)
   })
 
   test('attempts are bounded; retry starts again', () => {
@@ -296,7 +296,8 @@ describe('mission control connection', () => {
 
 describe('the board fields of a task frame are validated, whole, with their bounds', () => {
   const entry = { id: 'a'.repeat(24), at: 5, kind: 'blocked', text: 'Paused.', personNeeded: true, command: null }
-  const frame = (task: unknown) => JSON.stringify({ v: 1, type: 'task', generation: 1, repository: 'r1', task })
+  const frame = (task: unknown) =>
+    JSON.stringify({ v: 1, type: 'task', generation: 1, repository: 'acme/widgets', task })
   const accepted = (over: Record<string, unknown>) => parseServerMessage(frame({ ...taskView(1), ...over })) !== null
 
   test('a task with the new fields in their valid shapes is accepted; unknown time and unknown machine are valid', () => {
@@ -361,7 +362,7 @@ describe('the board fields of a task frame are validated, whole, with their boun
     h.fire(RECONNECT_DELAYS_MS[0] as number)
     const again = h.sockets[1] as FakeSocket
     again.receive(snapshot(2, [view]))
-    const task = h.connection.getState().repositories.r1?.tasks[1]
+    const task = h.connection.getState().repositories['acme/widgets']?.tasks[1]
     expect(task?.story.map((e) => e.id)).toEqual([entry.id])
     expect(task?.rounds[0]?.reviewers.map((r) => [r.role, r.shared])).toEqual([
       ['tests', false],
