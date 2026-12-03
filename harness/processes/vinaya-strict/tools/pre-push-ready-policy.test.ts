@@ -181,6 +181,25 @@ describe('the hook’s deferral decision', () => {
     expect(pushedHeadOf(refs, 'task/issue-2')).toBeNull()
   })
 
+  it('finds the pushed commit by its remote ref, whatever the local ref is', () => {
+    const refs = `HEAD ${HEAD} refs/heads/task/issue-1 ${'0'.repeat(40)}\n`
+    expect(pushedHeadOf(refs, 'task/issue-1')).toBe(HEAD)
+    expect(pushedHeadOf(refs, 'task/issue-2')).toBeNull()
+    expect(pushedHeadOf(`refs/heads/task/issue-1 ${HEAD} refs/heads/other ${HEAD}\n`, 'task/issue-1')).toBeNull()
+  })
+
+  it('refuses a deferring push whose head cannot be read, instead of recording a blank one', () => {
+    for (const pushedHead of ['', 'abc', 'z'.repeat(40)]) {
+      const { decision } = decide({
+        pushedHead,
+        marker: marker({ kind: 'repair', head: undefined, pr: 9 }),
+        pushMode: 'default'
+      })
+      expect(decision).toMatchObject({ refuse: expect.stringContaining('40-character') })
+    }
+    expect(decide({ pushedHead: '' }).decision).toMatchObject({ defer: false })
+  })
+
   it('parses only well-formed markers and records bound to the head and run', () => {
     expect(parseDeferralMarker(marker())).toMatchObject({ kind: 'ready', head: HEAD })
     expect(parseDeferralMarker(marker({ driver: { pid: 0, startTime: 'x' } }))).toBeNull()
