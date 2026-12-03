@@ -166,7 +166,10 @@ export function mapEarlierEvent(event: LogEvent): Mapping {
               [A.blockingCount]: event.blockers,
               [A.seats]: event.reviewers?.map((reviewer) => reviewer.role),
               [A.findingIds]: event.findings?.map((finding) => finding.id),
-              [A.findingSeverities]: event.findings?.map((finding) => finding.severity)
+              [A.findingSeverities]: event.findings?.map((finding) => finding.severity),
+              [A.findingSeats]: event.findings?.some((finding) => finding.seat !== undefined)
+                ? event.findings.map((finding) => finding.seat ?? '')
+                : undefined
             },
             roundKey
           )

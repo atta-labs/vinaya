@@ -284,6 +284,7 @@ const ReviewFindingSchema = z
   .object({
     id: z.string(),
     severity: z.string(),
+    seat: z.string().optional(),
     location: z.string().optional(),
     deferral_reason: z.enum(['outside-surface', 'unchanged-line']).optional(),
     description: z.string().max(REVIEW_FINDING_DESCRIPTION_MAX_LENGTH).optional(),
