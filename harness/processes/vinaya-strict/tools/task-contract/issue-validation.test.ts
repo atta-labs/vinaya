@@ -3432,6 +3432,29 @@ describe('checkIntroducedConfigKeysCovered', () => {
       out: 'apps/log-server'
     })
 
+  it('does not read a new name in the Log namespace as a configuration key, and still refuses a new key', () => {
+    const logName = checkIntroducedConfigKeysCovered(
+      body('A `vinaya.forge.somethingNew` event is recorded.'),
+      FIXTURE_CONFIG_REFERENCE,
+      NOTHING_IN_TREE
+    )
+    expect(logName.status).toBe('pass')
+    const otel = checkIntroducedConfigKeysCovered(
+      body('A `gen_ai.somethingNew` attribute is recorded.'),
+      FIXTURE_CONFIG_REFERENCE,
+      NOTHING_IN_TREE
+    )
+    expect(otel.status).toBe('fail')
+    const key = checkIntroducedConfigKeysCovered(
+      body('`reviewPolicy.maxTaskMinutes` bounds the loop.'),
+      FIXTURE_CONFIG_REFERENCE,
+      NOTHING_IN_TREE
+    )
+    expect(key.status).toBe('fail')
+    expect(key.errors[0]).toContain('packages/widgets/src/config-reference.ts')
+    expect(key.errors[0]).toContain('apps/cli/src/lib/settings.ts')
+  })
+
   it('is dormant when neither reference nor schema is in this tree', () => {
     const result = checkIntroducedConfigKeysCovered(
       body('`reviewPolicy.maxTaskMinutes` bounds the loop.'),
