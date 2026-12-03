@@ -91,8 +91,12 @@ function safeTrackerHref(value: TaskView['trackerUrl']): string | null {
   if (!value) return null
   const source = classifyDocumentationSource(value)
   if (source.kind !== 'url') return null
-  const url = URL.parse(source.url)
-  return url && !url.username && !url.password ? source.url : null
+  try {
+    const url = new URL(source.url)
+    return url.username || url.password ? null : source.url
+  } catch {
+    return null
+  }
 }
 
 function Story({ entries }: { entries: StoryEntryView[] }) {
@@ -159,12 +163,14 @@ function ReviewerResult({ reviewer }: { reviewer: ReviewerView | undefined }) {
 function Rounds({ task }: { task: TaskView }) {
   if (task.rounds.length === 0) return <Text tone='muted'>No rounds recorded.</Text>
 
-  const roles = [
-    ...new Set([
-      ...task.reviewerRoles,
-      ...task.rounds.flatMap((round) => round.reviewers.map((reviewer) => reviewer.role))
-    ])
-  ]
+  const roles = new Set(task.reviewerRoles)
+  for (const round of task.rounds) {
+    for (const reviewer of round.reviewers) roles.add(reviewer.role)
+    for (const { seat } of round.seats) {
+      if (seat !== 'developer') roles.add(seat)
+    }
+  }
+  const columns = [...roles]
   return (
     <Table aria-label='Review rounds'>
       <TableHeader>
@@ -172,7 +178,7 @@ function Rounds({ task }: { task: TaskView }) {
           <TableHead scope='col'>Round</TableHead>
           <TableHead scope='col'>Time</TableHead>
           <TableHead scope='col'>Confidence</TableHead>
-          {roles.map((role) => (
+          {columns.map((role) => (
             <TableHead key={role} scope='col'>
               {role}
             </TableHead>
@@ -194,7 +200,7 @@ function Rounds({ task }: { task: TaskView }) {
             <TableCell>
               <Text size='sm'>{round.confidence == null ? '—' : `${round.confidence}%`}</Text>
             </TableCell>
-            {roles.map((role) => (
+            {columns.map((role) => (
               <TableCell key={role}>
                 <ReviewerResult reviewer={round.reviewers.find((reviewer) => reviewer.role === role)} />
               </TableCell>
@@ -225,7 +231,9 @@ function Usage({ task, now }: { task: TaskView; now: number }) {
   const waiting = PERSON_NEEDED_STATES.includes(task.state) || task.attentionSince != null
   const openWait = waiting ? elapsed(now, task.attentionSince) : 0
   const waited = task.waitedMs == null || openWait == null ? null : task.waitedMs + openWait
-  const running = elapsed(task.readyAt ?? now, task.startedAt)
+  const ended = task.state === 'ready_to_merge' || task.state === 'merged' || task.state === 'closed'
+  const runEnd = task.readyAt ?? (ended ? null : now)
+  const running = runEnd === null ? null : elapsed(runEnd, task.startedAt)
   const usage = [
     ['Running for', durationText(running)],
     ['Waited on you', durationText(waited)],

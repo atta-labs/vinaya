@@ -152,7 +152,12 @@ test('shows the recorded tracker and task identity, needs-you command and note, 
 })
 
 test('uses plain task numbers for missing or unsafe tracker links and names unknown usage', async () => {
-  for (const trackerUrl of [undefined, 'javascript:void(0)', 'https://user:password@example.com/17']) {
+  for (const trackerUrl of [
+    undefined,
+    'javascript:void(0)',
+    'https://[invalid',
+    'https://user:password@example.com/17'
+  ]) {
     const dialog = await show({ trackerUrl, state: 'needs_you', waitedMs: MIN })
     const head = dialog.querySelector('[data-slot="sheet-header"]')
     expect(head?.textContent).toContain('#17')
@@ -169,6 +174,58 @@ test('uses plain task numbers for missing or unsafe tracker links and names unkn
     'Tokens',
     'unknown'
   ])
+})
+
+test('opens a recorded tracker link on browsers without URL.parse', async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(URL, 'parse')
+  Object.defineProperty(URL, 'parse', { configurable: true, value: undefined })
+  try {
+    const dialog = await show({ trackerUrl: TRACKER })
+    expect(dialog.querySelector('a[target="_blank"]')?.getAttribute('href')).toBe(TRACKER)
+  } finally {
+    if (descriptor) Object.defineProperty(URL, 'parse', descriptor)
+    else Reflect.deleteProperty(URL, 'parse')
+  }
+})
+
+test('includes reviewer seats recorded before a verdict or policy is available', async () => {
+  await show({
+    rounds: [
+      round({
+        seats: [
+          { seat: 'developer', state: 'done' },
+          { seat: 'code-reviewer', state: 'working' },
+          { seat: 'accessibility', state: 'not_started' }
+        ]
+      })
+    ]
+  })
+  const rounds = await chooseTab('Rounds')
+  expect(Array.from(rounds.querySelectorAll('th[scope="col"]'), (cell) => cell.textContent)).toEqual([
+    'Round',
+    'Time',
+    'Confidence',
+    'code-reviewer',
+    'accessibility'
+  ])
+  const row = rounds.querySelector<HTMLTableRowElement>('tbody tr')
+  expect(row?.cells[3]?.textContent).toBe('unknown')
+  expect(row?.cells[4]?.textContent).toBe('unknown')
+})
+
+test('uses the recorded ready time and shows unknown when an ended run lacks it', async () => {
+  for (const [readyAt, expected] of [
+    [undefined, 'unknown'],
+    [null, 'unknown'],
+    [NOW - 3 * MIN, '7m']
+  ] as const) {
+    await show({ state: 'ready_to_merge', startedAt: NOW - 10 * MIN, readyAt })
+    const usage = await chooseTab('Usage')
+    expect(Array.from(usage.querySelectorAll('span'), (field) => field.textContent).slice(0, 2)).toEqual([
+      'Running for',
+      expected
+    ])
+  }
 })
 
 test('shows story lengths, per-seat review results and known or partial usage', async () => {
