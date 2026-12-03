@@ -482,6 +482,22 @@ function freshRun(task: TaskPicture): TaskPicture {
   }
 }
 
+function readWorkDetails(task: TaskPicture, record: OtelRecord): TaskPicture {
+  const started = record.name === E.runStarted
+  const run = task.workDetailsRun
+  if (!started && run && (run.started || run.traceId !== record.traceId)) return task
+  const a = record.attributes
+  return {
+    ...task,
+    workDetailsRun: { traceId: record.traceId, started },
+    trackerUrl: text(a[A.workUrl]) ?? (started ? null : (task.trackerUrl ?? null)),
+    tracker: text(a[A.workTracker]) ?? (started ? null : (task.tracker ?? null)),
+    group: text(a[A.workGroup]) ?? (started ? null : (task.group ?? null)),
+    milestone: text(a[A.workMilestone]) ?? (started ? null : (task.milestone ?? null)),
+    sources: started || Array.isArray(a[A.workSources]) ? strings(a[A.workSources]) : (task.sources ?? [])
+  }
+}
+
 function readRunStarted(task: TaskPicture, record: OtelRecord): TaskPicture {
   const a = record.attributes
   const runSeats = strings(a[A.runSeats]).filter((seat) => safeWord(seat) !== null)
@@ -494,11 +510,6 @@ function readRunStarted(task: TaskPicture, record: OtelRecord): TaskPicture {
   }
   let next: TaskPicture = {
     ...task,
-    trackerUrl: text(a[A.workUrl]),
-    tracker: text(a[A.workTracker]),
-    group: text(a[A.workGroup]),
-    milestone: text(a[A.workMilestone]),
-    sources: strings(a[A.workSources]),
     runSeats,
     reviewerRoles: runSeats.filter((seat) => seat !== DEVELOPER_SEAT),
     models: { ...models, ...task.models }
@@ -515,7 +526,7 @@ function readRunStarted(task: TaskPicture, record: OtelRecord): TaskPicture {
 
 function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEvent): TaskPicture {
   const a = record.attributes
-  let next: TaskPicture = { ...task, signals: { ...task.signals } }
+  let next: TaskPicture = { ...readWorkDetails(task, record), signals: { ...task.signals } }
   const signals = next.signals
 
   const title = text(a[A.workTitle])

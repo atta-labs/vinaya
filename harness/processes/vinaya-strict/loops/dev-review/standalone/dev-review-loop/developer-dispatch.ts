@@ -485,7 +485,8 @@ const TRANCHE_LABEL_PREFIX = 'vinaya/tranche:'
 
 /** Capture the source spelling, with any web URL credentials removed before it enters the Log. */
 function recordedDocumentationSource(source: string): string {
-  const address = (/^`([^`]+)`$/.exec(source)?.[1] ?? source).trim()
+  const address =
+    classifyDocumentationSource(source).kind === 'url' ? source : (/`([^`]+)`/.exec(source)?.[1] ?? source).trim()
   const locator = classifyDocumentationSource(address)
   if (locator.kind !== 'url') return address
   const url = URL.parse(locator.url)

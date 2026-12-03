@@ -91,6 +91,19 @@ function trackerLink(value: string | null | undefined): string | null {
   return url?.username || url?.password ? null : source.url
 }
 
+/** Keep eligible sources in the list while removing web URL userinfo from older records. */
+function sourceView(value: string): string[] {
+  const source = classifyDocumentationSource(value)
+  if (source.kind === 'unresolvable') return []
+  if (source.kind === 'repository') return [value]
+  const url = URL.parse(source.url)
+  if (!url) return [value.replace(/^(\s*https?:\/\/)[^/?#]*@/i, '$1')]
+  if (!url.username && !url.password) return [value]
+  url.username = ''
+  url.password = ''
+  return [url.href]
+}
+
 export function taskView(task: TaskPicture): TaskView {
   const tokens: TaskView['tokens'] = {}
   for (const [role, t] of Object.entries(task.tokens)) {
@@ -103,7 +116,7 @@ export function taskView(task: TaskPicture): TaskView {
     tracker: task.tracker ?? null,
     group: task.group ?? null,
     milestone: task.milestone ?? null,
-    sources: (task.sources ?? []).filter((source) => classifyDocumentationSource(source).kind !== 'unresolvable'),
+    sources: (task.sources ?? []).flatMap(sourceView),
     state: task.state,
     amber: task.amber,
     reason: nullableText(task.reason),

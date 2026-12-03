@@ -139,6 +139,13 @@ export function snapshotOf(tasks: TaskPicture[], over: Partial<RepositorySnapsho
 }
 
 describe('projection', () => {
+  test('keeps historical web sources listed without sending embedded credentials', () => {
+    const task = taskView(
+      internalTask({ sources: ['https://:fixture@example.com/reference#api', 'https://reader@example.com/guide'] })
+    )
+    expect(task.sources).toEqual(['https://example.com/reference#api', 'https://example.com/guide'])
+  })
+
   test('carries work fields and lists the recorded paths the Issue source classifier accepts', () => {
     const sources = [
       'docs/What changed?.md',
