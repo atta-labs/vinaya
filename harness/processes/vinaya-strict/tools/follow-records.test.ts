@@ -352,6 +352,29 @@ test('an exit from an older run leaves the active run’s stage timer intact', (
   ])
 })
 
+test('an edit or create start record reads its line counts in the live line words', () => {
+  const records = [
+    record(
+      E.stepStarted,
+      1000,
+      { ...step('e1', 'file'), [A.stepKind]: 'editing', [A.stepLinesAdded]: 31, [A.stepLinesRemoved]: 9 },
+      'started',
+      'e1'
+    ),
+    record(
+      E.stepStarted,
+      2000,
+      { ...step('w1', 'file'), [A.stepKind]: 'creating', [A.stepLinesAdded]: 48 },
+      'started',
+      'w1'
+    )
+  ]
+  expect(view(false).render({ records, gaps: [] }, [], now, false)).toEqual([
+    '10:00:01  ▸ Developer   Editing file +31 −9',
+    '10:00:02  ▸ Developer   Creating file +48'
+  ])
+})
+
 test('action starts omit suffixes when the record has no counts or confidence', () => {
   const records = ['editing', 'creating', 'reporting'].map((kind, i) =>
     record(

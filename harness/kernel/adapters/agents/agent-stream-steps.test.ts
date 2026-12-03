@@ -90,6 +90,44 @@ test('a Codex stream hands the observer one start and one result per tool call, 
   expect(JSON.stringify(steps)).not.toContain('TOP-SECRET-OUTPUT')
 })
 
+test('a Claude edit start carries its added and removed lines, a Write its lines as added, a read none', () => {
+  const events: Json[] = [
+    {
+      type: 'assistant',
+      message: {
+        content: [
+          {
+            type: 'tool_use',
+            id: 'e1',
+            name: 'Edit',
+            input: { file_path: '/work/tree/a.ts', old_string: 'one\ntwo', new_string: 'a\nb\nc' }
+          },
+          { type: 'tool_use', id: 'w1', name: 'Write', input: { file_path: '/work/tree/b.ts', content: 'x\ny\nz\n' } },
+          { type: 'tool_use', id: 'r1', name: 'Read', input: { file_path: '/work/tree/a.ts' } }
+        ]
+      }
+    }
+  ]
+  const { steps } = run('claude', events, [1_000])
+  expect(steps[0]).toMatchObject({ id: 'e1', linesAdded: 3, linesRemoved: 2 })
+  expect(steps[1]).toMatchObject({ id: 'w1', linesAdded: 3 })
+  expect(steps[1]).not.toHaveProperty('linesRemoved')
+  expect(steps[2]).not.toHaveProperty('linesAdded')
+})
+
+test('a Codex file_change start carries no line counts: its items give none and none are guessed', () => {
+  const events: Json[] = [
+    {
+      type: 'item.started',
+      item: { id: 'item_9', type: 'file_change', changes: [{ path: '/work/tree/a.ts', kind: 'update' }] }
+    }
+  ]
+  const { steps } = run('codex', events, [1_000])
+  expect(steps[0]).toMatchObject({ type: 'start', id: 'item_9#0' })
+  expect(steps[0]).not.toHaveProperty('linesAdded')
+  expect(steps[0]).not.toHaveProperty('linesRemoved')
+})
+
 test('an observer that throws changes nothing the renderer returns', () => {
   const event: Json = {
     type: 'assistant',

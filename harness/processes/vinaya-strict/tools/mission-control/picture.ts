@@ -32,8 +32,12 @@ export const CHANGE_LEAVES_AFTER_MS = 60 * 60_000
 export const SEAT_STATES = ['not_started', 'working', 'done', 'changes_requested', 'needs_you', 'no_word'] as const
 export type SeatState = (typeof SEAT_STATES)[number]
 
-/** One seat of a round: the seat's recorded name and its state. */
-export type SeatPicture = { seat: string; state: SeatState }
+/**
+ * One seat of a round: the seat's recorded name and its state, and its agent turn's start and end time (ms). A turn
+ * still running has a start and no end; a turn never seen has neither. The reading always sets both; absent on a
+ * picture built without them reads as `null`.
+ */
+export type SeatPicture = { seat: string; state: SeatState; startedAt?: number | null; endedAt?: number | null }
 
 /** Where a task's pull request stands: in review, approved by every reviewer, merged, or closed without merging. */
 export const PULL_REQUEST_STATES = ['in_review', 'approved', 'merged', 'closed'] as const
@@ -129,6 +133,11 @@ export type RoundPicture = {
   reviewers: ReviewerVerdict[]
   /** Every finding of the round, from its verdicts read; `null` before one. */
   findings: FindingCounts | null
+  /**
+   * Tokens by role from the agent spans of this round only; a role appears once one of its turns of the round
+   * returned. The task's own totals (`TaskPicture.tokens`) also count spans that name no round.
+   */
+  tokens?: Record<string, RoleTokens>
 }
 
 /** Tokens one role spent on this task, summed over its turns whose usage was recorded. */
@@ -157,6 +166,8 @@ export type FeedLine = {
   text: string
   personNeeded: boolean
   command: string | null
+  /** An entry made from an ended span: the span's length in ms, start to end. `null` for a point event or an unreadable span. */
+  lengthMs?: number | null
 }
 
 /** The facts the state rules read. Each is set and cleared by the events the README names. */
@@ -192,6 +203,14 @@ export type TaskPicture = {
   group?: string | null
   milestone?: string | null
   sources?: string[]
+  /** The time of the current run's started record (ms); `null` when that record is unread or carried no time. */
+  startedAt?: number | null
+  /** The round limit the current run recorded at its start; `null` when it recorded none. */
+  roundLimit?: number | null
+  /** The time of the record that first made the ended-ready signal true in the current run; `null` while not ready. */
+  readyAt?: number | null
+  /** Total ms the task waited on a person over waits that ended in the current run; the open wait is not in it. */
+  waitedMs?: number
   state: TaskState
   /** A running task silent for five minutes or more. Only ever `true` while `state` is `running`. */
   amber: boolean

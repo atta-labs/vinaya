@@ -661,7 +661,7 @@
             "ALL_ATTRIBUTE_NAMES": ["const ALL_ATTRIBUTE_NAMES: readonly string[]"],
             "ALL_EVENT_NAMES": ["const ALL_EVENT_NAMES: readonly string[]"],
             "ALL_SPAN_NAMES": ["const ALL_SPAN_NAMES: readonly string[]"],
-            "ATTRIBUTE_NAMES": ["sha256:29e1044e5a660d0d840c1af64ab4ec914ab57194d18b04d0033cca057701b976"],
+            "ATTRIBUTE_NAMES": ["sha256:48f09e544d1e40b95ff480d117f73690d0aeef820f34a68e4a9ba4bfc20d7eb4"],
             "ActionVerified": [
               "type ActionVerified = { action: string; target: string; result: 'success' | 'failure' | 'uncertain'; errorType?: string; };"
             ],
@@ -976,7 +976,7 @@
             ],
             "StepEnded": ["type StepEnded = { errorType?: string; errorLine?: string; endTime?: TimeInput; };"],
             "StepStarted": [
-              "type StepStarted = { tool: string; callId?: string; /** reading, searching, editing, creating, removing, running tests, type-checking, git, GitHub, tool request, skill, fetching, delegating, reporting, running, writing, checking or publishing */ kind?: string; /** The file or command the step works on. */ target?: string; spanId?: string; key?: string; startTime?: TimeInput; /** The agent span the step belongs to, which another process may have started; with none, the handle's current agent span. */ parent?: SpanParent; };"
+              "type StepStarted = { tool: string; callId?: string; /** reading, searching, editing, creating, removing, running tests, type-checking, git, GitHub, tool request, skill, fetching, delegating, reporting, running, writing, checking or publishing */ kind?: string; /** The file or command the step works on. */ target?: string; /** Whole lines an edit or create step added and removed, as its own tool input gave them; absent when none were given. */ linesAdded?: number; linesRemoved?: number; spanId?: string; key?: string; startTime?: TimeInput; /** The agent span the step belongs to, which another process may have started; with none, the handle's current agent span. */ parent?: SpanParent; };"
             ],
             "StopRule": [
               "type StopRule = 'approved' | 'round_limit' | 'no_progress' | 'escalated' | 'person_stop' | 'confidence' | 'fixed_finding_returned' | 'same_finding' | 'same_failure' | 'time_budget';"

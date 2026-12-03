@@ -336,6 +336,8 @@ export function createRunRecorder(deps: RunRecorderDeps) {
               callId: step.id,
               kind: step.kind,
               target: step.target,
+              ...(step.linesAdded === undefined ? {} : { linesAdded: step.linesAdded }),
+              ...(step.linesRemoved === undefined ? {} : { linesRemoved: step.linesRemoved }),
               parent,
               key: `step:${key}:${step.id}`,
               startTime: step.at
