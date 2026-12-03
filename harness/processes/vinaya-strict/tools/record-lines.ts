@@ -152,6 +152,21 @@ const actionKinds: ReadonlySet<string> = new Set([
 ])
 
 const word = (value: unknown): string | undefined => (typeof value === 'string' && value !== '' ? value : undefined)
+const count = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined
+
+/** The line counts a step's start recorded, in the live line's fields: an edit's two counts, a created file's one. */
+function lineCounts(
+  kind: ActionKind,
+  added: unknown,
+  removed: unknown
+): { added?: number; removed?: number; lines?: number } {
+  const a = count(added)
+  const r = count(removed)
+  if (kind === 'editing' && a !== undefined && r !== undefined) return { added: a, removed: r }
+  if (kind === 'creating' && a !== undefined) return { lines: a }
+  return {}
+}
 const timeOf = (record: OtelRecord): number => Number(BigInt(record.time) / 1_000_000n)
 const own = <T>(table: Readonly<Record<string, T>>, key: string): T | undefined =>
   Object.hasOwn(table, key) ? table[key] : undefined
@@ -314,6 +329,7 @@ export function translateRecord(
             kind,
             subject,
             at,
+            ...lineCounts(kind, a[A.stepLinesAdded], a[A.stepLinesRemoved]),
             ...(kind === 'reporting' && typeof confidence === 'number' ? { confidence } : {})
           })
     const line: PrimaryLine = {

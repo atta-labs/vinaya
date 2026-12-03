@@ -37,6 +37,9 @@ export type StepStarted = {
   kind?: string
   /** The file or command the step works on. */
   target?: string
+  /** Whole lines an edit or create step added and removed, as its own tool input gave them; absent when none were given. */
+  linesAdded?: number
+  linesRemoved?: number
   spanId?: string
   key?: string
   startTime?: TimeInput
@@ -183,7 +186,9 @@ export function stepStarted(core: WriterCore, options: StepStarted): SpanParent 
       [A.toolName]: options.tool,
       [A.toolCallId]: options.callId,
       [A.stepKind]: options.kind,
-      [A.stepTarget]: options.target
+      [A.stepTarget]: options.target,
+      [A.stepLinesAdded]: options.linesAdded,
+      [A.stepLinesRemoved]: options.linesRemoved
     },
     parent: options.parent ?? core.current.agent ?? core.current.round ?? runSpanRef(core),
     spanId: options.spanId,

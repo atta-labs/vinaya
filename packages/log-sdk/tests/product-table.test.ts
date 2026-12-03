@@ -198,10 +198,24 @@ const ROWS: Row[] = [
   {
     row: 'log.agent.stepStarted',
     span: 'execute_tool Bash',
-    fields: ['gen_ai.tool.name', 'gen_ai.tool.call.id', 'vinaya.step.kind', 'vinaya.step.target'],
+    fields: [
+      'gen_ai.tool.name',
+      'gen_ai.tool.call.id',
+      'vinaya.step.kind',
+      'vinaya.step.target',
+      'vinaya.step.lines_added',
+      'vinaya.step.lines_removed'
+    ],
     setup: inAgent,
     call: (h) => {
-      step = h.agent.stepStarted({ tool: 'Bash', callId: 'call-1', kind: 'running tests', target: 'bun test' })
+      step = h.agent.stepStarted({
+        tool: 'Bash',
+        callId: 'call-1',
+        kind: 'running tests',
+        target: 'bun test',
+        linesAdded: 31,
+        linesRemoved: 9
+      })
     },
     finish: (h) => {
       if (step !== undefined) h.agent.stepEnded(step)

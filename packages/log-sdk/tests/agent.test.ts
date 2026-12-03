@@ -26,6 +26,23 @@ test('agent, step and usage make invoke_agent and execute_tool spans', () => {
   expect(stepSpan?.attributes['gen_ai.usage.input_tokens']).toBeUndefined()
 })
 
+test('a step started with line counts writes both declared attributes; one without writes neither', () => {
+  const { handle, spans, errors } = harness()
+  handle.run.started()
+  handle.agent.sent({ seat: 'developer', id: 'dev-1' })
+  handle.agent.stepEnded(handle.agent.stepStarted({ tool: 'Edit', linesAdded: 31, linesRemoved: 9 }))
+  handle.agent.stepEnded(handle.agent.stepStarted({ tool: 'Read' }))
+  handle.agent.returned({ outcome: 'done' })
+  handle.run.ended()
+  expect(errors).toEqual([])
+  const [edit] = spanNamed(spans, 'execute_tool Edit')
+  const [read] = spanNamed(spans, 'execute_tool Read')
+  expect(edit?.attributes['vinaya.step.lines_added']).toBe(31)
+  expect(edit?.attributes['vinaya.step.lines_removed']).toBe(9)
+  expect(read?.attributes).not.toHaveProperty('vinaya.step.lines_added')
+  expect(read?.attributes).not.toHaveProperty('vinaya.step.lines_removed')
+})
+
 test('an agent that failed ends with an error type and its usage-limit reset', () => {
   const { handle, spans, errors } = harness()
   handle.run.started()
