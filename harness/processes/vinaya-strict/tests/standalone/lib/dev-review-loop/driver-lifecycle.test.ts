@@ -242,7 +242,9 @@ describe('rounds, review and the change through the run handle', () => {
         head: 'bbb',
         all_approve: false,
         blockers: 1,
-        findings: [{ id: 'F1', severity: 'MAJOR', location: 'a.ts:1', policy_treatment: 'blocking' }],
+        findings: [
+          { id: 'F1', severity: 'MAJOR', seat: 'code-reviewer', location: 'a.ts:1', policy_treatment: 'blocking' }
+        ],
         reviewers: [
           { role: 'code-reviewer', outcome: 'changes_requested', blockers: 1 },
           { role: 'security', outcome: 'approve', blockers: 0 }
@@ -302,6 +304,7 @@ describe('rounds, review and the change through the run handle', () => {
     expect(confidence.filter((e) => attributeOf(e, 'vinaya.confidence') === undefined)).toHaveLength(1)
     const verdicts = world.events().find((e) => eventNameOf(e) === 'vinaya.review.verdicts')
     expect(attributeOf(verdicts, 'vinaya.review.blocking_count')).toBe(1)
+    expect(attributeOf(verdicts, 'vinaya.review.finding_seats')).toEqual(['code-reviewer'])
   })
 
   it('writes the change, and a merge linked to the run, by the run’s own watch', async () => {
