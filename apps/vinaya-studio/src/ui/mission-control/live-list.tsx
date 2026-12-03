@@ -9,7 +9,6 @@ import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
-  NextLink,
   PullRequestIcon,
   Table,
   TableBody,
@@ -21,12 +20,10 @@ import {
   Text,
   Toggle
 } from '@vinaya/ui'
-import { Check, ChevronRight, Hand, TriangleAlert, X } from 'lucide-react'
 import { useSearchParams } from 'next/navigation'
-import { type ReactNode, type UIEvent, useEffect, useRef, useState } from 'react'
+import { type UIEvent, useEffect, useRef, useState } from 'react'
 import type { MissionControlState, RepositoryState } from '@/lib/mission-control-connection'
 import {
-  type NarrationKindName,
   type RoundView,
   STORY_PER_TASK_MAX,
   type StoryEntryView,
@@ -36,6 +33,17 @@ import {
 } from '@/lib/mission-control-protocol'
 import { REPOSITORY_PARAM } from '@/ui/header/screens'
 import { useSharedMissionControl } from './connection-provider'
+import {
+  type FeedMarkName,
+  feedMarkOf,
+  PERSON_NEEDED_STATES,
+  StoryMark,
+  TaskDrawer,
+  updateTimeText,
+  waitText
+} from './task-drawer'
+
+export { type FeedMarkName, feedMarkOf, updateTimeText, waitText } from './task-drawer'
 
 /**
  * Mission Control's minimal live task list. It shows what the server projected and never works a task's state out
@@ -175,14 +183,8 @@ export function boardStatus(state: MissionControlState): BoardStatus {
 
 /** How long ago, against the page's clock. A sign that was never recorded reads as unknown, not as zero. */
 export function ageText(now: number, lastSign: number): string {
-  if (!Number.isFinite(lastSign) || lastSign <= 0) return 'unknown'
-  const seconds = Math.max(0, Math.floor((now - lastSign) / 1000))
-  if (seconds < 60) return `${seconds}s ago`
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${minutes}m ago`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
-  return `${Math.floor(hours / 24)}d ago`
+  const age = waitText(now, lastSign)
+  return age === 'unknown' ? age : `${age} ago`
 }
 
 /** `<word> <age>` for a state that counts from a known time; an unknown time reads `<word> unknown`, never zero. */
@@ -223,23 +225,34 @@ export function filterByRepository(state: MissionControlState, chosen: string | 
   }
 }
 
-function RecordedTask({ task, repository }: Row) {
+function RecordedTask({
+  task,
+  repository,
+  selected,
+  onOpen
+}: Row & { selected: boolean; onOpen: (button: HTMLButtonElement) => void }) {
   const title = titleOf(task)
-  const { trackerUrl, group, milestone } = task
+  const { group, milestone } = task
   const sources = task.sources ?? []
-  const hasStartDetails = trackerUrl || group || milestone || sources.length > 0
+  const hasStartDetails = group || milestone || sources.length > 0
 
   return (
     <>
-      <Text as='span' size='sm' className='truncate' title={title} data-cell='title'>
-        {trackerUrl ? (
-          <NextLink href={trackerUrl} variant='link' target='_blank' rel='noopener noreferrer' prefetch={false}>
-            {title}
-          </NextLink>
-        ) : (
-          title
-        )}
-      </Text>
+      <Button
+        variant='link'
+        size='block'
+        title={title}
+        data-cell='title'
+        aria-haspopup='dialog'
+        aria-expanded={selected}
+        hoverScale={1}
+        tapScale={1}
+        onClick={(event) => onOpen(event.currentTarget)}
+      >
+        <Text as='span' size='sm' className='truncate'>
+          {title}
+        </Text>
+      </Button>
       <Text as='span' size='xs' tone='muted' family='mono' className='truncate' data-cell='label'>
         {repositoryName(repository)} · #{task.task} · {task.model ?? 'model unknown'} ·{' '}
         {task.machine ?? 'machine unknown'}
@@ -349,9 +362,6 @@ function stateCounts(rows: Row[]): Record<(typeof COUNT_STATES)[number], number>
   return counts
 }
 
-/** The states in which a person has to act: a ruling owed, presumed dead, stopped itself. "Needs a look" has no chip. */
-const CHIP_STATES: readonly TaskStateName[] = ['needs_you', 'presumed_dead', 'stopped_itself']
-
 type Chip = { key: string; row: Row; since: number | null }
 
 /** Oldest wait first; an unknown start goes after every known one; ties keep repository launch order, then task number. */
@@ -359,7 +369,7 @@ function waitingChips(state: MissionControlState): Chip[] {
   const chips: (Chip & { order: number })[] = []
   Object.values(state.repositories).forEach((repository, order) => {
     for (const task of Object.values(repository.tasks)) {
-      if (!CHIP_STATES.includes(task.state)) continue
+      if (!PERSON_NEEDED_STATES.includes(task.state)) continue
       chips.push({ key: `${repository.id}:${task.task}`, row: { repository, task }, since: task.attentionSince, order })
     }
   })
@@ -368,18 +378,6 @@ function waitingChips(state: MissionControlState): Chip[] {
     if ((a.since === null) !== (b.since === null)) return a.since === null ? 1 : -1
     return a.order - b.order || a.row.task.task - b.row.task.task
   })
-}
-
-/** How long a task has waited for a person, against the page's clock; unknown when the start was not recorded. */
-export function waitText(now: number, since: number | null): string {
-  if (since === null || !Number.isFinite(since) || since <= 0) return 'unknown'
-  return ageText(now, since).replace(' ago', '')
-}
-
-/** The time of the last update, in UTC so the same instant reads the same on every page. */
-export function updateTimeText(at: number | null): string {
-  if (at === null || !Number.isFinite(at)) return 'unknown'
-  return `${new Date(at).toISOString().slice(11, 19)} UTC`
 }
 
 export type Pulse = { tone: 'live' | 'working' | 'down' | 'idle'; text: string }
@@ -444,52 +442,6 @@ function RoundColumn({ round, animated }: { round: RoundView | undefined; animat
 }
 
 /** The feed's marks. A line shows exactly one; a person-needed line shows the raised hand whatever its kind. */
-export type FeedMarkName = 'chevron' | 'tick' | 'cross' | 'warning' | 'person'
-
-const FEED_MARK_LABELS: Record<FeedMarkName, string> = {
-  chevron: 'Progress',
-  tick: 'Done',
-  cross: 'Failed',
-  warning: 'Warning',
-  person: 'Needs a person'
-}
-
-/** The mark by the line's narration kind and the server's person-needed flag. The page words nothing itself. */
-export function feedMarkOf(entry: Pick<StoryEntryView, 'kind' | 'personNeeded'>): FeedMarkName {
-  if (entry.personNeeded) return 'person'
-  const kind: NarrationKindName = entry.kind
-  switch (kind) {
-    case 'done':
-      return 'tick'
-    case 'failed':
-      return 'cross'
-    case 'waiting':
-    case 'paused':
-    case 'blocked':
-      return 'warning'
-    case 'starting':
-    case 'working':
-    case 'information':
-      return 'chevron'
-  }
-}
-
-function FeedMark({ mark }: { mark: FeedMarkName }): ReactNode {
-  const props = { 'aria-hidden': true, className: 'size-4' } as const
-  switch (mark) {
-    case 'chevron':
-      return <ChevronRight {...props} className='size-4 text-muted-foreground' />
-    case 'tick':
-      return <Check {...props} className='size-4 text-success' />
-    case 'cross':
-      return <X {...props} className='size-4 text-destructive' />
-    case 'warning':
-      return <TriangleAlert {...props} className='size-4 text-warning' />
-    case 'person':
-      return <Hand {...props} className='size-4 text-warning' />
-  }
-}
-
 export type FeedView = 'following' | 'attention'
 
 export type FeedLine = {
@@ -624,14 +576,7 @@ function Feed({ state }: { state: MissionControlState }) {
               <Text as='span' size='xs' tone='muted' family='mono' data-feed-part='task'>
                 {repositoryName(line.repository)} · #{line.task.task}
               </Text>
-              <span
-                role='img'
-                aria-label={FEED_MARK_LABELS[line.mark]}
-                title={FEED_MARK_LABELS[line.mark]}
-                className='inline-flex size-4 items-center self-center'
-              >
-                <FeedMark mark={line.mark} />
-              </span>
+              <StoryMark mark={line.mark} />
               <Text as='span' size='sm' data-feed-part='text'>
                 {line.entry.text}
               </Text>
@@ -671,6 +616,10 @@ export function LiveList({ state: full, repository: chosen = null, now, onRetry 
   const chips = waitingChips(state)
   const [motionPaused, setMotionPaused] = useState(false)
   const [focused, setFocused] = useState<string | null>(null)
+  const [selection, setSelection] = useState<{ repository: string; task: number; open: boolean } | null>(null)
+  const drawerTrigger = useRef<HTMLButtonElement>(null)
+  const selectedRepository = selection ? full.repositories[selection.repository] : undefined
+  const selectedTask = selection ? selectedRepository?.tasks[selection.task] : undefined
 
   useEffect(() => {
     if (focused === null) return
@@ -844,7 +793,17 @@ export function LiveList({ state: full, repository: chosen = null, now, onRetry 
                     </TableCell>
                     <TableCell data-cell='task'>
                       <div className='flex flex-col gap-0.5' style={{ width: `${titleWidth}ch` }}>
-                        <RecordedTask task={task} repository={repository} />
+                        <RecordedTask
+                          task={task}
+                          repository={repository}
+                          selected={
+                            selection?.open === true && selectedRepository === repository && selectedTask === task
+                          }
+                          onOpen={(button) => {
+                            drawerTrigger.current = button
+                            setSelection({ repository: repository.id, task: task.task, open: true })
+                          }}
+                        />
                       </div>
                     </TableCell>
                     <TableCell data-cell='rounds'>
@@ -882,6 +841,16 @@ export function LiveList({ state: full, repository: chosen = null, now, onRetry 
         </div>
       </Card>
       <Feed state={state} />
+      {selectedRepository && selectedTask ? (
+        <TaskDrawer
+          repository={repositoryName(selectedRepository)}
+          task={selectedTask}
+          now={now}
+          open={selection?.open === true}
+          finalFocus={drawerTrigger}
+          onClose={() => setSelection((current) => current && { ...current, open: false })}
+        />
+      ) : null}
     </section>
   )
 }

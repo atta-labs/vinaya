@@ -81,7 +81,8 @@ describe('the live list rows', () => {
     const out = html(stateOf([repo('widgets', [task(1, { title: 'Ship it' }), task(2, { title: null })])]))
     expect(out).toContain('Ship it')
     const untitled = out.split('data-task="2"')[1] ?? ''
-    expect(untitled).toContain('data-cell="title">Task<')
+    expect(untitled).toContain('data-cell="title"')
+    expect(untitled).toContain('>Task</span>')
     expect(untitled).toContain('acme/widgets · #2 · opus · machine unknown')
   })
 
@@ -590,6 +591,7 @@ describe('the connected list', () => {
     'cancelAnimationFrame',
     'getComputedStyle',
     'Element',
+    'Event',
     'MutationObserver',
     'ResizeObserver',
     'IS_REACT_ACT_ENVIRONMENT'
@@ -610,6 +612,7 @@ describe('the connected list', () => {
       cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
       getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
       Element: dom.window.Element,
+      Event: dom.window.Event,
       MutationObserver: dom.window.MutationObserver,
       ResizeObserver: class {
         observe() {}
@@ -656,7 +659,7 @@ describe('the connected list', () => {
     await act(async () => root.unmount())
   })
 
-  it('links the recorded title and opens the source list with run-start context', async () => {
+  it('moves the recorded tracker link into the drawer and keeps the source list on the row', async () => {
     const fromStart = (n: number, url: string) => {
       const picture = reduceRecord(emptyPicture(), {
         position: 1,
@@ -696,10 +699,9 @@ describe('the connected list', () => {
     try {
       await act(async () => root.render(createElement(LiveList, { state, now: NOW })))
       const row = container.querySelector('[data-task="1"]')
-      const link = row?.querySelector('[data-cell="title"] a')
-      expect(link?.textContent).toBe('Task 1')
-      expect(link?.getAttribute('href')).toBe(trackerUrl)
-      expect(link?.getAttribute('target')).toBe('_blank')
+      const title = row?.querySelector<HTMLButtonElement>('button[data-cell="title"]')
+      expect(title?.textContent).toBe('Task 1')
+      expect(row?.querySelector('a')).toBeNull()
       const plain = container.querySelector('[data-task="2"] [data-cell="title"]')
       expect(plain?.textContent).toBe('Task 2')
       expect(plain?.querySelector('a')).toBeNull()
@@ -716,6 +718,19 @@ describe('the connected list', () => {
         'docs/What changed?.md',
         'release:notes.md'
       ])
+
+      await act(async () => {
+        title?.focus()
+        title?.click()
+      })
+      const drawer = document.querySelector('[data-slot="sheet-content"]')
+      const link = drawer?.querySelector('a[target="_blank"]')
+      expect(link?.getAttribute('href')).toBe(trackerUrl)
+      expect(link?.textContent?.trim()).toBe('#1')
+      expect(drawer?.querySelector('[data-slot="sheet-title"]')?.textContent).toBe('Task 1')
+      const close = drawer?.querySelector<HTMLButtonElement>('[data-slot="sheet-close"]')
+      await act(async () => close?.click())
+      expect(title?.getAttribute('aria-expanded')).toBe('false')
     } finally {
       await act(async () => root.unmount())
     }
@@ -756,6 +771,11 @@ describe('the connected list', () => {
     expect(container.querySelector('[data-state="running"]')).not.toBeNull()
     expect(container.querySelector('[data-board-status]')?.getAttribute('data-board-status')).toBe('live')
 
+    const title = container.querySelector<HTMLButtonElement>('button[data-cell="title"]')
+    await act(async () => title?.click())
+    const drawer = document.querySelector('[data-slot="sheet-content"]')
+    expect(drawer?.textContent).toContain('Task 7')
+
     await act(async () => {
       sockets[0]?.onmessage?.({
         data: JSON.stringify({
@@ -774,6 +794,13 @@ describe('the connected list', () => {
     expect(value('presumed_dead')).toBe('1')
     expect(value('running')).toBe('0')
     expect(container.querySelector('[data-chip="acme/widgets:7"]')).not.toBeNull()
+    expect(drawer?.textContent).toContain('NEEDS YOU · WAITING unknown')
+    expect(title?.getAttribute('aria-expanded')).toBe('true')
+
+    await act(async () => {
+      drawer?.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(title?.getAttribute('aria-expanded')).toBe('false')
 
     await act(async () => {
       sockets[0]?.onmessage?.({
