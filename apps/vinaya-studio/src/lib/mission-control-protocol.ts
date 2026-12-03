@@ -166,13 +166,11 @@ export type StatusView = { live: boolean; connection: ConnectionName; reason: st
 export type CoverageView = { complete: boolean; limits: { kind: string; detail: string }[] }
 
 /**
- * One repository: an opaque id, its remote's name, the branch checked out at its root (`null` when unknown), the
- * coverage and connection of its picture, and its tasks.
+ * One repository: an opaque id, its remote's name, the coverage and connection of its picture, and its tasks.
  */
 export type RepositoryView = {
   id: string
   remote: string | null
-  branch: string | null
   status: StatusView
   coverage: CoverageView
   tasks: TaskView[]
@@ -336,7 +334,6 @@ function isRepository(v: unknown): v is RepositoryView {
     isRecord(v) &&
     typeof v.id === 'string' &&
     isNullableText(v.remote) &&
-    isNullableBoundedText(v.branch) &&
     isStatus(v.status) &&
     isCoverage(v.coverage) &&
     Array.isArray(v.tasks) &&

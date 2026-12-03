@@ -2,13 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  parseLaunchContext,
-  readCheckedOutBranch,
-  repositoryViews,
-  resolveReadHeaders,
-  resolveStudioRepositories
-} from './repositories.ts'
+import { parseLaunchContext, repositoryViews, resolveReadHeaders, resolveStudioRepositories } from './repositories.ts'
 
 const roots: string[] = []
 afterEach(() => {
@@ -169,46 +163,16 @@ describe('resolveStudioRepositories', () => {
   })
 })
 
-describe('the checked-out branch', () => {
-  test('is read from the root git head file, and travels on the repository view', () => {
+describe('the branch', () => {
+  test('is never read: a resolved repository and its view carry none', () => {
     const root = checkout('{}')
     mkdirSync(join(root, '.git'))
     writeFileSync(join(root, '.git', 'HEAD'), 'ref: refs/heads/feature/board-branch\n')
-    expect(readCheckedOutBranch(root)).toBe('feature/board-branch')
     const [repo] = resolveStudioRepositories([{ root, remote }], { env: {}, home })
-    expect(repo?.branch).toBe('feature/board-branch')
-    expect(repositoryViews(repo ? [repo] : [])[0]?.branch).toBe('feature/board-branch')
-  })
-
-  test("a linked worktree's .git file points at the git directory whose head is read", () => {
-    const root = checkout('{}')
-    const gitDir = join(root, 'elsewhere', 'worktrees', 'one')
-    mkdirSync(gitDir, { recursive: true })
-    writeFileSync(join(gitDir, 'HEAD'), 'ref: refs/heads/task/one\n')
-    writeFileSync(join(root, '.git'), 'gitdir: elsewhere/worktrees/one\n')
-    expect(readCheckedOutBranch(root)).toBe('task/one')
-    writeFileSync(join(root, '.git'), `gitdir: ${gitDir}\n`)
-    expect(readCheckedOutBranch(root)).toBe('task/one')
-  })
-
-  test('is unknown when the head file is missing, detached or unreadable', () => {
-    const missing = checkout('{}')
-    expect(readCheckedOutBranch(missing)).toBeNull()
-
-    const detached = checkout('{}')
-    mkdirSync(join(detached, '.git'))
-    writeFileSync(join(detached, '.git', 'HEAD'), 'e0c1f805bd0af192445ef2930226b1116379b9b3\n')
-    expect(readCheckedOutBranch(detached)).toBeNull()
-
-    const dangling = checkout('{}')
-    writeFileSync(join(dangling, '.git'), 'gitdir: /nowhere/at/all\n')
-    expect(readCheckedOutBranch(dangling)).toBeNull()
-
-    const garbage = checkout('{}')
-    writeFileSync(join(garbage, '.git'), 'not a pointer')
-    expect(readCheckedOutBranch(garbage)).toBeNull()
-    const [repo] = resolveStudioRepositories([{ root: garbage, remote }], { env: {}, home })
-    expect(repo?.branch).toBeNull()
+    expect(repo && 'branch' in repo).toBe(false)
+    expect(
+      repositoryViews(repo ? [repo] : [])[0] && 'branch' in (repositoryViews(repo ? [repo] : [])[0] as object)
+    ).toBe(false)
   })
 })
 

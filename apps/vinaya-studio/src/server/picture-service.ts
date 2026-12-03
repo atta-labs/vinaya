@@ -17,19 +17,13 @@ import {
   emptyPicture
 } from '../../../../harness/processes/vinaya-strict/tools/mission-control/picture.ts'
 import { reduceRecord, tick } from '../../../../harness/processes/vinaya-strict/tools/mission-control/reading.ts'
-import {
-  credentialVarNames,
-  type LogSourceSpec,
-  readCheckedOutBranch,
-  resolveReadHeaders,
-  type StudioRepository
-} from './repositories.ts'
+import { credentialVarNames, type LogSourceSpec, resolveReadHeaders, type StudioRepository } from './repositories.ts'
 
 /**
  * The repository-picture service: one per Studio launch, one shared task picture per selected repository. It combines a
  * repository's one source of OpenTelemetry records, read through the Log SDK's reader, and the pure Mission Control
  * record reading, and nothing else — no HTTP listener, no React, no browser transport — so another launcher can reuse
- * it. Every effect (clock, timers, sources, the branch read) is a constructor argument; production callers pass nothing
+ * it. Every effect (clock, timers, sources) is a constructor argument; production callers pass nothing
  * and get the real ones.
  *
  * Rules the code below keeps (the spec holds the product statement):
@@ -117,8 +111,6 @@ export type PictureServiceOptions = {
   clock?: () => number
   timers?: Timers
   createSource?: SourceFactory
-  /** Reads a repository root's checked-out branch on every tick of the clock. */
-  readBranch?: (root: string) => string | null
   budgets?: Partial<Budgets>
   tickMs?: number
   pollMs?: number
@@ -152,8 +144,6 @@ export type RepositoryDiagnostics = {
 export type RepositorySnapshot = {
   repository: string
   remote: string | null
-  /** The branch checked out at the repository's root, `null` when unknown. */
-  branch: string | null
   sourceKind: 'folder' | 'server' | null
   status: RepositoryStatus
   coverage: RepositoryCoverage
@@ -539,7 +529,6 @@ type Phase = 'opening' | 'following'
 
 type RepoState = {
   repository: StudioRepository
-  branch: string | null
   kind: 'folder' | 'server' | null
   feed: RecordFeed | null
   opened: boolean
@@ -565,7 +554,6 @@ export function createPictureService(options: PictureServiceOptions): PictureSer
   const clock = options.clock ?? Date.now
   const timers = options.timers ?? realTimers
   const createSource = options.createSource ?? createRealSource
-  const readBranch = options.readBranch ?? readCheckedOutBranch
   const budgets: Budgets = { ...DEFAULT_BUDGETS, ...options.budgets }
   const tickMs = options.tickMs ?? TICK_INTERVAL_MS
   const pollMs = options.pollMs ?? POLL_INTERVAL_MS
@@ -574,7 +562,6 @@ export function createPictureService(options: PictureServiceOptions): PictureSer
   for (const repository of options.repositories) {
     repos.set(repository.root, {
       repository,
-      branch: repository.branch,
       kind: repository.source.ok ? repository.source.spec.kind : null,
       feed: null,
       opened: false,
@@ -611,7 +598,6 @@ export function createPictureService(options: PictureServiceOptions): PictureSer
     return {
       repository: repo.repository.root,
       remote: repo.repository.remote ? `${repo.repository.remote.owner}/${repo.repository.remote.repo}` : null,
-      branch: repo.branch,
       sourceKind: repo.kind,
       status: { live, connection: repo.connection, reason: repo.reason },
       coverage: { startPosition: repo.startPosition, complete: limits.length === 0, limits },
@@ -845,12 +831,7 @@ export function createPictureService(options: PictureServiceOptions): PictureSer
     for (const repo of repos.values()) {
       const result = tick(repo.picture, now)
       repo.picture = result.picture
-      const branch = readBranch(repo.repository.root)
-      if (branch !== repo.branch) {
-        // The branch travels on the repository's whole view, so a change is a fresh snapshot.
-        repo.branch = branch
-        emit({ type: 'snapshot', repository: repo.repository.root, snapshot: snapshotOf(repo) })
-      } else if (result.changed.length > 0) {
+      if (result.changed.length > 0) {
         emit({
           type: 'changed',
           repository: repo.repository.root,

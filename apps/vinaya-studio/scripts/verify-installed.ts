@@ -45,6 +45,7 @@ import {
 } from '../src/server/picture-service.ts'
 import type { StudioRepository } from '../src/server/repositories.ts'
 import { BOOTSTRAP_ROUTE } from '../src/server/session.ts'
+import { MissionControlProvider } from '../src/ui/mission-control/connection-provider.tsx'
 import { MissionControlLiveList } from '../src/ui/mission-control/live-list.tsx'
 
 const APP_DIR = join(import.meta.dir, '..')
@@ -214,8 +215,7 @@ async function boot(options: {
         repositories: composition.repositories,
         clock: composition.clock,
         timers: timers.timers,
-        createSource: options.source.factory,
-        readBranch: () => 'main'
+        createSource: options.source.factory
       })
       live = createLiveSocket({ service: pictures, repositories: composition.repositories })
       composition.socket(LIVE_ROUTE, (socket) => {
@@ -291,16 +291,20 @@ async function openPage(server: Booted): Promise<Page> {
   const root: Root = createRoot(container)
   flushSync(() =>
     root.render(
-      createElement(MissionControlLiveList, {
-        clock: server.clock.now,
-        createSocket: () => {
-          const socket = new WebSocket(`${server.origin.replace('http', 'ws')}${LIVE_ROUTE}`, {
-            headers: { cookie: server.cookie, origin: server.origin }
-          })
-          socket.on('message', (data) => frames.push(String(data)))
-          return socket as unknown as ConnectionSocket
-        }
-      })
+      createElement(
+        MissionControlProvider,
+        {
+          clock: server.clock.now,
+          createSocket: () => {
+            const socket = new WebSocket(`${server.origin.replace('http', 'ws')}${LIVE_ROUTE}`, {
+              headers: { cookie: server.cookie, origin: server.origin }
+            })
+            socket.on('message', (data) => frames.push(String(data)))
+            return socket as unknown as ConnectionSocket
+          }
+        },
+        createElement(MissionControlLiveList)
+      )
     )
   )
   const document = dom.window.document
@@ -343,7 +347,6 @@ async function openPage(server: Booted): Promise<Page> {
 const repo = (name: string, source: StudioRepository['source']): StudioRepository => ({
   root: `/private/acceptance/${name}`,
   remote: { owner: 'acme', repo: name },
-  branch: 'main',
   source
 })
 const folderSource: StudioRepository['source'] = {

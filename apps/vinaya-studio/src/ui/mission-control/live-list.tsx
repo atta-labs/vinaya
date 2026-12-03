@@ -9,7 +9,6 @@ import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
-  Heading,
   NextLink,
   PullRequestIcon,
   Table,
@@ -34,7 +33,7 @@ import {
   type TaskStateName,
   type TaskView
 } from '@/lib/mission-control-protocol'
-import { type UseMissionControlOptions, useMissionControl } from '@/lib/use-mission-control'
+import { useSharedMissionControl } from './connection-provider'
 
 /**
  * Mission Control's minimal live task list. It shows what the server projected and never works a task's state out
@@ -98,7 +97,7 @@ const CREDENTIAL_WORDS = /credential|unauthori[sz]ed|forbidden|\b40[13]\b/i
 
 type RepositoryStanding = BoardStatusKind
 
-function repositoryName(repo: RepositoryState): string {
+export function repositoryName(repo: RepositoryState): string {
   return repo.remote ?? repo.id
 }
 
@@ -344,10 +343,10 @@ export function updateTimeText(at: number | null): string {
   return `${new Date(at).toISOString().slice(11, 19)} UTC`
 }
 
-type Pulse = { tone: 'live' | 'working' | 'down' | 'idle'; text: string }
+export type Pulse = { tone: 'live' | 'working' | 'down' | 'idle'; text: string }
 
 /** The header's one line about the link. An open socket alone is never called live: the Log's own standing decides. */
-function pulseOf(state: MissionControlState, status: BoardStatus): Pulse {
+export function pulseOf(state: MissionControlState, status: BoardStatus): Pulse {
   const last = `last update ${updateTimeText(state.lastUpdateAt)}`
   if (state.phase === 'connecting') return { tone: 'idle', text: 'connecting' }
   if (state.phase === 'reconnecting') return { tone: 'down', text: `reconnecting · ${last}` }
@@ -368,7 +367,7 @@ function pulseOf(state: MissionControlState, status: BoardStatus): Pulse {
   }
 }
 
-const DOT_CLASSES: Record<Pulse['tone'], string> = {
+export const DOT_CLASSES: Record<Pulse['tone'], string> = {
   live: 'bg-success',
   working: 'bg-warning',
   down: 'bg-destructive',
@@ -622,7 +621,6 @@ export function LiveList({ state, now, onRetry }: LiveListProps) {
   const listRef = useRef<HTMLDivElement>(null)
   const counts = stateCounts(rows)
   const chips = waitingChips(state)
-  const pulse = pulseOf(state, status)
   const [motionPaused, setMotionPaused] = useState(false)
   const [focused, setFocused] = useState<string | null>(null)
 
@@ -656,47 +654,24 @@ export function LiveList({ state, now, onRetry }: LiveListProps) {
       data-board-status={status.kind}
       data-motion={motionPaused ? 'paused' : 'running'}
     >
-      <header className='flex flex-wrap items-baseline justify-between gap-4'>
-        <Heading level={1} size='2xl'>
-          Mission Control
-        </Heading>
-        <div className='flex flex-wrap items-center gap-6'>
-          <div className='flex gap-2'>
-            <Text as='span' size='sm' tone='muted'>
-              Repository
-            </Text>
-            <Text as='span' size='sm' family='mono' data-board-field='repository'>
-              {names.length === 0 ? 'unknown' : names.join(', ')}
-            </Text>
-          </div>
-          <div className='flex gap-2'>
-            <Text as='span' size='sm' tone='muted'>
-              Branch
-            </Text>
-            <Text as='span' size='sm' family='mono' data-board-field='branch'>
-              {repos.length === 0 ? 'unknown' : repos.map((r) => r.branch ?? 'unknown').join(', ')}
-            </Text>
-          </div>
-          <Toggle
-            size='sm'
-            variant='outline'
-            pressed={motionPaused}
-            onPressedChange={setMotionPaused}
-            data-board-control='pause-motion'
-          >
-            Pause motion
-          </Toggle>
-          <div className='flex items-center gap-2' role='status' data-board-field='pulse' data-pulse={pulse.tone}>
-            <span
-              aria-hidden
-              className={`size-2 rounded-full ${DOT_CLASSES[pulse.tone]}`}
-              data-board-dot={pulse.tone}
-            />
-            <Text as='span' size='sm' family='mono' data-board-field='pulse-text'>
-              {pulse.text}
-            </Text>
-          </div>
+      <header className='flex flex-wrap items-center justify-between gap-4'>
+        <div className='flex gap-2'>
+          <Text as='span' size='sm' tone='muted'>
+            Repository
+          </Text>
+          <Text as='span' size='sm' family='mono' data-board-field='repository'>
+            {names.length === 0 ? 'unknown' : names.join(', ')}
+          </Text>
         </div>
+        <Toggle
+          size='sm'
+          variant='outline'
+          pressed={motionPaused}
+          onPressedChange={setMotionPaused}
+          data-board-control='pause-motion'
+        >
+          Pause motion
+        </Toggle>
       </header>
       <div className='flex flex-wrap gap-3' role='group' aria-label='Counts' data-board-part='counts'>
         {COUNT_STATES.map((name) => {
@@ -865,7 +840,7 @@ export function LiveList({ state, now, onRetry }: LiveListProps) {
 }
 
 /** The connected list: the page's one subscription to the live route. */
-export function MissionControlLiveList(options: UseMissionControlOptions) {
-  const { state, now, retry } = useMissionControl(options)
+export function MissionControlLiveList() {
+  const { state, now, retry } = useSharedMissionControl()
   return <LiveList state={state} now={now} onRetry={retry} />
 }

@@ -1,10 +1,16 @@
 import { beforeEach, describe, expect, it, mock } from 'bun:test'
+import { existsSync } from 'node:fs'
 import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { CMSTheme, ProductCms, ProductKey } from '@vinaya/cms'
 
 mock.module('server-only', () => ({}))
 mock.module('next/headers', () => ({ cookies: async () => ({ get: () => undefined }) }))
+mock.module('next/navigation', () => ({
+  usePathname: () => '/',
+  useRouter: () => ({ replace: () => {} }),
+  useSearchParams: () => new URLSearchParams()
+}))
 
 // The real CMS package, with only its network read replaced: the shell's renderer stays the real one.
 const realCms = await import('@vinaya/cms')
@@ -22,8 +28,9 @@ const { NextWebShell } = await import('@vinaya/ui/server')
 const layout = await import('./layout')
 const { STUDIO_SCREENS, isOnScreen } = await import('@/ui/header/screens')
 const { default: MissionControlPage } = await import('./page')
-const { default: MilestonesPage } = await import('./milestones/page')
-const { default: TasksPage } = await import('./tasks/page')
+const { default: StatisticsPage } = await import('./statistics/page')
+const { default: FindingsPage } = await import('./findings/page')
+const { default: ProposalsPage } = await import('./proposals/page')
 
 const theme = {
   light: { background: 'white', foreground: 'black', primary: 'navy' },
@@ -74,42 +81,50 @@ describe('Studio root layout', () => {
     expect(html).not.toContain('--primary')
   })
 
-  it("puts Studio's header above every screen", async () => {
+  it("puts Studio's header above every screen, on the one shared live connection", async () => {
     cmsResult = { config: null, branding: null }
     const { element } = await renderLayout()
     const { StudioHeader } = await import('@/ui/header')
-    expect(childTypes(element.props.children)).toContain(StudioHeader)
+    const { MissionControlProvider } = await import('@/ui/mission-control/connection-provider')
+    expect(childTypes(element.props.children)).toContain(MissionControlProvider)
+    const provider = (Array.isArray(element.props.children) ? element.props.children : [element.props.children]).find(
+      (child: unknown) => isValidElement(child) && child.type === MissionControlProvider
+    ) as ReactElement<{ children: ReactNode }>
+    expect(childTypes(provider.props.children)).toContain(StudioHeader)
   })
 })
 
 describe("Studio's screens", () => {
-  it('has Milestones, Tasks and Mission Control in its navigation, with Mission Control at the root', () => {
+  it('has Mission Control, Statistics, Findings and Proposals in its navigation, with Mission Control at the root', () => {
     expect(STUDIO_SCREENS.map((screen) => [screen.label, screen.href])).toEqual([
-      ['Milestones', '/milestones'],
-      ['Tasks', '/tasks'],
-      ['Mission Control', '/']
+      ['Mission Control', '/'],
+      ['Statistics', '/statistics'],
+      ['Findings', '/findings'],
+      ['Proposals', '/proposals']
     ])
   })
 
   it('marks the screen the path is on, and the landing screen only at the root', () => {
     expect(isOnScreen('/', '/')).toBe(true)
-    expect(isOnScreen('/tasks', '/')).toBe(false)
-    expect(isOnScreen('/tasks', '/tasks')).toBe(true)
-    expect(isOnScreen('/tasks/12', '/tasks')).toBe(true)
-    expect(isOnScreen('/tasksx', '/tasks')).toBe(false)
+    expect(isOnScreen('/findings', '/')).toBe(false)
+    expect(isOnScreen('/findings', '/findings')).toBe(true)
+    expect(isOnScreen('/findings/12', '/findings')).toBe(true)
+    expect(isOnScreen('/findingsx', '/findings')).toBe(false)
     expect(isOnScreen(null, '/')).toBe(false)
   })
 
-  it('says Milestones and Tasks are not built yet', () => {
-    expect(renderToStaticMarkup(createElement(MilestonesPage))).toContain('Milestones is not built yet.')
-    expect(renderToStaticMarkup(createElement(TasksPage))).toContain('Tasks is not built yet.')
+  it('says Statistics, Findings and Proposals are not built yet, and has no Milestones or Tasks page', async () => {
+    expect(renderToStaticMarkup(createElement(StatisticsPage))).toContain('Statistics is not built yet.')
+    expect(renderToStaticMarkup(createElement(FindingsPage))).toContain('Findings is not built yet.')
+    expect(renderToStaticMarkup(createElement(ProposalsPage))).toContain('Proposals is not built yet.')
+    expect(existsSync(new URL('./milestones/page.tsx', import.meta.url))).toBe(false)
+    expect(existsSync(new URL('./tasks/page.tsx', import.meta.url))).toBe(false)
   })
 
   it("lands on Mission Control's live list, connecting until the page hears from Studio", () => {
     const html = renderToStaticMarkup(createElement(MissionControlPage))
-    expect(html).toContain('Mission Control')
     expect(html).toContain('data-board-field="repository"')
-    expect(html).toContain('data-board-field="branch"')
+    expect(html).not.toContain('data-board-field="branch"')
     expect(html).toContain('data-board-part="status"')
     expect(html).toContain('data-board-part="list"')
     expect(html).toContain('data-board-status="connecting"')
