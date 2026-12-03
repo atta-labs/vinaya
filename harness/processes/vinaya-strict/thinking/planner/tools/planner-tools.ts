@@ -423,6 +423,15 @@ const DRAFT_JSON_SCHEMA = {
         required: ['item', 'disposition'],
         additionalProperties: false
       }
+    },
+    singleIssue: {
+      const: true,
+      description:
+        'Marks a one-task draft that becomes a single Issue outside any tranche: its title is written as it is, with no tranche prefix and no tranche label; `tranche` is then only the name the draft is stored under.'
+    },
+    publicationStartedAt: {
+      type: 'string',
+      description: 'Recorded by `plan_publish` when a single-Issue draft begins publication; never set by hand.'
     }
   },
   required: ['schemaVersion', 'tranche', 'revision', 'reviewQuestionVersion', 'tasks', 'scope'],
@@ -790,14 +799,14 @@ const REFUSAL_NOTE =
   'A refusal is a `validation` error: `message` is the first finding, `detail` is the JSON text of every finding as {check, message, recovery}.'
 
 const DESCRIPTIONS: Record<PlannerToolName, string> = {
-  task_issue_create: `Create a task Issue from a title, a body and labels through the Issue write gate (the same gates \`task_issue_validate\` dry-runs for a create), then write it. Returns the written Issue's link. ${REFUSAL_NOTE}`,
+  task_issue_create: `Refused for every Issue: a task Issue is written only by \`plan_publish\`, from a plan draft submitted with \`plan_draft_submit\` (a single Issue is a one-task draft marked \`singleIssue\`), reviewed and approved. The write gates still run first, so a refusal for the text comes before this one; \`task_issue_validate\` dry-runs them. ${REFUSAL_NOTE}`,
   task_issue_edit: `Edit a task Issue's title, body or labels through the Issue write gate (the same gates \`task_issue_validate\` dry-runs for an edit). Returns the Issue's link. ${REFUSAL_NOTE}`,
   task_issue_surface: `Report what a draft Issue body's Boundary pins force on its Surface. Writes nothing. ${REFUSAL_NOTE}`,
   task_objectives_edit: `Add, drop or replace one objective of an Issue's \`## Objectives\` (Principal only); supersedes a frozen brief when one exists. Returns the new objectives version. ${REFUSAL_NOTE}`,
   task_documentation_edit: `Replace the \`## Documentation\` section of a task Issue whose brief is frozen (Principal only), with a one-line reason. The new body passes the whole Issue write gate and every other section stays as it was; the frozen brief is superseded from the corrected Issue, and a record comment holds the previous lines, the new ones and the reason. Refused for an Issue with no frozen brief, which \`task_issue_edit\` edits. Returns the new brief comment and the record comment. ${REFUSAL_NOTE}`,
   brief_render: `Preview a task's brief from its Issue, addressed by a tranche with a task id or by an Issue number alone. A task waiting on an unmerged dependency or an open conflicting task still renders in full, with each reason it cannot start yet in \`waiting\`; a refusal lists the facts it could not find. Writes nothing. ${REFUSAL_NOTE}`,
   task_issue_validate: `Dry-run the Issue write gate for a create or an edit: runs exactly the gates create and edit run, writes nothing, and returns the findings in the same encoding as the other tools. ${REFUSAL_NOTE}`,
-  plan_draft_submit: `Store a whole plan draft — every task's title, body and labels, the task list, the agreed scope and the captured revision — on this machine, replacing any earlier draft of the same tranche. Writes no Issue and nothing to the repository. Returns the one fingerprint covering all of it. ${REFUSAL_NOTE}`,
+  plan_draft_submit: `Store a whole plan draft — every task's title, body and labels, the task list, the agreed scope and the captured revision — on this machine, replacing any earlier draft of the same tranche. A draft of one task marked \`singleIssue\` is a single-fix Issue outside any tranche, under a name of the Planner's choosing. Writes no Issue and nothing to the repository. Returns the one fingerprint covering all of it. ${REFUSAL_NOTE}`,
   plan_draft_from_issues: `Build and store a plan draft from Issues already published, the way a plan written before drafts existed enters review: from a tranche slug (its open task Issues) or from one Issue number outside a tranche (stored as \`issue-<n>\`). Each task keeps its Issue number, and the revision is the default branch's current commit. Writes no Issue and nothing to the repository; a tranche with no open task Issue, an Issue whose title is not a tranche task title and an Issue that cannot be read are refused and store nothing. Returns the one fingerprint covering the draft. ${REFUSAL_NOTE}`,
   plan_draft_read: `Read back the stored draft of a tranche, with its fingerprint. Writes nothing. ${REFUSAL_NOTE}`,
   plan_draft_check: `Check the stored draft of a tranche as a whole: the full Issue write gate on every task as publication would run it, plus tasks that change the same files without a declared conflict, an edge naming a task the draft does not hold, a dependency cycle, a deferred fact whose producer is not a dependency, and every agreed-scope item delivered once or left out. It reads the code at the draft's captured revision, never the working tree. Writes nothing. ${REFUSAL_NOTE}`,

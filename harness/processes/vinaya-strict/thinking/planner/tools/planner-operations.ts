@@ -156,6 +156,8 @@ export interface PlannerForge {
   listOpenIssuesWithLabel: (label: string) => Array<LiveIssue & { number: number }>
   /** Lists the closed Issues that carry `label`, whatever the reason they closed; throws when they cannot be read. A forge without it records no closed task. */
   listClosedIssuesWithLabel?: (label: string) => Array<LiveIssue & { number: number }>
+  /** Lists every open Issue with the time the forge created it (ISO); throws when they cannot be read. A forge without it cannot recover an interrupted single-Issue publication. */
+  listOpenIssues?: () => Array<LiveIssue & { number: number; createdAt: string }>
   /** Reads an Issue's comments, oldest first; throws when they cannot be read. */
   readComments: (issue: number) => RecordComment[]
   /** Posts `body` under the marker line `marker` as a comment on an Issue and edits nothing else; returns the comment's link, and throws when it cannot be posted. */
@@ -205,6 +207,31 @@ const listLiveIssuesWithLabelIn =
     }))
   }
 
+const listAllOpenLiveIssues = (): Array<LiveIssue & { number: number; createdAt: string }> => {
+  const out = runBounded(
+    ghRunner,
+    [
+      'issue',
+      'list',
+      '--state',
+      'open',
+      '--limit',
+      String(LABEL_LOOKUP_LIMIT),
+      '--json',
+      'number,title,body,labels,createdAt'
+    ],
+    'the open Issues',
+    0
+  )
+  return (JSON.parse(out) as Array<RawIssue & { createdAt?: string }>).map((i) => ({
+    number: i.number ?? Number.NaN,
+    title: i.title ?? '',
+    body: i.body ?? '',
+    labels: (i.labels ?? []).map((l) => l.name),
+    createdAt: i.createdAt ?? ''
+  }))
+}
+
 const listLiveIssuesWithLabel = listLiveIssuesWithLabelIn('open')
 const listClosedLiveIssuesWithLabel = listLiveIssuesWithLabelIn('closed')
 
@@ -212,6 +239,7 @@ export const realPlannerForge: PlannerForge = {
   readIssue: readLiveIssue,
   listOpenIssuesWithLabel: listLiveIssuesWithLabel,
   listClosedIssuesWithLabel: listClosedLiveIssuesWithLabel,
+  listOpenIssues: listAllOpenLiveIssues,
   readComments: (issue) => readIssueComments(issue).map((c) => ({ body: c.body, author: c.author?.login ?? null })),
   postComment: (issue, marker, body) => postMarkedCommentOrThrow('issue', String(issue), marker, body),
   principals: () => resolveTrustedPrincipals(),
@@ -340,13 +368,13 @@ async function writeIssue(
   if (input.validateOnly) return { ok: true, written: false, url: '', renderSkipped, warnings }
 
   const slugToEnsure = findTrancheSlug(labels)
-  if (!publishing && slugToEnsure) {
+  if (!publishing) {
     return refusedWith(
       [
         makeCheckError(
           'plan-publish-only',
-          'a tranche task is written only by `plan_publish`, from the approved plan draft; `task_issue_create` does not create an Issue that carries a `vinaya/tranche:*` label',
-          'Submit and review the plan draft, then publish its approved tasks with `plan_publish`. A create without a tranche label, and `validateOnly`, are unchanged.'
+          'a task Issue is written only by `plan_publish`, from the approved plan draft; `task_issue_create` does not create an Issue that has not been reviewed and approved as a draft, whether it carries a `vinaya/tranche:*` label or is a single Issue',
+          'Submit the plan as a draft with `plan_draft_submit` (a single Issue is a one-task draft marked `singleIssue`), review and approve it, then write it with `plan_publish`. `validateOnly` and `task_issue_validate` still grade the text.'
         )
       ],
       warnings
@@ -1577,6 +1605,14 @@ function postPlanReviewRecords(
  * stored draft. A refusal or a difference stops the publication at its task,
  * writes no later task and keeps the numbers already recorded, so the next
  * call completes it. Recording a number leaves the approval in force.
+ *
+ * A draft marked as a single Issue is written as one Issue with its title as
+ * written and no tranche label. Its title is no identity, so the time its
+ * publication began is recorded before the write, and an interrupted
+ * publication adopts an open Issue only when that Issue carries no tranche
+ * label, equals the preview in title, body and labels, was created after the
+ * publication began, and is the only one that does; more than one stops the
+ * publication and names them.
  */
 export async function publishApprovedTasks(
   input: { tranche: string; tasks?: readonly number[] },
@@ -1633,21 +1669,65 @@ export async function publishApprovedTasks(
     }
     const issue = publishedIssueOf(draft, task)
 
-    // An Issue an earlier, interrupted publication already wrote for this task.
-    if (openIssues === null) {
-      try {
-        openIssues = forge.listOpenIssuesWithLabel(trancheLabel(draft.tranche))
-      } catch (err) {
-        return stopAt([
-          makeCheckError(
-            CHECK_PUBLISH,
-            `the open Issues of "${draft.tranche}" could not be read to find one already written for task ${number}, so nothing more was written: ${errorText(err)}`,
-            'Check the forge connection, then call `plan_publish` again.'
-          )
-        ])
+    // A single Issue has no tranche label and its title is no identity: the
+    // moment its publication began is recorded before anything is written, and
+    // an interrupted one is recovered only by an Issue that is unambiguously the
+    // one it wrote.
+    let found: Array<LiveIssue & { number: number }>
+    if (draft.singleIssue === true) {
+      const resumed = draft.publicationStartedAt !== undefined
+      if (!resumed) {
+        draft = { ...draft, publicationStartedAt: new Date().toISOString() }
+        writePlanDraft(runtimeDir, draft)
       }
+      found = []
+      if (resumed) {
+        if (forge.listOpenIssues === undefined) {
+          return stopAt([
+            makeCheckError(
+              CHECK_PUBLISH,
+              `the publication of "${draft.tranche}" was interrupted, and this forge cannot list the open Issues to find the one it wrote, so nothing more was written`,
+              'Use a forge that lists open Issues with their creation time, then call `plan_publish` again.'
+            )
+          ])
+        }
+        let listed: Array<LiveIssue & { number: number; createdAt: string }>
+        try {
+          listed = forge.listOpenIssues()
+        } catch (err) {
+          return stopAt([
+            makeCheckError(
+              CHECK_PUBLISH,
+              `the open Issues could not be read to find the one the interrupted publication of "${draft.tranche}" wrote, so nothing more was written: ${errorText(err)}`,
+              'Check the forge connection, then call `plan_publish` again.'
+            )
+          ])
+        }
+        const began = Date.parse(draft.publicationStartedAt as string)
+        found = listed.filter(
+          (i) =>
+            findTrancheSlug(i.labels) === null &&
+            issueDifferences(i, issue).length === 0 &&
+            Date.parse(i.createdAt) >= began
+        )
+      }
+    } else {
+      // An Issue an earlier, interrupted publication already wrote for this task.
+      if (openIssues === null) {
+        try {
+          openIssues = forge.listOpenIssuesWithLabel(trancheLabel(draft.tranche))
+        } catch (err) {
+          return stopAt([
+            makeCheckError(
+              CHECK_PUBLISH,
+              `the open Issues of "${draft.tranche}" could not be read to find one already written for task ${number}, so nothing more was written: ${errorText(err)}`,
+              'Check the forge connection, then call `plan_publish` again.'
+            )
+          ])
+        }
+      }
+      found = openIssues.filter((i) => taskNumberOfTitle(i.title) === number)
     }
-    const found = openIssues.filter((i) => taskNumberOfTitle(i.title) === number)
     if (found.length > 1) {
       return stopAt([
         makeCheckError(
@@ -1683,7 +1763,10 @@ export async function publishApprovedTasks(
       written = await writeIssue(
         {
           ghArgs: ['--title', issue.title, '--body-file', bodyFile, ...issue.labels.flatMap((l) => ['--label', l])],
-          draftTasks: draft.tasks.map((t) => ({ id: String(t.number), issue: t.issue }))
+          // A single Issue has no sibling tasks to resolve an edge against.
+          ...(draft.singleIssue === true
+            ? {}
+            : { draftTasks: draft.tasks.map((t) => ({ id: String(t.number), issue: t.issue })) })
         },
         io,
         forge,

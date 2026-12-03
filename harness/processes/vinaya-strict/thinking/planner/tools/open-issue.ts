@@ -221,13 +221,13 @@ function fetchForgeLabels(issueRef: string): string[] {
   }
 }
 
-/** Why a hand create of a tranche task is refused. */
+/** Why a hand create of a task Issue is refused. */
 const PUBLISH_ONLY_REASON =
-  'a tranche task is published only through the `plan_publish` tool, from the approved plan draft; this script does not create an Issue that carries a `vinaya/tranche:*` label (edit and --validate-only are unchanged).'
+  'a task Issue is written only through the `plan_publish` tool, from the plan draft submitted with `plan_draft_submit` and approved; this script does not create an Issue, tranche-labelled or single (edit and --validate-only are unchanged).'
 
-/** The reason a create is refused (a tranche-labelled one; an edit never is), or `null` when it may go on. */
-export function createRefusalReason(labels: string[], isEdit: boolean): string | null {
-  return !isEdit && trancheSlugFromLabels(labels) !== null ? PUBLISH_ONLY_REASON : null
+/** The reason a create is refused (every create; an edit never is), or `null` when it may go on. */
+export function createRefusalReason(_labels: string[], isEdit: boolean): string | null {
+  return isEdit ? null : PUBLISH_ONLY_REASON
 }
 
 /** First `vinaya/tranche:<slug>` label's slug, or `null` when the set carries none. */

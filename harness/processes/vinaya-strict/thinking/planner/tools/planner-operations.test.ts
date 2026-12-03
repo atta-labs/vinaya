@@ -120,11 +120,23 @@ describe('createIssue', () => {
     expect(forge.calls).toEqual([])
   })
 
-  it('writes a create that carries no tranche label, as before', async () => {
+  it('refuses a single-Issue create too, naming plan_draft_submit and plan_publish, and writes nothing', async () => {
     const forge = stubForge()
     const out = await withBody('body', (f) => createIssue({ ghArgs: plainArgs(f) }, {}, forge))
-    expect(out).toMatchObject({ ok: true, written: true, url: 'https://example.test/issues/7' })
-    expect(forge.calls[0]).toContain('gh issue create')
+    expect(out.ok).toBe(false)
+    if (!out.ok) {
+      expect(out.findings.map((e) => e.check)).toEqual(['plan-publish-only'])
+      expect(out.findings[0]?.message).toContain('plan_publish')
+      expect(out.findings[0]?.agent_recovery_prompt).toContain('plan_draft_submit')
+    }
+    expect(forge.calls).toEqual([])
+  })
+
+  it('still grades a single-Issue create on validate-only, writing nothing', async () => {
+    const forge = stubForge()
+    const out = await withBody('body', (f) => createIssue({ ghArgs: plainArgs(f), validateOnly: true }, {}, forge))
+    expect(out).toMatchObject({ ok: true, written: false })
+    expect(forge.calls).toEqual([])
   })
 
   it('validate-only runs the gates and writes nothing', async () => {
@@ -159,17 +171,6 @@ describe('createIssue', () => {
     const out = await createIssue({ ghArgs: ['--body-file'] }, {}, stubForge())
     expect(out.ok).toBe(false)
     if (!out.ok) expect(out.findings[0]?.check).toBe('forge-args')
-  })
-
-  it('returns a failed gh write as a refusal carrying the raw error', async () => {
-    const boom = new Error('gh exploded')
-    const forge = stubForge({ ghWrite: () => ({ ok: false, errors: [finding('forge-write')], cause: boom }) })
-    const out = await withBody('body', (f) => createIssue({ ghArgs: plainArgs(f) }, {}, forge))
-    expect(out.ok).toBe(false)
-    if (!out.ok) {
-      expect(out.forgeError).toBe(boom)
-      expect(out.findings[0]?.check).toBe('forge-write')
-    }
   })
 })
 
@@ -1163,6 +1164,139 @@ describe('publishApprovedTasks', () => {
     expect(out.ok).toBe(false)
     expect(written).toEqual([])
     cleanup()
+  })
+
+  describe('a single-Issue draft', () => {
+    const PAST = '2000-01-01T00:00:00.000Z'
+    const NEXT = new Date(Date.now() + 3_600_000).toISOString()
+    const single = (over: Partial<PlanDraft> = {}): PlanDraft => ({
+      schemaVersion: 1,
+      tranche: TRANCHE,
+      revision: REVISION,
+      reviewQuestionVersion: 'q1',
+      tasks: [{ number: 1, issue: null, title: 'Fix one thing', body: rationale('`Depends-on: —`'), labels: ['b'] }],
+      scope: [{ item: 'Alpha', disposition: { kind: 'delivered', task: 1 } }],
+      singleIssue: true,
+      ...over
+    })
+    const asListed = (live: Map<number, { title: string; body: string; labels: string[] }>, created: string) => () =>
+      [...live].map(([number, i]) => ({ number, ...i, createdAt: created }))
+
+    it('is written as one Issue with its title as written, no tranche label and a current review record', async () => {
+      const stored = single()
+      const deps = setup([1], stored)
+      const { forge, written, gated, live } = recordingForge()
+      const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+      expect(out.ok).toBe(true)
+      expect(written).toEqual([{ title: 'Fix one thing', body: stored.tasks[0]?.body, labels: ['b'] }])
+      expect(forge.calls.filter((c) => c.startsWith('label:'))).toEqual([])
+      // a single Issue has no sibling tasks to resolve an edge against
+      expect(gated[0]?.draftTasks).toBeUndefined()
+      const after = readPlanDraft(dir, TRANCHE) as PlanDraft
+      expect(after.tasks[0]?.issue).toBe(101)
+      expect(after.publicationStartedAt).toBeDefined()
+      expect(draftFingerprint(after)).toBe(draftFingerprint(stored))
+      // the record is the one the first frozen brief of that Issue reads
+      expect(forge.posted.map((p) => p.issue)).toEqual([101])
+      const p = forge.posted[0] as (typeof forge.posted)[number]
+      expect(
+        judgePlanReviewRecord({
+          comments: [{ body: `${p.marker}\n${p.body}\n`, author: 'maintainer' }],
+          principals: ['maintainer'],
+          live: live.get(101) as IssueText,
+          related: new Map(),
+          questionVersion: 'q1'
+        })
+      ).toEqual({ state: 'current' })
+      cleanup()
+    })
+
+    it('finds the Issue an interrupted publication wrote instead of writing a second', async () => {
+      const deps = setup([1], single())
+      let down = true
+      const first = recordingForge({
+        readIssue: (n) => {
+          if (down) throw new Error('gh down')
+          return live1.get(n) as { title: string; body: string; labels: string[] }
+        }
+      })
+      const live1 = first.live
+      first.forge.listOpenIssues = asListed(live1, NEXT)
+      const stopped = await publishApprovedTasks({ tranche: TRANCHE }, {}, first.forge, dir, deps)
+      expect(stopped.ok).toBe(false)
+      expect(first.written).toHaveLength(1)
+      down = false
+      const again = await publishApprovedTasks({ tranche: TRANCHE }, {}, first.forge, dir, deps)
+      expect(again.ok).toBe(true)
+      expect(first.written).toHaveLength(1)
+      expect(again.ok && again.tasks.map((t) => [t.task, t.issue, t.alreadyPublished])).toEqual([[1, 101, true]])
+      expect(first.forge.posted.map((p) => p.issue)).toEqual([101])
+      cleanup()
+    })
+
+    it('adopts only the Issue equal to the preview and created after the publication began', async () => {
+      const stored = single({ publicationStartedAt: '2026-01-01T00:00:00.000Z' })
+      const deps = setup([1], stored)
+      const preview = publishedIssueOf(stored, stored.tasks[0] as PlanDraft['tasks'][number])
+      const { forge, written, live } = recordingForge()
+      live.set(50, { ...preview, body: `${preview.body}\nanother Issue with the same title` })
+      live.set(60, { ...preview })
+      live.set(70, { ...preview })
+      const created = new Map([
+        [50, NEXT],
+        [60, NEXT],
+        [70, PAST]
+      ])
+      forge.listOpenIssues = () =>
+        [...live].map(([number, i]) => ({ number, ...i, createdAt: created.get(number) as string }))
+      const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+      expect(out.ok && out.tasks.map((t) => [t.task, t.issue, t.alreadyPublished])).toEqual([[1, 60, true]])
+      expect(written).toEqual([])
+      cleanup()
+    })
+
+    it('never adopts an Issue that carries a tranche label', async () => {
+      const stored = single({ publicationStartedAt: PAST })
+      const deps = setup([1], stored)
+      const preview = publishedIssueOf(stored, stored.tasks[0] as PlanDraft['tasks'][number])
+      const { forge, written, live } = recordingForge()
+      live.set(50, { ...preview, labels: [...preview.labels, 'vinaya/tranche:other'] })
+      forge.listOpenIssues = asListed(live, NEXT)
+      const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+      // the tranche-labelled Issue is left alone and the single Issue is written as a new one
+      expect(out.ok && out.tasks.map((t) => [t.issue, t.alreadyPublished])).toEqual([[101, false]])
+      expect(written).toHaveLength(1)
+      cleanup()
+    })
+
+    it('stops, naming both, when two Issues equal the preview and were created after the publication began', async () => {
+      const stored = single({ publicationStartedAt: PAST })
+      const deps = setup([1], stored)
+      const preview = publishedIssueOf(stored, stored.tasks[0] as PlanDraft['tasks'][number])
+      const { forge, written, live } = recordingForge()
+      live.set(61, { ...preview })
+      live.set(62, { ...preview })
+      forge.listOpenIssues = asListed(live, NEXT)
+      const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+      expect(out.ok).toBe(false)
+      const message = !out.ok ? (out.findings[0]?.message ?? '') : ''
+      expect(message).toContain('#61')
+      expect(message).toContain('#62')
+      expect(written).toEqual([])
+      cleanup()
+    })
+
+    it('stops, writing nothing, when an interrupted publication cannot list the open Issues', async () => {
+      const deps = setup([1], single({ publicationStartedAt: PAST }))
+      const { forge, written } = recordingForge()
+      forge.listOpenIssues = () => {
+        throw new Error('gh down')
+      }
+      const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+      expect(out.ok).toBe(false)
+      expect(written).toEqual([])
+      cleanup()
+    })
   })
 })
 
