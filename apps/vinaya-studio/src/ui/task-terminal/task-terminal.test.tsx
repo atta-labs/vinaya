@@ -1,9 +1,16 @@
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { JSDOM } from 'jsdom'
 import { act, createElement } from 'react'
-import { createRoot } from 'react-dom/client'
+import { createRoot, type Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { parseTerminalPage, type TerminalLineView, type TerminalPageView } from '@/lib/mission-control-protocol'
+import TaskTerminalPage from '@/app/task/[owner]/[repo]/[task]/page'
+import {
+  parseTerminalPage,
+  type TaskView,
+  type TerminalLineView,
+  type TerminalPageView
+} from '@/lib/mission-control-protocol'
+import { TaskDrawer } from '@/ui/mission-control/task-drawer'
 import { clockText, TaskTerminal, type TerminalFetch, TerminalView } from './task-terminal'
 
 const T0 = Date.parse('2026-11-01T10:00:00.000Z')
@@ -42,23 +49,33 @@ describe('the terminal lines', () => {
         leftOut: 0,
         lines: [
           line(1, { mark: 'round', seat: 'Loop', words: 'Round 1 · develop' }),
-          line(2),
-          line(3, { mark: 'failed', words: 'Failed running bun test after 2.0s', detail: 'expected 1, got 2' })
+          line(2, { words: 'Editing src/file-2.ts +4 −0' }),
+          line(3, {
+            mark: 'failed',
+            words: 'Failed running bun test after 2.0s',
+            detail: 'exit 1 · expected 1, got 2'
+          }),
+          line(4, { mark: 'failed', detail: 'read timed out' }),
+          line(5, { words: 'Creating src/file-5.ts +3' }),
+          line(6, { words: 'Editing src/file-6.ts' })
         ]
       })
     )
     const dom = new JSDOM(html)
     const rows = linesOf(dom.window.document)
-    expect(rows.map((r) => r.getAttribute('data-terminal-line'))).toEqual(['1', '2', '3'])
-    const [first, second, third] = rows as [Element, Element, Element]
+    expect(rows.map((r) => r.getAttribute('data-terminal-line'))).toEqual(['1', '2', '3', '4', '5', '6'])
+    const [first, second, third, fourth, fifth, sixth] = rows as [Element, Element, Element, Element, Element, Element]
     expect(cell(first, 'time')).toBe('10:00:01')
     expect(first.getAttribute('data-mark')).toBe('round')
     expect(cell(first, 'seat')).toBe('Loop')
     expect(cell(second, 'round')).toBe('R1')
-    expect(cell(second, 'words')).toBe('Reading src/file-2.ts')
+    expect(cell(second, 'words')).toBe('Editing src/file-2.ts +4 −0')
     expect(third.getAttribute('data-mark')).toBe('failed')
     expect(third.querySelector('[aria-label="failed"]')).not.toBeNull()
-    expect(cell(third, 'detail')).toBe('· expected 1, got 2')
+    expect(cell(third, 'detail')).toBe('exit 1 · expected 1, got 2')
+    expect(cell(fourth, 'detail')).toBe('read timed out')
+    expect(cell(fifth, 'words')).toBe('Creating src/file-5.ts +3')
+    expect(cell(sixth, 'words')).toBe('Editing src/file-6.ts')
     expect(cell(second, 'detail')).toBeNull()
   })
 
@@ -85,27 +102,60 @@ describe('the terminal lines', () => {
 })
 
 describe('the live terminal page', () => {
-  const globals = ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'IS_REACT_ACT_ENVIRONMENT'] as const
-  const saved = new Map<string, unknown>()
+  const saved = new Map<string, PropertyDescriptor | undefined>()
   let dom: JSDOM
+  let container: HTMLElement
+  let root: Root
   beforeAll(() => {
-    dom = new JSDOM('<!doctype html><div id="root"></div>')
-    for (const key of globals) saved.set(key, (globalThis as Record<string, unknown>)[key])
-    Object.assign(globalThis, {
+    dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true })
+    const globals = {
       window: dom.window,
       document: dom.window.document,
       navigator: dom.window.navigator,
       HTMLElement: dom.window.HTMLElement,
+      Element: dom.window.Element,
+      Event: dom.window.Event,
       Node: dom.window.Node,
+      MutationObserver: dom.window.MutationObserver,
+      getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+      requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
+      cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
       IS_REACT_ACT_ENVIRONMENT: true
-    })
-  })
-  afterAll(() => {
-    for (const [key, value] of saved) {
-      if (value === undefined) delete (globalThis as Record<string, unknown>)[key]
-      else (globalThis as Record<string, unknown>)[key] = value
+    }
+    for (const [key, value] of Object.entries(globals)) {
+      saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key))
+      Object.defineProperty(globalThis, key, { configurable: true, writable: true, value })
     }
   })
+  afterAll(() => {
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+      else Reflect.deleteProperty(globalThis, key)
+    }
+    dom.window.close()
+  })
+  beforeEach(() => {
+    container = document.getElementById('root') as HTMLElement
+    root = createRoot(container)
+  })
+  afterEach(() => {
+    act(() => root.unmount())
+  })
+
+  function renderLines(lines: TerminalLineView[]) {
+    return act(async () =>
+      root.render(
+        createElement(TerminalView, { repository: 'acme/widgets', task: 7, reading: 'open', leftOut: 0, lines })
+      )
+    )
+  }
+
+  async function choose(name: string, scope: ParentNode = container) {
+    const button = [...scope.querySelectorAll('button')].find((el) => el.textContent?.trim() === name)
+    if (!button) throw new Error(`No button named "${name}"`)
+    await act(async () => button.click())
+    return button
+  }
 
   it('a later endpoint page appends below the lines already shown, read from the cursor it was given', async () => {
     const asked: number[] = []
@@ -119,8 +169,6 @@ describe('the live terminal page', () => {
       asked.push(after)
       return answers.shift() ?? page([], { next: after })
     }
-    const container = document.getElementById('root') as HTMLElement
-    const root = createRoot(container)
     await act(async () =>
       root.render(createElement(TaskTerminal, { repository: 'acme/widgets', task: 7, read, pollMs: 5 }))
     )
@@ -132,17 +180,183 @@ describe('the live terminal page', () => {
     expect(cell(rows[3] as Element, 'words')).toBe('Finished reading src/file-4.ts in 1.0s')
     // The first page said more were held: the next was asked at once, then every poll from the newest line held.
     expect(asked.slice(0, 4)).toEqual([0, 2, 3, 3])
-    await act(async () => root.unmount())
   })
 
   it('an unknown task is said to be not found, never shown as an empty terminal', async () => {
-    const container = document.getElementById('root') as HTMLElement
-    const root = createRoot(container)
     const read: TerminalFetch = async () => 'not-found'
     await act(async () =>
       root.render(createElement(TaskTerminal, { repository: 'acme/widgets', task: 9, read, pollMs: 1_000 }))
     )
     expect(container.querySelector('[data-terminal-reading="not-found"]')).not.toBeNull()
-    await act(async () => root.unmount())
+  })
+
+  it('combines seat, round, failures and file or command filters and restores every line when cleared', async () => {
+    await renderLines([
+      line(1),
+      line(2, { seat: 'Code review', round: 2 }),
+      line(3, { seat: 'Security', round: 2, mark: 'failed', words: 'Failed running bun test' }),
+      line(4, { seat: 'Loop', round: null, mark: 'failed', words: 'A check failed' }),
+      line(5, { seat: 'Agent' })
+    ])
+    const shown = () => linesOf(container).map((row) => Number(row.getAttribute('data-terminal-line')))
+    const input = container.querySelector<HTMLInputElement>('input[type="search"]')
+    if (!input) throw new Error('No terminal search input')
+    expect(input.getAttribute('data-slot')).toBe('input')
+    const find = (value: string) =>
+      act(async () => {
+        input.value = value
+        input.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+      })
+    for (const [seat, n] of [
+      ['Developer', 1],
+      ['Code review', 2],
+      ['Security', 3],
+      ['Loop', 4]
+    ] as const) {
+      await choose(seat)
+      expect(shown()).toEqual([n])
+      await choose(seat)
+    }
+    await choose('Code review')
+    await choose('Security')
+    expect(shown()).toEqual([2, 3])
+    await choose('R1')
+    expect(shown()).toEqual([])
+    await choose('R2')
+    expect(shown()).toEqual([2, 3])
+    await choose('Failures only (2)')
+    expect(shown()).toEqual([3])
+    await find('  BUN TEST  ')
+    expect(shown()).toEqual([3])
+    await find('file-2.ts')
+    expect(shown()).toEqual([])
+    await choose('Failures only (2)')
+    expect(shown()).toEqual([2])
+    await choose('All')
+    await choose('Code review')
+    await choose('Security')
+    await find('')
+    expect(shown()).toEqual([1, 2, 3, 4, 5])
+  })
+
+  it('counts arrivals after scrolling up and resumes following with back to live', async () => {
+    await renderLines([line(1), line(2)])
+    const viewport = container.querySelector<HTMLElement>('[data-terminal-lines]')
+    if (!viewport) throw new Error('No terminal viewport')
+    Object.defineProperties(viewport, {
+      scrollHeight: { get: () => linesOf(viewport).length * 100 },
+      clientHeight: { value: 100 }
+    })
+    await renderLines([line(1), line(2), line(3)])
+    expect(viewport.scrollTop).toBe(300)
+    await act(async () => {
+      viewport.scrollTop = 30
+      viewport.dispatchEvent(new dom.window.Event('scroll'))
+    })
+    expect(container.textContent).toContain('Not following · you scrolled up')
+    expect(container.textContent).toContain('0 new lines · back to live')
+    await renderLines([line(1), line(2), line(3), line(4), line(5)])
+    expect(viewport.scrollTop).toBe(30)
+    expect(linesOf(viewport)).toHaveLength(5)
+    await choose('2 new lines · back to live')
+    expect(viewport.scrollTop).toBe(500)
+    expect(container.textContent).not.toContain('Not following')
+    await renderLines([line(1), line(2), line(3), line(4), line(5), line(6)])
+    expect(viewport.scrollTop).toBe(600)
+  })
+
+  it('opens the selected line’s record with the metadata it carries', async () => {
+    await renderLines([line(1, { recordName: 'vinaya.step', mark: 'failed', seat: 'Security', round: 2, position: 0 })])
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-terminal-line="1"]')?.click())
+    const dialog = document.querySelector('[role="dialog"]')
+    expect(dialog?.querySelector('h2')?.textContent).toBe('Terminal record')
+    expect([...document.querySelectorAll('[role="dialog"] tbody tr > *')].map((el) => el.textContent)).toEqual([
+      'Record name',
+      'vinaya.step',
+      'Seat',
+      'Security',
+      'Round',
+      'R2',
+      'Outcome',
+      'failed',
+      'Took',
+      'unknown',
+      'Position',
+      '0'
+    ])
+  })
+
+  it('keeps every served line on the task route and the newest 200 in the drawer’s fourth tab', async () => {
+    const asked: string[] = []
+    const lines = Array.from({ length: 205 }, (_, i) => line(i + 1, { recordName: 'vinaya.step', position: i }))
+    const mockFetch = Object.assign(
+      async (input: Parameters<typeof fetch>[0]) => {
+        const address = String(input)
+        asked.push(address)
+        const firstPage = address.endsWith('after=0')
+        return Response.json(firstPage ? page(lines.slice(0, 100), { more: true }) : page(lines.slice(100)))
+      },
+      { preconnect: fetch.preconnect }
+    )
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(mockFetch)
+    try {
+      const repository = 'acme/widgets'
+      const task: TaskView = {
+        task: 7,
+        title: 'A task',
+        state: 'running',
+        amber: false,
+        reason: null,
+        decision: null,
+        pr: null,
+        prState: null,
+        prStateSince: null,
+        nowLine: 'Working',
+        lastSign: T0,
+        whoActs: 'developer',
+        command: null,
+        model: null,
+        machine: null,
+        reviewerRoles: [],
+        attentionSince: null,
+        story: [],
+        rounds: [],
+        tokens: {}
+      }
+      const route = await TaskTerminalPage({ params: Promise.resolve({ owner: 'acme', repo: 'widgets', task: '7' }) })
+      await act(async () => root.render(route))
+      expect(linesOf(container)).toHaveLength(205)
+      expect(container.textContent).toContain(
+        'Same words as vinaya task status --follow shows in a checkout of acme/widgets.'
+      )
+      expect(container.textContent).not.toContain('all on the task page')
+      await act(async () =>
+        root.render(createElement(TaskDrawer, { repository, task, now: T0, open: true, onClose: () => {} }))
+      )
+      expect([...document.querySelectorAll('[role="tab"]')].map((el) => el.textContent)).toEqual([
+        'Story',
+        'Rounds',
+        'Usage',
+        'Terminal'
+      ])
+      expect(asked).toHaveLength(2)
+      const tab = await choose('Terminal', document)
+      expect(tab.getAttribute('aria-selected')).toBe('true')
+      const drawer = document.getElementById(tab.getAttribute('aria-controls') ?? '')
+      if (!drawer) throw new Error('No active drawer tab')
+      const rows = linesOf(drawer)
+      expect(rows).toHaveLength(200)
+      expect(rows[0]?.getAttribute('data-terminal-line')).toBe('6')
+      expect(rows.at(-1)?.getAttribute('data-terminal-line')).toBe('205')
+      expect(drawer.textContent).toContain('last 200 lines · all on the task page')
+      expect(drawer.textContent).not.toContain('Same words as')
+      expect(asked).toEqual(
+        [0, 100, 0, 100].map((after) => `/api/mission-control/terminal?owner=acme&repo=widgets&task=7&after=${after}`)
+      )
+      await act(async () => drawer.querySelector<HTMLButtonElement>('[data-terminal-line="205"]')?.click())
+      expect(document.querySelector('[data-slot="dialog-content"]')?.textContent).toContain('vinaya.step')
+    } finally {
+      fetchSpy.mockRestore()
+    }
   })
 })
