@@ -151,8 +151,8 @@ describe('seat glyphs', () => {
         ])
       ])
     )
-    const marks = [...out.matchAll(/data-mark="(\w+)"/g)].map((m) => m[1])
-    expect(marks).toEqual(['developer', 'review', 'security', 'dot'])
+    const marks = [...out.matchAll(/data-mark="([\w-]+)"/g)].map((m) => m[1])
+    expect(marks).toEqual(['developer', 'reviewer', 'security-reviewer', 'dot'])
     expect(out).toContain('>accessibility</span>')
   })
 
@@ -172,10 +172,10 @@ describe('seat glyphs', () => {
         ])
       ])
     )
-    const glyphs = out.match(/<span[^>]*data-glyph=""[\s\S]*?<\/svg>/g) ?? []
+    const glyphs = out.match(/<svg[^>]*data-ring=""[\s\S]*?<\/svg>/g) ?? []
     expect(glyphs).toHaveLength(6)
-    const shapes = glyphs.map((g) => g.match(/<polygon[^>]*>/)?.[0].replace(/class="[^"]*"/, '') ?? '')
-    const withBadge = glyphs.map((g) => g.includes('<circle') || g.includes('M5 19 19 5'))
+    const shapes = glyphs.map((g) => g.match(/<circle[^>]*>/)?.[0].replace(/class="[^"]*"/, '') ?? '')
+    const withBadge = glyphs.map((g) => g.split('<circle').length > 2 || g.includes('M5 19 19 5'))
     // every state has its own outline thickness, dash and extra marks: no two look alike once colour is removed
     const signature = glyphs.map((g, i) => `${shapes[i]}|${withBadge[i]}|${g.includes('fill-transparent')}`)
     expect(new Set(signature).size).toBe(6)
