@@ -11,6 +11,7 @@ import {
 import { emptyRecordMemory } from '@harness/workflow/tools/record-lines.ts'
 import {
   parseServerMessage,
+  parseTerminalPage,
   PULL_REQUEST_STATE_NAMES,
   REVIEWER_ROLES_MAX,
   SEAT_STATE_NAMES,
@@ -19,6 +20,7 @@ import {
   STORY_ID_PATTERN,
   STORY_PER_TASK_MAX,
   TASK_STATE_NAMES,
+  TERMINAL_PAGE_MAX,
   TEXT_MAX
 } from '../lib/mission-control-protocol.ts'
 import type { RepositorySnapshot } from './picture-service.ts'
@@ -237,6 +239,26 @@ describe('projection', () => {
     expect(line?.words.length).toBe(TEXT_MAX)
     expect(line?.words.startsWith('Reading src/aaa')).toBe(true)
     expect(JSON.stringify(line)).not.toContain(SENTINELS.path)
+  })
+
+  test('terminal pages interleave stage steps and records across cursors and preserve an empty record name', () => {
+    const task = internalTask()
+    const end = TERMINAL_PAGE_MAX + 1
+    task.terminalStageRanges = [
+      { first: 2, last: end, stage: { stage: 'review', round: 1, at: 1_000, position: 31, reported: end - 1 } }
+    ]
+    task.terminal.push({ ...task.terminal[0]!, n: end + 1, position: 32, recordName: '' })
+    const first = terminalPage(task, 0, SENTINELS.path)
+    expect(first.lines).toHaveLength(TERMINAL_PAGE_MAX)
+    expect(first.lines[1]).toMatchObject({ n: 2, position: 31, words: 'Still in review (round 1) after 5m' })
+    expect(first).toMatchObject({ next: TERMINAL_PAGE_MAX, more: true, leftOut: 0 })
+    const last = terminalPage(task, first.next, SENTINELS.path)
+    expect(last.lines.map(({ n, recordName }) => ({ n, recordName }))).toEqual([
+      { n: end, recordName: 'vinaya.run.stage_changed' },
+      { n: end + 1, recordName: '' }
+    ])
+    expect(last).toMatchObject({ next: end + 1, more: false })
+    expect(parseTerminalPage(JSON.stringify(last))).toEqual(last)
   })
 
   test('a task keeps the fields the board and detail need', () => {

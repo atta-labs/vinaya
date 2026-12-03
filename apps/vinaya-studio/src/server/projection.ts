@@ -1,13 +1,15 @@
 import { createHash } from 'node:crypto'
 import { classifyDocumentationSource } from '@harness/kernel/issue-documentation.ts'
 import { terminalText } from '../../../../harness/processes/vinaya-strict/tools/record-lines.ts'
-import type {
-  FeedLine,
-  FindingCounts,
-  RoleTokens,
-  RoundPicture,
-  TaskPicture,
-  TerminalEntry
+import {
+  type FeedLine,
+  type FindingCounts,
+  type RoleTokens,
+  type RoundPicture,
+  type TaskPicture,
+  terminalEnd,
+  terminalEntriesAfter,
+  type TerminalEntry
 } from '../../../../harness/processes/vinaya-strict/tools/mission-control/picture.ts'
 import type {
   CoverageView,
@@ -192,13 +194,17 @@ function terminalLine(line: TerminalEntry, root: string): TerminalLineView {
  * line is built field by field, its texts cut at `TEXT_MAX`, and the repository's own folder never appears in them.
  */
 export function terminalPage(task: TaskPicture, after: number, root: string): TerminalPageView {
-  const pending = task.terminal.filter((line) => line.n > after)
-  const lines = pending.slice(0, TERMINAL_PAGE_MAX).map((line) => terminalLine(line, root))
+  const lines: TerminalLineView[] = []
+  for (const line of terminalEntriesAfter(task, after)) {
+    lines.push(terminalLine(line, root))
+    if (lines.length === TERMINAL_PAGE_MAX) break
+  }
+  const next = lines.at(-1)?.n ?? Math.max(after, task.terminalLeftOut)
   return {
     lines,
     // A cursor inside the dropped stretch moves past it, so the same left-out lines are declared once.
-    next: lines.at(-1)?.n ?? Math.max(after, task.terminalLeftOut),
-    more: pending.length > lines.length,
+    next,
+    more: next < terminalEnd(task),
     leftOut: Math.max(0, task.terminalLeftOut - after)
   }
 }

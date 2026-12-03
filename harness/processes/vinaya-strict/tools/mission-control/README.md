@@ -46,7 +46,7 @@ A pause is an event and death is silence, so a paused loop is never presumed dea
 
 The driver records a heartbeat at most every five minutes, and an open run's writer records a sign of life itself after two minutes with nothing written. Every record of a run, the sign of life included, moves its task's last sign; only a tick moves silence, so a record's arrival alone never turns a task amber or dead. At a tick, a running task silent for five minutes or more shows its amber warning. Silent for ten minutes or more, twice the heartbeat interval, with no exit recorded, it is presumed dead. Before the first tick there is no silence.
 
-When a tick observes amber or presumed dead, the feed gets a warning at that state's threshold. Its identity comes from the task and the threshold time. While a stage stays open, the tick adds a terminal line for each elapsed five-minute step using the shell follower's words. Its identity comes from the opening record and the step. A late tick fills in the elapsed steps within the terminal bound.
+When a tick observes amber or presumed dead, the feed gets a warning at that state's threshold. Its identity comes from the task and the threshold time. While a stage stays open, the tick adds a terminal line for each elapsed five-minute step using the shell follower's words. Its identity comes from the opening record and the step. A stage change or ending fills in steps through the record's time before the next stage starts. The reading keeps consecutive steps as a cursor range, and a terminal page expands only the lines it serves.
 
 ## What the picture holds for each task
 

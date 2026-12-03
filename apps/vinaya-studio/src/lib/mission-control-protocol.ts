@@ -474,7 +474,7 @@ function isTerminalLine(v: unknown): v is TerminalLineView {
     isInt(v.n) &&
     v.n > 0 &&
     ((v.recordName === undefined && v.position === undefined) ||
-      (isBoundedText(v.recordName) && v.recordName.length > 0 && isUnsignedSafeInteger(v.position))) &&
+      (isBoundedText(v.recordName) && isUnsignedSafeInteger(v.position))) &&
     typeof v.at === 'number' &&
     Number.isFinite(v.at) &&
     typeof v.mark === 'string' &&

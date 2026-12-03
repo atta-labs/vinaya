@@ -24,14 +24,7 @@ import {
   type SeatNames
 } from '@attalabs/vinaya-log-sdk'
 import { reasonWaitsOn } from '@harness/kernel/log/client/narration'
-import {
-  emptyRecordMemory,
-  isStage,
-  rememberAgent,
-  STILL_IN_STAGE_EVERY_MINUTES,
-  stillInStageWords,
-  translateRecord
-} from '../record-lines'
+import { emptyRecordMemory, isStage, rememberAgent, translateRecord } from '../record-lines'
 import {
   AMBER_AFTER_MS,
   CHANGE_LEAVES_AFTER_MS,
@@ -48,11 +41,12 @@ import {
   type RoleTokens,
   type RoundPicture,
   type SeatState,
+  STAGE_STEP_MS,
   TASK_STATES,
   type TaskPicture,
   type TaskState,
   TERMINAL_CAP,
-  type TerminalEntry
+  terminalEnd
 } from './picture'
 
 type Fields = Record<string, unknown>
@@ -339,43 +333,44 @@ function withPr(task: TaskPicture, pr: unknown): TaskPicture {
   return n !== null && n > 0 && n !== task.pr ? { ...task, pr: n, prUrl: null } : task
 }
 
-const STAGE_STEP_MS = STILL_IN_STAGE_EVERY_MINUTES * 60_000
-
-function appendTerminal(task: TaskPicture, lines: Omit<TerminalEntry, 'n'>[], skipped = 0): TaskPicture {
-  const last = task.terminal.at(-1)?.n ?? task.terminalLeftOut
-  const dropped = Math.max(0, task.terminal.length + lines.length - TERMINAL_CAP)
+function trimTerminal(task: TaskPicture, last: number): TaskPicture {
+  const leftOut = Math.max(0, last - TERMINAL_CAP)
+  if (leftOut <= task.terminalLeftOut) return task
   return {
     ...task,
-    terminal: [
-      ...task.terminal.slice(dropped),
-      ...lines.map((line, index) => ({ ...line, n: last + skipped + index + 1 }))
-    ],
-    terminalLeftOut: task.terminalLeftOut + dropped + skipped
+    terminal:
+      (task.terminal[0]?.n ?? Number.POSITIVE_INFINITY) <= leftOut
+        ? task.terminal.filter((line) => line.n > leftOut)
+        : task.terminal,
+    terminalStageRanges:
+      (task.terminalStageRanges?.[0]?.last ?? Number.POSITIVE_INFINITY) <= leftOut
+        ? task.terminalStageRanges?.filter((range) => range.last > leftOut)
+        : task.terminalStageRanges,
+    terminalLeftOut: leftOut
   }
 }
 
-function tickStage(task: TaskPicture, now: number): TaskPicture {
+/** Reserve the elapsed lines as one range, including when the clock missed the end of a stage. */
+function addStageSteps(task: TaskPicture, now: number): TaskPicture {
   const stage = task.terminalStage
   if (stage === null) return task
   const steps = Math.floor((now - stage.at) / STAGE_STEP_MS)
-  if (steps <= stage.reported) return task
-  const count = Math.min(steps - stage.reported, TERMINAL_CAP)
-  const skipped = steps - stage.reported - count
-  const lines = Array.from({ length: count }, (_, index): Omit<TerminalEntry, 'n'> => {
-    const step = stage.reported + skipped + index + 1
-    return {
-      id: `still-in:${task.task}:${stage.position}:${stage.at}:${step}`,
-      recordName: E.stageChanged,
-      position: stage.position,
-      at: stage.at + step * STAGE_STEP_MS,
-      mark: 'waiting',
-      seat: 'Loop',
-      round: stage.round,
-      words: stillInStageWords(stage.stage, stage.round, step * STILL_IN_STAGE_EVERY_MINUTES),
-      detail: null
-    }
-  })
-  return appendTerminal({ ...task, terminalStage: { ...stage, reported: steps } }, lines, skipped)
+  const end = terminalEnd(task)
+  const last = end + steps - stage.reported
+  if (steps <= stage.reported || !Number.isSafeInteger(last)) return task
+  const terminalStage = { ...stage, reported: steps }
+  const ranges = task.terminalStageRanges ?? []
+  const previous = ranges.at(-1)
+  const extend = previous?.last === end && previous.stage.position === stage.position
+  const first = extend ? previous.first : end + 1
+  return trimTerminal(
+    {
+      ...task,
+      terminalStage,
+      terminalStageRanges: [...(extend ? ranges.slice(0, -1) : ranges), { stage: terminalStage, first, last }]
+    },
+    last
+  )
 }
 
 function addSilence(task: TaskPicture): TaskPicture {
@@ -414,12 +409,12 @@ export function tick(picture: Picture, now: number): { picture: Picture; changed
       removed.push(task.task)
       continue
     }
-    const next = tickStage(addSilence(settle(task, now)), now)
+    const next = addStageSteps(addSilence(settle(task, now)), now)
     if (
       next.state !== task.state ||
       next.amber !== task.amber ||
       next.feed !== task.feed ||
-      next.terminal !== task.terminal
+      next.terminalStageRanges !== task.terminalStageRanges
     ) {
       changed.push(task.task)
     }
@@ -1024,17 +1019,21 @@ function addTerminal(task: TaskPicture, { record, position, receivedAt }: Record
   const { memory, translation } = translateRecord(known, record)
   const follow = translation?.line
   const line = translation?.terminal
-  let terminalStage = task.terminalStage
-  if (follow?.kind === 'reset' || record.name === E.exited || task.signals.change !== null) {
-    terminalStage = null
-  } else if (follow?.kind === 'primary' && line?.round != null && line.round > 0 && isStage(follow.meta.stage)) {
-    const at = line.at || receivedAt
-    terminalStage =
-      Number.isFinite(at) && at > 0 ? { stage: follow.meta.stage, round: line.round, at, position, reported: 0 } : null
+  const stage = follow?.kind === 'primary' && isStage(follow.meta.stage) ? follow.meta.stage : null
+  const round = line?.round ?? null
+  const startsStage = stage !== null && round !== null && round > 0
+  const endsStage =
+    follow?.kind === 'reset' || (follow?.kind === 'primary' && follow.endsStage) || task.signals.change !== null
+  let next = { ...task, terminalMemory: memory }
+  if (startsStage || endsStage) {
+    const at = nanosToMs(record.time) ?? receivedAt
+    next = addStageSteps(next, at)
+    next.terminalStage =
+      startsStage && !endsStage && Number.isFinite(at) && at > 0 ? { stage, round, at, position, reported: 0 } : null
   }
-  const next = { ...task, terminalMemory: memory, terminalStage }
   if (line == null) return next
-  return appendTerminal(next, [{ ...line, recordName: record.name, position }])
+  const n = terminalEnd(next) + 1
+  return trimTerminal({ ...next, terminal: [...next.terminal, { ...line, recordName: record.name, position, n }] }, n)
 }
 
 /** The records that follow a run's end and say nothing about the board: a revert and an incident. */

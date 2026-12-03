@@ -407,6 +407,7 @@ describe('the board fields of a task frame are validated, whole, with their boun
     const parse = (over: Record<string, unknown> = {}) =>
       parseTerminalPage(JSON.stringify({ lines: [{ ...line, ...over }], next: 1, more: false, leftOut: 0 }))
     expect(parse()?.lines).toEqual([line])
+    expect(parse({ recordName: '' })?.lines[0]?.recordName).toBe('')
     expect(parse({ recordName: 'x'.repeat(TEXT_MAX + 1) })).toBeNull()
     expect(parse({ recordName: null })).toBeNull()
     expect(parse({ position: -1 })).toBeNull()

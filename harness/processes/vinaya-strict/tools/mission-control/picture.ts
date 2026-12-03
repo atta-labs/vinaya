@@ -8,9 +8,15 @@
  * The eight states and the rules that pick one are in `./README.md`.
  */
 
-import type { OtelRecord } from '@attalabs/vinaya-log-sdk'
+import { EVENT_NAMES as E, type OtelRecord } from '@attalabs/vinaya-log-sdk'
 import type { NarrationKind } from '@harness/kernel/log/client/narration'
-import type { RecordMemory, Stage, TerminalLine } from '../record-lines'
+import {
+  type RecordMemory,
+  type Stage,
+  STILL_IN_STAGE_EVERY_MINUTES,
+  stillInStageWords,
+  type TerminalLine
+} from '../record-lines'
 
 /** The eight states, in the order a screen lists them: the first needs a person most. */
 export const TASK_STATES = [
@@ -261,11 +267,13 @@ export type TaskPicture = {
   /** The newest gate read of each round, kept so a round's end line states its confidence as the terminal does. */
   gateReads: Record<string, Record<string, unknown>>
   /**
-   * The task's terminal lines, oldest first: every record the shell follower prints, through the same translation
+   * The task's record-backed terminal lines, oldest first: every record the shell follower prints, through the same translation
    * (`../record-lines.ts`), steps with their file or command included. Kept apart from the story and never on the live
    * picture the board receives; only the terminal endpoint serves them.
    */
   terminal: TerminalEntry[]
+  /** Consecutive clock lines share one range. They are expanded only when a terminal page reads them. */
+  terminalStageRanges?: TerminalStageRange[]
   /** Terminal lines dropped from the front to keep the bound: the first kept line is number `terminalLeftOut + 1`. */
   terminalLeftOut: number
   /** What the terminal translation remembers of the task's earlier records. */
@@ -283,6 +291,56 @@ export type TerminalStage = {
   at: number
   position: number
   reported: number
+}
+
+export type TerminalStageRange = {
+  stage: TerminalStage
+  first: number
+  last: number
+}
+
+export const STAGE_STEP_MS = STILL_IN_STAGE_EVERY_MINUTES * 60_000
+
+/** The shared cursor of the most recently added terminal line. */
+export function terminalEnd(task: TaskPicture): number {
+  return Math.max(task.terminal.at(-1)?.n ?? 0, task.terminalStageRanges?.at(-1)?.last ?? 0, task.terminalLeftOut)
+}
+
+/** Yields record and clock lines in cursor order, starting after both the requested cursor and the retention cutoff. */
+export function* terminalEntriesAfter(task: TaskPicture, after: number): IterableIterator<TerminalEntry> {
+  let cursor = Math.max(after, task.terminalLeftOut)
+  const ranges = task.terminalStageRanges ?? []
+  let i = task.terminal.findIndex((line) => line.n > cursor)
+  let j = ranges.findIndex((range) => range.last > cursor)
+  while (i >= 0 || j >= 0) {
+    const record = task.terminal[i]
+    const range = ranges[j]
+    if (record && (!range || record.n < range.first)) {
+      yield record
+      cursor = record.n
+      i = i + 1 < task.terminal.length ? i + 1 : -1
+      continue
+    }
+    if (!range) break
+    const stage = range.stage
+    for (let n = Math.max(cursor + 1, range.first); n <= range.last; n += 1) {
+      const step = stage.reported - (range.last - n)
+      yield {
+        id: `still-in:${task.task}:${stage.position}:${stage.at}:${step}`,
+        n,
+        recordName: E.stageChanged,
+        position: stage.position,
+        at: stage.at + step * STAGE_STEP_MS,
+        mark: 'waiting',
+        seat: 'Loop',
+        round: stage.round,
+        words: stillInStageWords(stage.stage, stage.round, step * STILL_IN_STAGE_EVERY_MINUTES),
+        detail: null
+      }
+    }
+    cursor = range.last
+    j = j + 1 < ranges.length ? j + 1 : -1
+  }
 }
 
 export type Picture = {

@@ -22,7 +22,8 @@ import {
   type SeatPicture,
   TASK_STATES,
   type TaskPicture,
-  TERMINAL_CAP
+  TERMINAL_CAP,
+  terminalEntriesAfter
 } from './picture'
 import { createRecordFollow } from '../follow-records'
 import type { TerminalLine } from '../record-lines'
@@ -856,11 +857,11 @@ describe('the terminal lines — one translation with the shell follower', () =>
     const late = tick(initial, at + 12 * MIN)
     const early = tick(initial, at + 5 * MIN)
     const regular = tick(early.picture, at + 10 * MIN)
-    const lines = only(late.picture).terminal.slice(-2)
-    expect(lines).toEqual(only(regular.picture).terminal.slice(-2))
-    expect(lines).toEqual(
-      only(tick(reduceAllRecords(emptyPicture(), events), at + 12 * MIN).picture).terminal.slice(-2)
-    )
+    const lines = [...terminalEntriesAfter(only(late.picture), banner.n)]
+    expect(lines).toEqual([...terminalEntriesAfter(only(regular.picture), banner.n)])
+    expect(lines).toEqual([
+      ...terminalEntriesAfter(only(tick(reduceAllRecords(emptyPicture(), events), at + 12 * MIN).picture), banner.n)
+    ])
     expect(lines.map((line) => line.words)).toEqual([
       'Still in local checks (round 2) after 5m',
       'Still in local checks (round 2) after 10m'
@@ -873,9 +874,67 @@ describe('the terminal lines — one translation with the shell follower', () =>
     expect(tick(late.picture, at + 13 * MIN).changed).toEqual([])
 
     const overflow = only(tick(late.picture, at + (TERMINAL_CAP + 3) * 5 * MIN).picture)
-    expect(overflow.terminal).toHaveLength(TERMINAL_CAP)
+    const kept = [...terminalEntriesAfter(overflow, 0)]
+    expect(overflow.terminalStageRanges).toHaveLength(1)
+    expect(kept).toHaveLength(TERMINAL_CAP)
     expect(overflow.terminalLeftOut).toBe(only(initial).terminal.length + 3)
-    expect(overflow.terminal[0]?.n).toBe(overflow.terminalLeftOut + 1)
+    expect(kept[0]?.n).toBe(overflow.terminalLeftOut + 1)
+  })
+
+  it('preserves stage steps before a stage change and an exit, including across a delayed tick', async () => {
+    const { runId, log } = startRun(2504, { governed: true })
+    log.run.stageChanged({ to: 'develop', round: 1 })
+    log.run.stageChanged({ to: 'review', round: 1 })
+    log.run.exited({ kind: 'finished' })
+    const events = (await recordsOf(runId)).map((event) => {
+      const receivedAt = T0 + (event.position - 1) * 12 * MIN
+      return { ...event, receivedAt, record: { ...event.record, time: String(BigInt(receivedAt) * 1_000_000n) } }
+    })
+    const initial = reduceAllRecords(emptyPicture(), events.slice(0, 2))
+    const early = tick(tick(initial, T0 + 17 * MIN).picture, T0 + 22 * MIN)
+    const replaced = reduceAllRecords(early.picture, events.slice(2, 3))
+    const regular = reduceAllRecords(tick(replaced, T0 + 34 * MIN).picture, events.slice(3))
+    const delayed = tick(reduceAllRecords(initial, events.slice(2)), T0 + 60 * MIN)
+    const lines = [...terminalEntriesAfter(only(delayed.picture), 0)]
+    expect(lines).toEqual([...terminalEntriesAfter(only(regular), 0)])
+    expect(lines.filter((line) => line.id !== undefined).map((line) => line.words)).toEqual([
+      'Still in develop (round 1) after 5m',
+      'Still in develop (round 1) after 10m',
+      'Still in review (round 1) after 5m',
+      'Still in review (round 1) after 10m'
+    ])
+  })
+
+  it('keeps the governed stage open after a reported exit', async () => {
+    const { runId, log } = startRun(2505, { governed: true })
+    log.run.stageChanged({ to: 'review', round: 1 })
+    log.run.exited({ kind: 'error' })
+    const events = await recordsOf(runId)
+    const reported = events.map((event) =>
+      event.record.name === E.exited
+        ? {
+            ...event,
+            record: { ...event.record, attributes: { ...event.record.attributes, [A.provenance]: 'reported' } }
+          }
+        : event
+    )
+    const initial = reduceAllRecords(emptyPicture(), reported)
+    const stage = only(initial).terminalStage!
+    const next = tick(initial, stage.at + 5 * MIN)
+    expect([...terminalEntriesAfter(only(next.picture), 0)].at(-1)?.words).toBe('Still in review (round 1) after 5m')
+  })
+
+  it('reserves a long catch-up in one range per open task', async () => {
+    const { runId, log } = startRun(2506, { governed: true })
+    log.run.stageChanged({ to: 'review', round: 1 })
+    const task = only(await readRun(runId))
+    const tasks = Array.from({ length: 1_000 }, (_, index) => ({ ...task, task: index + 1 }))
+    const next = tick({ ...emptyPicture(), tasks }, task.terminalStage!.at + TERMINAL_CAP * 10 * MIN)
+    expect(next.changed).toHaveLength(tasks.length)
+    for (const caughtUp of next.picture.tasks) {
+      expect(caughtUp.terminal).toHaveLength(0)
+      expect(caughtUp.terminalStageRanges).toHaveLength(1)
+    }
   })
 
   it('the story carries no step target: a step reaches only the terminal lines', async () => {
