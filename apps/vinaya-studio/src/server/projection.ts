@@ -23,6 +23,7 @@ import type {
 import {
   REVIEWER_ROLES_MAX,
   ROLES_PER_ROUND_MAX,
+  ROUND_LIMIT_MAX,
   SEATS_PER_ROUND_MAX,
   STORY_PER_TASK_MAX,
   TASKS_PER_REPOSITORY_MAX,
@@ -124,7 +125,9 @@ export function taskView(task: TaskPicture): TaskView {
     milestone: task.milestone ?? null,
     sources: (task.sources ?? []).filter((source) => classifyDocumentationSource(source).kind !== 'unresolvable'),
     startedAt: task.startedAt ?? null,
-    roundLimit: task.roundLimit ?? null,
+    // A limit beyond the wire bound is sent as unknown, so the page never refuses a frame over it.
+    roundLimit:
+      task.roundLimit != null && task.roundLimit >= 1 && task.roundLimit <= ROUND_LIMIT_MAX ? task.roundLimit : null,
     readyAt: task.readyAt ?? null,
     waitedMs: task.waitedMs ?? 0,
     state: task.state,

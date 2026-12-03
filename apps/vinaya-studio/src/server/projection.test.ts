@@ -14,6 +14,7 @@ import {
   PULL_REQUEST_STATE_NAMES,
   REVIEWER_ROLES_MAX,
   SEAT_STATE_NAMES,
+  ROUND_LIMIT_MAX,
   SEATS_PER_ROUND_MAX,
   STORY_ID_PATTERN,
   STORY_PER_TASK_MAX,
@@ -480,6 +481,7 @@ describe('projection', () => {
     })
     expect(view.story.map((e) => e.lengthMs)).toEqual([800, null])
 
+    expect(taskView(internalTask({ roundLimit: ROUND_LIMIT_MAX + 1 })).roundLimit).toBeNull()
     const unknown = taskView(internalTask())
     expect(unknown).toMatchObject({ startedAt: null, roundLimit: null, readyAt: null, waitedMs: 0 })
     expect(unknown.rounds[0]?.tokens).toEqual({})
