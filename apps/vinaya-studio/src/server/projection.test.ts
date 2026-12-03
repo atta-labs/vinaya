@@ -169,7 +169,7 @@ describe('projection', () => {
 
   test('keeps every repository-relative document path in order and excludes unsafe source locators', () => {
     const sources = Array.from({ length: 51 }, (_, index) => `docs/source-${index}.md`)
-    sources.push('./docs/Design notes.md', 'docs/What changed?.md', '.claude/rules/ui-components.md')
+    sources.push('./docs/Design notes.md', 'docs/What changed?.md', 'docs\\notes.md', '.claude/rules/ui-components.md')
     const excluded = [
       '/mnt/work/repo/docs/design.md',
       ' /opt/private/notes.md',

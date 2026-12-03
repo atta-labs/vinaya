@@ -85,7 +85,7 @@ function titleOf(task: TaskView): string {
 }
 
 function trackerHref(address: string | null): string | null {
-  if (!address) return null
+  if (!address || !/^https?:/i.test(address)) return null
   try {
     const url = new URL(address)
     return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null

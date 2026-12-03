@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ATTRIBUTE_NAMES as A, connect, createFolderSource, createReader } from '@attalabs/vinaya-log-sdk'
+import { connect, createFolderSource, createReader } from '@attalabs/vinaya-log-sdk'
 import { JSDOM } from 'jsdom'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -95,13 +95,8 @@ describe('the live list rows', () => {
   const trackerBase = 'https://tracker.example/'
   const ellipsisAddress = (length: number) => `${trackerBase}${'a'.repeat(length - trackerBase.length - 1)}…`
 
-  const trackerCases: { address: string; intact: boolean }[] = [
-    { address: ellipsisAddress(499), intact: true },
-    { address: ellipsisAddress(500), intact: true },
-    { address: `${trackerBase}${'a'.repeat(500)}/issues/1`, intact: false },
-    { address: `${trackerBase}${'a'.repeat(498 - trackerBase.length)}😀/issues/1`, intact: false }
-  ]
-  it.each(trackerCases)('uses the recorded URL integrity to decide whether to link %#', async ({ address, intact }) => {
+  it.each([499, 500])('links a recorded tracker address ending in an ellipsis at length %i', async (length) => {
+    const address = ellipsisAddress(length)
     const root = mkdtempSync(join(tmpdir(), 'studio-tracker-address-'))
     const folder = join(root, 'logs')
     const repoRoot = join(root, 'repo')
@@ -121,7 +116,6 @@ describe('the live list rows', () => {
       await log.shutdown()
       const reader = createReader(createFolderSource({ folder: join(folder, 'acme-widgets'), runId }))
       const { records } = await reader.readAll()
-      expect(records[0]?.attributes[A.workUrlIntact]).toBe(intact)
       const picture = reduceAllRecords(
         emptyPicture(),
         records.map((record, index) => ({ record, position: index + 1, receivedAt: NOW }))
@@ -129,19 +123,9 @@ describe('the live list rows', () => {
       const recorded = picture.tasks[0]
       if (!recorded) throw new Error('Expected a task from the recorded run')
       const view = taskView(recorded)
-      expect(view.trackerUrl).toBe(intact ? address : null)
+      expect(view.trackerUrl).toBe(address)
       const rendered = html(stateOf([repo('widgets', [view])]))
-      if (intact) expect(rendered).toContain(`href="${new URL(address).href}"`)
-      else expect(rendered).toContain(`data-cell="title">${title}<`)
-      const legacy = reduceAllRecords(
-        emptyPicture(),
-        records.map((record, index) => {
-          const attributes = { ...record.attributes }
-          delete attributes[A.workUrlIntact]
-          return { record: { ...record, attributes }, position: index + 1, receivedAt: NOW }
-        })
-      )
-      expect(legacy.tasks[0]?.trackerUrl).toBeNull()
+      expect(rendered).toContain(`href="${new URL(address).href}"`)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

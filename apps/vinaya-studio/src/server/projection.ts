@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { win32 } from 'node:path'
 import type {
   FeedLine,
   FindingCounts,
@@ -44,7 +45,7 @@ const CREDENTIAL_PARAMETER =
 
 /** Keep filesystem locators and credentials out of the task frame. */
 function trackerAddress(value: string | null): string | null {
-  if (value === null || value.length > TEXT_MAX || value.includes('<redacted>')) return null
+  if (value === null || value.length > TEXT_MAX || !/^https?:/i.test(value) || value.includes('<redacted>')) return null
   const address = URL.parse(value)
   if (!address || (address.protocol !== 'https:' && address.protocol !== 'http:')) return null
   if (address.username || address.password) return null
@@ -62,12 +63,11 @@ function isSourcePath(source: string): boolean {
   const path = source.trim()
   return (
     path.length > 0 &&
-    !path.startsWith('/') &&
+    !win32.isAbsolute(path) &&
     !path.startsWith('~') &&
     !/^[a-z][a-z0-9+.-]*:/i.test(path) &&
     !path.includes('://') &&
-    !path.includes('\\') &&
-    !path.split('/').includes('..')
+    !path.split(/[/\\]/).includes('..')
   )
 }
 

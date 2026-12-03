@@ -15,7 +15,6 @@
 
 import {
   ATTRIBUTE_NAMES as A,
-  CUSTOM_TEXT_MAX_LENGTH,
   EVENT_NAMES as E,
   identityOf,
   type NarratableRecord,
@@ -485,11 +484,6 @@ function freshRun(task: TaskPicture): TaskPicture {
 
 function readRunStarted(task: TaskPicture, record: OtelRecord): TaskPicture {
   const a = record.attributes
-  const trackerUrl = text(a[A.workUrl])
-  // Older writers did not say whether an ellipsis at the text limit was literal.
-  const legacyAmbiguous =
-    trackerUrl !== null && trackerUrl.length >= CUSTOM_TEXT_MAX_LENGTH - 1 && trackerUrl.endsWith('…')
-  const intact = a[A.workUrlIntact] ?? !legacyAmbiguous
   const runSeats = strings(a[A.runSeats]).filter((seat) => safeWord(seat) !== null)
   const models: Record<string, string> = {}
   for (const entry of strings(a[A.runSeatModels])) {
@@ -500,7 +494,7 @@ function readRunStarted(task: TaskPicture, record: OtelRecord): TaskPicture {
   }
   let next: TaskPicture = {
     ...task,
-    trackerUrl: intact === true ? trackerUrl : null,
+    trackerUrl: text(a[A.workUrl]),
     tracker: text(a[A.workTracker]),
     group: text(a[A.workGroup]),
     milestone: text(a[A.workMilestone]),
