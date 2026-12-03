@@ -246,14 +246,24 @@ export function resolveReadyTestsDeferral(input: {
     }
   }
   if (policy.mode !== 'ci') return { defer: false, reason: 'the default branch does not opt in' }
+  // A record that names no commit can never be matched to one later, so a deferring push without a readable head
+  // is refused rather than recorded blank.
+  if (!/^[0-9a-f]{40}$/.test(input.pushedHead))
+    return {
+      refuse: `this push defers its tests, but no 40-character pushed head could be read from git's pre-push input for ${input.branch}; a deferred-tests record must name the commit it covers`
+    }
   return { defer: true, marker, policy }
 }
 
-/** The head of the first branch ref git's pre-push stdin names for `branch`, or null. */
+/**
+ * The commit git's pre-push stdin sends to `refs/heads/<branch>`, or null. Each line reads
+ * `<local ref> <local sha> <remote ref> <remote sha>`; the line is chosen by its remote ref, because the local ref
+ * is whatever the push named (`HEAD` for `git push origin HEAD:refs/heads/<branch>`).
+ */
 export function pushedHeadOf(refs: string, branch: string): string | null {
   for (const line of refs.split('\n')) {
-    const [localRef, localSha] = line.trim().split(/\s+/)
-    if (localRef === `refs/heads/${branch}` && localSha && /^[0-9a-f]{40}$/.test(localSha)) return localSha
+    const [, localSha, remoteRef] = line.trim().split(/\s+/)
+    if (remoteRef === `refs/heads/${branch}` && localSha && /^[0-9a-f]{40}$/.test(localSha)) return localSha
   }
   return null
 }
