@@ -661,7 +661,7 @@
             "ALL_ATTRIBUTE_NAMES": ["const ALL_ATTRIBUTE_NAMES: readonly string[]"],
             "ALL_EVENT_NAMES": ["const ALL_EVENT_NAMES: readonly string[]"],
             "ALL_SPAN_NAMES": ["const ALL_SPAN_NAMES: readonly string[]"],
-            "ATTRIBUTE_NAMES": ["sha256:a7ba0403f7726b1f6851a2306858c24c0f8b48d57deb802f4013f1dabbddb8d3"],
+            "ATTRIBUTE_NAMES": ["sha256:81b928c55e5af537aaa680774cb87ce17276f0315a33afff084225ccc9cd2f29"],
             "ActionVerified": [
               "type ActionVerified = { action: string; target: string; result: 'success' | 'failure' | 'uncertain'; errorType?: string; };"
             ],
@@ -749,9 +749,9 @@
             "CustomFieldValue": ["type CustomFieldValue = string | number | boolean;"],
             "DEFAULT_KEEP_DAYS": ["const DEFAULT_KEEP_DAYS = 90"],
             "DevReviewLoopEvent": ["type DevReviewLoopEvent = z.infer<typeof DevReviewLoopEventSchema>;"],
-            "DevReviewLoopEventSchema": ["sha256:d40731c9ef47792f3b0fea83c501bc6d8e6271f70e1156eee444191e2a9520ea"],
+            "DevReviewLoopEventSchema": ["sha256:bd1ccb73988661c657ca21d23fff5e1d1c4be4ce32bb3132f4a189ad29a91908"],
             "DispatchEvent": ["type DispatchEvent = z.infer<typeof DispatchEventSchema>;"],
-            "DispatchEventSchema": ["sha256:68135bd14f895f9085d656e4349ab48dd8dc4c882a5c33252e99ef0f6a9523ec"],
+            "DispatchEventSchema": ["sha256:2cd9a6fb0f2c7744cc9d1b73c0b359af9947f7428424dd94cafe3d7461b10939"],
             "DispatchOutcome": ["type DispatchOutcome = z.infer<typeof DispatchOutcomeSchema>;"],
             "EARLIER_EVENT_PREFIX": ["const EARLIER_EVENT_PREFIX = \"vinaya.earlier.\""],
             "EARLIER_WRITER_PREFIX": ["const EARLIER_WRITER_PREFIX = \"earlier:\""],
@@ -840,7 +840,7 @@
               "type LocalCopyReport = { sent: number; setAside: Array<{ file: string; offset: number; reason: string; }>; failures: Array<{ file?: string; offset?: number; reason: string; }>; };"
             ],
             "LogEvent": ["type LogEvent = z.infer<typeof LogEventSchema>;"],
-            "LogEventSchema": ["sha256:2299953bf5afbb274f172bb50fab0c6a911a551a7a1807d03c570fd9599bc6cb"],
+            "LogEventSchema": ["sha256:0f66e379555087e9e14f1df0db93955cf8dc749d0be0490bc937e17d7cf7e01a"],
             "LogHandle": ["sha256:4b7ef22407b3aa796d1e47d836dcfc150a78e42596496572b06650c65b5a4b04"],
             "LogStore": [
               "interface LogStore { /** Idempotently append records (raw ndjson strings or event objects). Redacts at this write (sink) boundary. */ append(records: readonly (string | object)[]): AppendOutcome; /** Read one page from `cursor` (validation + provenance + unknown-version preservation + transport-boundary redaction). */ readPage(cursor: number | null, limit: number): ReadPage; /** Remove exactly the named identities. Returns how many were present and removed. */ acknowledge(identities: readonly RecordIdentity[]): number; /** How many records are currently held. */ size(): number; }"
@@ -933,7 +933,7 @@
             ],
             "ReviewFinding": ["type ReviewFinding = z.infer<typeof ReviewFindingSchema>;"],
             "ReviewVerdicts": [
-              "type ReviewVerdicts = { seats: readonly { seat: string; verdict: string; }[]; blockingCount: number; findings: readonly { id: string; severity: string; place: string; blocking: boolean; }[]; };"
+              "type ReviewVerdicts = { seats: readonly { seat: string; verdict: string; }[]; blockingCount: number; findings: readonly { id: string; severity: string; place: string; blocking: boolean; seat?: string; }[]; };"
             ],
             "ReviewerVerdict": ["type ReviewerVerdict = z.infer<typeof ReviewerVerdictSchema>;"],
             "Role": ["type Role = z.infer<typeof RoleSchema>;"],
@@ -1268,9 +1268,9 @@
             "CustomFieldType": ["type CustomFieldType = 'text' | 'number' | 'boolean' | string[];"],
             "CustomFieldValue": ["type CustomFieldValue = string | number | boolean;"],
             "DevReviewLoopEvent": ["type DevReviewLoopEvent = z.infer<typeof DevReviewLoopEventSchema>;"],
-            "DevReviewLoopEventSchema": ["sha256:d40731c9ef47792f3b0fea83c501bc6d8e6271f70e1156eee444191e2a9520ea"],
+            "DevReviewLoopEventSchema": ["sha256:bd1ccb73988661c657ca21d23fff5e1d1c4be4ce32bb3132f4a189ad29a91908"],
             "DispatchEvent": ["type DispatchEvent = z.infer<typeof DispatchEventSchema>;"],
-            "DispatchEventSchema": ["sha256:68135bd14f895f9085d656e4349ab48dd8dc4c882a5c33252e99ef0f6a9523ec"],
+            "DispatchEventSchema": ["sha256:2cd9a6fb0f2c7744cc9d1b73c0b359af9947f7428424dd94cafe3d7461b10939"],
             "DispatchOutcome": ["type DispatchOutcome = z.infer<typeof DispatchOutcomeSchema>;"],
             "EffectEvent": ["type EffectEvent = z.infer<typeof EffectEventSchema>;"],
             "EffectEventSchema": ["sha256:e99cf7c04881eba5d64c218246cd068b04b5a309f55376903355bd9ae4c787df"],
@@ -1319,7 +1319,7 @@
               "const LineageSchema: z.ZodObject<{ run: z.ZodNullable<z.ZodString>; attempt: z.ZodNullable<z.ZodNumber>; parent: z.ZodNullable<z.ZodString>; }, \"strict\", z.ZodTypeAny, { run: string | null; attempt: number | null; parent: string | null; }, { run: string | null; attempt: number | null; parent: string | null; }>"
             ],
             "LogEvent": ["type LogEvent = z.infer<typeof LogEventSchema>;"],
-            "LogEventSchema": ["sha256:2299953bf5afbb274f172bb50fab0c6a911a551a7a1807d03c570fd9599bc6cb"],
+            "LogEventSchema": ["sha256:0f66e379555087e9e14f1df0db93955cf8dc749d0be0490bc937e17d7cf7e01a"],
             "LogStore": [
               "interface LogStore { /** Idempotently append records (raw ndjson strings or event objects). Redacts at this write (sink) boundary. */ append(records: readonly (string | object)[]): AppendOutcome; /** Read one page from `cursor` (validation + provenance + unknown-version preservation + transport-boundary redaction). */ readPage(cursor: number | null, limit: number): ReadPage; /** Remove exactly the named identities. Returns how many were present and removed. */ acknowledge(identities: readonly RecordIdentity[]): number; /** How many records are currently held. */ size(): number; }"
             ],

@@ -4,7 +4,7 @@ import { emitEvent, runSpanRef, type WriterCore } from './attributes.js'
 export type ReviewVerdicts = {
   seats: readonly { seat: string; verdict: string }[]
   blockingCount: number
-  findings: readonly { id: string; severity: string; place: string; blocking: boolean }[]
+  findings: readonly { id: string; severity: string; place: string; blocking: boolean; seat?: string }[]
 }
 
 export type FindingsCompared = {
@@ -24,6 +24,7 @@ export function reviewVerdicts(core: WriterCore, detail: ReviewVerdicts): void {
       [A.blockingCount]: detail.blockingCount,
       [A.findingIds]: detail.findings.map(({ id }) => id),
       [A.findingSeverities]: detail.findings.map(({ severity }) => severity),
+      [A.findingSeats]: detail.findings.map(({ seat }) => seat ?? ''),
       [A.findingPlaces]: detail.findings.map(({ place }) => place),
       [A.findingBlocking]: detail.findings.map(({ blocking }) => blocking)
     },

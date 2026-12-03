@@ -177,6 +177,7 @@ export const ATTRIBUTE_NAMES = {
   blockingCount: 'vinaya.review.blocking_count',
   findingIds: 'vinaya.review.finding_ids',
   findingSeverities: 'vinaya.review.finding_severities',
+  findingSeats: 'vinaya.review.finding_seats',
   findingPlaces: 'vinaya.review.finding_places',
   findingBlocking: 'vinaya.review.finding_blocking',
   findingsOpen: 'vinaya.review.open',

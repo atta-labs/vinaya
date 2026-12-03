@@ -210,3 +210,28 @@ test('writer stamps follow the header process id with a run id fallback', () => 
   ])
   expect(logs.map((log) => log.traceId)).toEqual(Array(3).fill(traceIdFor(original.meta.run_id)))
 })
+
+test('a verdicts_read event with finding seats converts with finding_seats, and one without converts as before', () => {
+  const verdict = fixtures.find((event) => event.event === 'verdicts_read')!
+  const seatsOf = (findings: Record<string, unknown>[]): unknown => {
+    const { logs } = convertEarlierEvents([LogEventSchema.parse({ ...verdict, findings })])
+    const record = logs.resourceLogs[0]?.scopeLogs[0]?.logRecords.find((r) => r.eventName === E.reviewVerdicts)
+    return record?.attributes.find((attribute) => attribute.key === A.findingSeats)?.value
+  }
+  const listOfStrings = (values: string[]) => ({
+    arrayValue: { values: values.map((stringValue) => ({ stringValue })) }
+  })
+  expect(
+    seatsOf([
+      { id: 'F1', severity: 'MAJOR', seat: 'code-reviewer' },
+      { id: 'F2', severity: 'MINOR', seat: 'security' }
+    ])
+  ).toEqual(listOfStrings(['code-reviewer', 'security']))
+  expect(
+    seatsOf([
+      { id: 'F1', severity: 'MAJOR', seat: 'security' },
+      { id: 'F2', severity: 'MINOR' }
+    ])
+  ).toEqual(listOfStrings(['security', '']))
+  expect(seatsOf([{ id: 'F1', severity: 'MAJOR' }])).toBeUndefined()
+})

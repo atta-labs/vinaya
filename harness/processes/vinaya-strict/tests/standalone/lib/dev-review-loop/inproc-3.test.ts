@@ -258,6 +258,7 @@ describe('devReviewLoop — round 1 blocked, round 2 genuinely resumes', () => {
       {
         id: 'F1',
         severity: 'BLOCKER',
+        seat: 'code-reviewer',
         location: 'smoke.ts:1',
         description: 'deliberate round-1 blocker to force a real round 2',
         severity_scale: 'code-review',
