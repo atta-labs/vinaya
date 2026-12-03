@@ -1,7 +1,7 @@
 import { NextLink, Text, cn } from '@vinaya/ui'
 import { cloneElement, isValidElement, type ReactElement } from 'react'
 import type { TopBarGroupSection } from '@/ui/topbar'
-import type { IconProps } from './icons/icon-motion'
+import type { IconProps } from '@vinaya/ui'
 import { SITE_MENUS, type SiteMenu } from './site-nav'
 
 /**

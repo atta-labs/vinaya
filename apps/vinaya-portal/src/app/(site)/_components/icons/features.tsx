@@ -1,8 +1,7 @@
 'use client'
 
 import { motion } from 'motion/react'
-import { Glyph, LINE, MARK, DOT } from './glyph'
-import { iconMotion, useIconStill, type IconProps } from './icon-motion'
+import { DOT, Glyph, iconMotion, type IconProps, LINE, MARK, useIconStill } from '@vinaya/ui'
 
 /* The Log: a terminal window with LOGS in its top bar and the lines of the log; the newest line writes itself in. */
 const LOGS_WORD =

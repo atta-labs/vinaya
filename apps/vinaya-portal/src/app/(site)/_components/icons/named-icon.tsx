@@ -1,4 +1,4 @@
-import type { IconProps } from './icon-motion'
+import type { IconProps } from '@vinaya/ui'
 import { iconForName } from './registry'
 
 /** The icon beside a product, agent or subject name; nothing for a name with no drawing. */

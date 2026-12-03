@@ -2,10 +2,18 @@
 
 import { motion } from 'motion/react'
 import { useId } from 'react'
-import { cn } from '@vinaya/ui'
-import { AgentFrame, type AgentRole, AgentSign } from './agents'
-import { Glyph, LINE, MARK } from './glyph'
-import { type IconProps, SIGNATURE, useIconStill } from './icon-motion'
+import {
+  AgentFrame,
+  type AgentRole,
+  AgentSign,
+  cn,
+  Glyph,
+  type IconProps,
+  LINE,
+  MARK,
+  SIGNATURE,
+  useIconStill
+} from '@vinaya/ui'
 
 const LONG_FLOW: AgentRole[] = [
   'architect',

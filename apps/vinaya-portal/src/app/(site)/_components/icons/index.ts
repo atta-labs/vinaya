@@ -1,7 +1,24 @@
-export * from './agents'
+export {
+  AgentFrame,
+  AgentIcon,
+  type AgentRole,
+  AgentSign,
+  ArchitectIcon,
+  ArchivistIcon,
+  DeveloperIcon,
+  Glyph,
+  GlyphStrokes,
+  ICON_SIZE,
+  ImproverIcon,
+  type IconSize,
+  OperatorIcon,
+  PlannerIcon,
+  ReviewerIcon,
+  SecurityReviewerIcon,
+  TrancheArchivistIcon
+} from '@vinaya/ui'
 export * from './brain'
 export * from './features'
-export { Glyph, ICON_SIZE, type IconSize } from './glyph'
 export * from './harness'
 export * from './subjects'
 export * from './topics'

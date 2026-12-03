@@ -3,8 +3,7 @@
 import { motion } from 'motion/react'
 import { useId } from 'react'
 import { BULB, BULB_BOX } from './brain'
-import { Glyph, LINE, MARK, DOT } from './glyph'
-import { iconMotion, useIconStill, type IconProps } from './icon-motion'
+import { DOT, Glyph, iconMotion, type IconProps, LINE, MARK, useIconStill } from '@vinaya/ui'
 
 export function IntegrationIcon({ className, size, still = false }: IconProps) {
   const paused = useIconStill(still)
