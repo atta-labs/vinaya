@@ -136,6 +136,16 @@ test('completed pairs keep both times and input tokens occur once per effect', (
   expect(JSON.stringify(convertEarlierEvents(fixtures))).toBe(JSON.stringify(convertEarlierEvents(fixtures)))
 })
 
+test('a pr_opened event with a url carries it as vinaya.change.link; without one it converts as before', () => {
+  const opened = fixtures.find((e) => e.kind === 'dev_review_loop' && e.event === 'pr_opened')!
+  const url = 'https://github.com/atta-labs/vinaya/pull/42'
+  const withUrl = LogEventSchema.parse({ ...opened, url })
+  const linkOf = (event: LogEvent) =>
+    records([event]).logs[0]?.attributes.find((attribute) => attribute.key === A.changeLink)
+  expect(linkOf(withUrl)).toEqual({ key: A.changeLink, value: { stringValue: url } })
+  expect(linkOf(opened)).toBeUndefined()
+})
+
 test('an earlier pause and its resume become one vinaya.pause span', () => {
   const pause = fixtures.find((e) => e.event === 'paused')!
   const resume = fixtures.find((e) => e.event === 'resumed')!

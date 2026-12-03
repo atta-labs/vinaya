@@ -349,8 +349,21 @@ describe('rounds, review and the change through the run handle', () => {
     expect(attributeOf(merged[0], 'vinaya.actor')).toBe('octocat')
     const opened = world.events().find((e) => eventNameOf(e) === 'vinaya.change.opened')
     expect(attributeOf(opened, 'vinaya.change.id')).toBe('318')
+    expect(attributeOf(opened, 'vinaya.change.link')).toBeUndefined()
     const pushed = world.events().find((e) => eventNameOf(e) === 'vinaya.change.pushed')
     expect(attributeOf(pushed, 'vinaya.change.tests_picked')).toBe(4)
+  })
+
+  it('passes a pr_opened url on as the change link', async () => {
+    const world = createRunLifecycleWorld()
+    const recorder = world.process()
+    write(world, recorder, started)
+    const url = 'https://github.com/o/r/pull/318'
+    write(world, recorder, loop({ event: 'pr_opened', round: 2, pr: 318, head: 'ccc', url }))
+    await recorder.drain()
+    expect(world.errors).toEqual([])
+    const opened = world.events().find((e) => eventNameOf(e) === 'vinaya.change.opened')
+    expect(attributeOf(opened, 'vinaya.change.link')).toBe(url)
   })
 
   it('writes a pull request closed without merging as closed, never merged', async () => {

@@ -753,7 +753,8 @@ export const DevReviewLoopEventSchema = z.discriminatedUnion('event', [
       event: z.literal('pr_opened'),
       round: z.number().int(),
       pr: z.number().int().positive(),
-      head: z.string()
+      head: z.string(),
+      url: z.string().optional()
     })
     .strict(),
   z

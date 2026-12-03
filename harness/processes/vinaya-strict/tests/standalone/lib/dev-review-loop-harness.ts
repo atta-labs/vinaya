@@ -957,7 +957,7 @@ export function makeInProcessDeps(world: LoopWorld): Partial<LoopDeps> {
     openTaskPullRequest: (input) => {
       world.prOpens.push({ title: input.title, body: input.body })
       world.prOpened = true
-      return world.prNumber
+      return { number: world.prNumber }
     },
     // --- dev-tools (O2–O5): the driver-run server's seams, forge faked, gates
     // real inside the captured `context` ---

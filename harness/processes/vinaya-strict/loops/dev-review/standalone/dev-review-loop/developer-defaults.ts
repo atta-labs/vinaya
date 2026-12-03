@@ -319,10 +319,29 @@ export function defaultPushTaskBranchWithLease(
 }
 
 /**
+ * The pull request's web address, read from what `gh pr create` printed: its last line when that line is an
+ * `https://` pull request address, nothing otherwise. Never built from a repository and a number.
+ */
+export function pullRequestAddressFromCreateOutput(output: string): string | undefined {
+  const lines = output.trim().split('\n')
+  const last = (lines[lines.length - 1] ?? '').trim()
+  return /^https:\/\/\S+\/pull\/\d+$/.test(last) ? last : undefined
+}
+
+/** How the broker's `pr-open` ended: this call posted (with what `gh pr create` printed), or an earlier open was confirmed by reconcile. */
+export type PullRequestOpenOutcome = { kind: 'posted'; output: string } | { kind: 'confirmed' }
+
+/** The address the opener reports: the posted one, and none when the open was only confirmed (reconcile holds the number alone). */
+export function pullRequestAddressOfOutcome(outcome: PullRequestOpenOutcome): string | undefined {
+  return outcome.kind === 'posted' ? pullRequestAddressFromCreateOutput(outcome.output) : undefined
+}
+
+/**
  * O3: opens the pull request through the Broker's governed `pr-open`
  * operation, authenticated the same way as `defaultPushTaskBranch`, with
  * `body` the Developer's body file and `title` the task Issue's title.
- * Returns the opened pull request's number (read back off the branch), or
+ * Returns the opened pull request's number (read back off the branch) with
+ * the web address `gh pr create` printed when this call posted it, or
  * `null` when the open could not be confirmed.
  */
 export function defaultOpenTaskPullRequest(input: {
@@ -333,9 +352,10 @@ export function defaultOpenTaskPullRequest(input: {
   round: number
   agent: AgentVendor
   repo: { owner: string; repo: string } | null
-}): number | null {
+}): { number: number; url?: string } | null {
   const runId = developerRunIdFor(input.agent, input.repo, input.task)
   if (runId === null) return null
+  let outcome: PullRequestOpenOutcome = { kind: 'confirmed' }
   const broker = createBroker(vinayaBrokerPolicies())
   let context: InvocationContext
   try {
@@ -359,11 +379,13 @@ export function defaultOpenTaskPullRequest(input: {
         const bodyFile = join(dir, 'body.md')
         writeFileSync(bodyFile, input.body, 'utf8')
         try {
-          return execFileSync(
+          const printed = execFileSync(
             'gh',
             ['pr', 'create', '--head', input.branch, '--base', 'main', '--title', input.title, '--body-file', bodyFile],
             { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
           ).trim()
+          outcome = { kind: 'posted', output: printed }
+          return printed
         } finally {
           rmSync(dir, { recursive: true, force: true })
         }
@@ -377,7 +399,9 @@ export function defaultOpenTaskPullRequest(input: {
     return null
   }
   const pr = findOpenPrForBranch(input.branch)
-  return pr ? pr.number : null
+  if (!pr) return null
+  const url = pullRequestAddressOfOutcome(outcome)
+  return url ? { number: pr.number, url } : { number: pr.number }
 }
 
 /**

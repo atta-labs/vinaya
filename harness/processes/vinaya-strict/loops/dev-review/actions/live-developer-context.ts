@@ -594,7 +594,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
           )
         }
       }
-      const prNumber = d.openTaskPullRequest({
+      const openedPr = d.openTaskPullRequest({
         task,
         branch,
         title,
@@ -604,7 +604,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         agent: dispatchAgent,
         repo
       })
-      if (prNumber === null) {
+      if (openedPr === null) {
         return {
           ok: false,
           error: devToolError(
@@ -617,7 +617,10 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
           )
         }
       }
-      return { ok: true, result: { prNumber } }
+      return {
+        ok: true,
+        result: { prNumber: openedPr.number, ...(openedPr.url ? { url: openedPr.url } : {}) }
+      }
     },
     updatePullRequestBody: async (body) => {
       const prNumber = prNumberNow()
