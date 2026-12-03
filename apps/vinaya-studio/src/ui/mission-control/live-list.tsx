@@ -22,6 +22,7 @@ import {
   Toggle
 } from '@vinaya/ui'
 import { Check, ChevronRight, Hand, TriangleAlert, X } from 'lucide-react'
+import { useSearchParams } from 'next/navigation'
 import { type ReactNode, type UIEvent, useEffect, useRef, useState } from 'react'
 import type { MissionControlState, RepositoryState } from '@/lib/mission-control-connection'
 import {
@@ -33,6 +34,7 @@ import {
   type TaskStateName,
   type TaskView
 } from '@/lib/mission-control-protocol'
+import { REPOSITORY_PARAM } from '@/ui/header/screens'
 import { useSharedMissionControl } from './connection-provider'
 
 /**
@@ -183,7 +185,43 @@ export function ageText(now: number, lastSign: number): string {
   return `${Math.floor(hours / 24)}d ago`
 }
 
+/** `<word> <age>` for a state that counts from a known time; an unknown time reads `<word> unknown`, never zero. */
+function sinceText(now: number, word: string, since: number | null | undefined): string {
+  return `${word} ${waitText(now, since ?? null)}`
+}
+
+/** What the last-sign cell says, by the task's state, from the times the task view carries. */
+export function lastSignText(now: number, task: TaskView): string {
+  switch (task.state) {
+    case 'needs_you':
+      return sinceText(now, 'waiting', task.attentionSince)
+    case 'presumed_dead':
+      return sinceText(now, 'silent', task.lastSign)
+    case 'ready_to_merge':
+      return sinceText(now, 'ready', task.readyAt)
+    case 'merged':
+      return sinceText(now, 'merged', task.prStateSince)
+    case 'closed':
+      return sinceText(now, 'closed', task.prStateSince)
+    case 'running':
+    case 'stopped_itself':
+    case 'needs_a_look':
+      return ageText(now, task.lastSign)
+  }
+}
+
 type Row = { repository: RepositoryState; task: TaskView }
+
+/** The state with only the chosen repository's tasks; `null` keeps every repository. The page's one filter. */
+export function filterByRepository(state: MissionControlState, chosen: string | null): MissionControlState {
+  if (chosen === null) return state
+  return {
+    ...state,
+    repositories: Object.fromEntries(
+      Object.entries(state.repositories).filter(([, repository]) => repositoryName(repository) === chosen)
+    )
+  }
+}
 
 function RecordedTask({ task, repository }: Row) {
   const title = titleOf(task)
@@ -203,7 +241,8 @@ function RecordedTask({ task, repository }: Row) {
         )}
       </Text>
       <Text as='span' size='xs' tone='muted' family='mono' className='truncate' data-cell='label'>
-        {repositoryName(repository)} #{task.task} · {task.model ?? 'model unknown'}
+        {repositoryName(repository)} · #{task.task} · {task.model ?? 'model unknown'} ·{' '}
+        {task.machine ?? 'machine unknown'}
       </Text>
       {hasStartDetails ? (
         <>
@@ -511,8 +550,11 @@ function Feed({ state }: { state: MissionControlState }) {
   const [following, setFollowing] = useState(true)
   const scrollRef = useRef<HTMLDivElement>(null)
   const all = feedLines(state)
+  const taskCount = Object.values(state.repositories).reduce(
+    (n, repository) => n + Object.keys(repository.tasks).length,
+    0
+  )
   const lines = view === 'attention' ? all.filter(isAttentionLine) : all
-  const repos = Object.values(state.repositories)
   const newest = lines[lines.length - 1]?.key ?? null
 
   // The newest line stays in view while the reader has not scrolled up.
@@ -529,6 +571,9 @@ function Feed({ state }: { state: MissionControlState }) {
 
   return (
     <Card variant='flat' aria-label='Live feed' data-board-part='feed' className='flex flex-col gap-2 px-4 py-3'>
+      <Text as='span' size='sm' family='mono' weight='semibold' data-feed-part='head'>
+        LIVE · {taskCount} {taskCount === 1 ? 'task' : 'tasks'}
+      </Text>
       <div className='flex flex-wrap items-center gap-2' role='group' aria-label='Feed view'>
         {(Object.keys(FEED_VIEW_LABELS) as FeedView[]).map((name) => (
           <Toggle
@@ -577,7 +622,7 @@ function Feed({ state }: { state: MissionControlState }) {
                 {updateTimeText(line.entry.at)}
               </Text>
               <Text as='span' size='xs' tone='muted' family='mono' data-feed-part='task'>
-                {repos.length > 1 ? `${repositoryName(line.repository)} ` : ''}#{line.task.task}
+                {repositoryName(line.repository)} · #{line.task.task}
               </Text>
               <span
                 role='img'
@@ -605,15 +650,18 @@ function Feed({ state }: { state: MissionControlState }) {
 
 export type LiveListProps = {
   state: MissionControlState
+  /** The header's chosen repository (`owner/repo`); `null` or absent shows every repository. */
+  repository?: string | null
   /** The page's local clock, for ages. */
   now: number
   onRetry?: () => void
 }
 
 /** The presentational list: the projected picture in, rows out. */
-export function LiveList({ state, now, onRetry }: LiveListProps) {
-  const status = boardStatus(state)
-  const repos = Object.values(state.repositories)
+export function LiveList({ state: full, repository: chosen = null, now, onRetry }: LiveListProps) {
+  const status = boardStatus(full)
+  const repos = Object.values(full.repositories)
+  const state = filterByRepository(full, chosen)
   const rows = orderedRows(state, now)
   const names = repos.map(repositoryName)
   const lastRound = Math.max(0, ...rows.flatMap(({ task }) => task.rounds.map((r) => r.n)))
@@ -713,8 +761,7 @@ export function LiveList({ state, now, onRetry }: LiveListProps) {
                 onClick={() => setFocused(key)}
               >
                 <span data-chip-part='task'>
-                  {repos.length > 1 ? `${repositoryName(row.repository)} ` : ''}#{row.task.task}{' '}
-                  {row.task.title ?? 'Title not recorded'}
+                  {repositoryName(row.repository)} · #{row.task.task} {row.task.title ?? 'Title not recorded'}
                 </span>
                 <span data-chip-part='reason'>{row.task.reason ?? 'reason not recorded'}</span>
                 <span data-chip-part='wait'>waiting {waitText(now, since)}</span>
@@ -824,7 +871,7 @@ export function LiveList({ state, now, onRetry }: LiveListProps) {
                         data-cell='last-sign'
                         data-last-sign-tone={lastSignTone(task)}
                       >
-                        {ageText(now, task.lastSign)}
+                        {lastSignText(now, task)}
                       </Text>
                     </TableCell>
                   </TableRow>
@@ -842,5 +889,6 @@ export function LiveList({ state, now, onRetry }: LiveListProps) {
 /** The connected list: the page's one subscription to the live route. */
 export function MissionControlLiveList() {
   const { state, now, retry } = useSharedMissionControl()
-  return <LiveList state={state} now={now} onRetry={retry} />
+  const chosen = useSearchParams()?.get(REPOSITORY_PARAM) || null
+  return <LiveList state={state} repository={chosen} now={now} onRetry={retry} />
 }

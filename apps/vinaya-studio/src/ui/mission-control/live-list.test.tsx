@@ -82,7 +82,7 @@ describe('the live list rows', () => {
     expect(out).toContain('Ship it')
     const untitled = out.split('data-task="2"')[1] ?? ''
     expect(untitled).toContain('data-cell="title">Task<')
-    expect(untitled).toContain('acme/widgets #2')
+    expect(untitled).toContain('acme/widgets · #2 · opus · machine unknown')
   })
 
   it('lays the row out left to right: state icon, title and label, rounds, pull request, now-line, last sign', () => {
@@ -104,9 +104,9 @@ describe('the live list rows', () => {
     expect([...positions].sort((a, b) => a - b)).toEqual(positions)
     // the state is named on hover and to assistive technology, with no word beside the icon
     expect(row).toContain('title="Ready to merge"')
-    expect(row).toContain('acme/widgets #3 · opus')
+    expect(row).toContain('acme/widgets · #3 · opus · machine unknown')
     expect(row).toContain('Round 1 under way')
-    expect(row).toContain('2m ago')
+    expect(row).toContain('ready unknown')
     expect(row).not.toContain('confidence')
   })
 
@@ -479,7 +479,6 @@ describe('the header', () => {
     })
     const later = renderToStaticMarkup(createElement(LiveList, { state, now: NOW + 4 * MIN }))
     expect(later).toContain('waiting 5m')
-    expect(later).toContain('6m ago')
   })
 
   it('never calls an open socket live when the Log is not', () => {
@@ -961,5 +960,68 @@ describe('the live feed', () => {
       g.document = saved.document
       g.IS_REACT_ACT_ENVIRONMENT = saved.IS
     }
+  })
+})
+
+describe('every task named with its repository, and the last sign worded by state', () => {
+  const sign = (over: Partial<TaskView>) => {
+    const out = html(stateOf([repo('widgets', [task(1, over)])]))
+    return /data-cell="last-sign"[^>]*>([^<]*)</.exec(out)?.[1]
+  }
+
+  it('words the last sign by state from the times the task view carries', () => {
+    expect(sign({ lastSign: NOW - 40_000 })).toBe('40s ago')
+    expect(sign({ state: 'needs_you', attentionSince: NOW - 6 * MIN })).toBe('waiting 6m')
+    expect(sign({ state: 'presumed_dead', lastSign: NOW - 14 * MIN })).toBe('silent 14m')
+    expect(sign({ state: 'ready_to_merge', readyAt: NOW - 120 * MIN })).toBe('ready 2h')
+    expect(sign({ state: 'merged', prState: 'merged', prStateSince: NOW - 12 * MIN })).toBe('merged 12m')
+    expect(sign({ state: 'closed', prState: 'closed', prStateSince: NOW - 12 * MIN })).toBe('closed 12m')
+  })
+
+  it('reads unknown, never zero, for a time that is not known', () => {
+    expect(sign({ state: 'needs_you', attentionSince: null })).toBe('waiting unknown')
+    expect(sign({ state: 'ready_to_merge', readyAt: null })).toBe('ready unknown')
+    expect(sign({ state: 'merged', prState: 'merged', prStateSince: null })).toBe('merged unknown')
+    expect(sign({ lastSign: 0 })).toBe('unknown')
+  })
+
+  it('names every task with owner/repo and its machine, with one repository and with two', () => {
+    const one = html(stateOf([repo('widgets', [task(1, { machine: 'vps-1', story: [line(1)] })])]))
+    expect(one).toContain('acme/widgets · #1 · opus · vps-1')
+    expect([...one.matchAll(/data-feed-part="task">([^<]*)</g)].map((m) => m[1])).toEqual(['acme/widgets · #1'])
+    const waiting = { state: 'needs_you', attentionSince: NOW - MIN } as const
+    const two = html(
+      stateOf([
+        repo('widgets', [task(1, { ...waiting, story: [line(1)] })]),
+        repo('gadgets', [task(2, { ...waiting, story: [line(2)] })])
+      ])
+    )
+    expect(two).toContain('acme/widgets · #1 Task 1')
+    expect(two).toContain('acme/gadgets · #2 Task 2')
+    expect(two).toContain('acme/gadgets · #2 · opus · machine unknown')
+    expect([...two.matchAll(/data-feed-part="task">([^<]*)</g)].map((m) => m[1])).toEqual([
+      'acme/widgets · #1',
+      'acme/gadgets · #2'
+    ])
+  })
+
+  it('heads the feed with the number of tasks it covers, and follows the repository filter', () => {
+    const waiting = { state: 'needs_you', attentionSince: NOW - MIN } as const
+    const state = stateOf([
+      repo('widgets', [task(1, { ...waiting, story: [line(1)] }), task(2)]),
+      repo('gadgets', [task(3, { ...waiting, story: [line(3)] })])
+    ])
+    const all = renderToStaticMarkup(createElement(LiveList, { state, now: NOW, repository: null }))
+    expect(all).toContain('LIVE · 3 tasks')
+    expect(countsOf(all)).toContain('needs_you:2')
+    const only = renderToStaticMarkup(createElement(LiveList, { state, now: NOW, repository: 'acme/gadgets' }))
+    expect(only).toContain('LIVE · 1 task')
+    expect(only.match(/data-task-row/g)?.length).toBe(1)
+    expect(only).toContain('data-task="3"')
+    expect(only).not.toContain('data-task="1"')
+    expect(only).toContain('data-chip="gadgets:3"')
+    expect(only).not.toContain('data-chip="widgets:1"')
+    expect(only.match(/data-feed-line=/g)?.length).toBe(1)
+    expect(countsOf(only)).toContain('needs_you:1')
   })
 })
