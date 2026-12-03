@@ -24,10 +24,18 @@ import {
   type SeatNames
 } from '@attalabs/vinaya-log-sdk'
 import { reasonWaitsOn } from '@harness/kernel/log/client/narration'
-import { emptyRecordMemory, rememberAgent, translateRecord } from '../record-lines'
+import {
+  emptyRecordMemory,
+  isStage,
+  rememberAgent,
+  STILL_IN_STAGE_EVERY_MINUTES,
+  stillInStageWords,
+  translateRecord
+} from '../record-lines'
 import {
   AMBER_AFTER_MS,
   CHANGE_LEAVES_AFTER_MS,
+  FEED_CAP,
   type FeedLine,
   type FindingCounts,
   PERSON_NEEDED_PAUSE_CODES,
@@ -42,7 +50,9 @@ import {
   type SeatState,
   TASK_STATES,
   type TaskPicture,
-  type TaskState
+  type TaskState,
+  TERMINAL_CAP,
+  type TerminalEntry
 } from './picture'
 
 type Fields = Record<string, unknown>
@@ -120,7 +130,14 @@ function whoAndCommand(task: TaskPicture, state: TaskState): { whoActs: string; 
 }
 
 function nowLineOf(task: TaskPicture, standing: Standing): string {
-  const latest = task.feed.at(-1)?.text ?? null
+  let latest: string | null = null
+  for (let i = task.feed.length - 1; i >= 0; i -= 1) {
+    const entry = task.feed[i]
+    if (entry && entry.position !== null) {
+      latest = entry.text
+      break
+    }
+  }
   switch (standing.state) {
     case 'presumed_dead':
       return 'No sign of life for ten minutes or more, and no exit recorded.'
@@ -234,6 +251,7 @@ function newTask(task: number, at: number): TaskPicture {
     decision: null,
     rounds: [],
     pr: null,
+    prUrl: null,
     prState: null,
     prStateSince: null,
     nowLine: 'Running.',
@@ -253,7 +271,8 @@ function newTask(task: number, at: number): TaskPicture {
     gateReads: {},
     terminal: [],
     terminalLeftOut: 0,
-    terminalMemory: emptyRecordMemory()
+    terminalMemory: emptyRecordMemory(),
+    terminalStage: null
   }
 }
 
@@ -317,16 +336,76 @@ function addTokens(task: TaskPicture, role: string, usage: unknown, round: numbe
 
 function withPr(task: TaskPicture, pr: unknown): TaskPicture {
   const n = whole(pr)
-  return n !== null && n > 0 ? { ...task, pr: n } : task
+  return n !== null && n > 0 && n !== task.pr ? { ...task, pr: n, prUrl: null } : task
+}
+
+const STAGE_STEP_MS = STILL_IN_STAGE_EVERY_MINUTES * 60_000
+
+function appendTerminal(task: TaskPicture, lines: Omit<TerminalEntry, 'n'>[], skipped = 0): TaskPicture {
+  const last = task.terminal.at(-1)?.n ?? task.terminalLeftOut
+  const dropped = Math.max(0, task.terminal.length + lines.length - TERMINAL_CAP)
+  return {
+    ...task,
+    terminal: [
+      ...task.terminal.slice(dropped),
+      ...lines.map((line, index) => ({ ...line, n: last + skipped + index + 1 }))
+    ],
+    terminalLeftOut: task.terminalLeftOut + dropped + skipped
+  }
+}
+
+function tickStage(task: TaskPicture, now: number): TaskPicture {
+  const stage = task.terminalStage
+  if (stage === null) return task
+  const steps = Math.floor((now - stage.at) / STAGE_STEP_MS)
+  if (steps <= stage.reported) return task
+  const count = Math.min(steps - stage.reported, TERMINAL_CAP)
+  const skipped = steps - stage.reported - count
+  const lines = Array.from({ length: count }, (_, index): Omit<TerminalEntry, 'n'> => {
+    const step = stage.reported + skipped + index + 1
+    return {
+      id: `still-in:${task.task}:${stage.position}:${stage.at}:${step}`,
+      recordName: E.stageChanged,
+      position: stage.position,
+      at: stage.at + step * STAGE_STEP_MS,
+      mark: 'waiting',
+      seat: 'Loop',
+      round: stage.round,
+      words: stillInStageWords(stage.stage, stage.round, step * STILL_IN_STAGE_EVERY_MINUTES),
+      detail: null
+    }
+  })
+  return appendTerminal({ ...task, terminalStage: { ...stage, reported: steps } }, lines, skipped)
+}
+
+function addSilence(task: TaskPicture): TaskPicture {
+  const dead = task.state === 'presumed_dead'
+  if (!dead && !task.amber) return task
+  const at = task.lastSign + (dead ? PRESUMED_DEAD_AFTER_MS : AMBER_AFTER_MS)
+  const id = `silence:${task.task}:${dead ? 'presumed-dead' : 'amber'}:${at}`
+  if (task.feed.some((line) => line.id === id)) return task
+  const lastSign = task.lastSign > 0 ? `${new Date(task.lastSign).toISOString().slice(11, 19)} UTC` : 'unknown'
+  const line: FeedLine = {
+    id,
+    position: null,
+    at,
+    kind: 'waiting',
+    text: dead ? 'No sign of life for 10 min · presumed dead' : `Quiet for 5 min · last sign ${lastSign}`,
+    personNeeded: false,
+    command: null
+  }
+  return { ...task, feed: [...task.feed, line].slice(-FEED_CAP) }
 }
 
 /**
  * Lets time pass: every task's state is worked out again at `now`, with no
- * event arriving. Returns the new picture and the tasks whose state or amber
- * warning changed. A `now` earlier than the picture's own changes nothing.
+ * event arriving. Returns the new picture and the tasks whose state, warning
+ * or lines changed. A `now` earlier than the picture's own changes nothing.
  */
 export function tick(picture: Picture, now: number): { picture: Picture; changed: number[]; removed: number[] } {
-  if (picture.now !== null && now < picture.now) return { picture, changed: [], removed: [] }
+  if (!Number.isFinite(now) || (picture.now !== null && now < picture.now)) {
+    return { picture, changed: [], removed: [] }
+  }
   const changed: number[] = []
   const removed: number[] = []
   const tasks: TaskPicture[] = []
@@ -335,8 +414,15 @@ export function tick(picture: Picture, now: number): { picture: Picture; changed
       removed.push(task.task)
       continue
     }
-    const next = settle(task, now)
-    if (next.state !== task.state || next.amber !== task.amber) changed.push(task.task)
+    const next = tickStage(addSilence(settle(task, now)), now)
+    if (
+      next.state !== task.state ||
+      next.amber !== task.amber ||
+      next.feed !== task.feed ||
+      next.terminal !== task.terminal
+    ) {
+      changed.push(task.task)
+    }
     tasks.push(next)
   }
   const gone = new Set(removed)
@@ -451,43 +537,65 @@ function seatStateAfterTurn(record: OtelRecord): { seat: SeatState; agent: Round
   return { seat: 'done', agent: 'done' }
 }
 
-function findingCountsOf(a: OtelRecord['attributes']): FindingCounts {
-  const counts: FindingCounts = { blocking: 0, nonBlocking: 0, unclassified: 0, severities: {} }
-  const blocking = list(a[A.findingBlocking])
-  const severities = list(a[A.findingSeverities])
-  const total = Math.max(blocking.length, severities.length, strings(a[A.findingIds]).length)
-  for (let i = 0; i < total; i += 1) {
-    const flag = blocking[i]
-    if (flag === true) counts.blocking += 1
-    else if (flag === false) counts.nonBlocking += 1
-    else counts.unclassified += 1
-    const severity = safeWord(severities[i])
-    if (severity) counts.severities[severity] = (counts.severities[severity] ?? 0) + 1
-  }
-  return counts
+function emptyFindingCounts(): FindingCounts {
+  return { blocking: 0, nonBlocking: 0, unclassified: 0, severities: {} }
 }
 
-/** The round's verdicts as the review record states them, one per seat; a lone seat owns the round's counts. */
+function countFinding(counts: FindingCounts, blocking: unknown, severity: string | null): void {
+  if (blocking === true) counts.blocking += 1
+  else if (blocking === false) counts.nonBlocking += 1
+  else counts.unclassified += 1
+  if (severity !== null) {
+    const previous = Object.hasOwn(counts.severities, severity) ? (counts.severities[severity] ?? 0) : 0
+    counts.severities[severity] = previous + 1
+  }
+}
+
+function findingCountsOf(a: OtelRecord['attributes']) {
+  const findings = emptyFindingCounts()
+  const bySeat = new Map<string, FindingCounts>()
+  const blocking = list(a[A.findingBlocking])
+  const severities = list(a[A.findingSeverities])
+  const seats = list(a[A.findingSeats])
+  const total = Math.max(blocking.length, severities.length, seats.length, list(a[A.findingIds]).length)
+  for (let i = 0; i < total; i += 1) {
+    const severity = safeWord(severities[i])
+    countFinding(findings, blocking[i], severity)
+    const seat = safeWord(seats[i])
+    if (seat === null) continue
+    const own = bySeat.get(seat) ?? emptyFindingCounts()
+    countFinding(own, blocking[i], severity)
+    bySeat.set(seat, own)
+  }
+  return { findings, bySeat, attributed: seats.length > 0 }
+}
+
+/** The round's verdicts as recorded, with the lone reviewer's totals retained for older records without seats. */
 function verdictsOfRecord(round: RoundPicture, record: OtelRecord): RoundPicture {
   const a = record.attributes
-  const seats = strings(a[A.seats]).filter((seat) => safeWord(seat) !== null)
+  const seats = list(a[A.seats])
   const words = list(a[A.verdicts])
   const blockers = whole(a[A.blockingCount])
-  const findings = findingCountsOf(a)
+  const { findings, bySeat, attributed } = findingCountsOf(a)
   const alone = seats.length === 1
   let next: RoundPicture = { ...round, findings }
-  seats.forEach((role, index) => {
+  seats.forEach((seat, index) => {
+    const role = safeWord(seat)
+    if (role === null) return
     const word = words[index]
     const outcome: ReviewerOutcome =
-      typeof word === 'string' ? (VERDICT_WORDS[word] ?? 'changes_requested') : 'not_reviewed'
+      typeof word !== 'string'
+        ? 'not_reviewed'
+        : ((Object.hasOwn(VERDICT_WORDS, word) ? VERDICT_WORDS[word] : undefined) ?? 'changes_requested')
+    const own = attributed ? (bySeat.get(role) ?? emptyFindingCounts()) : alone ? findings : null
     next = {
       ...next,
       reviewers: upsertReviewer(next.reviewers, {
         role,
         outcome,
-        blocking: alone ? blockers : null,
-        findings: alone ? findings : null,
-        shared: !alone
+        blocking: attributed ? (own?.blocking ?? 0) : alone ? blockers : null,
+        findings: own,
+        shared: own === null
       })
     }
     next = withSeat(
@@ -513,6 +621,7 @@ function freshRun(task: TaskPicture): TaskPicture {
     ...task,
     rounds: [],
     pr: null,
+    prUrl: null,
     startedAt: null,
     roundLimit: null,
     readyAt: null,
@@ -689,7 +798,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       signals.stop = { condition: 'stopped' }
     }
   } else if (record.name === E.changeOpened) {
-    next = withPr(next, changeNumber(a[A.change]))
+    next = { ...withPr(next, changeNumber(a[A.change])), prUrl: text(a[A.changeLink]) }
   } else if (record.name === E.changeConflicted) {
     signals.endedReady = false
   } else if (record.name === E.changeMerged || record.name === E.changeClosed) {
@@ -902,7 +1011,7 @@ function addStory(task: TaskPicture, record: OtelRecord, event: RecordEvent): Ta
     // The command as the task stood when this record was read: kept with the entry, never refreshed from a later one.
     command: whoAndCommand(task, standingOf(task, null).state).command
   }
-  return { ...task, feed: [...task.feed, entry] }
+  return { ...task, feed: [...task.feed, entry].slice(-FEED_CAP) }
 }
 
 /**
@@ -910,13 +1019,22 @@ function addStory(task: TaskPicture, record: OtelRecord, event: RecordEvent): Ta
  * (`translateRecord`), its step's file or command included. The line goes on the task's terminal, never into its
  * story, and the memory the translation carries goes with the task.
  */
-function addTerminal(task: TaskPicture, record: OtelRecord): TaskPicture {
+function addTerminal(task: TaskPicture, { record, position, receivedAt }: RecordEvent): TaskPicture {
   const known = rememberAgent(task.terminalMemory, record)
   const { memory, translation } = translateRecord(known, record)
-  const line = translation?.terminal ?? null
-  if (line === null) return memory === task.terminalMemory ? task : { ...task, terminalMemory: memory }
-  const n = (task.terminal.at(-1)?.n ?? task.terminalLeftOut) + 1
-  return { ...task, terminalMemory: memory, terminal: [...task.terminal, { ...line, n }] }
+  const follow = translation?.line
+  const line = translation?.terminal
+  let terminalStage = task.terminalStage
+  if (follow?.kind === 'reset' || record.name === E.exited || task.signals.change !== null) {
+    terminalStage = null
+  } else if (follow?.kind === 'primary' && line?.round != null && line.round > 0 && isStage(follow.meta.stage)) {
+    const at = line.at || receivedAt
+    terminalStage =
+      Number.isFinite(at) && at > 0 ? { stage: follow.meta.stage, round: line.round, at, position, reported: 0 } : null
+  }
+  const next = { ...task, terminalMemory: memory, terminalStage }
+  if (line == null) return next
+  return appendTerminal(next, [{ ...line, recordName: record.name, position }])
 }
 
 /** The records that follow a run's end and say nothing about the board: a revert and an incident. */
@@ -951,7 +1069,7 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
   task = withReadyTime(task, wasReady, record, event)
   task = withWait(task, event.receivedAt)
   task = addStory(task, record, event)
-  task = addTerminal(task, record)
+  task = addTerminal(task, event)
 
   const loops =
     record.traceId !== '' && read.loops[record.traceId] !== id ? { ...read.loops, [record.traceId]: id } : read.loops

@@ -37,6 +37,7 @@ export const SENTINELS = {
 
 /** Machine is a deliberately permitted display field, so it is not a sentinel: its own test asserts it. */
 const MACHINE = 'build-box-3'
+const PR_URL = 'https://example.com/acme/widgets/pull/12'
 
 export function internalTask(over: Partial<TaskPicture> = {}): TaskPicture {
   return {
@@ -74,6 +75,7 @@ export function internalTask(over: Partial<TaskPicture> = {}): TaskPicture {
       }
     ],
     pr: 12,
+    prUrl: PR_URL,
     prState: 'in_review',
     prStateSince: null,
     nowLine: 'Round 1 is running',
@@ -110,6 +112,8 @@ export function internalTask(over: Partial<TaskPicture> = {}): TaskPicture {
     terminal: [
       {
         n: 1,
+        recordName: 'vinaya.step',
+        position: 31,
         at: 1,
         mark: 'failed',
         seat: 'Developer',
@@ -120,6 +124,7 @@ export function internalTask(over: Partial<TaskPicture> = {}): TaskPicture {
     ],
     terminalLeftOut: 0,
     terminalMemory: emptyRecordMemory(),
+    terminalStage: null,
     ...over
   }
 }
@@ -186,7 +191,6 @@ describe('projection', () => {
     expect(wire).not.toContain('feed')
     expect(wire).not.toContain('loopIds')
     expect(wire).not.toContain('signals')
-    expect(wire).not.toContain('severities')
   })
 
   test('the live task picture carries no terminal line and no step target; only the terminal page does', () => {
@@ -201,6 +205,8 @@ describe('projection', () => {
     const page = terminalPage(task, 0, SENTINELS.path)
     expect(page.lines[0]).toEqual({
       n: 1,
+      recordName: 'vinaya.step',
+      position: 31,
       at: 1,
       mark: 'failed',
       seat: 'Developer',
@@ -213,7 +219,19 @@ describe('projection', () => {
   test('a terminal line is cut at 500 characters and the repository folder is taken out of it', () => {
     const long = `Reading ${SENTINELS.path}/src/${'a'.repeat(TEXT_MAX * 2)}.ts`
     const task = internalTask({
-      terminal: [{ n: 1, at: 1, mark: 'working', seat: 'Developer', round: null, words: long, detail: null }]
+      terminal: [
+        {
+          n: 1,
+          recordName: 'vinaya.step.started',
+          position: 3,
+          at: 1,
+          mark: 'working',
+          seat: 'Developer',
+          round: null,
+          words: long,
+          detail: null
+        }
+      ]
     })
     const line = terminalPage(task, 0, SENTINELS.path).lines[0]
     expect(line?.words.length).toBe(TEXT_MAX)
@@ -223,13 +241,16 @@ describe('projection', () => {
 
   test('a task keeps the fields the board and detail need', () => {
     const view = taskView(internalTask())
-    expect(view).toMatchObject({ task: 7, state: 'running', pr: 12, model: 'opus', whoActs: 'the loop' })
+    expect(view).toMatchObject({ task: 7, state: 'running', pr: 12, prUrl: PR_URL, model: 'opus', whoActs: 'the loop' })
+    expect(taskView(internalTask({ prUrl: null })).prUrl).toBeNull()
+    expect(taskView(internalTask({ prUrl: 'https://user:secret@example.com/pull/12' })).prUrl).toBeNull()
     expect(view.rounds[0]).toMatchObject({ n: 1, confidence: 80, checksGreen: true })
-    expect(view.rounds[0]?.findings).toEqual({ blocking: 1, nonBlocking: 2, unclassified: 0 })
+    expect(view.rounds[0]?.findings).toEqual({ blocking: 1, nonBlocking: 2, unclassified: 0, severities: { high: 1 } })
     expect(view.rounds[0]?.reviewers[0]).toEqual({
       role: 'code-reviewer',
       outcome: 'changes_requested',
       blocking: 1,
+      findings: { blocking: 1, nonBlocking: 0, unclassified: 0, severities: { high: 1 } },
       shared: false
     })
   })
@@ -339,7 +360,9 @@ describe('projection', () => {
     ]
     const first = taskView(internalTask({ feed })).story
     // A reconnect re-projects the same task at other positions: the identity is the source event's, not the position's.
-    const again = taskView(internalTask({ feed: feed.map((f) => ({ ...f, position: f.position + 1000 })) })).story
+    const again = taskView(
+      internalTask({ feed: feed.map((f) => ({ ...f, position: (f.position ?? 0) + 1000 })) })
+    ).story
     expect(first.map((s) => s.id)).toEqual(again.map((s) => s.id))
     expect(new Set(first.map((s) => s.id)).size).toBe(2)
     for (const entry of first) expect(entry.id).toMatch(STORY_ID_PATTERN)

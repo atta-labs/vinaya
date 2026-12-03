@@ -10,7 +10,7 @@
 
 import type { OtelRecord } from '@attalabs/vinaya-log-sdk'
 import type { NarrationKind } from '@harness/kernel/log/client/narration'
-import type { RecordMemory, TerminalLine } from '../record-lines'
+import type { RecordMemory, Stage, TerminalLine } from '../record-lines'
 
 /** The eight states, in the order a screen lists them: the first needs a person most. */
 export const TASK_STATES = [
@@ -27,6 +27,10 @@ export type TaskState = (typeof TASK_STATES)[number]
 
 /** A merged or closed task leaves the picture this long after the loop's record of the end. */
 export const CHANGE_LEAVES_AFTER_MS = 60 * 60_000
+
+/** Feed entries and terminal lines kept per task. */
+export const FEED_CAP = 200
+export const TERMINAL_CAP = 5_000
 
 /** What one seat is doing in one round, as the board's glyphs show it. */
 export const SEAT_STATES = ['not_started', 'working', 'done', 'changes_requested', 'needs_you', 'no_word'] as const
@@ -150,17 +154,16 @@ export type RoleTokens = {
 }
 
 /**
- * One narrated record of a task's bounded story. `id` is the source record's own stable identity (the log SDK's
- * record identity), kept internally so a replay or a reconnect reads the same record as the same entry; it is never
- * sent as it is — the browser projection hashes it. `text` is the Log's own narration, generated only from the
- * permitted facts (`permittedNarratable` in `./reading.ts`), never from raw attribute text. `personNeeded` is the
+ * A task's bounded story entry. `id` comes from the record's stable identity or the clock's silence threshold.
+ * The browser projection hashes it so a replay or reconnect keeps the same entry. `text` is the clock's warning
+ * or the Log's narration generated from permitted facts (`permittedNarratable` in `./reading.ts`). `personNeeded` is the
  * reading's own classification of the event, and `command` the next command as the task stood when the event was
  * read — never a later task command.
  */
 export type FeedLine = {
   id: string
-  position: number
-  /** As received; `0` when the event carried no readable recorded time. */
+  position: number | null
+  /** As received, or the clock threshold for a silence warning. */
   at: number
   kind: NarrationKind
   text: string
@@ -220,6 +223,8 @@ export type TaskPicture = {
   decision: string | null
   rounds: RoundPicture[]
   pr: number | null
+  /** The web address recorded when the pull request opened. */
+  prUrl: string | null
   /** The pull request's state; `null` while the task has no pull request. */
   prState: PullRequestState | null
   /** When the loop recorded the pull request merged or closed; `null` while it is neither. */
@@ -265,10 +270,20 @@ export type TaskPicture = {
   terminalLeftOut: number
   /** What the terminal translation remembers of the task's earlier records. */
   terminalMemory: RecordMemory
+  /** The open stage and the last five-minute step added to the terminal. */
+  terminalStage: TerminalStage | null
 }
 
-/** One terminal line, numbered from 1 in the order the task's records were read; a number is never reused. */
-export type TerminalEntry = TerminalLine & { n: number }
+/** The append cursor and source record of a terminal line, with a stable identity for a clock line. */
+export type TerminalEntry = TerminalLine & { n: number; recordName: string; position: number; id?: string }
+
+export type TerminalStage = {
+  stage: Stage
+  round: number
+  at: number
+  position: number
+  reported: number
+}
 
 export type Picture = {
   /** The time of the newest tick; `null` before the first. */

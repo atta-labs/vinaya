@@ -140,6 +140,8 @@ describe('the terminal endpoint', () => {
   function terminalTask(task: number, count: number, leftOut = 0): TaskPicture {
     const terminal: TerminalEntry[] = Array.from({ length: count }, (_, i) => ({
       n: leftOut + i + 1,
+      recordName: 'vinaya.step.started',
+      position: leftOut + i + 1,
       at: 1_000 + i,
       mark: 'working',
       seat: 'Developer',
@@ -156,6 +158,7 @@ describe('the terminal endpoint', () => {
       decision: null,
       rounds: [],
       pr: null,
+      prUrl: null,
       prState: null,
       prStateSince: null,
       nowLine: 'Running.',
@@ -175,7 +178,8 @@ describe('the terminal endpoint', () => {
       gateReads: {},
       terminal,
       terminalLeftOut: leftOut,
-      terminalMemory: emptyRecordMemory()
+      terminalMemory: emptyRecordMemory(),
+      terminalStage: null
     }
   }
 
