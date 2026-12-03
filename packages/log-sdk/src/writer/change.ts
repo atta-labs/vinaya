@@ -19,7 +19,7 @@ export type ChangePushProgress = {
   result?: 'passed' | 'failed'
   ms?: number
 }
-export type ChangeOpened = { change: string; commit?: string }
+export type ChangeOpened = { change: string; commit?: string; link?: string }
 export type ChangeConflicted = { reentry?: number }
 export type ChangeMerged = Independent & { by?: string }
 /** The change was closed without merging. */
@@ -70,7 +70,7 @@ export function pushProgress(core: WriterCore, d: ChangePushProgress): void {
 export function opened(core: WriterCore, d: ChangeOpened): void {
   core.work.change = d.change
   if (d.commit !== undefined) core.work.commit = d.commit
-  onRun(core, E.changeOpened, { [A.change]: d.change, [A.commit]: d.commit })
+  onRun(core, E.changeOpened, { [A.change]: d.change, [A.commit]: d.commit, [A.changeLink]: d.link })
 }
 
 export function conflicted(core: WriterCore, d: ChangeConflicted = {}): void {

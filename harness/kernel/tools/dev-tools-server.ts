@@ -185,7 +185,7 @@ export type DevToolContext = {
     header: string
   ) => Promise<DevToolResult<{ pushedHead: string; beyondSurface?: string[]; explicitCommands?: string }>>
   /** Open the pull request with `title`/`body` — behind PR-body validation. */
-  openPullRequest: (title: string, body: string) => Promise<DevToolResult<{ prNumber: number }>>
+  openPullRequest: (title: string, body: string) => Promise<DevToolResult<{ prNumber: number; url?: string }>>
   /** Replace the pull request body — behind PR-body validation. */
   updatePullRequestBody: (body: string) => Promise<DevToolResult<{ prNumber: number }>>
   /** Regenerate the PR body's Evidence block for the current head (runs the gates the Evidence block attests). */

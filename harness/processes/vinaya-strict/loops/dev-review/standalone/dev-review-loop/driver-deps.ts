@@ -511,7 +511,7 @@ export type LoopDeps = {
     round: number
     agent: AgentVendor
     repo: { owner: string; repo: string } | null
-  }) => number | null
+  }) => { number: number; url?: string } | null
   /**
    * O2: start the driver-run dev-tools MCP host serving `context` on
    * `socketPath`, OUTSIDE the agent's sandbox, and return the bridge the

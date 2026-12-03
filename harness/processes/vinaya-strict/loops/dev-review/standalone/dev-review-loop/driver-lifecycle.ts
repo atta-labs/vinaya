@@ -380,7 +380,8 @@ export function writeRunLifecycleEvent(
       if (numberOf(e.pr) !== undefined)
         log.change.opened({
           change: String(numberOf(e.pr)),
-          ...(textOf(e.head) === undefined ? {} : { commit: textOf(e.head) as string })
+          ...(textOf(e.head) === undefined ? {} : { commit: textOf(e.head) as string }),
+          ...(textOf(e.url) === undefined ? {} : { link: textOf(e.url) as string })
         })
       break
     case 'conflict_reentry':

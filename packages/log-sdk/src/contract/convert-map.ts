@@ -223,7 +223,11 @@ export function mapEarlierEvent(event: LogEvent): Mapping {
             [A.commit]: event.head
           })
         case 'pr_opened':
-          return point(E.changeOpened, { [A.change]: String(event.pr), [A.commit]: event.head })
+          return point(E.changeOpened, {
+            [A.change]: String(event.pr),
+            [A.commit]: event.head,
+            [A.changeLink]: event.url
+          })
         case 'ci_result_read':
           return standalone(
             spanName(S.checks, 'ci'),
