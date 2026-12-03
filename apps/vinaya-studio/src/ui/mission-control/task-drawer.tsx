@@ -228,8 +228,9 @@ function tokenText(tokens: TokensView): string {
 }
 
 function Usage({ task, now }: { task: TaskView; now: number }) {
-  const waiting = PERSON_NEEDED_STATES.includes(task.state) || task.attentionSince != null
-  const openWait = waiting ? elapsed(now, task.attentionSince) : 0
+  const { state, attentionSince } = task
+  const hasOpenWait = state !== 'running' && state !== 'merged' && state !== 'closed'
+  const openWait = hasOpenWait ? elapsed(now, attentionSince) : 0
   const waited = task.waitedMs == null || openWait == null ? null : task.waitedMs + openWait
   const ended = task.state === 'ready_to_merge' || task.state === 'merged' || task.state === 'closed'
   const runEnd = task.readyAt ?? (ended ? null : now)

@@ -118,7 +118,7 @@ Choosing a row's title opens a drawer beside the live board. The board and drawe
 - **Needs you.** When a person has to act, a box headed **NEEDS YOU · WAITING** shows the age of the current wait, the reason and the recorded command. Its note reads “Vinaya Brain only reads. Run it from a checkout of <owner/repo>; the row moves on when the loop picks it up.” The note names the task's own repository.
 - **Story.** Each entry shows its time in UTC, a mark, the Log's words and the recorded duration. An unknown time or duration reads “unknown”.
 - **Rounds.** Each round shows its time, duration and the Developer's stated confidence, with a dash when no confidence was recorded. Each reviewer has a column for its own verdict, severity counts and separate blocking total. A recorded reviewer seat without a verdict reads “unknown”. Shared findings have no severity counts in individual columns.
-- **Usage.** Shows the run's duration, the sum of its completed waits and any current wait, and total tokens. For a run that ended ready, the duration stops at the recorded ready time. If that time is missing, the duration reads “unknown”. A known token subtotal ends in “+” if part of the total is unknown. Missing values read “unknown”.
+- **Usage.** Shows the run's duration, the sum of its completed waits and any current wait, and total tokens. If a current wait has no recorded start, the total wait reads “unknown”. For a run that ended ready, the duration stops at the recorded ready time. If that time is missing, the duration reads “unknown”. A known token subtotal ends in “+” if part of the total is unknown. Missing values read “unknown”.
 - **Foot.** “Counts and severity only. Vinaya Brain never shows a finding's text or an agent's reasoning.”
 
 ## The task page

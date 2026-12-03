@@ -228,6 +228,25 @@ test('uses the recorded ready time and shows unknown when an ended run lacks it'
   }
 })
 
+test('shows the total wait only when the current wait can be aged or there is no current wait', async () => {
+  for (const [state, attentionSince, waitedMs, expected] of [
+    ['ready_to_merge', null, 0, 'unknown'],
+    ['needs_a_look', null, 3 * MIN, 'unknown'],
+    ['ready_to_merge', NOW - 2 * MIN, 0, '2m'],
+    ['needs_a_look', NOW - 2 * MIN, 3 * MIN, '5m'],
+    ['running', null, 0, '0s'],
+    ['merged', null, 3 * MIN, '3m'],
+    ['closed', null, 3 * MIN, '3m']
+  ] as const) {
+    await show({ state, attentionSince, waitedMs })
+    const usage = await chooseTab('Usage')
+    expect(Array.from(usage.querySelectorAll('span'), (field) => field.textContent).slice(2, 4)).toEqual([
+      'Waited on you',
+      expected
+    ])
+  }
+})
+
 test('shows story lengths, per-seat review results and known or partial usage', async () => {
   const findings = { blocking: 1, nonBlocking: 2, unclassified: 0, severities: { high: 2, low: 1 } }
   const flagged = { blocking: 1, nonBlocking: 0, unclassified: 0, severities: { flagged: 1 } }
