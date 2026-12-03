@@ -161,6 +161,7 @@ export const ATTRIBUTE_NAMES = {
   stepKind: 'vinaya.step.kind',
   stepTarget: 'vinaya.step.target',
   stepErrorLine: 'vinaya.step.error_line',
+  stepExitCode: 'vinaya.step.exit_code',
   stepLinesAdded: 'vinaya.step.lines_added',
   stepLinesRemoved: 'vinaya.step.lines_removed',
   confidence: 'vinaya.confidence',
