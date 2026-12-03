@@ -71,25 +71,27 @@ A task's link, group, milestone and sources are shown as the run recorded them a
 
 ## Agent glyphs
 
-Every agent is the same hexagon. The mark inside tells the role:
+Each seat is drawn with its own agent icon, and its state is drawn around the icon:
 
-| Role | Mark |
+| Seat | Drawn as |
 | --- | --- |
-| Developer | code brackets |
-| Code review | a tick |
-| Security | a shield |
-| Any other seat | a plain dot, with the seat's name underneath |
+| Developer | the Developer's agent icon |
+| Code review | the reviewer's agent icon |
+| Security | the security reviewer's agent icon |
+| Any other seat | a plain mark, with the seat's name underneath |
 
-Colour and outline tell the state, and each state also has its own shape (outline weight, dashing, fill, a strike-through or a raised badge) and a text name on hover, so none depends on colour alone:
+Hovering a seat, and assistive technology, read the seat and its state in words, such as "Developer: working".
+
+Colour and the ring around the icon tell the state, and each state also has its own shape (ring weight, dashing, fill, a strike-through or a raised badge) and a text name on hover, so none depends on colour alone:
 
 | State | Look |
 | --- | --- |
-| Not started | dim outline |
-| Working | bright white, slow pulse |
-| Done | solid green |
-| Changes requested | red, dashed |
-| Needs a person | amber, filled |
-| No word back | grey, dashed |
+| Not started | dim thin ring |
+| Working | bright ring, slow pulse |
+| Done | solid green fill |
+| Changes requested | red, dashed ring |
+| Needs a person | amber fill with a raised badge |
+| No word back | grey dotted ring, struck through |
 
 Only two things move on the board: the working glyph and the running dots. A pause-motion switch stops them both, and so does a reduced-motion preference.
 

@@ -11,12 +11,13 @@ import {
 } from 'lucide-react'
 import type * as React from 'react'
 import { cn } from '../lib/utils'
+import { AGENT_ICONS } from './agent-icons'
 
 /** What the glyph's seat is doing, in the order a round moves through them. */
 export type ActivityGlyphState = 'not_started' | 'working' | 'done' | 'changes_requested' | 'needs_you' | 'no_word'
 
-/** The mark inside the hexagon: the Developer's code brackets, a tick for code review, a shield for security, or a plain dot. */
-export type ActivityGlyphMark = 'developer' | 'review' | 'security' | 'dot'
+/** The agent icon a seat is drawn with, by its registry name, or a plain mark for a seat with no icon of its own. */
+export type ActivityGlyphMark = 'developer' | 'reviewer' | 'security-reviewer' | 'dot'
 
 /** The words that name each state, for hover and for assistive technology. */
 export const ACTIVITY_GLYPH_STATE_LABELS: Record<ActivityGlyphState, string> = {
@@ -28,61 +29,31 @@ export const ACTIVITY_GLYPH_STATE_LABELS: Record<ActivityGlyphState, string> = {
   no_word: 'no word back'
 }
 
-const HEXAGON = '12,1.5 21.1,6.75 21.1,17.25 12,22.5 2.9,17.25 2.9,6.75'
-
 /**
  * Each state differs from every other in shape alone, so colour is a second cue and never the only one: not started is
- * a thin dim line, working a thick line that pulses, done a filled hexagon, changes requested a dashed line, needs a
- * person a filled hexagon with a raised badge, no word back a dotted line struck through.
+ * a thin dim ring, working a thick ring that pulses, done a filled ring, changes requested a dashed ring, needs a
+ * person a filled ring with a raised badge, no word back a dotted ring struck through. `ink` colours the icon inside.
  */
-const BODY: Record<ActivityGlyphState, { className: string; strokeWidth: number; dash?: string; filled: boolean }> = {
-  not_started: { className: 'fill-transparent stroke-muted-foreground/50', strokeWidth: 1, filled: false },
-  working: { className: 'fill-transparent stroke-foreground', strokeWidth: 2.4, filled: false },
-  done: { className: 'fill-success stroke-success', strokeWidth: 1.5, filled: true },
+const RING: Record<ActivityGlyphState, { className: string; ink: string; strokeWidth: number; dash?: string }> = {
+  not_started: {
+    className: 'fill-transparent stroke-muted-foreground/50',
+    ink: 'text-muted-foreground/60',
+    strokeWidth: 1
+  },
+  working: { className: 'fill-transparent stroke-foreground', ink: 'text-foreground', strokeWidth: 2.4 },
+  done: { className: 'fill-success stroke-success', ink: 'text-background', strokeWidth: 1.5 },
   changes_requested: {
     className: 'fill-transparent stroke-destructive',
+    ink: 'text-foreground',
     strokeWidth: 2,
-    dash: '4 2.4',
-    filled: false
+    dash: '4 2.4'
   },
-  needs_you: { className: 'fill-warning stroke-warning', strokeWidth: 1.5, filled: true },
-  no_word: { className: 'fill-transparent stroke-muted-foreground', strokeWidth: 1.6, dash: '1 3', filled: false }
-}
-
-function Mark({ mark, filled, dim }: { mark: ActivityGlyphMark; filled: boolean; dim: boolean }) {
-  const ink = filled ? 'stroke-background' : dim ? 'stroke-muted-foreground/60' : 'stroke-foreground'
-  const solid = filled ? 'fill-background' : dim ? 'fill-muted-foreground/60' : 'fill-foreground'
-  const line = cn('fill-none', ink)
-  switch (mark) {
-    case 'developer':
-      return (
-        <g className={line} strokeWidth={1.8} strokeLinecap='round' strokeLinejoin='round'>
-          <path d='M8.6 9.6 6 12l2.6 2.4' />
-          <path d='M15.4 9.6 18 12l-2.6 2.4' />
-          <path d='M13 9.2 11 14.8' />
-        </g>
-      )
-    case 'review':
-      return (
-        <path
-          className={line}
-          d='M8 12.4 10.8 15 16.2 9.2'
-          strokeWidth={2}
-          strokeLinecap='round'
-          strokeLinejoin='round'
-        />
-      )
-    case 'security':
-      return (
-        <path
-          className={line}
-          d='M12 7 8.2 8.4v3.2c0 2.2 1.5 3.7 3.8 4.7 2.3-1 3.8-2.5 3.8-4.7V8.4Z'
-          strokeWidth={1.6}
-          strokeLinejoin='round'
-        />
-      )
-    case 'dot':
-      return <circle className={solid} cx={12} cy={12} r={2.2} />
+  needs_you: { className: 'fill-warning stroke-warning', ink: 'text-background', strokeWidth: 1.5 },
+  no_word: {
+    className: 'fill-transparent stroke-muted-foreground',
+    ink: 'text-muted-foreground/60',
+    strokeWidth: 1.6,
+    dash: '1 3'
   }
 }
 
@@ -99,21 +70,22 @@ function Badge() {
 export type ActivityGlyphProps = Omit<React.HTMLAttributes<HTMLSpanElement>, 'children'> & {
   mark: ActivityGlyphMark
   state: ActivityGlyphState
-  /** The seat's recorded name. It is spoken with the state, and written under the hexagon for a plain dot. */
+  /** The seat's recorded name. It is spoken with the state, and written under the plain mark for a seat with no icon. */
   seat: string
   /** Whether the working glyph may pulse. A page's pause switch passes `false`; a reduced-motion preference stops it either way. */
   animated?: boolean
 }
 
 /**
- * One seat's hexagon with its mark and its state. It draws only what it is told: the state is a prop, never worked out
- * from a record. Only the working state moves, and only while `animated` allows it and the reader has not asked for
- * reduced motion.
+ * One seat's agent icon with its state drawn around it. It draws only what it is told: the state is a prop, never worked
+ * out from a record. Only the working state moves, and only while `animated` allows it and the reader has not asked for
+ * reduced motion; the icon itself always stays still.
  */
 export function ActivityGlyph({ mark, state, seat, animated = true, className, ...props }: ActivityGlyphProps) {
-  const body = BODY[state]
+  const ring = RING[state]
   const description = `${seat}: ${ACTIVITY_GLYPH_STATE_LABELS[state]}`
   const pulses = state === 'working' && animated
+  const Icon = mark === 'dot' ? null : AGENT_ICONS[mark]
   return (
     <span
       {...props}
@@ -124,25 +96,34 @@ export function ActivityGlyph({ mark, state, seat, animated = true, className, .
       data-pulse={pulses ? '' : undefined}
       title={description}
     >
-      <svg
-        viewBox='0 0 24 24'
-        className={cn('size-7 shrink-0', pulses && 'motion-safe:animate-pulse')}
-        role='img'
-        aria-label={description}
-      >
-        <polygon
-          className={body.className}
-          points={HEXAGON}
-          strokeWidth={body.strokeWidth}
-          strokeDasharray={body.dash}
-          strokeLinejoin='round'
-        />
-        <Mark mark={mark} filled={body.filled} dim={state === 'not_started' || state === 'no_word'} />
-        {state === 'no_word' ? (
-          <path className='stroke-muted-foreground' d='M5 19 19 5' strokeWidth={1.4} strokeLinecap='round' />
+      <span className={cn('relative size-9 shrink-0', ring.ink, pulses && 'motion-safe:animate-pulse')}>
+        <svg
+          viewBox='0 0 24 24'
+          className='absolute inset-0 size-full'
+          role='img'
+          aria-label={description}
+          data-ring=''
+        >
+          <circle
+            className={ring.className}
+            cx={12}
+            cy={12}
+            r={10.5}
+            strokeWidth={ring.strokeWidth}
+            strokeDasharray={ring.dash}
+          />
+          {mark === 'dot' ? <circle className='fill-current' cx={12} cy={12} r={2.2} /> : null}
+          {state === 'no_word' ? (
+            <path className='stroke-muted-foreground' d='M5 19 19 5' strokeWidth={1.4} strokeLinecap='round' />
+          ) : null}
+          {state === 'needs_you' ? <Badge /> : null}
+        </svg>
+        {Icon ? (
+          <span aria-hidden className='absolute inset-[18%] flex'>
+            <Icon size='fill' still />
+          </span>
         ) : null}
-        {state === 'needs_you' ? <Badge /> : null}
-      </svg>
+      </span>
       {mark === 'dot' ? <span className='max-w-16 truncate text-xs text-muted-foreground'>{seat}</span> : null}
     </span>
   )
