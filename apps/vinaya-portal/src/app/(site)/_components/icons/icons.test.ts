@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import { AGENT_ICONS } from '@vinaya/ui'
 import { JSDOM } from 'jsdom'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -43,6 +44,13 @@ describe('custom icon rendering', () => {
     }
     expect(render('log', false)).not.toEqual(render('log'))
     expect(render('operator', false)).not.toEqual(render('operator'))
+  })
+
+  it('takes every agent icon from the shared library under the same name', () => {
+    for (const key of Object.keys(AGENT_ICONS) as (keyof typeof AGENT_ICONS)[]) {
+      expect(ELEMENT_ICONS[key]).toBe(AGENT_ICONS[key])
+    }
+    expect(Object.keys(AGENT_ICONS)).toHaveLength(10)
   })
 
   it('shows one dot in each cell, and no feature signs, when still', () => {

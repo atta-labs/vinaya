@@ -365,3 +365,17 @@ export function ImproverIcon({ className, size, still = false }: IconProps) {
     </Glyph>
   )
 }
+
+/** Each agent's icon under the name the products' icon registries use for it: one name, one drawing in every app. */
+export const AGENT_ICONS = {
+  agent: AgentIcon,
+  architect: ArchitectIcon,
+  planner: PlannerIcon,
+  developer: DeveloperIcon,
+  reviewer: ReviewerIcon,
+  'security-reviewer': SecurityReviewerIcon,
+  operator: OperatorIcon,
+  archivist: ArchivistIcon,
+  'tranche-archivist': TrancheArchivistIcon,
+  improver: ImproverIcon
+} as const

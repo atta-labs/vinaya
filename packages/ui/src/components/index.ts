@@ -11,6 +11,24 @@ export {
   TaskStateIcon,
   type TaskStateIconName
 } from './activity-glyph'
+export {
+  AGENT_ICONS,
+  AgentFrame,
+  AgentIcon,
+  type AgentRole,
+  AgentSign,
+  ArchitectIcon,
+  ArchivistIcon,
+  DeveloperIcon,
+  ImproverIcon,
+  OperatorIcon,
+  PlannerIcon,
+  ReviewerIcon,
+  SecurityReviewerIcon,
+  TrancheArchivistIcon
+} from './agent-icons'
+export { DOT, Glyph, GlyphStrokes, ICON_SIZE, type IconSize, LINE, MARK } from './glyph'
+export { iconMotion, type IconProps, SIGNATURE, swapMotion, useIconStill } from './icon-motion'
 export { Badge, type BadgeProps, type BadgeSize, type BadgeTone, type BadgeVariant } from './badge'
 export {
   Breadcrumb,
