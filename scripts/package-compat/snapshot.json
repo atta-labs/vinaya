@@ -661,7 +661,7 @@
             "ALL_ATTRIBUTE_NAMES": ["const ALL_ATTRIBUTE_NAMES: readonly string[]"],
             "ALL_EVENT_NAMES": ["const ALL_EVENT_NAMES: readonly string[]"],
             "ALL_SPAN_NAMES": ["const ALL_SPAN_NAMES: readonly string[]"],
-            "ATTRIBUTE_NAMES": ["sha256:48f09e544d1e40b95ff480d117f73690d0aeef820f34a68e4a9ba4bfc20d7eb4"],
+            "ATTRIBUTE_NAMES": ["sha256:a7ba0403f7726b1f6851a2306858c24c0f8b48d57deb802f4013f1dabbddb8d3"],
             "ActionVerified": [
               "type ActionVerified = { action: string; target: string; result: 'success' | 'failure' | 'uncertain'; errorType?: string; };"
             ],
@@ -974,7 +974,9 @@
             "StartRun": [
               "type StartRun = { /** The process that runs the work; the span name carries it. */ process?: string; processVersion?: string; work?: Work; inputs?: InputVersions; roundLimit?: number; /** Each seat and, when known, the model it runs. */ seats?: readonly { seat: string; model?: string; }[]; /** The run span's id, when the caller already holds one. */ spanId?: string; /** Defaults to `run`, so every process given the run id derives the same run span id. */ key?: string; startTime?: TimeInput; };"
             ],
-            "StepEnded": ["type StepEnded = { errorType?: string; errorLine?: string; endTime?: TimeInput; };"],
+            "StepEnded": [
+              "type StepEnded = { errorType?: string; errorLine?: string; /** The exit code the agent reported for a command, a whole number; written only when given. */ exitCode?: number; endTime?: TimeInput; };"
+            ],
             "StepStarted": [
               "type StepStarted = { tool: string; callId?: string; /** reading, searching, editing, creating, removing, running tests, type-checking, git, GitHub, tool request, skill, fetching, delegating, reporting, running, writing, checking or publishing */ kind?: string; /** The file or command the step works on. */ target?: string; /** Whole lines an edit or create step added and removed, as its own tool input gave them; absent when none were given. */ linesAdded?: number; linesRemoved?: number; spanId?: string; key?: string; startTime?: TimeInput; /** The agent span the step belongs to, which another process may have started; with none, the handle's current agent span. */ parent?: SpanParent; };"
             ],

@@ -65,7 +65,8 @@ describe('commands, file changes, tool calls and messages (O1, O2)', () => {
         subject: 'bun run build',
         ok: false,
         durationMs: 3000,
-        error: 'exit 2'
+        error: 'exit 2',
+        exitCode: 2
       }
     ])
     expect(JSON.stringify(out)).not.toContain('SECRET')
