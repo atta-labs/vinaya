@@ -65,6 +65,8 @@ export interface NarratedResult {
   error?: string
   /** A finished test run's failed-test count, read from the run's own summary line; absent when it printed none. */
   failedTests?: number
+  /** The exit code the agent's stream reported for a command, on a failed or a successful one; absent when it reported none. */
+  exitCode?: number
 }
 
 export type NarratedUpdate = NarratedAction | NarratedResult

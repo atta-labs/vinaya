@@ -343,7 +343,10 @@ export function translateRecord(
       ...(role ? { role } : {})
     }
     // A failed step's first error line rides beneath it on the terminal; the follower's own line is unchanged.
-    const detail = record.kind === 'span' && errorType !== undefined ? errorLine : undefined
+    const exitCode = a[A.stepExitCode]
+    const exit = typeof exitCode === 'number' && Number.isInteger(exitCode) ? `exit ${exitCode}` : undefined
+    const failure = [exit, errorLine].filter((part) => part !== undefined).join(' · ')
+    const detail = record.kind === 'span' && errorType !== undefined && failure !== '' ? failure : undefined
     return { memory: next, translation: { line, call, terminal: terminalOf(line, roundNumber, line.words, detail) } }
   }
   const history = own(next.earlier, record.traceId) ?? []

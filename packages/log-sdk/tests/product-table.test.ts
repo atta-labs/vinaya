@@ -225,11 +225,11 @@ const ROWS: Row[] = [
   {
     row: 'log.agent.stepEnded',
     span: 'execute_tool Bash',
-    fields: ['error.type', 'vinaya.step.error_line'],
+    fields: ['error.type', 'vinaya.step.error_line', 'vinaya.step.exit_code'],
     setup: inAgent,
     call: (h) => {
       const running = h.agent.stepStarted({ tool: 'Bash' })
-      h.agent.stepEnded(running, { errorType: 'exit_1', errorLine: 'boom' })
+      h.agent.stepEnded(running, { errorType: 'exit_1', errorLine: 'boom', exitCode: 1 })
     },
     finish: endAgent
   },

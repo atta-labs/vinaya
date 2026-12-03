@@ -48,6 +48,7 @@ export type AgentStep =
       at: number
       error?: string
       failedTests?: number
+      exitCode?: number
     }
 
 /** Receives each agent step as the stream renders; never able to change the rendered lines. */
@@ -169,7 +170,8 @@ function observeStep(onStep: AgentStepObserver, update: NarratedUpdate, tools: M
       durationMs: update.durationMs,
       at,
       ...(update.error === undefined ? {} : { error: update.error }),
-      ...(update.failedTests === undefined ? {} : { failedTests: update.failedTests })
+      ...(update.failedTests === undefined ? {} : { failedTests: update.failedTests }),
+      ...(update.exitCode === undefined ? {} : { exitCode: update.exitCode })
     })
   } catch {
     // An observer never changes the rendering it watches.

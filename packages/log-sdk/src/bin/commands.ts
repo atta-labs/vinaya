@@ -111,7 +111,12 @@ const completions = {
       errorType: A.errorType
     }
   ],
-  'agent step-ended': [E.stepStarted, S.step, A.toolName, { errorType: A.errorType, errorLine: A.stepErrorLine }],
+  'agent step-ended': [
+    E.stepStarted,
+    S.step,
+    A.toolName,
+    { errorType: A.errorType, errorLine: A.stepErrorLine, exitCode: A.stepExitCode }
+  ],
   'run resumed': [E.pauseStarted, S.pause, undefined, { by: A.pauseBy }],
   'person answered': [E.personAsked, S.person, A.questionKind, { by: A.answeredBy, answer: A.personAnswer }]
 } as const
