@@ -41,12 +41,16 @@ type ContentProps = Omit<Ariakit.MenuProps, 'store'> & {
 }
 
 function DropdownMenuContent({ className, sideOffset = 4, ...props }: ContentProps) {
+  // The side it actually opened on (it flips when there's no room), so popupMotion slides in from there.
+  const menu = Ariakit.useMenuContext()
+  const currentPlacement = Ariakit.useStoreState(menu, 'currentPlacement')
   return (
     <Ariakit.Menu
       data-slot='dropdown-menu-content'
       portal
       unmountOnHide
       gutter={sideOffset}
+      data-side={currentPlacement?.split('-')[0]}
       className={cn(
         'z-50 min-w-32 overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md outline-none',
         popupMotion,
@@ -94,10 +98,11 @@ type CheckboxItemProps = Omit<Ariakit.MenuItemCheckboxProps, 'store' | 'name' | 
 }
 
 function DropdownMenuCheckboxItem({ className, children, checked, onCheckedChange, ...props }: CheckboxItemProps) {
+  const name = React.useId()
   return (
     <Ariakit.MenuItemCheckbox
       data-slot='dropdown-menu-checkbox-item'
-      name='checkbox'
+      name={name}
       checked={checked}
       onChange={(event) => onCheckedChange?.(event.target.checked)}
       className={cn(itemClass, 'pr-2 pl-8', className)}
@@ -119,39 +124,44 @@ type RadioGroupProps = Omit<Ariakit.MenuGroupProps, 'store'> & {
 const RadioValueContext = React.createContext<string | undefined>(undefined)
 
 function DropdownMenuRadioGroup({ value, onValueChange, ...props }: RadioGroupProps) {
-  const menu = Ariakit.useMenuContext()
   // Ariakit keeps a radio group's value in the menu store, under the group's name.
   const name = React.useId()
-  const stored = Ariakit.useStoreState(menu, (state) => state?.values?.[name] as string | undefined)
-  const current = value ?? stored
   return (
     <RadioValueContext.Provider value={name}>
-      <Ariakit.MenuGroup data-slot='dropdown-menu-radio-group' role='group' data-name={name} {...props} />
-      <RadioSync name={name} value={value} current={current} onValueChange={onValueChange} />
+      <Ariakit.MenuGroup data-slot='dropdown-menu-radio-group' {...props} />
+      <RadioSync name={name} value={value} onValueChange={onValueChange} />
     </RadioValueContext.Provider>
   )
 }
 
+/** Reports the store's value for the group to `onValueChange`, and holds it at `value` when controlled. */
 function RadioSync({
   name,
   value,
-  current,
   onValueChange
 }: {
   name: string
   value?: string
-  current?: string
   onValueChange?: (value: string) => void
 }) {
   const menu = Ariakit.useMenuContext()
-  const last = React.useRef(current)
+  const stored = Ariakit.useStoreState(menu, (state) => state?.values?.[name] as string | undefined)
+  const seen = React.useRef<string | undefined>(value)
   React.useEffect(() => {
-    if (value !== undefined) menu?.setValue(name, value)
+    if (value === undefined) return
+    seen.current = value
+    menu?.setValue(name, value)
   }, [menu, name, value])
   React.useEffect(() => {
-    if (current !== last.current && current !== undefined) onValueChange?.(current)
-    last.current = current
-  }, [current, onValueChange])
+    if (stored === undefined || stored === seen.current) return
+    seen.current = stored
+    onValueChange?.(stored)
+    // A controlled group returns to `value` until the parent passes the new one.
+    if (value !== undefined && stored !== value) {
+      seen.current = value
+      menu?.setValue(name, value)
+    }
+  }, [menu, name, stored, value, onValueChange])
   return null
 }
 
