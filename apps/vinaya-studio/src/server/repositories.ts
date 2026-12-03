@@ -18,6 +18,14 @@ import {
 
 export type RemoteIdentity = { owner: string; repo: string }
 
+/**
+ * The name a repository has on the wire and in a task page's address: `<owner>/<repo>`. A repository with no remote has
+ * no id; nothing stands in for it. The live socket and the terminal endpoint both derive it here.
+ */
+export function repositoryWireId(repository: { remote: RemoteIdentity | null }): string | null {
+  return repository.remote ? `${repository.remote.owner}/${repository.remote.repo}` : null
+}
+
 /** What the launcher resolved, from local git only, for one checkout. */
 export type LaunchRepository = { root: string; remote: RemoteIdentity | null }
 

@@ -117,15 +117,18 @@ export async function proveInstalledStudio(options: {
   // shell may be. It lies in `cwd`, outside this repository.
   const repoDir = mkdtempSync(join(cwd, 'studio-checkout-'))
   execFileSync('git', ['init', '-q'], { cwd: repoDir })
+  // The launcher names a checkout by its `origin` and refuses one with none.
+  execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/acme/widgets.git'], { cwd: repoDir })
   const nested = join(repoDir, 'packages', 'app')
   mkdirSync(nested, { recursive: true })
   // The repository's Log source is a real Log folder holding one run's local copy, written by the Log SDK's own writer
-  // (under `unresolved` because the checkout has no remote) and read by the packed Studio: no fixture stands in for it.
+  // (under `acme-widgets`, the folder of the repository the recorder is told it records) and read by the packed Studio: no fixture stands in for it.
   // The folder lies outside the checkout, as the writer requires of a configured folder.
   const folderRoot = mkdtempSync(join(cwd, 'studio-log-'))
   const recorder = connect({
     runId: 'studio-install-proof',
     repoRoot: repoDir,
+    repository: 'acme/widgets',
     runtimeDir: join(folderRoot, 'runtime'),
     destination: { folder: folderRoot },
     workRef: String(RECORDED_TASK)

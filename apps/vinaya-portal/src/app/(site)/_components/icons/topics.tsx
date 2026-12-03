@@ -3,9 +3,20 @@
 import { motion } from 'motion/react'
 import { useId } from 'react'
 import { brandPath, type Brand } from '@/process/components/BrandIcon'
-import { AgentFrame, AgentSign, type AgentRole } from './agents'
-import { Glyph, LINE, MARK, DOT } from './glyph'
-import { iconMotion, SIGNATURE, swapMotion, useIconStill, type IconProps } from './icon-motion'
+import {
+  AgentFrame,
+  type AgentRole,
+  AgentSign,
+  DOT,
+  Glyph,
+  iconMotion,
+  type IconProps,
+  LINE,
+  MARK,
+  SIGNATURE,
+  swapMotion,
+  useIconStill
+} from '@vinaya/ui'
 
 // The subjects the top bar's menus name that are neither a product, an agent nor a docs subject: how you work with
 // the harness, where it works, what it guarantees, what you can set, the sizes of work, and the Log's parts. Drawn

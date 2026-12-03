@@ -109,7 +109,8 @@ export type TerminalFetch = (after: number) => Promise<TerminalPageView | 'not-f
 
 export function endpointFetch(repository: string, task: number): TerminalFetch {
   return async (after) => {
-    const query = new URLSearchParams({ repository, task: String(task), after: String(after) })
+    const [owner = '', repo = ''] = repository.split('/')
+    const query = new URLSearchParams({ owner, repo, task: String(task), after: String(after) })
     try {
       const response = await fetch(`${TERMINAL_ROUTE}?${query}`, { cache: 'no-store' })
       if (response.status === 404) return 'not-found'

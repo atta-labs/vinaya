@@ -7,7 +7,7 @@ import {
 } from '../lib/mission-control-protocol.ts'
 import type { PictureService, PictureServiceEvent, RepositorySnapshot, Timers } from './picture-service.ts'
 import { coverageView, repositoryView, statusView, taskView } from './projection.ts'
-import type { StudioRepository } from './repositories.ts'
+import { repositoryWireId, type StudioRepository } from './repositories.ts'
 
 /**
  * The application WebSocket of Mission Control. It subscribes once to the shared picture service and fans each event
@@ -48,8 +48,8 @@ export type LiveSocket = {
 
 export type LiveSocketOptions = {
   service: Pick<PictureService, 'snapshots' | 'subscribe'>
-  /** The selected repositories, in launch order; each is named on the wire by its position, never its path. */
-  repositories: readonly Pick<StudioRepository, 'root'>[]
+  /** The selected repositories, each is named on the wire by its `owner/repo`, never its path; one with no remote is skipped. */
+  repositories: readonly Pick<StudioRepository, 'root' | 'remote'>[]
   timers?: Timers
   keepAliveMs?: number
   softBufferBytes?: number
@@ -82,7 +82,11 @@ export function createLiveSocket(options: LiveSocketOptions): LiveSocketEndpoint
   const keepAliveMs = options.keepAliveMs ?? KEEPALIVE_MS
   const soft = options.softBufferBytes ?? SOFT_BUFFER_BYTES
   const hard = options.hardBufferBytes ?? HARD_BUFFER_BYTES
-  const ids = new Map(options.repositories.map((r, i) => [r.root, `r${i + 1}`]))
+  const ids = new Map<string, string>()
+  for (const r of options.repositories) {
+    const id = repositoryWireId(r)
+    if (id !== null) ids.set(r.root, id)
+  }
   const clients = new Set<Client>()
   let closed = false
 

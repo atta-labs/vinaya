@@ -1,8 +1,7 @@
 'use client'
 
 import { motion } from 'motion/react'
-import { Glyph, LINE, MARK, DOT } from './glyph'
-import { iconMotion, useIconStill, type IconProps } from './icon-motion'
+import { DOT, Glyph, iconMotion, type IconProps, LINE, MARK, useIconStill } from '@vinaya/ui'
 
 export function VinayaHarnessIcon({ className, size, still = false }: IconProps) {
   const paused = useIconStill(still)

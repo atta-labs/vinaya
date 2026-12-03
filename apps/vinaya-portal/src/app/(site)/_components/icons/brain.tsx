@@ -1,8 +1,7 @@
 'use client'
 
 import { motion } from 'motion/react'
-import { Glyph, LINE, MARK, DOT } from './glyph'
-import { iconMotion, useIconStill, type IconProps } from './icon-motion'
+import { DOT, Glyph, iconMotion, type IconProps, LINE, MARK, useIconStill } from '@vinaya/ui'
 
 // Vinaya Brain's own mark, and its steps Findings (Learn) and Proposals (Improve). Drawn like the rest of the family: straight lines at
 // the hexagon's angles, the outline in the text's ink, one detail in the accent, one move.
