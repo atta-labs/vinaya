@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { classifyDocumentationSource } from '../../../../harness/kernel/issue-documentation.ts'
+import { classifyDocumentationSource } from '@harness/kernel/issue-documentation.ts'
 import type {
   FeedLine,
   FindingCounts,
