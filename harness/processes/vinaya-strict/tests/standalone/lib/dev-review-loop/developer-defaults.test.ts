@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   pullRequestAddressFromCreateOutput,
   pullRequestAddressOfOutcome
-} from '../../../../loops/dev-review/standalone/dev-review-loop/developer-defaults.js'
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-defaults.js'
 
 const address = 'https://github.com/atta-labs/vinaya/pull/12'
 
