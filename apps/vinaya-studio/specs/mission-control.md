@@ -63,7 +63,7 @@ From left to right:
   | Needs a look | a question mark |
   | Ready to merge | a ticked circle |
 
-- **Title.** As wide as the longest title, up to a maximum. A longer title ends in an ellipsis, and hovering it shows the full title. A run with no recorded title reads "Task". The title links to the recorded tracker address in a new tab when the Issue documentation source rule classifies the address as a web URL and it has no username or password. Underneath sit the repository's `owner/repo`, the task number, the model and the machine the newest record came from, as `owner/repo · #number · model · machine`, with the group and milestone when recorded. A model or machine the record did not name reads "model unknown" or "machine unknown". Every task is named with its `owner/repo`, whether the board holds one repository or several. A **Sources (n)** control lists recorded document paths as text when opened. The list includes the paths the Issue documentation source rule classifies as repository paths or web URLs.
+- **Title.** As wide as the longest title, up to a maximum. A longer title ends in an ellipsis, and hovering it shows the full title. A run with no recorded title reads "Task". Choosing the title opens the task's drawer, where the tracker link sits in the head. Underneath sit the repository's `owner/repo`, the task number, the model and the machine the newest record came from, as `owner/repo · #number · model · machine`, with the group and milestone when recorded. A model or machine the record did not name reads "model unknown" or "machine unknown". Every task is named with its `owner/repo`, whether the board holds one repository or several. A **Sources (n)** control lists recorded document paths as text when opened. The list includes the paths the Issue documentation source rule classifies as repository paths or web URLs.
 - **Rounds.** Columns headed R1, R2 and on, each shown as agent glyphs. Three fit by default; more scroll sideways with the newest round in view, and the state icon and title stay where they are.
 - **Pull request.** Dim while in review, lit once every reviewer approved, ticked when merged and crossed when closed without merging. A merged or closed row stays one hour after the time of that record (`prStateSince`, never the last sign) and then leaves the board.
 - **Now-line.** Where the task stands now.
@@ -112,12 +112,14 @@ One live feed, shared by the whole board, with two views only: **Following** and
 
 ## The drawer
 
-Choosing a row opens a drawer beside the board, with:
+Choosing a row's title opens a drawer beside the live board. The board and drawer keep updating. The close button and Escape both close the drawer.
 
-- **Needs you** — a box with the command to run, when the task needs you.
-- **Story** — what has happened to the task.
-- **Rounds** — each round with its confidence and its verdicts.
-- **Usage** — what the task has used.
+- **Head.** The repository's `owner/repo`, the task number, model, machine, the tranche when recorded, and the task title. The number links to the recorded tracker address in a new tab and has an outward arrow when the address is a web URL without a username or password. Otherwise the number is plain text. **Open task page** opens the task's own page.
+- **Needs you.** When a person has to act, a box headed **NEEDS YOU · WAITING** shows the age of the current wait, the reason and the recorded command. Its note reads “Vinaya Brain only reads. Run it from a checkout of <owner/repo>; the row moves on when the loop picks it up.” The note names the task's own repository.
+- **Story.** Each entry shows its time in UTC, a mark, the Log's words and the recorded duration. An unknown time or duration reads “unknown”.
+- **Rounds.** Each round shows its time, duration and the Developer's stated confidence, with a dash when no confidence was recorded. Each reviewer has a column for its own verdict, severity counts and separate blocking total. A recorded reviewer seat without a verdict reads “unknown”. Shared findings have no severity counts in individual columns.
+- **Usage.** Shows the run's duration, the sum of its completed waits and any current wait, and total tokens. If a current wait has no recorded start, the total wait reads “unknown”. For a run that ended ready, the duration stops at the recorded ready time. If that time is missing, the duration reads “unknown”. A known token subtotal ends in “+” if part of the total is unknown. Missing values read “unknown”.
+- **Foot.** “Counts and severity only. Vinaya Brain never shows a finding's text or an agent's reasoning.”
 
 ## The task page
 
