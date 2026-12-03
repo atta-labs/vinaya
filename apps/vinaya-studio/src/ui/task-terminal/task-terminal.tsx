@@ -139,6 +139,7 @@ export function TaskTerminal({ repository, task, read, pollMs = TERMINAL_POLL_MS
   useEffect(() => {
     const fetchPage = read ?? endpointFetch(repository, task)
     let after = 0
+    let revision = 0
     let stopped = false
     let timer: ReturnType<typeof setTimeout> | null = null
     const step = async (): Promise<void> => {
@@ -147,6 +148,17 @@ export function TaskTerminal({ repository, task, read, pollMs = TERMINAL_POLL_MS
       if (page === 'not-found' || page === 'failed') {
         setReading(page)
       } else {
+        const receivedRevision = page.revision ?? 0
+        if (receivedRevision !== revision) {
+          revision = receivedRevision
+          setLines([])
+          setLeftOut(0)
+          if (after !== 0) {
+            after = 0
+            void step()
+            return
+          }
+        }
         after = page.next
         setReading('open')
         if (page.leftOut > 0) setLeftOut((held) => held + page.leftOut)

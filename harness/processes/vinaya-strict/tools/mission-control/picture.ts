@@ -274,12 +274,16 @@ export type TaskPicture = {
   terminal: TerminalEntry[]
   /** Consecutive clock lines share one range. They are expanded only when a terminal page reads them. */
   terminalStageRanges?: TerminalStageRange[]
+  /** Changes when a provisional terminal suffix is replaced. */
+  terminalRevision?: number
   /** Terminal lines dropped from the front to keep the bound: the first kept line is number `terminalLeftOut + 1`. */
   terminalLeftOut: number
   /** What the terminal translation remembers of the task's earlier records. */
   terminalMemory: RecordMemory
   /** The open stage and the last five-minute step added to the terminal. */
   terminalStage: TerminalStage | null
+  /** Most recent emitted threshold for each warning, independent of feed retention. */
+  silenceWarnings?: { amber?: number; dead?: number }
 }
 
 /** The append cursor and source record of a terminal line, with a stable identity for a clock line. */
@@ -300,16 +304,29 @@ export type TerminalStageRange = {
 }
 
 export const STAGE_STEP_MS = STILL_IN_STAGE_EVERY_MINUTES * 60_000
+export const TERMINAL_CURSOR_MAX = 999_999_999_999_999
 
-/** The shared cursor of the most recently added terminal line. */
-export function terminalEnd(task: TaskPicture): number {
+/** The cursor of the newest record or completed stage line. */
+export function committedTerminalEnd(task: TaskPicture): number {
   return Math.max(task.terminal.at(-1)?.n ?? 0, task.terminalStageRanges?.at(-1)?.last ?? 0, task.terminalLeftOut)
+}
+
+export function terminalEnd(task: TaskPicture): number {
+  return committedTerminalEnd(task) + (task.terminalStage?.reported ?? 0)
+}
+
+export function terminalCutoff(task: TaskPicture): number {
+  return Math.max(task.terminalLeftOut, terminalEnd(task) - TERMINAL_CAP)
 }
 
 /** Yields record and clock lines in cursor order, starting after both the requested cursor and the retention cutoff. */
 export function* terminalEntriesAfter(task: TaskPicture, after: number): IterableIterator<TerminalEntry> {
-  let cursor = Math.max(after, task.terminalLeftOut)
-  const ranges = task.terminalStageRanges ?? []
+  let cursor = Math.max(after, terminalCutoff(task))
+  const stage = task.terminalStage
+  const end = committedTerminalEnd(task)
+  const committed = task.terminalStageRanges ?? []
+  const ranges =
+    stage && stage.reported > 0 ? [...committed, { stage, first: end + 1, last: end + stage.reported }] : committed
   let i = task.terminal.findIndex((line) => line.n > cursor)
   let j = ranges.findIndex((range) => range.last > cursor)
   while (i >= 0 || j >= 0) {

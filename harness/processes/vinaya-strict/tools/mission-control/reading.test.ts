@@ -16,6 +16,7 @@ import {
   AMBER_AFTER_MS,
   CHANGE_LEAVES_AFTER_MS,
   emptyPicture,
+  FEED_CAP,
   type Picture,
   PRESUMED_DEAD_AFTER_MS,
   type RecordEvent,
@@ -23,6 +24,9 @@ import {
   TASK_STATES,
   type TaskPicture,
   TERMINAL_CAP,
+  TERMINAL_CURSOR_MAX,
+  terminalCutoff,
+  terminalEnd,
   terminalEntriesAfter
 } from './picture'
 import { createRecordFollow } from '../follow-records'
@@ -716,6 +720,30 @@ describe('the record reading — O5, last sign and silence', () => {
     ])
     expect(new Set(lines.map((line) => line.id)).size).toBe(2)
   })
+
+  it('does not emit an evicted silence warning again after replaying older records', async () => {
+    const { runId, log } = startRun(2702)
+    log.round.started({ number: 1 })
+    const events = await recordsOf(runId, T0, 0)
+    const initial = reduceAllRecords(emptyPicture(), events)
+    const amber = tick(initial, T0 + 5 * MIN).picture
+    const dead = tick(amber, T0 + 10 * MIN).picture
+    const older = events.at(-1)!
+    const recovered = reduceAllRecords(
+      dead,
+      Array.from({ length: FEED_CAP }, (_, i) => ({
+        ...older,
+        position: older.position + i + 1,
+        receivedAt: T0 - MIN,
+        record: { ...older.record, eventId: `recovered-${i}`, time: String(BigInt(T0 - MIN + i) * 1_000_000n) }
+      }))
+    )
+    expect(only(recovered).lastSign).toBe(T0)
+    expect(only(recovered).feed.every((line) => line.position !== null)).toBe(true)
+    const next = tick(recovered, T0 + 11 * MIN)
+    expect(next.changed).toEqual([])
+    expect(only(next.picture).feed).toEqual(only(recovered).feed)
+  })
 })
 
 describe("the record reading — O6, the story is the SDK's narration of permitted facts only", () => {
@@ -875,10 +903,10 @@ describe('the terminal lines — one translation with the shell follower', () =>
 
     const overflow = only(tick(late.picture, at + (TERMINAL_CAP + 3) * 5 * MIN).picture)
     const kept = [...terminalEntriesAfter(overflow, 0)]
-    expect(overflow.terminalStageRanges).toHaveLength(1)
+    expect(overflow.terminalStage?.reported).toBe(TERMINAL_CAP + 3)
     expect(kept).toHaveLength(TERMINAL_CAP)
-    expect(overflow.terminalLeftOut).toBe(only(initial).terminal.length + 3)
-    expect(kept[0]?.n).toBe(overflow.terminalLeftOut + 1)
+    expect(terminalCutoff(overflow)).toBe(only(initial).terminal.length + 3)
+    expect(kept[0]?.n).toBe(terminalCutoff(overflow) + 1)
   })
 
   it('preserves stage steps before a stage change and an exit, including across a delayed tick', async () => {
@@ -924,6 +952,36 @@ describe('the terminal lines — one translation with the shell follower', () =>
     expect([...terminalEntriesAfter(only(next.picture), 0)].at(-1)?.words).toBe('Still in review (round 1) after 5m')
   })
 
+  it('retracts provisional steps past a late recorded exit and keeps the elapsed steps', async () => {
+    const { runId, log } = startRun(2507, { governed: true })
+    log.run.stageChanged({ to: 'review', round: 1 })
+    log.run.exited({ kind: 'finished' })
+    const events = await recordsOf(runId)
+    const initial = reduceAllRecords(emptyPicture(), events.slice(0, -1))
+    const at = only(initial).terminalStage!.at
+    const exit = events.at(-1)!
+    const late = {
+      ...exit,
+      receivedAt: at + 10 * MIN,
+      record: { ...exit.record, time: String(BigInt(at + 10 * MIN - 1) * 1_000_000n) }
+    }
+    const preview = tick(initial, late.receivedAt).picture
+    expect([...terminalEntriesAfter(only(preview), 0)].filter((line) => line.id)).toHaveLength(2)
+    const corrected = only(reduceRecord(preview, late))
+    const early = only(tick(reduceRecord(initial, late), late.receivedAt).picture)
+    expect(corrected.terminalRevision).toBe(1)
+    const lines = [...terminalEntriesAfter(corrected, 0)]
+    expect(lines).toEqual([...terminalEntriesAfter(early, 0)])
+    expect(lines.filter((line) => line.id).map((line) => line.words)).toEqual(['Still in review (round 1) after 5m'])
+
+    const invalid = { ...late, record: { ...late.record, time: '300000000000000000000000000000' } }
+    expect([...terminalEntriesAfter(only(reduceRecord(initial, invalid)), 0)].filter((line) => line.id)).toHaveLength(0)
+    const almostFull = { ...initial, tasks: [{ ...only(initial), terminalLeftOut: TERMINAL_CURSOR_MAX - 2 }] }
+    const capped = only(reduceRecord(almostFull, late))
+    expect(terminalEnd(capped)).toBe(TERMINAL_CURSOR_MAX)
+    expect([...terminalEntriesAfter(capped, 0)].at(-1)?.recordName).toBe(E.exited)
+  })
+
   it('reserves a long catch-up in one range per open task', async () => {
     const { runId, log } = startRun(2506, { governed: true })
     log.run.stageChanged({ to: 'review', round: 1 })
@@ -932,8 +990,9 @@ describe('the terminal lines — one translation with the shell follower', () =>
     const next = tick({ ...emptyPicture(), tasks }, task.terminalStage!.at + TERMINAL_CAP * 10 * MIN)
     expect(next.changed).toHaveLength(tasks.length)
     for (const caughtUp of next.picture.tasks) {
-      expect(caughtUp.terminal).toHaveLength(0)
-      expect(caughtUp.terminalStageRanges).toHaveLength(1)
+      expect(caughtUp.terminal).toBe(task.terminal)
+      expect(caughtUp.terminalStageRanges).toBe(task.terminalStageRanges)
+      expect(caughtUp.terminalStage?.reported).toBe(TERMINAL_CAP * 2)
     }
   })
 

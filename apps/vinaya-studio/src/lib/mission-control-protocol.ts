@@ -209,7 +209,7 @@ const isNullableText = (v: unknown): boolean => v === null || typeof v === 'stri
 const isBoundedText = (v: unknown): v is string => typeof v === 'string' && v.length <= TEXT_MAX
 const isNullableBoundedText = (v: unknown): boolean => v === null || isBoundedText(v)
 const isNullableTime = (v: unknown): boolean => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0)
-const isUnsignedSafeInteger = (v: unknown): boolean => isInt(v) && Number.isSafeInteger(v) && v >= 0
+const isUnsignedSafeInteger = (v: unknown): v is number => isInt(v) && Number.isSafeInteger(v) && v >= 0
 
 export function isPullRequestUrl(v: unknown): v is string {
   if (typeof v !== 'string' || v.length > PR_URL_MAX || !/^https?:\/\//i.test(v) || /\s/.test(v)) return false
@@ -466,6 +466,8 @@ export type TerminalPageView = {
   next: number
   more: boolean
   leftOut: number
+  /** A changed revision makes the browser reread the terminal from cursor zero. */
+  revision?: number
 }
 
 function isTerminalLine(v: unknown): v is TerminalLineView {
@@ -497,9 +499,16 @@ export function parseTerminalPage(text: string): TerminalPageView | null {
   if (!isRecord(raw) || !Array.isArray(raw.lines) || raw.lines.length > TERMINAL_PAGE_MAX) return null
   if (!raw.lines.every(isTerminalLine) || !isInt(raw.next) || raw.next < 0) return null
   if (typeof raw.more !== 'boolean' || !isInt(raw.leftOut) || raw.leftOut < 0) return null
+  if (raw.revision !== undefined && !isUnsignedSafeInteger(raw.revision)) return null
   const lines = raw.lines as TerminalLineView[]
   if (lines.some((line, i) => i > 0 && line.n <= (lines[i - 1] as TerminalLineView).n)) return null
-  return { lines, next: raw.next, more: raw.more, leftOut: raw.leftOut }
+  return {
+    lines,
+    next: raw.next,
+    more: raw.more,
+    leftOut: raw.leftOut,
+    ...(raw.revision === undefined ? {} : { revision: raw.revision })
+  }
 }
 
 /** Reads one browser frame. The only message the server accepts is `resync`; every other shape is refused. */

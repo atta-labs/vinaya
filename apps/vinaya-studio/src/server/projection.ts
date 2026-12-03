@@ -7,6 +7,7 @@ import {
   type RoleTokens,
   type RoundPicture,
   type TaskPicture,
+  terminalCutoff,
   terminalEnd,
   terminalEntriesAfter,
   type TerminalEntry
@@ -199,13 +200,15 @@ export function terminalPage(task: TaskPicture, after: number, root: string): Te
     lines.push(terminalLine(line, root))
     if (lines.length === TERMINAL_PAGE_MAX) break
   }
-  const next = lines.at(-1)?.n ?? Math.max(after, task.terminalLeftOut)
+  const cutoff = terminalCutoff(task)
+  const next = lines.at(-1)?.n ?? Math.max(after, cutoff)
   return {
     lines,
     // A cursor inside the dropped stretch moves past it, so the same left-out lines are declared once.
     next,
     more: next < terminalEnd(task),
-    leftOut: Math.max(0, task.terminalLeftOut - after)
+    leftOut: Math.max(0, cutoff - after),
+    ...(task.terminalRevision === undefined ? {} : { revision: task.terminalRevision })
   }
 }
 

@@ -28,6 +28,7 @@ import { emptyRecordMemory, isStage, rememberAgent, translateRecord } from '../r
 import {
   AMBER_AFTER_MS,
   CHANGE_LEAVES_AFTER_MS,
+  committedTerminalEnd,
   FEED_CAP,
   type FeedLine,
   type FindingCounts,
@@ -46,7 +47,7 @@ import {
   type TaskPicture,
   type TaskState,
   TERMINAL_CAP,
-  terminalEnd
+  TERMINAL_CURSOR_MAX
 } from './picture'
 
 type Fields = Record<string, unknown>
@@ -350,36 +351,48 @@ function trimTerminal(task: TaskPicture, last: number): TaskPicture {
   }
 }
 
-/** Reserve the elapsed lines as one range, including when the clock missed the end of a stage. */
-function addStageSteps(task: TaskPicture, now: number): TaskPicture {
+/** OpenTelemetry times are unsigned 64-bit nanoseconds, converted here to whole milliseconds. */
+const MAX_STAGE_TIME = 18_446_744_073_709
+const isStageTime = (at: number): boolean => Number.isSafeInteger(at) && at > 0 && at <= MAX_STAGE_TIME
+
+function stageSteps(start: number, end: number, cursor: number): number {
+  if (!isStageTime(end)) return 0
+  // Leave room for the next record's own line.
+  return Math.max(0, Math.min(Math.floor((end - start) / STAGE_STEP_MS), TERMINAL_CURSOR_MAX - cursor - 1))
+}
+
+function previewStage(task: TaskPicture, now: number): TaskPicture {
   const stage = task.terminalStage
   if (stage === null) return task
-  const steps = Math.floor((now - stage.at) / STAGE_STEP_MS)
-  const end = terminalEnd(task)
-  const last = end + steps - stage.reported
-  if (steps <= stage.reported || !Number.isSafeInteger(last)) return task
-  const terminalStage = { ...stage, reported: steps }
-  const ranges = task.terminalStageRanges ?? []
-  const previous = ranges.at(-1)
-  const extend = previous?.last === end && previous.stage.position === stage.position
-  const first = extend ? previous.first : end + 1
-  return trimTerminal(
-    {
-      ...task,
-      terminalStage,
-      terminalStageRanges: [...(extend ? ranges.slice(0, -1) : ranges), { stage: terminalStage, first, last }]
-    },
-    last
-  )
+  const reported = stageSteps(stage.at, now, committedTerminalEnd(task))
+  return reported > stage.reported ? { ...task, terminalStage: { ...stage, reported } } : task
+}
+
+/** Seal only the checkpoints supported by the ending record, replacing any later provisional lines. */
+function closeStage(task: TaskPicture, at: number): TaskPicture {
+  const stage = task.terminalStage
+  if (stage === null) return task
+  const end = committedTerminalEnd(task)
+  const reported = stageSteps(stage.at, at, end)
+  const next = { ...task, terminalStage: null }
+  if (reported < stage.reported) next.terminalRevision = (task.terminalRevision ?? 0) + 1
+  if (reported === 0) return next
+  const last = end + reported
+  next.terminalStageRanges = [
+    ...(task.terminalStageRanges ?? []),
+    { stage: { ...stage, reported }, first: end + 1, last }
+  ]
+  return trimTerminal(next, last)
 }
 
 function addSilence(task: TaskPicture): TaskPicture {
   const dead = task.state === 'presumed_dead'
   if (!dead && !task.amber) return task
   const at = task.lastSign + (dead ? PRESUMED_DEAD_AFTER_MS : AMBER_AFTER_MS)
+  const warning = dead ? 'dead' : 'amber'
+  if (task.silenceWarnings?.[warning] === at) return task
   const id = `silence:${task.task}:${dead ? 'presumed-dead' : 'amber'}:${at}`
-  if (task.feed.some((line) => line.id === id)) return task
-  const lastSign = task.lastSign > 0 ? `${new Date(task.lastSign).toISOString().slice(11, 19)} UTC` : 'unknown'
+  const lastSign = isStageTime(task.lastSign) ? `${new Date(task.lastSign).toISOString().slice(11, 19)} UTC` : 'unknown'
   const line: FeedLine = {
     id,
     position: null,
@@ -389,7 +402,11 @@ function addSilence(task: TaskPicture): TaskPicture {
     personNeeded: false,
     command: null
   }
-  return { ...task, feed: [...task.feed, line].slice(-FEED_CAP) }
+  return {
+    ...task,
+    silenceWarnings: { ...task.silenceWarnings, [warning]: at },
+    feed: [...task.feed, line].slice(-FEED_CAP)
+  }
 }
 
 /**
@@ -409,12 +426,12 @@ export function tick(picture: Picture, now: number): { picture: Picture; changed
       removed.push(task.task)
       continue
     }
-    const next = addStageSteps(addSilence(settle(task, now)), now)
+    const next = previewStage(addSilence(settle(task, now)), now)
     if (
       next.state !== task.state ||
       next.amber !== task.amber ||
       next.feed !== task.feed ||
-      next.terminalStageRanges !== task.terminalStageRanges
+      next.terminalStage !== task.terminalStage
     ) {
       changed.push(task.task)
     }
@@ -1026,13 +1043,20 @@ function addTerminal(task: TaskPicture, { record, position, receivedAt }: Record
     follow?.kind === 'reset' || (follow?.kind === 'primary' && follow.endsStage) || task.signals.change !== null
   let next = { ...task, terminalMemory: memory }
   if (startsStage || endsStage) {
-    const at = nanosToMs(record.time) ?? receivedAt
-    next = addStageSteps(next, at)
+    const recorded = nanosToMs(record.time)
+    const at = recorded === null ? receivedAt : recorded
+    next = closeStage(next, at)
     next.terminalStage =
-      startsStage && !endsStage && Number.isFinite(at) && at > 0 ? { stage, round, at, position, reported: 0 } : null
+      startsStage && !endsStage && isStageTime(at) ? { stage, round, at, position, reported: 0 } : null
   }
   if (line == null) return next
-  const n = terminalEnd(next) + 1
+  const n = committedTerminalEnd(next) + 1
+  if (n > TERMINAL_CURSOR_MAX) return next
+  if (next.terminalStage && next.terminalStage.reported > 0) {
+    const reported = Math.min(next.terminalStage.reported, TERMINAL_CURSOR_MAX - n)
+    next.terminalStage = { ...next.terminalStage, reported }
+    next.terminalRevision = (next.terminalRevision ?? 0) + 1
+  }
   return trimTerminal({ ...next, terminal: [...next.terminal, { ...line, recordName: record.name, position, n }] }, n)
 }
 
