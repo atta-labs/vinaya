@@ -338,7 +338,9 @@ describe('the hook drops --concurrency=1 — selected files run together in one 
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+    // Starting a second `bun test` process costs seconds on a loaded host, so
+    // this case cannot fit the default per-test limit.
+  }, 60_000)
 })
 
 // A push that changes the repository-root `vinaya.config.json` runs the CLI's
