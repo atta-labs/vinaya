@@ -17,6 +17,8 @@ Parent: Reference
 
 **Checked fact** — A statement about code written as an excerpt the parent branch must contain, so the harness can check it. A sentence about code that is not a checked fact is rejected when the Issue is written.
 
+**Council** — The harness agent that reads the Log across runs and proposes changes to the process. It is not a process role. See [Proposals](/docs/features/proposals).
+
 **Decision** — The controller's outcome for a round: revise, pause, fail, cancel, exhaust, or ready for merge.
 
 **Dev Process** — The contract any development process fulfils to run on the harness and get the Log. It runs across the features; it is not one. The Vinaya process is its default implementation. See [Dev Process](/docs/dev-process/overview).
@@ -38,8 +40,6 @@ Parent: Reference
 **Goal** — A product outcome and the tranches that serve it. It lives as a GitHub Milestone, and it is optional.
 
 **Hot Issue** — An Issue for a change that must land now, written by the Principal at entry with a light body. Worked on in hot mode. See [Hot mode](/docs/process/executing/hot-mode).
-
-**Improver** — The harness agent that reads the Log across runs and proposes changes to the process. It is not a process role. See [Proposals](/docs/features/proposals).
 
 **Integration branch** — A branch that is the parent of several Issues, used to test their work together before it merges into its own parent.
 

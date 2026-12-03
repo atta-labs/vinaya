@@ -6,7 +6,7 @@ import { SiteVisualView } from './SiteVisual'
 import type { SitePage, SiteVisual } from './site-pages'
 
 /** What a page or a section shows, numbered. */
-function Shows({ items }: { items: readonly string[] }) {
+export function Shows({ items }: { items: readonly string[] }) {
   return (
     <ol className='flex flex-col border-t border-border/60'>
       {items.map((item, i) => (
@@ -44,27 +44,27 @@ function Body({ visual, shows }: { visual?: SiteVisual; shows?: readonly string[
 // `blocks` gives a section, by its id, a whole block of its own in place of the plain one: a part the site already
 // draws at full width, which carries the section's anchor itself.
 // `bare` leaves the head out: the page opens straight on its first section, and keeps its title for screen readers.
+// `hero` opens the page in place of the head: a screen of its own that carries the page's title itself.
 export function SitePageView({
   page,
   blocks,
   bare = false,
   shades,
-  after
+  hero
 }: {
   page: SitePage
   blocks?: Readonly<Record<string, ReactNode>>
   bare?: boolean
   /** Which shade a plain section takes, by its id, where the blocks around it break the usual turn. */
   shades?: Readonly<Record<string, boolean | number>>
-  /** What closes the page, on the last band's own fill: the way on to the pages beside it. */
-  after?: ReactNode
+  /** The page's opening screen, drawn by the page itself, with the page's title as its heading. */
+  hero?: ReactNode
 }) {
-  const sections = page.sections ?? []
-  const last = sections.at(-1)
-  const lastShade = last ? (shades?.[last.id] ?? sections.length - 1) : true
   return (
     <main className='bg-background text-foreground'>
-      {bare ? (
+      {hero ? (
+        hero
+      ) : bare ? (
         <Heading level={1} className='sr-only'>
           {page.title}
         </Heading>
@@ -99,7 +99,6 @@ export function SitePageView({
           </section>
         )
       )}
-      {after && <section className={band(lastShade, { fill: false })}>{after}</section>}
     </main>
   )
 }

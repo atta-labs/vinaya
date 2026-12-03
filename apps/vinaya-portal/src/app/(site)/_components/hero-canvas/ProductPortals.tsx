@@ -18,7 +18,7 @@ import { PortalDoor } from './PortalDoor'
 const DOORS = [
   { name: 'Harness', line: 'Does the work, inside your agent.', href: '/harness' },
   { name: 'Log', line: 'Records every plan, review, check and merge.', href: '/docs/features/log' },
-  { name: 'Brain', line: 'Learns from every run.', href: '/brain/mission-control' }
+  { name: 'Brain', line: 'Learns from every run.', href: '/brain' }
 ] as const
 
 type Scene = {
