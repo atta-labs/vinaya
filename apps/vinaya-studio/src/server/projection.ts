@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { classifyDocumentationSource } from '@harness/kernel/issue-documentation.ts'
-import { terminalText } from '../../../../harness/processes/vinaya-strict/tools/record-lines.ts'
+import { terminalText } from '@harness/workflow/tools/record-lines.ts'
 import {
   type FeedLine,
   type FindingCounts,

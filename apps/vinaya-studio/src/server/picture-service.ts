@@ -48,7 +48,7 @@ export const DEFAULT_STRETCH = 5_000
 export const DEFAULT_RECENT_RUNS = 50
 /** Records the records route hands per page: its own maximum. */
 export const RECORDS_PAGE_MAX = 1_000
-export { FEED_CAP, TERMINAL_CAP } from '../../../../harness/processes/vinaya-strict/tools/mission-control/picture.ts'
+export { FEED_CAP, TERMINAL_CAP } from '@harness/workflow/tools/mission-control/picture.ts'
 /** Pages one read takes from a server before it waits for the next poll. */
 const PAGES_PER_READ = 50
 
