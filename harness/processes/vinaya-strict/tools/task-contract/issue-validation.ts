@@ -2200,7 +2200,7 @@ export type TaskIssueFacts = {
  * same split the dispatch gate's own edge resolver uses) reduces it to its
  * bare id first, one direction only — a bare id is never treated as
  * naming a qualified one back. Structural on `{ ref, conflictsWith }` so
- * both `TaskIssueFacts` and `TaskSurfaceFacts` satisfy it without a cast.
+ * both `TaskIssueFacts` and `TaskFileFacts` satisfy it without a cast.
  */
 function normalizeEdgeId(s: string): string {
   const qualified = splitSlugQualifiedEdge(s)
@@ -2254,146 +2254,11 @@ export function checkConflictCompleteness(
 }
 
 // ---------------------------------------------------------------------------
-// O5 — cross-task Surface overlap. Same shape as
-// `checkConflictCompleteness` above (a subject checked against sibling task
-// Issues, `edgesNameEachOther` the same mutual-declaration bypass), but a
-// HARD refusal rather than a warning: `## Surface` `in:` is a structured,
-// declared fact (the same authority `checkSurfaceGlobsResolve`/`renderBrief`
-// already treat it as), not a prose heuristic, so a genuine overlap here is
-// not a hint — it is two Developers about to dispatch onto the same files
-// with neither task declared as blocking the other.
-// ---------------------------------------------------------------------------
-
-/** One open task Issue, reduced to what O5's cross-task Surface-overlap check needs. */
-export type TaskSurfaceFacts = {
-  /** How the Issue is referred to in a `Conflicts-with`/`Depends-on` edge — its number, or its task id (mirrors `TaskIssueFacts.ref`). */
-  ref: string
-  /** `## Surface` `in:` globs (`parseIssueSurface`) — `[]` when the Issue carries no parseable Surface (nothing to overlap). */
-  surfaceIn: string[]
-  /** Already-parsed `Conflicts-with` ids (`parseRationaleDeps`). */
-  conflictsWith: string[]
-  /** Already-parsed `Depends-on` ids (`parseRationaleDeps`) — issue-657 O2's serialization exemption. */
-  dependsOn: string[]
-}
-
-/**
- * **O5 — two open task Issues in the same Milestone whose declared
- * `## Surface` `in:` lists overlap, and that do not name each other in
- * `Conflicts-with`, are refused.** `globsOverlap` (`derive-section7.ts`) is
- * the same symmetric glob-overlap test `checkSurfaceExcludesBoundDoc` already
- * uses for a different glob pair (a Surface glob against a doc-owners
- * binding glob) — reused here for two tasks' Surface glob lists, never a
- * second matcher. `edgesNameEachOther` exempts the pair as soon as EITHER
- * side names the other — the same one-sided-is-enough rule
- * `checkConflictCompleteness` already applies (there, as a warning bypass;
- * here, as the sanctioned exemption): the edge only needs to be declared
- * once for both tasks to serialize correctly against it.
- *
- * Pure over its inputs — `siblings` is resolved by the caller (the
- * write-time gate in `apps/cli`'s `forge-write.ts` resolves it from the live
- * forge, scoped to the subject's own Milestone; the coherence sweep in
- * `coherence-checks.ts` resolves it from its own already-fetched Issue set)
- * — one predicate, shared rather than reimplemented at each call site, so
- * the write-time gate and the coherence sweep can never disagree about what
- * counts as an overlap.
- */
-/**
- * task 17, O4 — a glob shared by construction is never a real conflict:
- * every path segment of it is inspected for a literal `tests`/`specs`
- * directory name (`apps/cli/tests/**`, `packages/core/tests/**`,
- * `specs/**` all match; `apps/testsuite/**` does not — segment equality,
- * never a substring test), and separately, a glob every open task in the
- * Milestone (the subject plus the FULL sibling set the caller resolved) also
- * declares VERBATIM is exempt outright: a shared test tree, or a glob the
- * whole cohort was deliberately given in common, was never two tasks racing
- * onto the same files by accident.
- *
- * The second check is EXACT-STRING membership, never `globsOverlap` — a
- * fuzzy overlap test here would be circular (two genuinely conflicting
- * globs overlap each other BY DEFINITION, so "every cohort member declares
- * some glob that overlaps mine" is trivially true for exactly the pairs this
- * function exists to still catch). It also requires a real "every task in
- * the MILESTONE" cohort — at least two siblings, three tasks total: a bare
- * pairwise duplicate (two tasks, the same single glob, nothing else) is the
- * exact accidental-full-overlap shape this check exists to catch, not a
- * cohort-wide convention to exempt.
- */
-function isSharedByConstruction(glob: string, subject: TaskSurfaceFacts, siblings: TaskSurfaceFacts[]): boolean {
-  const changesetAtRoot = glob === '.changeset' || glob.split('/')[0] === '.changeset'
-  if (changesetAtRoot || glob.split('/').some((segment) => segment === 'tests' || segment === 'specs')) return true
-  if (siblings.length < 2) return false
-  const cohort = [subject, ...siblings]
-  return cohort.every((entry) => entry.surfaceIn.includes(glob))
-}
-
-/**
- * issue-657, O2 — two tasks sharing a Milestone can never run at the same
- * time when one depends on the other, directly or through a chain of
- * `Depends-on` edges: A depends on B and B depends on A are both
- * serialization (the direction is never load-bearing here, only that an
- * edge exists), and a chain A -> B -> C serializes A and C too even though
- * neither names the other directly. Union-find-by-BFS over the `dependsOn`
- * edges of `group` (the subject plus every sibling the caller resolved,
- * i.e. the same Milestone cohort `checkSurfaceOverlap` already scopes to —
- * the closure never reaches past that set because `group` never contains
- * anything outside it).
- */
-function dependencyChainSerializes(subjectRef: string, siblingRef: string, group: TaskSurfaceFacts[]): boolean {
-  const target = normalizeEdgeId(siblingRef)
-  const adjacency = new Map<string, Set<string>>()
-  const link = (a: string, b: string) => {
-    if (!adjacency.has(a)) adjacency.set(a, new Set())
-    adjacency.get(a)?.add(b)
-  }
-  for (const entry of group) {
-    const ref = normalizeEdgeId(entry.ref)
-    for (const dep of entry.dependsOn) {
-      const depRef = normalizeEdgeId(dep)
-      link(ref, depRef)
-      link(depRef, ref)
-    }
-  }
-
-  const start = normalizeEdgeId(subjectRef)
-  const seen = new Set<string>([start])
-  const queue: string[] = [start]
-  while (queue.length > 0) {
-    const current = queue.shift() as string
-    if (current === target) return true
-    for (const next of adjacency.get(current) ?? []) {
-      if (seen.has(next)) continue
-      seen.add(next)
-      queue.push(next)
-    }
-  }
-  return false
-}
-
-export function checkSurfaceOverlap(subject: TaskSurfaceFacts, siblings: TaskSurfaceFacts[]): IssueSectionResult {
-  const errors: string[] = []
-  const group = [subject, ...siblings]
-  for (const sibling of siblings) {
-    if (sibling.ref === subject.ref) continue
-    if (edgesNameEachOther(subject, sibling)) continue
-    if (dependencyChainSerializes(subject.ref, sibling.ref, group)) continue
-    for (const mine of subject.surfaceIn) {
-      if (isSharedByConstruction(mine, subject, siblings)) continue
-      for (const theirs of sibling.surfaceIn) {
-        if (globsOverlap(mine, theirs)) {
-          errors.push(
-            `issue-validation Surface overlap: this task's \`## Surface\` \`in:\` glob \`${mine}\` overlaps ${sibling.ref}'s \`in:\` glob \`${theirs}\` — both are open task Issues in the same Milestone and neither names the other in \`Conflicts-with\`.`
-          )
-        }
-      }
-    }
-  }
-  return { status: errors.length > 0 ? 'fail' : 'pass', errors }
-}
-
-// ---------------------------------------------------------------------------
-// File-level collision. `checkSurfaceOverlap` above grades DIRECTORY globs
-// against the tasks sharing one Milestone; `checkConflictCompleteness` before
-// it grades whole PACKAGES and only warns. Neither answers the question a
+// File-level collision — the one rule that decides whether two tasks must
+// declare a `Conflicts-with` edge, on every path: the whole-draft check, the
+// Issue write gate and the coherence sweep. `checkConflictCompleteness` above
+// grades whole PACKAGES and only warns, and a comparison of `## Surface`
+// folders answers a different question too. Neither answers the question a
 // Planner actually has — how many of the same FILES will two tasks in flight
 // edit — and the cost of getting it wrong is asymmetric: three tasks planned
 // around the same status and log code ran in parallel and each merge forced
@@ -2457,7 +2322,7 @@ export const DEFAULT_COLLISION_THRESHOLD = 3
  * so the comparison here is set intersection, never a second path parser.
  *
  * `edgesNameEachOther` is the same one-sided-is-enough bypass
- * `checkConflictCompleteness` and `checkSurfaceOverlap` already apply: the
+ * `checkConflictCompleteness` already applies: the
  * edge only needs to be declared once for both tasks to serialize against it.
  * An open pull request whose own Issue body the caller did not read carries no
  * `conflictsWith` of its own, so only the subject's own declaration exempts

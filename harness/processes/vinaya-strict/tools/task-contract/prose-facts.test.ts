@@ -93,7 +93,6 @@ function gate(b: string): string[] {
     resolvesToFile: () => true,
     readFile: (path) => (path === PINNED ? 'export const greeting = 1\n' : TRACKED.includes(path) ? '# Demo\n' : null),
     docOwnersContent: null,
-    milestoneSiblings: null,
     subjectRef: '',
     collisionPeers: null,
     subjectFiles: [PINNED],

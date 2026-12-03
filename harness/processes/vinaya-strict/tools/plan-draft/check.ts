@@ -27,9 +27,7 @@ import {
   captureRefusal,
   collectTaskIssueErrors,
   type FetchCollisionPeersResult,
-  type FetchSiblingsResult,
   fetchCollisionPeers,
-  fetchOpenTaskSurfaceSiblings,
   makeCheckError,
   type MilestoneSource,
   pinnedFilesOf,
@@ -41,10 +39,7 @@ import { classifyEdge, parseRationaleDeps } from '@harness/workflow/tools/task-c
 import {
   checkFileCollisions,
   checkPremisesHold,
-  checkSurfaceOverlap,
-  parseIssuePremises,
-  parseIssueSurface,
-  type TaskSurfaceFacts
+  parseIssuePremises
 } from '@harness/workflow/tools/task-contract/issue-validation'
 import { loadConfig, resolveCollisionThreshold } from '@harness/workflow/integration/config/compose'
 import {
@@ -82,11 +77,9 @@ export type DraftCheckReport = {
 export type DraftCheckDeps = {
   /** Gate groups to replace — a test supplies the ones that need live state. */
   gate?: Partial<TaskIssueValidationDeps>
-  /** The published open task Issues compared against; defaults to the forge read for a Milestone. */
-  readSiblings?: (milestoneTitle: string, retryCommand: string) => FetchSiblingsResult
   /** The open task Issues and pull requests compared against; defaults to the forge read. */
   readPeers?: (allTrackedFiles: string[], retryCommand: string) => FetchCollisionPeersResult
-  /** Where a task's Milestone comes from; `null` reads none, so no published sibling is compared. Defaults to the label-driven lookup publication uses. */
+  /** Where a task's Milestone comes from; `null` reads none, so the bare task-number edge check has no Milestone to read. Defaults to the label-driven lookup publication uses. */
   milestoneSource?: MilestoneSource | null
   /** The checkout the revision is read from; defaults to the working directory. */
   cwd?: string
@@ -208,17 +201,20 @@ function deferredFindings(draft: PlanDraft, edges: readonly DraftEdges[]): Check
 /** A key for a task of this draft that no published Issue number can equal. */
 const key = (n: number): string => `task:${n}`
 
+/**
+ * Every pair of the draft's tasks, graded by the one collision rule the write
+ * gate and the coherence sweep also apply: the number of pinned files the two
+ * share against the collision threshold. Overlapping `## Surface` folders
+ * alone never make a pair collide.
+ */
 function collisionFindings(draft: PlanDraft, edges: readonly DraftEdges[], tracked: string[]): CheckError[] {
   const threshold = resolveCollisionThreshold(loadConfig())
   const facts = draft.tasks.map((t) => {
     const e = edges.find((x) => x.task === t.number)
-    const surface = parseIssueSurface(t.body)
     return {
       number: t.number,
       files: pinnedFilesOf(t.body, tracked),
-      surfaceIn: surface.ok ? surface.value.in : [],
-      conflictsWith: (e?.conflictsWithTasks ?? []).map(key),
-      dependsOn: (e?.dependsOnTasks ?? []).map(key)
+      conflictsWith: (e?.conflictsWithTasks ?? []).map(key)
     }
   })
   const out: CheckError[] = []
@@ -247,21 +243,6 @@ function collisionFindings(draft: PlanDraft, edges: readonly DraftEdges[], track
           'warning'
         )
       )
-    }
-    const subject: TaskSurfaceFacts = {
-      ref: key(a.number),
-      surfaceIn: a.surfaceIn,
-      conflictsWith: a.conflictsWith,
-      dependsOn: a.dependsOn
-    }
-    const siblings: TaskSurfaceFacts[] = later.map((b) => ({
-      ref: key(b.number),
-      surfaceIn: b.surfaceIn,
-      conflictsWith: b.conflictsWith,
-      dependsOn: b.dependsOn
-    }))
-    for (const m of checkSurfaceOverlap(subject, siblings).errors) {
-      out.push(makeCheckError(CHECK_DRAFT_COLLISION, `${label(a.number)}: ${m}`, fix))
     }
   }
   return out
@@ -345,15 +326,6 @@ function gateDepsFor(draft: PlanDraft, task: DraftTask, deps: DraftCheckDeps): T
   return {
     runIssueChecks,
     computeRenderedBriefErrors: (input) => validateRenderedBriefForIssue({ ...input, draft: { tasks } }),
-    fetchSiblings: (milestoneTitle, _exclude, retry) => {
-      if (milestoneTitle === null) return { ok: true, siblings: [] }
-      const read = (deps.readSiblings ?? ((m, r) => fetchOpenTaskSurfaceSiblings(m, null, r)))(milestoneTitle, retry)
-      if (!read.ok) return read
-      return {
-        ok: true,
-        siblings: read.siblings.filter((s) => s.ref !== ownIssue).map((s) => ({ ...s, ref: rename(s.ref) }))
-      }
-    },
     fetchPeers: (scope, _subject, tracked, retry) => {
       const read = (deps.readPeers ?? ((t, r) => fetchCollisionPeers(scope, null, t, r)))(tracked, retry)
       if (!read.ok) return read
