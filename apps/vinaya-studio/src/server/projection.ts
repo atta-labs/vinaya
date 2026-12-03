@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { classifyDocumentationSource } from '../../../../harness/kernel/issue-documentation.ts'
 import type {
   FeedLine,
   FindingCounts,
@@ -82,6 +83,14 @@ function storyEntry(line: FeedLine): StoryEntryView {
   }
 }
 
+function trackerLink(value: string | null | undefined): string | null {
+  if (value == null) return null
+  const source = classifyDocumentationSource(value)
+  if (source.kind !== 'url') return null
+  const url = URL.parse(source.url)
+  return url?.username || url?.password ? null : source.url
+}
+
 export function taskView(task: TaskPicture): TaskView {
   const tokens: TaskView['tokens'] = {}
   for (const [role, t] of Object.entries(task.tokens)) {
@@ -90,6 +99,11 @@ export function taskView(task: TaskPicture): TaskView {
   return {
     task: task.task,
     title: nullableText(task.title),
+    trackerUrl: trackerLink(task.trackerUrl),
+    tracker: task.tracker ?? null,
+    group: task.group ?? null,
+    milestone: task.milestone ?? null,
+    sources: (task.sources ?? []).filter((source) => classifyDocumentationSource(source).kind !== 'unresolvable'),
     state: task.state,
     amber: task.amber,
     reason: nullableText(task.reason),

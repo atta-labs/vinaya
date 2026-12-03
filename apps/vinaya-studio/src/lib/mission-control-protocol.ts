@@ -18,7 +18,7 @@ export const SILENCE_LIMIT_MS = 2 * KEEPALIVE_MS + 10_000
 export const RECONNECT_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000]
 export const RECONNECT_MAX_ATTEMPTS = 20
 
-/** Largest message the browser may send, the longest string any task field carries, and the tasks one repository sends. */
+/** Largest message the browser may send, the standard display text bound, and the tasks one repository sends. */
 export const CLIENT_MESSAGE_MAX_BYTES = 256
 export const TEXT_MAX = 500
 export const TASKS_PER_REPOSITORY_MAX = 10_000
@@ -110,6 +110,12 @@ export type RoundView = {
 export type TaskView = {
   task: number
   title: string | null
+  /** Start-record fields, optional on earlier version-one frames. */
+  trackerUrl?: string | null
+  tracker?: string | null
+  group?: string | null
+  milestone?: string | null
+  sources?: string[]
   state: TaskStateName
   amber: boolean
   reason: string | null
@@ -243,6 +249,12 @@ function isTask(v: unknown): v is TaskView {
     isRecord(v) &&
     isInt(v.task) &&
     isNullableText(v.title) &&
+    (v.trackerUrl === undefined || isNullableText(v.trackerUrl)) &&
+    (v.tracker === undefined || isNullableText(v.tracker)) &&
+    (v.group === undefined || isNullableText(v.group)) &&
+    (v.milestone === undefined || isNullableText(v.milestone)) &&
+    (v.sources === undefined ||
+      (Array.isArray(v.sources) && v.sources.every((source) => typeof source === 'string'))) &&
     typeof v.state === 'string' &&
     (TASK_STATE_NAMES as readonly string[]).includes(v.state) &&
     typeof v.amber === 'boolean' &&

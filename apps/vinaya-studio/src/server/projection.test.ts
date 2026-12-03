@@ -139,6 +139,46 @@ export function snapshotOf(tasks: TaskPicture[], over: Partial<RepositorySnapsho
 }
 
 describe('projection', () => {
+  test('carries work fields and lists the recorded paths the Issue source classifier accepts', () => {
+    const sources = [
+      'docs/What changed?.md',
+      'docs/Windows\\Linux.md',
+      '~release-notes.md',
+      'release:notes.md',
+      'https://example.com/docs?show_signature=1'
+    ]
+    const fields = {
+      trackerUrl: 'https://example.com/issues/7?show_signature=1',
+      tracker: 'github',
+      group: 'board',
+      milestone: 'Studio',
+      sources
+    }
+    const task = taskView(
+      internalTask({ ...fields, sources: [...sources, '/etc/passwd', '../secret.md', 'file:///etc/passwd'] })
+    )
+    expect(task).toMatchObject(fields)
+    const frame = { v: 1, type: 'task', generation: 1, repository: 'repo', task } as const
+    expect(parseServerMessage(JSON.stringify(frame))).toEqual(frame)
+    expect(taskView(internalTask())).toMatchObject({
+      trackerUrl: null,
+      tracker: null,
+      group: null,
+      milestone: null,
+      sources: []
+    })
+  })
+
+  test.each([
+    'javascript:void(0)',
+    'file:///etc/passwd',
+    'issues/7',
+    'https://reader@example.com/issues/7',
+    'https://:password@example.com/issues/7'
+  ])('omits a tracker link for %s', (trackerUrl) => {
+    expect(taskView(internalTask({ trackerUrl })).trackerUrl).toBeNull()
+  })
+
   test('a task carries presentation fields and no sentinel from any internal field', () => {
     const wire = JSON.stringify(taskView(internalTask()))
     for (const sentinel of Object.values(SENTINELS)) expect(wire).not.toContain(sentinel)

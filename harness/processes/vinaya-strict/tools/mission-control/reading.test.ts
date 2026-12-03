@@ -114,6 +114,28 @@ async function recordsOf(runId: string, startAt = T0, stepMs = 1000): Promise<Re
 const readRun = async (runId: string, startAt = T0) => reduceAllRecords(emptyPicture(), await recordsOf(runId, startAt))
 
 describe('the record reading — O1, the same task facts as the line reading', () => {
+  it('reads work details from the start and clears them for a new run that recorded none', async () => {
+    const runId = 'work-fields-at-start'
+    const log = openLog(runId, 20)
+    const sources = ['docs/What changed?.md', 'docs/Windows\\Linux.md']
+    const trackerUrl = 'https://example.com/issues/20?show_signature=1'
+    log.run.started({
+      work: { url: trackerUrl, tracker: 'github', group: 'board', milestone: 'Studio', sources }
+    })
+    log.run.ended({ outcome: 'ready' })
+    const events = await recordsOf(runId)
+    const picture = reduceAllRecords(emptyPicture(), events)
+    expect(only(picture)).toMatchObject({ trackerUrl, tracker: 'github', group: 'board', milestone: 'Studio', sources })
+
+    const later = startRun(20)
+    const laterEvents = await recordsOf(later.runId)
+    const next = reduceAllRecords(
+      picture,
+      laterEvents.map((event) => ({ ...event, position: event.position + events.length }))
+    )
+    expect(only(next)).toMatchObject({ trackerUrl: null, tracker: null, group: null, milestone: null, sources: [] })
+  })
+
   it('a run that finished ready reads as ready to merge with its pull request, model, machine, seats and story', async () => {
     const { runId, log } = startRun(2458, { title: 'A recorded task' })
     log.change.opened({ change: '31' })
