@@ -7,7 +7,12 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
-  DropdownMenuTrigger
+  DropdownMenuTrigger,
+  Input,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger
 } from '@vinaya/ui'
 import { JSDOM } from 'jsdom'
 import { act, createElement } from 'react'
@@ -122,5 +127,31 @@ describe('DropdownMenu', () => {
     expect(html).toContain('data-slot="dropdown-menu-item"')
     expect(html).toContain('data-slot="dropdown-menu-checkbox-item"')
     expect(html).toContain('data-slot="dropdown-menu-radio-item"')
+  })
+})
+
+describe('Input and Tooltip', () => {
+  it('the input carries its data-slot and its type', () => {
+    const html = renderToStaticMarkup(createElement(Input, { type: 'search', placeholder: 'Find' }))
+    expect(html).toContain('data-slot="input"')
+    expect(html).toContain('type="search"')
+  })
+
+  it('the tooltip trigger carries its data-slot, and an open tooltip renders role="tooltip" content', () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        TooltipProvider,
+        null,
+        createElement(
+          Tooltip,
+          { defaultOpen: true },
+          createElement(TooltipTrigger, null, 'Hover'),
+          createElement(TooltipContent, { portal: false }, 'Name')
+        )
+      )
+    )
+    expect(html).toContain('data-slot="tooltip-trigger"')
+    expect(html).toContain('role="tooltip"')
+    expect(html).toContain('data-slot="tooltip-content"')
   })
 })

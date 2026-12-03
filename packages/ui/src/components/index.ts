@@ -86,6 +86,7 @@ export {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from './dropdown-menu'
+export { Input, type InputProps } from './input'
 export { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './popover'
 export { RadioGroup, type RadioGroupProps, RadioItem, type RadioItemProps } from './radio-group'
 export { Separator, type SeparatorProps } from './separator'
@@ -124,6 +125,7 @@ export {
 export { Tabs, TabsContent, TabsList, TabsTrigger } from './tabs'
 export { TerminalCommand } from './terminal-command'
 export { Toggle, type ToggleProps, toggleVariants } from './toggle'
+export { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './tooltip'
 export { Logo, type LogoProps } from './display/logo'
 export { Flex, type FlexProps } from './layout/flex'
 export { Heading } from './typography/heading'

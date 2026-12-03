@@ -47,6 +47,7 @@ The library today pairs each shadcn component with its Ariakit primitive:
 | `Button`, `Toggle`, `TerminalCommand`'s copy button | `Button` |
 | `Dialog`, `Sheet` | `Dialog`, `DialogProvider`, `DialogDisclosure`, `DialogDismiss`, `DialogHeading`, `DialogDescription` |
 | `DropdownMenu` | `MenuProvider`, `MenuButton`, `Menu`, `MenuGroup`, `MenuGroupLabel`, `MenuItem`, `MenuItemCheckbox`, `MenuItemRadio`, `MenuItemCheck`, `MenuSeparator` |
+| `Input` | `Role` (rendered as an `input`) |
 | `Popover` | `Popover`, `PopoverProvider`, `PopoverDisclosure`, `PopoverAnchor` |
 | `Tabs` | `TabProvider`, `TabList`, `Tab`, `TabPanel` |
 | `RadioGroup` | `RadioProvider`, `RadioGroup`, `Radio` |
@@ -54,6 +55,7 @@ The library today pairs each shadcn component with its Ariakit primitive:
 | `Command` | `ComboboxProvider`, `Combobox`, `ComboboxList`, `ComboboxItem`, `ComboboxGroup` |
 | `NavigationMenu` | `MenuProvider`, `MenuButton`, `Menu`, `MenuItem` |
 | `Separator` | `Separator` |
+| `Tooltip` | `TooltipProvider`, `TooltipAnchor`, `Tooltip` |
 | `Breadcrumb`, `Sidebar*`, any `asChild` part | `Role` |
 
 A purely presentational part — a card, a badge, a code span, a table cell — has no behaviour for Ariakit to supply and renders a styled element; where it accepts `asChild` or `render`, it renders through Ariakit's `Role`. The moment a part gains behaviour (it opens, closes, selects, focuses or moves focus), that behaviour comes from the matching Ariakit primitive.
@@ -80,7 +82,7 @@ Outside the library, `packages/ui`, app code renders interactive UI only through
 | --- | --- |
 | `<button>` | `Button` (or `Toggle` for a pressed state) |
 | `<a>`, `next/link` used directly | `NextLink` from `@vinaya/ui` |
-| `<input>`, `<textarea>`, `<select>`, `<option>` | the library's field component; add it if it is missing (Rule 3) |
+| `<input>`, `<textarea>`, `<select>`, `<option>` | `Input` for `<input>`; for `<textarea>`, `<select>`, `<option>` the library's field component, added if it is missing (Rule 3) |
 | `<dialog>`, a hand-built overlay | `Dialog` or `Sheet` |
 | `<details>` / `<summary>` | `Collapsible` |
 | any element with `onClick`, `onKeyDown`, `tabIndex` or an interactive `role` | the component whose behaviour that is |
