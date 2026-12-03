@@ -30,7 +30,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/driver-lifecycle.ts",
-        "sha256": "c53cfb53fd09ad77ccc8cba1de1568a861aa154818b6c95affd79dd224101455"
+        "sha256": "57e1fe18c58d788369af946efb0770a4d727eff18871c514b38cd81b694b96a7"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/gate-reading.ts",
@@ -110,7 +110,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/developer-defaults.ts",
-        "sha256": "476e227e8f15bd3cff5c2ba038d0555578531a30ce67bc8083d33411808fdc55"
+        "sha256": "be529ac52a9fb780f0bbf8369ab6cfd04813c9b4ff8907bfd4d68908a8ec6540"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/developer-prompts.ts",
@@ -126,7 +126,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/driver-deps.ts",
-        "sha256": "67282cd795a145fdd2eeafe495dde049a83820222aa061c189e7ed4bd66ef556"
+        "sha256": "2eba071a158ca72f46054cfde81ba15056fa48365c038219ef1f8331fb9d7854"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/driver-helpers.ts",
