@@ -46,6 +46,7 @@ The library today pairs each shadcn component with its Ariakit primitive:
 | --- | --- |
 | `Button`, `Toggle`, `TerminalCommand`'s copy button | `Button` |
 | `Dialog`, `Sheet` | `Dialog`, `DialogProvider`, `DialogDisclosure`, `DialogDismiss`, `DialogHeading`, `DialogDescription` |
+| `DropdownMenu` | `MenuProvider`, `MenuButton`, `Menu`, `MenuGroup`, `MenuGroupLabel`, `MenuItem`, `MenuItemCheckbox`, `MenuItemRadio`, `MenuItemCheck`, `MenuSeparator` |
 | `Popover` | `Popover`, `PopoverProvider`, `PopoverDisclosure`, `PopoverAnchor` |
 | `Tabs` | `TabProvider`, `TabList`, `Tab`, `TabPanel` |
 | `RadioGroup` | `RadioProvider`, `RadioGroup`, `Radio` |

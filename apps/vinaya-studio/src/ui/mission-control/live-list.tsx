@@ -61,17 +61,17 @@ export const CHANGE_STAYS_MS = 60 * 60_000
 /** The widest a title column grows, in characters. A longer title ends in an ellipsis and shows in full on hover. */
 export const TITLE_MAX_CH = 40
 
-/** The seat's mark by its recorded name. A seat the board has no mark for is the plain dot, never an invented mark. */
+/** The seat's agent icon by its recorded name. A seat with no icon of its own is the plain mark, never an invented icon. */
 export function seatMark(seat: string): ActivityGlyphMark {
   switch (seat.toLowerCase()) {
     case 'developer':
       return 'developer'
     case 'code-reviewer':
     case 'code-review':
-      return 'review'
+      return 'reviewer'
     case 'security':
     case 'security-reviewer':
-      return 'security'
+      return 'security-reviewer'
     default:
       return 'dot'
   }
