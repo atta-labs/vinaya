@@ -20,6 +20,7 @@ import {
 import { REVIEW_FIXTURES } from './review-fixtures'
 import { stageRevision } from './stage'
 import {
+  MIN_PASSAGE_LENGTH,
   PLAN_REVIEW_QUESTION_NAMES,
   PLAN_REVIEW_QUESTION_VERSION,
   type PlanReview,
@@ -185,6 +186,44 @@ describe('one review round', () => {
     expect(prompt).toContain('## The short version')
     expect(prompt).toContain('"scope"')
     expect(prompt).toContain(`revision: ${revision}`)
+  })
+
+  test('first and later rounds ask for exactly the required answers in the prompt and schema', async () => {
+    const draft = makeDraft()
+    const taskNumbers = Array.from({ length: 15 }, (_, index) => index + 1)
+    draft.tasks = taskNumbers.map((number) => ({
+      number,
+      issue: null,
+      title: `Task ${number}`,
+      body: 'Scope',
+      labels: []
+    }))
+    const { launch, seen } = fixtureLauncher(() => ({ hasResult: false }))
+
+    await runPlanReviewRound(request('claude-code', draft), launch)
+    await runPlanReviewRound({ ...request('codex', draft), scope: { tasks: [3, 9], openFindings: [] } }, launch)
+
+    const expected = [
+      { count: 76, tasks: taskNumbers },
+      { count: 11, tasks: [3, 9] }
+    ]
+    expect(seen).toHaveLength(expected.length)
+    for (const [index, { count, tasks }] of expected.entries()) {
+      const session = seen[index]
+      expect(session?.outputSchema).toMatchObject({
+        properties: { planReview: { properties: { answers: { minItems: count, maxItems: count } } } }
+      })
+      expect(session?.prompt).toContain(`Return exactly ${count} answers in \`planReview.answers\``)
+      expect(session?.prompt.split('\n').filter((line) => line.startsWith('- Question '))).toEqual([
+        ...tasks.flatMap((task) => [1, 2, 3, 4, 5].map((question) => `- Question ${question}, task ${task}`)),
+        '- Question 6, whole plan'
+      ])
+      expect(session?.prompt).toContain(
+        'For questions 1 to 5, always set `task` to the listed task number and never to `null`.'
+      )
+      expect(session?.prompt).toContain('For question 6, set `task` to `null`')
+      expect(session?.prompt).toContain(`Quote at least ${MIN_PASSAGE_LENGTH} characters`)
+    }
   })
 
   test('the answers a first round came back with and was rejected for are held to the rules while written', () => {
