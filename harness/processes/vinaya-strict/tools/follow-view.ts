@@ -30,18 +30,22 @@ import type { Role } from '@harness/kernel/log/schema'
 import { type AgentLineMark, formatAgentLine, parseLineMeta } from '@harness/kernel/adapters/agents/agent-line.js'
 import { ANSI_RESET, colourEnabled, LOOP_ANSI, ROLE_ANSI } from '../loops/dev-review/dispatch/dispatch.js'
 import { type LoopLogRepo, followLoopLog, loopLogPathFor, loopsRoot } from '@harness/kernel/log/client/loop-log.js'
-import { isStage, STAGES, type Stage, stageWords } from './record-lines.js'
+import {
+  isStage,
+  STAGES,
+  type Stage,
+  stageWords,
+  STILL_IN_STAGE_EVERY_MINUTES,
+  stillInStageWords
+} from './record-lines.js'
 
 // --- stages -----------------------------------------------------------------
 
 // The stages and their words live with the one record translation the terminal and Mission Control share.
-export { isStage, PAUSED_STAGE_ACTOR, STAGES, type Stage } from './record-lines.js'
+export { isStage, PAUSED_STAGE_ACTOR, STAGES, type Stage, STILL_IN_STAGE_EVERY_MINUTES } from './record-lines.js'
 
 /** The mark on a stage that has already run past twice what it typically takes here. */
 export const OVER_TYPICAL_MARK = '⚠'
-
-/** How often a lasting stage is reported, in minutes. */
-export const STILL_IN_STAGE_EVERY_MINUTES = 5
 
 /** At most this many merged tasks' driver logs feed a stage's typical length. */
 export const STAGE_HISTORY_LOGS = 20
@@ -508,9 +512,7 @@ export function createFollowRenderer(options: FollowViewOptions) {
     const mark = Math.floor(minutes / STILL_IN_STAGE_EVERY_MINUTES)
     if (mark >= 1 && mark > stage.reported) {
       stage.reported = mark
-      out.push(
-        loopLine(now.getTime(), `Still in ${STAGES[stage.stage]} (round ${stage.round}) after ${minutes}m`, 'waiting')
-      )
+      out.push(loopLine(now.getTime(), stillInStageWords(stage.stage, stage.round, minutes), 'waiting'))
     }
     const typical = typicalMinutes(history, stage.stage)
     if (!stage.overTypical && typical !== null && typical > 0 && elapsedMs > 2 * typical * 60_000) {
@@ -518,7 +520,7 @@ export function createFollowRenderer(options: FollowViewOptions) {
       out.push(
         loopLine(
           now.getTime(),
-          `Still in ${STAGES[stage.stage]} (round ${stage.round}) after ${minutes}m ${OVER_TYPICAL_MARK} past twice its typical ${Math.round(typical)}m`,
+          `${stillInStageWords(stage.stage, stage.round, minutes)} ${OVER_TYPICAL_MARK} past twice its typical ${Math.round(typical)}m`,
           'waiting'
         )
       )

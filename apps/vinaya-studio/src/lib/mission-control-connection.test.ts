@@ -6,9 +6,12 @@ import {
   type MissionControlConnectionOptions
 } from './mission-control-connection.ts'
 import {
+  FINDING_SEVERITIES_MAX,
   RECONNECT_DELAYS_MS,
   NARRATION_KIND_NAMES,
   parseServerMessage,
+  parseTerminalPage,
+  PR_URL_MAX,
   RECONNECT_MAX_ATTEMPTS,
   REVIEWER_ROLES_MAX,
   ROLES_PER_ROUND_MAX,
@@ -17,7 +20,8 @@ import {
   TEXT_MAX,
   SILENCE_LIMIT_MS,
   type RepositoryView,
-  type TaskView
+  type TaskView,
+  type TerminalLineView
 } from './mission-control-protocol.ts'
 
 function taskView(n: number, over: Partial<TaskView> = {}): TaskView {
@@ -369,6 +373,46 @@ describe('the board fields of a task frame are validated, whole, with their boun
       ['tests', false],
       ['security', true]
     ])
+  })
+
+  test('round and reviewer finding counts and a recorded pull request address are bounded', () => {
+    const findings = { blocking: 1, nonBlocking: 0, unclassified: 0, severities: { high: 1 } }
+    const reviewer = { role: 'tests', outcome: 'changes_requested', blocking: 1, shared: false, findings }
+    const round = { n: 1, seats: [], reviewers: [reviewer], findings }
+    expect(accepted({ rounds: [round], prUrl: 'https://example.com/pull/42' })).toBe(true)
+    expect(accepted({ prUrl: null })).toBe(true)
+    expect(accepted({ prUrl: 42 })).toBe(false)
+    expect(accepted({ prUrl: 'javascript:alert(1)' })).toBe(false)
+    expect(accepted({ prUrl: `https://example.com/${'x'.repeat(PR_URL_MAX)}` })).toBe(false)
+    expect(accepted({ rounds: [{ ...round, findings: { ...findings, blocking: -1 } }] })).toBe(false)
+    expect(accepted({ rounds: [{ ...round, findings: { ...findings, severities: { high: '1' } } }] })).toBe(false)
+    const severities = Object.fromEntries(Array.from({ length: FINDING_SEVERITIES_MAX + 1 }, (_, i) => [`s${i}`, 1]))
+    expect(accepted({ rounds: [{ ...round, findings: { ...findings, severities } }] })).toBe(false)
+    const badReviewer = { ...reviewer, findings: { ...findings, severities: { high: 1.5 } } }
+    expect(accepted({ rounds: [{ ...round, reviewers: [badReviewer] }] })).toBe(false)
+  })
+
+  test('the terminal page checks the source record name and position together', () => {
+    const line: TerminalLineView = {
+      n: 1,
+      recordName: 'vinaya.run.stage_changed',
+      position: 5,
+      at: 100,
+      mark: 'round',
+      seat: 'Loop',
+      round: 1,
+      words: 'Round 1 · review',
+      detail: null
+    }
+    const parse = (over: Record<string, unknown> = {}) =>
+      parseTerminalPage(JSON.stringify({ lines: [{ ...line, ...over }], next: 1, more: false, leftOut: 0 }))
+    expect(parse()?.lines).toEqual([line])
+    expect(parse({ recordName: '' })?.lines[0]?.recordName).toBe('')
+    expect(parse({ recordName: 'x'.repeat(TEXT_MAX + 1) })).toBeNull()
+    expect(parse({ recordName: null })).toBeNull()
+    expect(parse({ position: -1 })).toBeNull()
+    expect(parse({ position: '5' })).toBeNull()
+    expect(parse({ position: undefined })).toBeNull()
   })
 
   test('the run times, round limit, ready time and waited total are accepted when valid and refused when not', () => {

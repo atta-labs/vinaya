@@ -63,6 +63,14 @@ export function stageWords(change: { round: number | string; stage: Stage; reaso
   return parts.join(' · ')
 }
 
+/** How often a lasting stage is reported, in minutes. */
+export const STILL_IN_STAGE_EVERY_MINUTES = 5
+
+/** The words both the shell follower and Studio use when a stage lasts. */
+export function stillInStageWords(stage: Stage, round: number, minutes: number): string {
+  return `Still in ${STAGES[stage]} (round ${round}) after ${minutes}m`
+}
+
 // --- the lines --------------------------------------------------------------
 
 /** A record as the shell follower renders it: a primary line, or a run's reset. */

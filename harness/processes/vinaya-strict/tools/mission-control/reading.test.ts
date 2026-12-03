@@ -16,12 +16,18 @@ import {
   AMBER_AFTER_MS,
   CHANGE_LEAVES_AFTER_MS,
   emptyPicture,
+  FEED_CAP,
   type Picture,
   PRESUMED_DEAD_AFTER_MS,
   type RecordEvent,
   type SeatPicture,
   TASK_STATES,
-  type TaskPicture
+  type TaskPicture,
+  TERMINAL_CAP,
+  TERMINAL_CURSOR_MAX,
+  terminalCutoff,
+  terminalEnd,
+  terminalEntriesAfter
 } from './picture'
 import { createRecordFollow } from '../follow-records'
 import type { TerminalLine } from '../record-lines'
@@ -255,16 +261,19 @@ describe('the record reading — O1, the same task facts as the line reading', (
 
   it("a later run of the same task starts the task over: its rounds, pull request and wait are the new run's", async () => {
     const first = startRun(88)
-    first.log.change.opened({ change: '5' })
+    const prUrl = 'https://example.com/acme/widgets/pull/5'
+    first.log.change.opened({ change: '5', link: prUrl })
     first.log.change.closed({ when: T0 })
+    const opened = await readRun(first.runId)
+    expect(only(opened)).toMatchObject({ pr: 5, prUrl })
     const second = startRun(88)
     second.log.round.started({ number: 1 })
     const picture = reduceAllRecords(
-      reduceAllRecords(emptyPicture(), await recordsOf(first.runId)),
+      opened,
       (await recordsOf(second.runId, T0 + 10 * MIN)).map((e, i) => ({ ...e, position: 1000 + i }))
     )
     const task = only(picture)
-    expect(task).toMatchObject({ state: 'running', pr: null, prState: null })
+    expect(task).toMatchObject({ state: 'running', pr: null, prUrl: null, prState: null })
     expect(task.rounds.map((r) => r.n)).toEqual([1])
     expect(task.loopIds).toHaveLength(2)
   })
@@ -493,8 +502,8 @@ describe('the record reading — O3, seats', () => {
       severities: { high: 1, low: 1 }
     })
     expect(task.rounds[0]?.reviewers.map((r) => [r.role, r.outcome, r.shared])).toEqual([
-      ['code-reviewer', 'changes_requested', true],
-      ['security', 'approve', true]
+      ['code-reviewer', 'changes_requested', false],
+      ['security', 'approve', false]
     ])
     expect(task.rounds[0]).toMatchObject({ outcome: 'changes_requested', agents: { developer: 'done' } })
     expect(task.rounds[1]?.agents).toEqual({ developer: 'escalated', 'code-reviewer': 'failed' })
@@ -529,6 +538,56 @@ describe('the record reading — O3, seats', () => {
     expect(reviewer).toMatchObject({ role: 'code-reviewer', blocking: 3, shared: false })
   })
 
+  it('counts each finding for the round and only the seat it names', async () => {
+    const { runId, log } = startRun(24)
+    log.round.started({ number: 1 })
+    log.review.verdicts({
+      seats: [
+        { seat: 'code-reviewer', verdict: 'changes_requested' },
+        { seat: 'security', verdict: 'changes_requested' }
+      ],
+      blockingCount: 2,
+      findings: [
+        { id: 'a', severity: 'high', place: 'a.ts', blocking: true, seat: 'code-reviewer' },
+        { id: 'b', severity: 'medium', place: 'b.ts', blocking: false, seat: 'security' },
+        { id: 'c', severity: 'high', place: 'c.ts', blocking: true },
+        { id: 'd', severity: 'low', place: 'd.ts', blocking: false, seat: 'code-reviewer' }
+      ]
+    })
+    const events = await recordsOf(runId)
+    const round = only(reduceAllRecords(emptyPicture(), events)).rounds[0]
+    expect(round?.findings).toEqual({
+      blocking: 2,
+      nonBlocking: 2,
+      unclassified: 0,
+      severities: { high: 2, medium: 1, low: 1 }
+    })
+    expect(round?.reviewers).toMatchObject([
+      {
+        role: 'code-reviewer',
+        blocking: 1,
+        shared: false,
+        findings: { blocking: 1, nonBlocking: 1, unclassified: 0, severities: { high: 1, low: 1 } }
+      },
+      {
+        role: 'security',
+        blocking: 0,
+        shared: false,
+        findings: { blocking: 0, nonBlocking: 1, unclassified: 0, severities: { medium: 1 } }
+      }
+    ])
+    const legacy = events.map((event) => {
+      const { [A.findingSeats]: _seats, ...attributes } = event.record.attributes
+      return { ...event, record: { ...event.record, attributes } }
+    })
+    const legacyRound = only(reduceAllRecords(emptyPicture(), legacy)).rounds[0]
+    expect(legacyRound?.findings).toEqual(round?.findings)
+    expect(legacyRound?.reviewers).toMatchObject([
+      { role: 'code-reviewer', blocking: null, shared: true, findings: null },
+      { role: 'security', blocking: null, shared: true, findings: null }
+    ])
+  })
+
   it("the Developer's confidence is read from the round's confidence record", async () => {
     const { runId, log } = startRun(24)
     log.round.started({ number: 1 })
@@ -548,6 +607,7 @@ describe('the record reading — O4, pull request state', () => {
     log.change.opened({ change: '90' })
     log.round.started({ number: 1 })
     expect(only(await readRun(runId)).prState).toBe('in_review')
+    expect(only(await readRun(runId)).prUrl).toBeNull()
     log.review.verdicts({
       seats: [
         { seat: 'code-reviewer', verdict: 'approve' },
@@ -635,6 +695,54 @@ describe('the record reading — O5, last sign and silence', () => {
     log.run.paused({ round: 1, why: 'developer_turn_blocked' })
     const waiting = tick(await readRun(runId), T0 + 3 * 60 * MIN).picture
     expect(only(waiting)).toMatchObject({ state: 'needs_you', amber: false })
+  })
+
+  it('adds one warning per silence threshold, with the same identity across replays and delayed ticks', async () => {
+    const { runId, log } = startRun(2701)
+    log.round.started({ number: 1 })
+    const events = await recordsOf(runId, T0, 0)
+    const replay = (delay: number) => {
+      const initial = reduceAllRecords(emptyPicture(), events)
+      const amber = tick(initial, T0 + 5 * MIN + delay)
+      expect(amber.changed).toEqual([2701])
+      const dead = tick(amber.picture, T0 + 10 * MIN + delay)
+      expect(dead.changed).toEqual([2701])
+      const unchanged = tick(dead.picture, T0 + 12 * MIN)
+      expect(unchanged.changed).toEqual([])
+      return only(unchanged.picture).feed.filter((line) => line.position === null)
+    }
+    const lines = replay(0)
+    expect(lines).toEqual(replay(0))
+    expect(lines).toEqual(replay(MIN))
+    expect(lines.map(({ at, text }) => ({ at, text }))).toEqual([
+      { at: T0 + 5 * MIN, text: 'Quiet for 5 min · last sign 10:00:00 UTC' },
+      { at: T0 + 10 * MIN, text: 'No sign of life for 10 min · presumed dead' }
+    ])
+    expect(new Set(lines.map((line) => line.id)).size).toBe(2)
+  })
+
+  it('does not emit an evicted silence warning again after replaying older records', async () => {
+    const { runId, log } = startRun(2702)
+    log.round.started({ number: 1 })
+    const events = await recordsOf(runId, T0, 0)
+    const initial = reduceAllRecords(emptyPicture(), events)
+    const amber = tick(initial, T0 + 5 * MIN).picture
+    const dead = tick(amber, T0 + 10 * MIN).picture
+    const older = events.at(-1)!
+    const recovered = reduceAllRecords(
+      dead,
+      Array.from({ length: FEED_CAP }, (_, i) => ({
+        ...older,
+        position: older.position + i + 1,
+        receivedAt: T0 - MIN,
+        record: { ...older.record, eventId: `recovered-${i}`, time: String(BigInt(T0 - MIN + i) * 1_000_000n) }
+      }))
+    )
+    expect(only(recovered).lastSign).toBe(T0)
+    expect(only(recovered).feed.every((line) => line.position !== null)).toBe(true)
+    const next = tick(recovered, T0 + 11 * MIN)
+    expect(next.changed).toEqual([])
+    expect(only(next.picture).feed).toEqual(only(recovered).feed)
   })
 })
 
@@ -748,6 +856,9 @@ describe('the terminal lines — one translation with the shell follower', () =>
     expect(terminal).toEqual(printed)
     // Every line is numbered in record order, and steps carry their seat, their file or command, and their round.
     expect(task.terminal.map((l) => l.n)).toEqual(task.terminal.map((_, i) => i + 1))
+    for (const line of task.terminal) {
+      expect(events.find((event) => event.position === line.position)?.record.name).toBe(line.recordName)
+    }
     const steps = task.terminal.filter((l) => l.seat === 'Developer' && /src\/a\.ts|bun test a|bell/.test(l.words))
     expect(steps).toHaveLength(6)
     expect(steps.every((l) => l.round === 1)).toBe(true)
@@ -762,6 +873,154 @@ describe('the terminal lines — one translation with the shell follower', () =>
     )
     // A control character in a command is escaped as the shell view escapes it.
     expect(task.terminal.map((l) => l.words)).toContain('Running echo \\u0007bell')
+  })
+
+  it('adds one still-in line at each five-minute step, using the opening stage record', async () => {
+    const { runId, log } = startRun(2502, { governed: true })
+    log.run.stageChanged({ to: 'local_checks', round: 2 })
+    const events = await recordsOf(runId)
+    const initial = reduceAllRecords(emptyPicture(), events)
+    const banner = only(initial).terminal.find((line) => line.recordName === E.stageChanged)!
+    const { at, position } = banner
+    const late = tick(initial, at + 12 * MIN)
+    const early = tick(initial, at + 5 * MIN)
+    const regular = tick(early.picture, at + 10 * MIN)
+    const lines = [...terminalEntriesAfter(only(late.picture), banner.n)]
+    expect(lines).toEqual([...terminalEntriesAfter(only(regular.picture), banner.n)])
+    expect(lines).toEqual([
+      ...terminalEntriesAfter(only(tick(reduceAllRecords(emptyPicture(), events), at + 12 * MIN).picture), banner.n)
+    ])
+    expect(lines.map((line) => line.words)).toEqual([
+      'Still in local checks (round 2) after 5m',
+      'Still in local checks (round 2) after 10m'
+    ])
+    expect(lines.map((line) => [line.recordName, line.position])).toEqual([
+      [E.stageChanged, position],
+      [E.stageChanged, position]
+    ])
+    expect(new Set(lines.map((line) => line.id)).size).toBe(2)
+    expect(tick(late.picture, at + 13 * MIN).changed).toEqual([])
+
+    const overflow = only(tick(late.picture, at + (TERMINAL_CAP + 3) * 5 * MIN).picture)
+    const kept = [...terminalEntriesAfter(overflow, 0)]
+    expect(overflow.terminalStage?.reported).toBe(TERMINAL_CAP + 3)
+    expect(kept).toHaveLength(TERMINAL_CAP)
+    expect(terminalCutoff(overflow)).toBe(only(initial).terminal.length + 3)
+    expect(kept[0]?.n).toBe(terminalCutoff(overflow) + 1)
+  })
+
+  it('preserves stage steps before a stage change and an exit, including across a delayed tick', async () => {
+    const { runId, log } = startRun(2504, { governed: true })
+    log.run.stageChanged({ to: 'develop', round: 1 })
+    log.run.stageChanged({ to: 'review', round: 1 })
+    log.run.exited({ kind: 'finished' })
+    const events = (await recordsOf(runId)).map((event) => {
+      const receivedAt = T0 + (event.position - 1) * 12 * MIN
+      return { ...event, receivedAt, record: { ...event.record, time: String(BigInt(receivedAt) * 1_000_000n) } }
+    })
+    const initial = reduceAllRecords(emptyPicture(), events.slice(0, 2))
+    const early = tick(tick(initial, T0 + 17 * MIN).picture, T0 + 22 * MIN)
+    const replaced = reduceAllRecords(early.picture, events.slice(2, 3))
+    const regular = reduceAllRecords(tick(replaced, T0 + 34 * MIN).picture, events.slice(3))
+    const delayed = tick(reduceAllRecords(initial, events.slice(2)), T0 + 60 * MIN)
+    const lines = [...terminalEntriesAfter(only(delayed.picture), 0)]
+    expect(lines).toEqual([...terminalEntriesAfter(only(regular), 0)])
+    expect(lines.filter((line) => line.id !== undefined).map((line) => line.words)).toEqual([
+      'Still in develop (round 1) after 5m',
+      'Still in develop (round 1) after 10m',
+      'Still in review (round 1) after 5m',
+      'Still in review (round 1) after 10m'
+    ])
+  })
+
+  it('keeps the governed stage open after a reported exit', async () => {
+    const { runId, log } = startRun(2505, { governed: true })
+    log.run.stageChanged({ to: 'review', round: 1 })
+    log.run.exited({ kind: 'error' })
+    const events = await recordsOf(runId)
+    const reported = events.map((event) =>
+      event.record.name === E.exited
+        ? {
+            ...event,
+            record: { ...event.record, attributes: { ...event.record.attributes, [A.provenance]: 'reported' } }
+          }
+        : event
+    )
+    const initial = reduceAllRecords(emptyPicture(), reported)
+    const stage = only(initial).terminalStage!
+    const next = tick(initial, stage.at + 5 * MIN)
+    expect([...terminalEntriesAfter(only(next.picture), 0)].at(-1)?.words).toBe('Still in review (round 1) after 5m')
+  })
+
+  it('retracts provisional steps past a late recorded exit and keeps the elapsed steps', async () => {
+    const { runId, log } = startRun(2507, { governed: true })
+    log.run.stageChanged({ to: 'review', round: 1 })
+    log.run.exited({ kind: 'finished' })
+    const events = await recordsOf(runId)
+    const initial = reduceAllRecords(emptyPicture(), events.slice(0, -1))
+    const at = only(initial).terminalStage!.at
+    const exit = events.at(-1)!
+    const late = {
+      ...exit,
+      receivedAt: at + 10 * MIN,
+      record: { ...exit.record, time: String(BigInt(at + 10 * MIN - 1) * 1_000_000n) }
+    }
+    const preview = tick(initial, late.receivedAt).picture
+    expect([...terminalEntriesAfter(only(preview), 0)].filter((line) => line.id)).toHaveLength(2)
+    const corrected = only(reduceRecord(preview, late))
+    const early = only(tick(reduceRecord(initial, late), late.receivedAt).picture)
+    expect(corrected.terminalRevision).toBe(1)
+    const lines = [...terminalEntriesAfter(corrected, 0)]
+    expect(lines).toEqual([...terminalEntriesAfter(early, 0)])
+    expect(lines.filter((line) => line.id).map((line) => line.words)).toEqual(['Still in review (round 1) after 5m'])
+
+    const invalid = { ...late, record: { ...late.record, time: '300000000000000000000000000000' } }
+    expect([...terminalEntriesAfter(only(reduceRecord(initial, invalid)), 0)].filter((line) => line.id)).toHaveLength(0)
+    const almostFull = { ...initial, tasks: [{ ...only(initial), terminalLeftOut: TERMINAL_CURSOR_MAX - 2 }] }
+    const capped = only(reduceRecord(almostFull, late))
+    expect(terminalEnd(capped)).toBe(TERMINAL_CURSOR_MAX)
+    expect([...terminalEntriesAfter(capped, 0)].at(-1)?.recordName).toBe(E.exited)
+  })
+
+  it('appends an ordinary record after an already served still-in checkpoint', async () => {
+    const { runId, log } = startRun(2508, { governed: true })
+    log.run.stageChanged({ to: 'develop', round: 1 })
+    log.agent.stepStarted({ tool: 'Read', callId: 'read', kind: 'reading', target: 'src/a.ts' })
+    const events = await recordsOf(runId)
+    const initial = reduceAllRecords(emptyPicture(), events.slice(0, -1))
+    const at = only(initial).terminalStage!.at
+    const checkpoint = tick(initial, at + 5 * MIN).picture
+    const served = [...terminalEntriesAfter(only(checkpoint), 0)].at(-1)!
+    expect(served.words).toBe('Still in develop (round 1) after 5m')
+    const step = events.at(-1)!
+    const receivedAt = at + 6 * MIN
+    const updated = reduceRecord(checkpoint, {
+      ...step,
+      receivedAt,
+      record: { ...step.record, time: String(BigInt(receivedAt) * 1_000_000n) }
+    })
+    expect([...terminalEntriesAfter(only(updated), served.n - 1)][0]).toEqual(served)
+    expect([...terminalEntriesAfter(only(updated), served.n)]).toMatchObject([
+      { n: served.n + 1, recordName: E.stepStarted, words: 'Reading src/a.ts' }
+    ])
+    const subsequent = only(tick(updated, at + 10 * MIN).picture)
+    expect([...terminalEntriesAfter(subsequent, served.n + 1)]).toMatchObject([
+      { n: served.n + 2, words: 'Still in develop (round 1) after 10m' }
+    ])
+  })
+
+  it('reserves a long catch-up in one range per open task', async () => {
+    const { runId, log } = startRun(2506, { governed: true })
+    log.run.stageChanged({ to: 'review', round: 1 })
+    const task = only(await readRun(runId))
+    const tasks = Array.from({ length: 1_000 }, (_, index) => ({ ...task, task: index + 1 }))
+    const next = tick({ ...emptyPicture(), tasks }, task.terminalStage!.at + TERMINAL_CAP * 10 * MIN)
+    expect(next.changed).toHaveLength(tasks.length)
+    for (const caughtUp of next.picture.tasks) {
+      expect(caughtUp.terminal).toBe(task.terminal)
+      expect(caughtUp.terminalStageRanges).toBe(task.terminalStageRanges)
+      expect(caughtUp.terminalStage?.reported).toBe(TERMINAL_CAP * 2)
+    }
   })
 
   it('the story carries no step target: a step reaches only the terminal lines', async () => {

@@ -48,10 +48,7 @@ export const DEFAULT_STRETCH = 5_000
 export const DEFAULT_RECENT_RUNS = 50
 /** Records the records route hands per page: its own maximum. */
 export const RECORDS_PAGE_MAX = 1_000
-/** Narrated feed entries kept per task; older narration is dropped, state signals and round facts never are. */
-export const FEED_CAP = 200
-/** Terminal lines kept per task; older lines are dropped, counted, and declared left out by the terminal endpoint. */
-export const TERMINAL_CAP = 5_000
+export { FEED_CAP, TERMINAL_CAP } from '@harness/workflow/tools/mission-control/picture.ts'
 /** Pages one read takes from a server before it waits for the next poll. */
 const PAGES_PER_READ = 50
 
@@ -673,7 +670,7 @@ export function createPictureService(options: PictureServiceOptions): PictureSer
       return null
     }
     const sequence = repo.sequence + 1
-    let after = reduceRecord(repo.picture, {
+    const after = reduceRecord(repo.picture, {
       position: sequence,
       receivedAt: receivedAtFor(repo, record, phase),
       record
@@ -681,24 +678,9 @@ export function createPictureService(options: PictureServiceOptions): PictureSer
     const id = taskOf(after, record)
     if (id !== null) {
       const changed = after.tasks.find((t) => t.task === id)
-      if (changed) {
-        if (changed.rounds.length > budgets.roundsPerTask) {
-          exhaust(repo, 'rounds per task')
-          return null
-        }
-        const overFeed = changed.feed.length > FEED_CAP
-        const overTerminal = changed.terminal.length > TERMINAL_CAP
-        if (overFeed || overTerminal) {
-          // The oldest terminal lines leave first, and how many left is kept so the endpoint declares them.
-          const dropped = Math.max(0, changed.terminal.length - TERMINAL_CAP)
-          const trimmed = {
-            ...changed,
-            feed: overFeed ? changed.feed.slice(-FEED_CAP) : changed.feed,
-            terminal: overTerminal ? changed.terminal.slice(dropped) : changed.terminal,
-            terminalLeftOut: changed.terminalLeftOut + dropped
-          }
-          after = { ...after, tasks: after.tasks.map((t) => (t.task === id ? trimmed : t)) }
-        }
+      if (changed && changed.rounds.length > budgets.roundsPerTask) {
+        exhaust(repo, 'rounds per task')
+        return null
       }
     }
     if (after.tasks.length > budgets.tasks) {

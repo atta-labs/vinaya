@@ -1,12 +1,16 @@
 import { createHash } from 'node:crypto'
 import { classifyDocumentationSource } from '@harness/kernel/issue-documentation.ts'
-import type {
-  FeedLine,
-  FindingCounts,
-  RoleTokens,
-  RoundPicture,
-  TaskPicture,
-  TerminalEntry
+import { terminalText } from '@harness/workflow/tools/record-lines.ts'
+import {
+  type FeedLine,
+  type FindingCounts,
+  type RoleTokens,
+  type RoundPicture,
+  type TaskPicture,
+  terminalCutoff,
+  terminalEnd,
+  terminalEntriesAfter,
+  type TerminalEntry
 } from '../../../../harness/processes/vinaya-strict/tools/mission-control/picture.ts'
 import type {
   CoverageView,
@@ -21,6 +25,9 @@ import type {
   TokensView
 } from '../lib/mission-control-protocol.ts'
 import {
+  FINDING_SEVERITIES_MAX,
+  FINDING_SEVERITY_PATTERN,
+  isPullRequestUrl,
   REVIEWER_ROLES_MAX,
   ROLES_PER_ROUND_MAX,
   ROUND_LIMIT_MAX,
@@ -47,7 +54,16 @@ const nullableText = (value: string | null): string | null => (value === null ? 
 function counts(value: FindingCounts | null): FindingCountsView | null {
   return value === null
     ? null
-    : { blocking: value.blocking, nonBlocking: value.nonBlocking, unclassified: value.unclassified }
+    : {
+        blocking: value.blocking,
+        nonBlocking: value.nonBlocking,
+        unclassified: value.unclassified,
+        severities: Object.fromEntries(
+          Object.entries(value.severities)
+            .filter(([name]) => FINDING_SEVERITY_PATTERN.test(name))
+            .slice(0, FINDING_SEVERITIES_MAX)
+        )
+      }
 }
 
 /** Tokens by role copied field by field; unknown stays `null`, and no more than the bound's roles are sent. */
@@ -79,6 +95,7 @@ function roundView(round: RoundPicture): RoundView {
       role: text(r.role),
       outcome: r.outcome,
       blocking: r.blocking,
+      findings: counts(r.findings),
       shared: r.shared
     })),
     findings: counts(round.findings),
@@ -135,6 +152,7 @@ export function taskView(task: TaskPicture): TaskView {
     reason: nullableText(task.reason),
     decision: nullableText(task.decision),
     pr: task.pr,
+    prUrl: isPullRequestUrl(task.prUrl) ? task.prUrl : null,
     prState: task.prState,
     prStateSince: task.prStateSince,
     nowLine: text(task.nowLine),
@@ -160,6 +178,8 @@ function terminalWords(value: string, root: string): string {
 function terminalLine(line: TerminalEntry, root: string): TerminalLineView {
   return {
     n: line.n,
+    recordName: terminalWords(terminalText(line.recordName), root),
+    position: line.position,
     at: line.at,
     mark: line.mark,
     seat: terminalWords(line.seat, root),
@@ -175,14 +195,20 @@ function terminalLine(line: TerminalEntry, root: string): TerminalLineView {
  * line is built field by field, its texts cut at `TEXT_MAX`, and the repository's own folder never appears in them.
  */
 export function terminalPage(task: TaskPicture, after: number, root: string): TerminalPageView {
-  const pending = task.terminal.filter((line) => line.n > after)
-  const lines = pending.slice(0, TERMINAL_PAGE_MAX).map((line) => terminalLine(line, root))
+  const lines: TerminalLineView[] = []
+  for (const line of terminalEntriesAfter(task, after)) {
+    lines.push(terminalLine(line, root))
+    if (lines.length === TERMINAL_PAGE_MAX) break
+  }
+  const cutoff = terminalCutoff(task)
+  const next = lines.at(-1)?.n ?? Math.max(after, cutoff)
   return {
     lines,
     // A cursor inside the dropped stretch moves past it, so the same left-out lines are declared once.
-    next: lines.at(-1)?.n ?? Math.max(after, task.terminalLeftOut),
-    more: pending.length > lines.length,
-    leftOut: Math.max(0, task.terminalLeftOut - after)
+    next,
+    more: next < terminalEnd(task),
+    leftOut: Math.max(0, cutoff - after),
+    ...(task.terminalRevision === undefined ? {} : { revision: task.terminalRevision })
   }
 }
 
