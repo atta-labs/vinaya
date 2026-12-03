@@ -43,6 +43,18 @@ test('a step started with line counts writes both declared attributes; one witho
   expect(read?.attributes).not.toHaveProperty('vinaya.step.lines_removed')
 })
 
+test('a step given a negative or fractional line count writes neither attribute', () => {
+  const { handle, spans } = harness()
+  handle.run.started()
+  handle.agent.sent({ seat: 'developer', id: 'dev-1' })
+  handle.agent.stepEnded(handle.agent.stepStarted({ tool: 'Edit', linesAdded: -1, linesRemoved: 1.5 }))
+  handle.agent.returned({ outcome: 'done' })
+  handle.run.ended()
+  const [edit] = spanNamed(spans, 'execute_tool Edit')
+  expect(edit?.attributes).not.toHaveProperty('vinaya.step.lines_added')
+  expect(edit?.attributes).not.toHaveProperty('vinaya.step.lines_removed')
+})
+
 test('an agent that failed ends with an error type and its usage-limit reset', () => {
   const { handle, spans, errors } = harness()
   handle.run.started()

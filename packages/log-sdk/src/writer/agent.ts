@@ -176,6 +176,11 @@ export function failed(core: WriterCore, options: AgentFailed): void {
   )
 }
 
+/** A line count is a whole number, zero or more; anything else is left unwritten. */
+function wholeCount(value: number | undefined): number | undefined {
+  return value !== undefined && Number.isInteger(value) && value >= 0 ? value : undefined
+}
+
 /** An agent step is an `execute_tool {tool}` span under its agent. */
 export function stepStarted(core: WriterCore, options: StepStarted): SpanParent {
   return startSpan(core, {
@@ -187,8 +192,8 @@ export function stepStarted(core: WriterCore, options: StepStarted): SpanParent 
       [A.toolCallId]: options.callId,
       [A.stepKind]: options.kind,
       [A.stepTarget]: options.target,
-      [A.stepLinesAdded]: options.linesAdded,
-      [A.stepLinesRemoved]: options.linesRemoved
+      [A.stepLinesAdded]: wholeCount(options.linesAdded),
+      [A.stepLinesRemoved]: wholeCount(options.linesRemoved)
     },
     parent: options.parent ?? core.current.agent ?? core.current.round ?? runSpanRef(core),
     spanId: options.spanId,
