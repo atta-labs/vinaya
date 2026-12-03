@@ -126,7 +126,6 @@ function serverRepository(root = '/repos/widgets'): StudioRepository {
   return {
     root,
     remote: { owner: 'acme', repo: 'widgets' },
-    branch: 'main',
     source: { ok: true, spec: { kind: 'server', url: OTLP_URL, readHeaders: READ_HEADERS } }
   }
 }
@@ -135,7 +134,6 @@ function folderRepository(repoDir: string, root = '/repos/widgets'): StudioRepos
   return {
     root,
     remote: { owner: 'acme', repo: 'widgets' },
-    branch: 'main',
     source: { ok: true, spec: { kind: 'folder', folderRoot: join(repoDir, '..'), repoDir } }
   }
 }
@@ -163,7 +161,7 @@ function fakeTimers() {
 function boot(
   repositories: StudioRepository[],
   createSource: SourceFactory,
-  over: { now?: number; readBranch?: (root: string) => string | null; budgets?: { identities?: number } } = {}
+  over: { now?: number; budgets?: { identities?: number } } = {}
 ) {
   let now = over.now ?? Date.now()
   const timers = fakeTimers()
@@ -173,7 +171,6 @@ function boot(
     createSource,
     clock: () => now,
     timers: timers.timers,
-    readBranch: over.readBranch ?? (() => 'main'),
     ...(over.budgets ? { budgets: over.budgets } : {})
   })
   service.subscribe((event) => events.push(event))
@@ -411,7 +408,6 @@ describe('one source per repository, failures stated per repository', () => {
     const failed: StudioRepository = {
       root: '/repos/broken',
       remote: null,
-      branch: null,
       source: { ok: false, code: 'missing_read_credential', message: 'the read credential is missing — set X' }
     }
     let created = 0
@@ -451,7 +447,7 @@ describe('one source per repository, failures stated per repository', () => {
   })
 })
 
-describe('the clock, the branch and the bounds', () => {
+describe('the clock and the bounds', () => {
   test('only the thirty-second clock moves silence, and closing stops the clock and the poll', async () => {
     const folder = logFolder()
     await writeRun(folder, 51)
@@ -467,20 +463,17 @@ describe('the clock, the branch and the bounds', () => {
     expect(b.timers.active).toBe(0)
   })
 
-  test('the snapshot carries the checked-out branch, read again on every tick', async () => {
-    let branch: string | null = 'main'
+  test('the snapshot and the events carry no branch, and no checkout head file is read', async () => {
     const factory: SourceFactory = (spec) => ({
       kind: spec.kind,
       open: async () => ({ records: [], gaps: [], startPosition: null, limits: [] }),
       pull: async () => ({ records: [], gaps: [] })
     })
-    const b = boot([serverRepository()], factory, { readBranch: () => branch })
+    const b = boot([serverRepository()], factory)
     await b.service.start()
-    expect(b.snapshot().branch).toBe('main')
-    branch = null
     b.timers.fire(TICK_INTERVAL_MS)
-    expect(b.snapshot().branch).toBeNull()
-    expect(b.events.at(-1)?.type).toBe('snapshot')
+    expect('branch' in b.snapshot()).toBe(false)
+    expect(JSON.stringify(b.events)).not.toContain('branch')
   })
 
   test('a task past 5000 terminal lines keeps the newest 5000 and declares the rest left out', async () => {

@@ -62,7 +62,6 @@ function snapshot(tasks: TaskPicture[], live = true): RepositorySnapshot {
   return {
     repository: ROOT,
     remote: 'acme/widgets',
-    branch: 'main',
     sourceKind: 'server',
     status: { live, connection: live ? 'live' : 'reconnecting', reason: null },
     coverage: { startPosition: null, complete: true, limits: [] },
@@ -445,13 +444,11 @@ describe('the read credential never reaches a browser', () => {
       {
         root: ROOT,
         remote: { owner: 'acme', repo: 'widgets' },
-        branch: 'main',
         source: { ok: true, spec: { kind: 'server', url, readHeaders } }
       },
       {
         root: `${ROOT}-unset`,
         remote: { owner: 'acme', repo: 'gadgets' },
-        branch: null,
         source: { ok: true, spec: { kind: 'server', url, readHeaders } }
       }
     ]
