@@ -982,6 +982,33 @@ describe('the terminal lines — one translation with the shell follower', () =>
     expect([...terminalEntriesAfter(capped, 0)].at(-1)?.recordName).toBe(E.exited)
   })
 
+  it('appends an ordinary record after an already served still-in checkpoint', async () => {
+    const { runId, log } = startRun(2508, { governed: true })
+    log.run.stageChanged({ to: 'develop', round: 1 })
+    log.agent.stepStarted({ tool: 'Read', callId: 'read', kind: 'reading', target: 'src/a.ts' })
+    const events = await recordsOf(runId)
+    const initial = reduceAllRecords(emptyPicture(), events.slice(0, -1))
+    const at = only(initial).terminalStage!.at
+    const checkpoint = tick(initial, at + 5 * MIN).picture
+    const served = [...terminalEntriesAfter(only(checkpoint), 0)].at(-1)!
+    expect(served.words).toBe('Still in develop (round 1) after 5m')
+    const step = events.at(-1)!
+    const receivedAt = at + 6 * MIN
+    const updated = reduceRecord(checkpoint, {
+      ...step,
+      receivedAt,
+      record: { ...step.record, time: String(BigInt(receivedAt) * 1_000_000n) }
+    })
+    expect([...terminalEntriesAfter(only(updated), served.n - 1)][0]).toEqual(served)
+    expect([...terminalEntriesAfter(only(updated), served.n)]).toMatchObject([
+      { n: served.n + 1, recordName: E.stepStarted, words: 'Reading src/a.ts' }
+    ])
+    const subsequent = only(tick(updated, at + 10 * MIN).picture)
+    expect([...terminalEntriesAfter(subsequent, served.n + 1)]).toMatchObject([
+      { n: served.n + 2, words: 'Still in develop (round 1) after 10m' }
+    ])
+  })
+
   it('reserves a long catch-up in one range per open task', async () => {
     const { runId, log } = startRun(2506, { governed: true })
     log.run.stageChanged({ to: 'review', round: 1 })

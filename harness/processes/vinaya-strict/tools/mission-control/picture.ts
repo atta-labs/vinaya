@@ -295,6 +295,8 @@ export type TerminalStage = {
   at: number
   position: number
   reported: number
+  /** Steps already assigned permanent cursors before a later record. */
+  sealed?: number
 }
 
 export type TerminalStageRange = {
@@ -312,7 +314,8 @@ export function committedTerminalEnd(task: TaskPicture): number {
 }
 
 export function terminalEnd(task: TaskPicture): number {
-  return committedTerminalEnd(task) + (task.terminalStage?.reported ?? 0)
+  const stage = task.terminalStage
+  return committedTerminalEnd(task) + (stage ? stage.reported - (stage.sealed ?? 0) : 0)
 }
 
 export function terminalCutoff(task: TaskPicture): number {
@@ -324,9 +327,9 @@ export function* terminalEntriesAfter(task: TaskPicture, after: number): Iterabl
   let cursor = Math.max(after, terminalCutoff(task))
   const stage = task.terminalStage
   const end = committedTerminalEnd(task)
+  const last = terminalEnd(task)
   const committed = task.terminalStageRanges ?? []
-  const ranges =
-    stage && stage.reported > 0 ? [...committed, { stage, first: end + 1, last: end + stage.reported }] : committed
+  const ranges = stage && last > end ? [...committed, { stage, first: end + 1, last }] : committed
   let i = task.terminal.findIndex((line) => line.n > cursor)
   let j = ranges.findIndex((range) => range.last > cursor)
   while (i >= 0 || j >= 0) {

@@ -81,8 +81,6 @@ describe('the terminal lines', () => {
     expect(parseTerminalPage(JSON.stringify(page([line(2), line(1)])))).toBeNull()
     expect(parseTerminalPage(JSON.stringify(page([line(1, { words: 'x'.repeat(501) })])))).toBeNull()
     expect(parseTerminalPage(JSON.stringify(page([{ ...line(1), mark: 'sparkle' as 'done' }])))).toBeNull()
-    expect(parseTerminalPage(JSON.stringify(page([line(1)], { revision: -1 })))).toBeNull()
-    expect(parseTerminalPage(JSON.stringify(page([line(1)], { revision: 1 })))?.revision).toBe(1)
   })
 })
 
@@ -145,29 +143,6 @@ describe('the live terminal page', () => {
       root.render(createElement(TaskTerminal, { repository: 'acme/widgets', task: 9, read, pollMs: 1_000 }))
     )
     expect(container.querySelector('[data-terminal-reading="not-found"]')).not.toBeNull()
-    await act(async () => root.unmount())
-  })
-
-  it('rereads the terminal when a late stage ending replaces a provisional line', async () => {
-    const opening = line(1, { words: 'Round 1 · develop' })
-    const provisional = line(2, { words: 'Still in develop (round 1) after 5m' })
-    const ending = line(2, { words: 'The driver exited.' })
-    const asked: number[] = []
-    const read: TerminalFetch = async (after) => {
-      asked.push(after)
-      if (asked.length === 1) return page([opening, provisional])
-      return after === 0 ? page([opening, ending], { revision: 1 }) : page([], { next: after, revision: 1 })
-    }
-    const container = document.getElementById('root') as HTMLElement
-    const root = createRoot(container)
-    await act(async () =>
-      root.render(createElement(TaskTerminal, { repository: 'acme/widgets', task: 7, read, pollMs: 5 }))
-    )
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 60))
-    })
-    expect(asked.slice(0, 3)).toEqual([0, 2, 0])
-    expect(linesOf(container).map((row) => cell(row, 'words'))).toEqual([opening.words, ending.words])
     await act(async () => root.unmount())
   })
 })

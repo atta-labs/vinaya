@@ -355,34 +355,53 @@ function trimTerminal(task: TaskPicture, last: number): TaskPicture {
 const MAX_STAGE_TIME = 18_446_744_073_709
 const isStageTime = (at: number): boolean => Number.isSafeInteger(at) && at > 0 && at <= MAX_STAGE_TIME
 
-function stageSteps(start: number, end: number, cursor: number): number {
-  if (!isStageTime(end)) return 0
+function stageSteps(stage: NonNullable<TaskPicture['terminalStage']>, end: number, cursor: number): number {
+  const sealed = stage.sealed ?? 0
+  if (!isStageTime(end)) return sealed
   // Leave room for the next record's own line.
-  return Math.max(0, Math.min(Math.floor((end - start) / STAGE_STEP_MS), TERMINAL_CURSOR_MAX - cursor - 1))
+  return Math.max(
+    sealed,
+    Math.min(Math.floor((end - stage.at) / STAGE_STEP_MS), sealed + TERMINAL_CURSOR_MAX - cursor - 1)
+  )
 }
 
 function previewStage(task: TaskPicture, now: number): TaskPicture {
   const stage = task.terminalStage
   if (stage === null) return task
-  const reported = stageSteps(stage.at, now, committedTerminalEnd(task))
+  const reported = stageSteps(stage, now, committedTerminalEnd(task))
   return reported > stage.reported ? { ...task, terminalStage: { ...stage, reported } } : task
 }
 
-/** Seal only the checkpoints supported by the ending record, replacing any later provisional lines. */
+/** Make a checkpoint range permanent before appending another record. */
+function sealStageSteps(
+  task: TaskPicture,
+  stage: NonNullable<TaskPicture['terminalStage']>,
+  reported: number
+): TaskPicture {
+  const count = reported - (stage.sealed ?? 0)
+  if (count === 0) return task
+  const end = committedTerminalEnd(task)
+  const last = end + count
+  return trimTerminal(
+    {
+      ...task,
+      terminalStageRanges: [
+        ...(task.terminalStageRanges ?? []),
+        { stage: { ...stage, reported }, first: end + 1, last }
+      ]
+    },
+    last
+  )
+}
+
+/** Seal checkpoints supported by the ending record and discard later provisional lines. */
 function closeStage(task: TaskPicture, at: number): TaskPicture {
   const stage = task.terminalStage
   if (stage === null) return task
-  const end = committedTerminalEnd(task)
-  const reported = stageSteps(stage.at, at, end)
+  const reported = stageSteps(stage, at, committedTerminalEnd(task))
   const next = { ...task, terminalStage: null }
   if (reported < stage.reported) next.terminalRevision = (task.terminalRevision ?? 0) + 1
-  if (reported === 0) return next
-  const last = end + reported
-  next.terminalStageRanges = [
-    ...(task.terminalStageRanges ?? []),
-    { stage: { ...stage, reported }, first: end + 1, last }
-  ]
-  return trimTerminal(next, last)
+  return sealStageSteps(next, stage, reported)
 }
 
 function addSilence(task: TaskPicture): TaskPicture {
@@ -1050,13 +1069,13 @@ function addTerminal(task: TaskPicture, { record, position, receivedAt }: Record
       startsStage && !endsStage && isStageTime(at) ? { stage, round, at, position, reported: 0 } : null
   }
   if (line == null) return next
+  const open = next.terminalStage
+  if (open && open.reported > (open.sealed ?? 0)) {
+    next = sealStageSteps(next, open, open.reported)
+    next.terminalStage = { ...open, sealed: open.reported }
+  }
   const n = committedTerminalEnd(next) + 1
   if (n > TERMINAL_CURSOR_MAX) return next
-  if (next.terminalStage && next.terminalStage.reported > 0) {
-    const reported = Math.min(next.terminalStage.reported, TERMINAL_CURSOR_MAX - n)
-    next.terminalStage = { ...next.terminalStage, reported }
-    next.terminalRevision = (next.terminalRevision ?? 0) + 1
-  }
   return trimTerminal({ ...next, terminal: [...next.terminal, { ...line, recordName: record.name, position, n }] }, n)
 }
 

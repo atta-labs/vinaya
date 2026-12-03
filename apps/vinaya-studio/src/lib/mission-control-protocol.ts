@@ -466,7 +466,7 @@ export type TerminalPageView = {
   next: number
   more: boolean
   leftOut: number
-  /** A changed revision makes the browser reread the terminal from cursor zero. */
+  /** Changes when the server corrects the provisional terminal suffix. */
   revision?: number
 }
 
