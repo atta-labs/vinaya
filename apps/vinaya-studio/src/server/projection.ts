@@ -3,6 +3,7 @@ import { classifyDocumentationSource } from '@harness/kernel/issue-documentation
 import type {
   FeedLine,
   FindingCounts,
+  RoleTokens,
   RoundPicture,
   TaskPicture,
   TerminalEntry
@@ -16,10 +17,12 @@ import type {
   StoryEntryView,
   TaskView,
   TerminalLineView,
-  TerminalPageView
+  TerminalPageView,
+  TokensView
 } from '../lib/mission-control-protocol.ts'
 import {
   REVIEWER_ROLES_MAX,
+  ROLES_PER_ROUND_MAX,
   SEATS_PER_ROUND_MAX,
   STORY_PER_TASK_MAX,
   TASKS_PER_REPOSITORY_MAX,
@@ -46,6 +49,15 @@ function counts(value: FindingCounts | null): FindingCountsView | null {
     : { blocking: value.blocking, nonBlocking: value.nonBlocking, unclassified: value.unclassified }
 }
 
+/** Tokens by role copied field by field; unknown stays `null`, and no more than the bound's roles are sent. */
+function tokensView(tokens: Record<string, RoleTokens> | undefined, max: number): TokensView {
+  const view: TokensView = {}
+  for (const [role, t] of Object.entries(tokens ?? {}).slice(0, max)) {
+    view[text(role)] = { input: t.input, output: t.output, unknownTurns: t.unknownTurns }
+  }
+  return view
+}
+
 function roundView(round: RoundPicture): RoundView {
   return {
     n: round.n,
@@ -55,7 +67,12 @@ function roundView(round: RoundPicture): RoundView {
     outcome: round.outcome,
     checksGreen: round.checksGreen,
     agents: { ...round.agents },
-    seats: round.seats.slice(0, SEATS_PER_ROUND_MAX).map((s) => ({ seat: text(s.seat), state: s.state })),
+    seats: round.seats.slice(0, SEATS_PER_ROUND_MAX).map((s) => ({
+      seat: text(s.seat),
+      state: s.state,
+      startedAt: s.startedAt ?? null,
+      endedAt: s.endedAt ?? null
+    })),
     confidence: round.confidence?.value ?? null,
     reviewers: round.reviewers.map((r) => ({
       role: text(r.role),
@@ -63,7 +80,8 @@ function roundView(round: RoundPicture): RoundView {
       blocking: r.blocking,
       shared: r.shared
     })),
-    findings: counts(round.findings)
+    findings: counts(round.findings),
+    tokens: tokensView(round.tokens, ROLES_PER_ROUND_MAX)
   }
 }
 
@@ -79,7 +97,8 @@ function storyEntry(line: FeedLine): StoryEntryView {
     kind: line.kind,
     text: text(line.text),
     personNeeded: line.personNeeded,
-    command: nullableText(line.command)
+    command: nullableText(line.command),
+    lengthMs: line.lengthMs ?? null
   }
 }
 
@@ -104,6 +123,10 @@ export function taskView(task: TaskPicture): TaskView {
     group: task.group ?? null,
     milestone: task.milestone ?? null,
     sources: (task.sources ?? []).filter((source) => classifyDocumentationSource(source).kind !== 'unresolvable'),
+    startedAt: task.startedAt ?? null,
+    roundLimit: task.roundLimit ?? null,
+    readyAt: task.readyAt ?? null,
+    waitedMs: task.waitedMs ?? 0,
     state: task.state,
     amber: task.amber,
     reason: nullableText(task.reason),

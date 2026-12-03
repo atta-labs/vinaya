@@ -1,0 +1,807 @@
+import { afterAll, describe, expect, it } from 'bun:test'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { connect, createFolderSource, createReader, type LogHandle } from '@attalabs/vinaya-log-sdk'
+import {
+  AMBER_AFTER_MS,
+  CHANGE_LEAVES_AFTER_MS,
+  emptyPicture,
+  type Picture,
+  PRESUMED_DEAD_AFTER_MS,
+  type RecordEvent,
+  TASK_STATES,
+  type TaskPicture
+} from './picture'
+import { createRecordFollow } from '../follow-records'
+import type { TerminalLine } from '../record-lines'
+import * as reading from './reading'
+import { reduceAllRecords, reduceRecord, tick } from './reading'
+
+function only(picture: Picture): TaskPicture {
+  expect(picture.tasks).toHaveLength(1)
+  return picture.tasks[0] as TaskPicture
+}
+
+const T0 = Date.parse('2026-11-01T10:00:00.000Z')
+const MIN = 60_000
+
+// ---------------------------------------------------------------------------
+// The record reading: every run is written by the log SDK's own writer into a temporary folder and read back with
+// the SDK's own folder source and reader, so no fixture is typed by hand.
+
+const logRoot = mkdtempSync(join(tmpdir(), 'mission-control-records-'))
+const repoRoot = join(logRoot, 'repo')
+mkdirSync(repoRoot)
+afterAll(() => rmSync(logRoot, { recursive: true, force: true }))
+const RECORD_FOLDER = join(logRoot, 'logs', 'acme-widgets')
+const writeErrors: unknown[] = []
+let runCounter = 0
+
+const RUN_SEATS = [
+  { seat: 'developer', model: 'opus' },
+  { seat: 'code-reviewer', model: 'sonnet' },
+  { seat: 'security' }
+]
+
+function openLog(runId: string, task: number | null, governed = false): LogHandle {
+  return connect({
+    runId,
+    repository: 'acme/widgets',
+    repoRoot,
+    runtimeDir: join(logRoot, 'runtime'),
+    destination: { folder: join(logRoot, 'logs') },
+    ...(task === null ? {} : { workRef: String(task) }),
+    ...(governed ? { provenance: 'governed' as const } : {}),
+    onError: (error) => writeErrors.push(error)
+  })
+}
+
+/** Starts a task's run on a handle of the SDK's own writer; `governed` writes the loop's own records. */
+function startRun(task: number, over: { seats?: typeof RUN_SEATS; title?: string; governed?: boolean } = {}) {
+  runCounter += 1
+  const runId = `run-${task}-${runCounter}`
+  const log = openLog(runId, task, over.governed ?? false)
+  log.run.started({
+    process: 'vinaya-strict',
+    roundLimit: 5,
+    work: { title: over.title ?? `Task ${task}` },
+    seats: over.seats ?? RUN_SEATS
+  })
+  return { runId, log }
+}
+
+/** One agent turn on the open round: `open` leaves it working, the others end it. */
+function turn(
+  log: LogHandle,
+  seat: string,
+  round: number,
+  how: 'open' | 'returned' | 'escalated' | 'failed' = 'returned'
+) {
+  log.agent.sent({ seat, round, model: seat === 'developer' ? 'opus' : 'sonnet' })
+  if (how === 'returned') log.agent.returned({ outcome: 'done' })
+  else if (how === 'escalated') log.agent.returned({ outcome: 'escalation' })
+  else if (how === 'failed') log.agent.failed({ errorType: 'timeout' })
+}
+
+/** A round that approved: the developer, both reviewers, green checks, every verdict approve. */
+function approvedRound(log: LogHandle, n: number) {
+  log.round.started({ number: n })
+  turn(log, 'developer', n)
+  log.checks.read({ round: n, green: true })
+  turn(log, 'code-reviewer', n)
+  turn(log, 'security', n)
+  log.review.verdicts({
+    seats: [
+      { seat: 'code-reviewer', verdict: 'approve' },
+      { seat: 'security', verdict: 'approve' }
+    ],
+    blockingCount: 0,
+    findings: []
+  })
+  log.round.ended({ outcome: 'green' })
+}
+
+/** Every record of the run, in the SDK reader's order, taken as the record reading takes them. */
+async function recordsOf(runId: string, startAt = T0, stepMs = 1000): Promise<RecordEvent[]> {
+  const reader = createReader(createFolderSource({ folder: RECORD_FOLDER, runId }))
+  const update = await reader.readAll()
+  expect(update.gaps).toEqual([])
+  expect(writeErrors).toEqual([])
+  return update.records.map((record, index) => ({ position: index + 1, receivedAt: startAt + index * stepMs, record }))
+}
+
+const readRun = async (runId: string, startAt = T0) => reduceAllRecords(emptyPicture(), await recordsOf(runId, startAt))
+
+describe('the record reading — O1, the same task facts as the line reading', () => {
+  it('reads work details from the start and clears them for a new run that recorded none', async () => {
+    const runId = 'work-fields-at-start'
+    const log = openLog(runId, 20)
+    const sources = ['docs/What changed?.md', 'docs/Windows\\Linux.md']
+    const trackerUrl = 'https://example.com/issues/20?show_signature=1'
+    log.run.started({
+      work: { url: trackerUrl, tracker: 'github', group: 'board', milestone: 'Studio', sources }
+    })
+    log.run.ended({ outcome: 'ready' })
+    const events = await recordsOf(runId)
+    const picture = reduceAllRecords(emptyPicture(), events)
+    expect(only(picture)).toMatchObject({ trackerUrl, tracker: 'github', group: 'board', milestone: 'Studio', sources })
+
+    const later = startRun(20)
+    const laterEvents = await recordsOf(later.runId)
+    const next = reduceAllRecords(
+      picture,
+      laterEvents.map((event) => ({ ...event, position: event.position + events.length }))
+    )
+    expect(only(next)).toMatchObject({ trackerUrl: null, tracker: null, group: null, milestone: null, sources: [] })
+  })
+
+  it('a run that finished ready reads as ready to merge with its pull request, model, machine, seats and story', async () => {
+    const { runId, log } = startRun(2458, { title: 'A recorded task' })
+    log.change.opened({ change: '31' })
+    approvedRound(log, 1)
+    log.run.stopRuleMet({ rule: 'approved' })
+    log.run.ended({ outcome: 'ready', rounds: 1 })
+    log.run.exited({ kind: 'finished', code: 0 })
+    const task = only(await readRun(runId))
+    expect(task).toMatchObject({
+      task: 2458,
+      title: 'A recorded task',
+      state: 'ready_to_merge',
+      amber: false,
+      pr: 31,
+      prState: 'approved',
+      whoActs: 'the Principal',
+      command: 'gh pr merge 31 --squash',
+      model: 'opus',
+      models: { developer: 'opus', 'code-reviewer': 'sonnet' },
+      reviewerRoles: ['code-reviewer', 'security'],
+      runSeats: ['developer', 'code-reviewer', 'security'],
+      reason: null,
+      attentionSince: expect.any(Number)
+    })
+    expect(task.machine).toMatch(/^[0-9a-f]{32}$/)
+    expect(task.loopIds).toHaveLength(1)
+    expect(task.rounds).toHaveLength(1)
+    expect(task.rounds[0]).toMatchObject({ n: 1, outcome: 'green', checksGreen: true })
+    expect(task.rounds[0]?.reviewers.map((r) => [r.role, r.outcome])).toEqual([
+      ['code-reviewer', 'approve'],
+      ['security', 'approve']
+    ])
+    expect(task.feed.length).toBeGreaterThan(5)
+    expect(task.nowLine).toBe(task.feed.at(-1)?.text as string)
+  })
+
+  it('a run with nothing recorded about a fact leaves it unknown, never invented', async () => {
+    runCounter += 1
+    const runId = `run-bare-${runCounter}`
+    const log = openLog(runId, 77)
+    log.run.started({})
+    const task = only(await readRun(runId))
+    expect(task).toMatchObject({
+      task: 77,
+      state: 'running',
+      pr: null,
+      prState: null,
+      model: null,
+      models: {},
+      reviewerRoles: [],
+      runSeats: [],
+      command: null,
+      rounds: [],
+      title: null
+    })
+  })
+
+  it("the Developer's tokens are summed from the turn that recorded them and an unknown turn stays unknown", async () => {
+    const { runId, log } = startRun(41)
+    log.round.started({ number: 1 })
+    log.agent.sent({ seat: 'developer', round: 1 })
+    log.usage.recorded({ inputTokens: 100, outputTokens: 20 })
+    log.agent.returned({ outcome: 'done' })
+    log.agent.sent({ seat: 'developer', round: 1 })
+    log.usage.recorded({ unknownReason: 'not_reported' })
+    log.agent.returned({ outcome: 'done' })
+    expect(only(await readRun(runId)).tokens).toEqual({ developer: { input: 100, output: 20, unknownTurns: 1 } })
+  })
+
+  it('records of a run with no work reference join the task their run was first seen on', async () => {
+    const { runId, log } = startRun(52)
+    log.change.opened({ change: '60' })
+    // The merge is written after the run, by a process that holds only the run's id: it joins by the run's trace.
+    const later = openLog(runId, null)
+    later.change.merged({ when: Date.now() + MIN })
+    const task = only(await readRun(runId))
+    expect(task).toMatchObject({ task: 52, state: 'merged', pr: 60 })
+  })
+
+  it('a record that names no task and belongs to no known run is read past', async () => {
+    runCounter += 1
+    const runId = `run-stray-${runCounter}`
+    const log = openLog(runId, null)
+    log.run.started({})
+    log.run.alive()
+    const picture = await readRun(runId)
+    expect(picture.tasks).toEqual([])
+    expect(picture.readThrough).toBe(2)
+  })
+
+  it('a record delivered again at a position already read changes nothing but the repeat count', async () => {
+    const { runId, log } = startRun(63)
+    log.round.started({ number: 1 })
+    const events = await recordsOf(runId)
+    const once = reduceAllRecords(emptyPicture(), events)
+    const twice = reduceAllRecords(once, events)
+    expect({ ...twice, repeated: 0 }).toEqual({ ...once, repeated: 0 })
+    expect(twice.repeated).toBe(events.length)
+    // Replaying the same records into an empty picture is the same picture, whatever time they arrive.
+    expect(reduceAllRecords(emptyPicture(), events)).toEqual(once)
+  })
+
+  it("a later run of the same task starts the task over: its rounds, pull request and wait are the new run's", async () => {
+    const first = startRun(88)
+    first.log.change.opened({ change: '5' })
+    first.log.change.closed({ when: T0 })
+    const second = startRun(88)
+    second.log.round.started({ number: 1 })
+    const picture = reduceAllRecords(
+      reduceAllRecords(emptyPicture(), await recordsOf(first.runId)),
+      (await recordsOf(second.runId, T0 + 10 * MIN)).map((e, i) => ({ ...e, position: 1000 + i }))
+    )
+    const task = only(picture)
+    expect(task).toMatchObject({ state: 'running', pr: null, prState: null })
+    expect(task.rounds.map((r) => r.n)).toEqual([1])
+    expect(task.loopIds).toHaveLength(2)
+  })
+})
+
+describe('the record reading — O2, eight states', () => {
+  it('a round under way is running', async () => {
+    const { runId, log } = startRun(1)
+    log.round.started({ number: 1 })
+    expect(only(await readRun(runId))).toMatchObject({ state: 'running', whoActs: 'the loop', command: null })
+  })
+
+  it("a pause for a reason a person must answer, and a person asked, are needs you with the wait's start", async () => {
+    const paused = startRun(2)
+    paused.log.round.started({ number: 1 })
+    paused.log.run.paused({ round: 1, why: 'developer_turn_needs_ruling' })
+    const pausedTask = only(await readRun(paused.runId, T0))
+    expect(pausedTask).toMatchObject({ state: 'needs_you', reason: 'developer_turn_needs_ruling' })
+    // The wait began with the record that opened it, and nothing after it restarts it.
+    const opening = (await recordsOf(paused.runId, T0)).find((e) => e.record.name === 'vinaya.pause.started')
+    expect(pausedTask.attentionSince).toBe(opening?.receivedAt as number)
+
+    const asked = startRun(3)
+    asked.log.person.asked({ kind: 'strategy', key: 'q1', why: 'escalation', startTime: T0 })
+    expect(only(await readRun(asked.runId))).toMatchObject({ state: 'needs_you', reason: 'strategy' })
+    asked.log.person.answered({ kind: 'strategy', spanId: 'unused', by: 'principal', startTime: T0 })
+  })
+
+  it('a resumed pause and an answered question return the task to running', async () => {
+    const { runId, log } = startRun(4)
+    log.round.started({ number: 1 })
+    log.run.paused({ round: 1, why: 'developer_turn_blocked' })
+    log.run.resumed({ by: 'person' })
+    const task = only(await readRun(runId))
+    expect(task).toMatchObject({ state: 'running', attentionSince: null })
+    expect(task.signals.pause).toBeNull()
+  })
+
+  it('a pause the table does not know is needs a look, with the recorded word as the decision', async () => {
+    const { runId, log } = startRun(5)
+    log.round.started({ number: 1 })
+    log.run.paused({ round: 1, why: 'a_reason_no_table_knows' })
+    expect(only(await readRun(runId))).toMatchObject({ state: 'needs_a_look', decision: 'paused' })
+  })
+
+  it('a stop rule other than approval is stopped itself, and approval is ready to merge', async () => {
+    const stopped = startRun(6)
+    stopped.log.round.started({ number: 1 })
+    stopped.log.run.stopRuleMet({ rule: 'round_limit' })
+    expect(only(await readRun(stopped.runId))).toMatchObject({ state: 'stopped_itself', reason: 'max_rounds' })
+
+    const ready = startRun(7)
+    ready.log.change.opened({ change: '9' })
+    ready.log.run.stopRuleMet({ rule: 'approved' })
+    expect(only(await readRun(ready.runId))).toMatchObject({
+      state: 'ready_to_merge',
+      command: 'gh pr merge 9 --squash'
+    })
+  })
+
+  it('a driver that exited with nothing that explains it is needs a look, and a restart is read as running', async () => {
+    const errored = startRun(8)
+    errored.log.round.started({ number: 1 })
+    errored.log.run.exited({ kind: 'error', errorType: 'crash' })
+    expect(only(await readRun(errored.runId))).toMatchObject({
+      state: 'needs_a_look',
+      reason: 'error',
+      decision: 'crash'
+    })
+
+    const restarted = startRun(9)
+    restarted.log.round.started({ number: 1 })
+    restarted.log.run.exited({ kind: 'restarted' })
+    expect(only(await readRun(restarted.runId)).state).toBe('running')
+  })
+
+  it('silence with no exit is presumed dead, and a task that exited is never silent', async () => {
+    const quiet = startRun(10)
+    quiet.log.round.started({ number: 1 })
+    const dead = only(tick(await readRun(quiet.runId), T0 + 30 * MIN).picture)
+    expect(dead).toMatchObject({ state: 'presumed_dead', whoActs: 'the Principal' })
+    expect(dead.command).toBeNull()
+    expect(dead.attentionSince).toBe(dead.lastSign + PRESUMED_DEAD_AFTER_MS)
+  })
+
+  it("merged and closed come from the loop's own change records and nothing else", async () => {
+    const merged = startRun(11)
+    merged.log.change.opened({ change: '70' })
+    approvedRound(merged.log, 1)
+    merged.log.run.stopRuleMet({ rule: 'approved' })
+    merged.log.run.exited({ kind: 'finished', code: 0 })
+    const beforeEnd = only(await readRun(merged.runId))
+    expect(beforeEnd.state).toBe('ready_to_merge')
+    openLog(merged.runId, 11).change.merged({ when: T0 + MIN, by: 'someone' })
+    const mergedTask = only(await readRun(merged.runId))
+    expect(mergedTask).toMatchObject({
+      state: 'merged',
+      prState: 'merged',
+      whoActs: 'no one',
+      command: null,
+      attentionSince: null,
+      amber: false
+    })
+
+    const closed = startRun(12)
+    closed.log.change.opened({ change: '71' })
+    openLog(closed.runId, 12).change.closed({ when: T0 + MIN })
+    expect(only(await readRun(closed.runId))).toMatchObject({ state: 'closed', prState: 'closed', pr: 71 })
+
+    // A reverted change and an incident are read past: they are not a merge and not a close.
+    const reverted = startRun(13)
+    reverted.log.change.opened({ change: '72' })
+    openLog(reverted.runId, 13).change.reverted({ when: T0 + MIN, reason: 'bad' })
+    openLog(reverted.runId, 13).change.incident({ when: T0 + MIN, severity: 'high' })
+    expect(only(await readRun(reverted.runId)).state).not.toBe('merged')
+    expect(only(await readRun(reverted.runId)).state).not.toBe('closed')
+  })
+
+  it("a merged or closed task leaves the picture one hour after the loop's record, and not before", async () => {
+    const { runId, log } = startRun(14)
+    log.change.opened({ change: '80' })
+    const end = Date.parse('2026-11-01T11:00:00.000Z')
+    openLog(runId, 14).change.merged({ when: end })
+    const picture = await readRun(runId, end - 5000)
+    expect(only(picture).state).toBe('merged')
+    const justBefore = tick(picture, end + CHANGE_LEAVES_AFTER_MS - 1)
+    expect(only(justBefore.picture).state).toBe('merged')
+    expect(justBefore.removed).toEqual([])
+    const left = tick(justBefore.picture, end + CHANGE_LEAVES_AFTER_MS)
+    expect(left.picture.tasks).toEqual([])
+    expect(left.removed).toEqual([14])
+    expect(Object.values(left.picture.loops)).not.toContain(14)
+  })
+
+  it('the eight states sort in board order, then by task number', async () => {
+    const picture = emptyPicture()
+    const streams: RecordEvent[] = []
+    let position = 0
+    const add = async (runId: string) => {
+      for (const e of await recordsOf(runId, T0 + position * 1000)) streams.push({ ...e, position: ++position })
+    }
+    const ready = startRun(30)
+    ready.log.run.stopRuleMet({ rule: 'approved' })
+    const running = startRun(31)
+    running.log.round.started({ number: 1 })
+    const needs = startRun(32)
+    needs.log.run.paused({ why: 'developer_turn_blocked' })
+    const look = startRun(33)
+    look.log.run.paused({ why: 'unknown_reason_x' })
+    const stopped = startRun(34)
+    stopped.log.run.stopRuleMet({ rule: 'same_failure' })
+    const merged = startRun(35)
+    openLog(merged.runId, 35).change.merged({ when: T0 + 1 })
+    const closed = startRun(36)
+    openLog(closed.runId, 36).change.closed({ when: T0 + 1 })
+    const dead = startRun(37)
+    for (const run of [ready, running, needs, look, stopped, merged, closed, dead]) await add(run.runId)
+    const read = tick(reduceAllRecords(picture, streams), T0 + 20 * MIN).picture
+    // Every task but the silent ones is held by an event; the dead one is silent, and the running one too.
+    expect(read.tasks.map((t) => [t.task, t.state])).toEqual([
+      [32, 'needs_you'],
+      [31, 'presumed_dead'],
+      [37, 'presumed_dead'],
+      [34, 'stopped_itself'],
+      [33, 'needs_a_look'],
+      [30, 'ready_to_merge'],
+      [35, 'merged'],
+      [36, 'closed']
+    ])
+    expect(read.tasks.map((t) => TASK_STATES.indexOf(t.state))).toEqual(
+      [...read.tasks.map((t) => TASK_STATES.indexOf(t.state))].sort((a, b) => a - b)
+    )
+  })
+})
+
+describe('the record reading — O3, seats', () => {
+  it("each round's seats are the run's recorded seats, each with the state its records give", async () => {
+    const { runId, log } = startRun(20)
+    log.round.started({ number: 1 })
+    turn(log, 'developer', 1)
+    turn(log, 'code-reviewer', 1, 'open')
+    const working = only(await readRun(runId))
+    expect(working.rounds[0]?.seats).toEqual([
+      { seat: 'developer', state: 'done' },
+      { seat: 'code-reviewer', state: 'working' },
+      { seat: 'security', state: 'not_started' }
+    ])
+  })
+
+  it('changes requested, done, needs a person and no word back are each read from the records', async () => {
+    const { runId, log } = startRun(21)
+    log.round.started({ number: 1 })
+    turn(log, 'developer', 1)
+    turn(log, 'code-reviewer', 1)
+    turn(log, 'security', 1)
+    log.review.verdicts({
+      seats: [
+        { seat: 'code-reviewer', verdict: 'changes_requested' },
+        { seat: 'security', verdict: 'approve' }
+      ],
+      blockingCount: 2,
+      findings: [
+        { id: 'f1', severity: 'high', place: 'src/a.ts', blocking: true },
+        { id: 'f2', severity: 'low', place: 'src/b.ts', blocking: false }
+      ]
+    })
+    log.round.ended({ outcome: 'changes_requested' })
+    log.round.started({ number: 2 })
+    turn(log, 'developer', 2, 'escalated')
+    turn(log, 'code-reviewer', 2, 'failed')
+    const task = only(await readRun(runId))
+    expect(task.rounds[0]?.seats).toEqual([
+      { seat: 'developer', state: 'done' },
+      { seat: 'code-reviewer', state: 'changes_requested' },
+      { seat: 'security', state: 'done' }
+    ])
+    expect(task.rounds[1]?.seats).toEqual([
+      { seat: 'developer', state: 'needs_you' },
+      { seat: 'code-reviewer', state: 'no_word' },
+      { seat: 'security', state: 'not_started' }
+    ])
+    expect(task.rounds[0]?.findings).toEqual({
+      blocking: 1,
+      nonBlocking: 1,
+      unclassified: 0,
+      severities: { high: 1, low: 1 }
+    })
+    expect(task.rounds[0]?.reviewers.map((r) => [r.role, r.outcome, r.shared])).toEqual([
+      ['code-reviewer', 'changes_requested', true],
+      ['security', 'approve', true]
+    ])
+    expect(task.rounds[0]).toMatchObject({ outcome: 'changes_requested', agents: { developer: 'done' } })
+    expect(task.rounds[1]?.agents).toEqual({ developer: 'escalated', 'code-reviewer': 'failed' })
+  })
+
+  it('a seat the run did not list is shown by its recorded name, after the listed ones', async () => {
+    const { runId, log } = startRun(22)
+    log.round.started({ number: 1 })
+    turn(log, 'accessibility', 1)
+    expect(only(await readRun(runId)).rounds[0]?.seats).toEqual([
+      { seat: 'developer', state: 'not_started' },
+      { seat: 'code-reviewer', state: 'not_started' },
+      { seat: 'security', state: 'not_started' },
+      { seat: 'accessibility', state: 'done' }
+    ])
+  })
+
+  it("a lone reviewer owns the round's blocking count; several share it", async () => {
+    const { runId, log } = startRun(23, {
+      seats: [
+        { seat: 'developer', model: 'opus' },
+        { seat: 'code-reviewer', model: 'sonnet' }
+      ]
+    })
+    log.round.started({ number: 1 })
+    log.review.verdicts({
+      seats: [{ seat: 'code-reviewer', verdict: 'changes_requested' }],
+      blockingCount: 3,
+      findings: []
+    })
+    const reviewer = only(await readRun(runId)).rounds[0]?.reviewers[0]
+    expect(reviewer).toMatchObject({ role: 'code-reviewer', blocking: 3, shared: false })
+  })
+
+  it("the Developer's confidence is read from the round's confidence record", async () => {
+    const { runId, log } = startRun(24)
+    log.round.started({ number: 1 })
+    log.agent.sent({ seat: 'developer', round: 1 })
+    log.agent.confidenceStated({ confidence: 85 })
+    log.agent.returned({ outcome: 'done' })
+    log.round.ended({ outcome: 'green' })
+    const task = only(await readRun(runId))
+    expect(task.rounds[0]?.confidence).toEqual({ value: 85, unavailable: false, extraTurnSpent: false })
+    expect(task.feed.map((f) => f.text).join(' ')).toContain('85')
+  })
+})
+
+describe('the record reading — O4, pull request state', () => {
+  it('in review until every reviewer of the newest round approved, then approved, then merged', async () => {
+    const { runId, log } = startRun(25)
+    log.change.opened({ change: '90' })
+    log.round.started({ number: 1 })
+    expect(only(await readRun(runId)).prState).toBe('in_review')
+    log.review.verdicts({
+      seats: [
+        { seat: 'code-reviewer', verdict: 'approve' },
+        { seat: 'security', verdict: 'changes_requested' }
+      ],
+      blockingCount: 1,
+      findings: [{ id: 'f', severity: 'high', place: 'x', blocking: true }]
+    })
+    expect(only(await readRun(runId)).prState).toBe('in_review')
+    log.round.ended({ outcome: 'changes_requested' })
+    log.round.started({ number: 2 })
+    expect(only(await readRun(runId)).prState).toBe('in_review')
+    log.review.verdicts({
+      seats: [
+        { seat: 'code-reviewer', verdict: 'approve' },
+        { seat: 'security', verdict: 'approve' }
+      ],
+      blockingCount: 0,
+      findings: []
+    })
+    expect(only(await readRun(runId)).prState).toBe('approved')
+    openLog(runId, 25).change.merged({ when: T0 })
+    expect(only(await readRun(runId)).prState).toBe('merged')
+  })
+
+  it('a merged and a closed record set the time the pull request state began; a later record leaves it; none carries null', async () => {
+    const merged = startRun(40)
+    merged.log.change.opened({ change: '95' })
+    expect(only(await readRun(merged.runId)).prStateSince).toBeNull()
+    openLog(merged.runId, 40).change.merged({ when: T0 + MIN, by: 'someone' })
+    const mergedTask = only(await readRun(merged.runId))
+    expect(mergedTask.prStateSince).toBe(mergedTask.signals.change?.at ?? Number.NaN)
+    expect(mergedTask.prStateSince).toBeGreaterThan(0)
+    openLog(merged.runId, 40).run.exited({ kind: 'finished', code: 0 })
+    const later = only(await readRun(merged.runId))
+    expect(later.lastSign).toBeGreaterThanOrEqual(mergedTask.lastSign)
+    expect(later.prStateSince).toBe(mergedTask.prStateSince)
+
+    const closed = startRun(41)
+    closed.log.change.opened({ change: '96' })
+    openLog(closed.runId, 41).change.closed({ when: T0 + MIN })
+    const closedTask = only(await readRun(closed.runId))
+    expect(closedTask.prState).toBe('closed')
+    expect(closedTask.prStateSince).toBe(closedTask.signals.change?.at ?? Number.NaN)
+    expect(closedTask.prStateSince).toBeGreaterThan(0)
+  })
+
+  it('a task with no pull request has no pull request state', async () => {
+    const { runId, log } = startRun(26)
+    log.round.started({ number: 1 })
+    expect(only(await readRun(runId)).prState).toBeNull()
+  })
+})
+
+describe('the record reading — O5, last sign and silence', () => {
+  it('every record moves the last sign, the two-minute sign of life included, and only the tick moves silence', async () => {
+    const { runId, log } = startRun(27)
+    log.round.started({ number: 1 })
+    const events = await recordsOf(runId, T0, 1000)
+    const quiet = reduceAllRecords(emptyPicture(), events)
+    const last = events.at(-1)?.receivedAt as number
+    expect(only(quiet)).toMatchObject({ lastSign: last, amber: false, state: 'running' })
+
+    // Five minutes of silence: amber, still running. Arrival of a record alone never moves it.
+    const amber = tick(quiet, last + AMBER_AFTER_MS).picture
+    expect(only(amber)).toMatchObject({ state: 'running', amber: true })
+    expect(only(amber).nowLine).toBe('No sign of life for five minutes or more.')
+    // Ten minutes: presumed dead.
+    expect(only(tick(amber, last + PRESUMED_DEAD_AFTER_MS).picture).state).toBe('presumed_dead')
+
+    // The writer's own sign of life arrives at minute six: the last sign moves to it, and the next tick finds a live task.
+    log.run.alive()
+    const more = (await recordsOf(runId)).slice(events.length)
+    expect(more.map((e) => e.record.name)).toEqual(['vinaya.run.alive'])
+    const sign = last + 6 * MIN
+    const alive = reduceRecord(amber, { position: events.length + 1, receivedAt: sign, record: more[0]!.record })
+    expect(only(alive).lastSign).toBe(sign)
+    expect(only(tick(alive, sign + 1000).picture)).toMatchObject({ state: 'running', amber: false })
+    expect(only(tick(alive, sign + AMBER_AFTER_MS).picture).amber).toBe(true)
+  })
+
+  it('a task that is waiting for a person is never silent', async () => {
+    const { runId, log } = startRun(28)
+    log.round.started({ number: 1 })
+    log.run.paused({ round: 1, why: 'developer_turn_blocked' })
+    const waiting = tick(await readRun(runId), T0 + 3 * 60 * MIN).picture
+    expect(only(waiting)).toMatchObject({ state: 'needs_you', amber: false })
+  })
+})
+
+describe("the record reading — O6, the story is the SDK's narration of permitted facts only", () => {
+  const SECRET = 'SENTINEL-SECRET-9d1'
+
+  it('no finding place, command, reason text or other raw attribute reaches a story line or the picture', async () => {
+    const { runId, log } = startRun(29)
+    log.round.started({ number: 1 })
+    log.agent.sent({ seat: 'developer', round: 1 })
+    const step = log.agent.stepStarted({ tool: 'Bash', kind: 'running', target: `rm -rf ${SECRET}` })
+    log.agent.stepEnded(step, { errorType: 'failed', errorLine: SECRET })
+    log.agent.confidenceStated({ confidence: 70, reason: SECRET })
+    log.agent.returned({ outcome: 'done' })
+    log.review.verdicts({
+      seats: [{ seat: 'code-reviewer', verdict: 'changes_requested' }],
+      blockingCount: 1,
+      findings: [{ id: SECRET, severity: 'high', place: `${SECRET}/file.ts`, blocking: true }]
+    })
+    log.run.paused({ round: 1, why: SECRET })
+    log.person.asked({ kind: 'strategy', key: 'q', why: SECRET, decision: SECRET, howToAnswer: SECRET, startTime: T0 })
+    log.run.exited({ kind: 'error', errorType: 'a_crash' })
+    const task = only(await readRun(runId))
+    expect(task.feed.length).toBeGreaterThan(3)
+    expect(JSON.stringify(task.feed)).not.toContain(SECRET)
+    // The step is not in the story at all, and a pause whose reason the table does not know is told bare.
+    expect(task.feed.some((f) => f.text.toLowerCase().includes('bash'))).toBe(false)
+    expect(task.feed.map((f) => f.text)).toContain('Paused.')
+    // The state fields carry no recorded free text either.
+    expect(JSON.stringify({ reason: task.reason, decision: task.decision, nowLine: task.nowLine })).not.toContain(
+      SECRET
+    )
+    expect(JSON.stringify(task.signals)).not.toContain(SECRET)
+  })
+
+  it("every story line is the SDK narration of the record, with the reading's own seat names", async () => {
+    const { runId, log } = startRun(30 + 100)
+    log.round.started({ number: 1 })
+    turn(log, 'developer', 1)
+    log.checks.read({ round: 1, green: false })
+    const task = only(await readRun(runId))
+    expect(task.feed.map((f) => [f.kind, f.text])).toEqual([
+      ['starting', 'The run started.'],
+      ['starting', 'Round 1 started.'],
+      ['working', 'The developer is working on round 1.'],
+      ['done', 'The developer finished its turn.'],
+      ['failed', 'Round 1: the checks failed.']
+    ])
+    expect(new Set(task.feed.map((f) => f.id)).size).toBe(task.feed.length)
+  })
+
+  it("a pause that needs a person, and an escalation, are marked as a person's to answer", async () => {
+    const { runId, log } = startRun(131)
+    log.round.started({ number: 1 })
+    turn(log, 'developer', 1, 'escalated')
+    log.run.paused({ round: 1, why: 'developer_turn_blocked' })
+    const task = only(await readRun(runId))
+    const needed = task.feed.filter((f) => f.personNeeded).map((f) => f.kind)
+    expect(needed.length).toBe(2)
+    // The command an entry carries is the one the task had when the entry was read.
+    expect(task.feed.find((f) => f.text === 'Round 1 started.')?.command).toBeNull()
+  })
+
+  it('the reading takes every name from the SDK catalogue: none is copied as a string', () => {
+    const source = readFileSync(join(import.meta.dir, 'reading.ts'), 'utf8')
+    expect(source).not.toMatch(/['"`](?:vinaya|gen_ai|error)\.[a-z_.]+['"`]/)
+  })
+})
+
+describe('the terminal lines — one translation with the shell follower', () => {
+  const VIEW_MARKS: Record<TerminalLine['mark'], string> = {
+    working: '▸',
+    done: '✓',
+    failed: '✕',
+    waiting: '◌',
+    round: '◆'
+  }
+  const clock = (at: number) => new Date(at).toISOString().slice(11, 19)
+
+  /** A run with every kind of line: stages, a pause, steps that pass and fail, narration of the loop's own records. */
+  function busyRun(task: number) {
+    const { runId, log } = startRun(task, { governed: true })
+    log.run.stageChanged({ to: 'develop', round: 1 })
+    log.round.started({ number: 1 })
+    log.agent.sent({ seat: 'developer', round: 1 })
+    const read = log.agent.stepStarted({ tool: 'Read', callId: 'c1', kind: 'reading', target: 'src/a.ts' })
+    log.agent.stepEnded(read)
+    const test = log.agent.stepStarted({ tool: 'Bash', callId: 'c2', kind: 'running_tests', target: 'bun test a' })
+    log.agent.stepEnded(test, { errorType: 'failed', errorLine: 'expected 1, got 2' })
+    const odd = log.agent.stepStarted({ tool: 'Bash', callId: 'c3', kind: 'running', target: 'echo \u0007bell' })
+    log.agent.stepEnded(odd)
+    log.agent.confidenceStated({ confidence: 70 })
+    log.agent.returned({ outcome: 'done' })
+    log.checks.read({ round: 1, green: false })
+    log.run.paused({ round: 1, why: 'developer_turn_blocked' })
+    log.run.stageChanged({ from: 'develop', to: 'paused_principal', round: 1 })
+    return runId
+  }
+
+  it("a replayed run's terminal lines are the follower's lines for the same records, steps included", async () => {
+    const runId = busyRun(2501)
+    const events = await recordsOf(runId)
+    const task = only(reduceAllRecords(emptyPicture(), events))
+    const follower = createRecordFollow({ colour: false, details: true, timeZone: 'UTC' })
+    const printed = follower
+      .render({ records: events.map((e) => e.record), gaps: [] }, [], new Date(T0), false)
+      .map((text) =>
+        text.replace(/ \(started \d{2}:\d{2}:\d{2}\)$/, '').replace(/━━ (.*) · typical unavailable ━━$/, '$1')
+      )
+    const terminal = task.terminal.map((l) => `${clock(l.at)}  ${VIEW_MARKS[l.mark]} ${l.seat}   ${l.words}`)
+    expect(terminal).toEqual(printed)
+    // Every line is numbered in record order, and steps carry their seat, their file or command, and their round.
+    expect(task.terminal.map((l) => l.n)).toEqual(task.terminal.map((_, i) => i + 1))
+    const steps = task.terminal.filter((l) => l.seat === 'Developer' && /src\/a\.ts|bun test a|bell/.test(l.words))
+    expect(steps).toHaveLength(6)
+    expect(steps.every((l) => l.round === 1)).toBe(true)
+    expect(task.terminal.find((l) => l.words === 'Reading src/a.ts')?.mark).toBe('working')
+    const failed = task.terminal.find((l) => l.mark === 'failed' && l.words.includes('bun test a'))
+    expect(failed?.detail).toBe('expected 1, got 2')
+    expect(task.terminal.filter((l) => l.detail !== null)).toHaveLength(1)
+    // A stage change reads as the follower's banner words, a paused stage with its reason and who must act.
+    expect(task.terminal.map((l) => l.words)).toContain('Round 1 · develop')
+    expect(task.terminal.map((l) => l.words)).toContain(
+      'Round 1 · paused for the Principal · developer_turn_blocked · the Principal must act'
+    )
+    // A control character in a command is escaped as the shell view escapes it.
+    expect(task.terminal.map((l) => l.words)).toContain('Running echo \\u0007bell')
+  })
+
+  it('the story carries no step target: a step reaches only the terminal lines', async () => {
+    const runId = busyRun(2502)
+    const task = only(await readRun(runId))
+    const story = JSON.stringify(task.feed)
+    for (const target of ['src/a.ts', 'bun test a', 'bell', 'expected 1, got 2']) {
+      expect(story).not.toContain(target)
+      expect(JSON.stringify(task.terminal)).toContain(target)
+    }
+  })
+
+  it('a step under a seat with no recorded name reads as Agent, never a guessed seat', async () => {
+    const { runId, log } = startRun(2503, { governed: true })
+    log.round.started({ number: 1 })
+    const step = log.agent.stepStarted({ tool: 'Read', callId: 'c9', kind: 'reading', target: 'src/b.ts' })
+    log.agent.stepEnded(step)
+    const task = only(await readRun(runId))
+    expect(task.terminal.filter((l) => l.words.includes('src/b.ts')).map((l) => l.seat)).toEqual(['Agent', 'Agent'])
+  })
+})
+
+describe('the reading is bundlable', () => {
+  it('imports only the log SDK, the kernel narration, the shared record translation and its own picture — no Node built-in, no I/O', () => {
+    for (const file of ['reading.ts', 'picture.ts']) {
+      const source = readFileSync(join(import.meta.dir, file), 'utf8')
+      const specifiers = [...source.matchAll(/^import\s[^'"]*['"]([^'"]+)['"]/gm)].map((m) => m[1])
+      for (const specifier of specifiers) {
+        expect([
+          '@attalabs/vinaya-log-sdk',
+          '@harness/kernel/log/client/narration',
+          '../record-lines',
+          './picture'
+        ]).toContain(specifier as string)
+      }
+    }
+    // The shared translation imports no Node built-in either, and nothing that reads a file or a clock.
+    const shared = readFileSync(join(import.meta.dir, '..', 'record-lines.ts'), 'utf8')
+    const specifiers = [...shared.matchAll(/^import\s[^'"]*['"]([^'"]+)['"]/gm)].map((m) => m[1])
+    expect(specifiers.filter((s) => (s as string).startsWith('node:'))).toEqual([])
+    expect(specifiers).not.toContain('./follow-view.js')
+  })
+})
+
+describe('the records are the only reading', () => {
+  it('the earlier event lines are not read: no line reading is exported and no stored-line type is imported', () => {
+    expect(Object.keys(reading).sort()).toEqual([
+      'permittedNarratable',
+      'reduceAllRecords',
+      'reduceRecord',
+      'standingOf',
+      'tick'
+    ])
+    const source = readFileSync(join(import.meta.dir, 'reading.ts'), 'utf8')
+    expect(source).not.toContain('@harness/kernel/log/sync')
+    expect(source).not.toContain('DatasetRow')
+  })
+})

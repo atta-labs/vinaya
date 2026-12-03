@@ -244,9 +244,9 @@ describe('projection', () => {
     const view = taskView(internalTask())
     expect(view.prState).toBe('in_review')
     expect(view.rounds[0]?.seats).toEqual([
-      { seat: 'developer', state: 'working' },
-      { seat: 'code-reviewer', state: 'not_started' },
-      { seat: 'accessibility', state: 'no_word' }
+      { seat: 'developer', state: 'working', startedAt: null, endedAt: null },
+      { seat: 'code-reviewer', state: 'not_started', startedAt: null, endedAt: null },
+      { seat: 'accessibility', state: 'no_word', startedAt: null, endedAt: null }
     ])
     for (const prState of PULL_REQUEST_STATES) {
       expect(taskView(internalTask({ prState })).prState).toBe(prState)
@@ -346,7 +346,15 @@ describe('projection', () => {
     expect(JSON.stringify(first)).not.toContain('run-A')
     expect(first[0]).toMatchObject({ at: 111, kind: 'blocked', personNeeded: true, command: null })
     expect(first[1]).toMatchObject({ at: null, personNeeded: false, command: 'vinaya pr rule 5 --file <ruling.md>' })
-    expect(Object.keys(first[0] as object).sort()).toEqual(['at', 'command', 'id', 'kind', 'personNeeded', 'text'])
+    expect(Object.keys(first[0] as object).sort()).toEqual([
+      'at',
+      'command',
+      'id',
+      'kind',
+      'lengthMs',
+      'personNeeded',
+      'text'
+    ])
   })
 
   test('the story is bounded to the newest entries and every text is bounded', () => {
@@ -420,6 +428,64 @@ describe('projection', () => {
     expect(view.status).toEqual({ live: false, connection: 'reconnecting', reason: 'the source dropped' })
     expect(view.coverage.complete).toBe(false)
     expect(view.coverage.limits).toEqual([{ kind: 'opening-limited', detail: 'started late' }])
+  })
+
+  test('the run times, ready time, waited total, turn times, round tokens and story lengths are carried; unknown stays null', () => {
+    const base = internalTask().rounds[0] as RoundPicture
+    const round: RoundPicture = {
+      ...base,
+      seats: [
+        { seat: 'developer', state: 'done', startedAt: 100, endedAt: 900 },
+        { seat: 'code-reviewer', state: 'working', startedAt: 950, endedAt: null },
+        { seat: 'accessibility', state: 'no_word' }
+      ],
+      tokens: {
+        developer: { input: 5, output: 6, unknownTurns: 0 },
+        security: { input: null, output: null, unknownTurns: 2 }
+      }
+    }
+    const feed: FeedLine[] = [
+      {
+        id: 'a',
+        position: 1,
+        at: 10,
+        kind: 'done',
+        text: 'Round 1 ended.',
+        personNeeded: false,
+        command: null,
+        lengthMs: 800
+      },
+      {
+        id: 'b',
+        position: 2,
+        at: 20,
+        kind: 'information',
+        text: 'Round 2 started.',
+        personNeeded: false,
+        command: null
+      }
+    ]
+    const view = taskView(
+      internalTask({ startedAt: 50, roundLimit: 5, readyAt: 999, waitedMs: 7_000, rounds: [round], feed })
+    )
+    expect(view).toMatchObject({ startedAt: 50, roundLimit: 5, readyAt: 999, waitedMs: 7_000 })
+    expect(view.rounds[0]?.seats).toEqual([
+      { seat: 'developer', state: 'done', startedAt: 100, endedAt: 900 },
+      { seat: 'code-reviewer', state: 'working', startedAt: 950, endedAt: null },
+      { seat: 'accessibility', state: 'no_word', startedAt: null, endedAt: null }
+    ])
+    expect(view.rounds[0]?.tokens).toEqual({
+      developer: { input: 5, output: 6, unknownTurns: 0 },
+      security: { input: null, output: null, unknownTurns: 2 }
+    })
+    expect(view.story.map((e) => e.lengthMs)).toEqual([800, null])
+
+    const unknown = taskView(internalTask())
+    expect(unknown).toMatchObject({ startedAt: null, roundLimit: null, readyAt: null, waitedMs: 0 })
+    expect(unknown.rounds[0]?.tokens).toEqual({})
+    expect(unknown.story.map((e) => e.lengthMs)).toEqual([null])
+    const wire = JSON.stringify({ v: 1, type: 'task', generation: 1, repository: 'acme/widgets', task: view })
+    expect(parseServerMessage(wire)).not.toBeNull()
   })
 
   test('long text is bounded', () => {

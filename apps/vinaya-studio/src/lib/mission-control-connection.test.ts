@@ -11,6 +11,8 @@ import {
   parseServerMessage,
   RECONNECT_MAX_ATTEMPTS,
   REVIEWER_ROLES_MAX,
+  ROLES_PER_ROUND_MAX,
+  ROUND_LIMIT_MAX,
   STORY_PER_TASK_MAX,
   TEXT_MAX,
   SILENCE_LIMIT_MS,
@@ -368,6 +370,54 @@ describe('the board fields of a task frame are validated, whole, with their boun
       ['tests', false],
       ['security', true]
     ])
+  })
+
+  test('the run times, round limit, ready time and waited total are accepted when valid and refused when not', () => {
+    const view = { startedAt: 100, roundLimit: 5, readyAt: null, waitedMs: 0 }
+    expect(accepted(view)).toBe(true)
+    expect(accepted({ startedAt: null, roundLimit: null, readyAt: 300, waitedMs: 12_000 })).toBe(true)
+    expect(accepted({ startedAt: -1 })).toBe(false)
+    expect(accepted({ startedAt: '10' })).toBe(false)
+    expect(accepted({ readyAt: 'soon' })).toBe(false)
+    expect(accepted({ roundLimit: 0 })).toBe(false)
+    expect(accepted({ roundLimit: ROUND_LIMIT_MAX + 1 })).toBe(false)
+    expect(accepted({ roundLimit: 2.5 })).toBe(false)
+    expect(accepted({ waitedMs: -5 })).toBe(false)
+    expect(accepted({ waitedMs: null })).toBe(false)
+  })
+
+  test('a story length, a seat turn time and a round token table are each checked with their bound', () => {
+    const seat = { seat: 'developer', state: 'done', startedAt: 1, endedAt: null }
+    const tokens = {
+      developer: { input: 10, output: 4, unknownTurns: 0 },
+      security: { input: null, output: null, unknownTurns: 1 }
+    }
+    const round = (extra: Record<string, unknown>) => ({ reviewers: [], seats: [seat], ...extra })
+    expect(
+      accepted({
+        story: [
+          { ...entry, lengthMs: 1_500 },
+          { ...entry, lengthMs: null }
+        ]
+      })
+    ).toBe(true)
+    expect(accepted({ story: [{ ...entry, lengthMs: -1 }] })).toBe(false)
+    expect(accepted({ story: [{ ...entry, lengthMs: 'long' }] })).toBe(false)
+    expect(accepted({ rounds: [round({ tokens })] })).toBe(true)
+    expect(accepted({ rounds: [round({ seats: [{ ...seat, startedAt: 'now' }] })] })).toBe(false)
+    expect(accepted({ rounds: [round({ seats: [{ ...seat, endedAt: -2 }] })] })).toBe(false)
+    expect(accepted({ rounds: [round({ tokens: { developer: { input: 1.5, output: 4, unknownTurns: 0 } } })] })).toBe(
+      false
+    )
+    expect(accepted({ rounds: [round({ tokens: { developer: { input: 1, output: 4, unknownTurns: -1 } } })] })).toBe(
+      false
+    )
+    expect(accepted({ rounds: [round({ tokens: { developer: { input: 1, output: 4 } } })] })).toBe(false)
+    expect(accepted({ rounds: [round({ tokens: 'many' })] })).toBe(false)
+    const many = Object.fromEntries(
+      Array.from({ length: ROLES_PER_ROUND_MAX + 1 }, (_, i) => [`r${i}`, { input: 1, output: 1, unknownTurns: 0 }])
+    )
+    expect(accepted({ rounds: [round({ tokens: many })] })).toBe(false)
   })
 
   test('the narration kinds the wire accepts are exactly the Log wording’s', () => {
