@@ -260,6 +260,14 @@ describe("a round's schema and the validator name a confirmed finding the same w
   })
 })
 
+test('a required answer count bounds the answers array', () => {
+  expect(planReviewJsonSchema(undefined, 76)).toMatchObject({
+    properties: {
+      planReview: { properties: { answers: { type: 'array', minItems: 76, maxItems: 76 } } }
+    }
+  })
+})
+
 describe('the seat files', () => {
   const folder = join(import.meta.dir, '../../thinking/plan-reviewer')
 
