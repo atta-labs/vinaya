@@ -284,15 +284,17 @@ describe('the live terminal page', () => {
       'Position',
       '0'
     ])
+    await choose('Close', document)
   })
 
-  it('keeps every served line on the task route and the newest 200 in the drawer’s fourth tab', async () => {
+  it('keeps every served line on the task route and bounds the drawer placement to the newest 200', async () => {
     const asked: string[] = []
     const lines = Array.from({ length: 205 }, (_, i) => line(i + 1, { recordName: 'vinaya.step', position: i }))
     const mockFetch = Object.assign(
       async (input: Parameters<typeof fetch>[0]) => {
         const address = String(input)
         asked.push(address)
+        if (address.includes('task=8')) return Response.json(page(lines.slice(0, 1)))
         const firstPage = address.endsWith('after=0')
         return Response.json(firstPage ? page(lines.slice(0, 100), { more: true }) : page(lines.slice(100)))
       },
@@ -302,7 +304,7 @@ describe('the live terminal page', () => {
     try {
       const repository = 'acme/widgets'
       const task: TaskView = {
-        task: 7,
+        task: 8,
         title: 'A task',
         state: 'running',
         amber: false,
@@ -330,31 +332,40 @@ describe('the live terminal page', () => {
         'Same words as vinaya task status --follow shows in a checkout of acme/widgets.'
       )
       expect(container.textContent).not.toContain('all on the task page')
-      await act(async () =>
-        root.render(createElement(TaskDrawer, { repository, task, now: T0, open: true, onClose: () => {} }))
+      await act(async () => root.render(createElement(TaskTerminal, { repository, task: 7, placement: 'drawer' })))
+      const rows = linesOf(container)
+      expect(rows).toHaveLength(200)
+      expect(rows[0]?.getAttribute('data-terminal-line')).toBe('6')
+      expect(rows.at(-1)?.getAttribute('data-terminal-line')).toBe('205')
+      expect(container.textContent).toContain('last 200 lines · all on the task page')
+      expect(container.textContent).not.toContain('Same words as')
+      expect(asked).toEqual(
+        [0, 100, 0, 100].map((after) => `/api/mission-control/terminal?owner=acme&repo=widgets&task=7&after=${after}`)
       )
+
+      const renderDrawer = (open: boolean) =>
+        act(async () => root.render(createElement(TaskDrawer, { repository, task, now: T0, open, onClose: () => {} })))
+      await renderDrawer(true)
       expect([...document.querySelectorAll('[role="tab"]')].map((el) => el.textContent)).toEqual([
         'Story',
         'Rounds',
         'Usage',
         'Terminal'
       ])
-      expect(asked).toHaveLength(2)
+      expect(asked).toHaveLength(4)
       const tab = await choose('Terminal', document)
       expect(tab.getAttribute('aria-selected')).toBe('true')
       const drawer = document.getElementById(tab.getAttribute('aria-controls') ?? '')
       if (!drawer) throw new Error('No active drawer tab')
-      const rows = linesOf(drawer)
-      expect(rows).toHaveLength(200)
-      expect(rows[0]?.getAttribute('data-terminal-line')).toBe('6')
-      expect(rows.at(-1)?.getAttribute('data-terminal-line')).toBe('205')
+      expect(linesOf(drawer)).toHaveLength(1)
       expect(drawer.textContent).toContain('last 200 lines · all on the task page')
-      expect(drawer.textContent).not.toContain('Same words as')
-      expect(asked).toEqual(
-        [0, 100, 0, 100].map((after) => `/api/mission-control/terminal?owner=acme&repo=widgets&task=7&after=${after}`)
-      )
-      await act(async () => drawer.querySelector<HTMLButtonElement>('[data-terminal-line="205"]')?.click())
-      expect(document.querySelector('[data-slot="dialog-content"]')?.textContent).toContain('vinaya.step')
+      expect(asked.at(-1)).toBe('/api/mission-control/terminal?owner=acme&repo=widgets&task=8&after=0')
+      await act(async () => drawer.querySelector<HTMLButtonElement>('[data-terminal-line="1"]')?.click())
+      const record = document.querySelector('[data-slot="dialog-content"]')
+      if (!record) throw new Error('No record in drawer')
+      expect(record.textContent).toContain('vinaya.step')
+      await choose('Close', record)
+      await renderDrawer(false)
     } finally {
       fetchSpy.mockRestore()
     }
