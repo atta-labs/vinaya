@@ -186,6 +186,12 @@ export type TaskPicture = {
   task: number
   /** The task Issue's title as the loop recorded it at start; `null` when no start record carried one. */
   title: string | null
+  /** Start-record fields. The reading supplies nulls and an empty list for runs without them. */
+  trackerUrl?: string | null
+  tracker?: string | null
+  group?: string | null
+  milestone?: string | null
+  sources?: string[]
   state: TaskState
   /** A running task silent for five minutes or more. Only ever `true` while `state` is `running`. */
   amber: boolean

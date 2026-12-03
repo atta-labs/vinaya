@@ -6,7 +6,11 @@ import {
   Badge,
   Button,
   Card,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
   Heading,
+  NextLink,
   PullRequestIcon,
   Table,
   TableBody,
@@ -181,6 +185,67 @@ export function ageText(now: number, lastSign: number): string {
 }
 
 type Row = { repository: RepositoryState; task: TaskView }
+
+function RecordedTask({ task, repository }: Row) {
+  const title = titleOf(task)
+  const { trackerUrl, group, milestone } = task
+  const sources = task.sources ?? []
+  const hasStartDetails = trackerUrl || group || milestone || sources.length > 0
+
+  return (
+    <>
+      <Text as='span' size='sm' className='truncate' title={title} data-cell='title'>
+        {trackerUrl ? (
+          <NextLink href={trackerUrl} variant='link' target='_blank' rel='noopener noreferrer' prefetch={false}>
+            {title}
+          </NextLink>
+        ) : (
+          title
+        )}
+      </Text>
+      <Text as='span' size='xs' tone='muted' family='mono' className='truncate' data-cell='label'>
+        {repositoryName(repository)} #{task.task} · {task.model ?? 'model unknown'}
+      </Text>
+      {hasStartDetails ? (
+        <>
+          <Text as='span' size='xs' tone='muted'>
+            As recorded at the run's start
+          </Text>
+          {group ? (
+            <Text as='span' size='xs' tone='muted' className='wrap-anywhere'>
+              Group {group}
+            </Text>
+          ) : null}
+          {milestone ? (
+            <Text as='span' size='xs' tone='muted' className='wrap-anywhere'>
+              Milestone {milestone}
+            </Text>
+          ) : null}
+          {sources.length > 0 ? (
+            <Collapsible>
+              <CollapsibleTrigger asChild>
+                <Button variant='outline' size='sm'>
+                  Sources ({sources.length})
+                </Button>
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <ul className='flex flex-col gap-1 pt-1'>
+                  {sources.map((source, index) => (
+                    <li key={index}>
+                      <Text as='span' size='xs' family='mono' className='wrap-anywhere'>
+                        {source}
+                      </Text>
+                    </li>
+                  ))}
+                </ul>
+              </CollapsibleContent>
+            </Collapsible>
+          ) : null}
+        </>
+      ) : null}
+    </>
+  )
+}
 
 /** The server's order: by state rank, then by task number; repositories keep their launch order within that. */
 function orderedRows(state: MissionControlState, now: number): Row[] {
@@ -757,12 +822,7 @@ export function LiveList({ state, now, onRetry }: LiveListProps) {
                     </TableCell>
                     <TableCell data-cell='task'>
                       <div className='flex flex-col gap-0.5' style={{ width: `${titleWidth}ch` }}>
-                        <Text as='span' size='sm' className='truncate' title={titleOf(task)} data-cell='title'>
-                          {titleOf(task)}
-                        </Text>
-                        <Text as='span' size='xs' tone='muted' family='mono' className='truncate' data-cell='label'>
-                          {repositoryName(repository)} #{task.task} · {task.model ?? 'model unknown'}
-                        </Text>
+                        <RecordedTask task={task} repository={repository} />
                       </div>
                     </TableCell>
                     <TableCell data-cell='rounds'>

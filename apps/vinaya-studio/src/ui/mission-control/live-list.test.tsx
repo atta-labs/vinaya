@@ -1,10 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
+import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '@attalabs/vinaya-log-sdk'
+import { emptyPicture } from '@harness/workflow/tools/mission-control/picture.ts'
+import { reduceRecord } from '@harness/workflow/tools/mission-control/reading.ts'
 import { JSDOM } from 'jsdom'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ConnectionSocket, MissionControlState, RepositoryState } from '@/lib/mission-control-connection'
 import type { CoverageView, StatusView, TaskView } from '@/lib/mission-control-protocol'
+import { taskView } from '@/server/projection'
 import { ageText, boardStatus, LiveList, MissionControlLiveList } from './live-list'
 
 const NOW = Date.parse('2026-11-01T10:30:00.000Z')
@@ -541,12 +545,22 @@ class FakeSocket implements ConnectionSocket {
 }
 
 describe('the connected list', () => {
-  const globals = ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'IS_REACT_ACT_ENVIRONMENT'] as const
+  const globals = [
+    'window',
+    'document',
+    'navigator',
+    'HTMLElement',
+    'Node',
+    'requestAnimationFrame',
+    'cancelAnimationFrame',
+    'getComputedStyle',
+    'IS_REACT_ACT_ENVIRONMENT'
+  ] as const
   const saved = new Map<string, unknown>()
   let dom: JSDOM
 
   beforeAll(() => {
-    dom = new JSDOM('<!doctype html><div id="root"></div>')
+    dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true })
     for (const key of globals) saved.set(key, (globalThis as Record<string, unknown>)[key])
     Object.assign(globalThis, {
       window: dom.window,
@@ -554,6 +568,9 @@ describe('the connected list', () => {
       navigator: dom.window.navigator,
       HTMLElement: dom.window.HTMLElement,
       Node: dom.window.Node,
+      requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
+      cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
+      getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
       IS_REACT_ACT_ENVIRONMENT: true
     })
   })
@@ -564,6 +581,71 @@ describe('the connected list', () => {
       else (globalThis as Record<string, unknown>)[key] = value
     }
     dom.window.close()
+  })
+
+  it('links the recorded title and opens the source list with run-start context', async () => {
+    const fromStart = (n: number, url: string) => {
+      const picture = reduceRecord(emptyPicture(), {
+        position: 1,
+        receivedAt: NOW,
+        record: {
+          kind: 'started',
+          name: E.runStarted,
+          traceId: 'run',
+          spanId: 'span',
+          parentSpanId: null,
+          startTime: null,
+          time: String(BigInt(NOW) * 1_000_000n),
+          attributes: {
+            [A.workRef]: String(n),
+            [A.workTitle]: `Task ${n}`,
+            [A.workUrl]: url,
+            [A.workGroup]: 'Board',
+            [A.workMilestone]: 'Studio',
+            [A.workSources]: ['docs/What changed?.md', 'release:notes.md', '../secret.md']
+          },
+          resource: {},
+          seq: null,
+          writerId: null,
+          eventId: null,
+          provenance: 'reported',
+          source: 'test'
+        }
+      })
+      const recorded = picture.tasks[0]
+      if (!recorded) throw new Error('The start record did not produce a task')
+      return taskView(recorded)
+    }
+    const trackerUrl = 'https://example.com/issues/1?show_signature=1'
+    const state = stateOf([repo('widgets', [fromStart(1, trackerUrl), fromStart(2, 'javascript:void(0)')])])
+    const container = document.getElementById('root') as HTMLElement
+    const root = createRoot(container)
+    try {
+      await act(async () => root.render(createElement(LiveList, { state, now: NOW })))
+      const row = container.querySelector('[data-task="1"]')
+      const link = row?.querySelector('[data-cell="title"] a')
+      expect(link?.textContent).toBe('Task 1')
+      expect(link?.getAttribute('href')).toBe(trackerUrl)
+      expect(link?.getAttribute('target')).toBe('_blank')
+      const plain = container.querySelector('[data-task="2"] [data-cell="title"]')
+      expect(plain?.textContent).toBe('Task 2')
+      expect(plain?.querySelector('a')).toBeNull()
+      expect(row?.textContent).toContain("As recorded at the run's start")
+      expect(row?.textContent).toContain('Group Board')
+      expect(row?.textContent).toContain('Milestone Studio')
+      expect(row?.textContent).not.toContain('docs/What changed?.md')
+
+      const sources = row?.querySelector<HTMLButtonElement>('[data-slot="collapsible-trigger"]')
+      expect(sources?.textContent).toBe('Sources (2)')
+      await act(async () => sources?.click())
+      expect(sources?.getAttribute('aria-expanded')).toBe('true')
+      expect(Array.from(row?.querySelectorAll('li') ?? [], (item) => item.textContent)).toEqual([
+        'docs/What changed?.md',
+        'release:notes.md'
+      ])
+    } finally {
+      await act(async () => root.unmount())
+    }
   })
 
   it('updates a row from a task frame without a reload and never opens a socket of its own beyond the one given', async () => {

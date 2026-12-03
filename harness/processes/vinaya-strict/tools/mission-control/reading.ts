@@ -203,6 +203,11 @@ function newTask(task: number, at: number): TaskPicture {
   return {
     task,
     title: null,
+    trackerUrl: null,
+    tracker: null,
+    group: null,
+    milestone: null,
+    sources: [],
     state: 'running',
     amber: false,
     reason: null,
@@ -489,6 +494,11 @@ function readRunStarted(task: TaskPicture, record: OtelRecord): TaskPicture {
   }
   let next: TaskPicture = {
     ...task,
+    trackerUrl: text(a[A.workUrl]),
+    tracker: text(a[A.workTracker]),
+    group: text(a[A.workGroup]),
+    milestone: text(a[A.workMilestone]),
+    sources: strings(a[A.workSources]),
     runSeats,
     reviewerRoles: runSeats.filter((seat) => seat !== DEVELOPER_SEAT),
     models: { ...models, ...task.models }
