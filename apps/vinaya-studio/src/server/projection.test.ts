@@ -11,6 +11,7 @@ import {
 import { emptyRecordMemory } from '@harness/workflow/tools/record-lines.ts'
 import {
   parseServerMessage,
+  parseTerminalPage,
   PULL_REQUEST_STATE_NAMES,
   REVIEWER_ROLES_MAX,
   SEAT_STATE_NAMES,
@@ -19,6 +20,7 @@ import {
   STORY_ID_PATTERN,
   STORY_PER_TASK_MAX,
   TASK_STATE_NAMES,
+  TERMINAL_PAGE_MAX,
   TEXT_MAX
 } from '../lib/mission-control-protocol.ts'
 import type { RepositorySnapshot } from './picture-service.ts'
@@ -37,6 +39,7 @@ export const SENTINELS = {
 
 /** Machine is a deliberately permitted display field, so it is not a sentinel: its own test asserts it. */
 const MACHINE = 'build-box-3'
+const PR_URL = 'https://example.com/acme/widgets/pull/12'
 
 export function internalTask(over: Partial<TaskPicture> = {}): TaskPicture {
   return {
@@ -74,6 +77,7 @@ export function internalTask(over: Partial<TaskPicture> = {}): TaskPicture {
       }
     ],
     pr: 12,
+    prUrl: PR_URL,
     prState: 'in_review',
     prStateSince: null,
     nowLine: 'Round 1 is running',
@@ -110,6 +114,8 @@ export function internalTask(over: Partial<TaskPicture> = {}): TaskPicture {
     terminal: [
       {
         n: 1,
+        recordName: 'vinaya.step',
+        position: 31,
         at: 1,
         mark: 'failed',
         seat: 'Developer',
@@ -120,6 +126,7 @@ export function internalTask(over: Partial<TaskPicture> = {}): TaskPicture {
     ],
     terminalLeftOut: 0,
     terminalMemory: emptyRecordMemory(),
+    terminalStage: null,
     ...over
   }
 }
@@ -128,7 +135,6 @@ export function snapshotOf(tasks: TaskPicture[], over: Partial<RepositorySnapsho
   return {
     repository: SENTINELS.path,
     remote: 'acme/widgets',
-    branch: 'feature/board',
     sourceKind: 'server',
     status: { live: true, connection: 'live', reason: null },
     coverage: { startPosition: SENTINELS.secret, complete: true, limits: [] },
@@ -187,7 +193,6 @@ describe('projection', () => {
     expect(wire).not.toContain('feed')
     expect(wire).not.toContain('loopIds')
     expect(wire).not.toContain('signals')
-    expect(wire).not.toContain('severities')
   })
 
   test('the live task picture carries no terminal line and no step target; only the terminal page does', () => {
@@ -202,6 +207,8 @@ describe('projection', () => {
     const page = terminalPage(task, 0, SENTINELS.path)
     expect(page.lines[0]).toEqual({
       n: 1,
+      recordName: 'vinaya.step',
+      position: 31,
       at: 1,
       mark: 'failed',
       seat: 'Developer',
@@ -214,7 +221,19 @@ describe('projection', () => {
   test('a terminal line is cut at 500 characters and the repository folder is taken out of it', () => {
     const long = `Reading ${SENTINELS.path}/src/${'a'.repeat(TEXT_MAX * 2)}.ts`
     const task = internalTask({
-      terminal: [{ n: 1, at: 1, mark: 'working', seat: 'Developer', round: null, words: long, detail: null }]
+      terminal: [
+        {
+          n: 1,
+          recordName: 'vinaya.step.started',
+          position: 3,
+          at: 1,
+          mark: 'working',
+          seat: 'Developer',
+          round: null,
+          words: long,
+          detail: null
+        }
+      ]
     })
     const line = terminalPage(task, 0, SENTINELS.path).lines[0]
     expect(line?.words.length).toBe(TEXT_MAX)
@@ -222,15 +241,38 @@ describe('projection', () => {
     expect(JSON.stringify(line)).not.toContain(SENTINELS.path)
   })
 
+  test('terminal pages interleave stage steps and records across cursors and preserve an empty record name', () => {
+    const task = internalTask()
+    const end = TERMINAL_PAGE_MAX + 1
+    task.terminalStageRanges = [
+      { first: 2, last: end, stage: { stage: 'review', round: 1, at: 1_000, position: 31, reported: end - 1 } }
+    ]
+    task.terminal.push({ ...task.terminal[0]!, n: end + 1, position: 32, recordName: '' })
+    const first = terminalPage(task, 0, SENTINELS.path)
+    expect(first.lines).toHaveLength(TERMINAL_PAGE_MAX)
+    expect(first.lines[1]).toMatchObject({ n: 2, position: 31, words: 'Still in review (round 1) after 5m' })
+    expect(first).toMatchObject({ next: TERMINAL_PAGE_MAX, more: true, leftOut: 0 })
+    const last = terminalPage(task, first.next, SENTINELS.path)
+    expect(last.lines.map(({ n, recordName }) => ({ n, recordName }))).toEqual([
+      { n: end, recordName: 'vinaya.run.stage_changed' },
+      { n: end + 1, recordName: '' }
+    ])
+    expect(last).toMatchObject({ next: end + 1, more: false })
+    expect(parseTerminalPage(JSON.stringify(last))).toEqual(last)
+  })
+
   test('a task keeps the fields the board and detail need', () => {
     const view = taskView(internalTask())
-    expect(view).toMatchObject({ task: 7, state: 'running', pr: 12, model: 'opus', whoActs: 'the loop' })
+    expect(view).toMatchObject({ task: 7, state: 'running', pr: 12, prUrl: PR_URL, model: 'opus', whoActs: 'the loop' })
+    expect(taskView(internalTask({ prUrl: null })).prUrl).toBeNull()
+    expect(taskView(internalTask({ prUrl: 'https://user:secret@example.com/pull/12' })).prUrl).toBeNull()
     expect(view.rounds[0]).toMatchObject({ n: 1, confidence: 80, checksGreen: true })
-    expect(view.rounds[0]?.findings).toEqual({ blocking: 1, nonBlocking: 2, unclassified: 0 })
+    expect(view.rounds[0]?.findings).toEqual({ blocking: 1, nonBlocking: 2, unclassified: 0, severities: { high: 1 } })
     expect(view.rounds[0]?.reviewers[0]).toEqual({
       role: 'code-reviewer',
       outcome: 'changes_requested',
       blocking: 1,
+      findings: { blocking: 1, nonBlocking: 0, unclassified: 0, severities: { high: 1 } },
       shared: false
     })
   })
@@ -340,7 +382,9 @@ describe('projection', () => {
     ]
     const first = taskView(internalTask({ feed })).story
     // A reconnect re-projects the same task at other positions: the identity is the source event's, not the position's.
-    const again = taskView(internalTask({ feed: feed.map((f) => ({ ...f, position: f.position + 1000 })) })).story
+    const again = taskView(
+      internalTask({ feed: feed.map((f) => ({ ...f, position: (f.position ?? 0) + 1000 })) })
+    ).story
     expect(first.map((s) => s.id)).toEqual(again.map((s) => s.id))
     expect(new Set(first.map((s) => s.id)).size).toBe(2)
     for (const entry of first) expect(entry.id).toMatch(STORY_ID_PATTERN)
@@ -398,20 +442,11 @@ describe('projection', () => {
     expect(wire).not.toContain('diagnostics')
   })
 
-  test('the repository view carries its checked-out branch, and null when the branch is unknown', () => {
-    const known = repositoryView('acme/widgets', snapshotOf([]))
-    expect(known.branch).toBe('feature/board')
-    const unknown = repositoryView('acme/widgets', snapshotOf([], { branch: null }))
-    expect(unknown.branch).toBeNull()
-    for (const view of [known, unknown]) {
-      const frame = JSON.stringify({ v: 1, type: 'snapshot', generation: 1, repositories: [view] })
-      expect(parseServerMessage(frame)).not.toBeNull()
-    }
-    // The page refuses a repository that does not state its branch, known or not.
-    const { branch: _dropped, ...withoutBranch } = known
-    expect(
-      parseServerMessage(JSON.stringify({ v: 1, type: 'snapshot', generation: 1, repositories: [withoutBranch] }))
-    ).toBeNull()
+  test('the repository view carries no branch, and a frame without one is accepted', () => {
+    const view = repositoryView('acme/widgets', snapshotOf([]))
+    expect('branch' in view).toBe(false)
+    const frame = JSON.stringify({ v: 1, type: 'snapshot', generation: 1, repositories: [view] })
+    expect(parseServerMessage(frame)).not.toBeNull()
   })
 
   test('coverage limits and connection state are carried so a partial picture is never read as live', () => {

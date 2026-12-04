@@ -9,6 +9,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import type { ConnectionSocket, MissionControlState, RepositoryState } from '@/lib/mission-control-connection'
 import type { CoverageView, StatusView, TaskView } from '@/lib/mission-control-protocol'
 import { taskView } from '@/server/projection'
+import { StudioHeaderView } from '@/ui/header'
+import { MissionControlProvider } from './connection-provider'
 import { ageText, boardStatus, LiveList, MissionControlLiveList } from './live-list'
 
 const NOW = Date.parse('2026-11-01T10:30:00.000Z')
@@ -47,7 +49,6 @@ function repo(id: string, tasks: TaskView[], over: Partial<RepositoryState> = {}
   return {
     id,
     remote: `acme/${id}`,
-    branch: null,
     status: LIVE,
     coverage: COMPLETE,
     tasks: Object.fromEntries(tasks.map((t) => [t.task, t])),
@@ -80,8 +81,9 @@ describe('the live list rows', () => {
     const out = html(stateOf([repo('widgets', [task(1, { title: 'Ship it' }), task(2, { title: null })])]))
     expect(out).toContain('Ship it')
     const untitled = out.split('data-task="2"')[1] ?? ''
-    expect(untitled).toContain('data-cell="title">Task<')
-    expect(untitled).toContain('acme/widgets #2')
+    expect(untitled).toContain('data-cell="title"')
+    expect(untitled).toContain('>Task</span>')
+    expect(untitled).toContain('acme/widgets · #2 · opus · machine unknown')
   })
 
   it('lays the row out left to right: state icon, title and label, rounds, pull request, now-line, last sign', () => {
@@ -103,9 +105,9 @@ describe('the live list rows', () => {
     expect([...positions].sort((a, b) => a - b)).toEqual(positions)
     // the state is named on hover and to assistive technology, with no word beside the icon
     expect(row).toContain('title="Ready to merge"')
-    expect(row).toContain('acme/widgets #3 · opus')
+    expect(row).toContain('acme/widgets · #3 · opus · machine unknown')
     expect(row).toContain('Round 1 under way')
-    expect(row).toContain('2m ago')
+    expect(row).toContain('ready unknown')
     expect(row).not.toContain('confidence')
   })
 
@@ -314,11 +316,12 @@ describe('last sign and motion', () => {
     expect(order).toEqual(['widgets:1:needs_you', 'gadgets:1:running', 'widgets:2:running'])
   })
 
-  it('shows the branch the repository view carries, and unknown when the view says so', () => {
-    expect(html(stateOf([repo('widgets', [])]))).toContain('data-board-field="branch">unknown')
-    expect(html(stateOf([repo('widgets', [], { branch: 'release/2' })]))).toContain(
-      'data-board-field="branch">release/2'
-    )
+  it('shows no branch field and no heading of its own', () => {
+    const out = html(stateOf([repo('widgets', [task(1)])]))
+    expect(out).not.toContain('data-board-field="branch"')
+    expect(out).not.toContain('<h1')
+    expect(out).toContain('data-board-field="repository"')
+    expect(out).toContain('data-board-control="pause-motion"')
   })
 })
 
@@ -393,7 +396,21 @@ describe('the waiting strip', () => {
 
   it('focuses the task row when a chip is chosen', async () => {
     const dom = new JSDOM('<!doctype html><div id="root"></div>')
-    const saved = { window: globalThis.window, document: globalThis.document }
+    const saved = {
+      window: globalThis.window,
+      document: globalThis.document,
+      MutationObserver: globalThis.MutationObserver,
+      ResizeObserver: globalThis.ResizeObserver,
+      requestAnimationFrame: globalThis.requestAnimationFrame,
+      cancelAnimationFrame: globalThis.cancelAnimationFrame,
+      getComputedStyle: globalThis.getComputedStyle,
+      navigator: globalThis.navigator,
+      HTMLElement: globalThis.HTMLElement,
+      Node: globalThis.Node
+    }
+    // The colour switch draws on a canvas; the test only needs it not to throw.
+    const noop = new Proxy({}, { get: () => () => {} })
+    dom.window.HTMLCanvasElement.prototype.getContext = (() => noop) as never
     Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true })
     try {
       const container = dom.window.document.getElementById('root') as HTMLElement
@@ -413,28 +430,48 @@ describe('the waiting strip', () => {
   })
 })
 
+const head = (state: MissionControlState, over: { chosen?: string | null; pathname?: string } = {}) =>
+  renderToStaticMarkup(
+    createElement(StudioHeaderView, {
+      state,
+      pathname: over.pathname ?? '/',
+      chosen: over.chosen ?? null,
+      onChoose: () => {}
+    })
+  )
+
 describe('the header', () => {
-  it('names the repository and branch, and offers the pause-motion switch and a live dot with the update time', () => {
-    const out = html(stateOf([repo('widgets', [task(1)], { branch: 'main' })], { lastUpdateAt: NOW - 30_000 }))
-    expect(out).toContain('acme/widgets')
-    expect(out).toContain('data-board-field="branch">main')
-    expect(out).toContain('data-board-control="pause-motion"')
+  it('reads VINAYA BRAIN with the four screens in order, the filter and the live dot with the update time', () => {
+    const out = head(stateOf([repo('widgets', [task(1)])], { lastUpdateAt: NOW - 30_000 }))
+    expect(out).toContain('VINAYA BRAIN')
+    const labels = ['Mission Control', 'Statistics', 'Findings', 'Proposals'].map((l) => out.indexOf(`>${l}<`))
+    expect(labels.every((i) => i > 0)).toBe(true)
+    expect(labels).toEqual([...labels].sort((x, y) => x - y))
+    expect(out).not.toContain('Milestones')
+    expect(out).toContain('data-header-field="repository-filter">All repositories')
     expect(out).toContain('data-board-dot="live"')
     expect(out).toContain('live · last update 10:29:30 UTC')
+    expect(out).not.toContain('branch')
+  })
+
+  it('reads the chosen repository on the closed filter and keeps it in every screen link', () => {
+    const out = head(stateOf([repo('widgets', [task(1)])]), { chosen: 'acme/widgets' })
+    expect(out).toContain('data-header-field="repository-filter">acme/widgets')
+    expect(out).toContain('href="/statistics?repository=acme%2Fwidgets"')
+    expect(out).toContain('href="/?repository=acme%2Fwidgets"')
   })
 
   it('reads "reconnecting · last update" with the kept time when the connection drops, rows kept', () => {
-    const out = html(
-      stateOf([repo('widgets', [task(1, { state: 'needs_you', attentionSince: NOW - MIN })])], {
-        phase: 'reconnecting',
-        attempts: 2,
-        lastUpdateAt: NOW - 90_000
-      })
-    )
+    const state = stateOf([repo('widgets', [task(1, { state: 'needs_you', attentionSince: NOW - MIN })])], {
+      phase: 'reconnecting',
+      attempts: 2,
+      lastUpdateAt: NOW - 90_000
+    })
+    const out = head(state)
     expect(out).toContain('reconnecting · last update 10:28:30 UTC')
     expect(out).toContain('data-board-dot="down"')
-    expect(out).toContain('data-task-row')
-    expect(out).toContain('data-chip="widgets:1"')
+    expect(html(state)).toContain('data-task-row')
+    expect(html(state)).toContain('data-chip="widgets:1"')
   })
 
   it('keeps ages counting while the connection is down', () => {
@@ -443,20 +480,19 @@ describe('the header', () => {
     })
     const later = renderToStaticMarkup(createElement(LiveList, { state, now: NOW + 4 * MIN }))
     expect(later).toContain('waiting 5m')
-    expect(later).toContain('6m ago')
   })
 
   it('never calls an open socket live when the Log is not', () => {
-    const out = html(
+    const out = head(
       stateOf([repo('widgets', [], { status: { live: false, connection: 'catching-up', reason: null } })])
     )
     expect(out).not.toContain('data-board-dot="live"')
     expect(out).toContain('catching up')
-    expect(html(stateOf([], { phase: 'connecting', lastUpdateAt: null }))).toContain('data-board-dot="idle"')
+    expect(head(stateOf([], { phase: 'connecting', lastUpdateAt: null }))).toContain('data-board-dot="idle"')
   })
 
   it('says the update time is unknown before any update', () => {
-    expect(html(stateOf([], { phase: 'reconnecting', lastUpdateAt: null }))).toContain(
+    expect(head(stateOf([], { phase: 'reconnecting', lastUpdateAt: null }))).toContain(
       'reconnecting · last update unknown'
     )
   })
@@ -554,6 +590,10 @@ describe('the connected list', () => {
     'requestAnimationFrame',
     'cancelAnimationFrame',
     'getComputedStyle',
+    'Element',
+    'Event',
+    'MutationObserver',
+    'ResizeObserver',
     'IS_REACT_ACT_ENVIRONMENT'
   ] as const
   const saved = new Map<string, unknown>()
@@ -571,8 +611,19 @@ describe('the connected list', () => {
       requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
       cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
       getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+      Element: dom.window.Element,
+      Event: dom.window.Event,
+      MutationObserver: dom.window.MutationObserver,
+      ResizeObserver: class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
       IS_REACT_ACT_ENVIRONMENT: true
     })
+    // The colour switch draws on a canvas; these tests only need it not to throw.
+    const noop = new Proxy({}, { get: () => () => {} })
+    dom.window.HTMLCanvasElement.prototype.getContext = (() => noop) as never
   })
   afterAll(() => {
     for (const key of globals) {
@@ -583,7 +634,32 @@ describe('the connected list', () => {
     dom.window.close()
   })
 
-  it('links the recorded title and opens the source list with run-start context', async () => {
+  it('lists All repositories first, then each repository with its task count, the chosen one marked', async () => {
+    const chosenSeen: (string | null)[] = []
+    const container = document.getElementById('root') as HTMLElement
+    const root = createRoot(container)
+    const state = stateOf([repo('widgets', [task(1), task(2)]), repo('gadgets', [task(3)])])
+    await act(async () =>
+      root.render(
+        createElement(StudioHeaderView, {
+          state,
+          pathname: '/',
+          chosen: 'acme/gadgets',
+          onChoose: (value) => chosenSeen.push(value)
+        })
+      )
+    )
+    const trigger = container.querySelector('[data-header-control="repository-filter"]') as HTMLElement
+    await act(async () => trigger.click())
+    const items = Array.from(document.querySelectorAll('[role="menuitemradio"]'))
+    expect(items.map((item) => item.textContent)).toEqual(['All repositories', 'acme/widgets (2)', 'acme/gadgets (1)'])
+    expect(items.map((item) => item.getAttribute('aria-checked'))).toEqual(['false', 'false', 'true'])
+    await act(async () => (items[1] as HTMLElement).click())
+    expect(chosenSeen).toEqual(['acme/widgets'])
+    await act(async () => root.unmount())
+  })
+
+  it('moves the recorded tracker link into the drawer and keeps the source list on the row', async () => {
     const fromStart = (n: number, url: string) => {
       const picture = reduceRecord(emptyPicture(), {
         position: 1,
@@ -623,10 +699,9 @@ describe('the connected list', () => {
     try {
       await act(async () => root.render(createElement(LiveList, { state, now: NOW })))
       const row = container.querySelector('[data-task="1"]')
-      const link = row?.querySelector('[data-cell="title"] a')
-      expect(link?.textContent).toBe('Task 1')
-      expect(link?.getAttribute('href')).toBe(trackerUrl)
-      expect(link?.getAttribute('target')).toBe('_blank')
+      const title = row?.querySelector<HTMLButtonElement>('button[data-cell="title"]')
+      expect(title?.textContent).toBe('Task 1')
+      expect(row?.querySelector('a')).toBeNull()
       const plain = container.querySelector('[data-task="2"] [data-cell="title"]')
       expect(plain?.textContent).toBe('Task 2')
       expect(plain?.querySelector('a')).toBeNull()
@@ -643,6 +718,19 @@ describe('the connected list', () => {
         'docs/What changed?.md',
         'release:notes.md'
       ])
+
+      await act(async () => {
+        title?.focus()
+        title?.click()
+      })
+      const drawer = document.querySelector('[data-slot="sheet-content"]')
+      const link = drawer?.querySelector('a[target="_blank"]')
+      expect(link?.getAttribute('href')).toBe(trackerUrl)
+      expect(link?.textContent?.trim()).toBe('#1')
+      expect(drawer?.querySelector('[data-slot="sheet-title"]')?.textContent).toBe('Task 1')
+      const close = drawer?.querySelector<HTMLButtonElement>('[data-slot="sheet-close"]')
+      await act(async () => close?.click())
+      expect(title?.getAttribute('aria-expanded')).toBe('false')
     } finally {
       await act(async () => root.unmount())
     }
@@ -654,14 +742,18 @@ describe('the connected list', () => {
     const root = createRoot(container)
     await act(async () => {
       root.render(
-        createElement(MissionControlLiveList, {
-          createSocket: () => {
-            const socket = new FakeSocket()
-            sockets.push(socket)
-            return socket
+        createElement(
+          MissionControlProvider,
+          {
+            createSocket: () => {
+              const socket = new FakeSocket()
+              sockets.push(socket)
+              return socket
+            },
+            clock: () => NOW
           },
-          clock: () => NOW
-        })
+          createElement(MissionControlLiveList)
+        )
       )
     })
     expect(sockets).toHaveLength(1)
@@ -671,15 +763,18 @@ describe('the connected list', () => {
       v: 1,
       type: 'snapshot',
       generation: 1,
-      repositories: [
-        { id: 'acme/widgets', remote: 'acme/widgets', branch: null, status: LIVE, coverage: COMPLETE, tasks }
-      ]
+      repositories: [{ id: 'acme/widgets', remote: 'acme/widgets', status: LIVE, coverage: COMPLETE, tasks }]
     })
     await act(async () => {
       sockets[0]?.onmessage?.({ data: JSON.stringify(view([task(7)])) })
     })
     expect(container.querySelector('[data-state="running"]')).not.toBeNull()
     expect(container.querySelector('[data-board-status]')?.getAttribute('data-board-status')).toBe('live')
+
+    const title = container.querySelector<HTMLButtonElement>('button[data-cell="title"]')
+    await act(async () => title?.click())
+    const drawer = document.querySelector('[data-slot="sheet-content"]')
+    expect(drawer?.textContent).toContain('Task 7')
 
     await act(async () => {
       sockets[0]?.onmessage?.({
@@ -699,6 +794,13 @@ describe('the connected list', () => {
     expect(value('presumed_dead')).toBe('1')
     expect(value('running')).toBe('0')
     expect(container.querySelector('[data-chip="acme/widgets:7"]')).not.toBeNull()
+    expect(drawer?.textContent).toContain('NEEDS YOU · WAITING unknown')
+    expect(title?.getAttribute('aria-expanded')).toBe('true')
+
+    await act(async () => {
+      drawer?.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(title?.getAttribute('aria-expanded')).toBe('false')
 
     await act(async () => {
       sockets[0]?.onmessage?.({
@@ -720,9 +822,6 @@ describe('the connected list', () => {
       sockets[0]?.onclose?.()
     })
     expect(container.querySelector('[data-board-status]')?.getAttribute('data-board-status')).toBe('disconnected')
-    expect(container.querySelector('[data-board-field="pulse-text"]')?.textContent).toContain(
-      'reconnecting · last update'
-    )
     expect(container.querySelector('[data-task="7"]')).not.toBeNull()
     await act(async () => root.unmount())
   })
@@ -888,5 +987,68 @@ describe('the live feed', () => {
       g.document = saved.document
       g.IS_REACT_ACT_ENVIRONMENT = saved.IS
     }
+  })
+})
+
+describe('every task named with its repository, and the last sign worded by state', () => {
+  const sign = (over: Partial<TaskView>) => {
+    const out = html(stateOf([repo('widgets', [task(1, over)])]))
+    return /data-cell="last-sign"[^>]*>([^<]*)</.exec(out)?.[1]
+  }
+
+  it('words the last sign by state from the times the task view carries', () => {
+    expect(sign({ lastSign: NOW - 40_000 })).toBe('40s ago')
+    expect(sign({ state: 'needs_you', attentionSince: NOW - 6 * MIN })).toBe('waiting 6m')
+    expect(sign({ state: 'presumed_dead', lastSign: NOW - 14 * MIN })).toBe('silent 14m')
+    expect(sign({ state: 'ready_to_merge', readyAt: NOW - 120 * MIN })).toBe('ready 2h')
+    expect(sign({ state: 'merged', prState: 'merged', prStateSince: NOW - 12 * MIN })).toBe('merged 12m')
+    expect(sign({ state: 'closed', prState: 'closed', prStateSince: NOW - 12 * MIN })).toBe('closed 12m')
+  })
+
+  it('reads unknown, never zero, for a time that is not known', () => {
+    expect(sign({ state: 'needs_you', attentionSince: null })).toBe('waiting unknown')
+    expect(sign({ state: 'ready_to_merge', readyAt: null })).toBe('ready unknown')
+    expect(sign({ state: 'merged', prState: 'merged', prStateSince: null })).toBe('merged unknown')
+    expect(sign({ lastSign: 0 })).toBe('unknown')
+  })
+
+  it('names every task with owner/repo and its machine, with one repository and with two', () => {
+    const one = html(stateOf([repo('widgets', [task(1, { machine: 'vps-1', story: [line(1)] })])]))
+    expect(one).toContain('acme/widgets · #1 · opus · vps-1')
+    expect([...one.matchAll(/data-feed-part="task">([^<]*)</g)].map((m) => m[1])).toEqual(['acme/widgets · #1'])
+    const waiting = { state: 'needs_you', attentionSince: NOW - MIN } as const
+    const two = html(
+      stateOf([
+        repo('widgets', [task(1, { ...waiting, story: [line(1)] })]),
+        repo('gadgets', [task(2, { ...waiting, story: [line(2)] })])
+      ])
+    )
+    expect(two).toContain('acme/widgets · #1 Task 1')
+    expect(two).toContain('acme/gadgets · #2 Task 2')
+    expect(two).toContain('acme/gadgets · #2 · opus · machine unknown')
+    expect([...two.matchAll(/data-feed-part="task">([^<]*)</g)].map((m) => m[1])).toEqual([
+      'acme/widgets · #1',
+      'acme/gadgets · #2'
+    ])
+  })
+
+  it('heads the feed with the number of tasks it covers, and follows the repository filter', () => {
+    const waiting = { state: 'needs_you', attentionSince: NOW - MIN } as const
+    const state = stateOf([
+      repo('widgets', [task(1, { ...waiting, story: [line(1)] }), task(2)]),
+      repo('gadgets', [task(3, { ...waiting, story: [line(3)] })])
+    ])
+    const all = renderToStaticMarkup(createElement(LiveList, { state, now: NOW, repository: null }))
+    expect(all).toContain('LIVE · 3 tasks')
+    expect(countsOf(all)).toContain('needs_you:2')
+    const only = renderToStaticMarkup(createElement(LiveList, { state, now: NOW, repository: 'acme/gadgets' }))
+    expect(only).toContain('LIVE · 1 task')
+    expect(only.match(/data-task-row/g)?.length).toBe(1)
+    expect(only).toContain('data-task="3"')
+    expect(only).not.toContain('data-task="1"')
+    expect(only).toContain('data-chip="gadgets:3"')
+    expect(only).not.toContain('data-chip="widgets:1"')
+    expect(only.match(/data-feed-line=/g)?.length).toBe(1)
+    expect(countsOf(only)).toContain('needs_you:1')
   })
 })

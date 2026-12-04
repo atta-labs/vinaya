@@ -1,12 +1,12 @@
 import { Heading, Text } from '@vinaya/ui'
 
-export default function TasksPage() {
+export default function FindingsPage() {
   return (
     <section className='flex flex-col gap-2'>
       <Heading level={1} size='2xl'>
-        Tasks
+        Findings
       </Heading>
-      <Text tone='muted'>Tasks is not built yet.</Text>
+      <Text tone='muted'>Findings is not built yet.</Text>
     </section>
   )
 }

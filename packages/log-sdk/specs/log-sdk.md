@@ -47,12 +47,12 @@ The work block of `log.run.started` names the task the run is for: `ref`, `title
 | `log.phase.ended` | span `vinaya.phase {phase}` | Developer, local checks, review, push, CI, other; step |
 | `log.agent.sent` | span `invoke_agent {seat}` starts | `gen_ai.agent.name` (the seat), `gen_ai.provider.name`, `gen_ai.request.model`, the coding agent and its version, the effort the turn was given (`vinaya.agent.effort`), round |
 | `log.agent.stepStarted` | span `execute_tool {tool}` starts, under the agent | `gen_ai.tool.name`, `gen_ai.tool.call.id`; kind (reading, searching, editing, creating, removing, running tests, type-checking, git, GitHub, tool request, skill, fetching, delegating, reporting, running, writing, checking, publishing); file or command; for an edit or create step, `vinaya.step.lines_added` and `vinaya.step.lines_removed` (whole lines, written only when given) |
-| `log.agent.stepEnded` | that span ends | Worked or failed (`error.type`), first error line |
+| `log.agent.stepEnded` | that span ends | Worked or failed (`error.type`), first error line, and the exit code the agent reported for a command (`vinaya.step.exit_code`, a whole number, written only when given) |
 | `log.agent.returned` | the agent span ends | What came out (change opened, round pushed, verdict, escalation, plan, done), attempt, `gen_ai.response.model` |
 | `log.agent.failed` | the agent span ends with `error.type` | Timeout, crash, refused, wrote outside its place, usage limit with reset time |
 | `log.agent.confidenceStated` | event `vinaya.agent.confidence_stated` | Confidence 0–100 or not given, its reason, after an extra turn |
 | `log.usage.recorded` | on the agent span | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens`; cost when known, exact or estimated; or why unknown. The one place for tokens. With tokens and no cost, `vinaya.usage.cost_unknown_reason` says why the cost is unknown; a cost never rides with it, and the reason for unknown usage (`vinaya.usage.unknown_reason`) still drops every figure |
-| `log.review.verdicts` | event `vinaya.review.verdicts` | Each seat's verdict, blocking count, each finding (identity, severity, place, blocking or not) |
+| `log.review.verdicts` | event `vinaya.review.verdicts` | Each seat's verdict, blocking count, each finding (identity, severity, place, blocking or not, the seat that raised it) |
 | `log.review.findingsCompared` | event `vinaya.review.findings_compared` | Findings open, resolved, new, recurring |
 | `log.checks.ran` | span `vinaya.checks {where}` | Where (hook, local, push, CI); ran, passed, failed, skipped, which failed |
 | `log.checks.notPassed` | event `vinaya.checks.not_passed` | One check, its version, its result, the reason |
@@ -63,7 +63,7 @@ The work block of `log.run.started` names the task the run is for: `ref`, `title
 | `log.change.saved` | event `vinaya.change.saved` | Branch, commit |
 | `log.change.pushed` | event `vinaya.change.pushed` | Passed or refused, tests picked, failed, time |
 | `log.change.pushProgress` | event `vinaya.change.push_progress` | Selected push tests started, a file failed, progress, or tests ended. Optional push ID, total, files done, files failing, failing path, test result, and elapsed time. Text uses the SDK's 500-character bound. The observer writes at most twenty-one records per push: start, up to ten updates at tenths of the selection, the first nine failing paths, and end with the full observed failure count and the command's result when available. |
-| `log.change.opened` | event `vinaya.change.opened` | The change, its commit |
+| `log.change.opened` | event `vinaya.change.opened` | The change, its commit, its web address when known |
 | `log.change.conflicted` | event `vinaya.change.conflicted` | Sent back after a conflict, which re-entry |
 | `log.change.recovered` | event `vinaya.change.recovered` | Unsaved work picked up |
 | `log.change.merged` | event `vinaya.change.merged` | When, by whom; linked to the run's trace |

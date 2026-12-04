@@ -133,7 +133,7 @@ const confidenceOf = (e: Record<string, unknown>): { given: boolean; value?: num
   return { given: true, value, ...(reason === undefined ? {} : { reason }) }
 }
 
-type EventFinding = { id?: unknown; severity?: unknown; location?: unknown; policy_treatment?: unknown }
+type EventFinding = { id?: unknown; severity?: unknown; location?: unknown; seat?: unknown; policy_treatment?: unknown }
 type EventReviewer = { role?: unknown; outcome?: unknown }
 const listOf = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : [])
 
@@ -348,6 +348,7 @@ export function writeRunLifecycleEvent(
           id: String(f.id ?? ''),
           severity: String(f.severity ?? ''),
           place: String(f.location ?? ''),
+          seat: String(f.seat ?? ''),
           blocking: f.policy_treatment === 'blocking'
         }))
       })
@@ -380,7 +381,8 @@ export function writeRunLifecycleEvent(
       if (numberOf(e.pr) !== undefined)
         log.change.opened({
           change: String(numberOf(e.pr)),
-          ...(textOf(e.head) === undefined ? {} : { commit: textOf(e.head) as string })
+          ...(textOf(e.head) === undefined ? {} : { commit: textOf(e.head) as string }),
+          ...(textOf(e.url) === undefined ? {} : { link: textOf(e.url) as string })
         })
       break
     case 'conflict_reentry':

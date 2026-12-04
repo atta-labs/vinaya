@@ -1847,7 +1847,12 @@ export function liveV2Functions(input: {
     findOpenPullRequest: input.findOpenPullRequest,
     openPullRequest: async (staged) => {
       const opened = await input.openWithDeveloperTool(staged.title, staged.body)
-      if (opened.ok) return { ok: true, pr: opened.result.prNumber }
+      if (opened.ok)
+        return {
+          ok: true,
+          pr: opened.result.prNumber,
+          ...(opened.result.url ? { url: opened.result.url } : {})
+        }
       const error = opened.error as { message?: string; code?: string } | undefined
       return { ok: false, reason: error?.message ?? error?.code ?? JSON.stringify(opened.error) }
     },

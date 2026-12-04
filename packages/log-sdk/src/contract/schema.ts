@@ -284,6 +284,7 @@ const ReviewFindingSchema = z
   .object({
     id: z.string(),
     severity: z.string(),
+    seat: z.string().optional(),
     location: z.string().optional(),
     deferral_reason: z.enum(['outside-surface', 'unchanged-line']).optional(),
     description: z.string().max(REVIEW_FINDING_DESCRIPTION_MAX_LENGTH).optional(),
@@ -753,7 +754,8 @@ export const DevReviewLoopEventSchema = z.discriminatedUnion('event', [
       event: z.literal('pr_opened'),
       round: z.number().int(),
       pr: z.number().int().positive(),
-      head: z.string()
+      head: z.string(),
+      url: z.string().optional()
     })
     .strict(),
   z

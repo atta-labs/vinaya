@@ -352,7 +352,8 @@ export function createRunRecorder(deps: RunRecorderDeps) {
           log.agent.stepEnded(started.ref, {
             endTime: started.startedAt + step.durationMs,
             ...(step.ok ? {} : { errorType: step.failedTests === undefined ? 'failed' : 'tests_failed' }),
-            ...(step.ok || step.failedTests === undefined ? {} : { errorLine: `${step.failedTests} failed` })
+            ...(step.ok || step.failedTests === undefined ? {} : { errorLine: `${step.failedTests} failed` }),
+            ...(step.ok || step.exitCode === undefined ? {} : { exitCode: step.exitCode })
           })
         } catch (error) {
           report(error)

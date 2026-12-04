@@ -63,6 +63,14 @@ export function stageWords(change: { round: number | string; stage: Stage; reaso
   return parts.join(' · ')
 }
 
+/** How often a lasting stage is reported, in minutes. */
+export const STILL_IN_STAGE_EVERY_MINUTES = 5
+
+/** The words both the shell follower and Studio use when a stage lasts. */
+export function stillInStageWords(stage: Stage, round: number, minutes: number): string {
+  return `Still in ${STAGES[stage]} (round ${round}) after ${minutes}m`
+}
+
 // --- the lines --------------------------------------------------------------
 
 /** A record as the shell follower renders it: a primary line, or a run's reset. */
@@ -343,7 +351,10 @@ export function translateRecord(
       ...(role ? { role } : {})
     }
     // A failed step's first error line rides beneath it on the terminal; the follower's own line is unchanged.
-    const detail = record.kind === 'span' && errorType !== undefined ? errorLine : undefined
+    const exitCode = a[A.stepExitCode]
+    const exit = typeof exitCode === 'number' && Number.isInteger(exitCode) ? `exit ${exitCode}` : undefined
+    const failure = [exit, errorLine].filter((part) => part !== undefined).join(' · ')
+    const detail = record.kind === 'span' && errorType !== undefined && failure !== '' ? failure : undefined
     return { memory: next, translation: { line, call, terminal: terminalOf(line, roundNumber, line.words, detail) } }
   }
   const history = own(next.earlier, record.traceId) ?? []

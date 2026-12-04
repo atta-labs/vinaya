@@ -55,6 +55,21 @@ test('a step given a negative or fractional line count writes neither attribute'
   expect(edit?.attributes).not.toHaveProperty('vinaya.step.lines_removed')
 })
 
+test('a step ended with an exit code writes the declared attribute; one ended without, or with a fraction, writes none', () => {
+  const { handle, spans, errors } = harness()
+  handle.run.started()
+  handle.agent.sent({ seat: 'developer', id: 'dev-1' })
+  handle.agent.stepEnded(handle.agent.stepStarted({ tool: 'Bash' }), { errorType: 'failed', exitCode: 1 })
+  handle.agent.stepEnded(handle.agent.stepStarted({ tool: 'Read' }))
+  handle.agent.stepEnded(handle.agent.stepStarted({ tool: 'Edit' }), { errorType: 'failed', exitCode: 1.5 })
+  handle.agent.returned({ outcome: 'done' })
+  handle.run.ended()
+  expect(errors).toEqual([])
+  expect(spanNamed(spans, 'execute_tool Bash')[0]?.attributes['vinaya.step.exit_code']).toBe(1)
+  expect(spanNamed(spans, 'execute_tool Read')[0]?.attributes).not.toHaveProperty('vinaya.step.exit_code')
+  expect(spanNamed(spans, 'execute_tool Edit')[0]?.attributes).not.toHaveProperty('vinaya.step.exit_code')
+})
+
 test('an agent that failed ends with an error type and its usage-limit reset', () => {
   const { handle, spans, errors } = harness()
   handle.run.started()

@@ -28,6 +28,7 @@ import {
 } from './forge/parse-rationale-deps'
 import { hasLabel, LABELS } from './forge/labels'
 import { projectFieldFromBody, projectsFromBody } from './forge/list-tasks'
+import { EVENT_NAMES } from '@attalabs/vinaya-log-sdk'
 import { maskCode } from '@harness/kernel/adapters/code-host/github/strip-code'
 import { anchoredRegion, anchoredRegionBounds, stripCode } from '@harness/kernel/gates/checks/anchored-region'
 import { REGION_PREFIX_CURRENT, REGION_PREFIXES } from '../legacy-markers'
@@ -3104,7 +3105,24 @@ function isDocumentedConfigKey(token: string, keys: string[]): boolean {
  * token naming something this repository has never had, which is what
  * "introduces" means. Measured over this repository's whole task-Issue stock at
  * the time of writing, the rule refuses none of them.
+ *
+ * Which dotted names are read as configuration keys: every backticked dotted
+ * token of that shape EXCEPT one whose first segment is the Log's own
+ * namespace. Every Log event name, and the Log's own attribute names, sit
+ * under that namespace, and the configuration has no top-level key there, so
+ * such a token names a Log event or attribute, never a configuration key. The
+ * namespace is read from the first segment the catalogue's event names share,
+ * never from a second copy of the string, and the exemption keys on the token
+ * alone, never on the words around it. Names in the standard OpenTelemetry
+ * namespaces the catalogue also uses (such as `gen_ai`) are not exempt and are
+ * read as before.
  */
+const LOG_NAMESPACE: string = (() => {
+  const firsts = new Set(Object.values(EVENT_NAMES).map((n) => n.split('.')[0] as string))
+  if (firsts.size !== 1) throw new Error('Log event names no longer share one namespace')
+  return [...firsts][0] as string
+})()
+
 function configKeyCandidates(text: string): string[] {
   const out: string[] = []
   for (const span of backtickedSpans(text)) {
@@ -3112,6 +3130,7 @@ function configKeyCandidates(text: string): string[] {
       const token = m[0]
       const segments = token.split('.')
       if (FILE_EXTENSIONS.has((segments[segments.length - 1] as string).toLowerCase())) continue
+      if (segments[0] === LOG_NAMESPACE) continue
       out.push(token)
     }
   }
