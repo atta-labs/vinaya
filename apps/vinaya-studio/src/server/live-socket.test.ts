@@ -34,6 +34,7 @@ function task(n: number, over: Partial<TaskPicture> = {}): TaskPicture {
     decision: null,
     rounds: [],
     pr: null,
+    prUrl: null,
     prState: null,
     prStateSince: null,
     nowLine: 'running',
@@ -54,6 +55,7 @@ function task(n: number, over: Partial<TaskPicture> = {}): TaskPicture {
     terminal: [],
     terminalLeftOut: 0,
     terminalMemory: emptyRecordMemory(),
+    terminalStage: null,
     ...over
   }
 }

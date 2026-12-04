@@ -160,6 +160,7 @@ function gateResultReadEvent(
 function toReviewFinding(f: VerdictObservation['findings'][number]): {
   id: string
   severity: string
+  seat?: string
   location?: string
   deferral_reason?: 'outside-surface' | 'unchanged-line'
   description?: string
@@ -222,7 +223,10 @@ function verdictsReadEvent(state: LoopState, round: number, verdicts: VerdictObs
   const allApprove = verdicts.every((v) => v.verdict === 'APPROVE' || v.verdict === 'PASS')
   const head = pendingHead(state, round)
   const blockers = verdicts.filter((v) => v.verdict === 'REQUEST CHANGES' || v.verdict === 'FAIL').length
-  const findings = verdicts.flatMap((v) => v.findings.map(toReviewFinding))
+  // Each finding names the seat of the verdict it came from, the same role name the event's `reviewers` use.
+  const findings = verdicts.flatMap((v) =>
+    v.findings.map((f) => ({ ...toReviewFinding(f), seat: verdictLogRole(v.role) }))
+  )
   return {
     ...loopEventEnvelope(state),
     event: 'verdicts_read',

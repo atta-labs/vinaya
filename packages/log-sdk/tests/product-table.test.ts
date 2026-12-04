@@ -286,6 +286,7 @@ const ROWS: Row[] = [
       'vinaya.review.blocking_count',
       'vinaya.review.finding_ids',
       'vinaya.review.finding_severities',
+      'vinaya.review.finding_seats',
       'vinaya.review.finding_places',
       'vinaya.review.finding_blocking'
     ],

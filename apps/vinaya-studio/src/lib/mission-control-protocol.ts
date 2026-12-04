@@ -67,15 +67,26 @@ export const SEATS_PER_ROUND_MAX = 16
 /** The most roles one round sends tokens for, and the largest round limit a run may name. */
 export const ROLES_PER_ROUND_MAX = 16
 export const ROUND_LIMIT_MAX = 1_000
+export const FINDING_SEVERITIES_MAX = 64
+export const PR_URL_MAX = 2_048
+export const FINDING_SEVERITY_PATTERN = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/
 
 export type TokensView = Record<string, { input: number | null; output: number | null; unknownTurns: number }>
 
-export type FindingCountsView = { blocking: number; nonBlocking: number; unclassified: number }
+export type FindingCountsView = {
+  blocking: number
+  nonBlocking: number
+  unclassified: number
+  /** Absent on earlier version-one frames. */
+  severities?: Record<string, number>
+}
 
 export type ReviewerView = {
   role: string
   outcome: 'approve' | 'changes_requested' | 'not_reviewed'
   blocking: number | null
+  /** Findings attributed to this seat, absent on earlier version-one frames. */
+  findings?: FindingCountsView | null
   /** `true` when the record gave this reviewer no findings of its own: the round's counts are shared by its reviewers. */
   shared: boolean
 }
@@ -139,6 +150,8 @@ export type TaskView = {
   reason: string | null
   decision: string | null
   pr: number | null
+  /** Recorded web address, absent on earlier version-one frames. */
+  prUrl?: string | null
   /** The pull request's state; `null` while the task has no pull request. */
   prState: PullRequestStateName | null
   /** When the loop recorded the pull request merged or closed; `null` while it is neither. */
@@ -196,13 +209,44 @@ const isNullableText = (v: unknown): boolean => v === null || typeof v === 'stri
 const isBoundedText = (v: unknown): v is string => typeof v === 'string' && v.length <= TEXT_MAX
 const isNullableBoundedText = (v: unknown): boolean => v === null || isBoundedText(v)
 const isNullableTime = (v: unknown): boolean => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0)
+const isUnsignedSafeInteger = (v: unknown): v is number => isInt(v) && Number.isSafeInteger(v) && v >= 0
+
+export function isPullRequestUrl(v: unknown): v is string {
+  if (typeof v !== 'string' || v.length > PR_URL_MAX || !/^https?:\/\//i.test(v) || /\s/.test(v)) return false
+  try {
+    const url = new URL(v)
+    return url.username === '' && url.password === ''
+  } catch {
+    return false
+  }
+}
+
+function isFindingCounts(v: unknown): boolean {
+  if (v === null) return true
+  if (
+    !isRecord(v) ||
+    !isUnsignedSafeInteger(v.blocking) ||
+    !isUnsignedSafeInteger(v.nonBlocking) ||
+    !isUnsignedSafeInteger(v.unclassified)
+  ) {
+    return false
+  }
+  if (v.severities === undefined) return true
+  if (!isRecord(v.severities)) return false
+  const buckets = Object.entries(v.severities)
+  return (
+    buckets.length <= FINDING_SEVERITIES_MAX &&
+    buckets.every(([severity, count]) => FINDING_SEVERITY_PATTERN.test(severity) && isUnsignedSafeInteger(count))
+  )
+}
 
 function isReviewer(v: unknown): v is ReviewerView {
   return (
     isRecord(v) &&
     isBoundedText(v.role) &&
     (v.outcome === 'approve' || v.outcome === 'changes_requested' || v.outcome === 'not_reviewed') &&
-    (v.blocking === null || (isInt(v.blocking) && v.blocking >= 0)) &&
+    (v.blocking === null || isUnsignedSafeInteger(v.blocking)) &&
+    (v.findings === undefined || isFindingCounts(v.findings)) &&
     typeof v.shared === 'boolean'
   )
 }
@@ -242,6 +286,7 @@ function isRound(v: unknown): boolean {
   return (
     isRecord(v) &&
     (v.tokens === undefined || isTokens(v.tokens)) &&
+    (v.findings === undefined || isFindingCounts(v.findings)) &&
     Array.isArray(v.reviewers) &&
     v.reviewers.every(isReviewer) &&
     Array.isArray(v.seats) &&
@@ -307,6 +352,7 @@ function isTask(v: unknown): v is TaskView {
     isNullableText(v.reason) &&
     isNullableText(v.decision) &&
     isNullableInt(v.pr) &&
+    (v.prUrl === undefined || v.prUrl === null || isPullRequestUrl(v.prUrl)) &&
     (v.prState === null ||
       (typeof v.prState === 'string' && (PULL_REQUEST_STATE_NAMES as readonly string[]).includes(v.prState))) &&
     isNullableTime(v.prStateSince) &&
@@ -399,6 +445,9 @@ export type TerminalMarkName = (typeof TERMINAL_MARK_NAMES)[number]
  */
 export type TerminalLineView = {
   n: number
+  /** The source record and its Log position, absent on earlier terminal pages. */
+  recordName?: string
+  position?: number
   at: number
   mark: TerminalMarkName
   seat: string
@@ -417,6 +466,8 @@ export type TerminalPageView = {
   next: number
   more: boolean
   leftOut: number
+  /** Changes when the server corrects the provisional terminal suffix. */
+  revision?: number
 }
 
 function isTerminalLine(v: unknown): v is TerminalLineView {
@@ -424,6 +475,8 @@ function isTerminalLine(v: unknown): v is TerminalLineView {
     isRecord(v) &&
     isInt(v.n) &&
     v.n > 0 &&
+    ((v.recordName === undefined && v.position === undefined) ||
+      (isBoundedText(v.recordName) && isUnsignedSafeInteger(v.position))) &&
     typeof v.at === 'number' &&
     Number.isFinite(v.at) &&
     typeof v.mark === 'string' &&
@@ -446,9 +499,16 @@ export function parseTerminalPage(text: string): TerminalPageView | null {
   if (!isRecord(raw) || !Array.isArray(raw.lines) || raw.lines.length > TERMINAL_PAGE_MAX) return null
   if (!raw.lines.every(isTerminalLine) || !isInt(raw.next) || raw.next < 0) return null
   if (typeof raw.more !== 'boolean' || !isInt(raw.leftOut) || raw.leftOut < 0) return null
+  if (raw.revision !== undefined && !isUnsignedSafeInteger(raw.revision)) return null
   const lines = raw.lines as TerminalLineView[]
   if (lines.some((line, i) => i > 0 && line.n <= (lines[i - 1] as TerminalLineView).n)) return null
-  return { lines, next: raw.next, more: raw.more, leftOut: raw.leftOut }
+  return {
+    lines,
+    next: raw.next,
+    more: raw.more,
+    leftOut: raw.leftOut,
+    ...(raw.revision === undefined ? {} : { revision: raw.revision })
+  }
 }
 
 /** Reads one browser frame. The only message the server accepts is `resync`; every other shape is refused. */
