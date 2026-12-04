@@ -11,7 +11,16 @@
  * leaked path — a failing run's summary lists titles, not assertion output.
  */
 import { describe, expect, it } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
@@ -149,6 +158,41 @@ describe('real runtime directory guard', () => {
       rmSync(root, { recursive: true, force: true })
     }
   })
+
+  it('skips the delivery folder and accepts segments without a stat, over 20,000 of each', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'real-runtime-guard-'))
+    try {
+      const folder = join(root, 'logs', 'acme-widgets')
+      const delivery = join(folder, '.otlp-delivery')
+      mkdirSync(delivery, { recursive: true })
+      await Bun.sleep(30)
+      const since = Date.now()
+      await Bun.sleep(30)
+      for (let i = 0; i < 20_000; i++) {
+        writeFileSync(join(delivery, `receipt-${i}.sent`), 'x')
+        writeFileSync(join(folder, `run~writer~${String(i).padStart(12, '0')}.logs.jsonl`), 'x')
+      }
+      writeFileSync(join(folder, 'stray.jsonl'), 'y')
+      // A symlink named like a segment is judged like any path: by its own times.
+      symlinkSync(join(root, 'target'), join(folder, `run~writer~${'9'.repeat(12)}.traces.jsonl`))
+      const statted: string[] = []
+      const counting = ((path: string, ...rest: unknown[]) => {
+        statted.push(path)
+        return (lstatSync as (...a: unknown[]) => unknown)(path, ...rest)
+      }) as typeof lstatSync
+      const found = touchedSince(root, since, [], [], counting)
+      expect(statted.filter((p) => p.includes('.otlp-delivery'))).toEqual([])
+      expect(statted.filter((p) => /~\d{12}\.(logs|traces)\.jsonl$/.test(p) && !p.includes('9'.repeat(12)))).toEqual([])
+      expect(found.sort()).toEqual(
+        [
+          join('logs', 'acme-widgets', 'stray.jsonl'),
+          join('logs', 'acme-widgets', `run~writer~${'9'.repeat(12)}.traces.jsonl`)
+        ].sort()
+      )
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }, 60_000)
 
   it("ignores a Planner's stored draft and review state, never a file beside the plan drafts folder", async () => {
     const root = mkdtempSync(join(tmpdir(), 'real-runtime-guard-'))
