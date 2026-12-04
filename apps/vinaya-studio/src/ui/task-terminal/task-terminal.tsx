@@ -123,6 +123,7 @@ export function TerminalView({
   const [record, setRecord] = useState<TerminalLineView | null>(null)
   const [recordOpen, setRecordOpen] = useState(false)
   const viewport = useRef<HTMLDivElement>(null)
+  const lastScrollTop = useRef(0)
   const needle = find.trim().toLowerCase()
   const newLines = pausedAt === null ? 0 : received - pausedAt
 
@@ -145,7 +146,10 @@ export function TerminalView({
 
   useLayoutEffect(() => {
     const el = viewport.current
-    if (pausedAt === null && el) el.scrollTop = el.scrollHeight
+    if (!el) return
+    if (pausedAt === null) el.scrollTop = el.scrollHeight
+    // Reading after the list changes captures the browser's clamped position before it dispatches scroll.
+    lastScrollTop.current = el.scrollTop
   }, [pausedAt, visible])
 
   const note = readingText(reading, lines.length === 0)
@@ -215,6 +219,8 @@ export function TerminalView({
         tabIndex={0}
         onScroll={(event) => {
           const { scrollHeight, scrollTop, clientHeight } = event.currentTarget
+          if (scrollTop === lastScrollTop.current) return
+          lastScrollTop.current = scrollTop
           const atEnd = scrollHeight - scrollTop - clientHeight <= BOTTOM_SLACK_PX
           setPausedAt((previous) => (atEnd ? null : (previous ?? received)))
         }}

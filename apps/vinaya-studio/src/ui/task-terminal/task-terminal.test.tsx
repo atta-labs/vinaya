@@ -276,6 +276,53 @@ describe('the live terminal page', () => {
     expect(viewport.scrollTop).toBe(800)
   })
 
+  it('stays paused with its new-line count when find clamps the scroll position', async () => {
+    const lines = [line(1), line(2), line(3)]
+    await renderLines(lines)
+    const viewport = container.querySelector<HTMLElement>('[data-terminal-lines]')
+    const input = container.querySelector<HTMLInputElement>('input[type="search"]')
+    if (!viewport || !input) throw new Error('Missing terminal viewport or search input')
+    let top = 0
+    Object.defineProperties(viewport, {
+      scrollHeight: { get: () => Math.max(100, linesOf(viewport).length * 100) },
+      clientHeight: { value: 100 },
+      scrollTop: {
+        get: () => {
+          top = Math.min(top, viewport.scrollHeight - viewport.clientHeight)
+          return top
+        },
+        set: (value: number) => {
+          top = value
+        }
+      }
+    })
+    await act(async () => {
+      viewport.scrollTop = 30
+      viewport.dispatchEvent(new dom.window.Event('scroll'))
+    })
+    await renderLines([...lines, line(4), line(5)])
+    const expectPaused = () => {
+      expect(container.textContent).toContain('Not following · you scrolled up')
+      expect(container.textContent).toContain('2 new lines · back to live')
+    }
+    expectPaused()
+
+    const find = (value: string) =>
+      act(async () => {
+        input.value = value
+        input.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+      })
+    await find('no such command')
+    expect(linesOf(viewport)).toHaveLength(0)
+    expect(viewport.scrollTop).toBe(0)
+    await act(async () => viewport.dispatchEvent(new dom.window.Event('scroll')))
+    expectPaused()
+    await find('')
+    expect(linesOf(viewport)).toHaveLength(5)
+    expectPaused()
+    expect(viewport.scrollTop).toBe(0)
+  })
+
   it('opens the selected line’s record with the metadata it carries', async () => {
     await renderLines([
       line(1, {
