@@ -163,6 +163,20 @@ test('retries transient failures and isolates rejected and unfinished lines', as
   expect(posted).toEqual([1, 2, 1, 3])
 })
 
+test('a delivered line keeps its sent receipt and loses its staged copy; a rejected line keeps both its copy and receipt', async () => {
+  const options = fixture()
+  writeFileSync(join(options.dir, 'run~writer~000000000000.logs.jsonl'), '{"id":1}\n{"id":2}\n')
+  const report = await sendLocalCopy({
+    ...options,
+    fetch: async (_url, init) => new Response(null, { status: JSON.parse(String(init.body)).id === 2 ? 400 : 200 })
+  })
+  expect(report.sent).toBe(1)
+  const names = readdirSync(join(options.dir, '.otlp-delivery'))
+  expect(names.filter((name) => name.endsWith('.sent'))).toHaveLength(1)
+  expect(names.filter((name) => name.endsWith('.rejected.json'))).toHaveLength(1)
+  expect(names.filter((name) => name.endsWith('.pending'))).toHaveLength(1)
+})
+
 test('a writer can append while a request stalls and the deadline leaves both lines pending', async () => {
   const options = fixture()
   const file = join(options.dir, 'run~writer~000000000000.traces.jsonl')
