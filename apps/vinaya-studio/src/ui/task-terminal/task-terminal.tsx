@@ -26,7 +26,7 @@ import {
   type TerminalMarkName,
   type TerminalPageView
 } from '@/lib/mission-control-protocol'
-import { SPAN_NAMES } from '../../../../../packages/log-sdk/src/contract/catalogue'
+import { SPAN_NAMES } from '@attalabs/vinaya-log-sdk/catalogue'
 
 /** How often the terminal asks for lines after the newest it holds. */
 export const TERMINAL_POLL_MS = 2_000
