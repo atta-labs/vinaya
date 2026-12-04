@@ -459,9 +459,9 @@ describe('the live terminal page', () => {
       const route = await TaskTerminalPage({ params: Promise.resolve({ owner: 'acme', repo: 'widgets', task: '7' }) })
       await act(async () => root.render(route))
       expect(linesOf(container)).toHaveLength(205)
-      expect(container.textContent).toContain(
-        'Same words as vinaya task status --follow shows in a checkout of acme/widgets.'
-      )
+      expect(container.querySelector('h2')?.textContent).toBe('Terminal')
+      expect(container.querySelectorAll('h1')).toHaveLength(1)
+      expect(container.textContent).not.toContain('Same words as')
       expect(container.textContent).not.toContain('all on the task page')
       await act(async () => root.render(createElement(TaskTerminal, { repository, task: 7, placement: 'drawer' })))
       const rows = linesOf(container)

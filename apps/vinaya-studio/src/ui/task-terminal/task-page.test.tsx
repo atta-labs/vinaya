@@ -1,0 +1,241 @@
+import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
+import { JSDOM } from 'jsdom'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import type { RoundView, TaskView, TerminalLineView } from '@/lib/mission-control-protocol'
+import { TaskPageView } from './task-page'
+import type { TerminalFetch } from './task-terminal'
+
+const REPOSITORY = 'acme/own-repo'
+const START = Date.parse('2026-11-01T10:00:00Z')
+const MIN = 60_000
+const NOW = START + 12 * MIN
+const TRACKER = 'https://tracker.example/tasks/17'
+const PULL_REQUEST = 'https://forge.example/changes/91'
+const firstRound: RoundView = {
+  n: 1,
+  startedAt: START,
+  endedAt: START + 4 * MIN,
+  wallMs: 4 * MIN,
+  outcome: 'changes_requested',
+  checksGreen: true,
+  agents: {},
+  seats: [
+    { seat: 'developer', state: 'done', startedAt: START, endedAt: START + MIN },
+    { seat: 'code-reviewer', state: 'changes_requested', startedAt: START + MIN, endedAt: START + 4 * MIN }
+  ],
+  confidence: null,
+  reviewers: [
+    {
+      role: 'code-reviewer',
+      outcome: 'changes_requested',
+      blocking: 1,
+      shared: false,
+      findings: { blocking: 1, nonBlocking: 1, unclassified: 0, severities: { high: 1, low: 1 } }
+    }
+  ],
+  findings: null,
+  tokens: { developer: { input: 1000, output: 200, unknownTurns: 0 } }
+}
+const secondRound: RoundView = {
+  ...firstRound,
+  n: 2,
+  startedAt: START + 5 * MIN,
+  endedAt: null,
+  wallMs: null,
+  outcome: null,
+  seats: [
+    { seat: 'developer', state: 'done', startedAt: START + 5 * MIN, endedAt: START + 8 * MIN },
+    { seat: 'security', state: 'no_word' }
+  ],
+  confidence: 91,
+  reviewers: [{ role: 'security', outcome: 'not_reviewed', blocking: null, shared: true }],
+  tokens: {
+    developer: { input: 100, output: 50, unknownTurns: 0 },
+    security: { input: null, output: null, unknownTurns: 1 }
+  }
+}
+
+const waitingTask: TaskView = {
+  task: 17,
+  title: 'Show task details',
+  trackerUrl: TRACKER,
+  state: 'needs_you',
+  amber: false,
+  reason: 'A ruling is due',
+  decision: null,
+  command: 'vinaya task resume',
+  pr: 91,
+  prUrl: PULL_REQUEST,
+  prState: 'in_review',
+  prStateSince: null,
+  nowLine: 'Waiting',
+  lastSign: NOW,
+  whoActs: 'principal',
+  model: 'codex',
+  machine: 'studio-dev',
+  reviewerRoles: ['code-reviewer', 'security'],
+  startedAt: START,
+  roundLimit: 3,
+  waitedMs: 3 * MIN,
+  attentionSince: NOW - 2 * MIN,
+  story: [],
+  rounds: [firstRound, secondRound],
+  tokens: {}
+}
+
+function line(n: number, seat: string, round: number): TerminalLineView {
+  return { n, at: START, mark: 'working', seat, round, words: `Step ${n}`, detail: null }
+}
+
+const lines = [line(1, 'Developer', 1), line(2, 'Code review', 1), line(3, 'Developer', 2), line(4, 'Developer', 2)]
+const read: TerminalFetch = async (after) => ({ lines: after === 0 ? lines : [], next: 4, more: false, leftOut: 0 })
+const jumped: (string | null)[] = []
+const saved = new Map<string, PropertyDescriptor | undefined>()
+let dom: JSDOM
+let root: Root
+
+beforeAll(() => {
+  dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true })
+  const { window } = dom
+  const globals = {
+    window,
+    document: window.document,
+    navigator: window.navigator,
+    HTMLElement: window.HTMLElement,
+    Element: window.Element,
+    Event: window.Event,
+    Node: window.Node,
+    MutationObserver: window.MutationObserver,
+    getComputedStyle: window.getComputedStyle.bind(window),
+    requestAnimationFrame: window.requestAnimationFrame.bind(window),
+    cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
+    IS_REACT_ACT_ENVIRONMENT: true
+  }
+  for (const [name, value] of Object.entries(globals)) {
+    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+  window.Element.prototype.scrollIntoView = function () {
+    jumped.push(this.getAttribute('data-terminal-line'))
+  }
+})
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+  jumped.length = 0
+})
+
+afterAll(() => {
+  for (const [name, descriptor] of saved) {
+    if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+    else Reflect.deleteProperty(globalThis, name)
+  }
+  dom.window.close()
+})
+
+async function render(task: TaskView = waitingTask) {
+  const container = document.getElementById('root') as HTMLElement
+  root = createRoot(container)
+  await act(async () =>
+    root.render(<TaskPageView repository={REPOSITORY} taskNumber={task.task} task={task} now={NOW} read={read} />)
+  )
+  return container
+}
+
+test('shows the breadcrumb, recorded links, task state, facts and waiting instructions', async () => {
+  const root = await render()
+  const breadcrumb = root.querySelector('nav')
+  expect(breadcrumb?.textContent).toBe('Mission Control/acme/own-repo/17')
+  expect(breadcrumb?.querySelector('a')?.getAttribute('href')).toBe('/')
+  expect(root.querySelector('h1')?.textContent).toBe('Show task details')
+  expect(root.querySelector('h1 + *')?.textContent).toBe('Needs you')
+  const facts = root.querySelector('[aria-label="Task facts"]')
+  expect([...(facts?.querySelectorAll('a') ?? [])].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+    ['task 17', TRACKER],
+    ['pull request 91', PULL_REQUEST]
+  ])
+  expect([...(facts?.children ?? [])].map((el) => el.textContent)).toEqual([
+    REPOSITORY,
+    'task 17',
+    'pull request 91',
+    'codex',
+    'studio-dev',
+    'started 10:00:00 UTC',
+    'running 12m 0s',
+    'round 2 of 3'
+  ])
+  expect(root.textContent).toContain('WAITING ON YOU · 2m 0s · SINCE 10:10:00 UTC')
+  expect(root.textContent).toContain('A ruling is due')
+  expect(root.textContent).toContain('vinaya task resume')
+  expect(root.textContent).toContain(
+    `Vinaya Brain only reads. Run it from a checkout of ${REPOSITORY}; this page moves on when the loop picks it up.`
+  )
+})
+
+test('shows turns, the recorded verdict and separate finding counts, and the task details panels', async () => {
+  const root = await render()
+  const rounds = root.querySelector('[aria-label="Rounds"]')
+  expect(rounds?.querySelector('[aria-label="Code review: changes requested"]')).not.toBeNull()
+  expect(rounds?.textContent).toContain('started 10:00:00 UTC · 4m 0s')
+  expect(rounds?.textContent).toContain('10:05:00 UTC → 10:08:00 UTC · 3m 0s · confidence 91%')
+  expect(rounds?.textContent).toContain('Changes requestedBlocking: 1Findings: 1 high · 1 low')
+  expect(rounds?.textContent).toContain('Not reviewed')
+  expect(rounds?.textContent).not.toContain('Blocking: 0')
+  expect(rounds?.textContent).toContain('Round 3not started · only if sent back')
+  const details = root.querySelector('[role="complementary"]')
+  expect(details?.textContent).toContain('Developer4m 0sCode review3m 0sSecurityunknownWaiting on you5m 0s')
+  expect(details?.textContent).toContain(
+    'TokensRound 1Developer1,200Code reviewunknownRound 2Developer150Securityunknown'
+  )
+  expect(details?.textContent).toContain('Total1,350 + unknown')
+  expect(details?.textContent).toContain('Stated confidenceRound 1not asked in round oneRound 291%')
+  expect(details?.textContent).toContain('FactsRepositoryacme/own-repoMachinestudio-devModelcodexRound limit3')
+  expect(details?.textContent).toContain('Mergednot yet, per the Log')
+})
+
+test('uses plain numbers and unknown values when the older view omits facts', async () => {
+  const root = await render({
+    ...waitingTask,
+    state: 'merged',
+    trackerUrl: 'javascript:void(0)',
+    prUrl: undefined,
+    prState: 'merged',
+    prStateSince: NOW,
+    startedAt: undefined,
+    roundLimit: undefined,
+    rounds: [],
+    waitedMs: undefined
+  })
+  const facts = root.querySelector('[aria-label="Task facts"]')
+  expect(facts?.querySelectorAll('a')).toHaveLength(0)
+  expect([...(facts?.children ?? [])].map((el) => el.textContent)).toContain('91')
+  expect(facts?.textContent).toContain('started unknownrunning unknownround unknown of unknown')
+  expect(root.textContent).not.toContain('WAITING ON YOU')
+  expect(root.textContent).toContain('Totalunknown')
+  expect(root.textContent).toContain('Merged10:12:00 UTC')
+})
+
+test('choosing a seat jumps to its first visible line and leaves filtered turns alone', async () => {
+  const root = await render()
+  expect(root.querySelectorAll('[data-terminal-line]')).toHaveLength(4)
+  const choose = async (label: string) => {
+    const button = root.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+    if (!button) throw new Error(`Missing control: ${label}`)
+    await act(async () => button.click())
+  }
+  await choose('Show Developer in round 2 in the terminal')
+  expect(jumped).toEqual(['3'])
+  await choose('Show Code review in round 1 in the terminal')
+  expect(jumped).toEqual(['3', '2'])
+  const developer = [...root.querySelectorAll<HTMLButtonElement>('[aria-label="Seats"] button')].find(
+    (button) => button.textContent === 'Developer'
+  )
+  if (!developer) throw new Error('Missing Developer terminal filter')
+  await act(async () => developer.click())
+  await choose('Show Code review in round 1 in the terminal')
+  await choose('Show Security in round 2 in the terminal')
+  expect(jumped).toEqual(['3', '2'])
+  await choose('Show Developer in round 2 in the terminal')
+  expect(jumped).toEqual(['3', '2', '3'])
+})
