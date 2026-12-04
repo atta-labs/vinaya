@@ -82,7 +82,6 @@ import {
   checkRationaleSurfaceCoverage,
   checkSurfaceExcludesBoundDoc,
   checkSurfaceGlobsResolve,
-  checkSurfaceOverlap,
   checkTestPlanDeveloperRunnable,
   frozenSectionsChanged,
   isTaskIssueBodyShaped,
@@ -90,8 +89,7 @@ import {
   objectivesEditCommentRefusal,
   parseIssueSurface,
   type ProjectPath,
-  type TaskFileFacts,
-  type TaskSurfaceFacts
+  type TaskFileFacts
 } from '../issue-validation'
 import { checkKnownIssueSections } from '../issue-sections'
 import { checkTestPlanProof } from '../test-plan-proof'
@@ -1897,8 +1895,6 @@ const ISSUE_CONTENT_RECOVERY = {
     'Either move the named `out:` glob so it no longer covers the bound document, or narrow the `in:` glob so it no longer reaches the doc-owners binding — the Issue cannot declare both at once. Then re-run `{cmd}`.',
   rationaleSurfaceCoverage:
     'Widen the named `## Surface` `in:` directory glob to cover the Boundary path (nearest entry named above) — `## Surface` lists directories, never a file path, so widen the glob rather than adding the file path itself — or correct the path if it was mistyped, then re-run `{cmd}`.',
-  surfaceOverlap:
-    'Narrow the named `## Surface` `in:` glob so it no longer overlaps the other task, or declare a `Conflicts-with` entry naming one task in the other (either direction is enough), then re-run `{cmd}`.',
   objectivesRespectBoundary:
     "Drop or rewrite the named Objective/Part/Test plan line so it no longer names a path the Boundary's `Out:` clause or the Surface's `out:` list excludes — this task cannot both exclude and require that path. Then re-run `{cmd}`.",
   noForeignTaskOwnership:
@@ -1975,14 +1971,6 @@ export type IssueContentInput = {
   readFile: (path: string) => string | null
   generatedArtifacts?: import('../generated-artifacts').GeneratedArtifactSources[]
   docOwnersContent: string | null
-  /**
-   * O5's sibling task set, already resolved by the caller from the live
-   * forge, scoped to the subject's own Milestone — `null` when no Milestone
-   * could be determined (dormant: nothing to compare against, same
-   * seam-is-dormant-when-absent convention `docOwnersContent`/
-   * `sharedPackages` already use here).
-   */
-  milestoneSiblings: TaskSurfaceFacts[] | null
   /** How this subject is referred to in a sibling's `Conflicts-with` — its Issue number, or `''` for a not-yet-created Issue (a sibling cannot yet name a number that does not exist). */
   subjectRef: string
   /** The subject's tranche and its task number within it (from its title) — what lets a sibling's `Conflicts-with` name it by task number. Absent when the subject has none or its title carries none. */
@@ -1994,7 +1982,7 @@ export type IssueContentInput = {
    * The open task Issues and/or open pull requests this Issue's pinned files
    * are compared against, already resolved by the caller — `null` when they
    * could not be resolved at all, the same seam-is-dormant-when-absent
-   * convention `milestoneSiblings`/`docOwnersContent` already use here.
+   * convention `docOwnersContent` already uses here.
    */
   collisionPeers: CollisionPeers | null
   /** This Issue's own pinned files (`pinnedFilesOf`), resolved by the caller from the body about to be written. */
@@ -2027,15 +2015,7 @@ export type IssueContentInput = {
  * renderer can never disagree about whether a glob resolves.
  */
 export function validateIssueContent(input: IssueContentInput): CheckError[] {
-  const surfaceResult = parseIssueSurface(input.body)
-  const subjectSurfaceIn = surfaceResult.ok ? surfaceResult.value.in : []
   const subjectDeps = parseRationaleDeps(input.body)
-  const subject: TaskSurfaceFacts = {
-    ref: input.subjectRef,
-    surfaceIn: subjectSurfaceIn,
-    conflictsWith: subjectDeps.conflictsWith,
-    dependsOn: subjectDeps.dependsOn
-  }
 
   const findings: Array<[string[], keyof typeof ISSUE_CONTENT_RECOVERY]> = [
     [
@@ -2069,10 +2049,6 @@ export function validateIssueContent(input: IssueContentInput): CheckError[] {
     [
       checkRationaleSurfaceCoverage(input.body, input.issueNumber, input.briefSectionsSinceIssue).errors,
       'rationaleSurfaceCoverage'
-    ],
-    [
-      input.milestoneSiblings !== null ? checkSurfaceOverlap(subject, input.milestoneSiblings).errors : [],
-      'surfaceOverlap'
     ],
     [checkObjectivesRespectBoundary(input.body).errors, 'objectivesRespectBoundary'],
     [checkNoForeignTaskOwnership(input.body).errors, 'noForeignTaskOwnership'],
@@ -2449,7 +2425,7 @@ export function parseIssueNumberFromRef(ref: string): number | null {
  * `checkBlastRadiusScope`; `sharedPackages`/`projectPaths` are resolved from
  * the adopter repo on disk, not threaded through from argv.
  */
-/** How `validateTaskIssue` resolves O5's target Milestone — an edit reads the Issue's own current Milestone from the forge; a create has none yet, so `resolveMilestoneTitleForCreate` reads an explicit `--milestone` flag or, absent one, the same label-driven auto-attach target `resolveMilestoneAttachArgs` itself resolves at write time. */
+/** How `validateTaskIssue` resolves the Issue's target Milestone, which the bare task-number edge check reads — an edit reads the Issue's own current Milestone from the forge; a create has none yet, so `resolveMilestoneTitleForCreate` reads an explicit `--milestone` flag or, absent one, the same label-driven auto-attach target `resolveMilestoneAttachArgs` itself resolves at write time. */
 export type MilestoneSource =
   | { kind: 'edit'; issueRef: string; ghArgs?: string[] }
   | { kind: 'create'; ghArgs: string[] }
@@ -2526,11 +2502,11 @@ function resolveLabelMilestoneFromForge(labels: string[]): string | null {
 }
 
 /**
- * O5's Milestone source for `task_issue_create`: an explicit `--milestone`/`-m`
+ * The Milestone source for `task_issue_create`: an explicit `--milestone`/`-m`
  * flag wins outright; absent that, mirrors `resolveMilestoneAttachArgs`'s own
  * label-driven auto-attach lookup so the common create workflow (a tranche
  * label, no explicit flag) still resolves a real target instead of leaving
- * O5 dormant.
+ * the Milestone unknown.
  *
  * Reading only the explicit flag is not enough: a normal
  * `task_issue_create --label vinaya/tranche:<slug>` — the label-driven
@@ -2547,112 +2523,6 @@ function resolveMilestoneTitleForCreate(ghArgs: string[], labels: string[]): str
   const slug = findTrancheSlug(labels)
   if (!slug) return null
   return resolveLabelMilestoneFromForge(labels)
-}
-
-/**
- * O5's sibling-task resolver: every OTHER open task Issue sharing
- * `milestoneTitle`, reduced to `TaskSurfaceFacts`. Server-side-scoped to that
- * one Milestone via `gh issue list --milestone`, not a repo-wide fetch — O5's
- * peer group spans every tranche sharing a Milestone, but never Issues
- * outside it, so the query itself (not just a client-side filter afterward)
- * only ever returns candidates that could actually matter.
- *
- * Querying `gh issue list` repo-wide with a flat `--limit 200` and
- * filtering by Milestone client-side would silently miss a genuinely
- * overlapping sibling past the 200th open Issue repo-wide. Scoping the query itself to the
- * Milestone shrinks the realistic result size by orders of magnitude for any
- * repo with more than one active Milestone; `--limit` is raised well past
- * any plausible single-Milestone open-Issue count as a second margin, and
- * `gh` itself pages through the API internally to satisfy a `--limit` this
- * large in one invocation — no separate cursor loop is needed here.
- *
- * Unlike the Milestone read above, a failure HERE is still a hard refusal —
- * by this point a real Milestone is known, so degrading silently to "no
- * siblings found" would let a real collision through rather than merely skip
- * a cosmetic lookup, the same fail-closed posture `fetchForgeLabels` already
- * takes for the rationale gate's own applicability fetch — but O1 (this
- * task): the refusal is now a RETURNED finding, not a direct `refuse()`
- * call. This function used to call `refuse()` itself on a fetch/parse
- * failure, which — called from inside `collectTaskIssueErrors`, AFTER that
- * function had already pushed the schema group's own findings into its
- * union — discarded every finding already collected: a `gh` hiccup
- * coinciding with a real title-grammar or content defect reported only the
- * fetch error, hiding the real defect until a later run, exactly the
- * stop-at-first-group cost this task exists to remove. The caller folds a
- * returned error into the SAME union every other group contributes to; the
- * write still refuses (a `forge-fetch` finding is never dropped), it just no
- * longer erases what came before it.
- */
-export type FetchSiblingsResult = { ok: true; siblings: TaskSurfaceFacts[] } | { ok: false; error: CheckError }
-
-export function fetchOpenTaskSurfaceSiblings(
-  milestoneTitle: string,
-  excludeIssueNumber: number | null,
-  retryCommand: string
-): FetchSiblingsResult {
-  let out: string
-  try {
-    out = execFileSync(
-      'gh',
-      [
-        'issue',
-        'list',
-        '--state',
-        'open',
-        '--milestone',
-        milestoneTitle,
-        '--json',
-        'number,body,labels,milestone',
-        '--limit',
-        '2000'
-      ],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
-    )
-  } catch (err) {
-    return {
-      ok: false,
-      error: makeCheckError(
-        'forge-fetch',
-        `Could not list open Issues (\`gh issue list\`) to check \`## Surface\` overlap against Milestone "${milestoneTitle}": ${(err as Error).message}`,
-        `Check \`gh auth status\` and network, then re-run \`${retryCommand}\`. The write is refused rather than passed through unvalidated.`
-      )
-    }
-  }
-  let issues: Array<{
-    number: number
-    body: string
-    labels: Array<{ name: string }>
-    milestone: { title: string } | null
-  }>
-  try {
-    issues = JSON.parse(out)
-  } catch {
-    return {
-      ok: false,
-      error: makeCheckError(
-        'forge-fetch',
-        'Could not parse `gh issue list --json number,body,labels,milestone` output.',
-        `Re-run \`${retryCommand}\`; the write is refused rather than passed through unvalidated.`
-      )
-    }
-  }
-  return {
-    ok: true,
-    siblings: issues
-      .filter((i) => i.number !== excludeIssueNumber)
-      .filter((i) => i.milestone?.title === milestoneTitle)
-      .filter((i) => isTaskIssueLabelSet(i.labels.map((l) => l.name)))
-      .map((i) => {
-        const surface = parseIssueSurface(i.body)
-        const deps = parseRationaleDeps(i.body)
-        return {
-          ref: String(i.number),
-          surfaceIn: surface.ok ? surface.value.in : [],
-          conflictsWith: deps.conflictsWith,
-          dependsOn: deps.dependsOn
-        }
-      })
-  }
 }
 
 /**
@@ -2709,12 +2579,10 @@ export function pinnedFilesOf(body: string, allTrackedFiles: string[]): string[]
 
 /**
  * Every open task Issue in the repository and/or every open pull request,
- * reduced to `TaskFileFacts`. Repo-wide for Issues, deliberately unlike
- * `fetchOpenTaskSurfaceSiblings` above: that gate compares DIRECTORY globs
- * and its peer group is defined as one Milestone, while a file-level
- * collision is a collision whatever Milestone the other task sits in — two
- * tranches editing the same four files collide exactly as hard as two tasks
- * in one.
+ * reduced to `TaskFileFacts`. Repo-wide for Issues, never scoped to one
+ * Milestone: a file-level collision is a collision whatever Milestone the
+ * other task sits in — two tranches editing the same four files collide
+ * exactly as hard as two tasks in one.
  *
  * In `pull-requests` scope no Issue row becomes a peer at all: at dispatch
  * the other open task Issues are plans, not edits, and serializing against a
@@ -2732,9 +2600,8 @@ export function pinnedFilesOf(body: string, allTrackedFiles: string[]): string[]
  * self-exclusion and the pull-request-to-Issue mapping are all testable
  * without a forge; `fetchCollisionPeers` below adds nothing but the two `gh`
  * calls, and a fetch or parse failure there is a RETURNED finding, never a
- * `refuse()` from inside it — the same fold-into-the-union posture
- * `fetchOpenTaskSurfaceSiblings` was given, and for the same reason: a `gh`
- * hiccup must not erase the findings the caller has already collected.
+ * `refuse()` from inside it, because a `gh` hiccup must not erase the
+ * findings the caller has already collected.
  */
 /**
  * The task Issue number a task branch names, or null if the branch is not a
@@ -3174,18 +3041,6 @@ export type TaskIssueValidationDeps = {
   /** The open Milestone the labels' tranche resolves to; defaults to the forge lookup. */
   resolveLabelMilestone?: (labels: string[]) => string | null
   /**
-   * The open task Issues the `## Surface` overlap gate compares against.
-   * Omitted, they are read from the forge for the body's Milestone, and the
-   * gate is dormant when no Milestone is known — exactly as a body checked
-   * alone. Given, it is called whatever the Milestone, so a caller holding its
-   * own sibling set (a plan not yet published) supplies it.
-   */
-  fetchSiblings?: (
-    milestoneTitle: string | null,
-    excludeIssueNumber: number | null,
-    retryCommand: string
-  ) => FetchSiblingsResult
-  /**
    * The tranche labels the Issues of a Milestone, named by its title, already
    * carry; defaults to the forge read the dispatch check uses. The gate reads
    * it once per run, and only when the body carries a bare task-number edge.
@@ -3329,30 +3184,15 @@ export async function collectTaskIssueErrors(
           ? liveMilestone.title
           : null
         : resolveMilestoneTitleForCreate(milestoneSource.ghArgs, labels)
-  // O1 — a fetch failure here folds into the SAME union every other group
-  // contributes to, rather than refusing immediately and discarding the
-  // schema group's findings already pushed above.
-  let milestoneSiblings: TaskSurfaceFacts[] | null = null
-  if (milestoneTitle !== null || deps.fetchSiblings !== undefined) {
-    const siblingsResult = deps.fetchSiblings
-      ? deps.fetchSiblings(milestoneTitle, issueNumber, retryCommand)
-      : fetchOpenTaskSurfaceSiblings(milestoneTitle as string, issueNumber, retryCommand)
-    if (siblingsResult.ok) {
-      milestoneSiblings = siblingsResult.siblings
-    } else {
-      errors.push(siblingsResult.error)
-    }
-  }
-
   errors.push(...(await bareEdgeFindings(body, labels, milestoneTitle, deps.readMilestoneTranches)))
 
   // The pinned-file collision gate's own inputs. A body that pins no
   // resolvable file cannot collide with anything, so the two forge listings
   // are never made for it — that keeps the gate free on a non-task Issue and
   // on any checkout where the pinned tokens resolve to nothing. When they do
-  // resolve, a fetch failure folds into the same union, exactly like the
-  // Milestone sibling fetch above; `null` peers leave the gate dormant rather
-  // than silently passing every overlap.
+  // resolve, a fetch failure folds into the same union every other group
+  // contributes to; `null` peers leave the gate dormant rather than silently
+  // passing every overlap.
   const allTrackedFiles = listTrackedFiles()
   const subjectFiles = pinnedFilesOf(body, allTrackedFiles)
   // The subject's own task number comes from its title: the one it is written
@@ -3409,7 +3249,6 @@ export async function collectTaskIssueErrors(
       readFile: readCheckoutFile,
       generatedArtifacts: readGeneratedArtifactSources(repoRoot()),
       docOwnersContent: readDocOwnersContent(),
-      milestoneSiblings,
       subjectRef: issueNumber !== null ? String(issueNumber) : '',
       ...(subjectTranche !== undefined && subjectTaskId !== undefined ? { subjectTranche, subjectTaskId } : {}),
       subjectTitleUnreadable,
@@ -3555,7 +3394,7 @@ export async function validateTaskIssue(
   issueNumber: number | null,
   // Optional — every call site in `apps/cli/src/commands/issue.ts` now
   // passes it. Left optional rather than required so
-  // an omission degrades to O5 dormant (`milestoneTitle` stays `null`)
+  // an omission leaves the Milestone unknown (`milestoneTitle` stays `null`)
   // exactly like a Milestone this process could not determine — never a
   // crash, never a silently-wrong Milestone guess.
   milestoneSource?: MilestoneSource

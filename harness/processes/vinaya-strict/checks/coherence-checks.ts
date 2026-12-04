@@ -6,8 +6,8 @@
  * topology are injected by the caller (`bin/verify-coherence.ts`, the I/O shim).
  */
 
-import { parseRationaleDeps } from '../tools/task-contract/forge/parse-rationale-deps'
 import { trancheLabel, label } from '../tools/task-contract/forge/labels'
+import type { OpenIssueRow } from '../tools/task-contract/forge/forge-write'
 import { resolveDuplicateTasks } from '../tools/task-contract/forge/list-tasks'
 import { anchoredRegion, stripCode } from '@harness/kernel/gates/checks/anchored-region'
 import { PROVENANCE_HEADING, REGION_PREFIXES } from '../tools/legacy-markers'
@@ -16,11 +16,10 @@ import {
   checkIssueRationale,
   checkPartsCiteDefinedObjectives,
   checkProjectsRegistered,
+  checkFileCollisions,
   checkSurfaceExcludesBoundDoc,
-  checkSurfaceOverlap,
   isTaskIssueLabelSet,
-  parseIssueSurface,
-  type TaskSurfaceFacts
+  type TaskFileFacts
 } from '../tools/task-contract/issue-validation'
 import { parseTaskBranchIdentity } from '../tools/task-contract/task-branch-identity'
 import { isPrincipal } from '../tools/task-contract/waiver-label'
@@ -91,7 +90,7 @@ export type CoherenceFailureCode =
   | 'dispatched-on-unmet-deps'
   | 'missing-rationale-field'
   | 'surface-excludes-bound-doc'
-  | 'surface-overlap'
+  | 'file-collision'
   | 'archive-recommended'
   | 'premature-archive'
   | 'milestone-drift'
@@ -649,68 +648,66 @@ export function checkR2(issuesBySlug: Map<string, ForgeIssue[]>, docOwnersConten
 }
 
 /**
- * R3: The same `checkSurfaceOverlap` predicate run
- * pairwise over every open task Issue sharing a Milestone — the coherence
- * half of O5's own obligation ("the same predicate runs in the coherence
- * check over open task Issues"). The write-time gate
- * (`apps/cli/src/lib/forge-write.ts`) only ever compares the ONE Issue being
- * created/edited against its siblings at that moment; this is the sweep that
- * re-checks the whole open set afterward — a sibling's Surface widened
- * later, or an Issue edited outside the validated path, still surfaces here.
- *
- * Takes the RAW `GhIssue` list (not the derived `ForgeIssue`/`Tranche`
- * shapes R1/R2 consume) because only the raw shape carries the GitHub-native
- * `milestone` field — see this module's own header note on why the raw
- * per-slug Issue lists are threaded through the sweep for exactly this
- * reason. An Issue with no Milestone, or whose `## Surface` doesn't parse,
- * is excluded from every group: O5 only binds tasks that share a real
- * Milestone, and a Surface this function cannot read is `checkIssueBriefSections`'s
- * finding to report, not this one's.
- *
- * Fail class: `surface-overlap`
+ * Turns open task Issues into the peers the pinned-file collision rule
+ * compares — the caller passes the Issue write gate's own builder, so each
+ * Issue's files come from the same pinned-file reader the gate uses.
  */
-export function checkR3(issuesBySlug: Map<string, GhIssue[]>): CheckResult {
-  type Entry = { slug: string; issue: GhIssue; facts: TaskSurfaceFacts }
-  const byMilestone = new Map<string, Entry[]>()
+export type CollisionPeersOf = (issues: OpenIssueRow[]) => TaskFileFacts[]
 
+/**
+ * R3: the pinned-file collision rule, swept over every open task Issue this
+ * run already fetched. It is the same rule the Issue write gate and the
+ * whole-draft check apply — the number of pinned files two tasks share
+ * against the collision threshold — so all three give the same answer for the
+ * same pair. The write gate compares the ONE Issue being created or edited at
+ * that moment; this sweep re-checks the whole open set afterward, so an Issue
+ * edited outside the validated path still surfaces here.
+ *
+ * Every open task Issue is compared with every other, whatever Milestone
+ * either sits in. A pair sharing fewer files than `threshold` runs in
+ * parallel and is never a failure; at or above it, the pair fails unless one
+ * names the other in `Conflicts-with`. Overlapping `## Surface` folders alone
+ * never make a pair fail.
+ *
+ * Pure: `peersOf` (the write gate's peer builder, given the checkout's
+ * tracked files) and `threshold` (the resolved `planning.collisionThreshold`)
+ * are injected by the I/O shim.
+ *
+ * Fail class: `file-collision`
+ */
+export function checkR3(
+  issuesBySlug: Map<string, GhIssue[]>,
+  peersOf: CollisionPeersOf,
+  threshold: number
+): CheckResult {
+  const open = new Map<number, { slug: string; issue: GhIssue }>()
   for (const [slug, issues] of issuesBySlug) {
     for (const issue of issues) {
-      if (issue.state !== 'OPEN') continue
-      const milestoneTitle = issue.milestone?.title
-      if (!milestoneTitle) continue
-      const labels = issue.labels.map((l) => l.name)
-      if (!isTaskIssueLabelSet(labels)) continue
-      const body = issue.body ?? ''
-      const surface = parseIssueSurface(body)
-      if (!surface.ok) continue
-
-      const deps = parseRationaleDeps(body)
-      const facts: TaskSurfaceFacts = {
-        ref: String(issue.number),
-        surfaceIn: surface.value.in,
-        conflictsWith: deps.conflictsWith,
-        dependsOn: deps.dependsOn
-      }
-      const group = byMilestone.get(milestoneTitle) ?? []
-      group.push({ slug, issue, facts })
-      byMilestone.set(milestoneTitle, group)
+      if (issue.state !== 'OPEN' || open.has(issue.number)) continue
+      open.set(issue.number, { slug, issue })
     }
   }
+  const peers = peersOf(
+    [...open.values()].map(({ issue }) => ({
+      number: issue.number,
+      body: issue.body ?? '',
+      labels: issue.labels,
+      title: issue.title
+    }))
+  )
 
   const failures: CheckFailure[] = []
-  for (const group of byMilestone.values()) {
-    if (group.length < 2) continue
-    for (const entry of group) {
-      const siblings = group.filter((g) => g.facts.ref !== entry.facts.ref).map((g) => g.facts)
-      const errors = checkSurfaceOverlap(entry.facts, siblings).errors
-      if (errors.length === 0) continue
-      failures.push({
-        code: 'surface-overlap',
-        issue: entry.issue.number,
-        tranche: entry.slug,
-        reason: `Issue #${entry.issue.number} fails the cross-task surface-overlap gate: ${errors.join(' | ')}`
-      })
-    }
+  for (const subject of peers) {
+    const entry = open.get(Number(subject.ref))
+    if (entry === undefined) continue
+    const { refusals } = checkFileCollisions(subject, peers, threshold)
+    if (refusals.length === 0) continue
+    failures.push({
+      code: 'file-collision',
+      issue: entry.issue.number,
+      tranche: entry.slug,
+      reason: `Issue #${entry.issue.number} fails the pinned-file collision rule: ${refusals.join(' | ')}`
+    })
   }
   return { check: 'R3', status: failures.length > 0 ? 'fail' : 'pass', failures }
 }

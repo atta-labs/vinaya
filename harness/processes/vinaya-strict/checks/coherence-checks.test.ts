@@ -27,6 +27,8 @@ import {
   type TaskEntry
 } from './coherence-checks'
 import type { ForgeFacts, Task } from '../tools/task-contract/types'
+import { buildCollisionPeers } from '../tools/task-contract/forge/forge-write'
+import { checkFileCollisions, DEFAULT_COLLISION_THRESHOLD } from '../tools/task-contract/issue-validation'
 
 // ---------- fixture helpers ---------------------------------------------------
 
@@ -870,10 +872,32 @@ describe('R2: surface-excludes-bound-doc', () => {
   })
 })
 
-// ---------- R3: cross-task-surface-overlap --------------------------------
+// ---------- R3: pinned-file collision ------------------------------------------
 
-function surfaceBody(inGlob: string, extra = ''): string {
-  return `## Surface\n\nin: ${inGlob}\nout: —\n\n${extra}`
+const TRACKED = ['apps/cli/src/lib/a.ts', 'apps/cli/src/lib/b.ts', 'apps/cli/src/lib/c.ts', 'apps/cli/src/lib/sub/d.ts']
+const [FA, FB, FC, FD] = TRACKED as [string, string, string, string]
+
+/** The write gate's own peer builder over the fixture's tracked files — what the sweep is given in production. */
+const peersOf = (issues: Parameters<typeof buildCollisionPeers>[2]) =>
+  buildCollisionPeers('issues-and-pull-requests', null, issues, [], TRACKED, null)
+
+function collisionBody(
+  surfaceIn: string,
+  pins: string[],
+  edges: { conflicts?: string; depends?: string } = {}
+): string {
+  return [
+    '## Surface',
+    '',
+    `in: ${surfaceIn}`,
+    'out: —',
+    '',
+    "## Task Issue — Planner's rationale",
+    '',
+    `**Boundary** — Pinned files: ${pins.map((p) => `\`${p}\``).join(', ')}. Out: nothing.`,
+    '',
+    `**Dependency rationale** — \`Depends-on: ${edges.depends ?? '—'}\`; \`Conflicts-with: ${edges.conflicts ?? '—'}\`.`
+  ].join('\n')
 }
 
 function makeGhIssue(opts: {
@@ -894,98 +918,105 @@ function makeGhIssue(opts: {
   }
 }
 
-describe('R3: cross-task-surface-overlap', () => {
-  it('fail — two open task Issues in the same Milestone with overlapping `in:` and no Conflicts-with', () => {
-    const a = makeGhIssue({ number: 301, body: surfaceBody('apps/cli/src/lib') })
-    const b = makeGhIssue({ number: 302, body: surfaceBody('apps/cli/src/lib'), labels: ['vinaya/tranche:iter-2'] })
-    const issuesBySlug = new Map([
-      ['iter-1', [a]],
-      ['iter-2', [b]]
-    ])
-    const r = checkR3(issuesBySlug)
-    expect(r.status).toBe('fail')
-    expect(r.failures.map((f) => f.issue).sort()).toEqual([301, 302])
-    expect(r.failures[0]!.reason).toMatch(/surface-overlap/)
+const pair = (a: GhIssue, b: GhIssue) =>
+  new Map([
+    ['iter-1', [a]],
+    ['iter-2', [b]]
+  ])
+
+describe('R3: pinned-file collision', () => {
+  it('pass — a folder and its subfolder in one Milestone sharing two pinned files run in parallel: no surface overlap, no failure', () => {
+    const a = makeGhIssue({ number: 301, body: collisionBody('apps/cli/src/lib', [FA, FB, FC]) })
+    const b = makeGhIssue({
+      number: 302,
+      body: collisionBody('apps/cli/src/lib/sub', [FA, FB, FD]),
+      labels: ['vinaya/tranche:iter-2']
+    })
+    const r = checkR3(pair(a, b), peersOf, DEFAULT_COLLISION_THRESHOLD)
+    passesWithNoFailures(r)
+    expect(JSON.stringify(r)).not.toMatch(/surface-overlap/)
   })
 
-  it('pass — the same overlap, but the pair name each other in Conflicts-with', () => {
-    const a = makeGhIssue({
-      number: 303,
-      body: surfaceBody('apps/cli/src/lib', '**Dependency rationale** — `Conflicts-with: 304`')
-    })
+  it('pass — the same folder sharing no pinned file', () => {
+    const a = makeGhIssue({ number: 303, body: collisionBody('apps/cli/src/lib', [FA]) })
     const b = makeGhIssue({
       number: 304,
-      body: surfaceBody('apps/cli/src/lib', '**Dependency rationale** — `Conflicts-with: 303`'),
+      body: collisionBody('apps/cli/src/lib', [FB]),
       labels: ['vinaya/tranche:iter-2']
     })
-    const issuesBySlug = new Map([
-      ['iter-1', [a]],
-      ['iter-2', [b]]
-    ])
-    passesWithNoFailures(checkR3(issuesBySlug))
+    passesWithNoFailures(checkR3(pair(a, b), peersOf, DEFAULT_COLLISION_THRESHOLD))
   })
 
-  it('pass — overlapping Surfaces in DIFFERENT Milestones never compare', () => {
-    const a = makeGhIssue({ number: 305, body: surfaceBody('apps/cli/src/lib'), milestone: 'M1' })
+  it('fail — three shared pinned files and no Conflicts-with: both Issues are reported as a collision', () => {
+    const a = makeGhIssue({ number: 305, body: collisionBody('apps/cli/src/lib', [FA, FB, FC]) })
     const b = makeGhIssue({
       number: 306,
-      body: surfaceBody('apps/cli/src/lib'),
-      labels: ['vinaya/tranche:iter-2'],
-      milestone: 'M2'
-    })
-    const issuesBySlug = new Map([
-      ['iter-1', [a]],
-      ['iter-2', [b]]
-    ])
-    passesWithNoFailures(checkR3(issuesBySlug))
-  })
-
-  it('pass — an Issue with no Milestone attached never joins a group', () => {
-    const a = makeGhIssue({ number: 307, body: surfaceBody('apps/cli/src/lib'), milestone: null })
-    const b = makeGhIssue({ number: 308, body: surfaceBody('apps/cli/src/lib'), labels: ['vinaya/tranche:iter-2'] })
-    const issuesBySlug = new Map([
-      ['iter-1', [a]],
-      ['iter-2', [b]]
-    ])
-    passesWithNoFailures(checkR3(issuesBySlug))
-  })
-
-  it('pass — a CLOSED Issue never joins a group', () => {
-    const a = makeGhIssue({ number: 309, body: surfaceBody('apps/cli/src/lib'), state: 'CLOSED' })
-    const b = makeGhIssue({ number: 310, body: surfaceBody('apps/cli/src/lib'), labels: ['vinaya/tranche:iter-2'] })
-    const issuesBySlug = new Map([
-      ['iter-1', [a]],
-      ['iter-2', [b]]
-    ])
-    passesWithNoFailures(checkR3(issuesBySlug))
-  })
-
-  it('pass — a non-task Issue (no vinaya/tranche: label) never joins a group', () => {
-    const a = makeGhIssue({ number: 311, body: surfaceBody('apps/cli/src/lib'), labels: ['bug'] })
-    const b = makeGhIssue({ number: 312, body: surfaceBody('apps/cli/src/lib'), labels: ['vinaya/tranche:iter-2'] })
-    const issuesBySlug = new Map([
-      ['iter-1', [a]],
-      ['iter-2', [b]]
-    ])
-    passesWithNoFailures(checkR3(issuesBySlug))
-  })
-
-  // issue-657, O2 — a Depends-on edge serializes overlapping siblings, same as Conflicts-with.
-  it('pass — the same overlap, but one task depends on the other', () => {
-    const a = makeGhIssue({
-      number: 313,
-      body: surfaceBody('apps/cli/src/lib', '**Dependency rationale** — `Depends-on: 314`')
-    })
-    const b = makeGhIssue({
-      number: 314,
-      body: surfaceBody('apps/cli/src/lib'),
+      body: collisionBody('apps/cli/src/lib', [FA, FB, FC]),
       labels: ['vinaya/tranche:iter-2']
     })
-    const issuesBySlug = new Map([
-      ['iter-1', [a]],
-      ['iter-2', [b]]
-    ])
-    passesWithNoFailures(checkR3(issuesBySlug))
+    const r = checkR3(pair(a, b), peersOf, DEFAULT_COLLISION_THRESHOLD)
+    expect(r.status).toBe('fail')
+    expect(r.failures.map((f) => f.issue).sort()).toEqual([305, 306])
+    expect(r.failures.every((f) => f.code === 'file-collision')).toBe(true)
+    expect(r.failures[0]!.reason).toMatch(/file collision/)
+  })
+
+  it('fail — the collision is found across Milestones, as the write gate finds it', () => {
+    const a = makeGhIssue({ number: 307, body: collisionBody('apps/cli/src/lib', [FA, FB, FC]), milestone: 'M1' })
+    const b = makeGhIssue({
+      number: 308,
+      body: collisionBody('apps/cli', [FA, FB, FC]),
+      labels: ['vinaya/tranche:iter-2'],
+      milestone: null
+    })
+    expect(checkR3(pair(a, b), peersOf, DEFAULT_COLLISION_THRESHOLD).status).toBe('fail')
+  })
+
+  it('pass — three shared pinned files, but one names the other in Conflicts-with (either direction)', () => {
+    const a = makeGhIssue({ number: 309, body: collisionBody('apps/cli/src/lib', [FA, FB, FC], { conflicts: '310' }) })
+    const b = makeGhIssue({
+      number: 310,
+      body: collisionBody('apps/cli/src/lib', [FA, FB, FC]),
+      labels: ['vinaya/tranche:iter-2']
+    })
+    passesWithNoFailures(checkR3(pair(a, b), peersOf, DEFAULT_COLLISION_THRESHOLD))
+  })
+
+  it('pass — a CLOSED Issue is never compared', () => {
+    const a = makeGhIssue({ number: 311, body: collisionBody('apps/cli/src/lib', [FA, FB, FC]), state: 'CLOSED' })
+    const b = makeGhIssue({
+      number: 312,
+      body: collisionBody('apps/cli/src/lib', [FA, FB, FC]),
+      labels: ['vinaya/tranche:iter-2']
+    })
+    passesWithNoFailures(checkR3(pair(a, b), peersOf, DEFAULT_COLLISION_THRESHOLD))
+  })
+
+  it('agrees with the write gate on the same pair: the sweep fails exactly when the rule refuses', () => {
+    for (const [pinsA, pinsB] of [
+      [
+        [FA, FB],
+        [FA, FB, FD]
+      ],
+      [
+        [FA, FB, FC],
+        [FA, FB, FC]
+      ]
+    ] as const) {
+      const a = makeGhIssue({ number: 313, body: collisionBody('apps/cli/src/lib', [...pinsA]) })
+      const b = makeGhIssue({
+        number: 314,
+        body: collisionBody('apps/cli/src/lib', [...pinsB]),
+        labels: ['vinaya/tranche:iter-2']
+      })
+      const peers = peersOf(
+        [a, b].map((i) => ({ number: i.number, body: i.body ?? '', labels: i.labels, title: i.title }))
+      )
+      const subject = peers.find((p) => p.ref === '313')!
+      const gate = checkFileCollisions(subject, peers, DEFAULT_COLLISION_THRESHOLD)
+      const sweep = checkR3(pair(a, b), peersOf, DEFAULT_COLLISION_THRESHOLD)
+      expect(sweep.failures.some((f) => f.issue === 313)).toBe(gate.refusals.length > 0)
+    }
   })
 })
 

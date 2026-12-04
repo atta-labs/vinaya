@@ -61,7 +61,6 @@ import {
   checkRationaleSurfaceCoverage,
   checkSurfaceExcludesBoundDoc,
   checkSurfaceGlobsResolve,
-  checkSurfaceOverlap,
   checkSurfaceScope,
   beyondSurfacePaths,
   recordedBeyondSurfacePaths,
@@ -83,7 +82,6 @@ import {
   parseIssueTestPlan,
   type TaskFileFacts,
   type TaskIssueFacts,
-  type TaskSurfaceFacts,
   parseLiveTestPlanItems
 } from './issue-validation'
 
@@ -958,176 +956,6 @@ describe('checkConflictCompleteness (C, warn-only)', () => {
   })
 })
 
-describe('checkSurfaceOverlap (task-run-v1 11, O5)', () => {
-  const mk = (
-    ref: string,
-    surfaceIn: string[],
-    conflictsWith: string[] = [],
-    dependsOn: string[] = []
-  ): TaskSurfaceFacts => ({
-    ref,
-    surfaceIn,
-    conflictsWith,
-    dependsOn
-  })
-
-  it('refuses, naming both overlapping globs and the other task, when two tasks overlap with no Conflicts-with edge', () => {
-    const subject = mk('42', ['packages/core/src/**'])
-    const r = checkSurfaceOverlap(subject, [mk('43', ['packages/core/src/issue-validation.ts'])])
-    expect(r.status).toBe('fail')
-    expect(r.errors[0]).toMatch(/packages\/core\/src\/\*\*/)
-    expect(r.errors[0]).toMatch(/packages\/core\/src\/issue-validation\.ts/)
-    expect(r.errors[0]).toMatch(/43/)
-  })
-
-  it('passes when both tasks name each other in Conflicts-with', () => {
-    const subject = mk('42', ['packages/core/src/**'], ['43'])
-    const sibling = mk('43', ['packages/core/src/issue-validation.ts'], ['42'])
-    expect(checkSurfaceOverlap(subject, [sibling]).status).toBe('pass')
-  })
-
-  it('passes when only ONE side declares the edge — same one-sided-is-enough rule `checkConflictCompleteness` already applies', () => {
-    const subject = mk('42', ['packages/core/src/**'], ['43'])
-    const sibling = mk('43', ['packages/core/src/issue-validation.ts']) // does not name 42 back
-    expect(checkSurfaceOverlap(subject, [sibling]).status).toBe('pass')
-  })
-
-  it('passes when the Surface globs simply do not overlap', () => {
-    const subject = mk('42', ['apps/cli/src/lib/**'])
-    const sibling = mk('43', ['packages/core/src/**'])
-    expect(checkSurfaceOverlap(subject, [sibling]).status).toBe('pass')
-  })
-
-  it('never compares a task against itself, even if `siblings` includes it', () => {
-    const subject = mk('42', ['packages/core/src/**'])
-    expect(checkSurfaceOverlap(subject, [subject]).status).toBe('pass')
-  })
-
-  it('reports one finding per overlapping glob pair, not only the first', () => {
-    const subject = mk('42', ['packages/core/src/a/**', 'packages/core/src/b/**'])
-    const sibling = mk('43', ['packages/core/src/a/x.ts', 'packages/core/src/b/y.ts'])
-    const r = checkSurfaceOverlap(subject, [sibling])
-    expect(r.status).toBe('fail')
-    expect(r.errors.length).toBe(2)
-  })
-
-  it('a `#`-prefixed ref in Conflicts-with still counts as the same task', () => {
-    const subject = mk('42', ['packages/core/src/**'], ['#43'])
-    const sibling = mk('43', ['packages/core/src/issue-validation.ts'], ['#42'])
-    expect(checkSurfaceOverlap(subject, [sibling]).status).toBe('pass')
-  })
-
-  it('a slug-qualified ref (`<slug> #n`) in Conflicts-with names the bare Issue it qualifies', () => {
-    const subject = mk('42', ['packages/core/src/**'], ['task-log-v1 #550'])
-    const sibling = mk('550', ['packages/core/src/issue-validation.ts'])
-    expect(checkSurfaceOverlap(subject, [sibling]).status).toBe('pass')
-  })
-
-  it('the same slug-qualified pair with no edge declared is still refused', () => {
-    const subject = mk('42', ['packages/core/src/**'])
-    const sibling = mk('550', ['packages/core/src/issue-validation.ts'])
-    const r = checkSurfaceOverlap(subject, [sibling])
-    expect(r.status).toBe('fail')
-  })
-
-  // task 17, O4 — shared-by-construction exemptions.
-  it('passes an overlap under a shared `tests` directory — no Conflicts-with edge needed', () => {
-    const subject = mk('42', ['apps/cli/tests/**'])
-    const sibling = mk('43', ['apps/cli/tests/checks/**'])
-    expect(checkSurfaceOverlap(subject, [sibling]).status).toBe('pass')
-  })
-
-  it('passes an overlap under a shared `specs` directory', () => {
-    const subject = mk('42', ['packages/core/specs/**'])
-    const sibling = mk('43', ['packages/core/specs/foo.md'])
-    expect(checkSurfaceOverlap(subject, [sibling]).status).toBe('pass')
-  })
-
-  it('passes an overlap under `.changeset`, whose files are unique per task', () => {
-    const subject = mk('42', ['.changeset/**'])
-    const sibling = mk('43', ['.changeset/change-description.md'])
-    expect(checkSurfaceOverlap(subject, [sibling]).status).toBe('pass')
-  })
-
-  it('a directory merely containing ".changeset" is NOT exempt — segment equality, never a substring test', () => {
-    const subject = mk('42', ['docs/.changeset-notes/**'])
-    const sibling = mk('43', ['docs/.changeset-notes/change.md'])
-    const r = checkSurfaceOverlap(subject, [sibling])
-    expect(r.status).toBe('fail')
-  })
-
-  it('a nested exact `.changeset` segment is NOT exempt', () => {
-    const subject = mk('42', ['packages/example/.changeset/**'])
-    const sibling = mk('43', ['packages/example/.changeset/change.md'])
-    const r = checkSurfaceOverlap(subject, [sibling])
-    expect(r.status).toBe('fail')
-  })
-
-  it('a directory merely named "testsuite" is NOT exempt — segment equality, never a substring test', () => {
-    const subject = mk('42', ['apps/testsuite/**'])
-    const sibling = mk('43', ['apps/testsuite/foo.ts'])
-    const r = checkSurfaceOverlap(subject, [sibling])
-    expect(r.status).toBe('fail')
-  })
-
-  it('a glob outside shared-by-construction directories on the SAME task still overlaps a real one — the exemption is per-glob, not per-task', () => {
-    const subject = mk('42', ['.changeset/**', 'apps/cli/src/lib/**'])
-    const sibling = mk('43', ['.changeset/change.md', 'apps/cli/src/lib/thing.ts'])
-    const r = checkSurfaceOverlap(subject, [sibling])
-    expect(r.status).toBe('fail')
-    expect(r.errors.length).toBe(1)
-    expect(r.errors[0]).toMatch(/apps\/cli\/src\/lib/)
-  })
-
-  it('passes a glob every open task in the Milestone declares in common, outside tests/specs', () => {
-    const subject = mk('42', ['doctrine/roles/**'])
-    const sibling1 = mk('43', ['doctrine/roles/**'])
-    const sibling2 = mk('44', ['doctrine/roles/**'])
-    expect(checkSurfaceOverlap(subject, [sibling1, sibling2]).status).toBe('pass')
-  })
-
-  it('does NOT exempt a glob the subject shares with only SOME siblings, not the whole cohort', () => {
-    const subject = mk('42', ['doctrine/roles/**'])
-    const sibling1 = mk('43', ['doctrine/roles/**'])
-    const sibling2 = mk('44', ['unrelated/**']) // does not declare doctrine/roles at all
-    const r = checkSurfaceOverlap(subject, [sibling1, sibling2])
-    expect(r.status).toBe('fail')
-    expect(r.errors.length).toBe(1)
-    expect(r.errors[0]).toMatch(/43/)
-  })
-
-  // issue-657, O2 — a Depends-on edge serializes overlapping siblings, same as Conflicts-with.
-  it('passes an overlap when the subject depends on the sibling directly', () => {
-    const subject = mk('42', ['packages/core/src/**'], [], ['43'])
-    const sibling = mk('43', ['packages/core/src/issue-validation.ts'])
-    expect(checkSurfaceOverlap(subject, [sibling]).status).toBe('pass')
-  })
-
-  it('passes an overlap when the sibling depends on the subject (reversed direction)', () => {
-    const subject = mk('42', ['packages/core/src/**'])
-    const sibling = mk('43', ['packages/core/src/issue-validation.ts'], [], ['42'])
-    expect(checkSurfaceOverlap(subject, [sibling]).status).toBe('pass')
-  })
-
-  it('passes an overlap between two tasks joined only through a chain of Depends-on edges', () => {
-    const subject = mk('42', ['packages/core/src/**'], [], ['44'])
-    const middle = mk('44', [], [], ['43'])
-    const sibling = mk('43', ['packages/core/src/issue-validation.ts'])
-    const r = checkSurfaceOverlap(subject, [middle, sibling])
-    expect(r.status).toBe('pass')
-  })
-
-  it('still refuses an overlap between two tasks with no dependency relation, direct or chained', () => {
-    const subject = mk('42', ['packages/core/src/**'], [], ['45'])
-    const unrelated = mk('45', [])
-    const sibling = mk('43', ['packages/core/src/issue-validation.ts'])
-    const r = checkSurfaceOverlap(subject, [unrelated, sibling])
-    expect(r.status).toBe('fail')
-    expect(r.errors.length).toBe(1)
-    expect(r.errors[0]).toMatch(/43/)
-  })
-})
-
 describe('checkFileCollisions', () => {
   const A = 'packages/core/src/issue-validation.ts'
   const B = 'apps/cli/src/lib/forge-write.ts'
@@ -1171,6 +999,12 @@ describe('checkFileCollisions', () => {
       refusals: [],
       warnings: []
     })
+  })
+
+  it('accepts a declared edge between two tasks sharing one file, below the threshold, in either direction', () => {
+    const silent = { refusals: [], warnings: [] }
+    expect(checkFileCollisions(subject([A], ['860']), [peer('860', [A])], 3)).toEqual(silent)
+    expect(checkFileCollisions(subject([A]), [peer('860', [A], ['851'])], 3)).toEqual(silent)
   })
 
   it('is silent when only the OTHER task declares the edge — one-sided is enough, as elsewhere', () => {
