@@ -14,7 +14,7 @@ export default function HomePage() {
     <main>
       <SkyPage>
         <VinayaHeroEmblem portal timeline={SELF_PLAYING_TIMELINE} />
-        {/* EXPERIMENT: the hero is not pinned (the page does not scroll until its intro is up at the mark): it scrolls
+        {/* the hero is not pinned (the page does not scroll until its intro is up at the mark): it scrolls
             away natively, scene and words together, and the sections follow it */}
         <VinayaSections sky />
         <ProductPortals sky />

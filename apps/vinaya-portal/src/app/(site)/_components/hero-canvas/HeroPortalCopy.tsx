@@ -29,7 +29,7 @@ const INSTALL = 'npx @attalabs/vinaya quickstart'
    the bottom left and the name centred under the top bar, over the mark */
 const NAME_OVER_MARK = 'absolute inset-x-0 top-[clamp(4.5rem,11vh,7rem)] flex flex-col items-center px-4 text-center'
 const TITLE_OVER_MARK = 'absolute inset-x-0 top-[clamp(6rem,21vh,13rem)] flex justify-center px-4 text-center'
-/* EXPERIMENT: the way on, centred under the mark, level with the title at the bottom left */
+/* the way on, centred under the mark, level with the title at the bottom left */
 const SEE_MORE = 'pointer-events-none absolute inset-x-0 bottom-[clamp(2rem,8vh,5rem)] flex justify-center px-4'
 /* the first part of the page after the hero: the hero's own section, then the page's first section */
 const seeMore = () =>

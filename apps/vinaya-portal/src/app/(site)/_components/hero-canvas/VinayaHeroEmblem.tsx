@@ -98,7 +98,7 @@ function EmblemInner({
       const screen = Math.max(1, hero.clientHeight)
       const pinned = Math.max(0, track.clientHeight / screen - 1)
       const left = -track.getBoundingClientRect().top / screen
-      /* EXPERIMENT: not pinned, the scene scrolls away with the page and fades onto the sky over its first 0.8 screen */
+      /* not pinned, the scene scrolls away with the page and fades onto the sky over its first 0.8 screen */
       const gone =
         pinned > 0
           ? Math.min(1, Math.max(0, (left - pinned * 0.7) / (pinned * 0.3)))
@@ -115,7 +115,7 @@ function EmblemInner({
     }
   }, [skyUnder])
 
-  /* EXPERIMENT: the page does not scroll while the intro plays, from the first frame until the energy has carried the
+  /* the page does not scroll while the intro plays, from the first frame until the energy has carried the
      camera on its way up to the mark (the viewport's `data-hero-stage` leaving `hero`), so nothing of the page after it ever comes up over a
      scene still building. Only from the top of the page, never with reduced motion, and never for longer than
      INTRO_LOCK_MAX_MS, whatever the scene does. */

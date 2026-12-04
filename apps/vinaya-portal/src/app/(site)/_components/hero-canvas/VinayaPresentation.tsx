@@ -359,8 +359,6 @@ function PinnedSection({ section, index, stage }: { section: Section; index: num
           <div
             aria-hidden
             data-section-visual={section.id}
-            /* EXPERIMENT: the hero's scattering mark streams into the first section's window (hero-scene.js) */
-            data-stream-target={index === 0 ? '' : undefined}
             className='flex h-full min-h-0 min-w-0 flex-col justify-center'
           >
             <stage.Window step={step} />

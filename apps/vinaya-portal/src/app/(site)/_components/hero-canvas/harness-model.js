@@ -79,7 +79,7 @@ function probeColor(root, css) {
   }
   return { hex, raw }
 }
-/* EXPERIMENT: the hero's own surface colours, set from here (a stylesheet may not declare them). The harness, main
+/* the hero's own surface colours, set from here (a stylesheet may not declare them). The harness, main
    and the fabric were drawn against a theme whose card and secondary stand well off its background in dark; a softer
    theme brings them to within a hair of it and the harness goes black. Each keeps at least that standing-off
    lightness, its own hue kept: in light the theme's own colours are already lighter, so they pass through unchanged.

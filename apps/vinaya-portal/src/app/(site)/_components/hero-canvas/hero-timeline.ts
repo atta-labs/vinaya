@@ -31,9 +31,6 @@ export type HeroTimeline = {
      the mark's own light comes up, its pulse and its sparks. The mark is left standing alone, nothing tying it to the
      harness below */
   energyEnds: boolean
-  /* as the page scrolls away from the hero the mark dissolves, point by point, into the sky round it, and forms
-     again when the page comes back */
-  markScatters: boolean
   /* a sky is pinned behind the hero (SkyPage.tsx) and draws the same points from the hero's own camera: the hero
      paints no background of its own, and where its track is taller than the screen its scene fades out in place,
      onto that sky, so the page scrolls on with no line where the hero ends */
@@ -68,7 +65,6 @@ export const LANDING_TIMELINE: HeroTimeline = {
   holdSeconds: 0,
   loopRush: 1,
   energyEnds: false,
-  markScatters: false,
   skyUnder: false,
   endLift: 0.12,
   frameShiftRem: 3,
@@ -83,8 +79,7 @@ export const LANDING_TIMELINE: HeroTimeline = {
    seconds and in one move; Vinaya's name and the install command come with the mark, and one scroll leaves the hero
    for the page. */
 export const SELF_PLAYING_TIMELINE: HeroTimeline = {
-  /* taller than the screen: the scene stays pinned a while as the page scrolls on, the page's next part coming up over
-     it (the page lifts that part by the same amount), so the mark dissolves in place, behind what arrives */
+  /* one screen tall: the hero is not pinned, it scrolls away with the page once its intro is up at the mark */
   trackClass: 'relative h-[100dvh] w-full',
   lineClass: 'hidden',
   split: 0.85,
@@ -96,7 +91,6 @@ export const SELF_PLAYING_TIMELINE: HeroTimeline = {
   holdSeconds: 0.3,
   loopRush: 2.5,
   energyEnds: true,
-  markScatters: false,
   skyUnder: true,
   endLift: 0,
   frameShiftRem: -2,

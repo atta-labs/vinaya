@@ -58,7 +58,7 @@ function ringPoints(seed = 11) {
   return { theta, rad, depth, seeds, even, tight }
 }
 
-/* EXPERIMENT — the logo becomes a brain with a neuron at its heart. Once the title over it is up (TITLE_AT, when
+/* the logo becomes a brain with a neuron at its heart. Once the title over it is up (TITLE_AT, when
    "Vinaya / Development intelligence" flickers in), the power comes on: the V's points heap into two hemispheres of
    lit, round lobes (more points join them, there only with the power); the small hexagon becomes the neuron's wiring,
    the fissure down the middle and dendrites from the core along the groove between the lobes, pulses running out
@@ -74,8 +74,7 @@ const RING_VS = `
   attribute float aTheta; attribute float aRad; attribute float aZ; attribute float aSeed;
   attribute float aEven; attribute float aTight;
   uniform float uTime; uniform float uDpr; uniform float uForm; uniform float uPx; uniform float uMark;
-  uniform float uFrom; uniform float uSpin; uniform float uAccent; uniform float uScatter; uniform float uFollow;
-  uniform vec3 uStream; uniform float uStreamOn;
+  uniform float uFrom; uniform float uSpin; uniform float uAccent;
   uniform float uPulse; uniform float uPulseOn; uniform vec2 uSparks[${SPARKS}];
   uniform float uPower;
   varying float vA; varying float vLit;
@@ -109,29 +108,6 @@ const RING_VS = `
     vA = f * (0.25 + 0.55 * core) * (0.7 + 0.3 * sin(uTime * 2.0 + aSeed * 60.0));
     /* as the mark, quieter: as fine as the rest of the hero, not a white block */
     vA = mix(vA, f * (0.3 + 0.12 * sin(uTime * 1.5 + aSeed * 60.0)), uMark);
-    /* dissolving into the sky (uScatter): each point lets go at its own moment and drifts away from the mark, fast
-       then slower, dimming to the faint light of the points of the sky round it */
-    float go = smoothstep(aSeed * 0.55, aSeed * 0.55 + 0.45, uScatter);
-    vec3 away = normalize(vec3(p.xy, 0.0) + (vec3(fract(aSeed * 7.0), fract(aSeed * 13.0), fract(aSeed * 29.0)) - 0.5) * 2.4 + 0.0001);
-    vec3 drift = p + away * (1.0 - (1.0 - go) * (1.0 - go)) * (1.5 + 5.0 * fract(aSeed * 17.0));
-    /* and sinks as the page scrolls on (uFollow, in screens), each point at its own depth, so the cloud stays with
-       the reader a while instead of leaving with the hero */
-    drift.y -= go * uFollow * (0.7 + 1.6 * fract(aSeed * 23.0));
-    /* EXPERIMENT: a share of the points does not drift off but streams to what the page brings next (uStream, the
-       first section's window, found on screen each frame): out a little first, then curving down into it, where they
-       settle as a faint dust behind it */
-    float sel = uStreamOn * step(fract(aSeed * 31.0), 0.55);
-    float gs = smoothstep(aSeed * 0.4, aSeed * 0.4 + 0.4, uScatter);
-    float k = gs * gs * (3.0 - 2.0 * gs);
-    vec3 dest = uStream + vec3((fract(aSeed * 37.0) - 0.5) * 4.4, (fract(aSeed * 41.0) - 0.5) * 0.25, 0.0);
-    vec3 bend = p + away * 1.4;
-    vec3 flowTo = (1.0 - k) * (1.0 - k) * p + 2.0 * k * (1.0 - k) * bend + k * k * dest;
-    p = mix(drift, flowTo, sel);
-    float sky = 0.2 * (0.6 + 0.4 * sin(uTime * 1.5 + aSeed * 60.0));
-    vA = mix(mix(vA, sky, go), 0.55 * (1.0 - 0.6 * smoothstep(0.85, 1.0, k)), sel * gs);
-    /* the mark's colour goes as soon as it starts to dissolve: every point in the ink */
-    vLit *= 1.0 - smoothstep(0.0, 0.06, uScatter);
-    /* EXPERIMENT: as the logo, its red waits for the power */
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     gl_PointSize = uDpr * (1.3 + 0.8 * core) * (1.0 + vLit * 1.2) * clamp(uPx / -mv.z, 0.6, 3.0);
     gl_Position = projectionMatrix * mv;
@@ -156,7 +132,7 @@ const quad = (a, c, b, t) => (1 - t) * (1 - t) * a + 2 * (1 - t) * t * c + t * t
 const WING_POINTS = 5200
 const HEX_POINTS = 1300
 const CORE_POINTS = 1100
-/* EXPERIMENT — what the mark grows with the power: the V stays as it is, and on top of it a brain's cap builds itself
+/* what the mark grows with the power: the V stays as it is, and on top of it a brain's cap builds itself
    from points that leave the wings; the small hexagon becomes a neuron, its points running up as branches into the
    brain, and the core lights in the middle of it. The map (brain-ref.js) gives each cell how white (the cap) and how
    orange (the branches) it is. */
@@ -385,8 +361,7 @@ function markPoints(seed = 23) {
 
 const MARK_VS = `
   attribute float aPart; attribute float aSeed; attribute vec4 aPw;
-  uniform float uTime; uniform float uDpr; uniform float uMark; uniform float uPx; uniform float uScatter; uniform float uFollow; uniform float uPower;
-  uniform vec3 uStream; uniform float uStreamOn;
+  uniform float uTime; uniform float uDpr; uniform float uMark; uniform float uPx; uniform float uPower;
   varying float vA; varying float vPart; varying float vFlow;
   vec2 qb(vec2 a, vec2 c, vec2 b, float t) { return mix(mix(a, c, t), mix(c, b, t), t); }
   void main() {
@@ -404,7 +379,7 @@ const MARK_VS = `
     /* alive once made: it breathes, each point drifts on its own, and the energy it is fed by keeps arriving — pulses
        of light climbing the wings from the bottom corner, now and then, never quite alike */
     float breath = 1.0 + 0.012 * sin(uTime * 0.7);
-    /* EXPERIMENT — the power. Each point comes on at its own moment, so it spreads through the logo. */
+    /* the power. Each point comes on at its own moment, so it spreads through the logo. */
     float pw = smoothstep(aSeed * 0.4, aSeed * 0.4 + 0.6, uPower);
     /* each point goes to its place in the brain or the neuron (aPw: the place, a value, the kind) */
     float kind = aPw.w;
@@ -457,29 +432,6 @@ const MARK_VS = `
     if (nerveP) vA = mix(vA, f * ((node ? 0.6 : 0.3) + 0.55 * signal), pw);
     if (core) vA = mix(vA, f * aPw.z * (1.0 + 0.5 * beat), pw);
     if (extra) vA *= pw;
-    /* dissolving into the sky (uScatter): each point lets go at its own moment and drifts away from the mark, fast
-       then slower, dimming to the faint light of the points of the sky round it */
-    float go = smoothstep(aSeed * 0.55, aSeed * 0.55 + 0.45, uScatter);
-    vec3 away = normalize(vec3(p.xy, 0.0) + (vec3(fract(aSeed * 7.0), fract(aSeed * 13.0), fract(aSeed * 29.0)) - 0.5) * 2.4 + 0.0001);
-    vec3 drift = p + away * (1.0 - (1.0 - go) * (1.0 - go)) * (1.5 + 5.0 * fract(aSeed * 17.0));
-    /* and sinks as the page scrolls on (uFollow, in screens), each point at its own depth, so the cloud stays with
-       the reader a while instead of leaving with the hero */
-    drift.y -= go * uFollow * (0.7 + 1.6 * fract(aSeed * 23.0));
-    /* EXPERIMENT: a share of the points does not drift off but streams to what the page brings next (uStream, the
-       first section's window, found on screen each frame): out a little first, then curving down into it, where they
-       settle as a faint dust behind it */
-    float sel = uStreamOn * step(fract(aSeed * 31.0), 0.55);
-    float gs = smoothstep(aSeed * 0.4, aSeed * 0.4 + 0.4, uScatter);
-    float k = gs * gs * (3.0 - 2.0 * gs);
-    vec3 dest = uStream + vec3((fract(aSeed * 37.0) - 0.5) * 4.4, (fract(aSeed * 41.0) - 0.5) * 0.25, 0.0);
-    vec3 bend = p + away * 1.4;
-    vec3 flowTo = (1.0 - k) * (1.0 - k) * p + 2.0 * k * (1.0 - k) * bend + k * k * dest;
-    p = mix(drift, flowTo, sel);
-    float sky = 0.2 * (0.6 + 0.4 * sin(uTime * 1.5 + aSeed * 60.0));
-    vA = mix(mix(vA, sky, go), 0.55 * (1.0 - 0.6 * smoothstep(0.85, 1.0, k)), sel * gs);
-    /* and lose their colour: the core's points and the light climbing the wings go to the ink, like the rest */
-    vFlow *= 1.0 - smoothstep(0.0, 0.06, uScatter);
-    vPart *= 1.0 - smoothstep(0.0, 0.06, uScatter);
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     gl_PointSize = uDpr * (1.2 + aPart * 0.6 * (1.0 - pw) - (brain ? 0.15 * pw : 0.0) + vFlow * (nerveP ? 0.3 : 1.0) + (node ? 0.7 * pw : 0.0)) * clamp(uPx / -mv.z, 0.6, 3.0);
     gl_Position = projectionMatrix * mv;
@@ -914,10 +866,6 @@ export function buildIntelligence(
       uMark: { value: 0 },
       uPower: { value: 0 },
       uFrom: { value: fromTop ? 1 : -1 },
-      uScatter: { value: 0 },
-      uFollow: { value: 0 },
-      uStream: { value: new THREE.Vector3() },
-      uStreamOn: { value: 0 },
       uSpin: { value: spin },
       uAccent: { value: accent },
       uPx: { value: 6 },
@@ -951,10 +899,6 @@ export function buildIntelligence(
       uDpr: { value: 1 },
       uMark: { value: 0 },
       uPower: { value: 0 },
-      uScatter: { value: 0 },
-      uFollow: { value: 0 },
-      uStream: { value: new THREE.Vector3() },
-      uStreamOn: { value: 0 },
       uPx: { value: 6 },
       uInk: { value: pal.ink.clone() },
       uFire: { value: pal.fire.clone() },
@@ -969,11 +913,6 @@ export function buildIntelligence(
   markPts.frustumCulled = false
   markPts.name = 'intelligence-mark'
   let titledAt = null
-  const streamRay = new THREE.Raycaster()
-  const streamO = new THREE.Vector3()
-  const streamN = new THREE.Vector3()
-  const streamPlane = new THREE.Plane()
-  const streamHit = new THREE.Vector3()
   /* a child of the ring's points, so it sways with the outline */
   ringPts.add(markPts)
   /* after the fabric's sheet (field-3d.js), which paints the background colour and would veil the lower half */
@@ -1131,7 +1070,7 @@ export function buildIntelligence(
     /* t: seconds; grow: how far up the energy has reached (0..1); form: how far the ring has formed (0..1); px: the
        distance (world) at which a point is drawn at its base size; drain: how far the energy has been drawn up into
        the ring, its lower end rising (0 none, past 1 gone); lit: how strongly the ring's thinking shows, its pulse
-       and its sparks (0..1); scatter: how far the ring and the mark have dissolved into the sky, point by point (0..1); follow: how far the page has scrolled on, in screens, which the scattered points sink by */
+       and its sparks (0..1) */
     /* open drives the whole inside at once; a page that wants it to build instead passes its three parts: sheet (the
        door's liquid light across the mouth), depth (how far back from the mouth the tunnel has come, 0 to 1) and land
        (the land at its end), each 0 to 1 */
@@ -1146,20 +1085,14 @@ export function buildIntelligence(
       mark = 0,
       px,
       drain = 0,
-      lit = 1,
-      scatter = 0,
-      follow = 0,
-      stream = null,
-      cam = null
+      lit = 1
     }) {
       const t = t0 + shift
       const u = ringMat.uniforms
       u.uTime.value = t
       u.uForm.value = form
       u.uMark.value = mark
-      u.uScatter.value = scatter
-      u.uFollow.value = follow
-      if (mark >= TITLE_AT && scatter === 0) titledAt ??= t
+      if (mark >= TITLE_AT) titledAt ??= t
       else if (mark < TITLE_AT) titledAt = null
       const power =
         titledAt === null || powerOff() ? 0 : ease(Math.min(1, Math.max(0, (t - titledAt - POWER_AFTER) / POWER_IN)))
@@ -1168,26 +1101,6 @@ export function buildIntelligence(
       mu.uPower.value = power
       mu.uTime.value = t
       mu.uMark.value = mark
-      mu.uScatter.value = scatter
-      mu.uFollow.value = follow
-      /* the stream's end: the point on screen (stream, in normalised device coordinates) carried onto the ring's
-         plane, in the ring's own units */
-      let on = 0
-      if (stream && cam && scatter > 0) {
-        ringPts.updateWorldMatrix(true, false)
-        streamRay.setFromCamera(stream, cam)
-        const o = streamO.setFromMatrixPosition(ringPts.matrixWorld)
-        const n = streamN.set(0, 0, 1).transformDirection(ringPts.matrixWorld)
-        streamPlane.setFromNormalAndCoplanarPoint(n, o)
-        if (streamRay.ray.intersectPlane(streamPlane, streamHit)) {
-          ringPts.worldToLocal(streamHit)
-          u.uStream.value.copy(streamHit)
-          mu.uStream.value.copy(streamHit)
-          on = 1
-        }
-      }
-      u.uStreamOn.value = on
-      mu.uStreamOn.value = on
       mu.uPx.value = px
       markPts.visible = mark > 0
       u.uPx.value = px

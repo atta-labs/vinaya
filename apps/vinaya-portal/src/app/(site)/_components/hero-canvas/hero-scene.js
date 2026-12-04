@@ -99,7 +99,7 @@ const BRAIN_PER_MAIN = 1 / 0.26
 const BRAIN_LIFT = 0.15
 const FEED_DUR = 0.5
 const RELEASE_MS = 500 // the ease from the gated start into the live scroll position, once the intro ends
-/* the portal test's fabric: the same sheet a little weaker (EXPERIMENT: 0.7, up from half), so the cosmos reads through it */
+/* the portal test's fabric: the same sheet a little weaker, so the cosmos reads through it */
 const PORTAL_FABRIC = 0.7
 /* the portal test's loop: its packets run at this share of their speed */
 const PORTAL_LOOP_PACE = 0.85
@@ -174,7 +174,6 @@ const TIMELINE = {
   holdSeconds: 0,
   loopRush: 1,
   energyEnds: false,
-  markScatters: false,
   skyUnder: false,
   endLift: END_LIFT,
   logoLift: LOGO_LIFT
@@ -320,7 +319,6 @@ function startHeroScene(
     holdSeconds,
     loopRush,
     energyEnds,
-    markScatters,
     skyUnder,
     endLift,
     logoLift
@@ -354,7 +352,6 @@ function startHeroScene(
   const scene = new THREE.Scene()
   scene.background = new THREE.Color(bg)
   const camera = new THREE.PerspectiveCamera(36, 1, 0.05, 400)
-  const streamAt = new THREE.Vector2()
 
   let disposed = false
   let raf = 0
@@ -1057,10 +1054,6 @@ function startHeroScene(
           mark: 0,
           drain: 0,
           lit: 1,
-          scatter: 0,
-          follow: 0,
-          stream: null,
-          rise: 0,
           face: new THREE.Vector3(0, 0, 1)
         }
         return {
@@ -1084,26 +1077,15 @@ function startHeroScene(
             if (mindDrive.grow > 0 || mindDrive.form > 0) {
               const m = placeMind()
               mind.ring.position.copy(m.B)
-              /* EXPERIMENT: as the page leaves the hero the mark scrolls away with it, whole, at the page's own pace
-                 (`rise`, in screens: one screen is the height the camera sees at the mark's distance) */
-              const riseBy =
-                mindDrive.rise > 0
-                  ? mindDrive.rise *
-                    2 *
-                    camera.position.distanceTo(m.B) *
-                    Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
-                  : 0
-              mind.ring.position.y += riseBy
               mind.ring.scale.setScalar(m.ring)
               /* the ring faces where the dive comes from, round the upright, swaying a little */
               /* the ring faces the way through it; only its own points sway a little, never the tunnel */
               mind.ring.rotation.y = Math.atan2(mindDrive.face.x, mindDrive.face.z)
               mind.sway(0.05 * Math.sin(t * 0.2))
               mind.energy.position.copy(m.top)
-              mind.energy.position.y += riseBy
               mind.energy.scale.set(m.R * 0.5, m.B.y - m.ring - m.top.y, m.R * 0.5)
             }
-            mind.update({ t, ...mindDrive, px: mindPlace.ring * RING_FAR, cam: camera })
+            mind.update({ t, ...mindDrive, px: mindPlace.ring * RING_FAR })
           },
           setPixelRatio(dpr) {
             for (const x of parts) x.setPixelRatio?.(dpr)
@@ -1304,27 +1286,6 @@ function startHeroScene(
           const titled = !asked && mark >= TITLE_AT ? 'on' : 'off'
           if (hero.dataset.heroTitle !== titled) hero.dataset.heroTitle = titled
           if (LOGO && cosmos) cosmos.mindDrive.mark = mark
-          /* as the page leaves the hero the mark dissolves into the sky, point by point, and forms again on the way back */
-          if (cosmos && markScatters) {
-            const box = track.getBoundingClientRect()
-            /* in screens: the hero's track may be taller than the screen, the scene staying pinned while the page moves on */
-            const left = clamp01(-box.top / Math.max(1, hero.clientHeight))
-            cosmos.mindDrive.scatter = reduced ? 0 : smoothstep(0.03, 0.7, left)
-            cosmos.mindDrive.follow = reduced ? 0 : left
-            /* EXPERIMENT: where the scattering points stream to, the first section's window as it comes up the page
-               (`data-stream-target`): its top edge, where the points land, held at the screen's bottom edge while it is
-               still below */
-            const target = cosmos.mindDrive.scatter > 0 ? document.querySelector('[data-stream-target]') : null
-            if (target) {
-              /* the window itself, inside its column */
-              const r = (target.firstElementChild ?? target).getBoundingClientRect()
-              const c = canvas.getBoundingClientRect()
-              const x = (r.left + r.width / 2 - c.left) / Math.max(1, c.width)
-              const y = Math.min(1.02, (r.top + 6 - c.top) / Math.max(1, c.height))
-              streamAt.set(x * 2 - 1, 1 - y * 2)
-              cosmos.mindDrive.stream = streamAt
-            } else cosmos.mindDrive.stream = null
-          }
           if (cosmos && energyEnds) {
             after = reduced
               ? DRAIN_S + LIT_S
@@ -1475,8 +1436,8 @@ function startHeroScene(
             if (portalDive) portalDive.frame(q, w, h, viewY, reduced ? 0 : dt)
           }
         }
-        /* EXPERIMENT: once the camera is up at the mark, the loop and the harness below it are not drawn at all, so not
-           a pixel of them shows at the frame's bottom edge; they come back as soon as the camera goes down again */
+        /* once the camera is up at the mark, the loop and the harness below it are not drawn at all, so not a pixel of
+           them shows at the frame's bottom edge; they come back as soon as the camera goes down again */
         if (skyUnder) {
           const below = rise < 0.999
           harness.group.visible = below
