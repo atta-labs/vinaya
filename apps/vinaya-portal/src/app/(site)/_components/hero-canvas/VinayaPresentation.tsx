@@ -309,7 +309,8 @@ function PinnedSection({ section, index, stage }: { section: Section; index: num
     <section ref={ref} id={section.id} className={cn('relative w-full', pinned && PINNED_HEIGHT[steps])}>
       <div
         data-play={seen ? '' : undefined}
-        className='relative isolate min-h-dvh lg:sticky lg:top-0 lg:flex lg:h-dvh lg:items-center'
+        // on a narrow screen a section is as tall as its words and its window, the window right under the words
+        className='relative isolate lg:sticky lg:top-0 lg:flex lg:h-dvh lg:min-h-dvh lg:items-center'
       >
         <LandingAura index={index} />
         <div className='mx-auto grid h-full w-full max-w-[88rem] items-center gap-12 px-[clamp(1rem,3vw,3rem)] py-24 lg:grid-cols-[minmax(0,10fr)_minmax(0,13fr)] lg:gap-12 lg:py-10'>

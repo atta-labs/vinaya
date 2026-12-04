@@ -30,11 +30,14 @@ const INSTALL = 'npx @attalabs/vinaya quickstart'
 const NAME_OVER_MARK = 'absolute inset-x-0 top-[clamp(4.5rem,11vh,7rem)] flex flex-col items-center px-4 text-center'
 const TITLE_OVER_MARK = 'absolute inset-x-0 top-[clamp(6rem,21vh,13rem)] flex justify-center px-4 text-center'
 /* the way on, centred under the mark, level with the title at the bottom left */
-const SEE_MORE = 'pointer-events-none absolute inset-x-0 bottom-[clamp(2rem,8vh,5rem)] flex justify-center px-4'
+const SEE_MORE =
+  'pointer-events-none absolute inset-x-0 bottom-[clamp(2rem,8vh,5rem)] flex justify-center px-4 max-md:hidden'
 /* the first part of the page after the hero: the hero's own section, then the page's first section */
 const seeMore = () =>
   document.getElementById('hero')?.nextElementSibling?.querySelector('section')?.scrollIntoView({ behavior: 'smooth' })
-const NAME_BOTTOM_LEFT = 'absolute bottom-[clamp(2rem,8vh,5rem)] left-[clamp(1rem,5vw,5rem)]'
+/* on a phone the words sit centred at the bottom, and the way on is left out: the command takes its place */
+const NAME_BOTTOM_LEFT =
+  'absolute bottom-[clamp(2rem,8vh,5rem)] left-[clamp(1rem,5vw,5rem)] max-md:inset-x-0 max-md:flex max-md:flex-col max-md:items-center max-md:px-4 max-md:text-center'
 
 /* the name's letters: each starts within LETTER_SPREAD of the wave and takes LETTER_IN to come in, flickering at
    LETTER_FLICKER while it does (seconds, per second) */
@@ -269,7 +272,7 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
             <div
               ref={shrinkRef}
               data-on='off'
-              className='origin-bottom-left transition-transform duration-1000 ease-in-out data-[on=on]:scale-[0.55]'
+              className='origin-bottom-left transition-transform duration-1000 ease-in-out data-[on=on]:scale-[0.55] max-md:origin-bottom'
             >
               <Heading
                 caps
@@ -283,20 +286,28 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
               >
                 {opening.map((line, li) => (
                   <span key={line} className={li === 0 ? 'block' : 'block text-muted-foreground'}>
-                    {Array.from(line).map((ch) => {
-                      const i = k++
-                      return (
-                        <span
-                          key={i}
-                          ref={(el) => {
-                            letterRefs.current[i] = el
-                          }}
-                          className='inline-block whitespace-pre opacity-0'
-                        >
-                          {ch}
-                        </span>
-                      )
-                    })}
+                    {/* each word kept whole, so a narrow screen breaks the line between words, never inside one */}
+                    {line.split(/( )/).map((word, wi) => (
+                      <span
+                        key={`${wi}-${word}`}
+                        className={word === ' ' ? undefined : 'inline-block whitespace-nowrap'}
+                      >
+                        {Array.from(word).map((ch) => {
+                          const i = k++
+                          return (
+                            <span
+                              key={i}
+                              ref={(el) => {
+                                letterRefs.current[i] = el
+                              }}
+                              className='inline-block whitespace-pre opacity-0'
+                            >
+                              {ch}
+                            </span>
+                          )
+                        })}
+                      </span>
+                    ))}
                   </span>
                 ))}
               </Heading>
