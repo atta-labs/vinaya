@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import { JSDOM } from 'jsdom'
+import { SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { RoundView, TaskView, TerminalLineView } from '@/lib/mission-control-protocol'
@@ -99,9 +100,10 @@ const lines = [
   line(5, 'Code review', 1, START + MIN),
   line(6, 'Developer', 2, START + 4 * MIN),
   line(7, 'Developer', 2, START + 5 * MIN),
-  line(8, 'Developer', 2, START + 6 * MIN)
+  line(8, 'Developer', 2, START + 6 * MIN),
+  { ...line(9, 'Code review', 1, NOW), mark: 'failed' as const }
 ]
-const read: TerminalFetch = async (after) => ({ lines: after === 0 ? lines : [], next: 8, more: false, leftOut: 0 })
+const read: TerminalFetch = async (after) => ({ lines: after === 0 ? lines : [], next: 9, more: false, leftOut: 0 })
 const jumped: (string | null)[] = []
 const saved = new Map<string, PropertyDescriptor | undefined>()
 let dom: JSDOM
@@ -146,11 +148,15 @@ afterAll(() => {
   dom.window.close()
 })
 
-async function render(task: TaskView = waitingTask) {
+async function render(task: TaskView = waitingTask, searchParams?: URLSearchParams) {
   const container = document.getElementById('root') as HTMLElement
   root = createRoot(container)
   await act(async () =>
-    root.render(<TaskPageView repository={REPOSITORY} taskNumber={task.task} task={task} now={NOW} read={read} />)
+    root.render(
+      <SearchParamsContext.Provider value={searchParams ?? null}>
+        <TaskPageView repository={REPOSITORY} taskNumber={task.task} task={task} now={NOW} read={read} />
+      </SearchParamsContext.Provider>
+    )
   )
   return container
 }
@@ -183,6 +189,11 @@ test('shows the breadcrumb, recorded links, task state, facts and waiting instru
   expect(root.textContent).toContain(
     `Vinaya Brain only reads. Run it from a checkout of ${REPOSITORY}; this page moves on when the loop picks it up.`
   )
+})
+
+test('preserves the header repository choice in the Mission Control breadcrumb', async () => {
+  const root = await render(waitingTask, new URLSearchParams({ repository: 'acme/other-repo', ignored: 'value' }))
+  expect(root.querySelector('nav a')?.getAttribute('href')).toBe('/?repository=acme%2Fother-repo')
 })
 
 test('shows the recorded tracker link in a browser without URL.parse', async () => {
@@ -229,6 +240,16 @@ test('includes usage and unknown turns with no recorded round in the total', asy
   expect(root.querySelector('[role="complementary"]')?.textContent).toContain('TokensTotal13 + unknown')
 })
 
+test('marks the total incomplete when a completed seat has no recorded usage', async () => {
+  const root = await render({
+    ...waitingTask,
+    rounds: [firstRound],
+    tokens: { developer: { input: 1000, output: 200, unknownTurns: 0 } }
+  })
+  const details = root.querySelector('[role="complementary"]')
+  expect(details?.textContent).toContain('Code reviewunknownTotal1,200 + unknown')
+})
+
 test('uses plain numbers and unknown values when the older view omits facts', async () => {
   const root = await render({
     ...waitingTask,
@@ -254,7 +275,7 @@ test('uses plain numbers and unknown values when the older view omits facts', as
 
 test('choosing a seat jumps to its first visible line and skips older runs, earlier turns and filtered lines', async () => {
   const root = await render()
-  expect(root.querySelectorAll('[data-terminal-line]')).toHaveLength(8)
+  expect(root.querySelectorAll('[data-terminal-line]')).toHaveLength(9)
   const choose = async (label: string) => {
     const button = root.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
     if (!button) throw new Error(`Missing control: ${label}`)
@@ -276,5 +297,16 @@ test('choosing a seat jumps to its first visible line and skips older runs, earl
   await choose('Show Code review in round 1 in the terminal (changes requested)')
   expect(jumped).toEqual(['7', '4', '5'])
   await choose('Show Developer in round 2 in the terminal (done)')
+  expect(jumped).toEqual(['7', '4', '5', '7'])
+  await act(async () => developer.click())
+  const failures = [...root.querySelectorAll<HTMLButtonElement>('button')].find(
+    (button) => button.textContent === 'Failures only (1)'
+  )
+  if (!failures) throw new Error('Missing Failures only terminal filter')
+  await act(async () => failures.click())
+  expect(
+    [...root.querySelectorAll('[data-terminal-line]')].map((line) => line.getAttribute('data-terminal-line'))
+  ).toEqual(['9'])
+  await choose('Show Code review in round 1 in the terminal (changes requested)')
   expect(jumped).toEqual(['7', '4', '5', '7'])
 })

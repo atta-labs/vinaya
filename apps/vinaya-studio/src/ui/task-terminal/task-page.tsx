@@ -20,6 +20,7 @@ import {
   NextLink,
   Text
 } from '@vinaya/ui'
+import { useSearchParams } from 'next/navigation'
 import { useState, type ReactNode } from 'react'
 import {
   isPullRequestUrl,
@@ -29,6 +30,7 @@ import {
   type TaskView,
   type TokensView
 } from '@/lib/mission-control-protocol'
+import { hrefWithRepository, REPOSITORY_PARAM } from '@/ui/header/screens'
 import { useSharedMissionControl } from '@/ui/mission-control/connection-provider'
 import { seatMark } from '@/ui/mission-control/live-list'
 import { PERSON_NEEDED_STATES, updateTimeText } from '@/ui/mission-control/task-drawer'
@@ -201,7 +203,12 @@ function RoundCard({
               aria-label={`Show ${title} in round ${round.n} in the terminal (${ACTIVITY_GLYPH_STATE_LABELS[state]})`}
               onClick={() => {
                 if (state !== 'not_started') {
-                  onChoose({ seat: title, round: round.n, startedAt: startedAt ?? runStartedAt ?? null })
+                  onChoose({
+                    seat: title,
+                    round: round.n,
+                    startedAt: startedAt ?? runStartedAt ?? null,
+                    endedAt: endedAt ?? null
+                  })
                 }
               }}
             >
@@ -311,8 +318,14 @@ function tokenText({ known, partial }: TokenCount): string {
   return tokenNumber.format(known) + (partial ? ' + unknown' : '')
 }
 
-function taskTokenCount(tokens: TokensView): TokenCount {
-  const total: TokenCount = { known: null, partial: false }
+function taskTokenCount(tokens: TokensView, rounds: RoundView[]): TokenCount {
+  const missingCompletedSeat = rounds.some(({ seats }) =>
+    seats.some(
+      ({ seat, state, endedAt }) =>
+        (endedAt != null || state === 'done' || state === 'changes_requested') && !Object.hasOwn(tokens, seat)
+    )
+  )
+  const total: TokenCount = { known: null, partial: missingCompletedSeat }
   for (const usage of Object.values(tokens)) {
     const count = tokenCount(usage)
     total.partial ||= count.partial
@@ -344,7 +357,7 @@ function Tokens({ rounds, tokens }: { rounds: RoundView[]; tokens: TokensView })
           )}
         </Flex>
       ))}
-      <DetailRows rows={[['Total', tokenText(taskTokenCount(tokens))]]} />
+      <DetailRows rows={[['Total', tokenText(taskTokenCount(tokens, rounds))]]} />
     </Panel>
   )
 }
@@ -402,6 +415,7 @@ export function TaskPageView({
   read
 }: TaskAddress & { task: TaskView | undefined; now: number; read?: TerminalFetch }) {
   const [scrollToTurn, setScrollToTurn] = useState<TerminalTurn>()
+  const chosenRepository = useSearchParams()?.get(REPOSITORY_PARAM) ?? null
   const state = task && STATES[task.state]
   return (
     <Flex direction='column' gap={6}>
@@ -409,7 +423,7 @@ export function TaskPageView({
         <BreadcrumbList>
           <BreadcrumbItem>
             <BreadcrumbLink asChild>
-              <NextLink href='/'>Mission Control</NextLink>
+              <NextLink href={hrefWithRepository('/', chosenRepository)}>Mission Control</NextLink>
             </BreadcrumbLink>
           </BreadcrumbItem>
           <BreadcrumbSeparator>/</BreadcrumbSeparator>
