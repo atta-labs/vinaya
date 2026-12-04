@@ -781,7 +781,7 @@ export function LoopPanels({ planHref, loopHref }: { planHref: string; loopHref:
     return <LoopCard href={href} {...LOOPS[kind]} />
   }
   return (
-    <div className='grid grid-cols-2 gap-2'>
+    <div className='grid gap-2 sm:grid-cols-2'>
       {card('plan', planHref)}
       {card('dev', loopHref)}
     </div>

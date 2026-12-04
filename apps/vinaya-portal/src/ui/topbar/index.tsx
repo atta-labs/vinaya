@@ -2,8 +2,8 @@
 
 import { Menu, X } from 'lucide-react'
 import { usePathname } from 'next/navigation'
-import type { ReactNode, RefObject } from 'react'
-import { useEffect, useRef, useState } from 'react'
+import type { ReactElement, ReactNode, RefObject } from 'react'
+import { cloneElement, isValidElement, useEffect, useRef, useState } from 'react'
 import {
   Button,
   ChromeFrame,
@@ -787,7 +787,7 @@ function SheetNavGroup({
             }
           >
             {groupItem.icon && (
-              <span className='flex size-7 shrink-0 items-center justify-center'>{groupItem.icon}</span>
+              <span className='flex size-7 shrink-0 items-center justify-center'>{rowIcon(groupItem.icon)}</span>
             )}
             {groupItem.label}
           </SheetClose>
@@ -796,6 +796,11 @@ function SheetNavGroup({
       {item.aside && <div className='py-3'>{item.aside}</div>}
     </>
   )
+}
+
+/** A menu icon drawn at the row size, the size of the phone sheet's icon slot, whatever size the menu's cards draw it at. */
+function rowIcon(icon: ReactNode): ReactNode {
+  return isValidElement(icon) ? cloneElement(icon as ReactElement<{ size?: string }>, { size: 'row' }) : icon
 }
 
 // ─── Without Clerk auth ────────────────────────────────────────────────────────
