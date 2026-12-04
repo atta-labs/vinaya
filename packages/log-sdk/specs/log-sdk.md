@@ -105,7 +105,11 @@ A writer keeps at most one open file per signal: a run that alternates spans and
 <!-- VINAYA:CLAIM: packages/log-sdk/src/local-copy/file-exporters.ts contains:const active = new Map<Signal, Segment>() -->
 <!-- VINAYA:CLAIM: packages/log-sdk/src/local-copy/file-exporters.ts contains:const MAX_BYTES = 8 * 1024 * 1024 -->
 
-The local copy is cleaned after the keep window, `logs.keepDays` (§ 5). When a handle opens with recording on, it deletes from the repository's folder every traces and logs file last written longer ago than the window, together with that file's delivery state (§ 4); every newer file stays, the handle's own included. Age is the file's last write, never the run id or the name. It looks at nothing outside the folder and follows no symbolic link, runs at most once per process for one folder, and a failure goes to `onError` without stopping the handle. A send deletes a delivered line's `.pending` receipt once its `.sent` receipt is written, and a `.pending` found beside its `.sent` is deleted without being posted; the `.sent` receipt stays, so a delivered line is never posted again. A rejected line's `.pending` stays.
+When a handle opens with recording on, it applies the `logs.keepDays` window (§ 5) to the repository's traces and logs files using their last-write times. It keeps newer files and the handle's own files. The pass stays inside the repository's local-copy folder, follows no symbolic links and runs at most once per process for that folder. It reports failures to `onError` without stopping the handle.
+
+After removing an expired segment, the pass can remove its delivered-line receipts and unused size markers. It also reclaims that terminal state for already absent segments, even when it removes no segment in that pass. For already absent segments, the receipt or marker must itself be older than the keep window. A delivered-line receipt stays while its original line survives or a staged payload shares its key. A sender that finds a staged copy beside its delivery receipt removes the staged copy without posting it.
+
+For a missing segment, retention keeps the observation marker and any accompanying completion marker while staging is incomplete or a higher position still survives in the writer's sequence. This lets the sender report an incomplete segment's loss and recognize a fully staged position in that sequence. The sender owns the finished-files summary, rejection and loss reports, and staged payloads. A retry or rejection can outlive its original segment.
 
 ## 4. Sending
 

@@ -8,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  type Stats,
   unlinkSync,
   writeSync
 } from 'node:fs'
@@ -77,7 +78,9 @@ export function copyFolder(options: Pick<FileCopyOptions, 'repository' | 'repoRo
   return target
 }
 
-const COPY_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]*~[A-Za-z0-9][A-Za-z0-9._-]*~\d{12}\.(traces|logs)\.jsonl$/
+const COPY_FILE = /^([A-Za-z0-9][A-Za-z0-9._-]*~[A-Za-z0-9][A-Za-z0-9._-]*)~(\d{12})\.(traces|logs)\.jsonl$/
+const SENT_RECEIPT = /^([a-f0-9]{64})\.[a-f0-9]{64}\.sent$/
+const SIZE_MARKER = /\.(seen|done)$/
 const DAY_MS = 24 * 60 * 60 * 1000
 const cleaned = new Set<string>()
 
@@ -86,10 +89,124 @@ export function resetCleanedFolders(): void {
   cleaned.clear()
 }
 
+function ifPresent<T>(operation: () => T): T | undefined {
+  try {
+    return operation()
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    return undefined
+  }
+}
+
+function sameEntry(a: Stats, b: Stats): boolean {
+  return a.dev === b.dev && a.ino === b.ino
+}
+
+function unchangedFile(a: Stats, b: Stats): boolean {
+  return b.isFile() && sameEntry(a, b) && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs
+}
+
+function checkDirectory(path: string, original: Stats): void {
+  const current = lstatSync(path)
+  if (!current.isDirectory() || !sameEntry(original, current) || realpathSync(path) !== path)
+    throw new Error(`Unsafe Log directory: ${path}`)
+}
+
+function readRetentionFile(path: string, original: Stats): Buffer | undefined {
+  return ifPresent(() => {
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      const stat = fstatSync(fd)
+      if (stat.nlink !== 1 || !unchangedFile(original, stat)) throw new Error(`Unsafe or changed Log file: ${path}`)
+      const data = readFileSync(fd)
+      if (!unchangedFile(stat, fstatSync(fd))) throw new Error(`Changed Log file: ${path}`)
+      return data
+    } finally {
+      closeSync(fd)
+    }
+  })
+}
+
+function removeRetentionFile(path: string, original: Stats): boolean {
+  return (
+    ifPresent(() => {
+      if (!unchangedFile(original, lstatSync(path))) return false
+      unlinkSync(path)
+      return true
+    }) ?? false
+  )
+}
+
+function markerSize(path: string, stat: Stats): number {
+  const text = readRetentionFile(path, stat)?.toString()
+  if (!text || !/^\d+$/.test(text)) return Number.NaN
+  const size = Number(text)
+  return Number.isSafeInteger(size) ? size : Number.NaN
+}
+
+/** Remove a finished pair only when its position no longer accounts for a gap in a writer's sequence. */
+function cleanSizeMarkers(options: {
+  folder: string
+  state: string
+  cutoff: number
+  sourceNames: Set<string>
+  removed: Set<string>
+  names: string[]
+  checkState: () => void
+}): void {
+  const { folder, state, cutoff, sourceNames, removed, names, checkState } = options
+  const latest = new Map<string, number>()
+  const remember = (writer: string, index: number) => latest.set(writer, Math.max(latest.get(writer) ?? -1, index))
+  for (const name of sourceNames) {
+    const match = COPY_FILE.exec(name)
+    if (match?.[1]) remember(match[1], Number(match[2]))
+  }
+
+  const stems = new Set(names.filter((name) => SIZE_MARKER.test(name)).map((name) => name.replace(SIZE_MARKER, '')))
+  // Visit the highest positions first so a batch of absent, fully staged files can expire together.
+  for (const stem of [...stems].sort().reverse()) {
+    const name = stem + '.jsonl'
+    const match = COPY_FILE.exec(name)
+    if (!match?.[1]) continue
+    const writer = match[1]
+    const index = Number(match[2])
+    const seenPath = join(state, stem + '.seen')
+    const donePath = join(state, stem + '.done')
+    checkState()
+    const seen = ifPresent(() => lstatSync(seenPath))
+    const done = ifPresent(() => lstatSync(donePath))
+    const oldEnough = (stat: Stats) => removed.has(name) || stat.mtimeMs < cutoff
+    if (
+      !sourceNames.has(name) &&
+      !ifPresent(() => lstatSync(join(folder, name))) &&
+      done?.isFile() &&
+      done.nlink === 1 &&
+      oldEnough(done)
+    ) {
+      if (!seen) {
+        removeRetentionFile(donePath, done)
+      } else if (
+        seen.isFile() &&
+        seen.nlink === 1 &&
+        oldEnough(seen) &&
+        (latest.get(writer) ?? -1) <= index &&
+        markerSize(donePath, done) >= markerSize(seenPath, seen)
+      ) {
+        checkState()
+        // Keep the completion evidence in place until the observation marker is gone.
+        if (removeRetentionFile(seenPath, seen)) {
+          removeRetentionFile(donePath, done)
+          continue
+        }
+      }
+    }
+    if (seen?.isFile()) remember(writer, index)
+  }
+}
+
 /**
- * Deletes from one repository's local-copy folder every traces and logs file last written more than `keepDays`
- * days ago, with that file's delivery state; newer files, the caller's own among them, stay. It looks at nothing
- * outside the folder and never follows a symbolic link. Runs once per folder per process. Returns the count deleted.
+ * Expires old local-copy files and unneeded terminal delivery state once per folder per process.
+ * Returns the number of local-copy files removed.
  */
 export function cleanLocalCopy(options: {
   folder: string
@@ -101,50 +218,81 @@ export function cleanLocalCopy(options: {
   const { folder } = options
   if (cleaned.has(folder)) return 0
   cleaned.add(folder)
-  let top: ReturnType<typeof lstatSync>
-  try {
-    top = lstatSync(folder)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0
-    throw error
-  }
-  if (!top.isDirectory()) return 0
+  const top = ifPresent(() => lstatSync(folder))
+  if (!top?.isDirectory()) return 0
+
   const cutoff = options.now - options.keepDays * DAY_MS
   const state = join(folder, DELIVERY_STATE_DIRECTORY)
-  const removeState = (name: string): void => {
-    try {
+  const checkFolder = () => checkDirectory(folder, top)
+  const stateDirectory = ifPresent(() => {
+    checkFolder()
+    return lstatSync(state)
+  })
+  const checkState = () => {
+    if (stateDirectory) checkDirectory(state, stateDirectory)
+  }
+  const stateNames = stateDirectory?.isDirectory()
+    ? (ifPresent(() => {
+        checkState()
+        return readdirSync(state)
+      }) ?? [])
+    : []
+  const sent = stateNames.flatMap((name) => {
+    const key = SENT_RECEIPT.exec(name)?.[1]
+    return key ? [{ name, key }] : []
+  })
+  const receiptKeys = new Set(sent.map(({ key }) => key))
+
+  const sourceNames = new Set<string>()
+  const liveKeys = new Set<string>()
+  const expiredKeys = new Set<string>()
+  const removed = new Set<string>()
+  checkFolder()
+  for (const name of ifPresent(() => readdirSync(folder)) ?? []) {
+    if (!COPY_FILE.test(name)) continue
+    sourceNames.add(name)
+    const path = join(folder, name)
+    ifPresent(() => {
+      checkFolder()
+      const stat = lstatSync(path)
+      if (!stat.isFile()) return
+      const ownFile = options.keepWriterId !== undefined && name.includes(options.keepWriterId)
+      const expired = stat.mtimeMs < cutoff && !ownFile
+      const data = receiptKeys.size > 0 ? readRetentionFile(path, stat) : undefined
+      if (receiptKeys.size > 0 && data === undefined) return
+      const lineKeys = data ? deliveryStateOf(name, data).lineKeys.filter((key) => receiptKeys.has(key)) : []
+      checkFolder()
+      // If removal fails, this file's delivery state must remain usable.
+      if (expired && removeRetentionFile(path, stat)) {
+        removed.add(name)
+        sourceNames.delete(name)
+        for (const key of lineKeys) expiredKeys.add(key)
+      } else {
+        const current = ifPresent(() => lstatSync(path))
+        if (current && !unchangedFile(stat, current)) throw new Error(`Changed Log file: ${path}`)
+        for (const key of lineKeys) liveKeys.add(key)
+      }
+    })
+  }
+
+  ifPresent(() => {
+    for (const { name, key } of sent) {
+      if (liveKeys.has(key)) continue
+      checkState()
       const path = join(state, name)
-      if (lstatSync(path).isFile()) unlinkSync(path)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      const stat = ifPresent(() => lstatSync(path))
+      if (!stat?.isFile() || stat.nlink !== 1 || (!expiredKeys.has(key) && stat.mtimeMs >= cutoff)) continue
+      // A staged payload carries the key but has no separate source filename.
+      const hasPending = ['logs', 'traces'].some((signal) =>
+        ifPresent(() => lstatSync(join(state, `${key}.${signal}.pending`)))
+      )
+      if (hasPending) continue
+      checkState()
+      removeRetentionFile(path, stat)
     }
-  }
-  const old: { name: string; markers: string[] }[] = []
-  const doomedKeys = new Set<string>()
-  for (const entry of readdirSync(folder, { withFileTypes: true })) {
-    if (!entry.isFile() || !COPY_FILE.test(entry.name)) continue
-    if (options.keepWriterId !== undefined && entry.name.includes(options.keepWriterId)) continue
-    const path = join(folder, entry.name)
-    const stat = lstatSync(path)
-    if (!stat.isFile() || stat.mtimeMs >= cutoff) continue
-    const { markers, lineKeys } = deliveryStateOf(entry.name, readFileSync(path))
-    for (const key of lineKeys) doomedKeys.add(key)
-    old.push({ name: entry.name, markers })
-  }
-  if (old.length === 0) return 0
-  // A line's receipts go first, so a file that stays after a failure is never sent twice.
-  let stateNames: string[] = []
-  try {
-    if (lstatSync(state).isDirectory()) stateNames = readdirSync(state)
-  } catch {
-    stateNames = []
-  }
-  for (const name of stateNames) if (doomedKeys.has(name.slice(0, 64)) && name[64] === '.') removeState(name)
-  for (const { name, markers } of old) {
-    unlinkSync(join(folder, name))
-    for (const marker of markers) removeState(marker)
-  }
-  return old.length
+    cleanSizeMarkers({ folder, state, cutoff, sourceNames, removed, names: stateNames, checkState })
+  })
+  return removed.size
 }
 
 export function createFileExporters(options: FileCopyOptions): { spans: SpanExporter; logs: LogRecordExporter } {

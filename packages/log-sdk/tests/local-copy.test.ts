@@ -1,11 +1,13 @@
 import { expect, spyOn, test } from 'bun:test'
 import {
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -14,7 +16,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect } from '../src/index.js'
-import { resetCleanedFolders } from '../src/local-copy/file-exporters.js'
+import { cleanLocalCopy, resetCleanedFolders } from '../src/local-copy/file-exporters.js'
 import { deliveryStateOf, FINISHED_FILES, sendLocalCopy } from '../src/sender/send.js'
 
 type Attribute = { key: string; value: { stringValue?: string; intValue?: number | string } }
@@ -154,8 +156,8 @@ test('opening a handle deletes old local-copy files with their delivery state, o
     writeFileSync(join(folder, old), line)
     writeFileSync(join(folder, recent), line)
     const { markers, lineKeys } = deliveryStateOf(old, Buffer.from(line))
-    const receipts = [...markers, `${lineKeys[0]}.traces.pending`, `${lineKeys[0]}.abc.sent`]
-    for (const name of receipts) writeFileSync(join(state, name), 'x')
+    const receipts = [...markers, `${lineKeys[0]}.${'a'.repeat(64)}.sent`]
+    for (const name of receipts) writeFileSync(join(state, name), String(Buffer.byteLength(line)))
     const keptMarker = deliveryStateOf(recent, Buffer.from(line)).markers[0] as string
     writeFileSync(join(state, keptMarker), 'x')
     const longAgo = new Date(Date.now() - 100 * 86_400_000)
@@ -227,6 +229,183 @@ test('cleaning removes the delivery state a real send wrote for an old file', as
     expect(existsSync(join(folder, name))).toBe(false)
     // Only the sender's summary of finished files stays; the next send drops the removed file from it.
     expect(readdirSync(state)).toEqual([FINISHED_FILES])
+  } finally {
+    rmSync(runtimeDir, { recursive: true, force: true })
+  }
+})
+
+test('connect reclaims old orphans and preserves receipts that a follow-up send still needs', async () => {
+  const runtimeDir = mkdtempSync(join(tmpdir(), 'log-sdk-orphans-'))
+  const logs = join(runtimeDir, 'logs')
+  const repository = 'acme/widgets'
+  const folder = join(logs, 'acme-widgets')
+  const state = join(folder, '.otlp-delivery')
+  const errors: unknown[] = []
+  const open = (runId: string) =>
+    connect({
+      runId,
+      repository,
+      repoRoot: join(runtimeDir, 'repo'),
+      runtimeDir,
+      onError: (error) => errors.push(error)
+    })
+  const segment = (writer: string, index = '000000000000') => `run~${writer}~${index}.logs.jsonl`
+  const old = new Date(Date.now() - 100 * 86_400_000)
+  const age = (name: string) => utimesSync(join(state, name), old, old)
+  const send = (deliver: (body: string) => number) =>
+    sendLocalCopy({
+      folder: logs,
+      repository,
+      url: 'https://collector.example',
+      fetch: async (_url, init) => new Response(null, { status: deliver(String(init.body)) })
+    })
+  const writeSegment = (name: string, record: string, tail = '') => {
+    const line = JSON.stringify({ record }) + '\n'
+    const data = Buffer.from(line + tail)
+    writeFileSync(join(folder, name), data)
+    return { ...deliveryStateOf(name, data), line }
+  }
+  const active = open('active')
+  try {
+    active.run.stageChanged({ to: 'done' })
+    const activeName = readdirSync(folder).find((name) => name.includes(active.writerId))!
+    const activeState = deliveryStateOf(activeName, readFileSync(join(folder, activeName)))
+    const orphan = writeSegment(segment('orphan'), 'orphan')
+    const recent = writeSegment(segment('recent'), 'recent')
+    const retained = writeSegment(segment('retained'), 'retained', '{')
+    const staged = writeSegment(segment('retry'), 'retry')
+    const deliveredWithPending = writeSegment(segment('delivered'), 'delivered')
+    const rejected = writeSegment(segment('rejected'), 'rejected')
+    const incomplete = writeSegment(segment('incomplete'), 'incomplete', '{')
+    const lower = writeSegment(segment('sequence'), 'lower')
+    writeSegment(segment('sequence', '000000000001'), 'higher')
+    const first = await send((body) => (body.includes('"retry"') ? 503 : body.includes('"rejected"') ? 422 : 200))
+    expect(first).toMatchObject({ sent: 8, failures: [{ reason: 'HTTP 503' }], setAside: [{ reason: 'HTTP 422' }] })
+
+    const receipt = (entry: { lineKeys: string[] }) =>
+      readdirSync(state).find((name) => name.startsWith(entry.lineKeys[0] + '.') && name.endsWith('.sent'))!
+    const orphanReceipt = receipt(orphan)
+    const recentReceipt = receipt(recent)
+    const keptReceipts = [retained, activeState, deliveredWithPending].map(receipt)
+    const pending = (entry: { lineKeys: string[] }) => entry.lineKeys[0] + '.logs.pending'
+    const rejectedReceipt = rejected.lineKeys[0] + '.rejected.json'
+    // Simulate a sender that stopped after writing its delivery receipt and before removing its staged payload.
+    writeFileSync(join(state, pending(deliveredWithPending)), deliveredWithPending.line)
+    const unknown = orphan.lineKeys[0] + '.foreign'
+    const unusedDone = 'run~unused~000000000000.logs.done'
+    const target = join(runtimeDir, 'outside')
+    const link = 'b'.repeat(64) + '.' + 'c'.repeat(64) + '.sent'
+    const nonregular = 'd'.repeat(64) + '.' + 'e'.repeat(64) + '.sent'
+    writeFileSync(join(state, unknown), 'keep')
+    writeFileSync(join(state, unusedDone), '0')
+    writeFileSync(target, 'keep')
+    symlinkSync(target, join(state, link))
+    mkdirSync(join(state, nonregular))
+    for (const name of [
+      orphanReceipt,
+      ...orphan.markers,
+      ...keptReceipts,
+      ...activeState.markers,
+      ...incomplete.markers.filter((name) => existsSync(join(state, name))),
+      ...lower.markers,
+      pending(staged),
+      pending(rejected),
+      rejectedReceipt,
+      unknown,
+      unusedDone
+    ])
+      age(name)
+    for (const writer of ['orphan', 'recent', 'retry', 'delivered', 'rejected', 'incomplete', 'sequence'])
+      rmSync(join(folder, segment(writer)))
+
+    const files = readdirSync(folder).sort()
+    const summary = readFileSync(join(state, FINISHED_FILES), 'utf8')
+    resetCleanedFolders()
+    open('cleanup')
+    expect(readdirSync(folder).sort()).toEqual(files)
+    for (const name of [orphanReceipt, ...orphan.markers, unusedDone]) expect(existsSync(join(state, name))).toBe(false)
+    for (const name of [
+      recentReceipt,
+      ...recent.markers,
+      ...keptReceipts,
+      ...activeState.markers,
+      pending(deliveredWithPending),
+      pending(staged),
+      pending(rejected),
+      rejectedReceipt,
+      incomplete.markers[0]!,
+      ...lower.markers,
+      unknown
+    ])
+      expect(existsSync(join(state, name))).toBe(true)
+    expect(lstatSync(join(state, link)).isSymbolicLink()).toBe(true)
+    expect(lstatSync(join(state, nonregular)).isDirectory()).toBe(true)
+    expect(readFileSync(target, 'utf8')).toBe('keep')
+    expect(readFileSync(join(state, FINISHED_FILES), 'utf8')).toBe(summary)
+
+    const posts: string[] = []
+    const second = await send((body) => {
+      posts.push(body)
+      return 200
+    })
+    expect(posts).toEqual([staged.line.trim()])
+    expect(second).toEqual({
+      sent: 1,
+      setAside: [],
+      failures: [{ file: join(folder, segment('incomplete')), reason: 'lost segment from writer incomplete' }]
+    })
+    expect(existsSync(join(state, pending(deliveredWithPending)))).toBe(false)
+    expect(errors).toEqual([])
+
+    // An old segment belonging to the caller's own writer is still live.
+    utimesSync(join(folder, activeName), old, old)
+    resetCleanedFolders()
+    expect(
+      cleanLocalCopy({ folder: realpathSync(folder), keepDays: 90, now: Date.now(), keepWriterId: active.writerId })
+    ).toBe(0)
+    expect(existsSync(join(state, receipt(activeState)))).toBe(true)
+  } finally {
+    await active.shutdown()
+    rmSync(runtimeDir, { recursive: true, force: true })
+  }
+})
+
+test('an unsafe surviving segment defers terminal receipt cleanup', async () => {
+  const runtimeDir = mkdtempSync(join(tmpdir(), 'log-sdk-unsafe-segment-'))
+  const logs = join(runtimeDir, 'logs')
+  const folder = join(logs, 'acme-widgets')
+  const name = 'source~w1~000000000000.logs.jsonl'
+  const source = join(folder, name)
+  const state = join(folder, '.otlp-delivery')
+  try {
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(source, '{}\n')
+    const orphan = 'orphan~w1~000000000000.logs.jsonl'
+    writeFileSync(join(folder, orphan), '{}\n')
+    const report = await sendLocalCopy({
+      folder: logs,
+      repository: 'acme/widgets',
+      url: 'https://collector.example',
+      fetch: async () => new Response(null, { status: 200 })
+    })
+    expect(report.sent).toBe(2)
+    rmSync(join(folder, orphan))
+    const receipts = readdirSync(state).filter((entry) => entry.endsWith('.sent'))
+    const old = new Date(Date.now() - 100 * 86_400_000)
+    for (const receipt of receipts) utimesSync(join(state, receipt), old, old)
+    linkSync(source, join(runtimeDir, 'outside'))
+    const errors: unknown[] = []
+    resetCleanedFolders()
+    connect({
+      runId: 'cleanup',
+      repository: 'acme/widgets',
+      repoRoot: join(runtimeDir, 'repo'),
+      runtimeDir,
+      onError: (error) => errors.push(error)
+    })
+    expect(errors).toHaveLength(1)
+    for (const receipt of receipts) expect(existsSync(join(state, receipt))).toBe(true)
+    expect(readFileSync(source, 'utf8')).toBe('{}\n')
   } finally {
     rmSync(runtimeDir, { recursive: true, force: true })
   }
