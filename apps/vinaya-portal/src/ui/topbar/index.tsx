@@ -787,7 +787,9 @@ function SheetNavGroup({
             }
           >
             {groupItem.icon && (
-              <span className='flex size-7 shrink-0 items-center justify-center'>{rowIcon(groupItem.icon)}</span>
+              <span className='flex size-7 shrink-0 items-center justify-center [&>svg]:size-7'>
+                {rowIcon(groupItem.icon)}
+              </span>
             )}
             {groupItem.label}
           </SheetClose>
