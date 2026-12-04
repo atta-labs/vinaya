@@ -760,12 +760,14 @@ function SheetNavGroup({
 }) {
   return (
     <>
-      <div className='flex h-12 shrink-0 items-center gap-1.5 border-b border-border/30 text-sm text-muted-foreground'>
+      {/* the menu's name as the sheet's heading: every row shows, so no arrow to open it */}
+      <div className='flex shrink-0 items-center gap-1.5 pt-6 pb-2 text-base font-medium text-foreground [&_.lucide-chevron-down]:hidden'>
         {item.icon && <span className='size-4'>{item.icon}</span>}
         {item.label}
       </div>
-      {(item.sections ?? [{ title: null, items: item.items }]).flatMap((section) => [
-        section.title ? (
+      {(item.sections ?? [{ title: null, items: item.items }]).flatMap((section, _, sections) => [
+        // a menu's only section is named by the menu's heading already
+        section.title && sections.length > 1 ? (
           <div
             key={`${String(section.items[0]?.href)}-title`}
             className='flex h-10 shrink-0 items-center border-b border-border/30 pl-4 text-xs text-muted-foreground'
