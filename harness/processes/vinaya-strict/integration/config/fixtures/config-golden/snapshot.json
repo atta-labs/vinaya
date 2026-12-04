@@ -872,7 +872,8 @@
           },
           "readHeaders": {
             "authorization": "Bearer ${VINAYA_LOG_READ_TOKEN}"
-          }
+          },
+          "keepDays": 3
         },
         "decisionRecords": {
           "path": "docs/adr"
@@ -1797,7 +1798,8 @@
                 },
                 "readHeaders": {
                   "authorization": "Bearer ${VINAYA_LOG_READ_TOKEN}"
-                }
+                },
+                "keepDays": 3
               },
               "decisionRecords": {
                 "path": "docs/adr"
