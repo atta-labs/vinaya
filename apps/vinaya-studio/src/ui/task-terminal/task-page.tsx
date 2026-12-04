@@ -202,14 +202,12 @@ function RoundCard({
               className='h-auto'
               aria-label={`Show ${title} in round ${round.n} in the terminal (${ACTIVITY_GLYPH_STATE_LABELS[state]})`}
               onClick={() => {
-                if (state !== 'not_started') {
-                  onChoose({
-                    seat: title,
-                    round: round.n,
-                    startedAt: startedAt ?? runStartedAt ?? null,
-                    endedAt: endedAt ?? null
-                  })
-                }
+                onChoose({
+                  seat: title,
+                  round: round.n,
+                  startedAt: startedAt ?? runStartedAt ?? null,
+                  endedAt: endedAt ?? null
+                })
               }}
             >
               <ActivityGlyph mark={seatMark(seat)} state={state} seat={title} />
@@ -343,6 +341,8 @@ function Tokens({ rounds, tokens }: { rounds: RoundView[]; tokens: TokensView })
     }
     return { n: round.n, rows: Array.from(roles, (role) => ({ role, count: tokenCount(usage.get(role)) })) }
   })
+  const total = taskTokenCount(tokens, rounds)
+  total.partial ||= counts.some(({ rows }) => rows.length === 0 || rows.some(({ count }) => count.partial))
   return (
     <Panel title='Tokens'>
       {counts.map(({ n, rows }) => (
@@ -357,7 +357,7 @@ function Tokens({ rounds, tokens }: { rounds: RoundView[]; tokens: TokensView })
           )}
         </Flex>
       ))}
-      <DetailRows rows={[['Total', tokenText(taskTokenCount(tokens, rounds))]]} />
+      <DetailRows rows={[['Total', tokenText(total)]]} />
     </Panel>
   )
 }

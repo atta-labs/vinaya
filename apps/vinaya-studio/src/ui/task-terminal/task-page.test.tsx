@@ -250,6 +250,19 @@ test('marks the total incomplete when a completed seat has no recorded usage', a
   expect(details?.textContent).toContain('Code reviewunknownTotal1,200 + unknown')
 })
 
+test('marks the total incomplete when a later round has no usage for the same seat', async () => {
+  const root = await render({
+    ...waitingTask,
+    rounds: [
+      { ...firstRound, seats: firstRound.seats.filter(({ seat }) => seat === 'developer') },
+      { ...secondRound, seats: secondRound.seats.filter(({ seat }) => seat === 'developer'), tokens: undefined }
+    ],
+    tokens: { developer: { input: 1000, output: 200, unknownTurns: 0 } }
+  })
+  const details = root.querySelector('[role="complementary"]')
+  expect(details?.textContent).toContain('TokensRound 1Developer1,200Round 2DeveloperunknownTotal1,200 + unknown')
+})
+
 test('uses plain numbers and unknown values when the older view omits facts', async () => {
   const root = await render({
     ...waitingTask,
@@ -309,4 +322,24 @@ test('choosing a seat jumps to its first visible line and skips older runs, earl
   ).toEqual(['9'])
   await choose('Show Code review in round 1 in the terminal (changes requested)')
   expect(jumped).toEqual(['7', '4', '5', '7'])
+})
+
+test('choosing a reviewer jumps to its first visible line when the start times are unknown', async () => {
+  const root = await render({
+    ...waitingTask,
+    startedAt: null,
+    rounds: [
+      {
+        ...firstRound,
+        startedAt: null,
+        seats: [{ seat: 'code-reviewer', state: 'changes_requested', startedAt: null, endedAt: null }]
+      }
+    ]
+  })
+  const reviewer = root.querySelector<HTMLButtonElement>(
+    'button[aria-label="Show Code review in round 1 in the terminal (changes requested)"]'
+  )
+  if (!reviewer) throw new Error('Missing Code review control')
+  await act(async () => reviewer.click())
+  expect(jumped).toEqual(['5'])
 })

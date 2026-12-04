@@ -166,11 +166,14 @@ export function TerminalView({
   useLayoutEffect(() => {
     if (handledTurn.current === scrollToTurn) return
     handledTurn.current = scrollToTurn
-    if (!scrollToTurn || scrollToTurn.startedAt === null) return
+    if (!scrollToTurn) return
     const { seat, round, startedAt, endedAt } = scrollToTurn
     const line = visible.find(
       (line) =>
-        line.seat === seat && line.round === round && line.at >= startedAt && (endedAt === null || line.at <= endedAt)
+        line.seat === seat &&
+        line.round === round &&
+        (startedAt === null || line.at >= startedAt) &&
+        (endedAt === null || line.at <= endedAt)
     )
     const el = viewport.current
     const row = line && el?.querySelector(`[data-terminal-line="${line.n}"]`)
