@@ -81,15 +81,27 @@ const waitingTask: TaskView = {
   attentionSince: NOW - 2 * MIN,
   story: [],
   rounds: [firstRound, secondRound],
-  tokens: {}
+  tokens: {
+    developer: { input: 1100, output: 350, unknownTurns: 0 },
+    security: { input: null, output: null, unknownTurns: 1 }
+  }
 }
 
-function line(n: number, seat: string, round: number): TerminalLineView {
-  return { n, at: START, mark: 'working', seat, round, words: `Step ${n}`, detail: null }
+function line(n: number, seat: string, round: number, at: number): TerminalLineView {
+  return { n, at, mark: 'working', seat, round, words: `Step ${n}`, detail: null }
 }
 
-const lines = [line(1, 'Developer', 1), line(2, 'Code review', 1), line(3, 'Developer', 2), line(4, 'Developer', 2)]
-const read: TerminalFetch = async (after) => ({ lines: after === 0 ? lines : [], next: 4, more: false, leftOut: 0 })
+const lines = [
+  line(1, 'Developer', 1, START - 2 * MIN),
+  line(2, 'Developer', 2, START - MIN),
+  line(3, 'Security', 2, START - 1),
+  line(4, 'Developer', 1, START),
+  line(5, 'Code review', 1, START + MIN),
+  line(6, 'Developer', 2, START + 4 * MIN),
+  line(7, 'Developer', 2, START + 5 * MIN),
+  line(8, 'Developer', 2, START + 6 * MIN)
+]
+const read: TerminalFetch = async (after) => ({ lines: after === 0 ? lines : [], next: 8, more: false, leftOut: 0 })
 const jumped: (string | null)[] = []
 const saved = new Map<string, PropertyDescriptor | undefined>()
 let dom: JSDOM
@@ -173,6 +185,18 @@ test('shows the breadcrumb, recorded links, task state, facts and waiting instru
   )
 })
 
+test('shows the recorded tracker link in a browser without URL.parse', async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(URL, 'parse')
+  Object.defineProperty(URL, 'parse', { configurable: true, value: undefined })
+  try {
+    const root = await render()
+    expect(root.querySelector('[aria-label="Task facts"] a')?.getAttribute('href')).toBe(TRACKER)
+  } finally {
+    if (descriptor) Object.defineProperty(URL, 'parse', descriptor)
+    else Reflect.deleteProperty(URL, 'parse')
+  }
+})
+
 test('shows turns, the recorded verdict and separate finding counts, and the task details panels', async () => {
   const root = await render()
   const rounds = root.querySelector('[aria-label="Rounds"]')
@@ -188,10 +212,21 @@ test('shows turns, the recorded verdict and separate finding counts, and the tas
   expect(details?.textContent).toContain(
     'TokensRound 1Developer1,200Code reviewunknownRound 2Developer150Securityunknown'
   )
-  expect(details?.textContent).toContain('Total1,350 + unknown')
+  expect(details?.textContent).toContain('Total1,450 + unknown')
   expect(details?.textContent).toContain('Stated confidenceRound 1not asked in round oneRound 291%')
   expect(details?.textContent).toContain('FactsRepositoryacme/own-repoMachinestudio-devModelcodexRound limit3')
   expect(details?.textContent).toContain('Mergednot yet, per the Log')
+})
+
+test('includes usage and unknown turns with no recorded round in the total', async () => {
+  const root = await render({
+    ...waitingTask,
+    rounds: [],
+    tokens: {
+      developer: { input: 9, output: 4, unknownTurns: 1 }
+    }
+  })
+  expect(root.querySelector('[role="complementary"]')?.textContent).toContain('TokensTotal13 + unknown')
 })
 
 test('uses plain numbers and unknown values when the older view omits facts', async () => {
@@ -205,7 +240,8 @@ test('uses plain numbers and unknown values when the older view omits facts', as
     startedAt: undefined,
     roundLimit: undefined,
     rounds: [],
-    waitedMs: undefined
+    waitedMs: undefined,
+    tokens: {}
   })
   const facts = root.querySelector('[aria-label="Task facts"]')
   expect(facts?.querySelectorAll('a')).toHaveLength(0)
@@ -216,26 +252,29 @@ test('uses plain numbers and unknown values when the older view omits facts', as
   expect(root.textContent).toContain('Merged10:12:00 UTC')
 })
 
-test('choosing a seat jumps to its first visible line and leaves filtered turns alone', async () => {
+test('choosing a seat jumps to its first visible line and skips older runs, earlier turns and filtered lines', async () => {
   const root = await render()
-  expect(root.querySelectorAll('[data-terminal-line]')).toHaveLength(4)
+  expect(root.querySelectorAll('[data-terminal-line]')).toHaveLength(8)
   const choose = async (label: string) => {
     const button = root.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
     if (!button) throw new Error(`Missing control: ${label}`)
     await act(async () => button.click())
   }
-  await choose('Show Developer in round 2 in the terminal')
-  expect(jumped).toEqual(['3'])
-  await choose('Show Code review in round 1 in the terminal')
-  expect(jumped).toEqual(['3', '2'])
+  await choose('Show Developer in round 2 in the terminal (done)')
+  expect(jumped).toEqual(['7'])
+  await choose('Show Developer in round 1 in the terminal (done)')
+  expect(jumped).toEqual(['7', '4'])
+  await choose('Show Code review in round 1 in the terminal (changes requested)')
+  expect(jumped).toEqual(['7', '4', '5'])
+  await choose('Show Security in round 2 in the terminal (no word back)')
+  expect(jumped).toEqual(['7', '4', '5'])
   const developer = [...root.querySelectorAll<HTMLButtonElement>('[aria-label="Seats"] button')].find(
     (button) => button.textContent === 'Developer'
   )
   if (!developer) throw new Error('Missing Developer terminal filter')
   await act(async () => developer.click())
-  await choose('Show Code review in round 1 in the terminal')
-  await choose('Show Security in round 2 in the terminal')
-  expect(jumped).toEqual(['3', '2'])
-  await choose('Show Developer in round 2 in the terminal')
-  expect(jumped).toEqual(['3', '2', '3'])
+  await choose('Show Code review in round 1 in the terminal (changes requested)')
+  expect(jumped).toEqual(['7', '4', '5'])
+  await choose('Show Developer in round 2 in the terminal (done)')
+  expect(jumped).toEqual(['7', '4', '5', '7'])
 })

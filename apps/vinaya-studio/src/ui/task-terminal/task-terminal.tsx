@@ -50,11 +50,11 @@ export function clockText(at: number): string {
 
 export type TerminalReading = 'loading' | 'open' | 'not-found' | 'failed'
 type TerminalPlacement = 'page' | 'drawer'
-export type TerminalTurn = { seat: string; round: number }
+export type TerminalTurn = { seat: string; round: number; startedAt: number | null }
 
 type TerminalPresentation = {
   embedded?: boolean
-  /** A new request jumps to the first visible line for this seat title and round. */
+  /** A new request jumps to the first visible line for this seat and round at or after the turn or run start. */
   scrollToTurn?: TerminalTurn
 }
 
@@ -166,8 +166,9 @@ export function TerminalView({
   useLayoutEffect(() => {
     if (handledTurn.current === scrollToTurn) return
     handledTurn.current = scrollToTurn
-    if (!scrollToTurn) return
-    const line = visible.find((line) => line.seat === scrollToTurn.seat && line.round === scrollToTurn.round)
+    if (!scrollToTurn || scrollToTurn.startedAt === null) return
+    const { seat, round, startedAt } = scrollToTurn
+    const line = visible.find((line) => line.seat === seat && line.round === round && line.at >= startedAt)
     const el = viewport.current
     const row = line && el?.querySelector(`[data-terminal-line="${line.n}"]`)
     if (!el || !row) return

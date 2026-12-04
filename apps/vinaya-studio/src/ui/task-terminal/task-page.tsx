@@ -3,6 +3,7 @@
 import { classifyDocumentationSource } from '@harness/kernel/issue-documentation.ts'
 import { VINAYA_LOG_ROLES } from '@harness/workflow/integration/log/log-roles'
 import {
+  ACTIVITY_GLYPH_STATE_LABELS,
   ActivityGlyph,
   Badge,
   type BadgeTone,
@@ -68,8 +69,12 @@ function trackerHref(address: TaskView['trackerUrl']): string | null {
   if (!address) return null
   const source = classifyDocumentationSource(address)
   if (source.kind !== 'url') return null
-  const url = URL.parse(source.url)
-  return url && !url.username && !url.password ? source.url : null
+  try {
+    const url = new URL(source.url)
+    return url.username || url.password ? null : source.url
+  } catch {
+    return null
+  }
 }
 
 function Fact({ children }: { children: ReactNode }) {
@@ -162,7 +167,15 @@ function Verdict({ reviewer }: { reviewer: ReviewerView }) {
   )
 }
 
-function RoundCard({ round, onChoose }: { round: RoundView; onChoose: (turn: TerminalTurn) => void }) {
+function RoundCard({
+  round,
+  runStartedAt,
+  onChoose
+}: {
+  round: RoundView
+  runStartedAt: TaskView['startedAt']
+  onChoose: (turn: TerminalTurn) => void
+}) {
   return (
     <Card variant='flat' className='flex flex-col gap-3 p-4'>
       <Flex align='baseline' wrap='wrap' gap={3}>
@@ -185,8 +198,12 @@ function RoundCard({ round, onChoose }: { round: RoundView; onChoose: (turn: Ter
               variant='ghost'
               size='sm'
               className='h-auto'
-              aria-label={`Show ${title} in round ${round.n} in the terminal`}
-              onClick={() => onChoose({ seat: title, round: round.n })}
+              aria-label={`Show ${title} in round ${round.n} in the terminal (${ACTIVITY_GLYPH_STATE_LABELS[state]})`}
+              onClick={() => {
+                if (state !== 'not_started') {
+                  onChoose({ seat: title, round: round.n, startedAt: startedAt ?? runStartedAt ?? null })
+                }
+              }}
             >
               <ActivityGlyph mark={seatMark(seat)} state={state} seat={title} />
               {title}
@@ -215,7 +232,7 @@ function Rounds({ task, onChoose }: { task: TaskView; onChoose: (turn: TerminalT
         Rounds
       </Heading>
       {task.rounds.map((round) => (
-        <RoundCard key={round.n} round={round} onChoose={onChoose} />
+        <RoundCard key={round.n} round={round} runStartedAt={task.startedAt} onChoose={onChoose} />
       ))}
       {Array.from({ length: unreached }, (_, index) => latest + index + 1).map((n) => (
         <Card key={n} variant='flat' className='flex flex-col gap-1 p-4'>
@@ -294,7 +311,17 @@ function tokenText({ known, partial }: TokenCount): string {
   return tokenNumber.format(known) + (partial ? ' + unknown' : '')
 }
 
-function Tokens({ rounds }: { rounds: RoundView[] }) {
+function taskTokenCount(tokens: TokensView): TokenCount {
+  const total: TokenCount = { known: null, partial: false }
+  for (const usage of Object.values(tokens)) {
+    const count = tokenCount(usage)
+    total.partial ||= count.partial
+    if (count.known !== null) total.known = (total.known ?? 0) + count.known
+  }
+  return total
+}
+
+function Tokens({ rounds, tokens }: { rounds: RoundView[]; tokens: TokensView }) {
   const counts = rounds.map((round) => {
     const usage = new Map(Object.entries(round.tokens ?? {}))
     const roles = new Set(usage.keys())
@@ -303,14 +330,6 @@ function Tokens({ rounds }: { rounds: RoundView[] }) {
     }
     return { n: round.n, rows: Array.from(roles, (role) => ({ role, count: tokenCount(usage.get(role)) })) }
   })
-  const total: TokenCount = { known: null, partial: false }
-  for (const { rows } of counts) {
-    total.partial ||= rows.length === 0
-    for (const { count } of rows) {
-      total.partial ||= count.partial
-      if (count.known !== null) total.known = (total.known ?? 0) + count.known
-    }
-  }
   return (
     <Panel title='Tokens'>
       {counts.map(({ n, rows }) => (
@@ -325,7 +344,7 @@ function Tokens({ rounds }: { rounds: RoundView[] }) {
           )}
         </Flex>
       ))}
-      <DetailRows rows={[['Total', tokenText(total)]]} />
+      <DetailRows rows={[['Total', tokenText(taskTokenCount(tokens))]]} />
     </Panel>
   )
 }
@@ -336,7 +355,7 @@ function Details({ repository, task, now }: { repository: string; task: TaskView
       <Panel title='Where the time went'>
         <DetailRows rows={timeByRole(task, now)} />
       </Panel>
-      <Tokens rounds={task.rounds} />
+      <Tokens rounds={task.rounds} tokens={task.tokens} />
       <Panel title='Stated confidence'>
         {task.rounds.length ? (
           <DetailRows rows={task.rounds.map((round) => [`Round ${round.n}`, confidenceText(round)])} />
