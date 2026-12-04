@@ -26,6 +26,7 @@ import {
   type TerminalMarkName,
   type TerminalPageView
 } from '@/lib/mission-control-protocol'
+import { SPAN_NAMES } from '../../../../../packages/log-sdk/src/contract/catalogue'
 
 /** How often the terminal asks for lines after the newest it holds. */
 export const TERMINAL_POLL_MS = 2_000
@@ -69,7 +70,8 @@ function readingText(reading: TerminalReading, empty: boolean): string | null {
 
 /** Finished step records carry the formatted duration at the end of their narrated words. */
 function recordedDuration(line: TerminalLineView): string | undefined {
-  if (line.recordName !== 'vinaya.step') return undefined
+  const { recordName } = line
+  if (recordName !== SPAN_NAMES.step && !recordName?.startsWith(`${SPAN_NAMES.step} `)) return undefined
   const suffix = / (in|after) (\d+ms|\d+\.\ds|\d+m \d+s)(?:, (?:no test failed|\d+ tests? failed))?$/
   const match = suffix.exec(line.words)
   if (line.mark === 'done' && line.words.startsWith('Finished ') && match?.[1] === 'in') return match[2]

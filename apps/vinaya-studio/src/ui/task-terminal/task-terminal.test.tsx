@@ -279,23 +279,25 @@ describe('the live terminal page', () => {
   it('opens the selected line’s record with the metadata it carries', async () => {
     await renderLines([
       line(1, {
-        recordName: 'vinaya.step',
+        recordName: 'execute_tool Bash',
         mark: 'failed',
         seat: 'Security',
         round: 2,
         position: 0,
         words: 'Failed running bun test after 1m 5s, 2 tests failed'
       }),
-      line(2, { recordName: 'vinaya.step', mark: 'done', words: 'Finished reading src/file-2.ts in 50ms' }),
+      line(2, { recordName: 'execute_tool Read', mark: 'done', words: 'Finished reading src/file-2.ts in 50ms' }),
       line(3, { recordName: 'vinaya.step.started', words: 'Reading src/file-3.ts' }),
-      line(4, { recordName: 'vinaya.run.exited', mark: 'done', words: 'Finished in 2.5s' })
+      line(4, { recordName: 'vinaya.run.exited', mark: 'done', words: 'Finished in 2.5s' }),
+      line(5, { recordName: 'execute_tool', mark: 'done', words: 'Finished running bun test in 2.0s, no test failed' }),
+      line(6, { recordName: 'execute_tool Bash', mark: 'failed', words: 'Failed running bun test after 2.0s' })
     ])
     await act(async () => container.querySelector<HTMLButtonElement>('[data-terminal-line="1"]')?.click())
     const dialog = document.querySelector('[role="dialog"]')
     expect(dialog?.querySelector('h2')?.textContent).toBe('Terminal record')
     expect([...document.querySelectorAll('[role="dialog"] tbody tr > *')].map((el) => el.textContent)).toEqual([
       'Record name',
-      'vinaya.step',
+      'execute_tool Bash',
       'Seat',
       'Security',
       'Round',
@@ -311,7 +313,9 @@ describe('the live terminal page', () => {
     for (const [n, took] of [
       [2, '50ms'],
       [3, 'unknown'],
-      [4, 'unknown']
+      [4, 'unknown'],
+      [5, '2.0s'],
+      [6, '2.0s']
     ] as const) {
       await act(async () => container.querySelector<HTMLButtonElement>(`[data-terminal-line="${n}"]`)?.click())
       const record = document.querySelector('[role="dialog"]')
@@ -324,7 +328,7 @@ describe('the live terminal page', () => {
 
   it('keeps every served line on the task route and bounds the drawer placement to the newest 200', async () => {
     const asked: string[] = []
-    const lines = Array.from({ length: 205 }, (_, i) => line(i + 1, { recordName: 'vinaya.step', position: i }))
+    const lines = Array.from({ length: 205 }, (_, i) => line(i + 1, { recordName: 'vinaya.step.started', position: i }))
     const mockFetch = Object.assign(
       async (input: Parameters<typeof fetch>[0]) => {
         const address = String(input)
@@ -398,7 +402,7 @@ describe('the live terminal page', () => {
       await act(async () => drawer.querySelector<HTMLButtonElement>('[data-terminal-line="1"]')?.click())
       const record = document.querySelector('[data-slot="dialog-content"]')
       if (!record) throw new Error('No record in drawer')
-      expect(record.textContent).toContain('vinaya.step')
+      expect(record.textContent).toContain('vinaya.step.started')
       await choose('Close', record)
       await renderDrawer(false)
     } finally {
