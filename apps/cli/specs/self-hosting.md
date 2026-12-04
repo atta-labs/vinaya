@@ -210,9 +210,15 @@ An unattended Claude dispatch no longer runs through a hand-built Seatbelt profi
 
 ### Build artifacts belong to the test that uses them
 
-The scheduler can run multiple one-file test processes in the same checkout. Each fixture that needs a built CLI creates its own temporary package with `apps/cli/scripts/build.ts --out <dir>` and removes that directory when it finishes. The fixture builds the Log SDK from current sources and places it under the fixture's `node_modules`. Node resolves the CLI's bare SDK import there. Third-party dependencies come from the checkout's installation, and both workspace `dist/` trees can be absent throughout the run.
+<!-- VINAYA:CLAIM: apps/cli/scripts/build.ts contains:buildPrivateSdk(join(outRoot, 'node_modules', sdkName)) -->
+<!-- VINAYA:CLAIM: apps/cli/tests/package-root.test.ts contains:node_modules/@attalabs/vinaya-log-sdk/dist/index.js -->
+The scheduler can run multiple one-file test processes in the same checkout. Each fixture that needs a built CLI creates its own temporary package with `build.ts --out <dir>` and removes that directory when it finishes. The builder compiles the Log SDK from current sources into the fixture's `node_modules` and links third-party dependencies from the checkout's installation. The package-root test runs two builders concurrently and verifies that Node resolves the bare SDK import to the private package and that both workspace `dist/` trees stay absent. See [the build script](../scripts/build.ts) and [the cold-build test](../tests/package-root.test.ts).
 
-Tests that exercise a tarball pack a staging package with the real manifest and its publish allowlist. The compatibility suite stages both packages, then installs their tarballs together into a scratch consumer. The vendored adapter conformance tests start the source command from the generated adapter configuration, so they need only the source and installed dependencies.
+<!-- VINAYA:CLAIM: scripts/package-compat/package-compat.test.ts contains:expect(lock).toContain(tarball) -->
+Tests that exercise a tarball pack a staging package with the real manifest and its publish allowlist. The compatibility suite verifies that the scratch consumer resolves both packages from their local tarballs. See [the package compatibility tests](../../../scripts/package-compat/package-compat.test.ts).
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/conformance/live-matrix/harness.ts contains:expect(invocation).toEqual({ command: 'bun', args: [join(REPO_ROOT, source ?? '')] }) -->
+The vendored adapter conformance tests check the generated source invocation and use it to start the server subprocess. See [the adapter conformance fixtures](../../../harness/processes/vinaya-strict/integration/conformance/live-matrix/harness.ts).
 
 ## Tests are platform-independent, except the real-sandbox ones
 

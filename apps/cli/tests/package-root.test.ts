@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import {
-  copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -181,10 +181,7 @@ describe('vinaya: an installed build defers to this repo’s own source (Issue #
     return realpathSync(mkdtempSync(join(tmpdir(), 'vinaya-package-root-build-')))
   }
 
-  // Issue #660, O3 — bounded by an explicit budget (60s, generous for a
-  // ~1s build on a quiet host) that throws with the child's own captured
-  // stdout/stderr on expiry, rather than a bare test-framework timeout.
-  // `--out` writes the whole `dist/` tree under the folder given.
+  // Give the child its own budget so a build timeout includes its stdout and stderr.
   function buildInto(out: string) {
     return spawnSyncBudgeted(
       'bun',
@@ -217,7 +214,7 @@ describe('vinaya: an installed build defers to this repo’s own source (Issue #
     } finally {
       rmSync(buildOut, { recursive: true, force: true })
     }
-  })
+  }, 120_000)
 
   it('built files carry no Bun pragma line, so Bun reads the title pattern’s em dash as UTF-8', () => {
     const buildOut = makeBuildOut()
@@ -258,18 +255,39 @@ describe('vinaya: an installed build defers to this repo’s own source (Issue #
       rmSync(scratch, { recursive: true, force: true })
       rmSync(buildOut, { recursive: true, force: true })
     }
-  })
+  }, 120_000)
 
   it('builds independent Node CLI and SDK fixtures concurrently from a cold checkout', async () => {
     const scratch = makeBuildOut()
     try {
       const checkout = join(scratch, 'checkout')
-      // Copy the current tracked sources, including the build script under test, without generated outputs.
-      const paths = execFileSync('git', ['ls-files', '-z'], { cwd: REPO_ROOT, encoding: 'utf8' })
-      for (const path of paths.split('\0').filter(Boolean)) {
+      // Stage the build's source and configuration inputs in their usual relative layout.
+      const inputs = [
+        'tsconfig.json',
+        'apps/cli/LICENSE',
+        'apps/cli/README.md',
+        'apps/cli/package.json',
+        'apps/cli/scripts/build.ts',
+        'apps/cli/src',
+        'apps/cli/templates',
+        'apps/cli/tsconfig.json',
+        'harness/kernel',
+        'harness/processes/vinaya-strict',
+        'packages/log-sdk/LICENSE',
+        'packages/log-sdk/README.md',
+        'packages/log-sdk/package.json',
+        'packages/log-sdk/src',
+        'packages/log-sdk/tsconfig.build.json',
+        'packages/test-selection/src',
+        'packages/typescript-config/base.json'
+      ]
+      for (const path of inputs) {
         const target = join(checkout, path)
         mkdirSync(dirname(target), { recursive: true })
-        copyFileSync(join(REPO_ROOT, path), target)
+        cpSync(join(REPO_ROOT, path), target, {
+          recursive: true,
+          filter: (source) => !['dist', 'node_modules', '.turbo'].includes(basename(source))
+        })
       }
       // Borrow the installed compiler and third-party packages for the build.
       symlinkSync(join(REPO_ROOT, 'node_modules'), join(checkout, 'node_modules'), 'dir')

@@ -7,9 +7,8 @@ import { beginProgressSession } from '@harness/kernel/gates/ring0-hooks/pre-push
 import { progressObserverEntry } from '@harness/workflow/tools/programs'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 
-// The hook's progress helper and the driver's progress observer, run from a packed install: the tarball `bun pm
-// pack` makes from the built package (its `files` allowlist ships `dist`, never `src`), unpacked as an installed
-// dependency beside its declared runtime dependencies. Nothing here reaches a source path.
+// Run the hook's progress helper and the driver's progress observer from an installed copy of the staged CLI.
+// `npm pack` uses the package's publish allowlist, and the fixture supplies the installed runtime dependencies.
 
 const CLI = join(import.meta.dir, '..', '..')
 const TASK = 3
