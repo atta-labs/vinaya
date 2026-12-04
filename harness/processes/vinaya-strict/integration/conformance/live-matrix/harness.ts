@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'bun:test'
+import { describe, expect, it } from 'bun:test'
 import { type ChildProcess, spawn } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -28,7 +28,8 @@ import {
   dispatchToolCall,
   type TaskToolHandlers
 } from '../../server.js'
-import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
+import { stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
+import { PROGRAMS } from '@harness/workflow/tools/programs'
 
 /**
  * Part 2 (O2): the nine two-runtime fixture scenarios shared verbatim by
@@ -61,35 +62,6 @@ import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/u
 export const REPO_ROOT = join(import.meta.dir, '..', '..', '..', '..', '..', '..')
 export const CLI_ROOT = join(REPO_ROOT, 'apps', 'cli')
 export const ABS_BIN = join(CLI_ROOT, 'dist', 'index.js')
-
-/**
- * `dist/index.js` is never built by the `test-cli` CI job itself — no shard
- * downloads the `build` job's artifact or reruns the build; a spawn-mode
- * scenario here only ever sees it because SOME other file in the SAME shard
- * happens to build it as its own fixture side effect first (the ONLY
- * existing precedent, `tests/commands/dispatch-task.test.ts`'s own
- * `beforeAll`). Since a shard's file list is an explicit, hand-edited
- * assignment (`ci-shards/shard-<n>.txt`) with no guarantee that file and this
- * one ever land in the same shard again, this suite builds its OWN copy
- * before spawning anything — the same `Bun.spawnSync` call that file uses,
- * not a second build mechanism. Idempotent and cheap (a few seconds) rather
- * than "assume a shard-mate already did it."
- */
-export function ensureCliBuilt(): void {
-  // Bounded by an explicit
-  // budget that throws with the child's own captured stdout/stderr on
-  // expiry, rather than a bare timeout.
-  const build = spawnSyncBudgeted(
-    'bun',
-    ['run', '--cwd', CLI_ROOT, 'build'],
-    { encoding: 'utf8' },
-    100_000,
-    'apps/cli build'
-  )
-  if (build.status !== 0) {
-    throw new Error(`apps/cli build failed:\n${build.stderr}`)
-  }
-}
 
 export type ServerInvocation = { command: string; args: string[] }
 
@@ -442,9 +414,11 @@ async function handleOne(
 
 export function defineConformanceSuite(runtime: 'claude' | 'codex', invocation: ServerInvocation): void {
   describe(`task-tools conformance — ${runtime} adapter, nine scenarios`, () => {
-    beforeAll(() => {
-      ensureCliBuilt()
-    }, 120_000)
+    it('the vendored adapter starts the task-tools server from source', () => {
+      const source = PROGRAMS.get('task-tools-serve')?.source
+      expect(source).toBeDefined()
+      expect(invocation).toEqual({ command: 'bun', args: [join(REPO_ROOT, source ?? '')] })
+    })
 
     it('Clean result — task_start launches exactly once and returns the durable run identity', async () => {
       const sb = buildSandbox()

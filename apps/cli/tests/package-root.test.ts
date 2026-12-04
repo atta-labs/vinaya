@@ -1,12 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { packageRoot } from '../src/lib/package-root'
 import { resolveAuthorRepoSourceEntry } from '@harness/workflow/tools/self-host'
-import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
+import { spawnBudgetedAsync, spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 
 describe('packageRoot', () => {
   let tmpDir: string
@@ -167,9 +178,7 @@ describe('vinaya: an installed build defers to this repo’s own source (Issue #
 
   /** A build folder of the case's own under the system temporary directory, so no case rewrites the package's own `dist/`. */
   function makeBuildOut(): string {
-    const out = join(tmpdir(), `vinaya-package-root-build-${Date.now()}-${Math.random().toString(36).slice(2)}`)
-    mkdirSync(out, { recursive: true })
-    return out
+    return realpathSync(mkdtempSync(join(tmpdir(), 'vinaya-package-root-build-')))
   }
 
   // Issue #660, O3 — bounded by an explicit budget (60s, generous for a
@@ -188,26 +197,10 @@ describe('vinaya: an installed build defers to this repo’s own source (Issue #
 
   it('an installed dist build, run from this repo, prints the same stdout as running the source directly, via exactly one stderr deferral line', () => {
     const buildOut = makeBuildOut()
-    const DIST_INDEX = join(buildOut, 'dist', 'index.js')
-    const installedPkgDir = join(REPO_ROOT, 'node_modules', '.vinaya-defer-fixture')
+    const installedPkgDir = join(buildOut, 'node_modules', '@attalabs', 'vinaya')
     try {
-      const buildResult = buildInto(buildOut)
+      const buildResult = buildInto(installedPkgDir)
       expect(buildResult.status, `apps/cli build failed:\n${buildResult.stdout}\n${buildResult.stderr}`).toBe(0)
-
-      // Nested inside THIS repo's own real `node_modules` (rather than an
-      // unrelated tmp dir) so the bundle's externalized npm dependencies
-      // (workspace deps are inlined; real npm deps are not, per
-      // scripts/build.ts) resolve exactly as they would for a real hoisted
-      // install — Node's module resolution walks up from the requiring file
-      // to each ancestor's `node_modules`, and this repo's root `node_modules`
-      // is one such ancestor here. The path still carries a `node_modules`
-      // segment, which is the only thing `resolveAuthorRepoSourceEntry` reads.
-      mkdirSync(join(installedPkgDir, 'dist'), { recursive: true })
-      // `type: module` matches the real package.json's own declaration — the
-      // bundle is emitted as ESM (`import`/`export`), and Node picks CJS vs
-      // ESM parsing from the nearest ancestor package.json's `type` field.
-      writeFileSync(join(installedPkgDir, 'package.json'), JSON.stringify({ name: '@attalabs/vinaya', type: 'module' }))
-      copyFileSync(DIST_INDEX, join(installedPkgDir, 'dist', 'index.js'))
 
       const direct = run('bun', [SRC_INDEX, 'version'], REPO_ROOT, { VINAYA_NO_DEFER: '1' })
       const deferred = run('node', [join(installedPkgDir, 'dist', 'index.js'), 'version'], REPO_ROOT, {
@@ -222,7 +215,6 @@ describe('vinaya: an installed build defers to this repo’s own source (Issue #
       expect(deferralLines.length).toBe(1)
       expect(deferralLines[0]).toContain(SRC_INDEX)
     } finally {
-      rmSync(installedPkgDir, { recursive: true, force: true })
       rmSync(buildOut, { recursive: true, force: true })
     }
   })
@@ -267,4 +259,56 @@ describe('vinaya: an installed build defers to this repo’s own source (Issue #
       rmSync(buildOut, { recursive: true, force: true })
     }
   })
+
+  it('builds independent Node CLI and SDK fixtures concurrently from a cold checkout', async () => {
+    const scratch = makeBuildOut()
+    try {
+      const checkout = join(scratch, 'checkout')
+      // Copy the current tracked sources, including the build script under test, without generated outputs.
+      const paths = execFileSync('git', ['ls-files', '-z'], { cwd: REPO_ROOT, encoding: 'utf8' })
+      for (const path of paths.split('\0').filter(Boolean)) {
+        const target = join(checkout, path)
+        mkdirSync(dirname(target), { recursive: true })
+        copyFileSync(join(REPO_ROOT, path), target)
+      }
+      // Borrow the installed compiler and third-party packages for the build.
+      symlinkSync(join(REPO_ROOT, 'node_modules'), join(checkout, 'node_modules'), 'dir')
+      const cli = join(checkout, 'apps', 'cli')
+      const sharedOutputs = [join(cli, 'dist'), join(checkout, 'packages', 'log-sdk', 'dist')]
+      expect(sharedOutputs.map((path) => existsSync(path))).toEqual([false, false])
+
+      const outputs = [join(scratch, 'first'), join(scratch, 'second')]
+      const builds = await Promise.allSettled(
+        outputs.map((out) =>
+          spawnBudgetedAsync(['bun', 'scripts/build.ts', '--out', out], { cwd: cli, env: stripVinayaEnv() }, 120_000)
+        )
+      )
+      expect(sharedOutputs.map((path) => existsSync(path))).toEqual([false, false])
+      for (const build of builds) {
+        if (build.status === 'rejected') throw build.reason
+        const { status, stdout, stderr } = build.value
+        expect(status, `${stdout}\n${stderr}`).toBe(0)
+      }
+      for (const out of outputs) {
+        const index = join(out, 'dist', 'index.js')
+        expect(readFileSync(index, 'utf8')).toMatch(/from ["']@attalabs\/vinaya-log-sdk["']/)
+        const probe = join(out, 'sdk-probe.mjs')
+        writeFileSync(
+          probe,
+          "import '@attalabs/vinaya-log-sdk'\nconsole.log(import.meta.resolve('@attalabs/vinaya-log-sdk'))\n"
+        )
+        const sdk = run('node', [probe], out)
+        expect(sdk.status, sdk.stderr).toBe(0)
+        expect(sdk.stdout.trim()).toBe(
+          pathToFileURL(join(out, 'node_modules/@attalabs/vinaya-log-sdk/dist/index.js')).href
+        )
+        const version = run('node', [index, 'version'], out)
+        expect(version.status, version.stderr).toBe(0)
+        expect(version.stdout).toContain(JSON.parse(readFileSync(join(cli, 'package.json'), 'utf8')).version)
+      }
+      expect(sharedOutputs.map((path) => existsSync(path))).toEqual([false, false])
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
+  }, 180_000)
 })

@@ -1,15 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  symlinkSync
-} from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beginProgressSession } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
@@ -21,12 +12,11 @@ import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/u
 // dependency beside its declared runtime dependencies. Nothing here reaches a source path.
 
 const CLI = join(import.meta.dir, '..', '..')
-const REPO = join(CLI, '..', '..')
 const TASK = 3
 
 let base: string
 let installed: string
-let manifest: { bin: Record<string, string>; dependencies?: Record<string, string> }
+let manifest: { bin: Record<string, string> }
 const savedEnv = new Map<string, string | undefined>()
 const setEnv = (key: string, value: string) => {
   if (!savedEnv.has(key)) savedEnv.set(key, process.env[key])
@@ -36,16 +26,23 @@ const setEnv = (key: string, value: string) => {
 beforeAll(() => {
   base = mkdtempSync(join(tmpdir(), 'packed-push-progress-'))
   const env = stripVinayaEnv()
-  spawnSyncBudgeted('bun', ['scripts/build.ts'], { cwd: CLI, env, encoding: 'utf8' }, 60_000)
+  const stage = join(base, 'stage')
+  for (const script of ['scripts/build.ts', 'scripts/bundle-doctrine.ts']) {
+    const built = spawnSyncBudgeted('bun', [script, '--out', stage], { cwd: CLI, env, encoding: 'utf8' }, 60_000)
+    if (built.status !== 0) throw new Error(`${script} failed:\n${built.stdout}${built.stderr}`)
+  }
   const out = join(base, 'pack')
   mkdirSync(out)
   const packed = spawnSyncBudgeted(
-    'bun',
-    ['pm', 'pack', '--ignore-scripts', '--quiet', '--destination', out],
-    { cwd: CLI, env, encoding: 'utf8' },
+    'npm',
+    ['pack', '--json', '--ignore-scripts', '--pack-destination', out],
+    { cwd: stage, env, encoding: 'utf8' },
     60_000
   )
-  const tarball = packed.stdout.trim().split('\n').at(-1) as string
+  if (packed.status !== 0) throw new Error(`pack failed:\n${packed.stdout}${packed.stderr}`)
+  const filename = (JSON.parse(packed.stdout) as { filename: string }[])[0]?.filename
+  if (!filename) throw new Error(`pack reported no tarball:\n${packed.stdout}`)
+  const tarball = join(out, filename)
   const extract = join(base, 'extract')
   mkdirSync(extract)
   spawnSyncBudgeted('tar', ['-xzf', tarball, '-C', extract], { env, encoding: 'utf8' })
@@ -54,12 +51,8 @@ beforeAll(() => {
   installed = join(modules, '@attalabs', 'vinaya')
   renameSync(join(extract, 'package'), installed)
   manifest = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'))
-  // The declared runtime dependencies, as an install would place them beside the package.
-  for (const name of Object.keys(manifest.dependencies ?? {})) {
-    const target = join(modules, name)
-    mkdirSync(join(target, '..'), { recursive: true })
-    symlinkSync(realpathSync(join(REPO, 'node_modules', name)), target)
-  }
+  // Supply the packed install with the same private SDK and dependencies as the build.
+  renameSync(join(stage, 'node_modules'), join(installed, 'node_modules'))
   setEnv('VINAYA_RUNTIME_DIR', join(base, 'runtime'))
   setEnv('VINAYA_PROCESS_REGISTRY_DIR', join(base, 'registry'))
 }, 120_000)
@@ -69,7 +62,7 @@ afterAll(() => {
     if (value === undefined) delete process.env[key]
     else process.env[key] = value
   }
-  rmSync(base, { recursive: true, force: true })
+  if (base) rmSync(base, { recursive: true, force: true })
 })
 
 describe('progress from a packed install', () => {
