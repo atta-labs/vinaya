@@ -18,7 +18,7 @@ export const SILENCE_LIMIT_MS = 2 * KEEPALIVE_MS + 10_000
 export const RECONNECT_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000]
 export const RECONNECT_MAX_ATTEMPTS = 20
 
-/** Largest message the browser may send, the longest string any task field carries, and the tasks one repository sends. */
+/** Largest message the browser may send, the standard display text bound, and the tasks one repository sends. */
 export const CLIENT_MESSAGE_MAX_BYTES = 256
 export const TEXT_MAX = 500
 export const TASKS_PER_REPOSITORY_MAX = 10_000
@@ -64,12 +64,29 @@ export type PullRequestStateName = (typeof PULL_REQUEST_STATE_NAMES)[number]
 /** The most seats one round sends. */
 export const SEATS_PER_ROUND_MAX = 16
 
-export type FindingCountsView = { blocking: number; nonBlocking: number; unclassified: number }
+/** The most roles one round sends tokens for, and the largest round limit a run may name. */
+export const ROLES_PER_ROUND_MAX = 16
+export const ROUND_LIMIT_MAX = 1_000
+export const FINDING_SEVERITIES_MAX = 64
+export const PR_URL_MAX = 2_048
+export const FINDING_SEVERITY_PATTERN = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/
+
+export type TokensView = Record<string, { input: number | null; output: number | null; unknownTurns: number }>
+
+export type FindingCountsView = {
+  blocking: number
+  nonBlocking: number
+  unclassified: number
+  /** Absent on earlier version-one frames. */
+  severities?: Record<string, number>
+}
 
 export type ReviewerView = {
   role: string
   outcome: 'approve' | 'changes_requested' | 'not_reviewed'
   blocking: number | null
+  /** Findings attributed to this seat, absent on earlier version-one frames. */
+  findings?: FindingCountsView | null
   /** `true` when the record gave this reviewer no findings of its own: the round's counts are shared by its reviewers. */
   shared: boolean
 }
@@ -86,6 +103,8 @@ export type StoryEntryView = {
   text: string
   personNeeded: boolean
   command: string | null
+  /** An entry made from an ended span: its length in ms; `null` for a point event or a span not yet ended. */
+  lengthMs?: number | null
 }
 
 export type RoundView = {
@@ -97,10 +116,12 @@ export type RoundView = {
   checksGreen: boolean | null
   agents: Record<string, 'working' | 'done' | 'escalated' | 'failed'>
   /** The round's seats by their recorded names, each with its state; empty when the source records no seats. */
-  seats: { seat: string; state: SeatStateName }[]
+  seats: { seat: string; state: SeatStateName; startedAt?: number | null; endedAt?: number | null }[]
   confidence: number | null
   reviewers: ReviewerView[]
   findings: FindingCountsView | null
+  /** Tokens by role from this round's agent turns only (at most 16 roles); unknown stays `null`, never zero. */
+  tokens?: TokensView
 }
 
 /**
@@ -110,11 +131,27 @@ export type RoundView = {
 export type TaskView = {
   task: number
   title: string | null
+  /** Start-record fields, optional on earlier version-one frames. */
+  trackerUrl?: string | null
+  tracker?: string | null
+  group?: string | null
+  milestone?: string | null
+  sources?: string[]
+  /** When the current run started, from its started record; `null` when unknown. */
+  startedAt?: number | null
+  /** The round limit the current run recorded; `null` when it recorded none. */
+  roundLimit?: number | null
+  /** When the task first ended ready in the current run; `null` while it is not ready. */
+  readyAt?: number | null
+  /** Total ms waited on a person over the waits that have ended in the current run; the open wait is not in it. */
+  waitedMs?: number
   state: TaskStateName
   amber: boolean
   reason: string | null
   decision: string | null
   pr: number | null
+  /** Recorded web address, absent on earlier version-one frames. */
+  prUrl?: string | null
   /** The pull request's state; `null` while the task has no pull request. */
   prState: PullRequestStateName | null
   /** When the loop recorded the pull request merged or closed; `null` while it is neither. */
@@ -133,7 +170,7 @@ export type TaskView = {
   /** The newest narrated events, oldest first. */
   story: StoryEntryView[]
   rounds: RoundView[]
-  tokens: Record<string, { input: number | null; output: number | null; unknownTurns: number }>
+  tokens: TokensView
 }
 
 export type ConnectionName = 'opening' | 'catching-up' | 'live' | 'reconnecting' | 'stopped' | 'unavailable'
@@ -142,13 +179,11 @@ export type StatusView = { live: boolean; connection: ConnectionName; reason: st
 export type CoverageView = { complete: boolean; limits: { kind: string; detail: string }[] }
 
 /**
- * One repository: an opaque id, its remote's name, the branch checked out at its root (`null` when unknown), the
- * coverage and connection of its picture, and its tasks.
+ * One repository: an opaque id, its remote's name, the coverage and connection of its picture, and its tasks.
  */
 export type RepositoryView = {
   id: string
   remote: string | null
-  branch: string | null
   status: StatusView
   coverage: CoverageView
   tasks: TaskView[]
@@ -174,29 +209,84 @@ const isNullableText = (v: unknown): boolean => v === null || typeof v === 'stri
 const isBoundedText = (v: unknown): v is string => typeof v === 'string' && v.length <= TEXT_MAX
 const isNullableBoundedText = (v: unknown): boolean => v === null || isBoundedText(v)
 const isNullableTime = (v: unknown): boolean => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0)
+const isUnsignedSafeInteger = (v: unknown): v is number => isInt(v) && Number.isSafeInteger(v) && v >= 0
+
+export function isPullRequestUrl(v: unknown): v is string {
+  if (typeof v !== 'string' || v.length > PR_URL_MAX || !/^https?:\/\//i.test(v) || /\s/.test(v)) return false
+  try {
+    const url = new URL(v)
+    return url.username === '' && url.password === ''
+  } catch {
+    return false
+  }
+}
+
+function isFindingCounts(v: unknown): boolean {
+  if (v === null) return true
+  if (
+    !isRecord(v) ||
+    !isUnsignedSafeInteger(v.blocking) ||
+    !isUnsignedSafeInteger(v.nonBlocking) ||
+    !isUnsignedSafeInteger(v.unclassified)
+  ) {
+    return false
+  }
+  if (v.severities === undefined) return true
+  if (!isRecord(v.severities)) return false
+  const buckets = Object.entries(v.severities)
+  return (
+    buckets.length <= FINDING_SEVERITIES_MAX &&
+    buckets.every(([severity, count]) => FINDING_SEVERITY_PATTERN.test(severity) && isUnsignedSafeInteger(count))
+  )
+}
 
 function isReviewer(v: unknown): v is ReviewerView {
   return (
     isRecord(v) &&
     isBoundedText(v.role) &&
     (v.outcome === 'approve' || v.outcome === 'changes_requested' || v.outcome === 'not_reviewed') &&
-    (v.blocking === null || (isInt(v.blocking) && v.blocking >= 0)) &&
+    (v.blocking === null || isUnsignedSafeInteger(v.blocking)) &&
+    (v.findings === undefined || isFindingCounts(v.findings)) &&
     typeof v.shared === 'boolean'
   )
 }
+
+/** A time or length in ms: absent on an earlier frame, else a finite non-negative number or `null`. */
+const isOptionalTime = (v: unknown): boolean => v === undefined || isNullableTime(v)
+const isCount = (v: unknown): boolean => isInt(v) && (v as number) >= 0
 
 function isSeat(v: unknown): boolean {
   return (
     isRecord(v) &&
     isBoundedText(v.seat) &&
     typeof v.state === 'string' &&
-    (SEAT_STATE_NAMES as readonly string[]).includes(v.state)
+    (SEAT_STATE_NAMES as readonly string[]).includes(v.state) &&
+    isOptionalTime(v.startedAt) &&
+    isOptionalTime(v.endedAt)
+  )
+}
+
+function isTokens(v: unknown): boolean {
+  if (!isRecord(v)) return false
+  const roles = Object.entries(v)
+  return (
+    roles.length <= ROLES_PER_ROUND_MAX &&
+    roles.every(
+      ([role, t]) =>
+        isBoundedText(role) &&
+        isRecord(t) &&
+        (t.input === null || isCount(t.input)) &&
+        (t.output === null || isCount(t.output)) &&
+        isCount(t.unknownTurns)
+    )
   )
 }
 
 function isRound(v: unknown): boolean {
   return (
     isRecord(v) &&
+    (v.tokens === undefined || isTokens(v.tokens)) &&
+    (v.findings === undefined || isFindingCounts(v.findings)) &&
     Array.isArray(v.reviewers) &&
     v.reviewers.every(isReviewer) &&
     Array.isArray(v.seats) &&
@@ -215,7 +305,8 @@ function isStoryEntry(v: unknown): v is StoryEntryView {
     (NARRATION_KIND_NAMES as readonly string[]).includes(v.kind) &&
     isBoundedText(v.text) &&
     typeof v.personNeeded === 'boolean' &&
-    isNullableBoundedText(v.command)
+    isNullableBoundedText(v.command) &&
+    isOptionalTime(v.lengthMs)
   )
 }
 
@@ -243,12 +334,25 @@ function isTask(v: unknown): v is TaskView {
     isRecord(v) &&
     isInt(v.task) &&
     isNullableText(v.title) &&
+    (v.trackerUrl === undefined || isNullableText(v.trackerUrl)) &&
+    (v.tracker === undefined || isNullableText(v.tracker)) &&
+    (v.group === undefined || isNullableText(v.group)) &&
+    (v.milestone === undefined || isNullableText(v.milestone)) &&
+    (v.sources === undefined ||
+      (Array.isArray(v.sources) && v.sources.every((source) => typeof source === 'string'))) &&
+    isOptionalTime(v.startedAt) &&
+    (v.roundLimit === undefined ||
+      v.roundLimit === null ||
+      (isInt(v.roundLimit) && v.roundLimit >= 1 && v.roundLimit <= ROUND_LIMIT_MAX)) &&
+    isOptionalTime(v.readyAt) &&
+    (v.waitedMs === undefined || (typeof v.waitedMs === 'number' && Number.isFinite(v.waitedMs) && v.waitedMs >= 0)) &&
     typeof v.state === 'string' &&
     (TASK_STATE_NAMES as readonly string[]).includes(v.state) &&
     typeof v.amber === 'boolean' &&
     isNullableText(v.reason) &&
     isNullableText(v.decision) &&
     isNullableInt(v.pr) &&
+    (v.prUrl === undefined || v.prUrl === null || isPullRequestUrl(v.prUrl)) &&
     (v.prState === null ||
       (typeof v.prState === 'string' && (PULL_REQUEST_STATE_NAMES as readonly string[]).includes(v.prState))) &&
     isNullableTime(v.prStateSince) &&
@@ -276,7 +380,6 @@ function isRepository(v: unknown): v is RepositoryView {
     isRecord(v) &&
     typeof v.id === 'string' &&
     isNullableText(v.remote) &&
-    isNullableBoundedText(v.branch) &&
     isStatus(v.status) &&
     isCoverage(v.coverage) &&
     Array.isArray(v.tasks) &&
@@ -327,7 +430,7 @@ export function parseServerMessage(text: string): ServerMessage | null {
 // ---------------------------------------------------------------------------
 // The terminal endpoint: one task's terminal lines, over plain HTTP, never on the WebSocket
 
-/** One task's terminal lines, paged after a cursor: `GET <route>?repository=<id>&task=<n>&after=<cursor>`. */
+/** One task's terminal lines, paged after a cursor: `GET <route>?owner=<owner>&repo=<repo>&task=<n>&after=<cursor>`. */
 export const TERMINAL_ROUTE = '/api/mission-control/terminal'
 /** The most terminal lines one page carries. */
 export const TERMINAL_PAGE_MAX = 500
@@ -342,6 +445,9 @@ export type TerminalMarkName = (typeof TERMINAL_MARK_NAMES)[number]
  */
 export type TerminalLineView = {
   n: number
+  /** The source record and its Log position, absent on earlier terminal pages. */
+  recordName?: string
+  position?: number
   at: number
   mark: TerminalMarkName
   seat: string
@@ -360,6 +466,8 @@ export type TerminalPageView = {
   next: number
   more: boolean
   leftOut: number
+  /** Changes when the server corrects the provisional terminal suffix. */
+  revision?: number
 }
 
 function isTerminalLine(v: unknown): v is TerminalLineView {
@@ -367,6 +475,8 @@ function isTerminalLine(v: unknown): v is TerminalLineView {
     isRecord(v) &&
     isInt(v.n) &&
     v.n > 0 &&
+    ((v.recordName === undefined && v.position === undefined) ||
+      (isBoundedText(v.recordName) && isUnsignedSafeInteger(v.position))) &&
     typeof v.at === 'number' &&
     Number.isFinite(v.at) &&
     typeof v.mark === 'string' &&
@@ -389,9 +499,16 @@ export function parseTerminalPage(text: string): TerminalPageView | null {
   if (!isRecord(raw) || !Array.isArray(raw.lines) || raw.lines.length > TERMINAL_PAGE_MAX) return null
   if (!raw.lines.every(isTerminalLine) || !isInt(raw.next) || raw.next < 0) return null
   if (typeof raw.more !== 'boolean' || !isInt(raw.leftOut) || raw.leftOut < 0) return null
+  if (raw.revision !== undefined && !isUnsignedSafeInteger(raw.revision)) return null
   const lines = raw.lines as TerminalLineView[]
   if (lines.some((line, i) => i > 0 && line.n <= (lines[i - 1] as TerminalLineView).n)) return null
-  return { lines, next: raw.next, more: raw.more, leftOut: raw.leftOut }
+  return {
+    lines,
+    next: raw.next,
+    more: raw.more,
+    leftOut: raw.leftOut,
+    ...(raw.revision === undefined ? {} : { revision: raw.revision })
+  }
 }
 
 /** Reads one browser frame. The only message the server accepts is `resync`; every other shape is refused. */

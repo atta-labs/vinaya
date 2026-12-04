@@ -47,6 +47,17 @@ test('change moments carry their fields and final events correlate only with an 
   expect(records[7]?.spanContext?.traceId).toBe(traceIdFor('run-1'))
 })
 
+test('opened writes the web address as vinaya.change.link only when given', () => {
+  const { handle, logs, errors } = harness()
+  handle.change.opened({ change: '7', commit: 'abc', link: 'https://github.com/o/r/pull/7' })
+  handle.change.opened({ change: '8', commit: 'def' })
+  expect(errors).toEqual([])
+  const [withLink, without] = logs.getFinishedLogRecords()
+  expect(withLink?.eventName).toBe(E.changeOpened)
+  expect(withLink?.attributes[A.changeLink]).toBe('https://github.com/o/r/pull/7')
+  expect(without?.attributes).not.toHaveProperty(A.changeLink)
+})
+
 test('merged, reverted, incident and closed link to the handle run unless a run is given', () => {
   const { handle, logs, errors } = harness({ runId: 'change-run' })
   handle.change.merged({ by: 'operator' })

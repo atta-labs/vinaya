@@ -1,7 +1,7 @@
 'use client'
 
 import { motion, useReducedMotion, type Transition } from 'motion/react'
-import { DOT, Glyph, LINE, MARK } from './icons/glyph'
+import { DOT, Glyph, LINE, MARK } from '@vinaya/ui'
 
 const SIMPLE = 'M12 7L21 12L12 17L3 12Z'
 const MEDIUM = 'M12 5L21 9.5L12 14L3 9.5Z'

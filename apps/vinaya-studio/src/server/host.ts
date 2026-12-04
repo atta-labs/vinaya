@@ -6,7 +6,7 @@ import { TERMINAL_ROUTE } from '../lib/mission-control-protocol.ts'
 import { LIVE_HELLO, LIVE_ROUTE } from './live-protocol.ts'
 import type { PictureService } from './picture-service.ts'
 import { terminalPage } from './projection.ts'
-import { type RepositoryView, repositoryViews, type StudioRepository } from './repositories.ts'
+import { type RepositoryView, repositoryViews, repositoryWireId, type StudioRepository } from './repositories.ts'
 import { BOOTSTRAP_ROUTE, createSessionGuard, type SessionDecision } from './session.ts'
 
 /**
@@ -39,13 +39,13 @@ const WHOLE = /^\d{1,15}$/
 
 /**
  * The terminal endpoint: one task's terminal lines after a cursor, read from the shared picture service. The host's
- * session, Host and Origin checks run before it, as for every application route. A repository is named by its wire id
- * (`r1`, `r2`, ... in launch order), never its path; an unknown repository or task is not found, and with no service
- * every task is unknown. Only `GET` is answered.
+ * session, Host and Origin checks run before it, as for every application route. A repository is named by its `owner`
+ * and `repo`, never its path or its place in the launch list; an unknown repository or task is not found, and with no
+ * service every task is unknown. Only `GET` is answered.
  */
 export function createTerminalRoute(
   service: TerminalSource | null,
-  repositories: readonly Pick<StudioRepository, 'root'>[]
+  repositories: readonly Pick<StudioRepository, 'root' | 'remote'>[]
 ): RouteHandler {
   return (req, res) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -54,15 +54,16 @@ export function createTerminalRoute(
       return
     }
     const query = new URL(req.url ?? '/', 'http://studio.invalid').searchParams
-    const repository = query.get('repository') ?? ''
+    const owner = query.get('owner') ?? ''
+    const repo = query.get('repo') ?? ''
     const task = query.get('task') ?? ''
     const after = query.get('after') ?? '0'
-    const index = /^r[1-9]\d{0,5}$/.test(repository) ? Number(repository.slice(1)) - 1 : -1
-    if (index < 0 || !WHOLE.test(task) || !WHOLE.test(after)) {
-      answerJson(res, 400, { error: 'name a repository id, a task number and a whole-number cursor' })
+    if (!WHOLE.test(task) || !WHOLE.test(after)) {
+      answerJson(res, 400, { error: 'name a task number and a whole-number cursor' })
       return
     }
-    const root = repositories[index]?.root
+    const id = `${owner}/${repo}`
+    const root = repositories.find((r) => repositoryWireId(r) === id)?.root
     const snapshot = root === undefined || service === null ? null : service.snapshot(root)
     const found = snapshot?.picture.tasks.find((t) => t.task === Number(task))
     if (root === undefined || found === undefined) {

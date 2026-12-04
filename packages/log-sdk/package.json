@@ -21,6 +21,13 @@
       "import": "./dist/contract-entry.js",
       "default": "./dist/contract-entry.js"
     },
+    "./catalogue": {
+      "source": "./src/contract/catalogue.ts",
+      "bun": "./src/contract/catalogue.ts",
+      "types": "./dist/contract/catalogue.d.ts",
+      "import": "./dist/contract/catalogue.js",
+      "default": "./dist/contract/catalogue.js"
+    },
     "./package.json": "./package.json"
   },
   "types": "./dist/index.d.ts",

@@ -117,7 +117,7 @@ export function fakeDeps(world: World): LiveDeveloperContextLoopDeps {
       world.opened.push({ title: input.title, body: input.body })
       world.pr = { number: 7 }
       world.prBody = input.body
-      return 7
+      return { number: 7 }
     },
     fetchPrBody: () => world.prBody,
     updatePrBody: async (input: { body: string }) => {

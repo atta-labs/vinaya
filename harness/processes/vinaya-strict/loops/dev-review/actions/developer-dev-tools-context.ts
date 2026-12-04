@@ -47,7 +47,7 @@ export type DeveloperDevToolDeps = {
   /** The driver's PR-body gate — validates a body before it is written to the forge. Async-tolerant: the loop's real gate runs `vinaya pr create`'s body checks. */
   validatePrBody: (body: string, title?: string) => BodyValidation | Promise<BodyValidation>
   /** Open the task's PR with an already-validated title/body. */
-  openPullRequest: (title: string, body: string) => Promise<DevToolResult<{ prNumber: number }>>
+  openPullRequest: (title: string, body: string) => Promise<DevToolResult<{ prNumber: number; url?: string }>>
   /** Replace the PR body (already validated). */
   updatePullRequestBody: (body: string) => Promise<DevToolResult<{ prNumber: number }>>
   /** Regenerate the PR body's Evidence block for the current head, running the checks it attests. */

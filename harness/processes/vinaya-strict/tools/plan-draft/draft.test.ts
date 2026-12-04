@@ -152,6 +152,40 @@ describe('parsePlanDraft', () => {
   })
 })
 
+describe('a single-Issue draft', () => {
+  const one = (over: Partial<PlanDraft> = {}): PlanDraft => ({
+    ...draft(),
+    tasks: [{ number: 1, issue: null, title: 'Fix one thing', body: rationale('`Depends-on: —`'), labels: ['a'] }],
+    scope: [{ item: 'Alpha', disposition: { kind: 'delivered', task: 1 } }],
+    singleIssue: true,
+    ...over
+  })
+
+  it('parses with one task, and refuses two, a tranche title and a tranche label', () => {
+    expect(parsePlanDraft(one()).ok).toBe(true)
+    expect(parsePlanDraft(one({ tasks: draft().tasks })).ok).toBe(false)
+    const titled = one()
+    titled.tasks[0]!.title = '[sample-plan] 1 — Fix one thing'
+    expect(parsePlanDraft(titled).ok).toBe(false)
+    const labelled = one()
+    labelled.tasks[0]!.labels = ['vinaya/tranche:sample-plan']
+    expect(parsePlanDraft(labelled).ok).toBe(false)
+  })
+
+  it('changes the fingerprint with the mark, and leaves it unchanged by the recorded start of publication', () => {
+    const marked = one()
+    const { singleIssue: _mark, ...unmarked } = marked
+    expect(draftFingerprint(marked)).not.toBe(draftFingerprint(unmarked as PlanDraft))
+    expect(draftFingerprint({ ...marked, publicationStartedAt: '2026-01-01T00:00:00.000Z' })).toBe(
+      draftFingerprint(marked)
+    )
+  })
+
+  it('leaves the fingerprint of a draft without the mark as it was', () => {
+    expect(canonicalDraft(draft())).not.toContain('singleIssue')
+  })
+})
+
 describe('draftFromIssues', () => {
   const issue = (number: number, title: string, body = 'Body') => ({ number, title, body, labels: ['x'] })
 

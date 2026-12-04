@@ -37,6 +37,9 @@ export type StepStarted = {
   kind?: string
   /** The file or command the step works on. */
   target?: string
+  /** Whole lines an edit or create step added and removed, as its own tool input gave them; absent when none were given. */
+  linesAdded?: number
+  linesRemoved?: number
   spanId?: string
   key?: string
   startTime?: TimeInput
@@ -44,7 +47,13 @@ export type StepStarted = {
   parent?: SpanParent
 }
 
-export type StepEnded = { errorType?: string; errorLine?: string; endTime?: TimeInput }
+export type StepEnded = {
+  errorType?: string
+  errorLine?: string
+  /** The exit code the agent reported for a command, a whole number; written only when given. */
+  exitCode?: number
+  endTime?: TimeInput
+}
 
 export type AgentReturned = {
   /** change opened, round pushed, verdict, escalation, plan or done */
@@ -173,6 +182,11 @@ export function failed(core: WriterCore, options: AgentFailed): void {
   )
 }
 
+/** A line count is a whole number, zero or more; anything else is left unwritten. */
+function wholeCount(value: number | undefined): number | undefined {
+  return value !== undefined && Number.isInteger(value) && value >= 0 ? value : undefined
+}
+
 /** An agent step is an `execute_tool {tool}` span under its agent. */
 export function stepStarted(core: WriterCore, options: StepStarted): SpanParent {
   return startSpan(core, {
@@ -183,7 +197,9 @@ export function stepStarted(core: WriterCore, options: StepStarted): SpanParent 
       [A.toolName]: options.tool,
       [A.toolCallId]: options.callId,
       [A.stepKind]: options.kind,
-      [A.stepTarget]: options.target
+      [A.stepTarget]: options.target,
+      [A.stepLinesAdded]: wholeCount(options.linesAdded),
+      [A.stepLinesRemoved]: wholeCount(options.linesRemoved)
     },
     parent: options.parent ?? core.current.agent ?? core.current.round ?? runSpanRef(core),
     spanId: options.spanId,
@@ -193,7 +209,17 @@ export function stepStarted(core: WriterCore, options: StepStarted): SpanParent 
 }
 
 export function stepEnded(core: WriterCore, step: SpanParent, options: StepEnded = {}): void {
-  endSpan(core, step, { [A.stepErrorLine]: options.errorLine }, options.endTime, options.errorType)
+  endSpan(
+    core,
+    step,
+    {
+      [A.stepErrorLine]: options.errorLine,
+      [A.stepExitCode]:
+        options.exitCode !== undefined && Number.isInteger(options.exitCode) ? options.exitCode : undefined
+    },
+    options.endTime,
+    options.errorType
+  )
 }
 
 /** The agent states how confident it is, as an event on its span. */

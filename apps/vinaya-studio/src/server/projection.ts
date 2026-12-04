@@ -1,10 +1,16 @@
 import { createHash } from 'node:crypto'
-import type {
-  FeedLine,
-  FindingCounts,
-  RoundPicture,
-  TaskPicture,
-  TerminalEntry
+import { classifyDocumentationSource } from '@harness/kernel/issue-documentation.ts'
+import { terminalText } from '@harness/workflow/tools/record-lines.ts'
+import {
+  type FeedLine,
+  type FindingCounts,
+  type RoleTokens,
+  type RoundPicture,
+  type TaskPicture,
+  terminalCutoff,
+  terminalEnd,
+  terminalEntriesAfter,
+  type TerminalEntry
 } from '../../../../harness/processes/vinaya-strict/tools/mission-control/picture.ts'
 import type {
   CoverageView,
@@ -15,10 +21,16 @@ import type {
   StoryEntryView,
   TaskView,
   TerminalLineView,
-  TerminalPageView
+  TerminalPageView,
+  TokensView
 } from '../lib/mission-control-protocol.ts'
 import {
+  FINDING_SEVERITIES_MAX,
+  FINDING_SEVERITY_PATTERN,
+  isPullRequestUrl,
   REVIEWER_ROLES_MAX,
+  ROLES_PER_ROUND_MAX,
+  ROUND_LIMIT_MAX,
   SEATS_PER_ROUND_MAX,
   STORY_PER_TASK_MAX,
   TASKS_PER_REPOSITORY_MAX,
@@ -42,7 +54,25 @@ const nullableText = (value: string | null): string | null => (value === null ? 
 function counts(value: FindingCounts | null): FindingCountsView | null {
   return value === null
     ? null
-    : { blocking: value.blocking, nonBlocking: value.nonBlocking, unclassified: value.unclassified }
+    : {
+        blocking: value.blocking,
+        nonBlocking: value.nonBlocking,
+        unclassified: value.unclassified,
+        severities: Object.fromEntries(
+          Object.entries(value.severities)
+            .filter(([name]) => FINDING_SEVERITY_PATTERN.test(name))
+            .slice(0, FINDING_SEVERITIES_MAX)
+        )
+      }
+}
+
+/** Tokens by role copied field by field; unknown stays `null`, and no more than the bound's roles are sent. */
+function tokensView(tokens: Record<string, RoleTokens> | undefined, max: number): TokensView {
+  const view: TokensView = {}
+  for (const [role, t] of Object.entries(tokens ?? {}).slice(0, max)) {
+    view[text(role)] = { input: t.input, output: t.output, unknownTurns: t.unknownTurns }
+  }
+  return view
 }
 
 function roundView(round: RoundPicture): RoundView {
@@ -54,15 +84,22 @@ function roundView(round: RoundPicture): RoundView {
     outcome: round.outcome,
     checksGreen: round.checksGreen,
     agents: { ...round.agents },
-    seats: round.seats.slice(0, SEATS_PER_ROUND_MAX).map((s) => ({ seat: text(s.seat), state: s.state })),
+    seats: round.seats.slice(0, SEATS_PER_ROUND_MAX).map((s) => ({
+      seat: text(s.seat),
+      state: s.state,
+      startedAt: s.startedAt ?? null,
+      endedAt: s.endedAt ?? null
+    })),
     confidence: round.confidence?.value ?? null,
     reviewers: round.reviewers.map((r) => ({
       role: text(r.role),
       outcome: r.outcome,
       blocking: r.blocking,
+      findings: counts(r.findings),
       shared: r.shared
     })),
-    findings: counts(round.findings)
+    findings: counts(round.findings),
+    tokens: tokensView(round.tokens, ROLES_PER_ROUND_MAX)
   }
 }
 
@@ -78,8 +115,17 @@ function storyEntry(line: FeedLine): StoryEntryView {
     kind: line.kind,
     text: text(line.text),
     personNeeded: line.personNeeded,
-    command: nullableText(line.command)
+    command: nullableText(line.command),
+    lengthMs: line.lengthMs ?? null
   }
+}
+
+function trackerLink(value: string | null | undefined): string | null {
+  if (value == null) return null
+  const source = classifyDocumentationSource(value)
+  if (source.kind !== 'url') return null
+  const url = URL.parse(source.url)
+  return url?.username || url?.password ? null : source.url
 }
 
 export function taskView(task: TaskPicture): TaskView {
@@ -90,11 +136,23 @@ export function taskView(task: TaskPicture): TaskView {
   return {
     task: task.task,
     title: nullableText(task.title),
+    trackerUrl: trackerLink(task.trackerUrl),
+    tracker: task.tracker ?? null,
+    group: task.group ?? null,
+    milestone: task.milestone ?? null,
+    sources: (task.sources ?? []).filter((source) => classifyDocumentationSource(source).kind !== 'unresolvable'),
+    startedAt: task.startedAt ?? null,
+    // A limit beyond the wire bound is sent as unknown, so the page never refuses a frame over it.
+    roundLimit:
+      task.roundLimit != null && task.roundLimit >= 1 && task.roundLimit <= ROUND_LIMIT_MAX ? task.roundLimit : null,
+    readyAt: task.readyAt ?? null,
+    waitedMs: task.waitedMs ?? 0,
     state: task.state,
     amber: task.amber,
     reason: nullableText(task.reason),
     decision: nullableText(task.decision),
     pr: task.pr,
+    prUrl: isPullRequestUrl(task.prUrl) ? task.prUrl : null,
     prState: task.prState,
     prStateSince: task.prStateSince,
     nowLine: text(task.nowLine),
@@ -120,6 +178,8 @@ function terminalWords(value: string, root: string): string {
 function terminalLine(line: TerminalEntry, root: string): TerminalLineView {
   return {
     n: line.n,
+    recordName: terminalWords(terminalText(line.recordName), root),
+    position: line.position,
     at: line.at,
     mark: line.mark,
     seat: terminalWords(line.seat, root),
@@ -135,14 +195,20 @@ function terminalLine(line: TerminalEntry, root: string): TerminalLineView {
  * line is built field by field, its texts cut at `TEXT_MAX`, and the repository's own folder never appears in them.
  */
 export function terminalPage(task: TaskPicture, after: number, root: string): TerminalPageView {
-  const pending = task.terminal.filter((line) => line.n > after)
-  const lines = pending.slice(0, TERMINAL_PAGE_MAX).map((line) => terminalLine(line, root))
+  const lines: TerminalLineView[] = []
+  for (const line of terminalEntriesAfter(task, after)) {
+    lines.push(terminalLine(line, root))
+    if (lines.length === TERMINAL_PAGE_MAX) break
+  }
+  const cutoff = terminalCutoff(task)
+  const next = lines.at(-1)?.n ?? Math.max(after, cutoff)
   return {
     lines,
     // A cursor inside the dropped stretch moves past it, so the same left-out lines are declared once.
-    next: lines.at(-1)?.n ?? Math.max(after, task.terminalLeftOut),
-    more: pending.length > lines.length,
-    leftOut: Math.max(0, task.terminalLeftOut - after)
+    next,
+    more: next < terminalEnd(task),
+    leftOut: Math.max(0, cutoff - after),
+    ...(task.terminalRevision === undefined ? {} : { revision: task.terminalRevision })
   }
 }
 
@@ -158,12 +224,11 @@ export function coverageView(snapshot: RepositorySnapshot): CoverageView {
   }
 }
 
-/** One repository under its opaque wire id, with its checked-out branch. The local root path never appears. */
+/** One repository under its opaque wire id. The local root path never appears. */
 export function repositoryView(id: string, snapshot: RepositorySnapshot): RepositoryView {
   return {
     id,
     remote: snapshot.remote,
-    branch: nullableText(snapshot.branch),
     status: statusView(snapshot),
     coverage: coverageView(snapshot),
     tasks: snapshot.picture.tasks.slice(0, TASKS_PER_REPOSITORY_MAX).map(taskView)

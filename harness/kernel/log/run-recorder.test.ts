@@ -275,6 +275,74 @@ test("a stage change becomes a stage-changed event with the stage and round, gov
   expect(attribute(stage, 'vinaya.work.ref')).toBe('404')
 })
 
+test('an edit step records its added and removed lines, a create step its lines as added, another step none', () => {
+  const { recorder, spans } = setup()
+  const turn = recorder.turn({ seat: 'developer', key: 'turn-lines' })
+  turn.steps.observe({
+    type: 'start',
+    id: 'e1',
+    tool: 'Edit',
+    kind: 'editing',
+    target: 'a.ts',
+    at: 1_000,
+    linesAdded: 31,
+    linesRemoved: 9
+  })
+  turn.steps.observe({
+    type: 'start',
+    id: 'w1',
+    tool: 'Write',
+    kind: 'creating',
+    target: 'b.ts',
+    at: 1_100,
+    linesAdded: 48
+  })
+  turn.steps.observe({ type: 'start', id: 'f1', tool: 'file_change', kind: 'editing', target: 'c.ts', at: 1_200 })
+  turn.returned({ outcome: 'done' })
+  const edit = spans().find((s) => s.name === 'execute_tool Edit')
+  const write = spans().find((s) => s.name === 'execute_tool Write')
+  const change = spans().find((s) => s.name === 'execute_tool file_change')
+  expect(attribute(edit, 'vinaya.step.lines_added')).toBe(31)
+  expect(attribute(edit, 'vinaya.step.lines_removed')).toBe(9)
+  expect(attribute(write, 'vinaya.step.lines_added')).toBe(48)
+  expect(attribute(write, 'vinaya.step.lines_removed')).toBeUndefined()
+  expect(attribute(change, 'vinaya.step.lines_added')).toBeUndefined()
+  expect(attribute(change, 'vinaya.step.lines_removed')).toBeUndefined()
+})
+
+test('a failed step records the exit code its stream reported, and a failed step with none records none', () => {
+  const { recorder, spans } = setup()
+  const turn = recorder.turn({ seat: 'developer', key: 'turn-exit' })
+  turn.steps.observe({ type: 'start', id: 'x1', tool: 'command_execution', kind: 'running', target: 'make', at: 1_000 })
+  turn.steps.observe({
+    type: 'result',
+    id: 'x1',
+    kind: 'running',
+    target: 'make',
+    ok: false,
+    durationMs: 10,
+    at: 1_010,
+    error: 'exit 1',
+    exitCode: 1
+  })
+  turn.steps.observe({ type: 'start', id: 'x2', tool: 'Bash', kind: 'running', target: 'make', at: 2_000 })
+  turn.steps.observe({
+    type: 'result',
+    id: 'x2',
+    kind: 'running',
+    target: 'make',
+    ok: false,
+    durationMs: 10,
+    at: 2_010
+  })
+  turn.returned({ outcome: 'done' })
+  const codex = spans().find((s) => s.name === 'execute_tool command_execution')
+  const claude = spans().find((s) => s.name === 'execute_tool Bash')
+  expect(attribute(codex, 'vinaya.step.exit_code')).toBe(1)
+  expect(attribute(claude, 'error.type')).toBe('failed')
+  expect(attribute(claude, 'vinaya.step.exit_code')).toBeUndefined()
+})
+
 test('a step left open when the turn ends is closed as interrupted', () => {
   const { recorder, spans } = setup()
   const turn = recorder.turn({ seat: 'developer', key: 'turn-4' })

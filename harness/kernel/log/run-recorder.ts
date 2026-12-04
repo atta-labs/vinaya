@@ -336,6 +336,8 @@ export function createRunRecorder(deps: RunRecorderDeps) {
               callId: step.id,
               kind: step.kind,
               target: step.target,
+              ...(step.linesAdded === undefined ? {} : { linesAdded: step.linesAdded }),
+              ...(step.linesRemoved === undefined ? {} : { linesRemoved: step.linesRemoved }),
               parent,
               key: `step:${key}:${step.id}`,
               startTime: step.at
@@ -350,7 +352,8 @@ export function createRunRecorder(deps: RunRecorderDeps) {
           log.agent.stepEnded(started.ref, {
             endTime: started.startedAt + step.durationMs,
             ...(step.ok ? {} : { errorType: step.failedTests === undefined ? 'failed' : 'tests_failed' }),
-            ...(step.ok || step.failedTests === undefined ? {} : { errorLine: `${step.failedTests} failed` })
+            ...(step.ok || step.failedTests === undefined ? {} : { errorLine: `${step.failedTests} failed` }),
+            ...(step.ok || step.exitCode === undefined ? {} : { exitCode: step.exitCode })
           })
         } catch (error) {
           report(error)

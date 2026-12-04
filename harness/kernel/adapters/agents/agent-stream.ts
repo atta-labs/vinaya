@@ -1,6 +1,7 @@
 import { type AgentLineParts, renderNarratedUpdate } from './agent-line.js'
 import {
   createNarrationState,
+  type NarratedAction,
   type NarratedUpdate,
   type NarrationContext,
   scrub,
@@ -26,7 +27,17 @@ const DETAIL_LINE_MAX = 400
  * agent's words.
  */
 export type AgentStep =
-  | { type: 'start'; id: string; tool: string; kind: string; target: string; at: number }
+  | {
+      type: 'start'
+      id: string
+      tool: string
+      kind: string
+      target: string
+      at: number
+      /** Lines an edit added and removed, or a created file's lines as added; absent when the stream gave none. */
+      linesAdded?: number
+      linesRemoved?: number
+    }
   | {
       type: 'result'
       id: string
@@ -37,6 +48,7 @@ export type AgentStep =
       at: number
       error?: string
       failedTests?: number
+      exitCode?: number
     }
 
 /** Receives each agent step as the stream renders; never able to change the rendered lines. */
@@ -123,6 +135,14 @@ function isEventName(text: string): boolean {
   return /^[a-z_]+(?:\.[a-z_]+)+$/.test(text.trim())
 }
 
+/** The line counts an action's own tool input gave: an edit's added and removed, a created file's lines as added. */
+function stepLines(update: NarratedAction): { linesAdded?: number; linesRemoved?: number } {
+  if (update.kind === 'editing' && update.added !== undefined && update.removed !== undefined)
+    return { linesAdded: update.added, linesRemoved: update.removed }
+  if (update.kind === 'creating' && update.lines !== undefined) return { linesAdded: update.lines }
+  return {}
+}
+
 /** Hands one translated update to the observer as a step; an observer that throws changes nothing. */
 function observeStep(onStep: AgentStepObserver, update: NarratedUpdate, tools: Map<string, string>, at: number): void {
   try {
@@ -136,7 +156,8 @@ function observeStep(onStep: AgentStepObserver, update: NarratedUpdate, tools: M
         tool: tools.get(update.id.split('#')[0] ?? '') ?? '',
         kind: update.kind,
         target: update.subject,
-        at: update.at
+        at: update.at,
+        ...stepLines(update)
       })
       return
     }
@@ -149,7 +170,8 @@ function observeStep(onStep: AgentStepObserver, update: NarratedUpdate, tools: M
       durationMs: update.durationMs,
       at,
       ...(update.error === undefined ? {} : { error: update.error }),
-      ...(update.failedTests === undefined ? {} : { failedTests: update.failedTests })
+      ...(update.failedTests === undefined ? {} : { failedTests: update.failedTests }),
+      ...(update.exitCode === undefined ? {} : { exitCode: update.exitCode })
     })
   } catch {
     // An observer never changes the rendering it watches.

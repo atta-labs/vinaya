@@ -242,7 +242,10 @@ describe('rounds, review and the change through the run handle', () => {
         head: 'bbb',
         all_approve: false,
         blockers: 1,
-        findings: [{ id: 'F1', severity: 'MAJOR', location: 'a.ts:1', policy_treatment: 'blocking' }],
+        findings: [
+          { id: 'F1', severity: 'MAJOR', seat: 'code-reviewer', location: 'a.ts:1', policy_treatment: 'blocking' },
+          { id: 'F2', severity: 'MINOR', location: 'b.ts:2' }
+        ],
         reviewers: [
           { role: 'code-reviewer', outcome: 'changes_requested', blockers: 1 },
           { role: 'security', outcome: 'approve', blockers: 0 }
@@ -302,6 +305,12 @@ describe('rounds, review and the change through the run handle', () => {
     expect(confidence.filter((e) => attributeOf(e, 'vinaya.confidence') === undefined)).toHaveLength(1)
     const verdicts = world.events().find((e) => eventNameOf(e) === 'vinaya.review.verdicts')
     expect(attributeOf(verdicts, 'vinaya.review.blocking_count')).toBe(1)
+    // A list attribute: read its string values directly, in the finding order.
+    const seats = verdicts.attributes.find((a: { key: string }) => a.key === 'vinaya.review.finding_seats')
+    expect(seats?.value.arrayValue.values.map((v: { stringValue: string }) => v.stringValue)).toEqual([
+      'code-reviewer',
+      ''
+    ])
   })
 
   it('writes the change, and a merge linked to the run, by the run’s own watch', async () => {
@@ -349,8 +358,21 @@ describe('rounds, review and the change through the run handle', () => {
     expect(attributeOf(merged[0], 'vinaya.actor')).toBe('octocat')
     const opened = world.events().find((e) => eventNameOf(e) === 'vinaya.change.opened')
     expect(attributeOf(opened, 'vinaya.change.id')).toBe('318')
+    expect(attributeOf(opened, 'vinaya.change.link')).toBeUndefined()
     const pushed = world.events().find((e) => eventNameOf(e) === 'vinaya.change.pushed')
     expect(attributeOf(pushed, 'vinaya.change.tests_picked')).toBe(4)
+  })
+
+  it('passes a pr_opened url on as the change link', async () => {
+    const world = createRunLifecycleWorld()
+    const recorder = world.process()
+    write(world, recorder, started)
+    const url = 'https://github.com/o/r/pull/318'
+    write(world, recorder, loop({ event: 'pr_opened', round: 2, pr: 318, head: 'ccc', url }))
+    await recorder.drain()
+    expect(world.errors).toEqual([])
+    const opened = world.events().find((e) => eventNameOf(e) === 'vinaya.change.opened')
+    expect(attributeOf(opened, 'vinaya.change.link')).toBe(url)
   })
 
   it('writes a pull request closed without merging as closed, never merged', async () => {

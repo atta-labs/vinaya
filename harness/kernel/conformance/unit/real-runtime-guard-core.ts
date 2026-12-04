@@ -52,7 +52,7 @@
  * Claude Code and one under Codex are judged alike.
  */
 import { execFileSync } from 'node:child_process'
-import { lstatSync, readdirSync, readFileSync } from 'node:fs'
+import { type Dirent, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, relative, sep } from 'node:path'
 
@@ -146,7 +146,8 @@ export function isLogCacheReaderIndex(rel: string): boolean {
  * Whether `rel` is a local copy's delivery state, its folder or a file in it (`logs/<repository>/.otlp-delivery/…`): the receipts and
  * staged lines a sender writes as it delivers the repository's whole local copy. Any process on the host with an
  * OpenTelemetry address resolved delivers that copy, another loop's driver included, so its time says nothing about
- * this run's tests. A test's own records still land in local-copy segments, which stay judged.
+ * this run's tests. A test's own records still land in local-copy segments, which stay judged. The walk skips the
+ * folder by its path, unread: it neither lists nor stats anything in it.
  */
 export function isLocalCopyDeliveryState(rel: string): boolean {
   const parts = rel.split(sep)
@@ -254,31 +255,44 @@ function runRecordNamesRunningProcess(taskDir: string): boolean {
  * Paths (relative to `root`) touched since `sinceMs`; `[]` when the directory does not exist.
  * `liveAtStart` is the live tasks' exempt prefixes read at start: by default the set this
  * module took when it loaded, when `root` is the directory it was taken from, else none.
+ * Each folder is listed with entry types: a local copy's delivery folder is skipped by its path, unread, and a
+ * regular file that names a sanctioned append is accepted by its name and listed type, neither stat'ed. `statFn`
+ * is the stat every other entry gets (default `lstatSync`), so a test can count the calls.
  */
 export function touchedSince(
   root: string,
   sinceMs: number,
   exempt: string[],
-  liveAtStart: string[] = root === START_ROOT ? LIVE_AT_START : []
+  liveAtStart: string[] = root === START_ROOT ? LIVE_AT_START : [],
+  statFn: typeof lstatSync = lstatSync
 ): string[] {
   const touched: string[] = []
   // The repository folders under `logs` that hold the sanctioned append's file.
   const sanctionedFolders = new Set<string>()
   const exemptAll = [...exempt, ...liveAtStart, ...liveTaskPrefixes(root)]
   const walk = (dir: string): void => {
-    let names: string[]
+    let entries: Dirent[]
     try {
-      names = readdirSync(dir)
+      entries = readdirSync(dir, { withFileTypes: true })
     } catch {
       return
     }
-    for (const name of names) {
+    for (const entry of entries) {
+      const name = entry.name
       const full = join(dir, name)
       const rel = relative(root, full)
       if (exemptAll.some((p) => rel === p || rel.startsWith(`${p}/`))) continue
+      // Decided from the path and the listed type alone, before any stat: a local copy's delivery folder is
+      // skipped unread (it can hold tens of thousands of files), and a sanctioned append's regular file is
+      // recorded without a stat. A listing that reports no type answers false and falls through to the stat.
+      if (entry.isDirectory() && isLocalCopyDeliveryState(rel)) continue
+      if (entry.isFile() && isSanctionedAppend(rel)) {
+        sanctionedFolders.add(rel.split(sep)[1] as string)
+        continue
+      }
       let st: ReturnType<typeof lstatSync>
       try {
-        st = lstatSync(full)
+        st = statFn(full)
       } catch {
         continue
       }

@@ -1056,6 +1056,29 @@ describe('the ready push deferring its selected tests to required CI', () => {
     })
     expect(existsSync(gitPath(dir, READY_DEFERRAL_MARKER) as string)).toBe(false)
   })
+
+  test('the open step returns the address the open tool reported, and the pr_opened event carries it as url', async () => {
+    const { prOpenedEvent } = await import('../flow-v2-events')
+    const dir = repo()
+    const build = (result: { prNumber: number; url?: string }) =>
+      liveV2Functions({
+        worktreePath: dir,
+        branch: 'task/issue-1',
+        store: stagedPullRequestStore(join(dir, 'run')),
+        findOpenPullRequest: () => null,
+        remoteHead: () => null,
+        openWithDeveloperTool: async () => ({ ok: true, result }) as never
+      })
+    const staged = { title: 't', body: 'b' } as never
+    const url = 'https://github.com/o/r/pull/9'
+    const withUrl = await build({ prNumber: 9, url }).openPullRequest(staged)
+    expect(withUrl).toEqual({ ok: true, pr: 9, url })
+    const without = await build({ prNumber: 9 }).openPullRequest(staged)
+    expect(without).toEqual({ ok: true, pr: 9 })
+    const loop = { id: 'loop-1', task: 1, round: 1 } as never
+    expect(prOpenedEvent(loop, 9, 'abc', url)).toMatchObject({ event: 'pr_opened', pr: 9, head: 'abc', url })
+    expect(prOpenedEvent(loop, 9, 'abc')).not.toHaveProperty('url')
+  })
 })
 
 describe('a driver-owned repair push on the run’s own open pull request', () => {

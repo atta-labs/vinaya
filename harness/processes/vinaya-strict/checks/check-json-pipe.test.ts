@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -15,13 +15,13 @@ import { spawnBudgetedAsync, spawnSyncBudgeted, stripVinayaEnv } from '@harness/
  * is exactly how it shipped undetected.
  *
  * This test therefore spawns a real `node` subprocess against the built
- * `dist/index.js` (Bun does not reproduce this bug — measured separately)
+ * `dist/programs/check.js` (Bun does not reproduce this bug — measured separately)
  * and captures stdout through a real OS pipe, never a file redirect and
  * never an in-process call.
  */
 
 const CLI_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', 'apps', 'cli')
-const DIST_CHECK = join(CLI_ROOT, 'dist', 'programs', 'check.js')
+let buildRoot: string
 
 // Not a claim about any pipe buffer's size — just a threshold comfortably
 // above every plausible one, so the test isn't vacuous on a system with a
@@ -64,15 +64,16 @@ function writeFixtureRepo(): string {
   return dir
 }
 
-beforeAll(async () => {
+beforeAll(() => {
+  buildRoot = mkdtempSync(join(tmpdir(), 'vinaya-check-json-build-'))
   // Always rebuild rather than trusting a possibly-stale dist/ from a prior
   // session — a stale bundle would silently test the WRONG code. Issue
   // #660, O3 — bounded by an explicit budget that throws with the child's
   // own captured stdout/stderr on expiry, rather than a bare timeout.
   const build = spawnSyncBudgeted(
     'bun',
-    ['run', '--cwd', CLI_ROOT, 'build'],
-    { encoding: 'utf8' },
+    ['scripts/build.ts', '--out', buildRoot],
+    { cwd: CLI_ROOT, encoding: 'utf8', env: stripVinayaEnv() },
     100_000,
     'apps/cli build'
   )
@@ -80,6 +81,10 @@ beforeAll(async () => {
     throw new Error(`apps/cli build failed:\n${build.stderr}`)
   }
 }, 120_000)
+
+afterAll(() => {
+  if (buildRoot) rmSync(buildRoot, { recursive: true, force: true })
+})
 
 describe('vinaya check --json — pipe flush (Issue #127)', () => {
   it('emits the complete JSON payload through a real node subprocess pipe, above the pipe buffer', async () => {
@@ -90,7 +95,7 @@ describe('vinaya check --json — pipe flush (Issue #127)', () => {
       // an explicit budget that throws with its own captured stdout/stderr
       // on expiry, rather than falling through to bun:test's bare timeout.
       const { stdout } = await spawnBudgetedAsync(
-        ['node', DIST_CHECK, 'myteam/bigcheck', '--json'],
+        ['node', join(buildRoot, 'dist', 'programs', 'check.js'), 'myteam/bigcheck', '--json'],
         { cwd: repoDir, env: stripVinayaEnv() },
         25_000,
         'vinaya check --json'

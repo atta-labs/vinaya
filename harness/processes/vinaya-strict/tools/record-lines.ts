@@ -63,6 +63,14 @@ export function stageWords(change: { round: number | string; stage: Stage; reaso
   return parts.join(' · ')
 }
 
+/** How often a lasting stage is reported, in minutes. */
+export const STILL_IN_STAGE_EVERY_MINUTES = 5
+
+/** The words both the shell follower and Studio use when a stage lasts. */
+export function stillInStageWords(stage: Stage, round: number, minutes: number): string {
+  return `Still in ${STAGES[stage]} (round ${round}) after ${minutes}m`
+}
+
 // --- the lines --------------------------------------------------------------
 
 /** A record as the shell follower renders it: a primary line, or a run's reset. */
@@ -152,6 +160,21 @@ const actionKinds: ReadonlySet<string> = new Set([
 ])
 
 const word = (value: unknown): string | undefined => (typeof value === 'string' && value !== '' ? value : undefined)
+const count = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined
+
+/** The line counts a step's start recorded, in the live line's fields: an edit's two counts, a created file's one. */
+function lineCounts(
+  kind: ActionKind,
+  added: unknown,
+  removed: unknown
+): { added?: number; removed?: number; lines?: number } {
+  const a = count(added)
+  const r = count(removed)
+  if (kind === 'editing' && a !== undefined && r !== undefined) return { added: a, removed: r }
+  if (kind === 'creating' && a !== undefined) return { lines: a }
+  return {}
+}
 const timeOf = (record: OtelRecord): number => Number(BigInt(record.time) / 1_000_000n)
 const own = <T>(table: Readonly<Record<string, T>>, key: string): T | undefined =>
   Object.hasOwn(table, key) ? table[key] : undefined
@@ -314,6 +337,7 @@ export function translateRecord(
             kind,
             subject,
             at,
+            ...lineCounts(kind, a[A.stepLinesAdded], a[A.stepLinesRemoved]),
             ...(kind === 'reporting' && typeof confidence === 'number' ? { confidence } : {})
           })
     const line: PrimaryLine = {
@@ -327,7 +351,10 @@ export function translateRecord(
       ...(role ? { role } : {})
     }
     // A failed step's first error line rides beneath it on the terminal; the follower's own line is unchanged.
-    const detail = record.kind === 'span' && errorType !== undefined ? errorLine : undefined
+    const exitCode = a[A.stepExitCode]
+    const exit = typeof exitCode === 'number' && Number.isInteger(exitCode) ? `exit ${exitCode}` : undefined
+    const failure = [exit, errorLine].filter((part) => part !== undefined).join(' · ')
+    const detail = record.kind === 'span' && errorType !== undefined && failure !== '' ? failure : undefined
     return { memory: next, translation: { line, call, terminal: terminalOf(line, roundNumber, line.words, detail) } }
   }
   const history = own(next.earlier, record.traceId) ?? []

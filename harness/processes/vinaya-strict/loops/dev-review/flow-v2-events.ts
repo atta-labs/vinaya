@@ -72,8 +72,8 @@ export function failedTestsRerunEvent(
 }
 
 /** The pull request the approved head opened. */
-export function prOpenedEvent(loop: Loop, pr: number, head: string): DevReviewLoopEventInput {
-  return { ...base(loop), event: 'pr_opened', pr, head } as DevReviewLoopEventInput
+export function prOpenedEvent(loop: Loop, pr: number, head: string, url?: string): DevReviewLoopEventInput {
+  return { ...base(loop), event: 'pr_opened', pr, head, ...(url ? { url } : {}) } as DevReviewLoopEventInput
 }
 
 /** The one CI read of an approved head. */

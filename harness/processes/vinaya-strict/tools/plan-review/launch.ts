@@ -39,6 +39,9 @@ import {
 } from '../../loops/dev-review/standalone/dev-review-loop/turn-result'
 import { type PlanDraft, draftFingerprint } from '../plan-draft/draft'
 import {
+  MIN_PASSAGE_LENGTH,
+  PLAN_QUESTION,
+  TASK_QUESTIONS,
   type PlanReview,
   type PlanReviewBinding,
   type PlanReviewRefusal,
@@ -197,12 +200,21 @@ function seatShortVersion(): string {
   return doctrine.slice(start, end).trim()
 }
 
+function requiredAnswerLines(draft: PlanDraft, scope?: PlanReviewScope): string[] {
+  const tasks = new Set(scope?.tasks ?? draft.tasks.map((task) => task.number))
+  return [
+    ...[...tasks].flatMap((task) => TASK_QUESTIONS.map((question) => `- Question ${question}, task ${task}`)),
+    `- Question ${PLAN_QUESTION}, whole plan`
+  ]
+}
+
 /** The prompt of a round: the seat's short version, the binding to copy, and the draft as data. */
 export function planReviewPrompt(
   draft: PlanDraft,
   scope?: PlanReviewScope,
   openFindings: readonly OpenFindingBrief[] = []
 ): string {
+  const requiredAnswers = requiredAnswerLines(draft, scope)
   const later =
     scope === undefined
       ? [
@@ -213,8 +225,6 @@ export function planReviewPrompt(
       : [
           '',
           'This is a later round. Judge only this scope:',
-          `- Answer questions 1 to 5 for exactly these tasks, and no others: ${scope.tasks.length === 0 ? '(none)' : scope.tasks.join(', ')}.`,
-          '- Answer question 6 for the whole plan.',
           '- Confirm each finding below, once each, in `confirmations`: `resolved` or `open`, with evidence either way.',
           '  A finding is resolved only when your evidence shows it is. Put any new finding in `findings`.',
           "- Each confirmation's `finding` field holds the finding's `id` exactly as the list below gives it, and nothing",
@@ -236,12 +246,18 @@ export function planReviewPrompt(
     `revision: ${draft.revision}`,
     ...later,
     '',
+    `Return exactly ${requiredAnswers.length} answers in \`planReview.answers\`, one for each entry below.`,
+    'For questions 1 to 5, always set `task` to the listed task number and never to `null`.',
+    `For question ${PLAN_QUESTION}, set \`task\` to \`null\` because the question names no task.`,
+    ...requiredAnswers,
+    '',
     'Every answer and every finding carries at least one piece of evidence, in one of two forms:',
     '- A code location (`kind: "code"`): a `path` inside the copy, the captured `revision` above, and a line range',
     '  (`lineStart` to `lineEnd`) that lies inside that file. Set `passage` to null.',
     '- A scope passage (`kind: "scope"`): `passage` is words copied verbatim from one single item of the draft\'s agreed',
-    '  scope. Never a summary, a paraphrase, a count or a list of scope items. Set `path`, `revision`, `lineStart`',
-    '  and `lineEnd` to null.',
+    `  scope. Quote at least ${MIN_PASSAGE_LENGTH} characters after trimming and collapsing whitespace.`,
+    '  Never a summary, a paraphrase, a count or a list of scope items. Set `path`, `revision`, `lineStart` and',
+    '  `lineEnd` to null.',
     '',
     'The draft (JSON), with its agreed scope:',
     '```json',
@@ -285,7 +301,10 @@ export async function runPlanReviewRound(
         prompt: planReviewPrompt(request.draft, request.scope, request.openFindings),
         stagedDir: staged.dir,
         scratch: run,
-        outputSchema: planReviewJsonSchema(request.scope?.openFindings ?? []),
+        outputSchema: planReviewJsonSchema(
+          request.scope?.openFindings ?? [],
+          requiredAnswerLines(request.draft, request.scope).length
+        ),
         ...(request.model === undefined ? {} : { model: request.model }),
         timeoutMs: request.timeoutMs
       })

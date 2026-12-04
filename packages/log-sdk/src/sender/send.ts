@@ -337,6 +337,13 @@ export async function sendLocalCopy(options: SendLocalCopyOptions): Promise<Loca
     const sentName = (key: string, signal: Signal) => `${key}.${endpointHashes[signal]}.sent`
     const finishedRecord = (key: string, signal: Signal) =>
       listed.has(sentName(key, signal)) || listed.has(`${key}.rejected.json`)
+    /** A staged copy left beside its `.sent` receipt (a send stopped between the two) is removed, never posted. */
+    async function dropDelivered(key: string, signal: Signal) {
+      if (!listed.has(sentName(key, signal))) return
+      const pending = `${key}.${signal}.pending`
+      if (!listed.has(pending)) return
+      await unlink(join(state, pending)).catch(() => {})
+    }
     async function fullyStaged(name: string): Promise<boolean> {
       const size = await snapshot(marker(name, 'seen'))
       const complete = await snapshot(marker(name, 'done'))
@@ -497,6 +504,8 @@ export async function sendLocalCopy(options: SendLocalCopyOptions): Promise<Loca
           if (status >= 200 && status < 300) {
             await mkdir(state, { recursive: true, mode: 0o700 })
             await recordReceipt(delivered, 'sent\n')
+            // The `.sent` receipt is on disk, so the staged copy is no longer needed.
+            await unlink(join(state, name)).catch(() => {})
             if (!stopped) report.sent++
             return
           }
@@ -558,7 +567,10 @@ export async function sendLocalCopy(options: SendLocalCopyOptions): Promise<Loca
           // in this file can mark a different file or an earlier line delivered.
           const key = await lineKey(identity, line, stop.signal)
           if (!key || halted()) return
-          if (finishedRecord(key, signal)) continue
+          if (finishedRecord(key, signal)) {
+            await dropDelivered(key, signal)
+            continue
+          }
           const pendingName = `${key}.${signal}.pending`
           if (!listed.has(pendingName)) {
             if (await hasReceipt(join(state, `${key}.rejected.json`))) continue
@@ -620,7 +632,11 @@ export async function sendLocalCopy(options: SendLocalCopyOptions): Promise<Loca
         const match = /^([a-f0-9]{64})\.(traces|logs)\.pending$/.exec(name)
         if (!match?.[1]) continue
         const signal = match[2] as Signal
-        if (queued.has(name) || finishedRecord(match[1], signal)) continue
+        if (finishedRecord(match[1], signal)) {
+          await dropDelivered(match[1], signal)
+          continue
+        }
+        if (queued.has(name)) continue
         while (queue.length >= queuedRecordsBound && !halted()) await spaceAvailable
         enqueue({ name, key: match[1], signal, identity: { file: match[1], offset: 0 } })
       }

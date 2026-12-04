@@ -21,6 +21,7 @@ import type { StudioRepository } from './repositories.ts'
 import { createLaunchSecret } from './session.ts'
 
 const ROOT = '/Users/secret-person/repo-one'
+const WIDGETS = { owner: 'acme', repo: 'widgets' }
 const SECRET_FINDING = 'SENTINEL-FINDING-IN-GATE-READ'
 
 function task(n: number, over: Partial<TaskPicture> = {}): TaskPicture {
@@ -33,6 +34,7 @@ function task(n: number, over: Partial<TaskPicture> = {}): TaskPicture {
     decision: null,
     rounds: [],
     pr: null,
+    prUrl: null,
     prState: null,
     prStateSince: null,
     nowLine: 'running',
@@ -53,6 +55,7 @@ function task(n: number, over: Partial<TaskPicture> = {}): TaskPicture {
     terminal: [],
     terminalLeftOut: 0,
     terminalMemory: emptyRecordMemory(),
+    terminalStage: null,
     ...over
   }
 }
@@ -60,8 +63,7 @@ function task(n: number, over: Partial<TaskPicture> = {}): TaskPicture {
 function snapshot(tasks: TaskPicture[], live = true): RepositorySnapshot {
   return {
     repository: ROOT,
-    remote: null,
-    branch: 'main',
+    remote: 'acme/widgets',
     sourceKind: 'server',
     status: { live, connection: live ? 'live' : 'reconnecting', reason: null },
     coverage: { startPosition: null, complete: true, limits: [] },
@@ -148,7 +150,7 @@ function setup(over: Partial<Parameters<typeof createLiveSocket>[0]> = {}) {
   const t = fakeTimers()
   const endpoint = createLiveSocket({
     service: service.service,
-    repositories: [{ root: ROOT }],
+    repositories: [{ root: ROOT, remote: WIDGETS }],
     timers: t.timers,
     softBufferBytes: 100,
     hardBufferBytes: 1000,
@@ -158,7 +160,7 @@ function setup(over: Partial<Parameters<typeof createLiveSocket>[0]> = {}) {
 }
 
 describe('live socket endpoint', () => {
-  test('a connection starts with a versioned snapshot under an opaque repository id', () => {
+  test('a connection starts with a versioned snapshot under its owner/repo as its id', () => {
     const { endpoint } = setup()
     const c = fakeSocket()
     endpoint.handler(c.socket)
@@ -166,9 +168,27 @@ describe('live socket endpoint', () => {
     const first = c.sent[0]
     expect(first).toMatchObject({ v: 1, type: 'snapshot', generation: 1 })
     const wire = JSON.stringify(first)
-    expect(wire).toContain('"id":"r1"')
+    expect(wire).toContain('"id":"acme/widgets"')
     expect(wire).not.toContain(ROOT)
     expect(wire).not.toContain(SECRET_FINDING)
+  })
+
+  test('a repository has the same id in any launch order, and one with no remote gets no id and no frame', () => {
+    const other = { root: '/elsewhere', remote: { owner: 'acme', repo: 'gadgets' } }
+    const mine = { root: ROOT, remote: WIDGETS }
+    for (const repositories of [
+      [other, mine],
+      [mine, other]
+    ]) {
+      const { endpoint } = setup({ repositories })
+      const c = fakeSocket()
+      endpoint.handler(c.socket)
+      expect(JSON.stringify(c.sent[0])).toContain('"id":"acme/widgets"')
+    }
+    const { endpoint } = setup({ repositories: [{ root: ROOT, remote: null }] })
+    const c = fakeSocket()
+    endpoint.handler(c.socket)
+    expect(c.sent[0]).toMatchObject({ type: 'snapshot', repositories: [] })
   })
 
   test('a changed task is sent whole, keyed by repository and task, in the current generation', () => {
@@ -181,7 +201,7 @@ describe('live socket endpoint', () => {
     expect(frame).toMatchObject({
       type: 'task',
       generation: 1,
-      repository: 'r1',
+      repository: 'acme/widgets',
       task: { task: 1, state: 'needs_you' }
     })
     expect(JSON.stringify(c.sent)).not.toContain(SECRET_FINDING)
@@ -426,13 +446,11 @@ describe('the read credential never reaches a browser', () => {
       {
         root: ROOT,
         remote: { owner: 'acme', repo: 'widgets' },
-        branch: 'main',
         source: { ok: true, spec: { kind: 'server', url, readHeaders } }
       },
       {
         root: `${ROOT}-unset`,
-        remote: null,
-        branch: null,
+        remote: { owner: 'acme', repo: 'gadgets' },
         source: { ok: true, spec: { kind: 'server', url, readHeaders } }
       }
     ]
@@ -490,7 +508,7 @@ describe('through the host', () => {
         getRequestHandler: () => (_req: IncomingMessage, res: ServerResponse) => void res.end('page')
       }),
       compose: (composition) => {
-        endpoint = createLiveSocket({ service: service.service, repositories: [{ root: ROOT }] })
+        endpoint = createLiveSocket({ service: service.service, repositories: [{ root: ROOT, remote: WIDGETS }] })
         composition.socket(LIVE_ROUTE, (socket) => endpoint?.handler(socket as unknown as LiveSocket))
       }
     })

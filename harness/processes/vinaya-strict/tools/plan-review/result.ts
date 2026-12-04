@@ -137,9 +137,9 @@ export type PlanReview = z.infer<typeof PlanReviewSchema>
  * ids, a confirmation's `finding` may only be one of them, exactly, as `confirmationErrors` requires. Given none,
  * the `confirmations` list may hold no item at all, stated as a maximum of zero items: an empty list of allowed
  * values is a form some strict schema formats refuse. Absent, the schema is the seat's general one, as its output
- * schema file holds it.
+ * schema file holds it. `requiredAnswers`, when given, bounds the answers array to exactly that many items.
  */
-export function planReviewJsonSchema(confirm?: readonly string[]): Record<string, unknown> {
+export function planReviewJsonSchema(confirm?: readonly string[], requiredAnswers?: number): Record<string, unknown> {
   const { $schema: _dropped, ...rest } = z.toJSONSchema(PlanReviewOutputSchema, { target: 'draft-7' }) as Record<
     string,
     unknown
@@ -155,6 +155,11 @@ export function planReviewJsonSchema(confirm?: readonly string[]): Record<string
   for (const list of ['answers', 'findings']) {
     const evidence = review?.properties?.[list]?.items?.properties?.evidence
     if (evidence !== undefined) evidence.minItems = 1
+  }
+  const answers = review?.properties?.answers
+  if (answers !== undefined && requiredAnswers !== undefined) {
+    answers.minItems = requiredAnswers
+    answers.maxItems = requiredAnswers
   }
   if (confirm !== undefined) {
     const confirmations = review?.properties?.confirmations
@@ -289,7 +294,7 @@ export function confirmationErrors(review: PlanReview, binding: PlanReviewBindin
 }
 
 /** A scope passage is a quotation, not a stray word: shorter than this it proves nothing. */
-const MIN_PASSAGE_LENGTH = 12
+export const MIN_PASSAGE_LENGTH = 12
 
 const squash = (s: string): string => s.replace(/\s+/g, ' ').trim()
 

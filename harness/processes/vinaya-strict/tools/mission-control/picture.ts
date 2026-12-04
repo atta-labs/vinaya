@@ -8,9 +8,15 @@
  * The eight states and the rules that pick one are in `./README.md`.
  */
 
-import type { OtelRecord } from '@attalabs/vinaya-log-sdk'
+import { EVENT_NAMES as E, type OtelRecord } from '@attalabs/vinaya-log-sdk'
 import type { NarrationKind } from '@harness/kernel/log/client/narration'
-import type { RecordMemory, TerminalLine } from '../record-lines'
+import {
+  type RecordMemory,
+  type Stage,
+  STILL_IN_STAGE_EVERY_MINUTES,
+  stillInStageWords,
+  type TerminalLine
+} from '../record-lines'
 
 /** The eight states, in the order a screen lists them: the first needs a person most. */
 export const TASK_STATES = [
@@ -28,12 +34,20 @@ export type TaskState = (typeof TASK_STATES)[number]
 /** A merged or closed task leaves the picture this long after the loop's record of the end. */
 export const CHANGE_LEAVES_AFTER_MS = 60 * 60_000
 
+/** Feed entries and terminal lines kept per task. */
+export const FEED_CAP = 200
+export const TERMINAL_CAP = 5_000
+
 /** What one seat is doing in one round, as the board's glyphs show it. */
 export const SEAT_STATES = ['not_started', 'working', 'done', 'changes_requested', 'needs_you', 'no_word'] as const
 export type SeatState = (typeof SEAT_STATES)[number]
 
-/** One seat of a round: the seat's recorded name and its state. */
-export type SeatPicture = { seat: string; state: SeatState }
+/**
+ * One seat of a round: the seat's recorded name and its state, and its agent turn's start and end time (ms). A turn
+ * still running has a start and no end; a turn never seen has neither. The reading always sets both; absent on a
+ * picture built without them reads as `null`.
+ */
+export type SeatPicture = { seat: string; state: SeatState; startedAt?: number | null; endedAt?: number | null }
 
 /** Where a task's pull request stands: in review, approved by every reviewer, merged, or closed without merging. */
 export const PULL_REQUEST_STATES = ['in_review', 'approved', 'merged', 'closed'] as const
@@ -129,6 +143,11 @@ export type RoundPicture = {
   reviewers: ReviewerVerdict[]
   /** Every finding of the round, from its verdicts read; `null` before one. */
   findings: FindingCounts | null
+  /**
+   * Tokens by role from the agent spans of this round only; a role appears once one of its turns of the round
+   * returned. The task's own totals (`TaskPicture.tokens`) also count spans that name no round.
+   */
+  tokens?: Record<string, RoleTokens>
 }
 
 /** Tokens one role spent on this task, summed over its turns whose usage was recorded. */
@@ -141,22 +160,23 @@ export type RoleTokens = {
 }
 
 /**
- * One narrated record of a task's bounded story. `id` is the source record's own stable identity (the log SDK's
- * record identity), kept internally so a replay or a reconnect reads the same record as the same entry; it is never
- * sent as it is — the browser projection hashes it. `text` is the Log's own narration, generated only from the
- * permitted facts (`permittedNarratable` in `./reading.ts`), never from raw attribute text. `personNeeded` is the
+ * A task's bounded story entry. `id` comes from the record's stable identity or the clock's silence threshold.
+ * The browser projection hashes it so a replay or reconnect keeps the same entry. `text` is the clock's warning
+ * or the Log's narration generated from permitted facts (`permittedNarratable` in `./reading.ts`). `personNeeded` is the
  * reading's own classification of the event, and `command` the next command as the task stood when the event was
  * read — never a later task command.
  */
 export type FeedLine = {
   id: string
-  position: number
-  /** As received; `0` when the event carried no readable recorded time. */
+  position: number | null
+  /** As received, or the clock threshold for a silence warning. */
   at: number
   kind: NarrationKind
   text: string
   personNeeded: boolean
   command: string | null
+  /** An entry made from an ended span: the span's length in ms, start to end. `null` for a point event or an unreadable span. */
+  lengthMs?: number | null
 }
 
 /** The facts the state rules read. Each is set and cleared by the events the README names. */
@@ -186,6 +206,20 @@ export type TaskPicture = {
   task: number
   /** The task Issue's title as the loop recorded it at start; `null` when no start record carried one. */
   title: string | null
+  /** Start-record fields. The reading supplies nulls and an empty list for runs without them. */
+  trackerUrl?: string | null
+  tracker?: string | null
+  group?: string | null
+  milestone?: string | null
+  sources?: string[]
+  /** The time of the current run's started record (ms); `null` when that record is unread or carried no time. */
+  startedAt?: number | null
+  /** The round limit the current run recorded at its start; `null` when it recorded none. */
+  roundLimit?: number | null
+  /** The time of the record that first made the ended-ready signal true in the current run; `null` while not ready. */
+  readyAt?: number | null
+  /** Total ms the task waited on a person over waits that ended in the current run; the open wait is not in it. */
+  waitedMs?: number
   state: TaskState
   /** A running task silent for five minutes or more. Only ever `true` while `state` is `running`. */
   amber: boolean
@@ -195,6 +229,8 @@ export type TaskPicture = {
   decision: string | null
   rounds: RoundPicture[]
   pr: number | null
+  /** The web address recorded when the pull request opened. */
+  prUrl: string | null
   /** The pull request's state; `null` while the task has no pull request. */
   prState: PullRequestState | null
   /** When the loop recorded the pull request merged or closed; `null` while it is neither. */
@@ -231,19 +267,101 @@ export type TaskPicture = {
   /** The newest gate read of each round, kept so a round's end line states its confidence as the terminal does. */
   gateReads: Record<string, Record<string, unknown>>
   /**
-   * The task's terminal lines, oldest first: every record the shell follower prints, through the same translation
+   * The task's record-backed terminal lines, oldest first: every record the shell follower prints, through the same translation
    * (`../record-lines.ts`), steps with their file or command included. Kept apart from the story and never on the live
    * picture the board receives; only the terminal endpoint serves them.
    */
   terminal: TerminalEntry[]
+  /** Consecutive clock lines share one range. They are expanded only when a terminal page reads them. */
+  terminalStageRanges?: TerminalStageRange[]
+  /** Changes when a provisional terminal suffix is replaced. */
+  terminalRevision?: number
   /** Terminal lines dropped from the front to keep the bound: the first kept line is number `terminalLeftOut + 1`. */
   terminalLeftOut: number
   /** What the terminal translation remembers of the task's earlier records. */
   terminalMemory: RecordMemory
+  /** The open stage and the last five-minute step added to the terminal. */
+  terminalStage: TerminalStage | null
+  /** Most recent emitted threshold for each warning, independent of feed retention. */
+  silenceWarnings?: { amber?: number; dead?: number }
 }
 
-/** One terminal line, numbered from 1 in the order the task's records were read; a number is never reused. */
-export type TerminalEntry = TerminalLine & { n: number }
+/** The append cursor and source record of a terminal line, with a stable identity for a clock line. */
+export type TerminalEntry = TerminalLine & { n: number; recordName: string; position: number; id?: string }
+
+export type TerminalStage = {
+  stage: Stage
+  round: number
+  at: number
+  position: number
+  reported: number
+  /** Steps already assigned permanent cursors before a later record. */
+  sealed?: number
+}
+
+export type TerminalStageRange = {
+  stage: TerminalStage
+  first: number
+  last: number
+}
+
+export const STAGE_STEP_MS = STILL_IN_STAGE_EVERY_MINUTES * 60_000
+export const TERMINAL_CURSOR_MAX = 999_999_999_999_999
+
+/** The cursor of the newest record or completed stage line. */
+export function committedTerminalEnd(task: TaskPicture): number {
+  return Math.max(task.terminal.at(-1)?.n ?? 0, task.terminalStageRanges?.at(-1)?.last ?? 0, task.terminalLeftOut)
+}
+
+export function terminalEnd(task: TaskPicture): number {
+  const stage = task.terminalStage
+  return committedTerminalEnd(task) + (stage ? stage.reported - (stage.sealed ?? 0) : 0)
+}
+
+export function terminalCutoff(task: TaskPicture): number {
+  return Math.max(task.terminalLeftOut, terminalEnd(task) - TERMINAL_CAP)
+}
+
+/** Yields record and clock lines in cursor order, starting after both the requested cursor and the retention cutoff. */
+export function* terminalEntriesAfter(task: TaskPicture, after: number): IterableIterator<TerminalEntry> {
+  let cursor = Math.max(after, terminalCutoff(task))
+  const stage = task.terminalStage
+  const end = committedTerminalEnd(task)
+  const last = terminalEnd(task)
+  const committed = task.terminalStageRanges ?? []
+  const ranges = stage && last > end ? [...committed, { stage, first: end + 1, last }] : committed
+  let i = task.terminal.findIndex((line) => line.n > cursor)
+  let j = ranges.findIndex((range) => range.last > cursor)
+  while (i >= 0 || j >= 0) {
+    const record = task.terminal[i]
+    const range = ranges[j]
+    if (record && (!range || record.n < range.first)) {
+      yield record
+      cursor = record.n
+      i = i + 1 < task.terminal.length ? i + 1 : -1
+      continue
+    }
+    if (!range) break
+    const stage = range.stage
+    for (let n = Math.max(cursor + 1, range.first); n <= range.last; n += 1) {
+      const step = stage.reported - (range.last - n)
+      yield {
+        id: `still-in:${task.task}:${stage.position}:${stage.at}:${step}`,
+        n,
+        recordName: E.stageChanged,
+        position: stage.position,
+        at: stage.at + step * STAGE_STEP_MS,
+        mark: 'waiting',
+        seat: 'Loop',
+        round: stage.round,
+        words: stillInStageWords(stage.stage, stage.round, step * STILL_IN_STAGE_EVERY_MINUTES),
+        detail: null
+      }
+    }
+    cursor = range.last
+    j = j + 1 < ranges.length ? j + 1 : -1
+  }
+}
 
 export type Picture = {
   /** The time of the newest tick; `null` before the first. */

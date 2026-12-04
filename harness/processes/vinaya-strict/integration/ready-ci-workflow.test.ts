@@ -20,9 +20,18 @@ type Step = {
   if?: string
   run?: string
   env?: Record<string, string>
+  uses?: string
+  with?: Record<string, unknown>
   'continue-on-error'?: boolean
 }
-type Job = { name?: string; if?: string; needs?: string | string[]; steps?: Step[] }
+type Job = {
+  name?: string
+  if?: string
+  needs?: string | string[]
+  outputs?: Record<string, string>
+  'runs-on'?: string
+  steps?: Step[]
+}
 const workflow = parse(readFileSync(join(REPO_ROOT, READY_TESTS_WORKFLOW), 'utf8')) as { jobs: Record<string, Job> }
 const macos = parse(readFileSync(join(REPO_ROOT, '.github/workflows/sandbox-conformance-macos.yml'), 'utf8')) as {
   jobs: Record<string, Job>
@@ -160,10 +169,23 @@ describe('the required CI check a deferred run waits on', () => {
     expect(at).toBeLessThan(steps.findIndex((s) => s.name === "Report this job's GitHub token budget"))
   })
 
-  it('the macOS sandbox suite is advisory: its own workflow, never needed, its failure recorded without failing', () => {
+  it('decides whether the sandbox suite needs a macOS runner from a full Linux checkout', () => {
+    const decision = macos.jobs['sandbox-conformance-needed']
+    expect(decision?.['runs-on']).toBe('ubuntu-latest')
+    expect(decision?.steps?.find((s) => s.uses?.startsWith('actions/checkout@'))?.with?.['fetch-depth']).toBe(0)
+    expect(decision?.steps?.find((s) => s.id === 'decision')?.run).toBe(
+      'bun harness/processes/vinaya-strict/integration/isolation/sandbox-conformance/sandbox-launch.ts >> "$GITHUB_OUTPUT"'
+    )
+    expect(decision?.outputs?.needed).toBe(`${EXPR} steps.decision.outputs.needed }}`)
+  })
+
+  it('runs the advisory macOS job only when needed and records suite failure without failing the job', () => {
     expect(workflow.jobs['sandbox-conformance-macos']).toBeUndefined()
     const job = macos.jobs['sandbox-conformance-macos']
     expect(job?.name).toBe('Sandbox conformance (macOS)')
+    expect(job?.['runs-on']).toBe('macos-latest')
+    expect(job?.needs).toBe('sandbox-conformance-needed')
+    expect(job?.if).toBe("needs.sandbox-conformance-needed.outputs.needed == 'true'")
     const suite = job?.steps?.find((s) => s.name === 'Run the suite under both sandboxes')
     expect(suite?.['continue-on-error']).toBe(true)
     expect(job?.steps?.find((s) => s.name === 'Record the advisory suite result')?.if).toBe(`${EXPR} !cancelled() }}`)

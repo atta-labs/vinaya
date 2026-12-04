@@ -60,7 +60,6 @@ const SERVE_SOURCE = PROGRAMS.get('task-tools-serve')?.source ?? ''
 import {
   ABS_BIN,
   buildSandbox,
-  ensureCliBuilt,
   REPO_ROOT,
   SpawnRpcClient,
   writeEscalationFixture,
@@ -79,9 +78,6 @@ const PR = 9601
 const ESCALATION_ID = `${ISSUE}-1-headsha1`
 
 async function main(): Promise<void> {
-  console.log('live-smoke: building apps/cli...')
-  ensureCliBuilt()
-
   const sb = buildSandbox()
   try {
     writePauseFixture(sb.runtimeDir, { task: ISSUE, escalationId: ESCALATION_ID, prNumber: PR })

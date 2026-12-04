@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, type OtelRecord, spanIdFor } from '@attalabs/vinaya-log-sdk'
 import { registerVinayaLogRoles } from '../integration/log/log-roles.js'
 import { createRecordFollow } from './follow-records.js'
+import { emptyRecordMemory, translateRecord } from './record-lines.js'
 
 const now = new Date('2026-11-19T10:00:00Z')
 const epoch = BigInt(now.getTime()) * 1_000_000n
@@ -350,6 +351,40 @@ test('an exit from an older run leaves the active run’s stage timer intact', (
   expect(follow.tick(new Date(now.getTime() + 301_000))).toEqual([
     '10:05:01  ◌ Loop   Still in develop (round 1) after 5m'
   ])
+})
+
+test('an edit or create start record reads its line counts in the live line words', () => {
+  const records = [
+    record(
+      E.stepStarted,
+      1000,
+      { ...step('e1', 'file'), [A.stepKind]: 'editing', [A.stepLinesAdded]: 31, [A.stepLinesRemoved]: 9 },
+      'started',
+      'e1'
+    ),
+    record(
+      E.stepStarted,
+      2000,
+      { ...step('w1', 'file'), [A.stepKind]: 'creating', [A.stepLinesAdded]: 48 },
+      'started',
+      'w1'
+    )
+  ]
+  expect(view(false).render({ records, gaps: [] }, [], now, false)).toEqual([
+    '10:00:01  ▸ Developer   Editing file +31 −9',
+    '10:00:02  ▸ Developer   Creating file +48'
+  ])
+})
+
+test('a failed step record reads its exit code before its error line, alone when there is none, and as before without one', () => {
+  const failed = (call: string, extra: OtelRecord['attributes']) =>
+    record('execute_tool Bash', 3000, { ...step(call, 'bun test'), [A.errorType]: 'failed', ...extra }, 'span', call)
+  const detailOf = (extra: OtelRecord['attributes']) =>
+    translateRecord(emptyRecordMemory(), failed('a', extra)).translation?.terminal?.detail
+  expect(detailOf({ [A.stepExitCode]: 1, [A.stepErrorLine]: '3 failed' })).toBe('exit 1 · 3 failed')
+  expect(detailOf({ [A.stepExitCode]: 2 })).toBe('exit 2')
+  expect(detailOf({ [A.stepErrorLine]: '3 failed' })).toBe('3 failed')
+  expect(detailOf({})).toBeNull()
 })
 
 test('action starts omit suffixes when the record has no counts or confidence', () => {

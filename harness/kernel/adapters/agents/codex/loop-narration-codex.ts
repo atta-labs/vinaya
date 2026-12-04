@@ -171,6 +171,7 @@ export function translateCodexEvent(event: Json, state: NarrationState, ctx: Nar
         durationMs: open === undefined ? 0 : Math.max(0, ctx.now - open.at)
       }
       if (!ok) result.error = failureLine(item, ctx)
+      if (item.type === 'command_execution' && typeof item.exit_code === 'number') result.exitCode = item.exit_code
       if (call.kind === 'running_tests' && item.type === 'command_execution') {
         const failed = failedTestCount(str(item.aggregated_output))
         if (failed !== undefined) result.failedTests = failed

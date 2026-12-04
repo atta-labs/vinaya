@@ -111,7 +111,7 @@ export type SandboxSession = {
 }
 
 function git(args: string[], cwd: string = REPO_ROOT): string {
-  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
 }
 
 /** The branch the code under test lives on — the pull request's head in CI, the checkout's own branch locally. `''` on a detached checkout with no CI head. */
@@ -119,7 +119,7 @@ export function sourceBranch(): string {
   const fromCi = process.env.GITHUB_HEAD_REF
   if (fromCi) return fromCi
   try {
-    const branch = git(['rev-parse', '--abbrev-ref', 'HEAD'])
+    const branch = git(['rev-parse', '--abbrev-ref', 'HEAD']).trim()
     return branch === 'HEAD' ? '' : branch
   } catch {
     return ''
@@ -149,13 +149,23 @@ export function conformanceSkipReason(
   return `no file the suite depends on changed in this pull request (${changed.length} changed)`
 }
 
-/** Files changed since the merge base with `origin/main` — never against main's tip, so a rebased branch is judged by its own changes. Throws when the diff cannot be computed. */
-function changedFilesAgainstDefaultBranch(): string[] {
-  const base = git(['merge-base', 'origin/main', 'HEAD'])
-  return git(['diff', '--name-only', base, 'HEAD'])
-    .split('\n')
-    .filter((f) => f !== '')
+/** Print the GitHub Actions output that decides whether to request a macOS runner. */
+export function printConformanceNeeded(
+  env: Record<string, string | undefined> = process.env,
+  changedFiles: () => string[] = changedFilesAgainstDefaultBranch,
+  print: (line: string) => void = console.log
+): void {
+  const needed = env.GITHUB_EVENT_NAME !== 'pull_request' || conformanceSkipReason(env, changedFiles) === null
+  print(`needed=${needed}`)
 }
+
+/** Files changed since the merge base with `origin/main`, including both paths of a rename. Throws when the diff cannot be computed. */
+function changedFilesAgainstDefaultBranch(): string[] {
+  const base = git(['merge-base', 'origin/main', 'HEAD']).trim()
+  return git(['diff', '--name-only', '--no-renames', '-z', base, 'HEAD']).split('\0').filter(Boolean)
+}
+
+if (import.meta.main) printConformanceNeeded()
 
 function createWorktree(agent: Agent): string {
   const dir = join(REPO_ROOT, '.worktrees', `sandbox-conformance-${agent}-${process.pid}-${Date.now()}`)

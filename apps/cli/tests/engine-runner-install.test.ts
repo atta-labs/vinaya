@@ -1,14 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  symlinkSync
-} from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parse } from 'yaml'
@@ -17,7 +8,7 @@ import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/u
 import { BUILT_PROCESS_FOLDER, PROGRAMS, processFolderFor, programFile } from '@harness/workflow/tools/programs'
 
 // The Engine runner, run from an installed package: the package's programs built into a temporary folder (never the
-// package's own `dist/`, which other tests read and rewrite), assembled there as an installed package — its
+// workspace's `dist/`), assembled there as an installed package with its
 // `package.json`, the build's output, the process files the packaging script ships and its declared runtime
 // dependencies beside it — and the built runner dry-run from another git repository. Nothing here reaches a source
 // path of this checkout at run time.
@@ -36,7 +27,6 @@ beforeAll(() => {
   const modules = join(base, 'install', 'node_modules')
   installed = join(modules, '@attalabs', 'vinaya')
   mkdirSync(installed, { recursive: true })
-  copyFileSync(join(CLI, 'package.json'), join(installed, 'package.json'))
   const built = spawnSyncBudgeted(
     'bun',
     ['scripts/build.ts', '--out', installed],
@@ -51,15 +41,6 @@ beforeAll(() => {
     60_000
   )
   if (shipped.status !== 0) throw new Error(`bundle-doctrine failed:\n${shipped.stdout}\n${shipped.stderr}`)
-  // The declared runtime dependencies stay external to the bundle; an install places them beside the package.
-  const manifest = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')) as {
-    dependencies?: Record<string, string>
-  }
-  for (const name of Object.keys(manifest.dependencies ?? {})) {
-    const target = join(modules, name)
-    mkdirSync(join(target, '..'), { recursive: true })
-    symlinkSync(realpathSync(join(REPO, 'node_modules', name)), target)
-  }
   const other = join(base, 'other')
   mkdirSync(other)
   spawnSyncBudgeted('git', ['init', '--quiet'], { cwd: other, env, encoding: 'utf8' })
@@ -80,7 +61,7 @@ beforeAll(() => {
 }, 420_000)
 
 afterAll(() => {
-  rmSync(base, { recursive: true, force: true })
+  if (base) rmSync(base, { recursive: true, force: true })
 })
 
 describe('the Engine runner from an installed package', () => {

@@ -76,6 +76,11 @@
     ],
     "addedSinceBaseline": [
       {
+        "path": "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/developer-defaults.test.ts",
+        "kind": "test",
+        "reason": "Proves the pull request address reader returns only an https pull request address from the create output, and that only a posted open yields one."
+      },
+      {
         "path": "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/start-facts.test.ts",
         "kind": "test",
         "reason": "Proves the standalone start reads the task Issue once, records the task facts in loop_started, and derives the branch from that read's labels."
@@ -367,6 +372,11 @@
       "path": "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop-real-process-debt.test.ts",
       "kind": "test",
       "reason": "A ratchet over the source text of the driver's split test files and their shared fixtures (real-process helper call sites minus reasoned ones must stay under a fixed count); it never runs the loop and asserts no loop behavior."
+    },
+    {
+      "path": "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/developer-defaults.test.ts",
+      "kind": "test",
+      "reason": "Unit tests of two pure functions that read a pull request address from the create output; they run no loop and assert no standalone loop invariant, so they map to no INV- entry here."
     },
     {
       "path": "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/dev-review-engine-state-contract.test.ts",

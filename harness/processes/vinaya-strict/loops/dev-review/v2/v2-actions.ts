@@ -246,8 +246,8 @@ export interface V2Functions {
   openPullRequest: (
     staged: StagedPullRequest
   ) =>
-    | Promise<{ ok: true; pr: number } | { ok: false; reason: string }>
-    | { ok: true; pr: number }
+    | Promise<{ ok: true; pr: number; url?: string } | { ok: false; reason: string }>
+    | { ok: true; pr: number; url?: string }
     | { ok: false; reason: string }
   /** Ends storage pushes for the task worktree: from now on its pushes run the selected tests. */
   endStoragePushes: () => void
@@ -966,7 +966,7 @@ export async function openPullRequestStep(
     )
   }
   fns.endStoragePushes()
-  return forward(opened.pr, true, [prOpenedEvent(loop, opened.pr, head)])
+  return forward(opened.pr, true, [prOpenedEvent(loop, opened.pr, head, opened.url)])
 }
 
 /**

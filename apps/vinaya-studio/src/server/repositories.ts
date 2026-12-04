@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, statSync } from 'node:fs'
-import { isAbsolute, join, resolve } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { schemaIssueDetail } from '../../../../harness/kernel/config/loader/config-loader.ts'
 import { resolveLogsSetting } from '../../../../harness/kernel/config/schema/config-schema.ts'
 import { resolveRuntimeDir } from '../../../../harness/kernel/run-paths.ts'
@@ -12,11 +12,19 @@ import {
 /**
  * The repositories one Studio launch observes. The launcher names each checkout explicitly; this module turns every one
  * into the one source of OpenTelemetry records the picture service follows, using the repository's own configuration
- * under its own root, and reads the branch checked out there from the root's git head file. Nothing here scans the
+ * under its own root. Nothing here scans the
  * machine, changes the working directory, runs git, or reads the forge. This file runs under Node as shipped.
  */
 
 export type RemoteIdentity = { owner: string; repo: string }
+
+/**
+ * The name a repository has on the wire and in a task page's address: `<owner>/<repo>`. A repository with no remote has
+ * no id; nothing stands in for it. The live socket and the terminal endpoint both derive it here.
+ */
+export function repositoryWireId(repository: { remote: RemoteIdentity | null }): string | null {
+  return repository.remote ? `${repository.remote.owner}/${repository.remote.repo}` : null
+}
 
 /** What the launcher resolved, from local git only, for one checkout. */
 export type LaunchRepository = { root: string; remote: RemoteIdentity | null }
@@ -42,14 +50,12 @@ export type RepositorySource =
   | { ok: true; spec: LogSourceSpec }
   | { ok: false; code: SourceFailureCode; message: string }
 
-/** `branch` is the branch checked out at the root, `null` when the head file is missing, detached or unreadable. */
-export type StudioRepository = LaunchRepository & { source: RepositorySource; branch: string | null }
+export type StudioRepository = LaunchRepository & { source: RepositorySource }
 
 /** What a browser may see of one repository: never a header, a value, or a credential name's value. */
 export type RepositoryView = {
   root: string
   remote: string | null
-  branch: string | null
   source: { ok: true; kind: 'folder' | 'server' } | { ok: false; code: SourceFailureCode; message: string }
 }
 
@@ -208,47 +214,14 @@ function resolveSource(repository: LaunchRepository, deps: ResolveDeps): Reposit
   }
 }
 
-function readText(path: string): string | null {
-  try {
-    return readFileSync(path, 'utf-8')
-  } catch {
-    return null
-  }
-}
-
-const BRANCH_REF = /^ref: refs\/heads\/(\S+)\s*$/
-
-/**
- * The branch checked out at `root`, read from its git head file without running git: `<root>/.git/HEAD`, or, for a
- * linked worktree whose `.git` is a file naming its git directory (`gitdir: <path>`), that directory's `HEAD`. A missing
- * or unreadable file, a detached head, or anything else that is not a branch reference is `null`.
- */
-export function readCheckedOutBranch(root: string): string | null {
-  const dotGit = join(root, '.git')
-  let gitDir: string
-  try {
-    if (statSync(dotGit).isDirectory()) gitDir = dotGit
-    else {
-      const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(readText(dotGit) ?? '')?.[1]
-      if (!pointer) return null
-      gitDir = isAbsolute(pointer) ? pointer : resolve(root, pointer)
-    }
-  } catch {
-    return null
-  }
-  const head = readText(join(gitDir, 'HEAD'))
-  return head === null ? null : (BRANCH_REF.exec(head)?.[1] ?? null)
-}
-
-/** Resolves every explicitly selected repository's Log source and branch. Pure of the working directory and of the forge. */
+/** Resolves every explicitly selected repository's Log source. Pure of the working directory and of the forge. */
 export function resolveStudioRepositories(
   repositories: readonly LaunchRepository[],
   deps: ResolveDeps = {}
 ): StudioRepository[] {
   return repositories.map((repository) => ({
     ...repository,
-    source: resolveSource(repository, deps),
-    branch: readCheckedOutBranch(repository.root)
+    source: resolveSource(repository, deps)
   }))
 }
 
@@ -257,7 +230,6 @@ export function repositoryViews(repositories: readonly StudioRepository[]): Repo
   return repositories.map((r) => ({
     root: r.root,
     remote: r.remote ? `${r.remote.owner}/${r.remote.repo}` : null,
-    branch: r.branch,
     source: r.source.ok
       ? { ok: true, kind: r.source.spec.kind }
       : { ok: false, code: r.source.code, message: r.source.message }
