@@ -194,13 +194,14 @@ const wingDistance = (() => {
 const NERVE_EXTRA = 1400
 function brainMap() {
   const n = BRAIN_REF_SIZE
-  const raw = typeof atob === 'function' ? atob(BRAIN_REF) : Buffer.from(BRAIN_REF, 'base64').toString('binary')
+  const raw = new Uint8Array(BRAIN_REF.length / 2)
+  for (let b = 0; b < raw.length; b++) raw[b] = Number.parseInt(BRAIN_REF.slice(b * 2, b * 2 + 2), 16)
   const cells = { left: [], right: [], wire: [] }
   for (let j = 0; j < n; j++) {
     for (let i = 0; i < n; i++) {
       const k = (j * n + i) * 2
-      const white = raw.charCodeAt(k)
-      const orange = raw.charCodeAt(k + 1)
+      const white = raw[k]
+      const orange = raw[k + 1]
       const x = -1 + ((i + 0.5) * 2) / n
       const y = 1 - ((j + 0.5) * 2) / n
       if (orange > 0) {

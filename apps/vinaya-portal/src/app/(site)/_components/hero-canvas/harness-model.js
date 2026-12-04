@@ -79,6 +79,29 @@ function probeColor(root, css) {
   }
   return { hex, raw }
 }
+/* EXPERIMENT: the hero's own surface colours, set from here (a stylesheet may not declare them). The harness, main
+   and the fabric were drawn against a theme whose card and secondary stand well off its background in dark; a softer
+   theme brings them to within a hair of it and the harness goes black. Each keeps at least that standing-off
+   lightness, its own hue kept: in light the theme's own colours are already lighter, so they pass through unchanged.
+   Registered as colours, so a script reading them gets the colour itself. */
+const HERO_SURFACES = [
+  ['--hero-card', '--card', 0.173],
+  ['--hero-secondary', '--secondary', 0.233],
+  ['--hero-muted', '--muted', 0.233]
+]
+export function setHeroSurfaces() {
+  if (typeof document === 'undefined') return
+  for (const [name, base, floor] of HERO_SURFACES) {
+    try {
+      CSS.registerProperty({ name, syntax: '<color>', inherits: true, initialValue: 'black' })
+    } catch {
+      /* already registered */
+    }
+    document.documentElement.style.setProperty(name, `oklch(from var(${base}) max(l, ${floor}) c h)`)
+  }
+}
+setHeroSurfaces()
+
 /* The hero's derived colours, from the theme's own tokens only. The core ramps --card toward
    `coreShade`, then `coreDeep`: in light those are --secondary and --primary outright; in dark
    --secondary sits within a hair of --card, so both are --primary mixed most of the way back
