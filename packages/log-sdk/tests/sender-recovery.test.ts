@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { sendLocalCopy, type SendLocalCopyOptions } from '../src/sender/send.js'
@@ -32,6 +32,28 @@ function fixture() {
 const trace = '{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"f00d","spanId":"beef"}]}]}]}'
 const event =
   '{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"attributes":[{"key":"vinaya.event.id","value":{"stringValue":"event1"}}]}]}]}]}'
+
+test('a staged copy left beside its sent receipt is deleted and not posted again', async () => {
+  const { options, fetch, segment } = fixture()
+  segment(0, trace)
+  const state = join(options.folder, 'acme-repo', '.otlp-delivery')
+  const failing: NonNullable<SendLocalCopyOptions['fetch']> = async () => new Response(null, { status: 503 })
+  await sendLocalCopy({ ...options, fetch: failing })
+  const pending = readdirSync(state).filter((name) => name.endsWith('.pending'))
+  expect(pending).toHaveLength(1)
+  const bytes = readFileSync(join(state, pending[0] as string))
+  expect((await sendLocalCopy({ ...options, fetch })).sent).toBe(1)
+  expect(readdirSync(state).filter((name) => name.endsWith('.pending'))).toEqual([])
+  // A kill between the receipt and the delete leaves the copy beside its receipt.
+  writeFileSync(join(state, pending[0] as string), bytes)
+  const refuse: NonNullable<SendLocalCopyOptions['fetch']> = async () => {
+    throw new Error('no record should be posted')
+  }
+  expect(await sendLocalCopy({ ...options, fetch: refuse })).toEqual({ sent: 0, setAside: [], failures: [] })
+  const names = readdirSync(state)
+  expect(names.filter((name) => name.endsWith('.pending'))).toEqual([])
+  expect(names.filter((name) => name.endsWith('.sent'))).toHaveLength(1)
+})
 
 test.each(['before', 'during', 'after', 'between the answer and its receipt for'])(
   'recovers after a sender is killed %s a request',
