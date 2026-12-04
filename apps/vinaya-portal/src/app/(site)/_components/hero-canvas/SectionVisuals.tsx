@@ -50,10 +50,11 @@ function DispatchWindow({ step }: { step: number }) {
   )
 }
 
-/* windows that take turns in one place: each fills the same box, the one on show faded in */
+/* windows that take turns in one place: each fills the same box, the one on show faded in. On a narrow screen the box
+   is the recordings' own shape, so it holds them with no empty band above or below; from `lg` it is a fixed height */
 const TURN = 'col-start-1 row-start-1 h-full min-h-0 transition-opacity duration-500 motion-reduce:transition-none'
 const turn = (on: boolean) => (on ? 'opacity-100' : 'pointer-events-none opacity-0')
-const WINDOW_BOX = 'grid h-[min(34rem,60dvh)] grid-rows-1'
+const WINDOW_BOX = 'grid aspect-[11/8] w-full grid-rows-1 lg:aspect-auto lg:h-[min(34rem,60dvh)]'
 
 // Stay in your agent: four steps, one window each: Claude Code's terminal, its desktop app, Codex's terminal, its
 // desktop app.
@@ -87,7 +88,7 @@ function ScreenClip({ clip, playing }: { clip: Clip; playing: boolean }) {
   }, [playing, still, src])
   // the video keeps its own shape, centred in the box, its border round the picture itself, not round the box
   return (
-    <div className='flex h-full min-h-0 items-center justify-center'>
+    <div className='flex h-full min-h-0 items-start justify-center lg:items-center'>
       <video
         ref={ref}
         src={src}
