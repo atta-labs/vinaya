@@ -663,12 +663,12 @@ function LoopDiagram({
       <span ref={outArt} className={art}>
         {output(outLit)}
       </span>
-      <span ref={inName} className={`flex h-5 items-center justify-center max-sm:hidden ${LABEL[inputAccent]} ${FADE}`}>
+      <span ref={inName} className={`flex h-5 items-center justify-center ${LABEL[inputAccent]} ${FADE}`}>
         <Text as='span' size='xs' weight='medium' leading='none'>
           {inputLabel}
         </Text>
       </span>
-      <span className='grid h-5 grid-cols-2 items-center whitespace-nowrap text-center max-sm:hidden'>
+      <span className='grid h-5 grid-cols-2 items-center whitespace-nowrap text-center'>
         <span ref={maker} className={cn(ROLE, 'flex justify-center')}>
           <Text as='span' size='xs' leading='none'>
             {makes}
@@ -680,10 +680,7 @@ function LoopDiagram({
           </Text>
         </span>
       </span>
-      <span
-        ref={outName}
-        className={`flex h-5 items-center justify-center max-sm:hidden ${LABEL[outputAccent]} ${FADE}`}
-      >
+      <span ref={outName} className={`flex h-5 items-center justify-center ${LABEL[outputAccent]} ${FADE}`}>
         <Text as='span' size='xs' weight='medium' leading='none'>
           {outputLabel}
         </Text>
@@ -704,7 +701,7 @@ function LoopCard({
       variant='unstyled'
       href={href}
       onClick={() => closeNavigationMenus()}
-      className='flex min-w-0 flex-col gap-1.5 rounded-lg border border-border bg-card p-2.5 text-card-foreground transition-colors hover:border-foreground/30 sm:gap-2 sm:rounded-xl sm:p-3'
+      className='flex w-64 min-w-0 flex-col gap-2 rounded-xl border border-border bg-card p-3 text-card-foreground transition-colors hover:border-foreground/30 lg:w-auto'
     >
       <span className='flex min-w-0 flex-col gap-0.5'>
         <span className={accent}>
@@ -712,7 +709,7 @@ function LoopCard({
             {label}
           </Text>
         </span>
-        <Text as='span' size='sm' weight='medium' leading='tight' className='max-sm:text-xs sm:whitespace-nowrap'>
+        <Text as='span' size='sm' weight='medium' leading='tight' className='whitespace-nowrap'>
           {title}
         </Text>
       </span>
@@ -784,7 +781,8 @@ export function LoopPanels({ planHref, loopHref }: { planHref: string; loopHref:
     return <LoopCard href={href} {...LOOPS[kind]} />
   }
   return (
-    <div className='grid grid-cols-2 gap-2'>
+    // the menu's cards side by side; in the phone and tablet sheet, one below the other at the menu cards' width, like its rows
+    <div className='flex flex-col gap-2 lg:grid lg:grid-cols-2'>
       {card('plan', planHref)}
       {card('dev', loopHref)}
     </div>
