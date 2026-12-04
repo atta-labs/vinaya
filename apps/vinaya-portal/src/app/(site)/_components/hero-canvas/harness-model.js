@@ -86,10 +86,10 @@ function probeColor(root, css) {
    --foreground at a low alpha; cream over near-black all but vanishes at the light strength,
    so dark carries more. */
 const HERO_COLORS = {
-  light: { coreShade: 'var(--secondary)', coreDeep: 'var(--primary)', fabricInk: 'var(--foreground)' },
+  light: { coreShade: 'var(--hero-secondary)', coreDeep: 'var(--primary)', fabricInk: 'var(--foreground)' },
   dark: {
-    coreShade: 'color-mix(in oklch, var(--card), var(--primary) 18%)',
-    coreDeep: 'color-mix(in oklch, var(--card), var(--primary) 40%)',
+    coreShade: 'color-mix(in oklch, var(--hero-card), var(--primary) 18%)',
+    coreDeep: 'color-mix(in oklch, var(--hero-card), var(--primary) 40%)',
     fabricInk: 'var(--foreground)'
   }
 }
@@ -197,8 +197,8 @@ export async function buildHarness(THREE_ = THREE, opts = {}) {
   group.name = 'vinaya-harness'
 
   const inkHex = token('--primary')
-  const metalHex = token('--secondary')
-  const cardHex = token('--card')
+  const metalHex = token('--hero-secondary')
+  const cardHex = token('--hero-card')
   const greenHex = token('--success') // merged — the only place colour enters
 
   /* Vinaya's language is flat: sand fills, hairline ink outlines, no specular and no soft
@@ -1258,8 +1258,8 @@ export async function buildHarness(THREE_ = THREE, opts = {}) {
      shader's uniforms including its light/dark switch. Geometry is untouched. */
   const TOKENS = {
     ink: '--primary',
-    sand: '--secondary',
-    card: '--card',
+    sand: '--hero-secondary',
+    card: '--hero-card',
     green: '--success',
     line: '--muted-foreground'
   }

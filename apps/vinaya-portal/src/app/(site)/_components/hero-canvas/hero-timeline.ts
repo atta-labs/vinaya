@@ -85,18 +85,18 @@ export const LANDING_TIMELINE: HeroTimeline = {
 export const SELF_PLAYING_TIMELINE: HeroTimeline = {
   /* taller than the screen: the scene stays pinned a while as the page scrolls on, the page's next part coming up over
      it (the page lifts that part by the same amount), so the mark dissolves in place, behind what arrives */
-  trackClass: 'relative h-[170dvh] w-full',
+  trackClass: 'relative h-dvh w-full',
   lineClass: 'hidden',
   split: 0.85,
   ringReached: 0.95,
   riseSeconds: 3.2,
-  autoSeconds: 8,
+  autoSeconds: 10,
   riseAt: 0.35,
-  instantBuild: true,
+  instantBuild: false,
   holdSeconds: 0.3,
   loopRush: 2.5,
   energyEnds: true,
-  markScatters: true,
+  markScatters: false,
   skyUnder: true,
   endLift: 0,
   frameShiftRem: -2,

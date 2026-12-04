@@ -30,6 +30,8 @@ const heroScene = typeof window === 'undefined' ? null : import('./hero-scene')
    appear in the same frame. If the scene never paints (no WebGL, an unreadable theme), the lockup
    shows anyway after this long. */
 const LOCKUP_FALLBACK_MS = 2500
+/* the longest the intro holds the page still, should the scene never reach the mark */
+const INTRO_LOCK_MAX_MS = 15000
 
 function EmblemInner({
   landingActions,
@@ -96,7 +98,11 @@ function EmblemInner({
       const screen = Math.max(1, hero.clientHeight)
       const pinned = Math.max(0, track.clientHeight / screen - 1)
       const left = -track.getBoundingClientRect().top / screen
-      const gone = pinned > 0 ? Math.min(1, Math.max(0, (left - pinned * 0.45) / (pinned * 0.5))) : left > 0 ? 1 : 0
+      /* EXPERIMENT: not pinned, the scene scrolls away with the page and fades onto the sky over its first 0.8 screen */
+      const gone =
+        pinned > 0
+          ? Math.min(1, Math.max(0, (left - pinned * 0.7) / (pinned * 0.3)))
+          : Math.min(1, Math.max(0, left / 0.8))
       canvas.style.opacity = String(1 - gone * gone * (3 - 2 * gone))
     }
     fade()
@@ -107,6 +113,32 @@ function EmblemInner({
       window.removeEventListener('resize', fade)
       canvas.style.opacity = ''
     }
+  }, [skyUnder])
+
+  /* EXPERIMENT: the page does not scroll while the intro plays, from the first frame until the energy has carried the
+     camera on its way up to the mark (the viewport's `data-hero-stage` leaving `hero`), so nothing of the page after it ever comes up over a
+     scene still building. Only from the top of the page, never with reduced motion, and never for longer than
+     INTRO_LOCK_MAX_MS, whatever the scene does. */
+  useEffect(() => {
+    const hero = heroViewportRef.current
+    if (!skyUnder || !hero || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    let scroller: HTMLElement | null = hero.parentElement
+    while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement
+    if (!scroller || scroller.scrollTop > 0) return
+    const locked = scroller
+    locked.style.overflowY = 'hidden'
+    const release = () => {
+      locked.style.overflowY = ''
+      watch.disconnect()
+      window.clearTimeout(cap)
+    }
+    const watch = new MutationObserver(() => {
+      const stage = hero.dataset.heroStage
+      if (stage === 'rise' || stage === 'ring') release()
+    })
+    watch.observe(hero, { attributes: true, attributeFilter: ['data-hero-stage'] })
+    const cap = window.setTimeout(release, INTRO_LOCK_MAX_MS)
+    return release
   }, [skyUnder])
 
   // The hero renders no wordmark of its own — it only writes a `transform` onto the

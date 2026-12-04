@@ -12,6 +12,7 @@
    light in --ring, read through tokenHex and repainted by retheme(). Ring-local units: radius 1, in the xy plane,
    facing +z; the host scales and places both groups. */
 import { tokenHex } from '@vinaya/ui'
+import { BRAIN_REF, BRAIN_REF_SIZE } from './brain-ref'
 
 const isDark = () => document.documentElement.dataset.theme === 'dark'
 
@@ -57,13 +58,26 @@ function ringPoints(seed = 11) {
   return { theta, rad, depth, seeds, even, tight }
 }
 
+/* EXPERIMENT — the logo becomes a brain with a neuron at its heart. Once the title over it is up (TITLE_AT, when
+   "Vinaya / Development intelligence" flickers in), the power comes on: the V's points heap into two hemispheres of
+   lit, round lobes (more points join them, there only with the power); the small hexagon becomes the neuron's wiring,
+   the fissure down the middle and dendrites from the core along the groove between the lobes, pulses running out
+   along them; the core rounds into a beating cell. Before that the logo is ink only. ?brain=off keeps it so. */
+const TITLE_AT = 0.7
+const POWER_AFTER = 0.55
+const POWER_IN = 1.6
+const powerOff = () => typeof location !== 'undefined' && new URLSearchParams(location.search).get('brain') === 'off'
+const ease = (x) => x * x * (3 - 2 * x)
+
 const SPARKS = 4
 const RING_VS = `
   attribute float aTheta; attribute float aRad; attribute float aZ; attribute float aSeed;
   attribute float aEven; attribute float aTight;
   uniform float uTime; uniform float uDpr; uniform float uForm; uniform float uPx; uniform float uMark;
   uniform float uFrom; uniform float uSpin; uniform float uAccent; uniform float uScatter; uniform float uFollow;
+  uniform vec3 uStream; uniform float uStreamOn;
   uniform float uPulse; uniform float uPulseOn; uniform vec2 uSparks[${SPARKS}];
+  uniform float uPower;
   varying float vA; varying float vLit;
   const float PI = 3.14159265;
   float angDist(float a, float b) { return abs(mod(a - b + PI, 2.0 * PI) - PI); }
@@ -99,13 +113,25 @@ const RING_VS = `
        then slower, dimming to the faint light of the points of the sky round it */
     float go = smoothstep(aSeed * 0.55, aSeed * 0.55 + 0.45, uScatter);
     vec3 away = normalize(vec3(p.xy, 0.0) + (vec3(fract(aSeed * 7.0), fract(aSeed * 13.0), fract(aSeed * 29.0)) - 0.5) * 2.4 + 0.0001);
-    p += away * (1.0 - (1.0 - go) * (1.0 - go)) * (1.5 + 5.0 * fract(aSeed * 17.0));
+    vec3 drift = p + away * (1.0 - (1.0 - go) * (1.0 - go)) * (1.5 + 5.0 * fract(aSeed * 17.0));
     /* and sinks as the page scrolls on (uFollow, in screens), each point at its own depth, so the cloud stays with
        the reader a while instead of leaving with the hero */
-    p.y -= go * uFollow * (0.7 + 1.6 * fract(aSeed * 23.0));
-    vA = mix(vA, 0.2 * (0.6 + 0.4 * sin(uTime * 1.5 + aSeed * 60.0)), go);
+    drift.y -= go * uFollow * (0.7 + 1.6 * fract(aSeed * 23.0));
+    /* EXPERIMENT: a share of the points does not drift off but streams to what the page brings next (uStream, the
+       first section's window, found on screen each frame): out a little first, then curving down into it, where they
+       settle as a faint dust behind it */
+    float sel = uStreamOn * step(fract(aSeed * 31.0), 0.55);
+    float gs = smoothstep(aSeed * 0.4, aSeed * 0.4 + 0.4, uScatter);
+    float k = gs * gs * (3.0 - 2.0 * gs);
+    vec3 dest = uStream + vec3((fract(aSeed * 37.0) - 0.5) * 4.4, (fract(aSeed * 41.0) - 0.5) * 0.25, 0.0);
+    vec3 bend = p + away * 1.4;
+    vec3 flowTo = (1.0 - k) * (1.0 - k) * p + 2.0 * k * (1.0 - k) * bend + k * k * dest;
+    p = mix(drift, flowTo, sel);
+    float sky = 0.2 * (0.6 + 0.4 * sin(uTime * 1.5 + aSeed * 60.0));
+    vA = mix(mix(vA, sky, go), 0.55 * (1.0 - 0.6 * smoothstep(0.85, 1.0, k)), sel * gs);
     /* the mark's colour goes as soon as it starts to dissolve: every point in the ink */
     vLit *= 1.0 - smoothstep(0.0, 0.06, uScatter);
+    /* EXPERIMENT: as the logo, its red waits for the power */
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     gl_PointSize = uDpr * (1.3 + 0.8 * core) * (1.0 + vLit * 1.2) * clamp(uPx / -mv.z, 0.6, 3.0);
     gl_Position = projectionMatrix * mv;
@@ -130,23 +156,156 @@ const quad = (a, c, b, t) => (1 - t) * (1 - t) * a + 2 * (1 - t) * t * c + t * t
 const WING_POINTS = 5200
 const HEX_POINTS = 1300
 const CORE_POINTS = 1100
+/* EXPERIMENT — what the mark grows with the power: the V stays as it is, and on top of it a brain's cap builds itself
+   from points that leave the wings; the small hexagon becomes a neuron, its points running up as branches into the
+   brain, and the core lights in the middle of it. The map (brain-ref.js) gives each cell how white (the cap) and how
+   orange (the branches) it is. */
+const BRAIN_EXTRA = 3500
+/* a wing's cross-section at t (0 its upper end, 1 the bottom corner), in the 512 box: its outer and inner edge */
+const wingAt = (side, t) => {
+  const mx = (x) => (side > 0 ? x : 512 - x)
+  return [
+    quad(mx(134.6), mx(172), mx(262), t),
+    quad(105.1, 300, 458, t),
+    quad(mx(64.6), mx(118), mx(256), t),
+    quad(145.5, 298, 477, t)
+  ]
+}
+/* with the power the V gives its upper ends to the brain and stops here, a gap below the brain */
+const V_END = 0.3
+/* how far a point (in mark units, left side) is from what is left of the left wing */
+const wingDistance = (() => {
+  const segs = []
+  for (let k = 0; k <= 60; k++) {
+    const [ax, ay, bx, by] = wingAt(1, V_END + ((1 - V_END) * k) / 60)
+    segs.push([...toRing(ax, ay), ...toRing(bx, by)])
+  }
+  return (x, y) => {
+    let best = 9
+    for (const [ax, ay, bx, by] of segs) {
+      const dx = bx - ax
+      const dy = by - ay
+      const u = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)))
+      best = Math.min(best, Math.hypot(x - ax - dx * u, y - ay - dy * u))
+    }
+    return best
+  }
+})()
+const NERVE_EXTRA = 1400
+function brainMap() {
+  const n = BRAIN_REF_SIZE
+  const raw = typeof atob === 'function' ? atob(BRAIN_REF) : Buffer.from(BRAIN_REF, 'base64').toString('binary')
+  const cells = { left: [], right: [], wire: [] }
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const k = (j * n + i) * 2
+      const white = raw.charCodeAt(k)
+      const orange = raw.charCodeAt(k + 1)
+      const x = -1 + ((i + 0.5) * 2) / n
+      const y = 1 - ((j + 0.5) * 2) / n
+      if (orange > 0) {
+        const r = Math.hypot(x, y)
+        if (r > 0.1) cells.wire.push(x, y, (orange - 1) / 254, (orange - 1) / 254)
+      } else if (white > 0) {
+        /* the cap thins out and dims toward its lower edge, so it melts into the V instead of ending on a line */
+        const fade = ease(Math.min(1, Math.max(0, (y - 0.17) / 0.28)))
+        /* and keeps clear of the V: nothing within a gap of it, thinning in over the next stretch */
+        const clear = ease(Math.min(1, Math.max(0, (wingDistance(-Math.abs(x), y) - 0.1) / 0.08)))
+        /* and its outer lobes stop short instead of running down the sides, where they would read as the V again */
+        const side =
+          1 -
+          (1 - ease(Math.min(1, Math.max(0, (y - 0.4) / 0.1)))) *
+            ease(Math.min(1, Math.max(0, (Math.abs(x) - 0.34) / 0.08)))
+        if (clear * side <= 0) continue
+        const v = (white / 255) * clear * side
+        ;(x < 0 ? cells.left : cells.right).push(x, y, v * (0.25 + 0.75 * fade), v ** 0.1 * fade ** 1.6 * side)
+      }
+    }
+  }
+  /* cumulative weights (each cell: x, y, its value, its weight), to pick a cell in proportion to its weight */
+  const pick = (list) => {
+    const cdf = new Float64Array(list.length / 4)
+    let sum = 0
+    for (let c = 0; c < cdf.length; c++) {
+      sum += list[c * 4 + 3]
+      cdf[c] = sum
+    }
+    return (u) => {
+      const t = u * sum
+      let lo = 0
+      let hi = cdf.length - 1
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1
+        if (cdf[mid] < t) lo = mid + 1
+        else hi = mid
+      }
+      return [list[lo * 4], list[lo * 4 + 1], list[lo * 4 + 2]]
+    }
+  }
+  return {
+    cell: 2 / n,
+    left: pick(cells.left),
+    right: pick(cells.right),
+    wire: pick(cells.wire)
+  }
+}
 function markPoints(seed = 23) {
   const rnd = mulberry32(seed)
   const gauss = () => Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd())
   const pos = []
   const part = []
   const seeds = []
+  const pw = []
+  const map = brainMap()
+  const jit = () => (rnd() - 0.5) * map.cell * 0.8
+  const brainPlace = (side) => {
+    const [x, y, v] = (side > 0 ? map.left : map.right)(rnd())
+    return [x + jit(), y + jit(), v]
+  }
+  const nervePlace = () => {
+    const [x, y, v] = map.wire(rnd())
+    const t = Math.min(0.999, Math.hypot(x, y) / 0.62)
+    /* a branch's end (2 + t) is a node, a star where the branch reaches the brain */
+    return [x + jit() * 0.2, y + jit() * 0.2, (v > 0.9 ? 2 : 1) + t]
+  }
+  /* a few nerves from each of the V's cut ends up into the brain (left side; mirrored), made of the V's own top
+     points: from, bend, to, in mark units */
+  const [ex0, ey0, ex1, ey1] = wingAt(1, V_END)
+  const [vx, vy] = toRing((ex0 + ex1) / 2, (ey0 + ey1) / 2)
+  const STRANDS = [
+    [
+      [vx + 0.03, vy + 0.02],
+      [vx + 0.12, vy + 0.16],
+      [-0.376, 0.389]
+    ],
+    [
+      [vx - 0.02, vy + 0.03],
+      [vx - 0.1, vy + 0.13],
+      [-0.64, 0.58]
+    ],
+    [
+      [vx, vy + 0.03],
+      [vx - 0.01, vy + 0.2],
+      [-0.5, 0.62]
+    ]
+  ]
+  const strandPlace = (side) => {
+    const k = Math.floor(rnd() * STRANDS.length)
+    const [a, c, b] = STRANDS[k]
+    const s = rnd()
+    const wob = 0.012 * Math.sin(s * 9 + k * 2) * Math.sin(s * Math.PI)
+    const x = quad(a[0], c[0], b[0], s) + wob + gauss() * 0.0025
+    const y = quad(a[1], c[1], b[1], s) + gauss() * 0.0025
+    return [x * side, y, 3 + Math.min(0.999, s)]
+  }
   /* a wing: the band between its outer curve (from the outline's upper edge down to the bottom corner) and its inner
-     curve (from the outline's upper corner down to it); mirrored for the right one */
+     curve (from the outline's upper corner down to it); mirrored for the right one. Its extra points, there only with
+     the power, start in its upper end, so the brain rises out of the V's tops. */
   for (const side of [1, -1]) {
     let made = 0
-    while (made < WING_POINTS) {
-      const t = rnd()
-      const mx = (x) => (side > 0 ? x : 512 - x)
-      const ax = quad(mx(134.6), mx(172), mx(262), t)
-      const ay = quad(105.1, 300, 458, t)
-      const bx = quad(mx(64.6), mx(118), mx(256), t)
-      const by = quad(145.5, 298, 477, t)
+    while (made < WING_POINTS + BRAIN_EXTRA) {
+      const t = made < WING_POINTS ? rnd() : rnd() * V_END
+      const [ax, ay, bx, by] = wingAt(side, t)
       const width = Math.hypot(ax - bx, ay - by)
       if (rnd() * 80 > width) continue
       const u = rnd()
@@ -154,11 +313,20 @@ function markPoints(seed = 23) {
       pos.push(x, y, gauss() * 0.01)
       part.push(0)
       seeds.push(rnd())
+      /* the V's own points stay where they are (kind 5), but for its upper ends: those leave, the V thinning out to
+         its new end, and build the brain (kind 0) or the nerves from the V to it (kind 2); the extra ones go to the
+         brain too */
+      const leave = 1 - ease(Math.min(1, Math.max(0, (t - V_END + 0.05) / 0.09)))
+      if (made >= WING_POINTS) pw.push(...brainPlace(side), 1)
+      else if (rnd() < leave) {
+        if (rnd() < 0.3) pw.push(...strandPlace(side), 2)
+        else pw.push(...brainPlace(side), 0)
+      } else pw.push(x, y, 0, 5)
       made++
     }
   }
   /* a hexagon's outline, pointy-top, of circumradius r (in the 512 box), a band w wide */
-  const hexagon = (count, r, w, which) => {
+  const hexagon = (count, r, w, which, place) => {
     for (let i = 0; i < count; i++) {
       const side = Math.floor(rnd() * 6)
       const a0 = Math.PI / 2 + (side * Math.PI) / 3
@@ -171,17 +339,55 @@ function markPoints(seed = 23) {
       pos.push(px, py, gauss() * 0.01)
       part.push(which)
       seeds.push(rnd())
+      pw.push(...place(px, py, i))
     }
   }
-  hexagon(HEX_POINTS, 42, 13, 0)
-  hexagon(CORE_POINTS, 24, 18, 1)
-  return { pos, part, seeds }
+  hexagon(HEX_POINTS + NERVE_EXTRA, 42, 13, 0, (x, y, i) => [...nervePlace(), i < HEX_POINTS ? 2 : 3])
+  /* the core keeps its hexagon and becomes the neuron's body */
+  /* a neuron's body: a soft soma, swelling into a point where each dendrite leaves it, a bright nucleus inside, and
+     short dendrites tapering away (the two upper ones run on as the branches), the axon down */
+  const DENDRITES = [
+    [Math.PI * 0.62, 0.1],
+    [Math.PI * 0.38, 0.1],
+    [Math.PI * 0.95, 0.13],
+    [Math.PI * 0.05, 0.13],
+    [Math.PI * 1.25, 0.11],
+    [Math.PI * 1.75, 0.11],
+    [Math.PI * 1.5, 0.2]
+  ]
+  const soma = (a) => {
+    let r = 0.052
+    for (const [d] of DENDRITES) {
+      const da = Math.atan2(Math.sin(a - d), Math.cos(a - d))
+      r += 0.022 * Math.exp(-((da / 0.28) ** 2))
+    }
+    return r
+  }
+  hexagon(CORE_POINTS, 24, 18, 1, () => {
+    const u = rnd()
+    if (u < 0.12) return [gauss() * 0.011, gauss() * 0.011, 1, 4]
+    if (u < 0.62) {
+      const a = rnd() * Math.PI * 2
+      const r = soma(a) * (rnd() < 0.7 ? 1 + gauss() * 0.04 : Math.sqrt(rnd()))
+      return [Math.cos(a) * r, Math.sin(a) * r, 0.55, 4]
+    }
+    const [d, len] = DENDRITES[Math.floor(rnd() * DENDRITES.length)]
+    const t = rnd() ** 1.3
+    const bend = 0.18 * Math.sin(t * 3 + d * 5) * t
+    const r = soma(d) * 0.8 + len * t
+    const a = d + bend
+    const w = 0.006 * (1 - t)
+    return [Math.cos(a) * r + gauss() * w, Math.sin(a) * r + gauss() * w, 0.75 * (1 - 0.7 * t), 4]
+  })
+  return { pos, part, seeds, pw }
 }
 
 const MARK_VS = `
-  attribute float aPart; attribute float aSeed;
-  uniform float uTime; uniform float uDpr; uniform float uMark; uniform float uPx; uniform float uScatter; uniform float uFollow;
+  attribute float aPart; attribute float aSeed; attribute vec4 aPw;
+  uniform float uTime; uniform float uDpr; uniform float uMark; uniform float uPx; uniform float uScatter; uniform float uFollow; uniform float uPower;
+  uniform vec3 uStream; uniform float uStreamOn;
   varying float vA; varying float vPart; varying float vFlow;
+  vec2 qb(vec2 a, vec2 c, vec2 b, float t) { return mix(mix(a, c, t), mix(c, b, t), t); }
   void main() {
     vec3 target = position;
     /* each point leaves the bottom corner, where the energy arrives, and flies to its place. The mark fills from left
@@ -197,6 +403,31 @@ const MARK_VS = `
     /* alive once made: it breathes, each point drifts on its own, and the energy it is fed by keeps arriving — pulses
        of light climbing the wings from the bottom corner, now and then, never quite alike */
     float breath = 1.0 + 0.012 * sin(uTime * 0.7);
+    /* EXPERIMENT — the power. Each point comes on at its own moment, so it spreads through the logo. */
+    float pw = smoothstep(aSeed * 0.4, aSeed * 0.4 + 0.6, uPower);
+    /* each point goes to its place in the brain or the neuron (aPw: the place, a value, the kind) */
+    float kind = aPw.w;
+    bool brain = kind < 1.5;
+    bool nerveP = kind > 1.5 && kind < 3.5;
+    bool extra = (kind > 0.5 && kind < 1.5) || (kind > 2.5 && kind < 3.5);
+    bool core = kind > 3.5 && kind < 4.5;
+    vec2 place = aPw.xy;
+    if (core) {
+      /* the neuron is alive: its dendrites sway, a ripple runs out along them, the soma swells with each beat */
+      float r = length(place);
+      float a = atan(place.y, place.x);
+      float reach = smoothstep(0.05, 0.2, r);
+      a += reach * (0.1 * sin(uTime * 1.1 + a * 3.0) + 0.05 * sin(uTime * 2.3 - r * 25.0));
+      float pulse = pow(0.5 + 0.5 * sin(uTime * 2.2), 6.0);
+      r *= 1.0 + 0.04 * sin(uTime * 1.7 - r * 30.0) + 0.1 * pulse * (1.0 - reach);
+      place = vec2(cos(a), sin(a)) * r + 0.004 * vec2(sin(uTime * 0.9 + aSeed * 50.0), cos(uTime * 1.2 + aSeed * 40.0));
+    }
+    if (nerveP && aPw.z >= 3.0) {
+      /* the nerves from the V sway a little, more toward the brain */
+      float s = fract(aPw.z);
+      place.x += 0.01 * s * sin(uTime * 0.8 + s * 4.0 + sign(place.x) * 1.3);
+    }
+    target.xy = mix(target.xy, place, pw);
     vec3 p = mix(from, target * breath, f);
     p += 0.011 * vec3(sin(uTime * 0.6 + aSeed * 40.0), cos(uTime * 0.5 + aSeed * 31.0), sin(uTime * 0.4 + aSeed * 17.0));
     float h = (target.y + 1.0) * 0.5;
@@ -205,25 +436,51 @@ const MARK_VS = `
       float ph = fract(uTime * (0.17 + 0.05 * float(i)) + float(i) * 0.47);
       flow += exp(-pow((h - ph * 1.1) / 0.05, 2.0)) * (1.0 - ph);
     }
-    flow *= (aPart > 0.5 ? 0.0 : 1.0) * f;
+    flow *= (aPart > 0.5 ? 0.0 : 1.0) * f * (kind > 4.5 ? 1.0 : 1.0 - pw);
     float beat = aPart > 0.5 ? 0.35 * pow(0.5 + 0.5 * sin(uTime * 2.2), 6.0) : 0.0;
-    vFlow = clamp(flow, 0.0, 1.0);
-    vPart = aPart;
+    /* the core beats harder with the power, and each beat leaves it along the wiring */
+    beat *= 1.0 + 1.6 * pw;
+    float nerve = nerveP ? pw : 0.0;
+    float signal = 0.0;
+    if (nerveP) {
+      float br = floor(aPw.z);
+      float t = fract(aPw.z);
+      float ph = fract(uTime * 0.45 + br * 0.31 + (aPw.x < 0.0 ? 0.5 : 0.0));
+      signal = exp(-pow((t - ph * 1.2) / 0.07, 2.0)) * nerve;
+    }
+    vFlow = clamp(flow + signal * 0.8, 0.0, 1.0);
+    vPart = (core ? 1.0 : nerve) * pw;
     vA = f * (0.3 + 0.13 * sin(uTime * 1.6 + aSeed * 60.0)) * (aPart > 0.5 ? 1.6 : 1.0) + flow * 0.45 + beat * f;
+    if (brain) vA = mix(vA, f * (0.12 + 0.4 * aPw.z), pw);
+    bool node = nerveP && aPw.z >= 2.0 && aPw.z < 3.0;
+    if (nerveP) vA = mix(vA, f * ((node ? 0.6 : 0.3) + 0.55 * signal), pw);
+    if (core) vA = mix(vA, f * aPw.z * (1.0 + 0.5 * beat), pw);
+    if (extra) vA *= pw;
     /* dissolving into the sky (uScatter): each point lets go at its own moment and drifts away from the mark, fast
        then slower, dimming to the faint light of the points of the sky round it */
     float go = smoothstep(aSeed * 0.55, aSeed * 0.55 + 0.45, uScatter);
     vec3 away = normalize(vec3(p.xy, 0.0) + (vec3(fract(aSeed * 7.0), fract(aSeed * 13.0), fract(aSeed * 29.0)) - 0.5) * 2.4 + 0.0001);
-    p += away * (1.0 - (1.0 - go) * (1.0 - go)) * (1.5 + 5.0 * fract(aSeed * 17.0));
+    vec3 drift = p + away * (1.0 - (1.0 - go) * (1.0 - go)) * (1.5 + 5.0 * fract(aSeed * 17.0));
     /* and sinks as the page scrolls on (uFollow, in screens), each point at its own depth, so the cloud stays with
        the reader a while instead of leaving with the hero */
-    p.y -= go * uFollow * (0.7 + 1.6 * fract(aSeed * 23.0));
-    vA = mix(vA, 0.2 * (0.6 + 0.4 * sin(uTime * 1.5 + aSeed * 60.0)), go);
+    drift.y -= go * uFollow * (0.7 + 1.6 * fract(aSeed * 23.0));
+    /* EXPERIMENT: a share of the points does not drift off but streams to what the page brings next (uStream, the
+       first section's window, found on screen each frame): out a little first, then curving down into it, where they
+       settle as a faint dust behind it */
+    float sel = uStreamOn * step(fract(aSeed * 31.0), 0.55);
+    float gs = smoothstep(aSeed * 0.4, aSeed * 0.4 + 0.4, uScatter);
+    float k = gs * gs * (3.0 - 2.0 * gs);
+    vec3 dest = uStream + vec3((fract(aSeed * 37.0) - 0.5) * 4.4, (fract(aSeed * 41.0) - 0.5) * 0.25, 0.0);
+    vec3 bend = p + away * 1.4;
+    vec3 flowTo = (1.0 - k) * (1.0 - k) * p + 2.0 * k * (1.0 - k) * bend + k * k * dest;
+    p = mix(drift, flowTo, sel);
+    float sky = 0.2 * (0.6 + 0.4 * sin(uTime * 1.5 + aSeed * 60.0));
+    vA = mix(mix(vA, sky, go), 0.55 * (1.0 - 0.6 * smoothstep(0.85, 1.0, k)), sel * gs);
     /* and lose their colour: the core's points and the light climbing the wings go to the ink, like the rest */
     vFlow *= 1.0 - smoothstep(0.0, 0.06, uScatter);
     vPart *= 1.0 - smoothstep(0.0, 0.06, uScatter);
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
-    gl_PointSize = uDpr * (1.2 + aPart * 0.6 + vFlow * 1.0) * clamp(uPx / -mv.z, 0.6, 3.0);
+    gl_PointSize = uDpr * (1.2 + aPart * 0.6 * (1.0 - pw) - (brain ? 0.15 * pw : 0.0) + vFlow * (nerveP ? 0.3 : 1.0) + (node ? 0.7 * pw : 0.0)) * clamp(uPx / -mv.z, 0.6, 3.0);
     gl_Position = projectionMatrix * mv;
   }`
 const MARK_FS = `
@@ -654,9 +911,12 @@ export function buildIntelligence(
       uDpr: { value: 1 },
       uForm: { value: 0 },
       uMark: { value: 0 },
+      uPower: { value: 0 },
       uFrom: { value: fromTop ? 1 : -1 },
       uScatter: { value: 0 },
       uFollow: { value: 0 },
+      uStream: { value: new THREE.Vector3() },
+      uStreamOn: { value: 0 },
       uSpin: { value: spin },
       uAccent: { value: accent },
       uPx: { value: 6 },
@@ -683,13 +943,17 @@ export function buildIntelligence(
   mg.setAttribute('position', new THREE.Float32BufferAttribute(m.pos, 3))
   mg.setAttribute('aPart', new THREE.Float32BufferAttribute(m.part, 1))
   mg.setAttribute('aSeed', new THREE.Float32BufferAttribute(m.seeds, 1))
+  mg.setAttribute('aPw', new THREE.Float32BufferAttribute(m.pw, 4))
   const markMat = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
       uDpr: { value: 1 },
       uMark: { value: 0 },
+      uPower: { value: 0 },
       uScatter: { value: 0 },
       uFollow: { value: 0 },
+      uStream: { value: new THREE.Vector3() },
+      uStreamOn: { value: 0 },
       uPx: { value: 6 },
       uInk: { value: pal.ink.clone() },
       uFire: { value: pal.fire.clone() },
@@ -703,6 +967,12 @@ export function buildIntelligence(
   const markPts = new THREE.Points(mg, markMat)
   markPts.frustumCulled = false
   markPts.name = 'intelligence-mark'
+  let titledAt = null
+  const streamRay = new THREE.Raycaster()
+  const streamO = new THREE.Vector3()
+  const streamN = new THREE.Vector3()
+  const streamPlane = new THREE.Plane()
+  const streamHit = new THREE.Vector3()
   /* a child of the ring's points, so it sways with the outline */
   ringPts.add(markPts)
   /* after the fabric's sheet (field-3d.js), which paints the background colour and would veil the lower half */
@@ -877,7 +1147,9 @@ export function buildIntelligence(
       drain = 0,
       lit = 1,
       scatter = 0,
-      follow = 0
+      follow = 0,
+      stream = null,
+      cam = null
     }) {
       const t = t0 + shift
       const u = ringMat.uniforms
@@ -886,11 +1158,35 @@ export function buildIntelligence(
       u.uMark.value = mark
       u.uScatter.value = scatter
       u.uFollow.value = follow
+      if (mark >= TITLE_AT && scatter === 0) titledAt ??= t
+      else if (mark < TITLE_AT) titledAt = null
+      const power =
+        titledAt === null || powerOff() ? 0 : ease(Math.min(1, Math.max(0, (t - titledAt - POWER_AFTER) / POWER_IN)))
+      u.uPower.value = power
       const mu = markMat.uniforms
+      mu.uPower.value = power
       mu.uTime.value = t
       mu.uMark.value = mark
       mu.uScatter.value = scatter
       mu.uFollow.value = follow
+      /* the stream's end: the point on screen (stream, in normalised device coordinates) carried onto the ring's
+         plane, in the ring's own units */
+      let on = 0
+      if (stream && cam && scatter > 0) {
+        ringPts.updateWorldMatrix(true, false)
+        streamRay.setFromCamera(stream, cam)
+        const o = streamO.setFromMatrixPosition(ringPts.matrixWorld)
+        const n = streamN.set(0, 0, 1).transformDirection(ringPts.matrixWorld)
+        streamPlane.setFromNormalAndCoplanarPoint(n, o)
+        if (streamRay.ray.intersectPlane(streamPlane, streamHit)) {
+          ringPts.worldToLocal(streamHit)
+          u.uStream.value.copy(streamHit)
+          mu.uStream.value.copy(streamHit)
+          on = 1
+        }
+      }
+      u.uStreamOn.value = on
+      mu.uStreamOn.value = on
       mu.uPx.value = px
       markPts.visible = mark > 0
       u.uPx.value = px

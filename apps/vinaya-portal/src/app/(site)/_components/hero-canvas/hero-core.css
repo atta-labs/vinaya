@@ -1,3 +1,21 @@
+/* EXPERIMENT: the hero's own surface colours. The harness, main and the fabric were drawn against a theme whose
+   card and secondary stand well off its background in dark; a softer theme brings them to within a hair of it and
+   the harness goes black. In dark each one keeps at least that standing-off lightness, its own hue kept; in light
+   they are the theme's own. Registered as colours, so a script reading them gets the colour itself. */
+@property --hero-card { syntax: '<color>'; inherits: true; initial-value: black; }
+@property --hero-secondary { syntax: '<color>'; inherits: true; initial-value: black; }
+@property --hero-muted { syntax: '<color>'; inherits: true; initial-value: black; }
+:root {
+  --hero-card: var(--card);
+  --hero-secondary: var(--secondary);
+  --hero-muted: var(--muted);
+}
+:root[data-theme="dark"] {
+  --hero-card: oklch(from var(--card) max(l, 0.173) c h);
+  --hero-secondary: oklch(from var(--secondary) max(l, 0.233) c h);
+  --hero-muted: oklch(from var(--muted) max(l, 0.233) c h);
+}
+
 /* The menu sheet's color scheme toggle is portalled outside the topbar, so `TopBarChromeHost`'s
    own selector can't reach it. Same rule: hidden while the lockup is undocked (`data-bare` on
    the bar is `true` only on landing before the dock). */

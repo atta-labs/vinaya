@@ -516,18 +516,19 @@ const SHIELD_VS = `
     float wave = pow(0.5 + 0.5 * sin(dot(aC, vec3(0.62, 0.48, 0.62)) * 5.0 - uTime * 0.5), 16.0);
     /* a whole group of touching cells lights together (aG is the group's own random), fading in and out */
     float slot = uTime * 0.35 + aG * 3.0;
-    float lit = step(0.975, fract(aG * 91.7 + floor(slot) * 0.137)) * sin(3.1416 * fract(slot));
+    float lit = step(0.993, fract(aG * 91.7 + floor(slot) * 0.137)) * sin(3.1416 * fract(slot));
     float target = abs(aI - uTarget) < 0.5 ? uTargetOn : 0.0;
     /* the near half only: the far half would show only outside the hole and double the cells there, a ring */
-    float edge = (1.0 - 0.8 * pow(fr, 3.0)) * smoothstep(0.0, 0.2, facing);
-    vA = ((on * (0.16 + 0.1 * wave + 0.25 * lit) + flash * 0.6) * edge + target * 0.7) * (1.0 - opening);
-    vF = clamp(flash * 1.5 + target * 0.8, 0.0, 1.0);
-    vT = lit > 0.05 ? 1.0 + floor(fract(aG * 7.3) * 3.0) : 0.0;
+    /* quiet: a faint net, its growth a soft brightening (no colour); only a rare lit group leans to the ring colour */
+    float edge = (1.0 - 0.85 * pow(fr, 3.0)) * smoothstep(0.0, 0.25, facing);
+    vA = ((on * (0.11 + 0.05 * wave + 0.35 * lit) + flash * 0.2) * edge + target * 0.7) * (1.0 - opening);
+    vF = clamp(lit * 0.7 + target * 0.8, 0.0, 1.0);
+    vT = 0.0;
     gl_Position = projectionMatrix * mv;
     /* the gap between two dots of an outline, in device pixels: as the camera comes close the cells grow on screen
        and the dots would drift apart into nothing, so they grow with it (only as far as it takes, to a limit) */
     float gap = uGap * length(modelViewMatrix[0].xyz) * projectionMatrix[1][1] / -mv.z * uH * 0.5;
-    gl_PointSize = max(uDpr * (1.6 + 1.6 * flash + 0.4 * lit + 0.6 * target), min(gap * 0.45, uDpr * 2.6));
+    gl_PointSize = max(uDpr * (1.4 + 0.4 * flash + 0.4 * lit + 0.6 * target), min(gap * 0.45, uDpr * 2.3));
   }`
 const SHIELD_FS = `
   uniform vec3 uGlow; uniform vec3 uFire; uniform vec3 uW; uniform vec3 uD; uniform vec3 uS; uniform float uAlpha;
@@ -1152,7 +1153,7 @@ export function buildShield(THREE, { radius, detail = 5, inset = 0.82, perEdge =
     shellMat.uniforms.uColor.value.copy(lin(THREE, tokenHex('--background')))
     paintRamp(THREE, mat, pal)
     mat.uniforms.uFire.value.copy(lin(THREE, pal.fire))
-    mat.uniforms.uAlpha.value = pal.dark ? 0.6 : 0.5
+    mat.uniforms.uAlpha.value = pal.dark ? 0.45 : 0.4
     mat.blending = pal.dark ? THREE.AdditiveBlending : THREE.NormalBlending
     mat.needsUpdate = true
     neurons.retheme()

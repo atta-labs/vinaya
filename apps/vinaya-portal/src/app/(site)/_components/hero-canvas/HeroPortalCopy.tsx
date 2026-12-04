@@ -1,7 +1,8 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
-import { clamp01, Heading, TerminalCommand, Text } from '@vinaya/ui'
+import { ArrowDown } from 'lucide-react'
+import { Button, clamp01, Heading, TerminalCommand, Text } from '@vinaya/ui'
 import { LetterText } from './LetterText'
 import { type HeroTimeline, LANDING_TIMELINE } from './hero-timeline'
 import { LOOP_PATH } from './loop-glyph'
@@ -28,6 +29,11 @@ const INSTALL = 'npx @attalabs/vinaya quickstart'
    the bottom left and the name centred under the top bar, over the mark */
 const NAME_OVER_MARK = 'absolute inset-x-0 top-[clamp(4.5rem,11vh,7rem)] flex flex-col items-center px-4 text-center'
 const TITLE_OVER_MARK = 'absolute inset-x-0 top-[clamp(6rem,21vh,13rem)] flex justify-center px-4 text-center'
+/* EXPERIMENT: the way on, centred under the mark, level with the title at the bottom left */
+const SEE_MORE = 'pointer-events-none absolute inset-x-0 bottom-[clamp(2rem,8vh,5rem)] flex justify-center px-4'
+/* the first part of the page after the hero: the hero's own section, then the page's first section */
+const seeMore = () =>
+  document.getElementById('hero')?.nextElementSibling?.querySelector('section')?.scrollIntoView({ behavior: 'smooth' })
 const NAME_BOTTOM_LEFT = 'absolute bottom-[clamp(2rem,8vh,5rem)] left-[clamp(1rem,5vw,5rem)]'
 
 /* the name's letters: each starts within LETTER_SPREAD of the wave and takes LETTER_IN to come in, flickering at
@@ -93,6 +99,7 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
   const titleRef = useRef<HTMLDivElement>(null)
   const installRef = useRef<HTMLDivElement>(null)
   const shrinkRef = useRef<HTMLDivElement>(null)
+  const seeMoreRef = useRef<HTMLDivElement>(null)
   const letterRefs = useRef<(HTMLSpanElement | null)[]>([])
   const lineRefs = useRef<(HTMLSpanElement | null)[]>([])
 
@@ -118,6 +125,12 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
       if (scrollRef.current) scrollRef.current.style.transform = `translateY(${(-scrolled).toFixed(1)}px)`
       /* on one screen the name over the mark rides the page too, so it leaves with the rest while the scene stays */
       if (firstScreen && ringRef.current) ringRef.current.style.transform = `translateY(${(-scrolled).toFixed(1)}px)`
+      /* the way on is gone within the first tenth of a screen of scroll, before it can ride up over the mark */
+      if (seeMoreRef.current) {
+        const away = clamp01(scrolled / (window.innerHeight * 0.1))
+        seeMoreRef.current.style.opacity = (1 - away).toFixed(3)
+        seeMoreRef.current.inert = away >= 1
+      }
       /* the name and the way in step aside while the dive the Discover button asked for plays */
       const diving = viewport.dataset.heroDiscover === 'on'
       root.style.opacity = diving ? '0' : '1'
@@ -197,7 +210,7 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
         <div
           ref={ringRef}
           data-on='off'
-          className='invisible absolute inset-0 opacity-0 transition-[opacity,visibility] duration-600 ease-out data-[on=on]:visible data-[on=on]:opacity-100'
+          className='invisible absolute inset-0 z-1 opacity-0 transition-[opacity,visibility] duration-600 ease-out data-[on=on]:visible data-[on=on]:opacity-100'
         >
           <div ref={titleRef} className={firstScreen ? NAME_OVER_MARK : TITLE_OVER_MARK}>
             {firstScreen ? (
@@ -237,6 +250,14 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
               </Heading>
             )}
           </div>
+          {firstScreen ? (
+            <div ref={seeMoreRef} className={SEE_MORE}>
+              <Button variant='subtle' size='lg' className='pointer-events-auto' onClick={seeMore}>
+                See more
+                <ArrowDown />
+              </Button>
+            </div>
+          ) : null}
         </div>
       ) : null}
       <div ref={scrollRef} className='absolute inset-x-0 top-0'>

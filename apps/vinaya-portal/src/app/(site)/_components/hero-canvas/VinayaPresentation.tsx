@@ -1,7 +1,7 @@
 'use client'
 
 import { AuraGlow } from '../AuraGlow'
-import { type RefObject, useEffect, useRef } from 'react'
+import { type RefObject, useEffect, useRef, useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import { type MotionValue, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react'
 import { Button, cn, Dialog, DialogContent, DialogTitle, Heading, NextLink, TerminalCommand, Text } from '@vinaya/ui'
@@ -277,14 +277,34 @@ function goToStep(section: HTMLElement, at: number, steps: number) {
   ;(scroller ?? window).scrollBy({ top: by, behavior: 'smooth' })
 }
 
+/* the width from which a playing section is pinned and its window sits at the right (Tailwind's `lg`) */
+const WIDE = '(min-width: 1024px)'
+
+function useWide(): boolean {
+  const [wide, setWide] = useState(true)
+  useEffect(() => {
+    const query = window.matchMedia(WIDE)
+    const on = () => setWide(query.matches)
+    on()
+    query.addEventListener('change', on)
+    return () => query.removeEventListener('change', on)
+  }, [])
+  return wide
+}
+
 function PinnedSection({ section, index, stage }: { section: Section; index: number; stage: SectionStage }) {
   const ref = useRef<HTMLElement>(null)
   // the letters play once the section is well into view, read off the same scroll measure the stage plays from
   const seen = useSeen(ref, 0.65)
+  const wide = useWide()
   const pinned = !useStillMotion()
   const progress = usePinProgress(ref)
   const steps = section.points.length
-  const step = pinned ? Math.min(steps - 1, Math.floor(progress * steps)) : steps - 1
+  /* on a narrow screen nothing is pinned: the window sits under the text and plays the point last tapped, the first
+     to begin with */
+  const [picked, setPicked] = useState(0)
+  const step = !wide ? picked : pinned ? Math.min(steps - 1, Math.floor(progress * steps)) : steps - 1
+  const stepping = !wide || pinned
   return (
     <section ref={ref} id={section.id} className={cn('relative w-full', pinned && PINNED_HEIGHT[steps])}>
       <div
@@ -309,7 +329,7 @@ function PinnedSection({ section, index, stage }: { section: Section; index: num
                   key={point.title}
                   className={cn(
                     'grid grid-cols-[3px_minmax(0,1fr)] gap-5 transition-opacity duration-300 motion-reduce:transition-none',
-                    pinned && step !== at && 'lg:opacity-35'
+                    stepping && step !== at && 'opacity-35'
                   )}
                 >
                   <span className='bg-foreground' />
@@ -318,8 +338,8 @@ function PinnedSection({ section, index, stage }: { section: Section; index: num
                     size='block'
                     hoverScale={1}
                     tapScale={1}
-                    aria-current={pinned && step === at ? 'step' : undefined}
-                    onClick={() => ref.current && goToStep(ref.current, at, steps)}
+                    aria-current={stepping && step === at ? 'step' : undefined}
+                    onClick={() => (wide ? ref.current && goToStep(ref.current, at, steps) : setPicked(at))}
                     className='flex-col gap-1'
                   >
                     <Text as='span' variant='eyebrow'>{`0${at + 1} · ${point.title}`}</Text>
@@ -339,7 +359,9 @@ function PinnedSection({ section, index, stage }: { section: Section; index: num
           <div
             aria-hidden
             data-section-visual={section.id}
-            className='hidden h-full min-h-0 min-w-0 flex-col justify-center lg:flex'
+            /* EXPERIMENT: the hero's scattering mark streams into the first section's window (hero-scene.js) */
+            data-stream-target={index === 0 ? '' : undefined}
+            className='flex h-full min-h-0 min-w-0 flex-col justify-center'
           >
             <stage.Window step={step} />
           </div>
