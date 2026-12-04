@@ -54,7 +54,7 @@ function DispatchWindow({ step }: { step: number }) {
    is the recordings' own shape, so it holds them with no empty band above or below; from `lg` it is a fixed height */
 const TURN = 'col-start-1 row-start-1 h-full min-h-0 transition-opacity duration-500 motion-reduce:transition-none'
 const turn = (on: boolean) => (on ? 'opacity-100' : 'pointer-events-none opacity-0')
-const WINDOW_BOX = 'grid aspect-[11/8] w-full grid-rows-1 lg:aspect-auto lg:h-[min(34rem,60dvh)]'
+const WINDOW_BOX = 'grid aspect-[11/8] max-h-full w-full grid-rows-1 lg:aspect-auto lg:h-[min(34rem,60dvh)]'
 
 // Stay in your agent: four steps, one window each: Claude Code's terminal, its desktop app, Codex's terminal, its
 // desktop app.
@@ -211,7 +211,8 @@ function LearnPanels({ step }: { step: number }) {
   // each proposal's own beat (0.4, 0.52, 0.64 on the panel's clock) laid along the rest of the scroll
   const on = (from: number) => progress >= REPORTED + 0.04 + ((from - 0.4) / 0.24) * (FOUND - REPORTED)
   return (
-    <div className='grid'>
+    // on a narrow screen the panels are drawn smaller, laid out wider, so they fit under the section's words on one screen
+    <div className='grid max-lg:[zoom:0.6]'>
       {/* the two panels take turns in one place and are one height, the taller one's: each panel's card fills its
           cell, and the report's row of figures takes the room left over, its figures centred in it */}
       <div
