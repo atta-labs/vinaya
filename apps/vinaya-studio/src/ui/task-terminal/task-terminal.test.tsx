@@ -323,6 +323,51 @@ describe('the live terminal page', () => {
     expect(viewport.scrollTop).toBe(0)
   })
 
+  it('stays paused when a scroll event from filtering lands at the end of the shortened list', async () => {
+    const lines = [line(1), line(2), line(3)]
+    await renderLines(lines)
+    const viewport = container.querySelector<HTMLElement>('[data-terminal-lines]')
+    const input = container.querySelector<HTMLInputElement>('input[type="search"]')
+    if (!viewport || !input) throw new Error('Missing terminal viewport or search input')
+    let top = 0
+    Object.defineProperties(viewport, {
+      scrollHeight: { get: () => Math.max(100, linesOf(viewport).length * 100) },
+      clientHeight: { value: 100 },
+      scrollTop: {
+        get: () => Math.min(top, viewport.scrollHeight - viewport.clientHeight),
+        set: (value: number) => {
+          top = value
+        }
+      }
+    })
+    await act(async () => {
+      viewport.scrollTop = 30
+      viewport.dispatchEvent(new dom.window.Event('scroll'))
+    })
+    await renderLines([...lines, line(4, { words: 'Reading needle-a' }), line(5, { words: 'Reading needle-b' })])
+    const input$ = (value: string) =>
+      act(async () => {
+        input.value = value
+        input.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+      })
+    const expectPaused = () => {
+      expect(container.textContent).toContain('Not following · you scrolled up')
+      expect(container.textContent).toContain('2 new lines · back to live')
+    }
+    await input$('needle')
+    expect(linesOf(viewport)).toHaveLength(2)
+    // The browser reports the shortened list's end, a position the reader never scrolled to.
+    await act(async () => {
+      viewport.scrollTop = 96
+      viewport.dispatchEvent(new dom.window.Event('scroll'))
+    })
+    expectPaused()
+    await input$('no such command')
+    await input$('')
+    expect(linesOf(viewport)).toHaveLength(5)
+    expectPaused()
+  })
+
   it('opens the selected line’s record with the metadata it carries', async () => {
     await renderLines([
       line(1, {

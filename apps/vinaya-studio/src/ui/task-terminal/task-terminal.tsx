@@ -124,6 +124,7 @@ export function TerminalView({
   const [recordOpen, setRecordOpen] = useState(false)
   const viewport = useRef<HTMLDivElement>(null)
   const lastScrollTop = useRef(0)
+  const listChanging = useRef(false)
   const needle = find.trim().toLowerCase()
   const newLines = pausedAt === null ? 0 : received - pausedAt
 
@@ -152,6 +153,16 @@ export function TerminalView({
     lastScrollTop.current = el.scrollTop
   }, [pausedAt, visible])
 
+  // A filter changing the list makes the browser clamp the scroll position and dispatch a scroll event on the
+  // next frame; that event is the list changing, never the reader returning to the end.
+  const filter = (apply: () => void) => {
+    listChanging.current = true
+    requestAnimationFrame(() => {
+      listChanging.current = false
+    })
+    apply()
+  }
+
   const note = readingText(reading, lines.length === 0)
   return (
     <Flex direction='column' gap={3} className='min-w-0' data-task-terminal>
@@ -173,7 +184,9 @@ export function TerminalView({
             size='sm'
             pressed={seats.includes(seat)}
             onPressedChange={(pressed) =>
-              setSeats((current) => (pressed ? [...current, seat] : current.filter((name) => name !== seat)))
+              filter(() =>
+                setSeats((current) => (pressed ? [...current, seat] : current.filter((name) => name !== seat)))
+              )
             }
           >
             {seat}
@@ -187,14 +200,19 @@ export function TerminalView({
             variant='outline'
             size='sm'
             pressed={round === value}
-            onClick={() => setRound(value)}
+            onClick={() => filter(() => setRound(value))}
           >
             {value === null ? 'All' : `R${value}`}
           </Toggle>
         ))}
       </Flex>
       <Flex align='center' wrap='wrap' gap={2}>
-        <Toggle variant='outline' size='sm' pressed={failuresOnly} onPressedChange={setFailuresOnly}>
+        <Toggle
+          variant='outline'
+          size='sm'
+          pressed={failuresOnly}
+          onPressedChange={(pressed) => filter(() => setFailuresOnly(pressed))}
+        >
           Failures only ({failures})
         </Toggle>
         <Input
@@ -202,7 +220,10 @@ export function TerminalView({
           aria-label='Find a file or command'
           placeholder='Find a file or command'
           value={find}
-          onInput={(event) => setFind(event.currentTarget.value)}
+          onInput={(event) => {
+            const { value } = event.currentTarget
+            filter(() => setFind(value))
+          }}
           className='max-w-sm'
         />
       </Flex>
@@ -221,6 +242,7 @@ export function TerminalView({
           const { scrollHeight, scrollTop, clientHeight } = event.currentTarget
           if (scrollTop === lastScrollTop.current) return
           lastScrollTop.current = scrollTop
+          if (listChanging.current) return
           const atEnd = scrollHeight - scrollTop - clientHeight <= BOTTOM_SLACK_PX
           setPausedAt((previous) => (atEnd ? null : (previous ?? received)))
         }}
