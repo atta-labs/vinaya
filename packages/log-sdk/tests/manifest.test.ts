@@ -70,7 +70,14 @@ test('the run-time import scan names every form that loads a module and skips ty
 })
 
 test('declares a contract entry in the root entry shape, with a workerd condition naming its source', () => {
-  expect(Object.keys(manifest.exports)).toEqual(['.', './contract', './package.json'])
+  expect(Object.keys(manifest.exports)).toEqual(['.', './contract', './catalogue', './package.json'])
+  expect(manifest.exports['./catalogue']).toEqual({
+    source: './src/contract/catalogue.ts',
+    bun: './src/contract/catalogue.ts',
+    types: './dist/contract/catalogue.d.ts',
+    import: './dist/contract/catalogue.js',
+    default: './dist/contract/catalogue.js'
+  })
   expect(manifest.exports['./contract']).toEqual({
     source: contractSource,
     bun: contractSource,

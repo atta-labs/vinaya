@@ -25,6 +25,7 @@ import {
 import { ArrowUpRight, Check, ChevronRight, Hand, Minus, TriangleAlert, X } from 'lucide-react'
 import type { RefObject } from 'react'
 import type { ReviewerView, StoryEntryView, TaskStateName, TaskView, TokensView } from '@/lib/mission-control-protocol'
+import { TaskTerminal } from '@/ui/task-terminal/task-terminal'
 
 export const PERSON_NEEDED_STATES: readonly TaskStateName[] = ['needs_you', 'presumed_dead', 'stopped_itself']
 
@@ -334,10 +335,11 @@ export function TaskDrawer({ repository, task, now, open, onClose, finalFocus }:
           </Card>
         ) : null}
         <Tabs defaultValue='story' className='min-w-0 px-4'>
-          <TabsList aria-label='Task details'>
+          <TabsList aria-label='Task details' className='overflow-x-auto'>
             <TabsTrigger value='story'>Story</TabsTrigger>
             <TabsTrigger value='rounds'>Rounds</TabsTrigger>
             <TabsTrigger value='usage'>Usage</TabsTrigger>
+            <TabsTrigger value='terminal'>Terminal</TabsTrigger>
           </TabsList>
           <TabsContent value='story'>
             <Story entries={task.story} />
@@ -347,6 +349,9 @@ export function TaskDrawer({ repository, task, now, open, onClose, finalFocus }:
           </TabsContent>
           <TabsContent value='usage'>
             <Usage task={task} now={now} />
+          </TabsContent>
+          <TabsContent value='terminal'>
+            <TaskTerminal repository={repository} task={task.task} placement='drawer' />
           </TabsContent>
         </Tabs>
         <SheetFooter>

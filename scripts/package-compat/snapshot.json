@@ -1072,6 +1072,68 @@
             ]
           }
         },
+        "./catalogue": {
+          "symbols": [
+            "ALL_ATTRIBUTE_NAMES",
+            "ALL_EVENT_NAMES",
+            "ALL_SPAN_NAMES",
+            "ATTRIBUTE_NAMES",
+            "AttributeName",
+            "EARLIER_EVENT_PREFIX",
+            "EARLIER_WRITER_PREFIX",
+            "EVENT_NAMES",
+            "EventName",
+            "FORBIDDEN_CONTENT_ATTRIBUTES",
+            "GENAI_CONVENTIONS_VERSION",
+            "RecordProvenance",
+            "RecordTrust",
+            "SPAN_NAMES",
+            "SpanName",
+            "isSpanName",
+            "spanName"
+          ],
+          "runtimeExports": [
+            "ALL_ATTRIBUTE_NAMES",
+            "ALL_EVENT_NAMES",
+            "ALL_SPAN_NAMES",
+            "ATTRIBUTE_NAMES",
+            "EARLIER_EVENT_PREFIX",
+            "EARLIER_WRITER_PREFIX",
+            "EVENT_NAMES",
+            "FORBIDDEN_CONTENT_ATTRIBUTES",
+            "GENAI_CONVENTIONS_VERSION",
+            "SPAN_NAMES",
+            "isSpanName",
+            "spanName"
+          ],
+          "declarations": {
+            "ALL_ATTRIBUTE_NAMES": ["const ALL_ATTRIBUTE_NAMES: readonly string[]"],
+            "ALL_EVENT_NAMES": ["const ALL_EVENT_NAMES: readonly string[]"],
+            "ALL_SPAN_NAMES": ["const ALL_SPAN_NAMES: readonly string[]"],
+            "ATTRIBUTE_NAMES": ["sha256:81b928c55e5af537aaa680774cb87ce17276f0315a33afff084225ccc9cd2f29"],
+            "AttributeName": ["type AttributeName = (typeof ATTRIBUTE_NAMES)[keyof typeof ATTRIBUTE_NAMES];"],
+            "EARLIER_EVENT_PREFIX": ["const EARLIER_EVENT_PREFIX = \"vinaya.earlier.\""],
+            "EARLIER_WRITER_PREFIX": ["const EARLIER_WRITER_PREFIX = \"earlier:\""],
+            "EVENT_NAMES": ["sha256:232ab42d5ff30ba61233c3d8c6c28ff7ac02120d40227b57dd665f4d2a85228c"],
+            "EventName": ["type EventName = (typeof EVENT_NAMES)[keyof typeof EVENT_NAMES];"],
+            "FORBIDDEN_CONTENT_ATTRIBUTES": ["const FORBIDDEN_CONTENT_ATTRIBUTES: readonly string[]"],
+            "GENAI_CONVENTIONS_VERSION": [
+              "const GENAI_CONVENTIONS_VERSION = \"semantic-conventions-genai@main-2026-11-18\""
+            ],
+            "RecordProvenance": ["type RecordProvenance = 'governed' | 'reported';"],
+            "RecordTrust": [
+              "type RecordTrust = 'parent_attributed' | 'env_correlated' | 'self_reported' | 'unavailable';"
+            ],
+            "SPAN_NAMES": [
+              "const SPAN_NAMES: { readonly run: \"invoke_workflow\"; readonly round: \"vinaya.round\"; readonly phase: \"vinaya.phase\"; readonly agent: \"invoke_agent\"; readonly step: \"execute_tool\"; readonly checks: \"vinaya.checks\"; readonly person: \"vinaya.person\"; readonly pause: \"vinaya.pause\"; }"
+            ],
+            "SpanName": ["type SpanName = (typeof SPAN_NAMES)[keyof typeof SPAN_NAMES];"],
+            "isSpanName": ["function isSpanName(name: string): boolean;"],
+            "spanName": [
+              "function spanName(base: (typeof SPAN_NAMES)[keyof typeof SPAN_NAMES], part?: string | number): string;"
+            ]
+          }
+        },
         "./contract": {
           "symbols": [
             "AppendOutcome",
