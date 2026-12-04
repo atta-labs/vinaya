@@ -247,26 +247,49 @@ describe('the live terminal page', () => {
       scrollHeight: { get: () => linesOf(viewport).length * 100 },
       clientHeight: { value: 100 }
     })
-    await renderLines([line(1), line(2), line(3)])
+    const scrollTo = (top: number) =>
+      act(async () => {
+        viewport.scrollTop = top
+        viewport.dispatchEvent(new dom.window.Event('scroll'))
+      })
+    const show = (count: number) => renderLines(Array.from({ length: count }, (_, i) => line(i + 1)))
+    await show(3)
     expect(viewport.scrollTop).toBe(300)
-    await act(async () => {
-      viewport.scrollTop = 30
-      viewport.dispatchEvent(new dom.window.Event('scroll'))
-    })
+    await scrollTo(30)
     expect(container.textContent).toContain('Not following · you scrolled up')
     expect(container.textContent).toContain('0 new lines · back to live')
-    await renderLines([line(1), line(2), line(3), line(4), line(5)])
+    await show(5)
     expect(viewport.scrollTop).toBe(30)
     expect(linesOf(viewport)).toHaveLength(5)
     await choose('2 new lines · back to live')
     expect(viewport.scrollTop).toBe(500)
     expect(container.textContent).not.toContain('Not following')
-    await renderLines([line(1), line(2), line(3), line(4), line(5), line(6)])
+    await show(6)
     expect(viewport.scrollTop).toBe(600)
+    await scrollTo(30)
+    await show(7)
+    expect(container.textContent).toContain('1 new line · back to live')
+    await scrollTo(600)
+    expect(container.textContent).not.toContain('Not following')
+    expect(container.textContent).not.toContain('back to live')
+    await show(8)
+    expect(viewport.scrollTop).toBe(800)
   })
 
   it('opens the selected line’s record with the metadata it carries', async () => {
-    await renderLines([line(1, { recordName: 'vinaya.step', mark: 'failed', seat: 'Security', round: 2, position: 0 })])
+    await renderLines([
+      line(1, {
+        recordName: 'vinaya.step',
+        mark: 'failed',
+        seat: 'Security',
+        round: 2,
+        position: 0,
+        words: 'Failed running bun test after 1m 5s, 2 tests failed'
+      }),
+      line(2, { recordName: 'vinaya.step', mark: 'done', words: 'Finished reading src/file-2.ts in 50ms' }),
+      line(3, { recordName: 'vinaya.step.started', words: 'Reading src/file-3.ts' }),
+      line(4, { recordName: 'vinaya.run.exited', mark: 'done', words: 'Finished in 2.5s' })
+    ])
     await act(async () => container.querySelector<HTMLButtonElement>('[data-terminal-line="1"]')?.click())
     const dialog = document.querySelector('[role="dialog"]')
     expect(dialog?.querySelector('h2')?.textContent).toBe('Terminal record')
@@ -280,11 +303,23 @@ describe('the live terminal page', () => {
       'Outcome',
       'failed',
       'Took',
-      'unknown',
+      '1m 5s',
       'Position',
       '0'
     ])
     await choose('Close', document)
+    for (const [n, took] of [
+      [2, '50ms'],
+      [3, 'unknown'],
+      [4, 'unknown']
+    ] as const) {
+      await act(async () => container.querySelector<HTMLButtonElement>(`[data-terminal-line="${n}"]`)?.click())
+      const record = document.querySelector('[role="dialog"]')
+      if (!record) throw new Error('No terminal record dialog')
+      const row = [...record.querySelectorAll('tr')].find((entry) => entry.querySelector('th')?.textContent === 'Took')
+      expect(row?.querySelector('td')?.textContent).toBe(took)
+      await choose('Close', record)
+    }
   })
 
   it('keeps every served line on the task route and bounds the drawer placement to the newest 200', async () => {

@@ -67,13 +67,23 @@ function readingText(reading: TerminalReading, empty: boolean): string | null {
   return empty ? 'No line recorded yet.' : null
 }
 
+/** Finished step records carry the formatted duration at the end of their narrated words. */
+function recordedDuration(line: TerminalLineView): string | undefined {
+  if (line.recordName !== 'vinaya.step') return undefined
+  const suffix = / (in|after) (\d+ms|\d+\.\ds|\d+m \d+s)(?:, (?:no test failed|\d+ tests? failed))?$/
+  const match = suffix.exec(line.words)
+  if (line.mark === 'done' && line.words.startsWith('Finished ') && match?.[1] === 'in') return match[2]
+  if (line.mark === 'failed' && line.words.startsWith('Failed ') && match?.[1] === 'after') return match[2]
+  return undefined
+}
+
 function RecordDetails({ line }: { line: TerminalLineView }) {
   const fields = [
     ['Record name', line.recordName || 'unknown'],
     ['Seat', line.seat],
     ['Round', line.round === null ? 'unknown' : `R${line.round}`],
     ['Outcome', MARKS[line.mark].name],
-    ['Took', 'unknown'],
+    ['Took', recordedDuration(line) ?? 'unknown'],
     ['Position', line.position ?? 'unknown']
   ]
   return (
@@ -203,11 +213,10 @@ export function TerminalView({
         tabIndex={0}
         onScroll={(event) => {
           const { scrollHeight, scrollTop, clientHeight } = event.currentTarget
-          if (scrollHeight - scrollTop - clientHeight > BOTTOM_SLACK_PX) {
-            setPausedAt((previous) => previous ?? received)
-          }
+          const atEnd = scrollHeight - scrollTop - clientHeight <= BOTTOM_SLACK_PX
+          setPausedAt((previous) => (atEnd ? null : (previous ?? received)))
         }}
-        className={placement === 'drawer' ? 'max-h-80 overflow-y-auto' : 'max-h-[65vh] overflow-y-auto'}
+        className={placement === 'drawer' ? 'max-h-80 overflow-y-auto p-1' : 'max-h-[65vh] overflow-y-auto p-1'}
         data-terminal-lines
       >
         {visible.map((line) => {
@@ -220,7 +229,7 @@ export function TerminalView({
               hoverScale={1}
               tapScale={1}
               aria-haspopup='dialog'
-              className='block shrink-0 px-2 py-1 font-mono wrap-anywhere focus-visible:ring-inset'
+              className='block shrink-0 px-2 py-1 wrap-anywhere'
               data-terminal-line={line.n}
               data-mark={line.mark}
               onClick={() => {
@@ -228,16 +237,16 @@ export function TerminalView({
                 setRecordOpen(true)
               }}
             >
-              <Text as='span' tone='muted' data-cell='time'>
+              <Text as='span' size='sm' family='mono' tone='muted' data-cell='time'>
                 {clockText(line.at)}
               </Text>{' '}
               <Text as='span' title={mark.name} data-cell='mark'>
                 <mark.Icon className='inline size-3.5 align-[-0.125em]' aria-label={mark.name} role='img' />
               </Text>{' '}
-              <Text as='span' weight='medium' data-cell='seat'>
+              <Text as='span' size='sm' family='mono' weight='medium' data-cell='seat'>
                 {line.seat}
               </Text>{' '}
-              <Text as='span' tone='muted' data-cell='round'>
+              <Text as='span' size='sm' family='mono' tone='muted' data-cell='round'>
                 {line.round === null ? '' : `R${line.round}`}
               </Text>{' '}
               <Code data-cell='words' className='whitespace-pre-wrap'>
