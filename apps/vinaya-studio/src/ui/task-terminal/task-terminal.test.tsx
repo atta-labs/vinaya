@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { JSDOM } from 'jsdom'
 import { act, createElement } from 'react'
+import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import TaskTerminalPage from '@/app/task/[owner]/[repo]/[task]/page'
@@ -354,10 +355,13 @@ describe('the live terminal page', () => {
       expect(container.textContent).toContain('Not following · you scrolled up')
       expect(container.textContent).toContain('2 new lines · back to live')
     }
-    await input$('needle')
-    expect(linesOf(viewport)).toHaveLength(2)
-    // The browser reports the shortened list's end, a position the reader never scrolled to.
     await act(async () => {
+      flushSync(() => {
+        input.value = 'needle'
+        input.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+      })
+      expect(linesOf(viewport)).toHaveLength(2)
+      // Deliver the clamp in the same frame as the filter change.
       viewport.scrollTop = 96
       viewport.dispatchEvent(new dom.window.Event('scroll'))
     })
@@ -459,9 +463,9 @@ describe('the live terminal page', () => {
       const route = await TaskTerminalPage({ params: Promise.resolve({ owner: 'acme', repo: 'widgets', task: '7' }) })
       await act(async () => root.render(route))
       expect(linesOf(container)).toHaveLength(205)
-      expect(container.textContent).toContain(
-        'Same words as vinaya task status --follow shows in a checkout of acme/widgets.'
-      )
+      expect(container.querySelector('h2')?.textContent).toBe('Terminal')
+      expect(container.querySelectorAll('h1')).toHaveLength(1)
+      expect(container.textContent).not.toContain('Same words as')
       expect(container.textContent).not.toContain('all on the task page')
       await act(async () => root.render(createElement(TaskTerminal, { repository, task: 7, placement: 'drawer' })))
       const rows = linesOf(container)

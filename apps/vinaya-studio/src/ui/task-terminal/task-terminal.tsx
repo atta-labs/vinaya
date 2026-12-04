@@ -50,8 +50,15 @@ export function clockText(at: number): string {
 
 export type TerminalReading = 'loading' | 'open' | 'not-found' | 'failed'
 type TerminalPlacement = 'page' | 'drawer'
+export type TerminalTurn = { seat: string; round: number; startedAt: number | null; endedAt: number | null }
 
-export type TerminalViewProps = {
+type TerminalPresentation = {
+  embedded?: boolean
+  /** A new request jumps to the first visible line for this seat and round within the recorded turn bounds. */
+  scrollToTurn?: TerminalTurn
+}
+
+export type TerminalViewProps = TerminalPresentation & {
   repository: string
   task: number
   lines: readonly TerminalLineView[]
@@ -113,7 +120,9 @@ export function TerminalView({
   leftOut,
   reading,
   placement = 'page',
-  received = lines.length
+  received = lines.length,
+  embedded = false,
+  scrollToTurn
 }: TerminalViewProps) {
   const [seats, setSeats] = useState<readonly string[]>([])
   const [round, setRound] = useState<number | null>(null)
@@ -125,6 +134,7 @@ export function TerminalView({
   const viewport = useRef<HTMLDivElement>(null)
   const lastScrollTop = useRef(0)
   const listChanging = useRef(false)
+  const handledTurn = useRef<TerminalTurn | undefined>(undefined)
   const needle = find.trim().toLowerCase()
   const newLines = pausedAt === null ? 0 : received - pausedAt
 
@@ -153,6 +163,28 @@ export function TerminalView({
     lastScrollTop.current = el.scrollTop
   }, [pausedAt, visible])
 
+  useLayoutEffect(() => {
+    if (handledTurn.current === scrollToTurn) return
+    handledTurn.current = scrollToTurn
+    if (!scrollToTurn) return
+    const { seat, round, startedAt, endedAt } = scrollToTurn
+    const line = visible.find(
+      (line) =>
+        line.seat === seat &&
+        line.round === round &&
+        (startedAt === null || line.at >= startedAt) &&
+        (endedAt === null || line.at <= endedAt)
+    )
+    const el = viewport.current
+    const row = line && el?.querySelector(`[data-terminal-line="${line.n}"]`)
+    if (!el || !row) return
+    row.scrollIntoView({ block: 'start' })
+    lastScrollTop.current = el.scrollTop
+    if (el.scrollHeight - el.scrollTop - el.clientHeight > BOTTOM_SLACK_PX) {
+      setPausedAt((previous) => previous ?? received)
+    }
+  }, [scrollToTurn, visible, received])
+
   // A filter changing the list makes the browser clamp the scroll position and dispatch a scroll event on the
   // next frame; that event is the list changing, never the reader returning to the end.
   const filter = (apply: () => void) => {
@@ -166,7 +198,7 @@ export function TerminalView({
   const note = readingText(reading, lines.length === 0)
   return (
     <Flex direction='column' gap={3} className='min-w-0' data-task-terminal>
-      {placement === 'page' && (
+      {placement === 'page' && !embedded && (
         <>
           <Heading level={1} size='2xl'>
             Task {task}
@@ -358,7 +390,7 @@ export function endpointFetch(repository: string, task: number): TerminalFetch {
   }
 }
 
-export type TaskTerminalProps = {
+export type TaskTerminalProps = TerminalPresentation & {
   repository: string
   task: number
   placement?: TerminalPlacement
@@ -372,7 +404,15 @@ export function TaskTerminal(props: TaskTerminalProps) {
 }
 
 /** Read every page after the last cursor, keeping the drawer's history bounded independently of paging. */
-function LiveTerminal({ repository, task, read, pollMs = TERMINAL_POLL_MS, placement = 'page' }: TaskTerminalProps) {
+function LiveTerminal({
+  repository,
+  task,
+  read,
+  pollMs = TERMINAL_POLL_MS,
+  placement = 'page',
+  embedded,
+  scrollToTurn
+}: TaskTerminalProps) {
   const [{ lines, received }, setHistory] = useState({ lines: [] as TerminalLineView[], received: 0 })
   const [leftOut, setLeftOut] = useState(0)
   const [reading, setReading] = useState<TerminalReading>('loading')
@@ -423,6 +463,8 @@ function LiveTerminal({ repository, task, read, pollMs = TERMINAL_POLL_MS, place
       reading={reading}
       placement={placement}
       received={received}
+      embedded={embedded}
+      scrollToTurn={scrollToTurn}
     />
   )
 }
