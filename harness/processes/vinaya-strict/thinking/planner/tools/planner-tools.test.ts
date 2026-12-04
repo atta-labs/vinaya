@@ -2,7 +2,14 @@ import { describe, expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { TaskToolErrorSchema } from '@harness/kernel/tools/catalog/task-tools'
 import { makeCheckError } from '@harness/workflow/tools/task-contract/forge/forge-write'
-import { PLANNER_TOOL_ENTRIES, PLANNER_TOOL_NAMES, plannerToolHandlers, type PlannerOperations } from './planner-tools'
+import { parsePlanDraft } from '@harness/workflow/tools/plan-draft/draft'
+import {
+  PLANNER_TOOL_ENTRIES,
+  PLANNER_TOOL_NAMES,
+  plannerToolHandlers,
+  type PlannerOperations,
+  realPlannerOperations
+} from './planner-tools'
 
 const finding = (check: string) => makeCheckError(check, `${check} message`, `${check} recovery`)
 
@@ -141,6 +148,33 @@ describe('the plan draft tools', () => {
     expect(r.ok).toBe(true)
     if (r.ok) expect(r.result).toEqual({ tranche: 'sample-plan', fingerprint: 'sha256:abc', tasks: 1 })
     expect(ops.calls.map((c) => c.op)).toEqual(['draft-submit'])
+  })
+
+  it('plan_draft_submit accepts a one-task draft marked as a single Issue and refuses the mark on two tasks', async () => {
+    const single = { ...DRAFT, singleIssue: true, tasks: [{ ...DRAFT.tasks[0], labels: [] }] }
+    const ops = stubOps({
+      submitPlanDraft: (input) => {
+        const parsed = parsePlanDraft(input)
+        return parsed.ok
+          ? { ok: true, tranche: parsed.draft.tranche, fingerprint: 'sha256:abc', tasks: parsed.draft.tasks.length }
+          : { ok: false, errors: parsed.errors }
+      }
+    })
+    expect((await call(ops, 'plan_draft_submit', single)).ok).toBe(true)
+    const two = { ...single, tasks: [...single.tasks, { ...single.tasks[0], number: 2 }] }
+    expect((await call(ops, 'plan_draft_submit', two)).ok).toBe(false)
+  })
+
+  it('task_issue_create refuses a body with no tranche label, naming the draft path, while validate-only still grades it', async () => {
+    const created = refusalFindings(await call(realPlannerOperations, 'task_issue_create', { title: 'T', body: 'B' }))
+    expect(created.map((f) => f.check)).toEqual(['plan-publish-only'])
+    expect(created[0]?.message).toContain('plan_publish')
+    expect(created[0]?.recovery).toContain('plan_draft_submit')
+    // (the finding is read back from the tool's JSON detail, where it is `recovery`)
+    // `task_issue_validate` reaches the library as a validate-only create, which the library still grades
+    const ops = stubOps()
+    expect((await call(ops, 'task_issue_validate', { mode: 'create', body: 'B' })).ok).toBe(true)
+    expect(ops.calls[0]).toMatchObject({ op: 'create', arg: { validateOnly: true } })
   })
 
   it('plan_draft_submit refuses a malformed draft before it reaches the store', async () => {

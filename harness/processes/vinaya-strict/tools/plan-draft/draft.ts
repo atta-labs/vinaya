@@ -78,10 +78,60 @@ export const PlanDraftSchema = z
      * names one resolve. Absent on a draft written by hand.
      */
     closedTasks: z.array(ClosedTaskSchema).optional(),
-    scope: z.array(ScopeItemSchema)
+    scope: z.array(ScopeItemSchema),
+    /**
+     * Marks a draft of one task that becomes a single Issue outside any
+     * tranche: its title is written as it is, with no tranche prefix and no
+     * tranche label, and the draft's name is only the name it is stored and
+     * reviewed under. Part of the fingerprint, because it changes what is
+     * published. Absent on a tranche draft.
+     */
+    singleIssue: z.literal(true).optional(),
+    /**
+     * When the publication of a single-Issue draft began, as an ISO time,
+     * recorded before the Issue is written so an interrupted publication
+     * recognises the Issue it wrote. Not reviewed text and not part of the
+     * fingerprint.
+     */
+    publicationStartedAt: z.string().datetime().optional()
   })
   .strict()
   .superRefine((draft, ctx) => {
+    if (draft.singleIssue === true) {
+      const only = draft.tasks[0]
+      if (draft.tasks.length !== 1) {
+        ctx.addIssue({ code: 'custom', path: ['tasks'], message: 'a single-Issue draft holds exactly one task' })
+      } else if (only !== undefined) {
+        if (only.number !== 1) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['tasks', 0, 'number'],
+            message: 'the task of a single-Issue draft is task 1'
+          })
+        }
+        if (TITLE_PATTERN.test(only.title)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['tasks', 0, 'title'],
+            message: 'the title of a single Issue is written as it is, not as a tranche task title'
+          })
+        }
+        if (only.labels.some((l) => l.startsWith('vinaya/tranche:'))) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['tasks', 0, 'labels'],
+            message: 'a single Issue carries no `vinaya/tranche:*` label'
+          })
+        }
+      }
+      if ((draft.closedTasks ?? []).length > 0) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['closedTasks'],
+          message: 'a single-Issue draft has no tranche, so no closed tasks'
+        })
+      }
+    }
     const numbers = new Set<number>()
     for (const [i, t] of draft.tasks.entries()) {
       if (numbers.has(t.number)) {
@@ -181,7 +231,8 @@ export function canonicalDraft(draft: PlanDraft): string {
     tasks: [...draft.tasks]
       .sort((a, b) => a.number - b.number)
       .map(({ issue: _issue, ...t }) => ({ ...t, labels: sorted(t.labels) })),
-    scope: [...draft.scope].sort((a, b) => (a.item < b.item ? -1 : a.item > b.item ? 1 : 0))
+    scope: [...draft.scope].sort((a, b) => (a.item < b.item ? -1 : a.item > b.item ? 1 : 0)),
+    ...(draft.singleIssue === true ? { singleIssue: true } : {})
   })
 }
 
