@@ -174,6 +174,25 @@ describe('the draft preview', () => {
     })
   })
 
+  it('previews a single-Issue draft task with its title as written, no tranche label, and the brief a single Issue freezes', async () => {
+    const draft: PlanDraft = {
+      ...draftOf(fx.revision, [{ body: taskBody(), title: 'Fix one thing' }]),
+      singleIssue: true
+    }
+    const task = draft.tasks[0] as PlanDraft['tasks'][number]
+    expect(publishedIssueOf(draft, task)).toEqual({ title: 'Fix one thing', body: taskBody(), labels: [] })
+    const preview = await previewDraft(draft)
+    expect(preview.ok, JSON.stringify(preview.findings)).toBe(true)
+    expect(preview.tasks[0]?.issue.title).toBe('Fix one thing')
+    const frozen = await assembleAndRenderBriefForIssue(DRAFT_ISSUE_SENTINEL, publishedIssueOf(draft, task), {
+      skipFreshness: true,
+      preview: true
+    })
+    expect(frozen.ok).toBe(true)
+    expect(preview.tasks[0]?.brief).toBe(frozen.ok ? frozen.brief : null)
+    expect(preview.tasks[0]?.brief).not.toContain('sample-plan')
+  })
+
   it('previews a draft of one task', async () => {
     const preview = await previewDraft(draftOf(fx.revision, [{ body: taskBody() }]))
     expect(preview.ok, JSON.stringify(preview.findings)).toBe(true)

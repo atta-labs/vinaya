@@ -43,6 +43,7 @@ export const standaloneTrancheSlug = (issue: number): string => `issue-${issue}`
 
 /** Whether `task` is the one task of a draft built from a single Issue outside any tranche. */
 function isStandaloneTask(draft: PlanDraft, task: DraftTask): boolean {
+  if (draft.singleIssue === true) return draft.tasks.length === 1 && task.number === 1
   return (
     task.issue !== null &&
     draft.tasks.length === 1 &&
@@ -202,6 +203,13 @@ export async function renderDraftTask(
   task: DraftTask,
   assemble: typeof assembleAndRenderBriefForIssue = assembleAndRenderBriefForIssue
 ): Promise<AssembleAndRenderBriefResult> {
+  // A draft marked as a single Issue renders the brief its start would freeze: no tranche identity.
+  if (draft.singleIssue === true) {
+    return assemble(task.issue ?? DRAFT_ISSUE_SENTINEL, publishedIssueOf(draft, task), {
+      skipFreshness: true,
+      preview: true
+    })
+  }
   return assemble(task.issue ?? DRAFT_ISSUE_SENTINEL, publishedIssueOf(draft, task), {
     skipFreshness: true,
     preview: true,

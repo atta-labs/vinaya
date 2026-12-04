@@ -218,8 +218,12 @@ describe('createRefusalReason', () => {
     expect(createRefusalReason(['vinaya/tranche:demo'], false)).toContain('plan_publish')
   })
 
-  it('lets a labelless create and any edit go on', () => {
-    expect(createRefusalReason(['vinaya/tier:1'], false)).toBeNull()
+  it('refuses a single-Issue create too, naming plan_draft_submit', () => {
+    expect(createRefusalReason(['vinaya/tier:1'], false)).toContain('plan_draft_submit')
+  })
+
+  it('lets any edit go on', () => {
+    expect(createRefusalReason(['vinaya/tier:1'], true)).toBeNull()
     expect(createRefusalReason(['vinaya/tranche:demo'], true)).toBeNull()
   })
 })
