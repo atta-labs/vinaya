@@ -8,6 +8,7 @@ import { PLAN_REVIEW_QUESTION_VERSION } from '@harness/workflow/tools/plan-revie
 import {
   type IssueText,
   issueTextHash,
+  issueTextHashOutsideDocumentation,
   judgePlanReviewRecord,
   PLAN_REVIEW_RECORD_MARKER,
   parsePlanReviewRecord,
@@ -15,8 +16,11 @@ import {
 } from '@harness/workflow/tools/plan-review/record'
 import { readPlanDraft, writePlanDraft } from '@harness/workflow/tools/plan-draft/store'
 import {
+  applyRound,
   emptyReviewState,
+  laterRoundScope,
   planReviewStatus,
+  readReviewState,
   taskHash,
   writeReviewState
 } from '@harness/workflow/tools/plan-review/coordinator'
@@ -39,6 +43,7 @@ import {
   printIssueSurface,
   publishApprovedTasks,
   publishedIssueDrift,
+  publishedRecords,
   readStoredPlanReviewStatusWithDrift,
   renderBrief
 } from './planner-operations'
@@ -1061,15 +1066,13 @@ describe('publishApprovedTasks', () => {
     expect(records.map((r) => r?.fingerprint)).toEqual([fingerprint, fingerprint, fingerprint])
     expect(records.map((r) => r?.questionVersion)).toEqual(['q1', 'q1', 'q1'])
     expect(records.map((r) => r?.taskHash)).toEqual([hashOf(101), hashOf(102), hashOf(103)])
-    // task 2 depends on 1 and is depended on by 3; each side names the other
-    expect(records.map((r) => r?.related)).toEqual([
-      [{ issue: 102, hash: hashOf(102) }],
-      [
-        { issue: 101, hash: hashOf(101) },
-        { issue: 103, hash: hashOf(103) }
-      ],
-      [{ issue: 102, hash: hashOf(102) }]
-    ])
+    // task 2 depends on 1 and is depended on by 3; each side names the other, whole and outside its Documentation section
+    const rel = (n: number) => ({
+      issue: n,
+      hash: hashOf(n),
+      outsideDocumentation: issueTextHashOutsideDocumentation(live.get(n) as IssueText)
+    })
+    expect(records.map((r) => r?.related)).toEqual([[rel(102)], [rel(101), rel(103)], [rel(102)]])
     // the records read as current against the live Issues
     for (const [i, p] of forge.posted.entries()) {
       const record = records[i] as NonNullable<(typeof records)[number]>
@@ -1656,6 +1659,138 @@ describe('draftPlanFromIssues', () => {
       ])
     }
     expect(forge.calls).toEqual([])
+    cleanup()
+  })
+
+  it('reviews a Documentation correction on a started task alone, publishes its record only, and lets it start anew', async () => {
+    const d = fresh()
+    const bodyOf = (edges: string, source: string) =>
+      [
+        'Boundary text.',
+        '',
+        `**Dependency rationale** — ${edges}`,
+        '',
+        '## Documentation',
+        '',
+        `- \`${source}\` — what it governs (O1)`,
+        ''
+      ].join('\n')
+    const issues = [
+      { ...issue(21, '[demo] 1 — First'), body: bodyOf('`Depends-on: —` `Conflicts-with: —`', 'a/old.md') },
+      { ...issue(22, '[demo] 2 — Second'), body: bodyOf('`Depends-on: 1` `Conflicts-with: —`', 'a/two.md') },
+      { ...issue(23, '[demo] 3 — Third'), body: bodyOf('`Depends-on: —` `Conflicts-with: —`', 'a/three.md') }
+    ]
+    const forge = forgeOf(issues)
+    const deps = { runtimeDir: d, readDraft: (t: string) => readPlanDraft(d, t), roundLimit: 2 }
+    const review = (fingerprint: string) => ({
+      schemaVersion: 1 as const,
+      draftFingerprint: fingerprint,
+      questionVersion: PLAN_REVIEW_QUESTION_VERSION,
+      revision: REVISION,
+      summary: 'reviewed',
+      answers: [],
+      findings: [],
+      confirmations: []
+    })
+    /** One approving round on the draft stored now, over `scope`, and the Principal's approval of it. */
+    const approveRound = (scope: number[] | null) => {
+      const stored = readPlanDraft(d, 'demo') as PlanDraft
+      const fingerprint = draftFingerprint(stored)
+      const state = readReviewState(d, 'demo')
+      const applied = applyRound(
+        state,
+        stored,
+        review(fingerprint) as never,
+        'codex',
+        scope === null ? null : { tasks: scope, openFindings: [] }
+      )
+      writeReviewState(d, {
+        ...applied.state,
+        approvals: [...applied.state.approvals, { fingerprint, afterRounds: applied.state.rounds.length }]
+      })
+    }
+    const recordsOn = (n: number) => forge.posted.filter((p) => p.issue === n && p.marker === PLAN_REVIEW_RECORD_MARKER)
+    const readers = {
+      readIssue: forge.readIssue,
+      readComments: forge.readComments,
+      principals: forge.principals,
+      questionVersion: PLAN_REVIEW_QUESTION_VERSION
+    }
+    const recordStates = () =>
+      publishedRecords(readPlanDraft(d, 'demo') as PlanDraft, readers).map((r) => [r.task, r.state])
+
+    // The plan is reviewed, approved and published: every task gets its record.
+    draftPlanFromIssues({ tranche: 'demo' }, forge, d, () => REVISION)
+    approveRound(null)
+    expect((await publishApprovedTasks({ tranche: 'demo' }, {}, forge, d, deps)).ok).toBe(true)
+    expect([21, 22, 23].map((n) => recordsOn(n).length)).toEqual([1, 1, 1])
+    expect(recordStates()).toEqual([
+      [1, 'current'],
+      [2, 'current'],
+      [3, 'current']
+    ])
+
+    // Task 1 started; the Principal replaces its Documentation source.
+    const frozen = { body: '<!-- vinaya:brief:v1 -->\nBrief hash: abc\nbrief', url: 'u', author: 'someone' }
+    const supersedes: unknown[] = []
+    const corrected = await editDocumentation(
+      { issue: 21, documentation: '- `a/new.md` — what it governs (O1)', reason: 'the source moved' },
+      {},
+      {
+        forge: {
+          ...forge,
+          ghWrite: (_cmd, args) => {
+            const written = readFileSync(args[args.indexOf('--body-file') + 1] as string, 'utf8')
+            ;(issues[0] as { body: string }).body = written
+            return { ok: true as const, url: 'https://example.test/issues/21' }
+          }
+        },
+        requirePrincipal: () => {},
+        resolvePrincipals: () => ['someone'],
+        fetchIssue: () => ({ ...issues[0]!, comments: [frozen] as never }),
+        supersede: (async (input: unknown) => {
+          supersedes.push(input)
+          return { commentUrl: 'https://example.test/brief-v2' }
+        }) as never,
+        postComment: () => 'https://example.test/documentation-record'
+      }
+    )
+    expect(corrected.ok).toBe(true)
+    // The run already started continues under the superseding brief.
+    expect(supersedes).toEqual([{ tranche: 'demo', n: 1, supersede: { reason: 'the source moved' } }])
+    expect(issues[0]?.body).toContain('a/new.md')
+    // Only the corrected task's own record is stale; its relative's stays current.
+    expect(recordStates()).toEqual([
+      [1, 'stale'],
+      [2, 'current'],
+      [3, 'current']
+    ])
+
+    // A draft from the Issues is reviewed on the corrected task alone.
+    draftPlanFromIssues({ tranche: 'demo' }, forge, d, () => REVISION)
+    const redrafted = readPlanDraft(d, 'demo') as PlanDraft
+    expect(laterRoundScope(redrafted, readReviewState(d, 'demo')).tasks).toEqual([1])
+    approveRound([1])
+
+    // Publication posts a new record on the corrected task only, and every record is current again.
+    const republished = await publishApprovedTasks({ tranche: 'demo' }, {}, forge, d, deps)
+    expect(republished.ok).toBe(true)
+    expect([21, 22, 23].map((n) => recordsOn(n).length)).toEqual([2, 1, 1])
+    expect(recordStates()).toEqual([
+      [1, 'current'],
+      [2, 'current'],
+      [3, 'current']
+    ])
+    // A new run of the corrected task passes the first-brief record check, which judges this record.
+    expect(
+      judgePlanReviewRecord({
+        comments: forge.readComments(21),
+        principals: ['maintainer'],
+        live: forge.readIssue(21),
+        related: new Map([[22, forge.readIssue(22)]]),
+        questionVersion: PLAN_REVIEW_QUESTION_VERSION
+      })
+    ).toEqual({ state: 'current' })
     cleanup()
   })
 
