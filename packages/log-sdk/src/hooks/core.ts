@@ -21,6 +21,7 @@ import type { Attrs } from '../writer/attributes.js'
 import { connectHookWriter, type LogHandle } from '../writer/connect.js'
 import { resolveSettings } from '../writer/settings.js'
 import { acquireHookLock } from './lock.js'
+import type { TranscriptProgress, TranscriptResult } from './transcript.js'
 
 const stepKind = z.enum([
   'reading',
@@ -56,13 +57,24 @@ const stepDetails = z
   .strict()
 
 const stepState = stepDetails.extend({ startTime: count })
+const progressState = z
+  .object({
+    file: z.string(),
+    offset: count,
+    seen: z.array(z.string().length(32)).max(4096),
+    inputTokens: count.optional(),
+    outputTokens: count.optional(),
+    cacheReadInputTokens: count.optional()
+  })
+  .strict()
 const agentState = z
   .object({
     id: z.string().optional(),
     seat: z.string(),
     model: z.string().optional(),
     startTime: count,
-    steps: z.record(stepState)
+    steps: z.record(stepState),
+    progress: progressState.optional()
   })
   .strict()
 
@@ -101,19 +113,24 @@ export function openRegularFile(path: string): number {
   }
 }
 
-function load(path: string): State {
+function loadJson(path: string): unknown {
   let fd: number
   try {
     fd = openRegularFile(path)
   } catch (error) {
-    if (errno(error) === 'ENOENT') return { agents: {} }
+    if (errno(error) === 'ENOENT') return undefined
     throw error
   }
   try {
-    return sessionState.parse(JSON.parse(readFileSync(fd, 'utf8')))
+    if (fstatSync(fd).size > 512 * 1024) throw new Error('hook state too large')
+    return JSON.parse(readFileSync(fd, 'utf8'))
   } finally {
     closeSync(fd)
   }
+}
+
+function load(path: string): State {
+  return sessionState.parse(loadJson(path) ?? { agents: {} })
 }
 
 function save(path: string, data: string): void {
@@ -136,8 +153,13 @@ export async function withHookSession(
   runId: string,
   location: Location,
   host: HookHost,
-  record: (session: HookSession) => void | Promise<void>,
-  options: { resume?: boolean; end?: boolean } = {}
+  record: (session: HookSession, usage: UsageRecorded) => void,
+  options: {
+    resume?: boolean
+    end?: boolean
+    agentId?: string | undefined
+    transcript?: (offset: number, progress?: TranscriptProgress) => Promise<TranscriptResult>
+  } = {}
 ): Promise<void> {
   const resolved = resolveSettings(location)
   if (!resolved.ok || resolved.settings.logs === false) return
@@ -146,11 +168,55 @@ export async function withHookSession(
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   if (realpathSync(directory) !== directory) throw new Error('unsafe hook state directory')
   const path = join(directory, `${runId}.json`)
-  const release = await acquireHookLock(join(directory, `${runId}.locks`), options.end ? 300 : 1500)
+  const index = agentIndex(options.agentId)
+  const shard = options.agentId === undefined ? undefined : join(directory, `${runId}.${traceIdFor(index)}.agent.json`)
+  const readAgent = (state: State) => {
+    if (shard === undefined) return state.agents.main
+    const value = loadJson(shard)
+    return value === undefined ? state.agents[index] : agentState.parse(value)
+  }
+  const lockPath = join(directory, `${runId}.locks`)
+  const endDeadline = performance.now() + 850
+  let beforeRead: Agent | undefined
+  let result: TranscriptResult | undefined
+  let release: () => void
+  let state: State
+  // Take a fresh snapshot once if another hook checkpointed this same agent.
+  // Never keep the session lock while waiting on transcript I/O.
+  for (let attempt = 0; ; attempt += 1) {
+    const snapshot = options.transcript === undefined ? undefined : load(path)
+    beforeRead = snapshot === undefined ? undefined : readAgent(snapshot)
+    result =
+      beforeRead === undefined
+        ? undefined
+        : await options.transcript?.(
+            shard === undefined ? (snapshot?.mainTranscriptOffset ?? 0) : 0,
+            beforeRead.progress
+          )
+    release = await acquireHookLock(lockPath, options.end ? Math.min(400, endDeadline - performance.now()) : 1500)
+    try {
+      state = load(path)
+      const latest = readAgent(state)
+      const changed = latest?.startTime === beforeRead?.startTime && !sameCheckpoint(latest, beforeRead)
+      if (!options.end || attempt > 0 || !changed) break
+    } catch (error) {
+      release()
+      throw error
+    }
+    release()
+  }
   try {
-    const state = load(path)
-    if (state.run === null && !options.resume) return
+    if (state.run === null && !options.resume && !(shard !== undefined && options.end)) return
     const before = JSON.stringify(state)
+    for (const [key, agent] of Object.entries(state.agents)) {
+      if (key === 'main') continue
+      const legacy = join(directory, `${runId}.${traceIdFor(key)}.agent.json`)
+      if (loadJson(legacy) === undefined) save(legacy, JSON.stringify(agent))
+      delete state.agents[key]
+    }
+    const current = readAgent(state)
+    const beforeAgent = JSON.stringify(current)
+    if (shard !== undefined && current !== undefined) state.agents[index] = current
     let failed = false
     const handle = connectHookWriter(
       {
@@ -165,20 +231,42 @@ export async function withHookSession(
     )
     try {
       if (handle.enabled && !failed) {
-        await record(
-          new HookSession(handle, state, host, () => {
-            if (failed) throw new Error('hook record could not be written')
-          })
-        )
+        const sameAgent = current !== undefined && current.startTime === beforeRead?.startTime
+        const sameProgress = sameAgent && sameCheckpoint(current, beforeRead)
+        if (result?.progress !== undefined && sameProgress && current !== undefined) current.progress = result.progress
+        const usage =
+          result !== undefined && sameProgress ? result.usage : { unknownReason: 'transcript_checkpoint_changed' }
+        if (!options.end || beforeRead === undefined || sameAgent)
+          record(
+            new HookSession(handle, state, host, () => {
+              if (failed) throw new Error('hook record could not be written')
+            }),
+            usage
+          )
+        if (shard === undefined && options.end && sameProgress && result?.offset !== undefined) {
+          state.mainTranscriptOffset = result.offset
+        }
       }
     } finally {
       await handle.shutdown()
+      if (shard !== undefined) {
+        const afterAgent = JSON.stringify(state.agents[index])
+        delete state.agents[index]
+        if (afterAgent !== beforeAgent) {
+          if (afterAgent === undefined) unlinkSync(shard)
+          else save(shard, afterAgent)
+        }
+      }
       const after = JSON.stringify(state)
       if (after !== before) save(path, after)
     }
   } finally {
     release()
   }
+}
+
+function sameCheckpoint(a: Agent | undefined, b: Agent | undefined): boolean {
+  return a?.progress?.file === b?.progress?.file && a?.progress?.offset === b?.progress?.offset
 }
 
 function agentIndex(id: string | undefined): string {
@@ -240,7 +328,9 @@ class HookSession {
   startStep(id: string | undefined, details: StepDetails): void {
     const agent = this.state.agents[agentIndex(id)]
     const index = `call:${details.callId}`
-    if (agent === undefined || agent.steps[index] !== undefined || Object.keys(agent.steps).length >= 256) return
+    if (agent === undefined || agent.steps[index] !== undefined) return
+    const pending = Object.keys(agent.steps)
+    if (pending.length >= 256 && pending[0] !== undefined) delete agent.steps[pending[0]]
     const startTime = Date.now()
     const { tool, callId, kind, target, linesAdded, linesRemoved } = details
     this.log.agent.stepStarted({
@@ -258,19 +348,27 @@ class HookSession {
     agent.steps[index] = { ...details, startTime }
   }
 
-  endStep(id: string | undefined, tool: string, callId: string, errorType?: string, exitCode?: number): void {
+  endStep(
+    id: string | undefined,
+    details: StepDetails,
+    errorType?: string,
+    exitCode?: number,
+    duration?: number
+  ): void {
+    const { tool, callId } = details
     const agent = this.state.agents[agentIndex(id)]
     const index = `call:${callId}`
     const step = agent?.steps[index]
-    if (agent === undefined || step === undefined || step.tool !== tool) return
-    this.end(spanName(S.step, step.tool), stepKey(agent, step.callId), this.ref(agentKey(agent)), step.startTime, {
+    if (agent === undefined || (step !== undefined && step.tool !== tool)) return
+    const startTime = step?.startTime ?? Math.max(agent.startTime, Date.now() - (duration ?? 0))
+    this.end(spanName(S.step, tool), stepKey(agent, callId), this.ref(agentKey(agent)), startTime, {
       [A.operationName]: 'execute_tool',
-      [A.toolName]: step.tool,
-      [A.toolCallId]: step.callId,
-      [A.stepKind]: step.kind,
-      [A.stepTarget]: step.target,
-      [A.stepLinesAdded]: step.linesAdded,
-      [A.stepLinesRemoved]: step.linesRemoved,
+      [A.toolName]: tool,
+      [A.toolCallId]: callId,
+      [A.stepKind]: details.kind,
+      [A.stepTarget]: details.target,
+      [A.stepLinesAdded]: details.linesAdded,
+      [A.stepLinesRemoved]: details.linesRemoved,
       [A.errorType]: errorType,
       [A.stepExitCode]: exitCode
     })
@@ -307,17 +405,10 @@ class HookSession {
     delete this.state.agents[index]
   }
 
-  async endRun(readMain: (offset: number) => Promise<{ usage: UsageRecorded; offset?: number }>): Promise<void> {
+  endRun(usage: UsageRecorded): void {
     const startTime = this.state.run
     if (typeof startTime !== 'number') return
-    if (this.state.agents.main !== undefined) {
-      const result = await readMain(this.state.mainTranscriptOffset ?? 0)
-      this.endAgent(undefined, result.usage)
-      if (result.offset !== undefined) this.state.mainTranscriptOffset = result.offset
-    }
-    for (const agent of Object.values(this.state.agents)) {
-      this.endAgent(agent.id, { unknownReason: 'missing_subagent_stop' })
-    }
+    this.endAgent(undefined, usage)
     if (!this.state.rootWritten) {
       this.end(spanName(S.run, this.host.name), 'run', undefined, startTime, {
         [A.operationName]: 'invoke_workflow',

@@ -1,4 +1,5 @@
 import { homedir } from 'node:os'
+import { posix, win32 } from 'node:path'
 import { redact } from '../contract/redact.js'
 import { hookRunId, type StepDetails, withHookSession } from './core.js'
 import { object, transcriptUsage, wholeNumber } from './transcript.js'
@@ -15,15 +16,16 @@ function name(value: unknown): string | undefined {
   return candidate !== undefined && /^[a-zA-Z0-9_.:-]{1,200}$/.test(candidate) ? candidate : undefined
 }
 
-// Hook inputs can be rejected later by Claude Code. Only persist bounded,
-// absolute path metadata in a conservative path grammar.
 function fileTarget(value: unknown): string | undefined {
   const candidate = text(value)
-  if (candidate === undefined || candidate.length > 400) return undefined
-  const path = candidate.replaceAll('\\', '/')
-  if (!/^(?:[A-Za-z]:)?\/[A-Za-z0-9_./@+-]+$/.test(path) || /\s/.test(path)) return undefined
-  const safe = redact(candidate, homedir())
-  return safe === candidate || safe.startsWith('~/') || safe.startsWith('~\\') ? safe : undefined
+  if (
+    candidate === undefined ||
+    candidate.length > 400 ||
+    /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(candidate) ||
+    !(posix.isAbsolute(candidate) || (/^(?:[A-Za-z]:|\\\\)/.test(candidate) && win32.isAbsolute(candidate)))
+  )
+    return undefined
+  return redact(candidate, homedir())
 }
 
 function lineCount(value: unknown): number | undefined {
@@ -84,7 +86,7 @@ function multiEditCounts(value: unknown): Pick<StepDetails, 'linesAdded' | 'line
   return { linesAdded, linesRemoved }
 }
 
-function describeStep(tool: string, callId: string, input: Record<string, unknown>): StepDetails {
+function describeStep(tool: string, callId: string, input: Record<string, unknown>, completed: boolean): StepDetails {
   let kind = kinds.get(tool) ?? 'tool request'
   let target: string | undefined
   let counts: Pick<StepDetails, 'linesAdded' | 'linesRemoved'> = {}
@@ -94,12 +96,12 @@ function describeStep(tool: string, callId: string, input: Record<string, unknow
     if (target === 'gh') kind = 'GitHub'
     if (target?.endsWith(' test')) kind = 'running tests'
   } else if (kind === 'reading' || kind === 'editing' || kind === 'creating') {
-    target = fileTarget(tool === 'NotebookEdit' ? input.notebook_path : input.file_path)
+    if (completed) target = fileTarget(tool === 'NotebookEdit' ? input.notebook_path : input.file_path)
     if (tool === 'Write') counts = { linesAdded: lineCount(input.content) }
     if (tool === 'Edit') counts = editCounts(input)
     if (tool === 'MultiEdit') counts = multiEditCounts(input.edits)
     if (tool === 'NotebookEdit' && input.edit_mode !== 'delete') counts = { linesAdded: lineCount(input.new_source) }
-  } else if (tool === 'Glob' || tool === 'Grep') {
+  } else if (completed && (tool === 'Glob' || tool === 'Grep')) {
     target = fileTarget(input.path)
   }
   return { tool, callId, kind, target: target === undefined ? undefined : redact(target, homedir()), ...counts }
@@ -139,7 +141,6 @@ const events = new Set([
 type Location = { repoRoot: string; repository?: string }
 
 export async function recordClaudeCodeHook(input: string, location: () => Location): Promise<void> {
-  const transcriptDeadline = performance.now() + transcriptBudgetMs
   const hook = object(JSON.parse(input))
   if (hook === undefined) return
   const event = text(hook.hook_event_name)
@@ -151,41 +152,43 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
   if ((event === 'SubagentStart' || event === 'SubagentStop') && agentId === undefined) return
   const seat = name(hook.agent_type) ?? (agentId === undefined ? 'main' : 'subagent')
   const runId = hookRunId(host.name, sessionId)
+  const directory = location()
+  const transcriptPath = text(agentId === undefined ? hook.transcript_path : hook.agent_transcript_path)
+  const deadline = performance.now() + transcriptBudgetMs
+  const transcript =
+    transcriptPath === undefined
+      ? {}
+      : {
+          transcript: (offset: number, progress?: Parameters<typeof transcriptUsage>[3]) =>
+            transcriptUsage(transcriptPath, deadline, offset, progress)
+        }
   if (event === 'SessionStart') {
-    await withHookSession(runId, location(), host, (session) => session.startAgent(undefined, seat, name(hook.model)), {
+    await withHookSession(runId, directory, host, (session) => session.startAgent(undefined, seat, name(hook.model)), {
       resume: hook.source === 'resume'
     })
     return
   }
   if (event === 'SessionEnd') {
-    await withHookSession(
-      runId,
-      location(),
-      host,
-      (session) => session.endRun((offset) => transcriptUsage(text(hook.transcript_path), transcriptDeadline, offset)),
-      { end: true }
-    )
+    await withHookSession(runId, directory, host, (session, usage) => session.endRun(usage), {
+      end: true,
+      transcript: (offset, progress) => transcriptUsage(text(hook.transcript_path), deadline, offset, progress)
+    })
     return
   }
   if (event === 'SubagentStart') {
-    await withHookSession(runId, location(), host, (session) => session.startAgent(agentId, seat))
+    await withHookSession(runId, directory, host, (session) => session.startAgent(agentId, seat), { agentId })
     return
   }
   if (event === 'SubagentStop') {
-    await withHookSession(
-      runId,
-      location(),
-      host,
-      async (session) => {
-        const { usage } = await transcriptUsage(text(hook.agent_transcript_path), transcriptDeadline)
-        session.endAgent(agentId, usage)
-      },
-      { end: true }
-    )
+    await withHookSession(runId, directory, host, (session, usage) => session.endAgent(agentId, usage), {
+      end: true,
+      agentId,
+      transcript: (offset, progress) => transcriptUsage(transcriptPath, deadline, offset, progress)
+    })
     return
   }
   if (event === 'Stop' || event === 'StopFailure') {
-    await withHookSession(runId, location(), host, (session) => session.clearSteps(agentId))
+    await withHookSession(runId, directory, host, (session) => session.clearSteps(agentId), { agentId, ...transcript })
     return
   }
   if (event === 'PostToolBatch') {
@@ -195,7 +198,10 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
       return id === undefined ? [] : [id]
     })
     if (calls.length > 0)
-      await withHookSession(runId, location(), host, (session) => session.clearSteps(agentId, calls))
+      await withHookSession(runId, directory, host, (session) => session.clearSteps(agentId, calls), {
+        agentId,
+        ...transcript
+      })
     return
   }
 
@@ -203,14 +209,28 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
   const callId = name(hook.tool_use_id)
   const toolInput = object(hook.tool_input)
   if (tool === undefined || callId === undefined || toolInput === undefined) return
-  await withHookSession(runId, location(), host, (session) => {
-    if (event === 'PreToolUse') {
-      const details = describeStep(tool, callId, toolInput)
-      session.startAgent(agentId, seat)
-      session.startStep(agentId, details)
-    } else {
-      const { errorType, exitCode } = resultOf(event, hook, tool)
-      session.endStep(agentId, tool, callId, errorType, exitCode)
-    }
-  })
+  await withHookSession(
+    runId,
+    directory,
+    host,
+    (session) => {
+      if (event === 'PreToolUse') {
+        session.startAgent(agentId, seat)
+        session.startStep(agentId, { tool, callId, kind: kinds.get(tool) ?? 'tool request' })
+      } else {
+        const { errorType, exitCode } = resultOf(event, hook, tool)
+        const details = describeStep(tool, callId, toolInput, errorType === undefined)
+        const duration = wholeNumber(hook.duration_ms)
+        if (event !== 'PermissionDenied') session.startAgent(agentId, seat)
+        session.endStep(
+          agentId,
+          details,
+          errorType,
+          exitCode,
+          duration !== undefined && duration >= 0 ? duration : undefined
+        )
+      }
+    },
+    { agentId, ...transcript }
+  )
 }

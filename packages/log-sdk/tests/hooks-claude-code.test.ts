@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '../src/contract/catalogue.js'
 import { traceIdFor } from '../src/contract/ids.js'
+import { recordClaudeCodeHook } from '../src/hooks/claude-code.js'
 import { hookRunId } from '../src/hooks/core.js'
 import { createFolderSource } from '../src/reader/folder-source.js'
 import { createReader } from '../src/reader/source.js'
@@ -28,12 +29,12 @@ function harness() {
   return {
     ...log,
     rawCall: log.call,
-    call: async (event: string, fields = {}, preload?: string) => {
+    call: async (event: string, fields = {}, preload?: string, env = {}) => {
       const child = Bun.spawn(
         [process.execPath, ...(preload === undefined ? [] : ['--preload', preload]), entry, 'hook', 'claude-code'],
         {
           cwd: log.cwd,
-          env: { ...process.env, CLAUDE_PROJECT_DIR: log.cwd, VINAYA_REPO: '' },
+          env: { ...process.env, CLAUDE_PROJECT_DIR: log.cwd, VINAYA_REPO: '', ...env },
           stdin: Buffer.from(JSON.stringify({ hook_event_name: event, session_id: sessionId, ...fields })),
           stdout: 'pipe',
           stderr: 'pipe'
@@ -94,7 +95,15 @@ test('replays a Claude Code session with nested steps and an independent token t
     expect(readFileSync(log.stateFile, 'utf8')).not.toContain('new file content')
     await log.call('PreToolUse', write)
     await log.call('PreToolUse', shell)
-    await log.call('PostToolUse', { ...edit, tool_response: { contents: 'private tool output' } })
+    await log.call('PostToolUse', {
+      ...edit,
+      tool_input: {
+        file_path: '/project/Meeting 議事録.md',
+        old_string: 'old file content\n',
+        new_string: 'new file content\n'
+      },
+      tool_response: { contents: 'private tool output' }
+    })
     await log.call('PostToolUse', { ...write, tool_response: { exitCode: 0 } })
     await log.call('PostToolUseFailure', { ...shell, error: 'Exit code 3\nprivate error detail' })
     await log.call('SubagentStop', {
@@ -149,8 +158,8 @@ test('replays a Claude Code session with nested steps and an independent token t
     expect(editSpan?.attributes).toMatchObject({
       [A.toolName]: 'Edit',
       [A.stepKind]: 'editing',
-      [A.stepTarget]: '/project/file',
-      [A.stepLinesAdded]: 2,
+      [A.stepTarget]: '/project/Meeting 議事録.md',
+      [A.stepLinesAdded]: 1,
       [A.stepLinesRemoved]: 1
     })
     expect(editSpan?.attributes[A.errorType]).toBeUndefined()
@@ -207,6 +216,16 @@ test('invalid inputs and unreadable state leave recordings alone', async () => {
     expect(brokenJson.exitCode).toBe(0)
     expect(brokenJson.stdout.toString()).toBe('')
     expect(brokenJson.stderr.toString()).toBe('')
+    const oversized = log.rawCall(
+      ['hook', 'claude-code'],
+      JSON.stringify({
+        hook_event_name: 'SessionStart',
+        session_id: 'oversized',
+        unused: 'x'.repeat(8 * 1024 * 1024)
+      })
+    )
+    expect(oversized.exitCode).toBe(0)
+    expect(oversized.stdout.toString()).toBe('')
   } finally {
     log.clean()
   }
@@ -231,7 +250,11 @@ test('resumes the same trace and records only new main transcript usage', async 
     const notebook = {
       tool_name: 'NotebookEdit',
       tool_use_id: 'notebook-call',
-      tool_input: { notebook_path: '/project/notebook.ipynb', edit_mode: 'replace', new_source: 'line one\nline two' }
+      tool_input: {
+        notebook_path: '/project/privateSensitiveValue',
+        edit_mode: 'replace',
+        new_source: 'line one\nline two'
+      }
     }
     const malformed = {
       tool_name: 'Read',
@@ -256,6 +279,8 @@ test('resumes the same trace and records only new main transcript usage', async 
     const step = spans.find((r) => r.attributes[A.toolCallId] === notebook.tool_use_id)
     expect(step?.parentSpanId).toBe(agents.find((r) => r.attributes[A.usageInputTokens] === 4)?.spanId)
     expect(step?.attributes).toMatchObject({ [A.stepLinesAdded]: 2, [A.errorType]: 'tool_failed' })
+    expect(step?.attributes[A.stepTarget]).toBeUndefined()
+    expect(JSON.stringify(records)).not.toContain('privateSensitiveValue')
     expect(
       records.find((r) => r.attributes[A.toolCallId] === malformed.tool_use_id)?.attributes[A.stepTarget]
     ).toBeUndefined()
@@ -283,8 +308,88 @@ test('bounds transcript reads and clears denied starts at batch and turn boundar
     expect(open()).toEqual([])
     await log.call('SessionEnd', { transcript_path: transcript })
     const main = (await log.read()).records.find((r) => r.name === 'invoke_agent main')
-    expect(main?.attributes[A.usageUnknownReason]).toBe('transcript_size_limit')
+    expect(main?.attributes[A.usageUnknownReason]).toBe('transcript_line_limit')
     expect(main?.attributes[A.usageInputTokens]).toBeUndefined()
+  } finally {
+    log.clean()
+  }
+}, 30_000)
+
+test('bounds a stalled Git probe and records using the project directory', async () => {
+  const log = harness()
+  try {
+    const bin = join(log.cwd, 'bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'git'), '#!/bin/sh\nexec /bin/sleep 5\n', { mode: 0o755 })
+    const started = performance.now()
+    await log.call('SessionStart', {}, undefined, { PATH: [bin, process.env.PATH].join(':') })
+    expect(performance.now() - started).toBeLessThan(4500)
+    expect((await log.read()).records.some((r) => r.name === E.runStarted)).toBe(true)
+  } finally {
+    log.clean()
+  }
+}, 30_000)
+
+test('keeps completions when old pending starts leave the bounded state', async () => {
+  const log = harness()
+  const invoke = (event: string, index: number) =>
+    recordClaudeCodeHook(
+      JSON.stringify({
+        hook_event_name: event,
+        session_id: sessionId,
+        tool_name: 'Read',
+        tool_use_id: 'call-' + index,
+        tool_input: { file_path: '/project/file' },
+        duration_ms: 12
+      }),
+      () => ({ repoRoot: log.cwd })
+    )
+  try {
+    for (let index = 0; index < 260; index += 1) await invoke('PreToolUse', index)
+    expect(Object.keys(JSON.parse(readFileSync(log.stateFile, 'utf8')).agents.main.steps)).toHaveLength(256)
+    await invoke('PostToolUse', 0)
+    await invoke('PostToolUse', 259)
+    const { records } = await log.read()
+    for (const id of ['call-0', 'call-259']) {
+      const start = records.find((r) => r.name === E.stepStarted && r.attributes[A.toolCallId] === id)
+      const end = records.find((r) => r.kind === 'span' && r.attributes[A.toolCallId] === id)
+      expect(end?.spanId).toBe(start?.spanId)
+      expect(end?.attributes[A.stepTarget]).toBe('/project/file')
+    }
+  } finally {
+    log.clean()
+  }
+}, 30_000)
+
+test('checkpoints a large transcript and finishes simultaneous subagents independently', async () => {
+  const log = harness()
+  const transcript = join(log.cwd, 'main.jsonl')
+  const a = join(log.cwd, 'a.jsonl')
+  const b = join(log.cwd, 'b.jsonl')
+  const padding = JSON.stringify({ type: 'user', message: 'x'.repeat(16384) }) + '\n'
+  const first = assistant('shared', 4, 5, 6)
+  try {
+    writeFileSync(transcript, [padding.repeat(530), first, ''].join('\n'))
+    writeFileSync(a, [padding.repeat(32), assistant('a', 2, 2, 2), ''].join('\n'))
+    writeFileSync(b, [padding.repeat(32), assistant('b', 3, 3, 3), ''].join('\n'))
+    await log.call('SessionStart')
+    await log.call('Stop', { transcript_path: transcript })
+    expect(JSON.parse(readFileSync(log.stateFile, 'utf8')).agents.main.progress.inputTokens).toBe(4)
+    appendFileSync(transcript, [first, assistant('new', 10, 11, 12), ''].join('\n'))
+    await log.call('SubagentStart', { agent_id: 'a' })
+    await log.call('SubagentStart', { agent_id: 'b' })
+    expect(Object.keys(JSON.parse(readFileSync(log.stateFile, 'utf8')).agents)).toEqual(['main'])
+    await Promise.all([
+      log.call('SessionEnd', { transcript_path: transcript }),
+      log.call('SubagentStop', { agent_id: 'a', agent_transcript_path: a }),
+      log.call('SubagentStop', { agent_id: 'b', agent_transcript_path: b })
+    ])
+    const { records, gaps } = await log.read()
+    expect(gaps).toEqual([])
+    const agents = records.filter((r) => r.kind === 'span' && r.name.startsWith('invoke_agent '))
+    expect(agents.map((r) => r.attributes[A.usageInputTokens]).sort((a, b) => Number(a) - Number(b))).toEqual([
+      2, 3, 14
+    ])
   } finally {
     log.clean()
   }

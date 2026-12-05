@@ -12,22 +12,34 @@ import { EMIT_USAGE, readFields, takeOption } from './args.js'
 import { commands, invoke, MissingStart } from './commands.js'
 import { follow, localFolder } from './follow.js'
 
-function git(cwd: string, ...args: string[]): string | undefined {
-  const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
+function git(cwd: string, bounded: boolean, ...args: string[]): string | undefined {
+  const result = spawnSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    ...(bounded ? { timeout: 100, killSignal: 'SIGKILL' } : {})
+  })
   return result.status === 0 ? result.stdout.trim() : undefined
 }
 
-function locationFrom(cwd: string) {
-  const repoRoot = git(cwd, 'rev-parse', '--show-toplevel') ?? cwd
-  const url = git(cwd, 'remote', 'get-url', 'origin')?.replace(/\.git$/, '')
+function locationFrom(cwd: string, bounded = false) {
+  const repoRoot = git(cwd, bounded, 'rev-parse', '--show-toplevel') ?? cwd
+  const url = process.env.VINAYA_REPO
+    ? undefined
+    : git(cwd, bounded, 'remote', 'get-url', 'origin')?.replace(/\.git$/, '')
   const repository = process.env.VINAYA_REPO || url?.match(/(?:\/\/[^/]+\/|^[^/]+:)([^/]+\/[^/]+)$/)?.[1]
   return { repoRoot, ...(repository === undefined ? {} : { repository }) }
 }
 
-async function stdin(): Promise<string> {
+async function stdin(limit = Number.POSITIVE_INFINITY): Promise<string> {
   const chunks: Buffer[] = []
-  for await (const chunk of process.stdin) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)))
-  return Buffer.concat(chunks).toString('utf8')
+  let size = 0
+  for await (const chunk of process.stdin) {
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))
+    size += bytes.length
+    if (size > limit) return ''
+    chunks.push(bytes)
+  }
+  return Buffer.concat(chunks, size).toString('utf8')
 }
 
 function usage(command?: string, message?: string): number {
@@ -47,9 +59,9 @@ export async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'hook') {
     try {
       if (argv[1] === 'claude-code' && argv.length === 2) {
-        await recordClaudeCodeHook(await stdin(), () => {
+        await recordClaudeCodeHook(await stdin(8 * 1024 * 1024), () => {
           const projectDir = process.env.CLAUDE_PROJECT_DIR
-          return locationFrom(projectDir && isAbsolute(projectDir) ? projectDir : process.cwd())
+          return locationFrom(projectDir && isAbsolute(projectDir) ? projectDir : process.cwd(), true)
         })
       }
     } catch {
