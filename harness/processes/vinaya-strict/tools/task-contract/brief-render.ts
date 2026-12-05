@@ -766,56 +766,21 @@ const PUBLICATION_RULE =
 
 /**
  * §6 — one numbered Part per `IssuePart` (facts.parts), citation
- * reconstructed verbatim per `renderPartCitation`. Files stay grouped by
- * package exactly as before this task; a Part is zipped by position to a
- * package group (Part 1 → the first touched package, Part 2 → the second,
- * …) — the Issue's own Parts don't name globs, so position is the one
- * mechanical link between "a Part exists" and "these files belong to it".
- * A Part beyond the package-group count (an administrative Part — a
- * changeset commit, the final push) renders with no Files sub-list; a
- * package group beyond the Part count is appended to the last Part.
+ * reconstructed verbatim per `renderPartCitation`. A Part carries no file
+ * list: the Issue's Parts name no globs, so nothing links a Part to files.
+ * The surface map lists every file once. One line after the Parts tells the
+ * Developer the pre-push hook runs the affected suite.
  */
-function renderSection6(facts: BriefFacts): string {
-  const byPackage = new Map<string, SurfaceFileFact[]>()
-  const rootFiles: SurfaceFileFact[] = []
-  for (const f of facts.surfaceFiles) {
-    if (!f.packageName) {
-      rootFiles.push(f)
-      continue
-    }
-    const list = byPackage.get(f.packageName) ?? []
-    list.push(f)
-    byPackage.set(f.packageName, list)
-  }
-  const groups: Array<{ pkg: string; files: SurfaceFileFact[] }> = [...byPackage].map(([pkg, files]) => ({
-    pkg,
-    files
-  }))
-  if (rootFiles.length > 0) groups.push({ pkg: 'the repo root', files: rootFiles })
+const PRE_PUSH_LINE =
+  'The pre-push hook runs the affected suite on your one push and refuses it on failure — do not run it yourself per Part.'
 
+function renderSection6(facts: BriefFacts): string {
   const section4Text = renderSection4(facts)
   const needsDefeatCases = RENDER_CHECK_NAME_RE.test(section4Text) || RENDER_FORGE_WRITE_COMMAND_RE.test(section4Text)
 
   const rendered = facts.parts.map((part, i) => {
-    const group = i < groups.length ? groups[i] : undefined
-    // Every group beyond the last Part attaches to that last Part, rather
-    // than being silently dropped.
-    const extraGroups = i === facts.parts.length - 1 ? groups.slice(facts.parts.length) : []
-    const allGroups = group ? [group, ...extraGroups] : extraGroups
-    const fileLines = allGroups.flatMap((g) => [
-      '',
-      `   Files (touches ${g.pkg}):`,
-      ...g.files.map((f) => `   - ${f.path}`)
-    ])
     const lines = [
       `${part.n}. **${renderPartCitation(part)}:** ${part.text}`,
-      ...fileLines,
-      ...(fileLines.length > 0
-        ? [
-            '',
-            '   The pre-push hook runs the affected suite on your one push and refuses it on failure — do not run it yourself per Part.'
-          ]
-        : []),
       ...(i === facts.parts.length - 1 && needsDefeatCases
         ? [
             '',
@@ -826,7 +791,7 @@ function renderSection6(facts: BriefFacts): string {
     return lines.join('\n')
   })
 
-  return [`## 6. Numbered parts — ${PUBLICATION_RULE_HEADING}`, '', ...rendered].join('\n')
+  return [`## 6. Numbered parts — ${PUBLICATION_RULE_HEADING}`, '', ...rendered, '', PRE_PUSH_LINE].join('\n')
 }
 
 /** Whether `path` appears in `text` as a whole path token — never as the head of a longer path. */
