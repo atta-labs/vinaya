@@ -7,7 +7,7 @@
  * relative path; these tests prove it by running Bun, not by the type check alone.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 
 const repoRoot = resolve(import.meta.dir, '..', '..', '..')
@@ -306,8 +306,6 @@ describe('the CLI build with an aliased module (O3)', () => {
         out: PROBE_OUTPUT
       })
 
-      // The CLI reads its version from the package root above `dist/`.
-      cpSync(join(repoRoot, 'apps', 'cli', 'package.json'), join(out, 'package.json'))
       const cli = join(out, 'dist', 'index.js')
       const bundled = readFileSync(cli, 'utf-8')
       expect(bundled).toMatch(/from ["']@attalabs\/vinaya-log-sdk["']/)

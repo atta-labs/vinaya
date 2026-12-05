@@ -32,15 +32,80 @@
  * - Every program-table row is a built program, the Engine runner among them:
  *   it imports Bun's SQLite and is started with `bun`, as `task run` starts it,
  *   whatever its `#!` line says.
- * - `--out <dir>` writes the `dist/` tree under `<dir>` instead of the package
- *   folder, so a test can build without rewriting the package's own `dist/`.
+ * - `--out <dir>` builds a CLI fixture with its own external Log SDK.
+ * - `--sdk-out <dir>` builds only the Log SDK, for fixtures that pack it separately.
  */
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
+import { createRequire } from 'node:module'
 import { dirname, join, relative, resolve } from 'node:path'
 import ts from 'typescript'
 import { PROGRAMS } from '@harness/workflow/tools/programs.js'
 
 const pkgRoot = join(import.meta.dir, '..')
+const sdkName = '@attalabs/vinaya-log-sdk'
+const sdkRoot = join(pkgRoot, '..', '..', 'packages', 'log-sdk')
+
+type PackageManifest = { files: string[]; dependencies: Record<string, string> }
+
+function readManifest(root: string): PackageManifest {
+  return JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as PackageManifest
+}
+
+/** Stage the manifest and the source assets in its publish allowlist. Generated assets are built in place. */
+function stagePackage(source: string, target: string, generated: string[]): void {
+  mkdirSync(target, { recursive: true })
+  for (const name of new Set(['package.json', 'LICENSE', 'README.md', ...readManifest(source).files])) {
+    if (generated.includes(name)) continue
+    cpSync(join(source, name), join(target, name), { recursive: true })
+  }
+}
+
+/** Reuse installed third-party dependencies at the versions the source package resolves. */
+function linkDependencies(source: string, target: string, dependencies: string[]): void {
+  const requireFromSource = createRequire(join(source, 'package.json'))
+  for (const name of dependencies) {
+    const installed = requireFromSource.resolve
+      .paths(name)
+      ?.map((dir) => join(dir, name))
+      .find((dir) => existsSync(join(dir, 'package.json')))
+    if (!installed) throw new Error(`build: ${name} is missing from the installation for ${source}`)
+    const link = join(target, 'node_modules', name)
+    mkdirSync(dirname(link), { recursive: true })
+    symlinkSync(realpathSync(installed), link, 'dir')
+  }
+}
+
+function buildPrivateSdk(target: string): void {
+  stagePackage(sdkRoot, target, ['dist'])
+  const tsc = createRequire(join(sdkRoot, 'package.json')).resolve('typescript/bin/tsc')
+  // Compile with the release tsconfig, redirecting the output before the compiler writes anything.
+  const build = Bun.spawnSync(['node', tsc, '-p', 'tsconfig.build.json', '--outDir', join(target, 'dist')], {
+    cwd: sdkRoot,
+    stdout: 'inherit',
+    stderr: 'inherit'
+  })
+  if (build.exitCode !== 0) throw new Error('build: the private Log SDK build failed')
+  linkDependencies(sdkRoot, target, Object.keys(readManifest(sdkRoot).dependencies))
+}
+
+const sdkOutFlag = process.argv.indexOf('--sdk-out')
+if (sdkOutFlag !== -1) {
+  const target = process.argv[sdkOutFlag + 1]
+  if (!target) throw new Error('build: --sdk-out needs a folder')
+  buildPrivateSdk(resolve(target))
+  process.exit(0)
+}
+
 /** Where the `dist/` tree is written: the package folder, or the folder `--out` names. */
 const outFlag = process.argv.indexOf('--out')
 const outRoot = outFlag === -1 ? pkgRoot : resolve(process.argv[outFlag + 1] ?? '')
@@ -55,23 +120,24 @@ if (probeFlag !== -1 && !process.argv[probeFlag + 1]) {
   console.error('build: --probe needs a file')
   process.exit(2)
 }
-const pkg = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf-8')) as {
-  dependencies?: Record<string, string>
-}
-
-const external = Object.entries(pkg.dependencies ?? {})
+const external = Object.entries(readManifest(pkgRoot).dependencies)
   .filter(([, spec]) => !spec.startsWith('workspace:'))
   .map(([name]) => name)
 // The Log SDK is a real package, published with the CLI at its own version: it is a dependency, never bundled.
-if (!external.includes('@attalabs/vinaya-log-sdk')) {
+if (!external.includes(sdkName)) {
   console.error('build: @attalabs/vinaya-log-sdk must be a declared dependency, so it stays external')
   process.exit(1)
 }
-// The built CLI imports the Log SDK by name, and Node resolves that name to the package's built `dist/`, so the
-// package is built first: whatever runs the built CLI (the published install, CI, a test) finds it there.
-// A built package is left as it is: its build empties `dist/`, which a build running beside this one may be loading.
-const sdkRoot = join(pkgRoot, '..', '..', 'packages', 'log-sdk')
-if (!existsSync(join(sdkRoot, 'dist', 'index.js'))) {
+if (outFlag !== -1) {
+  stagePackage(pkgRoot, outRoot, ['dist', 'vinaya-strict', 'studio-standalone'])
+  buildPrivateSdk(join(outRoot, 'node_modules', sdkName))
+  linkDependencies(
+    pkgRoot,
+    outRoot,
+    external.filter((name) => name !== sdkName)
+  )
+} else if (!existsSync(join(sdkRoot, 'dist', 'index.js'))) {
+  // The default build still prepares the workspace dependency for local use and prepack.
   const sdkBuild = Bun.spawnSync(['bun', 'run', 'build'], { cwd: sdkRoot, stdout: 'inherit', stderr: 'inherit' })
   if (sdkBuild.exitCode !== 0) {
     console.error('build: the Log SDK build failed')
@@ -244,7 +310,10 @@ function rewriteAliasSpecifiers(declarationFile: string, text: string): string {
 const declarationProgram = ts.createProgram(
   [...LIBRARY_ENTRIES.map((entry) => join(repoRoot, entry.source)), ...(probeFile ? [probeFile] : [])],
   {
-    paths: aliasPaths,
+    paths:
+      outFlag === -1
+        ? aliasPaths
+        : { ...aliasPaths, [sdkName]: [join(outRoot, 'node_modules', sdkName, 'dist', 'index.d.ts')] },
     strict: true,
     target: ts.ScriptTarget.ES2022,
     module: ts.ModuleKind.ESNext,

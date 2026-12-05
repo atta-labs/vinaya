@@ -185,6 +185,36 @@ describe('the draft check', () => {
     expect(report.cross.some((e) => e.check === 'plan-draft-deferred-fact' && e.message.includes('task 7'))).toBe(true)
   })
 
+  it('decides a collision by shared pinned files alone: two tasks under one Surface folder sharing two files pass with a parallel warning, sharing three without an edge are refused', async () => {
+    const collisions = (r: Awaited<ReturnType<typeof checkDraft>>) =>
+      r.cross.filter((e) => e.check === 'plan-draft-collision')
+    const everyMessage = (r: Awaited<ReturnType<typeof checkDraft>>) => [
+      ...r.cross.map((e) => e.message),
+      ...r.tasks.flatMap((t) => t.findings.map((e) => e.message))
+    ]
+
+    // Both fixture tasks declare `in: src`, the same Surface folder.
+    const two = await checkDraft(
+      draftOf(revision, [{ pins: ['src/a.ts', 'src/b.ts'] }, { pins: ['src/a.ts', 'src/b.ts', 'src/d.ts'] }]),
+      OFFLINE
+    )
+    expect(collisions(two).filter((e) => e.severity !== 'warning')).toEqual([])
+    expect(collisions(two).filter((e) => e.severity === 'warning')).toHaveLength(1)
+    expect(collisions(two)[0]?.message).toContain('run in parallel')
+    expect(everyMessage(two).filter((m) => m.includes('Surface overlap'))).toEqual([])
+    expect(two.blocking).toBe(false)
+
+    const three = await checkDraft(draftOf(revision, [{ pins: PINNED }, { pins: PINNED }]), OFFLINE)
+    const refused = collisions(three).filter((e) => e.severity !== 'warning')
+    expect(refused).toHaveLength(1)
+    expect(refused[0]?.message).toContain('task 1')
+    expect(refused[0]?.message).toContain('task 2')
+    expect(three.blocking).toBe(true)
+
+    const declared = await checkDraft(draftOf(revision, [{ pins: PINNED, conflicts: '2' }, { pins: PINNED }]), OFFLINE)
+    expect(collisions(declared)).toEqual([])
+  }, 60000)
+
   describe('a closed task of the tranche', () => {
     const withClosed = (tasks: Bodies): PlanDraft => ({
       ...draftOf(revision, tasks),
@@ -272,7 +302,6 @@ describe('the draft check', () => {
     const milestoneDeps = (tranches: string[]): DraftCheckDeps => ({
       ...OFFLINE,
       milestoneSource: { kind: 'create', ghArgs: ['--milestone', 'Shared goal'] },
-      readSiblings: () => ({ ok: true, siblings: [] }),
       gate: { runIssueChecks: async () => [], readMilestoneTranches: async () => ({ ok: true, tranches }) }
     })
     const bare = draftOf(revision, [{ pins: ['src/d.ts'] }, { depends: '1', conflicts: '3' }, { pins: ['src/c.ts'] }])

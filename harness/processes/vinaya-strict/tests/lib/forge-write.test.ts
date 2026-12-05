@@ -16,8 +16,10 @@ import {
   checkTestPlanDeveloperRunnable
 } from '../../tools/task-contract/issue-validation'
 import {
+  buildCollisionPeers,
   captureRefusalSync,
   collectTaskIssueErrors,
+  type MilestoneSource,
   DEFERRED_FINDINGS_LABEL,
   deferredFindingsMarker,
   type GhRunner,
@@ -333,7 +335,7 @@ describe('the issueRationale builtin grades the single-fix form when the labels 
 })
 
 // ---------------------------------------------------------------------------
-// A `gh` fetch failure inside the sibling-overlap lookup must fold into the
+// A `gh` fetch failure inside the collision-peer lookup must fold into the
 // SAME union `collectTaskIssueErrors` builds, never call `refuse()`
 // directly: that would discard every finding already pushed into the union
 // (the schema group's own findings, computed just before this lookup runs)
@@ -347,10 +349,18 @@ describe('a gh fetch failure inside the content group folds into the union inste
   let originalPath: string | undefined
 
   beforeEach(() => {
-    cwd = mkdtempSync(join(tmpdir(), 'vinaya-sibling-fetch-failure-'))
+    cwd = mkdtempSync(join(tmpdir(), 'vinaya-peer-fetch-failure-'))
     writeFileSync(join(cwd, 'vinaya.config.json'), JSON.stringify({ briefSchema: { issue: { sections: [] } } }), 'utf8')
+    // One tracked file for the body to pin, so the collision-peer lookup runs.
+    mkdirSync(join(cwd, 'src'))
+    writeFileSync(join(cwd, 'src', 'a.ts'), 'export {}\n')
+    execFileSync('git', ['init', '-q'], { cwd })
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd })
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd })
+    execFileSync('git', ['add', 'src/a.ts'], { cwd })
+    execFileSync('git', ['commit', '-q', '-m', 'seed'], { cwd })
 
-    // A fake `gh` that fails `issue list` (the O5 sibling-overlap query) but
+    // A fake `gh` that fails `issue list` (the collision-peer query) but
     // answers nothing else — the point is this ONE lookup failing, not a
     // general forge outage.
     const gh = join(cwd, 'gh')
@@ -378,31 +388,28 @@ exit 1
     rmSync(cwd, { recursive: true, force: true })
   })
 
-  it("keeps the schema group's own findings when the sibling-overlap fetch fails, refusing once with both", async () => {
+  it("keeps the schema group's own findings when the collision-peer fetch fails, refusing once with both", async () => {
     const deps: TaskIssueValidationDeps = {
       computeRenderedBriefErrors: async () => ({ errors: [], skipped: null }),
       runIssueChecks: async () => []
     }
 
     const { errors } = await collectTaskIssueErrors(
-      // `no-doc-surface` sentinel keeps `checkRationaleNamesDocs` quiet — this
-      // fixture means to name exactly one content-group defect via the
-      // fetch failure itself, not a second, unrelated one.
-      '**Docs to keep coherent** — no-doc-surface.',
+      // The Boundary pins one tracked file, so the collision-peer fetch runs
+      // and the fake `gh` above fails it.
+      "## Task Issue — Planner's rationale\n\n**Boundary** — Pinned files: `src/a.ts`. Out: nothing.\n\n**Docs to keep coherent** — no-doc-surface.",
       'not a valid title', // trips the schema group's title-grammar check
       [],
       'vinaya issue create --validate-only …',
       null,
-      // `--milestone` given explicitly short-circuits milestone RESOLUTION
-      // (no `gh` call needed to resolve one) straight to the sibling-overlap
-      // fetch, which the fake `gh` above fails.
-      { kind: 'create', ghArgs: ['--milestone', 'v1'] },
+      { kind: 'create', ghArgs: [] },
       deps
     )
 
-    expect(errors.length).toBe(2)
-    const checks = errors.map((e) => e.check).sort()
-    expect(checks).toEqual(['forge-fetch', 'forge-title'])
+    const checks = errors.map((e) => e.check)
+    expect(checks.filter((c) => c === 'forge-fetch')).toHaveLength(1)
+    expect(checks).toContain('forge-title')
+    expect(errors.find((e) => e.check === 'forge-fetch')?.message).toContain('pinned-file collisions')
   })
 })
 
@@ -1012,7 +1019,6 @@ describe('every brief-schema/issue-content recovery prompt names its own fix (O2
       resolvesToFile: () => true,
       readFile: () => null,
       docOwnersContent: null,
-      milestoneSiblings: null,
       subjectRef: '',
       collisionPeers: null,
       subjectFiles: [],
@@ -1106,7 +1112,6 @@ describe('validateIssueContent refuses an unregistered project, an unrunnable Te
       resolvesToFile: () => true,
       readFile: (path) => CHECKOUT[path] ?? null,
       docOwnersContent: null,
-      milestoneSiblings: null,
       subjectRef: '',
       collisionPeers: null,
       subjectFiles: [],
@@ -2007,6 +2012,113 @@ describe('readPinnedFileImporters — through a workspace package name', () => {
 // a spy so the test reads exactly the two Milestone inputs it receives; the
 // real rule is then applied to them with `checkMilestoneAttach`.
 // ---------------------------------------------------------------------------
+describe('the write gate decides a collision by shared pinned files alone, in one Milestone or none', () => {
+  const LABELS = ['vinaya/tranche:shared-v1', 'vinaya/type:fix']
+  const FILES = ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts']
+
+  let cwd: string
+  let originalCwd: string
+  beforeEach(() => {
+    cwd = mkdtempSync(join(tmpdir(), 'vinaya-collision-rule-'))
+    writeFileSync(join(cwd, 'vinaya.config.json'), JSON.stringify({ briefSchema: { issue: { sections: [] } } }), 'utf8')
+    mkdirSync(join(cwd, 'src', 'sub'), { recursive: true })
+    for (const f of [...FILES, 'src/sub/e.ts']) writeFileSync(join(cwd, f), 'export {}\n')
+    execFileSync('git', ['init', '-q'], { cwd })
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd })
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd })
+    execFileSync('git', ['add', '.'], { cwd })
+    execFileSync('git', ['commit', '-q', '-m', 'seed'], { cwd })
+    originalCwd = process.cwd()
+    process.chdir(cwd)
+  })
+  afterEach(() => {
+    process.chdir(originalCwd)
+    rmSync(cwd, { recursive: true, force: true })
+  })
+
+  // Both Issues declare a Surface folder the other's covers: `src` and its subfolder `src/sub`.
+  const body = (surfaceIn: string, pins: string[], conflictsWith = '—') =>
+    [
+      '## Surface',
+      '',
+      `in: ${surfaceIn}`,
+      'out: —',
+      '',
+      "## Task Issue — Planner's rationale",
+      '',
+      `**Boundary** — Pinned files: ${pins.map((p) => `\`${p}\``).join(', ')}. Out: nothing.`,
+      '',
+      `**Dependency rationale** — \`Depends-on: —\`; \`Conflicts-with: ${conflictsWith}\`.`
+    ].join('\n')
+
+  const OTHER = 900
+  const collisionsFor = async (
+    pins: string[],
+    otherPins: string[],
+    source: MilestoneSource | undefined,
+    conflictsWith?: string
+  ) => {
+    const other = { number: OTHER, body: body('src', otherPins), labels: LABELS.map((name) => ({ name })) }
+    const deps: TaskIssueValidationDeps = {
+      computeRenderedBriefErrors: async () => ({ errors: [], skipped: null }),
+      runIssueChecks: async () => [],
+      readIssueMilestone: () => ({ ok: false }),
+      readMilestoneTranches: async () => ({ ok: true, tranches: ['shared-v1'] }),
+      fetchPeers: (scope, subject, tracked) => ({
+        ok: true,
+        value: { peers: buildCollisionPeers(scope, subject, [other], [], tracked, null), capHit: false }
+      })
+    }
+    const { errors } = await collectTaskIssueErrors(
+      body('src/sub', pins, conflictsWith),
+      '[shared-v1] 2 — Fix(cli): the subject',
+      LABELS,
+      'retry',
+      null,
+      source,
+      deps
+    )
+    return {
+      refusals: errors.filter((e) => e.severity !== 'warning' && e.message.includes('file collision')),
+      warnings: errors.filter((e) => e.severity === 'warning' && e.message.includes('file collision')),
+      folder: errors.filter((e) => e.message.includes('Surface overlap'))
+    }
+  }
+
+  const IN_ONE_MILESTONE: MilestoneSource = { kind: 'create', ghArgs: ['--milestone', 'Shared goal'] }
+
+  for (const [where, source] of [
+    ['in one Milestone', IN_ONE_MILESTONE],
+    ['with no Milestone', undefined]
+  ] as const) {
+    it(`${where}: two shared files pass with a parallel warning and no folder finding`, async () => {
+      const r = await collisionsFor(
+        ['src/a.ts', 'src/b.ts', 'src/sub/e.ts'],
+        ['src/a.ts', 'src/b.ts', 'src/d.ts'],
+        source
+      )
+      expect(r.refusals).toEqual([])
+      expect(r.warnings).toHaveLength(1)
+      expect(r.warnings[0]?.message).toContain(`task Issue #${OTHER}`)
+      expect(r.folder).toEqual([])
+    })
+
+    it(`${where}: three shared files without an edge are refused, and a declared edge lets them through`, async () => {
+      const r = await collisionsFor(['src/a.ts', 'src/b.ts', 'src/c.ts'], ['src/a.ts', 'src/b.ts', 'src/c.ts'], source)
+      expect(r.refusals).toHaveLength(1)
+      expect(r.refusals[0]?.message).toContain(`task Issue #${OTHER}`)
+      const declared = await collisionsFor(
+        ['src/a.ts', 'src/b.ts', 'src/c.ts'],
+        ['src/a.ts', 'src/b.ts', 'src/c.ts'],
+        source,
+        `#${OTHER}`
+      )
+      expect(declared.refusals).toEqual([])
+      expect(declared.warnings).toEqual([])
+    })
+  }
+})
+
 describe('collectTaskIssueErrors — Milestone attach on edit', () => {
   const TASK_LABELS = ['vinaya/tranche:adopted-v1', 'vinaya/type:fix']
   const TARGET = 'Adopted tranche'

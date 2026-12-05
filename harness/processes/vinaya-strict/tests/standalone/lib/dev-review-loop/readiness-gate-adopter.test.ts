@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,17 +8,24 @@ import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/u
 import { checkTaskDispatchReadiness } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-dispatch.js'
 
 const PKG = join(import.meta.dir, '..', '..', '..', '..', '..', '..', '..', 'apps', 'cli')
-const DIST_INDEX = pathToFileURL(join(PKG, 'dist', 'index.js')).href
+let buildRoot: string
+let distIndex: string
 
 beforeAll(() => {
+  buildRoot = mkdtempSync(join(tmpdir(), 'vinaya-readiness-build-'))
+  distIndex = pathToFileURL(join(buildRoot, 'dist', 'index.js')).href
   const built = spawnSyncBudgeted(
     'bun',
-    ['scripts/build.ts'],
+    ['scripts/build.ts', '--out', buildRoot],
     { cwd: PKG, encoding: 'utf8', env: stripVinayaEnv() },
     90_000
   )
   if (built.status !== 0) throw new Error(`build failed: ${built.stderr}`)
 }, 120_000)
+
+afterAll(() => {
+  if (buildRoot) rmSync(buildRoot, { recursive: true, force: true })
+})
 
 describe('readiness gate outside this repository', () => {
   it('runs the gate itself from a foreign directory against the built distribution and reaches a verdict', () => {
@@ -30,14 +37,14 @@ describe('readiness gate outside this repository', () => {
         'task/issue-1',
         undefined,
         () => ({ control: 'local-gate', active: true, detail: '', remedy: '' }),
-        (step) => resolveGateStep(step, PKG, DIST_INDEX)
+        (step) => resolveGateStep(step, buildRoot, distIndex)
       )
       expect(typeof result.ready).toBe('boolean')
       expect(result.output).toContain(
-        `$ bun ${join(PKG, 'dist', 'checks', 'bin', 'check-dispatch-readiness.js')} --issue 1`
+        `$ bun ${join(buildRoot, 'dist', 'checks', 'bin', 'check-dispatch-readiness.js')} --issue 1`
       )
       expect(result.output).toContain(
-        `$ bun ${join(PKG, 'dist', 'checks', 'bin', 'verify-dispatch.js')} --issue 1 --existing-work`
+        `$ bun ${join(buildRoot, 'dist', 'checks', 'bin', 'verify-dispatch.js')} --issue 1 --existing-work`
       )
       expect(result.output).not.toContain('Module not found')
       expect(result.output).not.toContain('Cannot find module')
@@ -51,7 +58,7 @@ describe('readiness gate outside this repository', () => {
   it('starts verify-docs and verify-coherence from the built gate, not from the caller directory, when run outside this repository', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'vinaya-adopter-counts-'))
     try {
-      const gate = pathToFileURL(join(PKG, 'dist', 'checks', 'bin', 'verify-dispatch.js')).href
+      const gate = pathToFileURL(join(buildRoot, 'dist', 'checks', 'bin', 'verify-dispatch.js')).href
       const ran = spawnSyncBudgeted(
         'bun',
         [

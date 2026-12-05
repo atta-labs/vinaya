@@ -5,9 +5,8 @@
  * (`scripts/package-compat/snapshot.json`).
  *
  * The published packages are the fixed release group of `.changeset/config.json`.
- * Each one is packed: a source package with `npm pack` after its own `build`
- * script, when it has one, and the command-line package from its built bundle
- * and bundled doctrine. The tarballs are installed
+ * The command-line package and Log SDK are built and packed in scratch
+ * directories with their own manifests. The tarballs are installed
  * together into a scratch folder with Bun — every `@attalabs/` package from its
  * local tarball, by dependency and by override, never from a registry — and the
  * install's lockfile is read back to prove it. Third-party dependencies resolve
@@ -35,7 +34,6 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
-  statSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -205,36 +203,16 @@ function mkdtempIn(parent: string, prefix: string): string {
 }
 
 /**
- * The command-line package's tarball: its bundle built and its doctrine copied
- * in place, as its `prepack` does (both outputs are ignored by git), then the
- * files `npm pack` would publish staged in `stage` and packed there. A bundle
- * file older than this build is an earlier build's leftover — the build
- * rewrites every file it emits — and is not staged; nor is any path
- * {@link UNRECORDED_PREFIXES} names.
+ * Build the CLI and copy its doctrine into the staging package. npm applies
+ * the real manifest's allowlist there. The fixture omits the Studio download.
  */
 export function packCommandLine(root: string, dir: string, stage: string, dest: string): string {
   const cli = join(root, dir)
-  const started = Date.now() - 1000
   for (const script of ['scripts/build.ts', 'scripts/bundle-doctrine.ts']) {
-    const run = spawnSync(process.execPath, [script], { cwd: cli, encoding: 'utf8' })
+    const run = spawnSync(process.execPath, [script, '--out', stage], { cwd: cli, encoding: 'utf8' })
     if (run.status !== 0) throw new Error(`package-compat: ${dir}/${script} failed:\n${run.stderr}${run.stdout}`)
   }
-  const listed = execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {
-    cwd: cli,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe']
-  })
-  const name = readManifest(join(cli, 'package.json')).name ?? ''
-  const skipped = Object.keys(UNRECORDED_PREFIXES[name] ?? {})
-  const target = join(stage, 'command-line')
-  for (const { path } of (JSON.parse(listed) as { files: { path: string }[] }[])[0]?.files ?? []) {
-    if (skipped.some((prefix) => path.startsWith(prefix))) continue
-    const source = join(cli, path)
-    if (path.startsWith('dist/') && statSync(source).mtimeMs < started) continue
-    mkdirSync(dirname(join(target, path)), { recursive: true })
-    cpSync(source, join(target, path))
-  }
-  return npmPack(target, dest)
+  return npmPack(stage, dest)
 }
 
 /**
@@ -255,6 +233,15 @@ export function packPackage(root: string, pkg: PublishedPackage, scratch: string
   const dest = join(scratch, 'tarballs')
   if (existsSync(join(root, pkg.dir, 'scripts', 'build.ts')))
     return packCommandLine(root, pkg.dir, mkdtempIn(scratch, 'stage-'), dest)
+  if (pkg.name === '@attalabs/vinaya-log-sdk') {
+    const stage = mkdtempIn(scratch, 'stage-sdk-')
+    const run = spawnSync(process.execPath, ['scripts/build.ts', '--sdk-out', stage], {
+      cwd: join(root, 'apps', 'cli'),
+      encoding: 'utf8'
+    })
+    if (run.status !== 0) throw new Error(`package-compat: the build of ${pkg.dir} failed:\n${run.stderr}${run.stdout}`)
+    return npmPack(stage, dest)
+  }
   buildPackage(root, pkg.dir)
   return npmPack(join(root, pkg.dir), dest)
 }

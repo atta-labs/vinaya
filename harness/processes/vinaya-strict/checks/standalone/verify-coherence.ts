@@ -78,6 +78,9 @@ import type { ForgeFacts } from '../../tools/task-contract/tranche-types'
 import type { CheckResult, TrancheFile, TaskEntry } from '../coherence-checks'
 import { readConfigPrincipals } from '../../tools/task-contract/principals-config'
 import { LEGACY_TRANCHES_DIR } from '../../tools/legacy-paths'
+import { buildCollisionPeers } from '../../tools/task-contract/forge/forge-write'
+import { listTrackedFiles } from '../../tools/task-contract/brief-assembly'
+import { loadConfig, resolveCollisionThreshold } from '../../integration/config/compose'
 
 const COHERENCE_INVOCATION_CWD = process.cwd()
 const REPO_ROOT = (() => {
@@ -1013,18 +1016,24 @@ export async function runCoherenceChecks(
     results.push(checkL5(milestoneActiveSlugs, entriesBySlug))
   }
 
-  // R3 — the coherence half of O5 (task-run-v1 task 11): the same
-  // `checkSurfaceOverlap` predicate the write-time gate runs, swept over
-  // every open task Issue this run already fetched. Reads `sweep.issuesBySlug`
-  // (the raw `GhIssue` list, milestone attachment intact) AFTER the L4/L5
+  // R3 — the pinned-file collision rule the Issue write gate and the
+  // whole-draft check apply, swept over every open task Issue this run
+  // already fetched. Each Issue's pinned files come from the write gate's own
+  // peer builder (`buildCollisionPeers`, which reads them with
+  // `pinnedFilesOf`) over the checkout's tracked files, so no second parser
+  // and no extra forge read. Reads `sweep.issuesBySlug` AFTER the L4/L5
   // top-up above, so a legacy tranche the sweep's own composition didn't
   // already need is still represented rather than silently excluded. Runs
-  // unconditionally (not gated on `sweep.milestoneIndexFailed`): a lost
-  // Milestone index means L4/L5 lose their active-tranche authority, but
-  // R3 only groups by the Issue-level `milestone` field already in hand —
-  // degrading to whatever `sweep.issuesBySlug` holds is strictly better than
-  // not checking at all.
-  results.push(checkR3(sweep.issuesBySlug))
+  // unconditionally (not gated on `sweep.milestoneIndexFailed`): the rule
+  // never groups by Milestone, so a lost Milestone index changes nothing here.
+  const trackedFiles = listTrackedFiles()
+  results.push(
+    checkR3(
+      sweep.issuesBySlug,
+      (issues) => buildCollisionPeers('issues-and-pull-requests', null, issues, [], trackedFiles, null),
+      resolveCollisionThreshold(loadConfig())
+    )
+  )
 
   // N/M stubs
   results.push(...checkM1M2M3())
