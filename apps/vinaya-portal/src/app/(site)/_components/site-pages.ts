@@ -1,7 +1,7 @@
 /**
- * The plain pages the top bar's menus lead to. Each menu column is one page, and each item of the column is a section
- * of it: the item opens the page at its section. A few items are a page of their own. One route renders them all, so
- * a page's address is written once, here.
+ * What the top bar's menu items say, and the shapes of the pages they lead to. Each menu column is one page, and each
+ * item of the column is a section of it: the item opens the page at its section. Every page is built by hand under its
+ * own address; the Brain's is one page, its four parts as sections.
  */
 
 /** What one menu item says: the menu block it belongs to, its title, its one line, and what it shows. */
@@ -10,11 +10,6 @@ export interface SiteItem {
   title: string
   line: string
   shows: readonly string[]
-}
-
-/** A menu item with the address it opens: its own page, or its section on its column's page. */
-export interface SiteTarget extends SiteItem {
-  href: string
 }
 
 /**
@@ -425,37 +420,6 @@ const ITEMS = {
 type ItemKey = keyof typeof ITEMS
 
 /**
- * What each item shows on its page: a view the site already draws, so the pages reuse the landing's and the demo's
- * own pieces. An item with no view yet shows its points as a list.
- */
-const VISUALS: Partial<Record<ItemKey, SiteVisual>> = {
-  cli: 'session-terminal',
-  desktop: 'session-desktop',
-  switch: 'session-codex',
-  tracker: 'session-planner',
-  planReview: 'session-planner',
-  forge: 'log',
-  checks: 'log',
-  loopSettings: 'studio',
-  logServer: 'log',
-  ownChecks: 'config',
-  thinking: 'session-terminal',
-  executing: 'studio',
-  retrospecting: 'log',
-  complexWork: 'flow-feature',
-  mediumWork: 'flow-medium',
-  simpleTask: 'flow-backlog',
-  hotIssue: 'flow-hot',
-  plan: 'session-terminal',
-  build: 'studio',
-  close: 'log',
-  missionControl: 'studio',
-  findings: 'telemetry',
-  logEvents: 'log',
-  logDelivery: 'config'
-}
-
-/**
  * The docs page that explains each item, where one exists. The site page shows the item; the docs explain it, so
  * each section ends with a way into its docs. An item with no docs page yet has no entry.
  */
@@ -491,44 +455,45 @@ export const SITE_DOCS: Readonly<Partial<Record<ItemKey, string>>> = {
   built: '/docs/dev-process/overview'
 }
 
-/** Where each item lands, filled in as the pages below are declared. */
-const placed: [ItemKey, string][] = []
+/** The Brain's one page: Mission Control, Statistics, Findings and Proposals are its sections, each at its anchor. */
+export const BRAIN_HREF = '/brain'
 
-const single = (href: string, key: ItemKey, title?: string): SitePage => {
-  placed.push([key, href])
-  return {
-    href,
-    ...ITEMS[key],
-    icon: ITEMS[key].title,
-    visual: VISUALS[key],
-    docs: SITE_DOCS[key],
-    ...(title ? { title } : {})
-  }
-}
+/**
+ * The Brain's four parts in reading order: the verb the menu and the page set over each, its name, its anchor on the
+ * Brain's page, whether it is built yet, and the docs page that explains it.
+ */
+export const BRAIN_PARTS = [
+  {
+    verb: 'See',
+    name: 'Mission Control',
+    id: 'mission-control',
+    built: true,
+    docs: '/docs/features/studio/mission-control'
+  },
+  {
+    verb: 'Measure',
+    name: 'Statistics',
+    id: 'statistics',
+    built: false,
+    docs: '/docs/features/studio/dashboard-and-statistics'
+  },
+  { verb: 'Learn', name: 'Findings', id: 'findings', built: false, docs: '/docs/features/studio/findings' },
+  { verb: 'Improve', name: 'Proposals', id: 'proposals', built: false, docs: '/docs/features/proposals' }
+] as const
 
-// Only the pages a menu row opens have a route here: the Brain's two plain pages. Every other item is a section of
-// the harness page, a hand-built page or lives in the docs.
-export const SITE_ROUTES = {
-  missionControl: single('/brain/mission-control', 'missionControl'),
-  findings: single('/brain/findings', 'findings')
-} as const satisfies Record<string, SitePage>
+export type BrainPart = (typeof BRAIN_PARTS)[number]
+
+/** Where a Brain part opens: its section on the Brain's page. */
+export const brainPartHref = (part: Pick<BrainPart, 'id'>) => `${BRAIN_HREF}#${part.id}`
 
 /** The two review loops' own pages, each built by hand under its address. */
 export const PLAN_REVIEW_LOOP_HREF = '/harness/plan-review-loop'
 export const DEV_REVIEW_LOOP_HREF = '/harness/dev-review-loop'
 
-/** The items that have a page of their own, each with the address it opens. An item with no page has no entry. */
-type PlacedKey = keyof typeof SITE_ROUTES
-const targets = {} as Record<PlacedKey, SiteTarget>
-for (const [key, href] of placed) targets[key as PlacedKey] = { ...ITEMS[key], href }
-export const SITE_TARGETS: Readonly<Record<PlacedKey, SiteTarget>> = targets
+/** What each item says, by its key, for the hand-built pages that show it. */
+export const SITE_ITEMS: Readonly<Record<ItemKey, SiteItem>> = ITEMS
 
 /** The docs page that explains an item, or none yet. */
 export function docsFor(key: ItemKey): string | undefined {
   return SITE_DOCS[key]
-}
-
-/** The page at an address, or none. */
-export function findSitePage(href: string): SitePage | undefined {
-  return Object.values(SITE_ROUTES).find((page: SitePage) => page.href === href)
 }

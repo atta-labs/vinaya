@@ -39,7 +39,7 @@ Each pull request ends ready for merge, with every gate green and both reviews c
 
 - One reviewed pull request per task, each landed on its parent branch.
 - Each task closed on merge, each tranche closed when its last task lands, and the milestone closed when its tranches have. See [Retrospecting](/docs/process/retrospecting).
-- Every act in the [Log](/docs/features/log), live in [Studio](/docs/features/studio).
+- Every act in the [Log](/docs/features/log), live in [Mission Control](/docs/features/studio/mission-control).
 
 ## What's next
 

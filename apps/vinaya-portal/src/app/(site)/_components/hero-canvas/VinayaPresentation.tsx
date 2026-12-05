@@ -5,7 +5,7 @@ import { type RefObject, useEffect, useRef } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import { type MotionValue, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react'
 import { Button, cn, Dialog, DialogContent, DialogTitle, Heading, NextLink, TerminalCommand, Text } from '@vinaya/ui'
-import { DEV_REVIEW_LOOP_HREF, PLAN_REVIEW_LOOP_HREF, SITE_ROUTES } from '../site-pages'
+import { BRAIN_PARTS, DEV_REVIEW_LOOP_HREF, PLAN_REVIEW_LOOP_HREF, brainPartHref } from '../site-pages'
 import { LetterText, usePlay } from './LetterText'
 import { usePinProgress, useReducedMotion as useStillMotion, useSeen } from '../landing/LandingInteractions'
 import { SECTION_STAGES, type SectionStage } from './SectionVisuals'
@@ -100,7 +100,7 @@ const SECTIONS: Section[] = [
       { title: 'Learn', line: 'What keeps costing you, found across your runs.' },
       { title: 'Improve', line: 'Each finding becomes a proposal you approve before it ships.' }
     ],
-    more: { label: 'Mission Control', href: SITE_ROUTES.missionControl.href }
+    more: { label: 'Mission Control', href: brainPartHref(BRAIN_PARTS[0]) }
   },
   {
     id: 'start',
