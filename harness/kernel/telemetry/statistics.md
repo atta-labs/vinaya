@@ -1,0 +1,67 @@
+# Statistics — the run summary
+
+`summarizeRun(records)` in `harness/kernel/telemetry/statistics/summary.ts` turns one run's OpenTelemetry records, as the Log SDK's reader returns them (`OtelRecord`), into one `RunSummary`. It is a pure function: no I/O, no clock. It reads a folder or a server nowhere, keeps nothing, and answers no question; each of those is another module's work. A run is one trace, never keyed by its work reference, so two runs of one task are two summaries.
+
+Every name below is read through the Log SDK catalogue (`packages/log-sdk/src/contract/catalogue.ts`: `SPAN_NAMES`, `EVENT_NAMES`, `ATTRIBUTE_NAMES`), so a renamed attribute fails the typecheck instead of reading unknown. The summary holds counts, check names, seats, models and versions only: no prompt, reply, finding text or finding place.
+
+## The unknown rule
+
+A figure the records do not hold is `{ known: false, reason }` with a short reason, never zero. A figure the records hold is `{ known: true, value }`. A sum is known when at least one record contributed to it; the count of records that did not is stated beside it (a seat's `unknownUsageSpans` and `unknownCostSpans`). Counts of events (pauses, reverts, incidents) are plain numbers: zero means none were recorded.
+
+A run whose records hold no run start, neither the `vinaya.run.started` event nor the `invoke_workflow` run span, returns `null`. A run whose run span has not ended (no span, or an unset end time) is `finished: false`; its ended figures (end time, outcome, rounds, total time, time to green) read unknown with the reason `run span not ended`.
+
+## The run
+
+| Field | Read from |
+| --- | --- |
+| `runId`, `workRef` | `vinaya.run.id`, `vinaya.work.ref` on the run span, else the run's started event |
+| `traceId` | the run record's trace id |
+| `startedAt`, `endedAt` | the run span's start and end; the started event's time when there is no span |
+| `outcome`, `rounds`, `timeToGreenMs` | `vinaya.run.outcome`, `vinaya.run.rounds`, `vinaya.run.time_to_green_ms` on the run span; `rounds` falls back to the number of distinct round numbers seen |
+| `totalMs` | `vinaya.run.total_ms`; else the run span's own end minus start |
+| `stopRule` | `vinaya.rule` on the latest `vinaya.run.stop_rule_met` event |
+| `pauses` | distinct `vinaya.pause` spans and `vinaya.pause.started` events |
+| `waitedMs` | the `vinaya.pause` spans' lengths summed; unknown while a started pause has no ended span |
+| `processVersion` | `vinaya.process.version` |
+| `flowVersion`, `processDigest` | `vinaya.flow.version`, `vinaya.process.digest`, on the resource |
+| `pullRequestNumber` | the digits of `vinaya.change.id` on the latest `vinaya.change.opened` event |
+| `pullRequestState` | `merged` or `closed` from the latest `vinaya.change.merged` or `vinaya.change.closed` event; `open` when only an opened event exists |
+| `reverts`, `incidents` | the count of `vinaya.change.reverted` and `vinaya.change.incident` events |
+
+## Seats
+
+One entry per seat the run start listed (`vinaya.run.seats`, `vinaya.run.seat_models`) or an agent span named (`gen_ai.agent.name`). Seat names are data read from the records.
+
+| Field | Read from |
+| --- | --- |
+| `models` | the run start's `seat=model` entries and each agent span's `gen_ai.request.model`, distinct |
+| `agentTimeMs`, `intervals` | the seat's `invoke_agent` spans: lengths summed, and each ended span's start and end in epoch milliseconds |
+| `unfinishedSpans` | `vinaya.agent.started` events with no ended span |
+| `inputTokens`, `outputTokens`, `cacheReadTokens` | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens`, summed over the seat's agent spans; a `vinaya.usage.recorded` event for the span fills what the span lacks |
+| `cost`, `costKinds` | `vinaya.usage.cost` summed; `vinaya.usage.cost_kind` distinct |
+| `unknownUsageSpans`, `unknownCostSpans`, `unknownReasons` | spans with no token figure, spans with no cost, and each distinct `vinaya.usage.unknown_reason` or `vinaya.usage.cost_unknown_reason` |
+
+`agentClockMs` is the clock time while any seat's agent span was open, overlap counted once; the seats' `agentTimeMs` added together count overlap each time.
+
+## Rounds
+
+One entry per round number seen on a `vinaya.round` span or a `vinaya.round.started` event, in order. Events belong to the round their span, or their round stamp, names.
+
+| Field | Read from |
+| --- | --- |
+| `outcome`, `filesChanged`, `linesAdded`, `linesRemoved` | `vinaya.round.outcome`, `vinaya.round.files_changed`, `vinaya.round.lines_added`, `vinaya.round.lines_removed` on the round span |
+| `timeMs` | the round span's length |
+| `verdicts` | `vinaya.review.seats` paired with `vinaya.review.verdicts` on the latest `vinaya.review.verdicts` event |
+| `findings` | the same event's `finding_severities`, `finding_blocking` and `finding_seats`, counted by severity, by blocking, and per seat (a finding with no seat is under `unrecorded`) |
+| `confidence`, `extraTurnSpent` | the latest `vinaya.confidence` and whether any `vinaya.confidence.after_extra_turn` is true, on `vinaya.agent.confidence_stated` events |
+| `comparison` | `vinaya.review.open`, `resolved`, `new` and `recurring` ids on the latest `vinaya.review.findings_compared` event |
+
+## Checks and phases
+
+| Field | Read from |
+| --- | --- |
+| `checks` | `vinaya.checks.ran`, `passed`, `skipped`, `failed` summed over the `vinaya.checks` spans that carry them |
+| `failedNames` | `vinaya.checks.failed_names` on check spans and the names on `vinaya.checks.not_passed` events, distinct |
+| `notPassed` | each `vinaya.checks.not_passed` event: name, version, result and round |
+| `checkTimeMs` | the `vinaya.checks` spans' lengths, per `vinaya.checks.where` |
+| `phaseTimeMs` | the `vinaya.phase` spans' lengths, per `vinaya.phase.name` |
