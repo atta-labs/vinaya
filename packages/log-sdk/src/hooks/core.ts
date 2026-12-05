@@ -17,10 +17,20 @@ import { ATTRIBUTE_NAMES as A, SPAN_NAMES as S, spanName } from '../contract/cat
 import { type SpanParent, spanIdFor, traceIdFor } from '../contract/ids.js'
 import { copyFolder } from '../local-copy/file-exporters.js'
 import type { UsageRecorded } from '../writer/agent.js'
-import type { Attrs } from '../writer/attributes.js'
+import type { Attrs, Work } from '../writer/attributes.js'
 import { connectHookWriter, type LogHandle } from '../writer/connect.js'
 import { resolveSettings } from '../writer/settings.js'
 import { acquireHookLock } from './lock.js'
+import {
+  bindAgent,
+  blocks,
+  type Dispatch,
+  readReview,
+  reviewState,
+  SEATS,
+  type SuperpowersState,
+  superpowersState
+} from './superpowers.js'
 import type { TranscriptProgress, TranscriptResult } from './transcript.js'
 
 const stepKind = z.enum([
@@ -83,7 +93,10 @@ const agentState = z
     startTime: count,
     steps: z.record(stepState),
     progress: progressState.optional(),
-    usage: usageState.optional()
+    usage: usageState.optional(),
+    task: count.optional(),
+    round: count.optional(),
+    review: reviewState.optional()
   })
   .strict()
 
@@ -92,6 +105,7 @@ const sessionState = z
     run: count.nullable().optional(),
     rootWritten: z.boolean().optional(),
     mainTranscriptOffset: count.optional(),
+    superpowers: superpowersState.optional(),
     agents: z.record(agentState)
   })
   .strict()
@@ -227,6 +241,24 @@ export async function withHookSession(
     const beforeAgent = JSON.stringify(current)
     if (shard !== undefined && current !== undefined) state.agents[index] = current
     let failed = false
+    const taskHandles: LogHandle[] = []
+    // A plan task is a run of its own, so its records go through a handle of its own.
+    const openLog = (taskRunId: string, work: Work): LogHandle => {
+      const opened = connectHookWriter(
+        {
+          ...location,
+          runId: taskRunId,
+          processName: host.name,
+          work,
+          onError: () => {
+            failed = true
+          }
+        },
+        resolved
+      )
+      taskHandles.push(opened)
+      return opened
+    }
     const handle = connectHookWriter(
       {
         ...location,
@@ -247,9 +279,15 @@ export async function withHookSession(
           result !== undefined && sameProgress ? result.usage : { unknownReason: 'transcript_checkpoint_changed' }
         if (!options.end || beforeRead === undefined || sameAgent)
           record(
-            new HookSession(handle, state, host, () => {
-              if (failed) throw new Error('hook record could not be written')
-            }),
+            new HookSession(
+              handle,
+              state,
+              host,
+              () => {
+                if (failed) throw new Error('hook record could not be written')
+              },
+              openLog
+            ),
             usage
           )
         if (shard === undefined && options.end && sameProgress && result?.offset !== undefined) {
@@ -258,6 +296,7 @@ export async function withHookSession(
       }
     } finally {
       await handle.shutdown()
+      for (const opened of taskHandles) await opened.shutdown()
       if (shard !== undefined) {
         const afterAgent = JSON.stringify(state.agents[index])
         delete state.agents[index]
@@ -295,21 +334,174 @@ class HookSession {
     private readonly log: LogHandle,
     private readonly state: State,
     private readonly host: HookHost,
-    private readonly checkWrite: () => void
+    private readonly checkWrite: () => void,
+    private readonly openLog: (runId: string, work: Work) => LogHandle
   ) {}
 
-  private ref(key: string): SpanParent {
-    return { traceId: this.log.traceId, spanId: spanIdFor(this.log.runId, key) }
+  private readonly taskLogs = new Map<number, LogHandle>()
+
+  private ref(key: string, log: LogHandle = this.log): SpanParent {
+    return { traceId: log.traceId, spanId: spanIdFor(log.runId, key) }
   }
 
-  private end(name: string, key: string, parent: SpanParent | undefined, startTime: number, attributes: Attrs): void {
-    this.log.writeSpan(name, this.ref(key), parent, startTime, Math.max(startTime, Date.now()), attributes)
+  private end(
+    name: string,
+    key: string,
+    parent: SpanParent | undefined,
+    startTime: number,
+    attributes: Attrs,
+    log: LogHandle = this.log
+  ): void {
+    log.writeSpan(name, this.ref(key, log), parent, startTime, Math.max(startTime, Date.now()), attributes)
+    this.checkWrite()
+  }
+
+  private superpowers(): SuperpowersState {
+    this.state.superpowers ??= { pending: [], seats: {}, tasks: {} }
+    return this.state.superpowers
+  }
+
+  /** The handle of a plan task's run, whose trace its agents and their steps share. */
+  private taskLog(task: number): LogHandle | undefined {
+    const known = this.taskLogs.get(task)
+    if (known !== undefined) return known
+    const open = this.state.superpowers?.tasks[task]
+    if (open === undefined) return undefined
+    const log = this.openLog(`${this.log.runId}-task-${task}`, { ref: `Task ${task}`, title: open.name })
+    this.taskLogs.set(task, log)
+    return log
+  }
+
+  private logOf(agent: Agent): LogHandle {
+    return (agent.task === undefined ? undefined : this.taskLog(agent.task)) ?? this.log
+  }
+
+  private parentOf(agent: Agent, log: LogHandle): SpanParent {
+    return agent.task !== undefined && agent.round !== undefined && log !== this.log
+      ? this.ref(`round:${agent.round}`, log)
+      : this.ref('run', log)
+  }
+
+  /** A dispatch from the main thread waits for its agent; a plan task's first implementer dispatch opens the task's run. */
+  dispatched(callId: string, dispatch: Dispatch | undefined): void {
+    const state = this.superpowers()
+    let task = dispatch?.task
+    let role = dispatch?.role
+    if (dispatch?.role === SEATS.implementer && task !== undefined && dispatch.name !== undefined) {
+      if (state.tasks[task] === undefined) this.openTask(task, dispatch.name)
+    } else if (role !== undefined) {
+      if (task === undefined) {
+        const open = Object.entries(state.tasks).filter(([, entry]) => entry.ended !== true)
+        // A review that names no task belongs to the one task open; with more, nothing is guessed.
+        if (open.length === 1 && open[0] !== undefined) task = Number(open[0][0])
+      }
+      if (task === undefined || state.tasks[task] === undefined || state.tasks[task]?.ended === true) {
+        role = undefined
+        task = undefined
+      }
+    }
+    state.pending = state.pending.filter((entry) => entry.callId !== callId)
+    state.pending.push({
+      callId,
+      ...(role === undefined ? {} : { role }),
+      ...(task === undefined ? {} : { task })
+    })
+    if (state.pending.length > 16) state.pending.shift()
+  }
+
+  /** The dispatch's call is over; whatever agent it started has been seated or never will be. */
+  dispatchEnded(callId: string): void {
+    const state = this.state.superpowers
+    if (state !== undefined) state.pending = state.pending.filter((entry) => entry.callId !== callId)
+  }
+
+  private openTask(task: number, name: string): void {
+    const state = this.superpowers()
+    const startTime = Date.now()
+    state.tasks[task] = { name, startTime, round: 1, roundStart: startTime }
+    const log = this.taskLog(task)
+    if (log === undefined) return
+    log.run.started({ process: this.host.name, work: { ref: `Task ${task}`, title: name }, startTime })
+    this.checkWrite()
+    log.round.started({ number: 1, key: 'round:1', startTime })
+    this.checkWrite()
+  }
+
+  /** Keeps what a reviewer's hand-back message came to, for the verdict its stop will carry. */
+  noteReply(id: string | undefined, reply: string | undefined): void {
+    const agent = this.state.agents[agentIndex(id)]
+    if (agent === undefined || agent.task === undefined || agent.seat === SEATS.implementer) return
+    const role = agent.seat === SEATS.rereviewer ? SEATS.rereviewer : SEATS.reviewer
+    const reading = readReview(reply, role)
+    if (reading.verdict !== 'unknown') agent.review = reading
+  }
+
+  /** A task review's verdict ends its round; an approval ends the round green and the task's run ready. */
+  concludeReview(id: string | undefined, reply: string | undefined): void {
+    const agent = this.state.agents[agentIndex(id)]
+    if (agent === undefined || agent.task === undefined) return
+    if (agent.seat !== SEATS.reviewer && agent.seat !== SEATS.rereviewer) return
+    const task = this.state.superpowers?.tasks[agent.task]
+    const log = this.taskLog(agent.task)
+    if (task === undefined || log === undefined || task.ended === true) return
+    const fromReply = readReview(reply, agent.seat)
+    const reading = fromReply.verdict === 'unknown' && agent.review !== undefined ? agent.review : fromReply
+    log.review.verdicts({
+      seats: [{ seat: agent.seat, verdict: reading.verdict }],
+      blockingCount: reading.severities.filter(blocks).length,
+      findings: reading.severities.map((severity, index) => ({
+        id: String(index + 1),
+        severity,
+        place: '',
+        blocking: blocks(severity),
+        seat: agent.seat
+      }))
+    })
+    this.checkWrite()
+    if (reading.verdict === 'unknown') return
+    const now = Math.max(task.roundStart, Date.now())
+    const root = this.ref('run', log)
+    const approved = reading.verdict === 'approve'
+    this.end(
+      spanName(S.round, task.round),
+      `round:${task.round}`,
+      root,
+      task.roundStart,
+      { [A.roundNumber]: task.round, [A.roundOutcome]: approved ? 'green' : 'changes_requested' },
+      log
+    )
+    if (approved) {
+      this.end(
+        spanName(S.run, this.host.name),
+        'run',
+        undefined,
+        task.startTime,
+        {
+          [A.operationName]: 'invoke_workflow',
+          [A.runId]: log.runId,
+          [A.processName]: this.host.name,
+          [A.runRounds]: task.round,
+          [A.runOutcome]: 'ready'
+        },
+        log
+      )
+      task.ended = true
+      return
+    }
+    task.round += 1
+    task.roundStart = now
+    log.round.started({ number: task.round, key: `round:${task.round}`, startTime: now })
     this.checkWrite()
   }
 
   startAgent(id: string | undefined, seat: string, model?: string): void {
     const index = agentIndex(id)
     if (this.state.agents[index] !== undefined) return
+    const bound =
+      id === undefined || this.state.superpowers === undefined ? undefined : bindAgent(this.state.superpowers, id)
+    const task = bound === undefined ? undefined : this.state.superpowers?.tasks[bound.task]
+    if (bound !== undefined && task !== undefined && task.ended !== true) seat = bound.role
+    const routed = bound !== undefined && task !== undefined && task.ended !== true
     const startTime = Date.now()
     if (this.state.run === null) {
       this.state.run = startTime
@@ -319,15 +511,24 @@ class HookSession {
       this.checkWrite()
       this.state.run = startTime
     }
-    const agent = { id, seat, model, startTime, steps: {} }
-    this.log.agent.sent({
+    const agent: Agent = {
+      id,
+      seat,
+      model,
+      startTime,
+      steps: {},
+      ...(routed && bound !== undefined && task !== undefined ? { task: bound.task, round: task.round } : {})
+    }
+    const log = this.logOf(agent)
+    log.agent.sent({
       seat,
       ...(id === undefined ? {} : { id }),
       ...(model === undefined ? {} : { model }),
+      ...(agent.round === undefined ? {} : { round: agent.round }),
       provider: this.host.provider,
       codingAgent: this.host.name,
       key: agentKey(agent),
-      parent: this.ref('run'),
+      parent: this.parentOf(agent, log),
       startTime
     })
     this.checkWrite()
@@ -342,7 +543,8 @@ class HookSession {
     if (pending.length >= 256 && pending[0] !== undefined) delete agent.steps[pending[0]]
     const startTime = Date.now()
     const { tool, callId, kind, target, linesAdded, linesRemoved } = details
-    this.log.agent.stepStarted({
+    const log = this.logOf(agent)
+    log.agent.stepStarted({
       tool,
       callId,
       kind,
@@ -351,7 +553,7 @@ class HookSession {
       ...(linesAdded === undefined ? {} : { linesAdded }),
       ...(linesRemoved === undefined ? {} : { linesRemoved }),
       key: stepKey(agent, callId),
-      parent: this.ref(agentKey(agent))
+      parent: this.ref(agentKey(agent), log)
     })
     this.checkWrite()
     agent.steps[index] = { ...details, startTime }
@@ -370,17 +572,25 @@ class HookSession {
     const step = agent?.steps[index]
     if (agent === undefined || (step !== undefined && step.tool !== tool)) return
     const startTime = step?.startTime ?? Math.max(agent.startTime, Date.now() - (duration ?? 0))
-    this.end(spanName(S.step, tool), stepKey(agent, callId), this.ref(agentKey(agent)), startTime, {
-      [A.operationName]: 'execute_tool',
-      [A.toolName]: tool,
-      [A.toolCallId]: callId,
-      [A.stepKind]: details.kind,
-      [A.stepTarget]: details.target,
-      [A.stepLinesAdded]: details.linesAdded,
-      [A.stepLinesRemoved]: details.linesRemoved,
-      [A.errorType]: errorType,
-      [A.stepExitCode]: exitCode
-    })
+    const log = this.logOf(agent)
+    this.end(
+      spanName(S.step, tool),
+      stepKey(agent, callId),
+      this.ref(agentKey(agent), log),
+      startTime,
+      {
+        [A.operationName]: 'execute_tool',
+        [A.toolName]: tool,
+        [A.toolCallId]: callId,
+        [A.stepKind]: details.kind,
+        [A.stepTarget]: details.target,
+        [A.stepLinesAdded]: details.linesAdded,
+        [A.stepLinesRemoved]: details.linesRemoved,
+        [A.errorType]: errorType,
+        [A.stepExitCode]: exitCode
+      },
+      log
+    )
     delete agent.steps[index]
   }
 
@@ -398,19 +608,27 @@ class HookSession {
     const index = agentIndex(id)
     const agent = this.state.agents[index]
     if (agent === undefined) return
-    this.end(spanName(S.agent, agent.seat), agentKey(agent), this.ref('run'), agent.startTime, {
-      [A.operationName]: 'invoke_agent',
-      [A.agentId]: agent.id,
-      [A.agentName]: agent.seat,
-      [A.providerName]: this.host.provider,
-      [A.codingAgent]: this.host.name,
-      [A.requestModel]: agent.model,
-      [A.usageInputTokens]: tokens.inputTokens,
-      [A.usageOutputTokens]: tokens.outputTokens,
-      [A.usageCacheReadInputTokens]: tokens.cacheReadInputTokens,
-      [A.usageUnknownReason]: tokens.unknownReason,
-      [A.usageCostUnknownReason]: tokens.costUnknownReason
-    })
+    const log = this.logOf(agent)
+    this.end(
+      spanName(S.agent, agent.seat),
+      agentKey(agent),
+      this.parentOf(agent, log),
+      agent.startTime,
+      {
+        [A.operationName]: 'invoke_agent',
+        [A.agentId]: agent.id,
+        [A.agentName]: agent.seat,
+        [A.providerName]: this.host.provider,
+        [A.codingAgent]: this.host.name,
+        [A.requestModel]: agent.model,
+        [A.usageInputTokens]: tokens.inputTokens,
+        [A.usageOutputTokens]: tokens.outputTokens,
+        [A.usageCacheReadInputTokens]: tokens.cacheReadInputTokens,
+        [A.usageUnknownReason]: tokens.unknownReason,
+        [A.usageCostUnknownReason]: tokens.costUnknownReason
+      },
+      log
+    )
     delete this.state.agents[index]
   }
 
