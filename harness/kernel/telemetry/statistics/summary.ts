@@ -1,0 +1,625 @@
+/**
+ * One run's OpenTelemetry records become one run summary
+ * (`harness/kernel/telemetry/statistics.md`). A pure function: no I/O and no
+ * clock. Every figure the records do not hold reads unknown with a short
+ * reason, never zero. Event, span and attribute names come from the Log SDK's
+ * catalogue, so a rename fails the typecheck rather than reading unknown.
+ */
+
+import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, type OtelRecord, SPAN_NAMES as S } from '@attalabs/vinaya-log-sdk'
+
+/** A figure the records hold, or unknown with the reason they do not. */
+export type Figure<T> = { readonly known: true; readonly value: T } | { readonly known: false; readonly reason: string }
+
+export const known = <T>(value: T): Figure<T> => ({ known: true, value })
+export const unknown = <T = never>(reason: string): Figure<T> => ({ known: false, reason })
+
+/** A span's own interval, in milliseconds since the epoch. */
+export type Interval = { readonly startMs: number; readonly endMs: number }
+
+/** A time total over spans: each interval added together, and how many were counted. */
+export type TimeTotal = { readonly summedMs: number; readonly intervals: number; readonly unfinished: number }
+
+export type SeatSummary = {
+  readonly seat: string
+  /** The models the run start named for the seat and each agent span requested, distinct. */
+  readonly models: readonly string[]
+  /** The seat's agent spans' lengths added together. */
+  readonly agentTimeMs: Figure<number>
+  /** Each ended agent span's start and end, so the clock time while any seat worked can be counted. */
+  readonly intervals: readonly Interval[]
+  /** Agent spans started with no ended span. */
+  readonly unfinishedSpans: number
+  readonly inputTokens: Figure<number>
+  readonly outputTokens: Figure<number>
+  readonly cacheReadTokens: Figure<number>
+  readonly cost: Figure<number>
+  /** The cost kinds recorded (`exact`, `estimated`), distinct. */
+  readonly costKinds: readonly string[]
+  /** Agent spans whose usage was unknown, and agent spans whose cost was unknown. */
+  readonly unknownUsageSpans: number
+  readonly unknownCostSpans: number
+  /** Each distinct reason a usage or a cost was unknown. */
+  readonly unknownReasons: readonly string[]
+}
+
+export type Counts = Readonly<Record<string, number>>
+
+export type RoundSummary = {
+  readonly number: number
+  readonly outcome: Figure<string>
+  readonly filesChanged: Figure<number>
+  readonly linesAdded: Figure<number>
+  readonly linesRemoved: Figure<number>
+  readonly timeMs: Figure<number>
+  /** Each seat's review verdict. */
+  readonly verdicts: Figure<Readonly<Record<string, string>>>
+  readonly findings: Figure<{
+    readonly total: number
+    readonly bySeverity: Counts
+    readonly blocking: number
+    readonly notBlocking: number
+    /** Findings per seat that raised them, with how many of those block; a finding with no seat is under `unrecorded`. */
+    readonly bySeat: Readonly<Record<string, { readonly total: number; readonly blocking: number }>>
+  }>
+  /** The confidence last stated in the round, 0 to 100. */
+  readonly confidence: Figure<number>
+  /** Whether the extra turn was spent. */
+  readonly extraTurnSpent: Figure<boolean>
+  readonly comparison: Figure<{
+    readonly open: readonly string[]
+    readonly resolved: readonly string[]
+    readonly new: readonly string[]
+    readonly recurring: readonly string[]
+  }>
+}
+
+export type NotPassed = {
+  readonly name: string
+  readonly version: string | null
+  readonly result: string
+  readonly round: number | null
+}
+
+export type RunSummary = {
+  readonly runId: Figure<string>
+  readonly traceId: string
+  readonly workRef: Figure<string>
+  readonly startedAt: Figure<string>
+  /** Unknown while the run span has not ended. */
+  readonly endedAt: Figure<string>
+  /** False while the run span has not ended; the ended figures are then unknown. */
+  readonly finished: boolean
+  readonly outcome: Figure<string>
+  readonly stopRule: Figure<string>
+  readonly rounds: Figure<number>
+  readonly totalMs: Figure<number>
+  readonly timeToGreenMs: Figure<number>
+  /** Pauses the run started. */
+  readonly pauses: number
+  /** Time waited on a person, from the pause spans. */
+  readonly waitedMs: Figure<number>
+  readonly seats: readonly SeatSummary[]
+  /** The clock time while any seat's agent span was open, overlap counted once. */
+  readonly agentClockMs: Figure<number>
+  readonly roundSummaries: readonly RoundSummary[]
+  readonly checks: Figure<{
+    readonly ran: Figure<number>
+    readonly passed: Figure<number>
+    readonly skipped: Figure<number>
+    readonly failed: Figure<number>
+  }>
+  readonly failedNames: Figure<readonly string[]>
+  readonly notPassed: readonly NotPassed[]
+  readonly checkTimeMs: Figure<Readonly<Record<string, TimeTotal>>>
+  readonly phaseTimeMs: Figure<Readonly<Record<string, TimeTotal>>>
+  readonly processVersion: Figure<string>
+  readonly flowVersion: Figure<string>
+  readonly processDigest: Figure<string>
+  readonly pullRequestNumber: Figure<number>
+  readonly pullRequestState: Figure<'open' | 'merged' | 'closed'>
+  /** Revert and incident events recorded for the run; zero means none were recorded. */
+  readonly reverts: number
+  readonly incidents: number
+}
+
+type Attrs = OtelRecord['attributes']
+
+function num(attrs: Attrs, key: string): number | null {
+  const value = attrs[key]
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function str(attrs: Attrs, key: string): string | null {
+  const value = attrs[key]
+  return typeof value === 'string' && value !== '' ? value : null
+}
+
+function bool(attrs: Attrs, key: string): boolean | null {
+  const value = attrs[key]
+  return typeof value === 'boolean' ? value : null
+}
+
+function list(attrs: Attrs, key: string): unknown[] | null {
+  const value = attrs[key]
+  return Array.isArray(value) ? value : null
+}
+
+function strings(attrs: Attrs, key: string): string[] | null {
+  const value = list(attrs, key)
+  return value === null ? null : value.filter((v): v is string => typeof v === 'string')
+}
+
+function figureOf<T>(value: T | null, reason: string): Figure<T> {
+  return value === null ? unknown(reason) : known(value)
+}
+
+const hasName = (record: OtelRecord, base: string): boolean =>
+  record.name === base || record.name.startsWith(`${base} `)
+
+const isSpan = (record: OtelRecord, base: string): boolean => record.kind === 'span' && hasName(record, base)
+const isEvent = (record: OtelRecord, name: string): boolean => record.kind !== 'span' && record.name === name
+
+function ns(value: string | null): bigint | null {
+  if (value === null || !/^\d+$/.test(value)) return null
+  const parsed = BigInt(value)
+  return parsed === 0n ? null : parsed
+}
+
+function ms(value: bigint): number {
+  return Number(value / 1_000_000n)
+}
+
+/** A span's interval, when it ended and its times read in order. */
+function intervalOf(record: OtelRecord): Interval | null {
+  if (record.kind !== 'span') return null
+  const start = ns(record.startTime)
+  const end = ns(record.time)
+  if (start === null || end === null || end < start) return null
+  return { startMs: ms(start), endMs: ms(end) }
+}
+
+const isoOf = (value: bigint): string => new Date(ms(value)).toISOString()
+
+function byTime(a: OtelRecord, b: OtelRecord): number {
+  const left = ns(a.time) ?? 0n
+  const right = ns(b.time) ?? 0n
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+function clockOf(intervals: readonly Interval[]): number {
+  const sorted = [...intervals].sort((a, b) => a.startMs - b.startMs)
+  let total = 0
+  let reach = Number.NEGATIVE_INFINITY
+  for (const { startMs, endMs } of sorted) {
+    if (endMs <= reach) continue
+    total += endMs - Math.max(startMs, reach)
+    reach = endMs
+  }
+  return total
+}
+
+function distinct(values: readonly string[]): string[] {
+  return [...new Set(values)].sort()
+}
+
+function totals(spans: readonly OtelRecord[], keyOf: (record: OtelRecord) => string): Record<string, TimeTotal> {
+  const out: Record<string, { summedMs: number; intervals: number; unfinished: number }> = Object.create(null)
+  for (const span of spans) {
+    const key = keyOf(span)
+    const entry = out[key] ?? { summedMs: 0, intervals: 0, unfinished: 0 }
+    out[key] = entry
+    const interval = intervalOf(span)
+    if (interval === null) entry.unfinished += 1
+    else {
+      entry.summedMs += interval.endMs - interval.startMs
+      entry.intervals += 1
+    }
+  }
+  return out
+}
+
+function totalOf(records: readonly OtelRecord[], key: string, what: string): Figure<number> {
+  const total = summedCount(records, key)
+  return total === null ? unknown(`no checks span recorded ${what}`) : known(total)
+}
+
+function summedCount(records: readonly OtelRecord[], key: string): number | null {
+  let total: number | null = null
+  for (const record of records) {
+    const value = num(record.attributes, key)
+    if (value !== null) total = (total ?? 0) + value
+  }
+  return total
+}
+
+/** The seat an agent span sits in: its agent name, else its seat stamp, else the tail of its name. */
+function seatOfAgent(record: OtelRecord): string {
+  const named = str(record.attributes, A.agentName) ?? str(record.attributes, A.seat)
+  if (named !== null) return named
+  const rest = record.name.slice(S.agent.length).trim()
+  return rest === '' ? 'unrecorded' : rest
+}
+
+function seatModels(attrs: Attrs): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const entry of strings(attrs, A.runSeatModels) ?? []) {
+    const at = entry.indexOf('=')
+    if (at > 0) out.set(entry.slice(0, at), entry.slice(at + 1))
+  }
+  return out
+}
+
+function summarizeSeats(
+  records: readonly OtelRecord[],
+  runAttrs: Attrs
+): { seats: SeatSummary[]; intervals: Interval[] } {
+  const spans = records.filter((r) => isSpan(r, S.agent))
+  const startedOnly = records.filter(
+    (r) => r.kind === 'started' && r.name === E.agentStarted && !spans.some((s) => s.spanId === r.spanId)
+  )
+  // A usage event for a span another writer started fills what the span itself lacks.
+  const usageEvents = records.filter((r) => isEvent(r, E.usageRecorded))
+  const named = new Map<string, string>(seatModels(runAttrs))
+  const seatNames = new Set<string>([...(strings(runAttrs, A.runSeats) ?? []), ...named.keys()])
+  for (const r of [...spans, ...startedOnly]) seatNames.add(seatOfAgent(r))
+
+  const seats: SeatSummary[] = []
+  const all: Interval[] = []
+  for (const seat of [...seatNames].sort()) {
+    const mine = spans.filter((r) => seatOfAgent(r) === seat)
+    const open = startedOnly.filter((r) => seatOfAgent(r) === seat).length
+    const models = new Set<string>()
+    const fromStart = named.get(seat)
+    if (fromStart !== undefined) models.add(fromStart)
+    const intervals: Interval[] = []
+    let timed = 0
+    let sum = 0
+    let unfinished = open
+    const tokens = { input: [] as number[], output: [] as number[], cache: [] as number[], cost: [] as number[] }
+    const kinds: string[] = []
+    const reasons: string[] = []
+    let unknownUsage = 0
+    let unknownCost = 0
+    for (const span of [...mine, ...startedOnly.filter((r) => seatOfAgent(r) === seat)]) {
+      const requested = str(span.attributes, A.requestModel)
+      if (requested !== null) models.add(requested)
+    }
+    for (const span of mine) {
+      const interval = intervalOf(span)
+      if (interval === null) unfinished += 1
+      else {
+        intervals.push(interval)
+        sum += interval.endMs - interval.startMs
+        timed += 1
+      }
+      const extra = usageEvents.filter((e) => e.traceId === span.traceId && e.spanId === span.spanId).sort(byTime)
+      const read = (key: string): { attrs: Attrs; value: number | null } => {
+        const own = num(span.attributes, key)
+        if (own !== null) return { attrs: span.attributes, value: own }
+        for (const e of extra) {
+          const value = num(e.attributes, key)
+          if (value !== null) return { attrs: e.attributes, value }
+        }
+        return { attrs: span.attributes, value: null }
+      }
+      const text = (key: string): string | null =>
+        str(span.attributes, key) ?? extra.map((e) => str(e.attributes, key)).find((v) => v != null) ?? null
+      const input = read(A.usageInputTokens).value
+      const output = read(A.usageOutputTokens).value
+      const cache = read(A.usageCacheReadInputTokens).value
+      const cost = read(A.usageCost).value
+      const usageReason = text(A.usageUnknownReason)
+      if (input === null && output === null && cache === null) {
+        unknownUsage += 1
+        reasons.push(usageReason ?? 'no usage recorded')
+      } else {
+        if (input !== null) tokens.input.push(input)
+        if (output !== null) tokens.output.push(output)
+        if (cache !== null) tokens.cache.push(cache)
+      }
+      if (cost === null) {
+        unknownCost += 1
+        reasons.push(text(A.usageCostUnknownReason) ?? usageReason ?? 'no cost recorded')
+      } else {
+        tokens.cost.push(cost)
+        const kind = text(A.usageCostKind)
+        if (kind !== null) kinds.push(kind)
+      }
+    }
+    const reasonNone = (what: string): string =>
+      mine.length === 0 ? 'no agent span for the seat' : `no ${what} recorded`
+    const total = (values: number[], what: string): Figure<number> =>
+      values.length === 0 ? unknown(reasonNone(what)) : known(values.reduce((a, b) => a + b, 0))
+    all.push(...intervals)
+    seats.push({
+      seat,
+      models: distinct([...models]),
+      agentTimeMs:
+        timed === 0
+          ? unknown(mine.length === 0 && open === 0 ? 'no agent span for the seat' : 'no agent span ended')
+          : known(sum),
+      intervals,
+      unfinishedSpans: unfinished,
+      inputTokens: total(tokens.input, 'input tokens'),
+      outputTokens: total(tokens.output, 'output tokens'),
+      cacheReadTokens: total(tokens.cache, 'cache-read tokens'),
+      cost: total(tokens.cost, 'cost'),
+      costKinds: distinct(kinds),
+      unknownUsageSpans: unknownUsage,
+      unknownCostSpans: unknownCost,
+      unknownReasons: distinct(reasons)
+    })
+  }
+  return { seats, intervals: all }
+}
+
+function summarizeRounds(records: readonly OtelRecord[]): RoundSummary[] {
+  const spans = records.filter((r) => isSpan(r, S.round))
+  const started = records.filter((r) => r.kind === 'started' && r.name === E.roundStarted)
+  const roundSpanIds = new Map<string, number>()
+  const numbers = new Set<number>()
+  for (const r of [...spans, ...started]) {
+    const n = num(r.attributes, A.roundNumber)
+    if (n === null) continue
+    numbers.add(n)
+    roundSpanIds.set(`${r.traceId}:${r.spanId}`, n)
+  }
+  const agentSpanRounds = new Map<string, number>()
+  for (const r of records) {
+    if (!(isSpan(r, S.agent) || (r.kind === 'started' && r.name === E.agentStarted))) continue
+    const n = num(r.attributes, A.roundNumber)
+    if (n !== null) agentSpanRounds.set(`${r.traceId}:${r.spanId}`, n)
+  }
+  const roundOf = (r: OtelRecord): number | null =>
+    roundSpanIds.get(`${r.traceId}:${r.spanId}`) ??
+    agentSpanRounds.get(`${r.traceId}:${r.spanId}`) ??
+    num(r.attributes, A.roundNumber) ??
+    num(r.attributes, A.round)
+  const inRound = (name: string, n: number): OtelRecord[] =>
+    records.filter((r) => isEvent(r, name) && roundOf(r) === n).sort(byTime)
+
+  return [...numbers]
+    .sort((a, b) => a - b)
+    .map((n): RoundSummary => {
+      const span = spans.find((r) => num(r.attributes, A.roundNumber) === n)
+      const attrs = span?.attributes ?? {}
+      const finished = span !== undefined && intervalOf(span) !== null
+      const ended = (key: string, what: string): Figure<number> =>
+        figureOf(num(attrs, key), span === undefined ? 'round span not ended' : `no ${what} recorded`)
+      const interval = span === undefined ? null : intervalOf(span)
+
+      const verdictEvent = inRound(E.reviewVerdicts, n).at(-1)
+      let verdicts: RoundSummary['verdicts'] = unknown('no review verdicts recorded for the round')
+      let findings: RoundSummary['findings'] = unknown('no review verdicts recorded for the round')
+      if (verdictEvent !== undefined) {
+        const seats = strings(verdictEvent.attributes, A.seats) ?? []
+        const given = strings(verdictEvent.attributes, A.verdicts) ?? []
+        const map: Record<string, string> = Object.create(null)
+        seats.forEach((seat, i) => {
+          const verdict = given[i]
+          if (verdict !== undefined) map[seat] = verdict
+        })
+        verdicts = known(map)
+        const severities = strings(verdictEvent.attributes, A.findingSeverities)
+        const blocking = list(verdictEvent.attributes, A.findingBlocking)
+        const findingSeats = strings(verdictEvent.attributes, A.findingSeats)
+        if (severities === null) findings = unknown('no finding severities recorded for the round')
+        else {
+          const bySeverity: Record<string, number> = Object.create(null)
+          const bySeat: Record<string, { total: number; blocking: number }> = Object.create(null)
+          let blockingCount = 0
+          severities.forEach((severity, i) => {
+            bySeverity[severity] = (bySeverity[severity] ?? 0) + 1
+            const blocks = blocking?.[i] === true
+            if (blocks) blockingCount += 1
+            const seat = findingSeats?.[i] ? (findingSeats[i] as string) : 'unrecorded'
+            const entry = bySeat[seat] ?? { total: 0, blocking: 0 }
+            bySeat[seat] = entry
+            entry.total += 1
+            if (blocks) entry.blocking += 1
+          })
+          findings = known({
+            total: severities.length,
+            bySeverity,
+            blocking: blockingCount,
+            notBlocking: severities.length - blockingCount,
+            bySeat
+          })
+        }
+      }
+
+      const confidences = inRound(E.confidenceStated, n)
+      const stated = confidences.map((e) => num(e.attributes, A.confidence)).filter((v): v is number => v !== null)
+      const flags = confidences
+        .map((e) => bool(e.attributes, A.confidenceAfterExtraTurn))
+        .filter((v): v is boolean => v !== null)
+      const compared = inRound(E.findingsCompared, n).at(-1)
+
+      return {
+        number: n,
+        outcome: figureOf(str(attrs, A.roundOutcome), finished ? 'no round outcome recorded' : 'round span not ended'),
+        filesChanged: ended(A.roundFilesChanged, 'files changed'),
+        linesAdded: ended(A.roundLinesAdded, 'lines added'),
+        linesRemoved: ended(A.roundLinesRemoved, 'lines removed'),
+        timeMs: interval === null ? unknown('round span not ended') : known(interval.endMs - interval.startMs),
+        verdicts,
+        findings,
+        confidence:
+          stated.length === 0
+            ? unknown('no confidence stated in the round')
+            : known(stated[stated.length - 1] as number),
+        extraTurnSpent:
+          flags.length === 0
+            ? unknown('no confidence statement says whether the extra turn was spent')
+            : known(flags.includes(true)),
+        comparison:
+          compared === undefined
+            ? unknown('no findings comparison recorded for the round')
+            : known({
+                open: strings(compared.attributes, A.findingsOpen) ?? [],
+                resolved: strings(compared.attributes, A.findingsResolved) ?? [],
+                new: strings(compared.attributes, A.findingsNew) ?? [],
+                recurring: strings(compared.attributes, A.findingsRecurring) ?? []
+              })
+      }
+    })
+}
+
+function pullRequestNumber(records: readonly OtelRecord[]): Figure<number> {
+  const opened = records.filter((r) => isEvent(r, E.changeOpened)).sort(byTime)
+  const id = opened
+    .map((r) => r.attributes[A.change])
+    .filter((v) => v !== undefined && v !== null)
+    .at(-1)
+  if (id === undefined) return unknown('no change opened event recorded')
+  const digits = typeof id === 'number' ? String(id) : typeof id === 'string' ? (/\d+/.exec(id)?.[0] ?? '') : ''
+  return digits === '' ? unknown('the opened change names no number') : known(Number(digits))
+}
+
+/**
+ * One run's records as one summary, or `null` when they hold no run start
+ * (neither the run's started event nor its run span). The records are one
+ * run's; a run is never keyed by its work reference.
+ */
+export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null {
+  const runSpan = records.find(
+    (r) => r.kind === 'span' && r.name !== '' && hasName(r, S.run) && r.parentSpanId === null
+  )
+  const runStart = records.find((r) => r.kind === 'started' && r.name === E.runStarted)
+  const anchor = runSpan ?? runStart
+  if (anchor === undefined) return null
+  const startAttrs = runStart?.attributes ?? {}
+  const spanAttrs = runSpan?.attributes ?? {}
+  const own = (key: string): string | null => str(spanAttrs, key) ?? str(startAttrs, key)
+  const ownAttrs: Attrs = { ...startAttrs, ...spanAttrs }
+
+  const startNs = ns(runSpan?.startTime ?? null) ?? ns(runStart?.time ?? null)
+  const endNs = runSpan === undefined ? null : ns(runSpan.time)
+  const finished = endNs !== null
+  const notEnded = 'run span not ended'
+  const ended = <T>(value: T | null, reason: string): Figure<T> =>
+    finished ? figureOf(value, reason) : unknown(notEnded)
+
+  const roundRecords = summarizeRounds(records)
+  const recordedRounds = num(ownAttrs, A.runRounds)
+  const total = num(spanAttrs, A.runTotalMs)
+  const stop = records
+    .filter((r) => isEvent(r, E.stopRuleMet))
+    .sort(byTime)
+    .at(-1)
+
+  const pauseIds = new Set<string>()
+  const pauseSpans = records.filter((r) => isSpan(r, S.pause))
+  for (const r of records) {
+    if ((r.kind === 'started' && r.name === E.pauseStarted) || isSpan(r, S.pause))
+      pauseIds.add(`${r.traceId}:${r.spanId}`)
+  }
+  const endedPauses = pauseSpans.filter((r) => intervalOf(r) !== null)
+  const openPauses = pauseIds.size - new Set(endedPauses.map((r) => `${r.traceId}:${r.spanId}`)).size
+  const waited = endedPauses.reduce((sum, r) => {
+    const i = intervalOf(r) as Interval
+    return sum + (i.endMs - i.startMs)
+  }, 0)
+
+  const { seats, intervals } = summarizeSeats(records, ownAttrs)
+
+  const checkSpans = records.filter((r) => isSpan(r, S.checks))
+  const counted = checkSpans.filter((r) => num(r.attributes, A.checksRan) !== null)
+  const notPassedEvents = records.filter((r) => isEvent(r, E.checkNotPassed)).sort(byTime)
+  const notPassed: NotPassed[] = notPassedEvents.flatMap((r) => {
+    const name = str(r.attributes, A.checkName)
+    if (name === null) return []
+    return [
+      {
+        name,
+        version: str(r.attributes, A.checkVersion),
+        result: str(r.attributes, A.result) ?? 'unrecorded',
+        round: num(r.attributes, A.round) ?? num(r.attributes, A.roundNumber)
+      }
+    ]
+  })
+  const phaseSpans = records.filter((r) => isSpan(r, S.phase))
+
+  const resourceOf = (key: string): string | null => {
+    for (const r of [anchor, ...records]) {
+      const value = str(r.resource, key) ?? str(r.attributes, key)
+      if (value !== null) return value
+    }
+    return null
+  }
+
+  const prEvents = records.filter((r) => isEvent(r, E.changeMerged) || isEvent(r, E.changeClosed)).sort(byTime)
+  const lastEnd = prEvents.at(-1)
+  const opened = records.some((r) => isEvent(r, E.changeOpened))
+
+  const startedAt = startNs === null ? unknown<string>('no start time recorded') : known(isoOf(startNs))
+
+  return {
+    runId: figureOf(own(A.runId), 'no run id recorded'),
+    traceId: anchor.traceId,
+    workRef: figureOf(own(A.workRef) ?? resourceOf(A.workRef), 'no work reference recorded'),
+    startedAt,
+    endedAt: endNs === null ? unknown(notEnded) : known(isoOf(endNs)),
+    finished,
+    outcome: ended(str(spanAttrs, A.runOutcome), 'no run outcome recorded'),
+    stopRule:
+      stop === undefined
+        ? unknown('no stop rule recorded')
+        : figureOf(str(stop.attributes, A.rule), 'the stop rule names no rule'),
+    rounds: ended(recordedRounds ?? (roundRecords.length > 0 ? roundRecords.length : null), 'no round count recorded'),
+    totalMs: !finished
+      ? unknown(notEnded)
+      : total !== null
+        ? known(total)
+        : startNs !== null && endNs !== null
+          ? known(ms(endNs) - ms(startNs))
+          : unknown('no total time recorded'),
+    timeToGreenMs: ended(num(spanAttrs, A.runTimeToGreenMs), 'no time to green recorded'),
+    pauses: pauseIds.size,
+    waitedMs:
+      pauseIds.size === 0 ? known(0) : openPauses > 0 ? unknown(`${openPauses} pause(s) not ended`) : known(waited),
+    seats,
+    agentClockMs: intervals.length === 0 ? unknown('no agent span ended') : known(clockOf(intervals)),
+    roundSummaries: roundRecords,
+    checks:
+      counted.length === 0
+        ? unknown('no checks span recorded counts')
+        : known({
+            ran: totalOf(counted, A.checksRan, 'ran'),
+            passed: totalOf(counted, A.checksPassed, 'passed'),
+            skipped: totalOf(counted, A.checksSkipped, 'skipped'),
+            failed: totalOf(counted, A.checksFailed, 'failed')
+          }),
+    failedNames:
+      counted.length === 0 && notPassed.length === 0
+        ? unknown('no checks span or not-passed event recorded')
+        : known(
+            distinct([
+              ...checkSpans.flatMap((r) => strings(r.attributes, A.failedNames) ?? []),
+              ...notPassed.map((n) => n.name)
+            ])
+          ),
+    notPassed,
+    checkTimeMs:
+      checkSpans.length === 0
+        ? unknown('no check span recorded')
+        : known(totals(checkSpans, (r) => str(r.attributes, A.checkWhere) ?? 'unrecorded')),
+    phaseTimeMs:
+      phaseSpans.length === 0
+        ? unknown('no phase span recorded')
+        : known(totals(phaseSpans, (r) => str(r.attributes, A.phaseName) ?? 'unrecorded')),
+    processVersion: figureOf(own(A.processVersion) ?? resourceOf(A.processVersion), 'no process version recorded'),
+    flowVersion: figureOf(resourceOf(A.flowVersion), 'no flow version recorded'),
+    processDigest: figureOf(resourceOf(A.processDigest), 'no process digest recorded'),
+    pullRequestNumber: pullRequestNumber(records),
+    pullRequestState:
+      lastEnd !== undefined
+        ? known(lastEnd.name === E.changeMerged ? 'merged' : 'closed')
+        : opened
+          ? known('open')
+          : unknown('no change opened, merged or closed event recorded'),
+    reverts: records.filter((r) => isEvent(r, E.changeReverted)).length,
+    incidents: records.filter((r) => isEvent(r, E.changeIncident)).length
+  }
+}

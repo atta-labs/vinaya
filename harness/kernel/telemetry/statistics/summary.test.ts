@@ -1,0 +1,498 @@
+import { describe, expect, test } from 'bun:test'
+import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, type OtelRecord, SPAN_NAMES as S } from '@attalabs/vinaya-log-sdk'
+import { summarizeRun } from './summary'
+
+const TRACE = 'a'.repeat(32)
+const SEC = 1_000_000_000n
+const at = (seconds: number): string => (BigInt(seconds) * SEC).toString()
+
+let counter = 0
+const id = (): string => (++counter).toString(16).padStart(16, '0')
+
+type Attrs = OtelRecord['attributes']
+
+function span(
+  name: string,
+  start: number,
+  end: number,
+  attributes: Attrs = {},
+  parent: string | null = null,
+  spanId = id()
+): OtelRecord {
+  return {
+    kind: 'span',
+    traceId: TRACE,
+    spanId,
+    parentSpanId: parent,
+    name,
+    startTime: end === 0 ? at(0) : at(start),
+    time: end === 0 ? '0' : at(end),
+    attributes,
+    resource: { [A.flowVersion]: 'flow-3', [A.processDigest]: 'sha256:abc' },
+    seq: null,
+    writerId: null,
+    eventId: null,
+    provenance: 'governed',
+    source: 'test'
+  }
+}
+
+function event(
+  name: string,
+  time: number,
+  attributes: Attrs = {},
+  kind: 'event' | 'started' = 'event',
+  spanId = id()
+): OtelRecord {
+  return { ...span(name, 0, time, attributes, null, spanId), kind, startTime: null, time: at(time) }
+}
+
+const RUN = 'run0000000000001'
+
+function baseRun(extra: Attrs = {}) {
+  return [
+    event(
+      E.runStarted,
+      100,
+      {
+        [A.runId]: 'run-1',
+        [A.workRef]: 'task-9',
+        [A.processVersion]: 'p-2',
+        [A.runSeats]: ['seat-a', 'seat-b'],
+        [A.runSeatModels]: ['seat-a=model-x']
+      },
+      'started',
+      RUN
+    ),
+    span(
+      `${S.run} flow`,
+      100,
+      400,
+      {
+        [A.runId]: 'run-1',
+        [A.workRef]: 'task-9',
+        [A.runRounds]: 2,
+        [A.runTotalMs]: 300_000,
+        [A.runTimeToGreenMs]: 250_000,
+        [A.runOutcome]: 'ready',
+        ...extra
+      },
+      null,
+      RUN
+    )
+  ]
+}
+
+describe('summarizeRun: the run', () => {
+  test('a finished run states its identity, times, outcome, stop rule, rounds and waits', () => {
+    const pause = span(S.pause, 150, 180, {}, RUN)
+    const pauseStart = event(E.pauseStarted, 150, {}, 'started', pause.spanId)
+    const records = [...baseRun(), event(E.stopRuleMet, 390, { [A.rule]: 'approved' }), pause, pauseStart]
+    const summary = summarizeRun(records)
+    expect(summary).not.toBeNull()
+    expect(summary?.runId).toEqual({ known: true, value: 'run-1' })
+    expect(summary?.traceId).toBe(TRACE)
+    expect(summary?.workRef).toEqual({ known: true, value: 'task-9' })
+    expect(summary?.startedAt).toEqual({ known: true, value: new Date(100_000).toISOString() })
+    expect(summary?.endedAt).toEqual({ known: true, value: new Date(400_000).toISOString() })
+    expect(summary?.finished).toBe(true)
+    expect(summary?.outcome).toEqual({ known: true, value: 'ready' })
+    expect(summary?.stopRule).toEqual({ known: true, value: 'approved' })
+    expect(summary?.rounds).toEqual({ known: true, value: 2 })
+    expect(summary?.totalMs).toEqual({ known: true, value: 300_000 })
+    expect(summary?.timeToGreenMs).toEqual({ known: true, value: 250_000 })
+    expect(summary?.pauses).toBe(1)
+    expect(summary?.waitedMs).toEqual({ known: true, value: 30_000 })
+    expect(summary?.processVersion).toEqual({ known: true, value: 'p-2' })
+    expect(summary?.flowVersion).toEqual({ known: true, value: 'flow-3' })
+    expect(summary?.processDigest).toEqual({ known: true, value: 'sha256:abc' })
+  })
+
+  test('records with no run start give no summary', () => {
+    expect(summarizeRun([])).toBeNull()
+    expect(summarizeRun([event(E.stopRuleMet, 5, { [A.rule]: 'approved' }), span(`${S.round} 1`, 1, 2)])).toBeNull()
+  })
+
+  test('a run whose span has not ended is unfinished and its ended figures are unknown', () => {
+    const summary = summarizeRun([baseRun()[0] as OtelRecord])
+    expect(summary?.finished).toBe(false)
+    expect(summary?.endedAt.known).toBe(false)
+    for (const figure of [summary?.outcome, summary?.totalMs, summary?.timeToGreenMs, summary?.rounds]) {
+      expect(figure?.known).toBe(false)
+      expect(figure && !figure.known ? figure.reason : '').not.toBe('')
+    }
+    expect(summary?.stopRule).toEqual({ known: false, reason: 'no stop rule recorded' })
+  })
+
+  test('a run span with an unset end time is unfinished too', () => {
+    const [start, run] = baseRun() as [OtelRecord, OtelRecord]
+    const summary = summarizeRun([start, { ...run, time: '0' }])
+    expect(summary?.finished).toBe(false)
+  })
+
+  test('absent figures read unknown with a reason, never zero', () => {
+    const summary = summarizeRun([event(E.runStarted, 1, {}, 'started', RUN), span(S.run, 1, 5, {}, null, RUN)])
+    expect(summary?.runId.known).toBe(false)
+    expect(summary?.workRef.known).toBe(false)
+    expect(summary?.outcome).toEqual({ known: false, reason: 'no run outcome recorded' })
+    expect(summary?.timeToGreenMs).toEqual({ known: false, reason: 'no time to green recorded' })
+    expect(summary?.rounds).toEqual({ known: false, reason: 'no round count recorded' })
+    expect(summary?.checks.known).toBe(false)
+    expect(summary?.pullRequestNumber.known).toBe(false)
+    expect(summary?.pullRequestState.known).toBe(false)
+    expect(summary?.seats).toEqual([])
+    expect(summary?.agentClockMs.known).toBe(false)
+  })
+
+  test('two runs of one work reference are two summaries keyed by trace', () => {
+    const first = summarizeRun(baseRun())
+    const second = summarizeRun(baseRun().map((r) => ({ ...r, traceId: 'b'.repeat(32) })))
+    expect(first?.workRef).toEqual(second?.workRef)
+    expect(first?.traceId).not.toBe(second?.traceId)
+  })
+
+  test('an open pause makes the time waited unknown', () => {
+    const open = event(E.pauseStarted, 150, {}, 'started')
+    const summary = summarizeRun([...baseRun(), open])
+    expect(summary?.pauses).toBe(1)
+    expect(summary?.waitedMs.known).toBe(false)
+  })
+
+  test('a total time missing from the run span is derived from its own start and end', () => {
+    const [start, run] = baseRun() as [OtelRecord, OtelRecord]
+    const { [A.runTotalMs]: _drop, ...attrs } = run.attributes
+    const summary = summarizeRun([start, { ...run, attributes: attrs }])
+    expect(summary?.totalMs).toEqual({ known: true, value: 300_000 })
+  })
+})
+
+describe('summarizeRun: seats', () => {
+  const agent = (seat: string, start: number, end: number, attrs: Attrs = {}) =>
+    span(`${S.agent} ${seat}`, start, end, { [A.agentName]: seat, ...attrs }, RUN)
+
+  test('a seat sums its agent time, tokens and cost, and lists its models and intervals', () => {
+    const records = [
+      ...baseRun(),
+      agent('seat-a', 110, 130, {
+        [A.requestModel]: 'model-y',
+        [A.usageInputTokens]: 10,
+        [A.usageOutputTokens]: 5,
+        [A.usageCacheReadInputTokens]: 2,
+        [A.usageCost]: 0.5,
+        [A.usageCostKind]: 'exact'
+      }),
+      agent('seat-a', 120, 150, {
+        [A.requestModel]: 'model-x',
+        [A.usageInputTokens]: 1,
+        [A.usageOutputTokens]: 1,
+        [A.usageCacheReadInputTokens]: 0,
+        [A.usageCost]: 0.25,
+        [A.usageCostKind]: 'estimated'
+      }),
+      agent('seat-b', 200, 210)
+    ]
+    const summary = summarizeRun(records)
+    const a = summary?.seats.find((s) => s.seat === 'seat-a')
+    expect(a?.models).toEqual(['model-x', 'model-y'])
+    expect(a?.agentTimeMs).toEqual({ known: true, value: 50_000 })
+    expect(a?.intervals).toEqual([
+      { startMs: 110_000, endMs: 130_000 },
+      { startMs: 120_000, endMs: 150_000 }
+    ])
+    expect(a?.inputTokens).toEqual({ known: true, value: 11 })
+    expect(a?.outputTokens).toEqual({ known: true, value: 6 })
+    expect(a?.cacheReadTokens).toEqual({ known: true, value: 2 })
+    expect(a?.cost).toEqual({ known: true, value: 0.75 })
+    expect(a?.costKinds).toEqual(['estimated', 'exact'])
+    expect(a?.unknownUsageSpans).toBe(0)
+    // Summed per seat the time is 50s + 10s; on the clock, 110..150 and 200..210 is 50s.
+    expect(summary?.agentClockMs).toEqual({ known: true, value: 50_000 })
+  })
+
+  test('a seat with no usage reads unknown, with a count and each distinct reason', () => {
+    const records = [
+      ...baseRun(),
+      agent('seat-b', 110, 120, { [A.usageUnknownReason]: 'not_reported' }),
+      agent('seat-b', 120, 130, { [A.usageUnknownReason]: 'not_reported' }),
+      agent('seat-b', 130, 140, {
+        [A.usageInputTokens]: 3,
+        [A.usageOutputTokens]: 1,
+        [A.usageCostUnknownReason]: 'no_price'
+      })
+    ]
+    const b = summarizeRun(records)?.seats.find((s) => s.seat === 'seat-b')
+    expect(b?.unknownUsageSpans).toBe(2)
+    expect(b?.unknownCostSpans).toBe(3)
+    expect(b?.unknownReasons).toEqual(['no_price', 'not_reported'])
+    expect(b?.inputTokens).toEqual({ known: true, value: 3 })
+    expect(b?.cacheReadTokens.known).toBe(false)
+    expect(b?.cost.known).toBe(false)
+  })
+
+  test('a seat the run named with no agent span reads unknown, and a usage event fills a span another writer started', () => {
+    const late = agent('seat-b', 110, 120)
+    const usage = event(
+      E.usageRecorded,
+      125,
+      { [A.usageInputTokens]: 7, [A.usageOutputTokens]: 2, [A.usageCost]: 1 },
+      'event',
+      late.spanId
+    )
+    const summary = summarizeRun([...baseRun(), late, usage])
+    const a = summary?.seats.find((s) => s.seat === 'seat-a')
+    expect(a?.agentTimeMs).toEqual({ known: false, reason: 'no agent span for the seat' })
+    expect(a?.models).toEqual(['model-x'])
+    expect(summary?.seats.find((s) => s.seat === 'seat-b')?.inputTokens).toEqual({ known: true, value: 7 })
+  })
+
+  test('an agent span that has not ended is counted apart from the time', () => {
+    const open = event(E.agentStarted, 110, { [A.agentName]: 'seat-a' }, 'started')
+    const a = summarizeRun([...baseRun(), open])?.seats.find((s) => s.seat === 'seat-a')
+    expect(a?.unfinishedSpans).toBe(1)
+    expect(a?.agentTimeMs.known).toBe(false)
+  })
+})
+
+describe('summarizeRun: rounds', () => {
+  const round = (n: number, start: number, end: number, attrs: Attrs = {}, spanId = id()) =>
+    span(`${S.round} ${n}`, start, end, { [A.roundNumber]: n, ...attrs }, RUN, spanId)
+
+  test('a round states its size, time, verdicts, findings, confidence and comparison', () => {
+    const r1 = round(1, 110, 170, {
+      [A.roundOutcome]: 'changes_requested',
+      [A.roundFilesChanged]: 3,
+      [A.roundLinesAdded]: 40,
+      [A.roundLinesRemoved]: 8
+    })
+    const verdicts = event(
+      E.reviewVerdicts,
+      160,
+      {
+        [A.seats]: ['seat-a', 'seat-b'],
+        [A.verdicts]: ['approve', 'changes'],
+        [A.blockingCount]: 2,
+        [A.findingIds]: ['f1', 'f2', 'f3'],
+        [A.findingSeverities]: ['major', 'minor', 'major'],
+        [A.findingSeats]: ['seat-b', 'seat-b', ''],
+        [A.findingPlaces]: ['x.ts:1', 'y.ts:2', 'z.ts:3'],
+        [A.findingBlocking]: [true, false, true]
+      },
+      'event',
+      r1.spanId
+    )
+    const compared = event(
+      E.findingsCompared,
+      161,
+      {
+        [A.findingsOpen]: ['f1'],
+        [A.findingsResolved]: ['f0'],
+        [A.findingsNew]: ['f2', 'f3'],
+        [A.findingsRecurring]: []
+      },
+      'event',
+      r1.spanId
+    )
+    const first = event(
+      E.confidenceStated,
+      165,
+      { [A.confidence]: 60, [A.confidenceAfterExtraTurn]: false },
+      'event',
+      r1.spanId
+    )
+    const second = event(
+      E.confidenceStated,
+      168,
+      { [A.confidence]: 80, [A.confidenceAfterExtraTurn]: true },
+      'event',
+      r1.spanId
+    )
+    const summary = summarizeRun([...baseRun(), r1, verdicts, compared, first, second])
+    const one = summary?.roundSummaries[0]
+    expect(one?.number).toBe(1)
+    expect(one?.outcome).toEqual({ known: true, value: 'changes_requested' })
+    expect(one?.filesChanged).toEqual({ known: true, value: 3 })
+    expect(one?.linesAdded).toEqual({ known: true, value: 40 })
+    expect(one?.linesRemoved).toEqual({ known: true, value: 8 })
+    expect(one?.timeMs).toEqual({ known: true, value: 60_000 })
+    expect(one?.verdicts).toEqual({ known: true, value: { 'seat-a': 'approve', 'seat-b': 'changes' } })
+    expect(one?.findings).toEqual({
+      known: true,
+      value: {
+        total: 3,
+        bySeverity: { major: 2, minor: 1 },
+        blocking: 2,
+        notBlocking: 1,
+        bySeat: { 'seat-b': { total: 2, blocking: 1 }, unrecorded: { total: 1, blocking: 1 } }
+      }
+    })
+    expect(one?.confidence).toEqual({ known: true, value: 80 })
+    expect(one?.extraTurnSpent).toEqual({ known: true, value: true })
+    expect(one?.comparison).toEqual({
+      known: true,
+      value: { open: ['f1'], resolved: ['f0'], new: ['f2', 'f3'], recurring: [] }
+    })
+  })
+
+  test('a round with nothing recorded reads unknown figure by figure', () => {
+    const only = event(E.roundStarted, 110, { [A.roundNumber]: 2 }, 'started')
+    const two = summarizeRun([...baseRun(), only])?.roundSummaries[0]
+    expect(two?.number).toBe(2)
+    for (const figure of [
+      two?.outcome,
+      two?.filesChanged,
+      two?.timeMs,
+      two?.verdicts,
+      two?.findings,
+      two?.confidence,
+      two?.extraTurnSpent,
+      two?.comparison
+    ]) {
+      expect(figure?.known).toBe(false)
+    }
+  })
+
+  test('summary keeps no finding text, place or reason', () => {
+    const r = round(1, 110, 120)
+    const verdicts = event(
+      E.reviewVerdicts,
+      115,
+      {
+        [A.seats]: ['seat-a'],
+        [A.verdicts]: ['ok'],
+        [A.findingSeverities]: ['minor'],
+        [A.findingPlaces]: ['secret/place.ts:9'],
+        [A.findingBlocking]: [false]
+      },
+      'event',
+      r.spanId
+    )
+    const said = event(
+      E.confidenceStated,
+      116,
+      { [A.confidence]: 5, [A.confidenceReason]: 'private words' },
+      'event',
+      r.spanId
+    )
+    expect(JSON.stringify(summarizeRun([...baseRun(), r, verdicts, said]))).not.toMatch(/secret|private words/)
+  })
+})
+
+describe('summarizeRun: checks, phases and the change', () => {
+  test('check spans total their counts, times and failed names; not-passed events name each result', () => {
+    const ran = span(
+      `${S.checks} local`,
+      110,
+      120,
+      {
+        [A.checkWhere]: 'local',
+        [A.checksRan]: 10,
+        [A.checksPassed]: 8,
+        [A.checksFailed]: 1,
+        [A.checksSkipped]: 1,
+        [A.failedNames]: ['lint']
+      },
+      RUN
+    )
+    const ci = span(`${S.checks} ci`, 130, 190, { [A.checkWhere]: 'ci', [A.result]: 'red' }, RUN)
+    const second = span(
+      `${S.checks} push`,
+      200,
+      205,
+      {
+        [A.checkWhere]: 'push',
+        [A.checksRan]: 5,
+        [A.checksPassed]: 5,
+        [A.checksFailed]: 0,
+        [A.checksSkipped]: 0,
+        [A.failedNames]: []
+      },
+      RUN
+    )
+    const notPassed = event(E.checkNotPassed, 121, {
+      [A.checkName]: 'lint',
+      [A.checkVersion]: '2',
+      [A.result]: 'failed',
+      [A.round]: 1
+    })
+    const phase = span(`${S.phase} review`, 140, 160, { [A.phaseName]: 'review' }, RUN)
+    const summary = summarizeRun([...baseRun(), ran, ci, second, notPassed, phase])
+    expect(summary?.checks).toEqual({
+      known: true,
+      value: {
+        ran: { known: true, value: 15 },
+        passed: { known: true, value: 13 },
+        skipped: { known: true, value: 1 },
+        failed: { known: true, value: 1 }
+      }
+    })
+    expect(summary?.failedNames).toEqual({ known: true, value: ['lint'] })
+    expect(summary?.notPassed).toEqual([{ name: 'lint', version: '2', result: 'failed', round: 1 }])
+    expect(summary?.checkTimeMs).toEqual({
+      known: true,
+      value: {
+        local: { summedMs: 10_000, intervals: 1, unfinished: 0 },
+        ci: { summedMs: 60_000, intervals: 1, unfinished: 0 },
+        push: { summedMs: 5_000, intervals: 1, unfinished: 0 }
+      }
+    })
+    expect(summary?.phaseTimeMs).toEqual({
+      known: true,
+      value: { review: { summedMs: 20_000, intervals: 1, unfinished: 0 } }
+    })
+  })
+
+  test('a check total no counted span carries reads unknown, not zero', () => {
+    const only = span(`${S.checks} local`, 110, 120, { [A.checkWhere]: 'local', [A.checksRan]: 4 }, RUN)
+    const checks = summarizeRun([...baseRun(), only])?.checks
+    expect(checks?.known && checks.value.ran).toEqual({ known: true, value: 4 })
+    expect(checks?.known && checks.value.passed.known).toBe(false)
+    expect(checks?.known && checks.value.failed.known).toBe(false)
+  })
+
+  test('a record-derived key such as __proto__ never reaches Object.prototype', () => {
+    const r = span(`${S.round} 1`, 110, 120, { [A.roundNumber]: 1 }, RUN)
+    const verdicts = event(
+      E.reviewVerdicts,
+      115,
+      {
+        [A.seats]: ['__proto__'],
+        [A.verdicts]: ['ok'],
+        [A.findingSeverities]: ['__proto__'],
+        [A.findingSeats]: ['__proto__'],
+        [A.findingBlocking]: [true]
+      },
+      'event',
+      r.spanId
+    )
+    const phase = span(`${S.phase} x`, 130, 140, { [A.phaseName]: '__proto__' }, RUN)
+    summarizeRun([...baseRun(), r, verdicts, phase])
+    expect(({} as Record<string, unknown>).total).toBeUndefined()
+    expect(({} as Record<string, unknown>).summedMs).toBeUndefined()
+  })
+
+  test('the pull request number and state follow the opened, merged and closed events', () => {
+    const opened = event(E.changeOpened, 300, { [A.change]: '#412' })
+    expect(summarizeRun([...baseRun(), opened])?.pullRequestState).toEqual({ known: true, value: 'open' })
+    const merged = event(E.changeMerged, 500, { [A.runId]: 'run-1' })
+    const summary = summarizeRun([...baseRun(), opened, merged])
+    expect(summary?.pullRequestNumber).toEqual({ known: true, value: 412 })
+    expect(summary?.pullRequestState).toEqual({ known: true, value: 'merged' })
+    const closed = event(E.changeClosed, 600)
+    expect(summarizeRun([...baseRun(), opened, merged, closed])?.pullRequestState).toEqual({
+      known: true,
+      value: 'closed'
+    })
+  })
+
+  test('reverts and incidents are counted from their events', () => {
+    const records = [
+      ...baseRun(),
+      event(E.changeReverted, 700),
+      event(E.changeIncident, 710),
+      event(E.changeIncident, 720)
+    ]
+    const summary = summarizeRun(records)
+    expect(summary?.reverts).toBe(1)
+    expect(summary?.incidents).toBe(2)
+  })
+})
