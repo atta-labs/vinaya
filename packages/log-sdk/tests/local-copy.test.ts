@@ -187,7 +187,7 @@ test('opening a handle deletes old local-copy files once per process per folder'
     const handle = open()
     handle.run.started()
     expect(existsSync(join(folder, old))).toBe(false)
-    expect(existsSync(join(state, receipts[2]!))).toBe(false)
+    expect(existsSync(join(state, receipts[2]!))).toBe(true)
     for (const name of markers) expect(existsSync(join(state, name))).toBe(true)
     expect(existsSync(join(folder, recent))).toBe(true)
     expect(existsSync(join(state, keptMarker))).toBe(true)
@@ -208,7 +208,7 @@ test('opening a handle deletes old local-copy files once per process per folder'
   }
 })
 
-test('cleaning expires an old segment and only its aged delivery receipt', async () => {
+test('cleaning expires an old segment and keeps both delivery receipts', async () => {
   const runtimeDir = mkdtempSync(join(tmpdir(), 'log-sdk-sent-'))
   const logs = join(runtimeDir, 'logs')
   const folder = join(logs, 'acme-widgets')
@@ -233,7 +233,7 @@ test('cleaning expires an old segment and only its aged delivery receipt', async
     connect({ runId: 'run-s', repository: 'acme/widgets', repoRoot: join(runtimeDir, 'repo'), runtimeDir })
     expect(existsSync(join(folder, name))).toBe(false)
     const { markers } = deliveryStateOf(name, Buffer.alloc(0))
-    expect(readdirSync(state).sort()).toEqual([FINISHED_FILES, recentReceipt!, ...markers].sort())
+    expect(readdirSync(state).sort()).toEqual([FINISHED_FILES, oldReceipt!, recentReceipt!, ...markers].sort())
   } finally {
     rmSync(runtimeDir, { recursive: true, force: true })
   }
@@ -308,12 +308,17 @@ test('connect reclaims old orphans and preserves receipts that a follow-up send 
     const unknown = orphan.lineKeys[0] + '.foreign'
     const unusedDone = 'run~unused~000000000000.logs.done'
     const recentDone = 'run~unused~000000000000.traces.done'
+    const retainedDone = retained.markers[1]!
     const target = join(runtimeDir, 'outside')
     const link = 'b'.repeat(64) + '.' + 'c'.repeat(64) + '.sent'
     const nonregular = 'd'.repeat(64) + '.' + 'e'.repeat(64) + '.sent'
     writeFileSync(join(state, unknown), 'keep')
     writeFileSync(join(state, unusedDone), '0')
     writeFileSync(join(state, recentDone), '0')
+    rmSync(join(state, retained.markers[0]!))
+    writeFileSync(join(state, retainedDone), '0')
+    writeFileSync(join(folder, 'bunfig.toml'), 'invalid = [')
+    writeFileSync(join(state, 'bunfig.toml'), 'invalid = [')
     writeFileSync(target, 'keep')
     symlinkSync(target, join(state, link))
     mkdirSync(join(state, nonregular))
@@ -328,7 +333,8 @@ test('connect reclaims old orphans and preserves receipts that a follow-up send 
       pending(rejected),
       rejectedReceipt,
       unknown,
-      unusedDone
+      unusedDone,
+      retainedDone
     ])
       age(name)
     for (const writer of ['orphan', 'recent', 'retry', 'delivered', 'rejected', 'incomplete'])
@@ -359,8 +365,9 @@ test('connect reclaims old orphans and preserves receipts that a follow-up send 
     expect(overlapped).toBe(true)
     expect(summaryAfterCleanup).toBe(summary)
     expect(readdirSync(folder).sort()).toEqual(files)
-    for (const name of [orphanReceipt, unusedDone]) expect(existsSync(join(state, name))).toBe(false)
+    expect(existsSync(join(state, unusedDone))).toBe(false)
     for (const name of [
+      orphanReceipt,
       recentReceipt,
       ...recent.markers,
       ...keptReceipts,
@@ -371,6 +378,7 @@ test('connect reclaims old orphans and preserves receipts that a follow-up send 
       ...higher.markers,
       ...orphan.markers,
       recentDone,
+      retainedDone,
       unknown
     ])
       expect(existsSync(join(state, name))).toBe(true)
@@ -402,7 +410,30 @@ test('connect reclaims old orphans and preserves receipts that a follow-up send 
   }
 })
 
-test('an unsafe surviving segment defers terminal receipt cleanup', async () => {
+test('retention leaves a symlinked delivery directory and its target alone', () => {
+  const runtimeDir = mkdtempSync(join(tmpdir(), 'log-sdk-state-link-'))
+  try {
+    const folder = join(runtimeDir, 'logs', 'acme-widgets')
+    const other = join(runtimeDir, 'other')
+    const marker = join(other, 'run~unused~000000000000.logs.done')
+    mkdirSync(folder, { recursive: true })
+    mkdirSync(other)
+    writeFileSync(marker, '0')
+    const old = new Date(Date.now() - 100 * 86_400_000)
+    utimesSync(marker, old, old)
+    symlinkSync(other, join(folder, '.otlp-delivery'))
+
+    resetCleanedFolders()
+    connect({ runId: 'cleanup', repository: 'acme/widgets', repoRoot: join(runtimeDir, 'repo'), runtimeDir })
+
+    expect(lstatSync(join(folder, '.otlp-delivery')).isSymbolicLink()).toBe(true)
+    expect(readFileSync(marker, 'utf8')).toBe('0')
+  } finally {
+    rmSync(runtimeDir, { recursive: true, force: true })
+  }
+})
+
+test('retention keeps an expired segment with a hard link and preserves its receipts', async () => {
   const runtimeDir = mkdtempSync(join(tmpdir(), 'log-sdk-unsafe-segment-'))
   const logs = join(runtimeDir, 'logs')
   const folder = join(logs, 'acme-widgets')
@@ -424,6 +455,7 @@ test('an unsafe surviving segment defers terminal receipt cleanup', async () => 
     rmSync(join(folder, orphan))
     const receipts = readdirSync(state).filter((entry) => entry.endsWith('.sent'))
     const old = new Date(Date.now() - 100 * 86_400_000)
+    utimesSync(source, old, old)
     for (const receipt of receipts) utimesSync(join(state, receipt), old, old)
     linkSync(source, join(runtimeDir, 'outside'))
     const errors: unknown[] = []
@@ -435,7 +467,7 @@ test('an unsafe surviving segment defers terminal receipt cleanup', async () => 
       runtimeDir,
       onError: (error) => errors.push(error)
     })
-    expect(errors).toHaveLength(1)
+    expect(errors).toEqual([])
     for (const receipt of receipts) expect(existsSync(join(state, receipt))).toBe(true)
     expect(readFileSync(source, 'utf8')).toBe('{}\n')
   } finally {

@@ -107,7 +107,7 @@ A writer keeps at most one open file per signal: a run that alternates spans and
 
 When a handle opens with recording on, it applies the `logs.keepDays` window (§ 5) to the repository's traces and logs files using their last-write times. It keeps newer files and the handle's own files. The pass stays inside the repository's local-copy folder, follows no symbolic links and runs at most once per process for that folder. It reports failures to `onError` without stopping the handle.
 
-Even when it removes no segment, retention reclaims a `.sent` receipt older than the keep window once no surviving source line or staged payload shares its key. It reclaims a `.done` completion marker older than the window when its exact source segment and matching `.seen` marker are both absent. A sender that finds a staged copy beside its delivery receipt removes the staged copy without posting it.
+Even when it removes no segment, retention reclaims a `.done` completion marker older than the keep window if its exact source segment and matching `.seen` marker are absent. It keeps every `.sent` receipt because a sender may still be staging a line after its source segment disappears. A sender that finds a staged copy beside its delivery receipt removes the staged copy without posting it.
 
 Retention keeps every `.seen` observation marker and its accompanying completion marker. The sender uses those files to recognize fully staged segments when its summary is unavailable and to report missing positions in a writer's sequence. The sender owns the finished-files summary, rejection and loss reports, and staged payloads. A retry or rejection can outlive its original segment.
 
