@@ -7,7 +7,8 @@ import { lightFinish, lookHex } from './harness-metal'
    Colours: --foreground for every glow, the darker of --background and --foreground for the horizon (so main is a
    hole in either scheme), and the loop's ramp (--warning, --destructive, --success) for the few warm sparks. Read
    through `tokenHex`; each builder's retheme() re-reads them. Additive light in dark, plain alpha in light. The hole
-   itself is a ball of dark carbon metal with nothing round it but its disk's dust (buildBlackHole's retheme). */
+   itself is a ball of dark carbon metal when dark, and a well (a pit in the ink, no ball) when light, with nothing
+   round it but its disk's dust (buildBlackHole's retheme). */
 
 const isDark = () => document.documentElement.dataset.theme === 'dark'
 
@@ -71,7 +72,7 @@ const HALO_VS = `
   }`
 const HALO_FS = `
   uniform float uR; uniform float uHalf; uniform float uTime; uniform float uAlpha;
-  uniform vec3 uGlow; uniform vec3 uHorizon; uniform float uBurn;
+  uniform vec3 uGlow; uniform vec3 uHorizon; uniform float uBurn; uniform float uPit;
   varying vec2 vUv;
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float soft(vec2 p) {
@@ -81,6 +82,12 @@ const HALO_FS = `
   void main() {
     vec2 p = (vUv - 0.5) * 2.0 * uHalf;
     float x = length(p) / uR;
+    /* the well (light only): no ball, a pit in the ink, solid at the centre and thinning out into the page */
+    if (uPit > 0.5) {
+      gl_FragColor = vec4(uHorizon, pow(1.0 - smoothstep(0.35, 2.75, x), 2.2));
+      #include <colorspace_fragment>
+      return;
+    }
     if (x < 0.99) discard;
     float th = atan(p.y, p.x);
     float lx = log(x);
@@ -184,7 +191,8 @@ export function buildBlackHole(THREE, { radius, seed = 11 }) {
       uAlpha: { value: 1 },
       uGlow: { value: new THREE.Color() },
       uHorizon: { value: new THREE.Color() },
-      uBurn: { value: 0 }
+      uBurn: { value: 0 },
+      uPit: { value: 0 }
     },
     vertexShader: HALO_VS,
     fragmentShader: HALO_FS,
@@ -292,7 +300,12 @@ export function buildBlackHole(THREE, { radius, seed = 11 }) {
     /* the carbon ball: when dark in the scheme's darkest colour; when light the light finish's ball (harness-metal.js
        LIGHT_FINISHES); the halo's grain and burning edge are off, and in light the disk's dust is faint */
     horizon.material = carbonMat
-    halo.visible = false
+    /* in light there is no ball at all: the halo becomes the well, a pit in the ink sinking into the page behind the
+       whole harness, and main's name goes with the ball */
+    horizon.visible = p.dark
+    mark.visible = p.dark
+    halo.visible = !p.dark
+    haloMat.uniforms.uPit.value = p.dark ? 0 : 1
     const ball = lightFinish().sphere
     carbonMat.color.copy(lin(THREE, p.dark ? p.horizon : lookHex(ball.colour)))
     /* on a dark page the room's full light turns the ball to chrome: it takes a fraction of it, so it stays carbon */
@@ -307,7 +320,7 @@ export function buildBlackHole(THREE, { radius, seed = 11 }) {
     haloMat.uniforms.uHorizon.value.copy(lin(THREE, p.horizon))
     haloMat.uniforms.uBurn.value = p.dark ? 0 : 1
     paintRamp(THREE, diskMat, p)
-    diskMat.uniforms.uAlpha.value = p.dark ? 0.32 : 0.18
+    diskMat.uniforms.uAlpha.value = p.dark ? 0.32 : 0.55
     for (const m of [haloMat, diskMat]) {
       m.blending = p.dark ? THREE.AdditiveBlending : THREE.NormalBlending
       m.needsUpdate = true
