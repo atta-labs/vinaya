@@ -23,7 +23,7 @@ The harness function that owns each act builds, validates and correlates the com
 The event goes to the destination the team set under `logs` in [Configuration](/docs/features/configuration): a folder or a server.
 
 ### The features read it
-[Telemetry](/docs/features/telemetry) counts the record and [Studio](/docs/features/studio) shows it, without any process-specific hidden data.
+[Telemetry](/docs/features/telemetry) counts the record and [Mission Control](/docs/features/studio/mission-control) shows it, without any process-specific hidden data.
 ```
 
 ## Who does what
@@ -76,7 +76,7 @@ Usage records tokens, wall time and cost per Execution.
 
 ## Conformance
 
-The events the harness emits must hold enough contract data for Mission Control in Studio and for comparable statistics in Telemetry, without process-specific hidden data. [Conformance](/docs/dev-process/conformance) checks this.
+The events the harness emits must hold enough contract data for Mission Control and for comparable statistics in Telemetry, without process-specific hidden data. [Conformance](/docs/dev-process/conformance) checks this.
 
 ## Each process documents its side
 

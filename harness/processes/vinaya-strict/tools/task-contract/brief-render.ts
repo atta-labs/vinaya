@@ -368,6 +368,26 @@ export type BriefFacts = {
 /** Step 0's install command when the repository's lockfile names no other package manager. */
 export const DEFAULT_STEP0_INSTALL = 'bun install --frozen-lockfile --silent'
 
+/**
+ * The Issue number a task carries before its Issue exists. Every comparison
+ * against a cutover by Issue number reads it as past every cutover, so a
+ * task not yet published is never judged old enough to skip a rule.
+ */
+export const DRAFT_ISSUE_SENTINEL = Number.MAX_SAFE_INTEGER
+
+/** How a brief names the Issue of a task not yet published: a visible placeholder no real Issue can be read as. */
+export const UNPUBLISHED_ISSUE_PLACEHOLDER = 'TBD'
+
+/** The Issue's number as the brief writes it, or the placeholder while the task has no Issue yet. */
+function issueNumberText(facts: BriefFacts): string {
+  return facts.issue === DRAFT_ISSUE_SENTINEL ? UNPUBLISHED_ISSUE_PLACEHOLDER : String(facts.issue)
+}
+
+/** `#<n>`, or `#TBD` while the task has no Issue yet. */
+function issueRef(facts: BriefFacts): string {
+  return `#${issueNumberText(facts)}`
+}
+
 /** See `BriefFacts.localGateCommands`. */
 export type LocalGateCommands = {
   /**
@@ -462,7 +482,7 @@ function renderHeader(facts: BriefFacts, template: string): string {
     `**Project:** ${facts.projects.join(', ')}`,
     `**Tier:** ${tier}`,
     '',
-    `Closes #${facts.issue}`,
+    `Closes ${issueRef(facts)}`,
     '',
     intro
   ]
@@ -471,7 +491,9 @@ function renderHeader(facts: BriefFacts, template: string): string {
 
 /** `task/<tranche>/<n>`, or `task/issue-<n>` for a backlog Issue (`facts.trancheSlug === null`). */
 function developerBranchForFacts(facts: BriefFacts): string {
-  return facts.trancheSlug !== null ? `task/${facts.trancheSlug}/${facts.taskId}` : `task/issue-${facts.issue}`
+  return facts.trancheSlug !== null
+    ? `task/${facts.trancheSlug}/${facts.taskId}`
+    : `task/issue-${issueNumberText(facts)}`
 }
 
 function renderSection2(facts: BriefFacts): string {
@@ -480,13 +502,13 @@ function renderSection2(facts: BriefFacts): string {
   const branch = developerBranchForFacts(facts)
   const identityLine =
     facts.trancheSlug !== null
-      ? `- **Tranche:** \`${facts.trancheSlug}\`, task ${facts.taskId}, Issue #${facts.issue}. Branch \`${branch}\`. \`Depends-on: ${depends}\`, \`Conflicts-with: ${conflicts}\`.`
-      : `- **Backlog Issue:** #${facts.issue}, no tranche. Branch \`${branch}\`. \`Depends-on: ${depends}\`, \`Conflicts-with: ${conflicts}\`.`
+      ? `- **Tranche:** \`${facts.trancheSlug}\`, task ${facts.taskId}, Issue ${issueRef(facts)}. Branch \`${branch}\`. \`Depends-on: ${depends}\`, \`Conflicts-with: ${conflicts}\`.`
+      : `- **Backlog Issue:** ${issueRef(facts)}, no tranche. Branch \`${branch}\`. \`Depends-on: ${depends}\`, \`Conflicts-with: ${conflicts}\`.`
   const lines = [
     '## 2. Context — read before doing anything',
     '',
     identityLine,
-    `- **This brief carries Issue #${facts.issue}'s rationale** — work from it; do not re-derive it, and do not try to read the Issue: your tools cannot reach the forge.`,
+    `- **This brief carries Issue ${issueRef(facts)}'s rationale** — work from it; do not re-derive it, and do not try to read the Issue: your tools cannot reach the forge.`,
     `- **Revision:** rendered at \`${facts.sourceRevision}\` — the checkout's HEAD equaled the remote default branch, and no pinned file below carried an uncommitted change, when these facts were read.`,
     `- ${facts.rationale.boundary}`,
     `- ${facts.rationale.trapsToAvoid}`,
@@ -744,56 +766,21 @@ const PUBLICATION_RULE =
 
 /**
  * §6 — one numbered Part per `IssuePart` (facts.parts), citation
- * reconstructed verbatim per `renderPartCitation`. Files stay grouped by
- * package exactly as before this task; a Part is zipped by position to a
- * package group (Part 1 → the first touched package, Part 2 → the second,
- * …) — the Issue's own Parts don't name globs, so position is the one
- * mechanical link between "a Part exists" and "these files belong to it".
- * A Part beyond the package-group count (an administrative Part — a
- * changeset commit, the final push) renders with no Files sub-list; a
- * package group beyond the Part count is appended to the last Part.
+ * reconstructed verbatim per `renderPartCitation`. A Part carries no file
+ * list: the Issue's Parts name no globs, so nothing links a Part to files.
+ * The surface map lists every file once. One line after the Parts tells the
+ * Developer the pre-push hook runs the affected suite.
  */
-function renderSection6(facts: BriefFacts): string {
-  const byPackage = new Map<string, SurfaceFileFact[]>()
-  const rootFiles: SurfaceFileFact[] = []
-  for (const f of facts.surfaceFiles) {
-    if (!f.packageName) {
-      rootFiles.push(f)
-      continue
-    }
-    const list = byPackage.get(f.packageName) ?? []
-    list.push(f)
-    byPackage.set(f.packageName, list)
-  }
-  const groups: Array<{ pkg: string; files: SurfaceFileFact[] }> = [...byPackage].map(([pkg, files]) => ({
-    pkg,
-    files
-  }))
-  if (rootFiles.length > 0) groups.push({ pkg: 'the repo root', files: rootFiles })
+const PRE_PUSH_LINE =
+  'The pre-push hook runs the affected suite on your one push and refuses it on failure — do not run it yourself per Part.'
 
+function renderSection6(facts: BriefFacts): string {
   const section4Text = renderSection4(facts)
   const needsDefeatCases = RENDER_CHECK_NAME_RE.test(section4Text) || RENDER_FORGE_WRITE_COMMAND_RE.test(section4Text)
 
   const rendered = facts.parts.map((part, i) => {
-    const group = i < groups.length ? groups[i] : undefined
-    // Every group beyond the last Part attaches to that last Part, rather
-    // than being silently dropped.
-    const extraGroups = i === facts.parts.length - 1 ? groups.slice(facts.parts.length) : []
-    const allGroups = group ? [group, ...extraGroups] : extraGroups
-    const fileLines = allGroups.flatMap((g) => [
-      '',
-      `   Files (touches ${g.pkg}):`,
-      ...g.files.map((f) => `   - ${f.path}`)
-    ])
     const lines = [
       `${part.n}. **${renderPartCitation(part)}:** ${part.text}`,
-      ...fileLines,
-      ...(fileLines.length > 0
-        ? [
-            '',
-            '   The pre-push hook runs the affected suite on your one push and refuses it on failure — do not run it yourself per Part.'
-          ]
-        : []),
       ...(i === facts.parts.length - 1 && needsDefeatCases
         ? [
             '',
@@ -804,7 +791,7 @@ function renderSection6(facts: BriefFacts): string {
     return lines.join('\n')
   })
 
-  return [`## 6. Numbered parts — ${PUBLICATION_RULE_HEADING}`, '', ...rendered].join('\n')
+  return [`## 6. Numbered parts — ${PUBLICATION_RULE_HEADING}`, '', ...rendered, '', PRE_PUSH_LINE].join('\n')
 }
 
 /** Whether `path` appears in `text` as a whole path token — never as the head of a longer path. */
@@ -957,7 +944,7 @@ function renderSection12(facts: BriefFacts): string {
     `- PR title (exact): \`${prTitle}\``,
     '- Open the PR only via the `open_pull_request` tool (title and body); publish your commits with `publish_changes` and update the body with `update_pull_request_body`/`refresh_evidence` — you hold no `gh`/`git push` credential.',
     PUBLICATION_RULE,
-    `- PR body = the Developer's PR report (print it with \`${facts.cliInvocation} doctrine --template pr-report --print\`), with \`Closes #${facts.issue}\` at the top of the header block. This brief stays frozen on the task Issue and never rides in the body.`,
+    `- PR body = the Developer's PR report (print it with \`${facts.cliInvocation} doctrine --template pr-report --print\`), with \`Closes ${issueRef(facts)}\` at the top of the header block. This brief stays frozen on the task Issue and never rides in the body.`,
     "- Pre-open: tier checklist satisfied. The documentation gate is the controller's — `run_checks` and CI run it.",
     "- Include `git diff origin/main...HEAD --stat` as context only; Surface is judged by the driver's `surface-scope` check, never by this hand-run diff. Token use needs no report — the Vinaya log records it.",
     '- Then STOP. Review and Verification are separate invocations.'

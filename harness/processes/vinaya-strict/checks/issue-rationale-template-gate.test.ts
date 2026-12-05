@@ -116,7 +116,6 @@ function gate(body: string, singleFix = false): CheckError[] {
       resolvesToFile: () => true,
       readFile: (path) => CHECKOUT[path] ?? null,
       docOwnersContent: null,
-      milestoneSiblings: null,
       subjectRef: '',
       collisionPeers: null,
       subjectFiles: [PINNED_FILE],

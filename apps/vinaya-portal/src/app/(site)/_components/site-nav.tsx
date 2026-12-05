@@ -7,7 +7,7 @@ import { LoopPanels } from './LoopPanel'
 import { CyclingMenuIcon } from './CyclingMenuIcon'
 import { WaysOfWorkMorph } from './WaysOfWorkMorph'
 import { FindingScene, ProposalScene, StudioScene, TelemetryScene } from './menu-previews'
-import { DEV_REVIEW_LOOP_HREF, PLAN_REVIEW_LOOP_HREF, SITE_TARGETS } from './site-pages'
+import { BRAIN_HREF, BRAIN_PARTS, DEV_REVIEW_LOOP_HREF, PLAN_REVIEW_LOOP_HREF, brainPartHref } from './site-pages'
 
 /**
  * The site's one navigation, shared by every top bar: the site's own, the docs
@@ -152,16 +152,16 @@ const HARNESS: SiteMenu = {
 
 const BRAIN_STEPS: TopBarGroupItem[] = [
   {
-    ...row('Mission Control', SITE_TARGETS.missionControl.href, 'Your agents, live'),
+    ...row('Mission Control', brainPartHref(BRAIN_PARTS[0]), 'Your agents, live'),
     eyebrow: 'See',
     preview: {
       title: 'See every run in flight',
-      line: 'Each task, agent and review round, live in Studio.',
+      line: 'Each task, agent and review round, live in Mission Control.',
       art: <StudioScene />
     }
   },
   {
-    ...row('Statistics', '/brain/statistics', 'Cost, time and rounds', 'Telemetry'),
+    ...row('Statistics', brainPartHref(BRAIN_PARTS[1]), 'Cost, time and rounds', 'Telemetry'),
     eyebrow: 'Measure',
     preview: {
       title: 'Answers counted from your Log',
@@ -170,7 +170,7 @@ const BRAIN_STEPS: TopBarGroupItem[] = [
     }
   },
   {
-    ...row('Findings', SITE_TARGETS.findings.href, 'What keeps costing you'),
+    ...row('Findings', brainPartHref(BRAIN_PARTS[2]), 'What keeps costing you'),
     eyebrow: 'Learn',
     preview: {
       title: 'See what keeps costing the team',
@@ -179,7 +179,7 @@ const BRAIN_STEPS: TopBarGroupItem[] = [
     }
   },
   {
-    ...row('Proposals', '/brain/proposals', 'Approve changes'),
+    ...row('Proposals', brainPartHref(BRAIN_PARTS[3]), 'Approve changes'),
     eyebrow: 'Improve',
     preview: {
       title: 'One change per finding. You approve.',
@@ -247,5 +247,5 @@ export const SITE_LINKS: TopBarNavItem[] = [
   menuLink(DOCS, { panelClassName: DOCS_WIDTH })
 ]
 
-/** Studio, the app that shows the Brain's results and the agents live: the bar's own link, beside Install. */
-export const STUDIO_HREF = '/brain/mission-control'
+/** Vinaya Brain's one page, where Mission Control shows the agents live and the Brain's results follow. */
+export const STUDIO_HREF = BRAIN_HREF

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { checkDecisionsText } from '../../tools/task-contract/issue-validation.js'
 import { spawnBudgetedAsync } from '@harness/kernel/conformance/unit/process-fixture.js'
 import {
+  assembleAndRenderBrief,
   assembleAndRenderBriefForIssue,
   canRenderBriefFromHere,
   checkDirtyPinnedFiles,
@@ -25,6 +26,7 @@ import {
   taskIssueReadRefusal,
   taskNotFoundMessage
 } from '../../tools/task-contract/brief-assembly.js'
+import { tasksFromIssues } from '../../tools/task-contract/forge/list-tasks.js'
 
 /** The default branch's `vinaya.config.json` the Principal read (`gh api repos/<owner>/<repo>/contents/vinaya.config.json`) is served, base64-encoded as the contents API returns it. */
 const PRINCIPALS_CONFIG_B64 = Buffer.from(JSON.stringify({ principals: ['daniboomerang'] })).toString('base64')
@@ -716,6 +718,92 @@ describe('assembleAndRenderBriefForIssue — pre-write override', () => {
         expect(r.brief).toContain('O1. The fixture renders without a live forge fetch.')
         expect(r.brief).toContain('Part 1 (O1)')
       }
+    })
+  })
+
+  describe('the Project line', () => {
+    const bodyWithProject = (projectLine: string) =>
+      [
+        projectLine,
+        '',
+        '## Objectives',
+        '',
+        'O1. The fixture names its projects.',
+        '',
+        '## Documentation',
+        '',
+        'None.',
+        '',
+        '## Surface',
+        '',
+        'in: src',
+        'out: —',
+        '',
+        '## Parts',
+        '',
+        'Part 1 (O1) — names the projects.',
+        '',
+        '## Test plan',
+        '',
+        'Test Plan: unit-tests-only',
+        '',
+        '## Stop conditions',
+        '',
+        '- None.',
+        '',
+        RATIONALE
+      ].join('\n')
+
+    const projectLineOf = (brief: string) => brief.split('\n').find((l) => l.startsWith('**Project:**'))
+
+    for (const [header, expected] of [
+      ['**Project:** cli', '**Project:** cli'],
+      ['**Project(s):** cli, core', '**Project:** cli, core'],
+      ['Project: cli', '**Project:** cli']
+    ] as const) {
+      it(`names only the projects of a single Issue whose header reads \`${header}\``, async () => {
+        const r = await assembleAndRenderBriefForIssue(
+          7,
+          { title: 'A single fix', body: bodyWithProject(header), labels: [] },
+          { skipFreshness: true }
+        )
+        expect(r.ok, JSON.stringify(r)).toBe(true)
+        if (r.ok) expect(projectLineOf(r.brief)).toBe(expected)
+      })
+    }
+
+    it('names only the projects of a tranche task with a bold Project header, on the preview path and the start path', async () => {
+      const body = bodyWithProject('**Project:** cli')
+      const title = '[fixture-plan] 1 — Fix(cli): The fixture names its projects'
+      const labels = ['vinaya/tranche:fixture-plan']
+      const preview = await assembleAndRenderBriefForIssue(
+        DRAFT_ISSUE_SENTINEL,
+        { title, body, labels },
+        { skipFreshness: true, preview: true, trancheDraft: { slug: 'fixture-plan', taskId: '1', tasks: [] } }
+      )
+      expect(preview.ok, JSON.stringify(preview)).toBe(true)
+
+      const issue = { number: 11, body, labels }
+      const listed = {
+        ...issue,
+        title,
+        state: 'OPEN' as const,
+        labels: labels.map((name) => ({ name })),
+        milestone: null
+      }
+      const start = await assembleAndRenderBrief('fixture-plan', '1', undefined, undefined, {
+        skipFreshness: true,
+        forgeReads: {
+          tranche: async () => ({ tasks: tasksFromIssues([listed]) }),
+          openIssues: async (slug) => ({ ok: true, issues: new Map([[slug, [issue]]]) }),
+          taskFacts: async () => new Map()
+        }
+      })
+      expect(start.ok, JSON.stringify(start)).toBe(true)
+      if (!preview.ok || !start.ok) return
+      expect(projectLineOf(preview.brief)).toBe('**Project:** cli')
+      expect(projectLineOf(start.brief)).toBe('**Project:** cli')
+      expect(preview.brief.replaceAll('#TBD', '#11')).toBe(start.brief)
     })
   })
 

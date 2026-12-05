@@ -212,8 +212,8 @@ export function recoveryPromptFor(code: CoherenceFailureCode): string {
       return 'The Issue fails the rationale gate. Ask the Planner to complete the eight-field rationale on the Issue body, then re-run `vinaya-check coherence`.'
     case 'surface-excludes-bound-doc':
       return "The Issue's Surface `out:` list excludes a doc-owners-bound document its `in:` list otherwise covers. Fix the Surface split, or update the bound doc in the same PR, then re-run `vinaya-check coherence`."
-    case 'surface-overlap':
-      return 'This Issue overlaps another open task Issue sharing the same Milestone. Resolve the overlap (split scope or serialize the tasks), then re-run `vinaya-check coherence`.'
+    case 'file-collision':
+      return 'This Issue pins at least as many files as the collision threshold in common with another open task Issue, and neither names the other in `Conflicts-with`. Ask the Planner to declare `Conflicts-with` on one of the two (either direction is enough) or to split the work so they share fewer files, then re-run `vinaya-check coherence`.'
     case 'archive-recommended':
       return 'This active tranche has no open task-Issues left (advisory). Archive it to `completed/`, or confirm it should stay open, then re-run `vinaya-check coherence`.'
     case 'premature-archive':

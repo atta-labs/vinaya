@@ -6,7 +6,7 @@ Badges: Reads the Log · Four parts · A person approves
 
 ## About Vinaya Brain
 
-Every run of every agent, on every machine, writes the [Log](/docs/features/log). Vinaya Brain reads that Log, works out what is happening and what keeps costing the team, and proposes fixes. [Studio](/docs/features/studio) is its screen.
+Every run of every agent, on every machine, writes the [Log](/docs/features/log). Vinaya Brain reads that Log, works out what is happening and what keeps costing the team, and proposes fixes. [Mission Control](/docs/features/studio/mission-control) is its screen.
 
 There are two products over one Log. Vinaya Harness runs the agents. Vinaya Brain learns from what ran.
 

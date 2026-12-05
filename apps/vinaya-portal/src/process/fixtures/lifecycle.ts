@@ -61,21 +61,21 @@ export const timeSplit: { label: string; share: number }[] = [
 ]
 
 /**
- * What the Improver reads in the report, and the change each finding asks for.
+ * What the Council reads in the report, and the change each finding asks for.
  * The first change is the one approved and sent back to product.
  */
 export const improveFindings: { found: string; change: string }[] = [
   { found: 'Most extra rounds come from one gate', change: 'Run the doc gate before push' },
   { found: 'A vague Surface doubles the rounds', change: 'Check the Surface at planning time' },
-  { found: 'Rulings are hard to predict', change: 'Preview a resume in Studio' }
+  { found: 'Rulings are hard to predict', change: 'Preview a resume in Mission Control' }
 ]
 
 /** The diagram's StatRow line. */
 export const improveConclusions: string[] = improveFindings.slice(0, 2).map((f) => f.found)
 
-/** The projects the Improver drafts from them. The first is the one approved. */
+/** The projects the Council drafts from them. The first is the one approved. */
 export const improveProposals: { title: string; kind: string; text: string }[] = [
   { title: 'Run the doc gate before push', kind: 'Fix', text: 'cuts an expected 0.7 rounds per task' },
   { title: 'Surface check at planning time', kind: 'Fix', text: 'catches vague briefs before dispatch' },
-  { title: 'Resume preview in Studio', kind: 'New feature', text: 'shows what a ruling will change' }
+  { title: 'Resume preview in Mission Control', kind: 'New feature', text: 'shows what a ruling will change' }
 ]

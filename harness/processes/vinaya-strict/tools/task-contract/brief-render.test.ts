@@ -21,11 +21,13 @@ import { readTierFromPrBody } from './pr-tier'
 import {
   BEYOND_SURFACE_RECORDING_RULE,
   type BriefFacts,
+  DRAFT_ISSUE_SENTINEL,
   extractBoundaryFilePaths,
   extractSourceRevision,
   parseRationaleFields,
   renderBrief,
-  SINGLE_FIX_NO_EDGES_LINE
+  SINGLE_FIX_NO_EDGES_LINE,
+  UNPUBLISHED_ISSUE_PLACEHOLDER
 } from './brief-render'
 
 const FIXTURE_REVISION = 'a'.repeat(40)
@@ -756,6 +758,37 @@ describe('renderBrief', () => {
     if (!result.ok) return
     expect(result.brief).toContain('1. **Part 1 (O1):** the parsers.')
     expect(result.brief).toContain('2. **Part 2 (O1, O2):** the render.')
+  })
+
+  it('§6 lists no file under any Part, and §4 lists every file once as created or modified', () => {
+    const result = renderBrief(
+      baseFacts({
+        surface: { in: ['packages/core/src', 'packages/other/src'], out: [] },
+        parts: [
+          { n: 1, objectiveIds: [1], text: 'one.' },
+          { n: 2, objectiveIds: [1], text: 'two.' },
+          { n: 3, objectiveIds: [2], text: 'three.' }
+        ],
+        surfaceFiles: [
+          { path: 'packages/core/src/a.ts', sha256: 'a'.repeat(64), packageName: '@attalabs/core' },
+          { path: 'packages/other/src/b.ts', sha256: null, packageName: '@attalabs/other' }
+        ]
+      }),
+      ''
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const section4 = /## 4\. Technical surface map[\s\S]*?(?=\n## 5\.)/.exec(result.brief)?.[0] ?? ''
+    const section6 = /## 6\. Numbered parts[\s\S]*?(?=\n## 7\.)/.exec(result.brief)?.[0] ?? ''
+    expect(section6).not.toContain('Files (')
+    expect(section6).not.toContain('packages/core/src/a.ts')
+    expect(section6).not.toContain('packages/other/src/b.ts')
+    expect(section6).toContain('The pre-push hook runs the affected suite on your one push')
+    const fileLists = /\*\*Create:\*\*\n[\s\S]*?(?=\n\*\*Surface in)/.exec(section4)?.[0] ?? ''
+    expect(fileLists.split('packages/core/src/a.ts').length - 1).toBe(1)
+    expect(fileLists.split('packages/other/src/b.ts').length - 1).toBe(1)
+    expect(/\*\*Create:\*\*\n- packages\/other\/src\/b\.ts/.test(section4)).toBe(true)
+    expect(/\*\*Modify:\*\*\n- packages\/core\/src\/a\.ts/.test(section4)).toBe(true)
   })
 
   it('§10 renders the Issue Stop conditions bullets plus the rationale Stop-and-escalate field', () => {
@@ -1507,5 +1540,39 @@ describe('renderBrief — every carried Issue section reaches the brief (the sha
     for (const f of RATIONALE_FIELD_SPECS) {
       expect(brief.includes(marker(names[f.key]!))).toBe(f.readByBrief)
     }
+  })
+})
+
+describe('renderBrief — the Goal, Closes and pull request title lines', () => {
+  it('writes the task title bare on the Goal line and the tranche prefix exactly once on the pull request title', () => {
+    const result = renderBrief(baseFacts({ title: 'Fix(core): The reader is told' }), TEMPLATE)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.brief).toContain('\n**Goal:** Fix(core): The reader is told\n')
+    expect(result.brief).toContain('- PR title (exact): `[review-convergence-v1] 42 — Fix(core): The reader is told`')
+    expect(result.brief.split('[review-convergence-v1] 42 — ')).toHaveLength(2)
+    expect(result.brief).toContain('\nCloses #42\n')
+  })
+
+  it('names the Issue of a task not yet published by a placeholder, never by a number', () => {
+    const result = renderBrief(baseFacts({ issue: DRAFT_ISSUE_SENTINEL, documentation: { kind: 'none' } }), TEMPLATE)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.brief).toContain(`\nCloses #${UNPUBLISHED_ISSUE_PLACEHOLDER}\n`)
+    expect(result.brief).toContain(`task 42, Issue #${UNPUBLISHED_ISSUE_PLACEHOLDER}. Branch`)
+    expect(result.brief).toContain(`\`Closes #${UNPUBLISHED_ISSUE_PLACEHOLDER}\` at the top`)
+    expect(result.brief).not.toContain(String(DRAFT_ISSUE_SENTINEL))
+  })
+
+  it('names an unpublished single Issue and its branch by the placeholder', () => {
+    const result = renderBrief(
+      baseFacts({ trancheSlug: null, issue: DRAFT_ISSUE_SENTINEL, documentation: { kind: 'none' } }),
+      TEMPLATE
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.brief).toContain(`- **Backlog Issue:** #${UNPUBLISHED_ISSUE_PLACEHOLDER}, no tranche.`)
+    expect(result.brief).toContain(`\`task/issue-${UNPUBLISHED_ISSUE_PLACEHOLDER}\``)
+    expect(result.brief).not.toContain(String(DRAFT_ISSUE_SENTINEL))
   })
 })

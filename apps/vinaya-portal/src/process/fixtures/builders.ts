@@ -59,7 +59,7 @@ export const archiveStep = (what: string, lines: ChatLine[], text: string, empha
   closingLines: [...lines, { kind: 'out', text: 'retrospective kept · what shipped and why' }],
   banner: {
     title: `${what[0]?.toUpperCase()}${what.slice(1)} is closed.`,
-    text: 'Every act above is in the Log. Studio already shows it. Open Map to see the whole path you just took.'
+    text: 'Every act above is in the Log. Mission Control already shows it. Open Map to see the whole path you just took.'
   },
   sceneAfter: { closed: true }
 })
@@ -69,7 +69,7 @@ export const improveStep = (stats: [string, string, string]): Step => ({
   stage: 'improve',
   eyebrow: 'Stage 4 · Self-improvement',
   title: 'The Log teaches the process.',
-  text: 'The Log writes a report from every run. The Improver reads it and proposes what to change. The Principal approves; the change goes back to product.',
+  text: 'The Log writes a report from every run. The Council reads it and proposes what to change. The Principal approves; the change goes back to product.',
   surface: 'claude',
   lines: improverChat,
   stats: [
@@ -84,7 +84,12 @@ export const improveStep = (stats: [string, string, string]): Step => ({
       text: 'cuts an expected 0.7 rounds per task',
       target: 'Linear'
     },
-    { kind: 'New feature', title: 'Resume preview in Studio', text: 'shows what a ruling will change', target: 'Jira' }
+    {
+      kind: 'New feature',
+      title: 'Resume preview in Mission Control',
+      text: 'shows what a ruling will change',
+      target: 'Jira'
+    }
   ]
 })
 
