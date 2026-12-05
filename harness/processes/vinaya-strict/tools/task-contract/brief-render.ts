@@ -257,6 +257,13 @@ export type BriefFacts = {
    */
   surface: IssueSurface
   /**
+   * The findings `parseIssueSurface` reported when `## Surface` did not
+   * parse (a file path where a directory glob belongs, a missing `in:`
+   * line, no heading). Absent or empty when it parsed, so the render names
+   * the section's own finding rather than guessing why `surface.in` is empty.
+   */
+  surfaceParseErrors?: string[]
+  /**
    * The Issue's `## Parts` list (`issue-validation.ts`'s `parseIssueParts`),
    * copied into §6 verbatim — one numbered Part per entry. `[]` is the
    * absent-section sentinel, same convention as `objectives`/`surface`.
@@ -1009,12 +1016,22 @@ export function renderBrief(facts: BriefFacts, template: string): RenderResult {
   // ISSUE CREATION gate starts requiring the section, not whether a brief
   // can be rendered without one. The message names the cutover so a
   // pre-cutover Issue reads this as "add the section", not as a gate bug.
-  const cutoverNote =
-    facts.cutovers.briefSectionsSinceIssue !== null
-      ? `the Issue predates the \`## Surface\`/\`## Parts\`/\`## Test plan\`/\`## Stop conditions\` gate cutover at #${facts.cutovers.briefSectionsSinceIssue}, but a brief still needs it to render`
-      : 'a brief still needs the `## Surface`/`## Parts`/`## Test plan`/`## Stop conditions` section to render'
+  // The cutover is named only for an Issue numbered below it: an Issue at or
+  // above the cutover (or a draft with no number yet) never predates it.
+  const cutover = facts.cutovers.briefSectionsSinceIssue
+  const predatesCutover = cutover !== null && facts.issue < cutover
+  const cutoverNote = predatesCutover
+    ? `the Issue predates the \`## Surface\`/\`## Parts\`/\`## Test plan\`/\`## Stop conditions\` gate cutover at #${cutover}, but a brief still needs it to render`
+    : 'a brief still needs the `## Surface`/`## Parts`/`## Test plan`/`## Stop conditions` section to render'
   if (facts.surface.in.length === 0) {
-    missing.push(`Surface (Issue has no \`## Surface\` section with a non-empty \`in:\` list — ${cutoverNote})`)
+    const parseErrors = facts.surfaceParseErrors ?? []
+    // A `## Surface` that failed to parse names its own finding; the
+    // cutover note only joins it for an Issue below the cutover.
+    missing.push(
+      parseErrors.length > 0
+        ? `Surface (${parseErrors.join(' ')}${predatesCutover ? ` — ${cutoverNote}` : ''})`
+        : `Surface (Issue has no \`## Surface\` section with a non-empty \`in:\` list — ${cutoverNote})`
+    )
   }
   if (facts.parts.length === 0) {
     missing.push(`Parts (Issue has no \`## Parts\` section with well-formed Part lines — ${cutoverNote})`)
