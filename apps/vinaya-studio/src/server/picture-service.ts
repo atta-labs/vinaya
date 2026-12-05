@@ -32,8 +32,9 @@ import { credentialVarNames, type LogSourceSpec, resolveReadHeaders, type Studio
  *  - Following reads on from exactly the last position each reader kept; a failed read is retried from that position.
  *  - A record already applied (by its identity) adds nothing again: a repeated record, a reopening that reads the
  *    stretch again, and a retry after a failure all leave the picture as it was.
- *  - Records read while opening keep their recorded time; records read while following take the local receipt time,
- *    except after a failed read, until the source is caught up again, when no record is newer than its recorded time.
+ *  - Every record takes the time it was recorded, never later than the local clock, whether read while opening or while
+ *    following. A followed record with no readable time takes the local receipt time, except after a failed read,
+ *    until the source is caught up again, when it takes none (never a sign of life).
  *  - Only the one thirty-second timer moves silence (`tick`); a record never does.
  *  - A failed read is a stated source failure with its cause, never an empty picture.
  */
@@ -651,10 +652,11 @@ export function createPictureService(options: PictureServiceOptions): PictureSer
 
   function receivedAtFor(repo: RepoState, record: OtelRecord, phase: Phase): number {
     const recorded = nanosToMs(record.time)
-    if (phase === 'opening') return recorded ?? 0
-    if (!repo.recovering) return clock()
-    // Read after a failure: never newer than its recorded time, never newer than now.
-    return recorded === null ? 0 : Math.min(recorded, clock())
+    // Every record takes the time it was recorded, never later than Studio's own clock (two machines' clocks differ).
+    if (recorded !== null) return Math.min(recorded, clock())
+    // No readable time: opening has none; following takes the receipt time, except after a failed read (never a sign of life).
+    if (phase === 'opening' || repo.recovering) return 0
+    return clock()
   }
 
   /** Reads one record into the repository's picture. Returns the task it changed, if any. */

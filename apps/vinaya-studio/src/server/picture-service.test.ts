@@ -598,6 +598,58 @@ describe('a read that fails part of the way through', () => {
   })
 })
 
+describe('a record keeps the time it was recorded, never later than the clock', () => {
+  const nanos = (ms: number) => String(BigInt(ms) * 1_000_000n)
+
+  /** A feed that opens empty and hands, on its next pull, the records of a real run with the given recorded times. */
+  async function lateFeed(timeOf: (index: number) => number | null): Promise<SourceFactory> {
+    const folder = logFolder()
+    await writeRun(folder, 91)
+    const real = await createFolderFeed({ repoDir: folder.repoDir }).open()
+    const records = real.records.map((record, index) => {
+      const at = timeOf(index)
+      return at === null ? { ...record, time: '0' } : { ...record, time: nanos(at) }
+    })
+    let pulled = false
+    const feed: RecordFeed = {
+      kind: 'folder',
+      open: async () => ({ records: [], gaps: [], startPosition: null, limits: [] }),
+      pull: async () => {
+        if (pulled) return { records: [], gaps: [] }
+        pulled = true
+        return { records, gaps: [] }
+      }
+    }
+    return () => feed
+  }
+
+  test('records followed late keep their recorded time, so the last sign is not the receipt time', async () => {
+    const now = Date.now()
+    const recorded = now - 20 * 60_000
+    const b = boot([folderRepository('/unused')], await lateFeed(() => recorded), { now })
+    await b.service.start()
+    const task = b.snapshot().picture.tasks[0]
+    expect(task?.lastSign).toBe(recorded)
+    expect(task?.feed.every((line) => line.at === recorded)).toBe(true)
+  })
+
+  test('a record from a clock ahead of Studio is capped at Studio clock', async () => {
+    const now = Date.now()
+    const b = boot([folderRepository('/unused')], await lateFeed(() => now + 3_600_000), { now })
+    await b.service.start()
+    await b.service.poll()
+    expect(b.snapshot().picture.tasks[0]?.lastSign).toBe(now)
+  })
+
+  test('a followed record with no readable time takes the receipt time', async () => {
+    const now = Date.now()
+    const b = boot([folderRepository('/unused')], await lateFeed(() => null), { now })
+    await b.service.start()
+    await b.service.poll()
+    expect(b.snapshot().picture.tasks[0]?.lastSign).toBe(now)
+  })
+})
+
 describe('the feeds themselves', () => {
   test('a server feed never asks for more than the route serves per page and reads on from its next position', async () => {
     const folder = logFolder()

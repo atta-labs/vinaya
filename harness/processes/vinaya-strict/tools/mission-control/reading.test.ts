@@ -709,6 +709,76 @@ describe('the record reading — O5, last sign and silence', () => {
     expect(only(tick(alive, sign + AMBER_AFTER_MS).picture).amber).toBe(true)
   })
 
+  it('a record recorded before the newest end signal never clears it, and a record recorded after it does', async () => {
+    const { runId, log } = startRun(2703)
+    log.round.started({ number: 1 })
+    log.run.paused({ round: 1, why: 'developer_turn_blocked' })
+    const events = await recordsOf(runId, T0, 1000)
+    const pausedAt = events.at(-1)?.receivedAt as number
+    const paused = reduceAllRecords(emptyPicture(), events)
+    expect(only(paused)).toMatchObject({ state: 'needs_you', lastSign: pausedAt })
+
+    // The round start of an earlier moment, delivered late: the pause stands, the last sign does not move.
+    const roundStart = events.find((e) => e.record.name === E.roundStarted)!
+    const late = reduceRecord(paused, {
+      position: events.length + 1,
+      receivedAt: roundStart.receivedAt,
+      record: roundStart.record
+    })
+    expect(only(late)).toMatchObject({ state: 'needs_you', lastSign: pausedAt })
+    expect(only(late).signals.pause).not.toBeNull()
+
+    // A new round recorded after the pause resumes the task, as before.
+    log.round.started({ number: 2 })
+    const next = (await recordsOf(runId)).at(-1)!
+    const resumed = reduceRecord(late, {
+      position: events.length + 2,
+      receivedAt: pausedAt + 5000,
+      record: next.record
+    })
+    expect(only(resumed)).toMatchObject({ state: 'running', lastSign: pausedAt + 5000 })
+    expect(only(resumed).signals.pause).toBeNull()
+  })
+
+  it('late records of earlier rounds and steps never reopen a finished task or move its last sign later', async () => {
+    const { runId, log } = startRun(2704)
+    approvedRound(log, 1)
+    log.run.ended({ outcome: 'ready', rounds: 1 })
+    log.run.exited({ kind: 'finished', code: 0 })
+    const events = await recordsOf(runId, T0, 1000)
+    const last = events.at(-1)?.receivedAt as number
+    const finished = reduceAllRecords(emptyPicture(), events)
+    expect(only(finished)).toMatchObject({ state: 'ready_to_merge', lastSign: last })
+
+    // Every earlier record is delivered again, late, each with its own earlier time.
+    const replay = events.slice(0, -2).map((e, i) => ({ ...e, position: events.length + 1 + i }))
+    const after = reduceAllRecords(finished, replay)
+    expect(only(after)).toMatchObject({ state: 'ready_to_merge', lastSign: last })
+    expect(only(after).signals.exit).not.toBeNull()
+    expect(only(after).signals.endedReady).toBe(true)
+    // A tick far later does not read it as presumed dead either.
+    expect(only(tick(after, last + 20 * MIN).picture).state).toBe('ready_to_merge')
+    // No feed line is timed after the newest record time.
+    expect(only(after).feed.every((line) => line.at <= last)).toBe(true)
+  })
+
+  it('a stop is cleared by a resumed round recorded after it, not by one recorded before', async () => {
+    const { runId, log } = startRun(2705)
+    log.round.started({ number: 1 })
+    log.run.ended({ outcome: 'stopped' })
+    const events = await recordsOf(runId, T0, 1000)
+    const stoppedAt = events.at(-1)?.receivedAt as number
+    const stopped = reduceAllRecords(emptyPicture(), events)
+    expect(only(stopped).state).toBe('stopped_itself')
+
+    log.round.started({ number: 2 })
+    const round2 = (await recordsOf(runId)).at(-1)!
+    const earlier = reduceRecord(stopped, { position: 100, receivedAt: stoppedAt - 1, record: round2.record })
+    expect(only(earlier).state).toBe('stopped_itself')
+    const later = reduceRecord(stopped, { position: 100, receivedAt: stoppedAt + 1, record: round2.record })
+    expect(only(later).state).toBe('running')
+  })
+
   it('a task that is waiting for a person is never silent', async () => {
     const { runId, log } = startRun(28)
     log.round.started({ number: 1 })
