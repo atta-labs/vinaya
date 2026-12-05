@@ -14,6 +14,14 @@ import {
   timeByRun,
   usageByUnitAndSeat
 } from './answers-recorded'
+import {
+  catchesAndEscapes,
+  checkOutcomes,
+  determinism,
+  outcomesByInstructionVersion,
+  recurringFindings,
+  strictnessBySeat
+} from './answers-partial'
 import type { RunSummary } from './summary'
 
 export type StatisticsQuestion<Answer> = {
@@ -26,8 +34,14 @@ export type StatisticsQuestion<Answer> = {
 
 export const STATISTICS_QUESTIONS = {
   q1: { number: QUESTIONS.q1.number, title: QUESTIONS.q1.title, run: completionByModel },
+  q2: { number: QUESTIONS.q2.number, title: QUESTIONS.q2.title, run: strictnessBySeat },
   q3: { number: QUESTIONS.q3.number, title: QUESTIONS.q3.title, run: usageByUnitAndSeat },
   q4: { number: QUESTIONS.q4.number, title: QUESTIONS.q4.title, run: timeByRun },
+  q5: { number: QUESTIONS.q5.number, title: QUESTIONS.q5.title, run: catchesAndEscapes },
+  q6: { number: QUESTIONS.q6.number, title: QUESTIONS.q6.title, run: checkOutcomes },
+  q7: { number: QUESTIONS.q7.number, title: QUESTIONS.q7.title, run: determinism },
+  q8: { number: QUESTIONS.q8.number, title: QUESTIONS.q8.title, run: recurringFindings },
+  q9: { number: QUESTIONS.q9.number, title: QUESTIONS.q9.title, run: outcomesByInstructionVersion },
   q10: { number: QUESTIONS.q10.number, title: QUESTIONS.q10.title, run: changeSizeBands },
   confidence: { number: QUESTIONS.confidence.number, title: QUESTIONS.confidence.title, run: confidenceComparison }
 } satisfies Record<`q${number}` | 'confidence', StatisticsQuestion<unknown>>

@@ -30,9 +30,13 @@ export type Coverage = {
   readonly unknowns: readonly UnknownFigure[]
 }
 
-type UsedRun = { readonly run: RunSummary; readonly key: string; readonly workRef: string }
+export type UsedRun = { readonly run: RunSummary; readonly key: string; readonly workRef: string }
 
-function partition(summaries: readonly RunSummary[]): { used: UsedRun[]; unfinished: number; noWorkRef: number } {
+export function partition(summaries: readonly RunSummary[]): {
+  used: UsedRun[]
+  unfinished: number
+  noWorkRef: number
+} {
   const used: UsedRun[] = []
   let unfinished = 0
   let noWorkRef = 0
@@ -44,7 +48,7 @@ function partition(summaries: readonly RunSummary[]): { used: UsedRun[]; unfinis
   return { used, unfinished, noWorkRef }
 }
 
-function coverageOf(
+export function coverageOf(
   summaries: readonly RunSummary[],
   parts: ReturnType<typeof partition>,
   unknowns: readonly UnknownFigure[]
@@ -58,13 +62,13 @@ function coverageOf(
   }
 }
 
-const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+export const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 const byNumber = (a: number, b: number): number => a - b
-const sortedKeys = (keys: Iterable<string>): string[] => [...keys].sort(byText)
+export const sortedKeys = (keys: Iterable<string>): string[] => [...keys].sort(byText)
 
 /** A count and the runs it counts. */
 export type Counted = { readonly count: number; readonly runIds: readonly string[] }
-const counted = (keys: readonly string[]): Counted => ({ count: keys.length, runIds: sortedKeys(keys) })
+export const counted = (keys: readonly string[]): Counted => ({ count: keys.length, runIds: sortedKeys(keys) })
 
 /** How many runs went green in a given round. */
 export type RoundCount = { readonly round: number; readonly runs: number; readonly runIds: readonly string[] }
@@ -73,8 +77,8 @@ export type RoundCount = { readonly round: number; readonly runs: number; readon
 export type Samples = { readonly values: Figure<readonly number[]>; readonly runIds: readonly string[] }
 
 const GREEN_RULE = 'approved'
-const ESCALATED_RULE = 'escalated'
-const isGreen = (run: RunSummary): boolean => run.stopRule.known && run.stopRule.value === GREEN_RULE
+export const ESCALATED_RULE = 'escalated'
+export const isGreen = (run: RunSummary): boolean => run.stopRule.known && run.stopRule.value === GREEN_RULE
 
 function samplesOf(
   entries: readonly { key: string; value: Figure<number> }[],
@@ -96,7 +100,7 @@ function samplesOf(
   }
 }
 
-function roundCounts(
+export function roundCounts(
   entries: readonly { key: string; round: Figure<number> }[],
   figure: string,
   unknowns: UnknownFigure[]
@@ -115,7 +119,7 @@ function roundCounts(
 }
 
 /** The round a run went green in: its recorded round count, which is the round it ended on. */
-const greenRoundOf = (run: RunSummary): Figure<number> => run.rounds
+export const greenRoundOf = (run: RunSummary): Figure<number> => run.rounds
 
 // ---------------------------------------------------------------------------
 // Question 1 — does a cheaper model finish?
