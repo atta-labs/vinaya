@@ -1,0 +1,257 @@
+import { describe, expect, test } from 'bun:test'
+import { QUESTIONS } from '../questions'
+import {
+  catchesAndEscapes,
+  checkOutcomes,
+  determinism,
+  outcomesByInstructionVersion,
+  recurringFindings,
+  strictnessBySeat
+} from './answers-partial'
+import { STATISTICS_QUESTIONS } from './questions'
+import { known, type RoundSummary, type RunSummary, unknown } from './summary'
+
+const U = <T = never>(reason = 'not recorded') => unknown<T>(reason)
+
+function round(number: number, extra: Partial<RoundSummary> = {}): RoundSummary {
+  return {
+    number,
+    outcome: known('green'),
+    filesChanged: known(2),
+    linesAdded: known(30),
+    linesRemoved: known(4),
+    timeMs: known(100),
+    verdicts: U(),
+    findings: U(),
+    confidence: known(80),
+    extraTurnSpent: known(false),
+    comparison: U(),
+    ...extra
+  }
+}
+
+function run(id: string, extra: Partial<RunSummary> = {}): RunSummary {
+  return {
+    runId: known(id),
+    traceId: `trace-${id}`,
+    workRef: known('task-1'),
+    startedAt: known('2026-01-01T00:00:00.000Z'),
+    endedAt: known('2026-01-01T01:00:00.000Z'),
+    finished: true,
+    outcome: known('ok'),
+    stopRule: known('approved'),
+    rounds: known(1),
+    totalMs: known(5000),
+    timeToGreenMs: known(4000),
+    pauses: 0,
+    waitedMs: known(0),
+    seats: [],
+    agentClockMs: known(900),
+    roundSummaries: [round(1)],
+    checks: U(),
+    failedNames: U(),
+    notPassed: [],
+    checkTimeMs: U(),
+    phaseTimeMs: U(),
+    processVersion: U(),
+    flowVersion: U(),
+    processDigest: U(),
+    pullRequestNumber: U(),
+    pullRequestState: U(),
+    reverts: 0,
+    incidents: 0,
+    ...extra
+  }
+}
+
+const notPassed = (name: string, result: string) => ({ name, version: 'v1', result, round: 1 })
+
+describe('the map', () => {
+  test('holds all eleven entries with the earlier numbers and titles, and runs each over no summaries', () => {
+    expect(Object.keys(STATISTICS_QUESTIONS)).toHaveLength(11)
+    for (const id of Object.keys(STATISTICS_QUESTIONS) as (keyof typeof STATISTICS_QUESTIONS)[]) {
+      expect(STATISTICS_QUESTIONS[id].number).toBe(QUESTIONS[id].number)
+      expect(STATISTICS_QUESTIONS[id].title).toBe(QUESTIONS[id].title)
+      expect(STATISTICS_QUESTIONS[id].run([]).coverage.runsRead).toBe(0)
+    }
+  })
+
+  test('coverage leaves out unfinished and unreferenced runs', () => {
+    const answer = determinism([run('a'), run('b', { finished: false }), run('c', { workRef: U() })])
+    expect(answer.coverage).toMatchObject({ runsRead: 3, runsUsed: 1, unfinishedLeftOut: 1, noWorkRefLeftOut: 1 })
+  })
+})
+
+describe('Question 2', () => {
+  const r1 = round(1, {
+    verdicts: known({ a: 'changes_requested', b: 'approve' }),
+    findings: known({
+      total: 4,
+      bySeverity: { high: 1, low: 3 },
+      blocking: 2,
+      notBlocking: 2,
+      bySeat: { a: { total: 2, blocking: 2 }, b: { total: 1, blocking: 0 }, unrecorded: { total: 1, blocking: 0 } }
+    })
+  })
+  const r2 = round(2, { verdicts: known({ a: 'approve', b: 'approve' }) })
+
+  test('counts verdicts and findings per seat, a seatless finding apart, severity per seat unknown', () => {
+    const answer = strictnessBySeat([run('r1', { roundSummaries: [r1, r2] })])
+    const a = answer.seats.find((s) => s.seat === 'a')
+    const b = answer.seats.find((s) => s.seat === 'b')
+    expect(a).toMatchObject({ verdictsRead: 2, approved: 1, changesRequested: 1, runIds: ['r1'] })
+    expect(a?.findingsByVerdict).toEqual([{ verdict: 'changes_requested', findings: { total: 2, blocking: 2 } }])
+    expect(b?.findingsByVerdict).toEqual([{ verdict: 'approve', findings: { total: 1, blocking: 0 } }])
+    expect(a?.findingsBySeverity.known).toBe(false)
+    expect(answer.unknownSeat).toEqual({ runIds: ['r1'], findings: { total: 1, blocking: 0 } })
+    expect(answer.roundFindingsBySeverity).toEqual({
+      known: true,
+      value: {
+        bySeverity: [
+          { severity: 'high', count: 1 },
+          { severity: 'low', count: 3 }
+        ],
+        runIds: ['r1']
+      }
+    })
+    expect(answer.coverage.unknowns.some((u) => u.reason.includes('per round, not per seat'))).toBe(true)
+  })
+
+  test('a round with no verdicts is an unknown and counts nothing', () => {
+    const answer = strictnessBySeat([run('r1')])
+    expect(answer.seats).toEqual([])
+    expect(answer.roundFindingsBySeverity.known).toBe(false)
+    expect(answer.coverage.unknowns.length).toBeGreaterThan(0)
+  })
+})
+
+describe('Question 5', () => {
+  test('counts failures by result, resolved ids and escapes as recorded', () => {
+    const answer = catchesAndEscapes([
+      run('r1', {
+        failedNames: known(['lint']),
+        notPassed: [notPassed('lint', 'fail'), notPassed('lint', 'timeout')],
+        reverts: 1,
+        roundSummaries: [round(1, { comparison: known({ open: [], resolved: ['f1', 'f2'], new: [], recurring: [] }) })]
+      })
+    ])
+    expect(answer.checkFailures).toEqual({
+      known: true,
+      value: {
+        total: 2,
+        byResult: [
+          { result: 'fail', count: 1 },
+          { result: 'timeout', count: 1 }
+        ],
+        runIds: ['r1']
+      }
+    })
+    expect(answer.findingsResolved).toEqual({ known: true, value: { count: 2, runIds: ['r1'] } })
+    expect(answer.escapes).toEqual({ known: true, value: { reverts: 1, incidents: 0, runIds: ['r1'] } })
+  })
+
+  test('empty lists and no revert or incident read unknown with their reasons, never zero', () => {
+    const answer = catchesAndEscapes([
+      run('r1', {
+        roundSummaries: [round(1, { comparison: known({ open: [], resolved: [], new: [], recurring: [] }) })]
+      })
+    ])
+    expect(answer.findingsResolved).toEqual({
+      known: false,
+      reason: "the comparison's lists stay empty while review reports carry no finding state"
+    })
+    expect(answer.escapes).toEqual({
+      known: false,
+      reason: 'nothing in the harness records a revert or an incident yet'
+    })
+    expect(answer.checkFailures.known).toBe(false)
+  })
+})
+
+describe('Question 6', () => {
+  test('counts failures per check and the totals, with correction time and false rejections unknown', () => {
+    const counts = (ran: number) =>
+      known({ ran: known(ran), passed: known(ran - 1), skipped: known(0), failed: known(1) })
+    const answer = checkOutcomes([
+      run('r1', { checks: counts(10), failedNames: known(['lint']), notPassed: [notPassed('lint', 'fail')] }),
+      run('r2', {
+        checks: counts(5),
+        failedNames: known(['lint', 'types']),
+        notPassed: [notPassed('lint', 'fail'), notPassed('lint', 'fail'), notPassed('types', 'fail')]
+      })
+    ])
+    expect(answer.checks.map((c) => [c.check, c.failures])).toEqual([
+      ['lint', known(3)],
+      ['types', known(1)]
+    ])
+    expect(answer.ran).toEqual({ value: known(15), runIds: ['r1', 'r2'] })
+    expect(answer.passed.value).toEqual(known(13))
+    expect(answer.skipped.value).toEqual(known(0))
+    expect(answer.correctionTimeMs).toEqual({ known: false, reason: "a check's pass is not recorded" })
+    expect(answer.falseRejections).toEqual({ known: false, reason: 'no labels recorded' })
+  })
+
+  test('a total no run recorded is unknown, and a name only a span gave has unknown failures', () => {
+    const answer = checkOutcomes([run('r1', { failedNames: known(['lint']) })])
+    expect(answer.ran.value.known).toBe(false)
+    expect(answer.checks[0]?.failures.known).toBe(false)
+  })
+})
+
+describe('Question 7', () => {
+  test('answers failures per check and reads determinism unknown with both reasons', () => {
+    const answer = determinism([run('r1', { failedNames: known(['lint']), notPassed: [notPassed('lint', 'fail')] })])
+    expect(answer.failures).toHaveLength(1)
+    expect(answer.failures[0]).toMatchObject({ check: 'lint', failures: known(1), versions: ['v1'] })
+    expect(answer.determinism).toEqual({
+      known: false,
+      reason: 'no input fingerprint is recorded, and the recorded check version is one constant'
+    })
+  })
+})
+
+describe('Question 8', () => {
+  test('lists recurring ids with unknown severity and counts same_finding stops', () => {
+    const answer = recurringFindings([
+      run('r1', {
+        stopRule: known('same_finding'),
+        roundSummaries: [round(2, { comparison: known({ open: [], resolved: [], new: [], recurring: ['f9', 'f1'] }) })]
+      }),
+      run('r2')
+    ])
+    expect(answer.findings.known && answer.findings.value.map((f) => [f.runId, f.round, f.id])).toEqual([
+      ['r1', 2, 'f1'],
+      ['r1', 2, 'f9']
+    ])
+    expect(answer.findings.known && answer.findings.value[0]?.severity.known).toBe(false)
+    expect(answer.sameFindingStops).toEqual({ count: 1, runIds: ['r1'] })
+  })
+
+  test('no recurring id reads unknown with the empty-lists reason', () => {
+    const answer = recurringFindings([run('r1')])
+    expect(answer.findings).toEqual({
+      known: false,
+      reason: "the comparison's lists stay empty while review reports carry no finding state"
+    })
+    expect(answer.sameFindingStops).toEqual({ count: 0, runIds: [] })
+  })
+})
+
+describe('Question 9', () => {
+  test('counts runs, escalations and green rounds per process version; objectives unknown', () => {
+    const answer = outcomesByInstructionVersion([
+      run('r1', { processVersion: known('p1'), flowVersion: known('f1'), rounds: known(2) }),
+      run('r2', { processVersion: known('p1'), flowVersion: known('f2'), stopRule: known('escalated') }),
+      run('r3', { processVersion: known('p2'), rounds: known(1) }),
+      run('r4')
+    ])
+    expect(answer.versions.map((v) => v.version)).toEqual(['p1', 'p2'])
+    const p1 = answer.versions[0]
+    expect(p1?.flowVersions).toEqual(['f1', 'f2'])
+    expect(p1?.runs).toEqual({ count: 2, runIds: ['r1', 'r2'] })
+    expect(p1?.escalated).toEqual({ count: 1, runIds: ['r2'] })
+    expect(p1?.roundsToGreen).toEqual([{ round: 2, runs: 1, runIds: ['r1'] }])
+    expect(p1?.unmetObjectives).toEqual({ known: false, reason: 'verdicts record no objectives' })
+    expect(answer.coverage.unknowns.some((u) => u.figure === 'run r4.processVersion')).toBe(true)
+  })
+})
