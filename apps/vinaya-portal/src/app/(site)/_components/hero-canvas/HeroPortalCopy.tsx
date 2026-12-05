@@ -1,7 +1,8 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
-import { clamp01, Heading, TerminalCommand, Text } from '@vinaya/ui'
+import { ArrowDown } from 'lucide-react'
+import { Button, clamp01, Heading, TerminalCommand, Text } from '@vinaya/ui'
 import { LetterText } from './LetterText'
 import { type HeroTimeline, LANDING_TIMELINE } from './hero-timeline'
 import { LOOP_PATH } from './loop-glyph'
@@ -28,7 +29,15 @@ const INSTALL = 'npx @attalabs/vinaya quickstart'
    the bottom left and the name centred under the top bar, over the mark */
 const NAME_OVER_MARK = 'absolute inset-x-0 top-[clamp(4.5rem,11vh,7rem)] flex flex-col items-center px-4 text-center'
 const TITLE_OVER_MARK = 'absolute inset-x-0 top-[clamp(6rem,21vh,13rem)] flex justify-center px-4 text-center'
-const NAME_BOTTOM_LEFT = 'absolute bottom-[clamp(2rem,8vh,5rem)] left-[clamp(1rem,5vw,5rem)]'
+/* the way on, centred under the mark, level with the title at the bottom left */
+const SEE_MORE =
+  'pointer-events-none absolute inset-x-0 bottom-[clamp(2rem,8vh,5rem)] flex justify-center px-4 max-md:hidden'
+/* the first part of the page after the hero: the hero's own section, then the page's first section */
+const seeMore = () =>
+  document.getElementById('hero')?.nextElementSibling?.querySelector('section')?.scrollIntoView({ behavior: 'smooth' })
+/* on a phone the words sit centred at the bottom, and the way on is left out: the command takes its place */
+const NAME_BOTTOM_LEFT =
+  'absolute bottom-[clamp(2rem,8vh,5rem)] left-[clamp(1rem,5vw,5rem)] max-md:inset-x-0 max-md:flex max-md:flex-col max-md:items-center max-md:px-4 max-md:text-center'
 
 /* the name's letters: each starts within LETTER_SPREAD of the wave and takes LETTER_IN to come in, flickering at
    LETTER_FLICKER while it does (seconds, per second) */
@@ -93,6 +102,7 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
   const titleRef = useRef<HTMLDivElement>(null)
   const installRef = useRef<HTMLDivElement>(null)
   const shrinkRef = useRef<HTMLDivElement>(null)
+  const seeMoreRef = useRef<HTMLDivElement>(null)
   const letterRefs = useRef<(HTMLSpanElement | null)[]>([])
   const lineRefs = useRef<(HTMLSpanElement | null)[]>([])
 
@@ -118,6 +128,12 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
       if (scrollRef.current) scrollRef.current.style.transform = `translateY(${(-scrolled).toFixed(1)}px)`
       /* on one screen the name over the mark rides the page too, so it leaves with the rest while the scene stays */
       if (firstScreen && ringRef.current) ringRef.current.style.transform = `translateY(${(-scrolled).toFixed(1)}px)`
+      /* the way on is gone within the first tenth of a screen of scroll, before it can ride up over the mark */
+      if (seeMoreRef.current) {
+        const away = clamp01(scrolled / (window.innerHeight * 0.1))
+        seeMoreRef.current.style.opacity = (1 - away).toFixed(3)
+        seeMoreRef.current.inert = away >= 1
+      }
       /* the name and the way in step aside while the dive the Discover button asked for plays */
       const diving = viewport.dataset.heroDiscover === 'on'
       root.style.opacity = diving ? '0' : '1'
@@ -197,7 +213,7 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
         <div
           ref={ringRef}
           data-on='off'
-          className='invisible absolute inset-0 opacity-0 transition-[opacity,visibility] duration-600 ease-out data-[on=on]:visible data-[on=on]:opacity-100'
+          className='invisible absolute inset-0 z-1 opacity-0 transition-[opacity,visibility] duration-600 ease-out data-[on=on]:visible data-[on=on]:opacity-100'
         >
           <div ref={titleRef} className={firstScreen ? NAME_OVER_MARK : TITLE_OVER_MARK}>
             {firstScreen ? (
@@ -237,6 +253,14 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
               </Heading>
             )}
           </div>
+          {firstScreen ? (
+            <div ref={seeMoreRef} className={SEE_MORE}>
+              <Button variant='subtle' size='lg' className='pointer-events-auto' onClick={seeMore}>
+                See more
+                <ArrowDown />
+              </Button>
+            </div>
+          ) : null}
         </div>
       ) : null}
       <div ref={scrollRef} className='absolute inset-x-0 top-0'>
@@ -248,7 +272,7 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
             <div
               ref={shrinkRef}
               data-on='off'
-              className='origin-bottom-left transition-transform duration-1000 ease-in-out data-[on=on]:scale-[0.55]'
+              className='origin-bottom-left transition-transform duration-1000 ease-in-out data-[on=on]:scale-[0.55] max-md:origin-bottom'
             >
               <Heading
                 caps
@@ -262,20 +286,28 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
               >
                 {opening.map((line, li) => (
                   <span key={line} className={li === 0 ? 'block' : 'block text-muted-foreground'}>
-                    {Array.from(line).map((ch) => {
-                      const i = k++
-                      return (
-                        <span
-                          key={i}
-                          ref={(el) => {
-                            letterRefs.current[i] = el
-                          }}
-                          className='inline-block whitespace-pre opacity-0'
-                        >
-                          {ch}
-                        </span>
-                      )
-                    })}
+                    {/* each word kept whole, so a narrow screen breaks the line between words, never inside one */}
+                    {line.split(/( )/).map((word, wi) => (
+                      <span
+                        key={`${wi}-${word}`}
+                        className={word === ' ' ? undefined : 'inline-block whitespace-nowrap'}
+                      >
+                        {Array.from(word).map((ch) => {
+                          const i = k++
+                          return (
+                            <span
+                              key={i}
+                              ref={(el) => {
+                                letterRefs.current[i] = el
+                              }}
+                              className='inline-block whitespace-pre opacity-0'
+                            >
+                              {ch}
+                            </span>
+                          )
+                        })}
+                      </span>
+                    ))}
                   </span>
                 ))}
               </Heading>

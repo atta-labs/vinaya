@@ -7,7 +7,8 @@ import { lightFinish, lookHex } from './harness-metal'
    Colours: --foreground for every glow, the darker of --background and --foreground for the horizon (so main is a
    hole in either scheme), and the loop's ramp (--warning, --destructive, --success) for the few warm sparks. Read
    through `tokenHex`; each builder's retheme() re-reads them. Additive light in dark, plain alpha in light. The hole
-   itself is a ball of dark carbon metal with nothing round it but its disk's dust (buildBlackHole's retheme). */
+   itself is a ball of dark carbon metal when dark, and a well (a pit in the ink, no ball) when light, with nothing
+   round it but its disk's dust (buildBlackHole's retheme). */
 
 const isDark = () => document.documentElement.dataset.theme === 'dark'
 
@@ -71,7 +72,7 @@ const HALO_VS = `
   }`
 const HALO_FS = `
   uniform float uR; uniform float uHalf; uniform float uTime; uniform float uAlpha;
-  uniform vec3 uGlow; uniform vec3 uHorizon; uniform float uBurn;
+  uniform vec3 uGlow; uniform vec3 uHorizon; uniform float uBurn; uniform float uPit; uniform vec3 uPage;
   varying vec2 vUv;
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float soft(vec2 p) {
@@ -81,6 +82,22 @@ const HALO_FS = `
   void main() {
     vec2 p = (vUv - 0.5) * 2.0 * uHalf;
     float x = length(p) / uR;
+    /* the well (light only): a pit in the ink round the hole, solid to its edge and thinning out into the page, and
+       a thin ring of matter in the page's colour orbiting just outside the edge, faster the closer it is, so the
+       hole's limit shows against the pit */
+    if (uPit > 0.5) {
+      float pit = x < 1.0 ? 1.0 : pow(1.0 - smoothstep(1.0, 2.75, x), 2.2);
+      float ph = atan(p.y, p.x) + uTime * 0.5 * pow(1.0 / max(x, 1.0), 3.0);
+      vec2 pc = vec2(floor(ph * 240.0), floor(log(max(x, 1.0)) * 260.0));
+      float speck = pow(hash(pc), 9.0) * 2.2;
+      vec2 sc = vec2(floor(ph / 6.2832 * 48.0), floor(log(max(x, 1.0)) * 40.0));
+      float streak = step(0.72, hash(sc)) * sin(3.1416 * fract(ph / 6.2832 * 48.0)) * (0.4 + 0.6 * hash(sc + 5.0));
+      float ring = exp(-pow((x - 1.06) / 0.07, 2.0)) * 0.55 + exp(-pow((x - 1.16) / 0.16, 2.0)) * 0.45;
+      float lit = x < 1.0 ? 0.0 : clamp(ring * (speck + streak + 0.2), 0.0, 1.0);
+      gl_FragColor = vec4(mix(uHorizon, uPage, lit), max(pit, lit));
+      #include <colorspace_fragment>
+      return;
+    }
     if (x < 0.99) discard;
     float th = atan(p.y, p.x);
     float lx = log(x);
@@ -184,7 +201,9 @@ export function buildBlackHole(THREE, { radius, seed = 11 }) {
       uAlpha: { value: 1 },
       uGlow: { value: new THREE.Color() },
       uHorizon: { value: new THREE.Color() },
-      uBurn: { value: 0 }
+      uBurn: { value: 0 },
+      uPit: { value: 0 },
+      uPage: { value: new THREE.Color() }
     },
     vertexShader: HALO_VS,
     fragmentShader: HALO_FS,
@@ -284,15 +303,20 @@ export function buildBlackHole(THREE, { radius, seed = 11 }) {
   }
 
   function retheme() {
-    /* the mark stands off the ball: the ink's light colour on the dark ball when dark; when light the light finish's
-       mark colour (harness-metal.js LIGHT_FINISHES) */
-    paintMark(tokenHex(isDark() ? '--foreground' : lightFinish().sphere.mark))
+    /* the mark stands off the hole: the ink's light colour on the dark ball when dark, the page's colour on the ink
+       disc when light */
+    paintMark(tokenHex(isDark() ? '--foreground' : '--background'))
     const p = readCosmosPalette()
     if (!p) return
     /* the carbon ball: when dark in the scheme's darkest colour; when light the light finish's ball (harness-metal.js
        LIGHT_FINISHES); the halo's grain and burning edge are off, and in light the disk's dust is faint */
-    horizon.material = carbonMat
-    halo.visible = false
+    /* in light there is no ball: the hole is a flat disc of solid ink with no shading or shine (the horizon shader),
+       main's name on it in the page's colour, and the halo becomes the well, a pit in the ink sinking into the page
+       behind the whole harness */
+    horizon.material = p.dark ? carbonMat : horizonMat
+    halo.visible = !p.dark
+    haloMat.uniforms.uPit.value = p.dark ? 0 : 1
+    haloMat.uniforms.uPage.value.copy(lin(THREE, tokenHex('--background')))
     const ball = lightFinish().sphere
     carbonMat.color.copy(lin(THREE, p.dark ? p.horizon : lookHex(ball.colour)))
     /* on a dark page the room's full light turns the ball to chrome: it takes a fraction of it, so it stays carbon */
@@ -307,7 +331,7 @@ export function buildBlackHole(THREE, { radius, seed = 11 }) {
     haloMat.uniforms.uHorizon.value.copy(lin(THREE, p.horizon))
     haloMat.uniforms.uBurn.value = p.dark ? 0 : 1
     paintRamp(THREE, diskMat, p)
-    diskMat.uniforms.uAlpha.value = p.dark ? 0.32 : 0.18
+    diskMat.uniforms.uAlpha.value = p.dark ? 0.32 : 0.55
     for (const m of [haloMat, diskMat]) {
       m.blending = p.dark ? THREE.AdditiveBlending : THREE.NormalBlending
       m.needsUpdate = true
@@ -516,18 +540,19 @@ const SHIELD_VS = `
     float wave = pow(0.5 + 0.5 * sin(dot(aC, vec3(0.62, 0.48, 0.62)) * 5.0 - uTime * 0.5), 16.0);
     /* a whole group of touching cells lights together (aG is the group's own random), fading in and out */
     float slot = uTime * 0.35 + aG * 3.0;
-    float lit = step(0.975, fract(aG * 91.7 + floor(slot) * 0.137)) * sin(3.1416 * fract(slot));
+    float lit = step(0.993, fract(aG * 91.7 + floor(slot) * 0.137)) * sin(3.1416 * fract(slot));
     float target = abs(aI - uTarget) < 0.5 ? uTargetOn : 0.0;
     /* the near half only: the far half would show only outside the hole and double the cells there, a ring */
-    float edge = (1.0 - 0.8 * pow(fr, 3.0)) * smoothstep(0.0, 0.2, facing);
-    vA = ((on * (0.16 + 0.1 * wave + 0.25 * lit) + flash * 0.6) * edge + target * 0.7) * (1.0 - opening);
-    vF = clamp(flash * 1.5 + target * 0.8, 0.0, 1.0);
-    vT = lit > 0.05 ? 1.0 + floor(fract(aG * 7.3) * 3.0) : 0.0;
+    /* quiet: a faint net, its growth a soft brightening (no colour); only a rare lit group leans to the ring colour */
+    float edge = (1.0 - 0.85 * pow(fr, 3.0)) * smoothstep(0.0, 0.25, facing);
+    vA = ((on * (0.11 + 0.05 * wave + 0.35 * lit) + flash * 0.2) * edge + target * 0.7) * (1.0 - opening);
+    vF = clamp(lit * 0.7 + target * 0.8, 0.0, 1.0);
+    vT = 0.0;
     gl_Position = projectionMatrix * mv;
     /* the gap between two dots of an outline, in device pixels: as the camera comes close the cells grow on screen
        and the dots would drift apart into nothing, so they grow with it (only as far as it takes, to a limit) */
     float gap = uGap * length(modelViewMatrix[0].xyz) * projectionMatrix[1][1] / -mv.z * uH * 0.5;
-    gl_PointSize = max(uDpr * (1.6 + 1.6 * flash + 0.4 * lit + 0.6 * target), min(gap * 0.45, uDpr * 2.6));
+    gl_PointSize = max(uDpr * (1.4 + 0.4 * flash + 0.4 * lit + 0.6 * target), min(gap * 0.45, uDpr * 2.3));
   }`
 const SHIELD_FS = `
   uniform vec3 uGlow; uniform vec3 uFire; uniform vec3 uW; uniform vec3 uD; uniform vec3 uS; uniform float uAlpha;
@@ -1152,7 +1177,7 @@ export function buildShield(THREE, { radius, detail = 5, inset = 0.82, perEdge =
     shellMat.uniforms.uColor.value.copy(lin(THREE, tokenHex('--background')))
     paintRamp(THREE, mat, pal)
     mat.uniforms.uFire.value.copy(lin(THREE, pal.fire))
-    mat.uniforms.uAlpha.value = pal.dark ? 0.6 : 0.5
+    mat.uniforms.uAlpha.value = pal.dark ? 0.45 : 0.4
     mat.blending = pal.dark ? THREE.AdditiveBlending : THREE.NormalBlending
     mat.needsUpdate = true
     neurons.retheme()

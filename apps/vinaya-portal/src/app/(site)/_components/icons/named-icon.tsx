@@ -1,3 +1,5 @@
+'use client'
+
 import type { IconProps } from '@vinaya/ui'
 import { iconForName } from './registry'
 

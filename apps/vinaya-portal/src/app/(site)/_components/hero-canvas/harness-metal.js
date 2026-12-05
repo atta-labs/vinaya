@@ -9,7 +9,7 @@ import { colorHex, tokenHex } from '@vinaya/ui'
 
 /* the light harness's beige: the warm off-white mixed in oklch with a little over a quarter of the theme's amber (a
    light tan; mixing in linear light instead drifts to yellow or copper) */
-export const BEIGE = { from: '--secondary', to: '--chart-4', share: 28 }
+export const BEIGE = { from: '--hero-secondary', to: '--chart-4', share: 28 }
 
 /* The light scheme's finishes for the harness and main's ball, one picked by LIGHT_FINISH. A colour is a theme variable
    or a CSS color-mix in oklch of two ({ from, to, share }); `lit` is how much of the room's light the harness shows
@@ -27,8 +27,8 @@ export const LIGHT_FINISHES = {
   },
   /* matte, a step darker than the page */
   warmWhite: {
-    harness: { colour: '--muted', lit: 0, cap: 0 },
-    sphere: { colour: '--muted', metal: 0, rough: 1, mark: '--foreground' }
+    harness: { colour: '--hero-muted', lit: 0, cap: 0 },
+    sphere: { colour: '--hero-muted', metal: 0, rough: 1, mark: '--foreground' }
   },
   /* matte beige */
   beigeMatte: {
@@ -37,9 +37,9 @@ export const LIGHT_FINISHES = {
   },
   /* light neutral grey metal, its light held so a face turned up to the room's ceiling never turns white */
   greyMetal: {
-    harness: { colour: { from: '--muted', to: '--muted-foreground', share: 45 }, lit: 1, cap: 1.2 },
+    harness: { colour: { from: '--hero-muted', to: '--muted-foreground', share: 45 }, lit: 1, cap: 1.2 },
     sphere: {
-      colour: { from: '--muted', to: '--muted-foreground', share: 20 },
+      colour: { from: '--hero-muted', to: '--muted-foreground', share: 20 },
       metal: 1,
       rough: 0.45,
       mark: '--foreground'
@@ -73,7 +73,7 @@ export const LIGHT_FINISH = 'blend'
 export const lightFinish = () => LIGHT_FINISHES[LIGHT_FINISH]
 
 export const METAL_LOOKS = {
-  gunmetal: { token: '--secondary', metalness: 0.95, roughness: 0.42, wear: 0.3, streak: 0.18 },
+  gunmetal: { token: '--hero-secondary', metalness: 0.95, roughness: 0.42, wear: 0.3, streak: 0.18 },
   blacksteel: { token: '--background', metalness: 1, roughness: 0.28, wear: 0.22, streak: 0.12 },
   /* volcanic glass: one dark tone, not lit by the room at all, so it never brightens or darkens by what the room
      happens to show it; the only light on it is a soft sheen that grows as a face is seen more at a slant, so the
@@ -83,7 +83,8 @@ export const METAL_LOOKS = {
      light finish (LIGHT_FINISHES): its colour, how much of the room's light it shows and how high that light may go.
      Barely worn. */
   obsidian: {
-    token: { dark: '--card', light: lightFinish().harness.colour },
+    /* dark: the card with a breath of the ink, so the stone seen from above reads as dark stone, not a hole */
+    token: { dark: { from: '--hero-card', to: '--foreground', share: 9 }, light: lightFinish().harness.colour },
     cap: { dark: 0, light: lightFinish().harness.cap },
     metalness: 1,
     roughness: 0.2,

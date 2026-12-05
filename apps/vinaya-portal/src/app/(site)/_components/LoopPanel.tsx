@@ -701,7 +701,7 @@ function LoopCard({
       variant='unstyled'
       href={href}
       onClick={() => closeNavigationMenus()}
-      className='flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-card p-3 text-card-foreground transition-colors hover:border-foreground/30'
+      className='flex w-64 min-w-0 flex-col gap-2 rounded-xl border border-border bg-card p-3 text-card-foreground transition-colors hover:border-foreground/30 lg:w-auto'
     >
       <span className='flex min-w-0 flex-col gap-0.5'>
         <span className={accent}>
@@ -781,7 +781,8 @@ export function LoopPanels({ planHref, loopHref }: { planHref: string; loopHref:
     return <LoopCard href={href} {...LOOPS[kind]} />
   }
   return (
-    <div className='grid grid-cols-2 gap-2'>
+    // the menu's cards side by side; in the phone and tablet sheet, one below the other at the menu cards' width, like its rows
+    <div className='flex flex-col gap-2 lg:grid lg:grid-cols-2'>
       {card('plan', planHref)}
       {card('dev', loopHref)}
     </div>

@@ -4,7 +4,7 @@ import type { TopBarGroupItem, TopBarGroupSection, TopBarLinkGroup, TopBarNavIte
 import { DOCS_NAV } from '../docs/_lib/portal-docs'
 import { NamedIcon } from './icons'
 import { LoopPanels } from './LoopPanel'
-import iconCycle from './menu-icon-cycle.module.css'
+import { CyclingMenuIcon } from './CyclingMenuIcon'
 import { WaysOfWorkMorph } from './WaysOfWorkMorph'
 import { FindingScene, ProposalScene, StudioScene, TelemetryScene } from './menu-previews'
 import { BRAIN_HREF, BRAIN_PARTS, DEV_REVIEW_LOOP_HREF, PLAN_REVIEW_LOOP_HREF, brainPartHref } from './site-pages'
@@ -63,18 +63,6 @@ const DOCS_WIDTH = 'w-[min(32rem,calc(100vw-2rem))]'
 
 function harnessSection(label: string, id: string, description: string, icon: ReactNode): TopBarGroupItem {
   return { label, href: `/harness#${id}`, description, icon }
-}
-
-function CyclingMenuIcon({ names }: { names: readonly [string, string, string] }) {
-  return (
-    <span className={iconCycle.cycle} aria-hidden='true'>
-      {names.map((name) => (
-        <span key={name}>
-          <NamedIcon name={name} size='card' still />
-        </span>
-      ))}
-    </span>
-  )
 }
 
 /** A row of the footer's map: a name behind its own small icon. The map sends each row to the docs page that

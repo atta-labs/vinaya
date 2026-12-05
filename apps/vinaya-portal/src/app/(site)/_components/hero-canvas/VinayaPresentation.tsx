@@ -257,16 +257,17 @@ function PresentationSection({
   )
 }
 
-/* A section that plays: a screen of scroll for each of its points (three or four), its one screen pinned. Scroll picks the step, never more: the step's point is lit and the window at the right plays that step's part
-   by time, starting over each time the step comes up (SectionVisuals.tsx). On a narrow screen the window is not shown
-   and the section is one screen; under reduced motion nothing is pinned or played: every step is lit and the window
-   shows its last step's finished state. */
+/* A section that plays: a screen of scroll for each of its points (three or four), its one screen pinned. Scroll picks
+   the step, never more: the step's point is lit and the window plays that step's part by time, starting over each time
+   the step comes up (SectionVisuals.tsx). On a wide screen the window sits at the right; on a narrow one it sits under
+   the words, and only the lit point shows its line, so words and window fit one screen. Under reduced motion nothing
+   is pinned or played: every step is lit and the window shows its last step's finished state. */
 /** The scroll height of a playing section with this many steps: a screen of scroll for each. */
-const PINNED_HEIGHT: Record<number, string> = { 3: 'lg:h-[300dvh]', 4: 'lg:h-[400dvh]' }
+const PINNED_HEIGHT: Record<number, string> = { 3: 'h-[300dvh]', 4: 'h-[400dvh]' }
 
 /**
  * Scrolls a playing section to the middle of step `at`'s screen of scroll, so a point clicked plays its part. A
- * section that is not pinned (a narrow screen, reduced motion) is one screen tall and has no steps to scroll to.
+ * section that is not pinned (reduced motion) is at least one screen tall and has no steps to scroll to.
  */
 function goToStep(section: HTMLElement, at: number, steps: number) {
   const range = section.offsetHeight - window.innerHeight
@@ -289,27 +290,36 @@ function PinnedSection({ section, index, stage }: { section: Section; index: num
     <section ref={ref} id={section.id} className={cn('relative w-full', pinned && PINNED_HEIGHT[steps])}>
       <div
         data-play={seen ? '' : undefined}
-        className='relative isolate min-h-dvh lg:sticky lg:top-0 lg:flex lg:h-dvh lg:items-center'
+        className={cn(
+          'relative isolate',
+          pinned ? 'sticky top-0 flex h-dvh items-center' : 'flex min-h-dvh items-center lg:h-dvh'
+        )}
       >
         <LandingAura index={index} />
-        <div className='mx-auto grid h-full w-full max-w-[88rem] items-center gap-12 px-[clamp(1rem,3vw,3rem)] py-24 lg:grid-cols-[minmax(0,10fr)_minmax(0,13fr)] lg:gap-12 lg:py-10'>
-          <div className='relative'>
-            <Text variant='eyebrow' tone='accent' className='m-0 mb-4'>
+        <div className='mx-auto flex h-full w-full max-w-[88rem] flex-col justify-center gap-6 px-[clamp(1rem,3vw,3rem)] pt-20 pb-6 lg:grid lg:grid-cols-[minmax(0,10fr)_minmax(0,13fr)] lg:items-center lg:gap-12 lg:py-10'>
+          <div className='relative shrink-0'>
+            <Text variant='eyebrow' tone='accent' className='m-0 mb-3 lg:mb-4'>
               {`0${index + 1} · ${section.product}`}
             </Text>
             <Heading caps level={2} variant='page' weight='medium' family='sans' className='m-0'>
               <LetterText text={section.title} mode='type' step={0.025} />
             </Heading>
-            <Text size='lg' leading='snug' tone='muted' className='m-0 mt-4 max-w-2xl'>
+            {/* a short phone leaves the section's line out, so its points and window share the one screen */}
+            <Text
+              size='lg'
+              leading='snug'
+              tone='muted'
+              className='m-0 mt-3 max-w-2xl lg:mt-4 max-lg:[@media(max-height:720px)]:hidden'
+            >
               <LetterText text={section.line} mode='type' delay={0.6} />
             </Text>
-            <ol className='m-0 mt-7 flex list-none flex-col gap-4 p-0'>
+            <ol className='m-0 mt-5 flex list-none flex-col gap-3 p-0 lg:mt-7 lg:gap-4'>
               {section.points.map((point, at) => (
                 <li
                   key={point.title}
                   className={cn(
                     'grid grid-cols-[3px_minmax(0,1fr)] gap-5 transition-opacity duration-300 motion-reduce:transition-none',
-                    pinned && step !== at && 'lg:opacity-35'
+                    pinned && step !== at && 'opacity-35'
                   )}
                 >
                   <span className='bg-foreground' />
@@ -319,18 +329,19 @@ function PinnedSection({ section, index, stage }: { section: Section; index: num
                     hoverScale={1}
                     tapScale={1}
                     aria-current={pinned && step === at ? 'step' : undefined}
-                    onClick={() => ref.current && goToStep(ref.current, at, steps)}
+                    onClick={() => pinned && ref.current && goToStep(ref.current, at, steps)}
                     className='flex-col gap-1'
                   >
                     <Text as='span' variant='eyebrow'>{`0${at + 1} · ${point.title}`}</Text>
-                    <Text as='span' size='md' tone='muted'>
+                    {/* on a narrow screen only the lit point says its line, so the words leave room for the window */}
+                    <Text as='span' size='md' tone='muted' className={cn(pinned && step !== at && 'max-lg:hidden')}>
                       {point.line}
                     </Text>
                   </Button>
                 </li>
               ))}
             </ol>
-            <Text size='sm' className='m-0 mt-7'>
+            <Text size='sm' className='m-0 mt-5 lg:mt-7'>
               <NextLink href={section.more.href} variant='link'>
                 {section.more.label} →
               </NextLink>
@@ -339,7 +350,8 @@ function PinnedSection({ section, index, stage }: { section: Section; index: num
           <div
             aria-hidden
             data-section-visual={section.id}
-            className='hidden h-full min-h-0 min-w-0 flex-col justify-center lg:flex'
+            // on a narrow screen the window takes the room left under the words, and a short screen draws it smaller
+            className='flex min-h-0 min-w-0 flex-col justify-center lg:h-full'
           >
             <stage.Window step={step} />
           </div>
