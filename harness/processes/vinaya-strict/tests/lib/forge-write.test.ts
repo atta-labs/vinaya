@@ -1104,6 +1104,37 @@ describe('validateIssueContent refuses an unregistered project, an unrunnable Te
     ].join('\n')
   }
 
+  it('accepts a Docs field that names only a tracked kernel specification', () => {
+    const body = issueBody({}).replace(
+      '**Docs to keep coherent** — no-doc-surface.',
+      '**Docs to keep coherent** — `harness/kernel/log/log.md`.'
+    )
+    const run = (trackedFiles: string[]) =>
+      validateIssueContent({
+        body,
+        labels: [],
+        sharedPackages: [],
+        projectPaths: REGISTRY,
+        retryCommand: 'vinaya issue create --validate-only …',
+        issueNumber: null,
+        briefSectionsSinceIssue: null,
+        resolvesToFile: () => true,
+        readFile: (path) => CHECKOUT[path] ?? null,
+        docOwnersContent: null,
+        subjectRef: '',
+        collisionPeers: null,
+        subjectFiles: [],
+        collisionThreshold: DEFAULT_COLLISION_THRESHOLD,
+        commandReference: DORMANT_COMMAND_REFERENCE,
+        configReference: DORMANT_CONFIG_REFERENCE,
+        pinnedFileImporters: [],
+        existsInTree: () => false,
+        trackedFiles
+      }).filter((e) => /docs read/.test(e.message))
+    expect(run(['harness/kernel/log/log.md'])).toEqual([])
+    expect(run(['apps/cli/src/index.ts']).length).toBe(1)
+  })
+
   function gate(body: string, projectPaths = REGISTRY): CheckError[] {
     return validateIssueContent({
       body,

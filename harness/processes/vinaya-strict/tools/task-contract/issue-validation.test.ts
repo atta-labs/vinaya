@@ -2120,6 +2120,42 @@ describe('checkDocsWithinSurface (O6)', () => {
     const body = `${surface}\n**Docs to keep coherent** — Update \`harness/processes/vinaya-strict/thinking/reviewer-prompt.md\`.\n`
     expect(checkDocsWithinSurface(body, 1, 426).status).toBe('pass')
   })
+
+  it('reports a tracked kernel document that falls inside an `out:` glob', () => {
+    const kernelSurface = '## Surface\n\nin: apps/cli\nout: harness/kernel/**\n'
+    const body = `${kernelSurface}\n**Docs to keep coherent** — Update \`harness/kernel/log/log.md\`.\n`
+    expect(checkDocsWithinSurface(body, 500, null, ['harness/kernel/log/log.md']).status).toBe('fail')
+    expect(checkDocsWithinSurface(body, 500, null, ['harness/kernel/log/log.md']).errors[0]).toMatch(
+      /harness\/kernel\/log\/log\.md/
+    )
+    expect(checkDocsWithinSurface(body, 500, null).status).toBe('pass')
+  })
+})
+
+describe('checkRationaleNamesDocs — tracked Markdown documents anywhere', () => {
+  const tracked = ['harness/kernel/log/log.md', 'apps/cli/src/index.ts']
+  const withDocs = (docs: string) => rationale({ boundary: 'x', docs, traps: 'Do not weaken the assertions.' })
+
+  it('accepts a tracked kernel specification', () => {
+    const body = withDocs('Keep `harness/kernel/log/log.md` coherent.')
+    expect(checkRationaleNamesDocs(body, tracked).status).toBe('pass')
+  })
+
+  it('refuses a Markdown path the tracked tree does not hold', () => {
+    const body = withDocs('Keep `harness/kernel/log/missing.md` coherent.')
+    const r = checkRationaleNamesDocs(body, tracked)
+    expect(r.status).toBe('fail')
+    expect(r.errors[0]).toMatch(/tracked tree/)
+  })
+
+  it('refuses a kernel path without a tracked file list', () => {
+    expect(checkRationaleNamesDocs(withDocs('Keep `harness/kernel/log/log.md` coherent.')).status).toBe('fail')
+  })
+
+  it('refuses a field naming no document, and passes the sentinel', () => {
+    expect(checkRationaleNamesDocs(withDocs('Nothing.'), tracked).status).toBe('fail')
+    expect(checkRationaleNamesDocs(withDocs('no-doc-surface — none.'), tracked).status).toBe('pass')
+  })
 })
 
 describe('checkRationaleSurfaceCoverage (task-run-v1 11, O4)', () => {
