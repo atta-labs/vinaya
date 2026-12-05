@@ -82,9 +82,9 @@ const HALO_FS = `
   void main() {
     vec2 p = (vUv - 0.5) * 2.0 * uHalf;
     float x = length(p) / uR;
-    /* the well (light only): no ball, a pit in the ink, solid at the centre and thinning out into the page */
+    /* the well (light only): a pit in the ink round the hole, solid to its edge and thinning out into the page */
     if (uPit > 0.5) {
-      gl_FragColor = vec4(uHorizon, pow(1.0 - smoothstep(0.35, 2.75, x), 2.2));
+      gl_FragColor = vec4(uHorizon, x < 1.0 ? 1.0 : pow(1.0 - smoothstep(1.0, 2.75, x), 2.2));
       #include <colorspace_fragment>
       return;
     }
@@ -292,18 +292,17 @@ export function buildBlackHole(THREE, { radius, seed = 11 }) {
   }
 
   function retheme() {
-    /* the mark stands off the ball: the ink's light colour on the dark ball when dark; when light the light finish's
-       mark colour (harness-metal.js LIGHT_FINISHES) */
-    paintMark(tokenHex(isDark() ? '--foreground' : lightFinish().sphere.mark))
+    /* the mark stands off the hole: the ink's light colour on the dark ball when dark, the page's colour on the ink
+       disc when light */
+    paintMark(tokenHex(isDark() ? '--foreground' : '--background'))
     const p = readCosmosPalette()
     if (!p) return
     /* the carbon ball: when dark in the scheme's darkest colour; when light the light finish's ball (harness-metal.js
        LIGHT_FINISHES); the halo's grain and burning edge are off, and in light the disk's dust is faint */
-    horizon.material = carbonMat
-    /* in light there is no ball at all: the halo becomes the well, a pit in the ink sinking into the page behind the
-       whole harness, and main's name goes with the ball */
-    horizon.visible = p.dark
-    mark.visible = p.dark
+    /* in light there is no ball: the hole is a flat disc of solid ink with no shading or shine (the horizon shader),
+       main's name on it in the page's colour, and the halo becomes the well, a pit in the ink sinking into the page
+       behind the whole harness */
+    horizon.material = p.dark ? carbonMat : horizonMat
     halo.visible = !p.dark
     haloMat.uniforms.uPit.value = p.dark ? 0 : 1
     const ball = lightFinish().sphere
