@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { checkCustomEvent } from '../contract/custom.js'
 import { recordClaudeCodeHook } from '../hooks/claude-code.js'
 import { recordCodexHook } from '../hooks/codex.js'
+import { installClaudeCode, installCodex } from '../hooks/install.js'
 import { connect } from '../writer/connect.js'
 import { resolveSettings } from '../writer/settings.js'
 import { EMIT_USAGE, readFields, takeOption } from './args.js'
@@ -51,6 +52,7 @@ function usage(command?: string, message?: string): number {
     console.error("Usage: vinaya-log <command> --run <id> --json '<json object>' (or use standard input)")
     console.error('       vinaya-log follow [--run <id> | --task <ref>]')
     console.error('       vinaya-log hook claude-code | codex (reads standard input)')
+    console.error('       vinaya-log install claude-code | codex')
     console.error('Commands: %s', [...commands.keys()].join(', '))
   }
   return 2
@@ -70,6 +72,20 @@ export async function main(argv: string[]): Promise<number> {
     } catch {
       // Recording is optional and stdout is the coding agent's hook protocol.
     }
+    return 0
+  }
+  if (argv[0] === 'install') {
+    const host = argv[1]
+    if ((host !== 'claude-code' && host !== 'codex') || argv.length !== 2) return usage()
+    const projectDir = locationFrom(process.cwd()).repoRoot
+    const result = host === 'codex' ? installCodex(projectDir) : installClaudeCode(projectDir)
+    if (!result.ok) {
+      console.error('vinaya-log install: %s', result.message)
+      return 1
+    }
+    for (const file of result.written) console.log('vinaya-log install: wrote %s', file)
+    for (const file of result.unchanged) console.log('vinaya-log install: unchanged %s', file)
+    for (const note of result.notes) console.log(note)
     return 0
   }
   const args = [...argv]
