@@ -874,6 +874,10 @@ exit 1
     const dependencyFinding = errors.find((e) => e.message.includes('depends on') && e.message.includes('#999'))
     expect(dependencyFinding).toBeDefined()
     expect(dependencyFinding?.severity).toBe('warning')
+    // A wait says it starts once the dependency merges; it never asks for a fix.
+    expect(dependencyFinding?.agent_recovery_prompt).toContain('starts once the dependency')
+    expect(JSON.stringify(dependencyFinding)).not.toContain('Fix the named gap')
+    expect(JSON.stringify(dependencyFinding)).not.toContain('Refused for')
 
     // The fixture names exactly one live fact (the open dependency) — every
     // finding this run produces must be that same warning, never a refusal.
