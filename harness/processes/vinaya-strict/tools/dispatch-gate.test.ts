@@ -127,6 +127,17 @@ describe('checkDispatchReadiness', () => {
     expect(result.blockers[0]).not.toContain('UNRESOLVABLE')
   })
 
+  it('names a dependency with no Issue yet as a task not merged, never as a pull request', () => {
+    const result = checkDispatchReadiness(makeInput({ dependsOn: [{ id: '2', issue: null, merged: false }] }))
+    expect(result.blockers[0]).toContain('a task that is not merged yet')
+    expect(result.blockers[0]).not.toContain('PR')
+  })
+
+  it('keeps the pull request wording for a dependency that has an Issue', () => {
+    const result = checkDispatchReadiness(makeInput({ dependsOn: [{ id: '2', issue: 12, merged: false }] }))
+    expect(result.blockers[0]).toContain('whose PR is not merged yet')
+  })
+
   it('`resolved` absent (every caller before #196) behaves exactly as before', () => {
     const result = checkDispatchReadiness(makeInput({ dependsOn: [{ id: '5', issue: 266, merged: false }] }))
     expect(result.blockers[0]).toContain('not merged yet')

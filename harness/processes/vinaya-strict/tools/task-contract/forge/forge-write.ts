@@ -3003,10 +3003,14 @@ export async function validateRenderedBriefForIssue(input: {
         makeCheckError(
           CHECK_BRIEF_RENDER,
           `brief-render: ${m}`,
-          nameTheFix(
-            `brief-render: ${m}`,
-            `Fix the named gap so this Issue renders a valid brief, then re-run \`${input.retryCommand}\`.`
-          ),
+          // An informational blocker is a wait, not a refusal: the edit is
+          // accepted and the task starts once the named edge clears.
+          informationalMessages.has(m)
+            ? `Waiting, not refused: \`${`brief-render: ${m}`}\` — this task starts once the dependency it names merges (or the conflicting work closes); nothing in the Issue needs fixing.`
+            : nameTheFix(
+                `brief-render: ${m}`,
+                `Fix the named gap so this Issue renders a valid brief, then re-run \`${input.retryCommand}\`.`
+              ),
           informationalMessages.has(m) ? 'warning' : 'error'
         )
       ),

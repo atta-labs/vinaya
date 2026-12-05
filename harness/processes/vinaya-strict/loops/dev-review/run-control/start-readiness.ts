@@ -66,7 +66,9 @@ export function readinessWaitsForDependency(output: string): boolean {
     jsonErrors > 0 &&
     markedErrors > 0 &&
     findings.every((f) =>
-      /^dispatch-gate depends-on: .+, whose PR is not merged yet — not dispatchable, it serializes behind it\.$/.test(f)
+      /^dispatch-gate depends-on: .+, (?:whose PR|a task that) is not merged yet — not dispatchable, it serializes behind it\.$/.test(
+        f
+      )
     )
   )
 }

@@ -271,6 +271,27 @@ describe('renderBrief', () => {
     expect(result.missing).toContain('dispatch-gate depends-on: blocked')
   })
 
+  it('names a Surface given as a file path as that, with no cutover note for an Issue at or above the cutover', () => {
+    const finding = '`a/b.ts` in `## Surface` looks like a file path — Surface entries are directory-level globs.'
+    const result = renderBrief(
+      baseFacts({ surface: { in: [], out: [] }, surfaceParseErrors: [finding], issue: 500 }),
+      ''
+    )
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    const surface = result.missing.find((m) => m.startsWith('Surface'))
+    expect(surface).toContain('looks like a file path')
+    expect(surface).not.toContain('predates')
+  })
+
+  it('names the cutover for a below-cutover Issue with no `## Surface` section, and never for a draft', () => {
+    const below = renderBrief(baseFacts({ surface: { in: [], out: [] }, issue: 425 }), '')
+    const draft = renderBrief(baseFacts({ surface: { in: [], out: [] }, issue: DRAFT_ISSUE_SENTINEL }), '')
+    if (below.ok || draft.ok) throw new Error('expected both renders to refuse')
+    expect(below.missing.join(' ')).toContain('predates')
+    expect(draft.missing.join(' ')).not.toContain('predates')
+  })
+
   it('refuses when an at/above-cutover Issue has no `## Objectives` section', () => {
     const result = renderBrief(baseFacts({ objectives: [], issue: 404 }), '')
     expect(result.ok).toBe(false)
