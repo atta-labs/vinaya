@@ -716,16 +716,25 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
   next = withPr(next, changeNumber(a[A.workChange]))
   const machine = machineName(record.resource[A.osType])
   if (machine) next.machine = machine
-  if (record.name !== E.exited) signals.exit = null
+  // A record recorded before the newest end signal never clears one: it was delivered late.
+  const late = (signals.endedAt ?? 0) > event.receivedAt
+  const markEnd = (): void => {
+    if (event.receivedAt > (signals.endedAt ?? 0)) signals.endedAt = event.receivedAt
+  }
+  if (record.name !== E.exited && !late) signals.exit = null
   const round = roundOfRecord(record)
   const seat = safeWord(a[A.agentName]) ?? safeWord(a[A.seat])
 
   if (record.name === E.runStarted) return readRunStarted(next, record)
 
   if (record.name === E.roundStarted) {
-    signals.pause = null
-    signals.stop = null
-    signals.endedReady = false
+    if (!late) {
+      signals.pause = null
+      signals.stop = null
+      signals.endedReady = false
+      // The resume is a watermark too: a signal recorded before it and delivered after it is not set again.
+      markEnd()
+    }
     if (round !== null) next = withRound(next, round, (r) => ({ ...r, startedAt: r.startedAt ?? event.receivedAt }))
   } else if (isSpanOf(record, S.round)) {
     if (round !== null) {
@@ -812,35 +821,48 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
     // Only a reason the narration's table or the loop's own person-needed codes know is kept; free text is not.
     const recorded = text(a[A.pauseWhy])
     const why = recorded !== null && knownCode(recorded) !== null ? recorded : 'paused'
-    signals.pause = { code: why, reason: why }
+    if (!late) {
+      signals.pause = { code: why, reason: why }
+      markEnd()
+    }
   } else if (isSpanOf(record, S.pause)) {
-    signals.pause = null
+    if (!late) signals.pause = null
   } else if (record.name === E.personAsked) {
-    signals.handoff = { class: safeWord(a[A.questionKind]) ?? 'handoff' }
+    if (!late) signals.handoff = { class: safeWord(a[A.questionKind]) ?? 'handoff' }
   } else if (isSpanOf(record, S.person)) {
     signals.handoff = null
   } else if (record.name === E.stopRuleMet) {
     const rule = text(a[A.rule])
     const condition = rule === null ? null : (CONDITION_OF_RULE[rule] ?? rule)
-    if (condition === 'green') signals.endedReady = true
-    else if (condition) signals.stop = { condition }
+    if (condition && !late) {
+      if (condition === 'green') signals.endedReady = true
+      else signals.stop = { condition }
+      markEnd()
+    }
   } else if (record.name === E.cancelled) {
-    signals.pause = null
-    signals.stop = { condition: 'cancelled' }
+    if (!late) {
+      signals.pause = null
+      signals.stop = { condition: 'cancelled' }
+      markEnd()
+    }
   } else if (record.name === E.exited) {
     const kind = text(a[A.exitKind])
     const reason = kind === null ? 'unknown' : (REASON_OF_EXIT_KIND[kind] ?? kind)
     signals.exit = { reason, lastDecision: safeWord(a[A.errorType]) ?? reason }
     if (reason === 'finished') signals.endedReady = true
+    markEnd()
   } else if (isSpanOf(record, S.run)) {
-    if (a[A.runOutcome] === 'ready') signals.endedReady = true
-    else if (a[A.runOutcome] === 'stopped' && signals.stop === null && !signals.endedReady) {
+    if (a[A.runOutcome] === 'ready') {
+      signals.endedReady = true
+      markEnd()
+    } else if (a[A.runOutcome] === 'stopped' && signals.stop === null && !signals.endedReady) {
       signals.stop = { condition: 'stopped' }
+      markEnd()
     }
   } else if (record.name === E.changeOpened) {
     next = { ...withPr(next, changeNumber(a[A.change])), prUrl: text(a[A.changeLink]) }
   } else if (record.name === E.changeConflicted) {
-    signals.endedReady = false
+    if (!late) signals.endedReady = false
   } else if (record.name === E.changeMerged || record.name === E.changeClosed) {
     signals.change = {
       state: record.name === E.changeMerged ? 'merged' : 'closed',
