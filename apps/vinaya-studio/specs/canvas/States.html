@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>States, glyphs, silence and connection</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./theme.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="vb" data-theme="{{scheme}}" style="width: 1440px; height: 860px; box-sizing: border-box; border: 1px solid var(--border); border-radius: var(--radius); padding: 36px 40px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px;">
+
+<section style="display: flex; flex-direction: column; gap: 18px;">
+<h2 style="margin: 0; font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.16em; color: var(--muted-foreground); font-weight: 500;">AGENT GLYPHS · SHAPE IS THE ROLE, COLOUR AND LINE ARE THE STATE</h2>
+<div role="table" style="display: flex; flex-direction: column; gap: 12px; font-family: var(--font-mono); font-size: 13px;">
+<sc-for list="{{glyphs}}" as="g" hint-placeholder-count="6">
+<div role="row" style="display: grid; grid-template-columns: 34px 34px 34px 1fr; gap: 8px; align-items: center; color: {{g.color}};">
+<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><polygon points="14,2 25,8 25,20 14,26 3,20 3,8" style="fill: {{g.fill}};" stroke="currentColor" stroke-width="1.6" stroke-dasharray="{{g.dash}}"></polygon><polyline points="11.5,11 8.5,14 11.5,17" fill="none" stroke="currentColor" stroke-width="1.6"></polyline><polyline points="16.5,11 19.5,14 16.5,17" fill="none" stroke="currentColor" stroke-width="1.6"></polyline></svg>
+<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><polygon points="14,2 25,8 25,20 14,26 3,20 3,8" style="fill: {{g.fill}};" stroke="currentColor" stroke-width="1.6" stroke-dasharray="{{g.dash}}"></polygon><polyline points="9.5,14 12.5,17 18.5,11" fill="none" stroke="currentColor" stroke-width="1.6"></polyline></svg>
+<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><polygon points="14,2 25,8 25,20 14,26 3,20 3,8" style="fill: {{g.fill}};" stroke="currentColor" stroke-width="1.6" stroke-dasharray="{{g.dash}}"></polygon><path d="M14 8.5 L18.5 10.3 V14 C18.5 16.8 16.4 18.6 14 19.5 C11.6 18.6 9.5 16.8 9.5 14 V10.3 Z" fill="none" stroke="currentColor" stroke-width="1.5"></path></svg>
+<div role="cell" style="display: flex; flex-direction: column; gap: 2px;"><span style="color: {{g.text}};">{{g.name}}</span><span style="color: var(--muted-foreground); font-size: 12px;">{{g.how}}</span></div>
+</div>
+</sc-for>
+</div>
+<div style="font-size: 13px; color: var(--muted-foreground); line-height: 1.5;">Developer · Code review · Security. Only the working glyph moves; a pause-motion switch stops it.</div>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 18px;">
+<h2 style="margin: 0; font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.16em; color: var(--muted-foreground); font-weight: 500;">ROW STATES · SORTED IN THIS ORDER</h2>
+<div style="display: flex; flex-direction: column; gap: 10px;">
+<sc-for list="{{states}}" as="s" hint-placeholder-count="8">
+<div style="display: grid; grid-template-columns: 150px 1fr; gap: 12px; align-items: baseline; padding: 8px 10px; background: {{s.bg}}; border: 1px solid var(--border); border-radius: calc(var(--radius) - 4px); opacity: {{s.opacity}};">
+<span style="font-family: var(--font-mono); font-size: 12px; font-weight: 700; letter-spacing: 0.08em; color: {{s.color}}; display: flex; align-items: center; gap: 8px;"><sc-if value="{{s.dots}}" hint-placeholder-val="{{false}}"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></sc-if><sc-if value="{{s.icon}}" hint-placeholder-val="{{true}}"><span class="ic ic-{{s.mark}}" aria-hidden="true" style="font-size: 15px;"></span></sc-if>{{s.name}}</span>
+<span style="font-size: 13.5px; color: var(--foreground); line-height: 1.4;">{{s.means}}</span>
+</div>
+</sc-for>
+</div>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 18px;">
+<h2 style="margin: 0; font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.16em; color: var(--muted-foreground); font-weight: 500;">SILENCE IS A STATE · LAST SIGN OF LIFE</h2>
+<div style="display: flex; flex-direction: column; gap: 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden;">
+<div style="display: grid; grid-template-columns: 110px 1fr; padding: 12px 16px; border-bottom: 1px solid var(--border); font-family: var(--font-mono); font-size: 14px;"><span style="color: var(--muted-foreground);">12s · 4m</span><span style="font-family: var(--font-sans);">Normal. A loop reports at least every five minutes.</span></div>
+<div style="display: grid; grid-template-columns: 110px 1fr; padding: 12px 16px; border-bottom: 1px solid var(--border); font-family: var(--font-mono); font-size: 14px;"><span style="color: color-mix(in oklch, var(--warning) 65%, var(--foreground));">5m – 10m</span><span style="font-family: var(--font-sans);">Amber. A heartbeat was missed; the stall shows before anything is declared.</span></div>
+<div style="display: grid; grid-template-columns: 110px 1fr; padding: 12px 16px; font-family: var(--font-mono); font-size: 14px;"><span style="color: var(--destructive);">silent 10m+</span><span style="font-family: var(--font-sans);">Presumed dead. Joins "waiting on you". Never drawn like a pause.</span></div>
+</div>
+<h2 style="margin: 4px 0 0; font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.16em; color: var(--muted-foreground); font-weight: 500;">CONNECTION · HEADER LINE AND CARD</h2>
+<div style="display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius); font-family: var(--font-mono); font-size: 13px;">
+<sc-for list="{{links}}" as="k" hint-placeholder-count="7">
+<div style="display: flex; flex-direction: column; gap: 2px;">
+<div style="display: flex; align-items: center; gap: 8px; color: {{k.color}};"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; box-sizing: border-box; border: 1px solid currentColor; background: {{k.fill}}; display: inline-block;"></span>{{k.line}}</div>
+<div style="padding-left: 16px; color: var(--muted-foreground); font-family: var(--font-sans); font-size: 12.5px; line-height: 1.4;">{{k.card}}</div>
+</div>
+</sc-for>
+<div style="display: flex; align-items: center; gap: 12px; padding-left: 16px;"><button type="button" style="font-family: inherit; font-size: 12px; color: var(--foreground); background: transparent; border: 1px solid var(--input); border-radius: calc(var(--radius) - 2px); padding: 8px 12px; cursor: pointer;">Reconnect</button><span style="color: var(--muted-foreground); font-family: var(--font-sans); font-size: 12.5px;">only after the page stops reconnecting</span></div>
+<div style="color: var(--muted-foreground); font-family: var(--font-sans); font-size: 13px; line-height: 1.5;">When the feed drops, the header says so and every age keeps counting from the last update. Nothing is shown as live.</div>
+</div>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"scheme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":860}}'>
+class Component extends DCLogic {
+  renderVals() {
+    function M(v, p) { return 'color-mix(in oklch, var(--' + v + ') ' + p + '%, transparent)'; }
+    var WARN = 'color-mix(in oklch, var(--warning) 65%, var(--foreground))';
+    function G(name, how, color, fill, dash, text) { return { name: name, how: how, color: color, fill: fill || 'none', dash: dash || 'none', text: text || 'var(--foreground)' }; }
+    function S(mark, name, means, color, bg, opacity) { return { mark: mark, dots: mark === 'run', icon: mark !== 'run', name: name, means: means, color: color, bg: bg || 'transparent', opacity: opacity || '1' }; }
+    function K(line, card, color, solid) { return { line: line, card: card, color: color, fill: solid ? 'currentColor' : 'transparent' }; }
+    return {
+      scheme: this.props.scheme || 'dark',
+      glyphs: [
+        G('Not started', 'dim outline', M('muted-foreground', 50), 'none', 'none', 'var(--muted-foreground)'),
+        G('Working', 'bright, slow pulse', 'var(--foreground)'),
+        G('Done · approved', 'solid green', 'var(--success)'),
+        G('Changes requested', 'red, dashed outline', 'var(--destructive)', M('destructive', 10), '3 2'),
+        G('Needs a person', 'amber, filled', 'var(--warning)', M('warning', 16)),
+        G('No word back', 'grey, dashed: the loop went silent', 'var(--muted-foreground)', 'none', '3 2', 'var(--muted-foreground)')
+      ],
+      states: [
+        S('need', 'NEEDS YOU', 'A loop paused for a decision only a person can make. Shows what to run.', WARN, M('warning', 8)),
+        S('dead', 'PRESUMED DEAD', 'No sign of life for ten minutes and no word that it stopped.', 'var(--destructive)', M('destructive', 6)),
+        S('stop', 'STOPPED', 'The loop stopped itself by its own rules, with the reason.', 'var(--destructive)'),
+        S('look', 'NEEDS A LOOK', 'Paused with no reason it recognises. Shows the last decision, guesses nothing.', WARN),
+        S('run', 'RUNNING', 'Working and reporting. Shows which agent and how long since last sign.', 'var(--foreground)'),
+        S('ready', 'READY TO MERGE', 'Both reviewers approved; the loop ended ready.', 'var(--success)'),
+        S('merge', 'MERGED', 'The loop recorded the pull request merged. Stays one hour, dimmed, then leaves the board.', 'var(--muted-foreground)', 'transparent', '0.55'),
+        S('prclosed', 'CLOSED', 'The loop recorded the pull request closed without merging. Stays one hour, dimmed, then leaves.', 'var(--muted-foreground)', 'transparent', '0.55')
+      ],
+      links: [
+        K('live · 11:06:42 UTC', 'Live. Following the Log.', 'var(--success)', true),
+        K('catching up · last update 11:06:42 UTC', 'Catching up. Reading the Log; the list below is not complete yet.', WARN, false),
+        K('live, source-limited · last update 11:06:42 UTC', 'Source-limited. Live, but the Log source cannot vouch for everything: opened on the 5000 newest records, older records are not shown; 2 gaps in the records read.', WARN, false),
+        K('reconnecting · last update 11:06:42 UTC', 'Disconnected. Reconnecting; the picture below is the last one received.', WARN, false),
+        K('credential refused · last update 11:06:42 UTC', 'Credential refused. The Log refused the read credential.', 'var(--destructive)', true),
+        K('disconnected · last update 11:06:42 UTC', 'Disconnected. Vinaya Brain stopped reconnecting; the picture below is the last one received.', 'var(--destructive)', true),
+        K('live · 11:06:42 UTC', 'Live, no tasks. The Log was read in full and holds no tasks.', 'var(--success)', true)
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

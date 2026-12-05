@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mission Control</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./theme.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="vb" data-theme="{{scheme}}" style="min-height: 1160px; box-sizing: border-box; padding: 24px; display: flex; justify-content: center;">
+<div style="width: 100%; max-width: 1392px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--card); color: var(--card-foreground); box-shadow: var(--shadow-sm); display: flex; flex-direction: column;">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 24px; padding: 14px 24px; border-bottom: 1px solid var(--border); background: var(--header-background); font-family: var(--font-mono);">
+<div style="font-weight: 700; letter-spacing: 0.18em; font-size: 15px;">VINAYA BRAIN</div>
+<button type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Repository filter: all repositories" style="font-family: inherit; font-size: 13px; color: var(--foreground); background: transparent; border: 1px solid var(--input); border-radius: calc(var(--radius) - 2px); padding: 8px 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px;">All repositories<span class="ic ic-down" aria-hidden="true" style="color: var(--muted-foreground);"></span></button>
+<nav aria-label="Vinaya Brain screens" style="display: flex; gap: 4px; margin-left: 16px;">
+<a href="Main.dc.html" aria-current="page" style="color: var(--foreground); text-decoration: none; font-size: 13px; padding: 8px 12px; border-radius: calc(var(--radius) - 2px); background: var(--secondary); border: 1px solid var(--input);">Mission Control</a>
+<a href="#" style="color: var(--muted-foreground); text-decoration: none; font-size: 13px; padding: 8px 12px; border: 1px solid transparent;">Statistics</a>
+<a href="#" style="color: var(--muted-foreground); text-decoration: none; font-size: 13px; padding: 8px 12px; border: 1px solid transparent;">Findings</a>
+<a href="#" style="color: var(--muted-foreground); text-decoration: none; font-size: 13px; padding: 8px 12px; border: 1px solid transparent;">Proposals</a>
+</nav>
+<div style="flex-grow: 1;"></div>
+<button type="button" style="font-family: inherit; font-size: 12px; color: var(--muted-foreground); background: transparent; border: 1px solid var(--input); border-radius: calc(var(--radius) - 2px); padding: 8px 12px; cursor: pointer;">Pause motion</button>
+<div style="display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--foreground);"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: var(--success); display: inline-block;"></span>live · 11:06:42 UTC</div>
+<button type="button" onClick="{{flip}}" aria-label="{{flipLabel}}" style="width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; color: var(--foreground); background: transparent; border: 1px solid var(--input); border-radius: calc(var(--radius) - 2px); cursor: pointer; font-size: 16px;"><sc-if value="{{isDark}}" hint-placeholder-val="{{true}}"><span class="ic ic-sun" aria-hidden="true"></span></sc-if><sc-if value="{{isLight}}" hint-placeholder-val="{{false}}"><span class="ic ic-moon" aria-hidden="true"></span></sc-if></button>
+</header>
+
+<section aria-label="Counts" style="display: flex; flex-wrap: wrap; align-items: stretch; border-bottom: 1px solid var(--border); font-family: var(--font-mono);">
+<div style="display: flex; align-items: center; gap: 12px; padding: 16px 24px; background: var(--warning); color: var(--warning-foreground);">
+<span style="font-size: 30px; font-weight: 700; line-height: 1;">2</span><span style="font-size: 13px; font-weight: 700; letter-spacing: 0.14em;">NEED YOU</span>
+</div>
+<sc-for list="{{counts}}" as="c" hint-placeholder-count="5">
+<div style="display: flex; align-items: center; gap: 10px; padding: 16px 22px; border-right: 1px solid var(--border);">
+<span style="font-size: 22px; font-weight: 500; color: {{c.color}};">{{c.n}}</span><span style="font-size: 12px; letter-spacing: 0.12em; color: var(--muted-foreground);">{{c.label}}</span>
+</div>
+</sc-for>
+</section>
+
+<section aria-label="Waiting on you" style="display: flex; flex-wrap: wrap; gap: 10px; padding: 14px 24px; border-bottom: 1px solid var(--border); background: color-mix(in oklch, var(--warning) 6%, transparent); font-family: var(--font-mono);">
+<span style="font-size: 11px; letter-spacing: 0.16em; color: color-mix(in oklch, var(--warning) 65%, var(--foreground)); align-self: center; margin-right: 6px;">WAITING ON YOU</span>
+<sc-for list="{{chips}}" as="k" hint-placeholder-count="3">
+<button type="button" style="font-family: inherit; display: flex; align-items: center; gap: 10px; background: {{k.bg}}; color: var(--foreground); border: 1px solid {{k.border}}; border-radius: calc(var(--radius) - 2px); padding: 9px 14px; font-size: 13px; cursor: pointer;"><span class="ic ic-{{k.mark}}" aria-hidden="true" style="color: {{k.tone}}; font-size: 16px;"></span><span style="color: var(--muted-foreground);">{{k.repo}}</span>{{k.text}}<span style="color: {{k.tone}};">{{k.wait}}</span></button>
+</sc-for>
+</section>
+
+<section aria-label="Connection" style="display: flex; flex-direction: column; gap: 8px; padding: 14px 24px; border-bottom: 1px solid var(--border); font-family: var(--font-mono);">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px;">
+<span role="status" style="font-size: 11px; letter-spacing: 0.16em; font-weight: 700; color: var(--success); background: color-mix(in oklch, var(--success) 10%, transparent); border: 1px solid color-mix(in oklch, var(--success) 40%, transparent); border-radius: calc(var(--radius) - 4px); padding: 5px 10px; display: inline-flex; align-items: center; gap: 8px;"><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 50%; background: var(--success); display: inline-block;"></span>LIVE</span>
+<span style="font-family: var(--font-sans); font-size: 13.5px; color: var(--muted-foreground);">Following the Log.</span>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 6px 28px; font-size: 12.5px; color: var(--muted-foreground);">
+<span>atta-labs/vinaya: live</span><span>atta-labs/onchain-rewind: live</span>
+</div>
+</section>
+
+<div role="table" aria-label="Loops in flight" style="overflow-x: auto;"><div class="mc-grid">
+<div role="row" class="mc-row" style="padding: 14px 0; border-bottom: 1px solid var(--border); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.16em; color: var(--muted-foreground);">
+<div role="columnheader" aria-label="State"></div><div role="columnheader">TASK</div><div role="columnheader">R1</div><div role="columnheader">R2</div><div role="columnheader">R3</div><div role="columnheader">PR</div><div role="columnheader">NOW</div><div role="columnheader" style="text-align: right;">LAST SIGN</div>
+</div>
+
+<sc-for list="{{rows}}" as="row" hint-placeholder-count="9">
+<div role="row" class="mc-row" style="padding: 14px 0; border-bottom: 1px solid var(--border); background: {{row.bg}}; opacity: {{row.opacity}};">
+<div role="cell" class="tip" data-tip="{{row.stateLabel}}" aria-label="{{row.stateLabel}}" style="display: flex; align-items: center; justify-content: center; height: 28px; color: {{row.stateColor}}; font-size: 18px;">
+<sc-if value="{{row.isRun}}" hint-placeholder-val="{{false}}"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></sc-if>
+<sc-if value="{{row.hasIcon}}" hint-placeholder-val="{{true}}"><span class="ic ic-{{row.mark}}" aria-hidden="true"></span></sc-if>
+</div>
+<div role="cell" style="display: flex; flex-direction: column; gap: 4px; min-width: 0;">
+<a href="Drawer.dc.html" title="{{row.title}}" style="display: block; color: var(--foreground); text-decoration: none; font-size: 17px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{row.title}}</a>
+<div title="{{row.repo}} · {{row.num}} · {{row.model}} · {{row.machine}}" style="font-family: var(--font-mono); font-size: 12px; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"><span style="color: var(--foreground);">{{row.repo}}</span> · {{row.num}} · {{row.model}} · {{row.machine}}</div>
+<div style="font-family: var(--font-mono); font-size: 12px; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{row.group}} · {{row.milestone}} · <span style="text-decoration: underline; text-decoration-style: dotted;">Sources ({{row.sources}})</span></div>
+</div>
+<sc-for list="{{row.rounds}}" as="r" hint-placeholder-count="3">
+<div role="cell" style="display: flex; align-items: center; gap: 4px;">
+<sc-if value="{{r.has}}" hint-placeholder-val="{{true}}">
+<svg width="28" height="28" viewBox="0 0 28 28" class="{{r.dev.cls}}" role="img" aria-label="{{r.dev.label}}" style="color: {{r.dev.color}};"><polygon points="14,2 25,8 25,20 14,26 3,20 3,8" style="fill: {{r.dev.fill}};" stroke="currentColor" stroke-width="1.6" stroke-dasharray="{{r.dev.dash}}"></polygon><polyline points="11.5,11 8.5,14 11.5,17" fill="none" stroke="currentColor" stroke-width="1.6"></polyline><polyline points="16.5,11 19.5,14 16.5,17" fill="none" stroke="currentColor" stroke-width="1.6"></polyline></svg>
+<span aria-hidden="true" style="width: 8px; height: 1px; background: var(--input);"></span>
+<svg width="28" height="28" viewBox="0 0 28 28" class="{{r.cr.cls}}" role="img" aria-label="{{r.cr.label}}" style="color: {{r.cr.color}};"><polygon points="14,2 25,8 25,20 14,26 3,20 3,8" style="fill: {{r.cr.fill}};" stroke="currentColor" stroke-width="1.6" stroke-dasharray="{{r.cr.dash}}"></polygon><polyline points="9.5,14 12.5,17 18.5,11" fill="none" stroke="currentColor" stroke-width="1.6"></polyline></svg>
+<svg width="28" height="28" viewBox="0 0 28 28" class="{{r.sec.cls}}" role="img" aria-label="{{r.sec.label}}" style="color: {{r.sec.color}};"><polygon points="14,2 25,8 25,20 14,26 3,20 3,8" style="fill: {{r.sec.fill}};" stroke="currentColor" stroke-width="1.6" stroke-dasharray="{{r.sec.dash}}"></polygon><path d="M14 8.5 L18.5 10.3 V14 C18.5 16.8 16.4 18.6 14 19.5 C11.6 18.6 9.5 16.8 9.5 14 V10.3 Z" fill="none" stroke="currentColor" stroke-width="1.5"></path></svg>
+</sc-if>
+<sc-if value="{{r.none}}" hint-placeholder-val="{{false}}">
+<span style="font-family: var(--font-mono); color: var(--input); font-size: 13px;">·</span>
+</sc-if>
+</div>
+</sc-for>
+<div role="cell"><svg width="28" height="28" viewBox="0 0 28 28" role="img" aria-label="{{row.prLabel}}" style="color: {{row.prColor}};"><circle cx="14" cy="14" r="12" style="fill: {{row.prFill}};" stroke="currentColor" stroke-width="1.4" stroke-dasharray="{{row.prDash}}"></circle><circle cx="10.5" cy="9.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"></circle><circle cx="10.5" cy="18.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"></circle><circle cx="17.5" cy="18.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.4"></circle><line x1="10.5" y1="11.3" x2="10.5" y2="16.7" stroke="currentColor" stroke-width="1.4"></line><path d="M17.5 16.7 V12.5 C17.5 11 16.5 10 15 10 H13" fill="none" stroke="currentColor" stroke-width="1.4"></path></svg></div>
+<div role="cell" style="font-family: var(--font-mono); font-size: 12.5px; color: {{row.nowColor}}; line-height: 1.4;">{{row.now}}</div>
+<div role="cell" style="font-family: var(--font-mono); font-size: 13px; color: {{row.ageColor}}; text-align: right;">{{row.age}}</div>
+</div>
+</sc-for>
+
+</div></div>
+
+<section aria-label="Live feed" style="display: flex; flex-direction: column; border-top: 1px solid var(--border); margin-top: auto;">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 24px; border-bottom: 1px solid var(--border); font-family: var(--font-mono); font-size: 13px;">
+<span style="font-weight: 700; letter-spacing: 0.12em;">LIVE · 9 tasks</span>
+<span style="flex-grow: 1;"></span>
+<button type="button" aria-pressed="false" style="font-family: inherit; font-size: 12px; color: var(--muted-foreground); background: transparent; border: 1px solid var(--input); border-radius: calc(var(--radius) - 2px); padding: 6px 10px;">Attention only</button>
+<button type="button" aria-pressed="true" style="font-family: inherit; font-size: 12px; color: var(--primary-foreground); background: var(--primary); border: 1px solid var(--primary); border-radius: calc(var(--radius) - 2px); padding: 6px 10px;">Following</button>
+</div>
+<div style="display: flex; flex-direction: column; padding: 12px 24px 18px; font-family: var(--font-mono); font-size: 14px; gap: 7px;">
+<sc-for list="{{feed}}" as="f" hint-placeholder-count="8">
+<div style="display: grid; grid-template-columns: 124px 240px 22px 1fr; gap: 10px; color: {{f.color}}; background: {{f.bg}}; border-radius: calc(var(--radius) - 6px); padding: 2px 0;">
+<span style="color: var(--muted-foreground);">{{f.t}}</span><span style="color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{f.task}}</span><span role="img" aria-label="{{f.kind}}" style="display: flex; align-items: center;"><span class="ic ic-{{f.mark}}"></span></span><span>{{f.text}}</span>
+</div>
+</sc-for>
+</div>
+</section>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"scheme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":1160}}'>
+class Component extends DCLogic {
+  renderVals() {
+    var scheme = (this.state && this.state.scheme) || this.props.scheme || 'dark';
+    var self = this;
+    function M(v, p) { return 'color-mix(in oklch, var(--' + v + ') ' + p + '%, transparent)'; }
+    var WARN = 'color-mix(in oklch, var(--warning) 65%, var(--foreground))';
+    var C = { pend: M('muted-foreground', 50), run: 'var(--foreground)', ok: 'var(--success)', bad: 'var(--destructive)', hand: 'var(--warning)', gone: 'var(--muted-foreground)' };
+    var WORD = { pend: 'not started', run: 'working', ok: 'done', bad: 'changes requested', hand: 'needs a person', gone: 'no word' };
+    function g(name, st) {
+      return {
+        color: C[st],
+        fill: st === 'hand' ? M('warning', 16) : (st === 'bad' ? M('destructive', 10) : 'none'),
+        dash: st === 'bad' || st === 'gone' ? '3 2' : 'none',
+        cls: st === 'run' ? 'pulse' : '',
+        label: name + ': ' + WORD[st]
+      };
+    }
+    function R(d, c, s) { return { has: true, none: false, dev: g('Developer', d), cr: g('Code review', c), sec: g('Security', s) }; }
+    var N = { has: false, none: true };
+    var V = 'atta-labs/vinaya', O = 'atta-labs/onchain-rewind';
+    function row(o) {
+      var S = {
+        need: { label: 'Needs you', mark: 'need', color: 'var(--warning)', bg: M('warning', 6) },
+        dead: { label: 'Presumed dead', mark: 'dead', color: 'var(--destructive)', bg: M('destructive', 5) },
+        stop: { label: 'Stopped itself', mark: 'stop', color: 'var(--destructive)', bg: 'transparent' },
+        run:  { label: 'Running', mark: '', color: 'var(--primary)', bg: 'transparent' },
+        ready:{ label: 'Ready to merge', mark: 'ready', color: 'var(--success)', bg: 'transparent' },
+        merged:{ label: 'Merged', mark: 'merge', color: 'var(--muted-foreground)', bg: 'transparent' },
+        closed:{ label: 'Closed', mark: 'prclosed', color: 'var(--muted-foreground)', bg: 'transparent' }
+      }[o.s];
+      var prOn = o.s === 'ready' || o.s === 'merged';
+      var ended = o.s === 'merged' || o.s === 'closed';
+      return {
+        repo: o.repo, title: o.title, num: o.num, model: o.model, machine: o.machine, group: o.group || 'retention-v1', milestone: o.milestone || 'The Log', sources: o.sources || 2, rounds: o.rounds,
+        stateLabel: S.label, isRun: o.s === 'run', hasIcon: o.s !== 'run', mark: S.mark, stateColor: S.color, bg: S.bg,
+        opacity: ended ? '0.55' : (o.s === 'dead' ? '0.78' : '1'),
+        prColor: prOn ? 'var(--success)' : (o.s === 'closed' ? 'var(--muted-foreground)' : 'var(--input)'), prDash: (prOn || o.s === 'closed') ? 'none' : '2 2',
+        prFill: o.s === 'merged' ? M('success', 10) : 'none',
+        prLabel: o.s === 'merged' ? 'Pull request merged' : (o.s === 'closed' ? 'Pull request closed without merging' : (prOn ? 'Pull request up, waiting for your merge' : 'No pull request yet')),
+        now: o.now, nowColor: o.nowColor || 'var(--muted-foreground)',
+        age: o.age, ageColor: o.ageColor || 'var(--muted-foreground)'
+      };
+    }
+    var rows = [
+      row({ s: 'need', repo: V, title: 'Retention policy', num: '#903', model: 'sonnet', machine: 'mac', rounds: [R('ok','bad','ok'), R('ok','ok','hand'), N], now: 'Security wants a ruling on a flagged finding', nowColor: WARN, age: 'waiting 6m', ageColor: WARN }),
+      row({ s: 'dead', repo: V, title: 'Backpressure on the stream', num: '#901', model: 'opus', machine: 'vps', rounds: [R('ok','gone','ok'), N, N], now: 'Code review never came back', nowColor: 'var(--destructive)', age: 'silent 14m', ageColor: 'var(--destructive)' }),
+      row({ s: 'stop', repo: V, title: 'Redaction rules', num: '#905', model: 'sonnet', machine: 'vps', rounds: [R('ok','bad','ok'), R('ok','bad','ok'), R('ok','bad','ok')], now: 'Round limit reached · same finding open 3 rounds', nowColor: 'var(--destructive)', age: '22m ago' }),
+      row({ s: 'run', repo: V, title: 'Custom events for the review loop, with one typed payload per family', num: '#893', model: 'opus', machine: 'mac', rounds: [R('ok','bad','ok'), R('run','pend','pend'), N], now: 'Developer addressing 2 findings', age: '40s' }),
+      row({ s: 'run', repo: O, title: 'Streaming parser', num: '#903', model: 'sonnet', machine: 'vps', rounds: [R('ok','run','ok'), N, N], now: 'Code review working · security passed', age: '12s' }),
+      row({ s: 'run', repo: O, title: 'Event replay', num: '#899', model: 'opus', machine: 'vps', rounds: [R('ok','run','run'), N, N], now: 'Both reviewers working', age: '2m' }),
+      row({ s: 'run', repo: V, title: 'Follow filters', num: '#909', model: 'sonnet', machine: 'mac', rounds: [R('run','pend','pend'), N, N], now: 'Developer working, quiet for a while', nowColor: WARN, age: '7m', ageColor: WARN }),
+      row({ s: 'ready', repo: V, title: 'Report export', num: '#907', model: 'opus', machine: 'vps', rounds: [R('ok','ok','ok'), N, N], now: 'Both approved · waiting for your merge', nowColor: 'var(--success)', age: 'ready 2h' }),
+      row({ s: 'merged', repo: V, title: 'Log server adapter', num: '#897', model: 'sonnet', machine: 'mac', rounds: [R('ok','bad','ok'), R('ok','ok','ok'), N], now: 'Merged · leaves the board an hour after', nowColor: 'var(--success)', age: 'merged 12m' })
+    ];
+    var counts = [
+      { n: '4', label: 'RUNNING', color: 'var(--foreground)' },
+      { n: '1', label: 'STOPPED ITSELF', color: 'var(--destructive)' },
+      { n: '1', label: 'PRESUMED DEAD', color: 'var(--destructive)' },
+      { n: '0', label: 'NEEDS A LOOK', color: 'var(--muted-foreground)' },
+      { n: '1', label: 'READY TO MERGE', color: 'var(--success)' }
+    ];
+    function K(mark, repo, text, wait, v) { return { mark: mark, repo: repo, text: text, wait: wait, tone: v === 'warning' ? WARN : 'var(--' + v + ')', bg: M(v, 10), border: M(v, 45) }; }
+    var chips = [
+      K('need', V, '#903 Retention policy · security wants a ruling', '6m', 'warning'),
+      K('dead', V, '#901 Backpressure · silent, presumed dead', '14m', 'destructive'),
+      K('stop', V, '#905 Redaction rules · stopped: round limit', '22m', 'destructive')
+    ];
+    function F(t, task, mark, kind, text, color, bg) { return { t: t, task: task, mark: mark, kind: kind, text: text, color: color || 'var(--foreground)', bg: bg || 'transparent' }; }
+    var feed = [
+      F('11:00:40 UTC', V + ' #903', 'need', 'needs a person', 'Security wants a ruling · run: vinaya pr rule 1912 --file ruling.md', WARN, M('warning', 10)),
+      F('11:02:42 UTC', V + ' #901', 'warn', 'warning', 'No sign of life for 10 min · presumed dead', 'var(--destructive)'),
+      F('11:03:10 UTC', O + ' #899', 'info', 'information', 'Code review and security sent, side by side'),
+      F('11:04:02 UTC', O + ' #903', 'info', 'information', 'Developer: round 1 done'),
+      F('11:04:31 UTC', V + ' #893', 'fail', 'sent back', 'Code review: changes requested · 2 blocking', 'var(--destructive)'),
+      F('11:04:33 UTC', V + ' #893', 'info', 'information', 'Round 2: developer addressing the findings'),
+      F('11:04:42 UTC', V + ' #909', 'warn', 'warning', 'Quiet for 5 min · last sign 10:59:42 UTC', WARN),
+      F('11:05:08 UTC', O + ' #903', 'pass', 'passed', 'Security: pass', 'var(--success)')
+    ];
+    return {
+      scheme: scheme, isDark: scheme === 'dark', isLight: scheme !== 'dark',
+      flipLabel: scheme === 'dark' ? 'Switch to light colour scheme' : 'Switch to dark colour scheme',
+      flip: function () { self.setState({ scheme: scheme === 'dark' ? 'light' : 'dark' }); },
+      rows: rows, counts: counts, chips: chips, feed: feed
+    };
+  }
+}
+</script>
+</body>
+</html>

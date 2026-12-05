@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Task page</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./theme.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="vb" data-theme="{{scheme}}" style="min-height: 1700px; box-sizing: border-box; padding: 24px; display: flex; justify-content: center;">
+<div style="width: 100%; max-width: 1392px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--card); color: var(--card-foreground); box-shadow: var(--shadow-sm); display: flex; flex-direction: column;">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 24px; padding: 14px 24px; border-bottom: 1px solid var(--border); background: var(--header-background); font-family: var(--font-mono);">
+<div style="font-weight: 700; letter-spacing: 0.18em; font-size: 15px;">VINAYA BRAIN</div>
+<button type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Repository filter: all repositories" style="font-family: inherit; font-size: 13px; color: var(--foreground); background: transparent; border: 1px solid var(--input); border-radius: calc(var(--radius) - 2px); padding: 8px 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px;">All repositories<span class="ic ic-down" aria-hidden="true" style="color: var(--muted-foreground);"></span></button>
+<nav aria-label="Vinaya Brain screens" style="display: flex; gap: 4px; margin-left: 16px;">
+<a href="Main.dc.html" aria-current="page" style="color: var(--foreground); text-decoration: none; font-size: 13px; padding: 8px 12px; border-radius: calc(var(--radius) - 2px); background: var(--secondary); border: 1px solid var(--input);">Mission Control</a>
+<a href="#" style="color: var(--muted-foreground); text-decoration: none; font-size: 13px; padding: 8px 12px; border: 1px solid transparent;">Statistics</a>
+<a href="#" style="color: var(--muted-foreground); text-decoration: none; font-size: 13px; padding: 8px 12px; border: 1px solid transparent;">Findings</a>
+<a href="#" style="color: var(--muted-foreground); text-decoration: none; font-size: 13px; padding: 8px 12px; border: 1px solid transparent;">Proposals</a>
+</nav>
+<div style="flex-grow: 1;"></div>
+<div style="display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--foreground);"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: var(--success); display: inline-block;"></span>live · 11:06:42 UTC</div>
+<button type="button" onClick="{{flip}}" aria-label="{{flipLabel}}" style="width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; color: var(--foreground); background: transparent; border: 1px solid var(--input); border-radius: calc(var(--radius) - 2px); cursor: pointer; font-size: 16px;"><sc-if value="{{isDark}}" hint-placeholder-val="{{true}}"><span class="ic ic-sun" aria-hidden="true"></span></sc-if><sc-if value="{{isLight}}" hint-placeholder-val="{{false}}"><span class="ic ic-moon" aria-hidden="true"></span></sc-if></button>
+</header>
+
+<div style="display: flex; flex-direction: column; gap: 10px; padding: 22px 28px 20px; border-bottom: 1px solid var(--border);">
+<nav aria-label="Breadcrumb" style="font-family: var(--font-mono); font-size: 13px; color: var(--muted-foreground);"><a href="Main.dc.html" style="color: var(--muted-foreground); text-decoration: none; display: inline-flex; align-items: center; gap: 6px;"><span class="ic ic-back" aria-hidden="true"></span>Mission Control</a> <span style="color: var(--input);">/</span> atta-labs/vinaya <span style="color: var(--input);">/</span> #903</nav>
+<div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 18px;">
+<h1 style="margin: 0; font-family: var(--font-serif); font-size: 34px; font-weight: 500; letter-spacing: -0.01em;">Retention policy</h1>
+<span style="font-family: var(--font-mono); font-size: 12px; font-weight: 700; letter-spacing: 0.1em; color: var(--warning-foreground); background: var(--warning); border-radius: calc(var(--radius) - 4px); padding: 5px 10px; display: inline-flex; align-items: center; gap: 8px;"><span class="ic ic-need" aria-hidden="true"></span>NEEDS YOU</span>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px 22px; font-family: var(--font-mono); font-size: 13px; color: var(--muted-foreground);">
+<span style="color: var(--foreground);">atta-labs/vinaya</span><span>task <a href="#" title="Open task 903 in the tracker" style="text-decoration: none;">#903 <span class="ic ic-ext" aria-hidden="true"></span></a></span><span>pull request <a href="#" style="text-decoration: none;">1912 <span class="ic ic-ext" aria-hidden="true"></span></a></span><span>sonnet</span><span>mac</span><span>started 10:25</span><span>running 41m</span><span>round 2 of 3</span>
+</div>
+</div>
+
+<section aria-label="What to do" style="margin: 20px 28px 0; border: 1px solid color-mix(in oklch, var(--warning) 50%, transparent); border-radius: var(--radius); background: color-mix(in oklch, var(--warning) 8%, transparent); padding: 18px 20px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px 24px; align-items: center;">
+<div style="display: flex; flex-direction: column; gap: 8px;">
+<div style="font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.16em; font-weight: 700; color: color-mix(in oklch, var(--warning) 65%, var(--foreground));">WAITING ON YOU · 6M · SINCE 11:00:40</div>
+<div style="font-size: 16px; line-height: 1.5; color: var(--foreground);">Security flagged one finding it cannot decide alone and asked for a ruling. The loop is paused until one is posted.</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px; align-items: flex-end;">
+<div style="font-family: var(--font-mono); font-size: 14px; background: var(--background); border: 1px solid var(--border); border-radius: calc(var(--radius) - 4px); padding: 10px 14px; color: var(--foreground);">vinaya pr rule 1912 --file ruling.md</div>
+<div style="font-size: 12.5px; color: var(--muted-foreground);">Vinaya Brain only reads. Run it from a checkout of atta-labs/vinaya; this page moves on when the loop picks it up.</div>
+</div>
+</section>
+
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 28px; padding: 24px 28px 28px;">
+
+<div style="display: flex; flex-direction: column; gap: 28px; min-width: 0;">
+
+<section aria-label="Rounds" style="display: flex; flex-direction: column; gap: 12px;">
+<div style="display: flex; align-items: baseline; gap: 14px;"><h2 style="margin: 0; font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.16em; color: var(--muted-foreground); font-weight: 500;">ROUNDS</h2><span style="font-size: 12.5px; color: var(--muted-foreground);">Click an agent: the terminal jumps to its turn.</span></div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px;">
+<sc-for list="{{rounds}}" as="r" hint-placeholder-count="3">
+<div style="border: 1px solid {{r.border}}; border-radius: var(--radius); overflow: hidden; background: var(--background); display: flex; flex-direction: column; opacity: {{r.opacity}};">
+<div style="display: flex; align-items: baseline; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--border); font-family: var(--font-mono);">
+<span style="font-size: 15px; font-weight: 700;">{{r.name}}</span><span style="font-size: 12px; color: var(--muted-foreground);">{{r.span}}</span><span style="flex-grow: 1;"></span><span style="font-size: 12px; color: {{r.outColor}};">{{r.outcome}}</span>
+</div>
+<sc-for list="{{r.agents}}" as="a" hint-placeholder-count="3">
+<div style="display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--border);">
+<svg width="26" height="26" viewBox="0 0 28 28" role="img" aria-label="{{a.role}}: {{a.word}}" style="color: {{a.color}};"><polygon points="14,2 25,8 25,20 14,26 3,20 3,8" style="fill: {{a.fill}};" stroke="currentColor" stroke-width="1.6" stroke-dasharray="{{a.dash}}"></polygon><polyline points="{{a.p1}}" fill="none" stroke="currentColor" stroke-width="1.6"></polyline><polyline points="{{a.p2}}" fill="none" stroke="currentColor" stroke-width="1.6"></polyline><path d="{{a.shield}}" fill="none" stroke="currentColor" stroke-width="1.5"></path></svg>
+<div style="display: flex; flex-direction: column; gap: 2px; min-width: 0;"><span style="font-size: 14px;">{{a.role}}</span><span style="font-family: var(--font-mono); font-size: 11.5px; color: var(--muted-foreground);">{{a.detail}}</span></div>
+<span style="font-family: var(--font-mono); font-size: 12px; color: {{a.vColor}}; text-align: right; display: flex; align-items: center; justify-content: flex-end; gap: 6px;"><sc-if value="{{a.hasIcon}}" hint-placeholder-val="{{true}}"><span class="ic ic-{{a.vIcon}}" aria-hidden="true"></span></sc-if>{{a.verdict}}</span>
+</div>
+</sc-for>
+</div>
+</sc-for>
+</div>
+</section>
+
+<section aria-label="Terminal" style="display: flex; flex-direction: column; gap: 12px;">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
+<h2 style="margin: 0 10px 0 0; font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.16em; color: var(--muted-foreground); font-weight: 500;">TERMINAL · 437 LINES</h2>
+<span style="flex-grow: 1;"></span>
+<span role="status" style="display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 12px; color: var(--success); border: 1px solid color-mix(in oklch, var(--success) 40%, transparent); background: color-mix(in oklch, var(--success) 8%, transparent); border-radius: calc(var(--radius) - 4px); padding: 6px 10px;"><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 50%; background: var(--success); display: inline-block;"></span>Following live</span>
+</div>
+<div role="toolbar" aria-label="Terminal filters" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-family: var(--font-mono); font-size: 12px;">
+<div role="group" aria-label="Seat" style="display: flex; gap: 4px; align-items: center;">
+<span style="color: var(--muted-foreground); margin-right: 4px;">SEAT</span>
+<sc-for list="{{seats}}" as="f" hint-placeholder-count="4">
+<button type="button" aria-pressed="{{f.on}}" style="font-family: var(--font-mono); font-size: 12px; color: {{f.color}}; background: {{f.bg}}; border: 1px solid {{f.border}}; border-radius: calc(var(--radius) - 4px); padding: 6px 10px; cursor: pointer;">{{f.label}}</button>
+</sc-for>
+</div>
+<div role="group" aria-label="Round" style="display: flex; gap: 4px; align-items: center;">
+<span style="color: var(--muted-foreground); margin-right: 4px;">ROUND</span>
+<sc-for list="{{roundsF}}" as="f" hint-placeholder-count="4">
+<button type="button" aria-pressed="{{f.on}}" style="font-family: var(--font-mono); font-size: 12px; color: {{f.color}}; background: {{f.bg}}; border: 1px solid {{f.border}}; border-radius: calc(var(--radius) - 4px); padding: 6px 10px; cursor: pointer;">{{f.label}}</button>
+</sc-for>
+</div>
+<button type="button" aria-pressed="false" style="font-family: var(--font-mono); font-size: 12px; color: var(--destructive); background: transparent; border: 1px solid color-mix(in oklch, var(--destructive) 40%, transparent); border-radius: calc(var(--radius) - 4px); padding: 6px 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;"><span class="ic ic-fail" aria-hidden="true"></span>Failures only (2)</button>
+<span style="flex-grow: 1;"></span>
+<label style="display: inline-flex; align-items: center; gap: 8px; color: var(--muted-foreground);">FIND<input type="search" placeholder="file or command" style="font-family: var(--font-mono); font-size: 12px; color: var(--foreground); background: transparent; border: 1px solid var(--input); border-radius: calc(var(--radius) - 4px); padding: 7px 10px; width: 220px;"></label>
+</div>
+
+<div role="log" aria-label="atta-labs/vinaya task 903 terminal" aria-live="polite" style="border: 1px solid var(--border); border-radius: var(--radius); background: var(--background); font-family: var(--font-mono); font-size: 12.5px; height: 760px; display: flex; flex-direction: column; overflow: hidden;">
+<div style="padding: 8px 14px; border-bottom: 1px solid var(--border); color: var(--muted-foreground); font-size: 12px;">↑ 371 earlier lines · R1 and the start of R2 · scroll up to read them</div>
+<div style="flex-grow: 1; display: flex; flex-direction: column; justify-content: flex-end; padding: 6px 0;">
+<sc-for list="{{lines}}" as="l" hint-placeholder-count="30">
+<div style="display: flex; flex-direction: column; background: {{l.bg}};">
+<div style="display: grid; grid-template-columns: 66px 14px 96px 28px minmax(0, 1fr); gap: 10px; padding: 2px 14px; align-items: baseline; line-height: 1.55;">
+<span style="color: var(--muted-foreground);">{{l.t}}</span><span style="color: {{l.mc}}; font-weight: 700;">{{l.m}}</span><span style="color: {{l.sc}};">{{l.seat}}</span><span style="color: var(--muted-foreground);">{{l.r}}</span><span style="color: {{l.tc}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{l.text}}</span>
+</div>
+<sc-if value="{{l.hasDetail}}" hint-placeholder-val="{{false}}">
+<div style="padding: 0 14px 2px 230px; color: var(--muted-foreground); line-height: 1.55;">· {{l.detail}}</div>
+</sc-if>
+<sc-if value="{{l.open}}" hint-placeholder-val="{{false}}">
+<div style="margin: 4px 14px 8px 230px; border: 1px solid var(--border); border-radius: calc(var(--radius) - 4px); background: var(--popover); color: var(--popover-foreground); padding: 10px 12px; display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 4px 14px; font-size: 12px;">
+<sc-for list="{{l.fields}}" as="k" hint-placeholder-count="6">
+<span style="color: var(--muted-foreground);">{{k.k}}</span><span>{{k.v}}</span>
+</sc-for>
+<span style="grid-column: 1 / -1; color: var(--muted-foreground); font-family: var(--font-sans); margin-top: 4px;">The record behind this line. Click any line to open its fields.</span>
+</div>
+</sc-if>
+</div>
+</sc-for>
+<div style="display: flex; align-items: center; gap: 10px; padding: 8px 14px 4px; color: var(--muted-foreground);"><span aria-hidden="true" style="width: 8px; height: 15px; background: var(--muted-foreground); display: inline-block;"></span>following · last line 11:00:41 · 6m ago</div>
+</div>
+</div>
+<div style="font-size: 12.5px; color: var(--muted-foreground); line-height: 1.5;">Same words as <span style="font-family: var(--font-mono); color: var(--foreground);">vinaya task status --follow</span> shows in a checkout of atta-labs/vinaya. Newest at the bottom. Scroll up and it stops following; new lines then count on a "back to live" button. Click a line for the record behind it.</div>
+</section>
+
+</div>
+
+<aside style="display: flex; flex-direction: column; gap: 22px;">
+
+<section aria-label="Time" style="border: 1px solid var(--border); border-radius: var(--radius); background: var(--background); padding: 16px; display: flex; flex-direction: column; gap: 12px;">
+<h2 style="margin: 0; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.16em; color: var(--muted-foreground); font-weight: 500;">WHERE THE 41 MINUTES WENT</h2>
+<div aria-hidden="true" style="display: flex; height: 10px; gap: 2px; border-radius: 999px; overflow: hidden;"><span style="flex: 15; background: var(--foreground);"></span><span style="flex: 20; background: var(--muted-foreground);"></span><span style="flex: 6; background: var(--warning);"></span></div>
+<div style="display: grid; grid-template-columns: 12px 1fr auto; gap: 6px 10px; align-items: center; font-size: 13.5px;">
+<span style="width: 10px; height: 10px; border-radius: 2px; background: var(--foreground);"></span><span>Developer</span><span style="font-family: var(--font-mono);">15m</span>
+<span style="width: 10px; height: 10px; border-radius: 2px; background: var(--muted-foreground);"></span><span>Reviewers</span><span style="font-family: var(--font-mono);">20m</span>
+<span style="width: 10px; height: 10px; border-radius: 2px; background: var(--warning);"></span><span>Waiting on you</span><span style="font-family: var(--font-mono); color: color-mix(in oklch, var(--warning) 65%, var(--foreground));">6m</span>
+</div>
+</section>
+
+<section aria-label="Usage" style="border: 1px solid var(--border); border-radius: var(--radius); background: var(--background); padding: 16px; display: flex; flex-direction: column; gap: 10px;">
+<h2 style="margin: 0; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.16em; color: var(--muted-foreground); font-weight: 500;">TOKENS BY ROLE</h2>
+<div role="table" style="display: grid; grid-template-columns: 1fr auto auto; gap: 8px 14px; font-size: 13.5px;">
+<span style="color: var(--muted-foreground); font-family: var(--font-mono); font-size: 11px;">ROLE</span><span style="color: var(--muted-foreground); font-family: var(--font-mono); font-size: 11px; text-align: right;">R1</span><span style="color: var(--muted-foreground); font-family: var(--font-mono); font-size: 11px; text-align: right;">R2</span>
+<span>Developer</span><span style="font-family: var(--font-mono); text-align: right;">640k</span><span style="font-family: var(--font-mono); text-align: right;">410k</span>
+<span>Code review</span><span style="font-family: var(--font-mono); text-align: right;">280k</span><span style="font-family: var(--font-mono); text-align: right;">190k</span>
+<span>Security</span><span style="font-family: var(--font-mono); text-align: right;">230k</span><span style="font-family: var(--font-mono); text-align: right; color: var(--muted-foreground);">unknown</span>
+<span style="border-top: 1px solid var(--border); padding-top: 8px; font-weight: 600;">Total so far</span><span style="grid-column: span 2; border-top: 1px solid var(--border); padding-top: 8px; font-family: var(--font-mono); text-align: right;">1.75M + unknown</span>
+</div>
+<div style="font-size: 12.5px; color: var(--muted-foreground); line-height: 1.5;">Security's round 2 usage arrives when its turn ends. Unknown is never shown as zero.</div>
+</section>
+
+<section aria-label="Confidence" style="border: 1px solid var(--border); border-radius: var(--radius); background: var(--background); padding: 16px; display: flex; flex-direction: column; gap: 10px;">
+<h2 style="margin: 0; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.16em; color: var(--muted-foreground); font-weight: 500;">STATED CONFIDENCE</h2>
+<div style="display: grid; grid-template-columns: 40px 1fr auto; gap: 8px 12px; font-size: 13.5px; align-items: baseline;">
+<span style="font-family: var(--font-mono);">R1</span><span style="color: var(--muted-foreground);">not asked in round one</span><span style="font-family: var(--font-mono); color: var(--muted-foreground);">—</span>
+<span style="font-family: var(--font-mono);">R2</span><span>code review approved · security flagged 1</span><span style="font-family: var(--font-mono);">82</span>
+</div>
+</section>
+
+<section aria-label="Facts" style="border: 1px solid var(--border); border-radius: var(--radius); background: var(--background); padding: 16px; display: grid; grid-template-columns: 110px 1fr; gap: 8px 12px; font-size: 13.5px;">
+<span style="color: var(--muted-foreground);">Repository</span><span style="font-family: var(--font-mono);">atta-labs/vinaya</span>
+<span style="color: var(--muted-foreground);">Machine</span><span style="font-family: var(--font-mono);">mac</span>
+<span style="color: var(--muted-foreground);">Model</span><span style="font-family: var(--font-mono);">sonnet</span>
+<span style="color: var(--muted-foreground);">Round limit</span><span style="font-family: var(--font-mono);">3</span>
+<span style="color: var(--muted-foreground);">Merged</span><span style="color: var(--muted-foreground);">not yet, per the Log</span>
+</section>
+
+</aside>
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"scheme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":1440,"height":1700}}'>
+class Component extends DCLogic {
+  renderVals() {
+    var scheme = (this.state && this.state.scheme) || this.props.scheme || 'dark';
+    var self = this;
+    function M(v, p) { return 'color-mix(in oklch, var(--' + v + ') ' + p + '%, transparent)'; }
+    var WARN = 'color-mix(in oklch, var(--warning) 65%, var(--foreground))';
+    var C = { pend: M('muted-foreground', 50), run: 'var(--foreground)', ok: 'var(--success)', bad: 'var(--destructive)', hand: 'var(--warning)' };
+    var WORD = { pend: 'not started', run: 'working', ok: 'done', bad: 'changes requested', hand: 'needs a person' };
+    var DEV = ['11.5,11 8.5,14 11.5,17', '16.5,11 19.5,14 16.5,17', ''];
+    var CR = ['9.5,14 12.5,17 18.5,11', '', ''];
+    var SEC = ['', '', 'M14 8.5 L18.5 10.3 V14 C18.5 16.8 16.4 18.6 14 19.5 C11.6 18.6 9.5 16.8 9.5 14 V10.3 Z'];
+    var VM = { '✕': 'fail', '✓': 'pass', '✋': 'need' };
+    function A(role, shape, st, detail, verdict, vColor) {
+      return { role: role, word: WORD[st], color: C[st],
+        fill: st === 'hand' ? M('warning', 16) : (st === 'bad' ? M('destructive', 10) : 'none'),
+        dash: st === 'bad' ? '3 2' : 'none', p1: shape[0], p2: shape[1], shield: shape[2],
+        detail: detail, vIcon: VM[verdict.charAt(0)] || '', hasIcon: !!VM[verdict.charAt(0)], verdict: VM[verdict.charAt(0)] ? verdict.slice(2) : verdict, vColor: vColor || 'var(--muted-foreground)' };
+    }
+    var rounds = [
+      { name: 'R1', span: '10:25 · 18m', outcome: 'changes requested', outColor: 'var(--destructive)', border: 'var(--border)', opacity: '1', agents: [
+        A('Developer', DEV, 'ok', '10:25 → 10:34 · 9m', 'done', 'var(--success)'),
+        A('Code review', CR, 'bad', '10:34 → 10:41 · 7m', '✕ 2 high · 1 low', 'var(--destructive)'),
+        A('Security', SEC, 'ok', '10:34 → 10:43 · 9m', '✓ 0', 'var(--success)') ] },
+      { name: 'R2', span: '10:43 · 17m', outcome: 'paused for a ruling', outColor: WARN, border: M('warning', 60), opacity: '1', agents: [
+        A('Developer', DEV, 'ok', '10:43 → 10:49 · 6m · confidence 82', 'done', 'var(--success)'),
+        A('Code review', CR, 'ok', '10:49 → 10:54 · 5m', '✓ 0', 'var(--success)'),
+        A('Security', SEC, 'hand', '10:49 → 11:00 · 11m', '✋ 1 flagged', WARN) ] },
+      { name: 'R3', span: 'not started', outcome: 'only if sent back', outColor: 'var(--muted-foreground)', border: 'var(--border)', opacity: '0.55', agents: [
+        A('Developer', DEV, 'pend', '—', ''),
+        A('Code review', CR, 'pend', '—', ''),
+        A('Security', SEC, 'pend', '—', '') ] }
+    ];
+    function F(label, on) { return { label: label, on: on ? 'true' : 'false', color: on ? 'var(--secondary-foreground)' : 'var(--muted-foreground)', bg: on ? 'var(--secondary)' : 'transparent', border: on ? 'var(--input)' : 'var(--border)' }; }
+    var seats = [F('Developer', true), F('Code review', true), F('Security', true), F('Loop', true)];
+    var roundsF = [F('All', true), F('R1'), F('R2'), F('R3')];
+    var MK = { w: ['▸', 'var(--foreground)'], d: ['✓', 'var(--success)'], f: ['✕', 'var(--destructive)'], q: ['◌', WARN], r: ['◆', 'var(--muted-foreground)'] };
+    function L(t, m, seat, text, opt) {
+      opt = opt || {};
+      var tc = m === 'f' ? 'var(--destructive)' : (m === 'd' ? 'var(--success)' : (m === 'q' ? WARN : 'var(--foreground)'));
+      return { t: t, m: MK[m][0], mc: MK[m][1], seat: seat, sc: seat === 'Loop' ? 'var(--muted-foreground)' : 'var(--foreground)', r: 'R2', text: text, tc: tc,
+        hasDetail: !!opt.detail, detail: opt.detail || '', open: !!opt.fields, fields: opt.fields || [],
+        bg: opt.fields ? M('warning', 8) : (m === 'f' ? M('destructive', 6) : 'transparent') };
+    }
+    var lines = [
+      L('10:48:52 UTC', 'w', 'Developer', 'Editing harness/kernel/log/retention.ts +14 −3'),
+      L('10:48:52 UTC', 'd', 'Developer', 'Finished editing harness/kernel/log/retention.ts in 41ms'),
+      L('10:48:53 UTC', 'w', 'Developer', 'Running tests bun test harness/kernel/log'),
+      L('10:49:06 UTC', 'f', 'Developer', 'Failed running tests bun test harness/kernel/log after 13.2s, 1 test failed', { detail: 'exit 1 · retention.test.ts:88' }),
+      L('10:49:09 UTC', 'w', 'Developer', 'Editing harness/kernel/log/retention.ts +2 −1'),
+      L('10:49:09 UTC', 'd', 'Developer', 'Finished editing harness/kernel/log/retention.ts in 38ms'),
+      L('10:49:10 UTC', 'w', 'Developer', 'Running tests bun test harness/kernel/log'),
+      L('10:49:22 UTC', 'd', 'Developer', 'Finished running tests bun test harness/kernel/log in 12.1s, no test failed'),
+      L('10:49:23 UTC', 'w', 'Developer', 'Type-checking bun run typecheck'),
+      L('10:49:37 UTC', 'd', 'Developer', 'Finished type-checking bun run typecheck in 14.0s'),
+      L('10:49:38 UTC', 'w', 'Developer', 'Reporting round 2 (confidence 82)'),
+      L('10:49:40 UTC', 'd', 'Developer', 'Finished its turn.'),
+      L('10:49:41 UTC', 'r', 'Loop', 'Round 2: local checks.'),
+      L('10:49:41 UTC', 'd', 'Loop', 'The local checks passed.'),
+      L('10:49:42 UTC', 'r', 'Loop', 'Round 2: review.'),
+      L('10:49:43 UTC', 'w', 'Code review', 'Running git diff main...HEAD'),
+      L('10:49:43 UTC', 'w', 'Security', 'Reading harness/kernel/log/retention.ts'),
+      L('10:49:51 UTC', 'w', 'Code review', 'Reading harness/kernel/log/retention.test.ts'),
+      L('10:50:14 UTC', 'w', 'Security', 'Searching retentionDays in harness/'),
+      L('10:52:40 UTC', 'w', 'Code review', 'Running tests bun test harness/kernel/log/retention.test.ts'),
+      L('10:52:52 UTC', 'd', 'Code review', 'Finished running tests bun test harness/kernel/log/retention.test.ts in 11.8s, no test failed'),
+      L('10:54:30 UTC', 'd', 'Code review', 'Finished its turn.'),
+      L('10:54:43 UTC', 'q', 'Loop', 'Still in review (round 2) after 5m'),
+      L('10:56:02 UTC', 'w', 'Security', 'Reading packages/log-sdk/src/contract/catalogue.ts'),
+      L('10:58:17 UTC', 'w', 'Security', 'Running git log -p -- harness/kernel/log/retention.ts'),
+      L('11:00:40 UTC', 'q', 'Security', 'Raised an escalation (ruling). A person has to decide.', { fields: [
+        { k: 'record', v: 'vinaya.agent · span end' }, { k: 'seat', v: 'security' }, { k: 'round', v: '2' },
+        { k: 'outcome', v: 'escalation · ruling' }, { k: 'took', v: '10m 58s' }, { k: 'position', v: '48 396' } ] }),
+      L('11:00:41 UTC', 'q', 'Loop', 'Waiting for a person: a ruling is owed.')
+    ];
+    return {
+      scheme: scheme, isDark: scheme === 'dark', isLight: scheme !== 'dark',
+      flipLabel: scheme === 'dark' ? 'Switch to light colour scheme' : 'Switch to dark colour scheme',
+      flip: function () { self.setState({ scheme: scheme === 'dark' ? 'light' : 'dark' }); },
+      rounds: rounds, seats: seats, roundsF: roundsF, lines: lines
+    };
+  }
+}
+</script>
+</body>
+</html>

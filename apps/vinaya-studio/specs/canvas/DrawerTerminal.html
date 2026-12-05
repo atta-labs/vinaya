@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Task details: terminal</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./theme.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<aside class="vb" data-theme="{{scheme}}" aria-label="Task details" style="width: 600px; height: 1060px; box-sizing: border-box; background: var(--popover); color: var(--popover-foreground); border-left: 1px solid var(--border); box-shadow: var(--shadow-xl); display: flex; flex-direction: column; overflow: hidden;">
+
+<div style="display: flex; align-items: flex-start; gap: 12px; padding: 22px 24px 18px; border-bottom: 1px solid var(--border);">
+<div style="display: flex; flex-direction: column; gap: 6px; flex-grow: 1; min-width: 0;">
+<div style="font-family: var(--font-mono); font-size: 12px; color: var(--muted-foreground);"><span style="color: var(--foreground);">atta-labs/vinaya</span> · <a href="#" title="Open task 903 in the tracker" style="text-decoration: none;">#903 <span class="ic ic-ext" aria-hidden="true"></span></a> · sonnet · mac · tranche log-portable</div>
+<h2 style="margin: 0; font-size: 24px; font-weight: 500;">Retention policy</h2>
+</div>
+<a href="Task.dc.html" style="align-self: center; font-family: var(--font-mono); font-size: 13px; color: var(--primary-foreground); background: var(--primary); text-decoration: none; border-radius: calc(var(--radius) - 2px); padding: 12px 14px; white-space: nowrap;">Open task page →</a>
+<button type="button" aria-label="Close details" style="width: 44px; height: 44px; background: transparent; border: 1px solid var(--input); border-radius: calc(var(--radius) - 2px); color: var(--muted-foreground); font-size: 18px; cursor: pointer;">✕</button>
+</div>
+
+<div style="margin: 18px 24px 0; border: 1px solid color-mix(in oklch, var(--warning) 50%, transparent); border-radius: var(--radius); background: color-mix(in oklch, var(--warning) 8%, transparent); padding: 16px 18px; display: flex; flex-direction: column; gap: 10px;">
+<div style="font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.16em; font-weight: 700; color: color-mix(in oklch, var(--warning) 65%, var(--foreground)); display: flex; align-items: center; gap: 8px;"><span class="ic ic-need" aria-hidden="true"></span>NEEDS YOU · WAITING 6M</div>
+<div style="font-size: 15px; line-height: 1.5; color: var(--foreground);">Security flagged a finding it cannot decide alone and asked for a ruling. The loop is paused until one is posted.</div>
+<div style="font-family: var(--font-mono); font-size: 13px; background: var(--background); border: 1px solid var(--border); border-radius: calc(var(--radius) - 4px); padding: 10px 12px; color: var(--foreground);">vinaya pr rule 1912 --file ruling.md</div>
+<div style="font-size: 12.5px; color: var(--muted-foreground);">Vinaya Brain only reads. Run it from a checkout of atta-labs/vinaya; the row moves on when the loop picks it up.</div>
+</div>
+
+<nav aria-label="Details sections" style="display: flex; gap: 4px; padding: 18px 24px 0; border-bottom: 1px solid var(--border); font-family: var(--font-mono);">
+<a href="Drawer.dc.html" style="font-size: 12.5px; padding: 10px 12px; color: var(--muted-foreground); text-decoration: none;">Story</a>
+<a href="#" style="font-size: 12.5px; padding: 10px 12px; color: var(--muted-foreground); text-decoration: none;">Rounds</a>
+<a href="#" style="font-size: 12.5px; padding: 10px 12px; color: var(--muted-foreground); text-decoration: none;">Usage</a>
+<a href="#" aria-current="page" style="font-size: 12.5px; padding: 10px 12px; color: var(--foreground); text-decoration: none; border-bottom: 2px solid var(--primary);">Terminal</a>
+</nav>
+
+<div role="toolbar" aria-label="Terminal filters" style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 14px 24px 10px; font-family: var(--font-mono); font-size: 11.5px;">
+<sc-for list="{{seats}}" as="f" hint-placeholder-count="4">
+<button type="button" aria-pressed="{{f.on}}" style="font-family: var(--font-mono); font-size: 11.5px; color: {{f.color}}; background: {{f.bg}}; border: 1px solid {{f.border}}; border-radius: calc(var(--radius) - 4px); padding: 5px 8px; cursor: pointer;">{{f.label}}</button>
+</sc-for>
+<span style="width: 1px; height: 18px; background: var(--border); margin: 0 4px;"></span>
+<sc-for list="{{roundsF}}" as="f" hint-placeholder-count="3">
+<button type="button" aria-pressed="{{f.on}}" style="font-family: var(--font-mono); font-size: 11.5px; color: {{f.color}}; background: {{f.bg}}; border: 1px solid {{f.border}}; border-radius: calc(var(--radius) - 4px); padding: 5px 8px; cursor: pointer;">{{f.label}}</button>
+</sc-for>
+<span style="width: 1px; height: 18px; background: var(--border); margin: 0 4px;"></span>
+<button type="button" aria-pressed="false" aria-label="Failures only" style="font-family: var(--font-mono); font-size: 11.5px; color: var(--destructive); background: transparent; border: 1px solid color-mix(in oklch, var(--destructive) 40%, transparent); border-radius: calc(var(--radius) - 4px); padding: 5px 8px; cursor: pointer;"><span class="ic ic-fail" aria-hidden="true"></span> 2</button>
+<label style="display: flex; align-items: center; gap: 8px; color: var(--muted-foreground); width: 100%; margin-top: 4px;">FIND<input type="search" placeholder="file or command" style="flex-grow: 1; font-family: var(--font-mono); font-size: 12px; color: var(--foreground); background: transparent; border: 1px solid var(--input); border-radius: calc(var(--radius) - 4px); padding: 7px 10px;"></label>
+</div>
+
+<div style="position: relative; margin: 0 24px; flex-grow: 1; min-height: 0; display: flex; flex-direction: column;">
+<div role="log" aria-label="atta-labs/vinaya task 903 terminal" style="flex-grow: 1; border: 1px solid var(--border); border-radius: var(--radius); background: var(--background); color: var(--foreground); font-family: var(--font-mono); font-size: 12px; overflow: hidden; padding: 6px 0;">
+<sc-for list="{{lines}}" as="l" hint-placeholder-count="22">
+<div style="display: flex; flex-direction: column; background: {{l.bg}};">
+<div style="display: grid; grid-template-columns: 58px 12px 76px 20px minmax(0, 1fr); gap: 8px; padding: 2px 12px; align-items: baseline; line-height: 1.55;">
+<span style="color: var(--muted-foreground);">{{l.t}}</span><span style="color: {{l.mc}}; font-weight: 700;">{{l.m}}</span><span style="color: {{l.sc}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{l.seat}}</span><span style="color: var(--muted-foreground);">{{l.r}}</span><span style="color: {{l.tc}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{l.text}}</span>
+</div>
+<sc-if value="{{l.hasDetail}}" hint-placeholder-val="{{false}}">
+<div style="padding: 0 12px 2px 194px; color: var(--muted-foreground); line-height: 1.55;">· {{l.detail}}</div>
+</sc-if>
+</div>
+</sc-for>
+</div>
+<button type="button" style="position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); font-family: var(--font-mono); font-size: 12.5px; color: var(--primary-foreground); background: var(--primary); border: none; border-radius: 999px; padding: 12px 16px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; box-shadow: var(--shadow-lg);">↓ 12 new lines · back to live</button>
+</div>
+
+<div style="display: flex; align-items: center; gap: 10px; padding: 12px 24px 18px; font-family: var(--font-mono); font-size: 12px;">
+<span role="status" style="display: inline-flex; align-items: center; gap: 8px; color: var(--muted-foreground); border: 1px solid var(--input); border-radius: calc(var(--radius) - 4px); padding: 5px 9px;"><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 50%; border: 1px solid currentColor; display: inline-block;"></span>Not following · you scrolled up</span>
+<span style="flex-grow: 1;"></span>
+<span style="color: var(--muted-foreground);">last 200 lines · all on the task page</span>
+</div>
+</aside>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"scheme":{"editor":"enum","options":["dark","light"],"default":"dark"},"$preview":{"width":600,"height":1060}}'>
+class Component extends DCLogic {
+  renderVals() {
+    function M(v, p) { return 'color-mix(in oklch, var(--' + v + ') ' + p + '%, transparent)'; }
+    var WARN = 'color-mix(in oklch, var(--warning) 65%, var(--foreground))';
+    function F(label, on) { return { label: label, on: on ? 'true' : 'false', color: on ? 'var(--secondary-foreground)' : 'var(--muted-foreground)', bg: on ? 'var(--secondary)' : 'transparent', border: on ? 'var(--input)' : 'var(--border)' }; }
+    var MK = { w: ['▸', 'var(--foreground)'], d: ['✓', 'var(--success)'], f: ['✕', 'var(--destructive)'], q: ['◌', WARN], r: ['◆', 'var(--muted-foreground)'] };
+    function L(t, m, seat, r, text, detail) {
+      var tc = m === 'f' ? 'var(--destructive)' : (m === 'd' ? 'var(--success)' : (m === 'q' ? WARN : 'var(--foreground)'));
+      return { t: t, m: MK[m][0], mc: MK[m][1], seat: seat, sc: seat === 'Loop' ? 'var(--muted-foreground)' : 'var(--foreground)', r: r, text: text, tc: tc,
+        hasDetail: !!detail, detail: detail || '', bg: m === 'f' ? M('destructive', 6) : 'transparent' };
+    }
+    return {
+      scheme: this.props.scheme || 'dark',
+      seats: [F('Dev', true), F('Review', true), F('Security', true), F('Loop', true)],
+      roundsF: [F('All', true), F('R1'), F('R2')],
+      lines: [
+        L('10:43:31 UTC', 'r', 'Loop', 'R1', 'Round 1 ended after 18m 1s: changes requested.'),
+        L('10:43:33 UTC', 'r', 'Loop', 'R2', 'Round 2: develop.'),
+        L('10:43:34 UTC', 'w', 'Developer', 'R2', 'Reading harness/kernel/log/retention.ts'),
+        L('10:43:35 UTC', 'd', 'Developer', 'R2', 'Finished reading retention.ts in 12ms'),
+        L('10:43:36 UTC', 'w', 'Developer', 'R2', 'Reading harness/kernel/log/retention.test.ts'),
+        L('10:43:58 UTC', 'w', 'Developer', 'R2', 'Searching retentionDays in harness/'),
+        L('10:44:20 UTC', 'w', 'Developer', 'R2', 'Editing harness/kernel/log/retention.ts +31 −9'),
+        L('10:44:20 UTC', 'd', 'Developer', 'R2', 'Finished editing retention.ts in 44ms'),
+        L('10:45:02 UTC', 'w', 'Developer', 'R2', 'Creating harness/kernel/log/retention-window.ts +48'),
+        L('10:45:02 UTC', 'd', 'Developer', 'R2', 'Finished creating retention-window.ts in 29ms'),
+        L('10:45:40 UTC', 'w', 'Developer', 'R2', 'Editing harness/kernel/tests/architecture.test.ts +3 −0'),
+        L('10:45:40 UTC', 'd', 'Developer', 'R2', 'Finished editing architecture.test.ts in 57ms'),
+        L('10:45:41 UTC', 'w', 'Developer', 'R2', 'Running tests bun test harness/kernel/tests'),
+        L('10:46:10 UTC', 'f', 'Developer', 'R2', 'Failed running tests bun test harness/kernel/tests after 29.4s, 1 test failed', 'exit 1 · architecture.test.ts:214'),
+        L('10:46:31 UTC', 'w', 'Developer', 'R2', 'Editing harness/kernel/tests/architecture.test.ts +1 −1'),
+        L('10:46:31 UTC', 'd', 'Developer', 'R2', 'Finished editing architecture.test.ts in 40ms'),
+        L('10:46:32 UTC', 'w', 'Developer', 'R2', 'Running tests bun test harness/kernel/tests'),
+        L('10:47:00 UTC', 'd', 'Developer', 'R2', 'Finished running tests in 28.1s, no test failed'),
+        L('10:47:01 UTC', 'w', 'Developer', 'R2', 'Running git add -A && git commit'),
+        L('10:47:03 UTC', 'd', 'Developer', 'R2', 'Finished running git in 1.9s'),
+        L('10:48:43 UTC', 'q', 'Loop', 'R2', 'Still in develop (round 2) after 5m'),
+        L('10:48:52 UTC', 'w', 'Developer', 'R2', 'Editing harness/kernel/log/retention.ts +14 −3')
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

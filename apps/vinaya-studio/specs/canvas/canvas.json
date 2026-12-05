@@ -1,0 +1,189 @@
+{
+  "v": 3,
+  "createdOnFiles": { "v": 1, "at": "2026-12-03T09:10:00Z" },
+  "title": "Vinaya Brain: Mission Control",
+  "launch": { "view": "canvas" },
+  "pages": [],
+  "boards": {
+    "Main.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 1160,
+      "title": "Mission Control: live board, all repositories",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "Drawer.dc.html": {
+      "x": 1920,
+      "y": 0,
+      "w": 600,
+      "h": 1060,
+      "title": "Click a row title: details drawer beside the board"
+    },
+    "Task.dc.html": {
+      "x": 3000,
+      "y": 0,
+      "w": 1440,
+      "h": 1700,
+      "title": "Open task page: rounds on top, live terminal below",
+      "is_interactive": true
+    },
+    "States.dc.html": { "x": 0, "y": 1280, "w": 1440, "h": 860, "title": "States, glyphs, silence and connection" },
+    "DrawerTerminal.dc.html": {
+      "x": 1920,
+      "y": 1180,
+      "w": 600,
+      "h": 1060,
+      "title": "Drawer, Terminal tab: scrolled up, not following"
+    },
+    "Filtered.dc.html": {
+      "x": 0,
+      "y": 2260,
+      "w": 1440,
+      "h": 980,
+      "title": "Repository filter set to one repository (light scheme)",
+      "expand": "fill",
+      "is_interactive": true
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "Drawer.dc.html",
+    "Task.dc.html",
+    "States.dc.html",
+    "DrawerTerminal.dc.html",
+    "Filtered.dc.html"
+  ],
+  "notes": {
+    "theme": {
+      "x": -480,
+      "y": 0,
+      "w": 420,
+      "size": "s",
+      "fill": "purple",
+      "text": "THEME · Factory Soft (Sanity uiTheme theme-factory-soft, the one portal and Studio use)\ntheme.css holds the theme exactly as the CMS renderer writes it: light by default, dark under data-theme=\"dark\". It is the only place with colour values.\nEvery board reads shadcn variables only: --background, --card, --popover, --primary, --secondary, --muted(-foreground), --accent, --destructive, --success, --warning, --border, --input, --ring, --header-background, --radius, --shadow-*, --font-sans / --font-mono (Geist, Geist Mono). Shades are color-mix of those, never a literal.\nState colours follow the built app: stopped itself and presumed dead = destructive, needs you and needs a look = warning, merged and closed = muted-foreground, running dots = primary.\nWarning text is warning mixed 65% with foreground, so amber words stay readable on the light background."
+    },
+    "sample-data": {
+      "x": -480,
+      "y": 620,
+      "w": 420,
+      "size": "s",
+      "fill": "gray",
+      "text": "SAMPLE DATA · second repository\nThe board must show two repositories at once, so two sample rows belong to atta-labs/onchain-rewind: 'Streaming parser' (its task 903, same number as vinaya's 903) and 'Event replay' (899). All other rows are atta-labs/vinaya, as on the old canvas. Titles, numbers and times are mock data, as before."
+    },
+    "main-header": {
+      "x": 1480,
+      "y": 0,
+      "w": 380,
+      "size": "s",
+      "fill": "blue",
+      "text": "CHANGED · Header\nName: VINAYA BRAIN (was VINAYA STUDIO).\n'atta-labs/vinaya · main' is gone: no checked-out branch on a team server.\nIn its place: repository filter button 'All repositories'.\nNav: Mission Control · Statistics · Findings · Proposals (was Milestones · Tasks · Mission Control).\nNEW: light/dark switch at the right end (sun in dark, moon in light). It works in Play on Main, Task and Filtered; every board also has a scheme tweak."
+    },
+    "main-connection": {
+      "x": 1480,
+      "y": 360,
+      "w": 380,
+      "size": "s",
+      "fill": "blue",
+      "text": "NEW · Connection card (built beyond the old canvas, kept by your ruling)\nUnder the waiting strip: a state word, one sentence, one line per repository. Words are the built app's. A Reconnect button shows only after the page stops reconnecting (see States board)."
+    },
+    "main-repo": {
+      "x": 1480,
+      "y": 620,
+      "w": 380,
+      "size": "s",
+      "fill": "blue",
+      "text": "CHANGED · Repository on every task\nRow sub-line, waiting chips and feed lines start with the repository, also when the filter is set to one (your ruling).\nTask column widened 260 to 320 px for the longer sub-line; feed task column 52 to 240 px."
+    },
+    "main-merged": {
+      "x": 1480,
+      "y": 880,
+      "w": 380,
+      "size": "s",
+      "fill": "blue",
+      "text": "NEW · Merged and closed rows (your ruling: kept one hour)\nRow 897 merged 12m ago: dimmed, merge icon, PR icon filled. Leaves the board an hour after the merge. No count for merged or closed in the counts bar (as built)."
+    },
+    "drawer-head": {
+      "x": 2560,
+      "y": 0,
+      "w": 380,
+      "size": "s",
+      "fill": "blue",
+      "text": "CHANGED · Drawer\nHead line starts with the repository; the task number is the tracker link (with the outward arrow).\nNote under the command: 'Vinaya Brain only reads. Run it from a checkout of atta-labs/vinaya; the row moves on when the loop picks it up.'\nFoot note says Vinaya Brain, not Studio.\nDrawer surface is --popover with the theme's large shadow."
+    },
+    "dt-head": {
+      "x": 2560,
+      "y": 1180,
+      "w": 380,
+      "size": "s",
+      "fill": "blue",
+      "text": "CHANGED · Drawer, Terminal tab\nSame head and command note as the Drawer board. Terminal named by repository and task."
+    },
+    "dt-unrecorded": {
+      "x": 2560,
+      "y": 1440,
+      "w": 380,
+      "size": "s",
+      "fill": "orange",
+      "text": "NOT RECORDED TODAY\n'+31 −9', '+48': lines changed per edit or create step. The Log keeps only the round's total.\n'exit 1': a step's exit code. The Log keeps only the error line.\nKept by your ruling so the Log gets fixed."
+    },
+    "task-head": {
+      "x": 4480,
+      "y": 0,
+      "w": 380,
+      "size": "s",
+      "fill": "blue",
+      "text": "CHANGED · Task page head\nHeader as on the board (name, filter, four screens, light/dark switch).\nBreadcrumb: Mission Control / atta-labs/vinaya / 903.\n'task 903' links to the tracker (recorded today).\nPage address: see the brief on stable task page addresses (Desktop, vinaya-reports)."
+    },
+    "task-pr": {
+      "x": 4480,
+      "y": 340,
+      "w": 380,
+      "size": "s",
+      "fill": "orange",
+      "text": "NOT RECORDED TODAY\n'pull request 1912' link: the Log keeps the number, not the web address."
+    },
+    "task-words": {
+      "x": 4480,
+      "y": 540,
+      "w": 380,
+      "size": "s",
+      "fill": "blue",
+      "text": "CHANGED · Wording\nCommand note: 'Vinaya Brain only reads. Run it from a checkout of atta-labs/vinaya; this page moves on when the loop picks it up.'\nTerminal note: 'Same words as vinaya task status --follow shows in a checkout of atta-labs/vinaya.'\nFacts, Merged: 'not yet, per the Log' (was 'per the forge'; your ruling)."
+    },
+    "task-unrecorded": {
+      "x": 4480,
+      "y": 860,
+      "w": 380,
+      "size": "s",
+      "fill": "orange",
+      "text": "NOT RECORDED TODAY\nTerminal lines '+14 −3', '+2 −1': lines changed per step.\n'exit 1' in the failed-step detail: a step's exit code."
+    },
+    "states-changes": {
+      "x": 1480,
+      "y": 1280,
+      "w": 380,
+      "size": "s",
+      "fill": "blue",
+      "text": "CHANGED · States board\nRow states: MERGED and CLOSED added, kept one hour. READY TO MERGE no longer says 'Studio never shows merged'.\nThird column: the connection states the built app has (Live, Catching up, Live source-limited, Credential refused, Disconnected, Live no tasks). Board 640 to 860 px tall.\nColours now theme roles (see the theme note left of Main)."
+    },
+    "filtered-board": {
+      "x": 1480,
+      "y": 2260,
+      "w": 380,
+      "size": "s",
+      "fill": "blue",
+      "text": "NEW BOARD · Filter set to one repository\nShown in the light scheme, so the canvas has both.\nFilter reads 'atta-labs/vinaya', list open: All repositories, then each repository with its task count. Counts, chips, rows and feed show only that repository; repository names stay on every task."
+    },
+    "build-icons": {
+      "x": -480,
+      "y": 900,
+      "w": 420,
+      "size": "s",
+      "fill": "teal",
+      "text": "BUILD NOTE · icons and components\nThe hexagon glyphs and inline icons on these boards stand in for the real ones. The build uses the agent icons already designed (the product-icon registry: developer, reviewer, security-reviewer, ...) and the @vinaya/ui components (shadcn names on Ariakit), under the repo's three UI rule files. Every build task names these."
+    }
+  },
+  "designSystems": []
+}
