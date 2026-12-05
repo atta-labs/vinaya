@@ -267,7 +267,7 @@ const PINNED_HEIGHT: Record<number, string> = { 3: 'h-[300dvh]', 4: 'h-[400dvh]'
 
 /**
  * Scrolls a playing section to the middle of step `at`'s screen of scroll, so a point clicked plays its part. A
- * section that is not pinned (reduced motion) is one screen tall and has no steps to scroll to.
+ * section that is not pinned (reduced motion) is at least one screen tall and has no steps to scroll to.
  */
 function goToStep(section: HTMLElement, at: number, steps: number) {
   const range = section.offsetHeight - window.innerHeight
@@ -292,7 +292,7 @@ function PinnedSection({ section, index, stage }: { section: Section; index: num
         data-play={seen ? '' : undefined}
         className={cn(
           'relative isolate',
-          pinned ? 'sticky top-0 flex h-dvh items-center' : 'lg:flex lg:h-dvh lg:min-h-dvh lg:items-center'
+          pinned ? 'sticky top-0 flex h-dvh items-center' : 'flex min-h-dvh items-center lg:h-dvh'
         )}
       >
         <LandingAura index={index} />
