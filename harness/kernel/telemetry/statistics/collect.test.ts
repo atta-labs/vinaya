@@ -1,0 +1,364 @@
+import { afterAll, describe, expect, test } from 'bun:test'
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S, traceIdFor } from '@attalabs/vinaya-log-sdk'
+import { collectSummaries, type CollectFetch, type CollectServer, listRunIds } from './collect'
+import { createStatisticsStore } from './store'
+
+const root = mkdtempSync(join(tmpdir(), 'statistics-collect-'))
+afterAll(() => rmSync(root, { recursive: true, force: true }))
+let counter = 0
+
+function dirs(): { folder: string; storeDir: string } {
+  const base = join(root, `case-${counter++}`)
+  const folder = join(base, 'logs')
+  mkdirSync(folder, { recursive: true })
+  return { folder, storeDir: join(base, 'statistics') }
+}
+
+const NS = 1_000_000_000n
+const at = (seconds: number): string => (BigInt(seconds) * NS).toString()
+const str = (key: string, value: string) => ({ key, value: { stringValue: value } })
+const num = (key: string, value: number) => ({ key, value: { intValue: String(value) } })
+
+const sequence = new Map<string, number>()
+function stamp(writer: string): (ReturnType<typeof num> | ReturnType<typeof str>)[] {
+  const seq = sequence.get(writer) ?? 0
+  sequence.set(writer, seq + 1)
+  return [num(A.seq, seq), str(A.writerId, writer), str(A.eventId, `${writer}:${seq}`), str(A.provenance, 'governed')]
+}
+
+/** The run's started event: its run start. */
+function startedDocument(runId: string, writer: string, seconds = 10) {
+  return {
+    resourceLogs: [
+      {
+        resource: { attributes: [] },
+        scopeLogs: [
+          {
+            logRecords: [
+              {
+                eventName: E.runStarted,
+                traceId: traceIdFor(runId),
+                spanId: 'a'.repeat(16),
+                timeUnixNano: at(seconds),
+                attributes: [str(A.runId, runId), ...stamp(writer)]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
+
+/** The run's own span: the run span has arrived. */
+function runSpanDocument(runId: string, writer: string, start = 10, end = 20) {
+  return {
+    resourceSpans: [
+      {
+        resource: { attributes: [] },
+        scopeSpans: [
+          {
+            spans: [
+              {
+                name: S.run,
+                traceId: traceIdFor(runId),
+                spanId: 'a'.repeat(16),
+                startTimeUnixNano: at(start),
+                endTimeUnixNano: at(end),
+                attributes: [str(A.runId, runId), str(A.runOutcome, 'merged'), ...stamp(writer)]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
+
+/** An event that belongs to a run and says nothing about its start. */
+function noiseDocument(runId: string, writer: string) {
+  return {
+    resourceLogs: [
+      {
+        resource: { attributes: [] },
+        scopeLogs: [
+          {
+            logRecords: [
+              {
+                eventName: E.pauseStarted,
+                traceId: traceIdFor(runId),
+                spanId: 'c'.repeat(16),
+                timeUnixNano: at(12),
+                attributes: [str(A.pauseWhy, 'waiting'), ...stamp(writer)]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
+
+function writeFolderFile(folder: string, runId: string, signal: 'logs' | 'traces', document: unknown, index = 0): void {
+  const path = join(folder, `${runId}~w1~${String(index).padStart(12, '0')}.${signal}.jsonl`)
+  appendFileSync(path, `${JSON.stringify(document)}\n`)
+}
+
+type StoredRecord = { kind: 'span' | 'started'; traceId: string; record: unknown }
+
+/** A fake of the records route (`apps/log-server/specs/server.md` § 5): after, limit, run, and both headers. */
+function fakeRoute(options: { pageSize?: number; token?: string } = {}) {
+  const records: StoredRecord[] = []
+  const requests: { after: number; run: string | null; authorization: string | undefined }[] = []
+  let failWith: 'unreachable' | 500 | null = null
+  let failRunReads = false
+  const fetch: CollectFetch = async (input, init) => {
+    const url = new URL(input)
+    const after = Number(url.searchParams.get('after'))
+    const run = url.searchParams.get('run')
+    const headers = (init?.headers ?? {}) as Record<string, string>
+    requests.push({ after, run, authorization: headers.authorization })
+    if (failWith === 'unreachable') throw new Error('connect ECONNREFUSED')
+    if (failWith === 500) return new Response('{"error":"boom"}', { status: 500 })
+    if (failRunReads && run !== null) return new Response('{"error":"boom"}', { status: 500 })
+    if (headers.authorization !== `Bearer ${options.token ?? 'good'}`) {
+      return new Response('{"error":"unauthorized"}', { status: 401 })
+    }
+    const limit = Math.min(Number(url.searchParams.get('limit')), options.pageSize ?? 1000)
+    const matching = records
+      .map((stored, index) => ({ stored, seq: index + 1 }))
+      .filter(({ stored, seq }) => seq > after && (run === null || stored.traceId === traceIdFor(run)))
+      .slice(0, limit)
+    const next = matching.at(-1)?.seq ?? after
+    return new Response(
+      matching
+        .map(({ stored, seq }) => `${JSON.stringify({ seq, kind: stored.kind, record: stored.record })}\n`)
+        .join(''),
+      { headers: { 'vinaya-log-next-after': String(next), 'vinaya-log-last-seq': String(records.length) } }
+    )
+  }
+  return {
+    fetch,
+    requests,
+    add(kind: StoredRecord['kind'], runId: string, record: unknown): void {
+      records.push({ kind, traceId: traceIdFor(runId), record })
+    },
+    failWith(value: 'unreachable' | 500 | null): void {
+      failWith = value
+    },
+    failRunReads(value: boolean): void {
+      failRunReads = value
+    },
+    server(): CollectServer {
+      return {
+        recordsUrl: 'https://log.example/v1/repos/o/r/otlp/records',
+        headers: { authorization: 'Bearer good' },
+        fetch,
+        credentialVariables: ['VINAYA_LOG_READ_TOKEN']
+      }
+    }
+  }
+}
+
+describe('the local copy', () => {
+  test('run ids come from the file names, once each', async () => {
+    const { folder } = dirs()
+    writeFolderFile(folder, 'run-a', 'logs', startedDocument('run-a', 'w1'))
+    writeFolderFile(folder, 'run-a', 'traces', runSpanDocument('run-a', 'w1'))
+    writeFolderFile(folder, 'run-b', 'logs', startedDocument('run-b', 'w1'))
+    writeFileSync(join(folder, 'notes.txt'), 'x')
+    expect(await listRunIds(folder)).toEqual(['run-a', 'run-b'])
+    expect(await listRunIds(join(folder, 'missing'))).toEqual([])
+  })
+
+  test('each run is stored once, and a second collect reads only the unfinished run', async () => {
+    const { folder, storeDir } = dirs()
+    writeFolderFile(folder, 'run-a', 'logs', startedDocument('run-a', 'w1'))
+    writeFolderFile(folder, 'run-a', 'traces', runSpanDocument('run-a', 'w1'))
+    writeFolderFile(folder, 'run-b', 'logs', startedDocument('run-b', 'w1'))
+
+    const first = await collectSummaries({ folder, storeDir })
+    expect(first).toMatchObject({ runsRead: 2, summariesAdded: 2, unfinished: 1, noRunStart: 0 })
+    const store = createStatisticsStore(storeDir)
+    expect(await store.traceIds()).toEqual([traceIdFor('run-a'), traceIdFor('run-b')].sort())
+    expect((await store.get(traceIdFor('run-a')))?.finished).toBe(true)
+    expect((await store.get(traceIdFor('run-b')))?.finished).toBe(false)
+
+    const second = await collectSummaries({ folder, storeDir })
+    expect(second).toMatchObject({ runsRead: 1, summariesAdded: 0, unfinished: 1, noRunStart: 0 })
+  })
+
+  test('an unfinished summary is replaced when the run is read again finished, and then kept', async () => {
+    const { folder, storeDir } = dirs()
+    writeFolderFile(folder, 'run-b', 'logs', startedDocument('run-b', 'w1'))
+    await collectSummaries({ folder, storeDir })
+    writeFolderFile(folder, 'run-b', 'traces', runSpanDocument('run-b', 'w1'))
+
+    const report = await collectSummaries({ folder, storeDir })
+    expect(report).toMatchObject({ runsRead: 1, summariesAdded: 0, unfinished: 0 })
+    const stored = await createStatisticsStore(storeDir).get(traceIdFor('run-b'))
+    expect(stored?.finished).toBe(true)
+    expect((await collectSummaries({ folder, storeDir })).runsRead).toBe(0)
+  })
+
+  test('a run with no run start is counted and stores nothing', async () => {
+    const { folder, storeDir } = dirs()
+    writeFolderFile(folder, 'run-c', 'logs', noiseDocument('run-c', 'w1'))
+    const report = await collectSummaries({ folder, storeDir })
+    expect(report).toMatchObject({ runsRead: 1, summariesAdded: 0, noRunStart: 1 })
+    expect(await createStatisticsStore(storeDir).traceIds()).toEqual([])
+  })
+
+  test('the store sits beside, never inside, the local-copy folder', async () => {
+    const { folder, storeDir } = dirs()
+    writeFolderFile(folder, 'run-a', 'logs', startedDocument('run-a', 'w1'))
+    await collectSummaries({ folder, storeDir })
+    expect(readdirSync(folder)).toEqual(['run-a~w1~000000000000.logs.jsonl'])
+  })
+})
+
+describe('the Log server', () => {
+  test('a run is read whole through the run filter, across pages, and stored once', async () => {
+    const { folder, storeDir } = dirs()
+    const route = fakeRoute({ pageSize: 2 })
+    route.add('started', 'run-a', startedDocument('run-a', 'w2'))
+    for (let i = 0; i < 4; i++) route.add('started', 'run-a', noiseDocument('run-a', 'w2'))
+    route.add('span', 'run-a', runSpanDocument('run-a', 'w2'))
+
+    const report = await collectSummaries({ folder, storeDir, server: route.server() })
+    expect(report).toMatchObject({ runsRead: 1, summariesAdded: 1, unfinished: 0, noRunStart: 0 })
+    expect(report.server).toEqual({ state: 'read', after: 6 })
+    const reads = route.requests.filter((request) => request.run === 'run-a')
+    expect(reads.map((request) => request.after)).toEqual([0, 2, 4, 6])
+    const stored = await createStatisticsStore(storeDir).get(traceIdFor('run-a'))
+    expect(stored?.finished).toBe(true)
+  })
+
+  test('a second collect with nothing new asks only after the saved position and stores nothing', async () => {
+    const { folder, storeDir } = dirs()
+    const route = fakeRoute()
+    route.add('started', 'run-a', startedDocument('run-a', 'w2'))
+    route.add('span', 'run-a', runSpanDocument('run-a', 'w2'))
+    await collectSummaries({ folder, storeDir, server: route.server() })
+    route.requests.length = 0
+
+    const report = await collectSummaries({ folder, storeDir, server: route.server() })
+    expect(report).toMatchObject({ runsRead: 0, summariesAdded: 0, unfinished: 0 })
+    expect(route.requests).toEqual([{ after: 2, run: null, authorization: 'Bearer good' }])
+  })
+
+  test('a run whose span has not arrived is pending and read again until it finishes', async () => {
+    const { folder, storeDir } = dirs()
+    const route = fakeRoute()
+    route.add('started', 'run-a', startedDocument('run-a', 'w2'))
+    const first = await collectSummaries({ folder, storeDir, server: route.server() })
+    expect(first).toMatchObject({ runsRead: 1, summariesAdded: 1, unfinished: 1 })
+    const store = createStatisticsStore(storeDir)
+    expect(await store.position()).toMatchObject({ after: 1, pending: ['run-a'] })
+
+    const again = await collectSummaries({ folder, storeDir, server: route.server() })
+    expect(again).toMatchObject({ runsRead: 1, summariesAdded: 0, unfinished: 1 })
+    expect(route.requests.at(-1)).toMatchObject({ run: 'run-a' })
+
+    route.add('span', 'run-a', runSpanDocument('run-a', 'w2'))
+    const done = await collectSummaries({ folder, storeDir, server: route.server() })
+    expect(done).toMatchObject({ runsRead: 1, summariesAdded: 0, unfinished: 0 })
+    expect((await store.get(traceIdFor('run-a')))?.finished).toBe(true)
+    expect(await store.position()).toMatchObject({ after: 2, pending: [] })
+  })
+
+  test('a run read from the folder and the server is stored once', async () => {
+    const { folder, storeDir } = dirs()
+    writeFolderFile(folder, 'run-a', 'logs', startedDocument('run-a', 'w2'))
+    writeFolderFile(folder, 'run-a', 'traces', runSpanDocument('run-a', 'w2'))
+    const route = fakeRoute()
+    route.add('started', 'run-a', startedDocument('run-a', 'w2'))
+    route.add('span', 'run-a', runSpanDocument('run-a', 'w2'))
+
+    const report = await collectSummaries({ folder, storeDir, server: route.server() })
+    expect(report).toMatchObject({ runsRead: 1, summariesAdded: 1 })
+    expect(await createStatisticsStore(storeDir).traceIds()).toEqual([traceIdFor('run-a')])
+    expect(route.requests.some((request) => request.run !== null)).toBe(false)
+  })
+
+  test('a trace whose run start never arrived is counted and stores nothing', async () => {
+    const { folder, storeDir } = dirs()
+    const route = fakeRoute()
+    route.add('started', 'run-x', noiseDocument('run-x', 'w2'))
+    const report = await collectSummaries({ folder, storeDir, server: route.server() })
+    expect(report).toMatchObject({ runsRead: 0, summariesAdded: 0, noRunStart: 1 })
+    expect(report.server).toEqual({ state: 'read', after: 1 })
+  })
+
+  test('a server emptied behind the saved position is read from the start', async () => {
+    const { folder, storeDir } = dirs()
+    await createStatisticsStore(storeDir).savePosition({
+      route: 'https://log.example/v1/repos/o/r/otlp/records',
+      after: 50,
+      pending: []
+    })
+    const route = fakeRoute()
+    route.add('started', 'run-a', startedDocument('run-a', 'w2'))
+    route.add('span', 'run-a', runSpanDocument('run-a', 'w2'))
+    const report = await collectSummaries({ folder, storeDir, server: route.server() })
+    expect(report).toMatchObject({ summariesAdded: 1 })
+    expect(report.server).toEqual({ state: 'read', after: 2 })
+  })
+})
+
+describe('a server that fails', () => {
+  async function seeded() {
+    const paths = dirs()
+    writeFolderFile(paths.folder, 'run-f', 'logs', startedDocument('run-f', 'w1'))
+    writeFolderFile(paths.folder, 'run-f', 'traces', runSpanDocument('run-f', 'w1'))
+    const route = fakeRoute()
+    route.add('started', 'run-a', startedDocument('run-a', 'w2'))
+    route.add('span', 'run-a', runSpanDocument('run-a', 'w2'))
+    return { ...paths, route }
+  }
+
+  test('a refused credential names the variable, never a value, and leaves the position as it was', async () => {
+    const { folder, storeDir, route } = await seeded()
+    const store = createStatisticsStore(storeDir)
+    await store.savePosition({ route: route.server().recordsUrl, after: 0, pending: [] })
+    const server = { ...route.server(), headers: { authorization: 'Bearer secret-value-123' } }
+
+    const report = await collectSummaries({ folder, storeDir, server })
+    expect(report.server).toMatchObject({ state: 'failed', kind: 'credential' })
+    expect(JSON.stringify(report)).toContain('VINAYA_LOG_READ_TOKEN')
+    expect(JSON.stringify(report)).not.toContain('secret-value-123')
+    expect(await store.traceIds()).toEqual([traceIdFor('run-f')])
+    expect(await store.position()).toEqual({ route: server.recordsUrl, after: 0, pending: [] })
+    expect(report).toMatchObject({ runsRead: 1, summariesAdded: 1 })
+  })
+
+  test('an unreachable server and an error answer leave the store and position as they were', async () => {
+    for (const failure of ['unreachable', 500] as const) {
+      const { folder, storeDir, route } = await seeded()
+      route.failWith(failure)
+      const report = await collectSummaries({ folder, storeDir, server: route.server() })
+      expect(report.server).toMatchObject({ state: 'failed', kind: failure === 500 ? 'server-error' : 'unreachable' })
+      const store = createStatisticsStore(storeDir)
+      expect(await store.traceIds()).toEqual([traceIdFor('run-f')])
+      expect(await store.position()).toBeNull()
+    }
+  })
+
+  test('a failure while reading one run stores none of that stretch and does not move the position', async () => {
+    const { folder, storeDir, route } = await seeded()
+    route.failRunReads(true)
+    const report = await collectSummaries({ folder, storeDir, server: route.server() })
+    expect(report.server).toMatchObject({ state: 'failed', kind: 'server-error' })
+    const store = createStatisticsStore(storeDir)
+    expect(await store.traceIds()).toEqual([traceIdFor('run-f')])
+    expect(await store.position()).toBeNull()
+
+    route.failRunReads(false)
+    const retried = await collectSummaries({ folder, storeDir, server: route.server() })
+    expect(retried.server).toEqual({ state: 'read', after: 2 })
+    expect(await store.traceIds()).toHaveLength(2)
+  })
+})
