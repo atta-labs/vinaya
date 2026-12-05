@@ -208,24 +208,19 @@ function LearnPanels({ step }: { step: number }) {
   const progress = from + useOnce(6) * (to - from)
   const report = clamp01(progress / (REPORTED - 0.06))
   const proposals = progress >= REPORTED
-  // each proposal's own beat (0.4, 0.52, 0.64 on the panel's clock) laid along the rest of the scroll
-  const on = (from: number) => progress >= REPORTED + 0.04 + ((from - 0.4) / 0.24) * (FOUND - REPORTED)
+  // each proposal's own beat (0.4, 0.52, 0.64 on the panel's clock): the first two land within the first second of
+  // the Learn step, a short stagger apart, so the panel reads as whole at once; the last waits for the Improve step
+  const on = (from: number) =>
+    from < 0.6 ? progress >= REPORTED + 0.012 + ((from - 0.4) / 0.12) * 0.024 : progress >= FOUND + 0.012
   return (
-    // on a narrow screen the panels are drawn smaller, laid out wider, so they fit under the section's words on one
-    // screen; smaller still on a short one. Beside the words on a small laptop the column is too narrow for the
-    // report's four figures in a row and the proposals' rows, so the panels are drawn smaller there too
-    <div className='grid max-lg:[zoom:0.6] max-lg:[@media(max-height:720px)]:[zoom:0.5] lg:max-xl:[zoom:0.75]'>
-      {/* the two panels take turns in one place and are one height, the taller one's: each panel's card fills its
-          cell, and the report's row of figures takes the room left over, its figures centred in it */}
-      <div
-        className={cn(FADE, 'col-start-1 row-start-1 min-h-0', shown(!proposals), proposals && 'pointer-events-none')}
-      >
-        {/* the report is laid out for a full-width page: drawn a little smaller, its four figures keep their row */}
-        <div className='h-full [zoom:0.8] [&>div]:h-full [&>div>div:nth-child(2)]:grow [&>div>div:nth-child(2)>div]:justify-center'>
-          <MilestoneReport at={(ms) => report >= 0.04 + ((ms - 9000) / 3400) * 0.86} />
-        </div>
+    // the two panels take turns in one place; each lays itself out by its own width (a phone, a narrow column or a
+    // wide one), so none is scaled. On a phone they are drawn a little smaller so the section's words and the panel
+    // share the screen
+    <div className='grid items-center max-lg:[zoom:0.85] max-lg:[@media(max-height:720px)]:[zoom:0.75]'>
+      <div className={cn(FADE, 'col-start-1 row-start-1', shown(!proposals), proposals && 'pointer-events-none')}>
+        <MilestoneReport at={(ms) => report >= 0.04 + ((ms - 9000) / 3400) * 0.86} />
       </div>
-      <div className={cn(FADE, 'col-start-1 row-start-1 [&>div]:h-full', shown(proposals))}>
+      <div className={cn(FADE, 'col-start-1 row-start-1', shown(proposals))}>
         <ImproverProposals on={on} />
       </div>
     </div>
