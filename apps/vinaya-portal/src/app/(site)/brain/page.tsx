@@ -1,6 +1,7 @@
 import { SitePageView } from '../_components/SitePageView'
 import { BRAIN_HREF, BRAIN_PARTS, SITE_ITEMS, type SitePage } from '../_components/site-pages'
 import { BrainHero } from './_components/BrainHero'
+import { HowItLearns } from './_components/HowItLearns'
 import {
   BRAIN_DOCS,
   MissionControlSection,
@@ -47,7 +48,13 @@ export default function BrainPage() {
   return (
     <SitePageView
       page={page}
-      hero={<BrainHero shade={0} />}
+      hero={
+        <>
+          <BrainHero shade={0} />
+          {/* right under the hero, on the hero's fill, so the sections after it keep their turn */}
+          <HowItLearns shade={0} />
+        </>
+      }
       shades={{ [LEARN.id]: shade(LEARN.id) }}
       blocks={{
         [SEE.id]: <MissionControlSection shade={shade(SEE.id)} />,
