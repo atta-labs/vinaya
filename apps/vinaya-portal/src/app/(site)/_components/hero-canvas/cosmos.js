@@ -72,7 +72,7 @@ const HALO_VS = `
   }`
 const HALO_FS = `
   uniform float uR; uniform float uHalf; uniform float uTime; uniform float uAlpha;
-  uniform vec3 uGlow; uniform vec3 uHorizon; uniform float uBurn; uniform float uPit;
+  uniform vec3 uGlow; uniform vec3 uHorizon; uniform float uBurn; uniform float uPit; uniform vec3 uPage;
   varying vec2 vUv;
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float soft(vec2 p) {
@@ -82,9 +82,19 @@ const HALO_FS = `
   void main() {
     vec2 p = (vUv - 0.5) * 2.0 * uHalf;
     float x = length(p) / uR;
-    /* the well (light only): a pit in the ink round the hole, solid to its edge and thinning out into the page */
+    /* the well (light only): a pit in the ink round the hole, solid to its edge and thinning out into the page, and
+       a thin ring of matter in the page's colour orbiting just outside the edge, faster the closer it is, so the
+       hole's limit shows against the pit */
     if (uPit > 0.5) {
-      gl_FragColor = vec4(uHorizon, x < 1.0 ? 1.0 : pow(1.0 - smoothstep(1.0, 2.75, x), 2.2));
+      float pit = x < 1.0 ? 1.0 : pow(1.0 - smoothstep(1.0, 2.75, x), 2.2);
+      float ph = atan(p.y, p.x) + uTime * 0.5 * pow(1.0 / max(x, 1.0), 3.0);
+      vec2 pc = vec2(floor(ph * 240.0), floor(log(max(x, 1.0)) * 260.0));
+      float speck = pow(hash(pc), 9.0) * 2.2;
+      vec2 sc = vec2(floor(ph / 6.2832 * 48.0), floor(log(max(x, 1.0)) * 40.0));
+      float streak = step(0.72, hash(sc)) * sin(3.1416 * fract(ph / 6.2832 * 48.0)) * (0.4 + 0.6 * hash(sc + 5.0));
+      float ring = exp(-pow((x - 1.06) / 0.07, 2.0)) * 0.55 + exp(-pow((x - 1.16) / 0.16, 2.0)) * 0.45;
+      float lit = x < 1.0 ? 0.0 : clamp(ring * (speck + streak + 0.2), 0.0, 1.0);
+      gl_FragColor = vec4(mix(uHorizon, uPage, lit), max(pit, lit));
       #include <colorspace_fragment>
       return;
     }
@@ -192,7 +202,8 @@ export function buildBlackHole(THREE, { radius, seed = 11 }) {
       uGlow: { value: new THREE.Color() },
       uHorizon: { value: new THREE.Color() },
       uBurn: { value: 0 },
-      uPit: { value: 0 }
+      uPit: { value: 0 },
+      uPage: { value: new THREE.Color() }
     },
     vertexShader: HALO_VS,
     fragmentShader: HALO_FS,
@@ -305,6 +316,7 @@ export function buildBlackHole(THREE, { radius, seed = 11 }) {
     horizon.material = p.dark ? carbonMat : horizonMat
     halo.visible = !p.dark
     haloMat.uniforms.uPit.value = p.dark ? 0 : 1
+    haloMat.uniforms.uPage.value.copy(lin(THREE, tokenHex('--background')))
     const ball = lightFinish().sphere
     carbonMat.color.copy(lin(THREE, p.dark ? p.horizon : lookHex(ball.colour)))
     /* on a dark page the room's full light turns the ball to chrome: it takes a fraction of it, so it stays carbon */
