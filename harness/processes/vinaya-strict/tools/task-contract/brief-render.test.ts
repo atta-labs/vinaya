@@ -760,6 +760,37 @@ describe('renderBrief', () => {
     expect(result.brief).toContain('2. **Part 2 (O1, O2):** the render.')
   })
 
+  it('§6 lists no file under any Part, and §4 lists every file once as created or modified', () => {
+    const result = renderBrief(
+      baseFacts({
+        surface: { in: ['packages/core/src', 'packages/other/src'], out: [] },
+        parts: [
+          { n: 1, objectiveIds: [1], text: 'one.' },
+          { n: 2, objectiveIds: [1], text: 'two.' },
+          { n: 3, objectiveIds: [2], text: 'three.' }
+        ],
+        surfaceFiles: [
+          { path: 'packages/core/src/a.ts', sha256: 'a'.repeat(64), packageName: '@attalabs/core' },
+          { path: 'packages/other/src/b.ts', sha256: null, packageName: '@attalabs/other' }
+        ]
+      }),
+      ''
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const section4 = /## 4\. Technical surface map[\s\S]*?(?=\n## 5\.)/.exec(result.brief)?.[0] ?? ''
+    const section6 = /## 6\. Numbered parts[\s\S]*?(?=\n## 7\.)/.exec(result.brief)?.[0] ?? ''
+    expect(section6).not.toContain('Files (')
+    expect(section6).not.toContain('packages/core/src/a.ts')
+    expect(section6).not.toContain('packages/other/src/b.ts')
+    expect(section6).toContain('The pre-push hook runs the affected suite on your one push')
+    const fileLists = /\*\*Create:\*\*\n[\s\S]*?(?=\n\*\*Surface in)/.exec(section4)?.[0] ?? ''
+    expect(fileLists.split('packages/core/src/a.ts').length - 1).toBe(1)
+    expect(fileLists.split('packages/other/src/b.ts').length - 1).toBe(1)
+    expect(/\*\*Create:\*\*\n- packages\/other\/src\/b\.ts/.test(section4)).toBe(true)
+    expect(/\*\*Modify:\*\*\n- packages\/core\/src\/a\.ts/.test(section4)).toBe(true)
+  })
+
   it('§10 renders the Issue Stop conditions bullets plus the rationale Stop-and-escalate field', () => {
     const result = renderBrief(baseFacts({ stopConditions: ['A premise pin mismatches.'] }), '')
     expect(result.ok).toBe(true)

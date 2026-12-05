@@ -94,7 +94,7 @@ This is not optional politeness to the backlog — a backlog hint that survives 
 
 ## Objectives (mandatory, above the rationale)
 
-The `## Objectives` section sits above the eight-field rationale: numbered `O<n>. <sentence>` lines, contiguous from `O1`, one observable outcome each, with no file path — mapping outcomes to files is the render's job, not yours. The dispatch act's render copies this section into the brief byte-for-byte and cites each `O<n>` from at least one numbered Part — see `doctrine/contracts/planner-developer.md`'s Objectives row.
+The `## Objectives` section sits above the eight-field rationale: numbered `O<n>. <sentence>` lines, contiguous from `O1`, one observable outcome each, with no file path — a brief lists the files a task changes once, in its surface map. The dispatch act's render copies this section into the brief byte-for-byte and cites each `O<n>` from at least one numbered Part — see `doctrine/contracts/planner-developer.md`'s Objectives row.
 
 ## The Planner's rationale (mandatory, one block per task)
 
