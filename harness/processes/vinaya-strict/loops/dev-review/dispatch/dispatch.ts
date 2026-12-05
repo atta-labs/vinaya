@@ -56,12 +56,15 @@ import { parseIssueDocumentation, type IssueDocumentationSource } from '@harness
 import { randomUUID } from 'node:crypto'
 import {
   accessSync,
+  closeSync,
   constants as fsConstants,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   realpathSync,
   rmSync,
   statSync,
@@ -2265,7 +2268,7 @@ export function writeDispatchSettingsAt(
 type UsageParser = (stdout: string) => { input: number; output: number } | null
 
 /** A vendor's own genuine receipt of which model executed, or `null` when this vendor's stdout carries no such field — never guessed from the requested `--model` value. */
-type ModelParser = (stdout: string) => string | null
+type ModelParser = (stdout: string, codexHome?: string | null) => string | null
 
 /**
  * Claude's own confirmed-live receipt of which model actually ran: a real
@@ -2292,16 +2295,77 @@ export function parseClaudeModel(stdout: string): string | null {
   return null
 }
 
+/** Most bytes read from the start of a Codex session record; its turn context is written first. */
+const CODEX_SESSION_READ_BYTES = 256 * 1024
+
+function newestEntries(dir: string): string[] {
+  try {
+    return readdirSync(dir).sort().reverse()
+  } catch {
+    return []
+  }
+}
+
 /**
- * Codex's own `--json` stream carries no model field in any event, at any
- * verbosity — confirmed live against a real `codex exec --json --model
- * gpt-5.6-sol -` run's full event stream (`thread.started`, `turn.started`,
- * `item.completed`, `turn.completed`): none of the four carries a `model`
- * key anywhere. There is no vendor receipt to read for this vendor, ever —
- * this is a fact about Codex's own output shape, not a gap in this parser.
+ * Codex's `--json` stream names no model, but Codex's own session record for
+ * the turn does: `<codex home>/sessions/<year>/<month>/<day>/rollout-<time>-<thread id>.jsonl`
+ * holds a `turn_context` event whose `payload.model` is the model that ran.
+ * The record is found by the thread id the stream printed, under the Codex
+ * home the launch used; only directory names are listed, newest first, and
+ * only the start of the one matching file is read. `null` when there is no
+ * thread id, no record, or the record names no model.
  */
-function parseCodexModel(_stdout: string): string | null {
-  return null
+export function parseCodexModel(stdout: string, codexHome?: string | null): string | null {
+  const threadId = parseCodexResumeId(stdout)
+  if (threadId === null || !/^[0-9A-Za-z-]{8,64}$/.test(threadId)) return null
+  const home = codexHome ?? process.env.CODEX_HOME ?? join(homedir(), '.codex')
+  const suffix = `-${threadId}.jsonl`
+  const root = join(home, 'sessions')
+  let file: string | null = null
+  for (const year of newestEntries(root)) {
+    for (const month of newestEntries(join(root, year))) {
+      for (const day of newestEntries(join(root, year, month))) {
+        const dir = join(root, year, month, day)
+        const hit = newestEntries(dir).find((n) => n.startsWith('rollout-') && n.endsWith(suffix))
+        if (hit) {
+          file = join(dir, hit)
+          break
+        }
+      }
+      if (file) break
+    }
+    if (file) break
+  }
+  if (file === null) return null
+  let text: string
+  try {
+    const fd = openSync(file, 'r')
+    try {
+      const buf = Buffer.alloc(CODEX_SESSION_READ_BYTES)
+      const n = readSync(fd, buf, 0, buf.length, 0)
+      text = buf.toString('utf8', 0, n)
+    } finally {
+      closeSync(fd)
+    }
+  } catch {
+    return null
+  }
+  // A resumed thread appends later turns to the same record, so the last turn
+  // context inside the read bound is the nearest to the turn that just ran.
+  let found: string | null = null
+  for (const line of text.split('\n')) {
+    if (!line.includes('"turn_context"')) continue
+    try {
+      const obj = JSON.parse(line) as { type?: unknown; payload?: { model?: unknown } }
+      const model = obj.payload?.model
+      if (obj.type === 'turn_context' && typeof model === 'string' && model.trim() !== '') {
+        found = model.trim().slice(0, 200)
+      }
+    } catch {
+      // a line cut by the read bound or not JSON — keep scanning
+    }
+  }
+  return found
 }
 
 export function parseClaudeUsage(stdout: string): { input: number; output: number } | null {
@@ -5716,7 +5780,7 @@ export async function dispatchRole(
       // treatment `usage` already gets, extended to the vendor's own model
       // receipt and the richer usage units — read once here, from
       // the same buffer, and reused by whichever branch below actually records.
-      const reportedModel = vendor.parseModel(stdoutBuf)
+      const reportedModel = vendor.parseModel(stdoutBuf, codexHomeDir)
       // O5: this dispatch never produced a working vendor
       // session — checked against the SAME two sources every other resumeId
       // read in this function already uses (the stream-bound `launch.resumeId`,
