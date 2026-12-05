@@ -82,7 +82,7 @@ One entry per round number seen on a `vinaya.round` span or a `vinaya.round.star
 
 ## The questions
 
-`STATISTICS_QUESTIONS` in `harness/kernel/telemetry/statistics/questions.ts` maps each question to its number, its title and a pure function over a list of `RunSummary`: no I/O, no clock. Numbers and titles are read from the earlier map (`harness/kernel/telemetry/questions/index.ts`), so the two maps keep one wording. The five answers below are in `harness/kernel/telemetry/statistics/answers-recorded.ts`; the earlier questions stay untouched.
+`STATISTICS_QUESTIONS` in `harness/kernel/telemetry/statistics/questions.ts` maps each question to its number, its title and a pure function over a list of `RunSummary`: no I/O, no clock. Numbers and titles are read from the earlier map (`harness/kernel/telemetry/questions/index.ts`), so the two maps keep one wording. The five answers of the first table are in `harness/kernel/telemetry/statistics/answers-recorded.ts`, the six of the second in `harness/kernel/telemetry/statistics/answers-partial.ts`; the earlier questions stay untouched. The map holds all eleven entries.
 
 Every answer states its coverage: `runsRead`, `runsUsed`, `unfinishedLeftOut` (the run span has not ended), `noWorkRefLeftOut` (finished, no work reference) and `unknowns`, each figure it could not compute with its reason. A run left out is counted there and in no figure, so `runsRead` is `runsUsed` plus the two left-out counts. Every figure names the run ids it was built from (`runIds`: the run id, or the trace id when the run recorded none), so a reader can open the runs behind it. An unknown is never zero: a sum is known only when every run behind it recorded it.
 
@@ -93,5 +93,18 @@ Every answer states its coverage: `runsRead`, `runsUsed`, `unfinishedLeftOut` (t
 | 4, "Where does the time go?" | Per run: agent time per seat, `agentClockMs` (overlap counted once), check time (summed, and per place), each phase's time, `waitedMs` and `totalMs`. |
 | 10, "What change size converges?" | Green runs banded by the green round's files changed: "at most 3", "4 to 10" and "11 or more", always all three. A band of fewer than five runs states its count as an insufficient sample; a band of five or more states its runs' lines added and lines removed, rounds to green and times to green. |
 | the confidence comparison (`confidence`, no number) | Per run and round from round two on: the confidence stated, whether the extra turn was spent, and whether every seat approved the round, each unknown when the round did not record it. |
+
+### The questions the Log records only in part
+
+Each answers with what the summaries hold and reads every other figure unknown with its reason, never zero and never estimated. No answer takes labels: a figure that needs one reads unknown with the reason `no labels recorded`.
+
+| Question | Answer |
+| --- | --- |
+| 2, "Are reviewers strict?" | Per seat: verdicts read, approvals, changes requested, any other verdict counted as recorded, and the seat's findings (total and blocking) under the verdict it gave in the same round. Findings that name no seat are counted apart under an unknown seat and never shared out. Findings by severity are answered for the whole round; per seat they read unknown: the run summary records severity per round, not per seat. |
+| 5, "Does the product catch anything?" | Check failures counted by not-passed result; findings resolved, the ids the findings comparisons list; escapes, the revert and incident events the runs recorded. With no resolved id in any comparison, findings resolved reads unknown: the comparison's lists stay empty while review reports carry no finding state. With no revert or incident event, escapes read unknown: nothing in the harness records one yet. |
+| 6, "Which check catches most?" | Failures per check name (descending), and the ran, passed and skipped totals over the runs that recorded them. Correction time reads unknown: a check's pass is not recorded. False rejections read unknown: no labels are recorded. |
+| 7, "Are checks deterministic?" | Failures per check name, with the versions recorded. Determinism reads unknown: no input fingerprint is recorded, and the recorded check version is one constant. |
+| 8, "Which findings recur?" | Each recurring finding id the findings comparisons list, by run and round; its severity reads unknown, as the summary holds finding counts by severity and no ids. With no recurring id listed it reads unknown with the empty-lists reason of Question 5. It also counts the runs that stopped on the `same_finding` stop rule. |
+| 9, "Is the instruction version the problem?" | Per process version as recorded: the flow versions seen, runs, escalated (stop rule `escalated`), and the round each green run went green in, counted. Unmet objectives read unknown: verdicts record no objectives. A run with no process version is an unknown and sits under none. |
 
 A green run's green round is its recorded round count. Model values are reported as recorded and never merged.
