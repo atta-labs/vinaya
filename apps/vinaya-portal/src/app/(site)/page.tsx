@@ -14,10 +14,9 @@ export default function HomePage() {
     <main>
       <SkyPage>
         <VinayaHeroEmblem portal timeline={SELF_PLAYING_TIMELINE} />
-        {/* the hero's scene stays pinned for the last 70dvh of its track: the sections come up over it */}
-        <div className='relative -mt-[70dvh]'>
-          <VinayaSections sky />
-        </div>
+        {/* the hero is not pinned (the page does not scroll until its intro is up at the mark): it scrolls
+            away natively, scene and words together, and the sections follow it */}
+        <VinayaSections sky />
         <ProductPortals sky />
       </SkyPage>
       <ZeroLockInSection />
