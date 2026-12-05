@@ -44,6 +44,14 @@ describe('parseCodexModel', () => {
     expect(parseCodexModel(stdout, home)).toBe('gpt-6.1-terra')
   })
 
+  it('returns the last turn context of a resumed thread record', () => {
+    const home = homeWithRecord([
+      { type: 'turn_context', payload: { model: 'first-model' } },
+      { type: 'turn_context', payload: { model: 'resumed-model' } }
+    ])
+    expect(parseCodexModel(stdout, home)).toBe('resumed-model')
+  })
+
   it('returns null when there is no session record, no thread id, or the record names no model', () => {
     expect(parseCodexModel(stdout, homeWithRecord(null))).toBeNull()
     expect(parseCodexModel('', homeWithRecord([{ type: 'turn_context', payload: { model: 'x-model' } }]))).toBeNull()

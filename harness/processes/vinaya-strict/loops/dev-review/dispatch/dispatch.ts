@@ -2350,19 +2350,22 @@ export function parseCodexModel(stdout: string, codexHome?: string | null): stri
   } catch {
     return null
   }
+  // A resumed thread appends later turns to the same record, so the last turn
+  // context inside the read bound is the nearest to the turn that just ran.
+  let found: string | null = null
   for (const line of text.split('\n')) {
     if (!line.includes('"turn_context"')) continue
     try {
       const obj = JSON.parse(line) as { type?: unknown; payload?: { model?: unknown } }
       const model = obj.payload?.model
       if (obj.type === 'turn_context' && typeof model === 'string' && model.trim() !== '') {
-        return model.trim().slice(0, 200)
+        found = model.trim().slice(0, 200)
       }
     } catch {
       // a line cut by the read bound or not JSON — keep scanning
     }
   }
-  return null
+  return found
 }
 
 export function parseClaudeUsage(stdout: string): { input: number; output: number } | null {

@@ -173,6 +173,7 @@ describe('the record reading — O1, the same task facts as the line reading', (
     expect(read('linux')).toBe('linux')
     expect(read('win32')).toBe('windows')
     expect(read('freebsd')).toBe('freebsd')
+    expect(read('constructor')).toBe('constructor')
     expect(read(undefined)).toBeNull()
   })
 

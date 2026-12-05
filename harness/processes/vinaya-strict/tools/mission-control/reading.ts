@@ -69,7 +69,8 @@ function machineName(osType: unknown): string | null {
   const value = text(osType)?.trim()
   if (!value) return null
   const names: Record<string, string> = { darwin: 'mac', linux: 'linux', win32: 'windows' }
-  return names[value.toLowerCase()] ?? value.slice(0, 64)
+  const key = value.toLowerCase()
+  return Object.hasOwn(names, key) ? (names[key] as string) : value.slice(0, 64)
 }
 
 function fieldsOf(value: unknown): Fields | null {
