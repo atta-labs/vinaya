@@ -146,3 +146,5 @@ npx vinaya-log follow --run deploy-42
 ```
 
 Built-in recording commands use a subject and a kebab-case method, such as `agent step-started`. Pass fields through `--json` or pipe a JSON object to standard input. `emit` records a declared custom event, such as `acme.deploy` in the config above. Use `follow --task <ref>` to follow a work reference, or `follow` on its own to follow the whole local folder. Press Ctrl+C to stop.
+
+Register `vinaya-log hook claude-code` as a Claude Code command hook for `SessionStart`, `SessionEnd`, `SubagentStart`, `SubagentStop`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, and `Stop`. It reads one hook payload from standard input and joins the session's run automatically. The run contains the main conversation, subagents and their tool steps, with token usage from each agent's transcript. The command exits successfully without printing to standard output. More configuration and retention details are in the [Log SDK spec](https://github.com/atta-labs/vinaya/blob/main/packages/log-sdk/specs/log-sdk.md#8-claude-code-command-hooks).
