@@ -79,3 +79,19 @@ One entry per round number seen on a `vinaya.round` span or a `vinaya.round.star
 **Failures.** A server that cannot be reached, answers an error or refuses the read credential leaves the store and the position as they were; the folder is still collected. The report names the failure, and for a refused credential the variable to set, never its value.
 
 **The report** counts `runsRead`, `summariesAdded`, `unfinished` (runs read whose run span has not ended) and `noRunStart` (runs read, or traces seen on the server, with no run start), and states the server outcome: `not-asked`, `read` with the position reached, or `failed` with its kind and message.
+
+## The questions
+
+`STATISTICS_QUESTIONS` in `harness/kernel/telemetry/statistics/questions.ts` maps each question to its number, its title and a pure function over a list of `RunSummary`: no I/O, no clock. Numbers and titles are read from the earlier map (`harness/kernel/telemetry/questions/index.ts`), so the two maps keep one wording. The five answers below are in `harness/kernel/telemetry/statistics/answers-recorded.ts`; the earlier questions stay untouched.
+
+Every answer states its coverage: `runsRead`, `runsUsed`, `unfinishedLeftOut` (the run span has not ended), `noWorkRefLeftOut` (finished, no work reference) and `unknowns`, each figure it could not compute with its reason. A run left out is counted there and in no figure, so `runsRead` is `runsUsed` plus the two left-out counts. Every figure names the run ids it was built from (`runIds`: the run id, or the trace id when the run recorded none), so a reader can open the runs behind it. An unknown is never zero: a sum is known only when every run behind it recorded it.
+
+| Question | Answer |
+| --- | --- |
+| 1, "Does a cheaper model finish?" | Per model value as a seat recorded it: runs started, green (stop rule `approved`), paused, escalated (stop rule `escalated`), the round each green run went green in counted, and the times to green ascending. A run counts under every model its seats name. |
+| 3, "What does a unit of work cost?" | Per work reference and per seat: input, output and cache-read tokens, and cost. Tokens and cost are known only where every agent span of every run behind them reported one; otherwise the figure is unknown, with `unknownCostSpans` (agent spans) and each unknown reason counted in runs' seats, not in spans. |
+| 4, "Where does the time go?" | Per run: agent time per seat, `agentClockMs` (overlap counted once), check time (summed, and per place), each phase's time, `waitedMs` and `totalMs`. |
+| 10, "What change size converges?" | Green runs banded by the green round's files changed: "at most 3", "4 to 10" and "11 or more", always all three. A band of fewer than five runs states its count as an insufficient sample; a band of five or more states its runs' lines added and lines removed, rounds to green and times to green. |
+| the confidence comparison (`confidence`, no number) | Per run and round from round two on: the confidence stated, whether the extra turn was spent, and whether every seat approved the round, each unknown when the round did not record it. |
+
+A green run's green round is its recorded round count. Model values are reported as recorded and never merged.
