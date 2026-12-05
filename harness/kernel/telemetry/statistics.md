@@ -66,6 +66,20 @@ One entry per round number seen on a `vinaya.round` span or a `vinaya.round.star
 | `checkTimeMs` | the `vinaya.checks` spans' lengths, per `vinaya.checks.where` |
 | `phaseTimeMs` | the `vinaya.phase` spans' lengths, per `vinaya.phase.name` |
 
+## Collecting and the store
+
+`collectSummaries` in `harness/kernel/telemetry/statistics/collect.ts` fills the store in `harness/kernel/telemetry/statistics/store.ts` from two sources. The folder, the records route, the resolved read headers, the names of the credential variables and `fetch` all arrive as arguments: nothing in these files reads config or the environment, so a fake `fetch` proves every behaviour with no network.
+
+**The store** keeps one summary per run, keyed by trace id, in `<runtime folder>/statistics` (`statisticsStoreDir`), never inside the Log's local-copy folder, whose cleaning deletes files older than `logs.keepDays`. Nothing deletes a summary: they stay until a person removes the folder. A finished summary already stored is kept as it is; an unfinished one is replaced when the run is read again. A run read from both sources is stored once. The store also keeps the Log server position, `{ route, after, pending }`; a position saved for another route is not used.
+
+**The local copy.** Run ids are listed from the folder's file names (`<run id>~<writer id>~<twelve digits>.logs.jsonl` or `.traces.jsonl`). Each run not already stored finished is read through the Log SDK's `createFolderSource` and `createReader`, summarized with `summarizeRun` and stored. A run with no run start stores nothing and is counted.
+
+**The Log server.** The records route is paged forward from the saved position (`limit` 1000). Each run whose run start arrived, by the `vinaya.run.id` it carries, is read whole through the route's `run` filter, paging within it, and summarized: a run is never summarized from one page of the unfiltered route. A run whose run span has not arrived is kept as pending and read again on each collect until it finishes. The position moves only after every summary of the stretch is stored. A newest position (`vinaya-log-last-seq`) behind the saved one means the server was emptied, and it is read from the start. A second collect with nothing new asks only for records after the saved position.
+
+**Failures.** A server that cannot be reached, answers an error or refuses the read credential leaves the store and the position as they were; the folder is still collected. The report names the failure, and for a refused credential the variable to set, never its value.
+
+**The report** counts `runsRead`, `summariesAdded`, `unfinished` (runs read whose run span has not ended) and `noRunStart` (runs read, or traces seen on the server, with no run start), and states the server outcome: `not-asked`, `read` with the position reached, or `failed` with its kind and message.
+
 ## The questions
 
 `STATISTICS_QUESTIONS` in `harness/kernel/telemetry/statistics/questions.ts` maps each question to its number, its title and a pure function over a list of `RunSummary`: no I/O, no clock. Numbers and titles are read from the earlier map (`harness/kernel/telemetry/questions/index.ts`), so the two maps keep one wording. The five answers below are in `harness/kernel/telemetry/statistics/answers-recorded.ts`; the earlier questions stay untouched.
