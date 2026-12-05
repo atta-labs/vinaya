@@ -1,5 +1,27 @@
 # @attalabs/vinaya-log-sdk
 
+## 0.48.0
+
+### Minor Changes
+
+- 6e52e9b: Add `vinaya-log hook claude-code` to record a session as one run with agent and tool spans. Agent spans include token usage from their own transcripts when available.
+- 68c8ccc: Add `vinaya-log hook codex` to record a Codex session as one run with its spawned agents and their tool steps. Each agent's token usage is summed over its model requests and recorded once, when it ends.
+- 30f75fa: Each finding in a round's verdicts record names the reviewer seat that raised it. `log.review.verdicts` accepts an optional `seat` per finding and writes the seats as `vinaya.review.finding_seats`, a list parallel to the finding ids with an empty string where the seat is unknown. The `verdicts_read` loop event's findings take an optional `seat`, and the round assessment fills it from the verdict's role.
+- 9a8f987: Add `vinaya-log install claude-code` and `vinaya-log install codex`. The first merges the hook command into the project's Claude Code settings; the second writes a local Codex plugin and registers it with Codex's plugin commands, or prints them when `codex` is not on the path. Both keep what is already there and change nothing when run again.
+- 07d8faa: A pull request's opened record carries its web address. `log.change.opened` accepts an optional `link` and writes it as `vinaya.change.link` on `vinaya.change.opened`; a call with no `link` writes the event as before. The dev-review loop's `pr_opened` event takes an optional `url`, which converts to `vinaya.change.link`, and the loop passes the address `gh pr create` printed when it opened the pull request.
+- e176174: The Log SDK's work block carries five more optional fields beside `ref`, `title`, `change` and `commit`: `tracker`, `url`, `group`, `milestone` and `sources`. Each is written on every record of a run once its start names it, as `work.ref` is, and is absent when no start names it; a run carried on in a later process keeps them. The earlier-format `loop_started` event accepts the same five fields, each optional, and a review-loop run fills them from the one Issue read it makes at its fresh start.
+- 2da1350: A failed step records its exit code when the agent reports one. `log.agent.stepEnded` accepts `exitCode` and writes it as `vinaya.step.exit_code`; a step given none writes none. A run's recorder passes the exit code a Codex command reports (Claude Code's stream reports none, so its steps record none), and the terminal line's detail reads `exit 1 · <error line>`, or `exit 1` alone.
+- 461828b: An edit or create step records how many lines it added and removed. `log.agent.stepStarted` accepts `linesAdded` and `linesRemoved` and writes them as `vinaya.step.lines_added` and `vinaya.step.lines_removed`; a step given neither writes neither. A run's recorder passes the counts the agent's own tool input gives, and the terminal line reads `Editing <file> +31 −9` or `Creating <file> +48`.
+- 0ce8133: The Claude Code and Codex hooks recognise Superpowers' subagent-driven development and record each plan task as a run of its own, with its agents seated as implementer, task reviewer or re-reviewer, its fix rounds, and each review's verdict with findings counted by severity.
+
+### Patch Changes
+
+- d02b320: A delivered line's staged copy is removed once its delivery receipt is written, and a staged copy left beside its receipt is removed without being posted again.
+- d995505: Export the span name list as `@attalabs/vinaya-log-sdk/catalogue`, so browser code can read it without loading Node modules.
+- 2ea8637: Name setup steps in phase-end narration when an `other` phase records a valid step code. For example, `prepare-sources ended.` identifies the step that finished.
+- 2737353: The Log records the start, tenth-of-selection milestones, the first nine failing files and the end while a native push runs its selected tests. The task follow view shows those events and uses the driver log until it discovers the records.
+- 7dcc1ee: A record the Log server refuses inside a `2xx` answer is no longer marked sent: the send reports it with the server's message and posts it again on the next send.
+
 ## 0.47.1
 
 ## 0.47.0
