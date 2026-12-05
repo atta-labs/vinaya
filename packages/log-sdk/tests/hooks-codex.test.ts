@@ -1,0 +1,160 @@
+import { expect, test } from 'bun:test'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { ATTRIBUTE_NAMES as A } from '../src/contract/catalogue.js'
+import { hookRunId } from '../src/hooks/core.js'
+import { createFolderSource } from '../src/reader/folder-source.js'
+import { createReader } from '../src/reader/source.js'
+import { fixture } from './bin-fixture.js'
+
+const sessionId = 'codex-session'
+const runId = hookRunId('codex', sessionId)
+
+function harness() {
+  const log = fixture()
+  const entry = fileURLToPath(new URL('../src/bin/vinaya-log.ts', import.meta.url))
+  return {
+    ...log,
+    send: async (event: string, fields: Record<string, unknown> = {}) => {
+      const child = Bun.spawn([process.execPath, entry, 'hook', 'codex'], {
+        cwd: log.cwd,
+        env: { ...process.env, VINAYA_REPO: '' },
+        stdin: Buffer.from(JSON.stringify({ hook_event_name: event, session_id: sessionId, ...fields })),
+        stdout: 'pipe',
+        stderr: 'pipe'
+      })
+      const [status, stdout, stderr] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text()
+      ])
+      expect({ status, stdout, stderr }).toEqual({ status: 0, stdout: '', stderr: '' })
+    },
+    read: async () => createReader(createFolderSource({ folder: log.folder, runId })).readAll()
+  }
+}
+
+const usage = (input: number, cached: number, output: number) => ({
+  status: 'completed',
+  error: null,
+  response_id: 'resp',
+  token_usage: {
+    input_tokens: input,
+    cached_input_tokens: cached,
+    output_tokens: output,
+    reasoning_output_tokens: 0,
+    total_tokens: input + output
+  }
+})
+
+test('replays a Codex session with nested agents, a follow-up and tokens summed per agent', async () => {
+  const log = harness()
+  const patch =
+    '*** Begin Patch\n*** Update File: secret.ts\n@@\n-old private line\n+new private line\n+another\n*** End Patch'
+  const worker = { agent_id: 'worker-1', agent_type: 'implementer' }
+  const spawn = {
+    tool_name: 'spawn_agent',
+    tool_use_id: 'call-spawn',
+    tool_input: { message: 'private task message', task_name: 'private task name' }
+  }
+  const followup = {
+    tool_name: 'followup_task',
+    tool_use_id: 'call-followup',
+    tool_input: { target: 'worker-1', message: 'private fix request' }
+  }
+  const edit = { ...worker, tool_name: 'apply_patch', tool_use_id: 'call-patch', tool_input: patch }
+  const shell = { tool_name: 'Bash', tool_use_id: 'call-shell', tool_input: { command: 'bun test private-arg' } }
+  try {
+    await log.send('SessionStart')
+    await log.send('PreToolUse', spawn)
+    await log.send('SubagentStart', { ...worker, model: 'gpt-x' })
+    await log.send('PostToolUse', { ...spawn, tool_response: { agent_id: 'worker-1' } })
+    await log.send('PostModelRequest', { ...worker, ...usage(100, 40, 10) })
+    await log.send('PreToolUse', edit)
+    await log.send('PostToolUse', { ...edit, tool_response: 'private output' })
+    await log.send('PostModelRequest', { ...worker, ...usage(200, 150, 20) })
+    await log.send('PostModelRequest', usage(7, 1, 3))
+    await log.send('PreToolUse', shell)
+    await log.send('PostToolUse', { ...shell, tool_response: { exit_code: 2 } })
+    await log.send('PreToolUse', followup)
+    await log.send('SubagentStart', { ...worker, model: 'gpt-x' })
+    await log.send('PostToolUse', { ...followup, tool_response: {} })
+    await log.send('PostModelRequest', { ...worker, ...usage(1, 0, 1) })
+    await log.send('SubagentStop', { ...worker, last_assistant_message: 'private reply' })
+    await log.send('SubagentStart', { agent_id: 'blind', agent_type: 'worker' })
+    await log.send('PostModelRequest', {
+      agent_id: 'blind',
+      agent_type: 'worker',
+      status: 'failed',
+      error: 'x',
+      response_id: null,
+      token_usage: null
+    })
+    await log.send('PostModelRequest', { agent_id: 'blind', agent_type: 'worker', ...usage(5, 0, 5) })
+    await log.send('SubagentStop', { agent_id: 'blind', agent_type: 'worker' })
+    await log.send('Stop', { last_assistant_message: 'private main reply' })
+
+    const { records, gaps } = await log.read()
+    expect(gaps).toEqual([])
+    const spans = records.filter((record) => record.kind === 'span')
+    const run = spans.find((record) => record.name === 'invoke_workflow codex')
+    const main = spans.find((record) => record.name === 'invoke_agent main')
+    const agents = spans.filter((record) => record.attributes[A.agentId] === 'worker-1')
+    const blind = spans.find((record) => record.attributes[A.agentId] === 'blind')
+    expect(run?.parentSpanId).toBeNull()
+    expect(main?.parentSpanId).toBe(run?.spanId)
+    expect(agents).toHaveLength(1)
+    expect(agents[0]?.parentSpanId).toBe(run?.spanId)
+    expect(agents[0]?.attributes).toMatchObject({
+      [A.requestModel]: 'gpt-x',
+      [A.codingAgent]: 'codex',
+      [A.usageInputTokens]: 301,
+      [A.usageCacheReadInputTokens]: 190,
+      [A.usageOutputTokens]: 31
+    })
+    expect(main?.attributes).toMatchObject({
+      [A.usageInputTokens]: 7,
+      [A.usageCacheReadInputTokens]: 1,
+      [A.usageOutputTokens]: 3
+    })
+    expect(blind?.attributes[A.usageUnknownReason]).toBe('usage_not_reported')
+    expect(blind?.attributes).not.toHaveProperty(A.usageInputTokens)
+
+    const step = (id: string) => spans.find((record) => record.attributes[A.toolCallId] === id)
+    expect(step('call-patch')?.parentSpanId).toBe(agents[0]?.spanId)
+    expect(step('call-patch')?.attributes).toMatchObject({
+      [A.stepKind]: 'editing',
+      [A.stepLinesAdded]: 2,
+      [A.stepLinesRemoved]: 1
+    })
+    expect(step('call-spawn')?.parentSpanId).toBe(main?.spanId)
+    expect(step('call-followup')?.parentSpanId).toBe(main?.spanId)
+    expect(step('call-shell')?.parentSpanId).toBe(main?.spanId)
+    expect(step('call-shell')?.attributes).toMatchObject({
+      [A.stepKind]: 'running tests',
+      [A.stepTarget]: 'bun test',
+      [A.stepExitCode]: 2,
+      [A.errorType]: 'tool_failed'
+    })
+    const raw = readdirSync(log.folder)
+      .filter((file) => file.endsWith('.jsonl'))
+      .map((file) => readFileSync(join(log.folder, file), 'utf8'))
+      .join('\n')
+    expect(raw).not.toMatch(/private|secret\.ts/)
+  } finally {
+    log.clean()
+  }
+}, 60_000)
+
+test('Codex inputs that are not recognized leave recordings alone', async () => {
+  const log = harness()
+  try {
+    await log.send('Unknown', { tool_name: 'Bash' })
+    await log.send('PreToolUse', { session_id: '../bad', tool_name: 'Bash', tool_use_id: 'x' })
+    await log.send('PostModelRequest', { agent_id: 'a/b' })
+    expect(existsSync(join(log.folder, '.hook-state'))).toBe(false)
+  } finally {
+    log.clean()
+  }
+}, 30_000)

@@ -7,16 +7,16 @@ import { object, transcriptUsage, wholeNumber } from './transcript.js'
 const host = { name: 'claude-code', provider: 'anthropic' }
 const transcriptBudgetMs = 450
 
-function text(value: unknown): string | undefined {
+export function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined
 }
 
-function name(value: unknown): string | undefined {
+export function name(value: unknown): string | undefined {
   const candidate = text(value)
   return candidate !== undefined && /^[a-zA-Z0-9_.:-]{1,200}$/.test(candidate) ? candidate : undefined
 }
 
-function fileTarget(value: unknown): string | undefined {
+export function fileTarget(value: unknown): string | undefined {
   const candidate = text(value)
   if (
     candidate === undefined ||
@@ -28,7 +28,7 @@ function fileTarget(value: unknown): string | undefined {
   return redact(candidate, homedir())
 }
 
-function lineCount(value: unknown): number | undefined {
+export function lineCount(value: unknown): number | undefined {
   if (typeof value !== 'string') return undefined
   if (value === '') return 0
   const lines = value.split(/\r\n|\r|\n/)
@@ -56,7 +56,7 @@ const kinds = new Map<string, StepDetails['kind']>([
 const shellTools = new Set(['Bash', 'PowerShell'])
 
 // Shell arguments can carry inline scripts, file contents, or prompts.
-function commandName(value: unknown): string | undefined {
+export function commandName(value: unknown): string | undefined {
   const words = text(value)
     ?.trim()
     .match(/^([\w./-]+)(?:\s+([\w-]+))?(?=\s|$)/)
