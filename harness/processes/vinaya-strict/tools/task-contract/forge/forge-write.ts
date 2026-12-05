@@ -2039,12 +2039,15 @@ export function validateIssueContent(input: IssueContentInput): CheckError[] {
     ],
     [checkNoBriefContent(input.body).errors, 'noBriefContent'],
     [checkKnownIssueSections(input.body).errors, 'knownIssueSections'],
-    [checkRationaleNamesDocs(input.body).errors, 'rationaleNamesDocs'],
+    [checkRationaleNamesDocs(input.body, input.trackedFiles).errors, 'rationaleNamesDocs'],
     [checkSurfaceGlobsResolve(input.body, input.resolvesToFile).errors, 'surfaceGlobsResolve'],
     [checkPartsCiteDefinedObjectives(input.body).errors, 'partsCiteObjectives'],
     [checkEdgeIdsWholeNumbers(input.body).errors, 'edgeIdsWholeNumbers'],
     [checkEdgesInBackticks(input.body).errors, 'edgesInBackticks'],
-    [checkDocsWithinSurface(input.body, input.issueNumber, input.briefSectionsSinceIssue).errors, 'docsWithinSurface'],
+    [
+      checkDocsWithinSurface(input.body, input.issueNumber, input.briefSectionsSinceIssue, input.trackedFiles).errors,
+      'docsWithinSurface'
+    ],
     [checkSurfaceExcludesBoundDoc(input.body, input.docOwnersContent).errors, 'surfaceExcludesBoundDoc'],
     [
       checkRationaleSurfaceCoverage(input.body, input.issueNumber, input.briefSectionsSinceIssue).errors,

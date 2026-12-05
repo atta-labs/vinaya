@@ -64,6 +64,15 @@ function text(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null
 }
 
+/** A short readable machine name from a record's `os.type`; `null` when the record carries none. */
+function machineName(osType: unknown): string | null {
+  const value = text(osType)?.trim()
+  if (!value) return null
+  const names: Record<string, string> = { darwin: 'mac', linux: 'linux', win32: 'windows' }
+  const key = value.toLowerCase()
+  return Object.hasOwn(names, key) ? (names[key] as string) : value.slice(0, 64)
+}
+
 function fieldsOf(value: unknown): Fields | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Fields) : null
 }
@@ -705,7 +714,7 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
   const title = text(a[A.workTitle])
   if (title) next.title = title
   next = withPr(next, changeNumber(a[A.workChange]))
-  const machine = text(record.resource[A.hostId])
+  const machine = machineName(record.resource[A.osType])
   if (machine) next.machine = machine
   if (record.name !== E.exited) signals.exit = null
   const round = roundOfRecord(record)

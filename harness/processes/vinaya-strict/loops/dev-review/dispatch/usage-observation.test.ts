@@ -5,8 +5,59 @@
  * and `harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-integration.test.ts` already exercise these
  * through a real dispatched attempt end to end.
  */
-import { describe, expect, it } from 'vitest'
-import { classifyRoleAttemptOutcome, parseClaudeUsageUnits, parseCodexUsageUnits } from './dispatch.js'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, describe, expect, it } from 'vitest'
+import { classifyRoleAttemptOutcome, parseClaudeUsageUnits, parseCodexModel, parseCodexUsageUnits } from './dispatch.js'
+
+describe('parseCodexModel', () => {
+  const threadId = '019a1b2c-3d4e-7f50-8a9b-0c1d2e3f4a5b'
+  const stdout = [
+    JSON.stringify({ type: 'thread.started', thread_id: threadId }),
+    JSON.stringify({ type: 'turn.started' })
+  ].join('\n')
+  const homes: string[] = []
+  afterAll(() => {
+    for (const home of homes) rmSync(home, { recursive: true, force: true })
+  })
+
+  function homeWithRecord(lines: unknown[] | null): string {
+    const home = mkdtempSync(join(tmpdir(), 'codex-home-'))
+    homes.push(home)
+    if (lines !== null) {
+      const dir = join(home, 'sessions', '2026', '12', '05')
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(
+        join(dir, `rollout-2026-12-05T10-00-00-${threadId}.jsonl`),
+        `${lines.map((l) => JSON.stringify(l)).join('\n')}\n`
+      )
+    }
+    return home
+  }
+
+  it('returns the model Codex recorded in the turn context of the thread session record', () => {
+    const home = homeWithRecord([
+      { type: 'session_meta', payload: { id: threadId } },
+      { type: 'turn_context', payload: { cwd: '/work', model: 'gpt-6.1-terra' } }
+    ])
+    expect(parseCodexModel(stdout, home)).toBe('gpt-6.1-terra')
+  })
+
+  it('returns the last turn context of a resumed thread record', () => {
+    const home = homeWithRecord([
+      { type: 'turn_context', payload: { model: 'first-model' } },
+      { type: 'turn_context', payload: { model: 'resumed-model' } }
+    ])
+    expect(parseCodexModel(stdout, home)).toBe('resumed-model')
+  })
+
+  it('returns null when there is no session record, no thread id, or the record names no model', () => {
+    expect(parseCodexModel(stdout, homeWithRecord(null))).toBeNull()
+    expect(parseCodexModel('', homeWithRecord([{ type: 'turn_context', payload: { model: 'x-model' } }]))).toBeNull()
+    expect(parseCodexModel(stdout, homeWithRecord([{ type: 'turn_context', payload: { cwd: '/work' } }]))).toBeNull()
+  })
+})
 
 describe('parseClaudeUsageUnits', () => {
   it('sums cache_creation_input_tokens and cache_read_input_tokens into one cache figure', () => {
