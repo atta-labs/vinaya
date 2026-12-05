@@ -29,7 +29,10 @@ export const RECORDS_PAGE_MAX = 1000
 export const RECORDS_TIMEOUT_MS = 10_000
 
 /** The most pages one read follows: a server that never stops paging is a failure, not an endless read. */
-export const MAX_PAGES = 100_000
+export const MAX_PAGES = 5_000
+
+/** The most bytes one page's body may hold: the route's own page is at most a thousand records, far below this. */
+export const MAX_PAGE_BYTES = 64 * 1024 * 1024
 
 export type CollectFetch = (input: string, init?: RequestInit) => Promise<Response>
 
@@ -146,9 +149,16 @@ function createRoute(server: CollectServer) {
       await response.body?.cancel().catch(() => {})
       throw new ServerFailure('server-error', `the log server answered ${response.status} on its records route.`)
     }
+    const declared = Number(response.headers.get('content-length'))
+    if (Number.isFinite(declared) && declared > MAX_PAGE_BYTES) {
+      await response.body?.cancel().catch(() => {})
+      throw new ServerFailure('server-error', 'the log server sent a page larger than a page of its records route.')
+    }
     const documents: unknown[] = []
     try {
-      for (const line of (await response.text()).split('\n')) {
+      const text = await response.text()
+      if (text.length > MAX_PAGE_BYTES) throw new RangeError('page too large')
+      for (const line of text.split('\n')) {
         if (line.trim() === '') continue
         documents.push((JSON.parse(line) as { record: unknown }).record)
       }
