@@ -125,7 +125,8 @@ export async function recordCodexHook(input: string, location: () => Location): 
       directory,
       host,
       (session) => {
-        session.startAgent(agentId, seat)
+        // A request after an agent's end must not open a new span; only the main thread starts here.
+        if (agentId === undefined) session.startAgent(agentId, seat)
         session.addUsage(agentId, requestTokens(hook.token_usage))
       },
       { agentId }
