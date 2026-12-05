@@ -762,6 +762,25 @@ describe('the record reading — O5, last sign and silence', () => {
     expect(only(after).feed.every((line) => line.at <= last)).toBe(true)
   })
 
+  it('a late pause or question never makes a finished task wait, and a late pause after a resume is not set again', async () => {
+    const { runId, log } = startRun(2706)
+    log.round.started({ number: 1 })
+    log.run.paused({ round: 1, why: 'developer_turn_blocked' })
+    log.person.asked({ kind: 'strategy', key: 'q', why: 'escalation', startTime: T0 })
+    log.round.started({ number: 2 })
+    log.run.ended({ outcome: 'ready', rounds: 2 })
+    log.run.exited({ kind: 'finished', code: 0 })
+    const events = await recordsOf(runId, T0, 1000)
+    const early = events.filter((e) => e.record.name === E.pauseStarted || e.record.name === E.personAsked)
+    expect(early.length).toBe(2)
+    const rest = events.filter((e) => !early.includes(e))
+    // The pause and the question arrive after everything else, each with its own earlier time.
+    const picture = reduceAllRecords(emptyPicture(), [...rest, ...early.map((e, i) => ({ ...e, position: 100 + i }))])
+    expect(only(picture)).toMatchObject({ state: 'ready_to_merge' })
+    expect(only(picture).signals.pause).toBeNull()
+    expect(only(picture).signals.handoff).toBeNull()
+  })
+
   it('a stop is cleared by a resumed round recorded after it, not by one recorded before', async () => {
     const { runId, log } = startRun(2705)
     log.round.started({ number: 1 })

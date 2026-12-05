@@ -732,6 +732,8 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
       signals.pause = null
       signals.stop = null
       signals.endedReady = false
+      // The resume is a watermark too: a signal recorded before it and delivered after it is not set again.
+      markEnd()
     }
     if (round !== null) next = withRound(next, round, (r) => ({ ...r, startedAt: r.startedAt ?? event.receivedAt }))
   } else if (isSpanOf(record, S.round)) {
@@ -819,24 +821,30 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
     // Only a reason the narration's table or the loop's own person-needed codes know is kept; free text is not.
     const recorded = text(a[A.pauseWhy])
     const why = recorded !== null && knownCode(recorded) !== null ? recorded : 'paused'
-    signals.pause = { code: why, reason: why }
-    markEnd()
+    if (!late) {
+      signals.pause = { code: why, reason: why }
+      markEnd()
+    }
   } else if (isSpanOf(record, S.pause)) {
     if (!late) signals.pause = null
   } else if (record.name === E.personAsked) {
-    signals.handoff = { class: safeWord(a[A.questionKind]) ?? 'handoff' }
+    if (!late) signals.handoff = { class: safeWord(a[A.questionKind]) ?? 'handoff' }
   } else if (isSpanOf(record, S.person)) {
     signals.handoff = null
   } else if (record.name === E.stopRuleMet) {
     const rule = text(a[A.rule])
     const condition = rule === null ? null : (CONDITION_OF_RULE[rule] ?? rule)
-    if (condition === 'green') signals.endedReady = true
-    else if (condition) signals.stop = { condition }
-    if (condition) markEnd()
+    if (condition && !late) {
+      if (condition === 'green') signals.endedReady = true
+      else signals.stop = { condition }
+      markEnd()
+    }
   } else if (record.name === E.cancelled) {
-    signals.pause = null
-    signals.stop = { condition: 'cancelled' }
-    markEnd()
+    if (!late) {
+      signals.pause = null
+      signals.stop = { condition: 'cancelled' }
+      markEnd()
+    }
   } else if (record.name === E.exited) {
     const kind = text(a[A.exitKind])
     const reason = kind === null ? 'unknown' : (REASON_OF_EXIT_KIND[kind] ?? kind)
