@@ -6,7 +6,7 @@ Every name below is read through the Log SDK catalogue (`packages/log-sdk/src/co
 
 ## The unknown rule
 
-A figure the records do not hold is `{ known: false, reason }` with a short reason, never zero. A figure the records hold is `{ known: true, value }`. A sum is known when at least one record contributed to it; the count of records that did not is stated beside it (a seat's `unknownUsageSpans` and `unknownCostSpans`). Counts of events (pauses, reverts, incidents) are plain numbers: zero means none were recorded.
+A figure the records do not hold is `{ known: false, reason }` with a short reason, never zero. A figure the records hold is `{ known: true, value }`. A sum is known when at least one record contributed to it; the count of records that did not is stated beside it (a seat's `unknownUsageSpans` and `unknownCostSpans`). Counts of events (pauses, reverts, incidents) are plain numbers: zero means none were recorded. `waitedMs` is the one sum that reads known zero: a run with no pause waited no time on a person. Each check total (`ran`, `passed`, `skipped`, `failed`) is its own figure and reads unknown when no counted check span carries it. Keys read from records (seat, severity, phase and check place names) are held in objects with no prototype.
 
 A run whose records hold no run start, neither the `vinaya.run.started` event nor the `invoke_workflow` run span, returns `null`. A run whose run span has not ended (no span, or an unset end time) is `finished: false`; its ended figures (end time, outcome, rounds, total time, time to green) read unknown with the reason `run span not ended`.
 

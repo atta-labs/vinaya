@@ -104,10 +104,10 @@ export type RunSummary = {
   readonly agentClockMs: Figure<number>
   readonly roundSummaries: readonly RoundSummary[]
   readonly checks: Figure<{
-    readonly ran: number
-    readonly passed: number
-    readonly skipped: number
-    readonly failed: number
+    readonly ran: Figure<number>
+    readonly passed: Figure<number>
+    readonly skipped: Figure<number>
+    readonly failed: Figure<number>
   }>
   readonly failedNames: Figure<readonly string[]>
   readonly notPassed: readonly NotPassed[]
@@ -204,7 +204,7 @@ function distinct(values: readonly string[]): string[] {
 }
 
 function totals(spans: readonly OtelRecord[], keyOf: (record: OtelRecord) => string): Record<string, TimeTotal> {
-  const out: Record<string, { summedMs: number; intervals: number; unfinished: number }> = {}
+  const out: Record<string, { summedMs: number; intervals: number; unfinished: number }> = Object.create(null)
   for (const span of spans) {
     const key = keyOf(span)
     const entry = out[key] ?? { summedMs: 0, intervals: 0, unfinished: 0 }
@@ -217,6 +217,11 @@ function totals(spans: readonly OtelRecord[], keyOf: (record: OtelRecord) => str
     }
   }
   return out
+}
+
+function totalOf(records: readonly OtelRecord[], key: string, what: string): Figure<number> {
+  const total = summedCount(records, key)
+  return total === null ? unknown(`no checks span recorded ${what}`) : known(total)
 }
 
 function summedCount(records: readonly OtelRecord[], key: string): number | null {
@@ -390,7 +395,7 @@ function summarizeRounds(records: readonly OtelRecord[]): RoundSummary[] {
       if (verdictEvent !== undefined) {
         const seats = strings(verdictEvent.attributes, A.seats) ?? []
         const given = strings(verdictEvent.attributes, A.verdicts) ?? []
-        const map: Record<string, string> = {}
+        const map: Record<string, string> = Object.create(null)
         seats.forEach((seat, i) => {
           const verdict = given[i]
           if (verdict !== undefined) map[seat] = verdict
@@ -401,8 +406,8 @@ function summarizeRounds(records: readonly OtelRecord[]): RoundSummary[] {
         const findingSeats = strings(verdictEvent.attributes, A.findingSeats)
         if (severities === null) findings = unknown('no finding severities recorded for the round')
         else {
-          const bySeverity: Record<string, number> = {}
-          const bySeat: Record<string, { total: number; blocking: number }> = {}
+          const bySeverity: Record<string, number> = Object.create(null)
+          const bySeat: Record<string, { total: number; blocking: number }> = Object.create(null)
           let blockingCount = 0
           severities.forEach((severity, i) => {
             bySeverity[severity] = (bySeverity[severity] ?? 0) + 1
@@ -581,10 +586,10 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
       counted.length === 0
         ? unknown('no checks span recorded counts')
         : known({
-            ran: summedCount(counted, A.checksRan) ?? 0,
-            passed: summedCount(counted, A.checksPassed) ?? 0,
-            skipped: summedCount(counted, A.checksSkipped) ?? 0,
-            failed: summedCount(counted, A.checksFailed) ?? 0
+            ran: totalOf(counted, A.checksRan, 'ran'),
+            passed: totalOf(counted, A.checksPassed, 'passed'),
+            skipped: totalOf(counted, A.checksSkipped, 'skipped'),
+            failed: totalOf(counted, A.checksFailed, 'failed')
           }),
     failedNames:
       counted.length === 0 && notPassed.length === 0

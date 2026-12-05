@@ -416,7 +416,15 @@ describe('summarizeRun: checks, phases and the change', () => {
     })
     const phase = span(`${S.phase} review`, 140, 160, { [A.phaseName]: 'review' }, RUN)
     const summary = summarizeRun([...baseRun(), ran, ci, second, notPassed, phase])
-    expect(summary?.checks).toEqual({ known: true, value: { ran: 15, passed: 13, skipped: 1, failed: 1 } })
+    expect(summary?.checks).toEqual({
+      known: true,
+      value: {
+        ran: { known: true, value: 15 },
+        passed: { known: true, value: 13 },
+        skipped: { known: true, value: 1 },
+        failed: { known: true, value: 1 }
+      }
+    })
     expect(summary?.failedNames).toEqual({ known: true, value: ['lint'] })
     expect(summary?.notPassed).toEqual([{ name: 'lint', version: '2', result: 'failed', round: 1 }])
     expect(summary?.checkTimeMs).toEqual({
@@ -431,6 +439,35 @@ describe('summarizeRun: checks, phases and the change', () => {
       known: true,
       value: { review: { summedMs: 20_000, intervals: 1, unfinished: 0 } }
     })
+  })
+
+  test('a check total no counted span carries reads unknown, not zero', () => {
+    const only = span(`${S.checks} local`, 110, 120, { [A.checkWhere]: 'local', [A.checksRan]: 4 }, RUN)
+    const checks = summarizeRun([...baseRun(), only])?.checks
+    expect(checks?.known && checks.value.ran).toEqual({ known: true, value: 4 })
+    expect(checks?.known && checks.value.passed.known).toBe(false)
+    expect(checks?.known && checks.value.failed.known).toBe(false)
+  })
+
+  test('a record-derived key such as __proto__ never reaches Object.prototype', () => {
+    const r = span(`${S.round} 1`, 110, 120, { [A.roundNumber]: 1 }, RUN)
+    const verdicts = event(
+      E.reviewVerdicts,
+      115,
+      {
+        [A.seats]: ['__proto__'],
+        [A.verdicts]: ['ok'],
+        [A.findingSeverities]: ['__proto__'],
+        [A.findingSeats]: ['__proto__'],
+        [A.findingBlocking]: [true]
+      },
+      'event',
+      r.spanId
+    )
+    const phase = span(`${S.phase} x`, 130, 140, { [A.phaseName]: '__proto__' }, RUN)
+    summarizeRun([...baseRun(), r, verdicts, phase])
+    expect(({} as Record<string, unknown>).total).toBeUndefined()
+    expect(({} as Record<string, unknown>).summedMs).toBeUndefined()
   })
 
   test('the pull request number and state follow the opened, merged and closed events', () => {
