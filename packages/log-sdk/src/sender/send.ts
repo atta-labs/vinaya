@@ -237,13 +237,29 @@ async function checkState(path: string): Promise<void> {
   }
 }
 
+type PostAnswer = { status: number; refused: number; message?: string }
+
+/** The refused count and message of an OTLP export answer's `partialSuccess`; zero when it holds none. */
+function refusalIn(answer: unknown): { refused: number; message?: string } {
+  const partial = (answer as { partialSuccess?: Record<string, unknown> } | null)?.partialSuccess
+  if (typeof partial !== 'object' || partial === null) return { refused: 0 }
+  let refused = 0
+  for (const count of [partial.rejectedSpans, partial.rejectedLogRecords]) {
+    const value = typeof count === 'string' && /^\d+$/.test(count) ? Number(count) : count
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) refused += value
+  }
+  const message =
+    typeof partial.errorMessage === 'string' && partial.errorMessage !== '' ? partial.errorMessage : undefined
+  return refused > 0 ? { refused, ...(message === undefined ? {} : { message }) } : { refused: 0 }
+}
+
 async function post(
   fetcher: NonNullable<SendLocalCopyOptions['fetch']>,
   url: string,
   headers: Headers,
   body: string,
   deadline: number
-): Promise<number | 'deadline reached' | 'request timed out' | 'no answer'> {
+): Promise<PostAnswer | 'deadline reached' | 'request timed out' | 'no answer'> {
   const remaining = deadline - Date.now()
   if (remaining <= 0) return 'deadline reached'
   const abort = new AbortController()
@@ -259,9 +275,17 @@ async function post(
       )
     })
     const response = fetcher(url, { method: 'POST', headers, body, redirect: 'manual', signal: abort.signal })
-      .then((answer) => {
-        void answer.body?.cancel().catch(() => {})
-        return answer.status
+      .then(async (answer): Promise<PostAnswer> => {
+        if (answer.status < 200 || answer.status >= 300) {
+          void answer.body?.cancel().catch(() => {})
+          return { status: answer.status, refused: 0 }
+        }
+        // A body that cannot be read or parsed after a 2xx counts as stored.
+        try {
+          return { status: answer.status, ...refusalIn(JSON.parse(await answer.text())) }
+        } catch {
+          return { status: answer.status, refused: 0 }
+        }
       })
       .catch(() => 'no answer' as const)
     return await Promise.race([timeout, response])
@@ -495,13 +519,19 @@ export async function sendLocalCopy(options: SendLocalCopyOptions): Promise<Loca
         else if (failure) reason = `contract: ${describeContractFailure(failure)}`
         else {
           if (rejectedBeforePost(rejected)) return
-          const status = await post(options.fetch ?? fetch, endpoints[signal], headers, inspection.body, deadline)
+          const answer = await post(options.fetch ?? fetch, endpoints[signal], headers, inspection.body, deadline)
           if (stopped) return
-          if (typeof status !== 'number') {
-            report.failures.push({ ...identity, reason: status })
+          if (typeof answer === 'string') {
+            report.failures.push({ ...identity, reason: answer })
             return
           }
+          const { status } = answer
           if (status >= 200 && status < 300) {
+            if (answer.refused > 0) {
+              // The server refused the record: keep the staged copy and no receipt, so the next send posts it again.
+              report.failures.push({ ...identity, reason: answer.message ?? 'refused by the Log server' })
+              return
+            }
             await mkdir(state, { recursive: true, mode: 0o700 })
             await recordReceipt(delivered, 'sent\n')
             // The `.sent` receipt is on disk, so the staged copy is no longer needed.

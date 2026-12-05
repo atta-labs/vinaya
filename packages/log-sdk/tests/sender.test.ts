@@ -334,3 +334,64 @@ test('a send keeps eight requests in flight and never nine, posting each record 
   expect(report).toEqual({ sent: total, setAside: [], failures: [] })
   expect(posted.sort()).toEqual(Array.from({ length: total }, (_, index) => record(`r${index}`)).sort())
 })
+
+test('a 2xx answer that refuses the record leaves the line unsent and reported, and the next send stores it once', async () => {
+  const options = fixture()
+  writeFileSync(join(options.dir, 'run~writer~000000000000.traces.jsonl'), '{"resourceSpans":[]}\n')
+  const state = join(options.dir, '.otlp-delivery')
+  let posts = 0
+  const refuse = async () => {
+    posts++
+    const partialSuccess = { rejectedSpans: '1', errorMessage: 'span refused by contract' }
+    return new Response(JSON.stringify({ partialSuccess }), { status: 200 })
+  }
+  const first = await sendLocalCopy({ ...options, fetch: refuse })
+  expect(first).toEqual({
+    sent: 0,
+    setAside: [],
+    failures: [expect.objectContaining({ reason: 'span refused by contract' })]
+  })
+  expect(readdirSync(state).filter((name) => name.endsWith('.sent'))).toHaveLength(0)
+  expect(readdirSync(state).filter((name) => name.endsWith('.pending'))).toHaveLength(1)
+  const second = await sendLocalCopy({
+    ...options,
+    fetch: async () => {
+      posts++
+      return new Response('{}', { status: 200 })
+    }
+  })
+  expect(second).toEqual({ sent: 1, setAside: [], failures: [] })
+  expect(posts).toBe(2)
+  expect(readdirSync(state).filter((name) => name.endsWith('.sent'))).toHaveLength(1)
+  expect(await sendLocalCopy({ ...options, fetch: refuseAll })).toEqual({ sent: 0, setAside: [], failures: [] })
+})
+
+test('a refused log record count given as a number leaves the line unsent', async () => {
+  const options = fixture()
+  writeFileSync(join(options.dir, 'run~writer~000000000000.logs.jsonl'), `${record('a')}\n`)
+  const report = await sendLocalCopy({
+    ...options,
+    fetch: async () => new Response(JSON.stringify({ partialSuccess: { rejectedLogRecords: 2 } }), { status: 200 })
+  })
+  expect(report.sent).toBe(0)
+  expect(report.failures).toHaveLength(1)
+})
+
+for (const [label, body] of [
+  ['an empty object', '{}'],
+  ['a zero count', JSON.stringify({ partialSuccess: { rejectedSpans: '0', errorMessage: 'warning' } })],
+  ['only an error message', JSON.stringify({ partialSuccess: { errorMessage: 'note' } })],
+  ['an empty body', ''],
+  ['a body that is not JSON', 'stored, thanks']
+] as const) {
+  test(`a 2xx answer with ${label} marks the line sent`, async () => {
+    const options = fixture()
+    writeFileSync(join(options.dir, 'run~writer~000000000000.traces.jsonl'), '{"resourceSpans":[]}\n')
+    expect(await sendLocalCopy({ ...options, fetch: async () => new Response(body, { status: 200 }) })).toEqual({
+      sent: 1,
+      setAside: [],
+      failures: []
+    })
+    expect(await sendLocalCopy({ ...options, fetch: refuseAll })).toEqual({ sent: 0, setAside: [], failures: [] })
+  })
+}
