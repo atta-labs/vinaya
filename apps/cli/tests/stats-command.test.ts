@@ -202,6 +202,18 @@ describe('vinaya stats', () => {
     expect(h.err.join('')).toContain(h.place.storeDir)
   })
 
+  test('folders that cannot be resolved exit 1 with one line', async () => {
+    const h = harness()
+    const deps: StatsDeps = {
+      ...h.deps,
+      place: async () => {
+        throw new Error('config is not JSON')
+      }
+    }
+    expect(await runStats([], deps)).toBe(1)
+    expect(h.err.join('')).toContain('config is not JSON')
+  })
+
   test('an unknown argument exits 1 with the usage', async () => {
     const h = harness()
     expect(await runStats(['--bogus'], h.deps)).toBe(1)

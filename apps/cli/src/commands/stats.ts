@@ -145,6 +145,8 @@ async function storedSummaries(storeDir: string): Promise<RunSummary[]> {
   return summaries
 }
 
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
 /** Runs the command and returns its exit code. */
 export async function runStats(args: readonly string[], deps: StatsDeps): Promise<number> {
   const flags = parseFlags(args)
@@ -153,7 +155,13 @@ export async function runStats(args: readonly string[], deps: StatsDeps): Promis
     return 1
   }
 
-  const place = await deps.place()
+  let place: StatsPlace
+  try {
+    place = await deps.place()
+  } catch (error) {
+    deps.stderr(`vinaya stats: this repository's folders could not be resolved — ${errorText(error)}\n`)
+    return 1
+  }
   let server: Parameters<typeof collectSummaries>[0]['server']
   if (!flags.local && place.server !== undefined) {
     if (place.server.readHeaders === undefined) {
@@ -181,7 +189,7 @@ export async function runStats(args: readonly string[], deps: StatsDeps): Promis
     summaries = await storedSummaries(place.storeDir)
   } catch (error) {
     deps.stderr(
-      `vinaya stats: the statistics store in ${place.storeDir} cannot be written — ${error instanceof Error ? error.message : String(error)}\n`
+      `vinaya stats: collecting into the statistics store in ${place.storeDir} failed — ${errorText(error)}\n`
     )
     return 1
   }
