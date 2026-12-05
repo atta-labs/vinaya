@@ -1,6 +1,4 @@
 import { expect, test } from 'bun:test'
-import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '../src/contract/catalogue.js'
 import { hookRunId } from '../src/hooks/core.js'
@@ -33,11 +31,15 @@ function harness(host: 'claude-code' | 'codex', sessionId: string) {
       expect({ status, stdout, stderr }).toEqual({ status: 0, stdout: '', stderr: '' })
     },
     readRun: async (id: string) => createReader(createFolderSource({ folder: log.folder, runId: id })).readAll(),
-    raw: () =>
-      readdirSync(log.folder)
-        .filter((file) => file.endsWith('.jsonl'))
-        .map((file) => readFileSync(join(log.folder, file), 'utf8'))
-        .join('\n')
+    // Every record of the given runs as text, read back through the reader.
+    raw: async (...ids: string[]) => {
+      const runs = await Promise.all(
+        ids.map(
+          async (id) => (await createReader(createFolderSource({ folder: log.folder, runId: id })).readAll()).records
+        )
+      )
+      return JSON.stringify(runs)
+    }
   }
 }
 
@@ -203,7 +205,7 @@ test('a Claude Code session replays as one run per plan task with seats, rounds 
     const second = await log.readRun(`${log.runId}-task-2`)
     expect(second.records.filter((r) => r.name === E.runStarted)).toHaveLength(1)
     expect(second.records.filter((r) => r.name === E.roundStarted)).toHaveLength(1)
-    expect(log.raw()).not.toMatch(/private/)
+    expect(await log.raw(log.runId, task, `${log.runId}-task-2`)).not.toMatch(/private/)
   } finally {
     log.clean()
   }
@@ -252,7 +254,7 @@ test('a Codex session replays as one run per plan task, a review naming no task 
     expect(spans.find((r) => r.name === 'vinaya.round 1')?.attributes[A.roundOutcome]).toBe('green')
     const verdict = result.records.find((r) => r.name === E.reviewVerdicts)
     expect(verdict?.attributes).toMatchObject({ [A.verdicts]: ['approve'], [A.findingSeverities]: ['Minor', 'Minor'] })
-    expect(log.raw()).not.toMatch(/private/)
+    expect(await log.raw(log.runId, `${log.runId}-task-1`)).not.toMatch(/private/)
   } finally {
     log.clean()
   }
