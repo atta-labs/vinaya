@@ -125,7 +125,7 @@ const LONG_LENS = 0.65
    rises with the energy, turns up to the ring, leaving the harness below the frame, and flies through it: the ring
    is the portal. With it, main has no shield round it. Off, the dive goes into the shield as before. */
 const MIND = true
-const MIND_GAP = 1.6
+const MIND_GAP = 2.4
 const MIND_RING = 1.3
 /* how far from the ring, in ring radii, the dive stops rising and turns to fly through it */
 const RING_FAR = 8
@@ -1229,7 +1229,9 @@ function startHeroScene(
         const real = (now - t0) / 1000
         const introReal = INTRO_END / INTRO_SPEED
         const rate = real < introReal ? INTRO_SPEED : 1
-        const dt = Math.min(0.05, (now - last) / 1000) * rate
+        /* never below 0: the first frame's timestamp can come before the clock it is measured from, and a step back
+           would run the rise and the dive the wrong way, starting the camera partway up and easing it back down */
+        const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)) * rate
         last = now
         const t = real < introReal ? real * INTRO_SPEED : INTRO_END + (real - introReal)
         const pTarget = reduced
