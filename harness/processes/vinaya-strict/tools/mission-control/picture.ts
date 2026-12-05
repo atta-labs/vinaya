@@ -192,6 +192,11 @@ export type TaskSignals = {
   /** The newest driver exit, while no other loop record came after it. */
   exit: { reason: string; lastDecision: string } | null
   /**
+   * The recorded time of the newest end signal read (an exit, a stop, an ended-ready record or a pause). A record
+   * recorded before it never clears a signal. Absent while no end signal has a readable time.
+   */
+  endedAt?: number
+  /**
    * The wait a person is in, opened by the event that moved the task out of running: when that event was received
    * (`since` is `null` when its time was unknown). Every later event keeps it while the wait lasts, so a heartbeat or
    * a repeated record never restarts it. `null` while the task is running on events alone.
