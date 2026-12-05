@@ -187,7 +187,7 @@ export function completionByModel(summaries: readonly RunSummary[]): CompletionA
 
 export type UnknownReason = {
   readonly reason: string
-  /** How many runs' seats recorded the reason. */
+  /** How many runs' seats recorded the reason: a count of runs, not of agent spans, since a summary keeps each seat's reasons distinct. */
   readonly count: number
 }
 
