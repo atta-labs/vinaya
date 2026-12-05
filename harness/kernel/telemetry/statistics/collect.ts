@@ -28,6 +28,9 @@ export const RECORDS_PAGE_MAX = 1000
 /** Each request's own timeout. */
 export const RECORDS_TIMEOUT_MS = 10_000
 
+/** The most pages one read follows: a server that never stops paging is a failure, not an endless read. */
+export const MAX_PAGES = 100_000
+
 export type CollectFetch = (input: string, init?: RequestInit) => Promise<Response>
 
 export type CollectServer = {
@@ -128,8 +131,12 @@ function createRoute(server: CollectServer) {
         signal: AbortSignal.timeout(RECORDS_TIMEOUT_MS)
       })
     } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error)
-      throw new ServerFailure('unreachable', `the log server could not be reached: ${detail}`)
+      // The caller's fetch error text is never echoed: only its name, which says timeout or not.
+      const timedOut = error instanceof Error && error.name === 'TimeoutError'
+      throw new ServerFailure(
+        'unreachable',
+        timedOut ? 'the log server timed out on its records route.' : 'the log server could not be reached.'
+      )
     }
     if (response.status === 401 || response.status === 403) {
       await response.body?.cancel().catch(() => {})
@@ -160,7 +167,13 @@ function createRoute(server: CollectServer) {
   /** Every page after `after`, handed to `onPage`, until the route has nothing more. Returns the last position reached. */
   async function pages(after: number, run: string | undefined, onPage: (page: Page) => Promise<void>): Promise<number> {
     let current = after
-    for (;;) {
+    for (let count = 0; ; count += 1) {
+      if (count >= MAX_PAGES) {
+        throw new ServerFailure(
+          'server-error',
+          `the log server kept paging past ${MAX_PAGES} pages of its records route.`
+        )
+      }
       const next = await page(current, run)
       if (next.documents.length === 0 || next.nextAfter <= current) return current
       await onPage(next)
