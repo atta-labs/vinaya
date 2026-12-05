@@ -46,6 +46,7 @@ import { fetchForgeFacts } from './forge/fetch-forge-facts'
 import { fetchOpenIssuesByLabel, type OpenIssuesRead } from './forge/fetch-open-issues'
 import { objectivesOf } from './objectives'
 import { trancheLabel } from './forge/labels'
+import { projectsFromBody, TITLE_PATTERN } from './forge/list-tasks'
 import type { Task } from './tranche-types'
 import {
   checkDispatchReadiness,
@@ -263,6 +264,39 @@ async function resolveToken(): Promise<string | null> {
     )
   } catch {
     return null
+  }
+}
+
+/**
+ * What rendering a tranche task's brief reads from the forge: the tranche's
+ * tasks, its open labeled Issues, and each task's merge facts. The render
+ * reads nothing else from the forge, so a caller handing these in renders the
+ * same brief from Issues it already holds.
+ */
+export type TrancheForgeReads = {
+  /** The tranche's tasks, derived from its labeled Issues; throws when the forge cannot be read. */
+  tranche: (slug: string) => Promise<{ tasks: Task[] }>
+  /** The tranche's open labeled Issues, or the reason the read failed. */
+  openIssues: (slug: string) => Promise<OpenIssuesRead>
+  /** Each task's merge facts, keyed by task id. */
+  taskFacts: (slug: string, tasks: EdgeTaskRef[]) => Promise<Map<string, EdgeFactsSubset>>
+}
+
+/** The forge reads of the repository `repo`, through the forge's own API. */
+function forgeReadsOf(repo: { owner: string; repo: string }): TrancheForgeReads {
+  const source = createForgeSource({ owner: repo.owner, repo: repo.repo })
+  return {
+    tranche: (slug) => source.getTranche(slug),
+    openIssues: async (slug) => {
+      const token = (await resolveToken()) ?? ''
+      const failedReads: Array<string | null> = []
+      const issues = await fetchOpenIssuesByLabel([slug], repo.owner, repo.repo, token, (reason) => {
+        failedReads.push(reason)
+      })
+      return failedReads.length > 0 ? { ok: false, reason: failedReads[0] ?? null } : { ok: true, issues }
+    },
+    taskFacts: async (slug, tasks) =>
+      (await fetchForgeFacts({ owner: repo.owner, repo: repo.repo, tranche: slug, tasks })).facts
   }
 }
 
@@ -932,6 +966,8 @@ export type BriefRenderOptions = {
    * reads a record: that text is not published.
    */
   reviewRecordReaders?: ReviewRecordReaders
+  /** How a tranche task's render reads the forge. Omitted, the forge's own API is read. */
+  forgeReads?: TrancheForgeReads
 }
 
 /** `assembleAndRenderBriefForIssue`'s render options — plan-time freshness plus the O2 tranche-draft escape hatch. */
@@ -1066,10 +1102,10 @@ export async function assembleAndRenderBrief(
     if (staleness.length > 0) return { ok: false, missing: staleness }
   }
 
-  const source = createForgeSource({ owner: repo.owner, repo: repo.repo })
-  let tranche: Awaited<ReturnType<typeof source.getTranche>>
+  const reads = opts?.forgeReads ?? forgeReadsOf(repo)
+  let tranche: { tasks: Task[] }
   try {
-    tranche = await source.getTranche(trancheSlug)
+    tranche = await reads.tranche(trancheSlug)
   } catch (err) {
     return {
       ok: false,
@@ -1083,13 +1119,7 @@ export async function assembleAndRenderBrief(
   // Fetched here, before the not-found return below, so O2's enriched
   // message can name how many open Issues actually carry the tranche label
   // — the same fetch `openIssueMatch` below needs regardless.
-  const token = (await resolveToken()) ?? ''
-  const failedReads: Array<string | null> = []
-  const openIssuesBySlug = await fetchOpenIssuesByLabel([trancheSlug], repo.owner, repo.repo, token, (reason) => {
-    failedReads.push(reason)
-  })
-  const openIssuesRead: OpenIssuesRead =
-    failedReads.length > 0 ? { ok: false, reason: failedReads[0] ?? null } : { ok: true, issues: openIssuesBySlug }
+  const openIssuesRead = await reads.openIssues(trancheSlug)
   // A failed read learned nothing about the Issue or the label's count, so it
   // refuses as a failed read before any message that would claim either.
   if (!openIssuesRead.ok) {
@@ -1127,18 +1157,18 @@ export async function assembleAndRenderBrief(
   // plan-time render out of O2's way: omitted (a dispatch) asserts every
   // premise, and the pre-write validation path passes `'none'`.
   const taskRefs = tranche.tasks.map((t) => ({ id: t.id, issue: t.issue }))
-  const snapshot = await fetchForgeFacts({ owner: repo.owner, repo: repo.repo, tranche: trancheSlug, tasks: taskRefs })
+  const taskFacts = await reads.taskFacts(trancheSlug, taskRefs)
   const taskById = new Map(tranche.tasks.map((t) => [t.id, t]))
 
   const dependsOn: DispatchDependsOnFact[] = await Promise.all(
     task.dependsOn.map(async (dep) => {
-      const r = await resolveEdge(dep, taskById, snapshot.facts, repo)
+      const r = await resolveEdge(dep, taskById, taskFacts, repo)
       return dependsOnFactFromEdge(dep, r)
     })
   )
   const conflictsWith: DispatchConflictsWithFact[] = await Promise.all(
     task.conflictsWith.map(async (c) => {
-      const r = await resolveEdge(c, taskById, snapshot.facts, repo)
+      const r = await resolveEdge(c, taskById, taskFacts, repo)
       return { id: c, issue: r.issue, openOrInFlight: r.open }
     })
   )
@@ -1318,9 +1348,10 @@ export async function resolveTrancheTaskId(trancheSlug: string, issueNumber: num
  * `checkRationaleSurfaceCoverage`) — this sentinel forces every such
  * comparison unambiguously past every cutover, the same fail-closed posture
  * those rules already take for `issueNumber === null`: never a guess that a
- * draft might be old enough to skip a rule.
+ * draft might be old enough to skip a rule. The rendered brief never shows
+ * this number: it names such an Issue by the render's own placeholder.
  */
-export const DRAFT_ISSUE_SENTINEL = Number.MAX_SAFE_INTEGER
+export { DRAFT_ISSUE_SENTINEL } from './brief-render'
 
 /**
  * `assembleAndRenderBriefForIssue`'s pre-write escape hatch — the drafted
@@ -1358,16 +1389,25 @@ function fetchIssueForBrief(issueNumber: number): IssueForBrief | null {
   }
 }
 
-/** The header's `**Project(s):**`/`**Project:**` field — the one BriefFacts.projects source a backlog Issue has, since it carries no tranche topology row to read `Project(s)` off of. `[]` when absent (the same absent-sentinel convention every other BriefFacts list field already uses). */
+/**
+ * The projects an Issue's `Project:` field names, bold (`**Project:**`,
+ * `**Project(s):**`) or plain — read by the one parser the tranche task list
+ * reads them with, so every path that renders a brief shows the same Project
+ * line for the same body. `[]` when absent.
+ */
 function extractProjectField(body: string): string[] {
-  const headerEnd = body.search(/\n##\s/)
-  const header = headerEnd === -1 ? body : body.slice(0, headerEnd)
-  const m = /^\*{0,2}Project(?:\(s\))?\*{0,2}\s*:\s*(.+)$/im.exec(header)
-  if (!m) return []
-  return (m[1] as string)
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean)
+  return projectsFromBody(body)
+}
+
+/**
+ * A tranche task's own title: its Issue's title without the
+ * `[<slug>] <n> — ` prefix, exactly as the tranche task list reads it. The
+ * brief's Goal is this title, and its pull request title adds the prefix
+ * back once. A title without the prefix is already the task's own.
+ */
+function trancheTaskTitle(issueTitle: string): string {
+  const own = TITLE_PATTERN.exec(issueTitle)?.[3]?.trim()
+  return own !== undefined && own !== '' ? own : issueTitle
 }
 
 /**
@@ -1468,7 +1508,7 @@ export async function assembleAndRenderBriefForIssue(
   const conflictsWithIds = parsedDeps.conflictsWith.map(ownTaskAsBare)
   const task: Task = {
     id: effectiveTaskId,
-    title: found.title,
+    title: opts?.trancheDraft ? trancheTaskTitle(found.title) : found.title,
     issue: issueNumber,
     projects: extractProjectField(issueBody),
     dependsOn: dependsOnIds,

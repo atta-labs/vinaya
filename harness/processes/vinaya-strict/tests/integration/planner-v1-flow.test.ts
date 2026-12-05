@@ -29,15 +29,19 @@ import {
 } from '@harness/workflow/thinking/planner/tools/planner-operations'
 import { checkDraft } from '@harness/workflow/tools/plan-draft/check'
 import { draftFingerprint, type PlanDraft } from '@harness/workflow/tools/plan-draft/draft'
+import type { DraftPreview } from '@harness/workflow/tools/plan-draft/preview'
 import { readPlanDraft } from '@harness/workflow/tools/plan-draft/store'
 import type { CoordinatorDeps } from '@harness/workflow/tools/plan-review/coordinator'
 import type { RoundLauncher } from '@harness/workflow/tools/plan-review/launch'
 import { PLAN_REVIEW_QUESTION_VERSION, type PlanReview } from '@harness/workflow/tools/plan-review/result'
+import type { EdgeFactsSubset } from '@harness/workflow/tools/edge-resolve.js'
 import {
-  type assembleAndRenderBrief,
+  assembleAndRenderBrief,
   assembleAndRenderBriefForIssue,
-  readReviewRecord
+  readReviewRecord,
+  type TrancheForgeReads
 } from '@harness/workflow/tools/task-contract/brief-assembly.js'
+import { UNPUBLISHED_ISSUE_PLACEHOLDER } from '@harness/workflow/tools/task-contract/brief-render'
 import { resolveNewestFrozenBrief } from '@harness/workflow/tools/task-contract/brief-validation'
 import {
   DispatchTaskError,
@@ -48,7 +52,7 @@ import {
 } from '@harness/workflow/tools/task-contract/dispatch-task'
 import { markedCommentBody } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
 import { trancheLabel } from '@harness/workflow/tools/task-contract/forge/labels'
-import { TITLE_PATTERN } from '@harness/workflow/tools/task-contract/forge/list-tasks'
+import { tasksFromIssues } from '@harness/workflow/tools/task-contract/forge/list-tasks'
 
 const sh = (cwd: string, args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
 
@@ -205,7 +209,8 @@ function makeStubForge() {
   const issues = new Map<number, StoredIssue>()
   let next = 101
   const created: number[] = []
-  const state = { breakWriteNumber: null as number | null, writes: 0 }
+  /** `merged` holds the Issues whose task's pull request has merged. */
+  const state = { breakWriteNumber: null as number | null, writes: 0, merged: new Set<number>() }
 
   const add = (issue: LiveIssue): number => {
     const number = next++
@@ -376,25 +381,42 @@ const existingBrief = (stub: StubForge, n: number) => {
   return resolveNewestFrozenBrief(comments, [PRINCIPAL])
 }
 
-/** The brief render reading the forge's Issues instead of `gh`: the same renderer, handed what the stub forge holds. */
-function renderTrancheTask(stub: StubForge): typeof assembleAndRenderBrief {
-  return async (slug, taskId, _globs, _body, opts) => {
-    const tasks = stub.forge.listOpenIssuesWithLabel(trancheLabel(slug)).map((i) => ({
-      ...i,
-      id: TITLE_PATTERN.exec(i.title)?.[2]?.trim() ?? ''
-    }))
-    const task = tasks.find((t) => t.id === taskId)
-    if (task === undefined) return { ok: false, missing: [`task ${taskId} of ${slug} has no open Issue`] }
-    return assembleAndRenderBriefForIssue(
-      task.number,
-      { title: task.title, body: task.body, labels: task.labels },
-      {
-        skipFreshness: true,
-        preview: opts?.preview,
-        trancheDraft: { slug, taskId, tasks: tasks.map((t) => ({ id: t.id, issue: t.number })) }
+/** What the tranche start path reads from the forge, answered from the stub forge's Issues: the renderer itself is the real one. */
+function stubForgeReads(stub: StubForge): TrancheForgeReads {
+  const labeled = (slug: string) => stub.forge.listOpenIssuesWithLabel(trancheLabel(slug))
+  return {
+    tranche: async (slug) => ({
+      tasks: tasksFromIssues(
+        labeled(slug).map((i) => ({
+          number: i.number,
+          title: i.title,
+          body: i.body,
+          state: 'OPEN' as const,
+          labels: i.labels.map((name) => ({ name })),
+          milestone: null
+        }))
+      )
+    }),
+    openIssues: async (slug) => ({
+      ok: true,
+      issues: new Map([[slug, labeled(slug).map(({ number, body, labels }) => ({ number, body, labels }))]])
+    }),
+    taskFacts: async (_slug, tasks) => {
+      const facts = new Map<string, EdgeFactsSubset>()
+      for (const t of tasks) {
+        if (t.issue !== null && stub.state.merged.has(t.issue)) {
+          facts.set(t.id, { prState: 'merged', issueState: 'closed', stateReason: 'completed' })
+        }
       }
-    )
+      return facts
+    }
   }
+}
+
+/** The real tranche start path's renderer, reading the stub forge beneath it. */
+function renderTrancheTask(stub: StubForge): typeof assembleAndRenderBrief {
+  return (slug, taskId, globs, body, opts) =>
+    assembleAndRenderBrief(slug, taskId, globs, body, { ...opts, forgeReads: stubForgeReads(stub) })
 }
 
 function prepareTaskDeps(stub: StubForge): PrepareTaskDeps {
@@ -428,25 +450,37 @@ const issueOfTask = (ctx: Ctx, tranche: string, task: number): number => {
   return issue
 }
 
-/** Starts one task and checks the brief the Developer received is the one the preview shows now that the task is published. */
-async function startAndCompare(ctx: Ctx, tranche: string, task: number) {
+/** The brief a task previewed before publication, as it reads once its Issue number is known. */
+function withIssueNumber(previewBefore: DraftPreview | null, task: number, issue: number): string {
+  const brief = previewBefore?.tasks.find((t) => t.task === task)?.brief
+  if (typeof brief !== 'string') throw new Error(`task ${task} had no brief before publication`)
+  expect(brief).toContain(`Closes #${UNPUBLISHED_ISSUE_PLACEHOLDER}`)
+  expect(brief).not.toContain(`#${issue}`)
+  return brief.replaceAll(`#${UNPUBLISHED_ISSUE_PLACEHOLDER}`, `#${issue}`)
+}
+
+/** Starts one task through the real tranche start path and checks the brief it froze is the one previewed before publication, with only the Issue number filled in. */
+async function startAndCompare(ctx: Ctx, tranche: string, task: number, previewBefore: DraftPreview | null) {
   const issue = issueOfTask(ctx, tranche, task)
-  const previewed = await previewStoredPlanDraft(tranche, task, ctx.fx.runtimeDir)
-  if (!previewed.ok) throw new Error(previewed.message)
-  const preview = previewed.preview.tasks[0]
-  expect(preview?.findings).toEqual([])
-  expect(preview?.waiting).toEqual([])
-  const brief = preview?.brief
-  expect(typeof brief).toBe('string')
+  const brief = withIssueNumber(previewBefore, task, issue)
 
   const result = await prepareTask({ tranche, n: task }, prepareTaskDeps(ctx.stub))
   expect(result.issue).toBe(issue)
   expect(result.version).toBe(1)
   const posted = existingBrief(ctx.stub, issue)
   expect(posted?.version).toBe(1)
-  expect(posted?.content).toBe(brief as string)
-  expect(result.brief).toBe(brief as string)
-  return { issue, brief: brief as string }
+  expect(posted?.content).toBe(brief)
+  expect(result.brief).toBe(brief)
+  return { issue, brief }
+}
+
+/** The preview of a published task that can start shows the brief its start froze. */
+async function previewAfterPublication(ctx: Ctx, tranche: string, task: number, frozen: string) {
+  const previewed = await previewStoredPlanDraft(tranche, task, ctx.fx.runtimeDir)
+  if (!previewed.ok) throw new Error(previewed.message)
+  const preview = previewed.preview.tasks[0]
+  expect(preview?.findings).toEqual([])
+  expect(preview?.brief).toBe(frozen)
 }
 
 // --- the flow ---------------------------------------------------------------------------
@@ -469,16 +503,21 @@ describe('a plan from a draft to a started task', () => {
   it('hands the Developer the brief the preview showed for a one-task plan', async () => {
     const plan = planOf('solo-plan', fx.revision, [{ file: 'a' }])
     expect(submitPlanDraft(plan, fx.runtimeDir)).toMatchObject({ ok: true, tasks: 1 })
-    await checkReviewAndApprove(ctx, 'solo-plan')
+    const { previewBefore } = await checkReviewAndApprove(ctx, 'solo-plan')
 
     const published = await publish(ctx, 'solo-plan')
     expect(published.ok).toBe(true)
     expect(stub.created).toHaveLength(1)
 
-    await startAndCompare(ctx, 'solo-plan', 1)
+    const { brief } = await startAndCompare(ctx, 'solo-plan', 1, previewBefore)
+    expect(brief).toContain('\n**Goal:** The reader of part a is told what it holds\n')
+    expect(brief).toContain('\n**Project:** cli\n')
+    expect(brief).toContain('- PR title (exact): `[solo-plan] 1 — The reader of part a is told what it holds`')
+    expect(brief).toContain('\nCloses #101\n')
+    await previewAfterPublication(ctx, 'solo-plan', 1, brief)
   })
 
-  it('hands the Developer the brief the preview showed for each task of a three-task plan that can start', async () => {
+  it('hands the Developer the brief the preview showed for each task of a three-task plan, the task that waited once its dependency merges', async () => {
     const plan = planOf('trio-plan', fx.revision, [{ file: 'a' }, { file: 'b', depends: '1' }, { file: 'c' }])
     expect(submitPlanDraft(plan, fx.runtimeDir)).toMatchObject({ ok: true, tasks: 3 })
     const { previewBefore } = await checkReviewAndApprove(ctx, 'trio-plan')
@@ -488,10 +527,17 @@ describe('a plan from a draft to a started task', () => {
     const published = await publish(ctx, 'trio-plan')
     expect(published.ok && published.tasks.map((t) => t.issue)).toEqual([101, 102, 103])
 
-    await startAndCompare(ctx, 'trio-plan', 1)
-    await startAndCompare(ctx, 'trio-plan', 3)
+    const first = await startAndCompare(ctx, 'trio-plan', 1, previewBefore)
+    await previewAfterPublication(ctx, 'trio-plan', 1, first.brief)
+    const third = await startAndCompare(ctx, 'trio-plan', 3, previewBefore)
+    await previewAfterPublication(ctx, 'trio-plan', 3, third.brief)
     // The task that waits has no brief posted.
     expect(existingBrief(stub, 102)).toBeNull()
+
+    // Once its dependency merges it starts, and freezes the brief it previewed before publication.
+    stub.state.merged.add(101)
+    const second = await startAndCompare(ctx, 'trio-plan', 2, previewBefore)
+    expect(second.brief).toContain('`Depends-on: 1`')
   })
 
   it('leaves one Issue per task when a publication is interrupted after an Issue is written and before its number is recorded', async () => {
@@ -555,9 +601,9 @@ describe('a plan from a draft to a started task', () => {
   it('does not refuse the superseding brief of a started task for its record, though a task not started is refused', async () => {
     const plan = planOf('pair-plan', fx.revision, [{ file: 'a' }, { file: 'b' }])
     submitPlanDraft(plan, fx.runtimeDir)
-    await checkReviewAndApprove(ctx, 'pair-plan')
+    const { previewBefore } = await checkReviewAndApprove(ctx, 'pair-plan')
     expect((await publish(ctx, 'pair-plan')).ok).toBe(true)
-    await startAndCompare(ctx, 'pair-plan', 1)
+    await startAndCompare(ctx, 'pair-plan', 1, previewBefore)
 
     // Both Issues are edited after review, so neither has a current record.
     for (const issue of [101, 102]) {
