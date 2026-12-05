@@ -70,6 +70,7 @@ export function installClaudeCode(projectDir: string): InstallResult {
     return { ok: false, message: `cannot merge into ${file}: its "hooks" is not an object` }
   }
   const hooks: Json = (settings.hooks as Json | undefined) ?? {}
+  let added = false
   for (const event of CLAUDE_CODE_EVENTS) {
     const groups = hooks[event]
     if (groups !== undefined && !Array.isArray(groups)) {
@@ -84,10 +85,13 @@ export function installClaudeCode(projectDir: string): InstallResult {
         )
     )
     if (!present) {
+      added = true
       hooks[event] = [...(groups ?? []), { hooks: [{ type: 'command', command: CLAUDE_CODE_COMMAND }] }]
     }
   }
-  const changed = writeIfChanged(file, JSON.stringify({ ...settings, hooks }, null, 2) + '\n')
+  // A file that already carries every hook is left exactly as the person formatted it.
+  const changed =
+    (added || read.value === undefined) && writeIfChanged(file, `${JSON.stringify({ ...settings, hooks }, null, 2)}\n`)
   return {
     ok: true,
     written: changed ? [file] : [],
@@ -157,7 +161,7 @@ export function installCodex(
     if (!read.ok) return read
   }
   for (const [file, content] of manifests) {
-    ;(writeIfChanged(file, JSON.stringify(content, null, 2) + '\n') ? written : unchanged).push(file)
+    ;(writeIfChanged(file, `${JSON.stringify(content, null, 2)}\n`) ? written : unchanged).push(file)
   }
   const notes = [`Codex hooks for ${CODEX_EVENTS.join(', ')} run \`${CODEX_COMMAND}\`.`]
   const commands = [
@@ -181,11 +185,16 @@ export function installCodex(
     }
   } catch (error) {
     const stderr = (error as { stderr?: Buffer | string }).stderr?.toString().trim()
+    const files = written.length === 0 ? '' : ` Wrote: ${written.join(', ')}.`
     return {
       ok: false,
-      message: `codex could not register the plugin${stderr ? `: ${stderr}` : ''}. Run:\n${shown.map((c) => `  ${c}`).join('\n')}`
+      message: `codex could not register the plugin${stderr ? `: ${stderr}` : ''}.${files} Run:\n${shown.map((c) => `  ${c}`).join('\n')}`
     }
   }
-  notes.push('Registered the plugin with codex:', ...shown.map((c) => `  ${c}`))
+  // The files are written only when they differ; registration is codex's own and is repeated on every run.
+  notes.push(
+    "Registered the plugin with codex (a repeat registration is codex's to accept):",
+    ...shown.map((c) => `  ${c}`)
+  )
   return { ok: true, written, unchanged, notes }
 }
