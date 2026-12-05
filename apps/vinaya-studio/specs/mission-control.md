@@ -15,8 +15,8 @@ Every task is in exactly one of eight states. The board sorts them in this order
 
 1. **Needs you** — a loop paused for a decision only a person can make. The row shows why, how long it has waited, and the exact command to run.
 2. **Presumed dead** — no sign of life for ten minutes, and no exit.
-3. **Stopped itself** — the loop stopped by its own rules. The row shows the reason.
-4. **Needs a look** — the loop paused for a reason Studio does not recognise. The row shows the last decision, word for word.
+3. **Stopped itself** — the loop stopped by its own rules. The row shows the reason as a plain sentence.
+4. **Needs a look** — the loop paused for a reason Studio does not recognise. The row shows the last decision, word for word, and its now-line reads the reason as the same plain sentence when one is known.
 5. **Running** — the loop is working.
 6. **Ready to merge** — the loop ended ready.
 7. **Merged** — the loop's own record says the pull request was merged. Studio never asks the forge: a task is merged only when the loop wrote that record.
@@ -44,7 +44,7 @@ When the clock sees amber, the feed adds “Quiet for 5 min · last sign <time>�
 
 - **Header.** The board's own line carries the repository and the pause-motion switch, with no heading and no branch. The live dot and the time of the last update sit in the page header, beside the repository filter ([`studio.md`](studio.md), "Screens"). The dot is lit only when the Log itself is live; an open connection alone never lights it. When the connection drops the header reads "reconnecting · last update" with that time, the rows stay, and ages keep counting.
 - **Counts bar.** Six counts, in this order: need you, running, stopped itself, presumed dead, needs a look, ready to merge. Merged and closed tasks have no count. Only "need you" has a bright background; at zero it reads 0 in grey.
-- **Waiting on you.** A strip of chips that appears only when a task needs a person: a ruling owed, presumed dead, or stopped itself. There is one chip per such task, oldest wait first, with unknown waits after known ones (then repository launch order, then task number). A chip carries the task's `owner/repo` and label, the recorded reason (or "reason not recorded") and how long it has waited, read from the time the wait began, never from the last sign; an unknown start reads "unknown". A task that needs a look has a count and no chip. Choosing a chip focuses that task's row; it runs nothing.
+- **Waiting on you.** A strip of chips that appears only when a task needs a person: a ruling owed, presumed dead, or stopped itself. There is one chip per such task, oldest wait first, with unknown waits after known ones (then repository launch order, then task number). A chip carries the task's `owner/repo` and label, the recorded reason as a plain sentence (for example "stopped: round limit"; a code with no fixed sentence reads as recorded, and a missing one reads "reason not recorded") and how long it has waited, read from the time the wait began, never from the last sign; an unknown start reads "unknown". A task that needs a look has a count and no chip. Choosing a chip focuses that task's row; it runs nothing.
 
 The page only counts and orders what the server sent: it never works a state or a silence out itself, and a change the server pushes (a task turning amber or presumed dead) moves the counts, the strip and the rows with no event and no reload.
 

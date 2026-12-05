@@ -87,29 +87,31 @@ export function standingOf(task: TaskPicture, now: number | null): Standing {
   const { pause, handoff, stop, endedReady, exit, change } = task.signals
   // The loop's own record that the pull request ended is the whole truth of the task: nothing after it competes.
   if (change) return { state: change.state, amber: false, reason: null, decision: null }
-  if (handoff) return { state: 'needs_you', amber: false, reason: handoff.class, decision: null }
+  if (handoff) return { state: 'needs_you', amber: false, reason: reasonSentence(handoff.class), decision: null }
   if (pause) {
     const waitsOn =
       pause.code !== null && PERSON_NEEDED_PAUSE_CODES.includes(pause.code)
         ? 'person'
         : reasonWaitsOn(pause.code, pause.reason)
     const recorded = pause.code ?? pause.reason
-    if (waitsOn === 'person') return { state: 'needs_you', amber: false, reason: recorded, decision: null }
+    if (waitsOn === 'person') {
+      return { state: 'needs_you', amber: false, reason: reasonSentence(recorded), decision: null }
+    }
     if (waitsOn === null) {
       return {
         state: 'needs_a_look',
         amber: false,
-        reason: recorded,
+        reason: reasonSentence(recorded),
         decision: exit?.lastDecision ?? recorded ?? 'paused'
       }
     }
   }
-  if (stop) return { state: 'stopped_itself', amber: false, reason: stop.condition, decision: null }
+  if (stop) return { state: 'stopped_itself', amber: false, reason: reasonSentence(stop.condition), decision: null }
   if (endedReady) return { state: 'ready_to_merge', amber: false, reason: null, decision: null }
   if (exit && exit.reason !== 'reexec') {
     // A driver that exited with nothing recorded that explains why: not
     // running, not silent, so a person reads its own last decision.
-    return { state: 'needs_a_look', amber: false, reason: exit.reason, decision: exit.lastDecision }
+    return { state: 'needs_a_look', amber: false, reason: reasonSentence(exit.reason), decision: exit.lastDecision }
   }
   const silence = now === null ? 0 : Math.max(0, now - task.lastSign)
   if (silence >= PRESUMED_DEAD_AFTER_MS) return { state: 'presumed_dead', amber: false, reason: null, decision: null }
@@ -133,6 +135,55 @@ function whoAndCommand(task: TaskPicture, state: TaskState): { whoActs: string; 
   }
 }
 
+/**
+ * The fixed sentence for each code the loop records as a task's reason: a pause code, a stop condition, a handoff
+ * class or a driver exit reason. A code with no sentence here reads as recorded.
+ */
+const REASON_SENTENCES: Record<string, string> = {
+  escalation: 'paused: a role escalated a question',
+  escalated: 'stopped: a role escalated a question',
+  approved_repairs_spent: 'paused: the repair turns ran out without a green check',
+  ready_push_failed: 'paused: the ready push failed three times',
+  max_rounds: 'stopped: round limit',
+  no_progress: 'stopped: the rounds made no progress',
+  confidence: 'stopped: the stated confidence collapsed',
+  reappearance: 'stopped: a resolved finding came back',
+  repeat_finding: 'stopped: the same blocking finding stayed open',
+  repeat_failure: 'stopped: the same failure happened twice',
+  time_budget: 'stopped: time budget passed',
+  infrastructure: 'paused: a role or file the round needed was missing',
+  no_push: 'paused: work was left unpushed',
+  objectives_changed: 'paused: the objectives changed during the round',
+  ruling_posted: 'paused: a ruling was posted during the round',
+  stale_driver: 'paused: the base branch moved past the driver code',
+  brief_superseded: 'paused: the brief was replaced during the round',
+  policy_changed: 'paused: the review policy changed during the round',
+  sandbox_refused: "paused: the agent's sandbox refused a command",
+  missing_source: 'paused: a required source could not be prepared',
+  principal_stop: 'stopped: a person must decide',
+  cancelled: 'stopped: cancelled',
+  stopped: 'stopped: the driver stopped',
+  developer_turn_blocked: 'paused: the developer reported a blocker',
+  developer_turn_needs_ruling: 'paused: the developer needs a ruling',
+  developer_turn_rejected: 'paused: the developer turn was rejected',
+  developer_turn_stale: 'paused: the developer turn was stale',
+  developer_turn_no_adapter: 'paused: no adapter could run the developer',
+  paused: 'the driver paused',
+  error: 'the driver exited with an error',
+  signal: 'the driver was stopped by a signal',
+  unknown: 'the driver exited without saying why',
+  strategy: 'a person was asked for a strategy decision',
+  handoff: 'a person was asked to take over'
+}
+
+/** A code as a plain sentence, or as recorded when no sentence is known. A missing code stays missing. */
+export function reasonSentence(code: string | null): string | null {
+  if (code === null) return null
+  return REASON_SENTENCES[code] ?? code
+}
+
+const capital = (sentence: string): string => `${sentence[0]?.toUpperCase() ?? ''}${sentence.slice(1)}`
+
 function nowLineOf(task: TaskPicture, standing: Standing): string {
   let latest: string | null = null
   for (let i = task.feed.length - 1; i >= 0; i -= 1) {
@@ -146,13 +197,15 @@ function nowLineOf(task: TaskPicture, standing: Standing): string {
     case 'presumed_dead':
       return 'No sign of life for ten minutes or more, and no exit recorded.'
     case 'needs_a_look':
-      return `Stopped for a reason this reading does not know: ${standing.decision}.`
+      return standing.reason !== null && Object.values(REASON_SENTENCES).includes(standing.reason)
+        ? `${capital(standing.reason)}.`
+        : `Stopped: ${standing.reason ?? standing.decision}.`
     case 'running':
       return standing.amber ? 'No sign of life for five minutes or more.' : (latest ?? 'Running.')
     case 'needs_you':
       return latest ?? 'Waiting for a person.'
     case 'stopped_itself':
-      return latest ?? `Stopped: ${standing.reason}.`
+      return latest ?? (standing.reason === null ? 'Stopped.' : `${capital(standing.reason)}.`)
     case 'ready_to_merge':
       return latest ?? 'Ready to merge.'
     case 'merged':
