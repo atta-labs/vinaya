@@ -1952,6 +1952,23 @@ const DOC_PATH_RE = new RegExp(
 /** `DOC_PATH_RE`, globally — same grammar, used to enumerate every doc pointer in a field rather than only testing presence of one. */
 const DOC_PATH_RE_GLOBAL = new RegExp(DOC_PATH_RE.source, 'gi')
 
+/** A repository-rooted Markdown path token (`.md` or `.mdx`) in prose, whatever its folder — tested against the tracked tree, never accepted by shape alone. */
+const MARKDOWN_PATH_TOKEN_RE_GLOBAL = /(?<![\w./@-])[\w.@-]+(?:\/[\w.@-]+)*\.(?:md|mdx)(?![\w-])/gi
+
+/**
+ * Every document a field names: each match of the historical pattern, plus every
+ * Markdown path token that is a tracked file. Without a tracked file list only the
+ * historical pattern applies.
+ */
+function docPointersIn(scope: string, trackedFiles: readonly string[] | undefined): string[] {
+  const found = new Set<string>([...scope.matchAll(DOC_PATH_RE_GLOBAL)].map((m) => m[0]))
+  if (trackedFiles && trackedFiles.length > 0) {
+    const tracked = new Set(trackedFiles)
+    for (const m of scope.matchAll(MARKDOWN_PATH_TOKEN_RE_GLOBAL)) if (tracked.has(m[0])) found.add(m[0])
+  }
+  return [...found]
+}
+
 /**
  * The doc-less-surface exemption, shaped after `brief-validation`'s
  * `Test Plan: unit-tests-only` sentinel: an explicit, greppable opt-out a human
@@ -1973,15 +1990,16 @@ const NO_DOC_SURFACE_RE = /(?:\*\*)?\s*no-doc-surface/i
  * Presence-only, like the rest of this module: whether the named doc is the
  * *right* one stays a judgment call for review. That it exists at all does not.
  */
-export function checkRationaleNamesDocs(body: string): IssueSectionResult {
+export function checkRationaleNamesDocs(body: string, trackedFiles?: readonly string[]): IssueSectionResult {
   const text = PATH_TEXT(body)
   const scope = [rationaleFieldText(text, 'Docs to keep coherent|§7'), rationaleFieldText(text, 'Traps')].join('\n')
   if (NO_DOC_SURFACE_RE.test(scope)) return { status: 'pass', errors: [] }
   if (DOC_PATH_RE.test(scope)) return { status: 'pass', errors: [] }
+  if (docPointersIn(scope, trackedFiles).length > 0) return { status: 'pass', errors: [] }
   return {
     status: 'fail',
     errors: [
-      'issue-validation docs read: neither "Docs to keep coherent" nor "Traps to avoid" names a concrete doc path (harness/processes/vinaya-strict/…, .claude/skills/…, apps/*/CLAUDE.md, apps/*/specs/…). Naming one is the artifact of having read the surface being planned — no other check observes what you read before the forge write, so this field is the only read-obligation signal. For a genuinely doc-less surface, write the explicit `no-doc-surface` sentinel.'
+      'issue-validation docs read: neither "Docs to keep coherent" nor "Traps to avoid" names a concrete doc path — any repository-rooted .md or .mdx file in the tracked tree (harness/kernel/…, harness/processes/vinaya-strict/…, .claude/skills/…, apps/*/CLAUDE.md, apps/*/specs/…), or a path the historical doc patterns accept. Naming one is the artifact of having read the surface being planned — no other check observes what you read before the forge write, so this field is the only read-obligation signal. For a genuinely doc-less surface, write the explicit `no-doc-surface` sentinel.'
     ]
   }
 }
@@ -2023,7 +2041,8 @@ export function checkRationaleNamesDocs(body: string): IssueSectionResult {
 export function checkDocsWithinSurface(
   body: string,
   issueNumber: number | null,
-  sinceBriefSections: number | null = BRIEF_SECTIONS_SINCE_ISSUE
+  sinceBriefSections: number | null = BRIEF_SECTIONS_SINCE_ISSUE,
+  trackedFiles?: readonly string[]
 ): IssueSectionResult {
   if (sinceBriefSections !== null && issueNumber !== null && issueNumber < sinceBriefSections)
     return { status: 'pass', errors: [] }
@@ -2034,7 +2053,7 @@ export function checkDocsWithinSurface(
   const scope = rationaleFieldText(text, 'Docs to keep coherent|§7')
   if (NO_DOC_SURFACE_RE.test(scope)) return { status: 'pass', errors: [] }
 
-  const pointers = [...new Set([...scope.matchAll(DOC_PATH_RE_GLOBAL)].map((m) => m[0]))]
+  const pointers = docPointersIn(scope, trackedFiles)
   const errors: string[] = []
   for (const pointer of pointers) {
     const excludingGlob = surface.value.out.find((glob) => globCoversPath(glob, pointer))
