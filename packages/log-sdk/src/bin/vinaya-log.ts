@@ -2,28 +2,44 @@
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
+import { isAbsolute } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkCustomEvent } from '../contract/custom.js'
+import { recordClaudeCodeHook } from '../hooks/claude-code.js'
 import { connect } from '../writer/connect.js'
 import { resolveSettings } from '../writer/settings.js'
 import { EMIT_USAGE, readFields, takeOption } from './args.js'
 import { commands, invoke, MissingStart } from './commands.js'
 import { follow, localFolder } from './follow.js'
 
-function git(...args: string[]): string | undefined {
-  const result = spawnSync('git', args, { encoding: 'utf8' })
+function git(cwd: string, bounded: boolean, ...args: string[]): string | undefined {
+  const result = spawnSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    ...(bounded ? { timeout: 100, killSignal: 'SIGKILL' } : {})
+  })
   return result.status === 0 ? result.stdout.trim() : undefined
 }
 
-function repositoryName(): string | undefined {
-  const url = git('remote', 'get-url', 'origin')?.replace(/\.git$/, '')
-  return process.env.VINAYA_REPO || url?.match(/(?:\/\/[^/]+\/|^[^/]+:)([^/]+\/[^/]+)$/)?.[1]
+function locationFrom(cwd: string, bounded = false) {
+  const repoRoot = git(cwd, bounded, 'rev-parse', '--show-toplevel') ?? cwd
+  const url = process.env.VINAYA_REPO
+    ? undefined
+    : git(cwd, bounded, 'remote', 'get-url', 'origin')?.replace(/\.git$/, '')
+  const repository = process.env.VINAYA_REPO || url?.match(/(?:\/\/[^/]+\/|^[^/]+:)([^/]+\/[^/]+)$/)?.[1]
+  return { repoRoot, ...(repository === undefined ? {} : { repository }) }
 }
 
-async function stdin(): Promise<string> {
+async function stdin(limit = Number.POSITIVE_INFINITY): Promise<string> {
   const chunks: Buffer[] = []
-  for await (const chunk of process.stdin) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)))
-  return Buffer.concat(chunks).toString('utf8')
+  let size = 0
+  for await (const chunk of process.stdin) {
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))
+    size += bytes.length
+    if (size > limit) return ''
+    chunks.push(bytes)
+  }
+  return Buffer.concat(chunks, size).toString('utf8')
 }
 
 function usage(command?: string, message?: string): number {
@@ -33,12 +49,26 @@ function usage(command?: string, message?: string): number {
   } else {
     console.error("Usage: vinaya-log <command> --run <id> --json '<json object>' (or use standard input)")
     console.error('       vinaya-log follow [--run <id> | --task <ref>]')
+    console.error('       vinaya-log hook claude-code (reads standard input)')
     console.error('Commands: %s', [...commands.keys()].join(', '))
   }
   return 2
 }
 
 export async function main(argv: string[]): Promise<number> {
+  if (argv[0] === 'hook') {
+    try {
+      if (argv[1] === 'claude-code' && argv.length === 2) {
+        await recordClaudeCodeHook(await stdin(8 * 1024 * 1024), () => {
+          const projectDir = process.env.CLAUDE_PROJECT_DIR
+          return locationFrom(projectDir && isAbsolute(projectDir) ? projectDir : process.cwd(), true)
+        })
+      }
+    } catch {
+      // Recording is optional and stdout is Claude Code's hook protocol.
+    }
+    return 0
+  }
   const args = [...argv]
   const runId = takeOption(args, '--run')
   const task = takeOption(args, '--task')
@@ -51,9 +81,8 @@ export async function main(argv: string[]): Promise<number> {
   ) {
     return usage(command)
   }
-  const repoRoot = git('rev-parse', '--show-toplevel') ?? process.cwd()
-  const repository = repositoryName()
-  const location = { repoRoot, ...(repository === undefined ? {} : { repository }) }
+  const location = locationFrom(process.cwd())
+  const { repoRoot, repository } = location
 
   if (command === 'follow') {
     if (args.length > 0 || (runId !== undefined && task !== undefined)) return usage(command)
