@@ -2,6 +2,7 @@ import { homedir } from 'node:os'
 import { posix, win32 } from 'node:path'
 import { redact } from '../contract/redact.js'
 import { hookRunId, type StepDetails, withHookSession } from './core.js'
+import { claudeDispatch } from './superpowers.js'
 import { object, transcriptUsage, wholeNumber } from './transcript.js'
 
 const host = { name: 'claude-code', provider: 'anthropic' }
@@ -54,6 +55,7 @@ const kinds = new Map<string, StepDetails['kind']>([
 ])
 
 const shellTools = new Set(['Bash', 'PowerShell'])
+const dispatchTools = new Set(['Agent', 'Task'])
 
 // Shell arguments can carry inline scripts, file contents, or prompts.
 export function commandName(value: unknown): string | undefined {
@@ -180,11 +182,20 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
     return
   }
   if (event === 'SubagentStop') {
-    await withHookSession(runId, directory, host, (session, usage) => session.endAgent(agentId, usage), {
-      end: true,
-      agentId,
-      transcript: (offset, progress) => transcriptUsage(transcriptPath, deadline, offset, progress)
-    })
+    await withHookSession(
+      runId,
+      directory,
+      host,
+      (session, usage) => {
+        session.concludeReview(agentId, text(hook.last_assistant_message))
+        session.endAgent(agentId, usage)
+      },
+      {
+        end: true,
+        agentId,
+        transcript: (offset, progress) => transcriptUsage(transcriptPath, deadline, offset, progress)
+      }
+    )
     return
   }
   if (event === 'Stop' || event === 'StopFailure') {
@@ -214,10 +225,14 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
     directory,
     host,
     (session) => {
+      const dispatching = agentId === undefined && dispatchTools.has(tool)
       if (event === 'PreToolUse') {
+        if (dispatching) session.dispatched(callId, claudeDispatch(toolInput))
         session.startAgent(agentId, seat)
+        if (tool === 'SubagentHandback') session.noteReply(agentId, text(toolInput.message))
         session.startStep(agentId, { tool, callId, kind: kinds.get(tool) ?? 'tool request' })
       } else {
+        if (dispatching) session.dispatchEnded(callId)
         const { errorType, exitCode } = resultOf(event, hook, tool)
         const details = describeStep(tool, callId, toolInput, errorType === undefined)
         const duration = wholeNumber(hook.duration_ms)

@@ -1,5 +1,6 @@
 import { commandName, name, text } from './claude-code.js'
 import { hookRunId, type StepDetails, withHookSession } from './core.js'
+import { codexDispatch } from './superpowers.js'
 import { object, wholeNumber } from './transcript.js'
 
 const host = { name: 'codex', provider: 'openai' }
@@ -104,7 +105,10 @@ export async function recordCodexHook(input: string, location: () => Location): 
       runId,
       directory,
       host,
-      (session) => session.endAgent(agentId, session.summedUsage(agentId)),
+      (session) => {
+        session.concludeReview(agentId, text(hook.last_assistant_message))
+        session.endAgent(agentId, session.summedUsage(agentId))
+      },
       {
         end: true,
         agentId
@@ -142,6 +146,10 @@ export async function recordCodexHook(input: string, location: () => Location): 
     directory,
     host,
     (session) => {
+      const dispatching = agentId === undefined && tool === 'spawn_agent'
+      if (event === 'PreToolUse' && dispatching)
+        session.dispatched(callId, codexDispatch(object(hook.tool_input) ?? {}))
+      if (event !== 'PreToolUse' && dispatching) session.dispatchEnded(callId)
       session.startAgent(agentId, seat)
       if (event === 'PreToolUse') {
         session.startStep(agentId, { tool, callId, kind: kinds.get(tool) ?? 'tool request' })
