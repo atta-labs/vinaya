@@ -1,6 +1,6 @@
 'use client'
 
-import { clamp01, cn } from '@vinaya/ui'
+import { cn } from '@vinaya/ui'
 import { useReducedMotion } from 'motion/react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { CastPlayer } from '@/process/components/CastPlayer'
@@ -50,10 +50,11 @@ function DispatchWindow({ step }: { step: number }) {
   )
 }
 
-/* windows that take turns in one place: each fills the same box, the one on show faded in */
+/* windows that take turns in one place: each fills the same box, the one on show faded in. On a narrow screen the box
+   is the recordings' own shape, so it holds them with no empty band above or below; from `lg` it is a fixed height */
 const TURN = 'col-start-1 row-start-1 h-full min-h-0 transition-opacity duration-500 motion-reduce:transition-none'
 const turn = (on: boolean) => (on ? 'opacity-100' : 'pointer-events-none opacity-0')
-const WINDOW_BOX = 'grid h-[min(34rem,60dvh)] grid-rows-1'
+const WINDOW_BOX = 'grid aspect-[11/8] max-h-full w-full grid-rows-1 lg:aspect-auto lg:h-[min(34rem,60dvh)]'
 
 // Stay in your agent: four steps, one window each: Claude Code's terminal, its desktop app, Codex's terminal, its
 // desktop app.
@@ -87,7 +88,7 @@ function ScreenClip({ clip, playing }: { clip: Clip; playing: boolean }) {
   }, [playing, still, src])
   // the video keeps its own shape, centred in the box, its border round the picture itself, not round the box
   return (
-    <div className='flex h-full min-h-0 items-center justify-center'>
+    <div className='flex h-full min-h-0 items-start justify-center lg:items-center'>
       <video
         ref={ref}
         src={src}
@@ -205,23 +206,24 @@ function LearnWindow({ step }: { step: number }) {
 function LearnPanels({ step }: { step: number }) {
   const [from, to] = LEARN_PARTS[step] ?? [0, 1]
   const progress = from + useOnce(6) * (to - from)
-  const report = clamp01(progress / (REPORTED - 0.06))
+  // seconds into the See step's six: the report's parts (beats 10000 to 12400 on the panel's clock) all land within the
+  // first second and a little, so the card never sits empty
+  const seconds = (progress / (REPORTED - 0.02)) * 6
   const proposals = progress >= REPORTED
-  // each proposal's own beat (0.4, 0.52, 0.64 on the panel's clock) laid along the rest of the scroll
-  const on = (from: number) => progress >= REPORTED + 0.04 + ((from - 0.4) / 0.24) * (FOUND - REPORTED)
+  // each proposal's own beat (0.4, 0.52, 0.64 on the panel's clock): the first two land within the first second of
+  // the Learn step, a short stagger apart, so the panel reads as whole at once; the last waits for the Improve step
+  const on = (from: number) =>
+    from < 0.6 ? progress >= REPORTED + 0.012 + ((from - 0.4) / 0.12) * 0.024 : progress >= FOUND + 0.012
   return (
-    <div className='grid'>
-      {/* the two panels take turns in one place and are one height, the taller one's: each panel's card fills its
-          cell, and the report's row of figures takes the room left over, its figures centred in it */}
-      <div
-        className={cn(FADE, 'col-start-1 row-start-1 min-h-0', shown(!proposals), proposals && 'pointer-events-none')}
-      >
-        {/* the report is laid out for a full-width page: drawn a little smaller, its four figures keep their row */}
-        <div className='h-full [zoom:0.8] [&>div]:h-full [&>div>div:nth-child(2)]:grow [&>div>div:nth-child(2)>div]:justify-center'>
-          <MilestoneReport at={(ms) => report >= 0.04 + ((ms - 9000) / 3400) * 0.86} />
-        </div>
+    // the two panels take turns in one place; each lays itself out by its own width (a phone, a narrow column or a
+    // wide one), so none is scaled. On a phone they are drawn a little smaller so the section's words and the panel
+    // share the screen. Both sit in one grid cell and stretch to it, so the card keeps the taller one's height from one
+    // panel to the next and never jumps
+    <div className='grid max-lg:[zoom:0.85] max-lg:[@media(max-height:720px)]:[zoom:0.75]'>
+      <div className={cn(FADE, 'col-start-1 row-start-1 grid', shown(!proposals), proposals && 'pointer-events-none')}>
+        <MilestoneReport at={(ms) => seconds >= 0.1 + (ms - 10000) * 0.0004} />
       </div>
-      <div className={cn(FADE, 'col-start-1 row-start-1 [&>div]:h-full', shown(proposals))}>
+      <div className={cn(FADE, 'col-start-1 row-start-1 grid', shown(proposals))}>
         <ImproverProposals on={on} />
       </div>
     </div>

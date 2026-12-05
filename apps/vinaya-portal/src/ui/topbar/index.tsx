@@ -2,8 +2,8 @@
 
 import { Menu, X } from 'lucide-react'
 import { usePathname } from 'next/navigation'
-import type { ReactNode, RefObject } from 'react'
-import { useEffect, useRef, useState } from 'react'
+import type { ReactElement, ReactNode, RefObject } from 'react'
+import { cloneElement, isValidElement, useEffect, useRef, useState } from 'react'
 import {
   Button,
   ChromeFrame,
@@ -760,12 +760,14 @@ function SheetNavGroup({
 }) {
   return (
     <>
-      <div className='flex h-12 shrink-0 items-center gap-1.5 border-b border-border/30 text-sm text-muted-foreground'>
+      {/* the menu's name as the sheet's heading: every row shows, so no arrow to open it */}
+      <div className='flex shrink-0 items-center gap-1.5 pt-6 pb-2 text-base font-medium text-foreground [&_.lucide-chevron-down]:hidden'>
         {item.icon && <span className='size-4'>{item.icon}</span>}
         {item.label}
       </div>
-      {(item.sections ?? [{ title: null, items: item.items }]).flatMap((section) => [
-        section.title ? (
+      {(item.sections ?? [{ title: null, items: item.items }]).flatMap((section, _, sections) => [
+        // a menu's only section is named by the menu's heading already
+        section.title && sections.length > 1 ? (
           <div
             key={`${String(section.items[0]?.href)}-title`}
             className='flex h-10 shrink-0 items-center border-b border-border/30 pl-4 text-xs text-muted-foreground'
@@ -787,7 +789,9 @@ function SheetNavGroup({
             }
           >
             {groupItem.icon && (
-              <span className='flex size-7 shrink-0 items-center justify-center'>{groupItem.icon}</span>
+              <span className='flex size-7 shrink-0 items-center justify-center [&>svg]:size-7'>
+                {rowIcon(groupItem.icon)}
+              </span>
             )}
             {groupItem.label}
           </SheetClose>
@@ -796,6 +800,11 @@ function SheetNavGroup({
       {item.aside && <div className='py-3'>{item.aside}</div>}
     </>
   )
+}
+
+/** A menu icon drawn at the row size, the size of the phone sheet's icon slot, whatever size the menu's cards draw it at. */
+function rowIcon(icon: ReactNode): ReactNode {
+  return isValidElement(icon) ? cloneElement(icon as ReactElement<{ size?: string }>, { size: 'row' }) : icon
 }
 
 // ─── Without Clerk auth ────────────────────────────────────────────────────────
