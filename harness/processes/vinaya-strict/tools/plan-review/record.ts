@@ -16,9 +16,17 @@
  * the record of each task that names it stale; a task that neither changed nor
  * names a changed one stays current. A change of the review question version
  * makes every record stale.
+ *
+ * A record also names, for each related task, the hash of its text outside its
+ * `## Documentation` section. That section is read only from the task's own
+ * Issue — by its own brief, its own source check and its own run — never by a
+ * related task, so a related task whose text differs only inside it leaves the
+ * record current. A record without that line judges a related task by its whole
+ * text, exactly as before the line existed.
  */
 
 import { createHash } from 'node:crypto'
+import { topLevelSectionText } from '@attalabs/harness/issue-documentation'
 import { COMMENT_MARKER_PREFIX_CURRENT, COMMENT_MARKER_PREFIXES } from '../legacy-markers'
 import { isPrincipal } from '../task-contract/waiver-label'
 
@@ -46,6 +54,37 @@ export function issueTextHash(text: IssueText): string {
   return `sha256:${createHash('sha256').update(canonical, 'utf8').digest('hex')}`
 }
 
+const DOCUMENTATION_HEADING_RE = /^##[ \t]*Documentation[ \t]*$/im
+
+/**
+ * An Issue body with the text of its `## Documentation` section left out and
+ * the heading kept: the section is the one `topLevelSectionText` reads, the
+ * reader the Issue write gate uses. A body with no such section is returned
+ * whole.
+ */
+export function bodyOutsideDocumentation(body: string): string {
+  const normalized = normalizeLineEndings(body)
+  const section = topLevelSectionText(normalized, 'Documentation')
+  const heading = DOCUMENTATION_HEADING_RE.exec(normalized)
+  if (section === null || heading === null) return normalized
+  const start = heading.index + heading[0].length
+  return normalized.slice(0, start) + normalized.slice(start + section.length)
+}
+
+/** `issueTextHash` of an Issue with its `## Documentation` section text left out: the title, the labels and every other line count. */
+export function issueTextHashOutsideDocumentation(text: IssueText): string {
+  return issueTextHash({ ...text, body: bodyOutsideDocumentation(text.body) })
+}
+
+/** One related task as a record names it. */
+export type RecordedRelated = {
+  issue: number
+  /** The hash of its whole text. */
+  hash: string
+  /** The hash of its text outside its `## Documentation` section; absent in a record posted before records carried it. */
+  outsideDocumentation?: string
+}
+
 /** What a record states. */
 export type PlanReviewRecord = {
   /** The plan fingerprint the review and the Principal approved. */
@@ -55,18 +94,23 @@ export type PlanReviewRecord = {
   /** The hash of this task's own published text. */
   taskHash: string
   /** The Issue and hash of each task this one depends on or conflicts with, in Issue order. */
-  related: ReadonlyArray<{ issue: number; hash: string }>
+  related: ReadonlyArray<RecordedRelated>
 }
 
 /** The comment text of a record, below its marker line. */
 export function renderPlanReviewRecord(record: PlanReviewRecord): string {
   const related = [...record.related].sort((a, b) => a.issue - b.issue)
   return [
-    'Plan review record: this task was reviewed and approved as part of the plan below. It is stale once the task or a task it names changes.',
+    'Plan review record: this task was reviewed and approved as part of the plan below. It is stale once the task changes, or a task it names changes outside its Documentation section.',
     `Fingerprint: ${record.fingerprint}`,
     `Question version: ${record.questionVersion}`,
     `Task: ${record.taskHash}`,
-    ...related.map((r) => `Related: #${r.issue} ${r.hash}`)
+    ...related.map((r) => `Related: #${r.issue} ${r.hash}`),
+    ...related.flatMap((r) =>
+      r.outsideDocumentation === undefined
+        ? []
+        : [`Related outside Documentation: #${r.issue} ${r.outsideDocumentation}`]
+    )
   ].join('\n')
 }
 
@@ -80,6 +124,7 @@ export function parsePlanReviewRecord(body: string): PlanReviewRecord | null {
   let questionVersion: string | null = null
   let taskHash: string | null = null
   const related: Array<{ issue: number; hash: string }> = []
+  const outside = new Map<number, string>()
   for (const line of lines.slice(1)) {
     const field = /^(Fingerprint|Question version|Task): (\S+)$/.exec(line.trim())
     if (field !== null) {
@@ -90,10 +135,23 @@ export function parsePlanReviewRecord(body: string): PlanReviewRecord | null {
       continue
     }
     const rel = /^Related: #(\d+) (sha256:[0-9a-f]{64})$/.exec(line.trim())
-    if (rel !== null) related.push({ issue: Number(rel[1]), hash: rel[2] as string })
+    if (rel !== null) {
+      related.push({ issue: Number(rel[1]), hash: rel[2] as string })
+      continue
+    }
+    const out = /^Related outside Documentation: #(\d+) (sha256:[0-9a-f]{64})$/.exec(line.trim())
+    if (out !== null) outside.set(Number(out[1]), out[2] as string)
   }
   if (fingerprint === null || questionVersion === null || taskHash === null || !HASH.test(taskHash)) return null
-  return { fingerprint, questionVersion, taskHash, related }
+  return {
+    fingerprint,
+    questionVersion,
+    taskHash,
+    related: related.map((r) => {
+      const o = outside.get(r.issue)
+      return o === undefined ? r : { ...r, outsideDocumentation: o }
+    })
+  }
 }
 
 /** A comment as the reader takes it: its body and its author's login, `null` when the forge reports none. */
@@ -155,9 +213,16 @@ export type JudgeInput = {
   questionVersion: string
 }
 
+/** A related task whose recorded hash outside its Documentation section still holds; never true for a record without that hash. */
+const sameOutsideDocumentation = (r: RecordedRelated, text: IssueText): boolean =>
+  r.outsideDocumentation !== undefined && issueTextHashOutsideDocumentation(text) === r.outsideDocumentation
+
 /**
  * Whether a task Issue's record still holds: `current`, `stale` naming what
  * changed, or `missing` when no trusted principal posted a well-formed record.
+ * A related task changed only inside its `## Documentation` section leaves the
+ * record current when the record names its hash outside that section; the
+ * task's own text is always judged whole.
  */
 export function judgePlanReviewRecord(input: JudgeInput): RecordState {
   const record = newestPlanReviewRecord(input.comments, input.principals)
@@ -170,7 +235,9 @@ export function judgePlanReviewRecord(input: JudgeInput): RecordState {
   for (const r of record.related) {
     const text = input.related.get(r.issue)
     if (text === undefined) changed.push({ kind: 'related-unread', issue: r.issue })
-    else if (issueTextHash(text) !== r.hash) changed.push({ kind: 'related', issue: r.issue })
+    else if (issueTextHash(text) !== r.hash && !sameOutsideDocumentation(r, text)) {
+      changed.push({ kind: 'related', issue: r.issue })
+    }
   }
   return changed.length === 0 ? { state: 'current' } : { state: 'stale', changed }
 }

@@ -411,6 +411,53 @@ describe('a later round', () => {
     expect(laterRoundScope(revised, readReviewState(runtimeDir, 'demo-v1')).tasks).toEqual([1, 2])
   })
 
+  describe('after a change only inside a task’s Documentation section', () => {
+    const withDocumentation = (source: string, edgeNote = '') =>
+      `${rationale(`\`Depends-on: —\` \`Conflicts-with: —\`${edgeNote}`)}\n\n## Documentation\n\n- \`${source}\` — what it governs (O1)\n`
+
+    test('judges that task alone, its relatives keep their approval, and the round counts', async () => {
+      writePlanDraft(runtimeDir, makeDraft({ task1: withDocumentation('a/old.md') }))
+      const h = harness()
+      await h.start()
+      const corrected = makeDraft({ task1: withDocumentation('a/new.md') })
+      writePlanDraft(runtimeDir, corrected)
+      const scope = laterRoundScope(corrected, readReviewState(runtimeDir, 'demo-v1'))
+      expect(scope.tasks).toEqual([1])
+      expect(scope.changed).toEqual([1])
+      expect(statusOf(h).approvedTasks).toEqual([2, 3])
+
+      h.answer({ tasks: [1] })
+      const outcome = await h.start()
+      expect(outcome.ok && outcome.verdict).toBe('approved')
+      expect(h.sessions[1]?.prompt ?? '').toContain('This is a later round')
+      expect(statusOf(h).approvedTasks).toEqual([1, 2, 3])
+      expect(statusOf(h).roundsSpent).toBe(2)
+    })
+
+    test('any other change still brings in its relatives', async () => {
+      writePlanDraft(runtimeDir, makeDraft({ task1: withDocumentation('a/old.md') }))
+      const h = harness()
+      await h.start()
+      const both = makeDraft({ task1: withDocumentation('a/new.md', ' revised') })
+      expect(laterRoundScope(both, readReviewState(runtimeDir, 'demo-v1')).tasks).toEqual([1, 2])
+      const retitled = makeDraft({ task1: withDocumentation('a/old.md') })
+      retitled.tasks[0] = { ...retitled.tasks[0]!, title: 'First, retitled' }
+      expect(laterRoundScope(retitled, readReviewState(runtimeDir, 'demo-v1')).tasks).toEqual([1, 2])
+    })
+
+    test('a last round stored before rounds carried the fingerprint outside the section brings in the relatives', async () => {
+      writePlanDraft(runtimeDir, makeDraft({ task1: withDocumentation('a/old.md') }))
+      const h = harness()
+      await h.start()
+      const file = reviewStatePath(runtimeDir, 'demo-v1')
+      const stored = JSON.parse(readFileSync(file, 'utf8'))
+      for (const round of stored.rounds) delete round.taskHashesOutsideDocumentation
+      writeFileSync(file, JSON.stringify(stored))
+      const corrected = makeDraft({ task1: withDocumentation('a/new.md') })
+      expect(laterRoundScope(corrected, readReviewState(runtimeDir, 'demo-v1')).tasks).toEqual([1, 2])
+    })
+  })
+
   test('an answer outside the scope, or missing a confirmation, is not a review', async () => {
     writePlanDraft(runtimeDir, makeDraft())
     const h = harness()
