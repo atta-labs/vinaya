@@ -67,6 +67,14 @@ const progressState = z
     cacheReadInputTokens: count.optional()
   })
   .strict()
+const usageState = z
+  .object({
+    inputTokens: count,
+    outputTokens: count,
+    cacheReadInputTokens: count,
+    unknownReason: z.string().max(80).optional()
+  })
+  .strict()
 const agentState = z
   .object({
     id: z.string().optional(),
@@ -74,7 +82,8 @@ const agentState = z
     model: z.string().optional(),
     startTime: count,
     steps: z.record(stepState),
-    progress: progressState.optional()
+    progress: progressState.optional(),
+    usage: usageState.optional()
   })
   .strict()
 
@@ -403,6 +412,34 @@ class HookSession {
       [A.usageCostUnknownReason]: tokens.costUnknownReason
     })
     delete this.state.agents[index]
+  }
+
+  /** Adds one model request's tokens to the agent; a request without usage leaves the agent's usage unknown. */
+  addUsage(id: string | undefined, tokens: { input: number; output: number; cached: number } | undefined): void {
+    const agent = this.state.agents[agentIndex(id)]
+    if (agent === undefined) return
+    const total = agent.usage ?? { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0 }
+    if (tokens === undefined) {
+      total.unknownReason = 'usage_not_reported'
+    } else {
+      total.inputTokens += tokens.input
+      total.outputTokens += tokens.output
+      total.cacheReadInputTokens += tokens.cached
+    }
+    agent.usage = total
+  }
+
+  /** The usage an agent summed over its model requests, or a reason when none was reported. */
+  summedUsage(id: string | undefined): UsageRecorded {
+    const usage = this.state.agents[agentIndex(id)]?.usage
+    if (usage === undefined) return { unknownReason: 'no_model_requests' }
+    if (usage.unknownReason !== undefined) return { unknownReason: usage.unknownReason }
+    return {
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
+      cacheReadInputTokens: usage.cacheReadInputTokens,
+      costUnknownReason: 'not_reported'
+    }
   }
 
   endRun(usage: UsageRecorded): void {

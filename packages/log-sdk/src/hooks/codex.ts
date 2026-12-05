@@ -1,0 +1,154 @@
+import { commandName, name, text } from './claude-code.js'
+import { hookRunId, type StepDetails, withHookSession } from './core.js'
+import { object, wholeNumber } from './transcript.js'
+
+const host = { name: 'codex', provider: 'openai' }
+
+const kinds = new Map<string, StepDetails['kind']>([
+  ['apply_patch', 'editing'],
+  ['spawn_agent', 'delegating'],
+  ['followup_task', 'delegating'],
+  ['Bash', 'running']
+])
+
+const events = new Set([
+  'SessionStart',
+  'UserPromptSubmit',
+  'SubagentStart',
+  'SubagentStop',
+  'PreToolUse',
+  'PostToolUse',
+  'PostModelRequest',
+  'Stop'
+])
+
+// The patch text is the only place the edit's size lives; only its added and removed line counts are kept.
+function patchCounts(input: unknown): Pick<StepDetails, 'linesAdded' | 'linesRemoved'> {
+  const record = object(input)
+  const patch =
+    typeof input === 'string' ? input : (text(record?.input) ?? text(record?.patch) ?? text(record?.command))
+  if (patch === undefined) return {}
+  let linesAdded = 0
+  let linesRemoved = 0
+  for (const line of patch.split(/\r\n|\r|\n/)) {
+    if (line.startsWith('***')) continue
+    if (line.startsWith('+')) linesAdded += 1
+    else if (line.startsWith('-')) linesRemoved += 1
+  }
+  return { linesAdded, linesRemoved }
+}
+
+function describeStep(tool: string, callId: string, input: unknown): StepDetails {
+  let kind = kinds.get(tool) ?? 'tool request'
+  let target: string | undefined
+  let counts: Pick<StepDetails, 'linesAdded' | 'linesRemoved'> = {}
+  if (tool === 'Bash') {
+    target = commandName(object(input)?.command)
+    if (target === 'git') kind = 'git'
+    if (target === 'gh') kind = 'GitHub'
+    if (target?.endsWith(' test')) kind = 'running tests'
+  } else if (tool === 'apply_patch') {
+    counts = patchCounts(input)
+  }
+  return { tool, callId, kind, ...(target === undefined ? {} : { target }), ...counts }
+}
+
+function failure(response: unknown): { exitCode?: number; errorType?: string } {
+  const record = object(response)
+  const exitCode = wholeNumber(record?.exit_code) ?? wholeNumber(record?.exitCode)
+  const failed = record?.isError === true || (exitCode !== undefined && exitCode !== 0)
+  return { ...(exitCode === undefined ? {} : { exitCode }), ...(failed ? { errorType: 'tool_failed' } : {}) }
+}
+
+function requestTokens(value: unknown): { input: number; output: number; cached: number } | undefined {
+  const usage = object(value)
+  const input = wholeNumber(usage?.input_tokens)
+  const output = wholeNumber(usage?.output_tokens)
+  const cached = wholeNumber(usage?.cached_input_tokens)
+  if (input === undefined || output === undefined || cached === undefined) return undefined
+  if (input < 0 || output < 0 || cached < 0) return undefined
+  return { input, output, cached }
+}
+
+type Location = { repoRoot: string; repository?: string }
+
+export async function recordCodexHook(input: string, location: () => Location): Promise<void> {
+  const hook = object(JSON.parse(input))
+  if (hook === undefined) return
+  const event = text(hook.hook_event_name)
+  const sessionId = name(hook.session_id)
+  if (event === undefined || !events.has(event) || sessionId === undefined) return
+
+  const agentId = name(hook.agent_id)
+  if (hook.agent_id !== undefined && agentId === undefined) return
+  if ((event === 'SubagentStart' || event === 'SubagentStop') && agentId === undefined) return
+  const seat = name(hook.agent_type) ?? (agentId === undefined ? 'main' : 'subagent')
+  const runId = hookRunId(host.name, sessionId)
+  const directory = location()
+
+  if (event === 'SessionStart' || event === 'UserPromptSubmit') {
+    if (agentId !== undefined) return
+    await withHookSession(runId, directory, host, (session) => session.startAgent(undefined, seat, name(hook.model)), {
+      resume: true
+    })
+    return
+  }
+  if (event === 'SubagentStart') {
+    await withHookSession(runId, directory, host, (session) => session.startAgent(agentId, seat, name(hook.model)), {
+      agentId
+    })
+    return
+  }
+  if (event === 'SubagentStop') {
+    await withHookSession(
+      runId,
+      directory,
+      host,
+      (session) => session.endAgent(agentId, session.summedUsage(agentId)),
+      {
+        end: true,
+        agentId
+      }
+    )
+    return
+  }
+  if (event === 'Stop') {
+    if (agentId !== undefined) return
+    await withHookSession(runId, directory, host, (session) => session.endRun(session.summedUsage(undefined)), {
+      end: true
+    })
+    return
+  }
+  if (event === 'PostModelRequest') {
+    await withHookSession(
+      runId,
+      directory,
+      host,
+      (session) => {
+        session.startAgent(agentId, seat)
+        session.addUsage(agentId, requestTokens(hook.token_usage))
+      },
+      { agentId }
+    )
+    return
+  }
+
+  const tool = name(hook.tool_name)
+  const callId = name(hook.tool_use_id)
+  if (tool === undefined || callId === undefined) return
+  await withHookSession(
+    runId,
+    directory,
+    host,
+    (session) => {
+      session.startAgent(agentId, seat)
+      if (event === 'PreToolUse') {
+        session.startStep(agentId, { tool, callId, kind: kinds.get(tool) ?? 'tool request' })
+      } else {
+        const { errorType, exitCode } = failure(hook.tool_response)
+        session.endStep(agentId, describeStep(tool, callId, hook.tool_input), errorType, exitCode)
+      }
+    },
+    { agentId }
+  )
+}

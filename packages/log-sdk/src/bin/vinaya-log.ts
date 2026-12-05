@@ -6,6 +6,7 @@ import { isAbsolute } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkCustomEvent } from '../contract/custom.js'
 import { recordClaudeCodeHook } from '../hooks/claude-code.js'
+import { recordCodexHook } from '../hooks/codex.js'
 import { connect } from '../writer/connect.js'
 import { resolveSettings } from '../writer/settings.js'
 import { EMIT_USAGE, readFields, takeOption } from './args.js'
@@ -49,7 +50,7 @@ function usage(command?: string, message?: string): number {
   } else {
     console.error("Usage: vinaya-log <command> --run <id> --json '<json object>' (or use standard input)")
     console.error('       vinaya-log follow [--run <id> | --task <ref>]')
-    console.error('       vinaya-log hook claude-code (reads standard input)')
+    console.error('       vinaya-log hook claude-code | codex (reads standard input)')
     console.error('Commands: %s', [...commands.keys()].join(', '))
   }
   return 2
@@ -63,9 +64,11 @@ export async function main(argv: string[]): Promise<number> {
           const projectDir = process.env.CLAUDE_PROJECT_DIR
           return locationFrom(projectDir && isAbsolute(projectDir) ? projectDir : process.cwd(), true)
         })
+      } else if (argv[1] === 'codex' && argv.length === 2) {
+        await recordCodexHook(await stdin(8 * 1024 * 1024), () => locationFrom(process.cwd(), true))
       }
     } catch {
-      // Recording is optional and stdout is Claude Code's hook protocol.
+      // Recording is optional and stdout is the coding agent's hook protocol.
     }
     return 0
   }
