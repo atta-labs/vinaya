@@ -1,6 +1,6 @@
 'use client'
 
-import { clamp01, cn } from '@vinaya/ui'
+import { cn } from '@vinaya/ui'
 import { useReducedMotion } from 'motion/react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { CastPlayer } from '@/process/components/CastPlayer'
@@ -206,7 +206,9 @@ function LearnWindow({ step }: { step: number }) {
 function LearnPanels({ step }: { step: number }) {
   const [from, to] = LEARN_PARTS[step] ?? [0, 1]
   const progress = from + useOnce(6) * (to - from)
-  const report = clamp01(progress / (REPORTED - 0.06))
+  // seconds into the See step's six: the report's parts (beats 10000 to 12400 on the panel's clock) all land within the
+  // first second and a little, so the card never sits empty
+  const seconds = (progress / (REPORTED - 0.02)) * 6
   const proposals = progress >= REPORTED
   // each proposal's own beat (0.4, 0.52, 0.64 on the panel's clock): the first two land within the first second of
   // the Learn step, a short stagger apart, so the panel reads as whole at once; the last waits for the Improve step
@@ -215,12 +217,13 @@ function LearnPanels({ step }: { step: number }) {
   return (
     // the two panels take turns in one place; each lays itself out by its own width (a phone, a narrow column or a
     // wide one), so none is scaled. On a phone they are drawn a little smaller so the section's words and the panel
-    // share the screen
-    <div className='grid items-center max-lg:[zoom:0.85] max-lg:[@media(max-height:720px)]:[zoom:0.75]'>
-      <div className={cn(FADE, 'col-start-1 row-start-1', shown(!proposals), proposals && 'pointer-events-none')}>
-        <MilestoneReport at={(ms) => report >= 0.04 + ((ms - 9000) / 3400) * 0.86} />
+    // share the screen. Both sit in one grid cell and stretch to it, so the card keeps the taller one's height from one
+    // panel to the next and never jumps
+    <div className='grid max-lg:[zoom:0.85] max-lg:[@media(max-height:720px)]:[zoom:0.75]'>
+      <div className={cn(FADE, 'col-start-1 row-start-1 grid', shown(!proposals), proposals && 'pointer-events-none')}>
+        <MilestoneReport at={(ms) => seconds >= 0.1 + (ms - 10000) * 0.0004} />
       </div>
-      <div className={cn(FADE, 'col-start-1 row-start-1', shown(proposals))}>
+      <div className={cn(FADE, 'col-start-1 row-start-1 grid', shown(proposals))}>
         <ImproverProposals on={on} />
       </div>
     </div>
