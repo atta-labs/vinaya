@@ -311,14 +311,17 @@ describe('the record reading — O2, eight states', () => {
     paused.log.round.started({ number: 1 })
     paused.log.run.paused({ round: 1, why: 'developer_turn_needs_ruling' })
     const pausedTask = only(await readRun(paused.runId, T0))
-    expect(pausedTask).toMatchObject({ state: 'needs_you', reason: 'developer_turn_needs_ruling' })
+    expect(pausedTask).toMatchObject({ state: 'needs_you', reason: 'paused: the developer needs a ruling' })
     // The wait began with the record that opened it, and nothing after it restarts it.
     const opening = (await recordsOf(paused.runId, T0)).find((e) => e.record.name === 'vinaya.pause.started')
     expect(pausedTask.attentionSince).toBe(opening?.receivedAt as number)
 
     const asked = startRun(3)
     asked.log.person.asked({ kind: 'strategy', key: 'q1', why: 'escalation', startTime: T0 })
-    expect(only(await readRun(asked.runId))).toMatchObject({ state: 'needs_you', reason: 'strategy' })
+    expect(only(await readRun(asked.runId))).toMatchObject({
+      state: 'needs_you',
+      reason: 'a person was asked for a strategy decision'
+    })
     asked.log.person.answered({ kind: 'strategy', spanId: 'unused', by: 'principal', startTime: T0 })
   })
 
@@ -336,14 +339,67 @@ describe('the record reading — O2, eight states', () => {
     const { runId, log } = startRun(5)
     log.round.started({ number: 1 })
     log.run.paused({ round: 1, why: 'a_reason_no_table_knows' })
-    expect(only(await readRun(runId))).toMatchObject({ state: 'needs_a_look', decision: 'paused' })
+    expect(only(await readRun(runId))).toMatchObject({
+      state: 'needs_a_look',
+      reason: 'the driver paused',
+      decision: 'paused',
+      nowLine: 'The driver paused.'
+    })
+  })
+
+  it('every code with a sentence reads as it, an unknown code as recorded and a missing one as null', () => {
+    expect(reading.reasonSentence('max_rounds')).toBe('stopped: round limit')
+    for (const code of [
+      'escalation',
+      'escalated',
+      'approved_repairs_spent',
+      'ready_push_failed',
+      'no_progress',
+      'confidence',
+      'reappearance',
+      'repeat_finding',
+      'repeat_failure',
+      'time_budget',
+      'infrastructure',
+      'no_push',
+      'objectives_changed',
+      'ruling_posted',
+      'stale_driver',
+      'brief_superseded',
+      'policy_changed',
+      'sandbox_refused',
+      'missing_source',
+      'principal_stop',
+      'cancelled',
+      'stopped',
+      'developer_turn_blocked',
+      'developer_turn_needs_ruling',
+      'developer_turn_rejected',
+      'developer_turn_stale',
+      'developer_turn_no_adapter',
+      'paused',
+      'error',
+      'signal',
+      'unknown',
+      'strategy',
+      'handoff'
+    ]) {
+      const sentence = reading.reasonSentence(code)
+      expect(sentence).not.toBe(code)
+      expect(sentence).toMatch(/^[a-z][a-z' :,]+$/)
+    }
+    expect(reading.reasonSentence('a_reason_no_table_knows')).toBe('a_reason_no_table_knows')
+    expect(reading.reasonSentence(null)).toBeNull()
   })
 
   it('a stop rule other than approval is stopped itself, and approval is ready to merge', async () => {
     const stopped = startRun(6)
     stopped.log.round.started({ number: 1 })
     stopped.log.run.stopRuleMet({ rule: 'round_limit' })
-    expect(only(await readRun(stopped.runId))).toMatchObject({ state: 'stopped_itself', reason: 'max_rounds' })
+    expect(only(await readRun(stopped.runId))).toMatchObject({
+      state: 'stopped_itself',
+      reason: 'stopped: round limit'
+    })
 
     const ready = startRun(7)
     ready.log.change.opened({ change: '9' })
@@ -360,7 +416,8 @@ describe('the record reading — O2, eight states', () => {
     errored.log.run.exited({ kind: 'error', errorType: 'crash' })
     expect(only(await readRun(errored.runId))).toMatchObject({
       state: 'needs_a_look',
-      reason: 'error',
+      reason: 'the driver exited with an error',
+      nowLine: 'The driver exited with an error.',
       decision: 'crash'
     })
 
@@ -1178,6 +1235,7 @@ describe('the records are the only reading', () => {
   it('the earlier event lines are not read: no line reading is exported and no stored-line type is imported', () => {
     expect(Object.keys(reading).sort()).toEqual([
       'permittedNarratable',
+      'reasonSentence',
       'reduceAllRecords',
       'reduceRecord',
       'standingOf',
