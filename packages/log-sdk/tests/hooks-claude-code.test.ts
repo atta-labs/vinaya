@@ -1,5 +1,14 @@
 import { expect, test } from 'bun:test'
-import { mkdirSync, readFileSync, readdirSync, utimesSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  truncateSync,
+  utimesSync,
+  writeFileSync
+} from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '../src/contract/catalogue.js'
@@ -10,14 +19,15 @@ import { createReader } from '../src/reader/source.js'
 import { connect } from '../src/writer/connect.js'
 import { fixture } from './bin-fixture.js'
 
-const entry = fileURLToPath(new URL('../src/bin/vinaya-log.ts', import.meta.url))
 const sessionId = 'example-session'
 const runId = hookRunId('claude-code', sessionId)
 
 function harness() {
   const log = fixture()
+  const entry = fileURLToPath(new URL('../src/bin/vinaya-log.ts', import.meta.url))
   return {
     ...log,
+    rawCall: log.call,
     call: async (event: string, fields = {}, preload?: string) => {
       const child = Bun.spawn(
         [process.execPath, ...(preload === undefined ? [] : ['--preload', preload]), entry, 'hook', 'claude-code'],
@@ -170,7 +180,7 @@ test('replays a Claude Code session with nested steps and an independent token t
       .map((file) => readFileSync(join(log.folder, file), 'utf8'))
       .join('\n')
     expect(raw).not.toMatch(/private |old file content|new file content/)
-    expect(JSON.parse(readFileSync(log.stateFile, 'utf8'))).toEqual({ run: null, agents: {} })
+    expect(JSON.parse(readFileSync(log.stateFile, 'utf8'))).toMatchObject({ run: null, agents: {}, rootWritten: true })
   } finally {
     log.clean()
   }
@@ -193,10 +203,7 @@ test('invalid inputs and unreadable state leave recordings alone', async () => {
     expect(readFileSync(log.stateFile, 'utf8')).toBe('{"run":42,"agents":')
     expect((await log.read()).records).toEqual([])
 
-    const brokenJson = Bun.spawnSync([process.execPath, entry, 'hook', 'claude-code'], {
-      cwd: log.cwd,
-      stdin: Buffer.from('{')
-    })
+    const brokenJson = log.rawCall(['hook', 'claude-code'], '{')
     expect(brokenJson.exitCode).toBe(0)
     expect(brokenJson.stdout.toString()).toBe('')
     expect(brokenJson.stderr.toString()).toBe('')
@@ -204,6 +211,84 @@ test('invalid inputs and unreadable state leave recordings alone', async () => {
     log.clean()
   }
 })
+
+test('resumes the same trace and records only new main transcript usage', async () => {
+  const log = harness()
+  const transcript = join(log.cwd, 'main.jsonl')
+  try {
+    writeFileSync(transcript, `${assistant('first', 1, 2, 3)}\n`)
+    await log.call('SessionStart')
+    await log.call('SessionEnd', { transcript_path: transcript })
+    await log.call('SessionEnd', { transcript_path: transcript })
+    appendFileSync(transcript, `${assistant('second', 4, 5, 6)}\n`)
+    const locks = log.stateFile.replace(/\.json$/, '.locks')
+    const exited = Bun.spawn([process.execPath, '-e', ''], { stdout: 'ignore', stderr: 'ignore' })
+    await exited.exited
+    const stale = join(locks, [exited.pid, 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa'].join('-'))
+    mkdirSync(join(stale, '1'), { recursive: true })
+    await log.call('SessionStart', { source: 'resume' })
+    expect(readdirSync(locks)).toEqual([])
+    const notebook = {
+      tool_name: 'NotebookEdit',
+      tool_use_id: 'notebook-call',
+      tool_input: { notebook_path: '/project/notebook.ipynb', edit_mode: 'replace', new_source: 'line one\nline two' }
+    }
+    const malformed = {
+      tool_name: 'Read',
+      tool_use_id: 'invalid-path',
+      tool_input: { file_path: '/text\nprivate malformed path' }
+    }
+    await log.call('PreToolUse', notebook)
+    await log.call('PreToolUse', malformed)
+    expect(readFileSync(log.stateFile, 'utf8')).not.toContain('private malformed path')
+    await log.call('PostToolUse', { ...notebook, tool_response: 'private notebook failure' })
+    await log.call('PostToolUseFailure', malformed)
+    await log.call('SessionEnd', { transcript_path: transcript })
+    const { records, gaps } = await log.read()
+    expect(gaps).toEqual([])
+    expect(records.filter((r) => r.name === E.runStarted)).toHaveLength(1)
+    const spans = records.filter((r) => r.kind === 'span')
+    const roots = spans.filter((r) => r.name === 'invoke_workflow claude-code')
+    expect(roots).toHaveLength(1)
+    const agents = spans.filter((r) => r.name === 'invoke_agent main')
+    expect(agents.map((r) => r.attributes[A.usageInputTokens]).sort()).toEqual([1, 4])
+    expect(new Set(agents.map((r) => r.parentSpanId))).toEqual(new Set([roots[0]?.spanId ?? null]))
+    const step = spans.find((r) => r.attributes[A.toolCallId] === notebook.tool_use_id)
+    expect(step?.parentSpanId).toBe(agents.find((r) => r.attributes[A.usageInputTokens] === 4)?.spanId)
+    expect(step?.attributes).toMatchObject({ [A.stepLinesAdded]: 2, [A.errorType]: 'tool_failed' })
+    expect(
+      records.find((r) => r.attributes[A.toolCallId] === malformed.tool_use_id)?.attributes[A.stepTarget]
+    ).toBeUndefined()
+    expect(JSON.stringify(records)).not.toContain('private ')
+  } finally {
+    log.clean()
+  }
+}, 30_000)
+
+test('bounds transcript reads and clears denied starts at batch and turn boundaries', async () => {
+  const log = harness()
+  const transcript = join(log.cwd, 'oversize.jsonl')
+  const tool = (id: string) => ({ tool_name: 'Read', tool_use_id: id, tool_input: { file_path: '/project/file' } })
+  try {
+    writeFileSync(transcript, '')
+    truncateSync(transcript, 9 * 1024 * 1024)
+    await log.call('PreToolUse', tool('batch-denied'))
+    await log.call('PreToolUse', tool('in-flight'))
+    await log.call('PostToolBatch', { tool_calls: [tool('batch-denied')] })
+    const open = () => Object.keys(JSON.parse(readFileSync(log.stateFile, 'utf8')).agents.main.steps)
+    expect(open()).toEqual(['call:in-flight'])
+    await log.call('PostToolUse', tool('in-flight'))
+    await log.call('PreToolUse', tool('manual-denial'))
+    await log.call('Stop', {})
+    expect(open()).toEqual([])
+    await log.call('SessionEnd', { transcript_path: transcript })
+    const main = (await log.read()).records.find((r) => r.name === 'invoke_agent main')
+    expect(main?.attributes[A.usageUnknownReason]).toBe('transcript_size_limit')
+    expect(main?.attributes[A.usageInputTokens]).toBeUndefined()
+  } finally {
+    log.clean()
+  }
+}, 30_000)
 
 test('flat cost with large prior copy and concurrent hooks in the same session', async () => {
   const log = harness()
@@ -218,7 +303,8 @@ test('flat cost with large prior copy and concurrent hooks in the same session',
       await seed.shutdown()
     }
     const oldTime = new Date(0)
-    const oldFiles = readdirSync(log.folder).map((name) => join(log.folder, name))
+    const folder = realpathSync(log.folder)
+    const oldFiles = readdirSync(folder).map((name) => join(folder, name))
     for (const path of oldFiles) utimesSync(path, oldTime, oldTime)
     // Trap reads of seeded segments and directory scans in the real hook processes.
     writeFileSync(
@@ -228,7 +314,7 @@ test('flat cost with large prior copy and concurrent hooks in the same session',
         "import * as fs from 'node:fs'",
         'const { openSync, readFileSync, readdirSync } = fs',
         `const oldFiles = new Set(${JSON.stringify(oldFiles)})`,
-        `const folder = ${JSON.stringify(log.folder)}`,
+        `const folder = ${JSON.stringify(folder)}`,
         'function fail(path) { console.error("Unexpected local-copy access", path); throw new Error("local-copy access") }',
         "mock.module('node:fs', () => ({ ...fs,",
         '  openSync(path, ...args) { if (oldFiles.has(path)) fail(path); return openSync(path, ...args) },',
@@ -250,7 +336,7 @@ test('flat cost with large prior copy and concurrent hooks in the same session',
     expect(Object.keys(active.agents.main.steps)).toHaveLength(count)
     await Promise.all(Array.from({ length: count }, (_, i) => log.call('PostToolUse', toolCall(i), preload)))
     await log.call('SessionEnd', {}, preload)
-    expect(JSON.parse(readFileSync(log.stateFile, 'utf8'))).toEqual({ run: null, agents: {} })
+    expect(JSON.parse(readFileSync(log.stateFile, 'utf8'))).toMatchObject({ run: null, agents: {}, rootWritten: true })
 
     const { records, gaps } = await log.read()
     expect(gaps).toEqual([])

@@ -4,6 +4,7 @@ import { hookRunId, type StepDetails, withHookSession } from './core.js'
 import { object, transcriptUsage, wholeNumber } from './transcript.js'
 
 const host = { name: 'claude-code', provider: 'anthropic' }
+const transcriptBudgetMs = 450
 
 function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined
@@ -12,6 +13,17 @@ function text(value: unknown): string | undefined {
 function name(value: unknown): string | undefined {
   const candidate = text(value)
   return candidate !== undefined && /^[a-zA-Z0-9_.:-]{1,200}$/.test(candidate) ? candidate : undefined
+}
+
+// Hook inputs can be rejected later by Claude Code. Only persist bounded,
+// absolute path metadata in a conservative path grammar.
+function fileTarget(value: unknown): string | undefined {
+  const candidate = text(value)
+  if (candidate === undefined || candidate.length > 400) return undefined
+  const path = candidate.replaceAll('\\', '/')
+  if (!/^(?:[A-Za-z]:)?\/[A-Za-z0-9_./@+-]+$/.test(path) || /\s/.test(path)) return undefined
+  const safe = redact(candidate, homedir())
+  return safe === candidate || safe.startsWith('~/') || safe.startsWith('~\\') ? safe : undefined
 }
 
 function lineCount(value: unknown): number | undefined {
@@ -47,7 +59,7 @@ function commandName(value: unknown): string | undefined {
     ?.trim()
     .match(/^([\w./-]+)(?:\s+([\w-]+))?(?=\s|$)/)
   const command = words?.[1]
-  if (command === undefined) return undefined
+  if (command === undefined || command.length > 200) return undefined
   const subcommand = words?.[2]
   if (/^(bun|npm|pnpm|yarn)$/.test(command) && subcommand === 'test') return `${command} test`
   return command
@@ -82,13 +94,13 @@ function describeStep(tool: string, callId: string, input: Record<string, unknow
     if (target === 'gh') kind = 'GitHub'
     if (target?.endsWith(' test')) kind = 'running tests'
   } else if (kind === 'reading' || kind === 'editing' || kind === 'creating') {
-    target = text(tool === 'NotebookEdit' ? input.notebook_path : input.file_path)
+    target = fileTarget(tool === 'NotebookEdit' ? input.notebook_path : input.file_path)
     if (tool === 'Write') counts = { linesAdded: lineCount(input.content) }
     if (tool === 'Edit') counts = editCounts(input)
     if (tool === 'MultiEdit') counts = multiEditCounts(input.edits)
-    if (tool === 'NotebookEdit' && input.edit_mode === 'insert') counts = { linesAdded: lineCount(input.new_source) }
+    if (tool === 'NotebookEdit' && input.edit_mode !== 'delete') counts = { linesAdded: lineCount(input.new_source) }
   } else if (tool === 'Glob' || tool === 'Grep') {
-    target = text(input.path)
+    target = fileTarget(input.path)
   }
   return { tool, callId, kind, target: target === undefined ? undefined : redact(target, homedir()), ...counts }
 }
@@ -103,6 +115,7 @@ function resultOf(event: string, hook: Record<string, unknown>, tool: string) {
   }
   const failed =
     event !== 'PostToolUse' ||
+    typeof hook.tool_response === 'string' ||
     response?.isError === true ||
     response?.interrupted === true ||
     (exitCode !== undefined && exitCode !== 0)
@@ -117,12 +130,16 @@ const events = new Set([
   'PreToolUse',
   'PostToolUse',
   'PostToolUseFailure',
+  'PostToolBatch',
+  'Stop',
+  'StopFailure',
   'PermissionDenied'
 ])
 
 type Location = { repoRoot: string; repository?: string }
 
 export async function recordClaudeCodeHook(input: string, location: () => Location): Promise<void> {
+  const transcriptDeadline = performance.now() + transcriptBudgetMs
   const hook = object(JSON.parse(input))
   if (hook === undefined) return
   const event = text(hook.hook_event_name)
@@ -135,15 +152,19 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
   const seat = name(hook.agent_type) ?? (agentId === undefined ? 'main' : 'subagent')
   const runId = hookRunId(host.name, sessionId)
   if (event === 'SessionStart') {
-    await withHookSession(runId, location(), host, (session) => {
-      session.startAgent(undefined, seat, name(hook.model))
+    await withHookSession(runId, location(), host, (session) => session.startAgent(undefined, seat, name(hook.model)), {
+      resume: hook.source === 'resume'
     })
     return
   }
   if (event === 'SessionEnd') {
-    await withHookSession(runId, location(), host, (session) => {
-      return session.endRun(() => transcriptUsage(text(hook.transcript_path)))
-    })
+    await withHookSession(
+      runId,
+      location(),
+      host,
+      (session) => session.endRun((offset) => transcriptUsage(text(hook.transcript_path), transcriptDeadline, offset)),
+      { end: true }
+    )
     return
   }
   if (event === 'SubagentStart') {
@@ -151,9 +172,30 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
     return
   }
   if (event === 'SubagentStop') {
-    await withHookSession(runId, location(), host, (session) => {
-      return session.endAgent(agentId, () => transcriptUsage(text(hook.agent_transcript_path)))
+    await withHookSession(
+      runId,
+      location(),
+      host,
+      async (session) => {
+        const { usage } = await transcriptUsage(text(hook.agent_transcript_path), transcriptDeadline)
+        session.endAgent(agentId, usage)
+      },
+      { end: true }
+    )
+    return
+  }
+  if (event === 'Stop' || event === 'StopFailure') {
+    await withHookSession(runId, location(), host, (session) => session.clearSteps(agentId))
+    return
+  }
+  if (event === 'PostToolBatch') {
+    if (!Array.isArray(hook.tool_calls)) return
+    const calls = hook.tool_calls.flatMap((call) => {
+      const id = name(object(call)?.tool_use_id)
+      return id === undefined ? [] : [id]
     })
+    if (calls.length > 0)
+      await withHookSession(runId, location(), host, (session) => session.clearSteps(agentId, calls))
     return
   }
 

@@ -12,7 +12,6 @@ import {
   writeFileSync
 } from 'node:fs'
 import { join } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 import { ATTRIBUTE_NAMES as A, SPAN_NAMES as S, spanName } from '../contract/catalogue.js'
 import { type SpanParent, spanIdFor, traceIdFor } from '../contract/ids.js'
@@ -21,6 +20,7 @@ import type { UsageRecorded } from '../writer/agent.js'
 import type { Attrs } from '../writer/attributes.js'
 import { connectHookWriter, type LogHandle } from '../writer/connect.js'
 import { resolveSettings } from '../writer/settings.js'
+import { acquireHookLock } from './lock.js'
 
 const stepKind = z.enum([
   'reading',
@@ -68,8 +68,9 @@ const agentState = z
 
 const sessionState = z
   .object({
-    // Keep a terminal marker so duplicate hooks cannot restart a finished session.
     run: count.nullable().optional(),
+    rootWritten: z.boolean().optional(),
+    mainTranscriptOffset: count.optional(),
     agents: z.record(agentState)
   })
   .strict()
@@ -87,20 +88,6 @@ export function hookRunId(host: string, sessionId: string): string {
 
 function errno(error: unknown): string | undefined {
   return (error as NodeJS.ErrnoException).code
-}
-
-async function lock(path: string): Promise<() => void> {
-  const deadline = performance.now() + 1000
-  for (;;) {
-    try {
-      closeSync(openSync(path, 'wx', 0o600))
-      return () => unlinkSync(path)
-    } catch (error) {
-      if (errno(error) !== 'EEXIST' || performance.now() >= deadline) throw error
-      // Never steal a lock from a potentially live process.
-      await delay(10 + Math.random() * 20)
-    }
-  }
 }
 
 export function openRegularFile(path: string): number {
@@ -149,7 +136,8 @@ export async function withHookSession(
   runId: string,
   location: Location,
   host: HookHost,
-  record: (session: HookSession) => void | Promise<void>
+  record: (session: HookSession) => void | Promise<void>,
+  options: { resume?: boolean; end?: boolean } = {}
 ): Promise<void> {
   const resolved = resolveSettings(location)
   if (!resolved.ok || resolved.settings.logs === false) return
@@ -158,10 +146,10 @@ export async function withHookSession(
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   if (realpathSync(directory) !== directory) throw new Error('unsafe hook state directory')
   const path = join(directory, `${runId}.json`)
-  const release = await lock(`${path}.lock`)
+  const release = await acquireHookLock(join(directory, `${runId}.locks`), options.end ? 300 : 1500)
   try {
     const state = load(path)
-    if (state.run === null) return
+    if (state.run === null && !options.resume) return
     const before = JSON.stringify(state)
     let failed = false
     const handle = connectHookWriter(
@@ -198,7 +186,7 @@ function agentIndex(id: string | undefined): string {
 }
 
 function agentKey(agent: Agent): string {
-  return agent.id === undefined ? 'agent:main' : JSON.stringify(['agent', agent.id, agent.startTime])
+  return JSON.stringify(['agent', agent.id ?? null, agent.startTime])
 }
 
 function stepKey(agent: Agent, callId: string): string {
@@ -226,7 +214,10 @@ class HookSession {
     const index = agentIndex(id)
     if (this.state.agents[index] !== undefined) return
     const startTime = Date.now()
-    if (this.state.run === undefined) {
+    if (this.state.run === null) {
+      this.state.run = startTime
+      this.state.rootWritten = true
+    } else if (this.state.run === undefined) {
       this.log.run.started({ process: this.host.name, startTime })
       this.checkWrite()
       this.state.run = startTime
@@ -249,7 +240,7 @@ class HookSession {
   startStep(id: string | undefined, details: StepDetails): void {
     const agent = this.state.agents[agentIndex(id)]
     const index = `call:${details.callId}`
-    if (agent === undefined || agent.steps[index] !== undefined) return
+    if (agent === undefined || agent.steps[index] !== undefined || Object.keys(agent.steps).length >= 256) return
     const startTime = Date.now()
     const { tool, callId, kind, target, linesAdded, linesRemoved } = details
     this.log.agent.stepStarted({
@@ -286,11 +277,20 @@ class HookSession {
     delete agent.steps[index]
   }
 
-  async endAgent(id: string | undefined, usage: () => Promise<UsageRecorded>): Promise<void> {
+  clearSteps(id: string | undefined, calls?: ReadonlyArray<string>): void {
+    const agent = this.state.agents[agentIndex(id)]
+    if (!agent) return
+    if (calls === undefined) {
+      agent.steps = {}
+    } else {
+      for (const call of calls) delete agent.steps[`call:${call}`]
+    }
+  }
+
+  endAgent(id: string | undefined, tokens: UsageRecorded): void {
     const index = agentIndex(id)
     const agent = this.state.agents[index]
     if (agent === undefined) return
-    const tokens = await usage()
     this.end(spanName(S.agent, agent.seat), agentKey(agent), this.ref('run'), agent.startTime, {
       [A.operationName]: 'invoke_agent',
       [A.agentId]: agent.id,
@@ -307,18 +307,25 @@ class HookSession {
     delete this.state.agents[index]
   }
 
-  async endRun(mainUsage: () => Promise<UsageRecorded>): Promise<void> {
+  async endRun(readMain: (offset: number) => Promise<{ usage: UsageRecorded; offset?: number }>): Promise<void> {
     const startTime = this.state.run
     if (typeof startTime !== 'number') return
-    await this.endAgent(undefined, mainUsage)
-    for (const agent of Object.values(this.state.agents)) {
-      await this.endAgent(agent.id, async () => ({ unknownReason: 'missing_subagent_stop' }))
+    if (this.state.agents.main !== undefined) {
+      const result = await readMain(this.state.mainTranscriptOffset ?? 0)
+      this.endAgent(undefined, result.usage)
+      if (result.offset !== undefined) this.state.mainTranscriptOffset = result.offset
     }
-    this.end(spanName(S.run, this.host.name), 'run', undefined, startTime, {
-      [A.operationName]: 'invoke_workflow',
-      [A.runId]: this.log.runId,
-      [A.processName]: this.host.name
-    })
+    for (const agent of Object.values(this.state.agents)) {
+      this.endAgent(agent.id, { unknownReason: 'missing_subagent_stop' })
+    }
+    if (!this.state.rootWritten) {
+      this.end(spanName(S.run, this.host.name), 'run', undefined, startTime, {
+        [A.operationName]: 'invoke_workflow',
+        [A.runId]: this.log.runId,
+        [A.processName]: this.host.name
+      })
+      this.state.rootWritten = true
+    }
     this.state.run = null
   }
 }
