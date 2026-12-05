@@ -32,7 +32,13 @@ import * as person from './person.js'
 import * as review from './review.js'
 import * as round from './round.js'
 import * as run from './run.js'
-import { type LogsSetting, type PassedSettings, resolveSettings, type ResolvedSettings } from './settings.js'
+import {
+  type LogsSetting,
+  type PassedSettings,
+  resolveSettings,
+  type ResolvedSettings,
+  type SettingsResult
+} from './settings.js'
 import { writeWholeSpan } from './whole-span.js'
 
 /** What ran the run, given by the caller; each part given is a resource attribute on every record. */
@@ -260,6 +266,15 @@ export type { ReadableLogRecord, ReadableSpan }
 
 /** Builds a Log handle. Never throws: a failure goes to `onError` and the handle records nothing. */
 export function connect(options: ConnectOptions): LogHandle {
+  return connectWriter(options)
+}
+
+/** Internal entry for hooks, whose own state manages span carry-on. */
+export function connectHookWriter(options: ConnectOptions, resolved: Extract<SettingsResult, { ok: true }>): LogHandle {
+  return connectWriter(options, resolved)
+}
+
+function connectWriter(options: ConnectOptions, hookSettings?: Extract<SettingsResult, { ok: true }>): LogHandle {
   const report = (error: unknown): void => {
     try {
       options.onError?.(error)
@@ -277,12 +292,14 @@ export function connect(options: ConnectOptions): LogHandle {
   let declarations: CustomEventDeclarations = {}
   let settings: ResolvedSettings | undefined
   try {
-    const resolved = resolveSettings({
-      repoRoot: options.repoRoot ?? process.cwd(),
-      ...(options.repository !== undefined ? { repository: options.repository } : {}),
-      ...(options.vinayaHome !== undefined ? { vinayaHome: options.vinayaHome } : {}),
-      passed
-    })
+    const resolved =
+      hookSettings ??
+      resolveSettings({
+        repoRoot: options.repoRoot ?? process.cwd(),
+        ...(options.repository !== undefined ? { repository: options.repository } : {}),
+        ...(options.vinayaHome !== undefined ? { vinayaHome: options.vinayaHome } : {}),
+        passed
+      })
     if (resolved.ok) {
       declarations = resolved.declarations
       settings = resolved.settings
@@ -319,15 +336,21 @@ export function connect(options: ConnectOptions): LogHandle {
         repoRoot: options.repoRoot ?? process.cwd(),
         settings
       })
-      try {
-        cleanLocalCopy({
-          folder: copyFolder({ repository: options.repository, repoRoot: options.repoRoot ?? process.cwd(), settings }),
-          keepDays: settings.keepDays,
-          now: Date.now(),
-          keepWriterId: writerId
-        })
-      } catch (e) {
-        report(e)
+      if (hookSettings === undefined) {
+        try {
+          cleanLocalCopy({
+            folder: copyFolder({
+              repository: options.repository,
+              repoRoot: options.repoRoot ?? process.cwd(),
+              settings
+            }),
+            keepDays: settings.keepDays,
+            now: Date.now(),
+            keepWriterId: writerId
+          })
+        } catch (e) {
+          report(e)
+        }
       }
       const reportExport = (result: { error?: Error }) => {
         if (result.error) report(result.error)
@@ -385,7 +408,7 @@ export function connect(options: ConnectOptions): LogHandle {
     current: {},
     pauses: new Map(),
     seq: 0,
-    ...(settings !== undefined && settings.logs !== false
+    ...(hookSettings === undefined && settings !== undefined && settings.logs !== false
       ? {
           copy: {
             folder: () =>

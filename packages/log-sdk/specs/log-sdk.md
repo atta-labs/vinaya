@@ -183,3 +183,15 @@ An `other` phase span whose `vinaya.phase.step` is a bounded code token names th
 <!-- VINAYA:CLAIM: packages/log-sdk/src/contract/version.ts contains:export const SDK_VERSION: string = manifest.version -->
 
 - **Narration uses the reading's seat names** (§ 6).
+
+## 8. Claude Code command hooks
+
+`vinaya-log hook claude-code` reads one Claude Code command-hook JSON object from standard input. Register the command for `SessionStart`, `SessionEnd`, `SubagentStart`, `SubagentStop`, `PreToolUse` and both `PostToolUse` and `PostToolUseFailure`. It also accepts `PermissionDenied` to end a denied tool call. Run all hooks for the session with the same project configuration. The command uses `CLAUDE_PROJECT_DIR` when available and the working directory otherwise.
+
+The session is the run, identified by `claude-code-` followed by the first sixteen bytes of the SHA-256 of `session_id` in hex. The main conversation and subagents are children of the run. A tool call is a step under the agent that issued it, using the hook's `agent_id` when present. Repeated starts for an open session or agent keep its original start. `SessionEnd` closes the run and its main agent. A completed session identifier stays closed, including when Claude Code reuses that identifier on resume.
+
+Steps record the tool name, call id, kind, and a file path or shell executable when present. Test calls also keep the recognized `test` subcommand. Edit and create counts describe the lines in the tool input. Tool completion records failure when reported and an exit code when available. Shell arguments, prompts, replies, file contents, tool output and description text stay out of the records.
+
+The main agent reads its `transcript_path` at `SessionEnd`, and a subagent reads its own `agent_transcript_path` at `SubagentStop`. Each agent sums available input, output and cache-read counts once per assistant message id and records them on its span. Missing, unreadable or usage-free transcripts leave a short unknown-usage reason. The counts reflect the transcript available when Claude Code runs the hook.
+
+The adapter keeps open spans and the closed-session marker in a file per session under `.hook-state` in the repository's Log folder. An exclusive file lock serializes updates and an atomic rename replaces the state. The hook reads no prior Log segments, including for retention cleanup. Ordinary SDK handles still perform retention cleanup when they open. The command exits successfully with no standard output, including on unknown inputs, unreadable state or lock contention that outlasts its wait.
