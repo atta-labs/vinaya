@@ -211,8 +211,9 @@ function LearnPanels({ step }: { step: number }) {
   // each proposal's own beat (0.4, 0.52, 0.64 on the panel's clock) laid along the rest of the scroll
   const on = (from: number) => progress >= REPORTED + 0.04 + ((from - 0.4) / 0.24) * (FOUND - REPORTED)
   return (
-    // on a narrow screen the panels are drawn smaller, laid out wider, so they fit under the section's words on one screen
-    <div className='grid max-lg:[zoom:0.6]'>
+    // on a narrow screen the panels are drawn smaller, laid out wider, so they fit under the section's words on one
+    // screen; smaller still on a short one
+    <div className='grid max-lg:[zoom:0.6] max-lg:[@media(max-height:720px)]:[zoom:0.5]'>
       {/* the two panels take turns in one place and are one height, the taller one's: each panel's card fills its
           cell, and the report's row of figures takes the room left over, its figures centred in it */}
       <div

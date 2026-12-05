@@ -304,7 +304,13 @@ function PinnedSection({ section, index, stage }: { section: Section; index: num
             <Heading caps level={2} variant='page' weight='medium' family='sans' className='m-0'>
               <LetterText text={section.title} mode='type' step={0.025} />
             </Heading>
-            <Text size='lg' leading='snug' tone='muted' className='m-0 mt-3 max-w-2xl lg:mt-4'>
+            {/* a short phone leaves the section's line out, so its points and window share the one screen */}
+            <Text
+              size='lg'
+              leading='snug'
+              tone='muted'
+              className='m-0 mt-3 max-w-2xl lg:mt-4 max-lg:[@media(max-height:720px)]:hidden'
+            >
               <LetterText text={section.line} mode='type' delay={0.6} />
             </Text>
             <ol className='m-0 mt-5 flex list-none flex-col gap-3 p-0 lg:mt-7 lg:gap-4'>
