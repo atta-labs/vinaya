@@ -28,6 +28,7 @@ import {
   describeRecordChange,
   type IssueText,
   issueTextHash,
+  issueTextHashOutsideDocumentation,
   judgePlanReviewRecord,
   newestPlanReviewRecord,
   PLAN_REVIEW_RECORD_MARKER,
@@ -1492,7 +1493,10 @@ function relatedIssuesByTask(draft: PlanDraft): Map<number, number[]> {
  * posted only for an Issue whose live text equals the text the draft shows for
  * it, so it never vouches for a text that was not approved; a task whose Issue
  * differs is named in a warning. A related task's text, the comments or the
- * trusted principals that cannot be read stop the posting, naming what.
+ * trusted principals that cannot be read stop the posting, naming what. Each
+ * record names every related task's hash outside its `## Documentation`
+ * section too, so a later change only inside that section leaves the record
+ * current and only the changed task's own record goes stale.
  */
 function postPlanReviewRecords(
   draft: PlanDraft,
@@ -1580,7 +1584,14 @@ function postPlanReviewRecords(
           fingerprint,
           questionVersion: draft.reviewQuestionVersion,
           taskHash: issueTextHash(own),
-          related: related.map((r) => ({ issue: r, hash: issueTextHash(relatedTexts.get(r) as IssueText) }))
+          related: related.map((r) => {
+            const text = relatedTexts.get(r) as IssueText
+            return {
+              issue: r,
+              hash: issueTextHash(text),
+              outsideDocumentation: issueTextHashOutsideDocumentation(text)
+            }
+          })
         })
       )
     } catch (err) {

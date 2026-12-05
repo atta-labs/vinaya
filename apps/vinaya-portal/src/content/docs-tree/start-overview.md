@@ -8,7 +8,7 @@ Vinaya Harness runs your coding agents through the workflow. Start with [Harness
 
 ## Vinaya Brain
 
-[Vinaya Brain](/docs/features/brain) uses the Log to show work in flight, measure runs, find recurring problems and propose changes. [Studio](/docs/features/studio) is its interface. See [Mission Control](/docs/features/studio/mission-control), [Statistics](/docs/features/studio/dashboard-and-statistics), [Findings](/docs/features/studio/findings), and [Proposals](/docs/features/proposals).
+[Vinaya Brain](/docs/features/brain) uses the Log to show work in flight, measure runs, find recurring problems and propose changes. [Mission Control](/docs/features/studio/mission-control) is its screen. See also [Statistics](/docs/features/studio/dashboard-and-statistics), [Findings](/docs/features/studio/findings), and [Proposals](/docs/features/proposals).
 
 ## The Log
 

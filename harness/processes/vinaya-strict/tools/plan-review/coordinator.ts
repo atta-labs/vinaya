@@ -22,8 +22,10 @@
  *
  * A later round judges only what is left to judge: each finding still open, the
  * tasks whose text changed since the last round, and the tasks related to those
- * by a dependency or a conflict, in either direction. A task that did not
- * change and was approved keeps its approval.
+ * by a dependency or a conflict, in either direction — except for a task whose
+ * only change is inside its `## Documentation` section, which no related task
+ * reads, so it is judged alone. A task that did not change and was approved
+ * keeps its approval.
  */
 
 import { createHash } from 'node:crypto'
@@ -39,6 +41,7 @@ import {
   type RoundLauncher,
   runPlanReviewRound
 } from './launch'
+import { bodyOutsideDocumentation } from './record'
 import { type PlanReview, PlanReviewSchema, type PlanReviewScope, type PlanVerdict } from './result'
 import { z } from 'zod/v4'
 
@@ -81,7 +84,13 @@ const RoundSchema = z
     /** Tasks with no blocking finding open and a judgment (this round's or a carried one) of their current text. */
     approvedTasks: z.array(z.number().int()),
     /** The text fingerprint of each task as this round saw it, by task number. */
-    taskHashes: z.record(z.string(), z.string())
+    taskHashes: z.record(z.string(), z.string()),
+    /**
+     * The fingerprint of each task's text outside its `## Documentation`
+     * section, by task number. Absent in a round stored before rounds carried
+     * it: a later round then brings in the related tasks of every changed task.
+     */
+    taskHashesOutsideDocumentation: z.record(z.string(), z.string()).optional()
   })
   .strict()
 
@@ -172,30 +181,49 @@ export function taskHash(task: DraftTask): string {
   return createHash('sha256').update(text, 'utf8').digest('hex')
 }
 
+/** A task's text fingerprint with its `## Documentation` section text left out, read by the Issue write gate's section reader. */
+export function taskHashOutsideDocumentation(task: DraftTask): string {
+  return taskHash({ ...task, body: bodyOutsideDocumentation(task.body) })
+}
+
 const hashesOf = (draft: PlanDraft): Record<string, string> =>
   Object.fromEntries(draft.tasks.map((t) => [String(t.number), taskHash(t)]))
 
+const hashesOutsideDocumentationOf = (draft: PlanDraft): Record<string, string> =>
+  Object.fromEntries(draft.tasks.map((t) => [String(t.number), taskHashOutsideDocumentation(t)]))
+
 /**
  * What a round after the first judges: the tasks whose text changed since the
- * last round, and every task related to one of them by a `Depends-on` or a
- * `Conflicts-with` edge in either direction, resolved by the draft's own
- * resolution of edges; and the ids of the findings still open.
+ * last round, and every task related by a `Depends-on` or a `Conflicts-with`
+ * edge in either direction, resolved by the draft's own resolution of edges, to
+ * one of them that changed outside its `## Documentation` section; and the ids
+ * of the findings still open. A task whose only change is inside that section
+ * is judged alone, because no related task reads it. A last round that stored
+ * no fingerprint outside that section counts every change as one outside it.
  */
 export function laterRoundScope(draft: PlanDraft, state: ReviewState): PlanReviewScope & { changed: number[] } {
   const last = state.rounds[state.rounds.length - 1]
   const now = hashesOf(draft)
+  const nowOutside = hashesOutsideDocumentationOf(draft)
   const changed = new Set(
     draft.tasks
       .filter((t) => last === undefined || last.taskHashes[String(t.number)] !== now[String(t.number)])
       .map((t) => t.number)
+  )
+  const reachesRelated = new Set(
+    [...changed].filter(
+      (n) =>
+        last?.taskHashesOutsideDocumentation === undefined ||
+        last.taskHashesOutsideDocumentation[String(n)] !== nowOutside[String(n)]
+    )
   )
   const known = new Set(draft.tasks.map((t) => t.number))
   const scope = new Set(changed)
   for (const e of resolveDraftEdges(draft)) {
     for (const n of [...e.dependsOnTasks, ...e.conflictsWithTasks]) {
       if (!known.has(n)) continue
-      if (changed.has(e.task)) scope.add(n)
-      if (changed.has(n)) scope.add(e.task)
+      if (reachesRelated.has(e.task)) scope.add(n)
+      if (reachesRelated.has(n)) scope.add(e.task)
     }
   }
   return {
@@ -317,7 +345,8 @@ export function applyRound(
     review,
     verdict: open.length === 0 ? 'approved' : 'not_approved',
     approvedTasks,
-    taskHashes: hashes
+    taskHashes: hashes,
+    taskHashesOutsideDocumentation: hashesOutsideDocumentationOf(draft)
   }
   return { state: { ...state, rounds: [...state.rounds, record], findings }, record }
 }

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'bun:test'
 import { COMMENT_MARKER_PREFIX } from '../legacy-markers'
 import {
+  bodyOutsideDocumentation,
   type IssueText,
   issueTextHash,
+  issueTextHashOutsideDocumentation,
   judgePlanReviewRecord,
   newestPlanReviewRecord,
   PLAN_REVIEW_RECORD_MARKER,
@@ -143,6 +145,102 @@ describe('judgePlanReviewRecord', () => {
     expect(judge(11, [old, fresh], issues)).toEqual({ state: 'current' })
     expect(judge(11, [fresh, old], issues).state).toBe('stale')
     expect(judge(11, [old, posted(recordOf(11, []), 'stranger')])).toEqual({ state: 'current' })
+  })
+
+  describe('a related task changed only inside its Documentation section', () => {
+    const body = (n: number, documentation: string, objective = `Do task ${n}.`) =>
+      [
+        '## Objectives',
+        '',
+        `O1. ${objective}`,
+        '',
+        '## Documentation',
+        '',
+        documentation,
+        '',
+        '## Test plan',
+        '',
+        'unit-tests-only',
+        ''
+      ].join('\n')
+    const withDocs = (over: Record<number, Partial<IssueText>> = {}) =>
+      live({
+        11: { body: body(11, '- `a/eleven.md` — what it governs (O1)') },
+        12: { body: body(12, '- `a/old.md` — what it governs (O1)') },
+        ...over
+      })
+    /** Task 11's record as publication now posts it, over the given texts. */
+    const newRecord = (issues: Map<number, IssueText>): PlanReviewRecord => ({
+      fingerprint: `sha256:${'a'.repeat(64)}`,
+      questionVersion: QUESTIONS,
+      taskHash: issueTextHash(issues.get(11) as IssueText),
+      related: [
+        {
+          issue: 12,
+          hash: issueTextHash(issues.get(12) as IssueText),
+          outsideDocumentation: issueTextHashOutsideDocumentation(issues.get(12) as IssueText)
+        }
+      ]
+    })
+    const oldRecord = (issues: Map<number, IssueText>): PlanReviewRecord => ({
+      ...newRecord(issues),
+      related: [{ issue: 12, hash: issueTextHash(issues.get(12) as IssueText) }]
+    })
+
+    it('leaves a record that names its hash outside that section current', () => {
+      const before = withDocs()
+      const after = withDocs({ 12: { body: body(12, '- `a/new.md` — what it governs (O1)') } })
+      expect(judge(11, [posted(newRecord(before))], after)).toEqual({ state: 'current' })
+    })
+
+    it('still stales the changed task’s own record', () => {
+      const before = withDocs()
+      const after = withDocs({ 11: { body: body(11, '- `a/moved.md` — what it governs (O1)') } })
+      expect(judge(11, [posted(newRecord(before))], after)).toEqual({ state: 'stale', changed: [{ kind: 'task' }] })
+    })
+
+    it('stales the record on a change in any other section, the title or the labels', () => {
+      const before = withDocs()
+      for (const change of [
+        { body: body(12, '- `a/old.md` — what it governs (O1)', 'Do something else.') },
+        { body: `${body(12, '- `a/new.md` — what it governs (O1)')}\nA line after the sections.` },
+        { title: 'retitled' },
+        { labels: [] }
+      ]) {
+        expect(judge(11, [posted(newRecord(before))], withDocs({ 12: change }))).toEqual({
+          state: 'stale',
+          changed: [{ kind: 'related', issue: 12 }]
+        })
+      }
+    })
+
+    it('stales a record posted before records named that hash, as before', () => {
+      const before = withDocs()
+      const after = withDocs({ 12: { body: body(12, '- `a/new.md` — what it governs (O1)') } })
+      expect(judge(11, [posted(oldRecord(before))], after)).toEqual({
+        state: 'stale',
+        changed: [{ kind: 'related', issue: 12 }]
+      })
+      expect(judge(11, [posted(oldRecord(before))], before)).toEqual({ state: 'current' })
+    })
+
+    it('reads the new line back, and a record without it reads as it did', () => {
+      const issues = withDocs()
+      const rendered = `${PLAN_REVIEW_RECORD_MARKER}\n${renderPlanReviewRecord(newRecord(issues))}\n`
+      expect(rendered).toContain('Related outside Documentation: #12 sha256:')
+      expect(parsePlanReviewRecord(rendered)).toEqual(newRecord(issues))
+      const without = `${PLAN_REVIEW_RECORD_MARKER}\n${renderPlanReviewRecord(oldRecord(issues))}\n`
+      expect(without).not.toContain('Related outside Documentation')
+      expect(parsePlanReviewRecord(without)).toEqual(oldRecord(issues))
+    })
+
+    it('leaves out only the section the gate’s section reader reads, keeping its heading', () => {
+      const b = body(12, '- `a/old.md` — what it governs (O1)')
+      expect(bodyOutsideDocumentation(b)).toBe(bodyOutsideDocumentation(body(12, 'None')))
+      expect(bodyOutsideDocumentation(b)).toContain('## Documentation')
+      expect(bodyOutsideDocumentation(b)).toContain('## Test plan')
+      expect(bodyOutsideDocumentation('no sections')).toBe('no sections')
+    })
   })
 
   it('reads a record posted under the retired prefix', () => {
