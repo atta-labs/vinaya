@@ -34,8 +34,8 @@ const OWN_LOOP: readonly LoopStep[] = [
   { icon: <BrandIcon brand='greptile' className='text-success' />, step: 'review', name: 'Greptile' }
 ]
 
-/** Sample lines of the Log as a run writes them. */
-const LOG_SAMPLE = [
+/** Sample lines of the Log as a run writes them (also the Log's screen in HowItLearns.tsx). */
+export const LOG_SAMPLE = [
   ['11:02', 'plan reviewed · round 1 · approved'],
   ['11:03', 'task #418 started · Developer'],
   ['11:05', 'check vinaya-check · passed'],
