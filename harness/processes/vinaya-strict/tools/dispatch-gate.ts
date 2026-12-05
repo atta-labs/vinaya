@@ -324,10 +324,14 @@ export function checkDispatchReadiness(input: DispatchGateInput): DispatchResult
       continue
     }
     if (!dep.merged && !isHandClosedByRecognizedPrincipal(dep, principalAllowlist)) {
+      // A dependency with no Issue yet is a task of an unpublished draft:
+      // no pull request exists for it, so the message names it as a task
+      // that has not merged rather than claiming a pull request.
       const issueStr = dep.issue !== null ? ` (#${dep.issue})` : ''
+      const state = dep.issue !== null ? 'whose PR is not merged yet' : 'a task that is not merged yet'
       push(
         'depends-on-not-merged',
-        `dispatch-gate depends-on: ${taskLabel} depends on ${dep.id}${issueStr}, whose PR is not merged yet — not dispatchable, it serializes behind it.`
+        `dispatch-gate depends-on: ${taskLabel} depends on ${dep.id}${issueStr}, ${state} — not dispatchable, it serializes behind it.`
       )
     }
   }

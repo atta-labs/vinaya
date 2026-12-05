@@ -99,8 +99,8 @@ const BRAIN_PER_MAIN = 1 / 0.26
 const BRAIN_LIFT = 0.15
 const FEED_DUR = 0.5
 const RELEASE_MS = 500 // the ease from the gated start into the live scroll position, once the intro ends
-/* the portal test's fabric: the same sheet at half its strength, so the cosmos reads through it */
-const PORTAL_FABRIC = 0.5
+/* the portal test's fabric: the same sheet a little weaker, so the cosmos reads through it */
+const PORTAL_FABRIC = 0.7
 /* the portal test's loop: its packets run at this share of their speed */
 const PORTAL_LOOP_PACE = 0.85
 /* the portal test's shield (cosmos.js buildShield): its radius against main's */
@@ -125,7 +125,7 @@ const LONG_LENS = 0.65
    rises with the energy, turns up to the ring, leaving the harness below the frame, and flies through it: the ring
    is the portal. With it, main has no shield round it. Off, the dive goes into the shield as before. */
 const MIND = true
-const MIND_GAP = 1.6
+const MIND_GAP = 2.4
 const MIND_RING = 1.3
 /* how far from the ring, in ring radii, the dive stops rising and turns to fly through it */
 const RING_FAR = 8
@@ -174,7 +174,6 @@ const TIMELINE = {
   holdSeconds: 0,
   loopRush: 1,
   energyEnds: false,
-  markScatters: false,
   skyUnder: false,
   endLift: END_LIFT,
   logoLift: LOGO_LIFT
@@ -209,8 +208,8 @@ const ROOT_TOKENS = [
   '--background',
   '--foreground',
   '--primary',
-  '--secondary',
-  '--card',
+  '--hero-secondary',
+  '--hero-card',
   '--success',
   '--warning',
   '--destructive'
@@ -228,8 +227,8 @@ function readPalette(hero) {
     return {
       bg: hex['--background'],
       ink: hex['--primary'],
-      sand: hex['--secondary'],
-      card: hex['--card'],
+      sand: hex['--hero-secondary'],
+      card: hex['--hero-card'],
       flow: { warning: hex['--warning'], destructive: hex['--destructive'], success: hex['--success'] },
       fabricInk: heroColor(hero, 'fabricInk'),
       fabricAlpha: heroFabricAlpha()
@@ -320,7 +319,6 @@ function startHeroScene(
     holdSeconds,
     loopRush,
     energyEnds,
-    markScatters,
     skyUnder,
     endLift,
     logoLift
@@ -1056,8 +1054,6 @@ function startHeroScene(
           mark: 0,
           drain: 0,
           lit: 1,
-          scatter: 0,
-          follow: 0,
           face: new THREE.Vector3(0, 0, 1)
         }
         return {
@@ -1233,7 +1229,9 @@ function startHeroScene(
         const real = (now - t0) / 1000
         const introReal = INTRO_END / INTRO_SPEED
         const rate = real < introReal ? INTRO_SPEED : 1
-        const dt = Math.min(0.05, (now - last) / 1000) * rate
+        /* never below 0: the first frame's timestamp can come before the clock it is measured from, and a step back
+           would run the rise and the dive the wrong way, starting the camera partway up and easing it back down */
+        const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)) * rate
         last = now
         const t = real < introReal ? real * INTRO_SPEED : INTRO_END + (real - introReal)
         const pTarget = reduced
@@ -1290,14 +1288,6 @@ function startHeroScene(
           const titled = !asked && mark >= TITLE_AT ? 'on' : 'off'
           if (hero.dataset.heroTitle !== titled) hero.dataset.heroTitle = titled
           if (LOGO && cosmos) cosmos.mindDrive.mark = mark
-          /* as the page leaves the hero the mark dissolves into the sky, point by point, and forms again on the way back */
-          if (cosmos && markScatters) {
-            const box = track.getBoundingClientRect()
-            /* in screens: the hero's track may be taller than the screen, the scene staying pinned while the page moves on */
-            const left = clamp01(-box.top / Math.max(1, hero.clientHeight))
-            cosmos.mindDrive.scatter = reduced ? 0 : smoothstep(0.03, 0.7, left)
-            cosmos.mindDrive.follow = reduced ? 0 : left
-          }
           if (cosmos && energyEnds) {
             after = reduced
               ? DRAIN_S + LIT_S
@@ -1447,6 +1437,14 @@ function startHeroScene(
             }
             if (portalDive) portalDive.frame(q, w, h, viewY, reduced ? 0 : dt)
           }
+        }
+        /* once the camera is up at the mark, the loop and the harness below it are not drawn at all, so not a pixel of
+           them shows at the frame's bottom edge; they come back as soon as the camera goes down again */
+        if (skyUnder) {
+          const below = rise < 0.999
+          harness.group.visible = below
+          beam.group.visible = below
+          infinity.group.visible = below
         }
         field.setFade(dist * 0.8, dist * 2.7)
         live.cosmos?.face(camera)

@@ -1279,6 +1279,7 @@ export async function assembleAndRenderBrief(
       return parsed.ok ? parsed.objectives : []
     })(),
     surface,
+    surfaceParseErrors: surfaceResult.ok ? [] : surfaceResult.errors,
     parts,
     testPlan,
     stopConditions,
@@ -1623,6 +1624,7 @@ export async function assembleAndRenderBriefForIssue(
       return parsed.ok ? parsed.objectives : []
     })(),
     surface,
+    surfaceParseErrors: surfaceResult.ok ? [] : surfaceResult.errors,
     parts,
     testPlan,
     stopConditions,

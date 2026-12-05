@@ -79,6 +79,29 @@ function probeColor(root, css) {
   }
   return { hex, raw }
 }
+/* the hero's own surface colours, set from here (a stylesheet may not declare them). The harness, main
+   and the fabric were drawn against a theme whose card and secondary stand well off its background in dark; a softer
+   theme brings them to within a hair of it and the harness goes black. Each keeps at least that standing-off
+   lightness, its own hue kept: in light the theme's own colours are already lighter, so they pass through unchanged.
+   Registered as colours, so a script reading them gets the colour itself. */
+const HERO_SURFACES = [
+  ['--hero-card', '--card', 0.173],
+  ['--hero-secondary', '--secondary', 0.233],
+  ['--hero-muted', '--muted', 0.233]
+]
+export function setHeroSurfaces() {
+  if (typeof document === 'undefined') return
+  for (const [name, base, floor] of HERO_SURFACES) {
+    try {
+      CSS.registerProperty({ name, syntax: '<color>', inherits: true, initialValue: 'black' })
+    } catch {
+      /* already registered */
+    }
+    document.documentElement.style.setProperty(name, `oklch(from var(${base}) max(l, ${floor}) c h)`)
+  }
+}
+setHeroSurfaces()
+
 /* The hero's derived colours, from the theme's own tokens only. The core ramps --card toward
    `coreShade`, then `coreDeep`: in light those are --secondary and --primary outright; in dark
    --secondary sits within a hair of --card, so both are --primary mixed most of the way back
@@ -86,10 +109,10 @@ function probeColor(root, css) {
    --foreground at a low alpha; cream over near-black all but vanishes at the light strength,
    so dark carries more. */
 const HERO_COLORS = {
-  light: { coreShade: 'var(--secondary)', coreDeep: 'var(--primary)', fabricInk: 'var(--foreground)' },
+  light: { coreShade: 'var(--hero-secondary)', coreDeep: 'var(--primary)', fabricInk: 'var(--foreground)' },
   dark: {
-    coreShade: 'color-mix(in oklch, var(--card), var(--primary) 18%)',
-    coreDeep: 'color-mix(in oklch, var(--card), var(--primary) 40%)',
+    coreShade: 'color-mix(in oklch, var(--hero-card), var(--primary) 18%)',
+    coreDeep: 'color-mix(in oklch, var(--hero-card), var(--primary) 40%)',
     fabricInk: 'var(--foreground)'
   }
 }
@@ -197,8 +220,8 @@ export async function buildHarness(THREE_ = THREE, opts = {}) {
   group.name = 'vinaya-harness'
 
   const inkHex = token('--primary')
-  const metalHex = token('--secondary')
-  const cardHex = token('--card')
+  const metalHex = token('--hero-secondary')
+  const cardHex = token('--hero-card')
   const greenHex = token('--success') // merged — the only place colour enters
 
   /* Vinaya's language is flat: sand fills, hairline ink outlines, no specular and no soft
@@ -1258,8 +1281,8 @@ export async function buildHarness(THREE_ = THREE, opts = {}) {
      shader's uniforms including its light/dark switch. Geometry is untouched. */
   const TOKENS = {
     ink: '--primary',
-    sand: '--secondary',
-    card: '--card',
+    sand: '--hero-secondary',
+    card: '--hero-card',
     green: '--success',
     line: '--muted-foreground'
   }
