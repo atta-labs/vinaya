@@ -377,6 +377,21 @@ test('a refused log record count given as a number leaves the line unsent', asyn
   expect(report.failures).toHaveLength(1)
 })
 
+test('a refusal message is reported without control characters and bounded in length', async () => {
+  const options = fixture()
+  writeFileSync(join(options.dir, 'run~writer~000000000000.traces.jsonl'), '{"resourceSpans":[]}\n')
+  const errorMessage = `bad\u001b[31m${'x'.repeat(2000)}`
+  const report = await sendLocalCopy({
+    ...options,
+    fetch: async () =>
+      new Response(JSON.stringify({ partialSuccess: { rejectedSpans: 1, errorMessage } }), { status: 200 })
+  })
+  const reason = report.failures[0]?.reason ?? ''
+  expect(reason).not.toContain('\u001b')
+  expect(reason.length).toBeLessThanOrEqual(500)
+  expect(reason.startsWith('bad')).toBe(true)
+})
+
 for (const [label, body] of [
   ['an empty object', '{}'],
   ['a zero count', JSON.stringify({ partialSuccess: { rejectedSpans: '0', errorMessage: 'warning' } })],

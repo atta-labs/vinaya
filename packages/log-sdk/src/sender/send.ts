@@ -237,6 +237,27 @@ async function checkState(path: string): Promise<void> {
   }
 }
 
+const answerBodyLimit = 1024 * 1024
+
+/** The answer's body text; throws once it passes the limit, which the caller treats as an unreadable body. */
+async function readCapped(answer: Response): Promise<string> {
+  const reader = answer.body?.getReader()
+  if (!reader) return ''
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.length
+    if (size > answerBodyLimit) {
+      void reader.cancel().catch(() => {})
+      throw new Error('answer body too large')
+    }
+    chunks.push(value)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+
 type PostAnswer = { status: number; refused: number; message?: string }
 
 /** The refused count and message of an OTLP export answer's `partialSuccess`; zero when it holds none. */
@@ -249,7 +270,13 @@ function refusalIn(answer: unknown): { refused: number; message?: string } {
     if (typeof value === 'number' && Number.isFinite(value) && value > 0) refused += value
   }
   const message =
-    typeof partial.errorMessage === 'string' && partial.errorMessage !== '' ? partial.errorMessage : undefined
+    typeof partial.errorMessage === 'string'
+      ? // Control characters are dropped and the length bounded, so a report never carries terminal escapes.
+        partial.errorMessage
+          .replace(/\p{Cc}/gu, ' ')
+          .trim()
+          .slice(0, 500) || undefined
+      : undefined
   return refused > 0 ? { refused, ...(message === undefined ? {} : { message }) } : { refused: 0 }
 }
 
@@ -282,7 +309,7 @@ async function post(
         }
         // A body that cannot be read or parsed after a 2xx counts as stored.
         try {
-          return { status: answer.status, ...refusalIn(JSON.parse(await answer.text())) }
+          return { status: answer.status, ...refusalIn(JSON.parse(await readCapped(answer))) }
         } catch {
           return { status: answer.status, refused: 0 }
         }
