@@ -212,8 +212,9 @@ function LearnPanels({ step }: { step: number }) {
   const on = (from: number) => progress >= REPORTED + 0.04 + ((from - 0.4) / 0.24) * (FOUND - REPORTED)
   return (
     // on a narrow screen the panels are drawn smaller, laid out wider, so they fit under the section's words on one
-    // screen; smaller still on a short one
-    <div className='grid max-lg:[zoom:0.6] max-lg:[@media(max-height:720px)]:[zoom:0.5]'>
+    // screen; smaller still on a short one. Beside the words on a small laptop the column is too narrow for the
+    // report's four figures in a row and the proposals' rows, so the panels are drawn smaller there too
+    <div className='grid max-lg:[zoom:0.6] max-lg:[@media(max-height:720px)]:[zoom:0.5] lg:max-xl:[zoom:0.75]'>
       {/* the two panels take turns in one place and are one height, the taller one's: each panel's card fills its
           cell, and the report's row of figures takes the room left over, its figures centred in it */}
       <div
