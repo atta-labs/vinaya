@@ -157,6 +157,25 @@ describe('the record reading — O1, the same task facts as the line reading', (
     expect(only(next)).toMatchObject({ trackerUrl: null, tracker: null, group: null, milestone: null, sources: [] })
   })
 
+  it('names the machine from os.type, never the hashed host id, and reads none when os.type is absent', async () => {
+    const { runId, log } = startRun(2459)
+    log.run.ended({ outcome: 'ready' })
+    const events = await recordsOf(runId)
+    const withOs = (osType: string | undefined) =>
+      events.map((event) => {
+        const resource: Record<string, string> = { ...event.record.resource, [A.hostId]: 'a'.repeat(32) }
+        if (osType === undefined) delete resource[A.osType]
+        else resource[A.osType] = osType
+        return { ...event, record: { ...event.record, resource } }
+      })
+    const read = (osType: string | undefined) => only(reduceAllRecords(emptyPicture(), withOs(osType))).machine
+    expect(read('darwin')).toBe('mac')
+    expect(read('linux')).toBe('linux')
+    expect(read('win32')).toBe('windows')
+    expect(read('freebsd')).toBe('freebsd')
+    expect(read(undefined)).toBeNull()
+  })
+
   it('a run that finished ready reads as ready to merge with its pull request, model, machine, seats and story', async () => {
     const { runId, log } = startRun(2458, { title: 'A recorded task' })
     log.change.opened({ change: '31' })
@@ -181,7 +200,7 @@ describe('the record reading — O1, the same task facts as the line reading', (
       reason: null,
       attentionSince: expect.any(Number)
     })
-    expect(task.machine).toMatch(/^[0-9a-f]{32}$/)
+    expect(task.machine).toMatch(/^(mac|linux|windows)$/)
     expect(task.loopIds).toHaveLength(1)
     expect(task.rounds).toHaveLength(1)
     expect(task.rounds[0]).toMatchObject({ n: 1, outcome: 'green', checksGreen: true })
