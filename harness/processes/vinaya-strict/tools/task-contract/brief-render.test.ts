@@ -21,11 +21,13 @@ import { readTierFromPrBody } from './pr-tier'
 import {
   BEYOND_SURFACE_RECORDING_RULE,
   type BriefFacts,
+  DRAFT_ISSUE_SENTINEL,
   extractBoundaryFilePaths,
   extractSourceRevision,
   parseRationaleFields,
   renderBrief,
-  SINGLE_FIX_NO_EDGES_LINE
+  SINGLE_FIX_NO_EDGES_LINE,
+  UNPUBLISHED_ISSUE_PLACEHOLDER
 } from './brief-render'
 
 const FIXTURE_REVISION = 'a'.repeat(40)
@@ -1507,5 +1509,39 @@ describe('renderBrief — every carried Issue section reaches the brief (the sha
     for (const f of RATIONALE_FIELD_SPECS) {
       expect(brief.includes(marker(names[f.key]!))).toBe(f.readByBrief)
     }
+  })
+})
+
+describe('renderBrief — the Goal, Closes and pull request title lines', () => {
+  it('writes the task title bare on the Goal line and the tranche prefix exactly once on the pull request title', () => {
+    const result = renderBrief(baseFacts({ title: 'Fix(core): The reader is told' }), TEMPLATE)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.brief).toContain('\n**Goal:** Fix(core): The reader is told\n')
+    expect(result.brief).toContain('- PR title (exact): `[review-convergence-v1] 42 — Fix(core): The reader is told`')
+    expect(result.brief.split('[review-convergence-v1] 42 — ')).toHaveLength(2)
+    expect(result.brief).toContain('\nCloses #42\n')
+  })
+
+  it('names the Issue of a task not yet published by a placeholder, never by a number', () => {
+    const result = renderBrief(baseFacts({ issue: DRAFT_ISSUE_SENTINEL, documentation: { kind: 'none' } }), TEMPLATE)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.brief).toContain(`\nCloses #${UNPUBLISHED_ISSUE_PLACEHOLDER}\n`)
+    expect(result.brief).toContain(`task 42, Issue #${UNPUBLISHED_ISSUE_PLACEHOLDER}. Branch`)
+    expect(result.brief).toContain(`\`Closes #${UNPUBLISHED_ISSUE_PLACEHOLDER}\` at the top`)
+    expect(result.brief).not.toContain(String(DRAFT_ISSUE_SENTINEL))
+  })
+
+  it('names an unpublished single Issue and its branch by the placeholder', () => {
+    const result = renderBrief(
+      baseFacts({ trancheSlug: null, issue: DRAFT_ISSUE_SENTINEL, documentation: { kind: 'none' } }),
+      TEMPLATE
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.brief).toContain(`- **Backlog Issue:** #${UNPUBLISHED_ISSUE_PLACEHOLDER}, no tranche.`)
+    expect(result.brief).toContain(`\`task/issue-${UNPUBLISHED_ISSUE_PLACEHOLDER}\``)
+    expect(result.brief).not.toContain(String(DRAFT_ISSUE_SENTINEL))
   })
 })

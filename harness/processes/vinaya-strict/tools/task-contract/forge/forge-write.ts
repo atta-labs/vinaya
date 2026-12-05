@@ -2914,6 +2914,10 @@ export async function validateRenderedBriefForIssue(input: {
 
   const trancheSlug = findTrancheSlug(input.labels)
   let rendered: AssembleAndRenderBriefResult
+  // A render with no real Issue number writes its `Closes` line with the
+  // render's placeholder, which the brief frozen at start replaces with the
+  // Issue's number; that line is the render's own, so it is not graded here.
+  let unpublished = false
   // `premiseScope: 'none'` on EVERY branch below. These renders happen at plan
   // time, before the write lands, and premises at plan time belong to
   // `checkIssuePremises` on this same write: it reads the working tree and
@@ -2938,6 +2942,7 @@ export async function validateRenderedBriefForIssue(input: {
           skipped: `the tranche task title \`${input.title}\` is not \`[${trancheSlug}] <n> — …\`-shaped, so its task id could not be derived to render a draft brief`
         }
       }
+      unpublished = true
       rendered = await assembleAndRenderBriefForIssue(
         DRAFT_ISSUE_SENTINEL,
         { title: input.title, body: input.body, labels: input.labels },
@@ -2968,6 +2973,7 @@ export async function validateRenderedBriefForIssue(input: {
       })
     }
   } else {
+    unpublished = input.issueNumber === null
     rendered = await assembleAndRenderBriefForIssue(
       input.issueNumber ?? DRAFT_ISSUE_SENTINEL,
       {
@@ -3009,7 +3015,8 @@ export async function validateRenderedBriefForIssue(input: {
   }
 
   const briefErrors = checkBriefSections(rendered.brief, readTierFromPrBody, {
-    consumersOf: buildWorkspaceConsumersOf()
+    consumersOf: buildWorkspaceConsumersOf(),
+    requireClosesN: !unpublished
   }).errors
   return {
     errors: briefErrors.map((e) =>

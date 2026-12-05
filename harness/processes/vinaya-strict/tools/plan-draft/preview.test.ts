@@ -201,6 +201,19 @@ describe('the draft preview', () => {
     expect(preview.tasks[0]?.waiting).toEqual([])
   })
 
+  it('shows an unpublished task its bare title as the Goal, one tranche prefix on the pull request title, and a placeholder Issue number', async () => {
+    const preview = await previewDraft(draftOf(fx.revision, [{ body: taskBody(), title: 'Fix(x): Tell the reader' }]))
+    expect(preview.ok, JSON.stringify(preview.findings)).toBe(true)
+    const brief = preview.tasks[0]?.brief ?? ''
+    expect(brief).toContain('\n**Goal:** Fix(x): Tell the reader\n')
+    expect(brief).toContain('- PR title (exact): `[sample-plan] 1 — Fix(x): Tell the reader`')
+    expect(brief.split('[sample-plan] 1 — ')).toHaveLength(2)
+    expect(brief).toContain('\nCloses #TBD\n')
+    expect(brief).toContain('task 1, Issue #TBD. Branch `task/sample-plan/1`')
+    expect(brief).not.toContain(String(DRAFT_ISSUE_SENTINEL))
+    expect(brief).not.toMatch(/#\d/)
+  })
+
   it('previews a task whose dependency has not merged in full, with readiness beside it', async () => {
     const draft = draftOf(fx.revision, [{ body: taskBody() }, { body: taskBody({ depends: '1' }) }])
     const preview = await previewDraft(draft)
