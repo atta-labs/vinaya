@@ -822,6 +822,18 @@ export const EXERCISES: Record<string, (ctx: Ctx) => Outcome | Promise<Outcome>>
     return { status: ok ? 'pass' : 'fail', detail: `exit ${r.status}, recognized this run's install: ${installOk}` }
   },
 
+  stats: ({ bin, fixtureDir, homeDir }) => {
+    // `--local` reads no server; under the scratch `HOME` the store and the empty local copy land there, and the
+    // eleven answers print from an empty store.
+    const r = run(bin, ['stats', '--local'], fixtureDir, isolatedEnv(homeDir))
+    const printed = (r.stdout.match(/^Question \d+:/gm) ?? []).length
+    const ok = r.status === 0 && printed === 10 && /confidence/i.test(r.stdout)
+    return {
+      status: ok ? 'pass' : 'fail',
+      detail: `exit ${r.status}, numbered questions printed: ${printed}${ok ? '' : ` — ${(r.stderr.trim() || r.stdout.trim()).slice(0, 200)}`}`
+    }
+  },
+
   upgrade: ({ bin, fixtureDir }) => {
     const r = run(bin, ['upgrade', '--yes'], fixtureDir)
     const ok = r.status === 0 && /already current/i.test(r.stdout)
@@ -1207,6 +1219,7 @@ export const RUN_ORDER = [
   'vinaya-log-emit',
   'vinaya-sync',
   'doctor',
+  'stats',
   'upgrade',
   'doctrine',
   'vinaya-commit-msg',

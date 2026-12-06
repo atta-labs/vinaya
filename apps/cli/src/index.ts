@@ -124,6 +124,10 @@ try {
       await (await import('./commands/doctor.js')).doctorCommand(args)
       break
     }
+    case 'stats': {
+      await (await import('./commands/stats.js')).statsCommand(args)
+      break
+    }
     case 'doctrine': {
       await (await import('./commands/doctrine.js')).doctrineCommand(args)
       break

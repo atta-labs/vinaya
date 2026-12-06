@@ -224,6 +224,21 @@ export const COMMANDS: readonly Command[] = [
     status: 'shipped'
   },
   {
+    name: 'stats',
+    needs: [],
+    description:
+      "Collect this repository's run summaries from its Log and print the eleven Statistics answers, each figure or the word unknown with its reason",
+    flags: [
+      { flag: '--json', description: 'Print the answers as one JSON object keyed by question' },
+      { flag: '--local', description: "Collect the Log's local copy only; the Log server is not called" }
+    ],
+    details: [
+      "Collects from the local copy and, when `logs.otlp.url` is set, from the Log server (read with `logs.readHeaders`) into the statistics store under the repository's runtime folder, then answers from the store, which keeps every summary it has collected.",
+      'A server that cannot be reached or refuses the read credential does not stop the command: one line names the failure, and for a refused credential the variable to set, never its value; the answers come from what the store holds and the exit code is 0. A store that cannot be written exits 1, naming its folder.'
+    ],
+    status: 'shipped'
+  },
+  {
     name: 'doctrine',
     needs: [],
     description:

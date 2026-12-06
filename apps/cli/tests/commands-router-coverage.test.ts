@@ -64,6 +64,7 @@ describe('router -> COMMANDS coverage', () => {
         'eject',
         'doctor',
         'doctrine',
+        'stats',
         'upgrade',
         'new check',
         'new noop-check',

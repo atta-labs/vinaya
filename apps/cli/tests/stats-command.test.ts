@@ -1,0 +1,222 @@
+import { afterAll, describe, expect, test } from 'bun:test'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S, traceIdFor } from '@attalabs/vinaya-log-sdk'
+import { runStats, type StatsDeps, type StatsPlace } from '../src/commands/stats'
+
+const root = mkdtempSync(join(tmpdir(), 'stats-command-'))
+afterAll(() => rmSync(root, { recursive: true, force: true }))
+let counter = 0
+
+const TOKEN = 'secret-read-token-value'
+const NS = 1_000_000_000n
+const at = (seconds: number): string => (BigInt(seconds) * NS).toString()
+const str = (key: string, value: string) => ({ key, value: { stringValue: value } })
+const num = (key: string, value: number) => ({ key, value: { intValue: String(value) } })
+const stamp = (seq: number) => [
+  num(A.seq, seq),
+  str(A.writerId, 'w1'),
+  str(A.eventId, `w1:${seq}`),
+  str(A.provenance, 'governed')
+]
+
+function startedDocument(runId: string) {
+  return {
+    resourceLogs: [
+      {
+        resource: { attributes: [] },
+        scopeLogs: [
+          {
+            logRecords: [
+              {
+                eventName: E.runStarted,
+                traceId: traceIdFor(runId),
+                spanId: 'a'.repeat(16),
+                timeUnixNano: at(10),
+                attributes: [str(A.runId, runId), ...stamp(0)]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
+
+function runSpanDocument(runId: string) {
+  return {
+    resourceSpans: [
+      {
+        resource: { attributes: [] },
+        scopeSpans: [
+          {
+            spans: [
+              {
+                name: S.run,
+                traceId: traceIdFor(runId),
+                spanId: 'a'.repeat(16),
+                startTimeUnixNano: at(10),
+                endTimeUnixNano: at(20),
+                attributes: [str(A.runId, runId), str(A.runOutcome, 'merged'), ...stamp(1)]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
+
+function writeCopy(folder: string, runId: string, signal: 'logs' | 'traces', document: unknown): void {
+  appendFileSync(join(folder, `${runId}~w1~000000000000.${signal}.jsonl`), `${JSON.stringify(document)}\n`)
+}
+
+type Harness = {
+  deps: StatsDeps
+  place: StatsPlace
+  out: string[]
+  err: string[]
+  requests: { url: string; authorization: string | undefined }[]
+}
+
+/** A temporary folder pair, a fake records route holding `served` runs, and the command's dependencies. */
+function harness(
+  options: { served?: string[]; env?: NodeJS.ProcessEnv; readHeaders?: Record<string, string> | null } = {}
+) {
+  const base = join(root, `case-${counter++}`)
+  const folder = join(base, 'logs')
+  mkdirSync(folder, { recursive: true })
+  const records = (options.served ?? []).flatMap((runId) => [
+    { kind: 'started', traceId: traceIdFor(runId), record: startedDocument(runId) },
+    { kind: 'span', traceId: traceIdFor(runId), record: runSpanDocument(runId) }
+  ])
+  const requests: Harness['requests'] = []
+  const fetch: StatsDeps['fetch'] = async (input, init) => {
+    const headers = (init?.headers ?? {}) as Record<string, string>
+    requests.push({ url: input, authorization: headers.authorization })
+    if (options.env?.READ_TOKEN === 'unreachable') throw new Error('connect ECONNREFUSED')
+    if (headers.authorization !== `Bearer ${TOKEN}`) return new Response('{"error":"unauthorized"}', { status: 401 })
+    const url = new URL(input)
+    const after = Number(url.searchParams.get('after'))
+    const run = url.searchParams.get('run')
+    const matching = records
+      .map((stored, index) => ({ stored, seq: index + 1 }))
+      .filter(({ stored, seq }) => seq > after && (run === null || stored.traceId === traceIdFor(run)))
+    const next = matching.at(-1)?.seq ?? after
+    return new Response(
+      matching
+        .map(({ stored, seq }) => `${JSON.stringify({ seq, kind: stored.kind, record: stored.record })}\n`)
+        .join(''),
+      { headers: { 'vinaya-log-next-after': String(next), 'vinaya-log-last-seq': String(records.length) } }
+    )
+  }
+  const readHeaders =
+    options.readHeaders === null
+      ? undefined
+      : (options.readHeaders ?? { authorization: 'Bearer ' + '$' + '{READ_TOKEN}' })
+  const place: StatsPlace = {
+    folder,
+    storeDir: join(base, 'statistics'),
+    server: { recordsUrl: 'https://log.example/v1/repos/o/r/otlp/records', readHeaders }
+  }
+  const out: string[] = []
+  const err: string[] = []
+  const deps: StatsDeps = {
+    place: async () => place,
+    env: options.env ?? { READ_TOKEN: TOKEN },
+    fetch,
+    stdout: (text) => void out.push(text),
+    stderr: (text) => void err.push(text)
+  }
+  return { deps, place, out, err, requests } satisfies Harness
+}
+
+describe('vinaya stats', () => {
+  test('prints the eleven answers from the local copy and the server, each with its coverage', async () => {
+    const h = harness({ served: ['run-server'] })
+    writeCopy(h.place.folder, 'run-local', 'logs', startedDocument('run-local'))
+    writeCopy(h.place.folder, 'run-local', 'traces', runSpanDocument('run-local'))
+
+    expect(await runStats([], h.deps)).toBe(0)
+    const text = h.out.join('')
+    expect(text).toContain('Collected 2 runs (2 added')
+    expect((text.match(/^Question \d+:/gm) ?? []).length).toBe(10)
+    expect((text.match(/^ {2}coverage: /gm) ?? []).length).toBe(11)
+    expect(text).toMatch(/unknown \(/)
+    expect(h.requests.length).toBeGreaterThan(0)
+    expect(h.err.join('')).toBe('')
+    expect(text).not.toContain(TOKEN)
+  })
+
+  test('--json prints one object keyed by question', async () => {
+    const h = harness({ served: ['run-server'] })
+    expect(await runStats(['--json'], h.deps)).toBe(0)
+    const parsed = JSON.parse(h.out.join('')) as Record<string, { coverage: { runsRead: number } }>
+    expect(Object.keys(parsed)).toEqual(['q1', 'q2', 'q3', 'q4', 'q5', 'q6', 'q7', 'q8', 'q9', 'q10', 'confidence'])
+    expect(parsed.q1?.coverage.runsRead).toBe(1)
+  })
+
+  test('--local makes no request', async () => {
+    const h = harness({ served: ['run-server'] })
+    writeCopy(h.place.folder, 'run-local', 'logs', startedDocument('run-local'))
+    expect(await runStats(['--local'], h.deps)).toBe(0)
+    expect(h.requests).toEqual([])
+    expect(h.out.join('')).toContain('Collected 1 runs')
+  })
+
+  test('a refused credential names the variable, never its value, answers from the store and exits 0', async () => {
+    const h = harness({ served: ['run-server'], env: { READ_TOKEN: 'wrong-value-123' } })
+    writeCopy(h.place.folder, 'run-local', 'logs', startedDocument('run-local'))
+    writeCopy(h.place.folder, 'run-local', 'traces', runSpanDocument('run-local'))
+    expect(await runStats([], h.deps)).toBe(0)
+    const line = h.err.join('')
+    expect(line).toContain('READ_TOKEN')
+    expect(line.trim().split('\n').length).toBe(1)
+    expect(line).not.toContain('wrong-value-123')
+    expect(line).not.toContain(TOKEN)
+    expect(h.out.join('')).toContain('the store holds 1')
+  })
+
+  test('an unreachable server prints one line and still answers with exit 0', async () => {
+    const h = harness({ env: { READ_TOKEN: 'unreachable' } })
+    expect(await runStats([], h.deps)).toBe(0)
+    expect(h.err.join('').trim().split('\n').length).toBe(1)
+    expect(h.err.join('')).toContain('could not be reached')
+    expect((h.out.join('').match(/^Question \d+:/gm) ?? []).length).toBe(10)
+  })
+
+  test('no configured read headers skips the server with one line', async () => {
+    const h = harness({ readHeaders: null })
+    expect(await runStats([], h.deps)).toBe(0)
+    expect(h.requests).toEqual([])
+    expect(h.err.join('')).toContain('logs.readHeaders')
+  })
+
+  test('a store that cannot be written exits 1 naming its folder', async () => {
+    const h = harness()
+    writeCopy(h.place.folder, 'run-local', 'logs', startedDocument('run-local'))
+    // A file where the store's folder should be.
+    appendFileSync(h.place.storeDir, 'not a folder')
+    expect(await runStats(['--local'], h.deps)).toBe(1)
+    expect(h.err.join('')).toContain(h.place.storeDir)
+  })
+
+  test('folders that cannot be resolved exit 1 with one line', async () => {
+    const h = harness()
+    const deps: StatsDeps = {
+      ...h.deps,
+      place: async () => {
+        throw new Error('config is not JSON')
+      }
+    }
+    expect(await runStats([], deps)).toBe(1)
+    expect(h.err.join('')).toContain('config is not JSON')
+  })
+
+  test('an unknown argument exits 1 with the usage', async () => {
+    const h = harness()
+    expect(await runStats(['--bogus'], h.deps)).toBe(1)
+    expect(h.err.join('')).toContain('usage: vinaya stats [--json] [--local]')
+  })
+})

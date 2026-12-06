@@ -108,3 +108,9 @@ Each answers with what the summaries hold and reads every other figure unknown w
 | 9, "Is the instruction version the problem?" | Per process version as recorded: the flow versions seen, runs, escalated (stop rule `escalated`), and the round each green run went green in, counted. Unmet objectives read unknown: verdicts record no objectives. A run with no process version is an unknown and sits under none. |
 
 A green run's green round is its recorded round count. Model values are reported as recorded and never merged.
+
+## The command
+
+`vinaya stats` (`apps/cli/src/commands/stats.ts`) collects and prints. It resolves this repository's local-copy folder by the Log SDK's rule (the `logs.folder` setting when it lies outside the working tree, else `<runtime folder>/logs`, under the repository's segment), with no forge call; the store is `<runtime folder>/statistics`. When the configuration names `logs.otlp.url`, the records route is that address followed by `/records`, read with `logs.readHeaders` filled from the environment by `resolveLogsHeaderValues`; no value is ever printed. It then calls `collectSummaries`, runs every entry of `STATISTICS_QUESTIONS` over all summaries the store holds, and prints each answer as plain text: each figure, or the word unknown with its reason, then the answer's coverage.
+
+`--json` prints the same answers as one JSON object keyed by question (`q1` to `q10` and `confidence`). `--local` collects the local copy only and makes no request. A server that cannot be reached or refuses the read credential prints one line on standard error naming the failure (for a refusal, the variable to set), and the command answers from the store and exits 0; a store that cannot be written exits 1 naming its folder.

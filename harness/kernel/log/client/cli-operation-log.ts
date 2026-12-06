@@ -48,6 +48,7 @@ const COMMAND_NAMES: ReadonlySet<string> = new Set([
   'milestone',
   'review',
   'doctor',
+  'stats',
   'tokens',
   'doctrine',
   'upgrade',
