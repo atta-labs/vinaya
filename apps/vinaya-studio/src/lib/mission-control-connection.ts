@@ -4,11 +4,12 @@ import {
   RECONNECT_DELAYS_MS,
   RECONNECT_MAX_ATTEMPTS,
   SILENCE_LIMIT_MS,
-  type CoverageView,
   type RepositoryView,
-  type StatusView,
   type TaskView
 } from './mission-control-protocol.ts'
+import type { ConnectionPhase, MissionControlState, RepositoryState } from '@vinaya/mission-control'
+
+export type { ConnectionPhase, MissionControlState, RepositoryState }
 
 /**
  * The browser's subscription to Mission Control, independent of React. It owns one WebSocket at a time and holds the
@@ -26,27 +27,6 @@ import {
  *    keep-alive proves the socket only; it never counts as a task sign of life.
  *  - `dispose()` clears the socket's listeners and every timer.
  */
-
-export type ConnectionPhase = 'connecting' | 'open' | 'reconnecting' | 'failed' | 'disposed'
-
-export type RepositoryState = {
-  id: string
-  remote: string | null
-  status: StatusView
-  coverage: CoverageView
-  tasks: Record<number, TaskView>
-}
-
-export type MissionControlState = {
-  phase: ConnectionPhase
-  /** Generation of the snapshot the repositories below came from; 0 before the first. */
-  generation: number
-  repositories: Record<string, RepositoryState>
-  /** When the last snapshot or task or status frame was applied; kept across a drop. `null` before the first. */
-  lastUpdateAt: number | null
-  /** Failed connection attempts since the last snapshot. */
-  attempts: number
-}
 
 /** The part of a browser WebSocket the subscription uses. */
 export type ConnectionSocket = {

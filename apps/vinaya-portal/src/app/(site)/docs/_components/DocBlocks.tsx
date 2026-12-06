@@ -74,8 +74,6 @@ export function DocCode({ code, title, children }: { code: string; title?: strin
         size='icon-sm'
         onClick={copy}
         aria-label={copied ? 'Copied' : 'Copy code'}
-        hoverScale={1}
-        tapScale={1}
         className='absolute right-2 bottom-2 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100'
       >
         {copied ? <Check aria-hidden /> : <Copy aria-hidden />}

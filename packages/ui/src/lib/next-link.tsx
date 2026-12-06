@@ -12,6 +12,7 @@ export type NextLinkVariant =
   | 'destructive'
   | 'unstyled'
   | 'button'
+  | 'tab'
 
 export type NextLinkProps = ComponentProps<typeof NextLinkPrimitive> & {
   variant?: NextLinkVariant
@@ -33,16 +34,24 @@ const variants: Record<NextLinkVariant, string> = {
   card: 'block transition-opacity hover:opacity-80',
   destructive: 'text-destructive/70 underline transition-opacity hover:opacity-70',
   unstyled: '',
+  // One of a row of screens: a bordered box only around the screen you are on.
+  tab: 'inline-flex shrink-0 items-center whitespace-nowrap rounded-md border border-transparent px-3 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground',
   button:
     'relative inline-flex items-center justify-center rounded-md text-sm font-medium cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90 h-10 px-4 py-2 transition-transform duration-75 active:scale-[0.97]'
 }
 
 const activeNav = 'text-primary font-medium'
+const activeTab = 'border-input bg-secondary text-foreground'
 
 export function NextLink({ variant = 'prose', active, className, ...props }: NextLinkProps) {
   return (
     <NextLinkPrimitive
-      className={cn(variants[variant], variant === 'nav' && active && activeNav, className)}
+      className={cn(
+        variants[variant],
+        variant === 'nav' && active && activeNav,
+        variant === 'tab' && active && activeTab,
+        className
+      )}
       {...props}
     />
   )

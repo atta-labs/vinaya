@@ -2,7 +2,13 @@ import type { NextConfig } from 'next'
 
 const config: NextConfig = {
   // The portal's docs read the installed doctrine at build time; these workspace packages ship raw .ts
-  transpilePackages: ['@attalabs/process-vinaya', '@attalabs/harness', '@vinaya/cms', '@vinaya/ui'],
+  transpilePackages: [
+    '@attalabs/process-vinaya',
+    '@attalabs/harness',
+    '@vinaya/cms',
+    '@vinaya/mission-control',
+    '@vinaya/ui'
+  ],
   // The docs read their Markdown from disk with a computed path, which tracing cannot see.
   outputFileTracingIncludes: { '/docs/**': ['./src/content/docs-tree/**'] },
   // Next.js offers an upgrade menu during `next build` by default. Builds run

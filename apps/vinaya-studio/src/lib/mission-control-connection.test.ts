@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { SPAN_NAMES } from '@attalabs/vinaya-log-sdk/catalogue'
 import { NARRATION_KINDS } from '@harness/kernel/log/client/narration'
 import {
   type ConnectionSocket,
@@ -9,6 +10,7 @@ import {
   FINDING_SEVERITIES_MAX,
   RECONNECT_DELAYS_MS,
   NARRATION_KIND_NAMES,
+  STEP_RECORD_NAME,
   parseServerMessage,
   parseTerminalPage,
   PR_URL_MAX,
@@ -465,5 +467,9 @@ describe('the board fields of a task frame are validated, whole, with their boun
 
   test('the narration kinds the wire accepts are exactly the Log wording’s', () => {
     expect([...NARRATION_KIND_NAMES]).toEqual([...NARRATION_KINDS])
+  })
+
+  test("the terminal's step record name is the Log's", () => {
+    expect(STEP_RECORD_NAME).toBe(SPAN_NAMES.step)
   })
 })

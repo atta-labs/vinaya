@@ -12,8 +12,20 @@ type CardProps = HTMLAttributes<HTMLDivElement>
  * - `link`: flat, its border darkening on hover — a card that is a link
  * - `square`: square corners — a mock of another product's surface
  * - `hover`: raised as `default`, its fill easing towards the muted surface on hover — a card inside a link
+ * - `placeholder`: flat with a dashed border — a slot for something that has not happened yet
+ * - `warning`, `destructive`: flat on a soft status fill — a callout that needs attention, or reports a failure
  */
-type CardVariant = 'default' | 'flat' | 'inset' | 'terminal' | 'link' | 'square' | 'hover'
+type CardVariant =
+  | 'default'
+  | 'flat'
+  | 'inset'
+  | 'terminal'
+  | 'link'
+  | 'square'
+  | 'hover'
+  | 'placeholder'
+  | 'warning'
+  | 'destructive'
 
 const cardVariants: Record<CardVariant, string> = {
   default: '',
@@ -23,7 +35,10 @@ const cardVariants: Record<CardVariant, string> = {
   link: 'shadow-none transition-colors hover:border-foreground/40',
   square: 'rounded-none',
   hover:
-    'transition-colors duration-300 hover:bg-[color-mix(in_oklch,var(--card),var(--muted))] motion-reduce:transition-none'
+    'transition-colors duration-300 hover:bg-[color-mix(in_oklch,var(--card),var(--muted))] motion-reduce:transition-none',
+  placeholder: 'border-dashed shadow-none',
+  warning: 'border-warning/50 bg-warning/8 shadow-none',
+  destructive: 'border-destructive/50 bg-destructive/8 shadow-none'
 }
 
 function Card({ variant = 'default', className, ...props }: CardProps & { variant?: CardVariant }) {

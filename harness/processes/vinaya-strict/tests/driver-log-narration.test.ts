@@ -200,7 +200,7 @@ async function standaloneRound(): Promise<string[]> {
  * policy it generates, its start, and the session it records. The Engine's executor launches the agent instead.
  */
 const STANDALONE_LAUNCH_LINE =
-  /^> (?:Developer|Code review|Security) {3}(?:permission policy v\d+ written to |started$|resumable — session recorded )/
+  /^> (?:Developer|Code review|Security review) {3}(?:permission policy v\d+ written to |started$|resumable — session recorded )/
 
 /**
  * The standalone driver's own progress lines, written with `appendDriverLine` rather than narrated from a Log event:
@@ -359,7 +359,7 @@ describe('the Engine runner narrates a run into the driver log as the standalone
     ])
     // The comparison covers each turn and each narrated event.
     expect(expected).toContain('[call=toolu_replay]  > Developer   Running ')
-    expect(expected).toContain('[call=toolu_replay]  > Security   Reading ')
+    expect(expected).toContain('[call=toolu_replay]  > Security review   Reading ')
     expect(expected).toContain('+ Loop   Round 1 verdicts: The code reviewer approved; the security reviewer approved.')
     // The launch lines the standalone's filter removed are exactly the three each of its three turns wrote.
     expect(standalone.filter((line) => STANDALONE_LAUNCH_LINE.test(line))).toHaveLength(9)

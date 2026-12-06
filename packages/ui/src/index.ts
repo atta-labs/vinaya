@@ -1,11 +1,13 @@
 // @vinaya/ui — the component library every Vinaya web app builds from, imported by package name alone:
 // `import { Button, Heading, NextLink, cn } from '@vinaya/ui'`. It holds every shared component, atomic or
 // composite, with the typography and layout pieces, the link, the class helper, the colour-scheme and theme
-// helpers and the drawing helpers. Two things have their own path: the server-only web shell,
-// `@vinaya/ui/server` (it reads request headers, so a client bundle never pulls it in), and the global
-// stylesheet, `@vinaya/ui/styles/globals.css`.
+// helpers and the drawing helpers. Three things have their own path: the server-only web shell,
+// `@vinaya/ui/server` (it reads request headers, so a client bundle never pulls it in), the global
+// stylesheet, `@vinaya/ui/styles/globals.css`, and Mission Control's React-free data (its wire format, its
+// picture and its mock engine), `@vinaya/mission-control`, which a server imports.
 
 export * from './components'
+export * from './footer'
 export * from './lib/color-scheme'
 export { ColorSchemeToggle } from './lib/color-scheme-toggle'
 export { CookieNameProvider, useCookieName } from './lib/cookie-name-context'
@@ -16,6 +18,7 @@ export { isPreviewMode, PreviewThemeListener } from './lib/preview-theme-listene
 export * from './lib/preview-theme-utils'
 export { resolveRender, Slot, singleChild } from './lib/slot'
 export * from './lib/theme-color'
+export * from './mission-control'
 export { ThemeProvider, useTheme } from './lib/theme-context'
 export { cn } from './lib/utils'
 export * from './types'

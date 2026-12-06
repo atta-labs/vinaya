@@ -30,8 +30,6 @@ function Filter<T extends string>({
           key={o}
           size='sm'
           variant={value === o ? 'secondary' : 'subtle'}
-          hoverScale={1}
-          tapScale={1}
           aria-pressed={value === o}
           onClick={() => onChange(value === o ? null : o)}
         >

@@ -518,10 +518,10 @@ export function tick(picture: Picture, now: number): { picture: Picture; changed
     }
     tasks.push(next)
   }
-  const gone = new Set(removed)
-  const loops = Object.fromEntries(Object.entries(picture.loops).filter(([, task]) => !gone.has(task)))
+  // A task that left keeps its loops: a later record of the same run is known as the run of a task that left and is
+  // not read into a fresh task (`reduceRecord`). One entry per run, the size of the loops the picture already read.
   return {
-    picture: { ...picture, now, tasks: ordered(tasks), loops },
+    picture: { ...picture, now, tasks: ordered(tasks) },
     changed: changed.sort((a, b) => a - b),
     removed: removed.sort((a, b) => a - b)
   }
@@ -1182,7 +1182,14 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
   const id = taskOfRecord(read, record)
   if (id === null) return read
 
-  let task = read.tasks.find((t) => t.task === id) ?? newTask(id, event.receivedAt)
+  const known = read.tasks.find((t) => t.task === id)
+  // A run whose task already left the picture stays gone: its later records (the exit written just after the merge, a
+  // span delivered late, its own start read after its end) never bring the task back without its end. A new run of
+  // the task, on its own trace, starts it again.
+  if (known === undefined && record.traceId !== '' && read.loops[record.traceId] === id) {
+    return read
+  }
+  let task = known ?? newTask(id, event.receivedAt)
   if (record.name === E.runStarted && task.loopIds.length > 0 && !task.loopIds.includes(record.traceId)) {
     task = freshRun(task)
   }

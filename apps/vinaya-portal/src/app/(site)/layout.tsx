@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react'
-import { getLogoMarkup } from '@/lib/brand-logo'
+import { getLogoMarkup } from '@vinaya/cms/logo'
 import { getPortalCms } from '@/lib/portal-cms'
-import { Footer } from '@/ui/footer'
-import { NextLink, Logo } from '@vinaya/ui'
+import { Logo, NextLink, VinayaFooter } from '@vinaya/ui'
 import { TopBar } from '@/ui/topbar'
 import { DocsChromeProvider } from './_components/DocsChrome'
 import { FooterGate } from './_components/FooterGate'
@@ -52,28 +51,7 @@ export default async function SiteLayout({ children }: { children: ReactNode }) 
 
   const renderFooter = (map?: ReactNode) => (
     <div className='[&>footer]:border-t-0'>
-      <Footer
-        product='vinaya'
-        map={map}
-        logo={
-          <NextLink href='/' variant='unstyled' className='flex items-center gap-2'>
-            <Logo
-              dark={logoUrl ?? undefined}
-              markup={logoMarkup}
-              alt='Vinaya'
-              size='h-10'
-              text={['Development', 'Intelligence']}
-            />
-          </NextLink>
-        }
-        links={[
-          // the top bar's own menus, in its order, then npm
-          { label: 'Vinaya harness', href: '/harness' },
-          { label: 'Vinaya Brain', href: STUDIO_HREF },
-          { label: 'Docs', href: '/docs/start' },
-          { label: 'npm', href: 'https://www.npmjs.com/package/@attalabs/vinaya', external: true }
-        ]}
-      />
+      <VinayaFooter logoUrl={logoUrl} logoMarkup={logoMarkup} brainHref={STUDIO_HREF} map={map} />
     </div>
   )
 

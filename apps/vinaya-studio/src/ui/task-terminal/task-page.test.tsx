@@ -1,3 +1,5 @@
+import { VINAYA_LOG_ROLES } from '@harness/workflow/integration/log/log-roles'
+import { SEAT_TITLES } from '@vinaya/mission-control'
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import { JSDOM } from 'jsdom'
 import { SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime'
@@ -95,7 +97,7 @@ function line(n: number, seat: string, round: number, at: number): TerminalLineV
 const lines = [
   line(1, 'Developer', 1, START - 2 * MIN),
   line(2, 'Developer', 2, START - MIN),
-  line(3, 'Security', 2, START - 1),
+  line(3, 'Security review', 2, START - 1),
   line(4, 'Developer', 1, START),
   line(5, 'Code review', 1, START + MIN),
   line(6, 'Developer', 2, START + 4 * MIN),
@@ -213,15 +215,18 @@ test('shows turns, the recorded verdict and separate finding counts, and the tas
   const rounds = root.querySelector('[aria-label="Rounds"]')
   expect(rounds?.querySelector('[aria-label="Code review: changes requested"]')).not.toBeNull()
   expect(rounds?.textContent).toContain('started 10:00:00 UTC · 4m 0s')
-  expect(rounds?.textContent).toContain('10:05:00 UTC → 10:08:00 UTC · 3m 0s · confidence 91%')
-  expect(rounds?.textContent).toContain('Changes requestedBlocking: 1Findings: 1 high · 1 low')
+  expect(rounds?.textContent).toContain('10:05:00 → 10:08:00 · 3m 0sconfidence 91%')
+  expect(rounds?.textContent).toContain('Code reviewChanges requested')
+  expect(rounds?.querySelector('[data-seat-row="code-reviewer"] [data-verdict-counts]')?.textContent).toBe(
+    'Blocking: 1 · Findings: 1 high · 1 low'
+  )
   expect(rounds?.textContent).toContain('Not reviewed')
   expect(rounds?.textContent).not.toContain('Blocking: 0')
-  expect(rounds?.textContent).toContain('Round 3not started · only if sent back')
+  expect(rounds?.textContent).toContain('Round 3Not started yet')
   const details = root.querySelector('[role="complementary"]')
-  expect(details?.textContent).toContain('Developer4m 0sCode review3m 0sSecurityunknownWaiting on you5m 0s')
+  expect(details?.textContent).toContain('Developer4m 0sCode review3m 0sSecurity reviewunknownWaiting on you5m 0s')
   expect(details?.textContent).toContain(
-    'TokensRound 1Developer1,200Code reviewunknownRound 2Developer150Securityunknown'
+    'TokensRound 1Developer1,200Code reviewunknownRound 2Developer150Security reviewunknown'
   )
   expect(details?.textContent).toContain('Total1,450 + unknown')
   expect(details?.textContent).toContain('Stated confidenceRound 1not asked in round oneRound 291%')
@@ -300,22 +305,30 @@ test('choosing a seat jumps to its first visible line and skips older runs, earl
   expect(jumped).toEqual(['7', '4'])
   await choose('Show Code review in round 1 in the terminal (changes requested)')
   expect(jumped).toEqual(['7', '4', '5'])
-  await choose('Show Security in round 2 in the terminal (no word back)')
+  await choose('Show Security review in round 2 in the terminal (no word back)')
   expect(jumped).toEqual(['7', '4', '5'])
-  const developer = [...root.querySelectorAll<HTMLButtonElement>('[aria-label="Seats"] button')].find(
-    (button) => button.textContent === 'Developer'
-  )
-  if (!developer) throw new Error('Missing Developer terminal filter')
-  await act(async () => developer.click())
+  // The seats menu toggles the Developer filter: open it, tick Developer, close it.
+  const toggleDeveloper = async () => {
+    const trigger = root.querySelector<HTMLElement>('[data-terminal-filter="seats"]')
+    if (!trigger) throw new Error('Missing seats terminal filter')
+    await act(async () => trigger.click())
+    const developer = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      (item) => item.textContent?.trim() === 'Developer'
+    )
+    if (!developer) throw new Error('Missing Developer terminal filter')
+    await act(async () => developer.click())
+    if (trigger.getAttribute('aria-expanded') === 'true') await act(async () => trigger.click())
+  }
+  await toggleDeveloper()
   await choose('Show Code review in round 1 in the terminal (changes requested)')
   expect(jumped).toEqual(['7', '4', '5'])
   await choose('Show Developer in round 2 in the terminal (done)')
   expect(jumped).toEqual(['7', '4', '5', '7'])
-  await act(async () => developer.click())
+  await toggleDeveloper()
   const failures = [...root.querySelectorAll<HTMLButtonElement>('button')].find(
-    (button) => button.textContent === 'Failures only (1)'
+    (button) => button.textContent === 'Failures (1)'
   )
-  if (!failures) throw new Error('Missing Failures only terminal filter')
+  if (!failures) throw new Error('Missing Failures terminal filter')
   await act(async () => failures.click())
   expect(
     [...root.querySelectorAll('[data-terminal-line]')].map((line) => line.getAttribute('data-terminal-line'))
@@ -342,4 +355,8 @@ test('choosing a reviewer jumps to its first visible line when the start times a
   if (!reviewer) throw new Error('Missing Code review control')
   await act(async () => reviewer.click())
   expect(jumped).toEqual(['5'])
+})
+
+test("seat titles name every one of Vinaya's Log roles exactly as the roles do", () => {
+  expect(SEAT_TITLES).toEqual(Object.fromEntries(VINAYA_LOG_ROLES.map((role) => [role.name, role.title])))
 })

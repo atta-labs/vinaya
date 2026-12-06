@@ -1,5 +1,5 @@
 import 'server-only'
-import type { CMSBranding } from '@vinaya/cms'
+import type { CMSBranding } from '../types'
 import { sanitizeSvg } from './sanitize-svg'
 
 // The logo is the CMS branding's solid SVG, inlined into the page rather than shown

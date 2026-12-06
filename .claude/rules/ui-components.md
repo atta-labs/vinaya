@@ -34,7 +34,9 @@ import { Button, Heading, NextLink, Text, cn } from '@vinaya/ui'
 | `@vinaya/ui/server` | `NextWebShell`, the root layout's web shell. It reads request headers, so it is server-only and kept out of the package root a client bundle imports. |
 | `@vinaya/ui/styles/globals.css` | The global stylesheet, imported once by each app's own stylesheet. |
 
-A component only one app needs is not shared: it lives in that app's own `src/ui` folder and is imported as `@/ui/<name>` — the portal's top bar and footer (`apps/vinaya-portal/src/ui/topbar`, `footer`, with its site stylesheet `src/ui/styles/site.css`), Studio's header (`apps/vinaya-studio/src/ui/header`). App UI builds from the library; it is not part of it. When a second app needs it, it moves into `@vinaya/ui`.
+A component only one app needs is not shared: it lives in that app's own `src/ui` folder and is imported as `@/ui/<name>` — the portal's top bar (`apps/vinaya-portal/src/ui/topbar`, with its site stylesheet `src/ui/styles/site.css`), Studio's header (`apps/vinaya-studio/src/ui/header`). App UI builds from the library; it is not part of it. When a second app needs it, it moves into `@vinaya/ui`, as the Vinaya footer did: the portal and Studio both render `VinayaFooter` from `@vinaya/ui` (`packages/ui/src/footer`), the CMS logo lockup and the site's links, with the CMS logo read through `getLogoMarkup` from `@vinaya/cms/logo`.
+
+Mission Control's components — the board and its feed, the task drawer, the terminal and the task page — are feature components in `packages/ui/src/mission-control/`, built from the library's atoms and imported from the package root. Their data, with no React in it — the wire format, the picture the board draws, the seats' titles and the mock engine — is its own package, `@vinaya/mission-control` under `packages/mission-control`, which `@vinaya/ui`, a server and a page all import.
 
 ## Rule 1 — every component is built in the library, on an Ariakit primitive
 
@@ -49,6 +51,7 @@ The library today pairs each shadcn component with its Ariakit primitive:
 | `DropdownMenu` | `MenuProvider`, `MenuButton`, `Menu`, `MenuGroup`, `MenuGroupLabel`, `MenuItem`, `MenuItemCheckbox`, `MenuItemRadio`, `MenuItemCheck`, `MenuSeparator` |
 | `Input` | `Role` (rendered as an `input`) |
 | `Popover` | `Popover`, `PopoverProvider`, `PopoverDisclosure`, `PopoverAnchor` |
+| `Select` | `SelectProvider`, `Select`, `SelectPopover`, `SelectItem`, `SelectItemCheck`, `SelectGroup`, `SelectGroupLabel`, `SelectSeparator` |
 | `Tabs` | `TabProvider`, `TabList`, `Tab`, `TabPanel` |
 | `RadioGroup` | `RadioProvider`, `RadioGroup`, `Radio` |
 | `Collapsible` | `DisclosureProvider`, `Disclosure`, `DisclosureContent` |

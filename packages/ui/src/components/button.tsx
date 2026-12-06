@@ -33,7 +33,10 @@ const buttonVariants = cva(
         inverse: 'bg-primary-foreground text-foreground shadow-xs hover:bg-primary-foreground/90',
         // on a primary-coloured band: outlined in the band's ink
         'inverse-outline':
-          'border border-primary-foreground/35 bg-transparent text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground'
+          'border border-primary-foreground/35 bg-transparent text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground',
+        // a word inside running text that acts: the text's own size, family and ink, underlined on hover
+        inline:
+          'h-auto rounded-sm p-0 font-[inherit] font-normal text-[length:inherit] text-inherit underline-offset-4 hover:text-foreground hover:underline'
       },
       size: {
         default: 'h-9 px-4 py-2 has-[>svg]:px-3',
@@ -60,9 +63,9 @@ const buttonVariants = cva(
 type ButtonProps = Omit<HTMLMotionProps<'button'>, 'ref'> &
   VariantProps<typeof buttonVariants> & {
     asChild?: boolean
-    /** Scale on hover; 1 turns the motion off. */
+    /** Scale on hover; 1, the default, keeps the button its own size. */
     hoverScale?: number
-    /** Scale while pressed; 1 turns the motion off. */
+    /** Scale while pressed; 1, the default, keeps the button its own size. */
     tapScale?: number
     ref?: React.Ref<HTMLButtonElement>
   }
@@ -72,8 +75,8 @@ function Button({
   variant = 'default',
   size = 'default',
   asChild = false,
-  hoverScale = 1.05,
-  tapScale = 0.95,
+  hoverScale = 1,
+  tapScale = 1,
   children,
   ...props
 }: ButtonProps) {

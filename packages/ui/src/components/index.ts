@@ -29,6 +29,7 @@ export {
 } from './agent-icons'
 export { DOT, Glyph, GlyphStrokes, ICON_SIZE, type IconSize, LINE, MARK } from './glyph'
 export { iconMotion, type IconProps, SIGNATURE, swapMotion, useIconStill } from './icon-motion'
+export { BrainMark, CENTRED, hexPath, VinayaBrainIcon } from './vinaya-brain-icon'
 export { Badge, type BadgeProps, type BadgeSize, type BadgeTone, type BadgeVariant } from './badge'
 export {
   Breadcrumb,
@@ -88,6 +89,22 @@ export {
 } from './dropdown-menu'
 export { Input, type InputProps } from './input'
 export { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './popover'
+export {
+  Select,
+  SelectContent,
+  type SelectContentProps,
+  SelectGroup,
+  SelectItem,
+  type SelectItemProps,
+  SelectLabel,
+  type SelectProps,
+  SelectSeparator,
+  SelectTrigger,
+  type SelectTriggerProps,
+  SelectValue,
+  type SelectValueProps,
+  selectTriggerVariants
+} from './select'
 export { RadioGroup, type RadioGroupProps, RadioItem, type RadioItemProps } from './radio-group'
 export { Separator, type SeparatorProps } from './separator'
 export {
@@ -138,3 +155,4 @@ export {
   useAnyNavigationMenuOpen
 } from './navigation-menu'
 export { Text } from './typography/text'
+export { toneClasses } from './typography/type-classes'

@@ -482,7 +482,33 @@ describe('the record reading — O2, eight states', () => {
     const left = tick(justBefore.picture, end + CHANGE_LEAVES_AFTER_MS)
     expect(left.picture.tasks).toEqual([])
     expect(left.removed).toEqual([14])
-    expect(Object.values(left.picture.loops)).not.toContain(14)
+    // A later record of the same run, such as the exit written just after the merge, never brings the task back.
+    openLog(runId, 14).run.exited({ kind: 'finished', code: 0 })
+    const after = await recordsOf(runId, end + CHANGE_LEAVES_AFTER_MS + 1000)
+    const last = after.at(-1)
+    if (!last) throw new Error('the exit was not recorded')
+    const read = reduceRecord(left.picture, { ...last, position: 1_000_000 })
+    expect(read.tasks).toEqual([])
+  })
+
+  it('reads a merged run opened more than an hour later as gone, never as ready (the exit after the merge)', async () => {
+    const { runId, log } = startRun(15)
+    log.change.opened({ change: '81' })
+    log.run.stopRuleMet({ rule: 'approved' })
+    const end = Date.parse('2026-11-01T11:00:00.000Z')
+    openLog(runId, 15).change.merged({ when: end })
+    openLog(runId, 15).run.exited({ kind: 'finished', code: 0 })
+    // The board opens a day later: its clock is already past the hour when it reads the merge.
+    const opened = tick(emptyPicture(), end + 24 * 60 * MIN).picture
+    const picture = reduceAllRecords(opened, await recordsOf(runId, end - 5000))
+    expect(picture.tasks).toEqual([])
+    // A new run of the same task comes back.
+    const again = startRun(15)
+    const next = reduceAllRecords(
+      picture,
+      (await recordsOf(again.runId, end + 24 * 60 * MIN)).map((e, i) => ({ ...e, position: 1_000_000 + i }))
+    )
+    expect(next.tasks.map((t) => t.task)).toEqual([15])
   })
 
   it('the eight states sort in board order, then by task number', async () => {

@@ -290,8 +290,6 @@ export function Crumbs({
               key={i.key}
               variant='code'
               size='xs'
-              hoverScale={1}
-              tapScale={1}
               aria-current={i.key === active ? 'step' : undefined}
               onClick={() => onPick(i.key)}
               className={cn(i.key === active && [toneBorder[tone], toneText[tone]])}
@@ -345,7 +343,7 @@ export function FlowMenu({ flow, onChange }: { flow: FlowKey; onChange: (f: Flow
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant='outline' size='sm' hoverScale={1} tapScale={1} aria-label={`Complexity: ${flows[flow].label}`}>
+        <Button variant='outline' size='sm' aria-label={`Complexity: ${flows[flow].label}`}>
           Complexity
           <ChevronDown />
         </Button>

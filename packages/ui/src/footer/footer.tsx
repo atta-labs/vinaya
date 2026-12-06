@@ -1,4 +1,5 @@
-import { NextLink, Text } from '@vinaya/ui'
+import { Text } from '../components'
+import { NextLink } from '../lib/next-link'
 import type * as React from 'react'
 import { AttaMark } from './marks/atta-mark'
 import { AttalabsMark } from './marks/attalabs-mark'

@@ -22,7 +22,7 @@ Every task is in exactly one of eight states. The board sorts them in this order
 7. **Merged** — the loop's own record says the pull request was merged. Studio never asks the forge: a task is merged only when the loop wrote that record.
 8. **Closed** — the loop's own record says the pull request was closed without merging.
 
-A merged or closed task stays on the board for one hour after that record, then leaves it.
+A merged or closed task stays on the board for one hour after that record, then leaves it. A later record of the same run, such as the driver's exit written just after the merge, never brings it back; a new run of the task does. A board opened more than an hour after a merge never shows that task.
 
 ## Where the picture comes from
 
@@ -42,9 +42,8 @@ When the clock sees amber, the feed adds “Quiet for 5 min · last sign <time>�
 
 ## The top of the board
 
-- **Header.** The board's own line carries the repository and the pause-motion switch, with no heading and no branch. The live dot and the time of the last update sit in the page header, beside the repository filter ([`studio.md`](studio.md), "Screens"). The dot is lit only when the Log itself is live; an open connection alone never lights it. When the connection drops the header reads "reconnecting · last update" with that time, the rows stay, and ages keep counting.
-- **Counts bar.** Six counts, in this order: need you, running, stopped itself, presumed dead, needs a look, ready to merge. Merged and closed tasks have no count. Only "need you" has a bright background; at zero it reads 0 in grey.
-- **Waiting on you.** A strip of chips that appears only when a task needs a person: a ruling owed, presumed dead, or stopped itself. There is one chip per such task, oldest wait first, with unknown waits after known ones (then repository launch order, then task number). A chip carries the task's `owner/repo` and label, the recorded reason as a plain sentence (for example "stopped: round limit"; a code with no fixed sentence reads as recorded, and a missing one reads "reason not recorded") and how long it has waited, read from the time the wait began, never from the last sign; an unknown start reads "unknown". A task that needs a look has a count and no chip. Choosing a chip focuses that task's row; it runs nothing.
+- **Header.** The board has no heading and no branch of its own. The page header carries, in one line, the name, the repository filter, the screens, the pause-motion switch, the live dot and the colour-scheme switch ([`studio.md`](studio.md), "Screens"). The dot is lit only when the Log itself is live; an open connection alone never lights it. Its words are its hover title and what assistive technology reads, never shown text: "live · <time>", and when the connection drops "reconnecting · <time>", the rows stay, and ages keep counting.
+- **Counts bar.** Six counts, in this order: needs you, running, stopped itself, presumed dead, needs a look, ready to merge. Merged and closed tasks have no count. Only "needs you" has a bright, warning-coloured background; at zero it reads 0 with no fill. Each count is a switch: pressing it shows only the rows in that state, with a line under the pressed count, and pressing it again shows every row. The counts themselves always count every task. A count of zero is no switch: it reads 0 and cannot be pressed, and a pressed count that falls to zero lets go, so the board is never filtered down to nothing. There is no separate strip of waiting tasks: the needs-you count and the rows themselves say who waits on you.
 
 The page only counts and orders what the server sent: it never works a state or a silence out itself, and a change the server pushes (a task turning amber or presumed dead) moves the counts, the strip and the rows with no event and no reload.
 
@@ -52,74 +51,77 @@ The page only counts and orders what the server sent: it never works a state or 
 
 From left to right:
 
-- **State.** One line icon. Hovering it names the state.
+- **State.** One line icon inside a round frame. Every state has the same frame — a ring in the state's colour over a faint wash of it, dashed for Presumed dead — as every seat's glyph sits in its hexagon, so the state column reads as one set. Hovering it names the state.
 
   | State | Icon |
   | --- | --- |
-  | Running | three animated dots |
-  | Needs you | an outlined raised hand |
-  | Presumed dead | a crossed-out signal |
-  | Stopped itself | a stop square |
-  | Needs a look | a question mark |
-  | Ready to merge | a ticked circle |
+  | Running | a heartbeat on a line, a pulse in the theme's accent running along it |
+  | Needs you | a person, in amber, with a slow ping going out from the frame |
+  | Presumed dead | the same heartbeat in red, in the dashed frame: one last beat weakens to a flat line, then a dot runs along the flat line, left to right, again and again |
+  | Stopped itself | a red octagon, the rule sign, with a bar across it |
+  | Needs a look | an amber eye that glances aside and blinks |
+  | Ready to merge | a green merge mark, its branch dashed because it has not joined yet, with a tick |
+  | Merged | the same merge mark in the theme's fifth chart colour (purple), its branch joined, with the tick |
+  | Closed | a grey closed pull request mark |
 
-- **Title.** As wide as the longest title, up to a maximum. A longer title ends in an ellipsis, and hovering it shows the full title. A run with no recorded title reads "Task". Choosing the title opens the task's drawer, where the tracker link sits in the head. Underneath sit the repository's `owner/repo`, the task number, the model and the machine the newest record came from, as `owner/repo · #number · model · machine`, with the group and milestone when recorded. A model or machine the record did not name reads "model unknown" or "machine unknown". The model is the one the agent's turn recorded as its response model; for a Codex turn it is read from Codex's own session record for that turn, and a turn Codex recorded no model for has none. The machine is a short readable name taken from the record's `os.type` resource attribute (`darwin` reads `mac`, `linux` reads `linux`, `win32` reads `windows`, any other value as recorded), never the hashed `host.id`; a record with no `os.type`, such as one converted from the older event format, reads "machine unknown". Every task is named with its `owner/repo`, whether the board holds one repository or several. A **Sources (n)** control lists recorded document paths as text when opened. The list includes the paths the Issue documentation source rule classifies as repository paths or web URLs.
-- **Rounds.** Columns headed R1, R2 and on, each shown as agent glyphs. Three fit by default; more scroll sideways with the newest round in view, and the state icon and title stay where they are.
-- **Pull request.** Dim while in review, lit once every reviewer approved, ticked when merged and crossed when closed without merging. A merged or closed row stays one hour after the time of that record (`prStateSince`, never the last sign) and then leaves the board.
-- **Now-line.** Where the task stands now.
+  Each icon is drawn in its state's one colour; only Running's pulse takes the accent. Running and Presumed dead are one drawing, alive and not, and Ready to merge and Merged are one drawing, before and after the merge. Still, each icon shows its resting drawing: Running its heartbeat with no pulse, Presumed dead the flat line, Needs you the person with no ping, Needs a look the open eye.
+
+- **Title.** As wide as the longest title, up to a maximum width, so the rounds sit right after it. A longer title ends in an ellipsis, and hovering it shows the full title. A run with no recorded title reads "Task". Choosing the title opens the task's drawer, where the tracker link sits in the head. Underneath sit the repository's `owner/repo`, the task number, the model and the machine the newest record came from, as `owner/repo · #number · model · machine`, with the group and milestone when recorded. A model or machine the record did not name reads "model unknown" or "machine unknown". The model is the one the agent's turn recorded as its response model; for a Codex turn it is read from Codex's own session record for that turn, and a turn Codex recorded no model for has none. The machine is a short readable name taken from the record's `os.type` resource attribute (`darwin` reads `mac`, `linux` reads `linux`, `win32` reads `windows`, any other value as recorded), never the hashed `host.id`; a record with no `os.type`, such as one converted from the older event format, reads "machine unknown". Every task is named with its `owner/repo`, whether the board holds one repository or several. **Sources (n)** names how many document paths were recorded, and hovering it lists them; the row never opens inline. The list includes the paths the Issue documentation source rule classifies as repository paths or web URLs.
+- **Rounds.** Columns headed R1, R2 and on, centred, three at least and one per round past that, with a broken dashed line between neighbouring columns, each holding the round's agent glyphs: the Developer, a short rule, then the reviewers stacked one above the other, so a round column stays narrow. A round the task never reached shows a dot. The rounds area is at least three rounds wide and takes all the room the other columns leave. Each round column has one fixed width, and the room after the last round stays empty up to the PR column; when there are more rounds than fit, the rounds scroll sideways together in every row, by trackpad or by the arrows that appear in the header beside the hidden rounds, while the task, PR, now and last-sign columns stay put. The table scrolls sideways as one when it is wider than the page. The board picks its layout from its own width: from 1180px the full table; from 900px a compact table, with the title capped lower, a narrower now-line and the rounds area at least two rounds wide; below 900px (a phone, a narrow window) the table becomes a list of stacked rows: the state, the task and the last sign on top; under the task the rounds, each headed with its own R1, R2 and on, scrolling sideways in that row alone, with the pull request, headed PR, fixed at their right; then the now-line. The counts bar scrolls sideways, and each feed line puts its time and task above its mark and text.
+- **Pull request.** The pull request mark in a ring: dashed while there is none, dim while in review, green once every reviewer approved, purple (the theme's fifth chart colour) when merged, as the merged state icon is, and grey when closed without merging; the ring is a thin, soft border with no fill. A merged or closed row stays one hour after the time of that record (`prStateSince`, never the last sign) and then leaves the board.
+- **Now-line.** Where the task stands now, in a narrow measure: a long line wraps to two rows, and the room left over falls after it.
 - **Last sign.** Says what it counts, by the task's state. A running task shows the time since it last said anything. A task waiting on a person reads "waiting" and the time since the wait began. A presumed-dead task reads "silent" and the time since it last said anything. A task ready to merge reads "ready" and the time since it ended ready. A merged or closed task reads "merged" or "closed" and the time since that record. A time that is not known reads "unknown", never zero. Amber when the server flags the task amber, red when its state is presumed dead; the page never counts the silence itself.
 
-The board follows the header's repository filter: with one repository chosen, the counts bar, the waiting chips, the rows and the feed show only that repository's tasks, and with all repositories they show every task.
+The board follows the header's repository filter: with one repository chosen, the counts bar, the rows and the feed show only that repository's tasks, and with all repositories they show every task.
 
 A task's link, group, milestone and sources are shown as the run recorded them at its start, never as the task's current state.
 
 ## Agent glyphs
 
-Each seat is drawn with its own agent icon, and its state is drawn around the icon:
+Each seat is drawn with its own agent icon, tinted by its state, with nothing drawn around it:
 
 | Seat | Drawn as |
 | --- | --- |
 | Developer | the Developer's agent icon |
 | Code review | the reviewer's agent icon |
-| Security | the security reviewer's agent icon |
+| Security review | the security reviewer's agent icon |
 | Any other seat | a plain mark, with the seat's name underneath |
 
 Hovering a seat, and assistive technology, read the seat and its state in words, such as "Developer: working".
 
-Colour and the ring around the icon tell the state, and each state also has its own shape (ring weight, dashing, fill, a strike-through or a raised badge) and a text name on hover, so none depends on colour alone:
+The icon's tint tells the state, the whole icon in one colour, accent included, with a dashed line as a second cue where a colour alone could be confused, and a text name on hover:
 
 | State | Look |
 | --- | --- |
-| Not started | dim thin ring |
-| Working | bright ring, slow pulse |
-| Done | solid green fill |
-| Changes requested | red, dashed ring |
-| Needs a person | amber fill with a raised badge |
-| No word back | grey dotted ring, struck through |
+| Not started | dim |
+| Working | full ink, slow pulse |
+| Done | green |
+| Changes requested | red, dashed |
+| Needs a person | amber |
+| No word back | grey, dashed |
 
-Only two things move on the board: the working glyph and the running dots. A pause-motion switch stops them both, and so does a reduced-motion preference.
+Only these move on the board: the working glyph and the state icons of Running, Presumed dead, Needs you and Needs a look. A pause-motion switch stops them all, and so does a reduced-motion preference.
 
 ## The feed
 
-One live feed, shared by the whole board, with two views only: **Following** and **Attention only**. Its head reads "LIVE · n tasks", counting the tasks shown under the current repository filter.
+One live feed, shared by the whole board, with two views only: **Following** and **Attention only**. The feed shows the same tasks as the board: under the header's repository filter, and, while a count is pressed, only that state's tasks, the head then ending with the state ("LIVE · 2 tasks · running"). Choosing a line's task number narrows the feed to that task's lines, and a chip in the head names the task; choosing the number or the chip again shows every task's lines. A chosen task that leaves the feed lets go, so the feed never narrows to nothing. Its head reads "LIVE · n tasks", counting the tasks shown under the current repository filter; when the feed holds one repository only, the head names it once, "LIVE · owner/repo · n tasks". The head ends its title with "UTC", the zone of every line's time. The feed opens in a drawer from the right, over the board, up to 760px wide and the window's full height; it is closed when the board opens. A terminal button at the right end of the counts bar opens and closes it, and so does the close control in the feed's own head. The feed and a task's terminal are drawn by one log component, and their toggles (the feed's views and chosen task, the terminal's failures) are one chip. When the log is 480px wide or more each line reads on one row — time, task, mark, text — with the time and task columns only as wide as their widest entry, so the words keep the rest of the row; in a narrower one the time and task sit above the mark and text. A page can also place the feed inline (`LiveFeed`). The board's table follows the room the board itself has, not the window's width.
 
-- **A line.** Newest at the bottom. Each line carries its time (UTC, to the second, or "unknown"), its task (the repository's `owner/repo` and task number), one mark and a few plain words. The task's story supplies the Log's narration and the server clock's silence warnings. The story identity lets the page show each line once across snapshots, even when distinct lines have the same words.
+- **A line.** Newest at the top, so a new line appears where the reader already looks. Each line carries its time (the clock to the second, in the UTC the head names, or "unknown"), its task, one mark and a few plain words. The task reads `owner/repo #number` when the feed holds several repositories, and `#number` alone when it holds one, since the head names that one. The task's story supplies the Log's narration and the server clock's silence warnings. The story identity lets the page show each line once across snapshots, even when distinct lines have the same words.
 - **The marks.** A chevron for starting, working and information lines, a tick for done, a cross for failed, a warning triangle for waiting, paused and blocked, and an outlined raised hand for a line a person has to answer, whatever its kind. Every mark is a line icon with a text name on hover and for assistive technology; never an emoji.
-- **Following.** The default view. It keeps the newest line in view as lines arrive and lets go as soon as the reader scrolls up, so a new line never pulls the reader back down. Scrolling to the end, or choosing Following again, follows again.
+- **Following.** The default view. It keeps the newest line in view at the top as lines arrive and lets go as soon as the reader scrolls down into older lines, so a new line never pulls the reader back up. Scrolling back to the top, or choosing Following again, follows again.
 - **Attention only.** Shows only the warning lines and the person-needed lines. A person-needed line also carries the next command as it was recorded for that event, and no other line shows a command.
-- **Opened late.** The feed holds the recent stretch the board read. When a repository declares that it began mid-history, or a task's story is at its bound, the feed says that older lines are not shown.
+- **Opened late.** The feed holds the recent stretch the board read. When a repository declares that it began mid-history, or a task's story is at its bound, the feed says, after its oldest line, that older lines are not shown.
 - **Never in the feed.** An agent's reasoning, a finding's text, one line per check, cost as a headline, a time axis, a raw attribute or a secret.
 
 ## The drawer
 
 Choosing a row's title opens a drawer beside the live board. The board and drawer keep updating. The close button and Escape both close the drawer.
 
-- **Head.** The repository's `owner/repo`, the task number, model, machine, the tranche when recorded, and the task title. The number links to the recorded tracker address in a new tab and has an outward arrow when the address is a web URL without a username or password. Otherwise the number is plain text. **Open task page** opens the task's own page.
+- **Head.** Two left-aligned lines, `owner/repo · #number · model` and the task title; at the right, an outlined **Open task page** button and, beside it, the close control. The number links to the recorded tracker address in a new tab and has an outward arrow when the address is a web URL without a username or password. Otherwise the number is plain text. **Open task page** opens the task's own page, which holds the machine, the tranche and the rest.
 - **Needs you.** When a person has to act, a box headed **NEEDS YOU · WAITING** shows the age of the current wait, the reason and the recorded command. Its note reads “Vinaya Brain only reads. Run it from a checkout of <owner/repo>; the row moves on when the loop picks it up.” The note names the task's own repository.
-- **Story.** Each entry shows its time in UTC, a mark, the Log's words and the recorded duration. An unknown time or duration reads “unknown”.
-- **Rounds.** Each round shows its time, duration and the Developer's stated confidence, with a dash when no confidence was recorded. Each reviewer has a column for its own verdict, severity counts and separate blocking total. A recorded reviewer seat without a verdict reads “unknown”. Shared findings have no severity counts in individual columns.
-- **Usage.** Shows the run's duration, the sum of its completed waits and any current wait, and total tokens. If a current wait has no recorded start, the total wait reads “unknown”. For a run that ended ready, the duration stops at the recorded ready time. If that time is missing, the duration reads “unknown”. A known token subtotal ends in “+” if part of the total is unknown. Missing values read “unknown”.
-- **Foot.** “Counts and severity only. Vinaya Brain never shows a finding's text or an agent's reasoning.”
+- **Story.** Each entry shows its clock time (UTC on hover), a mark, the Log's words in the mark's colour, and the recorded duration when there is one. An unknown time reads “unknown”. Under the story sit the rounds table and the usage figures, so the first view holds the whole picture.
+- **Rounds.** Each round shows its duration (start time on hover) and the Developer's stated confidence, with a dash when no confidence was recorded. Each reviewer has a column with its verdict mark and one short word on one line — "approved", the blocking count ("1 blocking"), or "changes" when that count is unknown, and the mark alone when not reviewed — with its verdict, blocking total and findings by severity on hover. A recorded reviewer seat without a verdict reads “unknown”. Shared findings have no severity counts in individual columns.
+- **Usage.** Three figures side by side: the run's duration, the sum of its completed waits and any current wait, and total tokens. If a current wait has no recorded start, the total wait reads “unknown”. For a run that ended ready, the duration stops at the recorded ready time. If that time is missing, the duration reads “unknown”. A known token subtotal ends in “+” if part of the total is unknown. Missing values read “unknown”.
 
 ## The task page
 
@@ -127,7 +129,7 @@ Each task has its own page under the shared Studio header. The breadcrumb reads 
 
 When a task needs a person, **WAITING ON YOU** shows how long it has waited, when the wait began, the reason and the recorded command. The note reads “Vinaya Brain only reads. Run it from a checkout of <owner/repo>; this page moves on when the loop picks it up.”
 
-Each round card shows its start, length and outcome. Each seat shows its glyph, turn start and end, and length. The seat control also names its state for assistive technology. The Developer's turn includes its stated confidence. Reviewer verdicts show the blocking total and findings by severity as separate counts where recorded. Unreached rounds through the limit are dimmed and read “not started · only if sent back”. Choose a seat to scroll the live **Terminal** below to the first visible line for that seat and round. The jump uses the recorded turn start, or the run start if that is the only start recorded, and stops looking at the recorded turn end when available. When both start times are unknown, the jump still uses the first visible line for the seat and round. The terminal stays where it is if no line matches.
+The round cards sit in one row that scrolls sideways when it is wider than the page, as the board's round columns do. Each round card shows its start, length and outcome. Each seat is one row of three lines, the same height for every seat in every card so the cards line up: its glyph, name and verdict; its turn start and end, and length; and its detail — the Developer's stated confidence, or a reviewer's blocking total and findings by severity as separate counts where recorded — kept as an empty line when there is none. The seat control also names its state for assistive technology. Unreached rounds through the limit are dimmed cards as tall as the others, reading “Round N” and “Not started yet” at their centre. Choose a seat to scroll the live **Terminal** below to the first visible line for that seat and round. The jump uses the recorded turn start, or the run start if that is the only start recorded, and stops looking at the recorded turn end when available. When both start times are unknown, the jump still uses the first visible line for the seat and round. The terminal stays where it is if no line matches.
 
 The panels beside the rounds and terminal show elapsed turn time by role and time spent waiting on you, including the current wait. They show tokens by role and round, with “unknown” for missing counts. The task's token total includes turns recorded without a round and marks a known subtotal with “+ unknown” when usage is incomplete, including when a round's usage is missing. Stated confidence is shown by round, with “not asked in round one” when there is no first-round value. The facts list the repository, machine, model, round limit and merge time. The merge entry reads “not yet, per the Log” until the loop records a merge. Times are shown in UTC.
 
@@ -140,10 +142,10 @@ A task's terminal is what `vinaya task status --follow` prints for it, read by S
 - **A stage that stays open.** The server adds “Still in <stage> (round <n>) after <age>” at each five-minute step, using the shell follower's wording. The line points to the stage's opening record. Its time and identity come from that start and the five-minute step. Ordinary records append after checkpoints the clock has added. A stage-ending record can correct the provisional suffix through its recorded time.
 - **What it never carries.** An agent's reasoning, a finding's text, a credential or the launch secret. Every text has its control characters escaped as the shell view escapes them, the repository's own folder taken out of it, and is cut at 500 characters.
 - **Bounds.** A task keeps its newest 5000 terminal lines. Older lines are dropped and counted, and a reader asking from before them is told how many are left out, never answered as if complete.
-- **Two places.** The same terminal opens in the drawer's fourth tab, **Terminal**, and below the rounds on the task page. The drawer keeps the newest 200 lines and reads “last 200 lines · all on the task page” at the foot. The task page shows every line Studio serves.
-- **Reading.** Both places show the oldest lines at the top, with the time in UTC to the second, a mark named on hover, the seat, the round and the words. The words include recorded step counts, such as `+4 −2` for an edit or `+4` for a create that recorded only additions. A failed step shows `exit <code> · <error line>` beneath its words when both were recorded. With only the error line recorded, it shows that line alone.
-- **Filters.** Pick one or more seats (Developer, Code review, Security or Loop), choose a round or **All**, turn on **Failures only**, or type part of a file name or command into the find box. The failures toggle shows how many of the lines held here failed. Clear the filters to see every line held here.
-- **Following.** The newest line stays in view while you follow. Scroll up to read earlier lines and the terminal says “Not following · you scrolled up”. Lines still arrive while you read. Scroll to the newest line to follow again, or use the back-to-live button, which counts the new lines and returns you to the end.
+- **Two places.** The same terminal opens in the drawer's fourth tab, **Terminal**, and below the rounds on the task page. The drawer keeps the newest 200 lines, with no note under them. The task page shows every line Studio serves.
+- **Reading.** The terminal is drawn by the same log as the board's live feed, so the two read alike: newest line at the top, each line on one row — the time in UTC to the second, the seat and round, a mark named on hover, the words — when the log is 720px wide or more, and the time, seat and round on their own row above the mark and words when it is narrower, so a long seat name never takes half the row. (The feed, whose task numbers are short, reads on one row from 480px.) The words include recorded step counts, such as `+4 −2` for an edit or `+4` for a create that recorded only additions. A failed step shows `exit <code> · <error line>` beneath its words when both were recorded. With only the error line recorded, it shows that line alone.
+- **Filters.** One row of controls, all one height: a **seats** menu (Developer, Code review, Security review, Loop — tick one or more; the button reads "All seats", the one seat or "n seats"), a **round** menu (**All rounds** or one round), the **Failures (n)** toggle, which shows how many of the lines held here failed, and a find box for part of a file name or command. Clear the filters to see every line held here.
+- **Following.** The newest line stays in view at the top while you follow. Scroll down to read earlier lines and a back-to-live button appears over the lines; nothing else marks it. Lines still arrive while you read. Scroll back to the top to follow again, or use the back-to-live button, which returns you to the top and counts the lines that arrived while you read; with none yet it reads “Back to live” alone.
 - **Opening a record.** Choose a line to see its record name, seat, round, outcome and position in the Log. **Took** shows the elapsed time printed on a finished or failed step. A detail the line does not carry reads “unknown”.
 - **Updates.** While open, the terminal asks for lines after the last one it read every two seconds and reads the next page immediately when more are waiting. It says when older lines were left out, when the task is missing or when a read failed. A failed read keeps the lines already shown.
 
@@ -182,7 +184,17 @@ The page always says which of these it is, and a connected socket alone never me
 - **Credential refused** — the Log source reported a missing or refused read credential. The protocol carries the source's own words, so this reads them for "credential", "unauthorized", "forbidden", 401 or 403.
 - **Live, no tasks** — only when the Log has been read in full, is live, declares no limit and holds no tasks.
 
-When several repositories disagree, the worst standing is the headline, and each repository's own standing is listed under it.
+When the board has no row to show, under any state, it drops the table and its head and shows the state's message centred in the room between the counts bar and the footer; Live, no tasks adds that a task appears as soon as its run records its first event. With a few rows the rows sit at the top and the footer stays at the window's foot.
+
+When several repositories disagree, the worst standing is the headline, and each repository's own standing is listed under it. The header's live dot always names the standing. The board's own connection section, with its detail line, each repository's standing and the reconnect control, shows only when there is something to explain: while it reads **Live** or **Live, no tasks** the section is absent, because the dot already says it.
+
+## Shared components and the mock engine
+
+The board, the drawer, the terminal and the task page live in the shared UI library, `@vinaya/ui`, and draw only what they are given: the picture, the page's clock, and where links lead (`links`: the task page's address and the terminal's reader). A page that leaves out the task page shows no "Open task page" link; one that leaves out the terminal reader shows no Terminal tab. Studio passes its live connection, its own task page and its terminal endpoint. The task page takes the task, the clock, its terminal reader and where its breadcrumb leads back to; Studio wraps it with its endpoint and the board's chosen repository, and a landing page can pass the mock's.
+
+Mission Control's data with no React in it — the wire format, the picture, the seats' titles and the mock engine — is its own package, `@vinaya/mission-control`, so the server, the page and the components read the same types, and no server imports a UI library.
+
+The **mock engine** plays a made-up picture for a demo or a landing page: one repository, five tasks, each replaying its own script on its own loop of a few minutes — a task merging, one waiting for a ruling, one whose reviewers ask for changes before approving, one ready to merge, and one that stops itself at its round limit. It is a pure function of the clock, so every page asking at the same moment draws the same board, and the first render draws the picture at one fixed moment on the server and in the browser alike. Its tasks carry what a real run records: sources, a decision for the one waiting, reviewer findings by severity, stated confidence and usage, and terminal lines with the tool steps between beats. Its terminal reader returns the lines the script has written. Studio shows it at `/demo`, with each task's page at `/demo/task/<number>`. `useMockMissionControl()` gives `LiveList` everything it needs. Nothing in the mock reads a Log, and a page shows it only where it says it is a demo.
 
 ## The live endpoints
 

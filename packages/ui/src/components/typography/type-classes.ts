@@ -9,7 +9,12 @@ export const familyClasses = {
 export const toneClasses = {
   muted: 'text-muted-foreground',
   foreground: 'text-foreground',
-  accent: 'text-ring'
+  accent: 'text-ring',
+  // a status as ink: passed, needs attention, failed
+  success: 'text-success',
+  // the warning hue alone is too light to read as text, so its ink is mixed towards the foreground
+  warning: 'text-[color-mix(in_oklch,var(--warning)_65%,var(--foreground))]',
+  destructive: 'text-destructive'
 } as const
 
 export const leadingClasses = {

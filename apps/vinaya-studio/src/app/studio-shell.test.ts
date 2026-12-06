@@ -1,15 +1,18 @@
 import { beforeEach, describe, expect, it, mock } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react'
+import { SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime'
+import { createElement, isValidElement, type ReactElement, type ReactNode, useContext } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { CMSTheme, ProductCms, ProductKey } from '@vinaya/cms'
 
 mock.module('server-only', () => ({}))
 mock.module('next/headers', () => ({ cookies: async () => ({ get: () => undefined }) }))
+// Bun's module mocks last for the whole test run, so every later test file gets this module too. Its
+// search params come from Next's own context when a test provides one, and are empty otherwise.
 mock.module('next/navigation', () => ({
   usePathname: () => '/',
   useRouter: () => ({ replace: () => {} }),
-  useSearchParams: () => new URLSearchParams()
+  useSearchParams: () => useContext(SearchParamsContext) ?? new URLSearchParams()
 }))
 
 // The real CMS package, with only its network read replaced: the shell's renderer stays the real one.
@@ -90,7 +93,16 @@ describe('Studio root layout', () => {
     const provider = (Array.isArray(element.props.children) ? element.props.children : [element.props.children]).find(
       (child: unknown) => isValidElement(child) && child.type === MissionControlProvider
     ) as ReactElement<{ children: ReactNode }>
-    expect(childTypes(provider.props.children)).toContain(StudioHeader)
+    const types: unknown[] = []
+    const walk = (node: ReactNode) => {
+      for (const child of Array.isArray(node) ? node : [node]) {
+        if (!isValidElement(child)) continue
+        types.push(child.type)
+        walk((child.props as { children?: ReactNode }).children)
+      }
+    }
+    walk(provider.props.children)
+    expect(types).toContain(StudioHeader)
   })
 })
 
@@ -123,7 +135,6 @@ describe("Studio's screens", () => {
 
   it("lands on Mission Control's live list, connecting until the page hears from Studio", () => {
     const html = renderToStaticMarkup(createElement(MissionControlPage))
-    expect(html).toContain('data-board-field="repository"')
     expect(html).not.toContain('data-board-field="branch"')
     expect(html).toContain('data-board-part="status"')
     expect(html).toContain('data-board-part="list"')

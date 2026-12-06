@@ -41,7 +41,7 @@ const linesOf = (root: ParentNode) => [...root.querySelectorAll('[data-terminal-
 const cell = (el: Element, name: string) => el.querySelector(`[data-cell="${name}"]`)?.textContent ?? null
 
 describe('the terminal lines', () => {
-  it('render oldest first with time, mark, seat, round and words, and a failed step’s error line beneath', () => {
+  it('render newest first with time, mark, seat, round and words, and a failed step’s error line beneath', () => {
     const html = renderToStaticMarkup(
       createElement(TerminalView, {
         repository: 'acme/widgets',
@@ -64,8 +64,8 @@ describe('the terminal lines', () => {
     )
     const dom = new JSDOM(html)
     const rows = linesOf(dom.window.document)
-    expect(rows.map((r) => r.getAttribute('data-terminal-line'))).toEqual(['1', '2', '3', '4', '5', '6'])
-    const [first, second, third, fourth, fifth, sixth] = rows as [Element, Element, Element, Element, Element, Element]
+    expect(rows.map((r) => r.getAttribute('data-terminal-line'))).toEqual(['6', '5', '4', '3', '2', '1'])
+    const [sixth, fifth, fourth, third, second, first] = rows as [Element, Element, Element, Element, Element, Element]
     expect(cell(first, 'time')).toBe('10:00:01')
     expect(first.getAttribute('data-mark')).toBe('round')
     expect(cell(first, 'seat')).toBe('Loop')
@@ -158,7 +158,21 @@ describe('the live terminal page', () => {
     return button
   }
 
-  it('a later endpoint page appends below the lines already shown, read from the cursor it was given', async () => {
+  /** Opens one of the terminal's filter menus and chooses the item with this text. */
+  async function pick(menu: 'seats' | 'round', item: string) {
+    const trigger = container.querySelector<HTMLElement>(`[data-terminal-filter="${menu}"]`)
+    if (!trigger) throw new Error(`No ${menu} menu`)
+    await act(async () => trigger.click())
+    const choice = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      (el) => el.textContent?.trim() === item
+    )
+    if (!choice) throw new Error(`No ${menu} item "${item}"`)
+    await act(async () => choice.click())
+    // A one-value list closes on its pick; a several-value list stays open until closed.
+    if (trigger.getAttribute('aria-expanded') === 'true') await act(async () => trigger.click())
+  }
+
+  it('a later endpoint page appears above the lines already shown, read from the cursor it was given', async () => {
     const asked: number[] = []
     const answers: (TerminalPageView | 'not-found' | 'failed')[] = [
       page([line(1), line(2)], { more: true }),
@@ -177,8 +191,8 @@ describe('the live terminal page', () => {
       await new Promise((resolve) => setTimeout(resolve, 60))
     })
     const rows = linesOf(container)
-    expect(rows.map((r) => r.getAttribute('data-terminal-line'))).toEqual(['1', '2', '3', '4'])
-    expect(cell(rows[3] as Element, 'words')).toBe('Finished reading src/file-4.ts in 1.0s')
+    expect(rows.map((r) => r.getAttribute('data-terminal-line'))).toEqual(['4', '3', '2', '1'])
+    expect(cell(rows[0] as Element, 'words')).toBe('Finished reading src/file-4.ts in 1.0s')
     // The first page said more were held: the next was asked at once, then every poll from the newest line held.
     expect(asked.slice(0, 4)).toEqual([0, 2, 3, 3])
   })
@@ -195,7 +209,7 @@ describe('the live terminal page', () => {
     await renderLines([
       line(1),
       line(2, { seat: 'Code review', round: 2 }),
-      line(3, { seat: 'Security', round: 2, mark: 'failed', words: 'Failed running bun test' }),
+      line(3, { seat: 'Security review', round: 2, mark: 'failed', words: 'Failed running bun test' }),
       line(4, { seat: 'Loop', round: null, mark: 'failed', words: 'A check failed' }),
       line(5, { seat: 'Agent' })
     ])
@@ -211,36 +225,39 @@ describe('the live terminal page', () => {
     for (const [seat, n] of [
       ['Developer', 1],
       ['Code review', 2],
-      ['Security', 3],
+      ['Security review', 3],
       ['Loop', 4]
     ] as const) {
-      await choose(seat)
+      await pick('seats', seat)
       expect(shown()).toEqual([n])
-      await choose(seat)
+      await pick('seats', seat)
     }
-    await choose('Code review')
-    await choose('Security')
-    expect(shown()).toEqual([2, 3])
-    await choose('R1')
+    await pick('seats', 'Code review')
+    await pick('seats', 'Security review')
+    expect(container.querySelector('[data-terminal-filter="seats"]')?.textContent).toBe('2 seats')
+    expect(shown()).toEqual([3, 2])
+    await pick('round', 'R1')
     expect(shown()).toEqual([])
-    await choose('R2')
-    expect(shown()).toEqual([2, 3])
-    await choose('Failures only (2)')
+    await pick('round', 'R2')
+    expect(container.querySelector('[data-terminal-filter="round"]')?.textContent).toBe('R2')
+    expect(shown()).toEqual([3, 2])
+    await choose('Failures (2)')
     expect(shown()).toEqual([3])
     await find('  BUN TEST  ')
     expect(shown()).toEqual([3])
     await find('file-2.ts')
     expect(shown()).toEqual([])
-    await choose('Failures only (2)')
+    await choose('Failures (2)')
     expect(shown()).toEqual([2])
-    await choose('All')
-    await choose('Code review')
-    await choose('Security')
+    await pick('round', 'All rounds')
+    await pick('seats', 'Code review')
+    await pick('seats', 'Security review')
+    expect(container.querySelector('[data-terminal-filter="seats"]')?.textContent).toBe('All seats')
     await find('')
-    expect(shown()).toEqual([1, 2, 3, 4, 5])
+    expect(shown()).toEqual([5, 4, 3, 2, 1])
   })
 
-  it('counts arrivals after scrolling up and resumes following with back to live', async () => {
+  it('counts arrivals after scrolling down into older lines and resumes following with back to live', async () => {
     await renderLines([line(1), line(2)])
     const viewport = container.querySelector<HTMLElement>('[data-terminal-lines]')
     if (!viewport) throw new Error('No terminal viewport')
@@ -255,26 +272,27 @@ describe('the live terminal page', () => {
       })
     const show = (count: number) => renderLines(Array.from({ length: count }, (_, i) => line(i + 1)))
     await show(3)
-    expect(viewport.scrollTop).toBe(300)
+    expect(viewport.scrollTop).toBe(0)
     await scrollTo(30)
-    expect(container.textContent).toContain('Not following · you scrolled up')
-    expect(container.textContent).toContain('0 new lines · back to live')
+    // Nothing new yet: the button only offers the way back, with no count of zero.
+    expect(container.textContent).toContain('Back to live')
+    expect(container.textContent).not.toContain('0 new lines')
     await show(5)
     expect(viewport.scrollTop).toBe(30)
     expect(linesOf(viewport)).toHaveLength(5)
     await choose('2 new lines · back to live')
-    expect(viewport.scrollTop).toBe(500)
-    expect(container.textContent).not.toContain('Not following')
+    expect(viewport.scrollTop).toBe(0)
+    expect(container.textContent).not.toContain('ack to live')
     await show(6)
-    expect(viewport.scrollTop).toBe(600)
+    expect(viewport.scrollTop).toBe(0)
     await scrollTo(30)
     await show(7)
     expect(container.textContent).toContain('1 new line · back to live')
-    await scrollTo(600)
-    expect(container.textContent).not.toContain('Not following')
+    await scrollTo(0)
+    expect(container.textContent).not.toContain('ack to live')
     expect(container.textContent).not.toContain('back to live')
     await show(8)
-    expect(viewport.scrollTop).toBe(800)
+    expect(viewport.scrollTop).toBe(0)
   })
 
   it('stays paused with its new-line count when find clamps the scroll position', async () => {
@@ -303,7 +321,6 @@ describe('the live terminal page', () => {
     })
     await renderLines([...lines, line(4), line(5)])
     const expectPaused = () => {
-      expect(container.textContent).toContain('Not following · you scrolled up')
       expect(container.textContent).toContain('2 new lines · back to live')
     }
     expectPaused()
@@ -352,7 +369,6 @@ describe('the live terminal page', () => {
         input.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
       })
     const expectPaused = () => {
-      expect(container.textContent).toContain('Not following · you scrolled up')
       expect(container.textContent).toContain('2 new lines · back to live')
     }
     await act(async () => {
@@ -377,7 +393,7 @@ describe('the live terminal page', () => {
       line(1, {
         recordName: 'execute_tool Bash',
         mark: 'failed',
-        seat: 'Security',
+        seat: 'Security review',
         round: 2,
         position: 0,
         words: 'Failed running bun test after 1m 5s, 2 tests failed'
@@ -388,14 +404,14 @@ describe('the live terminal page', () => {
       line(5, { recordName: 'execute_tool', mark: 'done', words: 'Finished running bun test in 2.0s, no test failed' }),
       line(6, { recordName: 'execute_tool Bash', mark: 'failed', words: 'Failed running bun test after 2.0s' })
     ])
-    await act(async () => container.querySelector<HTMLButtonElement>('[data-terminal-line="1"]')?.click())
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-terminal-line="1"] button')?.click())
     const dialog = document.querySelector('[role="dialog"]')
     expect(dialog?.querySelector('h2')?.textContent).toBe('Terminal record')
     expect([...document.querySelectorAll('[role="dialog"] tbody tr > *')].map((el) => el.textContent)).toEqual([
       'Record name',
       'execute_tool Bash',
       'Seat',
-      'Security',
+      'Security review',
       'Round',
       'R2',
       'Outcome',
@@ -413,7 +429,7 @@ describe('the live terminal page', () => {
       [5, '2.0s'],
       [6, '2.0s']
     ] as const) {
-      await act(async () => container.querySelector<HTMLButtonElement>(`[data-terminal-line="${n}"]`)?.click())
+      await act(async () => container.querySelector<HTMLButtonElement>(`[data-terminal-line="${n}"] button`)?.click())
       const record = document.querySelector('[role="dialog"]')
       if (!record) throw new Error('No terminal record dialog')
       const row = [...record.querySelectorAll('tr')].find((entry) => entry.querySelector('th')?.textContent === 'Took')
@@ -466,13 +482,11 @@ describe('the live terminal page', () => {
       expect(container.querySelector('h2')?.textContent).toBe('Terminal')
       expect(container.querySelectorAll('h1')).toHaveLength(1)
       expect(container.textContent).not.toContain('Same words as')
-      expect(container.textContent).not.toContain('all on the task page')
       await act(async () => root.render(createElement(TaskTerminal, { repository, task: 7, placement: 'drawer' })))
       const rows = linesOf(container)
       expect(rows).toHaveLength(200)
-      expect(rows[0]?.getAttribute('data-terminal-line')).toBe('6')
-      expect(rows.at(-1)?.getAttribute('data-terminal-line')).toBe('205')
-      expect(container.textContent).toContain('last 200 lines · all on the task page')
+      expect(rows[0]?.getAttribute('data-terminal-line')).toBe('205')
+      expect(rows.at(-1)?.getAttribute('data-terminal-line')).toBe('6')
       expect(container.textContent).not.toContain('Same words as')
       expect(asked).toEqual(
         [0, 100, 0, 100].map((after) => `/api/mission-control/terminal?owner=acme&repo=widgets&task=7&after=${after}`)
@@ -493,9 +507,8 @@ describe('the live terminal page', () => {
       const drawer = document.getElementById(tab.getAttribute('aria-controls') ?? '')
       if (!drawer) throw new Error('No active drawer tab')
       expect(linesOf(drawer)).toHaveLength(1)
-      expect(drawer.textContent).toContain('last 200 lines · all on the task page')
       expect(asked.at(-1)).toBe('/api/mission-control/terminal?owner=acme&repo=widgets&task=8&after=0')
-      await act(async () => drawer.querySelector<HTMLButtonElement>('[data-terminal-line="1"]')?.click())
+      await act(async () => drawer.querySelector<HTMLButtonElement>('[data-terminal-line="1"] button')?.click())
       const record = document.querySelector('[data-slot="dialog-content"]')
       if (!record) throw new Error('No record in drawer')
       expect(record.textContent).toContain('vinaya.step.started')

@@ -1,6 +1,6 @@
 'use client'
 
-import { motion, useReducedMotion } from 'motion/react'
+import { motion } from 'motion/react'
 import type * as React from 'react'
 import { cn } from '../lib/utils'
 
@@ -60,12 +60,6 @@ const statusToneClasses: Record<BadgeTone, string> = {
   retired: 'border-dashed text-muted-foreground line-through'
 }
 
-const motionProps = {
-  whileHover: { scale: 1.05 },
-  whileTap: { scale: 0.95 },
-  transition: { type: 'spring' as const, stiffness: 400, damping: 17 }
-}
-
 // Motion's own event props (onAnimationStart, onDrag…) differ from React's, so
 // the native attributes are passed through as plain props.
 type MotionSafe = Record<string, unknown>
@@ -89,24 +83,23 @@ function Badge({
     className
   )
   const rest = props as MotionSafe
-  const hover = useReducedMotion() ? {} : motionProps
 
   if (href) {
     return (
-      <motion.a href={href} className={classes} onMouseEnter={onHover} {...hover} {...rest}>
+      <motion.a href={href} className={classes} onMouseEnter={onHover} {...rest}>
         {children}
       </motion.a>
     )
   }
   if (onClick) {
     return (
-      <motion.button type='button' onClick={onClick} className={classes} onMouseEnter={onHover} {...hover} {...rest}>
+      <motion.button type='button' onClick={onClick} className={classes} onMouseEnter={onHover} {...rest}>
         {children}
       </motion.button>
     )
   }
   return (
-    <motion.div className={classes} onMouseEnter={onHover} {...hover} {...rest}>
+    <motion.div className={classes} onMouseEnter={onHover} {...rest}>
       {children}
     </motion.div>
   )
