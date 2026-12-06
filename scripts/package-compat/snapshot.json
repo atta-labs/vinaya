@@ -419,6 +419,7 @@
             "GateEventSchema",
             "GateOutcome",
             "GateOutcomeSchema",
+            "Gh",
             "HOST_VALUES",
             "HandoffEvent",
             "HandoffEventSchema",
@@ -500,6 +501,7 @@
             "RoleAttemptOutcomeSchema",
             "RoleSchema",
             "RunIdGenerator",
+            "RunSync",
             "SPAN_NAMES",
             "SeatNames",
             "SendLocalCopyOptions",
@@ -515,6 +517,7 @@
             "StepStarted",
             "StopRule",
             "Subject",
+            "SyncOptions",
             "Timers",
             "UNRECORDABLE_FIELD_NAME",
             "UsageEvent",
@@ -557,6 +560,7 @@
             "sendLocalCopy",
             "spanIdFor",
             "spanName",
+            "syncForge",
             "traceIdFor",
             "writeWholeSpan"
           ],
@@ -654,6 +658,7 @@
             "sendLocalCopy",
             "spanIdFor",
             "spanName",
+            "syncForge",
             "traceIdFor",
             "writeWholeSpan"
           ],
@@ -802,6 +807,7 @@
             "GateOutcomeSchema": [
               "const GateOutcomeSchema: z.ZodEnum<[\"pass\", \"fail\", \"wait\", \"skip\", \"invalid_input\", \"unavailable_dependency\", \"timeout\", \"cancelled\"]>"
             ],
+            "Gh": ["type Gh = (args: readonly string[]) => string | undefined;"],
             "HOST_VALUES": ["const HOST_VALUES: readonly [\"hook\", \"ci\", \"cli\", \"loop\"]"],
             "HandoffEvent": ["type HandoffEvent = z.infer<typeof HandoffEventSchema>;"],
             "HandoffEventSchema": ["sha256:debff08efe326df47e1a185fbb1f12ecdc247f59823fdd31780e0cb37d93f411"],
@@ -933,7 +939,7 @@
             ],
             "ReviewFinding": ["type ReviewFinding = z.infer<typeof ReviewFindingSchema>;"],
             "ReviewVerdicts": [
-              "type ReviewVerdicts = { seats: readonly { seat: string; verdict: string; }[]; blockingCount: number; findings: readonly { id: string; severity: string; place: string; blocking: boolean; seat?: string; }[]; };"
+              "type ReviewVerdicts = { seats: readonly { seat: string; verdict: string; }[]; blockingCount: number; findings: readonly { id: string; severity: string; place: string; blocking: boolean; seat?: string; }[]; /** The round the verdicts belong to, when the writing process did not start it; else the round open here. */ parent?: SpanParent; };"
             ],
             "ReviewerVerdict": ["type ReviewerVerdict = z.infer<typeof ReviewerVerdictSchema>;"],
             "Role": ["type Role = z.infer<typeof RoleSchema>;"],
@@ -945,6 +951,7 @@
             ],
             "RoleSchema": ["const RoleSchema: z.ZodString"],
             "RunIdGenerator": ["type RunIdGenerator = ReturnType<typeof createRunIdGenerator>;"],
+            "RunSync": ["type RunSync = { runId: string; pr?: number; wrote: string[]; };"],
             "SPAN_NAMES": [
               "const SPAN_NAMES: { readonly run: \"invoke_workflow\"; readonly round: \"vinaya.round\"; readonly phase: \"vinaya.phase\"; readonly agent: \"invoke_agent\"; readonly step: \"execute_tool\"; readonly checks: \"vinaya.checks\"; readonly person: \"vinaya.person\"; readonly pause: \"vinaya.pause\"; }"
             ],
@@ -984,6 +991,9 @@
               "type StopRule = 'approved' | 'round_limit' | 'no_progress' | 'escalated' | 'person_stop' | 'confidence' | 'fixed_finding_returned' | 'same_finding' | 'same_failure' | 'time_budget';"
             ],
             "Subject": ["type Subject = z.infer<typeof SubjectSchema>;"],
+            "SyncOptions": [
+              "type SyncOptions = { /** The local copy's folder for this repository, where the runs' records are. */ folder: string; repoRoot: string; /** `owner/repo`; without it the forge cannot be asked and nothing is written. */ repository?: string; /** Sync this run only; by default every run in the folder that recorded a branch. */ runId?: string; gh?: Gh; now?: () => number; /** Opens the handle a run's forge records are written through; the SDK's `connect` by default. */ open?: (runId: string, workRef: string, onError: () => void) => LogHandle; };"
+            ],
             "Timers": [
               "type Timers = { now(): number; setTimeout(fn: () => void, ms: number): unknown; clearTimeout(timer: unknown): void; };"
             ],
@@ -1066,6 +1076,7 @@
             "spanName": [
               "function spanName(base: (typeof SPAN_NAMES)[keyof typeof SPAN_NAMES], part?: string | number): string;"
             ],
+            "syncForge": ["function syncForge(options: SyncOptions): Promise<RunSync[]>;"],
             "traceIdFor": ["function traceIdFor(runId: string): string;"],
             "writeWholeSpan": [
               "function writeWholeSpan(handle: WriterCore, name: string, own: SpanParent, parent: SpanParent | undefined, startTime: TimeInput, endTime: TimeInput, attributes?: Attrs): void;"
@@ -1510,12 +1521,18 @@
         "dist/contract/store.js",
         "dist/contract/version.d.ts",
         "dist/contract/version.js",
+        "dist/forge/sync.d.ts",
+        "dist/forge/sync.js",
+        "dist/hooks/branch.d.ts",
+        "dist/hooks/branch.js",
         "dist/hooks/claude-code.d.ts",
         "dist/hooks/claude-code.js",
         "dist/hooks/codex.d.ts",
         "dist/hooks/codex.js",
         "dist/hooks/core.d.ts",
         "dist/hooks/core.js",
+        "dist/hooks/gsd.d.ts",
+        "dist/hooks/gsd.js",
         "dist/hooks/install.d.ts",
         "dist/hooks/install.js",
         "dist/hooks/lock.d.ts",
@@ -1597,9 +1614,12 @@
         "src/contract/schema.ts",
         "src/contract/store.ts",
         "src/contract/version.ts",
+        "src/forge/sync.ts",
+        "src/hooks/branch.ts",
         "src/hooks/claude-code.ts",
         "src/hooks/codex.ts",
         "src/hooks/core.ts",
+        "src/hooks/gsd.ts",
         "src/hooks/install.ts",
         "src/hooks/lock.ts",
         "src/hooks/superpowers.ts",
