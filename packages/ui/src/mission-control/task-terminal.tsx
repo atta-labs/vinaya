@@ -181,7 +181,7 @@ export function TerminalView({
     // The turn's first line, set at the foot of the view: newest first, the rest of the turn reads on above it.
     const line = visible.find(
       (line) =>
-        line.seat === seat &&
+        currentSeatTitle(line.seat) === currentSeatTitle(seat) &&
         line.round === round &&
         (startedAt === null || line.at >= startedAt) &&
         (endedAt === null || line.at <= endedAt)

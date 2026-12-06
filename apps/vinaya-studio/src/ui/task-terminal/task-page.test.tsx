@@ -359,6 +359,42 @@ test('choosing a reviewer jumps to its first visible line when the start times a
   expect(jumped).toEqual(['5'])
 })
 
+test('choosing the security seat jumps to a line recorded under its old title', async () => {
+  const oldLines = [line(1, 'Developer', 1, START), line(2, 'Security', 1, START + MIN)]
+  const readOld: TerminalFetch = async (after) => ({
+    lines: after === 0 ? oldLines : [],
+    next: 2,
+    more: false,
+    leftOut: 0
+  })
+  const container = document.getElementById('root') as HTMLElement
+  root = createRoot(container)
+  const task = {
+    ...waitingTask,
+    startedAt: null,
+    rounds: [
+      {
+        ...firstRound,
+        startedAt: null,
+        seats: [{ seat: 'security', state: 'changes_requested' as const, startedAt: null, endedAt: null }]
+      }
+    ]
+  }
+  await act(async () =>
+    root.render(
+      <TestSearchParams.Provider value={null}>
+        <TaskPageView repository={REPOSITORY} taskNumber={task.task} task={task} now={NOW} read={readOld} />
+      </TestSearchParams.Provider>
+    )
+  )
+  const security = container.querySelector<HTMLButtonElement>(
+    'button[aria-label="Show Security review in round 1 in the terminal (changes requested)"]'
+  )
+  if (!security) throw new Error('Missing Security review control')
+  await act(async () => security.click())
+  expect(jumped).toEqual(['2'])
+})
+
 test("seat titles name every one of Vinaya's Log roles exactly as the roles do", () => {
   expect(SEAT_TITLES).toEqual(Object.fromEntries(VINAYA_LOG_ROLES.map((role) => [role.name, role.title])))
 })
