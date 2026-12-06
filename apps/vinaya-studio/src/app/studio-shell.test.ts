@@ -1,19 +1,13 @@
 import { beforeEach, describe, expect, it, mock } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime'
-import { createElement, isValidElement, type ReactElement, type ReactNode, useContext } from 'react'
+import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { CMSTheme, ProductCms, ProductKey } from '@vinaya/cms'
+import { mockNextNavigation } from '@/testing/next-navigation'
 
 mock.module('server-only', () => ({}))
 mock.module('next/headers', () => ({ cookies: async () => ({ get: () => undefined }) }))
-// Bun's module mocks last for the whole test run, so every later test file gets this module too. Its
-// search params come from Next's own context when a test provides one, and are empty otherwise.
-mock.module('next/navigation', () => ({
-  usePathname: () => '/',
-  useRouter: () => ({ replace: () => {} }),
-  useSearchParams: () => useContext(SearchParamsContext) ?? new URLSearchParams()
-}))
+mockNextNavigation()
 
 // The real CMS package, with only its network read replaced: the shell's renderer stays the real one.
 const realCms = await import('@vinaya/cms')

@@ -1260,6 +1260,7 @@ describe('the reading is bundlable', () => {
 describe('the records are the only reading', () => {
   it('the earlier event lines are not read: no line reading is exported and no stored-line type is imported', () => {
     expect(Object.keys(reading).sort()).toEqual([
+      'LEFT_RUNS_KEPT',
       'permittedNarratable',
       'reasonSentence',
       'reduceAllRecords',
@@ -1418,5 +1419,20 @@ describe('the record reading — the run, turn, token, story and wait times', ()
     next.run.started({ process: 'vinaya-strict', roundLimit: 3 })
     const nextEvents = shifted(await recordsOf('next-run-86'), events.length)
     expect(only(reduceAllRecords(reduceAllRecords(emptyPicture(), events), nextEvents)).waitedMs).toBe(0)
+  })
+})
+
+describe('the record reading — runs of tasks that left the board', () => {
+  it('keeps only the latest runs of tasks that left it, the oldest dropped first', () => {
+    const left = reading.LEFT_RUNS_KEPT + 3
+    const loops: Record<string, number> = {}
+    for (let i = 0; i < left; i++) loops[`trace-left-${i}`] = 1000 + i
+    const picture = { ...emptyPicture(), loops }
+    const after = tick(picture, T0).picture.loops
+    expect(Object.keys(after)).toHaveLength(reading.LEFT_RUNS_KEPT)
+    expect(after['trace-left-0']).toBeUndefined()
+    expect(after['trace-left-2']).toBeUndefined()
+    expect(after['trace-left-3']).toBe(1003)
+    expect(after[`trace-left-${left - 1}`]).toBe(1000 + left - 1)
   })
 })

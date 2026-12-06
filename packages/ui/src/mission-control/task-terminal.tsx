@@ -27,13 +27,18 @@ import {
 import { cn } from '../lib/utils'
 import { ArrowUp, Check, ChevronRight, Diamond, type LucideIcon, TriangleAlert, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { STEP_RECORD_NAME, type TerminalLineView, type TerminalMarkName } from '@vinaya/mission-control'
+import {
+  currentSeatTitle,
+  STEP_RECORD_NAME,
+  TERMINAL_SEATS,
+  type TerminalLineView,
+  type TerminalMarkName
+} from '@vinaya/mission-control'
 import type { TerminalFetch } from '@vinaya/mission-control'
 
 /** How often the terminal asks for lines after the newest it holds. */
 export const TERMINAL_POLL_MS = 2_000
 const DRAWER_LINE_LIMIT = 200
-const SEATS = ['Developer', 'Code review', 'Security review', 'Loop'] as const
 
 /** The shell follower's five marks as line icons, each with its name for hover and assistive technology. */
 const WARNING_TEXT = toneClasses.warning
@@ -150,7 +155,7 @@ export function TerminalView({
       if (line.round !== null) rounds.add(line.round)
       if (line.mark === 'failed') failures++
       return (
-        (seats.length === 0 || seats.includes(line.seat)) &&
+        (seats.length === 0 || seats.includes(currentSeatTitle(line.seat))) &&
         (round === null || round === line.round) &&
         (!failuresOnly || line.mark === 'failed') &&
         line.words.toLowerCase().includes(needle)
@@ -226,7 +231,7 @@ export function TerminalView({
             </SelectValue>
           </SelectTrigger>
           <SelectContent aria-label='Seats'>
-            {SEATS.map((seat) => (
+            {TERMINAL_SEATS.map((seat) => (
               <SelectItem key={seat} value={seat}>
                 {seat}
               </SelectItem>

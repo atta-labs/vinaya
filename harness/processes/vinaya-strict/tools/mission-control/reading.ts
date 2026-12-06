@@ -490,6 +490,19 @@ function addSilence(task: TaskPicture): TaskPicture {
   }
 }
 
+/** The most runs of tasks that left the picture it remembers, so their late records stay away. */
+export const LEFT_RUNS_KEPT = 500
+
+/** Every run of a task on the board, and the latest `LEFT_RUNS_KEPT` runs of tasks that left it. */
+function boundedLoops(loops: Picture['loops'], tasks: readonly { task: number }[]): Picture['loops'] {
+  const onBoard = new Set(tasks.map((t) => t.task))
+  const entries = Object.entries(loops)
+  const left = entries.filter(([, task]) => !onBoard.has(task))
+  if (left.length <= LEFT_RUNS_KEPT) return loops
+  const dropped = new Set(left.slice(0, left.length - LEFT_RUNS_KEPT).map(([trace]) => trace))
+  return Object.fromEntries(entries.filter(([trace]) => !dropped.has(trace)))
+}
+
 /**
  * Lets time pass: every task's state is worked out again at `now`, with no
  * event arriving. Returns the new picture and the tasks whose state, warning
@@ -518,10 +531,11 @@ export function tick(picture: Picture, now: number): { picture: Picture; changed
     }
     tasks.push(next)
   }
-  // A task that left keeps its loops: a later record of the same run is known as the run of a task that left and is
-  // not read into a fresh task (`reduceRecord`). One entry per run, the size of the loops the picture already read.
+  // A task that left keeps its loops, so a later record of the same run is known as the run of a task that left and is
+  // not read into a fresh task (`reduceRecord`). The runs of tasks that left are kept up to a fixed count, the oldest
+  // dropped first, so a server that runs for months holds a bounded map.
   return {
-    picture: { ...picture, now, tasks: ordered(tasks) },
+    picture: { ...picture, now, tasks: ordered(tasks), loops: boundedLoops(picture.loops, tasks) },
     changed: changed.sort((a, b) => a - b),
     removed: removed.sort((a, b) => a - b)
   }

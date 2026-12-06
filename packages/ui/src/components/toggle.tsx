@@ -65,7 +65,7 @@ const highlight = {
  * A two-state button: `aria-pressed` for assistive technology, `data-state="on|off"` for styling.
  * Pressing it springs an accent highlight in behind the content (and out when released), except
  * in the `bare` variant, which draws no fill at all, and the chip and stat variants, which draw their
- * own pressed look; the button itself gives a little on press.
+ * own pressed look. The button keeps its size on press.
  */
 function Toggle({
   className,

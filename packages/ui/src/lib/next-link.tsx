@@ -37,7 +37,7 @@ const variants: Record<NextLinkVariant, string> = {
   // One of a row of screens: a bordered box only around the screen you are on.
   tab: 'inline-flex shrink-0 items-center whitespace-nowrap rounded-md border border-transparent px-3 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground',
   button:
-    'relative inline-flex items-center justify-center rounded-md text-sm font-medium cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90 h-10 px-4 py-2 transition-transform duration-75 active:scale-[0.97]'
+    'relative inline-flex items-center justify-center rounded-md text-sm font-medium cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90 h-10 px-4 py-2 transition-colors'
 }
 
 const activeNav = 'text-primary font-medium'

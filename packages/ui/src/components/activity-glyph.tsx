@@ -345,7 +345,7 @@ const PULL_REQUEST_TONES: Record<PullRequestIconState | 'none', string> = {
   none: 'border-dashed border-input text-input'
 }
 
-/** The pull request icon in its ring: dashed with none, dim in review, green once approved, washed green when merged, grey when closed unmerged. */
+/** The pull request icon in its ring: dashed with none, dim in review, green once approved, purple when merged, grey when closed unmerged. */
 export function PullRequestIcon({
   state,
   className,

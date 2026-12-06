@@ -1,13 +1,15 @@
 import { VINAYA_LOG_ROLES } from '@harness/workflow/integration/log/log-roles'
-import { SEAT_TITLES } from '@vinaya/mission-control'
+import { currentSeatTitle, EARLIER_SEAT_TITLES, SEAT_TITLES, TERMINAL_SEATS } from '@vinaya/mission-control'
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import { JSDOM } from 'jsdom'
-import { SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { RoundView, TaskView, TerminalLineView } from '@/lib/mission-control-protocol'
-import { TaskPageView } from './task-page'
+import { mockNextNavigation, TestSearchParams } from '@/testing/next-navigation'
 import type { TerminalFetch } from './task-terminal'
+
+mockNextNavigation()
+const { TaskPageView } = await import('./task-page')
 
 const REPOSITORY = 'acme/own-repo'
 const START = Date.parse('2026-11-01T10:00:00Z')
@@ -155,9 +157,9 @@ async function render(task: TaskView = waitingTask, searchParams?: URLSearchPara
   root = createRoot(container)
   await act(async () =>
     root.render(
-      <SearchParamsContext.Provider value={searchParams ?? null}>
+      <TestSearchParams.Provider value={searchParams ?? null}>
         <TaskPageView repository={REPOSITORY} taskNumber={task.task} task={task} now={NOW} read={read} />
-      </SearchParamsContext.Provider>
+      </TestSearchParams.Provider>
     )
   )
   return container
@@ -359,4 +361,11 @@ test('choosing a reviewer jumps to its first visible line when the start times a
 
 test("seat titles name every one of Vinaya's Log roles exactly as the roles do", () => {
   expect(SEAT_TITLES).toEqual(Object.fromEntries(VINAYA_LOG_ROLES.map((role) => [role.name, role.title])))
+})
+
+test('a line written before a seat was renamed filters under the seat as it is called now', () => {
+  expect(currentSeatTitle('Security')).toBe(SEAT_TITLES.security as string)
+  expect(currentSeatTitle('Code review')).toBe('Code review')
+  for (const now of Object.values(EARLIER_SEAT_TITLES)) expect(Object.values(SEAT_TITLES)).toContain(now)
+  expect(TERMINAL_SEATS).toEqual(['Developer', 'Code review', 'Security review', 'Loop'])
 })
