@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,7 +8,7 @@ import {
   CLAUDE_CODE_EVENTS,
   CODEX_COMMAND,
   CODEX_EVENTS,
-  CODEX_MARKETPLACE_DIR,
+  CODEX_HOOKS_FILE,
   installClaudeCode,
   installCodex
 } from '../src/hooks/install.js'
@@ -78,55 +78,41 @@ test('claude-code install refuses a settings file that is not JSON, naming it, a
   expect(readFileSync(file, 'utf8')).toBe('{ not json')
 })
 
-function fakeCodex(exit = 0) {
-  const bin = temp()
-  const calls = join(bin, 'calls.txt')
-  const script = join(bin, 'codex')
-  writeFileSync(script, `#!/bin/sh\necho "$@" >> "${calls}"\nexit ${exit}\n`)
-  chmodSync(script, 0o755)
-  return { PATH: bin, calls }
-}
-
-test('codex install writes the plugin and marketplace and calls codex’s two plugin commands', () => {
+test('codex install writes the project hooks file in Codex\u2019s format and says how to trust it', () => {
   const project = temp()
-  const codex = fakeCodex()
-  const result = installCodex(project, { PATH: codex.PATH })
-  const root = join(project, CODEX_MARKETPLACE_DIR)
-  expect(result.ok).toBe(true)
-  const marketplace = json(join(root, '.agents', 'plugins', 'marketplace.json'))
-  expect(marketplace.plugins[0].source).toEqual({ source: 'local', path: './plugins/vinaya-log-hooks' })
-  const plugin = join(root, 'plugins', 'vinaya-log-hooks')
-  expect(json(join(plugin, '.codex-plugin', 'plugin.json')).name).toBe('vinaya-log-hooks')
-  const { hooks } = json(join(plugin, 'hooks.json'))
+  const result = installCodex(project)
+  const file = join(project, CODEX_HOOKS_FILE)
+  expect(result).toMatchObject({ ok: true, written: [file] })
+  const { hooks } = json(file)
   expect(Object.keys(hooks).sort()).toEqual([...CODEX_EVENTS].sort())
   for (const event of CODEX_EVENTS) {
     expect(hooks[event]).toEqual([{ hooks: [{ type: 'command', command: CODEX_COMMAND }] }])
   }
-  expect(readFileSync(codex.calls, 'utf8').trim().split('\n')).toEqual([
-    `plugin marketplace add ${root} --json`,
-    'plugin add vinaya-log-hooks@vinaya-log --json'
-  ])
-  const again = installCodex(project, { PATH: codex.PATH })
-  expect(again).toMatchObject({ ok: true, written: [] })
-})
-
-test('codex install prints the two commands when codex is not on the path', () => {
-  const project = temp()
-  const result = installCodex(project, { PATH: temp() })
-  expect(result.ok).toBe(true)
   const notes = result.ok ? result.notes.join('\n') : ''
-  expect(notes).toContain('codex plugin marketplace add ' + join(project, CODEX_MARKETPLACE_DIR))
-  expect(notes).toContain('codex plugin add vinaya-log-hooks@vinaya-log')
+  expect(notes).toContain('trusted project')
+  expect(notes).toContain('/hooks')
+  expect(installCodex(project)).toMatchObject({ ok: true, written: [], unchanged: [file] })
 })
 
-test('codex install reports a failing codex and an unreadable manifest', () => {
+test('codex install keeps another tool\u2019s hooks in the same file', () => {
   const project = temp()
-  const failed = installCodex(project, { PATH: fakeCodex(1).PATH })
-  expect(failed.ok).toBe(false)
-  const manifest = join(project, CODEX_MARKETPLACE_DIR, 'plugins', 'vinaya-log-hooks', 'hooks.json')
-  writeFileSync(manifest, 'oops')
-  const refused = installCodex(project, { PATH: temp() })
-  expect(refused.ok === false && refused.message).toContain(manifest)
+  const file = join(project, CODEX_HOOKS_FILE)
+  mkdirSync(join(project, '.codex'), { recursive: true })
+  const theirs = { hooks: [{ type: 'command', command: 'node other.js' }] }
+  writeFileSync(file, JSON.stringify({ hooks: { SessionStart: [theirs] } }))
+  expect(installCodex(project).ok).toBe(true)
+  const { hooks } = json(file)
+  expect(hooks.SessionStart).toEqual([theirs, { hooks: [{ type: 'command', command: CODEX_COMMAND }] }])
+})
+
+test('codex install refuses a hooks file that is not JSON, naming it, and leaves it alone', () => {
+  const project = temp()
+  const file = join(project, CODEX_HOOKS_FILE)
+  mkdirSync(join(project, '.codex'), { recursive: true })
+  writeFileSync(file, 'oops')
+  const refused = installCodex(project)
+  expect(refused.ok === false && refused.message).toContain(file)
+  expect(readFileSync(file, 'utf8')).toBe('oops')
 })
 
 test('the command line installs claude-code and refuses unknown hosts', () => {

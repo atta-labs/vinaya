@@ -24,6 +24,7 @@ export {
   type NarrationLine,
   reasonWaitsOn
 } from './narration/wording.js'
+export { type Gh, type RunSync, type SyncOptions, syncForge } from './forge/sync.js'
 export { createFolderSource, type FolderSourceOptions } from './reader/folder-source.js'
 export {
   createLineReader,

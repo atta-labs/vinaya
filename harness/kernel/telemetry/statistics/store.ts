@@ -4,7 +4,9 @@
  * on a Log server. It lives in its own folder under the repository's runtime
  * folder, never inside the Log's local-copy folder, whose cleaning deletes
  * files older than `logs.keepDays`. Nothing here deletes a summary: they stay
- * until a person removes the folder.
+ * until a person removes the folder. Beside each summary read from the local
+ * copy it keeps that run's folder print, so a finished run is read again only
+ * when its files changed.
  */
 
 import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
@@ -32,10 +34,28 @@ export type StoredPosition = {
 /** What putting a summary did. */
 export type PutResult = 'added' | 'replaced' | 'kept'
 
+/** One local-copy file of a run, as it stood when the run was last read. */
+export type FolderPrintEntry = { readonly name: string; readonly size: number; readonly mtimeMs: number }
+
+/** A run's local-copy files as they stood when it was last read, sorted by name. */
+export type FolderPrint = readonly FolderPrintEntry[]
+
+export type PutOptions = {
+  /** Replace a finished summary already stored, because its run was read again from changed records. */
+  readonly replaceFinished?: boolean
+}
+
 export type StatisticsStore = {
   get(traceId: string): Promise<RunSummary | null>
-  /** Keeps the summary of a trace: a finished one already stored stays, an unfinished one is replaced. */
-  put(summary: RunSummary): Promise<PutResult>
+  /**
+   * Keeps the summary of a trace: an unfinished one is replaced; a finished one
+   * already stored stays unless `replaceFinished` says its run was read again
+   * from changed records.
+   */
+  put(summary: RunSummary, options?: PutOptions): Promise<PutResult>
+  /** The folder print saved for a trace, or `null` when none was saved. */
+  folderPrint(traceId: string): Promise<FolderPrint | null>
+  saveFolderPrint(traceId: string, print: FolderPrint): Promise<void>
   traceIds(): Promise<string[]>
   position(): Promise<StoredPosition | null>
   savePosition(position: StoredPosition): Promise<void>
@@ -43,6 +63,7 @@ export type StatisticsStore = {
 
 const TRACE_ID = /^[0-9a-f]{32}$/
 const SUMMARIES = 'summaries'
+const FOLDER_PRINTS = 'folder-prints'
 const POSITION = 'position.json'
 
 async function writeWhole(path: string, text: string): Promise<void> {
@@ -61,10 +82,13 @@ async function readText(path: string): Promise<string | null> {
 
 export function createStatisticsStore(dir: string): StatisticsStore {
   const summaries = join(dir, SUMMARIES)
-  const fileOf = (traceId: string): string => {
+  const prints = join(dir, FOLDER_PRINTS)
+  const checked = (traceId: string): string => {
     if (!TRACE_ID.test(traceId)) throw new Error(`not a trace id: ${JSON.stringify(traceId)}`)
-    return join(summaries, `${traceId}.json`)
+    return traceId
   }
+  const fileOf = (traceId: string): string => join(summaries, `${checked(traceId)}.json`)
+  const printOf = (traceId: string): string => join(prints, `${checked(traceId)}.json`)
 
   async function get(traceId: string): Promise<RunSummary | null> {
     const text = await readText(fileOf(traceId))
@@ -78,14 +102,38 @@ export function createStatisticsStore(dir: string): StatisticsStore {
 
   return {
     get,
-    async put(summary) {
+    async put(summary, options = {}) {
       const existing = await get(summary.traceId)
-      if (existing?.finished) return 'kept'
+      if (existing?.finished && options.replaceFinished !== true) return 'kept'
       const text = `${JSON.stringify(summary)}\n`
       if (existing !== null && `${JSON.stringify(existing)}\n` === text) return 'kept'
       await mkdir(summaries, { recursive: true, mode: 0o700 })
       await writeWhole(fileOf(summary.traceId), text)
       return existing === null ? 'added' : 'replaced'
+    },
+    async folderPrint(traceId) {
+      const text = await readText(printOf(traceId))
+      if (text === null) return null
+      try {
+        const parsed = JSON.parse(text) as unknown
+        if (!Array.isArray(parsed)) return null
+        const entries = parsed.filter(
+          (entry): entry is FolderPrintEntry =>
+            typeof entry === 'object' &&
+            entry !== null &&
+            typeof entry.name === 'string' &&
+            typeof entry.size === 'number' &&
+            typeof entry.mtimeMs === 'number'
+        )
+        return entries.length === parsed.length ? entries : null
+      } catch {
+        return null
+      }
+    },
+    async saveFolderPrint(traceId, print) {
+      const path = printOf(traceId)
+      await mkdir(prints, { recursive: true, mode: 0o700 })
+      await writeWhole(path, `${JSON.stringify(print)}\n`)
     },
     async traceIds() {
       try {

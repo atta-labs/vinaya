@@ -52,11 +52,12 @@ function harness() {
   }
 }
 
-function assistant(id: string, input: number, output: number, cache: number) {
+function assistant(id: string, input: number, output: number, cache: number, model?: string) {
   return JSON.stringify({
     type: 'assistant',
     message: {
       id,
+      ...(model === undefined ? {} : { model }),
       content: 'private transcript reply',
       usage: { input_tokens: input, output_tokens: output, cache_read_input_tokens: cache }
     }
@@ -68,8 +69,17 @@ test('replays a Claude Code session with nested steps and an independent token t
   const transcript = join(log.cwd, 'main.jsonl')
   const subTranscript = join(log.cwd, 'subagent.jsonl')
   const first = assistant('same-id', 10, 5, 4)
-  writeFileSync(transcript, [first, first, assistant('second', 7, 8, 12), '{"truncated":'].join('\n'))
-  writeFileSync(subTranscript, `${assistant('same-id', 2, 3, 6)}\n`)
+  writeFileSync(
+    transcript,
+    [
+      first,
+      first,
+      assistant('second', 7, 8, 12, 'claude-main'),
+      assistant('made-up', 0, 0, 0, '<synthetic>'),
+      '{"truncated":'
+    ].join('\n')
+  )
+  writeFileSync(subTranscript, `${assistant('same-id', 2, 3, 6, 'claude-sub')}\n`)
   const edit = {
     tool_name: 'Edit',
     tool_use_id: 'call-edit',
@@ -138,6 +148,10 @@ test('replays a Claude Code session with nested steps and an independent token t
     expect(main?.parentSpanId).toBe(run?.spanId)
     expect(sub?.parentSpanId).toBe(run?.spanId)
     expect(missing?.parentSpanId).toBe(run?.spanId)
+    // The model comes from the transcript's last assistant message; a made-up placeholder names none.
+    expect(main?.attributes[A.requestModel]).toBe('claude-main')
+    expect(sub?.attributes[A.requestModel]).toBe('claude-sub')
+    expect(missing?.attributes).not.toHaveProperty(A.requestModel)
     expect(main?.attributes).toMatchObject({
       [A.usageInputTokens]: 17,
       [A.usageOutputTokens]: 13,
@@ -208,14 +222,20 @@ test('invalid inputs and unreadable state leave recordings alone', async () => {
 
     mkdirSync(join(log.folder, '.hook-state'), { recursive: true })
     writeFileSync(log.stateFile, '{"run":42,"agents":')
-    await log.call('SessionStart')
+    const corrupt = log.rawCall(
+      ['hook', 'claude-code'],
+      JSON.stringify({ hook_event_name: 'SessionStart', session_id: sessionId })
+    )
+    expect(corrupt.exitCode).toBe(0)
+    expect(corrupt.stderr.toString()).toBe('vinaya-log hook: not recorded: hook state is not valid JSON\n')
     expect(readFileSync(log.stateFile, 'utf8')).toBe('{"run":42,"agents":')
     expect((await log.read()).records).toEqual([])
 
     const brokenJson = log.rawCall(['hook', 'claude-code'], '{')
     expect(brokenJson.exitCode).toBe(0)
     expect(brokenJson.stdout.toString()).toBe('')
-    expect(brokenJson.stderr.toString()).toBe('')
+    // One line says why nothing was recorded, without quoting the input.
+    expect(brokenJson.stderr.toString()).toBe('vinaya-log hook: not recorded: input is not valid JSON\n')
     const oversized = log.rawCall(
       ['hook', 'claude-code'],
       JSON.stringify({
@@ -457,3 +477,44 @@ test('flat cost with large prior copy and concurrent hooks in the same session',
     log.clean()
   }
 }, 30_000)
+
+test('each turn end records the branch and commit checked out, once each time they change', async () => {
+  const log = harness()
+  try {
+    const git = (...args: string[]) => {
+      const result = Bun.spawnSync(['git', ...args], { cwd: log.cwd })
+      expect(result.exitCode).toBe(0)
+      return result.stdout.toString().trim()
+    }
+    git('init', '-q', '-b', 'feature/x')
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'one')
+    const first = git('rev-parse', 'HEAD')
+    const env = { VINAYA_LOG_FORGE_SYNC: 'off' }
+    await log.call('SessionStart', {}, undefined, env)
+    await log.call('Stop', {}, undefined, env)
+    await log.call('Stop', {}, undefined, env)
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'two')
+    const second = git('rev-parse', 'HEAD')
+    await log.call('Stop', {}, undefined, env)
+    await log.call('SessionEnd', {}, undefined, env)
+    const saved = (await log.read()).records.filter((r) => r.name === E.changeSaved)
+    expect(saved.map((r) => [r.attributes[A.branch], r.attributes[A.commit]])).toEqual([
+      ['feature/x', first],
+      ['feature/x', second]
+    ])
+  } finally {
+    log.clean()
+  }
+})
+
+test('a turn that ends with no git branch records none', async () => {
+  const log = harness()
+  try {
+    await log.call('SessionStart')
+    await log.call('Stop')
+    await log.call('SessionEnd')
+    expect((await log.read()).records.some((r) => r.name === E.changeSaved)).toBe(false)
+  } finally {
+    log.clean()
+  }
+})

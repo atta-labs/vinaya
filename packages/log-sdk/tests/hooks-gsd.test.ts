@@ -1,0 +1,192 @@
+import { expect, test } from 'bun:test'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '../src/contract/catalogue.js'
+import { hookRunId } from '../src/hooks/core.js'
+import { frontmatter, phasesNamed, readCodeReview, readVerification } from '../src/hooks/gsd.js'
+import { createFolderSource } from '../src/reader/folder-source.js'
+import { createReader } from '../src/reader/source.js'
+import { fixture } from './bin-fixture.js'
+
+const entry = fileURLToPath(new URL('../src/bin/vinaya-log.ts', import.meta.url))
+const DIR = '.planning/phases/01-text-utils'
+
+function harness(host: 'claude-code' | 'codex', sessionId: string) {
+  const log = fixture()
+  const runId = hookRunId(host, sessionId)
+  const send = async (event: string, fields: Record<string, unknown> = {}) => {
+    const child = Bun.spawn([process.execPath, entry, 'hook', host], {
+      cwd: log.cwd,
+      env: { ...process.env, CLAUDE_PROJECT_DIR: log.cwd, VINAYA_REPO: '', VINAYA_LOG_FORGE_SYNC: 'off' },
+      stdin: Buffer.from(JSON.stringify({ hook_event_name: event, session_id: sessionId, ...fields })),
+      stdout: 'pipe',
+      stderr: 'pipe'
+    })
+    const [status, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text()
+    ])
+    expect({ status, stdout, stderr }).toEqual({ status: 0, stdout: '', stderr: '' })
+  }
+  let call = 0
+  /** One tool call that writes `file` with `content` (written to disk between its pre and post hooks). */
+  const write = async (agent: Record<string, unknown>, file: string, content: string) => {
+    call += 1
+    const input =
+      host === 'claude-code'
+        ? { tool_name: 'Write', tool_input: { file_path: join(log.cwd, file), content: 'x' } }
+        : {
+            tool_name: 'apply_patch',
+            tool_input: { command: `*** Begin Patch\n*** Add File: ${file}\n+x\n*** End Patch` }
+          }
+    const fields = { ...agent, ...input, tool_use_id: `call-${call}` }
+    await send('PreToolUse', fields)
+    mkdirSync(join(log.cwd, file, '..'), { recursive: true })
+    writeFileSync(join(log.cwd, file), content)
+    await send('PostToolUse', { ...fields, tool_response: {} })
+  }
+  const read = async (agent: Record<string, unknown>, file: string) => {
+    call += 1
+    const fields = { ...agent, tool_name: 'Bash', tool_input: { command: `cat ${file}` }, tool_use_id: `call-${call}` }
+    await send('PreToolUse', fields)
+    await send('PostToolUse', { ...fields, tool_response: {} })
+  }
+  return {
+    ...log,
+    runId,
+    send,
+    write,
+    read,
+    readRun: async (id: string) => createReader(createFolderSource({ folder: log.folder, runId: id })).readAll()
+  }
+}
+
+const verification = (status: string) =>
+  `---\nphase: 01-text-utils\nstatus: ${status}\nscore: 1/2\n---\n\nprivate notes\n`
+const review = [
+  '---',
+  'phase: 01-text-utils',
+  'findings:',
+  '  critical: 0',
+  '  warning: 1',
+  '  info: 2',
+  '  total: 3',
+  'status: issues_found',
+  '---',
+  '',
+  'private finding text'
+].join('\n')
+
+test('reads GSD phase folders, frontmatter, verification and review files', () => {
+  expect(phasesNamed({ file_path: `/repo/${DIR}/01-01-PLAN.md` })).toEqual([
+    { phase: 1, dir: '01-text-utils', name: 'text utils' }
+  ])
+  expect(phasesNamed('ls .planning/phases/02.1-hotfix-x/ .planning/phases/03-more')).toEqual([
+    { phase: 2, dir: '02.1-hotfix-x', name: 'hotfix x' },
+    { phase: 3, dir: '03-more', name: 'more' }
+  ])
+  expect(frontmatter(review)).toEqual({
+    phase: '01-text-utils',
+    findings: { critical: '0', warning: '1', info: '2', total: '3' },
+    status: 'issues_found'
+  })
+  const file = (text: string) => ({ digest: 'd'.repeat(64), fields: frontmatter(text) })
+  expect(readCodeReview(file(review))).toEqual({
+    verdict: 'changes_requested',
+    severities: ['Important', 'Minor', 'Minor']
+  })
+  expect(readCodeReview(file('---\nstatus: skipped\n---\n'))).toBeUndefined()
+  expect(readVerification(file(verification('passed')))).toEqual({ verdict: 'approve', outcome: 'green' })
+  expect(readVerification(file(verification('gaps_found')))?.outcome).toBe('changes_requested')
+  expect(readVerification(file(verification('human_needed')))?.outcome).toBe('escalated')
+  expect(readVerification(file('no frontmatter'))).toBeUndefined()
+})
+
+for (const host of ['claude-code', 'codex'] as const) {
+  test(`${host}: a GSD phase replays as its own run, with a round per verification and the review's findings`, async () => {
+    const log = harness(host, `gsd-${host}`)
+    mkdirSync(join(log.cwd, `.${host === 'codex' ? 'codex' : 'claude'}/get-shit-done`), { recursive: true })
+    writeFileSync(join(log.cwd, `.${host === 'codex' ? 'codex' : 'claude'}/get-shit-done/VERSION`), '1.42.3\n')
+    const main = {}
+    const executor = { agent_id: 'e1', agent_type: 'gsd-executor' }
+    const reviewer = { agent_id: 'c1', agent_type: 'gsd-code-reviewer' }
+    const verifier = { agent_id: 'v1', agent_type: 'gsd-verifier' }
+    const verifier2 = { agent_id: 'v2', agent_type: 'gsd-verifier' }
+    try {
+      await log.send(host === 'codex' ? 'UserPromptSubmit' : 'SessionStart', { prompt: 'go' })
+      await log.write(main, `${DIR}/01-CONTEXT.md`, 'private context')
+      for (const [agent, work] of [
+        [executor, () => log.write(executor, 'src/text.ts', 'code')],
+        [reviewer, () => log.write(reviewer, `${DIR}/01-REVIEW.md`, review)],
+        [verifier, () => log.write(verifier, `${DIR}/01-VERIFICATION.md`, verification('gaps_found'))],
+        [verifier2, () => log.write(verifier2, `${DIR}/01-VERIFICATION.md`, verification('passed'))]
+      ] as const) {
+        await log.send('SubagentStart', agent)
+        await log.read(agent, `${DIR}/01-01-PLAN.md`)
+        await work()
+        // A later read of an unchanged file is no new verdict.
+        await log.read(agent, `${DIR}/01-VERIFICATION.md`)
+        await log.send('SubagentStop', { ...agent, last_assistant_message: 'private done' })
+      }
+      await log.send(host === 'codex' ? 'Stop' : 'SessionEnd')
+
+      const result = await log.readRun(`${log.runId}-phase-1`)
+      expect(result.gaps).toEqual([])
+      const spans = result.records.filter((r) => r.kind === 'span')
+      const root = spans.find((r) => r.name === `invoke_workflow ${host}`)
+      expect(root?.attributes).toMatchObject({ [A.workRef]: 'Phase 1', [A.runOutcome]: 'ready', [A.runRounds]: 2 })
+      expect(typeof root?.attributes[A.runTimeToGreenMs]).toBe('number')
+      const started = result.records.find((r) => r.name === E.runStarted)
+      expect(started?.attributes[A.processVersion]).toBe('1.42.3')
+      expect(started?.attributes[A.workTitle]).toBe('text utils')
+      expect(spans.find((r) => r.name === 'vinaya.round 1')?.attributes[A.roundOutcome]).toBe('changes_requested')
+      expect(spans.find((r) => r.name === 'vinaya.round 2')?.attributes[A.roundOutcome]).toBe('green')
+      for (const seat of ['gsd-executor', 'gsd-code-reviewer', 'gsd-verifier'])
+        expect(spans.some((r) => r.name === `invoke_agent ${seat}`)).toBe(true)
+      const verdicts = result.records.filter((r) => r.name === E.reviewVerdicts)
+      expect(verdicts.map((r) => [r.attributes[A.seats], r.attributes[A.verdicts]])).toEqual([
+        [['gsd-code-reviewer'], ['changes_requested']],
+        [['gsd-verifier'], ['changes_requested']],
+        [['gsd-verifier'], ['approve']]
+      ])
+      expect(verdicts[0]?.attributes[A.findingSeverities]).toEqual(['Important', 'Minor', 'Minor'])
+      // Each verdict sits under the round it was given in, though another process started that round.
+      const roundSpan = (n: number) => spans.find((r) => r.name === `vinaya.round ${n}`)?.spanId ?? `no round ${n}`
+      expect(verdicts.map((r) => r.spanId)).toEqual([roundSpan(1), roundSpan(1), roundSpan(2)])
+      expect(result.records.filter((r) => r.name === E.stopRuleMet).map((r) => r.attributes[A.rule])).toEqual([
+        'approved'
+      ])
+      expect(JSON.stringify(result.records)).not.toMatch(/private/)
+    } finally {
+      log.clean()
+    }
+  }, 180_000)
+}
+
+test('what a phase verification said before the run is not the run’s verdict; human_needed escalates', async () => {
+  const log = harness('claude-code', 'gsd-before')
+  mkdirSync(join(log.cwd, DIR), { recursive: true })
+  writeFileSync(join(log.cwd, DIR, '01-VERIFICATION.md'), verification('passed'))
+  const verifier = { agent_id: 'v1', agent_type: 'gsd-verifier' }
+  try {
+    await log.send('SessionStart')
+    await log.send('SubagentStart', verifier)
+    await log.read(verifier, `${DIR}/01-VERIFICATION.md`)
+    await log.send('SubagentStop', { ...verifier, last_assistant_message: 'x' })
+    let result = await log.readRun(`${log.runId}-phase-1`)
+    expect(result.records.some((r) => r.name === E.reviewVerdicts)).toBe(false)
+
+    await log.send('SubagentStart', { ...verifier, agent_id: 'v2' })
+    await log.write({ ...verifier, agent_id: 'v2' }, `${DIR}/01-VERIFICATION.md`, verification('human_needed'))
+    await log.send('SubagentStop', { ...verifier, agent_id: 'v2', last_assistant_message: 'x' })
+    await log.send('SessionEnd')
+    result = await log.readRun(`${log.runId}-phase-1`)
+    expect(result.records.find((r) => r.name === E.stopRuleMet)?.attributes[A.rule]).toBe('escalated')
+    const root = result.records.find((r) => r.kind === 'span' && r.name === 'invoke_workflow claude-code')
+    expect(root?.attributes[A.runOutcome]).toBe('escalated')
+  } finally {
+    log.clean()
+  }
+}, 120_000)

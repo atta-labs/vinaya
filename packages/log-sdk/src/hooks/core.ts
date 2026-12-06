@@ -28,9 +28,20 @@ import {
   readReview,
   reviewState,
   SEATS,
+  seatFromReply,
   type SuperpowersState,
   superpowersState
 } from './superpowers.js'
+import {
+  type GsdState,
+  gsdState,
+  gsdVersion,
+  phaseFile,
+  phasesNamed,
+  readCodeReview,
+  readVerification,
+  type VerificationReading
+} from './gsd.js'
 import type { TranscriptProgress, TranscriptResult } from './transcript.js'
 
 const stepKind = z.enum([
@@ -74,7 +85,8 @@ const progressState = z
     seen: z.array(z.string().length(32)).max(4096),
     inputTokens: count.optional(),
     outputTokens: count.optional(),
-    cacheReadInputTokens: count.optional()
+    cacheReadInputTokens: count.optional(),
+    model: z.string().max(120).optional()
   })
   .strict()
 const usageState = z
@@ -96,6 +108,8 @@ const agentState = z
     usage: usageState.optional(),
     task: count.optional(),
     round: count.optional(),
+    briefSeated: z.boolean().optional(),
+    phase: count.optional(),
     review: reviewState.optional()
   })
   .strict()
@@ -105,7 +119,10 @@ const sessionState = z
     run: count.nullable().optional(),
     rootWritten: z.boolean().optional(),
     mainTranscriptOffset: count.optional(),
+    branch: z.string().max(255).optional(),
+    commit: z.string().max(64).optional(),
     superpowers: superpowersState.optional(),
+    gsd: gsdState.optional(),
     agents: z.record(agentState)
   })
   .strict()
@@ -146,7 +163,11 @@ function loadJson(path: string): unknown {
   }
   try {
     if (fstatSync(fd).size > 512 * 1024) throw new Error('hook state too large')
-    return JSON.parse(readFileSync(fd, 'utf8'))
+    try {
+      return JSON.parse(readFileSync(fd, 'utf8'))
+    } catch {
+      throw new Error('hook state is not valid JSON')
+    }
   } finally {
     closeSync(fd)
   }
@@ -176,7 +197,7 @@ export async function withHookSession(
   runId: string,
   location: Location,
   host: HookHost,
-  record: (session: HookSession, usage: UsageRecorded) => void,
+  record: (session: HookSession, usage: UsageRecorded, model?: string) => void,
   options: {
     resume?: boolean
     end?: boolean
@@ -288,7 +309,8 @@ export async function withHookSession(
               },
               openLog
             ),
-            usage
+            usage,
+            result !== undefined && sameProgress ? result.model : undefined
           )
         if (shard === undefined && options.end && sameProgress && result?.offset !== undefined) {
           state.mainTranscriptOffset = result.offset
@@ -373,11 +395,12 @@ class HookSession {
   }
 
   private logOf(agent: Agent): LogHandle {
+    if (agent.phase !== undefined) return this.phaseLog(agent.phase) ?? this.log
     return (agent.task === undefined ? undefined : this.taskLog(agent.task)) ?? this.log
   }
 
   private parentOf(agent: Agent, log: LogHandle): SpanParent {
-    return agent.task !== undefined && agent.round !== undefined && log !== this.log
+    return (agent.task !== undefined || agent.phase !== undefined) && agent.round !== undefined && log !== this.log
       ? this.ref(`round:${agent.round}`, log)
       : this.ref('run', log)
   }
@@ -415,13 +438,22 @@ class HookSession {
     if (state !== undefined) state.pending = state.pending.filter((entry) => entry.callId !== callId)
   }
 
-  private openTask(task: number, name: string): void {
+  /** The Superpowers version the session loaded a skill from: every plan task run after it carries it. */
+  noteSuperpowersVersion(version: string | undefined): void {
+    if (version !== undefined) this.superpowers().version = version
+  }
+
+  private openTask(task: number, name: string, startTime = Date.now()): void {
     const state = this.superpowers()
-    const startTime = Date.now()
     state.tasks[task] = { name, startTime, round: 1, roundStart: startTime }
     const log = this.taskLog(task)
     if (log === undefined) return
-    log.run.started({ process: this.host.name, work: { ref: `Task ${task}`, title: name }, startTime })
+    log.run.started({
+      process: this.host.name,
+      work: { ref: `Task ${task}`, title: name },
+      startTime,
+      ...(state.version === undefined ? {} : { processVersion: state.version })
+    })
     this.checkWrite()
     log.round.started({ number: 1, key: 'round:1', startTime })
     this.checkWrite()
@@ -447,6 +479,7 @@ class HookSession {
     const fromReply = readReview(reply, agent.seat)
     const reading = fromReply.verdict === 'unknown' && agent.review !== undefined ? agent.review : fromReply
     log.review.verdicts({
+      parent: this.ref(`round:${task.round}`, log),
       seats: [{ seat: agent.seat, verdict: reading.verdict }],
       blockingCount: reading.severities.filter(blocks).length,
       findings: reading.severities.map((severity, index) => ({
@@ -471,6 +504,8 @@ class HookSession {
       log
     )
     if (approved) {
+      log.run.stopRuleMet({ rule: 'approved' })
+      this.checkWrite()
       this.end(
         spanName(S.run, this.host.name),
         'run',
@@ -481,7 +516,8 @@ class HookSession {
           [A.runId]: log.runId,
           [A.processName]: this.host.name,
           [A.runRounds]: task.round,
-          [A.runOutcome]: 'ready'
+          [A.runOutcome]: 'ready',
+          [A.runTimeToGreenMs]: Math.max(0, now - task.startTime)
         },
         log
       )
@@ -492,6 +528,188 @@ class HookSession {
     task.roundStart = now
     log.round.started({ number: task.round, key: `round:${task.round}`, startTime: now })
     this.checkWrite()
+  }
+
+  /**
+   * Seats a subagent in the plan task whose brief its tool call names, when no dispatch seated it: the task's run is
+   * opened by its first agent, at that agent's start.
+   */
+  bindBrief(id: string | undefined, brief: { task: number; name: string } | undefined): void {
+    if (id === undefined || brief === undefined) return
+    const agent = this.state.agents[agentIndex(id)]
+    if (agent === undefined || agent.task !== undefined) return
+    const state = this.superpowers()
+    if (state.tasks[brief.task] === undefined) this.openTask(brief.task, brief.name, agent.startTime)
+    const task = state.tasks[brief.task]
+    if (task === undefined || task.ended === true) return
+    agent.task = brief.task
+    agent.round = task.round
+    agent.briefSeated = true
+  }
+
+  /** A brief-seated agent's seat, from what its hand-back reads as; a dispatch-seated agent keeps its seat. */
+  seatByReply(id: string | undefined, reply: string | undefined): void {
+    const agent = this.state.agents[agentIndex(id)]
+    if (agent?.briefSeated === true) agent.seat = seatFromReply(reply)
+  }
+
+  private readonly phaseLogs = new Map<number, LogHandle>()
+
+  private gsd(): GsdState {
+    this.state.gsd ??= { phases: {} }
+    return this.state.gsd
+  }
+
+  /** The handle of a GSD phase's run, whose trace its agents and their steps share. */
+  private phaseLog(phase: number): LogHandle | undefined {
+    const known = this.phaseLogs.get(phase)
+    if (known !== undefined) return known
+    const open = this.state.gsd?.phases[phase]
+    if (open === undefined) return undefined
+    const log = this.openLog(`${this.log.runId}-phase-${phase}`, { ref: `Phase ${phase}`, title: open.name })
+    this.phaseLogs.set(phase, log)
+    return log
+  }
+
+  private openPhase(phase: number, dir: string, name: string, repoRoot: string, startTime: number): void {
+    // What the phase's files already said before this run is not this run's verdict.
+    const verification = phaseFile(repoRoot, dir, 'VERIFICATION')?.digest
+    const review = phaseFile(repoRoot, dir, 'REVIEW')?.digest
+    this.gsd().phases[phase] = {
+      dir,
+      name,
+      startTime,
+      round: 1,
+      roundStart: startTime,
+      ...(verification === undefined ? {} : { verification }),
+      ...(review === undefined ? {} : { review })
+    }
+    const log = this.phaseLog(phase)
+    if (log === undefined) return
+    const version = gsdVersion(repoRoot)
+    log.run.started({
+      process: this.host.name,
+      work: { ref: `Phase ${phase}`, title: name },
+      startTime,
+      ...(version === undefined ? {} : { processVersion: version })
+    })
+    this.checkWrite()
+    log.round.started({ number: 1, key: 'round:1', startTime })
+    this.checkWrite()
+  }
+
+  /**
+   * A tool call that names a GSD phase's folder: the phase's run opens at its first, a GSD agent working in exactly
+   * one phase is seated in it, and once the call is done the phase's review and verification files are read again.
+   */
+  gsdTouched(id: string | undefined, input: unknown, repoRoot: string, done: boolean): void {
+    const named = phasesNamed(input)
+    if (named.length === 0) return
+    const agent = this.state.agents[agentIndex(id)]
+    for (const found of named) {
+      if (this.state.gsd?.phases[found.phase] === undefined) {
+        this.openPhase(found.phase, found.dir, found.name, repoRoot, agent?.startTime ?? Date.now())
+      }
+      const phase = this.state.gsd?.phases[found.phase]
+      if (phase === undefined || phase.ended === true) continue
+      if (
+        id !== undefined &&
+        agent !== undefined &&
+        agent.phase === undefined &&
+        agent.task === undefined &&
+        agent.seat.startsWith('gsd-') &&
+        named.length === 1
+      ) {
+        agent.phase = found.phase
+        agent.round = phase.round
+      }
+      if (done) this.gsdRead(found.phase, repoRoot)
+    }
+  }
+
+  /** Reads every open phase's review and verification again: an agent's or a turn's end may follow a write. */
+  gsdScan(repoRoot: string): void {
+    for (const key of Object.keys(this.state.gsd?.phases ?? {})) this.gsdRead(Number(key), repoRoot)
+  }
+
+  private gsdRead(number: number, repoRoot: string): void {
+    const phase = this.state.gsd?.phases[number]
+    if (phase === undefined || phase.ended === true) return
+    const log = this.phaseLog(number)
+    if (log === undefined) return
+    const review = phaseFile(repoRoot, phase.dir, 'REVIEW')
+    if (review !== undefined && review.digest !== phase.review) {
+      phase.review = review.digest
+      const reading = readCodeReview(review)
+      if (reading !== undefined) {
+        const seat = 'gsd-code-reviewer'
+        log.review.verdicts({
+          parent: this.ref(`round:${phase.round}`, log),
+          seats: [{ seat, verdict: reading.verdict }],
+          blockingCount: reading.severities.filter(blocks).length,
+          findings: reading.severities.map((severity, index) => ({
+            id: String(index + 1),
+            severity,
+            place: '',
+            blocking: blocks(severity),
+            seat
+          }))
+        })
+        this.checkWrite()
+      }
+    }
+    const verification = phaseFile(repoRoot, phase.dir, 'VERIFICATION')
+    if (verification !== undefined && verification.digest !== phase.verification) {
+      phase.verification = verification.digest
+      const reading = readVerification(verification)
+      if (reading !== undefined) this.endPhaseRound(phase, log, reading)
+    }
+  }
+
+  /** A verification ends the phase's round: passed ends the phase green, gaps found go round again, a person ends it. */
+  private endPhaseRound(phase: GsdState['phases'][string], log: LogHandle, reading: VerificationReading): void {
+    log.review.verdicts({
+      parent: this.ref(`round:${phase.round}`, log),
+      seats: [{ seat: 'gsd-verifier', verdict: reading.verdict }],
+      blockingCount: 0,
+      findings: []
+    })
+    this.checkWrite()
+    const now = Math.max(phase.roundStart, Date.now())
+    this.end(
+      spanName(S.round, phase.round),
+      `round:${phase.round}`,
+      this.ref('run', log),
+      phase.roundStart,
+      { [A.roundNumber]: phase.round, [A.roundOutcome]: reading.outcome },
+      log
+    )
+    if (reading.outcome === 'changes_requested') {
+      phase.round += 1
+      phase.roundStart = now
+      log.round.started({ number: phase.round, key: `round:${phase.round}`, startTime: now })
+      this.checkWrite()
+      return
+    }
+    const green = reading.outcome === 'green'
+    log.run.stopRuleMet({ rule: green ? 'approved' : 'escalated' })
+    this.checkWrite()
+    this.end(
+      spanName(S.run, this.host.name),
+      'run',
+      undefined,
+      phase.startTime,
+      {
+        [A.operationName]: 'invoke_workflow',
+        [A.runId]: log.runId,
+        [A.processName]: this.host.name,
+        [A.runRounds]: phase.round,
+        [A.runOutcome]: green ? 'ready' : 'escalated',
+        ...(green ? { [A.runTimeToGreenMs]: Math.max(0, now - phase.startTime) } : {})
+      },
+      log
+    )
+    phase.ended = true
   }
 
   startAgent(id: string | undefined, seat: string, model?: string): void {
@@ -604,7 +822,8 @@ class HookSession {
     }
   }
 
-  endAgent(id: string | undefined, tokens: UsageRecorded): void {
+  /** Ends the agent's span; `model` names the model when the agent's start did not. */
+  endAgent(id: string | undefined, tokens: UsageRecorded, model?: string): void {
     const index = agentIndex(id)
     const agent = this.state.agents[index]
     if (agent === undefined) return
@@ -620,7 +839,7 @@ class HookSession {
         [A.agentName]: agent.seat,
         [A.providerName]: this.host.provider,
         [A.codingAgent]: this.host.name,
-        [A.requestModel]: agent.model,
+        [A.requestModel]: agent.model ?? model,
         [A.usageInputTokens]: tokens.inputTokens,
         [A.usageOutputTokens]: tokens.outputTokens,
         [A.usageCacheReadInputTokens]: tokens.cacheReadInputTokens,
@@ -660,10 +879,29 @@ class HookSession {
     }
   }
 
-  endRun(usage: UsageRecorded): void {
+  /**
+   * Records the branch and commit checked out when a turn ends, once each time they change: the pull request a run
+   * worked in is found later from its branch.
+   */
+  noteBranch(checked: { branch: string; commit: string } | undefined): boolean {
+    if (checked === undefined || typeof this.state.run !== 'number') return false
+    if (this.state.branch === checked.branch && this.state.commit === checked.commit) return false
+    this.log.change.saved({ branch: checked.branch, commit: checked.commit })
+    this.checkWrite()
+    this.state.branch = checked.branch
+    this.state.commit = checked.commit
+    return true
+  }
+
+  /** The branch this run last recorded, if any. */
+  get branch(): string | undefined {
+    return this.state.branch
+  }
+
+  endRun(usage: UsageRecorded, model?: string): void {
     const startTime = this.state.run
     if (typeof startTime !== 'number') return
-    this.endAgent(undefined, usage)
+    this.endAgent(undefined, usage, model)
     if (!this.state.rootWritten) {
       this.end(spanName(S.run, this.host.name), 'run', undefined, startTime, {
         [A.operationName]: 'invoke_workflow',

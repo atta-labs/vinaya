@@ -15,8 +15,15 @@ const counters = [
 
 type Tokens = Pick<UsageRecorded, (typeof counters)[number][1]>
 
-export type TranscriptProgress = Tokens & { file: string; offset: number; seen: string[] }
-export type TranscriptResult = { usage: UsageRecorded; progress?: TranscriptProgress; offset?: number }
+/** `model` is the model the last assistant message read so far names, kept across incremental reads. */
+export type TranscriptProgress = Tokens & { file: string; offset: number; seen: string[]; model?: string }
+export type TranscriptResult = {
+  usage: UsageRecorded
+  progress?: TranscriptProgress
+  offset?: number
+  /** The model the last assistant message read so far names, when one does. */
+  model?: string
+}
 
 export function object(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -64,9 +71,14 @@ export async function transcriptUsage(
     if (size < progress.offset) return unknown('transcript_changed')
 
     const seen = new Set(progress.seen)
+    let model: string | undefined = progress.model
     const consume = (entry: Record<string, unknown> | undefined) => {
       if (entry?.type !== 'assistant' || progress === undefined) return
       const message = object(entry.message)
+      // Claude Code marks messages it makes up itself with a placeholder model; those name no model.
+      if (typeof message?.model === 'string' && message.model !== '' && !message.model.startsWith('<'))
+        model = message.model.slice(0, 120)
+      if (model !== undefined) progress.model = model
       const id = message?.id
       const usage = object(message?.usage)
       if (typeof id !== 'string' || id === '' || usage === undefined) return
@@ -134,7 +146,12 @@ export async function transcriptUsage(
       seen.size === 0
         ? { unknownReason: 'no_assistant_usage' }
         : { inputTokens, outputTokens, cacheReadInputTokens, costUnknownReason: 'not_reported' }
-    return { usage, ...(progress === undefined ? {} : { progress }), offset: nextOffset }
+    return {
+      usage,
+      ...(progress === undefined ? {} : { progress }),
+      offset: nextOffset,
+      ...(model === undefined ? {} : { model })
+    }
   } catch (error) {
     return unknown(
       (error as NodeJS.ErrnoException).code === 'ABORT_ERR' ? 'transcript_time_limit' : 'unreadable_transcript'

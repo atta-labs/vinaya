@@ -102,6 +102,54 @@ function noiseDocument(runId: string, writer: string) {
   }
 }
 
+/** An event written after the run span ended: a revert of the run's change. */
+function revertedDocument(runId: string, writer: string, seconds = 30) {
+  return {
+    resourceLogs: [
+      {
+        resource: { attributes: [] },
+        scopeLogs: [
+          {
+            logRecords: [
+              {
+                eventName: E.changeReverted,
+                traceId: traceIdFor(runId),
+                spanId: 'a'.repeat(16),
+                timeUnixNano: at(seconds),
+                attributes: [str(A.runId, runId), str(A.reason, 'broke main'), ...stamp(writer)]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
+
+/** A \`vinaya\` command's own record, written under a run id of its own. */
+function commandDocument(runId: string, writer: string) {
+  return {
+    resourceLogs: [
+      {
+        resource: { attributes: [] },
+        scopeLogs: [
+          {
+            logRecords: [
+              {
+                eventName: E.commandCompleted,
+                traceId: traceIdFor(runId),
+                spanId: 'b'.repeat(16),
+                timeUnixNano: at(40),
+                attributes: [str(A.action, 'stats'), str(A.result, 'ok'), ...stamp(writer)]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
+
 function writeFolderFile(folder: string, runId: string, signal: 'logs' | 'traces', document: unknown, index = 0): void {
   const path = join(folder, `${runId}~w1~${String(index).padStart(12, '0')}.${signal}.jsonl`)
   appendFileSync(path, `${JSON.stringify(document)}\n`)
@@ -212,6 +260,49 @@ describe('the local copy', () => {
     expect(await createStatisticsStore(storeDir).traceIds()).toEqual([])
   })
 
+  test('a finished run is read again when records arrive after its run span ended, then kept', async () => {
+    const { folder, storeDir } = dirs()
+    writeFolderFile(folder, 'run-r', 'logs', startedDocument('run-r', 'w1'))
+    writeFolderFile(folder, 'run-r', 'traces', runSpanDocument('run-r', 'w1'))
+    await collectSummaries({ folder, storeDir })
+    const store = createStatisticsStore(storeDir)
+    expect((await store.get(traceIdFor('run-r')))?.reverts).toBe(0)
+
+    writeFolderFile(folder, 'run-r', 'logs', revertedDocument('run-r', 'w9'), 1)
+    const report = await collectSummaries({ folder, storeDir })
+    expect(report).toMatchObject({ runsRead: 1, summariesAdded: 0, unfinished: 0, noRunStart: 0 })
+    expect((await store.get(traceIdFor('run-r')))?.reverts).toBe(1)
+
+    writeFolderFile(folder, 'run-r', 'logs', revertedDocument('run-r', 'w1', 31))
+    expect((await collectSummaries({ folder, storeDir })).runsRead).toBe(1)
+    expect((await store.get(traceIdFor('run-r')))?.reverts).toBe(2)
+    expect((await collectSummaries({ folder, storeDir })).runsRead).toBe(0)
+  })
+
+  test('a finished run whose files were only cleaned away keeps its summary and is not read', async () => {
+    const { folder, storeDir } = dirs()
+    writeFolderFile(folder, 'run-k', 'logs', startedDocument('run-k', 'w1'))
+    writeFolderFile(folder, 'run-k', 'traces', runSpanDocument('run-k', 'w1'))
+    await collectSummaries({ folder, storeDir })
+    rmSync(join(folder, 'run-k~w1~000000000000.logs.jsonl'))
+
+    expect((await collectSummaries({ folder, storeDir })).runsRead).toBe(0)
+    const stored = await createStatisticsStore(storeDir).get(traceIdFor('run-k'))
+    expect(stored?.finished).toBe(true)
+    expect(stored?.startedAt).toEqual({ known: true, value: expect.any(String) })
+  })
+
+  test('a run id holding only command records is not a run', async () => {
+    const { folder, storeDir } = dirs()
+    writeFolderFile(folder, 'cmd-1', 'logs', commandDocument('cmd-1', 'w1'))
+    writeFolderFile(folder, 'cmd-2', 'logs', commandDocument('cmd-2', 'w1'))
+    writeFolderFile(folder, 'run-a', 'logs', startedDocument('run-a', 'w1'))
+    const report = await collectSummaries({ folder, storeDir })
+    expect(report).toMatchObject({ runsRead: 1, summariesAdded: 1, noRunStart: 0 })
+    expect(await createStatisticsStore(storeDir).traceIds()).toEqual([traceIdFor('run-a')])
+    expect(await collectSummaries({ folder, storeDir })).toMatchObject({ runsRead: 1, noRunStart: 0 })
+  })
+
   test('the store sits beside, never inside, the local-copy folder', async () => {
     const { folder, storeDir } = dirs()
     writeFolderFile(folder, 'run-a', 'logs', startedDocument('run-a', 'w1'))
@@ -291,6 +382,38 @@ describe('the Log server', () => {
     const report = await collectSummaries({ folder, storeDir, server: route.server() })
     expect(report).toMatchObject({ runsRead: 0, summariesAdded: 0, noRunStart: 1 })
     expect(report.server).toEqual({ state: 'read', after: 1 })
+  })
+
+  test('a record of a finished run that arrives on a later page reads that run again', async () => {
+    const { folder, storeDir } = dirs()
+    const route = fakeRoute()
+    route.add('started', 'run-a', startedDocument('run-a', 'w2'))
+    route.add('span', 'run-a', runSpanDocument('run-a', 'w2'))
+    await collectSummaries({ folder, storeDir, server: route.server() })
+    const store = createStatisticsStore(storeDir)
+    expect((await store.get(traceIdFor('run-a')))?.reverts).toBe(0)
+
+    route.add('started', 'run-a', revertedDocument('run-a', 'w3'))
+    const report = await collectSummaries({ folder, storeDir, server: route.server() })
+    expect(report).toMatchObject({ runsRead: 1, summariesAdded: 0, unfinished: 0, noRunStart: 0 })
+    expect(report.server).toEqual({ state: 'read', after: 3 })
+    expect((await store.get(traceIdFor('run-a')))?.reverts).toBe(1)
+    expect(await store.position()).toMatchObject({ after: 3, pending: [] })
+
+    route.requests.length = 0
+    expect((await collectSummaries({ folder, storeDir, server: route.server() })).runsRead).toBe(0)
+    expect(route.requests).toEqual([{ after: 3, run: null, authorization: 'Bearer good' }])
+  })
+
+  test('a trace holding only command records is not counted', async () => {
+    const { folder, storeDir } = dirs()
+    const route = fakeRoute()
+    route.add('started', 'cmd-1', commandDocument('cmd-1', 'w2'))
+    route.add('started', 'run-a', startedDocument('run-a', 'w2'))
+    route.add('span', 'run-a', runSpanDocument('run-a', 'w2'))
+    const report = await collectSummaries({ folder, storeDir, server: route.server() })
+    expect(report).toMatchObject({ runsRead: 1, summariesAdded: 1, noRunStart: 0 })
+    expect(report.server).toEqual({ state: 'read', after: 3 })
   })
 
   test('a server emptied behind the saved position is read from the start', async () => {

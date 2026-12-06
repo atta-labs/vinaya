@@ -1,8 +1,18 @@
 import { expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '../src/contract/catalogue.js'
 import { hookRunId } from '../src/hooks/core.js'
-import { claudeDispatch, codexDispatch, readReview, SEATS } from '../src/hooks/superpowers.js'
+import {
+  briefTask,
+  claudeDispatch,
+  codexDispatch,
+  readReview,
+  SEATS,
+  superpowersVersion
+} from '../src/hooks/superpowers.js'
 import { createFolderSource } from '../src/reader/folder-source.js'
 import { createReader } from '../src/reader/source.js'
 import { fixture } from './bin-fixture.js'
@@ -291,3 +301,157 @@ test('a reply that does not follow the review format records an unknown verdict 
     log.clean()
   }
 }, 120_000)
+
+test('a verdict line written with a dash instead of a colon reads the same', () => {
+  expect(
+    readReview(approved.replace('**Task quality:** Approved', '**Task quality** — Approved.'), SEATS.reviewer)
+  ).toEqual(readReview(approved, SEATS.reviewer))
+  const fixRound = addressed.replace('**Fix round:** All', '**Fix round** – All')
+  expect(readReview(fixRound, SEATS.rereviewer).verdict).toBe('approve')
+})
+
+test('with the dispatch text encrypted, agents are seated in a plan task by the task brief they read', async () => {
+  const log = harness('codex', 'sdd-codex-brief')
+  const brief = '.superpowers/sdd/plan/task-1-brief.md'
+  mkdirSync(join(log.cwd, '.superpowers/sdd/plan'), { recursive: true })
+  writeFileSync(join(log.cwd, brief), '### Task 1: Slugify text\n\nprivate requirements\n')
+  const spawn = (id: string) => ({
+    tool_name: 'collaborationspawn_agent',
+    tool_use_id: id,
+    tool_input: { message: 'gAAAAABencrypted', task_name: 'task1', agent_type: 'default' }
+  })
+  const agent = async (id: string, call: string, reply: string) => {
+    await log.send('PreToolUse', spawn(call))
+    await log.send('SubagentStart', { agent_id: id, agent_type: 'default', model: 'm' })
+    const read = { agent_id: id, agent_type: 'default', tool_name: 'Bash', tool_use_id: `${id}-read` }
+    await log.send('PreToolUse', { ...read, tool_input: { command: `cat ${brief}` } })
+    await log.send('PostToolUse', { ...read, tool_input: { command: `cat ${brief}` }, tool_response: {} })
+    await log.send('PostModelRequest', {
+      agent_id: id,
+      agent_type: 'default',
+      status: 'completed',
+      token_usage: { input_tokens: 3, cached_input_tokens: 0, output_tokens: 1 }
+    })
+    await log.send('SubagentStop', { agent_id: id, agent_type: 'default', last_assistant_message: reply })
+    await log.send('PostToolUse', { ...spawn(call), tool_response: { agent_id: id } })
+  }
+  const plugin = join(log.cwd, 'plugins/superpowers')
+  mkdirSync(join(plugin, '.codex-plugin'), { recursive: true })
+  writeFileSync(join(plugin, '.codex-plugin/plugin.json'), JSON.stringify({ name: 'superpowers', version: '6.3.0' }))
+  try {
+    await log.send('UserPromptSubmit', { prompt: 'go' })
+    const skill = {
+      tool_name: 'Bash',
+      tool_use_id: 'skill',
+      tool_input: { command: `sed -n 1,200p ${plugin}/skills/subagent-driven-development/SKILL.md` }
+    }
+    await log.send('PreToolUse', skill)
+    await log.send('PostToolUse', { ...skill, tool_response: {} })
+    await agent('w1', 'c1', '**Status:** DONE\nprivate report')
+    await agent('r1', 'c2', needsFixes.replace('**Task quality:** Needs fixes', '**Task quality** — Needs fixes'))
+    await agent('w2', 'c3', '**Status:** DONE\nprivate fix')
+    await agent('r2', 'c4', addressed)
+    await log.send('Stop')
+
+    const result = await log.readRun(`${log.runId}-task-1`)
+    expect(result.gaps).toEqual([])
+    const spans = result.records.filter((r) => r.kind === 'span')
+    const root = spans.find((r) => r.name === 'invoke_workflow codex')
+    expect(root?.attributes).toMatchObject({
+      [A.workRef]: 'Task 1',
+      [A.workTitle]: 'Slugify text',
+      [A.runOutcome]: 'ready',
+      [A.runRounds]: 2
+    })
+    expect(typeof root?.attributes[A.runTimeToGreenMs]).toBe('number')
+    expect(result.records.find((r) => r.name === E.runStarted)?.attributes[A.processVersion]).toBe('6.3.0')
+    expect(spans.filter((r) => r.name === 'invoke_agent implementer')).toHaveLength(2)
+    expect(spans.filter((r) => r.name === 'invoke_agent task-reviewer')).toHaveLength(1)
+    expect(spans.filter((r) => r.name === 'invoke_agent re-reviewer')).toHaveLength(1)
+    expect(spans.find((r) => r.name === 'vinaya.round 1')?.attributes[A.roundOutcome]).toBe('changes_requested')
+    expect(spans.find((r) => r.name === 'vinaya.round 2')?.attributes[A.roundOutcome]).toBe('green')
+    const verdicts = result.records.filter((r) => r.name === E.reviewVerdicts).map((r) => r.attributes[A.verdicts])
+    expect(verdicts).toEqual([['changes_requested'], ['approve']])
+    const roundSpan = (n: number) => spans.find((r) => r.name === `vinaya.round ${n}`)?.spanId ?? `no round ${n}`
+    expect(result.records.filter((r) => r.name === E.reviewVerdicts).map((r) => r.spanId)).toEqual([
+      roundSpan(1),
+      roundSpan(2)
+    ])
+    expect(result.records.find((r) => r.name === E.stopRuleMet)?.attributes[A.rule]).toBe('approved')
+    expect(await log.raw(log.runId, `${log.runId}-task-1`)).not.toMatch(/private/)
+  } finally {
+    log.clean()
+  }
+}, 120_000)
+
+test('a task brief with no heading is named from the plan it was cut from', () => {
+  const root = mkdtempSync(join(tmpdir(), 'vinaya-brief-'))
+  try {
+    mkdirSync(join(root, '.superpowers/sdd/wrap'), { recursive: true })
+    mkdirSync(join(root, 'docs/superpowers/plans'), { recursive: true })
+    mkdirSync(join(root, 'plans'), { recursive: true })
+    const plan =
+      '# Plan\n\n```\n### Task 1: fenced decoy\n```\n\n### Task 1: indent\n\nprivate\n\n### Task 12: wrapWords\n'
+    writeFileSync(join(root, 'docs/superpowers/plans/wrap.md'), plan)
+    writeFileSync(join(root, '.superpowers/sdd/wrap/task-1-brief.md'), '# Global Constraints\n- none\n')
+    const read = (n: number) => briefTask({ command: `cat .superpowers/sdd/wrap/task-${n}-brief.md` }, root)
+    expect(read(1)).toEqual({ task: 1, name: 'indent' })
+    expect(read(12)).toEqual({ task: 12, name: 'wrapWords' })
+    // The ledger's plan path wins over the default plan folder.
+    writeFileSync(join(root, 'plans/other.md'), '### Task 1: from the ledger\n')
+    writeFileSync(join(root, '.superpowers/sdd/wrap/progress.md'), '# SDD ledger — plan: plans/other.md\n')
+    expect(read(1)).toEqual({ task: 1, name: 'from the ledger' })
+    // A ledger naming a file outside the project is not read; with no plan heading the brief's own heading names it.
+    writeFileSync(join(root, '.superpowers/sdd/wrap/progress.md'), '# SDD ledger — plan: /etc/hosts.md\n')
+    rmSync(join(root, 'docs/superpowers/plans/wrap.md'))
+    writeFileSync(join(root, '.superpowers/sdd/wrap/task-1-brief.md'), 'x\n\n### Task 1: from the brief\n')
+    expect(read(1)).toEqual({ task: 1, name: 'from the brief' })
+    expect(read(3)).toEqual({ task: 3, name: 'Task 3' })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('the Superpowers version is read from the plugin a skill is loaded from, on either host', () => {
+  const root = mkdtempSync(join(tmpdir(), 'vinaya-sp-version-'))
+  try {
+    const project = join(root, 'project')
+    const claude = join(root, 'claude')
+    const codexPlugin = join(root, 'codex/plugins/superpowers')
+    mkdirSync(project)
+    mkdirSync(join(claude, 'plugins'), { recursive: true })
+    mkdirSync(join(codexPlugin, '.codex-plugin'), { recursive: true })
+    writeFileSync(
+      join(codexPlugin, '.codex-plugin/plugin.json'),
+      JSON.stringify({ name: 'superpowers', version: '7.0.1' })
+    )
+    const read = `cat ${codexPlugin}/skills/subagent-driven-development/SKILL.md`
+    expect(superpowersVersion('exec_command', { cmd: read }, project, claude)).toBe('7.0.1')
+    // A skill of another plugin, or a manifest that is not Superpowers', gives no version.
+    expect(
+      superpowersVersion('Bash', { command: `cat ${root}/other/skills/x/SKILL.md` }, project, claude)
+    ).toBeUndefined()
+    writeFileSync(join(codexPlugin, '.codex-plugin/plugin.json'), JSON.stringify({ name: 'other', version: '1.0.0' }))
+    expect(superpowersVersion('exec_command', { cmd: read }, project, claude)).toBeUndefined()
+
+    const entry = (scope: string, version: string, projectPath?: string) => ({
+      scope,
+      version,
+      installPath: '/x',
+      ...(projectPath === undefined ? {} : { projectPath })
+    })
+    const installed = (entries: unknown[]) =>
+      writeFileSync(
+        join(claude, 'plugins/installed_plugins.json'),
+        JSON.stringify({ version: 2, plugins: { 'superpowers@market': entries } })
+      )
+    const skill = { skill: 'superpowers:subagent-driven-development' }
+    installed([entry('user', '6.3.0'), entry('local', '6.4.0', project)])
+    expect(superpowersVersion('Skill', skill, project, claude)).toBe('6.4.0')
+    installed([entry('user', '6.3.0'), entry('local', '6.4.0', join(root, 'elsewhere'))])
+    expect(superpowersVersion('Skill', skill, project, claude)).toBe('6.3.0')
+    expect(superpowersVersion('Skill', { skill: 'caveman:caveman' }, project, claude)).toBeUndefined()
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

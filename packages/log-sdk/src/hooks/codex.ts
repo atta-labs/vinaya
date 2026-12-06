@@ -1,6 +1,7 @@
-import { commandName, name, text } from './claude-code.js'
+import { checkedOut } from './branch.js'
+import { commandName, type HookOutcome, name, text } from './claude-code.js'
 import { hookRunId, type StepDetails, withHookSession } from './core.js'
-import { codexDispatch } from './superpowers.js'
+import { briefTask, codexDispatch, superpowersVersion } from './superpowers.js'
 import { object, wholeNumber } from './transcript.js'
 
 const host = { name: 'codex', provider: 'openai' }
@@ -11,6 +12,14 @@ const kinds = new Map<string, StepDetails['kind']>([
   ['followup_task', 'delegating'],
   ['Bash', 'running']
 ])
+
+/**
+ * Codex names its multi-agent tools under a `collaboration` namespace (`collaborationspawn_agent`) in newer
+ * releases and bare (`spawn_agent`) in older ones; both mean the same tool.
+ */
+export function baseTool(tool: string): string {
+  return tool.startsWith('collaboration') ? tool.slice('collaboration'.length) : tool
+}
 
 const events = new Set([
   'SessionStart',
@@ -40,7 +49,7 @@ function patchCounts(input: unknown): Pick<StepDetails, 'linesAdded' | 'linesRem
 }
 
 function describeStep(tool: string, callId: string, input: unknown): StepDetails {
-  let kind = kinds.get(tool) ?? 'tool request'
+  let kind = kinds.get(baseTool(tool)) ?? 'tool request'
   let target: string | undefined
   let counts: Pick<StepDetails, 'linesAdded' | 'linesRemoved'> = {}
   if (tool === 'Bash') {
@@ -73,7 +82,7 @@ function requestTokens(value: unknown): { input: number; output: number; cached:
 
 type Location = { repoRoot: string; repository?: string }
 
-export async function recordCodexHook(input: string, location: () => Location): Promise<void> {
+export async function recordCodexHook(input: string, location: () => Location): Promise<HookOutcome> {
   const hook = object(JSON.parse(input))
   if (hook === undefined) return
   const event = text(hook.hook_event_name)
@@ -84,18 +93,20 @@ export async function recordCodexHook(input: string, location: () => Location): 
   if (hook.agent_id !== undefined && agentId === undefined) return
   if ((event === 'SubagentStart' || event === 'SubagentStop') && agentId === undefined) return
   const seat = name(hook.agent_type) ?? (agentId === undefined ? 'main' : 'subagent')
+  // Every Codex hook names the model, so an agent resumed after its end keeps naming it.
+  const model = name(hook.model)
   const runId = hookRunId(host.name, sessionId)
   const directory = location()
 
   if (event === 'SessionStart' || event === 'UserPromptSubmit') {
     if (agentId !== undefined) return
-    await withHookSession(runId, directory, host, (session) => session.startAgent(undefined, seat, name(hook.model)), {
+    await withHookSession(runId, directory, host, (session) => session.startAgent(undefined, seat, model), {
       resume: true
     })
     return
   }
   if (event === 'SubagentStart') {
-    await withHookSession(runId, directory, host, (session) => session.startAgent(agentId, seat, name(hook.model)), {
+    await withHookSession(runId, directory, host, (session) => session.startAgent(agentId, seat, model), {
       agentId
     })
     return
@@ -106,7 +117,9 @@ export async function recordCodexHook(input: string, location: () => Location): 
       directory,
       host,
       (session) => {
+        session.seatByReply(agentId, text(hook.last_assistant_message))
         session.concludeReview(agentId, text(hook.last_assistant_message))
+        session.gsdScan(directory.repoRoot)
         session.endAgent(agentId, session.summedUsage(agentId))
       },
       {
@@ -118,10 +131,21 @@ export async function recordCodexHook(input: string, location: () => Location): 
   }
   if (event === 'Stop') {
     if (agentId !== undefined) return
-    await withHookSession(runId, directory, host, (session) => session.endRun(session.summedUsage(undefined)), {
-      end: true
-    })
-    return
+    const checked = checkedOut(directory.repoRoot)
+    let branch: string | undefined
+    await withHookSession(
+      runId,
+      directory,
+      host,
+      (session) => {
+        session.gsdScan(directory.repoRoot)
+        session.noteBranch(checked)
+        branch = session.branch
+        session.endRun(session.summedUsage(undefined))
+      },
+      { end: true }
+    )
+    return branch === undefined ? undefined : { turnEnded: runId }
   }
   if (event === 'PostModelRequest') {
     await withHookSession(
@@ -130,8 +154,12 @@ export async function recordCodexHook(input: string, location: () => Location): 
       host,
       (session) => {
         // A request after an agent's end must not open a new span; only the main thread starts here.
-        if (agentId === undefined) session.startAgent(agentId, seat)
-        session.addUsage(agentId, requestTokens(hook.token_usage))
+        if (agentId === undefined) session.startAgent(agentId, seat, model)
+        const tokens = requestTokens(hook.token_usage)
+        // A request Codex reports as failed or cancelled carries no usage and is not counted; a completed
+        // request without usage still leaves the agent's usage unknown.
+        if (tokens === undefined && (hook.status === 'failed' || hook.status === 'cancelled')) return
+        session.addUsage(agentId, tokens)
       },
       { agentId }
     )
@@ -146,13 +174,17 @@ export async function recordCodexHook(input: string, location: () => Location): 
     directory,
     host,
     (session) => {
-      const dispatching = agentId === undefined && tool === 'spawn_agent'
+      const dispatching = agentId === undefined && baseTool(tool) === 'spawn_agent'
       if (event === 'PreToolUse' && dispatching)
         session.dispatched(callId, codexDispatch(object(hook.tool_input) ?? {}))
       if (event !== 'PreToolUse' && dispatching) session.dispatchEnded(callId)
-      session.startAgent(agentId, seat)
+      session.startAgent(agentId, seat, model)
+      if (event === 'PreToolUse')
+        session.noteSuperpowersVersion(superpowersVersion(tool, hook.tool_input, directory.repoRoot))
+      session.bindBrief(agentId, briefTask(hook.tool_input, directory.repoRoot))
+      session.gsdTouched(agentId, hook.tool_input, directory.repoRoot, event !== 'PreToolUse')
       if (event === 'PreToolUse') {
-        session.startStep(agentId, { tool, callId, kind: kinds.get(tool) ?? 'tool request' })
+        session.startStep(agentId, { tool, callId, kind: kinds.get(baseTool(tool)) ?? 'tool request' })
       } else {
         const { errorType, exitCode } = failure(hook.tool_response)
         session.endStep(agentId, describeStep(tool, callId, hook.tool_input), errorType, exitCode)

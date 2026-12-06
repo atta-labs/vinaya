@@ -1,0 +1,293 @@
+import { expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '../src/contract/catalogue.js'
+import { type Gh, syncForge } from '../src/forge/sync.js'
+import { createFolderSource } from '../src/reader/folder-source.js'
+import type { OtelRecord } from '../src/reader/records.js'
+import { createReader } from '../src/reader/source.js'
+import { connect } from '../src/writer/connect.js'
+
+const REPO = 'acme/widgets'
+const RUN = 'claude-code-0123456789abcdef0123456789abcdef'
+const HEAD = 'a'.repeat(40)
+const HEAD2 = 'b'.repeat(40)
+const MERGE = 'c'.repeat(40)
+
+type Pr = {
+  number: number
+  url: string
+  state: 'OPEN' | 'MERGED' | 'CLOSED'
+  headRefOid: string
+  baseRefName: string
+  createdAt: string
+  mergedAt: string | null
+  closedAt: string | null
+  mergedBy: { login: string } | null
+  mergeCommit: { oid: string } | null
+  mergeable: string
+}
+
+function pr(over: Partial<Pr> = {}): Pr {
+  return {
+    number: 7,
+    url: `https://github.com/${REPO}/pull/7`,
+    state: 'OPEN',
+    headRefOid: HEAD,
+    baseRefName: 'main',
+    createdAt: new Date(Date.now() + 1000).toISOString(),
+    mergedAt: null,
+    closedAt: null,
+    mergedBy: null,
+    mergeCommit: null,
+    mergeable: 'MERGEABLE',
+    ...over
+  }
+}
+
+/** A forge whose answers each test step sets; every call is kept. */
+function forge() {
+  const world = {
+    pulls: [] as Pr[],
+    checks: {} as Record<string, { name: string; status: string; conclusion: string | null }[]>,
+    commits: [] as { sha: string; commit: { message: string; committer: { date: string } } }[],
+    revertPulls: [] as { number: number; mergedAt: string | null }[],
+    down: false,
+    calls: [] as string[]
+  }
+  const gh: Gh = (args) => {
+    world.calls.push(args.join(' '))
+    if (world.down) return undefined
+    if (args[0] === 'pr' && args[1] === 'list' && args.includes('--head')) {
+      const branch = args[args.indexOf('--head') + 1]
+      return JSON.stringify(branch === 'feature/x' ? world.pulls : [])
+    }
+    if (args[0] === 'pr' && args[1] === 'view') {
+      const found = world.pulls.find((p) => String(p.number) === args[2])
+      return found === undefined ? undefined : JSON.stringify(found)
+    }
+    if (args[0] === 'pr' && args[1] === 'list' && args.includes('--search')) return JSON.stringify(world.revertPulls)
+    if (args[0] === 'api' && args[1]?.includes('/check-runs')) {
+      const sha = args[1].split('/commits/')[1]?.split('/')[0] ?? ''
+      return JSON.stringify({ check_runs: world.checks[sha] ?? [] })
+    }
+    if (args[0] === 'api' && args[1]?.includes('/commits?')) return JSON.stringify(world.commits)
+    return undefined
+  }
+  return { world, gh }
+}
+
+async function repo(branches: string[] = ['feature/x']) {
+  const temp = mkdtempSync(join(tmpdir(), 'vinaya-forge-'))
+  const repoRoot = join(temp, 'repo')
+  const runtimeDir = join(temp, 'runtime')
+  mkdirSync(repoRoot)
+  writeFileSync(join(repoRoot, 'log.config.json'), JSON.stringify({ runtimeDir }))
+  const log = connect({ repoRoot, repository: REPO, runId: RUN })
+  log.run.started({ process: 'claude-code' })
+  for (const branch of branches) log.change.saved({ branch, commit: HEAD })
+  await log.shutdown()
+  const logs = join(runtimeDir, 'logs')
+  const folder = join(logs, readdirSync(logs)[0] ?? '')
+  const read = async (): Promise<OtelRecord[]> =>
+    (await createReader(createFolderSource({ folder, runId: RUN })).readAll()).records.filter(
+      (r) => r.name !== E.runStarted
+    )
+  const sync = (gh: Gh, now?: () => number) =>
+    syncForge({ folder, repoRoot, repository: REPO, gh, ...(now === undefined ? {} : { now }) })
+  return { folder, read, sync, clean: () => rmSync(temp, { recursive: true, force: true }) }
+}
+
+const names = (records: readonly OtelRecord[]) => records.filter((r) => r.name !== E.changeSaved).map((r) => r.name)
+
+test('a run is linked to the pull request of the branch it recorded, and each fact is written once', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    world.pulls = [pr()]
+    world.checks[HEAD] = [{ name: 'test', status: 'in_progress', conclusion: null }]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.opened'])
+    const opened = (await r.read()).find((x) => x.name === E.changeOpened)
+    expect(opened?.attributes[A.change]).toBe('7')
+    expect(opened?.attributes[A.changeLink]).toBe(`https://github.com/${REPO}/pull/7`)
+    expect(opened?.attributes[A.workRef]).toBe(`${REPO}#7`)
+
+    world.checks[HEAD] = [
+      { name: 'test', status: 'completed', conclusion: 'failure' },
+      { name: 'lint', status: 'completed', conclusion: 'success' }
+    ]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['checks.ci red'])
+    expect((await r.sync(gh))[0]?.wrote).toEqual([])
+    const records = await r.read()
+    const notPassed = records.find((x) => x.name === E.checkNotPassed)
+    expect(notPassed?.attributes[A.checkName]).toBe('test')
+    const ran = records.find((x) => x.kind === 'span' && x.attributes[A.checksRan] !== undefined)
+    expect(ran?.attributes[A.checksRan]).toBe(2)
+    expect(ran?.attributes[A.failedNames]).toEqual(['test'])
+    expect(records.every((x) => x.name === E.changeSaved || x.attributes[A.workRef] === `${REPO}#7`)).toBe(true)
+  } finally {
+    r.clean()
+  }
+})
+
+test('a new head commit gets its own CI result; a conflict and its recovery are each written once', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    world.pulls = [pr({ mergeable: 'CONFLICTING' })]
+    world.checks[HEAD] = [{ name: 'test', status: 'completed', conclusion: 'failure' }]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.opened', 'checks.ci red', 'change.conflicted'])
+    expect((await r.sync(gh))[0]?.wrote).toEqual([])
+    world.pulls = [pr({ headRefOid: HEAD2, mergeable: 'MERGEABLE' })]
+    world.checks[HEAD2] = [{ name: 'test', status: 'completed', conclusion: 'success' }]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['checks.ci green', 'change.recovered'])
+    expect((await r.sync(gh))[0]?.wrote).toEqual([])
+  } finally {
+    r.clean()
+  }
+})
+
+test('a merge is the run approved; a later revert commit of the merge is an escape, written once', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    const mergedAt = new Date(Date.now() + 5000).toISOString()
+    world.pulls = [
+      pr({ state: 'MERGED', mergedAt, closedAt: mergedAt, mergedBy: { login: 'dana' }, mergeCommit: { oid: MERGE } })
+    ]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.opened', 'change.merged', 'run.stop_rule_met approved'])
+    world.commits = [
+      {
+        sha: 'd'.repeat(40),
+        commit: { message: `Revert "x"\n\nThis reverts commit ${MERGE}.`, committer: { date: mergedAt } }
+      }
+    ]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.reverted'])
+    expect(await r.sync(gh)).toEqual([])
+    const records = await r.read()
+    expect(names(records).sort()).toEqual([E.changeMerged, E.changeOpened, E.changeReverted, E.stopRuleMet].sort())
+    const merged = records.find((x) => x.name === E.changeMerged)
+    expect(merged?.attributes[A.actor]).toBe('dana')
+    expect(merged?.time).toBe(String(Date.parse(mergedAt) * 1_000_000))
+    expect(records.find((x) => x.name === E.stopRuleMet)?.attributes[A.rule]).toBe('approved')
+  } finally {
+    r.clean()
+  }
+})
+
+test('a revert pull request that names the merged one is an escape too', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    const mergedAt = new Date(Date.now() + 5000).toISOString()
+    world.pulls = [pr({ state: 'MERGED', mergedAt, mergeCommit: { oid: MERGE } })]
+    await r.sync(gh)
+    world.revertPulls = [{ number: 9, mergedAt }]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.reverted'])
+    expect((await r.read()).find((x) => x.name === E.changeReverted)?.attributes[A.reason]).toBe(
+      'reverted by pull request 9'
+    )
+  } finally {
+    r.clean()
+  }
+})
+
+test('a closed pull request is written as closed with no approval, and is not read again', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    const closedAt = new Date(Date.now() + 5000).toISOString()
+    world.pulls = [pr({ state: 'CLOSED', closedAt })]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.opened', 'change.closed'])
+    world.calls.length = 0
+    expect(await r.sync(gh)).toEqual([])
+    expect(world.calls).toEqual([])
+  } finally {
+    r.clean()
+  }
+})
+
+test('a pull request that ended before the run began is not the run’s; a run with no branch is not read', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  const none = await repo([])
+  try {
+    const before = new Date(Date.now() - 86_400_000).toISOString()
+    world.pulls = [pr({ state: 'MERGED', createdAt: before, mergedAt: before, mergeCommit: { oid: MERGE } })]
+    expect(await r.sync(gh)).toEqual([])
+    world.calls.length = 0
+    expect(await none.sync(gh)).toEqual([])
+    expect(world.calls).toEqual([])
+  } finally {
+    r.clean()
+    none.clean()
+  }
+})
+
+test('a forge that cannot be read writes nothing and the next sync writes it', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    world.pulls = [pr()]
+    world.down = true
+    expect(await r.sync(gh)).toEqual([])
+    world.down = false
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.opened'])
+  } finally {
+    r.clean()
+  }
+})
+
+test('a merge older than the revert window is no longer read', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    const mergedAt = new Date(Date.now() + 5000).toISOString()
+    world.pulls = [pr({ state: 'MERGED', mergedAt, mergeCommit: { oid: MERGE } })]
+    await r.sync(gh)
+    world.calls.length = 0
+    expect(await r.sync(gh, () => Date.parse(mergedAt) + 31 * 86_400_000)).toEqual([])
+    expect(world.calls).toEqual([])
+  } finally {
+    r.clean()
+  }
+})
+
+test('two syncs of one run at once, in two processes, write its pull request once', async () => {
+  const r = await repo()
+  const sync = fileURLToPath(new URL('../src/forge/sync.ts', import.meta.url))
+  const script = join(r.folder, '..', 'sync-once.ts')
+  const opened = JSON.stringify(pr())
+  writeFileSync(
+    script,
+    [
+      `import { syncForge } from ${JSON.stringify(sync)}`,
+      `const pull = ${opened}`,
+      'const gh = (args: string[]) => {',
+      '  // A slow forge: both processes are reading it at the same time.',
+      '  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400)',
+      "  if (args[1] === 'list') return JSON.stringify([pull])",
+      "  if (args[1] === 'view') return JSON.stringify(pull)",
+      '  return JSON.stringify({ check_runs: [] })',
+      '}',
+      `const out = await syncForge({ folder: process.argv[2], repoRoot: process.argv[3], repository: '${REPO}', gh })`,
+      'console.log(JSON.stringify(out))'
+    ].join('\n')
+  )
+  try {
+    const run = () =>
+      Bun.spawn([process.execPath, script, r.folder, join(r.folder, '..', '..', '..', 'repo')], { stdout: 'pipe' })
+    const children = [run(), run()]
+    const outs = await Promise.all(children.map((child) => new Response(child.stdout).text()))
+    expect(await Promise.all(children.map((child) => child.exited))).toEqual([0, 0])
+    expect(outs.flatMap((out) => JSON.parse(out).flatMap((x: { wrote: string[] }) => x.wrote))).toEqual([
+      'change.opened'
+    ])
+    expect((await r.read()).filter((x) => x.name === E.changeOpened)).toHaveLength(1)
+    expect(readdirSync(join(r.folder, '.forge-sync')).filter((name) => name.endsWith('.lock'))).toEqual([])
+  } finally {
+    r.clean()
+  }
+}, 60_000)
