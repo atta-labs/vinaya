@@ -13,7 +13,7 @@
     },
     "apps/cli": {
       "name": "@attalabs/vinaya",
-      "version": "0.46.0",
+      "version": "0.47.1",
       "bin": {
         "vinaya": "dist/index.js",
         "vinaya-select-tests": "dist/lib/pre-push-select-tests.js",
@@ -49,7 +49,7 @@
         "vinaya-supervised-command": "dist/programs/supervised-command.js",
       },
       "dependencies": {
-        "@attalabs/vinaya-log-sdk": "0.46.0",
+        "@attalabs/vinaya-log-sdk": "0.47.1",
         "gray-matter": "^4.0.3",
         "safe-regex2": "5.1.1",
         "zod": "3.25.76",
@@ -92,8 +92,8 @@
         "@tailwindcss/postcss": "^4.0.0",
         "@vercel/analytics": "^2.0.1",
         "@vinaya/cms": "workspace:*",
+        "@vinaya/mission-control": "workspace:*",
         "@vinaya/ui": "workspace:*",
-        "htmlparser2": "^10.1.0",
         "lucide-react": "^1.7.0",
         "motion": "^12.38.0",
         "next": "^16.2.1",
@@ -125,6 +125,7 @@
         "@attalabs/vinaya-log-sdk": "workspace:*",
         "@tailwindcss/postcss": "^4.0.0",
         "@vinaya/cms": "workspace:*",
+        "@vinaya/mission-control": "workspace:*",
         "@vinaya/ui": "workspace:*",
         "lucide-react": "^1.7.0",
         "next": "^16.2.1",
@@ -146,7 +147,7 @@
     },
     "harness/kernel": {
       "name": "@attalabs/harness",
-      "version": "0.0.4",
+      "version": "0.0.6",
       "dependencies": {
         "@atta/engine": "file:loops/runtimes/atta-engine/fixtures/atta-engine-0.0.1.tgz",
         "@atta/executor-agent-spawn": "file:loops/runtimes/atta-engine/fixtures/atta-executor-agent-spawn-0.1.1.tgz",
@@ -190,16 +191,20 @@
       "dependencies": {
         "@sanity/client": "^7.20.0",
         "culori": "^4.0.2",
+        "htmlparser2": "^10.1.0",
+        "server-only": "^0.0.1",
       },
       "devDependencies": {
         "@types/bun": "latest",
         "@types/culori": "^4.0.0",
+        "@types/jsdom": "^30.0.0",
+        "jsdom": "^26.1.0",
         "typescript": "^5.7.0",
       },
     },
     "packages/log-sdk": {
       "name": "@attalabs/vinaya-log-sdk",
-      "version": "0.46.0",
+      "version": "0.47.1",
       "bin": {
         "vinaya-log": "dist/bin/vinaya-log.js",
       },
@@ -218,9 +223,17 @@
         "typescript": "^5.7.0",
       },
     },
+    "packages/mission-control": {
+      "name": "@vinaya/mission-control",
+      "version": "0.0.1",
+      "devDependencies": {
+        "@types/bun": "latest",
+        "typescript": "^5.7.0",
+      },
+    },
     "packages/test-selection": {
       "name": "@attalabs/test-selection",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "bin": {
         "test-selection": "dist/cli.js",
         "test-selection-record": "dist/record-command.js",
@@ -246,7 +259,9 @@
       "version": "0.0.1",
       "dependencies": {
         "@ariakit/react": "0.4.40",
+        "@attalabs/harness": "workspace:*",
         "@vinaya/cms": "workspace:*",
+        "@vinaya/mission-control": "workspace:*",
         "class-variance-authority": "^0.7.1",
         "clsx": "^2.1.1",
         "lucide-react": "^1.7.0",
@@ -797,6 +812,8 @@
     "@vercel/oidc": ["@vercel/oidc@3.2.0", "", {}, "sha512-UycprH3T6n3jH0k44NHMa7pnFHGu/N05MjojYr+Mc6I7obkoLIJujSWwin1pCvdy/eOxrI/l3uDLQsmcrOb4ug=="],
 
     "@vinaya/cms": ["@vinaya/cms@workspace:packages/cms"],
+
+    "@vinaya/mission-control": ["@vinaya/mission-control@workspace:packages/mission-control"],
 
     "@vinaya/portal": ["@vinaya/portal@workspace:apps/vinaya-portal"],
 
@@ -1566,6 +1583,8 @@
 
     "@types/jsdom/undici-types": ["undici-types@8.12.3", "", {}, "sha512-EXE4ydL3S76dFb27UFjNVZHTyv/TLdATj/KUe29ptdcg6qXL48J2tZ3126E5kICj5jn781OR+XlVH1N6Mz8jbA=="],
 
+    "@vinaya/mission-control/@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
+
     "@vitest/mocker/estree-walker": ["estree-walker@3.0.3", "", { "dependencies": { "@types/estree": "^1.0.0" } }, "sha512-7RUKfXgSMMkzt6ZuXmqapOurLGPPfgj6l9uRZ7lRGolvk0y2yocc35LdcxKC5PQZdn2DMqioAQ2NoWcrTKmm6g=="],
 
     "bun-types/undici-types": ["undici-types@8.12.3", "", {}, "sha512-EXE4ydL3S76dFb27UFjNVZHTyv/TLdATj/KUe29ptdcg6qXL48J2tZ3126E5kICj5jn781OR+XlVH1N6Mz8jbA=="],
@@ -1603,6 +1622,8 @@
     "vite-node/cac": ["cac@6.7.14", "", {}, "sha512-b6Ilus+c3RrdDk+JhLKUAQfzzgLEPy6wcXqS7f/xe1EETvsDP6GORG7SFuOs6cID5YkqchW/LXZbX5bc8j7ZcQ=="],
 
     "vitest/tinyexec": ["tinyexec@0.3.2", "", {}, "sha512-KQQR9yN7R5+OSwaK0XQoj22pwHoTlgYqmUscPYoknOoWCWfj/5/ABTMRi69FrKU5ffPVh5QcFikpWJI/P1ocHA=="],
+
+    "@vinaya/mission-control/@types/bun/bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
 
     "gray-matter/js-yaml/argparse": ["argparse@1.0.10", "", { "dependencies": { "sprintf-js": "~1.0.2" } }, "sha512-o5Roy6tNG4SL/FOkCAN6RzjiakZS25RLYFrcMttJqbdd8BWrnA+fGz57iN5Pb06pvBGvl5gQ0B48dJlslXvoTg=="],
 
@@ -1707,5 +1728,7 @@
     "vite/esbuild/@esbuild/win32-ia32": ["@esbuild/win32-ia32@0.21.5", "", { "os": "win32", "cpu": "ia32" }, "sha512-SWXFF1CL2RVNMaVs+BBClwtfZSvDgtL//G/smwAc5oVK/UPu2Gu9tIaRgFmYFFKrmg3SyAjSrElf0TiJ1v8fYA=="],
 
     "vite/esbuild/@esbuild/win32-x64": ["@esbuild/win32-x64@0.21.5", "", { "os": "win32", "cpu": "x64" }, "sha512-tQd/1efJuzPC6rCFwEvLtci/xNFcTZknmXs98FYDfGE4wP9ClFV98nyKrzJKVPMhdDnjzLhdUyMX4PsQAPjwIw=="],
+
+    "@vinaya/mission-control/@types/bun/bun-types/undici-types": ["undici-types@8.12.3", "", {}, "sha512-EXE4ydL3S76dFb27UFjNVZHTyv/TLdATj/KUe29ptdcg6qXL48J2tZ3126E5kICj5jn781OR+XlVH1N6Mz8jbA=="],
   }
 }

@@ -10,6 +10,12 @@ const config: NextConfig = {
   experimental: { agentUpgrade: false },
   // These workspace packages ship raw .ts. The Log SDK is read by the server's record reading, which the app's own
   // modules may share types with, so it is compiled like the other workspace sources.
-  transpilePackages: ['@attalabs/process-vinaya', '@attalabs/vinaya-log-sdk', '@vinaya/cms', '@vinaya/ui']
+  transpilePackages: [
+    '@attalabs/process-vinaya',
+    '@attalabs/vinaya-log-sdk',
+    '@vinaya/cms',
+    '@vinaya/mission-control',
+    '@vinaya/ui'
+  ]
 }
 export default config

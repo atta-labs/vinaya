@@ -116,7 +116,7 @@ describe('the committed inventory validates against this repository', () => {
         'harness/processes/vinaya-strict',
         'harness/processes/vinaya-strict/integration/test-preload.ts'
       ],
-      ['apps/vinaya-portal/src/lib/brand-logo.test.ts', 'portal', 'bun', 'apps/vinaya-portal', null]
+      ['packages/cms/src/logo/brand-logo.test.ts', 'cms', 'bun', 'packages/cms', null]
     ]
     for (const [id, suite, runner, cwd, preload] of expectations)
       expect(byId.get(id), id).toMatchObject({ suite, runner, cwd, preload })
@@ -933,7 +933,7 @@ describe("this repository's doctrine readers come from the doctrine map, with no
       'harness/processes/vinaya-strict/checks/retired-vocabulary.test.ts'
     ])
       expect(readers).toContain(kept)
-    expect(readers).not.toContain('apps/vinaya-portal/src/lib/brand-logo.test.ts')
+    expect(readers).not.toContain('packages/cms/src/logo/brand-logo.test.ts')
     expect(readers).not.toContain('apps/cli/tests/commands/issue.test.ts')
     expect(impact.unknown).toEqual([])
   })

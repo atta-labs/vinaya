@@ -43,7 +43,7 @@ export function FlowDiagram({ flow }: { flow: FlowKey }) {
     <figure className='m-0 flex flex-col overflow-hidden rounded-lg border border-border'>
       <figcaption className='flex flex-wrap items-center justify-between gap-3 border-b border-border/50 px-4 py-2.5'>
         <span className='font-mono text-sm uppercase tracking-widest text-muted-foreground'>{title}</span>
-        <Button type='button' variant='outline' size='sm' hoverScale={1} tapScale={1} onClick={() => setOpen(true)}>
+        <Button type='button' variant='outline' size='sm' onClick={() => setOpen(true)}>
           <Maximize2 aria-hidden />
           Expand
         </Button>
@@ -61,14 +61,7 @@ export function WholeDiagramButton() {
   const [open, setOpen] = useState(false)
   return (
     <>
-      <Button
-        type='button'
-        variant='outline'
-        hoverScale={1}
-        tapScale={1}
-        onClick={() => setOpen(true)}
-        className='self-start'
-      >
+      <Button type='button' variant='outline' onClick={() => setOpen(true)} className='self-start'>
         <Network aria-hidden />
         See whole flow diagram
       </Button>

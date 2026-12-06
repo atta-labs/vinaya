@@ -12,7 +12,7 @@ export const VINAYA_LOG_ROLES = [
   { name: 'planner', reading: 'planner', title: 'Planner', reviews: false },
   { name: 'developer', reading: 'developer', title: 'Developer', reviews: false },
   { name: 'code-reviewer', reading: 'code reviewer', title: 'Code review', reviews: true },
-  { name: 'security', reading: 'security reviewer', title: 'Security', reviews: true },
+  { name: 'security', reading: 'security reviewer', title: 'Security review', reviews: true },
   { name: 'plan-reviewer', reading: 'plan reviewer', title: 'Plan review', reviews: true },
   { name: 'principal', reading: 'principal', title: 'Principal', reviews: false },
   { name: 'archivist', reading: 'archivist', title: 'Archivist', reviews: false },

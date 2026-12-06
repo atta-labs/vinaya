@@ -46,7 +46,8 @@ function Tabs({ value, defaultValue, onValueChange, className, children, ...prop
       ? items
       : [
           ...items.slice(0, firstPanel).filter((child) => !isPanel(child)),
-          <div key='tabs-panels' data-slot='tabs-panels' className='grid overflow-x-clip'>
+          // In a Tabs laid out as a flex column the panels take the room left under the list, so a panel can fill it.
+          <div key='tabs-panels' data-slot='tabs-panels' className='grid min-h-0 flex-1 overflow-x-clip'>
             {panels}
           </div>,
           ...items.slice(firstPanel).filter((child) => !isPanel(child))

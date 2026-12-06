@@ -490,6 +490,19 @@ function addSilence(task: TaskPicture): TaskPicture {
   }
 }
 
+/** The most runs of tasks that left the picture it remembers, so their late records stay away. */
+export const LEFT_RUNS_KEPT = 500
+
+/** Every run of a task on the board, and the latest `LEFT_RUNS_KEPT` runs of tasks that left it. */
+function boundedLoops(loops: Picture['loops'], tasks: readonly { task: number }[]): Picture['loops'] {
+  const onBoard = new Set(tasks.map((t) => t.task))
+  const entries = Object.entries(loops)
+  const left = entries.filter(([, task]) => !onBoard.has(task))
+  if (left.length <= LEFT_RUNS_KEPT) return loops
+  const dropped = new Set(left.slice(0, left.length - LEFT_RUNS_KEPT).map(([trace]) => trace))
+  return Object.fromEntries(entries.filter(([trace]) => !dropped.has(trace)))
+}
+
 /**
  * Lets time pass: every task's state is worked out again at `now`, with no
  * event arriving. Returns the new picture and the tasks whose state, warning
@@ -518,10 +531,11 @@ export function tick(picture: Picture, now: number): { picture: Picture; changed
     }
     tasks.push(next)
   }
-  const gone = new Set(removed)
-  const loops = Object.fromEntries(Object.entries(picture.loops).filter(([, task]) => !gone.has(task)))
+  // A task that left keeps its loops, so a later record of the same run is known as the run of a task that left and is
+  // not read into a fresh task (`reduceRecord`). The runs of tasks that left are kept up to a fixed count, the oldest
+  // dropped first, so a server that runs for months holds a bounded map.
   return {
-    picture: { ...picture, now, tasks: ordered(tasks), loops },
+    picture: { ...picture, now, tasks: ordered(tasks), loops: boundedLoops(picture.loops, tasks) },
     changed: changed.sort((a, b) => a - b),
     removed: removed.sort((a, b) => a - b)
   }
@@ -1182,7 +1196,14 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
   const id = taskOfRecord(read, record)
   if (id === null) return read
 
-  let task = read.tasks.find((t) => t.task === id) ?? newTask(id, event.receivedAt)
+  const known = read.tasks.find((t) => t.task === id)
+  // A run whose task already left the picture stays gone: its later records (the exit written just after the merge, a
+  // span delivered late, its own start read after its end) never bring the task back without its end. A new run of
+  // the task, on its own trace, starts it again.
+  if (known === undefined && record.traceId !== '' && read.loops[record.traceId] === id) {
+    return read
+  }
+  let task = known ?? newTask(id, event.receivedAt)
   if (record.name === E.runStarted && task.loopIds.length > 0 && !task.loopIds.includes(record.traceId)) {
     task = freshRun(task)
   }

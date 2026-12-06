@@ -292,7 +292,7 @@ function EnvironmentPicker({
       title='Set up your work environment'
       actions={
         onDone && (
-          <Button onClick={onDone} hoverScale={1} tapScale={1} className='max-md:flex-1'>
+          <Button onClick={onDone} className='max-md:flex-1'>
             Continue
             <ArrowRight />
           </Button>
@@ -313,13 +313,7 @@ export function EnvironmentMenu({ env, onChange }: { env: Environment; onChange:
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button
-          variant='outline'
-          size='sm'
-          hoverScale={1}
-          tapScale={1}
-          aria-label={`Environment: ${describeEnvironment(env)}`}
-        >
+        <Button variant='outline' size='sm' aria-label={`Environment: ${describeEnvironment(env)}`}>
           <BrandIcon brand={agentBrand[env.agent]} />
           <BrandIcon brand={osBrand[env.os]} />
           {/* the word from 1024 up; on a tablet the two icons carry it, so the stages fit beside */}

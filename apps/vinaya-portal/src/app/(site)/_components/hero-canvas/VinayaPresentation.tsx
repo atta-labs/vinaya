@@ -326,8 +326,6 @@ function PinnedSection({ section, index, stage }: { section: Section; index: num
                   <Button
                     variant='ghost'
                     size='block'
-                    hoverScale={1}
-                    tapScale={1}
                     aria-current={pinned && step === at ? 'step' : undefined}
                     onClick={() => pinned && ref.current && goToStep(ref.current, at, steps)}
                     className='flex-col gap-1'

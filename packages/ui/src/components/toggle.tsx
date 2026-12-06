@@ -14,7 +14,18 @@ const toggleVariants = cva(
         default: 'bg-transparent',
         outline: 'border border-input bg-transparent shadow-xs hover:bg-accent/40 hover:text-accent-foreground',
         // No fill at rest, on hover or when pressed: the content is the whole look. Keyboard focus still shows the ring.
-        bare: 'bg-transparent hover:bg-transparent hover:text-current data-[state=on]:text-current'
+        bare: 'bg-transparent hover:bg-transparent hover:text-current data-[state=on]:text-current',
+        // A filter chip: outlined and quiet at rest, filled with the primary ink while pressed.
+        chip: 'border border-input bg-transparent font-normal text-muted-foreground data-[state=on]:border-primary data-[state=on]:bg-primary data-[state=on]:text-primary-foreground',
+        // The same chip for a failures filter: red at rest, filled red while pressed.
+        'chip-destructive':
+          'border border-destructive/40 bg-transparent font-normal text-destructive hover:text-destructive data-[state=on]:border-destructive data-[state=on]:bg-destructive data-[state=on]:text-destructive-foreground',
+        // A count in a bar of counts that filters what is shown: a square tab, underlined while pressed. A zero count is
+        // disabled but stays at full ink, as a reading.
+        stat: 'h-auto rounded-none border-b-2 border-b-transparent bg-transparent font-mono font-normal text-foreground hover:bg-muted hover:text-foreground disabled:opacity-100 data-[state=on]:border-b-foreground data-[state=on]:text-foreground',
+        // The same tab when its count calls for a person: filled with the warning colour.
+        'stat-alert':
+          'h-auto rounded-none border-b-2 border-b-transparent bg-warning font-mono font-normal text-[var(--warning-foreground)] hover:bg-warning/90 hover:text-[var(--warning-foreground)] data-[state=on]:border-b-foreground data-[state=on]:text-[var(--warning-foreground)]'
       },
       size: {
         default: 'h-9 min-w-9 px-2',
@@ -29,6 +40,9 @@ const toggleVariants = cva(
     }
   }
 )
+
+/** The variants that spring the accent highlight in behind the content; the rest draw their own pressed look. */
+const DRAWS_HIGHLIGHT: ReadonlySet<string> = new Set(['default', 'outline'])
 
 type ToggleProps = Omit<Ariakit.ButtonProps, 'onChange'> &
   VariantProps<typeof toggleVariants> & {
@@ -50,7 +64,8 @@ const highlight = {
 /**
  * A two-state button: `aria-pressed` for assistive technology, `data-state="on|off"` for styling.
  * Pressing it springs an accent highlight in behind the content (and out when released), except
- * in the `bare` variant, which draws no fill at all; the button itself gives a little on press.
+ * in the `bare` variant, which draws no fill at all, and the chip and stat variants, which draw their
+ * own pressed look. The button keeps its size on press.
  */
 function Toggle({
   className,
@@ -74,7 +89,7 @@ function Toggle({
   })
   return (
     <Ariakit.Button
-      render={<motion.button whileTap={reduce ? undefined : { scale: 0.97 }} />}
+      render={<motion.button />}
       data-slot='toggle'
       data-state={pressed ? 'on' : 'off'}
       aria-pressed={pressed}
@@ -89,7 +104,7 @@ function Toggle({
       {...props}
     >
       <AnimatePresence initial={false} custom={animated}>
-        {pressed && variant !== 'bare' && (
+        {pressed && DRAWS_HIGHLIGHT.has(variant ?? 'default') && (
           <motion.span
             aria-hidden
             className='absolute inset-0 -z-10 rounded-[inherit] bg-accent'

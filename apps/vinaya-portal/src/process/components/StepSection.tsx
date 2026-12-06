@@ -255,12 +255,12 @@ export function FlowActions({
   return (
     <>
       {onBack && (
-        <Button variant='outline' onClick={onBack} hoverScale={1} tapScale={1}>
+        <Button variant='outline' onClick={onBack}>
           <ArrowLeft />
           Back
         </Button>
       )}
-      <Button onClick={onStart} disabled={!flow} hoverScale={1} tapScale={1} className='max-md:flex-1'>
+      <Button onClick={onStart} disabled={!flow} className='max-md:flex-1'>
         Start
         <ArrowRight />
       </Button>

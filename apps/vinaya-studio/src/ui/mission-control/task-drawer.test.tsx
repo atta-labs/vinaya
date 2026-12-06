@@ -129,14 +129,15 @@ test('shows the recorded tracker and task identity, needs-you command and note, 
   })
   const head = dialog.querySelector('[data-slot="sheet-header"]')
   expect(head?.textContent).toContain('example/own-repo')
-  expect(head?.textContent).toContain('opus · studio-dev · tranche Board')
+  expect(head?.textContent).toContain('· opus')
+  expect(head?.textContent).not.toContain('studio-dev')
   expect(head?.querySelector('h2')?.textContent).toBe('Show the details')
   const tracker = head?.querySelector('a[target="_blank"]')
   expect(tracker?.getAttribute('href')).toBe(TRACKER)
   expect(tracker?.textContent?.trim()).toBe('#17')
   expect(tracker?.querySelector('svg')).not.toBeNull()
   const page = head?.querySelector('a[href="/task/example/own-repo/17"]')
-  expect(page?.textContent).toBe('Open task page')
+  expect(page?.textContent?.trim()).toBe('Open task page')
   expect(dialog.querySelector('button[data-slot="sheet-close"]')?.textContent).toBe('Close')
 
   const needsYou = dialog.querySelector('[aria-label="Needs you"]')
@@ -146,9 +147,7 @@ test('shows the recorded tracker and task identity, needs-you command and note, 
   expect(needsYou?.textContent).toContain(
     'Vinaya Brain only reads. Run it from a checkout of example/own-repo; the row moves on when the loop picks it up.'
   )
-  expect(dialog.querySelector('[data-slot="sheet-footer"]')?.textContent).toBe(
-    "Counts and severity only. Vinaya Brain never shows a finding's text or an agent's reasoning."
-  )
+  expect(dialog.querySelector('[data-slot="sheet-footer"]')).toBeNull()
 })
 
 test('uses plain task numbers for missing or unsafe tracker links and names unknown usage', async () => {
@@ -161,7 +160,7 @@ test('uses plain task numbers for missing or unsafe tracker links and names unkn
     const dialog = await show({ trackerUrl, state: 'needs_you', waitedMs: MIN })
     const head = dialog.querySelector('[data-slot="sheet-header"]')
     expect(head?.textContent).toContain('#17')
-    expect(head?.textContent).toContain('model unknown · machine unknown')
+    expect(head?.textContent).toContain('· model unknown')
     expect(head?.querySelectorAll('a')).toHaveLength(1)
     expect(dialog.querySelector('[aria-label="Needs you"]')?.textContent).toContain('WAITING unknown')
   }
@@ -201,16 +200,16 @@ test('includes reviewer seats recorded before a verdict or policy is available',
     ]
   })
   const rounds = await chooseTab('Rounds')
-  expect(Array.from(rounds.querySelectorAll('th[scope="col"]'), (cell) => cell.textContent)).toEqual([
-    'Round',
+  expect(Array.from(rounds.querySelectorAll('thead th'), (cell) => cell.textContent)).toEqual([
+    'Rnd',
     'Time',
-    'Confidence',
+    'Confid.',
     'code-reviewer',
     'accessibility'
   ])
-  const row = rounds.querySelector<HTMLTableRowElement>('tbody tr')
-  expect(row?.cells[3]?.textContent).toBe('unknown')
-  expect(row?.cells[4]?.textContent).toBe('unknown')
+  const cells = Array.from(rounds.querySelectorAll('tbody tr:nth-child(1) td'), (c) => c.textContent)
+  expect(cells[2]).toBe('unknown')
+  expect(cells[3]).toBe('unknown')
 })
 
 test('uses the recorded ready time and shows unknown when an ended run lacks it', async () => {
@@ -293,22 +292,27 @@ test('shows story lengths, per-seat review results and known or partial usage', 
     ]
   })
   const story = dialog.querySelector('[role="tabpanel"]')
-  expect(story?.textContent).toContain('10:29:00 UTC')
-  expect(story?.textContent).toContain('Duration 4s')
-  expect(story?.textContent).toContain('Duration unknown')
+  expect(story?.textContent).toContain('10:29:00')
+  expect(story?.querySelector('[title="10:29:00 UTC"]')).not.toBeNull()
+  expect(story?.textContent).toContain('4s')
   expect(story?.textContent).toContain('Checks finished')
   expect(story?.querySelector('[aria-label="Done"]')).not.toBeNull()
   expect(story?.querySelector('[aria-label="Needs a person"]')).not.toBeNull()
 
   const rounds = await chooseTab('Rounds')
-  const [first, second] = Array.from(rounds.querySelectorAll<HTMLTableRowElement>('tbody tr'))
-  expect(first?.textContent).toContain('10:26:00 UTC')
+  const [, first, second] = Array.from(rounds.querySelectorAll('tr'))
+  const cellsOf = (row: Element | undefined) => Array.from(row?.querySelectorAll('td') ?? [])
+  expect(first?.querySelector('[title="started 10:26:00 UTC"]')).not.toBeNull()
   expect(first?.textContent).toContain('87%')
-  expect(first?.cells[3]?.textContent).toBe('Changes requested2 high · 1 lowBlocking: 1')
-  expect(first?.cells[4]?.textContent).toBe('Changes requested1 flaggedBlocking: 1')
-  expect(second?.cells[2]?.textContent).toBe('—')
-  expect(second?.cells[3]?.textContent).toBe('Changes requestedBlocking: unknown')
-  expect(second?.cells[4]?.textContent).toBe('ApprovedBlocking: 0')
+  expect(cellsOf(first)[2]?.textContent).toBe('1 blocking')
+  expect(cellsOf(first)[2]?.querySelector('[title="Changes requested · blocking 1 · 2 high · 1 low"]')).not.toBeNull()
+  expect(cellsOf(first)[3]?.textContent).toBe('1 blocking')
+  expect(cellsOf(first)[3]?.querySelector('[title$="· 1 flagged"]')).not.toBeNull()
+  expect(cellsOf(second)[1]?.textContent).toBe('—')
+  expect(cellsOf(second)[2]?.textContent).toBe('changes')
+  expect(cellsOf(second)[2]?.querySelector('[title="Changes requested · blocking unknown"]')).not.toBeNull()
+  expect(cellsOf(second)[3]?.textContent).toBe('approved')
+  expect(cellsOf(second)[3]?.querySelector('[title="Approved · blocking 0"]')).not.toBeNull()
 
   const usage = await chooseTab('Usage')
   expect(Array.from(usage.querySelectorAll('span'), (field) => field.textContent)).toEqual([

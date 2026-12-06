@@ -109,7 +109,12 @@ function DropdownMenuCheckboxItem({ className, children, checked, onCheckedChang
       {...props}
     >
       <span className='pointer-events-none absolute left-2 flex size-3.5 items-center justify-center'>
-        <Ariakit.MenuItemCheck data-slot='dropdown-menu-item-indicator' render={<CheckIcon className='size-4' />} />
+        <Ariakit.MenuItemCheck
+          data-slot='dropdown-menu-item-indicator'
+          className='flex size-4 items-center justify-center'
+        >
+          <CheckIcon className='size-4' />
+        </Ariakit.MenuItemCheck>
       </span>
       {children}
     </Ariakit.MenuItemCheckbox>
@@ -180,7 +185,12 @@ function DropdownMenuRadioItem({ className, children, value, ...props }: RadioIt
       {...props}
     >
       <span className='pointer-events-none absolute left-2 flex size-3.5 items-center justify-center'>
-        <Ariakit.MenuItemCheck data-slot='dropdown-menu-item-indicator' render={<CheckIcon className='size-4' />} />
+        <Ariakit.MenuItemCheck
+          data-slot='dropdown-menu-item-indicator'
+          className='flex size-4 items-center justify-center'
+        >
+          <CheckIcon className='size-4' />
+        </Ariakit.MenuItemCheck>
       </span>
       {children}
     </Ariakit.MenuItemRadio>

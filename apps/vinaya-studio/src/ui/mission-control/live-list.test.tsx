@@ -2,8 +2,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '@attalabs/vinaya-log-sdk'
 import { emptyPicture } from '@harness/workflow/tools/mission-control/picture.ts'
 import { reduceRecord } from '@harness/workflow/tools/mission-control/reading.ts'
+import { MOCK_REPOSITORY, mockMissionControl, mockTerminal, STORY_ID_PATTERN } from '@vinaya/mission-control'
 import { JSDOM } from 'jsdom'
-import { act, createElement } from 'react'
+import { act, createElement, Fragment } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ConnectionSocket, MissionControlState, RepositoryState } from '@/lib/mission-control-connection'
@@ -11,7 +12,8 @@ import type { CoverageView, StatusView, TaskView } from '@/lib/mission-control-p
 import { taskView } from '@/server/projection'
 import { StudioHeaderView } from '@/ui/header'
 import { MissionControlProvider } from './connection-provider'
-import { ageText, boardStatus, LiveList, MissionControlLiveList } from './live-list'
+import { ageText, boardStatus, LiveFeed, LiveList, MissionControlLiveList } from './live-list'
+import { MotionProvider, useMotion } from './motion'
 
 const NOW = Date.parse('2026-11-01T10:30:00.000Z')
 const MIN = 60_000
@@ -67,7 +69,17 @@ function stateOf(repositories: RepositoryState[], over: Partial<MissionControlSt
   }
 }
 
-const html = (state: MissionControlState) => renderToStaticMarkup(createElement(LiveList, { state, now: NOW }))
+/** The board and its live feed side by side, as markup: the board opens the feed in a drawer, which a static render never shows. */
+const board = (props: { state: MissionControlState; now: number; repository?: string | null }) =>
+  renderToStaticMarkup(
+    createElement(
+      Fragment,
+      null,
+      createElement(LiveList, props),
+      createElement(LiveFeed, { state: props.state, repository: props.repository })
+    )
+  )
+const html = (state: MissionControlState) => board({ state, now: NOW })
 
 describe('the live list rows', () => {
   it('names the repository on every row, so identical task numbers stay distinct', () => {
@@ -95,7 +107,7 @@ describe('the live list rows', () => {
     const order = [
       'data-state-icon="ready_to_merge"',
       'data-cell="title"',
-      'data-cell="rounds"',
+      'data-round-cell',
       'data-pr-icon="approved"',
       'data-cell="now"',
       'data-cell="last-sign"'
@@ -158,7 +170,7 @@ describe('seat glyphs', () => {
     expect(out).toContain('>accessibility</span>')
   })
 
-  it('tells all six states apart by shape and by a text equivalent, with no colour needed', () => {
+  it('tells all six states apart by tint, line and wash, and by a text equivalent', () => {
     const states = ['not_started', 'working', 'done', 'changes_requested', 'needs_you', 'no_word'] as const
     const out = html(
       stateOf([
@@ -174,44 +186,46 @@ describe('seat glyphs', () => {
         ])
       ])
     )
-    const glyphs = out.match(/<svg[^>]*data-ring=""[\s\S]*?<\/svg>/g) ?? []
+    const glyphs = out.match(/<span[^>]*data-glyph=""[^>]*>/g) ?? []
     expect(glyphs).toHaveLength(6)
-    const shapes = glyphs.map((g) => g.match(/<circle[^>]*>/)?.[0].replace(/class="[^"]*"/, '') ?? '')
-    const withBadge = glyphs.map((g) => g.split('<circle').length > 2 || g.includes('M5 19 19 5'))
-    // every state has its own outline thickness, dash and extra marks: no two look alike once colour is removed
-    const signature = glyphs.map((g, i) => `${shapes[i]}|${withBadge[i]}|${g.includes('fill-transparent')}`)
+    // no ring around the agent icon: the state is its tint, its line and its wash, and the words on hover
+    expect(out).not.toContain('data-ring')
+    const signature = glyphs.map((g) => g.match(/class="([^"]*)"/)?.[1] ?? '')
     expect(new Set(signature).size).toBe(6)
     for (const label of ['not started', 'working', 'done', 'changes requested', 'needs a person', 'no word back']) {
       expect(out).toContain(`aria-label="developer: ${label}"`)
     }
   })
 
-  it('heads the rounds R1, R2 and on, and keeps the identity columns outside the sideways scroll', () => {
+  it('heads the rounds R1, R2 and on, three columns at least, one per round past that, in a window three rounds wide', () => {
     const rounds = [1, 2, 3, 4, 5].map((n) => round(n, [{ seat: 'developer', state: 'done' }]))
     const out = html(stateOf([repo('widgets', [task(1, { rounds })])]))
     expect(out).toContain('>R1<')
     expect(out).toContain('>R5<')
-    expect(out).toContain('w-[21rem]')
+    expect(out).toContain('data-round-columns="5"')
+    expect(out).toContain('minmax(320px,1fr)')
     expect(out).toContain('overflow-x-auto')
-    // identity (state icon, title) comes before and outside the row's scroller
+    const few = html(stateOf([repo('widgets', [task(1, { rounds: rounds.slice(0, 1) })])]))
+    expect(few).toContain('data-round-columns="3"')
+    expect(few).toContain('>R3<')
+    // identity (state icon, title) comes before the rounds
     const row = out.slice(out.indexOf('data-task-row'))
-    expect(row.indexOf('data-state-icon')).toBeLessThan(row.indexOf('data-rounds-scroll'))
-    expect(row.indexOf('data-cell="title"')).toBeLessThan(row.indexOf('data-rounds-scroll'))
+    expect(row.indexOf('data-state-icon')).toBeLessThan(row.indexOf('data-round-cell'))
+    expect(row.indexOf('data-cell="title"')).toBeLessThan(row.indexOf('data-round-cell'))
   })
 
-  it('bounds the title column by the longest title up to a maximum and offers the full title on hover', () => {
+  it('bounds the title column, keeps the now-line narrow, and offers the full title on hover', () => {
     const long = 'A'.repeat(90)
     const out = html(stateOf([repo('widgets', [task(1, { title: long }), task(2, { title: 'Short' })])]))
-    expect(out).toContain('width:40ch')
+    expect(out).toContain('fit-content(420px)')
+    expect(out).toContain('max-w-60')
     expect(out).toContain(`title="${long}"`)
     expect(out).toContain('truncate')
-    const short = html(stateOf([repo('widgets', [task(2, { title: 'Short' })])]))
-    expect(short).toContain('width:5ch')
   })
 })
 
 describe('pull request icon and leaving rows', () => {
-  it('is dim in review, lit when approved, ticked when merged and crossed when closed', () => {
+  it('is dashed with none, dim in review, green when approved, washed purple when merged, grey when closed', () => {
     const out = html(
       stateOf([
         repo('widgets', [
@@ -223,8 +237,9 @@ describe('pull request icon and leaving rows', () => {
       ])
     )
     for (const s of ['in_review', 'approved', 'merged', 'closed']) expect(out).toContain(`data-pr-icon="${s}"`)
-    expect(out).toContain('text-muted-foreground/50')
-    expect(out).toContain('text-success')
+    expect(out).toContain('border-muted-foreground/30')
+    expect(out).toContain('border-chart-5/40')
+    expect(html(stateOf([repo('widgets', [task(1, { pr: null, prState: null })])]))).toContain('border-dashed')
   })
 
   it('keeps a merged or closed row for one hour after its own record, then drops it', () => {
@@ -263,9 +278,30 @@ describe('last sign and motion', () => {
   it('moves only the working glyph and the running dots, and the pause switch stops both', async () => {
     const dom = new JSDOM('<!doctype html><div id="root"></div>')
     const g = globalThis as Record<string, unknown>
-    const saved = { window: g.window, document: g.document, IS: g.IS_REACT_ACT_ENVIRONMENT }
+    const saved = {
+      window: g.window,
+      document: g.document,
+      IS: g.IS_REACT_ACT_ENVIRONMENT,
+      MutationObserver: g.MutationObserver,
+      ResizeObserver: g.ResizeObserver,
+      requestAnimationFrame: g.requestAnimationFrame,
+      cancelAnimationFrame: g.cancelAnimationFrame,
+      getComputedStyle: g.getComputedStyle
+    }
+    // The header's colour switch draws on a canvas; the test only needs it not to throw.
+    const noop = new Proxy({}, { get: () => () => {} })
+    dom.window.HTMLCanvasElement.prototype.getContext = (() => noop) as never
     g.window = dom.window
     g.document = dom.window.document
+    g.MutationObserver = dom.window.MutationObserver
+    g.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    g.requestAnimationFrame = () => 0
+    g.cancelAnimationFrame = () => {}
+    g.getComputedStyle = dom.window.getComputedStyle.bind(dom.window)
     g.IS_REACT_ACT_ENVIRONMENT = true
     try {
       const container = dom.window.document.getElementById('root') as HTMLElement
@@ -284,21 +320,42 @@ describe('last sign and motion', () => {
           })
         ])
       ])
-      await act(async () => root.render(createElement(LiveList, { state, now: NOW })))
-      // only the working glyph and the three running dots pulse; reduced motion switches these classes off in CSS
+      const Board = () => {
+        const motion = useMotion()
+        return createElement(
+          'div',
+          null,
+          createElement(StudioHeaderView, {
+            state,
+            pathname: '/',
+            chosen: null,
+            onChoose: () => {},
+            paused: motion.paused,
+            onPause: motion.setPaused
+          }),
+          createElement(LiveList, { state, now: NOW })
+        )
+      }
+      await act(async () => root.render(createElement(MotionProvider, null, createElement(Board))))
+      // the working glyph pulses and the running state icon's heartbeat moves; the pause switch stops both
       expect(container.querySelectorAll('[data-glyph][data-pulse]')).toHaveLength(1)
-      expect(container.querySelector('[data-running-dots]')?.getAttribute('data-running-dots')).toBe('moving')
-      expect(container.innerHTML.match(/motion-safe:animate-pulse/g)).toHaveLength(4)
+      expect(container.querySelector('[data-state-icon="running"]')?.getAttribute('data-state-motion')).toBe('moving')
+      expect(container.innerHTML.match(/motion-safe:animate-pulse/g)).toHaveLength(1)
       const toggle = container.querySelector('[data-board-control="pause-motion"]') as HTMLElement
       await act(async () => toggle.click())
       expect(container.querySelector('[data-board-status]')?.getAttribute('data-motion')).toBe('paused')
       expect(container.querySelectorAll('[data-glyph][data-pulse]')).toHaveLength(0)
-      expect(container.querySelector('[data-running-dots]')?.getAttribute('data-running-dots')).toBe('still')
+      expect(container.querySelector('[data-state-icon="running"]')?.getAttribute('data-state-motion')).toBe('still')
       expect(container.innerHTML).not.toContain('motion-safe:animate-pulse')
       await act(async () => root.unmount())
     } finally {
       g.window = saved.window
       g.document = saved.document
+      g.MutationObserver = saved.MutationObserver
+      g.ResizeObserver = saved.ResizeObserver
+      g.requestAnimationFrame = saved.requestAnimationFrame
+      g.cancelAnimationFrame = saved.cancelAnimationFrame
+      g.getComputedStyle = saved.getComputedStyle
       g.IS_REACT_ACT_ENVIRONMENT = saved.IS
     }
   })
@@ -320,8 +377,8 @@ describe('last sign and motion', () => {
     const out = html(stateOf([repo('widgets', [task(1)])]))
     expect(out).not.toContain('data-board-field="branch"')
     expect(out).not.toContain('<h1')
-    expect(out).toContain('data-board-field="repository"')
-    expect(out).toContain('data-board-control="pause-motion"')
+    // the pause switch lives in the header, beside the live dot
+    expect(out).not.toContain('data-board-control="pause-motion"')
   })
 })
 
@@ -352,81 +409,77 @@ describe('the counts bar', () => {
       'ready_to_merge:1'
     ])
     expect(out).not.toContain('data-count="merged"')
-    expect(out.indexOf('need you')).toBeLessThan(out.indexOf('ready to merge'))
+    expect(out.indexOf('needs you')).toBeLessThan(out.indexOf('ready to merge'))
   })
 
-  it('makes "need you" the only bright block, and reads 0 in grey when none need you', () => {
+  it('makes "needs you" the only bright block, and reads 0 in grey when none need you', () => {
     const some = html(stateOf([repo('widgets', [task(1, { state: 'needs_you' })])]))
     expect(some.match(/data-bright/g)).toHaveLength(1)
     expect(some).toMatch(/data-count="needs_you" data-bright=""/)
     const none = html(stateOf([repo('widgets', [task(1)])]))
     expect(none).not.toContain('data-bright')
     expect(countsOf(none)[0]).toBe('needs_you:0')
-    expect(none).toMatch(/bg-secondary[^"]*"[^>]*data-count="needs_you"|data-count="needs_you"[^>]*bg-secondary/)
+    expect(none).not.toMatch(/data-count="needs_you"[^>]*bg-warning/)
   })
 })
 
-describe('the waiting strip', () => {
-  it('is absent when no task needs a person, and a task that needs a look has no chip', () => {
-    expect(html(stateOf([repo('widgets', [task(1), task(2, { state: 'needs_a_look' })])]))).not.toContain('data-chip=')
-  })
-
-  it('has one chip per waiting task, oldest wait first, unknown wait last, ties by launch order then number', () => {
-    const out = html(
-      stateOf([
-        repo('widgets', [
-          task(9, { state: 'needs_you', reason: 'ruling owed', attentionSince: NOW - 5 * MIN }),
-          task(3, { state: 'presumed_dead', reason: 'no sign for ten minutes', attentionSince: NOW - 30 * MIN }),
-          task(4, { state: 'stopped_itself', reason: null, attentionSince: null, lastSign: NOW - 90 * MIN }),
-          task(2, { state: 'needs_you', attentionSince: null })
-        ]),
-        repo('gadgets', [task(1, { state: 'needs_you', attentionSince: NOW - 5 * MIN })])
-      ])
-    )
-    const order = [...out.matchAll(/data-chip="([\w:]+)"/g)].map((m) => m[1])
-    expect(order).toEqual(['widgets:3', 'widgets:9', 'gadgets:1', 'widgets:2', 'widgets:4'])
-    expect(out).toContain('ruling owed')
-    expect(out).toContain('waiting 30m')
-    expect(out).toContain('waiting 5m')
-    expect(out).toContain('waiting unknown')
-    expect(out).toContain('reason not recorded')
-    // the wait is never the last sign
-    expect(out).not.toContain('waiting 1h')
-  })
-
-  it('focuses the task row when a chip is chosen', async () => {
+describe('choosing a count', () => {
+  it("shows only that state's rows, every row again when pressed twice, and never a count of zero", async () => {
     const dom = new JSDOM('<!doctype html><div id="root"></div>')
-    const saved = {
-      window: globalThis.window,
-      document: globalThis.document,
-      MutationObserver: globalThis.MutationObserver,
-      ResizeObserver: globalThis.ResizeObserver,
-      requestAnimationFrame: globalThis.requestAnimationFrame,
-      cancelAnimationFrame: globalThis.cancelAnimationFrame,
-      getComputedStyle: globalThis.getComputedStyle,
-      navigator: globalThis.navigator,
-      HTMLElement: globalThis.HTMLElement,
-      Node: globalThis.Node
-    }
-    // The colour switch draws on a canvas; the test only needs it not to throw.
-    const noop = new Proxy({}, { get: () => () => {} })
-    dom.window.HTMLCanvasElement.prototype.getContext = (() => noop) as never
+    const saved = { window: globalThis.window, document: globalThis.document }
     Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true })
     try {
       const container = dom.window.document.getElementById('root') as HTMLElement
       const root = createRoot(container)
-      const state = stateOf([repo('widgets', [task(5, { state: 'needs_you', attentionSince: NOW - MIN })])])
+      const state = stateOf([
+        repo('widgets', [
+          task(5, { state: 'needs_you', attentionSince: NOW - MIN }),
+          task(6, { state: 'running' }),
+          task(7, { state: 'running' })
+        ])
+      ])
       await act(async () => root.render(createElement(LiveList, { state, now: NOW })))
-      expect(container.querySelector('[data-focused]')).toBeNull()
-      await act(async () => {
-        ;(container.querySelector('[data-chip="widgets:5"]') as HTMLElement).click()
-      })
-      expect(container.querySelector('[data-task-row][data-focused]')?.getAttribute('data-task')).toBe('5')
+      const rows = () =>
+        Array.from(container.querySelectorAll('[data-task-row]'), (row) => row.getAttribute('data-task'))
+      const running = () => container.querySelector('[data-count="running"]') as HTMLElement
+      expect(rows()).toEqual(['5', '6', '7'])
+      await act(async () => running().click())
+      expect(rows()).toEqual(['6', '7'])
+      expect(running().getAttribute('aria-pressed')).toBe('true')
+      expect(countsOf(container.innerHTML)).toContain('needs_you:1')
+      await act(async () => running().click())
+      expect(rows()).toEqual(['5', '6', '7'])
+      // A count of zero is no filter: it cannot be pressed.
+      const dead = container.querySelector('[data-count="presumed_dead"]') as HTMLButtonElement
+      expect(dead.disabled).toBe(true)
+      await act(async () => dead.click())
+      expect(rows()).toEqual(['5', '6', '7'])
+      // A pressed count that falls to zero lets go, and the board shows every task again.
+      await act(async () => running().click())
+      const moved = stateOf([
+        repo('widgets', [
+          task(5, { state: 'needs_you', attentionSince: NOW - MIN }),
+          task(6, { state: 'ready_to_merge' }),
+          task(7, { state: 'ready_to_merge' })
+        ])
+      ])
+      await act(async () => root.render(createElement(LiveList, { state: moved, now: NOW })))
+      expect(rows()).toEqual(['5', '6', '7'])
+      expect(running().getAttribute('aria-pressed')).not.toBe('true')
       await act(async () => root.unmount())
     } finally {
       Object.assign(globalThis, saved)
       dom.window.close()
     }
+  })
+})
+
+describe('the waiting strip', () => {
+  it('is gone: the NEEDS YOU count and the rows already say who waits on you', () => {
+    const out = html(stateOf([repo('widgets', [task(5, { state: 'needs_you', attentionSince: NOW - MIN })])]))
+    expect(out).not.toContain('data-chip')
+    expect(out).not.toContain('WAITING ON YOU')
+    expect(out).toContain('data-task="5"')
   })
 })
 
@@ -441,16 +494,16 @@ const head = (state: MissionControlState, over: { chosen?: string | null; pathna
   )
 
 describe('the header', () => {
-  it('reads VINAYA BRAIN with the four screens in order, the filter and the live dot with the update time', () => {
+  it('shows the Vinaya Brain mark with the four screens in order, the filter and the live dot with the update time', () => {
     const out = head(stateOf([repo('widgets', [task(1)])], { lastUpdateAt: NOW - 30_000 }))
-    expect(out).toContain('VINAYA BRAIN')
+    expect(out).toContain('aria-label="Vinaya Brain"')
     const labels = ['Mission Control', 'Statistics', 'Findings', 'Proposals'].map((l) => out.indexOf(`>${l}<`))
     expect(labels.every((i) => i > 0)).toBe(true)
     expect(labels).toEqual([...labels].sort((x, y) => x - y))
     expect(out).not.toContain('Milestones')
     expect(out).toContain('data-header-field="repository-filter">All repositories')
     expect(out).toContain('data-board-dot="live"')
-    expect(out).toContain('live · last update 10:29:30 UTC')
+    expect(out).toContain('live · 10:29:30 UTC')
     expect(out).not.toContain('branch')
   })
 
@@ -461,24 +514,24 @@ describe('the header', () => {
     expect(out).toContain('href="/?repository=acme%2Fwidgets"')
   })
 
-  it('reads "reconnecting · last update" with the kept time when the connection drops, rows kept', () => {
+  it('reads "reconnecting" with the kept time when the connection drops, rows kept', () => {
     const state = stateOf([repo('widgets', [task(1, { state: 'needs_you', attentionSince: NOW - MIN })])], {
       phase: 'reconnecting',
       attempts: 2,
       lastUpdateAt: NOW - 90_000
     })
     const out = head(state)
-    expect(out).toContain('reconnecting · last update 10:28:30 UTC')
+    expect(out).toContain('reconnecting · 10:28:30 UTC')
     expect(out).toContain('data-board-dot="down"')
     expect(html(state)).toContain('data-task-row')
-    expect(html(state)).toContain('data-chip="widgets:1"')
+    expect(html(state)).toContain('data-task="1"')
   })
 
   it('keeps ages counting while the connection is down', () => {
     const state = stateOf([repo('widgets', [task(1, { state: 'needs_you', attentionSince: NOW - MIN })])], {
       phase: 'reconnecting'
     })
-    const later = renderToStaticMarkup(createElement(LiveList, { state, now: NOW + 4 * MIN }))
+    const later = board({ state, now: NOW + 4 * MIN })
     expect(later).toContain('waiting 5m')
   })
 
@@ -492,14 +545,19 @@ describe('the header', () => {
   })
 
   it('says the update time is unknown before any update', () => {
-    expect(head(stateOf([], { phase: 'reconnecting', lastUpdateAt: null }))).toContain(
-      'reconnecting · last update unknown'
-    )
+    expect(head(stateOf([], { phase: 'reconnecting', lastUpdateAt: null }))).toContain('reconnecting · unknown')
   })
 })
 
 describe('what the page says about its connection', () => {
   const kind = (state: MissionControlState) => boardStatus(state).kind
+
+  it('shows no connection section when the Log is live: the header already says so', () => {
+    const live = html(stateOf([repo('widgets', [task(1)])]))
+    expect(live).not.toContain('data-board-part="status"')
+    const down = html(stateOf([repo('widgets', [task(1)])], { phase: 'reconnecting' }))
+    expect(down).toContain('data-board-part="status"')
+  })
 
   it('is connecting before the first snapshot, never an empty board', () => {
     const state = stateOf([], { phase: 'connecting', lastUpdateAt: null })
@@ -634,6 +692,34 @@ describe('the connected list', () => {
     dom.window.close()
   })
 
+  it('opens the live feed in a drawer from the terminal button at the end of the counts bar, and closes it', async () => {
+    const closed = renderToStaticMarkup(
+      createElement(LiveList, { state: stateOf([repo('widgets', [task(1)])]), now: NOW })
+    )
+    expect(closed).not.toContain('data-board-part="feed"')
+    expect(closed).toContain('aria-label="Open the live feed"')
+    const container = document.getElementById('root') as HTMLElement
+    const root = createRoot(container)
+    try {
+      const state = stateOf([repo('widgets', [task(1, { story: [line(1)] })])])
+      await act(async () => root.render(createElement(LiveList, { state, now: NOW })))
+      const button = () => container.querySelector('[data-board-control="feed"]') as HTMLElement
+      const feed = () => document.querySelector('[data-board-part="feed"]')
+      expect(feed()).toBeNull()
+      await act(async () => button().click())
+      expect(feed()).not.toBeNull()
+      expect(document.querySelector('[role="dialog"]')?.contains(feed())).toBe(true)
+      expect(feed()?.textContent).toContain('LIVE · acme/widgets · 1 task')
+      expect(button().getAttribute('aria-pressed')).toBe('true')
+      await act(async () => (document.querySelector('[data-feed-control="close"]') as HTMLElement).click())
+      // The drawer animates out, so its content may stay mounted a moment; the switch says it is closed.
+      expect(button().getAttribute('aria-pressed')).toBe('false')
+      expect(button().getAttribute('aria-label')).toBe('Open the live feed')
+    } finally {
+      await act(async () => root.unmount())
+    }
+  })
+
   it('lists All repositories first, then each repository with its task count, the chosen one marked', async () => {
     const chosenSeen: (string | null)[] = []
     const container = document.getElementById('root') as HTMLElement
@@ -705,19 +791,15 @@ describe('the connected list', () => {
       const plain = container.querySelector('[data-task="2"] [data-cell="title"]')
       expect(plain?.textContent).toBe('Task 2')
       expect(plain?.querySelector('a')).toBeNull()
-      expect(row?.textContent).toContain("As recorded at the run's start")
-      expect(row?.textContent).toContain('Group Board')
-      expect(row?.textContent).toContain('Milestone Studio')
+      expect(row?.textContent).not.toContain("As recorded at the run's start")
+      expect(row?.querySelector('[data-cell="start"]')?.textContent).toBe('Board · Studio · Sources (2)')
       expect(row?.textContent).not.toContain('docs/What changed?.md')
 
-      const sources = row?.querySelector<HTMLButtonElement>('[data-slot="collapsible-trigger"]')
+      // the sources show on hover; the row never opens inline
+      const sources = row?.querySelector('[data-cell="sources"]')
       expect(sources?.textContent).toBe('Sources (2)')
-      await act(async () => sources?.click())
-      expect(sources?.getAttribute('aria-expanded')).toBe('true')
-      expect(Array.from(row?.querySelectorAll('li') ?? [], (item) => item.textContent)).toEqual([
-        'docs/What changed?.md',
-        'release:notes.md'
-      ])
+      expect(sources?.getAttribute('title')).toBe('docs/What changed?.md\nrelease:notes.md')
+      expect(row?.querySelector('[data-slot="collapsible-trigger"]')).toBeNull()
 
       await act(async () => {
         title?.focus()
@@ -789,11 +871,10 @@ describe('the connected list', () => {
     })
     expect(container.querySelector('[data-task="7"]')?.getAttribute('data-state')).toBe('presumed_dead')
     expect(container.querySelector('[data-state-icon="presumed_dead"]')?.getAttribute('title')).toBe('Presumed dead')
-    // a change only the server's silence clock made: counts and strip move with no event and no reload
+    // a change only the server's silence clock made: the counts move with no event and no reload
     const value = (name: string) => container.querySelector(`[data-count="${name}"] [data-count-value]`)?.textContent
     expect(value('presumed_dead')).toBe('1')
     expect(value('running')).toBe('0')
-    expect(container.querySelector('[data-chip="acme/widgets:7"]')).not.toBeNull()
     expect(drawer?.textContent).toContain('NEEDS YOU · WAITING unknown')
     expect(title?.getAttribute('aria-expanded')).toBe('true')
 
@@ -815,7 +896,6 @@ describe('the connected list', () => {
     })
     expect(value('running')).toBe('1')
     expect(value('presumed_dead')).toBe('0')
-    expect(container.querySelector('[data-chip]')).toBeNull()
     expect(container.querySelector('[data-last-sign-tone="amber"]')).not.toBeNull()
 
     await act(async () => {
@@ -846,7 +926,7 @@ const marksOf = (out: string) => [...out.matchAll(/data-feed-mark="(\w+)"/g)].ma
 const COMMAND = 'vinaya pr rule 5 --file <ruling.md>'
 
 describe('the live feed', () => {
-  it('shares one feed across tasks, oldest first, with time, task, one mark and the narrated words', () => {
+  it('shares one feed across tasks, newest first, with time, task, one mark and the narrated words', () => {
     const out = html(
       stateOf([
         repo('widgets', [
@@ -855,10 +935,12 @@ describe('the live feed', () => {
         ])
       ])
     )
-    expect(feedOrder(out)).toEqual([`widgets:1:${hex(1)}`, `widgets:2:${hex(2)}`, `widgets:1:${hex(3)}`])
-    expect(marksOf(out)).toEqual(['chevron', 'cross', 'tick'])
+    expect(feedOrder(out)).toEqual([`widgets:1:${hex(3)}`, `widgets:2:${hex(2)}`, `widgets:1:${hex(1)}`])
+    expect(marksOf(out)).toEqual(['tick', 'cross', 'chevron'])
     expect(out).toContain('Round 1 done')
-    expect(out).toContain('10:28:21 UTC')
+    // The head says the zone once; each line keeps the clock alone.
+    expect(out).toContain('data-feed-part="zone">UTC<')
+    expect(out).toContain('data-feed-part="time">10:28:21<')
     expect(out).toContain('#2')
     expect(out).not.toMatch(/[\u{1F300}-\u{1FAFF}☀-➿]/u)
   })
@@ -877,7 +959,7 @@ describe('the live feed', () => {
         ])
       ])
     )
-    expect(marksOf(out)).toEqual(['warning', 'person', 'chevron'])
+    expect(marksOf(out)).toEqual(['chevron', 'person', 'warning'])
   })
 
   it('adds no duplicate line when a snapshot carries the same entries again, and does not de-duplicate by text', () => {
@@ -928,7 +1010,7 @@ describe('the live feed', () => {
     expect(feed).not.toMatch(/token|cost|attribute/i)
   })
 
-  it('shows Attention only with warning and person-needed lines, and lets go of Following on a scroll up', async () => {
+  it('shows Attention only with warning and person-needed lines, and lets go of Following on a scroll down into older lines', async () => {
     const dom = new JSDOM('<!doctype html><div id="root"></div>')
     const g = globalThis as Record<string, unknown>
     const saved = { window: g.window, document: g.document, IS: g.IS_REACT_ACT_ENVIRONMENT }
@@ -947,9 +1029,8 @@ describe('the live feed', () => {
       const render = (extra: TaskView['story']) =>
         act(async () =>
           root.render(
-            createElement(LiveList, {
-              state: stateOf([repo('widgets', [task(1, { story: [...story, ...extra] })])]),
-              now: NOW
+            createElement(LiveFeed, {
+              state: stateOf([repo('widgets', [task(1, { story: [...story, ...extra] })])])
             })
           )
         )
@@ -964,28 +1045,87 @@ describe('the live feed', () => {
 
       Object.defineProperty(feed(), 'scrollHeight', { configurable: true, value: 1000 })
       Object.defineProperty(feed(), 'clientHeight', { configurable: true, value: 200 })
-      // the reader scrolls up: Following lets go, and a new line does not pull the view down
+      // the reader scrolls down into older lines: Following lets go, and a new line does not pull the view up
       await scrollTo(100)
       expect(feed().getAttribute('data-following')).toBe('false')
       await render([line(5)])
       expect(feed().scrollTop).toBe(100)
-      // back at the end, Following holds again and keeps the newest line in view
-      await scrollTo(800)
+      // back at the top, Following holds again and keeps the newest line in view
+      await scrollTo(4)
       expect(feed().getAttribute('data-following')).toBe('true')
       await render([line(5), line(6)])
-      expect(feed().scrollTop).toBe(1000)
+      expect(feed().scrollTop).toBe(0)
 
       const attention = container.querySelector('[data-feed-view="attention"]') as HTMLElement
       await act(async () => attention.click())
       expect(
         [...container.querySelectorAll('[data-feed-line]')].map((el) => el.getAttribute('data-feed-mark'))
-      ).toEqual(['warning', 'person'])
+      ).toEqual(['person', 'warning'])
       expect(container.querySelector('[data-feed-part="command"]')?.textContent).toBe(COMMAND)
       await act(async () => root.unmount())
     } finally {
       g.window = saved.window
       g.document = saved.document
       g.IS_REACT_ACT_ENVIRONMENT = saved.IS
+    }
+  })
+})
+
+describe('narrowing the feed', () => {
+  const three = () =>
+    stateOf([
+      repo('widgets', [
+        task(1, { state: 'running', story: [line(1), line(4)] }),
+        task(2, { state: 'ready_to_merge', story: [line(2)] }),
+        task(3, { state: 'running', story: [line(3)] })
+      ])
+    ])
+
+  it("follows the board's pressed count: only that state's tasks, and the head names the state", () => {
+    const out = renderToStaticMarkup(createElement(LiveFeed, { state: three(), taskState: 'running' }))
+    expect(feedOrder(out)).toEqual([`widgets:1:${hex(4)}`, `widgets:3:${hex(3)}`, `widgets:1:${hex(1)}`])
+    expect(out).toMatch(
+      /data-feed-part="head">LIVE · acme\/widgets · (<!-- -->)?2(<!-- -->)? (<!-- -->)?tasks(<!-- -->)? · running</
+    )
+    const all = renderToStaticMarkup(createElement(LiveFeed, { state: three() }))
+    expect(feedOrder(all)).toHaveLength(4)
+  })
+
+  it("shows one task's lines when its number is chosen, and every task's again from the number or the head's chip", async () => {
+    const dom = new JSDOM('<!doctype html><div id="root"></div>')
+    const saved = { window: globalThis.window, document: globalThis.document }
+    Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true })
+    try {
+      const container = dom.window.document.getElementById('root') as HTMLElement
+      const root = createRoot(container)
+      await act(async () => root.render(createElement(LiveFeed, { state: three() })))
+      const lines = () =>
+        Array.from(container.querySelectorAll('[data-feed-line]'), (l) => l.getAttribute('data-feed-line'))
+      const numberOf = (n: number) =>
+        Array.from(container.querySelectorAll('[data-feed-part="task"]')).find(
+          (b) => b.textContent === `#${n}`
+        ) as HTMLElement
+      expect(lines()).toHaveLength(4)
+      await act(async () => numberOf(1).click())
+      expect(lines()).toEqual([`widgets:1:${hex(4)}`, `widgets:1:${hex(1)}`])
+      const chip = () => container.querySelector('[data-feed-only-task]') as HTMLElement | null
+      expect(chip()?.getAttribute('data-feed-only-task')).toBe('1')
+      await act(async () => chip()?.click())
+      expect(lines()).toHaveLength(4)
+      expect(chip()).toBeNull()
+      await act(async () => numberOf(2).click())
+      expect(lines()).toEqual([`widgets:2:${hex(2)}`])
+      await act(async () => numberOf(2).click())
+      expect(lines()).toHaveLength(4)
+      // A chosen task that leaves the feed lets go: the feed never narrows to nothing.
+      await act(async () => numberOf(2).click())
+      await act(async () => root.render(createElement(LiveFeed, { state: three(), taskState: 'running' })))
+      expect(lines()).toHaveLength(3)
+      expect(chip()).toBeNull()
+      await act(async () => root.unmount())
+    } finally {
+      Object.assign(globalThis, saved)
+      dom.window.close()
     }
   })
 })
@@ -1012,10 +1152,11 @@ describe('every task named with its repository, and the last sign worded by stat
     expect(sign({ lastSign: 0 })).toBe('unknown')
   })
 
-  it('names every task with owner/repo and its machine, with one repository and with two', () => {
+  it('names every task with owner/repo and its machine; the feed names a lone repository once in its head', () => {
     const one = html(stateOf([repo('widgets', [task(1, { machine: 'vps-1', story: [line(1)] })])]))
     expect(one).toContain('acme/widgets · #1 · opus · vps-1')
-    expect([...one.matchAll(/data-feed-part="task">([^<]*)</g)].map((m) => m[1])).toEqual(['acme/widgets · #1'])
+    expect([...one.matchAll(/data-feed-part="task">([^<]*)</g)].map((m) => m[1])).toEqual(['#1'])
+    expect(one).toMatch(/data-feed-part="head">LIVE · (<!-- -->)?acme\/widgets · /)
     const waiting = { state: 'needs_you', attentionSince: NOW - MIN } as const
     const two = html(
       stateOf([
@@ -1023,12 +1164,11 @@ describe('every task named with its repository, and the last sign worded by stat
         repo('gadgets', [task(2, { ...waiting, story: [line(2)] })])
       ])
     )
-    expect(two).toContain('acme/widgets · #1 Task 1')
-    expect(two).toContain('acme/gadgets · #2 Task 2')
+    expect(two).toContain('acme/widgets · #1 · opus · machine unknown')
     expect(two).toContain('acme/gadgets · #2 · opus · machine unknown')
     expect([...two.matchAll(/data-feed-part="task">([^<]*)</g)].map((m) => m[1])).toEqual([
-      'acme/widgets · #1',
-      'acme/gadgets · #2'
+      'acme/gadgets #2',
+      'acme/widgets #1'
     ])
   })
 
@@ -1038,17 +1178,47 @@ describe('every task named with its repository, and the last sign worded by stat
       repo('widgets', [task(1, { ...waiting, story: [line(1)] }), task(2)]),
       repo('gadgets', [task(3, { ...waiting, story: [line(3)] })])
     ])
-    const all = renderToStaticMarkup(createElement(LiveList, { state, now: NOW, repository: null }))
+    const all = board({ state, now: NOW, repository: null })
     expect(all).toContain('LIVE · 3 tasks')
     expect(countsOf(all)).toContain('needs_you:2')
-    const only = renderToStaticMarkup(createElement(LiveList, { state, now: NOW, repository: 'acme/gadgets' }))
-    expect(only).toContain('LIVE · 1 task')
+    const only = board({ state, now: NOW, repository: 'acme/gadgets' })
+    expect(only).toMatch(/LIVE · (<!-- -->)?acme\/gadgets · (<!-- -->)?1(<!-- -->)? (<!-- -->)?task/)
     expect(only.match(/data-task-row/g)?.length).toBe(1)
     expect(only).toContain('data-task="3"')
     expect(only).not.toContain('data-task="1"')
-    expect(only).toContain('data-chip="gadgets:3"')
-    expect(only).not.toContain('data-chip="widgets:1"')
     expect(only.match(/data-feed-line=/g)?.length).toBe(1)
     expect(countsOf(only)).toContain('needs_you:1')
+  })
+})
+
+describe('the mock engine', () => {
+  const AT = Date.UTC(2026, 11, 6, 5, 0, 0)
+
+  it('draws five task rows, the same board for the same moment', () => {
+    const first = board({ state: mockMissionControl(AT), now: AT })
+    const again = board({ state: mockMissionControl(AT), now: AT })
+    expect(first.match(/data-task-row=""/g)?.length).toBe(5)
+    expect(again).toBe(first)
+  })
+
+  it('plays every state the board shows over an hour, with valid story ids', () => {
+    const seen = new Set<string>()
+    for (let t = AT; t < AT + 60 * MIN; t += 10_000) {
+      for (const task of Object.values(mockMissionControl(t).repositories.mock?.tasks ?? {})) {
+        seen.add(task.state)
+        for (const entry of task.story) expect(entry.id).toMatch(STORY_ID_PATTERN)
+      }
+    }
+    expect([...seen].sort()).toEqual(['merged', 'needs_you', 'ready_to_merge', 'running', 'stopped_itself'])
+  })
+
+  it('reads a task terminal after its cursor, oldest first', async () => {
+    const read = mockTerminal(MOCK_REPOSITORY, 2609, () => AT + 60 * MIN)
+    const page = await read(0)
+    if (page === 'failed' || page === 'not-found') throw new Error('mock terminal refused')
+    expect(page.lines.length).toBeGreaterThan(0)
+    expect(page.lines.map((l) => l.n)).toEqual([...page.lines.map((l) => l.n)].sort((a, b) => a - b))
+    const rest = await read(page.next)
+    expect(rest !== 'failed' && rest !== 'not-found' && rest.lines.length).toBe(0)
   })
 })

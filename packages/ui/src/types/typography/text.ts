@@ -9,7 +9,7 @@ export type TextAs = 'p' | 'span' | 'small' | 'strong' | 'em' | 'label' | 'div' 
 /**
  * Text size options.
  */
-export type TextSize = '2xs' | 'xs' | 'sm' | 'md' | 'lg' | 'xl'
+export type TextSize = '2xs' | 'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl'
 
 /**
  * Text weight options.
@@ -35,9 +35,9 @@ export type TypeFamily = 'sans' | 'mono' | 'serif'
 
 /**
  * Text colour, from the theme: `muted` (secondary), `foreground` (full ink, inside a muted
- * parent) or `accent` (the theme's `--ring`).
+ * parent), `accent` (the theme's `--ring`), or a status: `success`, `warning`, `destructive`.
  */
-export type TypeTone = 'muted' | 'foreground' | 'accent'
+export type TypeTone = 'muted' | 'foreground' | 'accent' | 'success' | 'warning' | 'destructive'
 
 /**
  * Line height.

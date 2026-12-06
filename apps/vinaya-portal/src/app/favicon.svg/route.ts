@@ -1,5 +1,5 @@
 import { generateThemeCSSForScheme } from '@vinaya/cms'
-import { getFaviconMarkup } from '@/lib/brand-logo'
+import { getFaviconMarkup } from '@vinaya/cms/logo'
 import { getPortalCms } from '@/lib/portal-cms'
 
 // The tab icon. A browser loads a favicon as a separate image, which never sees the page's

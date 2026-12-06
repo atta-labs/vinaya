@@ -2486,7 +2486,7 @@ describe('terminal colour — role prefix and TTY/NO_COLOR gating (#491)', () =>
       delete process.env.NO_COLOR
       const line = colourAgentLine(role, 'reading the brief', { isTTY: true })
       expect(line).toContain(
-        ` ${role === 'code-reviewer' ? 'Code review' : role.charAt(0).toUpperCase() + role.slice(1)}   reading the brief`
+        ` ${role === 'code-reviewer' ? 'Code review' : role === 'security' ? 'Security review' : role.charAt(0).toUpperCase() + role.slice(1)}   reading the brief`
       )
       expect(line).toMatch(ANSI_CODE_RE)
       expect(line.endsWith(ANSI_RESET_STR)).toBe(true)
