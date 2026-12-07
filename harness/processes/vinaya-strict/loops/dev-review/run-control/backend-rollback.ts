@@ -6,7 +6,7 @@
  *
  * In order, each step only once the one before it held:
  *
- * 1. Refuse a task whose recorded runner is not `atta-engine`.
+ * 1. Refuse a task whose recorded runner is not `vinaya-engine`.
  * 2. End the Engine run through public run control: a held pause is cancelled
  *    by the shared cancel the Operator uses, which consumes the cancel
  *    resolution, fences every still-started effect as uncertain and lets a
@@ -71,7 +71,7 @@ export function backendRollbackRefusalText(reason: BackendRollbackRefusalReason)
     case 'step_failed':
       return `task ${reason.task}'s ${reason.step === 'reconcile' ? 'effect reconciliation' : 'restarted standalone run'} failed: ${reason.detail}`
     case 'not_engine_run':
-      return `task ${reason.task}'s run is recorded on the ${reason.recorded} runner, not atta-engine — the terminate-and-restart procedure ends only an Engine run.`
+      return `task ${reason.task}'s run is recorded on the ${reason.recorded} runner, not vinaya-engine — the terminate-and-restart procedure ends only an Engine run.`
     case 'engine_running':
       return `task ${reason.task}'s Engine driver (pid ${reason.pid}) is still running and holds no pause — let it reach its pause, or stop it, then run the procedure again; a second driver for one task is never started beside it.`
     case 'cancel_refused':
@@ -104,7 +104,7 @@ export type ReconciledEffect = {
 export type RollbackRehearsalRecord = {
   schemaVersion: 1
   task: number
-  recordedRunner: 'atta-engine'
+  recordedRunner: 'vinaya-engine'
   action: EngineRunEnding['action']
   fencedEffectKeys: string[]
   reconciledEffects: ReconciledEffect[]
@@ -237,7 +237,7 @@ function reconcileOpenEffects(
 export async function terminateAndRestart(task: number, deps: BackendRollbackDeps): Promise<RollbackRehearsalRecord> {
   const now = deps.now ?? (() => new Date())
   const recorded = deps.readRunner(task)
-  if (recorded !== 'atta-engine') throw new BackendRollbackRefusedError({ code: 'not_engine_run', task, recorded })
+  if (recorded !== 'vinaya-engine') throw new BackendRollbackRefusedError({ code: 'not_engine_run', task, recorded })
   const startedAt = now().toISOString()
   const keep = (
     ending: EngineRunEnding | null,
@@ -246,7 +246,7 @@ export async function terminateAndRestart(task: number, deps: BackendRollbackDep
     const record: RollbackRehearsalRecord = {
       schemaVersion: 1,
       task,
-      recordedRunner: 'atta-engine',
+      recordedRunner: 'vinaya-engine',
       action: ending?.action ?? 'cancelled',
       fencedEffectKeys: ending?.fencedEffectKeys ?? [],
       ...fields,

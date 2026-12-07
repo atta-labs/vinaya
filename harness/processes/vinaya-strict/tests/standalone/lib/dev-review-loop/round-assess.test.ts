@@ -4,7 +4,7 @@
  *
  * This file is also this directory's own precedent for where a dev-review-loop
  * contract test lives: `dev-review-engine-state-contract.test.ts`, beside it,
- * is the target Atta-Engine state model's contract test, the same way this
+ * is the target Engine state model's contract test, the same way this
  * file is the standalone loop's.
  */
 

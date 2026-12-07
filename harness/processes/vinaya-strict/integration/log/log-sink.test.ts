@@ -187,7 +187,7 @@ describe('log-sink — a valid line', () => {
         VINAYA_PROCESS_ID: 'acme',
         VINAYA_PROCESS_VERSION: '1.0',
         VINAYA_PROCESS_DIGEST: 'digest',
-        VINAYA_RUNNER_ID: 'atta-engine',
+        VINAYA_RUNNER_ID: 'vinaya-engine',
         VINAYA_RUNNER_VERSION: '2.0',
         VINAYA_SOURCE: 'acme-ci'
       })
@@ -200,7 +200,7 @@ describe('log-sink — a valid line', () => {
     expect(parsed.meta.flow).toEqual({ id: 'acme-release', version: '4' })
     expect(parsed.meta.runtime).toBe('codex')
     expect(parsed.meta.process).toEqual({ id: 'acme', version: '1.0', digest: 'digest' })
-    expect(parsed.meta.runner).toEqual({ id: 'atta-engine', version: '2.0' })
+    expect(parsed.meta.runner).toEqual({ id: 'vinaya-engine', version: '2.0' })
     expect(parsed.meta.source).toBe('acme-ci')
     expect(parsed.subject.issue).toBe(404)
   })

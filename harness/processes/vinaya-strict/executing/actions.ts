@@ -17,7 +17,7 @@ import { parseLiveTestPlanItems } from '../tools/task-contract/issue-validation'
 import { readLiveRecord, withLiveRecord } from '../tools/task-contract/live-record'
 import type { ReviewInputManifest } from '../tools/task-contract/review-input-manifest'
 import type { PostedVerdictBodies } from '../tools/review-gate'
-import type { RoleBinaryConfig, StepNodeResult } from '@atta/executor-agent-spawn'
+import type { RoleBinaryConfig, StepNodeResult } from '@attalabs/vinaya-engine'
 import { generateClaudeSettings } from '@harness/kernel/adapters/agents/claude-code/settings'
 import { generateCodexConfig } from '@harness/kernel/adapters/agents/codex/config'
 import { loadRoleGrants, withEffort, withModel } from '@harness/kernel/adapters/agents/manifest'
@@ -27,7 +27,7 @@ import { pullRequestCheckEnv, type PullRequestView } from './pull-request-env'
 import type { Handoff, InputVersions, PauseRequest } from './handoff'
 import type { RepairReview } from './review-input'
 import type { StagedPullRequest, V2Functions } from '../loops/dev-review/v2/v2-actions'
-import { encodeExecutionRound } from '@harness/kernel/loops/runtimes/atta-engine/checkpoint-round'
+import { encodeExecutionRound } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
 import { runCliChecks } from '@harness/kernel/gates/checks/run-checks'
 import { processFolderFor, programForWords } from '../tools/programs'
 import { refreshPrEvidence } from './refresh-evidence'
@@ -41,7 +41,7 @@ import {
   type DecisionRegistry,
   type ProcessAction,
   type RoleLauncher
-} from '@harness/kernel/loops/runtimes/atta-engine/run-process'
+} from '@harness/kernel/loops/runtimes/engine/run-process'
 import {
   checkTaskDispatchReadiness,
   type DispatchReadinessCheckResult,

@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs'
-import enginePackage from '@atta/engine/package.json' with { type: 'json' }
+import enginePackage from '@attalabs/vinaya-engine/package.json' with { type: 'json' }
 import { parse } from 'yaml'
 import type { LoadedProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 
 /**
  * The Engine's version, from a static import of its manifest the bundler inlines: an installed package carries the
- * Engine inside its bundle, with no `@atta/engine` folder to look up at run time.
+ * Engine inside its bundle, with no engine folder to look up at run time.
  */
 export const ENGINE_VERSION: string = enginePackage.version
 
@@ -17,12 +17,12 @@ export function setEngineLogIdentity(
   engineVersion: unknown = ENGINE_VERSION
 ): void {
   if (typeof engineVersion !== 'string' || engineVersion === '') {
-    throw new Error('Cannot resolve the Engine version from the bundled @atta/engine manifest')
+    throw new Error('Cannot resolve the Engine version from the bundled engine manifest')
   }
   env.VINAYA_PROCESS_ID = loaded.identity.id
   env.VINAYA_PROCESS_VERSION = loaded.identity.version
   env.VINAYA_PROCESS_DIGEST = loaded.digest
-  env.VINAYA_RUNNER_ID = 'atta-engine'
+  env.VINAYA_RUNNER_ID = 'vinaya-engine'
   env.VINAYA_RUNNER_VERSION = engineVersion
   env.VINAYA_RUNTIME = runtime
   // Which flow ran: the Log's `flow.id` is the Flow file's own id, `flow.version` the key the run chose (v1, v2), so

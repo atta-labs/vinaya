@@ -2,7 +2,7 @@ import { initialLoopState } from '../tools/dev-review-policy/types'
 import { describe, expect, test } from 'bun:test'
 import { briefHash, policyDigest } from '../tools/task-contract/review-input-manifest'
 
-import type { StepNodeResult } from '@atta/executor-agent-spawn'
+import type { StepNodeResult } from '@attalabs/vinaya-engine'
 import {
   buildDeveloperDeltaPacket,
   buildDeveloperFullPacket,

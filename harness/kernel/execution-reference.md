@@ -72,8 +72,16 @@ runtime-specific surface. `conformance.md`'s Table C is the proof this
 boundary holds identically on both runtimes; Section D there records what a
 live smoke run against it did and did not establish.
 
-For the Atta-backed developer-review workflow, the same split is judged
-capability by capability in `dev-review-engine-capability-matrix.md`: which
+The Engine runtime itself comes from this repository: the flow compiler and
+the executor are the private workspace package `@attalabs/vinaya-engine`, in
+`packages/vinaya-engine`, and the runtime that drives a run on it lives in
+`harness/kernel/loops/runtimes/engine`. The package's own source is in this
+repository; its third-party dependencies (LangGraph, Handlebars, js-yaml and
+Zod) are installed from the npm registry like any other workspace dependency.
+
+For the Engine-backed developer-review workflow, the same split is judged
+capability by capability in
+`harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.md`: which
 capabilities the core contract requires of every adapter, which each
 adapter supplies from its own documentation, and each adapter's confinement
 on macOS and Linux with its named gaps. The contract between the controller

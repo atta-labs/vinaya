@@ -27,7 +27,7 @@ import { drainLogSink } from './log-sink.js'
 const RUN = 'run-recorder'
 
 const IDENTITY = {
-  runnerName: 'atta-engine',
+  runnerName: 'vinaya-engine',
   runnerVersion: '4.5.6',
   cliVersion: '0.9.1',
   flowId: 'example-flow',
@@ -419,7 +419,7 @@ test('a reformatted settings file reads as changed, and an absent one writes no 
   absent.recorder.turn({ seat: 'developer', key: 'turn-0' }).returned()
   const resource = absent.resources()[0]!
   expect(RESOURCE_KEYS.settingsDigest in resource).toBe(false)
-  expect(resource[RESOURCE_KEYS.runnerName]).toBe('atta-engine')
+  expect(resource[RESOURCE_KEYS.runnerName]).toBe('vinaya-engine')
 })
 
 test('a part whose source is absent is not written', () => {

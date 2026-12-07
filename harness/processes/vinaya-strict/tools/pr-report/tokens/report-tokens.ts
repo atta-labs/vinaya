@@ -31,7 +31,7 @@ export type TokensLineInput = {
  *
  * Cost is always reported as `—`: no maintained, accurate $/token pricing
  * table for current models lives in this package (the one in
- * `@atta/adapter-langgraph` is a different product's provider-pricing
+ * A model-API adapter is a different product's provider-pricing
  * table, out of this task's surface, and does not cover these model ids) —
  * an unverified guess baked into a PR's permanent history is worse than an
  * honest unknown.

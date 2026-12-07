@@ -47,18 +47,18 @@ import {
   type SpawnedProcessLike,
   type SpawnFn,
   type StepNodeResult
-} from '@atta/executor-agent-spawn'
+} from '@attalabs/vinaya-engine'
 import { sessionIdOf } from '@harness/kernel/adapters/agents/structured-result'
 import { loadProcess, type LoadedProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import {
   CheckpointCorruptError,
   type CheckpointRefusal,
   SqliteCheckpointer
-} from '@harness/kernel/loops/runtimes/atta-engine/sqlite-checkpointer'
+} from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
 import {
   readAgentProvenance,
   type AgentCheckpointProvenance
-} from '@harness/kernel/loops/runtimes/atta-engine/checkpoint-round'
+} from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
 import {
   DispatchUsageLimit,
   isUsageLimitPauseDetail,
@@ -67,7 +67,7 @@ import {
 import {
   mirrorExecutionRoundOnCommit,
   readEffectiveResumedStateFrom
-} from '@harness/kernel/loops/runtimes/atta-engine/checkpoint-round'
+} from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
 import {
   resumeProcessRun,
   startProcessRun,
@@ -76,7 +76,7 @@ import {
   type RoleLauncher,
   type StepPrompt,
   type AgentRedispatch
-} from '@harness/kernel/loops/runtimes/atta-engine/run-process'
+} from '@harness/kernel/loops/runtimes/engine/run-process'
 import {
   createLogTranslator,
   recordingActions,
@@ -390,7 +390,7 @@ import {
   type ShadowRecord
 } from '../executing/shadow'
 
-// The Engine path for one task: the Vinaya process run on the packed executor
+// The Engine path for one task: the Vinaya process run on the engine package's executor
 // instead of the standalone review loop. Choosing this entry point is the
 // whole switch — task run selects this script as a subprocess, keeping
 // Engine packages outside the CLI source.
@@ -1904,7 +1904,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     return { outcome: null, exitCode: 1, tracePath: refusedPath }
   }
   // The task's run is this runner's from here: the Operator routes its controls by this record.
-  recordTaskRunner(args.task, 'atta-engine', options.runtimeDir)
+  recordTaskRunner(args.task, 'vinaya-engine', options.runtimeDir)
 
   // A runner that died left its agents' groups recorded: they are ended before anything is dispatched again.
   const groupFile = join(runDir, 'agent-groups.json')
@@ -3777,7 +3777,7 @@ export function configureEngineLogEnvironment(env: NodeJS.ProcessEnv = process.e
 /** Refuses a fresh Engine start on a task whose held pause another runner recorded, naming that runner. */
 export function refuseAnotherRunnersPause(runtimeDir: string, task: number): void {
   if (readPauseState(runtimeDir, task) === null) return
-  const refusal = crossRunnerRefusal(task, 'atta-engine', runtimeDir)
+  const refusal = crossRunnerRefusal(task, 'vinaya-engine', runtimeDir)
   if (refusal !== null) throw new Error(`run-engine: ${refusal}`)
 }
 

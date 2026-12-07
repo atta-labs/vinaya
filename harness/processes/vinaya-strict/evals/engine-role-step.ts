@@ -1,5 +1,5 @@
 /**
- * One role step of a Harbor container trial on the Atta Engine backend: the
+ * One role step of a Harbor container trial on the Engine backend: the
  * role's single agent step, written as a one-step Flow into the trial's
  * scratch directory and run through the Engine's public process-run start
  * (`startProcessRun`), its agent launched by the Engine's role launcher
@@ -34,8 +34,8 @@ import {
   createRoleLauncher,
   type ProcessRunOptions,
   startProcessRun
-} from '@harness/kernel/loops/runtimes/atta-engine/run-process'
-import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/atta-engine/sqlite-checkpointer'
+} from '@harness/kernel/loops/runtimes/engine/run-process'
+import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
 import type { LoadedProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import type { DispatchHandle } from '../loops/dev-review/dispatch/dispatch'
 import { readClaudeTurnOutput, readCodexTurnOutput } from '../loops/dev-review/standalone/dev-review-loop/turn-result'
@@ -48,7 +48,7 @@ import { capabilitiesForCase } from './vinaya-renderer'
 /**
  * The spawn the Engine's executor launches an agent with, as the runtime
  * takes it. Read through the runtime's own options: the CLI's source imports
- * no packed Atta module, not even for a type.
+ * no engine module, not even for a type.
  */
 export type SpawnFn = NonNullable<ProcessRunOptions['spawnFn']>
 

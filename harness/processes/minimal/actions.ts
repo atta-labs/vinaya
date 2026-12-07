@@ -1,4 +1,4 @@
-import type { ProcessAction } from '../../kernel/loops/runtimes/atta-engine/run-process'
+import type { ProcessAction } from '../../kernel/loops/runtimes/engine/run-process'
 
 /** The process identity a run records: the id and version its `process.yaml` declares. */
 export interface MinimalIdentity {

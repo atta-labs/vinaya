@@ -1534,7 +1534,7 @@ interface DeveloperInTreeRun {
  * Runs one container-mode Developer trial of `item` with `prompt`, directly
  * in the container's working tree at the base commit checked out there, and
  * commits the work on that tree's `HEAD`. The role step is `dispatchRole`, or on
- * the Engine backend the Developer's one-step Flow (`runEngineRoleStep`) with
+ * The Engine backend the Developer's one-step Flow (`runEngineRoleStep`) with
  * the same tool host. Each host step it leaves out, and
  * why:
  *
@@ -1760,7 +1760,7 @@ async function runEngineReviewer(
  * `prompt`, and cleans up after `finish`. In container mode the reviewer runs
  * directly in the container's working tree instead: no snapshot is staged, and
  * the contamination check is skipped because no hidden input exists there; on
- * the Engine backend the reviewer runs as its one-step Flow (`runEngineReviewer`).
+ * The Engine backend the reviewer runs as its one-step Flow (`runEngineReviewer`).
  */
 async function runReviewerTrial<T>(
   input: Parameters<StepOneExecutor>[0],

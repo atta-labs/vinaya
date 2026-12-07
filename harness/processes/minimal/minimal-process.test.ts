@@ -3,7 +3,7 @@ import { MemorySaver } from '@langchain/langgraph'
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { SpawnFn, SpawnedProcessLike } from '@atta/executor-agent-spawn'
+import type { SpawnFn, SpawnedProcessLike } from '@attalabs/vinaya-engine'
 import {
   hasConfigProvider,
   installConfigProvider,
@@ -14,7 +14,7 @@ import { installProcess } from '../../kernel/dev-process-socket/contract/install
 import type { ProcessIntegration } from '../../kernel/dev-process-socket/contract/process-integration'
 import { loadProcess } from '../../kernel/dev-process-socket/loader/load-process'
 import { loadDeferredLogSinkFactory, registerDeferredLogSinkFactory } from '../../kernel/log/deferred-sink-factory'
-import { startProcessRun } from '../../kernel/loops/runtimes/atta-engine/run-process'
+import { startProcessRun } from '../../kernel/loops/runtimes/engine/run-process'
 import { createActions } from './actions'
 
 const FOLDER = import.meta.dir

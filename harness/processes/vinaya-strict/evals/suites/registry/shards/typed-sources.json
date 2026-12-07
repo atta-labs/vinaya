@@ -8,7 +8,7 @@
       "kind": "port",
       "module": "6.3",
       "source": {
-        "document": "harness/kernel/loops/runtimes/atta-engine/dev-review-engine-capability-matrix.md",
+        "document": "harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.md",
         "revision": 17,
         "section": "One core contract for every adapter"
       },
@@ -47,7 +47,7 @@
       "kind": "port",
       "module": "6.6",
       "source": {
-        "document": "harness/kernel/loops/runtimes/atta-engine/dev-review-engine-capability-matrix.md",
+        "document": "harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.md",
         "revision": 17,
         "section": "One core contract for every adapter"
       },
@@ -86,7 +86,7 @@
       "kind": "port",
       "module": "6.2",
       "source": {
-        "document": "harness/kernel/loops/runtimes/atta-engine/dev-review-engine-capability-matrix.md",
+        "document": "harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.md",
         "revision": 17,
         "section": "One core contract for every adapter"
       },
@@ -131,7 +131,7 @@
       "kind": "port",
       "module": "6.13",
       "source": {
-        "document": "harness/kernel/loops/runtimes/atta-engine/dev-review-engine-capability-matrix.md",
+        "document": "harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.md",
         "revision": 17,
         "section": "One core contract for every adapter"
       },
@@ -176,7 +176,7 @@
       "kind": "port",
       "module": "6.14",
       "source": {
-        "document": "harness/kernel/loops/runtimes/atta-engine/dev-review-engine-capability-matrix.md",
+        "document": "harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.md",
         "revision": 17,
         "section": "One core contract for every adapter"
       },
@@ -4086,7 +4086,7 @@
       "suite": ["engine-boundary.l3@1"],
       "tasks": {
         "positive": {
-          "present": "Corpus `operator-intervention`, `cancellation`: INV-090 holds, asserted on the forge-fake ledger. packed-runtime-consumer.test.ts supplies the packed graph-builder executor proof; packed-runtime-public-run-control.test.ts is the delivered gate-16 proof that public start and resume run a caller-supplied executor."
+          "present": "Corpus `operator-intervention`, `cancellation`: INV-090 holds, asserted on the forge-fake ledger. public-run-control.test.ts is the delivered gate-16 proof that public start and resume run a caller-supplied executor."
         },
         "negative": {
           "present": "The same scenario with the condition INV-090 governs absent: the behaviour does not occur, asserted on the forge-fake ledger (§9 balance)."
@@ -4103,7 +4103,7 @@
       },
       "grader": {
         "kinds": ["code"],
-        "detail": "Code, plus an import check that the Engine path references only public packed exports and never drives the graph outside public run control."
+        "detail": "Code, plus an import check that the Engine path references only the engine package's public exports and never drives the graph outside public run control."
       },
       "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
@@ -4320,7 +4320,7 @@
       "suite": ["engine-boundary.l3@1"],
       "tasks": {
         "positive": {
-          "present": "Corpus `happy-path`, `revisions`: INV-099 holds, asserted on the control store. packed-runtime-consumer.test.ts supplies the packed graph-builder executor proof; packed-runtime-public-run-control.test.ts is the delivered gate-16 proof that public start and resume run a caller-supplied executor."
+          "present": "Corpus `happy-path`, `revisions`: INV-099 holds, asserted on the control store. public-run-control.test.ts is the delivered gate-16 proof that public start and resume run a caller-supplied executor."
         },
         "negative": {
           "present": "The same scenario with the condition INV-099 governs absent: the behaviour does not occur, asserted on the control store (§9 balance)."
@@ -4337,7 +4337,7 @@
       },
       "grader": {
         "kinds": ["code"],
-        "detail": "Code, plus an import check that the Engine path references only public packed exports and never drives the graph outside public run control."
+        "detail": "Code, plus an import check that the Engine path references only the engine package's public exports and never drives the graph outside public run control."
       },
       "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",

@@ -408,7 +408,7 @@ describe('vinaya task run --effort — argv parsing', () => {
     expect(r.stderr).toContain('--effort takes one of low, medium, high, xhigh.')
   })
 
-  it('exits 2 on --effort max with --runner atta-engine, with the same message as the standalone runner', () => {
+  it('exits 2 on --effort max with --runner vinaya-engine, with the same message as the standalone runner', () => {
     const r = runCli([
       'task',
       'run',
@@ -417,7 +417,7 @@ describe('vinaya task run --effort — argv parsing', () => {
       '--agent',
       'claude',
       '--runner',
-      'atta-engine',
+      'vinaya-engine',
       '--effort',
       'max'
     ])

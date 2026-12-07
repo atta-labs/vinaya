@@ -60,6 +60,14 @@
       "preload": null
     },
     {
+      "id": "vinaya-engine",
+      "owner": "@attalabs/vinaya-engine",
+      "kind": "workspace",
+      "dir": "packages/vinaya-engine",
+      "runner": "bun",
+      "preload": null
+    },
+    {
       "id": "kernel",
       "owner": "@attalabs/harness",
       "kind": "workspace",
@@ -174,6 +182,7 @@
             "cms",
             "test-selection",
             "log-sdk",
+            "vinaya-engine",
             "kernel",
             "process-vinaya",
             "repository",

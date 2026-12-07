@@ -35,7 +35,7 @@
       },
       "grader": {
         "kinds": ["code"],
-        "detail": "Code, plus an import check that the Engine path references only public packed exports and never drives the graph outside public run control."
+        "detail": "Code, plus an import check that the Engine path references only the engine package's public exports and never drives the graph outside public run control."
       },
       "backends": ["engine"],
       "backendEvidence": {
@@ -936,12 +936,12 @@
       },
       "grader": {
         "kinds": ["code"],
-        "detail": "Code, plus an import check that the Engine path references only public packed exports and never drives the graph outside public run control."
+        "detail": "Code, plus an import check that the Engine path references only the engine package's public exports and never drives the graph outside public run control."
       },
       "backends": ["engine"],
       "backendEvidence": {
         "engine": {
-          "test": "harness/kernel/loops/runtimes/atta-engine/packed-runtime-public-run-control.test.ts"
+          "test": "harness/kernel/loops/runtimes/engine/public-run-control.test.ts"
         }
       },
       "decisionRule": "Satisfied when the named evidence is green on the Engine backend before cutover.",

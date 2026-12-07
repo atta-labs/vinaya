@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { parse } from 'yaml'
-import { compileFlow, type StepsFlow } from '@atta/engine'
-import { buildAgentSpawnStateGraph } from '@atta/executor-agent-spawn'
+import { compileFlow, type StepsFlow } from '@attalabs/vinaya-engine'
+import { buildAgentSpawnStateGraph } from '@attalabs/vinaya-engine'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import { developerTurnResultJsonSchema } from '../executing/developer/developer-turn-result'
 import { reviewResultJsonSchema } from '../executing/code-reviewer/review-result'
@@ -20,7 +20,7 @@ function camelize(value: unknown): unknown {
   return value
 }
 
-describe('Vinaya process packed runtime boundary', () => {
+describe('Vinaya process engine runtime boundary', () => {
   test('loads, compiles, builds, and resolves every agent permission and schema', () => {
     const folder = resolve(import.meta.dir, '..')
     const loaded = loadProcess(folder, { flow: 'v1' })

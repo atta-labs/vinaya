@@ -103,7 +103,7 @@ function recordEffect(store: ControlStoreDeps, key: string, round: number, statu
 function rollbackWorld(overrides: Partial<BackendRollbackDeps> = {}) {
   const runtimeDir = root()
   const controlStore = defaultControlStoreDeps(() => join(runtimeDir, 'tasks-execution'))
-  recordTaskRunner(TASK, 'atta-engine', runtimeDir)
+  recordTaskRunner(TASK, 'vinaya-engine', runtimeDir)
   const steps: string[] = []
   const deps: BackendRollbackDeps = {
     runtimeDir,
@@ -128,9 +128,9 @@ function rollbackWorld(overrides: Partial<BackendRollbackDeps> = {}) {
 }
 
 describe('the configured runner switch', () => {
-  it('starts and records a new run on standalone once the configured runner is switched from atta-engine', async () => {
+  it('starts and records a new run on standalone once the configured runner is switched from vinaya-engine', async () => {
     const runtimeDir = root()
-    const recordRunner = (issue: number, runner: 'standalone' | 'atta-engine') =>
+    const recordRunner = (issue: number, runner: 'standalone' | 'vinaya-engine') =>
       recordTaskRunner(issue, runner, runtimeDir)
     const started: string[] = []
     const deps = (config: VinayaConfig) =>
@@ -145,16 +145,16 @@ describe('the configured runner switch', () => {
           scriptPath: () => '/runner.ts',
           exists: () => true,
           spawn: async () => {
-            started.push('atta-engine')
+            started.push('vinaya-engine')
             return 0
           },
           findBun: () => '/usr/local/bin/bun'
         }
       })
-    await runTask({ issue: TASK, agent: 'claude' }, deps({ runner: 'atta-engine' } as VinayaConfig))
-    expect(readTaskRunner(TASK, runtimeDir)).toBe('atta-engine')
+    await runTask({ issue: TASK, agent: 'claude' }, deps({ runner: 'vinaya-engine' } as VinayaConfig))
+    expect(readTaskRunner(TASK, runtimeDir)).toBe('vinaya-engine')
     await runTask({ issue: TASK, agent: 'claude' }, deps({ runner: 'standalone' } as VinayaConfig))
-    expect(started).toEqual(['atta-engine', 'standalone'])
+    expect(started).toEqual(['vinaya-engine', 'standalone'])
     expect(readTaskRunner(TASK, runtimeDir)).toBe('standalone')
   })
 })
@@ -163,32 +163,32 @@ describe('the typed cross-runner refusal', () => {
   it('names the recorded and the requested runner, and keeps the text both runners print', async () => {
     const runtimeDir = root()
     expect(crossRunnerRefusalReason(TASK, 'standalone', runtimeDir)).toBeNull()
-    expect(crossRunnerRefusalReason(TASK, 'atta-engine', runtimeDir)).toEqual({
+    expect(crossRunnerRefusalReason(TASK, 'vinaya-engine', runtimeDir)).toEqual({
       code: 'recorded_on_another_runner',
       task: TASK,
       recorded: 'standalone',
-      requested: 'atta-engine'
+      requested: 'vinaya-engine'
     })
-    recordTaskRunner(TASK, 'atta-engine', runtimeDir)
+    recordTaskRunner(TASK, 'vinaya-engine', runtimeDir)
     const reason = crossRunnerRefusalReason(TASK, 'standalone', runtimeDir)
     expect(reason).toEqual({
       code: 'recorded_on_another_runner',
       task: TASK,
-      recorded: 'atta-engine',
+      recorded: 'vinaya-engine',
       requested: 'standalone'
     })
     // The text the standalone loop, the Engine runner and its lifecycle print, word for word.
     const text =
-      "task 42's paused run was recorded on the atta-engine runner, and the standalone runner never continues another runner's run — resume it on atta-engine."
+      "task 42's paused run was recorded on the vinaya-engine runner, and the standalone runner never continues another runner's run — resume it on vinaya-engine."
     expect(crossRunnerRefusal(TASK, 'standalone', runtimeDir)).toBe(text)
     expect(reason && crossRunnerRefusalText(reason)).toBe(text)
-    expect(crossRunnerRefusal(TASK, 'atta-engine', runtimeDir)).toBeNull()
+    expect(crossRunnerRefusal(TASK, 'vinaya-engine', runtimeDir)).toBeNull()
   })
 
   it('refuses an Engine run resumed on standalone and a standalone run resumed on the Engine, typed', async () => {
     for (const [recorded, requested] of [
-      ['atta-engine', 'standalone'],
-      ['standalone', 'atta-engine']
+      ['vinaya-engine', 'standalone'],
+      ['standalone', 'vinaya-engine']
     ] as const) {
       const runtimeDir = root()
       recordTaskRunner(TASK, recorded, runtimeDir)
@@ -253,7 +253,7 @@ describe('an in-flight Engine run with no pause held', () => {
 
   it('is never taken over by a plain start on standalone, and a run that ended is', async () => {
     const runtimeDir = root()
-    recordTaskRunner(TASK, 'atta-engine', runtimeDir)
+    recordTaskRunner(TASK, 'vinaya-engine', runtimeDir)
     writeTrace(runtimeDir, 'paused')
     let starts = 0
     const start = () =>
@@ -274,12 +274,12 @@ describe('an in-flight Engine run with no pause held', () => {
     const reason = {
       code: 'recorded_on_another_runner',
       task: TASK,
-      recorded: 'atta-engine',
+      recorded: 'vinaya-engine',
       requested: 'standalone'
     } as const
     expect((refusal as CrossRunnerRefusedError).reason).toEqual(reason)
     expect((refusal as Error).message).toBe(`runTask: ${crossRunnerInFlightText(reason)}`)
-    expect([starts, readTaskRunner(TASK, runtimeDir)]).toEqual([0, 'atta-engine'])
+    expect([starts, readTaskRunner(TASK, runtimeDir)]).toEqual([0, 'vinaya-engine'])
     writeTrace(runtimeDir, 'completed')
     await start()
     expect([starts, readTaskRunner(TASK, runtimeDir)]).toEqual([1, 'standalone'])
@@ -287,7 +287,7 @@ describe('an in-flight Engine run with no pause held', () => {
 })
 
 describe('the terminate-and-restart procedure', () => {
-  it('refuses a task whose recorded runner is not atta-engine, before anything runs or is recorded', async () => {
+  it('refuses a task whose recorded runner is not vinaya-engine, before anything runs or is recorded', async () => {
     const { runtimeDir, steps, deps } = rollbackWorld()
     recordTaskRunner(TASK, 'standalone', runtimeDir)
     const refusal = await terminateAndRestart(TASK, deps).catch((error: unknown) => error)
@@ -321,7 +321,7 @@ describe('the terminate-and-restart procedure', () => {
     expect(record).toMatchObject({
       schemaVersion: 1,
       task: TASK,
-      recordedRunner: 'atta-engine',
+      recordedRunner: 'vinaya-engine',
       action: 'cancelled',
       reconciledEffects: [
         { key: 'landed', identity: identity(1), found: 'uncertain', outcome: 'confirmed' },
@@ -332,7 +332,7 @@ describe('the terminate-and-restart procedure', () => {
     })
     expect(readTaskRunner(TASK, runtimeDir)).toBe('standalone')
     // The record outlives the run, and a second rehearsal is added beside it.
-    recordTaskRunner(TASK, 'atta-engine', runtimeDir)
+    recordTaskRunner(TASK, 'vinaya-engine', runtimeDir)
     await terminateAndRestart(TASK, deps)
     expect(readRollbackRehearsals(TASK, runtimeDir)).toHaveLength(2)
     expect(readRollbackRehearsals(TASK, runtimeDir)[0]).toEqual(record)
@@ -353,7 +353,7 @@ describe('the terminate-and-restart procedure', () => {
     expect(steps).toEqual(['end'])
     const effect = readEffect(controlStore, TASK, 'unknown')
     expect(effect.status === 'ok' && effect.value.status).toBe('uncertain')
-    expect(readTaskRunner(TASK, runtimeDir)).toBe('atta-engine')
+    expect(readTaskRunner(TASK, runtimeDir)).toBe('vinaya-engine')
     expect(readRollbackRehearsals(TASK, runtimeDir)).toEqual([
       expect.objectContaining({ restarted: null, refusal: expect.objectContaining({ code: 'effect_ambiguous' }) })
     ])
@@ -546,6 +546,6 @@ describe('task run --rollback', () => {
     )
     const flag = COMMANDS.find((command) => command.name === 'task run')?.flags?.find((f) => f.flag === '--rollback')
     expect(flag?.description).toContain('terminate-and-restart procedure')
-    expect(flag?.description).toContain('Refuses a task whose recorded runner is not `atta-engine`')
+    expect(flag?.description).toContain('Refuses a task whose recorded runner is not `vinaya-engine`')
   })
 })

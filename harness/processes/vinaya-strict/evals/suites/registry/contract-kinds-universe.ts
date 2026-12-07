@@ -19,8 +19,8 @@ export const REPO_ROOT = join(import.meta.dir, '..', '..', '..', '..', '..', '..
 export const CONTRACTS_DOC = 'harness/processes/vinaya-strict/loops/dev-review/dev-review-capabilities-contracts.md'
 export const ISOLATION_DOC = 'harness/kernel/isolation/isolation.md'
 export const PROGRAM_DOC = 'harness/kernel/evals/dev-review-evaluation-program.md'
-export const MATRIX_DOC = 'harness/kernel/loops/runtimes/atta-engine/dev-review-engine-capability-matrix.md'
-const MATRIX_DATA = 'harness/kernel/loops/runtimes/atta-engine/fixtures/dev-review-engine-capability-matrix.json'
+export const MATRIX_DOC = 'harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.md'
+const MATRIX_DATA = 'harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.json'
 
 /** The kinds this shard covers: those stated in the contract specifications and typed tool lists. */
 export const CONTRACT_KINDS = ['role', 'tool', 'effect', 'adapter', 'isolation-boundary', 'gate'] as const

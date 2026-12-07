@@ -215,7 +215,7 @@ export function pauseMarker(reason: PauseReason): string {
  */
 /**
  * Who the paused run was and how to continue it: the agent and model, and the runner when it is not the standalone
- * loop. An Atta Engine run resumes through `vinaya task run … --runner atta-engine`, never `dev-review-loop
+ * loop. An Engine run resumes through `vinaya task run … --runner vinaya-engine`, never `dev-review-loop
  * --resume`, so its pause names that command (`resumeCommand`) and its no-pull-request form carries the runner.
  */
 export type PauseInvocation = {
@@ -223,7 +223,7 @@ export type PauseInvocation = {
   model?: string
   /** The reasoning effort the run was launched with, carried onto every printed resume command. */
   effort?: string
-  runner?: 'atta-engine'
+  runner?: 'vinaya-engine'
   resumeCommand?: string
 }
 
@@ -290,7 +290,7 @@ export function noPushResumeArgv(
   branch: string,
   agent?: string,
   model?: string,
-  runner?: 'standalone' | 'atta-engine',
+  runner?: 'standalone' | 'vinaya-engine',
   effort?: string
 ): string[] {
   const identity = parseTaskBranchIdentity(branch)
@@ -337,7 +337,7 @@ export function noPushResumeCommandFor(
   branch: string,
   agent?: string,
   model?: string,
-  runner?: 'standalone' | 'atta-engine',
+  runner?: 'standalone' | 'vinaya-engine',
   effort?: string
 ): string {
   return `vinaya ${noPushResumeArgv(task, branch, agent, model, runner, effort).map(shellQuote).join(' ')}`

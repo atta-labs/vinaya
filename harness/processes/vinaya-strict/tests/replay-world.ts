@@ -7,12 +7,12 @@ import { dirname, join, resolve } from 'node:path'
 import { programSourceIn } from '../tools/programs'
 import { DEFAULT_REVIEW_POLICY } from '../tools/task-contract/review-policy'
 import { defaultControlStoreDeps } from '@harness/kernel/connectors/checkpoint/control-store/index'
-import type { RunControl, SpawnedProcessLike } from '@atta/executor-agent-spawn'
+import type { RunControl, SpawnedProcessLike } from '@attalabs/vinaya-engine'
 import { fetchLoopHistory } from '../loops/dev-review/standalone/dev-review-loop/journal-history'
 import { heldVerdictPath } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
 import { createEffectExecutor, type EffectIdentity, sha256Hex } from '@harness/kernel/effects/effects'
 import { tasksExecutionRoot } from '@harness/kernel/run-paths'
-import type { ActionRegistry, ProcessAction } from '@harness/kernel/loops/runtimes/atta-engine/run-process'
+import type { ActionRegistry, ProcessAction } from '@harness/kernel/loops/runtimes/engine/run-process'
 import type { GatePoll } from '../loops/dev-review/standalone/dev-review-loop/gate-reading'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import type { NodeLifecycle } from '@harness/kernel/log/client/translate'
@@ -25,7 +25,7 @@ import {
   runEngine
 } from '../bin/run-engine'
 
-// An end-to-end replay of one task on the Engine path: the real packed Engine, the real runner
+// An end-to-end replay of one task on the Engine path: the real engine package, the real runner
 // (`runEngine`, `liveTaskInput`, `liveDeveloperFacts`), the real action bindings, the real adapters and the
 // generated settings. Only the agent processes are replaced, by stdout recorded on live runs
 // (fixtures/replay: Claude stream-json, Codex `exec --json`), and the forge, by the fake below. Git runs

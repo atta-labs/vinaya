@@ -5,7 +5,7 @@ import { join } from 'node:path'
 const folders = [
   'config/schema',
   'config/loader',
-  'loops/runtimes/atta-engine',
+  'loops/runtimes/engine',
   'adapters/agents',
   'adapters/agents/claude-code',
   'adapters/agents/codex',

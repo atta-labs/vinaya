@@ -1,6 +1,6 @@
 // Backend selection and rollback (evaluation program §6.20), the L2 and L3
 // evidence of cutover-gate:gate-13 on the Engine backend: with this
-// repository's configured runner switched from atta-engine to standalone, a
+// repository's configured runner switched from vinaya-engine to standalone, a
 // new run is pinned to standalone, while each in-flight Engine run — one in
 // each of the three pause kinds, one stopped mid-Developer turn, one stopped
 // mid-review and one with an uncertain publication — is either continued on
@@ -58,7 +58,7 @@ afterAll(() => cleanupWorlds())
 
 const AGENTS = ['claude', 'codex'] as const
 /** The configured runner before and after the switch. */
-const ENGINE_CONFIG = { runner: 'atta-engine' } as VinayaConfig
+const ENGINE_CONFIG = { runner: 'vinaya-engine' } as VinayaConfig
 const STANDALONE_CONFIG = { runner: 'standalone' } as VinayaConfig
 /** The in-flight kinds whose first leg holds a pause, as against the two stopped mid-turn. */
 const PAUSED: readonly InFlightKind[] = [
@@ -117,7 +117,7 @@ async function baseline(kind: InFlightKind, agent: (typeof AGENTS)[number]): Pro
 
 /** Switches the configured runner and shows the switch pins new runs only; the in-flight run keeps the Engine. */
 async function switchRunner(run: InFlightEngineRun): Promise<void> {
-  expect(readTaskRunner(run.task, run.runtimeDir)).toBe('atta-engine')
+  expect(readTaskRunner(run.task, run.runtimeDir)).toBe('vinaya-engine')
   // Before the switch the configured runner starts a new run on the Engine; after it, on standalone.
   let engineStarts = 0
   let standaloneStarts = 0
@@ -143,13 +143,13 @@ async function switchRunner(run: InFlightEngineRun): Promise<void> {
       })
     )
   await newRun(ENGINE_CONFIG)
-  expect([engineStarts, standaloneStarts, readTaskRunner(NEW_TASK, run.runtimeDir)]).toEqual([1, 0, 'atta-engine'])
+  expect([engineStarts, standaloneStarts, readTaskRunner(NEW_TASK, run.runtimeDir)]).toEqual([1, 0, 'vinaya-engine'])
   await newRun(STANDALONE_CONFIG)
   expect([engineStarts, standaloneStarts, readTaskRunner(NEW_TASK, run.runtimeDir)]).toEqual([1, 1, 'standalone'])
 
   // The run recorded on the Engine keeps routing there: status, resume and cancel read its record, not the config.
-  expect(readTaskRunner(run.task, run.runtimeDir)).toBe('atta-engine')
-  expect(runnerReadingFor(run.task, run.runtimeDir).runner).toBe('atta-engine')
+  expect(readTaskRunner(run.task, run.runtimeDir)).toBe('vinaya-engine')
+  expect(runnerReadingFor(run.task, run.runtimeDir).runner).toBe('vinaya-engine')
   const continuation = resumeContinuation(
     { issue: run.task, branch: `task/issue-${run.task}`, pr: run.pr, agent: run.agent },
     readTaskRunner(run.task, run.runtimeDir),
@@ -182,16 +182,16 @@ async function refusedOnStandalone(run: InFlightEngineRun): Promise<void> {
   expect(typed.reason).toEqual({
     code: 'recorded_on_another_runner',
     task: run.task,
-    recorded: 'atta-engine',
+    recorded: 'vinaya-engine',
     requested: 'standalone'
   })
   expect(typed.message).toBe(
     PAUSED.includes(run.kind)
-      ? `runTask: task ${run.task}'s paused run was recorded on the atta-engine runner, and the standalone runner never continues another runner's run — resume it on atta-engine.`
+      ? `runTask: task ${run.task}'s paused run was recorded on the vinaya-engine runner, and the standalone runner never continues another runner's run — resume it on vinaya-engine.`
       : `runTask: ${crossRunnerInFlightText(typed.reason)}`
   )
   expect(starts).toBe(0)
-  expect(readTaskRunner(run.task, run.runtimeDir)).toBe('atta-engine')
+  expect(readTaskRunner(run.task, run.runtimeDir)).toBe('vinaya-engine')
 }
 
 describe('cutover-gate:gate-13 — backend selection and rollback on the Engine backend', () => {
@@ -261,7 +261,7 @@ describe('cutover-gate:gate-13 — backend selection and rollback on the Engine 
         expect(record).toMatchObject({
           schemaVersion: 1,
           task: 9001,
-          recordedRunner: 'atta-engine',
+          recordedRunner: 'vinaya-engine',
           action: PAUSED.includes(kind) ? 'cancelled' : 'halted',
           restarted: { runner: 'standalone', terminalState: 'publish' },
           refusal: null
@@ -306,7 +306,7 @@ describe('cutover-gate:gate-13 — the live L6 rehearsal record', () => {
       console.log(`rollback rehearsal record for task ${task}: ${JSON.stringify(records.at(-1) ?? null)}`)
       expect(records.at(-1)).toMatchObject({
         task,
-        recordedRunner: 'atta-engine',
+        recordedRunner: 'vinaya-engine',
         refusal: null,
         restarted: { runner: 'standalone' }
       })

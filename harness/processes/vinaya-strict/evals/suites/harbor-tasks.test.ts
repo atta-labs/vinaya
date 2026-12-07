@@ -65,7 +65,7 @@ import {
 } from '../harbor-tasks'
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import type { SpawnFn } from '@atta/executor-agent-spawn'
+import type { SpawnFn } from '@attalabs/vinaya-engine'
 import { renderDeveloperDoctrineBlock } from '../../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
 import {
   joinReviewerPromptPieces,
