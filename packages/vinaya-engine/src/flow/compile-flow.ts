@@ -5,7 +5,7 @@ import { resolveStepDependsOn, validateFlow, validateStepsFlow } from './validat
 
 type Shape = 'solo' | 'brokered-no-synth' | 'brokered-synth' | 'rounds-audit' | 'agent-lifecycle'
 
-// The XOR from task 1 (Flow.steps?: never / StepsFlow.rounds?: never) guarantees
+// The schema's XOR (Flow.steps?: never / StepsFlow.rounds?: never) guarantees
 // exactly one of the two is present — this is the one-line steps/rounds split.
 function isStepsFlow(flow: AnyFlow): flow is StepsFlow {
   return Array.isArray((flow as StepsFlow).steps)
@@ -354,7 +354,7 @@ function compileRoundsAudit(
 /**
  * Compiles a steps-shaped Flow into a Plan: one PlanAgentSpawnNode per
  * AgentStep, one PlanMechanicalNode per MechanicalStep, node id = the
- * step's own declared id (verbatim, no synthetic numbering — task 1's
+ * step's own declared id (verbatim, no synthetic numbering — the schema's
  * validateStepsFlow already guarantees uniqueness), and a sequential 'flow'
  * edge between each consecutive pair of steps in declaration order.
  *
@@ -431,7 +431,7 @@ function compileSteps(
   return {
     ...base,
     maxRevisions,
-    // responseMode/responseNode are left unset: no task in this tranche
+    // responseMode/responseNode are left unset: nothing yet
     // defines what "the conclusion" of a steps flow is (see PR body).
     graph: {
       nodes,
@@ -479,9 +479,9 @@ export function compileFlow(
       specId: flow.id,
       teamName: flow.id,
       // No Plan.agents entry for this shape: AgentRole ({role: string}) carries
-      // no systemPrompt, so there is no real Agent record to build (see PR body —
-      // #996's own rationale confirms the executor resolves role→binary from its
-      // own caller-supplied config, never from Plan.agents).
+      // no systemPrompt, so there is no real Agent record to build: the executor
+      // resolves role→binary from its own caller-supplied config, never from
+      // Plan.agents.
       agents: {} as Record<string, Agent>,
       classifierModes: undefined
     }

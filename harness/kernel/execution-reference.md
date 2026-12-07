@@ -72,8 +72,15 @@ runtime-specific surface. `conformance.md`'s Table C is the proof this
 boundary holds identically on both runtimes; Section D there records what a
 live smoke run against it did and did not establish.
 
+The Engine runtime itself comes from this repository: the flow compiler and
+the executor are the private workspace package `@attalabs/vinaya-engine`, in
+`packages/vinaya-engine`, and the runtime that drives a run on it lives in
+`harness/kernel/loops/runtimes/engine`. Nothing is installed from outside the
+repository for it.
+
 For the Engine-backed developer-review workflow, the same split is judged
-capability by capability in `dev-review-engine-capability-matrix.md`: which
+capability by capability in
+`harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.md`: which
 capabilities the core contract requires of every adapter, which each
 adapter supplies from its own documentation, and each adapter's confinement
 on macOS and Linux with its named gaps. The contract between the controller

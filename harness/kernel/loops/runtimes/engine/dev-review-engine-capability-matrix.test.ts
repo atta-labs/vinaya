@@ -32,8 +32,11 @@ const CONSUMPTION_BOUNDARY = 'workspace-engine+injected-executor'
 const ENGINE_PACKAGE = '@attalabs/vinaya-engine'
 const CONCLUSIONS = ['fit', 'gap'] as const
 const ROW_KINDS = ['runtime', 'policy', 'core-port', 'pattern', 'adapter', 'confinement', 'confinement-gap'] as const
+/** Every engine source sits inside the engine package. */
+const ENGINE_PACKAGE_DIR = 'packages/vinaya-engine/'
 const SOURCE_KINDS = [
   'engine-source',
+  'consumer-proof',
   'framework-doc',
   'pattern-doc',
   'adapter-doc',
@@ -60,7 +63,7 @@ const NAMED_CONFINEMENT_GAPS = ['GAP-CONF-01', 'GAP-CONF-02', 'GAP-CONF-03'] as 
 
 interface Source {
   kind: string
-  /** Absent only on an engine source, which is a file of this repository read at its current revision. */
+  /** Absent only on an engine source or a consumer proof, each a file of this repository read at its current revision. */
   url?: string
   title: string
   adapter?: string
@@ -149,7 +152,7 @@ function headingsOf(markdown: string): Set<string> {
 function citationProblem(c: Citation, m: Matrix): string | null {
   const s = m.sources[c.source]
   if (s === undefined) return `unknown source ${c.source}`
-  if (s.kind === 'engine-source') return engineCitationProblem(c, s)
+  if (s.kind === 'engine-source' || s.kind === 'consumer-proof') return fileCitationProblem(c, s)
   if (!isPinnedUrl(s.url)) return `${c.source}: URL not pinned`
   if (blank(c.anchor)) return `${c.source}: empty anchor`
   if (s.kind === 'repo-source') {
@@ -159,14 +162,24 @@ function citationProblem(c: Citation, m: Matrix): string | null {
   return null
 }
 
-/** Why a citation of the engine package's own source does not resolve: its file is missing or its lines are not in it. */
-function engineCitationProblem(c: Citation, s: Source): string | null {
+/**
+ * Why a citation of a file in this repository does not resolve: an engine source outside the engine package, a
+ * missing file, or a line range that is not a forward range of one-based lines inside the file. A consumer proof is a
+ * repository test that drives the package from outside it, so it may sit anywhere but never counts as engine source.
+ */
+function fileCitationProblem(c: Citation, s: Source, root: string = REPO_ROOT): string | null {
   if (blank(c.anchor)) return `${c.source}: empty anchor`
   if (!LINE_ANCHOR.test(c.anchor)) return `${c.source}: anchor "${c.anchor}" is not a line anchor`
-  if (s.path === undefined || !existsSync(join(REPO_ROOT, s.path))) return `${c.source}: no file at ${s.path}`
-  const length = readFileSync(join(REPO_ROOT, s.path), 'utf8').split('\n').length
-  const [, first, end] = /^L(\d+)(?:-L(\d+))?/.exec(c.anchor) as RegExpExecArray
-  const last = Number(end ?? first)
+  if (s.kind === 'engine-source' && !(s.path ?? '').startsWith(ENGINE_PACKAGE_DIR)) {
+    return `${c.source}: engine source ${s.path} is outside ${ENGINE_PACKAGE_DIR}`
+  }
+  if (s.path === undefined || !existsSync(join(root, s.path))) return `${c.source}: no file at ${s.path}`
+  const length = readFileSync(join(root, s.path), 'utf8').split('\n').length
+  const [, start, end] = /^L(\d+)(?:-L(\d+))?/.exec(c.anchor) as RegExpExecArray
+  const first = Number(start)
+  const last = Number(end ?? start)
+  if (first < 1) return `${c.source}: anchor "${c.anchor}" starts before line 1`
+  if (last < first) return `${c.source}: anchor "${c.anchor}" ends before it starts`
   return last <= length ? null : `${c.source}: anchor "${c.anchor}" runs past the file's ${length} lines`
 }
 
@@ -302,10 +315,35 @@ describe('capability matrix (O2: engine conclusions on the decided consumption b
     expect(manifest.name).toBe(ENGINE_PACKAGE)
   })
 
-  it('every engine source is a file of this repository', () => {
+  it('every engine source is a file of the engine package', () => {
     const engine = Object.values(matrix.sources).filter((s) => s.kind === 'engine-source')
     expect(engine.length).toBeGreaterThan(0)
-    for (const s of engine) expect(existsSync(join(REPO_ROOT, s.path as string))).toBe(true)
+    for (const s of engine) {
+      expect(s.path?.startsWith(ENGINE_PACKAGE_DIR)).toBe(true)
+      expect(existsSync(join(REPO_ROOT, s.path as string))).toBe(true)
+    }
+  })
+
+  it('refuses an engine source outside the package, line zero, a reversed range and a range past the file', () => {
+    const inPackage: Source = { kind: 'engine-source', path: 'packages/vinaya-engine/package.json', title: 'probe' }
+    const anchor = (a: string): Citation => ({ source: 'probe', anchor: `${a} — probe` })
+    expect(fileCitationProblem(anchor('L1-L2'), inPackage)).toBeNull()
+    expect(
+      fileCitationProblem(anchor('L1'), { kind: 'engine-source', path: 'harness/kernel/package.json', title: 'probe' })
+    ).toContain('outside packages/vinaya-engine/')
+    expect(fileCitationProblem(anchor('L0'), inPackage)).toContain('starts before line 1')
+    expect(fileCitationProblem(anchor('L3-L2'), inPackage)).toContain('ends before it starts')
+    expect(fileCitationProblem(anchor('L1-L99999'), inPackage)).toContain('runs past')
+    expect(
+      fileCitationProblem(anchor('L1'), { kind: 'consumer-proof', path: 'harness/kernel/package.json', title: 'probe' })
+    ).toBeNull()
+  })
+
+  it('the Flow and Plan row cites the compiler and the validator in the engine package', () => {
+    const rt01 = rows.find((r) => r.id === 'RT-01') as Row
+    const cited = rt01.citations.map((c) => matrix.sources[c.source]?.path)
+    expect(cited).toContain('packages/vinaya-engine/src/flow/compile-flow.ts')
+    expect(cited).toContain('packages/vinaya-engine/src/flow/validate-flow.ts')
   })
 
   it('every runtime row records the boundary, is owned by the engine, and cites the engine source', () => {

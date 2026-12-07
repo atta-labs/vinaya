@@ -390,7 +390,7 @@ import {
   type ShadowRecord
 } from '../executing/shadow'
 
-// The Engine path for one task: the Vinaya process run on the packed executor
+// The Engine path for one task: the Vinaya process run on the engine package's executor
 // instead of the standalone review loop. Choosing this entry point is the
 // whole switch — task run selects this script as a subprocess, keeping
 // Engine packages outside the CLI source.

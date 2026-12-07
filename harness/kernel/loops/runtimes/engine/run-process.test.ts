@@ -149,7 +149,7 @@ describe('engine runtime', () => {
     expect(offending).toEqual([])
   })
 
-  test('runs the Flow through the packed executor, looping back once', async () => {
+  test('runs the Flow through the engine package executor, looping back once', async () => {
     const { options, calls, spawned } = harness()
     const outcome = await startProcessRun(options)
     expect(outcome.reason).toBe('completed')

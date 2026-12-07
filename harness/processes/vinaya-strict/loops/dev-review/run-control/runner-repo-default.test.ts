@@ -148,6 +148,17 @@ describe('a run recorded under the Engine runner name before the rename', () => 
     writeFileSync(path, `${JSON.stringify({ ...recorded, runner: 'atta-engine' })}\n`)
     expect(readTaskRunner(12, runtime)).toBe('vinaya-engine')
   })
+
+  it('reads a recorded runner that is not a string as standalone, the earlier name in a list included', () => {
+    const runtime = root()
+    recordTaskRunner(13, 'vinaya-engine', runtime)
+    const path = taskRunnerRecordPath(13, runtime)
+    const recorded = JSON.parse(readFileSync(path, 'utf8'))
+    for (const runner of [['atta-engine'], ['vinaya-engine'], 1, null]) {
+      writeFileSync(path, `${JSON.stringify({ ...recorded, runner })}\n`)
+      expect(readTaskRunner(13, runtime)).toBe('standalone')
+    }
+  })
 })
 
 describe('a run with no recorded runner', () => {

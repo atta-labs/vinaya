@@ -127,7 +127,7 @@ const OWNERS = [
   'standalone-only'
 ]
 /** Source kinds that are this repository's own records; every other kind is an external standard. */
-const INTERNAL_SOURCE_KINDS = new Set(['repo-spec', 'repo-source', 'engine-source'])
+const INTERNAL_SOURCE_KINDS = new Set(['repo-spec', 'repo-source', 'engine-source', 'consumer-proof'])
 /**
  * Capability-matrix row kinds judged against something outside this
  * repository — a provider CLI, a vendor sandbox, a published pattern.

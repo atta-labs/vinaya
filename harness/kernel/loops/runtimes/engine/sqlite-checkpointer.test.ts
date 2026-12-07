@@ -248,4 +248,10 @@ describe('sqlite checkpointer', () => {
       'runtime_version_incompatible'
     )
   })
+
+  test('a malformed runtime stamp that names an inherited object property is refused, never thrown', () => {
+    for (const stamp of ['toString', 'constructor', '__proto__', 'hasOwnProperty']) {
+      expect(checkpointRefusal({ formatVersion: 1, runtimeVersion: stamp })?.code).toBe('runtime_version_incompatible')
+    }
+  })
 })

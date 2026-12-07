@@ -1,11 +1,11 @@
 /**
- * @atta/executor-agent-spawn
+ * The engine package's executor
  *
- * Runs an agent-lifecycle Plan (compiled by `@atta/engine` from a
+ * Runs an agent-lifecycle Plan (compiled by the flow compiler from a
  * steps-shaped Flow): its agent steps by spawning external agent processes,
- * its mechanical steps by running a configured command with no model turn. A sibling to
- * `packages/adapter-langgraph`, not an extension of it — see
- * `.claude/skills/atta-adapter-langgraph/SKILL.md` for the executor split.
+ * its mechanical steps by running a configured command with no model turn. It
+ * builds its own LangGraph graph rather than extending a rounds-shaped one: an
+ * agent-lifecycle Plan has no rounds, no tools and no classifier.
  */
 
 export { AgentSpawnGraphState } from './graph-state'

@@ -221,8 +221,18 @@
       "path": "packages/vinaya-engine/package.json",
       "title": "The engine package manifest"
     },
-    "engine-public-run-control": {
+    "engine-compile-flow": {
       "kind": "engine-source",
+      "path": "packages/vinaya-engine/src/flow/compile-flow.ts",
+      "title": "The flow compiler: a Flow becomes a Plan"
+    },
+    "engine-validate-flow": {
+      "kind": "engine-source",
+      "path": "packages/vinaya-engine/src/flow/validate-flow.ts",
+      "title": "Structural validation of a steps-shaped Flow"
+    },
+    "engine-public-run-control": {
+      "kind": "consumer-proof",
       "path": "harness/kernel/loops/runtimes/engine/public-run-control.test.ts",
       "title": "Public start, halt, resume and cancel with a caller-supplied executor"
     }
@@ -238,6 +248,14 @@
       "limitation": "The Plan names roles and actions only, and what each resolves to is the consumer's. The checkpoint stores state, never the Plan, so a resume must be handed the same Plan the run started with; the runtime refuses only a Plan that could not have produced the recorded results.",
       "conclusion": "fit",
       "citations": [
+        {
+          "source": "engine-compile-flow",
+          "anchor": "L461-L472 — compileFlow validates a steps-shaped Flow before compiling it into a Plan"
+        },
+        {
+          "source": "engine-validate-flow",
+          "anchor": "L177-L183 — validateStepsFlow checks step ids, role references and resume references"
+        },
         {
           "source": "engine-public-run-control",
           "anchor": "L66 — compileFlow builds the Plan the run starts from"

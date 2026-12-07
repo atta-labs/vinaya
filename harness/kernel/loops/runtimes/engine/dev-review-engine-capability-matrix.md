@@ -37,7 +37,10 @@ reads its checkpoint, resumes it through the public resume without re-running
 a finished step, cancels a second run, and finds the same lifecycle events
 and checkpoint transitions as under the built-in executor, importing only
 the package's public exports. That test is the delivered evidence for
-cutover gate 16, and the Engine run-control boundary registry row names it.
+cutover gate 16, and the Engine run-control boundary registry row names it. The
+matrix lists it as a consumer proof, never as engine source: it sits outside
+the package and reaches it only through the public exports, so a runtime row
+also cites the package file that does the work.
 
 The capabilities already established by the matrix remain fit: Flow and
 Plan compilation, the injected graph executor, fan-out and join,

@@ -116,7 +116,7 @@ class RecordingSaver extends MemorySaver {
   }
 }
 
-describe('run identity (engine-halt-resume-v1 task 1, O2)', () => {
+describe('run identity', () => {
   it('derives a thread id from a run id, deterministically and namespaced', () => {
     expect(threadIdForRun('abc')).toBe('agent-spawn-run:abc')
     expect(threadIdForRun('abc')).toBe(threadIdForRun('abc'))
@@ -161,7 +161,7 @@ describe('run identity (engine-halt-resume-v1 task 1, O2)', () => {
   })
 })
 
-describe('startRun (engine-halt-resume-v1 task 1, O2)', () => {
+describe('startRun', () => {
   it('mints an identity, returns it, and keys every checkpoint write of the run to it', async () => {
     const checkpointer = new RecordingSaver()
     const { identity, state } = await startRun({
@@ -204,7 +204,7 @@ describe('startRun (engine-halt-resume-v1 task 1, O2)', () => {
   })
 })
 
-describe('readRunCheckpoint (engine-halt-resume-v1 task 1, O3)', () => {
+describe('readRunCheckpoint', () => {
   it('reads a completed run state back from the checkpointer and the identity alone', async () => {
     const checkpointer = new MemorySaver()
     const { identity, state } = await startRun({

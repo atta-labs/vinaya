@@ -15,7 +15,7 @@
  */
 
 // =============================================================================
-// Group 1: Agent — defined in @atta/agents, re-exported here for backward compatibility
+// Group 1: Agent — the agent record a Plan carries
 // =============================================================================
 
 import type { Agent } from '../agent'
@@ -192,7 +192,7 @@ export interface PlanGraph {
  * agent-bearing node (compiled from a rounds-shaped Flow) has a real
  * Plan.agents entry to resolve — agentName and inputTemplate document that
  * contract and stay mandatory. A step node (compiled from a steps-shaped
- * Flow, engine-agent-spawn-v1 task 2) has no Plan.agents entry at all — the
+ * Flow) has no Plan.agents entry at all — the
  * agent-spawn executor (a later task) resolves its role to a binary from its
  * own caller-supplied configuration, never from the Plan — so it carries
  * only the fields its source Step actually declared. Widening the existing
@@ -306,8 +306,8 @@ export interface PlanMechanicalNode {
  * - terminal: the concluding agent whose output becomes the Conclusion content
  * - audit: the audit agent that evaluates round output and decides whether to revise
  * - custom-step: one step in a custom sequential workflow
- * - agent-spawn: a step that spawns an external agent process (steps-shaped Flow; engine-agent-spawn-v1)
- * - mechanical: a step describing an external action with no model turn (steps-shaped Flow; engine-agent-spawn-v1)
+ * - agent-spawn: a step that spawns an external agent process (steps-shaped Flow)
+ * - mechanical: a step describing an external action with no model turn (steps-shaped Flow)
  */
 export type PlanNodeRole = 'solo' | 'round' | 'terminal' | 'audit' | 'custom-step' | 'agent-spawn' | 'mechanical'
 
@@ -322,8 +322,8 @@ export type PlanNodeRole = 'solo' | 'round' | 'terminal' | 'audit' | 'custom-ste
  * - custom-step: explicit step in a custom sequential workflow
  * - revision-terminal: pre-allocated conditional revision slot (may never execute)
  * - system-sentinel: LangGraph routing sentinel (__END__); filter before rendering
- * - agent-spawn: a step that spawns an external agent process (steps-shaped Flow; engine-agent-spawn-v1)
- * - mechanical: a step describing an external action with no model turn (steps-shaped Flow; engine-agent-spawn-v1)
+ * - agent-spawn: a step that spawns an external agent process (steps-shaped Flow)
+ * - mechanical: a step describing an external action with no model turn (steps-shaped Flow)
  */
 export type PlanNodeKind =
   | 'solo-agent'

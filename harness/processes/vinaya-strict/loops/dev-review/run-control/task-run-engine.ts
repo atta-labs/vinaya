@@ -20,7 +20,9 @@ export function taskRunnerRecordPath(task: number, root: string = runtimeDirForT
 export function readTaskRunner(task: number, root: string = runtimeDirForThisRepo()): TaskRunner {
   try {
     const value = JSON.parse(readFileSync(taskRunnerRecordPath(task, root), 'utf8')) as Partial<RecordedTaskRunner>
-    return value.schemaVersion === 1 && engineRunnerName(String(value.runner)) === 'vinaya-engine'
+    return value.schemaVersion === 1 &&
+      typeof value.runner === 'string' &&
+      engineRunnerName(value.runner) === 'vinaya-engine'
       ? 'vinaya-engine'
       : 'standalone'
   } catch {

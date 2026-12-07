@@ -1,7 +1,7 @@
 /**
  * @file template.ts
  * @description Renders an agent-spawn node's `promptTemplate` (Handlebars)
- * against a minimal context. `deriveTemplateState` in `@atta/engine` is not
+ * against a minimal context. The flow compiler's `deriveTemplateState` is not
  * reused here — it's shaped for rounds-shaped ExecutionState (round index,
  * audit outputs, revision cycles), none of which an agent-lifecycle Plan has.
  */

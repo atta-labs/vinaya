@@ -25,7 +25,7 @@ import {
   runEngine
 } from '../bin/run-engine'
 
-// An end-to-end replay of one task on the Engine path: the real packed Engine, the real runner
+// An end-to-end replay of one task on the Engine path: the real engine package, the real runner
 // (`runEngine`, `liveTaskInput`, `liveDeveloperFacts`), the real action bindings, the real adapters and the
 // generated settings. Only the agent processes are replaced, by stdout recorded on live runs
 // (fixtures/replay: Claude stream-json, Codex `exec --json`), and the forge, by the fake below. Git runs

@@ -641,7 +641,7 @@ describe('validateFlow — happy path: catalog shapes', () => {
 // ── Rule 0: validateFlow refuses a steps-shaped Flow by name ───────────────
 
 describe('validateFlow — Rule 0: refuses a steps-shaped Flow', () => {
-  it('throws NotImplementedError naming task 2, not a rounds-detection crash', () => {
+  it('throws NotImplementedError naming validateStepsFlow, not a rounds-detection crash', () => {
     const stepsFlow: StepsFlow = {
       schemaVersion: '2.0',
       id: 'test-steps',
@@ -664,7 +664,7 @@ describe('validateFlow — Rule 0: refuses a steps-shaped Flow', () => {
       ]
     }
     expect(() => validateFlow(stepsFlow as unknown as Flow)).toThrow(NotImplementedError)
-    expect(() => validateFlow(stepsFlow as unknown as Flow)).toThrow('#982')
+    expect(() => validateFlow(stepsFlow as unknown as Flow)).toThrow('validateStepsFlow')
   })
 })
 
@@ -841,7 +841,7 @@ describe('validateStepsFlow — XOR restated', () => {
   })
 })
 
-// ── validateStepsFlow — step decision (task 1 of engine-conditional-edges-v1) ─
+// ── validateStepsFlow — step decision ─────────────────────────────────────────
 
 function makeStepsFlowWithDecision(decision: StepDecision): StepsFlow {
   const steps: Step[] = [

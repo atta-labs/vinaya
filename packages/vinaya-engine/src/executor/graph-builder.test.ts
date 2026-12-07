@@ -428,7 +428,7 @@ describe('buildAgentSpawnStateGraph — conditional routing on a decision', () =
 
   /**
    * `attempt` executes once, unconditionally, before `check` — a
-   * `@atta/engine`-validator-legal topology (`examine`/`ifTrue` strictly
+   * flow-validator-legal topology (`examine`/`ifTrue` strictly
    * prior to the declaring step, never a self-reference) rather than the
    * self-referencing shortcut an earlier version of this suite used. That
    * distinction matters: a self-referencing `ifTrue` masks exactly the
@@ -692,10 +692,10 @@ describe('buildAgentSpawnStateGraph — conditional routing on a decision', () =
   })
 })
 
-describe('buildAgentSpawnStateGraph — fan-out and join topology (engine-parallel-steps-v1 task 2)', () => {
+describe('buildAgentSpawnStateGraph — fan-out and join topology', () => {
   /**
    * `start` fans out to two independent agent-spawn branches, joined by a
-   * mechanical `join` — the same shape `@atta/engine`'s own
+   * mechanical `join` — the same shape the flow compiler's own
    * `FAN_OUT_JOIN_YAML` compiler fixture proves at the edge-compilation
    * layer (`compile-flow.test.ts`). No `decision` anywhere in this Plan:
    * fan-out/join is unconditional topology, kept deliberately separate from
@@ -869,7 +869,7 @@ describe('buildAgentSpawnStateGraph — fan-out and join topology (engine-parall
   })
 })
 
-describe('buildAgentSpawnStateGraph — checkpointer injection (engine-halt-resume-v1 task 1)', () => {
+describe('buildAgentSpawnStateGraph — checkpointer injection', () => {
   /**
    * A `MemorySaver` that records every `put` it is asked to perform, so a test
    * can assert on *how many* checkpoints were written and under which

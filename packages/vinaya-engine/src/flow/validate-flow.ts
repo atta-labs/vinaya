@@ -32,11 +32,11 @@ export function resolveAgentFailure(round: Pick<Round, 'layout' | 'agentFailure'
  */
 export function validateFlow(flow: Flow): void {
   // Rule 0: compileFlow only compiles rounds-shaped Flows. A steps-shaped
-  // Flow reaching here (task 2's compiler doesn't exist yet) must fail
+  // Flow reaching here (a steps Flow belongs to validateStepsFlow) must fail
   // loudly and by name, not crash inside detectShape's shape-detection scan.
   if (!Array.isArray(flow.rounds)) {
     throw new NotImplementedError(
-      'this Flow declares steps, not rounds — compileFlow cannot compile a steps-shaped Flow yet; that is task 2 (#982)',
+      'this Flow declares steps, not rounds — validateFlow checks rounds only; a steps-shaped Flow is checked by validateStepsFlow',
       { feature: 'steps-flow-compilation' }
     )
   }

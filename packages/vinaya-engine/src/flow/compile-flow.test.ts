@@ -7,7 +7,7 @@ import type { Plan, PlanAgentNode, PlanEdge, PlanNode } from './types'
 const QUESTION = 'Test question for baseline snapshot'
 const MODEL = 'claude-sonnet-4-6'
 
-// __dirname = packages/engine/src; yamls are at ../../agents/vada-deliberation/yamls/
+// Every Flow below is an inline YAML fixture.
 
 // ── Fixtures ───────────────────────────────────────────────────────────────────
 
@@ -368,8 +368,8 @@ steps:
     action: git-apply
 `
 
-describe('compileFlow — steps-shaped Flow (task 2, the fifth shape)', () => {
-  it('compiles without throwing — task 1 (#981) left this as a NotImplementedError; task 2 (#982) implements it', () => {
+describe('compileFlow — steps-shaped Flow (the fifth shape)', () => {
+  it('compiles without throwing', () => {
     const stepsFlow = loadStepsFlow(MINIMAL_STEPS_YAML)
     expect(() => compileFlow(stepsFlow, QUESTION, MODEL)).not.toThrow()
   })
@@ -426,7 +426,7 @@ describe('compileFlow — steps-shaped Flow (task 2, the fifth shape)', () => {
     expect(plan.maxRevisions).toBe(0)
   })
 
-  it('responseMode/responseNode are left unset — no task in this tranche defines them for this shape', () => {
+  it('responseMode/responseNode are left unset — nothing defines them for this shape yet', () => {
     const plan = compileFlow(loadStepsFlow(MINIMAL_STEPS_YAML), QUESTION, MODEL)
     expect(plan.responseMode).toBeUndefined()
     expect(plan.responseNode).toBeUndefined()
@@ -464,7 +464,7 @@ steps:
       max_revisions: 2
 `
 
-describe('compileFlow — step decision (task 1 of engine-conditional-edges-v1)', () => {
+describe('compileFlow — step decision', () => {
   it("carries the step's decision onto the compiled node unchanged", () => {
     const plan = compileFlow(loadStepsFlow(STEPS_WITH_DECISION_YAML), QUESTION, MODEL)
     const n = nodeByAny(plan, 'apply-patch')
@@ -500,7 +500,7 @@ describe('compileFlow — step decision (task 1 of engine-conditional-edges-v1)'
   })
 })
 
-// ── dependsOn: fan-out/join edges (engine-parallel-steps-v1 task 1) ────────────
+// ── dependsOn: fan-out/join edges ─────────────────────────────────────────────
 
 const FAN_OUT_JOIN_YAML = `
 schema_version: "2.0"
@@ -545,7 +545,7 @@ steps:
     depends_on: [branch-a, branch-b]
 `
 
-describe('compileFlow — dependsOn fan-out/join (engine-parallel-steps-v1 task 1)', () => {
+describe('compileFlow — dependsOn fan-out/join', () => {
   it('omitted dependsOn on every step compiles to edges byte-identical to the default chain', () => {
     const plan = compileFlow(loadStepsFlow(MINIMAL_STEPS_YAML), QUESTION, MODEL)
     expect(edgesOf(plan)).toEqual([{ from: 'review', to: 'apply-patch', kind: 'flow' }])

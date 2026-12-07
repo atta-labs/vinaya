@@ -6,23 +6,23 @@
  * structurally injects a classifier node before every tool-enabled node.
  * An agent-lifecycle Plan has no rounds, no tools, no classifier.
  *
- * Node ids come straight from `@atta/engine`'s `compileSteps`, and so does
+ * Node ids come straight from the flow compiler's `compileSteps`, and so does
  * the sequential edge chain in `plan.graph.edges` — but that chain is only
  * ever the *default* outgoing route for a node. A node whose
- * `plan.graph.nodes[nodeId].decision` is set (task 2's own surface) gets its
+ * `plan.graph.nodes[nodeId].decision` is set gets its
  * outgoing routing wired with `addConditionalEdges` instead, and that node's
  * entry in `plan.graph.edges` (which `compileSteps` still emits
  * unconditionally, decision or not) is skipped rather than also wired as a
  * plain edge — the decision is the only routing authority for that node.
  * `plan.graph.conditionalEdges` stays out of scope here: that field is
- * rounds-shape-only and is always empty for this Plan shape (task 1's own
- * finding, confirmed again for this task) — routing reads `node.decision`
+ * rounds-shape-only and is always empty for this Plan shape (the compiler
+ * never fills it for steps) — routing reads `node.decision`
  * exclusively, never that array. Because a decision's `ifTrue` can route
  * back to an earlier node, this graph is not assumed acyclic anywhere below.
  *
- * Fan-out and join (`engine-parallel-steps-v1` task 2) need no code of
+ * Fan-out and join need no code of
  * their own here. A step several others each name as their sole
- * `dependsOn` compiles (task 1, `@atta/engine`) to several `PlanEdge`s
+ * `dependsOn` compiles (in the flow compiler) to several `PlanEdge`s
  * sharing one `from` — the edge-replay loop below already calls `addEdge`
  * once per edge, so fan-out falls straight out of it. A step naming several
  * dependencies compiles to several edges sharing one `to` — several
@@ -545,7 +545,7 @@ function buildExhaustionRecorder(
  * body for why this shape was chosen over a new event variant).
  *
  * The ceiling applies to **whichever** target the predicate resolves to —
- * `ifTrue` and `ifFalse` alike — because `@atta/engine`'s validator only
+ * `ifTrue` and `ifFalse` alike — because the flow validator only
  * requires `ifTrue` to be strictly prior to the declaring step; `ifFalse`
  * merely has to exist, so a flow can legally point it backward too. A
  * ceiling that only guarded `ifTrue` would leave a backward-pointing
@@ -706,7 +706,7 @@ export function buildAgentSpawnStateGraph(
     if (node.kind !== 'agent-spawn' && node.kind !== 'mechanical') continue
     if (!node.decision) continue
     decisionNodeIds.add(nodeId)
-    // `@atta/engine`'s Flow validator already guarantees this for any Plan
+    // The flow validator already guarantees this for any Plan
     // compiled from a real Flow, but this function accepts a bare `Plan` —
     // a hand-constructed one, or one from a future source that skips that
     // validator, could name a route target that was never declared. Failing

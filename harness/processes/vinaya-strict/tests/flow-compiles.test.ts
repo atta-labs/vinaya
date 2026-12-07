@@ -20,7 +20,7 @@ function camelize(value: unknown): unknown {
   return value
 }
 
-describe('Vinaya process packed runtime boundary', () => {
+describe('Vinaya process engine runtime boundary', () => {
   test('loads, compiles, builds, and resolves every agent permission and schema', () => {
     const folder = resolve(import.meta.dir, '..')
     const loaded = loadProcess(folder, { flow: 'v1' })

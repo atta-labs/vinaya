@@ -30,9 +30,9 @@ export const ENGINE_RUNTIME_VERSION = `${enginePackage.name}@${enginePackage.ver
  * as. The engine was installed from two packed packages before it moved into this repository unchanged, so a run paused
  * under that pair resumes under the package carrying the same code.
  */
-const EQUIVALENT_RUNTIMES: Readonly<Record<string, string>> = {
-  '@atta/engine@0.0.1 @atta/executor-agent-spawn@0.1.1': '@attalabs/vinaya-engine@0.1.0'
-}
+const EQUIVALENT_RUNTIMES: ReadonlyMap<string, string> = new Map([
+  ['@atta/engine@0.0.1 @atta/executor-agent-spawn@0.1.1', '@attalabs/vinaya-engine@0.1.0']
+])
 
 /** Channel carrying packets sent to nodes but not yet processed; the checkpoint omits them. */
 const TASKS_CHANNEL = '__pregel_tasks'
@@ -131,7 +131,7 @@ export function checkpointRefusal(
   const was =
     recorded.runtimeVersion === null
       ? null
-      : runtimePackages(EQUIVALENT_RUNTIMES[recorded.runtimeVersion] ?? recorded.runtimeVersion)
+      : runtimePackages(EQUIVALENT_RUNTIMES.get(recorded.runtimeVersion) ?? recorded.runtimeVersion)
   const now = runtimePackages(running.runtimeVersion)
   const compatible =
     was !== null &&

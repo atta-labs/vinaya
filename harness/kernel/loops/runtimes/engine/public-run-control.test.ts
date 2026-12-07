@@ -20,9 +20,9 @@ import {
 } from '@attalabs/vinaya-engine'
 import { MemorySaver } from '@langchain/langgraph'
 
-// The packed runtime's public run control, driven with a caller-supplied node
+// The engine package's public run control, driven with a caller-supplied node
 // executor: start, halt, checkpoint read, resume and cancel go through the
-// public exports of the installed tarballs only, and the same Flow under the
+// public exports of `@attalabs/vinaya-engine` only, and the same Flow under the
 // built-in executor yields the same lifecycle events and checkpoint
 // transitions. Nothing spawns a real agent: the caller's executor is a stub
 // that records node ids, and the built-in one runs against a fake spawn.
@@ -34,7 +34,7 @@ function sampleFlow(root: string): StepsFlow {
     schemaVersion: '2.0',
     id: 'vinaya-public-run-control',
     displayName: 'Vinaya public run control',
-    description: 'Exercises the packed public start, halt, resume and cancel.',
+    description: 'Exercises the public start, halt, resume and cancel.',
     experimental: true,
     benchmarked: false,
     defaults: { model: 'consumer-supplied' },

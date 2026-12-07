@@ -11,7 +11,7 @@ export type AgentFailurePolicy = 'abort' | 'continue'
 export type OnFailureAction = 'abort' | 'continue' | 'revise'
 
 // Redeclared independently from spec-types.ts to avoid cross-dependency.
-// Identical value set; PR 2 deletes spec-types.ts cleanly without touching this file.
+// Identical value set, kept in this file so the flow types stand alone.
 export type FlowClassifierMode = 'auto' | 'skip' | 'always_tools'
 
 export interface FailureSignal {
@@ -46,7 +46,7 @@ export interface Round {
 /**
  * Specification for a client-side custom tool declared on a FlowAgent.
  *
- * Mirrors the @atta/agents CustomToolSpec — kept here so the engine type
+ * Mirrors the agents' CustomToolSpec — kept here so the engine type
  * surface is self-contained for YAML loading and validation. Absent on every
  * legacy spec → no behavior change.
  */

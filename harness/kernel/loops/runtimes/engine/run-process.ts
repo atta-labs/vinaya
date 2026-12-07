@@ -28,7 +28,7 @@ import { stageCodexAuth } from '@harness/kernel/adapters/agents/codex/auth'
 import { RESUME_SESSION_PLACEHOLDER } from '@harness/kernel/isolation/policy'
 import { sessionIdOf } from '@harness/kernel/adapters/agents/structured-result'
 
-// Runs a loaded process's Flow on the packed executor. The runtime knows no
+// Runs a loaded process's Flow on the engine package's executor. The runtime knows no
 // particular process: everything a Flow names (mechanical actions, deciding
 // steps, agent roles) is looked up in registries the process supplies, and a
 // name with no entry is refused before the first step runs.

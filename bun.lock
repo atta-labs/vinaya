@@ -279,7 +279,7 @@
     },
     "packages/vinaya-engine": {
       "name": "@attalabs/vinaya-engine",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "dependencies": {
         "@langchain/langgraph": "0.2.74",
         "handlebars": "^4.7.8",

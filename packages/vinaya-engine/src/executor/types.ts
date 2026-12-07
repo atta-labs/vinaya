@@ -30,7 +30,7 @@ export interface RoleBinaryArgsParams {
 /**
  * How a single role resolves to a spawnable process. Supplied by the
  * caller at executor-construction time — never read from the Plan or from
- * `@atta/engine`, and never a vendor API key: the spawned process
+ * the flow compiler, and never a vendor API key: the spawned process
  * authenticates via its own already-logged-in subscription session.
  */
 export interface RoleBinaryConfig {
@@ -62,7 +62,7 @@ export interface RoleBinaryConfig {
  * One node-lifecycle transition, emitted while a Plan is executing: a node
  * started, (agent-spawn only) one thing the spawned process reported on its
  * structured stream, a node completed, or a node failed. `runId` correlates
- * every event a run produces — task 6's own reason for existing — so an
+ * every event a run produces — the reason it exists — so an
  * observer watching a nested or concurrent execution can place an event
  * within its enclosing run, not just against the bare node id.
  *
@@ -72,7 +72,7 @@ export interface RoleBinaryConfig {
  * second, independently-designed one. It is not *imported* from there: this
  * package is a pure Node executor with no UI dependency (mirroring
  * `packages/adapter-langgraph`, which carries the same discipline), and
- * `@atta/ui` pulls in React/`@xyflow/react`. A caller in a surface that
+ * a UI package pulls in React/`@xyflow/react`. A caller in a surface that
  * already depends on both packages (e.g. a web app bridging this callback
  * into a `FlowEventSource`) can pass these values straight through — every
  * field here is a required version of an optional `FlowEvent` field, so the
@@ -240,7 +240,7 @@ export interface AgentSpawnNodeResult {
 // A mechanical node performs an external action and has no model turn at all:
 // no prompt, no template, no session, no spawned agent. Its Plan node carries
 // exactly one field of substance — `action`, an action *name* (`git-apply`),
-// not a command line. `@atta/engine`'s own spec is explicit that this is "an
+// not a command line. The flow compiler's own spec is explicit that this is "an
 // action name, not yet a real shell/function binding", and that the binding
 // layer must decide, up front, whether a flow may name a command its author
 // never declared. This package answers that: it may not. The name is a key
@@ -322,12 +322,12 @@ export interface MechanicalNodeResult {
  */
 export type StepNodeResult = AgentSpawnNodeResult | MechanicalNodeResult
 
-// ── Run identity and durable checkpoint state (engine-halt-resume-v1 task 1) ─
+// ── Run identity and durable checkpoint state ─────────────────────────────────
 //
-// Appended at the end of this file rather than folded into the interfaces
-// above, deliberately: a sibling task in this tranche appends here too, and
-// two appends at the tail merge cleanly where two in-place edits to an
-// existing exported interface would not.
+// Kept at the end of this file rather than folded into the interfaces
+// above, deliberately: run identity and checkpoint state are their own
+// concern, read by run control, and no exported interface above changes
+// shape for them.
 
 /**
  * A run's whole identity: the id every event this run emits is correlated by,
