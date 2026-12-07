@@ -256,6 +256,12 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
     const print = await folderPrintOf(options.folder, names)
     const stored = await store.get(traceId)
     const before = await store.folderPrint(traceId)
+    // A run stored finished before prints were kept: what is left of its files may be fewer than the summary was
+    // read from, so the summary stays and the print is kept from now on.
+    if (before === null && stored?.finished === true) {
+      await store.saveFolderPrint(traceId, print)
+      continue
+    }
     // A print is saved only for a run stored finished, or a run id that held only command records.
     if (before !== null && (stored === null || stored.finished)) {
       if (samePrint(before, print)) continue

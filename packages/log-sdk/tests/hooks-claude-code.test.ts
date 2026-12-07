@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import {
   appendFileSync,
+  existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -519,6 +520,31 @@ test('each turn end records the branch and commit once the session has committed
       ['feature/x', second],
       ['feature/y', second]
     ])
+  } finally {
+    log.clean()
+  }
+}, 60_000)
+
+test('a turn that ends on a recorded branch starts the forge sync for its run, detached', async () => {
+  const log = harness()
+  try {
+    const git = (...args: string[]) => expect(Bun.spawnSync(['git', ...args], { cwd: log.cwd }).exitCode).toBe(0)
+    git('init', '-q', '-b', 'feature/x')
+    git('config', 'user.email', 't@t')
+    git('config', 'user.name', 't')
+    git('commit', '-q', '--allow-empty', '-m', 'one')
+    // A gh that only says it was asked: the sync the hook starts is the one asking.
+    const bin = join(log.cwd, 'fake-bin')
+    mkdirSync(bin)
+    const asked = join(log.cwd, 'gh-asked')
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "$@" >> ${asked}\nexit 1\n`, { mode: 0o755 })
+    const env = { PATH: [bin, process.env.PATH].join(':'), VINAYA_REPO: 'acme/widgets', VINAYA_LOG_FORGE_SYNC: '' }
+    await log.call('SessionStart', {}, undefined, env)
+    git('commit', '-q', '--allow-empty', '-m', 'two')
+    await log.call('Stop', {}, undefined, env)
+    const deadline = Date.now() + 20_000
+    while (!existsSync(asked) && Date.now() < deadline) await Bun.sleep(100)
+    expect(readFileSync(asked, 'utf8')).toContain('pr list --repo acme/widgets --head feature/x')
   } finally {
     log.clean()
   }

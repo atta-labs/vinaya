@@ -28,6 +28,7 @@ type Pr = {
   mergedBy: { login: string } | null
   mergeCommit: { oid: string } | null
   mergeable: string
+  isCrossRepository: boolean
 }
 
 function pr(over: Partial<Pr> = {}): Pr {
@@ -43,6 +44,7 @@ function pr(over: Partial<Pr> = {}): Pr {
     mergedBy: null,
     mergeCommit: null,
     mergeable: 'MERGEABLE',
+    isCrossRepository: false,
     ...over
   }
 }
@@ -55,6 +57,8 @@ function forge() {
     statuses: {} as Record<string, { context: string; state: string }[]>,
     commits: [] as { sha: string; commit: { message: string; committer: { date: string } } }[],
     revertPulls: [] as { number: number; mergedAt: string | null }[],
+    /** The commits each pull request holds; by default the one the run recorded. */
+    prCommits: {} as Record<number, string[]>,
     down: false,
     calls: [] as string[]
   }
@@ -70,6 +74,10 @@ function forge() {
       return found === undefined ? undefined : JSON.stringify(found)
     }
     if (args[0] === 'pr' && args[1] === 'list' && args.includes('--search')) return JSON.stringify(world.revertPulls)
+    if (args[0] === 'api' && /\/pulls\/\d+\/commits/.test(args[1] ?? '')) {
+      const number = Number(args[1]?.match(/\/pulls\/(\d+)\//)?.[1])
+      return JSON.stringify((world.prCommits[number] ?? [HEAD]).map((sha) => ({ sha })))
+    }
     if (args[0] === 'api' && args[1]?.includes('/check-runs')) {
       const sha = args[1].split('/commits/')[1]?.split('/')[0] ?? ''
       const page = Number(args[1].match(/[?&]page=(\d+)/)?.[1] ?? 1)
@@ -289,6 +297,7 @@ test('two syncs of one run at once, in two processes, write its pull request onc
       '  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400)',
       "  if (args[1] === 'list') return JSON.stringify([pull])",
       "  if (args[1] === 'view') return JSON.stringify(pull)",
+      `  if (args[1]?.includes('/pulls/')) return JSON.stringify([{ sha: '${HEAD}' }])`,
       "  return JSON.stringify(args[1]?.includes('/status?') ? { statuses: [] } : { check_runs: [] })",
       '}',
       `const out = await syncForge({ folder: process.argv[2], repoRoot: process.argv[3], repository: '${REPO}', gh })`,
@@ -447,6 +456,22 @@ test('a revert behind more than a page of later commits is found, and later sync
       ...world.commits
     ]
     expect((await r.sync(gh))[0]?.wrote).toEqual(['change.reverted'])
+  } finally {
+    r.clean()
+  }
+})
+
+test('a pull request is the run’s only when opened from this repository and holding a commit the run recorded', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    // A fork's branch of the same name, and a later pull request reusing the name, hold none of the run's commits.
+    world.pulls = [pr({ number: 8, isCrossRepository: true }), pr({ number: 9 })]
+    world.prCommits[9] = ['e'.repeat(40)]
+    expect(await r.sync(gh)).toEqual([])
+    expect((await r.read()).some((x) => x.name === E.changeOpened)).toBe(false)
+    world.pulls.push(pr({ number: 7, createdAt: new Date(Date.now() + 500).toISOString() }))
+    expect((await r.sync(gh))[0]).toEqual({ runId: RUN, pr: 7, wrote: ['change.opened'] })
   } finally {
     r.clean()
   }

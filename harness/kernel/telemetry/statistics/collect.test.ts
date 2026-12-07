@@ -292,6 +292,21 @@ describe('the local copy', () => {
     expect(stored?.startedAt).toEqual({ known: true, value: expect.any(String) })
   })
 
+  test('a run stored finished before its print was kept is not read again from what cleaning left', async () => {
+    const { folder, storeDir } = dirs()
+    writeFolderFile(folder, 'run-u', 'logs', startedDocument('run-u', 'w1'))
+    writeFolderFile(folder, 'run-u', 'traces', runSpanDocument('run-u', 'w1'))
+    await collectSummaries({ folder, storeDir })
+    // A store from before prints were kept: the summary is there, its print is not.
+    rmSync(join(storeDir, 'folder-prints'), { recursive: true, force: true })
+    rmSync(join(folder, 'run-u~w1~000000000000.logs.jsonl'))
+    expect((await collectSummaries({ folder, storeDir })).runsRead).toBe(0)
+    expect((await createStatisticsStore(storeDir).get(traceIdFor('run-u')))?.startedAt).toEqual({
+      known: true,
+      value: expect.any(String)
+    })
+  })
+
   test('a run id holding only command records is not a run', async () => {
     const { folder, storeDir } = dirs()
     writeFolderFile(folder, 'cmd-1', 'logs', commandDocument('cmd-1', 'w1'))

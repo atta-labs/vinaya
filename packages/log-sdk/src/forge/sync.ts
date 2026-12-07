@@ -68,10 +68,13 @@ const pullRequest = z.object({
   closedAt: z.string().nullable().optional(),
   mergedBy: z.object({ login: z.string() }).nullable().optional(),
   mergeCommit: z.object({ oid: z.string() }).nullable().optional(),
-  mergeable: z.string().optional()
+  mergeable: z.string().optional(),
+  isCrossRepository: z.boolean().optional()
 })
 type PullRequest = z.infer<typeof pullRequest>
-const PR_FIELDS = 'number,url,state,headRefOid,baseRefName,createdAt,mergedAt,closedAt,mergedBy,mergeCommit,mergeable'
+const PR_FIELDS =
+  'number,url,state,headRefOid,baseRefName,createdAt,mergedAt,closedAt,mergedBy,mergeCommit,mergeable,isCrossRepository'
+const prCommits = z.array(z.object({ sha: z.string() }))
 
 const checkRuns = z.object({
   total_count: z.number().int().nonnegative().optional(),
@@ -136,8 +139,13 @@ function saveState(path: string, state: SyncState): void {
   renameSync(temporary, path)
 }
 
-/** The run's start and the branches it recorded, latest first; `undefined` when the run recorded no branch. */
-function branchesOf(records: readonly OtelRecord[]): { start: number; branches: string[] } | undefined {
+/**
+ * The run's start, the branches it recorded (latest first) and the commits it recorded on them; `undefined` when the
+ * run recorded no branch.
+ */
+function branchesOf(
+  records: readonly OtelRecord[]
+): { start: number; branches: string[]; commits: Set<string> } | undefined {
   const saved = records.filter((r) => r.name === E.changeSaved && typeof r.attributes[A.branch] === 'string')
   if (saved.length === 0) return undefined
   const starts = records
@@ -145,23 +153,50 @@ function branchesOf(records: readonly OtelRecord[]): { start: number; branches: 
     .filter((t): t is number => t !== undefined)
   const start = starts.length === 0 ? 0 : Math.min(...starts)
   const branches: string[] = []
+  const commits = new Set<string>()
   for (const record of [...saved].reverse()) {
     const branch = record.attributes[A.branch] as string
     if (!branches.includes(branch)) branches.push(branch)
+    const commit = record.attributes[A.commit]
+    if (typeof commit === 'string') commits.add(commit)
   }
-  return { start, branches }
+  return { start, branches, commits }
 }
 
-/** The pull request a branch was worked on in: not ended before the run began, the latest opened. */
-function findPullRequest(gh: Gh, repository: string, branch: string, start: number): PullRequest | undefined {
+/** Whether the pull request holds one of the commits the run recorded; `undefined` when the forge cannot say. */
+function holdsCommit(gh: Gh, repository: string, pr: number, commits: ReadonlySet<string>): boolean | undefined {
+  // A pull request lists at most 250 commits.
+  for (let page = 1; page <= 3; page += 1) {
+    const list = readJson(gh, ['api', `repos/${repository}/pulls/${pr}/commits?per_page=100&page=${page}`], prCommits)
+    if (list === undefined) return undefined
+    if (list.some((c) => commits.has(c.sha))) return true
+    if (list.length < 100) return false
+  }
+  return false
+}
+
+/**
+ * The pull request a branch was worked on in: opened from this repository (a fork's branch of the same name is not
+ * the run's), not ended before the run began, and holding a commit the run recorded; the latest opened of those. A
+ * branch name alone never links a run: a later pull request reusing the name holds none of the run's commits.
+ */
+function findPullRequest(
+  gh: Gh,
+  repository: string,
+  branch: string,
+  start: number,
+  commits: ReadonlySet<string>
+): PullRequest | undefined {
   const found = readJson(
     gh,
     ['pr', 'list', '--repo', repository, '--head', branch, '--state', 'all', '--limit', '20', '--json', PR_FIELDS],
     z.array(pullRequest)
   )
-  return (found ?? [])
+  const candidates = (found ?? [])
+    .filter((pr) => pr.isCrossRepository !== true)
     .filter((pr) => (ms(pr.mergedAt ?? pr.closedAt) ?? Number.POSITIVE_INFINITY) >= start)
-    .sort((a, b) => (ms(b.createdAt) ?? 0) - (ms(a.createdAt) ?? 0))[0]
+    .sort((a, b) => (ms(b.createdAt) ?? 0) - (ms(a.createdAt) ?? 0))
+  return candidates.find((pr) => holdsCommit(gh, repository, pr.number, commits) === true)
 }
 
 const PASSING = new Set(['success', 'neutral', 'skipped'])
@@ -385,7 +420,7 @@ export async function syncForge(options: SyncOptions): Promise<RunSync[]> {
         const linked = branchesOf(records)
         if (linked === undefined) continue
         for (const branch of linked.branches) {
-          pr = findPullRequest(gh, repository, branch, linked.start)
+          pr = findPullRequest(gh, repository, branch, linked.start, linked.commits)
           if (pr !== undefined) break
         }
       }

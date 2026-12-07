@@ -603,6 +603,10 @@ class HookSession {
     if (named.length === 0) return
     const written = phasesWritten(tool, input)
     const agent = this.state.agents[agentIndex(id)]
+    const isOpen = (phase: string) => {
+      const open = this.state.gsd?.phases[phase]
+      return open !== undefined && open.ended !== true
+    }
     for (const found of named) {
       if (this.state.gsd?.phases[found.phase] === undefined) {
         if (!written.has(found.phase)) continue
@@ -618,7 +622,7 @@ class HookSession {
         agent.phase === undefined &&
         agent.task === undefined &&
         agent.seat.startsWith('gsd-') &&
-        named.length === 1
+        named.filter((other) => isOpen(other.phase)).length === 1
       ) {
         agent.phase = found.phase
         agent.round = phase.round

@@ -294,3 +294,22 @@ test('a phase the main thread opens starts at the write that opens it, not at th
     log.clean()
   }
 }, 60_000)
+
+test('an agent whose call names one open phase and an earlier closed one is seated in the open one', async () => {
+  const log = harness('claude-code', 'gsd-one-open')
+  const executor = { agent_id: 'e1', agent_type: 'gsd-executor' }
+  try {
+    mkdirSync(join(log.cwd, '.planning/phases/01-done'), { recursive: true })
+    writeFileSync(join(log.cwd, '.planning/phases/01-done/x.md'), 'x')
+    await log.send('SessionStart')
+    await log.write({}, '.planning/phases/02-next/02-CONTEXT.md', 'context')
+    await log.send('SubagentStart', executor)
+    await log.read(executor, '.planning/phases/01-done/x.md .planning/phases/02-next/02-CONTEXT.md')
+    await log.send('SubagentStop', { ...executor, last_assistant_message: 'done' })
+    await log.send('SessionEnd')
+    const next = await log.readRun(`${log.runId}-phase-2`)
+    expect(next.records.some((r) => r.kind === 'span' && r.name === 'invoke_agent gsd-executor')).toBe(true)
+  } finally {
+    log.clean()
+  }
+}, 120_000)
