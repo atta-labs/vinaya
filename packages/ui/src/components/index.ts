@@ -118,6 +118,17 @@ export {
   SheetTrigger
 } from './sheet'
 export {
+  SHOWCASE_BACKDROP,
+  ShowcaseBackdrop,
+  type ShowcaseColor,
+  ShowcaseElement,
+  ShowcaseGrid,
+  ShowcasePanel,
+  ShowcasePiece,
+  ShowcaseSection,
+  ShowcaseTile
+} from './showcase'
+export {
   SidebarContent,
   SidebarGroup,
   SidebarGroupContent,

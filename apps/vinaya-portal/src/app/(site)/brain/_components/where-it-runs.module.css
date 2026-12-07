@@ -1,0 +1,37 @@
+/* The sync scene's two loops: the sync line's dashes running from the laptop to the server, and the server's lights. */
+
+.wire {
+  stroke-dasharray: 4 6;
+  animation: run 1.2s linear infinite;
+}
+
+@keyframes run {
+  to {
+    stroke-dashoffset: -20;
+  }
+}
+
+.led {
+  animation: blink 1.6s steps(2, jump-none) infinite;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.led1 {
+  animation-delay: 0.4s;
+}
+
+.led2 {
+  animation-delay: 0.9s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wire,
+  .led {
+    animation: none;
+  }
+}

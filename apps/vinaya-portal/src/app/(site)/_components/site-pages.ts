@@ -1,7 +1,7 @@
 /**
  * What the top bar's menu items say, and the shapes of the pages they lead to. Each menu column is one page, and each
  * item of the column is a section of it: the item opens the page at its section. Every page is built by hand under its
- * own address; the Brain's is one page, its four parts as sections.
+ * own address; the Brain has its overview page and one page for each of its four parts.
  */
 
 /** What one menu item says: the menu block it belongs to, its title, its one line, and what it shows. */
@@ -455,12 +455,12 @@ export const SITE_DOCS: Readonly<Partial<Record<ItemKey, string>>> = {
   built: '/docs/dev-process/overview'
 }
 
-/** The Brain's one page: Mission Control, Statistics, Findings and Proposals are its sections, each at its anchor. */
+/** The Brain's overview page; Mission Control, Statistics, Findings and Proposals each have their own page under it. */
 export const BRAIN_HREF = '/brain'
 
 /**
- * The Brain's four parts in reading order: the verb the menu and the page set over each, its name, its anchor on the
- * Brain's page, whether it is built yet, and the docs page that explains it.
+ * The Brain's four parts in reading order: the verb the menu and the page set over each, its name, the id its own
+ * page's address ends with, whether it is built yet, and the docs page that explains it.
  */
 export const BRAIN_PARTS = [
   {
@@ -483,8 +483,8 @@ export const BRAIN_PARTS = [
 
 export type BrainPart = (typeof BRAIN_PARTS)[number]
 
-/** Where a Brain part opens: its section on the Brain's page. */
-export const brainPartHref = (part: Pick<BrainPart, 'id'>) => `${BRAIN_HREF}#${part.id}`
+/** Where a Brain part opens: its own page under the Brain's address. */
+export const brainPartHref = (part: Pick<BrainPart, 'id'>) => `${BRAIN_HREF}/${part.id}`
 
 /** The two review loops' own pages, each built by hand under its address. */
 export const PLAN_REVIEW_LOOP_HREF = '/harness/plan-review-loop'

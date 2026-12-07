@@ -1,0 +1,24 @@
+/* The Findings page's few styles Tailwind has no class for: the shadow that lifts a window off its backdrop, amber
+   ink for a dark fill, and the zoom each picture is drawn at. Every colour is a theme variable. */
+
+/* A window, lifted off the backdrop. */
+.win {
+  box-shadow: 0 30px 60px -20px color-mix(in oklch, var(--background) 85%, transparent);
+}
+
+/* Amber ink that still reads on a dark fill. */
+.warnInk {
+  color: color-mix(in oklch, var(--warning) 65%, var(--foreground));
+}
+
+/* On a wide screen a picture is drawn at its own size, then smaller. On a phone it is drawn at full size across the
+   tile and its content reflows, so these only apply from 1024px up. */
+@media (min-width: 1024px) {
+  .zoomWide {
+    width: 1080px;
+    zoom: 0.92;
+  }
+  .zoomFlow {
+    zoom: 0.82;
+  }
+}

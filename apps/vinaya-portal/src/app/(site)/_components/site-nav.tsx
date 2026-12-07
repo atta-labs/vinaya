@@ -6,7 +6,7 @@ import { NamedIcon } from './icons'
 import { LoopPanels } from './LoopPanel'
 import { CyclingMenuIcon } from './CyclingMenuIcon'
 import { WaysOfWorkMorph } from './WaysOfWorkMorph'
-import { FindingScene, ProposalScene, StudioScene, TelemetryScene } from './menu-previews'
+import { BrainLearnsScene, FindingScene, ProposalScene, StudioScene, TelemetryScene } from './menu-previews'
 import { BRAIN_HREF, BRAIN_PARTS, DEV_REVIEW_LOOP_HREF, PLAN_REVIEW_LOOP_HREF, brainPartHref } from './site-pages'
 
 /**
@@ -196,6 +196,15 @@ const BRAIN: SiteMenu = {
       title: 'Vinaya Brain',
       description: 'Learns from every run',
       layout: 'preview',
+      overview: {
+        ...row('Overview', BRAIN_HREF, 'How it learns from the Log, and its four parts', 'Vinaya Brain'),
+        exact: true,
+        preview: {
+          title: 'Your harness, learning from every run',
+          line: 'Any workflow writes the Log. The Brain learns from it.',
+          art: <BrainLearnsScene />
+        }
+      },
       items: BRAIN_STEPS
     }
   ],
@@ -247,5 +256,5 @@ export const SITE_LINKS: TopBarNavItem[] = [
   menuLink(DOCS, { panelClassName: DOCS_WIDTH })
 ]
 
-/** Vinaya Brain's one page, where Mission Control shows the agents live and the Brain's results follow. */
+/** Vinaya Brain's overview page, which leads to each of its parts' own pages, Mission Control first. */
 export const STUDIO_HREF = BRAIN_HREF
