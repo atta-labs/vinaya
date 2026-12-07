@@ -12,15 +12,21 @@ export type CheckedOut = {
   defaultBranch?: boolean
 }
 
+const PROBE_BUDGET_MS = 600
+
 export function checkedOut(repoRoot: string): CheckedOut | undefined {
+  // One budget for every probe: a stalled git costs the hook at most this long, however many probes remain.
+  const deadline = Date.now() + PROBE_BUDGET_MS
   const git = (...args: string[]): string | undefined => {
-    const result = spawnSync('git', args, { cwd: repoRoot, encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL' })
+    const left = deadline - Date.now()
+    if (left <= 0) return undefined
+    const result = spawnSync('git', args, { cwd: repoRoot, encoding: 'utf8', timeout: left, killSignal: 'SIGKILL' })
     return result.status === 0 ? result.stdout.trim() : undefined
   }
   const branch = git('symbolic-ref', '--quiet', '--short', 'HEAD')
+  if (branch === undefined || branch === '') return undefined
   const [commit, committedAt, committer] = (git('log', '-1', '--format=%H%x00%ct%x00%ce') ?? '').split('\0')
-  if (branch === undefined || branch === '' || commit === undefined || !/^[0-9a-f]{40,64}$/.test(commit))
-    return undefined
+  if (commit === undefined || !/^[0-9a-f]{40,64}$/.test(commit)) return undefined
   const user = git('config', 'user.email')
   const seconds = Number(committedAt)
   const remoteHead = git('symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD')
