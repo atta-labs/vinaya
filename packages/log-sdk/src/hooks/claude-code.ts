@@ -272,7 +272,7 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
         session.startAgent(agentId, seat)
         session.noteSuperpowersVersion(superpowersVersion(tool, toolInput, directory.repoRoot))
         session.bindBrief(agentId, briefTask(toolInput, directory.repoRoot))
-        session.gsdTouched(agentId, toolInput, directory.repoRoot, false)
+        session.gsdTouched(agentId, tool, toolInput, directory.repoRoot, false)
         if (tool === 'SubagentHandback') session.noteReply(agentId, text(toolInput.message))
         session.startStep(agentId, { tool, callId, kind: kinds.get(tool) ?? 'tool request' })
       } else {
@@ -281,7 +281,7 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
         const details = describeStep(tool, callId, toolInput, errorType === undefined)
         const duration = wholeNumber(hook.duration_ms)
         if (event !== 'PermissionDenied') session.startAgent(agentId, seat)
-        session.gsdTouched(agentId, toolInput, directory.repoRoot, true)
+        session.gsdTouched(agentId, tool, toolInput, directory.repoRoot, true)
         session.endStep(
           agentId,
           details,

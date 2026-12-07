@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -371,6 +371,44 @@ test('a lock left by a sync that died is taken over; a fresh lock is waited for'
     utimesSync(lock, old, old)
     expect((await r.sync(gh))[0]?.wrote).toEqual(['change.opened'])
     expect(readdirSync(state).filter((name) => name.includes('.lock'))).toEqual([])
+  } finally {
+    r.clean()
+  }
+})
+
+test('a repository name not shaped owner/repo is never put into a forge read', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    world.pulls = [pr()]
+    for (const repository of ['acme/../../user', 'acme/x?y=1', 'acme/x#y', 'acme', 'a/b/c', '-x/y', 'acme/..'])
+      expect(await syncForge({ folder: r.folder, repoRoot: r.folder, repository, gh })).toEqual([])
+    expect(world.calls).toEqual([])
+  } finally {
+    r.clean()
+  }
+})
+
+test('a sync marks its lock alive at each forge read, so a slow sync is never taken for a dead one', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    world.pulls = [pr()]
+    const lock = join(r.folder, '.forge-sync', `${RUN}.lock`)
+    const ages: number[] = []
+    let first = true
+    const slow: Gh = (args) => {
+      if (first) {
+        // The sync has run for ten minutes since it took the lock.
+        const old = new Date(Date.now() - 10 * 60_000)
+        utimesSync(lock, old, old)
+        first = false
+      } else ages.push(Date.now() - statSync(lock).mtimeMs)
+      return gh(args)
+    }
+    expect((await r.sync(slow))[0]?.wrote).toEqual(['change.opened'])
+    expect(ages.length).toBeGreaterThan(0)
+    expect(Math.max(...ages)).toBeLessThan(60_000)
   } finally {
     r.clean()
   }

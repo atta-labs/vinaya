@@ -422,10 +422,14 @@ function summarizeRounds(records: readonly OtelRecord[]): RoundSummary[] {
           let total = 0
           let blockingCount = 0
           for (const event of recorded) {
+            const index = verdictEvents.indexOf(event)
             const severities = strings(event.attributes, A.findingSeverities) ?? []
             const blocking = list(event.attributes, A.findingBlocking)
             const findingSeats = strings(event.attributes, A.findingSeats)
             severities.forEach((severity, i) => {
+              // A finding of a seat that gave a later verdict in the round is replaced with that verdict.
+              const of = findingSeats?.[i]
+              if (of && latestFor.has(of) && latestFor.get(of) !== index) return
               total += 1
               bySeverity[severity] = (bySeverity[severity] ?? 0) + 1
               const blocks = blocking?.[i] === true

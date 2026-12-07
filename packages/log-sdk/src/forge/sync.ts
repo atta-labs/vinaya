@@ -9,6 +9,7 @@ import {
   renameSync,
   statSync,
   unlinkSync,
+  utimesSync,
   writeFileSync
 } from 'node:fs'
 import { join } from 'node:path'
@@ -253,6 +254,10 @@ const LOCK_WAIT_MS = 30_000
 const SYNC_RUN_ID = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,188}[A-Za-z0-9])?$/
 export const isSyncRunId = (id: string): boolean => SYNC_RUN_ID.test(id) && !id.includes('..')
 
+/** `owner/repo` as GitHub names them: anything else would steer the `gh api` paths it is put into. */
+const REPOSITORY = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/
+export const isRepository = (name: string): boolean => REPOSITORY.test(name) && !name.split('/')[1]?.startsWith('.')
+
 const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 
 /**
@@ -311,8 +316,8 @@ function takeLock(path: string): (() => void) | undefined {
  */
 export async function syncForge(options: SyncOptions): Promise<RunSync[]> {
   const { folder, repository } = options
-  if (repository === undefined) return []
-  const gh = options.gh ?? runGh
+  if (repository === undefined || !isRepository(repository)) return []
+  const forge = options.gh ?? runGh
   const now = options.now ?? Date.now
   const open =
     options.open ??
@@ -326,8 +331,17 @@ export async function syncForge(options: SyncOptions): Promise<RunSync[]> {
   const runIds = options.runId === undefined ? runIdsIn(folder) : [options.runId].filter(isSyncRunId)
   for (const runId of runIds) {
     // Two syncs of one run at once would both write what neither has saved yet: one holds the run at a time.
-    const release = takeLock(join(stateDir, `${runId}.lock`))
+    const lock = join(stateDir, `${runId}.lock`)
+    const release = takeLock(lock)
     if (release === undefined) continue
+    // Each forge read marks the lock alive, so a slow sync is never taken for one that died.
+    const gh: Gh = (args) => {
+      try {
+        const at = new Date()
+        utimesSync(lock, at, at)
+      } catch {}
+      return forge(args)
+    }
     try {
       const statePath = join(stateDir, `${runId}.json`)
       const state = loadState(statePath)

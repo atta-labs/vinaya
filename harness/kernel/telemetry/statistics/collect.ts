@@ -259,7 +259,7 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
     // A print is saved only for a run stored finished, or a run id that held only command records.
     if (before !== null && (stored === null || stored.finished)) {
       if (samePrint(before, print)) continue
-      // Files only the folder's cleaning removed: the summary read from them whole stays.
+      // Files the folder's cleaning removed: the summary read from them whole stays, though new files arrived.
       if (stored !== null && lostFiles(before, print)) continue
     }
     const records = await readFolderRun(options.folder, runId)

@@ -190,7 +190,7 @@ export async function recordCodexHook(input: string, location: () => Location): 
       if (event === 'PreToolUse')
         session.noteSuperpowersVersion(superpowersVersion(tool, hook.tool_input, directory.repoRoot))
       session.bindBrief(agentId, briefTask(hook.tool_input, directory.repoRoot))
-      session.gsdTouched(agentId, hook.tool_input, directory.repoRoot, event !== 'PreToolUse')
+      session.gsdTouched(agentId, tool, hook.tool_input, directory.repoRoot, event !== 'PreToolUse')
       if (event === 'PreToolUse') {
         session.startStep(agentId, { tool, callId, kind: kinds.get(baseTool(tool)) ?? 'tool request' })
       } else {

@@ -38,6 +38,7 @@ import {
   PHASE_KEY,
   phaseFile,
   phasesNamed,
+  phasesWritten,
   readCodeReview,
   readVerification,
   type VerificationReading
@@ -591,15 +592,18 @@ class HookSession {
   }
 
   /**
-   * A tool call that names a GSD phase's folder: the phase's run opens at its first, a GSD agent working in exactly
-   * one phase is seated in it, and once the call is done the phase's review and verification files are read again.
+   * A tool call that names a GSD phase's folder: the phase's run opens at the first call that writes in it, a GSD
+   * agent working in exactly one open phase is seated in it, and once the call is done the phase's review and
+   * verification files are read again. Reading a phase that is not open, as for context, opens nothing.
    */
-  gsdTouched(id: string | undefined, input: unknown, repoRoot: string, done: boolean): void {
+  gsdTouched(id: string | undefined, tool: string, input: unknown, repoRoot: string, done: boolean): void {
     const named = phasesNamed(input)
     if (named.length === 0) return
+    const written = phasesWritten(tool, input)
     const agent = this.state.agents[agentIndex(id)]
     for (const found of named) {
       if (this.state.gsd?.phases[found.phase] === undefined) {
+        if (!written.has(found.phase)) continue
         this.openPhase(found.phase, found.dir, found.name, repoRoot, agent?.startTime ?? Date.now())
       }
       const phase = this.state.gsd?.phases[found.phase]

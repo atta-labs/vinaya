@@ -61,6 +61,31 @@ export function phasesNamed(input: unknown): { phase: string; dir: string; name:
   return [...found.values()]
 }
 
+const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
+/** A patch's file lines, and the target of a shell redirect, `tee`, `mkdir`, `cp` or `mv`. */
+const PATCH_FILE = /\*\*\* (?:Add|Update|Delete) File: ([^\n\\"]{1,400})/g
+const SHELL_TARGET = /(?:>>?|\btee(?:\s+-a)?|\bmkdir(?:\s+-p)?|\b(?:cp|mv)\s+[^\s;|&]+)\s*['"]?([^\s'"\\;|&]{1,400})/g
+
+/**
+ * The phases a tool call writes in: a file tool's file, a patch's files, or a shell command's write targets. Reading
+ * an earlier phase's files for context names its folder too, but works in no phase.
+ */
+export function phasesWritten(tool: string, input: unknown): Set<string> {
+  const fields = typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {}
+  if (WRITE_TOOLS.has(tool)) {
+    const path = fields.file_path ?? fields.notebook_path
+    return new Set(typeof path === 'string' ? phasesNamed(path).map((found) => found.phase) : [])
+  }
+  let text: string
+  try {
+    text = (typeof input === 'string' ? input : JSON.stringify(input ?? '')).slice(0, 64 * 1024)
+  } catch {
+    return new Set()
+  }
+  const targets = [...text.matchAll(PATCH_FILE), ...text.matchAll(SHELL_TARGET)].map((match) => match[1] ?? '')
+  return new Set(phasesNamed(targets.join(' ')).map((found) => found.phase))
+}
+
 /** A file inside the project, read whole when it is a regular file under 256 KiB; `undefined` otherwise. */
 function readInside(repoRoot: string, relative: string): string | undefined {
   try {

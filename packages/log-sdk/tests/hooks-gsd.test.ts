@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '../src/contract/catalogue.js'
 import { hookRunId } from '../src/hooks/core.js'
-import { frontmatter, phasesNamed, readCodeReview, readVerification } from '../src/hooks/gsd.js'
+import { frontmatter, phasesNamed, phasesWritten, readCodeReview, readVerification } from '../src/hooks/gsd.js'
 import { createFolderSource } from '../src/reader/folder-source.js'
 import { createReader } from '../src/reader/source.js'
 import { fixture } from './bin-fixture.js'
@@ -229,10 +229,11 @@ test('a FIFO where a phase file belongs is refused at once, never holding the ho
   const log = harness('claude-code', 'gsd-fifo')
   const verifier = { agent_id: 'v1', agent_type: 'gsd-verifier' }
   try {
-    mkdirSync(join(log.cwd, DIR), { recursive: true })
-    expect(Bun.spawnSync(['mkfifo', join(log.cwd, DIR, '01-VERIFICATION.md')]).exitCode).toBe(0)
     const started = Date.now()
     await log.send('SessionStart')
+    // The phase is open, so the verifier's read of its files reads them.
+    await log.write({}, `${DIR}/01-CONTEXT.md`, 'context')
+    expect(Bun.spawnSync(['mkfifo', join(log.cwd, DIR, '01-VERIFICATION.md')]).exitCode).toBe(0)
     await log.send('SubagentStart', verifier)
     await log.read(verifier, `${DIR}/01-VERIFICATION.md`)
     await log.send('SubagentStop', { ...verifier, last_assistant_message: 'x' })
@@ -244,3 +245,38 @@ test('a FIFO where a phase file belongs is refused at once, never holding the ho
     log.clean()
   }
 }, 30_000)
+
+test('a tool call writes in a phase through a file tool, a patch or a shell write; a read writes in none', () => {
+  const plan = '.planning/phases/02-next/02-01-PLAN.md'
+  const done = '.planning/phases/01-done/01-SUMMARY.md'
+  expect([...phasesWritten('Write', { file_path: `/repo/${plan}` })]).toEqual(['2'])
+  expect([...phasesWritten('Read', { file_path: `/repo/${plan}` })]).toEqual([])
+  expect([
+    ...phasesWritten('apply_patch', { command: `*** Begin Patch\n*** Add File: ${plan}\n+x\n*** End Patch` })
+  ]).toEqual(['2'])
+  expect([...phasesWritten('Bash', { command: `cat ${done} && cat > ${plan} <<EOF` })]).toEqual(['2'])
+  expect([...phasesWritten('exec_command', { cmd: `mkdir -p .planning/phases/03-more && cat ${done}` })]).toEqual(['3'])
+  expect([...phasesWritten('Bash', { command: `cat ${done} 2>&1 | head` })]).toEqual([])
+})
+
+test('an agent reading an earlier phase for context is seated in the phase it writes in, not the earlier one', async () => {
+  const log = harness('claude-code', 'gsd-context')
+  const planner = { agent_id: 'p2', agent_type: 'gsd-planner' }
+  try {
+    mkdirSync(join(log.cwd, '.planning/phases/01-done'), { recursive: true })
+    writeFileSync(join(log.cwd, '.planning/phases/01-done/01-SUMMARY.md'), 'summary')
+    writeFileSync(join(log.cwd, '.planning/phases/01-done/01-VERIFICATION.md'), verification('passed'))
+    await log.send('SessionStart')
+    await log.send('SubagentStart', planner)
+    await log.read(planner, '.planning/phases/01-done/01-SUMMARY.md')
+    await log.write(planner, '.planning/phases/02-next/02-01-PLAN.md', 'plan')
+    await log.send('SubagentStop', { ...planner, last_assistant_message: 'done' })
+    await log.send('SessionEnd')
+
+    expect((await log.readRun(`${log.runId}-phase-1`)).records).toEqual([])
+    const next = await log.readRun(`${log.runId}-phase-2`)
+    expect(next.records.some((r) => r.kind === 'span' && r.name === 'invoke_agent gsd-planner')).toBe(true)
+  } finally {
+    log.clean()
+  }
+}, 120_000)
