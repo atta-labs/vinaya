@@ -1,5 +1,5 @@
 import { ShowcaseGrid, ShowcasePanel, ShowcasePiece, ShowcaseTile } from '@vinaya/ui'
-import { BRAIN_PARTS, SITE_ITEMS } from '../../../_components/site-pages'
+import { BRAIN_PARTS, SITE_ITEMS } from '@/app/(site)/_components/site-pages'
 import { PartClose, PartHead, PartPage, PartSection, TilePicture } from '../../_components/part-page'
 import { CoverageShot, EvidenceShot, FindingShot, ManyRunsShot, ProposalShot, QuestionsShot } from './shots'
 

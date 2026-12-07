@@ -1,5 +1,5 @@
 import { ShowcaseGrid, ShowcaseTile } from '@vinaya/ui'
-import { BRAIN_PARTS } from '../../../_components/site-pages'
+import { BRAIN_PARTS } from '@/app/(site)/_components/site-pages'
 import { PartClose, PartHead, PartPage, PartSection, TilePicture } from '../../_components/part-page'
 import { BoardPanel, FeedPanel, TaskPanel } from './MissionControlShowcase'
 import { ConnectionShot, NeedsYouShot, RoundsShot, SilenceShot, TokensShot } from './shots'

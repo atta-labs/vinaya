@@ -1,6 +1,6 @@
 import { ShowcaseBackdrop, ShowcaseGrid, ShowcasePanel, ShowcasePiece, ShowcaseSection, ShowcaseTile } from '@vinaya/ui'
-import { TelemetryLive } from '../../../_components/feature-page/live'
-import { BRAIN_PARTS } from '../../../_components/site-pages'
+import { TelemetryLive } from '@/app/(site)/_components/feature-page/live'
+import { BRAIN_PARTS } from '@/app/(site)/_components/site-pages'
 import { PartClose, PartHead, PartPage, PartSection, TilePicture } from '../../_components/part-page'
 import { CoverageShot, PipelineShot, QuestionsShot, SyncShot, TwiceShot } from './shots'
 
