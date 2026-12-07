@@ -295,7 +295,7 @@ test('a phase the main thread opens starts at the write that opens it, not at th
   }
 }, 60_000)
 
-test('an agent whose call names one open phase and an earlier closed one is seated in the open one', async () => {
+test('an agent whose call names one open phase and another phase never opened is seated in the open one', async () => {
   const log = harness('claude-code', 'gsd-one-open')
   const executor = { agent_id: 'e1', agent_type: 'gsd-executor' }
   try {
