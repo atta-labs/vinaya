@@ -123,7 +123,7 @@ export type LiveBinding = {
 
 /**
  * A difference between the adapters in how they meet a case, declared in the
- * capability matrix (`harness/kernel/loops/runtimes/atta-engine/dev-review-engine-capability-matrix.md`,
+ * capability matrix (`harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.md`,
  * "Declared differences in the adapter conformance suite"). `supported: false`
  * marks a difference the adapter does not cover — a named gap the case still
  * runs against.

@@ -7,8 +7,8 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { DEFAULT_REVIEW_POLICY } from '../tools/task-contract/review-policy'
 
 import { objectivesVersion } from '../tools/task-contract/objectives'
-import { createRunControl, type SpawnedProcessLike, type StepNodeResult } from '@atta/executor-agent-spawn'
-import type { ActionRegistry } from '@harness/kernel/loops/runtimes/atta-engine/run-process'
+import { createRunControl, type SpawnedProcessLike, type StepNodeResult } from '@attalabs/vinaya-engine'
+import type { ActionRegistry } from '@harness/kernel/loops/runtimes/engine/run-process'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import { resolveRoleDoctrineText } from '../integration/roles/plan'
 import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/standalone/dev-review-loop/reviewer-isolation'
@@ -24,10 +24,7 @@ import {
 import { createActions, type TaskInput } from '../executing/actions'
 import { developerPrompt, type DeveloperPromptFacts } from '../executing/developer-prompt'
 import { createVinayaLogProducers } from '../executing/log-events'
-import {
-  readEffectiveResumedState,
-  readExecutionRound
-} from '@harness/kernel/loops/runtimes/atta-engine/checkpoint-round'
+import { readEffectiveResumedState, readExecutionRound } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
 import { runIdentityOfTask } from '../bin/run-lifecycle'
 import { clearDriverLock } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import { recordedHandoff } from './handoff-fakes'

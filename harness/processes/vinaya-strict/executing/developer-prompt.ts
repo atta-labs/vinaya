@@ -1,6 +1,6 @@
 import { briefHash, policyDigest } from '../tools/task-contract/review-input-manifest'
 import type { ReviewPolicy } from '../tools/task-contract/review-policy'
-import type { StepNodeResult } from '@atta/executor-agent-spawn'
+import type { StepNodeResult } from '@attalabs/vinaya-engine'
 import {
   buildDeveloperDeltaPacket,
   buildDeveloperFullPacket,

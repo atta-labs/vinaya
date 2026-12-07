@@ -137,12 +137,12 @@ Three ways to plug in:
 - **A machine you choose** — laptop, workstation or server. No hosted service.
 - **A git forge** — required. GitHub first.
 - **Your agents** — Claude Code and Codex, under the subscription login already on the machine. Never an API key.
-- **Atta Engine** underneath — the generic workflow runtime: checkpoints, halt and resume, recovery. It holds no Vinaya policy.
+- **Vinaya Engine** underneath — the generic workflow runtime: checkpoints, halt and resume, recovery. It holds no Vinaya policy.
 
 ## What it is not
 
 Not a merge button — merging stays a person's act. Not a planner — planning belongs to the process.
-Not a workflow language — Atta Engine is the runtime. Not a judge of quality — it proves structure.
+Not a workflow language — the Engine is the runtime. Not a judge of quality — it proves structure.
 
 ## This repository
 

@@ -146,7 +146,7 @@ The first shard, `typed-sources.json`, covers the kinds a typed repository sourc
 
 | Kind | Universe | Typed source |
 | -- | -- | -- |
-| `port` | `ports` | `harness/kernel/loops/runtimes/atta-engine/fixtures/dev-review-engine-capability-matrix.json` |
+| `port` | `ports` | `harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.json` |
 | `node` | `ENGINE_STATES` and `NODE_CONTRACTS` | `harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/dev-review-engine-state-contract.fixture.ts` |
 | `transition` | `ENGINE_TRANSITIONS` | the same fixture |
 | `product-guarantee` | register entries classified `product-guarantee` with `product` scope | `harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json`, re-pinned to Engine revision 17 |
@@ -160,7 +160,7 @@ The second shard, `contract-kinds.json`, covers the kinds stated in the contract
 | `role` | the grant table's roles | `harness/processes/vinaya-strict/loops/dev-review/dev-review-capabilities-contracts.md` §3 |
 | `tool` | `DEV_TOOL_NAMES`, matched against the §4.1 table; the built `read_source` of §4.2; `TASK_TOOL_NAMES`, the Operator's five tools and its pull-request read | `harness/kernel/tools/dev-tools-server.ts`, `harness/kernel/tools/catalog/task-tools.ts`, the contracts specification |
 | `effect` | each §4.1 tool marked as a write, and the controller's own publications named in the evaluation program's §6.12 and §6.13 | the contracts specification and the evaluation program |
-| `adapter` | `adapters` | `harness/kernel/loops/runtimes/atta-engine/fixtures/dev-review-engine-capability-matrix.json` |
+| `adapter` | `adapters` | `harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.json` |
 | `isolation-boundary` | the six rows of the boundary table | `harness/kernel/isolation/isolation.md` §1 |
 | `gate` | the workflow-gate list | the contracts specification §7 |
 
@@ -349,7 +349,7 @@ bun harness/processes/vinaya-strict/evals/suites/recut-generic-cases.ts held-out
 
 ### The whole-loop runner
 
-`harness/processes/vinaya-strict/evals/whole-loop.ts` runs one `whole-loop.l6` case end to end through a real `vinaya task run` against the disposable sandbox repository the freeze record names (`wholeLoopSandboxRepository`), on one backend (`standalone` or `engine`, passed as `--runner standalone` or `--runner atta-engine`), one flow (`v1`, or `v2` on the Engine backend only) and one adapter (`claude-code` or `codex`, passed as `--agent claude` or `--agent codex`), and grades it with the six loop graders. Trials run one at a time, since each moves the sandbox's `main`.
+`harness/processes/vinaya-strict/evals/whole-loop.ts` runs one `whole-loop.l6` case end to end through a real `vinaya task run` against the disposable sandbox repository the freeze record names (`wholeLoopSandboxRepository`), on one backend (`standalone` or `engine`, passed as `--runner standalone` or `--runner vinaya-engine`), one flow (`v1`, or `v2` on the Engine backend only) and one adapter (`claude-code` or `codex`, passed as `--agent claude` or `--agent codex`), and grades it with the six loop graders. Trials run one at a time, since each moves the sandbox's `main`.
 
 ```
 bun harness/processes/vinaya-strict/evals/whole-loop.ts --case <id> --split development --backend engine --flow v2 --adapter codex --attempt 1 --sandbox <owner/name> --result <file>

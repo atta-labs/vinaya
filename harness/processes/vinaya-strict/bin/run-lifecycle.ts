@@ -29,18 +29,15 @@ import {
   type RunIdentity,
   type SpawnedProcessLike,
   type SpawnFn
-} from '@atta/executor-agent-spawn'
+} from '@attalabs/vinaya-engine'
 import type { BaseCheckpointSaver } from '@langchain/langgraph'
-import {
-  type EffectiveResumedState,
-  readExecutionRound
-} from '@harness/kernel/loops/runtimes/atta-engine/checkpoint-round'
+import { type EffectiveResumedState, readExecutionRound } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
 import {
   CheckpointCorruptError,
   type CheckpointProvenance,
   type CheckpointRefusal,
   checkpointRefusal
-} from '@harness/kernel/loops/runtimes/atta-engine/sqlite-checkpointer'
+} from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
 import {
   DEFAULT_DISPATCH_EFFORT,
   detectUsageLimit,
@@ -444,7 +441,7 @@ export interface ResumeDeps {
 }
 
 export const liveResumeDeps: ResumeDeps = {
-  crossRunnerRefusal: (root, task) => crossRunnerRefusal(task, 'atta-engine', root),
+  crossRunnerRefusal: (root, task) => crossRunnerRefusal(task, 'vinaya-engine', root),
   readPauseState,
   readEscalationRecord: (task, escalationId) => readEscalationRecord(task, escalationId),
   readResolution: readResolutionRecord,

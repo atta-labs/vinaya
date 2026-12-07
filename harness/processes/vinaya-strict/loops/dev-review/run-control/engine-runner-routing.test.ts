@@ -170,11 +170,11 @@ describe('the recorded runner', () => {
   it('reads a run with no recorded runner as standalone, and keeps the newest record', async () => {
     const runtime = root()
     expect(readTaskRunner(17, runtime)).toBe('standalone')
-    recordTaskRunner(17, 'atta-engine', runtime, () => new Date('2026-01-02T03:04:05.000Z'))
-    expect(readTaskRunner(17, runtime)).toBe('atta-engine')
+    recordTaskRunner(17, 'vinaya-engine', runtime, () => new Date('2026-01-02T03:04:05.000Z'))
+    expect(readTaskRunner(17, runtime)).toBe('vinaya-engine')
     expect(await Bun.file(taskRunnerRecordPath(17, runtime)).json()).toEqual({
       schemaVersion: 1,
-      runner: 'atta-engine',
+      runner: 'vinaya-engine',
       recordedAt: '2026-01-02T03:04:05.000Z'
     })
     recordTaskRunner(17, 'standalone', runtime)
@@ -191,17 +191,17 @@ describe('the recorded runner', () => {
       findBun: () => '/usr/local/bin/bun'
     })
     await runTask(
-      { issue: 42, agent: 'claude', runner: 'atta-engine' },
+      { issue: 42, agent: 'claude', runner: 'vinaya-engine' },
       fixtureDeps({ recordRunner, engine: engine(true) })
     )
     await expect(
       runTask(
-        { issue: 42, agent: 'claude', runner: 'atta-engine' },
+        { issue: 42, agent: 'claude', runner: 'vinaya-engine' },
         fixtureDeps({ recordRunner, engine: engine(false) })
       )
-    ).rejects.toThrow('the Atta Engine runner cannot start')
+    ).rejects.toThrow('the Engine runner cannot start')
     await runTask({ issue: 42, agent: 'claude', runner: 'standalone' }, fixtureDeps({ recordRunner }))
-    expect(recorded).toEqual(['atta-engine', 'standalone'])
+    expect(recorded).toEqual(['vinaya-engine', 'standalone'])
   })
 })
 
@@ -229,15 +229,15 @@ describe('task_start', () => {
         }
       })
     await runTask({ issue: 42, agent: 'claude', runner: 'standalone' }, deps(false))
-    await runTask({ issue: 42, agent: 'claude', runner: 'atta-engine' }, deps(false))
+    await runTask({ issue: 42, agent: 'claude', runner: 'vinaya-engine' }, deps(false))
     expect([standaloneStarts, engineStarts]).toEqual([1, 1])
     // A legacy pause carries no record: the standalone runner holds it.
-    await expect(runTask({ issue: 42, agent: 'claude', runner: 'atta-engine' }, deps(true))).rejects.toThrow(
+    await expect(runTask({ issue: 42, agent: 'claude', runner: 'vinaya-engine' }, deps(true))).rejects.toThrow(
       'recorded on the standalone runner'
     )
-    recordTaskRunner(42, 'atta-engine', runtime)
+    recordTaskRunner(42, 'vinaya-engine', runtime)
     await expect(runTask({ issue: 42, agent: 'claude', runner: 'standalone' }, deps(true))).rejects.toThrow(
-      'recorded on the atta-engine runner'
+      'recorded on the vinaya-engine runner'
     )
     expect([standaloneStarts, engineStarts]).toEqual([1, 1])
   })
@@ -274,10 +274,10 @@ describe('a cancelled Engine checkpoint', () => {
     const starts: number[] = []
     const assigned: number[] = []
     const deps = engineDeps(starts, async () => ({ consumedAt: CANCELLED_AT }), assigned)
-    await expect(runTask({ issue: 42, agent: 'codex', runner: 'atta-engine' }, deps)).rejects.toThrow(
+    await expect(runTask({ issue: 42, agent: 'codex', runner: 'vinaya-engine' }, deps)).rejects.toThrow(
       'task switch --issue 42 --agent codex'
     )
-    await expect(runTask({ issue: 42, agent: 'codex', runner: 'atta-engine' }, deps)).rejects.toThrow(
+    await expect(runTask({ issue: 42, agent: 'codex', runner: 'vinaya-engine' }, deps)).rejects.toThrow(
       'cancelled at 2026-03-04T05:06:07.000Z and its Engine checkpoint is kept'
     )
     expect([starts, assigned]).toEqual([[], []])
@@ -307,7 +307,7 @@ describe('a cancelled Engine checkpoint', () => {
     const starts: number[] = []
     const assigned: number[] = []
     await runTask(
-      { issue: 42, agent: 'claude', runner: 'atta-engine' },
+      { issue: 42, agent: 'claude', runner: 'vinaya-engine' },
       engineDeps(starts, async () => null, assigned)
     )
     expect([starts.length, assigned]).toEqual([1, [42]])
@@ -332,9 +332,9 @@ describe('task_status', () => {
     const runtime = root()
     expect(runnerReadingFor(5, runtime)).toEqual({ runner: 'standalone', engine: null })
     expect(engineRunNote(null)).toBe('')
-    recordTaskRunner(5, 'atta-engine', runtime)
+    recordTaskRunner(5, 'vinaya-engine', runtime)
     expect(runnerReadingFor(5, runtime)).toEqual({
-      runner: 'atta-engine',
+      runner: 'vinaya-engine',
       engine: { runDirectory: engineRunDirectory(5, runtime), checkpoint: false, lock: null }
     })
     mkdirSync(engineRunDirectory(5, runtime), { recursive: true })
@@ -359,7 +359,7 @@ describe('task_escalation_read', () => {
     expect(standalone.permittedNextActions.at(-1)).toBe(
       `Or run: vinaya-dev-review-loop --resume ${world.prNumber} --effort medium`
     )
-    recordTaskRunner(world.task, 'atta-engine', world.runtimeDir)
+    recordTaskRunner(world.task, 'vinaya-engine', world.runtimeDir)
     const engine = readEscalationPacket(world.runtimeDir, world.task)!
     expect(engine.runIdentity).toEqual(standalone.runIdentity)
     expect(engine.inputVersions).toEqual(standalone.inputVersions)
@@ -379,11 +379,11 @@ describe('task_resume', () => {
       'task',
       'run'
     ])
-    expect(resumeContinuation({ ...target, pr: 70 }, 'atta-engine', 'vinaya')).toEqual({
+    expect(resumeContinuation({ ...target, pr: 70 }, 'vinaya-engine', 'vinaya')).toEqual({
       command: 'bun',
       argv: [engineRunnerScriptPath(), '--resume', '70', '--agent', 'codex', '--model', 'm1']
     })
-    expect(resumeContinuation({ ...target, pr: null }, 'atta-engine', 'vinaya')).toEqual({
+    expect(resumeContinuation({ ...target, pr: null }, 'vinaya-engine', 'vinaya')).toEqual({
       command: 'bun',
       argv: [engineRunnerScriptPath(), '--task', '9', '--agent', 'codex', '--model', 'm1']
     })
@@ -444,7 +444,7 @@ describe('task_resume', () => {
     let checked = false
     await runEngineScenario('human-pause', 'claude', undefined, async ({ runtimeDir, task, pr }: EngineScenarioRun) => {
       // The Engine recorded itself when it took the driver lock; no test wrote this record.
-      expect(readTaskRunner(task, runtimeDir)).toBe('atta-engine')
+      expect(readTaskRunner(task, runtimeDir)).toBe('vinaya-engine')
       const held = readPauseState(runtimeDir, task)
       expect(held?.reason).toBe('escalation')
       const world = { ...makeWorld({ task, prNumber: pr }), runtimeDir }
@@ -452,7 +452,7 @@ describe('task_resume', () => {
       world.rulingOrdinal = 1
       world.rulingAuthor = 'principal'
       await expect(runLoopInProcess(world, { resumePr: pr, agent: 'claude' })).rejects.toThrow(
-        `task ${task}'s paused run was recorded on the atta-engine runner`
+        `task ${task}'s paused run was recorded on the vinaya-engine runner`
       )
       let standaloneStarts = 0
       await expect(
@@ -469,7 +469,7 @@ describe('task_resume', () => {
             }
           })
         )
-      ).rejects.toThrow('recorded on the atta-engine runner')
+      ).rejects.toThrow('recorded on the vinaya-engine runner')
       expect(standaloneStarts).toBe(0)
       // Neither refusal consumed the pause's decision.
       const resolution = readResolution(
@@ -590,7 +590,7 @@ describe('task_cancel', () => {
 
   it('cancels an Engine run: the shared cancel consumes and fences, and the run’s own watch ends it with no agent left', async () => {
     const world = await pausedWorld()
-    recordTaskRunner(world.task, 'atta-engine', world.runtimeDir)
+    recordTaskRunner(world.task, 'vinaya-engine', world.runtimeDir)
     const engine = await startWatchingEngine(root(), world.runtimeDir, world.task)
     writeDriverLock(world.runtimeDir, world.task, {
       pid: engine.engine,
@@ -615,7 +615,7 @@ describe('task_cancel', () => {
 
   it('never signals the process a kept Engine lock names, so a reused pid is left alone', async () => {
     const world = await pausedWorld()
-    recordTaskRunner(world.task, 'atta-engine', world.runtimeDir)
+    recordTaskRunner(world.task, 'vinaya-engine', world.runtimeDir)
     // A process that is not the Engine run, holding the pid an exited run's kept lock names.
     const unrelated = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
       stdio: 'ignore',

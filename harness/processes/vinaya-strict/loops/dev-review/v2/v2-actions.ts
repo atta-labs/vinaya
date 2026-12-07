@@ -1,6 +1,6 @@
 import { assessRound } from '@harness/workflow/tools/dev-review-policy/assess-round'
 import type { DevReviewLoopEventInput, PauseReason } from '@harness/workflow/tools/dev-review-policy/types'
-import type { ActionContext } from '@harness/kernel/loops/runtimes/atta-engine/run-process'
+import type { ActionContext } from '@harness/kernel/loops/runtimes/engine/run-process'
 import { runCli } from '@harness/kernel/gates/checks/run-checks'
 import { ciResultReadEvent, failedTestsRerunEvent, prOpenedEvent, readyPushEvent } from '../flow-v2-events'
 import { discardHeldVerdicts } from '../standalone/dev-review-loop/reviewer-dispatch'

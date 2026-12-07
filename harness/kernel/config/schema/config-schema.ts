@@ -31,6 +31,10 @@ const EnvEntrySchema = z.union([
  * (`checkEntrySchema`), so the order an entry's issues are reported in stays one
  * fixed sequence.
  */
+
+/** The Engine runner's name before it was renamed; still accepted wherever a runner name is read. */
+export const LEGACY_ENGINE_RUNNER = 'atta-engine'
+
 export const KERNEL_CHECK_ENTRY_FIELDS = {
   run: z.string(),
   scope: z.enum(['diff', 'full']),
@@ -300,7 +304,7 @@ export function kernelConfigFragment<
       .min(1)
       .refine((v) => isAbsolute(v), { message: 'runtimeDir: must be an absolute path' })
       .optional(),
-    runner: z.enum(['standalone', 'atta-engine']).optional(),
+    runner: z.enum(['standalone', 'vinaya-engine', LEGACY_ENGINE_RUNNER]).optional(),
     // Where the log delivers events live: a folder (the default when absent)
     // or a server, never both. Default-branch only for an unattended caller
     // (`resolveTrustAnchorLogsDestination`).
@@ -411,21 +415,27 @@ export function resolveLogsHeaderValues(
   return resolved
 }
 
-export type TaskRunner = 'standalone' | 'atta-engine'
+export type TaskRunner = 'standalone' | 'vinaya-engine'
 
 /**
- * Selects the runner for one invocation; an absent setting runs the Atta Engine. The Engine runs on Bun, which must be
- * on the PATH: a run that cannot start it is refused, never continued on the standalone runner.
+ * Selects the runner for one invocation; an absent setting runs the Engine. The Engine runs on Bun, which must be
+ * on the PATH: a run that cannot start it is refused, never continued on the standalone runner. The Engine's earlier
+ * name is still read as the Engine, so a configuration or command written before the rename keeps working.
  */
 export function resolveTaskRunner(
   override: string | undefined,
   config: Pick<KernelConfig, 'runner'> | null
 ): TaskRunner {
-  const runner = override ?? config?.runner ?? 'atta-engine'
-  if (runner !== 'standalone' && runner !== 'atta-engine') {
-    throw new Error('runner: expected standalone or atta-engine')
+  const runner = engineRunnerName(override ?? config?.runner ?? 'vinaya-engine')
+  if (runner !== 'standalone' && runner !== 'vinaya-engine') {
+    throw new Error('runner: expected standalone or vinaya-engine')
   }
   return runner
+}
+
+/** `name`, with the Engine's earlier runner name read as the Engine. */
+export function engineRunnerName(name: string): string {
+  return name === LEGACY_ENGINE_RUNNER ? 'vinaya-engine' : name
 }
 
 export type ManagedBlockRecord = z.infer<

@@ -30,7 +30,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { createRunControl, type SpawnedProcessLike } from '@atta/executor-agent-spawn'
+import { createRunControl, type SpawnedProcessLike } from '@attalabs/vinaya-engine'
 import { failedCheckLogsOnHead } from '../loops/dev-review/standalone/dev-review-loop'
 import { gitObjectReader, prepareSources } from '@harness/kernel/tools/source-provider'
 import {
@@ -59,7 +59,7 @@ import { developerPrompt } from '../executing/developer-prompt'
 import { type DeveloperTurnResult, validateDeveloperTurnResult } from '../executing/developer/developer-turn-result'
 import { AGENT_EXIT_EVENT, createRoleLaunchers } from '../executing/actions'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
-import type { ActionRegistry } from '@harness/kernel/loops/runtimes/atta-engine/run-process'
+import type { ActionRegistry } from '@harness/kernel/loops/runtimes/engine/run-process'
 import type { NodeLifecycle } from '@harness/kernel/log/client/translate'
 import { devToolsSocketPath } from '@harness/kernel/tools/dev-tools-registration'
 import {
@@ -79,7 +79,7 @@ import {
 } from '../loops/dev-review/standalone/dev-review-loop/gate-reading'
 import { readPauseState } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
-import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/atta-engine/sqlite-checkpointer'
+import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
 import { currentRunGeneration, resumeEffort, runIdentityOfTask } from '../bin/run-lifecycle'
 import { createHandoff } from '../executing/handoff'
 import type { DeveloperPromptFacts } from '../executing/developer-prompt'
@@ -470,7 +470,7 @@ describe('a stub run on the Engine path', () => {
       const before = Object.fromEntries(names.map((name) => [name, process.env[name]]))
       const digest = 'c'.repeat(64)
       Object.assign(process.env, {
-        VINAYA_RUNNER_ID: 'atta-engine',
+        VINAYA_RUNNER_ID: 'vinaya-engine',
         VINAYA_RUNNER_VERSION: '3.2.1',
         VINAYA_FLOW: 'example-flow',
         VINAYA_FLOW_VERSION: 'v2',
@@ -486,7 +486,7 @@ describe('a stub run on the Engine path', () => {
         for (const turn of turns) {
           expect(turn.effort).toBe(named ?? 'medium')
           expect(turn.resource).toMatchObject({
-            'vinaya.runner.name': 'atta-engine',
+            'vinaya.runner.name': 'vinaya-engine',
             'vinaya.runner.version': '3.2.1',
             'vinaya.flow.id': 'example-flow',
             'vinaya.flow.version': 'v2',
@@ -2678,6 +2678,6 @@ describe('the run effort on the Engine runner', () => {
     expect(readPauseState(runtimeDir, 7)?.effort).toBe('high')
     expect(commands).toHaveLength(1)
     expect(commands[0]).toContain('--effort high')
-    expect(commands[0]).toContain('--runner atta-engine')
+    expect(commands[0]).toContain('--runner vinaya-engine')
   })
 })

@@ -50,7 +50,7 @@ describe('schema 4 producer identities', () => {
     expect(LogEventSchema.safeParse({ ...line, meta: incomplete }).success).toBe(false)
   })
   it('rejects a string runner and keeps schema 3 readable', () => {
-    expect(LogEventSchema.safeParse({ ...line, meta: { ...header.meta, runner: 'atta-engine' } }).success).toBe(false)
+    expect(LogEventSchema.safeParse({ ...line, meta: { ...header.meta, runner: 'vinaya-engine' } }).success).toBe(false)
     const historic = { ...header.meta } as Record<string, unknown>
     delete historic.process
     delete historic.runner

@@ -17,7 +17,7 @@ import {
 
 /**
  * `harness/processes/vinaya-strict/loops/dev-review/dev-review-engine-state-machine.md`'s own test — the
- * target, provider-neutral Atta-Engine-backed developer-review workflow's
+ * target, provider-neutral Engine-backed developer-review workflow's
  * state/transition/terminal-outcome/node-contract completeness (O1, O2) and
  * provider-neutrality (O3). This is Task 2 of `developer-review-architecture-v1`
  * (Issue #975): it specifies the contract production execution must

@@ -80,7 +80,7 @@ export type TaskCancelDeps = {
   /** Writes this handler's command record through the run's Log handle — injectable so a fixture can capture it without writing the machine's own local copy. */
   record: (record: CommandRecord, scope: RecordScope) => void
   /** The runner the task's run recorded (`readTaskRunner`); absent, the standalone runner. */
-  runner?: (task: number, root: string) => 'standalone' | 'atta-engine'
+  runner?: (task: number, root: string) => 'standalone' | 'vinaya-engine'
   isPidAlive?: (pid: number) => boolean
   sleep?: (ms: number) => Promise<void>
   /** How long a live Engine run gets to see the cancel in its ruling watch and end. */
@@ -240,7 +240,7 @@ export function createTaskCancelHandler(
     try {
       // An Engine run is cancelled by the same cancel as a standalone one; a live Engine run then ends on its own.
       const engineLock =
-        (deps.runner ?? (() => 'standalone'))(issue, root) === 'atta-engine' ? readDriverLock(root, issue) : null
+        (deps.runner ?? (() => 'standalone'))(issue, root) === 'vinaya-engine' ? readDriverLock(root, issue) : null
       const liveEngine =
         engineLock !== null && (deps.isPidAlive ?? isDriverPidAlive)(engineLock.pid) ? engineLock : null
       const result = await deps.cancelDevReviewLoop(

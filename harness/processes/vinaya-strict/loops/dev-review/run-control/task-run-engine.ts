@@ -6,6 +6,7 @@ import { isDriverPidAlive, readDriverLock } from '../standalone/dev-review-loop/
 import { programFile } from '@harness/workflow/tools/programs.js'
 import { ensureRunDir, runPath, runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
 import type { TaskRunner } from '@harness/workflow/integration/config/compose.js'
+import { engineRunnerName } from '@harness/kernel/config/schema/config-schema.js'
 
 export type EngineRunInput = { task: number; agent: AgentVendor; model?: string; effort?: string; flow?: string }
 
@@ -19,7 +20,9 @@ export function taskRunnerRecordPath(task: number, root: string = runtimeDirForT
 export function readTaskRunner(task: number, root: string = runtimeDirForThisRepo()): TaskRunner {
   try {
     const value = JSON.parse(readFileSync(taskRunnerRecordPath(task, root), 'utf8')) as Partial<RecordedTaskRunner>
-    return value.schemaVersion === 1 && value.runner === 'atta-engine' ? 'atta-engine' : 'standalone'
+    return value.schemaVersion === 1 && engineRunnerName(String(value.runner)) === 'vinaya-engine'
+      ? 'vinaya-engine'
+      : 'standalone'
   } catch {
     return 'standalone'
   }
@@ -168,7 +171,7 @@ export function findBunOnPath(path: string | undefined = process.env.PATH): stri
 }
 
 /**
- * Whether the Atta Engine runner can start: null when it can, otherwise the one refusal text `task run` and
+ * Whether the Engine runner can start: null when it can, otherwise the one refusal text `task run` and
  * `runTask` both print. It cannot when the runner's file is absent, or when Bun, which runs it, is not on the PATH.
  * The text names `--runner standalone`, except for a flow other than `v1`, which only the Engine runs.
  */
@@ -188,7 +191,7 @@ export function engineStartRefusal(
     flow !== undefined && flow !== 'v1'
       ? `flow ${flow} needs the Engine, so make the Engine startable before starting this flow`
       : 'make the Engine startable, or start this task on the standalone runner with `--runner standalone`'
-  return `the Atta Engine runner cannot start: ${cause}. Nothing was started; ${remedy}.`
+  return `the Engine runner cannot start: ${cause}. Nothing was started; ${remedy}.`
 }
 
 export const defaultEngineRunnerDeps: Required<EngineRunnerDeps> = {

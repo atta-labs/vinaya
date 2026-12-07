@@ -135,7 +135,7 @@ export async function switchTask(input: SwitchTaskInput, deps: SwitchTaskDeps): 
       message: `vinaya task switch: task ${task}'s address (${addressWords(address)}) is not one a run accepts; nothing was changed.`
     }
   }
-  if (deps.readRunner(task) !== 'atta-engine') {
+  if (deps.readRunner(task) !== 'vinaya-engine') {
     return {
       kind: 'standalone',
       message: `vinaya task switch: task ${task} runs on the standalone runner, which already continues a task on a new --agent by itself; nothing was changed. Run: ${run} --runner standalone`

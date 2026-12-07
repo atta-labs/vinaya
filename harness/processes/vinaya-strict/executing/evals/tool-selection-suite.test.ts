@@ -118,7 +118,7 @@ describe('the case set (O1)', () => {
   it('runs every case on both adapters, the capability matrix’s two', () => {
     const matrix = JSON.parse(
       readFileSync(
-        join(REPO_ROOT, 'harness/kernel/loops/runtimes/atta-engine/fixtures/dev-review-engine-capability-matrix.json'),
+        join(REPO_ROOT, 'harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.json'),
         'utf8'
       )
     ) as { adapters: string[] }

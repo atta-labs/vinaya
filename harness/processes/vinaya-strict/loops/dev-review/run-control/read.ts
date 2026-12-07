@@ -252,7 +252,7 @@ export function readEscalationPacket(root: string, task: number): TaskEscalation
       ...(widenSurface === null ? [] : [`To widen the Surface the Developer asked for (Planner): ${widenSurface}`]),
       // An Engine run continues on the Engine runner, which the standalone commands refuse.
       `Or run: ${
-        readTaskRunner(pause.task, root) === 'atta-engine'
+        readTaskRunner(pause.task, root) === 'vinaya-engine'
           ? engineContinuationCommand({
               issue: pause.task,
               pr: pause.prNumber,

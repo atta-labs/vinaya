@@ -72,7 +72,7 @@ runtime-specific surface. `conformance.md`'s Table C is the proof this
 boundary holds identically on both runtimes; Section D there records what a
 live smoke run against it did and did not establish.
 
-For the Atta-backed developer-review workflow, the same split is judged
+For the Engine-backed developer-review workflow, the same split is judged
 capability by capability in `dev-review-engine-capability-matrix.md`: which
 capabilities the core contract requires of every adapter, which each
 adapter supplies from its own documentation, and each adapter's confinement

@@ -4,7 +4,7 @@ Status: draft
 
 Scope: the standalone developer-review loop as it ships today
 (`harness/processes/vinaya-strict/loops/dev-review/loop.md`), frozen as the behavioral oracle for the
-Atta Engine productionization described in the Linear "Tech spec —
+The Engine productionization described in the Linear "Tech spec —
 Developer-review on Atta Engine", revision 17, section 16. That design keeps the
 standalone path as oracle, fallback and regression source, but does not
 treat it as the ideal design: every valid guarantee must be preserved,
@@ -278,7 +278,7 @@ ruling can, and that ruling's status is then recorded on the entry.
 The register's normative design is revision 17 of the Engine specification,
 and the fixture's `normativeDesign` names it with the sections the register
 rests on. This file, `harness/processes/vinaya-strict/loops/dev-review/dev-review-engine-state-machine.md` and
-`harness/kernel/loops/runtimes/atta-engine/dev-review-engine-capability-matrix.md` state the same
+`harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.md` state the same
 revision, and the architecture test fails when any of the four disagrees.
 Every entry, defect and ambiguity was re-read against revision 17's section
 16; every reason that cited a section now cites revision 17, and the test
@@ -298,7 +298,7 @@ pinned, and the entries they touched:
   the Principal, so it is now a `named-defect` (`DEF-52`). The rulings
   `AMB-10` and `AMB-11` already agree with the three-way split.
 - **Cutover gates 16 and 17** (section 16.18). Gate 16 requires the Engine
-  path to resume and run through Atta Engine's public start and resume with
+  path to resume and run through the Engine's public start and resume with
   Vinaya's injected executor; the self-driven watcher and round sequence
   (`INV-090`, `INV-099`) are the oracle for the behavior, not the mechanism
   kept. Gate 17, the Principal's approval of the default-backend change, has

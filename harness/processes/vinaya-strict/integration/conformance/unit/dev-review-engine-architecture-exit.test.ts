@@ -127,14 +127,15 @@ const OWNERS = [
   'standalone-only'
 ]
 /** Source kinds that are this repository's own records; every other kind is an external standard. */
-const INTERNAL_SOURCE_KINDS = new Set(['repo-spec', 'repo-source'])
+const INTERNAL_SOURCE_KINDS = new Set(['repo-spec', 'repo-source', 'engine-source'])
 /**
  * Capability-matrix row kinds judged against something outside this
- * repository — the Atta runtime, a provider CLI, a vendor sandbox, a published
- * pattern. `policy` and `core-port` rows are Vinaya's own contract, so a
- * guarantee traced only by them has no external standard to cite.
+ * repository — a provider CLI, a vendor sandbox, a published pattern.
+ * `runtime` rows judge the engine package held in this repository, and
+ * `policy` and `core-port` rows are Vinaya's own contract, so a guarantee
+ * traced only by them has no external standard to cite.
  */
-const EXTERNALLY_GOVERNED_ROW_KINDS = new Set(['runtime', 'adapter', 'pattern', 'confinement', 'confinement-gap'])
+const EXTERNALLY_GOVERNED_ROW_KINDS = new Set(['adapter', 'pattern', 'confinement', 'confinement-gap'])
 
 // --- comparison and classification, pure so their own failure modes are tested --
 

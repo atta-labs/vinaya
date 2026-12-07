@@ -6,13 +6,13 @@ import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import { createRunControl, type SpawnedProcessLike } from '@atta/executor-agent-spawn'
-import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/atta-engine/sqlite-checkpointer'
+import { createRunControl, type SpawnedProcessLike } from '@attalabs/vinaya-engine'
+import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
 import {
   resumeProcessRun,
   startProcessRun,
   type ActionRegistry
-} from '@harness/kernel/loops/runtimes/atta-engine/run-process'
+} from '@harness/kernel/loops/runtimes/engine/run-process'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import {
   carriedLoopState,

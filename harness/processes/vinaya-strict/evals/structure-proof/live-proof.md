@@ -57,7 +57,7 @@ O2. `src/greet.test.ts` asserts `greet('Ada')` returns that greeting.
 Start it on the Engine runner:
 
 ```
-$VINAYA task run --issue <n> --agent <claude|codex> --runner atta-engine
+$VINAYA task run --issue <n> --agent <claude|codex> --runner vinaya-engine
 ```
 
 ## The pause point

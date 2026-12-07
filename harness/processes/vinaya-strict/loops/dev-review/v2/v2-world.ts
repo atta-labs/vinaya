@@ -13,7 +13,7 @@ import {
   type ReviewPolicy
 } from '@harness/workflow/tools/task-contract/review-policy'
 import { objectivesVersion } from '@harness/workflow/tools/task-contract/objectives'
-import { createRunControl, type SpawnedProcessLike } from '@atta/executor-agent-spawn'
+import { createRunControl, type SpawnedProcessLike } from '@attalabs/vinaya-engine'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import {
   keepLogLocal,
@@ -22,7 +22,7 @@ import {
   testForge,
   useRuntimeDir
 } from '@harness/workflow/tests/round-fakes'
-import type { ActionRegistry } from '@harness/kernel/loops/runtimes/atta-engine/run-process'
+import type { ActionRegistry } from '@harness/kernel/loops/runtimes/engine/run-process'
 import { clearDriverLock, pauseMarker, writePauseState } from '../standalone/dev-review-loop/pause-resume'
 import { cleanupAllReviewerIsolationArtifacts } from '../standalone/dev-review-loop/reviewer-isolation'
 import { parseMergeTreeConflictFiles } from '../standalone/dev-review-loop/gate-reading'

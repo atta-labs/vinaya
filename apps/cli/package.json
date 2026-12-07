@@ -95,21 +95,12 @@
     "zod": "3.25.76"
   },
   "devDependencies": {
-    "@attalabs/test-selection": "workspace:*",
-    "@atta/adapter-langgraph": "file:../../harness/kernel/loops/runtimes/atta-engine/fixtures/atta-adapter-langgraph-0.0.1.tgz",
-    "@atta/agents": "file:../../harness/kernel/loops/runtimes/atta-engine/fixtures/atta-agents-0.1.0.tgz",
-    "@atta/engine": "file:../../harness/kernel/loops/runtimes/atta-engine/fixtures/atta-engine-0.0.1.tgz",
-    "@atta/executor-agent-spawn": "file:../../harness/kernel/loops/runtimes/atta-engine/fixtures/atta-executor-agent-spawn-0.1.1.tgz",
-    "@atta/models": "file:../../harness/kernel/loops/runtimes/atta-engine/fixtures/atta-models-0.1.0.tgz",
     "@atta/typescript-config": "workspace:*",
+    "@attalabs/test-selection": "workspace:*",
+    "@attalabs/vinaya-engine": "workspace:*",
     "@types/bun": "latest",
     "@types/react": "^19.0.0",
     "@vercel/nft": "^1.11.2",
     "typescript": "^5.5.0"
-  },
-  "overrides": {
-    "@atta/agents": "file:../../harness/kernel/loops/runtimes/atta-engine/fixtures/atta-agents-0.1.0.tgz",
-    "@atta/engine": "file:../../harness/kernel/loops/runtimes/atta-engine/fixtures/atta-engine-0.0.1.tgz",
-    "@atta/models": "file:../../harness/kernel/loops/runtimes/atta-engine/fixtures/atta-models-0.1.0.tgz"
   }
 }

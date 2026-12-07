@@ -11,14 +11,14 @@ import { buildReviewInputManifest } from '../tools/task-contract/review-input-ma
 import { DEFAULT_REVIEW_POLICY } from '../tools/task-contract/review-policy'
 import { buildHeader } from '@harness/kernel/log/envelope'
 import { DevReviewLoopEventSchema, HandoffEventSchema, RoleAttemptEventSchema } from '@harness/kernel/log/schema'
-import { createRunControl, type RunOutcome, type SpawnedProcessLike } from '@atta/executor-agent-spawn'
+import { createRunControl, type RunOutcome, type SpawnedProcessLike } from '@attalabs/vinaya-engine'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import {
   resumeProcessRun,
   startProcessRun,
   type ActionRegistry,
   type ProcessRunOptions
-} from '@harness/kernel/loops/runtimes/atta-engine/run-process'
+} from '@harness/kernel/loops/runtimes/engine/run-process'
 import {
   createLogTranslator,
   recordingActions,
@@ -35,7 +35,7 @@ import {
   encodeLoopState,
   type TaskInput
 } from '../executing/actions'
-import { encodeExecutionRound } from '@harness/kernel/loops/runtimes/atta-engine/checkpoint-round'
+import { encodeExecutionRound } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
 import { AGENT_STEP_ROLES, createVinayaLogProducers, handoffHaltReason } from '../executing/log-events'
 import { LOG_INVENTORY } from '../executing/log-inventory'
 import { createHandoff } from '../executing/handoff'

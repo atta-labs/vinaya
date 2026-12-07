@@ -64,7 +64,7 @@ export interface HarborCaseFile {
 /**
  * The backends a Harbor trial runs a `change` or `review` case's role step on:
  * `standalone` dispatches the role as the standalone loop does; `engine` runs
- * it as a one-step Flow on the Atta Engine runtime. An `answer` case runs on
+ * it as a one-step Flow on the Engine runtime. An `answer` case runs on
  * `standalone` only.
  */
 export const HARBOR_TRIAL_BACKENDS = ['standalone', 'engine'] as const satisfies readonly StepOneBackend[]

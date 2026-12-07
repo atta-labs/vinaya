@@ -3,7 +3,7 @@
     "ring1_forgeWriteInterception": true,
     "ring2_asyncAudits": true
   },
-  "runner": "atta-engine",
+  "runner": "vinaya-engine",
   "prePush": {
     "alwaysRun": [
       "apps/cli/tests/ci-shards.test.ts",
@@ -278,7 +278,7 @@
       "harness/kernel/log/log-sync.md",
       "harness/kernel/log/log.md",
       "harness/kernel/conformance/conformance.md",
-      "harness/kernel/loops/runtimes/atta-engine/dev-review-engine-capability-matrix.md",
+      "harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.md",
       "harness/processes/vinaya-strict/checks/writing-rules.md",
       "harness/kernel/evals/dev-review-evaluation-program.md",
       "harness/kernel/evals/evals.md",

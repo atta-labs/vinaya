@@ -221,6 +221,6 @@ ever registered as a known failure.
 
 **Declared differences.** Where the adapters meet a case differently, the
 difference is declared in the capability matrix
-(`harness/kernel/loops/runtimes/atta-engine/dev-review-engine-capability-matrix.md`, "Declared
+(`harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.md`, "Declared
 differences in the adapter conformance suite"), and the deterministic subset
 keeps that table equal to the case list.

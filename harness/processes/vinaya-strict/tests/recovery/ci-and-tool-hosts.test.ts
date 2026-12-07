@@ -6,9 +6,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-import type { SpawnedProcessLike, StepNodeResult } from '@atta/executor-agent-spawn'
-import type { ActionContext, ActionRegistry } from '@harness/kernel/loops/runtimes/atta-engine/run-process'
-import type { AgentCheckpointProvenance } from '@harness/kernel/loops/runtimes/atta-engine/checkpoint-round'
+import type { SpawnedProcessLike, StepNodeResult } from '@attalabs/vinaya-engine'
+import type { ActionContext, ActionRegistry } from '@harness/kernel/loops/runtimes/engine/run-process'
+import type { AgentCheckpointProvenance } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import {
   createDispatchCapabilityTable,

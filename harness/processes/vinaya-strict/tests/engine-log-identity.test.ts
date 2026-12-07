@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { resolve } from 'node:path'
-import enginePackage from '@atta/engine/package.json' with { type: 'json' }
+import enginePackage from '@attalabs/vinaya-engine/package.json' with { type: 'json' }
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import { ENGINE_VERSION, setEngineLogIdentity } from '../bin/engine-log-identity'
 
@@ -14,7 +14,7 @@ test('stamps the loaded Vinaya process, installed Engine version and dispatched 
     VINAYA_PROCESS_ID: loaded.identity.id,
     VINAYA_PROCESS_VERSION: loaded.identity.version,
     VINAYA_PROCESS_DIGEST: loaded.digest,
-    VINAYA_RUNNER_ID: 'atta-engine',
+    VINAYA_RUNNER_ID: 'vinaya-engine',
     VINAYA_RUNNER_VERSION: enginePackage.version,
     VINAYA_RUNTIME: 'codex',
     VINAYA_FLOW: 'vinaya-dev-review-v2',

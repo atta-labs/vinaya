@@ -9,10 +9,7 @@ import { readEffects } from '@harness/kernel/connectors/checkpoint/control-store
 import { createTestTempRun, makeFixtureDir, sweepAbandoned } from '@harness/kernel/conformance/unit/test-temp'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { checkpointFile, createWorld, expectCleanRun, leg, TASK, threadOf } from './engine-recovery-world'
-import {
-  readEffectiveResumedState,
-  readExecutionRound
-} from '@harness/kernel/loops/runtimes/atta-engine/checkpoint-round'
+import { readEffectiveResumedState, readExecutionRound } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import {
   cleanupWorlds,

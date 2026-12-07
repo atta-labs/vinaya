@@ -6,7 +6,7 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path'
 import type { EscalationRecord, ResolutionRecord } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { recordedBeyondSurfacePaths, renderBeyondSurfaceBlock } from '../tools/task-contract/issue-validation'
-import { createRunControl } from '@atta/executor-agent-spawn'
+import { createRunControl } from '@attalabs/vinaya-engine'
 import {
   isHostRepairPause,
   PAUSE_REASON_PROFILE,
@@ -538,7 +538,7 @@ for (const vendor of VENDORS)
       [
         'an Engine runtime outside the running one’s range',
         1,
-        '@atta/engine@9.0.0 @atta/executor-agent-spawn@9.0.0',
+        '@example/compiler@9.0.0 @example/executor@9.0.0',
         'runtime_version_incompatible'
       ],
       ['another checkpoint format', 2, null, 'checkpoint_format_incompatible'],
