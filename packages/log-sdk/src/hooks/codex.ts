@@ -100,9 +100,17 @@ export async function recordCodexHook(input: string, location: () => Location): 
 
   if (event === 'SessionStart' || event === 'UserPromptSubmit') {
     if (agentId !== undefined) return
-    await withHookSession(runId, directory, host, (session) => session.startAgent(undefined, seat, model), {
-      resume: true
-    })
+    const checked = checkedOut(directory.repoRoot)
+    await withHookSession(
+      runId,
+      directory,
+      host,
+      (session) => {
+        session.noteStart(checked)
+        session.startAgent(undefined, seat, model)
+      },
+      { resume: true }
+    )
     return
   }
   if (event === 'SubagentStart') {

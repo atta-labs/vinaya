@@ -478,7 +478,7 @@ test('flat cost with large prior copy and concurrent hooks in the same session',
   }
 }, 30_000)
 
-test('each turn end records the branch and commit checked out, once each time they change', async () => {
+test('each turn end records the branch and commit once the session has committed, once each time they change', async () => {
   const log = harness()
   try {
     const git = (...args: string[]) => {
@@ -491,16 +491,21 @@ test('each turn end records the branch and commit checked out, once each time th
     const first = git('rev-parse', 'HEAD')
     const env = { VINAYA_LOG_FORGE_SYNC: 'off' }
     await log.call('SessionStart', {}, undefined, env)
+    // Nothing committed yet: no work was saved, so nothing is recorded.
     await log.call('Stop', {}, undefined, env)
-    await log.call('Stop', {}, undefined, env)
+    expect((await log.read()).records.some((r) => r.name === E.changeSaved)).toBe(false)
+    expect(first).not.toBe('')
     git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'two')
     const second = git('rev-parse', 'HEAD')
+    await log.call('Stop', {}, undefined, env)
+    await log.call('Stop', {}, undefined, env)
+    git('switch', '-q', '-c', 'feature/y')
     await log.call('Stop', {}, undefined, env)
     await log.call('SessionEnd', {}, undefined, env)
     const saved = (await log.read()).records.filter((r) => r.name === E.changeSaved)
     expect(saved.map((r) => [r.attributes[A.branch], r.attributes[A.commit]])).toEqual([
-      ['feature/x', first],
-      ['feature/x', second]
+      ['feature/x', second],
+      ['feature/y', second]
     ])
   } finally {
     log.clean()

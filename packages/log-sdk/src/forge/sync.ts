@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import {
   closeSync,
   mkdirSync,
@@ -44,6 +45,7 @@ const syncState = z
   .object({
     pr: z.number().int().positive().optional(),
     ciFor: z.string().optional(),
+    ciResult: z.enum(['green', 'red']).optional(),
     conflicted: z.boolean().optional(),
     conflictFor: z.string().optional(),
     ended: z.enum(['merged', 'closed']).optional(),
@@ -70,8 +72,10 @@ type PullRequest = z.infer<typeof pullRequest>
 const PR_FIELDS = 'number,url,state,headRefOid,baseRefName,createdAt,mergedAt,closedAt,mergedBy,mergeCommit,mergeable'
 
 const checkRuns = z.object({
+  total_count: z.number().int().nonnegative().optional(),
   check_runs: z.array(z.object({ name: z.string(), status: z.string(), conclusion: z.string().nullable() }))
 })
+const commitStatus = z.object({ statuses: z.array(z.object({ context: z.string(), state: z.string() })) })
 const commits = z.array(
   z.object({ sha: z.string(), commit: z.object({ message: z.string(), committer: z.object({ date: z.string() }) }) })
 )
@@ -160,17 +164,44 @@ function findPullRequest(gh: Gh, repository: string, branch: string, start: numb
 
 const PASSING = new Set(['success', 'neutral', 'skipped'])
 
-/** Every check run on the commit once all have completed; `undefined` while any runs or when none exists. */
+const CHECK_PAGE = 100
+const CHECK_PAGES = 10
+
+/** Every check run on the commit, page by page; `undefined` when a page cannot be read. */
+function checkRunsOf(gh: Gh, repository: string, sha: string) {
+  const runs: z.infer<typeof checkRuns>['check_runs'] = []
+  for (let page = 1; page <= CHECK_PAGES; page += 1) {
+    const read = readJson(
+      gh,
+      ['api', `repos/${repository}/commits/${sha}/check-runs?per_page=${CHECK_PAGE}&page=${page}`],
+      checkRuns
+    )
+    if (read === undefined) return undefined
+    runs.push(...read.check_runs)
+    if (read.check_runs.length < CHECK_PAGE || runs.length >= (read.total_count ?? 0)) break
+  }
+  return runs
+}
+
+/**
+ * The commit's CI once every check run and every commit status has finished; `undefined` while any is still going,
+ * when the commit has neither, or when the forge cannot be read. A commit status is CI too: some CI reports only so.
+ */
 function settledChecks(gh: Gh, repository: string, sha: string) {
-  const read = readJson(gh, ['api', `repos/${repository}/commits/${sha}/check-runs?per_page=100`], checkRuns)
-  const runs = read?.check_runs ?? []
-  if (runs.length === 0 || runs.some((run) => run.status !== 'completed')) return undefined
-  const failing = runs.filter((run) => !PASSING.has(run.conclusion ?? ''))
+  const runs = checkRunsOf(gh, repository, sha)
+  const status = readJson(gh, ['api', `repos/${repository}/commits/${sha}/status?per_page=100`], commitStatus)
+  if (runs === undefined || status === undefined) return undefined
+  const checks = [
+    ...runs.map((run) => ({ name: run.name, done: run.status === 'completed', result: run.conclusion ?? 'unknown' })),
+    ...status.statuses.map((one) => ({ name: one.context, done: one.state !== 'pending', result: one.state }))
+  ]
+  if (checks.length === 0 || checks.some((check) => !check.done)) return undefined
+  const failing = checks.filter((check) => !PASSING.has(check.result))
   return {
-    ran: runs.length,
-    passed: runs.filter((run) => run.conclusion === 'success').length,
-    skipped: runs.filter((run) => run.conclusion === 'skipped' || run.conclusion === 'neutral').length,
-    failing: failing.map((run) => ({ name: run.name, result: run.conclusion ?? 'unknown' }))
+    ran: checks.length,
+    passed: checks.filter((check) => check.result === 'success').length,
+    skipped: checks.filter((check) => check.result === 'skipped' || check.result === 'neutral').length,
+    failing: failing.map((check) => ({ name: check.name, result: check.result }))
   }
 }
 
@@ -215,43 +246,69 @@ function runIdsIn(folder: string): string[] {
   return [...ids].sort()
 }
 
+const LOCK_STALE_MS = 120_000
+const LOCK_WAIT_MS = 30_000
+
+/** A run id the sync may name a file by: the shape a run's own files carry, never a path. */
+const SYNC_RUN_ID = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,188}[A-Za-z0-9])?$/
+export const isSyncRunId = (id: string): boolean => SYNC_RUN_ID.test(id) && !id.includes('..')
+
+const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+
+/**
+ * Removes the lock at `path` when a sync that died left it. Only one waiter takes a lock over at a time, under its own
+ * short-lived lock, and it looks at the lock again there: a waiter that saw the dead lock never removes the fresh lock
+ * another waiter has taken since.
+ */
+function takeOverStale(path: string): void {
+  const guard = `${path}.takeover`
+  try {
+    closeSync(openSync(guard, 'wx', 0o600))
+  } catch {
+    // Another waiter is taking it over; a guard left by a process that died there is cleared once it is stale too.
+    try {
+      if (Date.now() - statSync(guard).mtimeMs > LOCK_STALE_MS) unlinkSync(guard)
+    } catch {}
+    return
+  }
+  try {
+    if (Date.now() - statSync(path).mtimeMs > LOCK_STALE_MS) unlinkSync(path)
+  } catch {
+  } finally {
+    try {
+      unlinkSync(guard)
+    } catch {}
+  }
+}
+
+/** Holds a run's sync lock, waiting for another sync of the run to finish; `undefined` when it never does. */
+function takeLock(path: string): (() => void) | undefined {
+  const deadline = Date.now() + LOCK_WAIT_MS
+  const owner = `${process.pid}:${randomUUID()}`
+  for (;;) {
+    try {
+      writeFileSync(path, owner, { flag: 'wx', mode: 0o600 })
+      return () => {
+        try {
+          // A lock taken over while this sync ran long is another sync's now: only its own is removed.
+          if (readFileSync(path, 'utf8') === owner) unlinkSync(path)
+        } catch {}
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return undefined
+    }
+    takeOverStale(path)
+    if (Date.now() > deadline) return undefined
+    sleep(200)
+  }
+}
+
 /**
  * Brings what the forge says of each run's pull request into the run's Log: the pull request it opened, its CI result
  * and failing checks for each head commit, conflicts and their recovery, its merge or close, the merge as the run's
  * approval, and a later revert of the merge. A run is linked to its pull request by the branches its hooks recorded
  * (`vinaya.change.saved`); each fact is written once, remembered in the folder's `.forge-sync` state.
  */
-const LOCK_STALE_MS = 120_000
-const LOCK_WAIT_MS = 30_000
-
-/** Holds a run's sync lock, waiting for another sync of the run to finish; `undefined` when it never does. */
-function takeLock(path: string): (() => void) | undefined {
-  const deadline = Date.now() + LOCK_WAIT_MS
-  for (;;) {
-    try {
-      closeSync(openSync(path, 'wx', 0o600))
-      return () => {
-        try {
-          unlinkSync(path)
-        } catch {}
-      }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return undefined
-    }
-    try {
-      // A lock left by a sync that died is taken over.
-      if (Date.now() - statSync(path).mtimeMs > LOCK_STALE_MS) {
-        unlinkSync(path)
-        continue
-      }
-    } catch {
-      continue
-    }
-    if (Date.now() > deadline) return undefined
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200)
-  }
-}
-
 export async function syncForge(options: SyncOptions): Promise<RunSync[]> {
   const { folder, repository } = options
   if (repository === undefined) return []
@@ -265,7 +322,9 @@ export async function syncForge(options: SyncOptions): Promise<RunSync[]> {
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
   const results: RunSync[] = []
 
-  for (const runId of options.runId === undefined ? runIdsIn(folder) : [options.runId]) {
+  // A named run is a file name under the folder: one shaped like a path is never synced.
+  const runIds = options.runId === undefined ? runIdsIn(folder) : [options.runId].filter(isSyncRunId)
+  for (const runId of runIds) {
     // Two syncs of one run at once would both write what neither has saved yet: one holds the run at a time.
     const release = takeLock(join(stateDir, `${runId}.lock`))
     if (release === undefined) continue
@@ -301,9 +360,12 @@ export async function syncForge(options: SyncOptions): Promise<RunSync[]> {
           wrote.push('change.opened')
           state.pr = pr.number
         }
-        if (state.ciFor !== pr.headRefOid) {
+        // An open pull request's CI is read again: a check re-run on the same head can turn it red or green.
+        if (state.ciFor !== pr.headRefOid || pr.state === 'OPEN') {
           const checks = settledChecks(gh, repository, pr.headRefOid)
-          if (checks !== undefined) {
+          const result = checks === undefined ? undefined : checks.failing.length === 0 ? 'green' : 'red'
+          const known = state.ciFor === pr.headRefOid && (state.ciResult === undefined || state.ciResult === result)
+          if (checks !== undefined && result !== undefined && !known) {
             const failedNames = checks.failing.map((check) => check.name)
             log.checks.ran({
               where: 'ci',
@@ -317,6 +379,7 @@ export async function syncForge(options: SyncOptions): Promise<RunSync[]> {
             for (const check of checks.failing) log.checks.notPassed({ name: check.name, result: check.result })
             wrote.push(`checks.ci ${failedNames.length === 0 ? 'green' : 'red'}`)
             state.ciFor = pr.headRefOid
+            state.ciResult = result
           }
         }
         if (pr.state === 'OPEN' && pr.mergeable === 'CONFLICTING' && state.conflictFor !== pr.headRefOid) {

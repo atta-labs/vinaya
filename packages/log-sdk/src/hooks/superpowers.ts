@@ -1,7 +1,8 @@
-import { closeSync, openSync, readSync, realpathSync } from 'node:fs'
+import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { readRegularFile } from './files.js'
 
 /** The seats a plan task's agents sit in; any other agent keeps the host's own agent type. */
 export const SEATS = {
@@ -252,14 +253,7 @@ function readInside(repoRoot: string, file: string, limit: number): string | und
     const root = realpathSync(repoRoot)
     const real = realpathSync(file.startsWith('/') ? file : `${root}/${file}`)
     if (!real.startsWith(`${root}/`)) return undefined
-    const fd = openSync(real, 'r')
-    try {
-      const head = Buffer.alloc(limit)
-      const read = readSync(fd, head, 0, limit, 0)
-      return head.subarray(0, read).toString('utf8')
-    } finally {
-      closeSync(fd)
-    }
+    return readRegularFile(real, limit)?.toString('utf8')
   } catch {
     return undefined
   }
@@ -277,16 +271,11 @@ const SKILL_FILE = /(\/[^\s"'`;|&<>()]{1,400}?)\/skills\/[A-Za-z0-9._-]{1,80}\/S
 
 /** A small JSON file read whole; `undefined` when it is missing, too large or not JSON. */
 function readJsonFile(path: string): unknown {
+  const limit = 256 * 1024
   try {
-    const fd = openSync(path, 'r')
-    try {
-      const head = Buffer.alloc(256 * 1024)
-      const read = readSync(fd, head, 0, head.length, 0)
-      if (read === head.length) return undefined
-      return JSON.parse(head.subarray(0, read).toString('utf8'))
-    } finally {
-      closeSync(fd)
-    }
+    const head = readRegularFile(realpathSync(path), limit)
+    if (head === undefined || head.length === limit) return undefined
+    return JSON.parse(head.toString('utf8'))
   } catch {
     return undefined
   }

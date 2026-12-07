@@ -81,11 +81,18 @@ const review = [
 
 test('reads GSD phase folders, frontmatter, verification and review files', () => {
   expect(phasesNamed({ file_path: `/repo/${DIR}/01-01-PLAN.md` })).toEqual([
-    { phase: 1, dir: '01-text-utils', name: 'text utils' }
+    { phase: '1', dir: '01-text-utils', name: 'text utils' }
   ])
-  expect(phasesNamed('ls .planning/phases/02.1-hotfix-x/ .planning/phases/03-more')).toEqual([
-    { phase: 2, dir: '02.1-hotfix-x', name: 'hotfix x' },
-    { phase: 3, dir: '03-more', name: 'more' }
+  // A decimal phase inserted after phase 2 is a phase of its own, never phase 2.
+  expect(
+    phasesNamed(
+      'ls .planning/phases/02-base/ .planning/phases/02.1-hotfix-x/ .planning/phases/02.10-y .planning/phases/03-more'
+    )
+  ).toEqual([
+    { phase: '2', dir: '02-base', name: 'base' },
+    { phase: '2.1', dir: '02.1-hotfix-x', name: 'hotfix x' },
+    { phase: '2.10', dir: '02.10-y', name: 'y' },
+    { phase: '3', dir: '03-more', name: 'more' }
   ])
   expect(frontmatter(review)).toEqual({
     phase: '01-text-utils',
@@ -190,3 +197,50 @@ test('what a phase verification said before the run is not the run’s verdict; 
     log.clean()
   }
 }, 120_000)
+
+test('a decimal phase is its own run: phase 2.1 never falls into phase 2', async () => {
+  const log = harness('claude-code', 'gsd-decimal')
+  const base = '.planning/phases/02-base'
+  const hotfix = '.planning/phases/02.1-hotfix'
+  const verifier = { agent_id: 'v1', agent_type: 'gsd-verifier' }
+  try {
+    await log.send('SessionStart')
+    await log.write({}, `${base}/02-CONTEXT.md`, 'context')
+    await log.send('SubagentStart', verifier)
+    await log.write(verifier, `${hotfix}/02.1-VERIFICATION.md`, verification('passed'))
+    await log.send('SubagentStop', { ...verifier, last_assistant_message: 'x' })
+    await log.send('SessionEnd')
+
+    const decimal = await log.readRun(`${log.runId}-phase-2.1`)
+    expect(decimal.gaps).toEqual([])
+    const root = decimal.records.find((r) => r.kind === 'span' && r.name === 'invoke_workflow claude-code')
+    expect(root?.attributes).toMatchObject({ [A.workRef]: 'Phase 2.1', [A.runOutcome]: 'ready' })
+    expect(decimal.records.find((r) => r.name === E.runStarted)?.attributes[A.workTitle]).toBe('hotfix')
+    expect(decimal.records.some((r) => r.kind === 'span' && r.name === 'invoke_agent gsd-verifier')).toBe(true)
+    const whole = await log.readRun(`${log.runId}-phase-2`)
+    expect(whole.records.some((r) => r.name === E.reviewVerdicts)).toBe(false)
+    expect(whole.records.some((r) => r.kind === 'span' && r.name === 'invoke_agent gsd-verifier')).toBe(false)
+  } finally {
+    log.clean()
+  }
+}, 120_000)
+
+test('a FIFO where a phase file belongs is refused at once, never holding the hook open', async () => {
+  const log = harness('claude-code', 'gsd-fifo')
+  const verifier = { agent_id: 'v1', agent_type: 'gsd-verifier' }
+  try {
+    mkdirSync(join(log.cwd, DIR), { recursive: true })
+    expect(Bun.spawnSync(['mkfifo', join(log.cwd, DIR, '01-VERIFICATION.md')]).exitCode).toBe(0)
+    const started = Date.now()
+    await log.send('SessionStart')
+    await log.send('SubagentStart', verifier)
+    await log.read(verifier, `${DIR}/01-VERIFICATION.md`)
+    await log.send('SubagentStop', { ...verifier, last_assistant_message: 'x' })
+    await log.send('SessionEnd')
+    expect(Date.now() - started).toBeLessThan(15_000)
+    const result = await log.readRun(`${log.runId}-phase-1`)
+    expect(result.records.some((r) => r.name === E.reviewVerdicts)).toBe(false)
+  } finally {
+    log.clean()
+  }
+}, 30_000)

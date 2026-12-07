@@ -5,7 +5,7 @@ import { realpathSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkCustomEvent } from '../contract/custom.js'
-import { syncForge } from '../forge/sync.js'
+import { isSyncRunId, syncForge } from '../forge/sync.js'
 import { type HookOutcome, recordClaudeCodeHook } from '../hooks/claude-code.js'
 import { recordCodexHook } from '../hooks/codex.js'
 import { installClaudeCode, installCodex } from '../hooks/install.js'
@@ -131,6 +131,10 @@ export async function main(argv: string[]): Promise<number> {
     const runId = takeOption(args, '--run')
     if (args[0] !== 'sync' || args.length !== 1 || runId === null) {
       console.error('Usage: vinaya-log forge sync [--run <id>]')
+      return 2
+    }
+    if (runId !== undefined && !isSyncRunId(runId)) {
+      console.error('vinaya-log forge sync: --run takes a run id (letters, digits, ".", "_" and "-"), never a path')
       return 2
     }
     const location = locationFrom(process.cwd())

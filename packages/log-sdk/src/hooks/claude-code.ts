@@ -169,9 +169,17 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
             transcriptUsage(transcriptPath, deadline, offset, progress)
         }
   if (event === 'SessionStart') {
-    await withHookSession(runId, directory, host, (session) => session.startAgent(undefined, seat, name(hook.model)), {
-      resume: hook.source === 'resume'
-    })
+    const checked = checkedOut(directory.repoRoot)
+    await withHookSession(
+      runId,
+      directory,
+      host,
+      (session) => {
+        session.noteStart(checked)
+        session.startAgent(undefined, seat, name(hook.model))
+      },
+      { resume: hook.source === 'resume' }
+    )
     return
   }
   if (event === 'SessionEnd') {

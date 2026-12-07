@@ -213,7 +213,7 @@ test('Codex inputs that are not recognized leave recordings alone', async () => 
   }
 }, 30_000)
 
-test('each Codex turn end records the branch and commit checked out, once each time they change', async () => {
+test('each Codex turn end records the branch and commit once the session has committed, once each time they change', async () => {
   const log = harness()
   try {
     const git = (...args: string[]) => {
@@ -224,7 +224,15 @@ test('each Codex turn end records the branch and commit checked out, once each t
     git('init', '-q', '-b', 'feature/y')
     git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'one')
     const first = git('rev-parse', 'HEAD')
+    // A turn that commits nothing saved nothing.
     await log.send('UserPromptSubmit', { model: 'm' })
+    await log.send('Stop', { model: 'm' })
+    expect((await log.read()).records.some((r) => r.name === E.changeSaved)).toBe(false)
+    // A turn that commits inside it, as `codex exec` does, records the commit at its end.
+    await log.send('UserPromptSubmit', { model: 'm' })
+    expect(first).not.toBe('')
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'two')
+    const second = git('rev-parse', 'HEAD')
     await log.send('Stop', { model: 'm' })
     await log.send('UserPromptSubmit', { model: 'm' })
     await log.send('Stop', { model: 'm' })
@@ -233,8 +241,8 @@ test('each Codex turn end records the branch and commit checked out, once each t
     await log.send('Stop', { model: 'm' })
     const saved = (await log.read()).records.filter((r) => r.name === E.changeSaved)
     expect(saved.map((r) => [r.attributes[A.branch], r.attributes[A.commit]])).toEqual([
-      ['feature/y', first],
-      ['feature/z', first]
+      ['feature/y', second],
+      ['feature/z', second]
     ])
   } finally {
     log.clean()

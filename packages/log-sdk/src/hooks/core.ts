@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import {
   closeSync,
-  constants,
   fstatSync,
   mkdirSync,
   openSync,
@@ -36,12 +35,14 @@ import {
   type GsdState,
   gsdState,
   gsdVersion,
+  PHASE_KEY,
   phaseFile,
   phasesNamed,
   readCodeReview,
   readVerification,
   type VerificationReading
 } from './gsd.js'
+import { openRegularFile } from './files.js'
 import type { TranscriptProgress, TranscriptResult } from './transcript.js'
 
 const stepKind = z.enum([
@@ -109,7 +110,8 @@ const agentState = z
     task: count.optional(),
     round: count.optional(),
     briefSeated: z.boolean().optional(),
-    phase: count.optional(),
+    // A phase written before decimal phases were told apart is its whole number.
+    phase: z.union([count, z.string().regex(PHASE_KEY)]).optional(),
     review: reviewState.optional()
   })
   .strict()
@@ -121,6 +123,7 @@ const sessionState = z
     mainTranscriptOffset: count.optional(),
     branch: z.string().max(255).optional(),
     commit: z.string().max(64).optional(),
+    startCommit: z.string().max(64).optional(),
     superpowers: superpowersState.optional(),
     gsd: gsdState.optional(),
     agents: z.record(agentState)
@@ -140,17 +143,6 @@ export function hookRunId(host: string, sessionId: string): string {
 
 function errno(error: unknown): string | undefined {
   return (error as NodeJS.ErrnoException).code
-}
-
-export function openRegularFile(path: string): number {
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)
-  try {
-    if (!fstatSync(fd).isFile()) throw new Error('expected a regular file')
-    return fd
-  } catch (error) {
-    closeSync(fd)
-    throw error
-  }
 }
 
 function loadJson(path: string): unknown {
@@ -395,7 +387,7 @@ class HookSession {
   }
 
   private logOf(agent: Agent): LogHandle {
-    if (agent.phase !== undefined) return this.phaseLog(agent.phase) ?? this.log
+    if (agent.phase !== undefined) return this.phaseLog(String(agent.phase)) ?? this.log
     return (agent.task === undefined ? undefined : this.taskLog(agent.task)) ?? this.log
   }
 
@@ -553,7 +545,7 @@ class HookSession {
     if (agent?.briefSeated === true) agent.seat = seatFromReply(reply)
   }
 
-  private readonly phaseLogs = new Map<number, LogHandle>()
+  private readonly phaseLogs = new Map<string, LogHandle>()
 
   private gsd(): GsdState {
     this.state.gsd ??= { phases: {} }
@@ -561,7 +553,7 @@ class HookSession {
   }
 
   /** The handle of a GSD phase's run, whose trace its agents and their steps share. */
-  private phaseLog(phase: number): LogHandle | undefined {
+  private phaseLog(phase: string): LogHandle | undefined {
     const known = this.phaseLogs.get(phase)
     if (known !== undefined) return known
     const open = this.state.gsd?.phases[phase]
@@ -571,7 +563,7 @@ class HookSession {
     return log
   }
 
-  private openPhase(phase: number, dir: string, name: string, repoRoot: string, startTime: number): void {
+  private openPhase(phase: string, dir: string, name: string, repoRoot: string, startTime: number): void {
     // What the phase's files already said before this run is not this run's verdict.
     const verification = phaseFile(repoRoot, dir, 'VERIFICATION')?.digest
     const review = phaseFile(repoRoot, dir, 'REVIEW')?.digest
@@ -629,10 +621,10 @@ class HookSession {
 
   /** Reads every open phase's review and verification again: an agent's or a turn's end may follow a write. */
   gsdScan(repoRoot: string): void {
-    for (const key of Object.keys(this.state.gsd?.phases ?? {})) this.gsdRead(Number(key), repoRoot)
+    for (const key of Object.keys(this.state.gsd?.phases ?? {})) this.gsdRead(key, repoRoot)
   }
 
-  private gsdRead(number: number, repoRoot: string): void {
+  private gsdRead(number: string, repoRoot: string): void {
     const phase = this.state.gsd?.phases[number]
     if (phase === undefined || phase.ended === true) return
     const log = this.phaseLog(number)
@@ -879,12 +871,19 @@ class HookSession {
     }
   }
 
+  /** The commit checked out when the session began: work is saved once the session has moved past it. */
+  noteStart(checked: { branch: string; commit: string } | undefined): void {
+    if (checked !== undefined && this.state.startCommit === undefined) this.state.startCommit = checked.commit
+  }
+
   /**
-   * Records the branch and commit checked out when a turn ends, once each time they change: the pull request a run
-   * worked in is found later from its branch.
+   * Records the branch and commit checked out when a turn ends, once each time they change after the session has
+   * committed work of its own (`vinaya.change.saved` says work was saved): the pull request a run worked in is found
+   * later from its branch. A session whose start was not seen records every change.
    */
   noteBranch(checked: { branch: string; commit: string } | undefined): boolean {
     if (checked === undefined || typeof this.state.run !== 'number') return false
+    if (checked.commit === this.state.startCommit) return false
     if (this.state.branch === checked.branch && this.state.commit === checked.commit) return false
     this.log.change.saved({ branch: checked.branch, commit: checked.commit })
     this.checkWrite()

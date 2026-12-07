@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -52,6 +52,7 @@ function forge() {
   const world = {
     pulls: [] as Pr[],
     checks: {} as Record<string, { name: string; status: string; conclusion: string | null }[]>,
+    statuses: {} as Record<string, { context: string; state: string }[]>,
     commits: [] as { sha: string; commit: { message: string; committer: { date: string } } }[],
     revertPulls: [] as { number: number; mergedAt: string | null }[],
     down: false,
@@ -71,7 +72,13 @@ function forge() {
     if (args[0] === 'pr' && args[1] === 'list' && args.includes('--search')) return JSON.stringify(world.revertPulls)
     if (args[0] === 'api' && args[1]?.includes('/check-runs')) {
       const sha = args[1].split('/commits/')[1]?.split('/')[0] ?? ''
-      return JSON.stringify({ check_runs: world.checks[sha] ?? [] })
+      const page = Number(args[1].match(/[?&]page=(\d+)/)?.[1] ?? 1)
+      const all = world.checks[sha] ?? []
+      return JSON.stringify({ total_count: all.length, check_runs: all.slice((page - 1) * 100, page * 100) })
+    }
+    if (args[0] === 'api' && args[1]?.includes('/status?')) {
+      const sha = args[1].split('/commits/')[1]?.split('/')[0] ?? ''
+      return JSON.stringify({ state: 'pending', statuses: world.statuses[sha] ?? [] })
     }
     if (args[0] === 'api' && args[1]?.includes('/commits?')) return JSON.stringify(world.commits)
     return undefined
@@ -95,8 +102,15 @@ async function repo(branches: string[] = ['feature/x']) {
     (await createReader(createFolderSource({ folder, runId: RUN })).readAll()).records.filter(
       (r) => r.name !== E.runStarted
     )
-  const sync = (gh: Gh, now?: () => number) =>
-    syncForge({ folder, repoRoot, repository: REPO, gh, ...(now === undefined ? {} : { now }) })
+  const sync = (gh: Gh, now?: () => number, runId?: string) =>
+    syncForge({
+      folder,
+      repoRoot,
+      repository: REPO,
+      gh,
+      ...(now === undefined ? {} : { now }),
+      ...(runId === undefined ? {} : { runId })
+    })
   return { folder, read, sync, clean: () => rmSync(temp, { recursive: true, force: true }) }
 }
 
@@ -270,7 +284,7 @@ test('two syncs of one run at once, in two processes, write its pull request onc
       '  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400)',
       "  if (args[1] === 'list') return JSON.stringify([pull])",
       "  if (args[1] === 'view') return JSON.stringify(pull)",
-      '  return JSON.stringify({ check_runs: [] })',
+      "  return JSON.stringify(args[1]?.includes('/status?') ? { statuses: [] } : { check_runs: [] })",
       '}',
       `const out = await syncForge({ folder: process.argv[2], repoRoot: process.argv[3], repository: '${REPO}', gh })`,
       'console.log(JSON.stringify(out))'
@@ -291,3 +305,73 @@ test('two syncs of one run at once, in two processes, write its pull request onc
     r.clean()
   }
 }, 60_000)
+
+test('CI read from commit statuses too, every check-run page, and a re-run on the same head', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    world.pulls = [pr()]
+    // CI that reports only through commit statuses.
+    world.statuses[HEAD] = [{ context: 'ci/build', state: 'pending' }]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.opened'])
+    world.statuses[HEAD] = [{ context: 'ci/build', state: 'failure' }]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['checks.ci red'])
+    expect((await r.read()).find((x) => x.name === E.checkNotPassed)?.attributes[A.checkName]).toBe('ci/build')
+    expect((await r.sync(gh))[0]?.wrote).toEqual([])
+    // The failing status is re-run green on the same head.
+    world.statuses[HEAD] = [{ context: 'ci/build', state: 'success' }]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['checks.ci green'])
+    expect((await r.sync(gh))[0]?.wrote).toEqual([])
+
+    // A head with more than one page of check runs is judged on all of them: the failure is on page 2.
+    world.pulls = [pr({ headRefOid: HEAD2 })]
+    world.checks[HEAD2] = [
+      ...Array.from({ length: 100 }, (_, i) => ({ name: `ok-${i}`, status: 'completed', conclusion: 'success' })),
+      { name: 'late', status: 'completed', conclusion: 'failure' }
+    ]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['checks.ci red'])
+    const ran = (await r.read()).filter((x) => x.kind === 'span' && x.attributes[A.checksRan] !== undefined).at(-1)
+    expect(ran?.attributes[A.checksRan]).toBe(101)
+    expect(ran?.attributes[A.failedNames]).toEqual(['late'])
+  } finally {
+    r.clean()
+  }
+})
+
+test('a run id shaped like a path is never synced, and no file is made outside the state folder', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    world.pulls = [pr()]
+    // A dead-looking lock where a traversing id would point: a sync of that id would take it over and remove it.
+    const outside = join(r.folder, 'escape.lock')
+    writeFileSync(outside, 'not the sync’s')
+    const old = new Date(Date.now() - 10 * 60_000)
+    utimesSync(outside, old, old)
+    for (const bad of ['../escape', '..', 'a/b', '.hidden', 'x..y'])
+      expect(await r.sync(gh, undefined, bad)).toEqual([])
+    expect(existsSync(outside)).toBe(true)
+    expect(world.calls).toEqual([])
+    expect((await r.sync(gh, undefined, RUN))[0]?.wrote).toEqual(['change.opened'])
+  } finally {
+    r.clean()
+  }
+})
+
+test('a lock left by a sync that died is taken over; a fresh lock is waited for', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    world.pulls = [pr()]
+    const state = join(r.folder, '.forge-sync')
+    mkdirSync(state, { recursive: true })
+    const lock = join(state, `${RUN}.lock`)
+    writeFileSync(lock, 'dead')
+    const old = new Date(Date.now() - 10 * 60_000)
+    utimesSync(lock, old, old)
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.opened'])
+    expect(readdirSync(state).filter((name) => name.includes('.lock'))).toEqual([])
+  } finally {
+    r.clean()
+  }
+})

@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
-import { closeSync, fstatSync, openSync, readSync, realpathSync } from 'node:fs'
+import { closeSync, fstatSync, readSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { openRegularFile } from './files.js'
 import type { Severity, Verdict } from './superpowers.js'
 
 /**
@@ -11,11 +12,15 @@ import type { Severity, Verdict } from './superpowers.js'
  * and finding counts.
  */
 
+/** A phase's number as its folder writes it, without leading zeros: `02` is `2`, a decimal phase `02.1` is `2.1`. */
+export const PHASE_KEY = /^\d{1,3}(?:\.\d{1,3})?$/
+
 const count = z.number().int().nonnegative()
 
 export const gsdState = z
   .object({
     phases: z.record(
+      z.string().regex(PHASE_KEY),
       z
         .object({
           dir: z.string().max(200),
@@ -35,22 +40,23 @@ export const gsdState = z
 export type GsdState = z.infer<typeof gsdState>
 
 const PHASE_PATH =
-  /\.planning\/phases\/((\d{1,3})(?:\.\d{1,3})?-([A-Za-z0-9._-]{1,120}))(?:\/([A-Za-z0-9._-]{1,160}))?/g
+  /\.planning\/phases\/((\d{1,3})(?:\.(\d{1,3}))?-([A-Za-z0-9._-]{1,120}))(?:\/([A-Za-z0-9._-]{1,160}))?/g
 
-/** The phases a tool call names, by their folder under `.planning/phases/`. */
-export function phasesNamed(input: unknown): { phase: number; dir: string; name: string }[] {
+/** The phases a tool call names, by their folder under `.planning/phases/`; a decimal phase is a phase of its own. */
+export function phasesNamed(input: unknown): { phase: string; dir: string; name: string }[] {
   let text: string
   try {
     text = typeof input === 'string' ? input : JSON.stringify(input ?? '')
   } catch {
     return []
   }
-  const found = new Map<number, { phase: number; dir: string; name: string }>()
+  const found = new Map<string, { phase: string; dir: string; name: string }>()
   for (const match of text.slice(0, 64 * 1024).matchAll(PHASE_PATH)) {
-    const phase = Number(match[2])
     const dir = match[1]
-    if (!Number.isInteger(phase) || dir === undefined || found.has(phase)) continue
-    found.set(phase, { phase, dir, name: (match[3] ?? '').replace(/-/g, ' ').slice(0, 120) })
+    if (dir === undefined || match[2] === undefined) continue
+    const phase = match[3] === undefined ? `${Number(match[2])}` : `${Number(match[2])}.${Number(match[3])}`
+    if (found.has(phase)) continue
+    found.set(phase, { phase, dir, name: (match[4] ?? '').replace(/-/g, ' ').slice(0, 120) })
   }
   return [...found.values()]
 }
@@ -61,7 +67,7 @@ function readInside(repoRoot: string, relative: string): string | undefined {
     const root = realpathSync(repoRoot)
     const real = realpathSync(join(root, relative))
     if (!real.startsWith(`${root}/`)) return undefined
-    const fd = openSync(real, 'r')
+    const fd = openRegularFile(real)
     try {
       const stat = fstatSync(fd)
       if (!stat.isFile() || stat.size > 256 * 1024) return undefined

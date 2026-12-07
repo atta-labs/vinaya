@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { traceIdFor } from '../contract/ids.js'
 import type { UsageRecorded } from '../writer/agent.js'
-import { openRegularFile } from './core.js'
+import { openRegularFile } from './files.js'
 
 const MAX_LINE_BYTES = 512 * 1024
 const MAX_CHECKPOINT_MESSAGES = 4096
