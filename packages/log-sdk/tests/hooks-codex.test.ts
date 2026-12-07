@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ATTRIBUTE_NAMES as A } from '../src/contract/catalogue.js'
+import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '../src/contract/catalogue.js'
 import { hookRunId } from '../src/hooks/core.js'
 import { createFolderSource } from '../src/reader/folder-source.js'
 import { createReader } from '../src/reader/source.js'
@@ -19,7 +19,7 @@ function harness() {
     send: async (event: string, fields: Record<string, unknown> = {}) => {
       const child = Bun.spawn([process.execPath, entry, 'hook', 'codex'], {
         cwd: log.cwd,
-        env: { ...process.env, VINAYA_REPO: '' },
+        env: { ...process.env, VINAYA_REPO: '', VINAYA_LOG_FORGE_SYNC: 'off' },
         stdin: Buffer.from(JSON.stringify({ hook_event_name: event, session_id: sessionId, ...fields })),
         stdout: 'pipe',
         stderr: 'pipe'
@@ -93,6 +93,15 @@ test('replays a Codex session with nested agents, a follow-up and tokens summed 
     })
     await log.send('PostModelRequest', { agent_id: 'blind', agent_type: 'worker', ...usage(5, 0, 5) })
     await log.send('SubagentStop', { agent_id: 'blind', agent_type: 'worker' })
+    await log.send('SubagentStart', { agent_id: 'mute', agent_type: 'worker' })
+    await log.send('PostModelRequest', {
+      agent_id: 'mute',
+      agent_type: 'worker',
+      status: 'completed',
+      token_usage: null
+    })
+    await log.send('PostModelRequest', { agent_id: 'mute', agent_type: 'worker', ...usage(5, 0, 5) })
+    await log.send('SubagentStop', { agent_id: 'mute', agent_type: 'worker' })
     await log.send('Stop', { last_assistant_message: 'private main reply' })
 
     const { records, gaps } = await log.read()
@@ -102,6 +111,7 @@ test('replays a Codex session with nested agents, a follow-up and tokens summed 
     const main = spans.find((record) => record.name === 'invoke_agent main')
     const agents = spans.filter((record) => record.attributes[A.agentId] === 'worker-1')
     const blind = spans.find((record) => record.attributes[A.agentId] === 'blind')
+    const mute = spans.find((record) => record.attributes[A.agentId] === 'mute')
     expect(run?.parentSpanId).toBeNull()
     expect(main?.parentSpanId).toBe(run?.spanId)
     expect(agents).toHaveLength(1)
@@ -118,8 +128,11 @@ test('replays a Codex session with nested agents, a follow-up and tokens summed 
       [A.usageCacheReadInputTokens]: 1,
       [A.usageOutputTokens]: 3
     })
-    expect(blind?.attributes[A.usageUnknownReason]).toBe('usage_not_reported')
-    expect(blind?.attributes).not.toHaveProperty(A.usageInputTokens)
+    // A failed request reports no usage and is not counted; a completed one without usage leaves it unknown.
+    expect(blind?.attributes).toMatchObject({ [A.usageInputTokens]: 5, [A.usageOutputTokens]: 5 })
+    expect(blind?.attributes).not.toHaveProperty(A.usageUnknownReason)
+    expect(mute?.attributes[A.usageUnknownReason]).toBe('usage_not_reported')
+    expect(mute?.attributes).not.toHaveProperty(A.usageInputTokens)
 
     const step = (id: string) => spans.find((record) => record.attributes[A.toolCallId] === id)
     expect(step('call-patch')?.parentSpanId).toBe(agents[0]?.spanId)
@@ -147,6 +160,47 @@ test('replays a Codex session with nested agents, a follow-up and tokens summed 
   }
 }, 60_000)
 
+test('newer Codex tool names delegate, and an agent resumed after its end keeps naming its model', async () => {
+  const log = harness()
+  const worker = { agent_id: 'worker-1', agent_type: 'gsd-planner', model: 'gpt-x' }
+  const spawn = { tool_name: 'collaborationspawn_agent', tool_use_id: 'call-spawn', tool_input: { message: 'm' } }
+  const followup = {
+    tool_name: 'collaborationfollowup_task',
+    tool_use_id: 'call-followup',
+    tool_input: { target: 'worker-1', message: 'm' }
+  }
+  const shell = { ...worker, tool_name: 'Bash', tool_use_id: 'call-shell', tool_input: { command: 'ls' } }
+  try {
+    await log.send('SessionStart', { model: 'gpt-main' })
+    await log.send('PreToolUse', { ...spawn, model: 'gpt-main' })
+    await log.send('SubagentStart', worker)
+    await log.send('PostToolUse', { ...spawn, model: 'gpt-main', tool_response: {} })
+    await log.send('SubagentStop', worker)
+    await log.send('PreToolUse', { ...followup, model: 'gpt-main' })
+    await log.send('PreToolUse', shell)
+    await log.send('PostToolUse', { ...shell, tool_response: { exit_code: 0 } })
+    await log.send('PostToolUse', { ...followup, model: 'gpt-main', tool_response: {} })
+    await log.send('SubagentStop', worker)
+    await log.send('Stop', { model: 'gpt-main' })
+
+    const { records, gaps } = await log.read()
+    expect(gaps).toEqual([])
+    const spans = records.filter((record) => record.kind === 'span')
+    const step = (id: string) => spans.find((record) => record.attributes[A.toolCallId] === id)
+    expect(step('call-spawn')?.attributes[A.stepKind]).toBe('delegating')
+    expect(step('call-followup')?.attributes[A.stepKind]).toBe('delegating')
+    const stretches = spans.filter((record) => record.attributes[A.agentId] === 'worker-1')
+    expect(stretches).toHaveLength(2)
+    for (const stretch of stretches) {
+      expect(stretch.attributes).toMatchObject({ [A.agentName]: 'gsd-planner', [A.requestModel]: 'gpt-x' })
+    }
+    const main = spans.find((record) => record.name === 'invoke_agent main')
+    expect(main?.attributes[A.requestModel]).toBe('gpt-main')
+  } finally {
+    log.clean()
+  }
+}, 60_000)
+
 test('Codex inputs that are not recognized leave recordings alone', async () => {
   const log = harness()
   try {
@@ -158,3 +212,43 @@ test('Codex inputs that are not recognized leave recordings alone', async () => 
     log.clean()
   }
 }, 30_000)
+
+test('each Codex turn end records the branch and commit once the session has committed, once each time they change', async () => {
+  const log = harness()
+  try {
+    const git = (...args: string[]) => {
+      const result = Bun.spawnSync(['git', ...args], { cwd: log.cwd })
+      expect(result.exitCode).toBe(0)
+      return result.stdout.toString().trim()
+    }
+    git('init', '-q', '-b', 'feature/y')
+    git('config', 'user.email', 't@t')
+    git('config', 'user.name', 't')
+    git('commit', '-q', '--allow-empty', '-m', 'one')
+    const first = git('rev-parse', 'HEAD')
+    // A turn that commits nothing saved nothing.
+    await log.send('UserPromptSubmit', { model: 'm' })
+    await log.send('Stop', { model: 'm' })
+    expect((await log.read()).records.some((r) => r.name === E.changeSaved)).toBe(false)
+    // A turn that commits inside it, as `codex exec` does, records the commit at its end.
+    await log.send('UserPromptSubmit', { model: 'm' })
+    expect(first).not.toBe('')
+    git('commit', '-q', '--allow-empty', '-m', 'two')
+    const second = git('rev-parse', 'HEAD')
+    await log.send('Stop', { model: 'm' })
+    await log.send('UserPromptSubmit', { model: 'm' })
+    await log.send('Stop', { model: 'm' })
+    // Every Codex turn is a run of its own: a branch made in a later turn on the session's earlier commit still counts.
+    await Bun.sleep(61_500)
+    git('switch', '-q', '-c', 'feature/z')
+    await log.send('UserPromptSubmit', { model: 'm' })
+    await log.send('Stop', { model: 'm' })
+    const saved = (await log.read()).records.filter((r) => r.name === E.changeSaved)
+    expect(saved.map((r) => [r.attributes[A.branch], r.attributes[A.commit]])).toEqual([
+      ['feature/y', second],
+      ['feature/z', second]
+    ])
+  } finally {
+    log.clean()
+  }
+}, 120_000)

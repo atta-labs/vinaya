@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkCustomEvent } from '../contract/custom.js'
-import { recordClaudeCodeHook } from '../hooks/claude-code.js'
+import { isSyncRunId, syncForge } from '../forge/sync.js'
+import { type HookOutcome, recordClaudeCodeHook } from '../hooks/claude-code.js'
 import { recordCodexHook } from '../hooks/codex.js'
 import { installClaudeCode, installCodex } from '../hooks/install.js'
 import { connect } from '../writer/connect.js'
@@ -53,24 +54,61 @@ function usage(command?: string, message?: string): number {
     console.error('       vinaya-log follow [--run <id> | --task <ref>]')
     console.error('       vinaya-log hook claude-code | codex (reads standard input)')
     console.error('       vinaya-log install claude-code | codex')
+    console.error('       vinaya-log forge sync [--run <id>]')
     console.error('Commands: %s', [...commands.keys()].join(', '))
   }
   return 2
 }
 
+/**
+ * Starts `vinaya-log forge sync --run <id>` on its own, detached: the hook returns at once and the sync reads the
+ * forge without holding up the coding agent.
+ */
+function startForgeSync(repoRoot: string, runId: string): void {
+  const script = process.argv[1]
+  if (script === undefined || process.env.VINAYA_LOG_FORGE_SYNC === 'off') return
+  try {
+    const child = spawn(process.execPath, [script, 'forge', 'sync', '--run', runId], {
+      cwd: repoRoot,
+      detached: true,
+      stdio: 'ignore'
+    })
+    child.on('error', () => {})
+    child.unref()
+  } catch {
+    // The sync is tried again at the next turn's end and by `vinaya-log forge sync`.
+  }
+}
+
 export async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'hook') {
     try {
+      let where: { repoRoot: string; repository?: string } | undefined
+      const located = (dir: string) => {
+        where = locationFrom(dir, true)
+        return where
+      }
+      let outcome: HookOutcome
       if (argv[1] === 'claude-code' && argv.length === 2) {
-        await recordClaudeCodeHook(await stdin(8 * 1024 * 1024), () => {
+        outcome = await recordClaudeCodeHook(await stdin(8 * 1024 * 1024), () => {
           const projectDir = process.env.CLAUDE_PROJECT_DIR
-          return locationFrom(projectDir && isAbsolute(projectDir) ? projectDir : process.cwd(), true)
+          return located(projectDir && isAbsolute(projectDir) ? projectDir : process.cwd())
         })
       } else if (argv[1] === 'codex' && argv.length === 2) {
-        await recordCodexHook(await stdin(8 * 1024 * 1024), () => locationFrom(process.cwd(), true))
+        outcome = await recordCodexHook(await stdin(8 * 1024 * 1024), () => located(process.cwd()))
       }
-    } catch {
-      // Recording is optional and stdout is the coding agent's hook protocol.
+      if (outcome !== undefined && where !== undefined) startForgeSync(where.repoRoot, outcome.turnEnded)
+    } catch (error) {
+      // Recording is optional and stdout is the coding agent's hook protocol, so the hook still succeeds;
+      // one line on standard error says why nothing was recorded.
+      // A JSON parse error can quote the input, which may hold private text, so it is named and not shown.
+      const reason =
+        error instanceof SyntaxError
+          ? 'input is not valid JSON'
+          : error instanceof Error
+            ? error.message
+            : 'unknown error'
+      console.error(`vinaya-log hook: not recorded: ${reason}`.slice(0, 300))
     }
     return 0
   }
@@ -86,6 +124,42 @@ export async function main(argv: string[]): Promise<number> {
     for (const file of result.written) console.log('vinaya-log install: wrote %s', file)
     for (const file of result.unchanged) console.log('vinaya-log install: unchanged %s', file)
     for (const note of result.notes) console.log(note)
+    return 0
+  }
+  if (argv[0] === 'forge') {
+    const args = argv.slice(1)
+    const runId = takeOption(args, '--run')
+    if (args[0] !== 'sync' || args.length !== 1 || runId === null) {
+      console.error('Usage: vinaya-log forge sync [--run <id>]')
+      return 2
+    }
+    if (runId !== undefined && !isSyncRunId(runId)) {
+      console.error('vinaya-log forge sync: --run takes a run id (letters, digits, ".", "_" and "-"), never a path')
+      return 2
+    }
+    const location = locationFrom(process.cwd())
+    const resolved = resolveSettings(location)
+    if (!resolved.ok) {
+      console.error('vinaya-log: invalid Log settings')
+      return 1
+    }
+    if (resolved.settings.logs === false) return 0
+    if (location.repository === undefined) {
+      console.error('vinaya-log forge sync: no GitHub repository found for this folder')
+      return 1
+    }
+    const folder = await localFolder(resolved.settings, location.repoRoot, location.repository)
+    const synced = await syncForge({
+      folder,
+      repoRoot: location.repoRoot,
+      repository: location.repository,
+      ...(runId === undefined ? {} : { runId })
+    })
+    for (const run of synced) {
+      console.log(
+        `vinaya-log forge sync: ${run.runId} pull request ${run.pr}: ${run.wrote.join(', ') || 'nothing new'}`
+      )
+    }
     return 0
   }
   const args = [...argv]

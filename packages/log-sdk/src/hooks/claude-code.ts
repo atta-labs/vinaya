@@ -1,8 +1,9 @@
 import { homedir } from 'node:os'
 import { posix, win32 } from 'node:path'
 import { redact } from '../contract/redact.js'
+import { checkedOut } from './branch.js'
 import { hookRunId, type StepDetails, withHookSession } from './core.js'
-import { claudeDispatch } from './superpowers.js'
+import { briefTask, claudeDispatch, superpowersVersion } from './superpowers.js'
 import { object, transcriptUsage, wholeNumber } from './transcript.js'
 
 const host = { name: 'claude-code', provider: 'anthropic' }
@@ -142,7 +143,10 @@ const events = new Set([
 
 type Location = { repoRoot: string; repository?: string }
 
-export async function recordClaudeCodeHook(input: string, location: () => Location): Promise<void> {
+/** What a hook leaves for the caller: the run whose turn ended on a recorded branch, for the forge sync. */
+export type HookOutcome = { turnEnded: string } | undefined
+
+export async function recordClaudeCodeHook(input: string, location: () => Location): Promise<HookOutcome> {
   const hook = object(JSON.parse(input))
   if (hook === undefined) return
   const event = text(hook.hook_event_name)
@@ -165,17 +169,38 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
             transcriptUsage(transcriptPath, deadline, offset, progress)
         }
   if (event === 'SessionStart') {
-    await withHookSession(runId, directory, host, (session) => session.startAgent(undefined, seat, name(hook.model)), {
-      resume: hook.source === 'resume'
-    })
+    const checked = checkedOut(directory.repoRoot)
+    await withHookSession(
+      runId,
+      directory,
+      host,
+      (session) => {
+        session.noteStart(checked)
+        session.startAgent(undefined, seat, name(hook.model))
+      },
+      { resume: hook.source === 'resume' }
+    )
     return
   }
   if (event === 'SessionEnd') {
-    await withHookSession(runId, directory, host, (session, usage) => session.endRun(usage), {
-      end: true,
-      transcript: (offset, progress) => transcriptUsage(text(hook.transcript_path), deadline, offset, progress)
-    })
-    return
+    const checked = checkedOut(directory.repoRoot)
+    let branch: string | undefined
+    await withHookSession(
+      runId,
+      directory,
+      host,
+      (session, usage, model) => {
+        session.gsdScan(directory.repoRoot)
+        session.noteBranch(checked)
+        branch = session.branch
+        session.endRun(usage, model)
+      },
+      {
+        end: true,
+        transcript: (offset, progress) => transcriptUsage(text(hook.transcript_path), deadline, offset, progress)
+      }
+    )
+    return branch === undefined ? undefined : { turnEnded: runId }
   }
   if (event === 'SubagentStart') {
     await withHookSession(runId, directory, host, (session) => session.startAgent(agentId, seat), { agentId })
@@ -186,9 +211,11 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
       runId,
       directory,
       host,
-      (session, usage) => {
+      (session, usage, model) => {
+        session.seatByReply(agentId, text(hook.last_assistant_message))
         session.concludeReview(agentId, text(hook.last_assistant_message))
-        session.endAgent(agentId, usage)
+        session.gsdScan(directory.repoRoot)
+        session.endAgent(agentId, usage, model)
       },
       {
         end: true,
@@ -199,8 +226,22 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
     return
   }
   if (event === 'Stop' || event === 'StopFailure') {
-    await withHookSession(runId, directory, host, (session) => session.clearSteps(agentId), { agentId, ...transcript })
-    return
+    const checked = agentId === undefined ? checkedOut(directory.repoRoot) : undefined
+    let branch: string | undefined
+    await withHookSession(
+      runId,
+      directory,
+      host,
+      (session) => {
+        session.clearSteps(agentId)
+        if (agentId !== undefined) return
+        session.gsdScan(directory.repoRoot)
+        session.noteBranch(checked)
+        branch = session.branch
+      },
+      { agentId, ...transcript }
+    )
+    return branch === undefined ? undefined : { turnEnded: runId }
   }
   if (event === 'PostToolBatch') {
     if (!Array.isArray(hook.tool_calls)) return
@@ -229,6 +270,9 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
       if (event === 'PreToolUse') {
         if (dispatching) session.dispatched(callId, claudeDispatch(toolInput))
         session.startAgent(agentId, seat)
+        session.noteSuperpowersVersion(superpowersVersion(tool, toolInput, directory.repoRoot))
+        session.bindBrief(agentId, briefTask(toolInput, directory.repoRoot))
+        session.gsdTouched(agentId, tool, toolInput, directory.repoRoot, false)
         if (tool === 'SubagentHandback') session.noteReply(agentId, text(toolInput.message))
         session.startStep(agentId, { tool, callId, kind: kinds.get(tool) ?? 'tool request' })
       } else {
@@ -237,6 +281,7 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
         const details = describeStep(tool, callId, toolInput, errorType === undefined)
         const duration = wholeNumber(hook.duration_ms)
         if (event !== 'PermissionDenied') session.startAgent(agentId, seat)
+        session.gsdTouched(agentId, tool, toolInput, directory.repoRoot, true)
         session.endStep(
           agentId,
           details,

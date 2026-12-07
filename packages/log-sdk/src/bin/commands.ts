@@ -209,5 +209,19 @@ export async function invoke(command: string, handle: LogHandle, fields: Fields,
   if (entry === undefined) throw new Error('unknown command')
   if (fields.endTime !== undefined) endTimeOf(fields.endTime)
   const group = handle[entry.group] as Record<string, (input: Fields) => unknown>
-  group[entry.method]?.(fields)
+  group[entry.method]?.(withTimes(fields))
+}
+
+/** The time fields a command takes, given as a date string on the command line, become the dates the writers take. */
+const TIME_FIELDS = ['when', 'startTime', 'endTime'] as const
+
+function withTimes(fields: Fields): Fields {
+  const out: Fields = { ...fields }
+  for (const key of TIME_FIELDS) {
+    const value = out[key]
+    if (typeof value !== 'string') continue
+    if (!Number.isFinite(Date.parse(value))) throw new Error(`${key} must be a number of milliseconds or a date string`)
+    out[key] = new Date(value)
+  }
+  return out
 }

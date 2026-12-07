@@ -1,0 +1,478 @@
+import { expect, test } from 'bun:test'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '../src/contract/catalogue.js'
+import { type Gh, syncForge } from '../src/forge/sync.js'
+import { createFolderSource } from '../src/reader/folder-source.js'
+import type { OtelRecord } from '../src/reader/records.js'
+import { createReader } from '../src/reader/source.js'
+import { connect } from '../src/writer/connect.js'
+
+const REPO = 'acme/widgets'
+const RUN = 'claude-code-0123456789abcdef0123456789abcdef'
+const HEAD = 'a'.repeat(40)
+const HEAD2 = 'b'.repeat(40)
+const MERGE = 'c'.repeat(40)
+
+type Pr = {
+  number: number
+  url: string
+  state: 'OPEN' | 'MERGED' | 'CLOSED'
+  headRefOid: string
+  baseRefName: string
+  createdAt: string
+  mergedAt: string | null
+  closedAt: string | null
+  mergedBy: { login: string } | null
+  mergeCommit: { oid: string } | null
+  mergeable: string
+  isCrossRepository: boolean
+}
+
+function pr(over: Partial<Pr> = {}): Pr {
+  return {
+    number: 7,
+    url: `https://github.com/${REPO}/pull/7`,
+    state: 'OPEN',
+    headRefOid: HEAD,
+    baseRefName: 'main',
+    createdAt: new Date(Date.now() + 1000).toISOString(),
+    mergedAt: null,
+    closedAt: null,
+    mergedBy: null,
+    mergeCommit: null,
+    mergeable: 'MERGEABLE',
+    isCrossRepository: false,
+    ...over
+  }
+}
+
+/** A forge whose answers each test step sets; every call is kept. */
+function forge() {
+  const world = {
+    pulls: [] as Pr[],
+    checks: {} as Record<string, { name: string; status: string; conclusion: string | null }[]>,
+    statuses: {} as Record<string, { context: string; state: string }[]>,
+    commits: [] as { sha: string; commit: { message: string; committer: { date: string } } }[],
+    revertPulls: [] as { number: number; mergedAt: string | null }[],
+    /** The commits each pull request holds; by default the one the run recorded. */
+    prCommits: {} as Record<number, string[]>,
+    down: false,
+    calls: [] as string[]
+  }
+  const gh: Gh = (args) => {
+    world.calls.push(args.join(' '))
+    if (world.down) return undefined
+    if (args[0] === 'pr' && args[1] === 'list' && args.includes('--head')) {
+      const branch = args[args.indexOf('--head') + 1]
+      return JSON.stringify(branch === 'feature/x' ? world.pulls : [])
+    }
+    if (args[0] === 'pr' && args[1] === 'view') {
+      const found = world.pulls.find((p) => String(p.number) === args[2])
+      return found === undefined ? undefined : JSON.stringify(found)
+    }
+    if (args[0] === 'pr' && args[1] === 'list' && args.includes('--search')) return JSON.stringify(world.revertPulls)
+    if (args[0] === 'api' && /\/pulls\/\d+\/commits/.test(args[1] ?? '')) {
+      const number = Number(args[1]?.match(/\/pulls\/(\d+)\//)?.[1])
+      return JSON.stringify((world.prCommits[number] ?? [HEAD]).map((sha) => ({ sha })))
+    }
+    if (args[0] === 'api' && args[1]?.includes('/check-runs')) {
+      const sha = args[1].split('/commits/')[1]?.split('/')[0] ?? ''
+      const page = Number(args[1].match(/[?&]page=(\d+)/)?.[1] ?? 1)
+      const all = world.checks[sha] ?? []
+      return JSON.stringify({ total_count: all.length, check_runs: all.slice((page - 1) * 100, page * 100) })
+    }
+    if (args[0] === 'api' && args[1]?.includes('/status?')) {
+      const sha = args[1].split('/commits/')[1]?.split('/')[0] ?? ''
+      return JSON.stringify({ state: 'pending', statuses: world.statuses[sha] ?? [] })
+    }
+    if (args[0] === 'api' && args[1]?.includes('/commits?')) {
+      const page = Number(args[1].match(/[?&]page=(\d+)/)?.[1] ?? 1)
+      const since = decodeURIComponent(args[1].match(/[?&]since=([^&]+)/)?.[1] ?? '')
+      const after = world.commits.filter((c) => since === '' || c.commit.committer.date >= since)
+      return JSON.stringify(after.slice((page - 1) * 100, page * 100))
+    }
+    return undefined
+  }
+  return { world, gh }
+}
+
+async function repo(branches: string[] = ['feature/x']) {
+  const temp = mkdtempSync(join(tmpdir(), 'vinaya-forge-'))
+  const repoRoot = join(temp, 'repo')
+  const runtimeDir = join(temp, 'runtime')
+  mkdirSync(repoRoot)
+  writeFileSync(join(repoRoot, 'log.config.json'), JSON.stringify({ runtimeDir }))
+  const log = connect({ repoRoot, repository: REPO, runId: RUN })
+  log.run.started({ process: 'claude-code' })
+  for (const branch of branches) log.change.saved({ branch, commit: HEAD })
+  await log.shutdown()
+  const logs = join(runtimeDir, 'logs')
+  const folder = join(logs, readdirSync(logs)[0] ?? '')
+  const read = async (): Promise<OtelRecord[]> =>
+    (await createReader(createFolderSource({ folder, runId: RUN })).readAll()).records.filter(
+      (r) => r.name !== E.runStarted
+    )
+  const sync = (gh: Gh, now?: () => number, runId?: string) =>
+    syncForge({
+      folder,
+      repoRoot,
+      repository: REPO,
+      gh,
+      ...(now === undefined ? {} : { now }),
+      ...(runId === undefined ? {} : { runId })
+    })
+  return { folder, read, sync, clean: () => rmSync(temp, { recursive: true, force: true }) }
+}
+
+const names = (records: readonly OtelRecord[]) => records.filter((r) => r.name !== E.changeSaved).map((r) => r.name)
+
+test('a run is linked to the pull request of the branch it recorded, and each fact is written once', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    world.pulls = [pr()]
+    world.checks[HEAD] = [{ name: 'test', status: 'in_progress', conclusion: null }]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.opened'])
+    const opened = (await r.read()).find((x) => x.name === E.changeOpened)
+    expect(opened?.attributes[A.change]).toBe('7')
+    expect(opened?.attributes[A.changeLink]).toBe(`https://github.com/${REPO}/pull/7`)
+    expect(opened?.attributes[A.workRef]).toBe(`${REPO}#7`)
+
+    world.checks[HEAD] = [
+      { name: 'test', status: 'completed', conclusion: 'failure' },
+      { name: 'lint', status: 'completed', conclusion: 'success' }
+    ]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['checks.ci red'])
+    expect((await r.sync(gh))[0]?.wrote).toEqual([])
+    const records = await r.read()
+    const notPassed = records.find((x) => x.name === E.checkNotPassed)
+    expect(notPassed?.attributes[A.checkName]).toBe('test')
+    const ran = records.find((x) => x.kind === 'span' && x.attributes[A.checksRan] !== undefined)
+    expect(ran?.attributes[A.checksRan]).toBe(2)
+    expect(ran?.attributes[A.failedNames]).toEqual(['test'])
+    expect(records.every((x) => x.name === E.changeSaved || x.attributes[A.workRef] === `${REPO}#7`)).toBe(true)
+  } finally {
+    r.clean()
+  }
+})
+
+test('a new head commit gets its own CI result; a conflict and its recovery are each written once', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    world.pulls = [pr({ mergeable: 'CONFLICTING' })]
+    world.checks[HEAD] = [{ name: 'test', status: 'completed', conclusion: 'failure' }]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.opened', 'checks.ci red', 'change.conflicted'])
+    expect((await r.sync(gh))[0]?.wrote).toEqual([])
+    world.pulls = [pr({ headRefOid: HEAD2, mergeable: 'MERGEABLE' })]
+    world.checks[HEAD2] = [{ name: 'test', status: 'completed', conclusion: 'success' }]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['checks.ci green', 'change.recovered'])
+    expect((await r.sync(gh))[0]?.wrote).toEqual([])
+  } finally {
+    r.clean()
+  }
+})
+
+test('a merge is the run approved; a later revert commit of the merge is an escape, written once', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    const mergedAt = new Date(Date.now() + 5000).toISOString()
+    world.pulls = [
+      pr({ state: 'MERGED', mergedAt, closedAt: mergedAt, mergedBy: { login: 'dana' }, mergeCommit: { oid: MERGE } })
+    ]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.opened', 'change.merged', 'run.stop_rule_met approved'])
+    world.commits = [
+      {
+        sha: 'd'.repeat(40),
+        commit: { message: `Revert "x"\n\nThis reverts commit ${MERGE}.`, committer: { date: mergedAt } }
+      }
+    ]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.reverted'])
+    expect(await r.sync(gh)).toEqual([])
+    const records = await r.read()
+    expect(names(records).sort()).toEqual([E.changeMerged, E.changeOpened, E.changeReverted, E.stopRuleMet].sort())
+    const merged = records.find((x) => x.name === E.changeMerged)
+    expect(merged?.attributes[A.actor]).toBe('dana')
+    expect(merged?.time).toBe(String(Date.parse(mergedAt) * 1_000_000))
+    expect(records.find((x) => x.name === E.stopRuleMet)?.attributes[A.rule]).toBe('approved')
+  } finally {
+    r.clean()
+  }
+})
+
+test('a revert pull request that names the merged one is an escape too', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    const mergedAt = new Date(Date.now() + 5000).toISOString()
+    world.pulls = [pr({ state: 'MERGED', mergedAt, mergeCommit: { oid: MERGE } })]
+    await r.sync(gh)
+    world.revertPulls = [{ number: 9, mergedAt }]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.reverted'])
+    expect((await r.read()).find((x) => x.name === E.changeReverted)?.attributes[A.reason]).toBe(
+      'reverted by pull request 9'
+    )
+  } finally {
+    r.clean()
+  }
+})
+
+test('a closed pull request is written as closed with no approval, and is not read again', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    const closedAt = new Date(Date.now() + 5000).toISOString()
+    world.pulls = [pr({ state: 'CLOSED', closedAt })]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.opened', 'change.closed'])
+    world.calls.length = 0
+    expect(await r.sync(gh)).toEqual([])
+    expect(world.calls).toEqual([])
+  } finally {
+    r.clean()
+  }
+})
+
+test('a pull request that ended before the run began is not the run’s; a run with no branch is not read', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  const none = await repo([])
+  try {
+    const before = new Date(Date.now() - 86_400_000).toISOString()
+    world.pulls = [pr({ state: 'MERGED', createdAt: before, mergedAt: before, mergeCommit: { oid: MERGE } })]
+    expect(await r.sync(gh)).toEqual([])
+    world.calls.length = 0
+    expect(await none.sync(gh)).toEqual([])
+    expect(world.calls).toEqual([])
+  } finally {
+    r.clean()
+    none.clean()
+  }
+})
+
+test('a forge that cannot be read writes nothing and the next sync writes it', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    world.pulls = [pr()]
+    world.down = true
+    expect(await r.sync(gh)).toEqual([])
+    world.down = false
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.opened'])
+  } finally {
+    r.clean()
+  }
+})
+
+test('a merge older than the revert window is no longer read', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    const mergedAt = new Date(Date.now() + 5000).toISOString()
+    world.pulls = [pr({ state: 'MERGED', mergedAt, mergeCommit: { oid: MERGE } })]
+    await r.sync(gh)
+    world.calls.length = 0
+    expect(await r.sync(gh, () => Date.parse(mergedAt) + 31 * 86_400_000)).toEqual([])
+    expect(world.calls).toEqual([])
+  } finally {
+    r.clean()
+  }
+})
+
+test('two syncs of one run at once, in two processes, write its pull request once', async () => {
+  const r = await repo()
+  const sync = fileURLToPath(new URL('../src/forge/sync.ts', import.meta.url))
+  const script = join(r.folder, '..', 'sync-once.ts')
+  const opened = JSON.stringify(pr())
+  writeFileSync(
+    script,
+    [
+      `import { syncForge } from ${JSON.stringify(sync)}`,
+      `const pull = ${opened}`,
+      'const gh = (args: string[]) => {',
+      '  // A slow forge: both processes are reading it at the same time.',
+      '  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400)',
+      "  if (args[1] === 'list') return JSON.stringify([pull])",
+      "  if (args[1] === 'view') return JSON.stringify(pull)",
+      `  if (args[1]?.includes('/pulls/')) return JSON.stringify([{ sha: '${HEAD}' }])`,
+      "  return JSON.stringify(args[1]?.includes('/status?') ? { statuses: [] } : { check_runs: [] })",
+      '}',
+      `const out = await syncForge({ folder: process.argv[2], repoRoot: process.argv[3], repository: '${REPO}', gh })`,
+      'console.log(JSON.stringify(out))'
+    ].join('\n')
+  )
+  try {
+    const run = () =>
+      Bun.spawn([process.execPath, script, r.folder, join(r.folder, '..', '..', '..', 'repo')], { stdout: 'pipe' })
+    const children = [run(), run()]
+    const outs = await Promise.all(children.map((child) => new Response(child.stdout).text()))
+    expect(await Promise.all(children.map((child) => child.exited))).toEqual([0, 0])
+    expect(outs.flatMap((out) => JSON.parse(out).flatMap((x: { wrote: string[] }) => x.wrote))).toEqual([
+      'change.opened'
+    ])
+    expect((await r.read()).filter((x) => x.name === E.changeOpened)).toHaveLength(1)
+    expect(readdirSync(join(r.folder, '.forge-sync')).filter((name) => name.endsWith('.lock'))).toEqual([])
+  } finally {
+    r.clean()
+  }
+}, 60_000)
+
+test('CI read from commit statuses too, every check-run page, and a re-run on the same head', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    world.pulls = [pr()]
+    // CI that reports only through commit statuses.
+    world.statuses[HEAD] = [{ context: 'ci/build', state: 'pending' }]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.opened'])
+    world.statuses[HEAD] = [{ context: 'ci/build', state: 'failure' }]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['checks.ci red'])
+    expect((await r.read()).find((x) => x.name === E.checkNotPassed)?.attributes[A.checkName]).toBe('ci/build')
+    expect((await r.sync(gh))[0]?.wrote).toEqual([])
+    // The failing status is re-run green on the same head.
+    world.statuses[HEAD] = [{ context: 'ci/build', state: 'success' }]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['checks.ci green'])
+    expect((await r.sync(gh))[0]?.wrote).toEqual([])
+
+    // A head with more than one page of check runs is judged on all of them: the failure is on page 2.
+    world.pulls = [pr({ headRefOid: HEAD2 })]
+    world.checks[HEAD2] = [
+      ...Array.from({ length: 100 }, (_, i) => ({ name: `ok-${i}`, status: 'completed', conclusion: 'success' })),
+      { name: 'late', status: 'completed', conclusion: 'failure' }
+    ]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['checks.ci red'])
+    const ran = (await r.read()).filter((x) => x.kind === 'span' && x.attributes[A.checksRan] !== undefined).at(-1)
+    expect(ran?.attributes[A.checksRan]).toBe(101)
+    expect(ran?.attributes[A.failedNames]).toEqual(['late'])
+  } finally {
+    r.clean()
+  }
+})
+
+test('a run id shaped like a path is never synced, and no file is made outside the state folder', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    world.pulls = [pr()]
+    // A dead-looking lock where a traversing id would point: a sync of that id would take it over and remove it.
+    const outside = join(r.folder, 'escape.lock')
+    writeFileSync(outside, 'not the sync’s')
+    const old = new Date(Date.now() - 10 * 60_000)
+    utimesSync(outside, old, old)
+    for (const bad of ['../escape', '..', 'a/b', '.hidden', 'x..y'])
+      expect(await r.sync(gh, undefined, bad)).toEqual([])
+    expect(existsSync(outside)).toBe(true)
+    expect(world.calls).toEqual([])
+    expect((await r.sync(gh, undefined, RUN))[0]?.wrote).toEqual(['change.opened'])
+  } finally {
+    r.clean()
+  }
+})
+
+test('a lock left by a sync that died is taken over; a fresh lock is waited for', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    world.pulls = [pr()]
+    const state = join(r.folder, '.forge-sync')
+    mkdirSync(state, { recursive: true })
+    const lock = join(state, `${RUN}.lock`)
+    writeFileSync(lock, 'dead')
+    const old = new Date(Date.now() - 10 * 60_000)
+    utimesSync(lock, old, old)
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.opened'])
+    expect(readdirSync(state).filter((name) => name.includes('.lock'))).toEqual([])
+  } finally {
+    r.clean()
+  }
+})
+
+test('a repository name not shaped owner/repo is never put into a forge read', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    world.pulls = [pr()]
+    for (const repository of ['acme/../../user', 'acme/x?y=1', 'acme/x#y', 'acme', 'a/b/c', '-x/y', 'acme/..'])
+      expect(await syncForge({ folder: r.folder, repoRoot: r.folder, repository, gh })).toEqual([])
+    expect(world.calls).toEqual([])
+  } finally {
+    r.clean()
+  }
+})
+
+test('a sync marks its lock alive at each forge read, so a slow sync is never taken for a dead one', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    world.pulls = [pr()]
+    const lock = join(r.folder, '.forge-sync', `${RUN}.lock`)
+    const ages: number[] = []
+    let first = true
+    const slow: Gh = (args) => {
+      if (first) {
+        // The sync has run for ten minutes since it took the lock.
+        const old = new Date(Date.now() - 10 * 60_000)
+        utimesSync(lock, old, old)
+        first = false
+      } else ages.push(Date.now() - statSync(lock).mtimeMs)
+      return gh(args)
+    }
+    expect((await r.sync(slow))[0]?.wrote).toEqual(['change.opened'])
+    expect(ages.length).toBeGreaterThan(0)
+    expect(Math.max(...ages)).toBeLessThan(60_000)
+  } finally {
+    r.clean()
+  }
+})
+
+test('a revert behind more than a page of later commits is found, and later syncs read only newer commits', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    const base = Date.now() + 5000
+    const mergedAt = new Date(base).toISOString()
+    world.pulls = [pr({ state: 'MERGED', mergedAt, mergeCommit: { oid: MERGE } })]
+    const at = (i: number) => new Date(base + i * 1000).toISOString()
+    const commit = (i: number, message = `work ${i}`) => ({
+      sha: i.toString(16).padStart(40, '0'),
+      commit: { message, committer: { date: at(i) } }
+    })
+    // Newest first, as GitHub lists them: 150 commits landed after the merge.
+    world.commits = Array.from({ length: 150 }, (_, k) => commit(150 - k))
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.opened', 'change.merged', 'run.stop_rule_met approved'])
+    // The next sync starts from the newest commit it read.
+    world.calls.length = 0
+    expect(await r.sync(gh)).toEqual([{ runId: RUN, pr: 7, wrote: [] }])
+    expect(world.calls.filter((c) => c.includes('/commits?'))).toEqual([
+      expect.stringContaining(`since=${encodeURIComponent(at(150))}`)
+    ])
+    // A revert lands, then 120 more commits on top of it.
+    world.commits = [
+      ...Array.from({ length: 120 }, (_, k) => commit(400 - k)),
+      commit(200, `Revert "x"\n\nThis reverts commit ${MERGE}.`),
+      ...world.commits
+    ]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.reverted'])
+  } finally {
+    r.clean()
+  }
+})
+
+test('a pull request is the run’s only when opened from this repository and holding a commit the run recorded', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    // A fork's branch of the same name, and a later pull request reusing the name, hold none of the run's commits.
+    world.pulls = [pr({ number: 8, isCrossRepository: true }), pr({ number: 9 })]
+    world.prCommits[9] = ['e'.repeat(40)]
+    expect(await r.sync(gh)).toEqual([])
+    expect((await r.read()).some((x) => x.name === E.changeOpened)).toBe(false)
+    world.pulls.push(pr({ number: 7, createdAt: new Date(Date.now() + 500).toISOString() }))
+    expect((await r.sync(gh))[0]).toEqual({ runId: RUN, pr: 7, wrote: ['change.opened'] })
+  } finally {
+    r.clean()
+  }
+})

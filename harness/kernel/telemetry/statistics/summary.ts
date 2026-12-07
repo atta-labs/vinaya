@@ -389,43 +389,59 @@ function summarizeRounds(records: readonly OtelRecord[]): RoundSummary[] {
         figureOf(num(attrs, key), span === undefined ? 'round span not ended' : `no ${what} recorded`)
       const interval = span === undefined ? null : intervalOf(span)
 
-      const verdictEvent = inRound(E.reviewVerdicts, n).at(-1)
+      // Each seat's latest verdict in the round counts; an event whose seats all gave a later verdict is replaced.
+      const verdictEvents = inRound(E.reviewVerdicts, n)
+      const latestFor = new Map<string, number>()
+      verdictEvents.forEach((event, index) => {
+        for (const seat of strings(event.attributes, A.seats) ?? []) latestFor.set(seat, index)
+      })
+      const current = verdictEvents.filter((event, index) => {
+        const seats = strings(event.attributes, A.seats) ?? []
+        return seats.length === 0
+          ? index === verdictEvents.length - 1
+          : seats.some((seat) => latestFor.get(seat) === index)
+      })
       let verdicts: RoundSummary['verdicts'] = unknown('no review verdicts recorded for the round')
       let findings: RoundSummary['findings'] = unknown('no review verdicts recorded for the round')
-      if (verdictEvent !== undefined) {
-        const seats = strings(verdictEvent.attributes, A.seats) ?? []
-        const given = strings(verdictEvent.attributes, A.verdicts) ?? []
+      if (current.length > 0) {
         const map: Record<string, string> = Object.create(null)
-        seats.forEach((seat, i) => {
-          const verdict = given[i]
-          if (verdict !== undefined) map[seat] = verdict
-        })
+        for (const event of current) {
+          const index = verdictEvents.indexOf(event)
+          const given = strings(event.attributes, A.verdicts) ?? []
+          for (const [i, seat] of (strings(event.attributes, A.seats) ?? []).entries()) {
+            const verdict = given[i]
+            if (verdict !== undefined && latestFor.get(seat) === index) map[seat] = verdict
+          }
+        }
         verdicts = known(map)
-        const severities = strings(verdictEvent.attributes, A.findingSeverities)
-        const blocking = list(verdictEvent.attributes, A.findingBlocking)
-        const findingSeats = strings(verdictEvent.attributes, A.findingSeats)
-        if (severities === null) findings = unknown('no finding severities recorded for the round')
+        const recorded = current.filter((event) => strings(event.attributes, A.findingSeverities) !== null)
+        if (recorded.length === 0) findings = unknown('no finding severities recorded for the round')
         else {
           const bySeverity: Record<string, number> = Object.create(null)
           const bySeat: Record<string, { total: number; blocking: number }> = Object.create(null)
+          let total = 0
           let blockingCount = 0
-          severities.forEach((severity, i) => {
-            bySeverity[severity] = (bySeverity[severity] ?? 0) + 1
-            const blocks = blocking?.[i] === true
-            if (blocks) blockingCount += 1
-            const seat = findingSeats?.[i] ? (findingSeats[i] as string) : 'unrecorded'
-            const entry = bySeat[seat] ?? { total: 0, blocking: 0 }
-            bySeat[seat] = entry
-            entry.total += 1
-            if (blocks) entry.blocking += 1
-          })
-          findings = known({
-            total: severities.length,
-            bySeverity,
-            blocking: blockingCount,
-            notBlocking: severities.length - blockingCount,
-            bySeat
-          })
+          for (const event of recorded) {
+            const index = verdictEvents.indexOf(event)
+            const severities = strings(event.attributes, A.findingSeverities) ?? []
+            const blocking = list(event.attributes, A.findingBlocking)
+            const findingSeats = strings(event.attributes, A.findingSeats)
+            severities.forEach((severity, i) => {
+              // A finding of a seat that gave a later verdict in the round is replaced with that verdict.
+              const of = findingSeats?.[i]
+              if (of && latestFor.has(of) && latestFor.get(of) !== index) return
+              total += 1
+              bySeverity[severity] = (bySeverity[severity] ?? 0) + 1
+              const blocks = blocking?.[i] === true
+              if (blocks) blockingCount += 1
+              const seat = findingSeats?.[i] ? (findingSeats[i] as string) : 'unrecorded'
+              const entry = bySeat[seat] ?? { total: 0, blocking: 0 }
+              bySeat[seat] = entry
+              entry.total += 1
+              if (blocks) entry.blocking += 1
+            })
+          }
+          findings = known({ total, bySeverity, blocking: blockingCount, notBlocking: total - blockingCount, bySeat })
         }
       }
 

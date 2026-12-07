@@ -157,6 +157,30 @@ describe('vinaya stats', () => {
     expect(parsed.q1?.coverage.runsRead).toBe(1)
   })
 
+  test('the forge is synced before collecting, its new facts counted in the header; --local skips it', async () => {
+    const h = harness({ served: [] })
+    const synced: StatsPlace[] = []
+    h.deps.syncForge = async (place) => {
+      synced.push(place)
+      return [{ runId: 'run-local', pr: 7, wrote: ['change.opened', 'checks.ci green'] }]
+    }
+    expect(await runStats([], h.deps)).toBe(0)
+    expect(synced).toEqual([h.place])
+    expect(h.out.join('')).toContain('2 pull request facts were brought from the forge.')
+    expect(await runStats(['--local'], h.deps)).toBe(0)
+    expect(synced).toHaveLength(1)
+  })
+
+  test('a forge sync that fails is named and the answers still come from the store', async () => {
+    const h = harness({ served: [] })
+    h.deps.syncForge = async () => {
+      throw new Error('gh is not installed')
+    }
+    expect(await runStats([], h.deps)).toBe(0)
+    expect(h.err.join('')).toContain('vinaya stats: the forge could not be read — gh is not installed')
+    expect(h.out.join('')).toContain('Collected 0 runs')
+  })
+
   test('--local makes no request', async () => {
     const h = harness({ served: ['run-server'] })
     writeCopy(h.place.folder, 'run-local', 'logs', startedDocument('run-local'))

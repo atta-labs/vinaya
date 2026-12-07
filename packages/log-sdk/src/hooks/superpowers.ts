@@ -1,4 +1,8 @@
+import { realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { z } from 'zod'
+import { readRegularFile } from './files.js'
 
 /** The seats a plan task's agents sit in; any other agent keeps the host's own agent type. */
 export const SEATS = {
@@ -45,7 +49,8 @@ export const superpowersState = z
           ended: z.boolean().optional()
         })
         .strict()
-    )
+    ),
+    version: z.string().max(40).optional()
   })
   .strict()
 
@@ -158,13 +163,15 @@ export function readReview(reply: string | undefined, role: Role): ReviewReading
   const text = (reply ?? '').replace(/\r\n?/g, '\n')
   if (text === '') return { verdict: 'unknown', severities: [] }
   if (role === SEATS.rereviewer) {
-    const round = text.match(/Fix round:?\**\s*(All findings addressed|Findings remain open)/i)?.[1]?.toLowerCase()
+    const round = text
+      .match(/Fix round[\s:*\u2013\u2014-]*(All findings addressed|Findings remain open)/i)?.[1]
+      ?.toLowerCase()
     const severities = breakageSeverities(text)
     if (round === undefined) return { verdict: 'unknown', severities }
     const blocking = severities.some((severity) => severity !== 'Minor')
     return { verdict: round.startsWith('all') && !blocking ? 'approve' : 'changes_requested', severities }
   }
-  const quality = text.match(/Task quality:?\**\s*(Approved|Needs fixes)/i)?.[1]?.toLowerCase()
+  const quality = text.match(/Task quality[\s:*\u2013\u2014-]*(Approved|Needs fixes)/i)?.[1]?.toLowerCase()
   const severities = reviewSeverities(text)
   if (quality === undefined) return { verdict: 'unknown', severities }
   const specFailed = /^\s*(?:[-*]\s*)?❌/m.test(text)
@@ -192,4 +199,155 @@ export function bindAgent(state: SuperpowersState, agentId: string): { role: Rol
   const ids = Object.keys(state.seats)
   for (const id of ids.slice(0, Math.max(0, ids.length - 64))) delete state.seats[id]
   return seat
+}
+
+const BRIEF =
+  /(?:^|[\s"'=:(/])((?:[^\s"'`;|&<>()]*\/)?\.superpowers\/sdd\/([A-Za-z0-9._-]+)\/task-(\d{1,6})-brief\.md)\b/
+
+/**
+ * The plan task a tool call works on, from the task brief file it names: Superpowers writes each task's brief to
+ * `.superpowers/sdd/<plan>/task-<N>-brief.md` and every agent of the task reads it — the one place the task shows on
+ * a host that keeps the dispatch text from hooks. The task's name is the plan's own `Task <N>: name` heading: the plan
+ * the folder's ledger names, else `docs/superpowers/plans/<plan>.md`, else the brief itself, each read only inside the
+ * project. A brief the controller wrote by hand may leave the heading out.
+ */
+export function briefTask(input: unknown, repoRoot: string): { task: number; name: string } | undefined {
+  let text: string
+  try {
+    text = typeof input === 'string' ? input : JSON.stringify(input ?? '')
+  } catch {
+    return undefined
+  }
+  const match = BRIEF.exec(text.slice(0, 64 * 1024))
+  const task = taskNumber(match?.[3])
+  const brief = match?.[1]
+  const plan = match?.[2]
+  if (brief === undefined || plan === undefined || task === undefined) return undefined
+  // The plan's own heading names the task; a brief the controller wrote by hand may carry no heading.
+  const ledger = readInside(repoRoot, `.superpowers/sdd/${plan}/progress.md`, 4096)
+  const planned = ledger?.match(/^#[^\n]*plan:[ \t]*(\S+\.md)[ \t]*$/m)?.[1]
+  for (const file of [planned, `docs/superpowers/plans/${plan}.md`, brief]) {
+    if (file === undefined) continue
+    const name = taskName(taskHeading(readInside(repoRoot, file, 256 * 1024), task))
+    if (name !== undefined) return { task, name }
+  }
+  return { task, name: `Task ${task}` }
+}
+
+/** The name in a `Task <N>: name` heading of the given task, outside fenced code. */
+function taskHeading(text: string | undefined, task: number): string | undefined {
+  if (text === undefined) return undefined
+  let fenced = false
+  for (const line of text.split('\n')) {
+    if (line.startsWith('```')) fenced = !fenced
+    if (fenced) continue
+    const found = line.match(/^#+[ \t]+Task[ \t]+(\d+)[ \t]*[:.\u2013\u2014-]?[ \t]*(.+)$/)
+    if (found !== null && Number(found[1]) === task) return found[2]
+  }
+  return undefined
+}
+
+/** The start of a file inside the project, up to `limit` bytes; `undefined` when it is missing or outside. */
+function readInside(repoRoot: string, file: string, limit: number): string | undefined {
+  try {
+    const root = realpathSync(repoRoot)
+    const real = realpathSync(file.startsWith('/') ? file : `${root}/${file}`)
+    if (!real.startsWith(`${root}/`)) return undefined
+    return readRegularFile(real, limit)?.toString('utf8')
+  } catch {
+    return undefined
+  }
+}
+
+/** A task agent seated from its brief: what its hand-back reads as decides its seat. */
+export function seatFromReply(reply: string | undefined): Role {
+  if (readReview(reply, SEATS.reviewer).verdict !== 'unknown') return SEATS.reviewer
+  if (readReview(reply, SEATS.rereviewer).verdict !== 'unknown') return SEATS.rereviewer
+  return SEATS.implementer
+}
+
+const VERSION = /^[0-9A-Za-z.+-]{1,40}$/
+const SKILL_FILE = /(\/[^\s"'`;|&<>()]{1,400}?)\/skills\/[A-Za-z0-9._-]{1,80}\/SKILL\.md/g
+
+/** A small JSON file read whole; `undefined` when it is missing, too large or not JSON. */
+function readJsonFile(path: string): unknown {
+  const limit = 256 * 1024
+  try {
+    const head = readRegularFile(realpathSync(path), limit)
+    if (head === undefined || head.length === limit) return undefined
+    return JSON.parse(head.toString('utf8'))
+  } catch {
+    return undefined
+  }
+}
+
+const versionOf = (value: unknown): string | undefined =>
+  typeof value === 'string' && VERSION.test(value) ? value : undefined
+
+/** The version a Superpowers plugin folder declares in its Codex or Claude Code manifest. */
+function manifestVersion(root: string): string | undefined {
+  for (const dir of ['.codex-plugin', '.claude-plugin']) {
+    const manifest = readJsonFile(join(root, dir, 'plugin.json')) as { name?: unknown; version?: unknown } | undefined
+    if (manifest?.name === 'superpowers' && versionOf(manifest.version) !== undefined)
+      return versionOf(manifest.version)
+  }
+  return undefined
+}
+
+const realOrSelf = (path: string): string => {
+  try {
+    return realpathSync(path)
+  } catch {
+    return path
+  }
+}
+
+/**
+ * The Superpowers version a tool call loads a skill from: a Codex agent reads the skill's `SKILL.md` inside the
+ * plugin folder, whose manifest declares the version; Claude Code's Skill tool names `superpowers:<skill>`, and Claude
+ * Code's list of installed plugins gives the version installed for the project, else for the user.
+ */
+export function superpowersVersion(
+  tool: string | undefined,
+  input: unknown,
+  repoRoot: string,
+  claudeDir = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'),
+  codexHome = process.env.CODEX_HOME ?? join(homedir(), '.codex')
+): string | undefined {
+  const skill = (input as { skill?: unknown } | undefined)?.skill
+  if (tool === 'Skill' && typeof skill === 'string' && skill.startsWith('superpowers:')) {
+    const installed = readJsonFile(join(claudeDir, 'plugins', 'installed_plugins.json')) as
+      | { plugins?: Record<string, unknown> }
+      | undefined
+    const project = realOrSelf(repoRoot)
+    const entries = Object.entries(installed?.plugins ?? {})
+      .filter(([key, value]) => key.startsWith('superpowers@') && Array.isArray(value))
+      .flatMap(
+        ([, value]) => value as { scope?: unknown; projectPath?: unknown; version?: unknown; installPath?: unknown }[]
+      )
+    const chosen =
+      entries.find((entry) => typeof entry.projectPath === 'string' && realOrSelf(entry.projectPath) === project) ??
+      entries.find((entry) => entry.scope === 'user')
+    return (
+      versionOf(chosen?.version) ??
+      (typeof chosen?.installPath === 'string' ? manifestVersion(chosen.installPath) : undefined)
+    )
+  }
+  let text: string
+  try {
+    text = typeof input === 'string' ? input : JSON.stringify(input ?? '')
+  } catch {
+    return undefined
+  }
+  // Only a plugin the host installed, or one inside the project, is read: a tool call can name any path.
+  const places = [repoRoot, claudeDir, codexHome].map(realOrSelf)
+  for (const match of text.slice(0, 64 * 1024).matchAll(SKILL_FILE)) {
+    const root = match[1]
+    if (root === undefined || !root.split('/').some((part) => part.startsWith('superpowers'))) continue
+    const real = realOrSelf(root)
+    if (!places.some((place) => real.startsWith(`${place}/`))) continue
+    const version = manifestVersion(root)
+    if (version !== undefined) return version
+  }
+  return undefined
 }
