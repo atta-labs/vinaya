@@ -2,6 +2,9 @@
  * `vinaya stats` — collects this repository's run summaries into the statistics store and prints the eleven
  * Statistics answers (`harness/kernel/telemetry/statistics.md`).
  *
+ * Before collecting, unless `--local` is given, each run's pull request facts (opened, CI, conflicts, merge, a later
+ * revert) are brought from the forge into its Log by the Log SDK's forge sync.
+ *
  * The local copy is always collected. The Log server is read too when the configuration names one
  * (`logs.otlp.url`, read with `logs.readHeaders`), unless `--local` is given. A server that cannot be reached or
  * refuses the read credential never stops the command: one line names the failure (and, for a refusal, the
@@ -15,7 +18,7 @@
 import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import { repoSegment } from '@attalabs/vinaya-log-sdk'
+import { type RunSync, repoSegment, syncForge } from '@attalabs/vinaya-log-sdk'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import { configProvider } from '@harness/kernel/config/loader/config-provider.js'
 import { resolveLogsHeaderValues } from '@harness/kernel/config/schema/config-schema.js'
@@ -34,6 +37,9 @@ export type StatsPlace = {
   storeDir: string
   /** The Log server's records route and the raw `logs.readHeaders` (`${VAR}` references intact); absent when none is named. */
   server?: { recordsUrl: string; readHeaders: Record<string, string> | undefined }
+  /** The working tree and `owner/repo`, for reading what the forge says of each run's pull request. */
+  repoRoot?: string
+  repository?: string
 }
 
 export type StatsDeps = {
@@ -42,6 +48,8 @@ export type StatsDeps = {
   fetch: (input: string, init?: RequestInit) => Promise<Response>
   stdout: (text: string) => void
   stderr: (text: string) => void
+  /** Brings each run's pull request facts from the forge into its Log before collecting; absent, nothing is synced. */
+  syncForge?: (place: StatsPlace) => Promise<readonly RunSync[]>
 }
 
 type StatsFlags = { json: boolean; local: boolean }
@@ -178,6 +186,15 @@ export async function runStats(args: readonly string[], deps: StatsDeps): Promis
     }
   }
 
+  let forgeFacts = 0
+  if (!flags.local && deps.syncForge !== undefined) {
+    try {
+      for (const run of await deps.syncForge(place)) forgeFacts += run.wrote.length
+    } catch (error) {
+      deps.stderr(`vinaya stats: the forge could not be read — ${errorText(error)}\n`)
+    }
+  }
+
   let summaries: RunSummary[]
   let collected: Awaited<ReturnType<typeof collectSummaries>>
   try {
@@ -204,7 +221,8 @@ export async function runStats(args: readonly string[], deps: StatsDeps): Promis
 
   const header =
     `Collected ${collected.runsRead} runs (${collected.summariesAdded} added, ${collected.unfinished} unfinished, ` +
-    `${collected.noRunStart} with no run start); the store holds ${summaries.length}.`
+    `${collected.noRunStart} with no run start); the store holds ${summaries.length}.` +
+    (forgeFacts > 0 ? ` ${forgeFacts} pull request facts were brought from the forge.` : '')
   const blocks = Object.entries(STATISTICS_QUESTIONS).map(([id, question]) => {
     const title = question.number === null ? question.title : `Question ${question.number}: ${question.title}`
     return renderAnswer(title, answers[id])
@@ -254,6 +272,8 @@ export async function resolveStatsPlace(env: NodeJS.ProcessEnv = process.env): P
   return {
     folder,
     storeDir: statisticsStoreDir(runtimeDir),
+    repoRoot: root,
+    ...(repository === undefined ? {} : { repository }),
     ...(address === undefined ? {} : { server: { recordsUrl: recordsUrlOf(address), readHeaders: logs?.readHeaders } })
   }
 }
@@ -261,6 +281,14 @@ export async function resolveStatsPlace(env: NodeJS.ProcessEnv = process.env): P
 export async function statsCommand(args: string[]): Promise<void> {
   process.exitCode = await runStats(args, {
     place: () => resolveStatsPlace(),
+    syncForge: (place) =>
+      place.repoRoot === undefined
+        ? Promise.resolve([])
+        : syncForge({
+            folder: place.folder,
+            repoRoot: place.repoRoot,
+            ...(place.repository === undefined ? {} : { repository: place.repository })
+          }),
     env: process.env,
     fetch: (input, init) => fetch(input, init),
     stdout: (text) => {

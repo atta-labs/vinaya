@@ -200,6 +200,7 @@ const ROOT_ENTRY_NAMES = [
   'sendLocalCopy',
   'spanIdFor',
   'spanName',
+  'syncForge',
   'traceIdFor',
   'writeWholeSpan'
 ]

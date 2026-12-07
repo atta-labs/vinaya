@@ -1,6 +1,5 @@
-import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { delimiter, dirname, join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 export const CLAUDE_CODE_EVENTS = [
   'SessionStart',
@@ -27,10 +26,8 @@ export const CODEX_EVENTS = [
 export const CLAUDE_CODE_COMMAND = 'vinaya-log hook claude-code'
 export const CODEX_COMMAND = 'vinaya-log hook codex'
 
-const MARKETPLACE_NAME = 'vinaya-log'
-const PLUGIN_NAME = 'vinaya-log-hooks'
-/** The plugin's own folder, relative to the project. Codex loads hooks only from an installed plugin. */
-export const CODEX_MARKETPLACE_DIR = join('.vinaya-log', 'codex')
+/** The project's Codex hooks file. Codex reads it once the person trusts the project and its hooks. */
+export const CODEX_HOOKS_FILE = join('.codex', 'hooks.json')
 
 export type InstallResult =
   | { ok: true; written: string[]; unchanged: string[]; notes: string[] }
@@ -60,9 +57,12 @@ function writeIfChanged(file: string, content: string): boolean {
   return true
 }
 
-/** Adds the hook command to the project's Claude Code settings, keeping everything already there. */
-export function installClaudeCode(projectDir: string): InstallResult {
-  const file = join(projectDir, '.claude', 'settings.json')
+/** Adds `command` for every event under the file's "hooks" object, keeping everything already there. */
+function mergeHooks(
+  file: string,
+  events: readonly string[],
+  command: string
+): { ok: true; changed: boolean } | { ok: false; message: string } {
   const read = readJsonObject(file)
   if (!read.ok) return read
   const settings: Json = read.value ?? {}
@@ -71,7 +71,7 @@ export function installClaudeCode(projectDir: string): InstallResult {
   }
   const hooks: Json = (settings.hooks as Json | undefined) ?? {}
   let added = false
-  for (const event of CLAUDE_CODE_EVENTS) {
+  for (const event of events) {
     const groups = hooks[event]
     if (groups !== undefined && !Array.isArray(groups)) {
       return { ok: false, message: `cannot merge into ${file}: its "hooks.${event}" is not a list` }
@@ -80,121 +80,49 @@ export function installClaudeCode(projectDir: string): InstallResult {
       (group: unknown) =>
         isObject(group) &&
         Array.isArray(group.hooks) &&
-        group.hooks.some(
-          (hook: unknown) => isObject(hook) && hook.type === 'command' && hook.command === CLAUDE_CODE_COMMAND
-        )
+        group.hooks.some((hook: unknown) => isObject(hook) && hook.type === 'command' && hook.command === command)
     )
     if (!present) {
       added = true
-      hooks[event] = [...(groups ?? []), { hooks: [{ type: 'command', command: CLAUDE_CODE_COMMAND }] }]
+      hooks[event] = [...(groups ?? []), { hooks: [{ type: 'command', command }] }]
     }
   }
   // A file that already carries every hook is left exactly as the person formatted it.
   const changed =
     (added || read.value === undefined) && writeIfChanged(file, `${JSON.stringify({ ...settings, hooks }, null, 2)}\n`)
+  return { ok: true, changed }
+}
+
+/** Adds the hook command to the project's Claude Code settings, keeping everything already there. */
+export function installClaudeCode(projectDir: string): InstallResult {
+  const file = join(projectDir, '.claude', 'settings.json')
+  const merged = mergeHooks(file, CLAUDE_CODE_EVENTS, CLAUDE_CODE_COMMAND)
+  if (!merged.ok) return merged
   return {
     ok: true,
-    written: changed ? [file] : [],
-    unchanged: changed ? [] : [file],
+    written: merged.changed ? [file] : [],
+    unchanged: merged.changed ? [] : [file],
     notes: [`Claude Code hooks for ${CLAUDE_CODE_EVENTS.join(', ')} run \`${CLAUDE_CODE_COMMAND}\`.`]
   }
 }
 
-function onPath(binary: string, path: string | undefined): string | undefined {
-  for (const dir of (path ?? '').split(delimiter)) {
-    if (dir === '') continue
-    const candidate = join(dir, binary)
-    if (existsSync(candidate)) return candidate
-  }
-  return undefined
-}
-
-/** Writes the local Codex plugin and its marketplace, then registers it or says how. */
-export function installCodex(
-  projectDir: string,
-  env: { PATH?: string | undefined } = { PATH: process.env.PATH }
-): InstallResult {
-  const root = join(projectDir, CODEX_MARKETPLACE_DIR)
-  const pluginDir = join(root, 'plugins', PLUGIN_NAME)
-  const manifests = [
-    [
-      join(root, '.agents', 'plugins', 'marketplace.json'),
-      {
-        name: MARKETPLACE_NAME,
-        interface: { displayName: 'Vinaya Log' },
-        plugins: [
-          {
-            name: PLUGIN_NAME,
-            source: { source: 'local', path: `./plugins/${PLUGIN_NAME}` },
-            policy: { installation: 'AVAILABLE', authentication: 'ON_USE' },
-            category: 'Developer Tools'
-          }
-        ]
-      }
-    ],
-    [
-      join(pluginDir, '.codex-plugin', 'plugin.json'),
-      {
-        name: PLUGIN_NAME,
-        version: '0.0.1',
-        description: 'Records Codex sessions to the Vinaya Log.',
-        interface: {
-          displayName: 'Vinaya Log hooks',
-          shortDescription: 'Records sessions to the Log',
-          category: 'Developer Tools'
-        }
-      }
-    ],
-    [
-      join(pluginDir, 'hooks.json'),
-      {
-        hooks: Object.fromEntries(
-          CODEX_EVENTS.map((event) => [event, [{ hooks: [{ type: 'command', command: CODEX_COMMAND }] }]])
-        )
-      }
+/**
+ * Adds the hook command to the project's Codex hooks file, keeping everything already there.
+ * Codex runs project hooks only in a trusted project and only once their hooks are trusted;
+ * both are the person's choice, so the notes say how instead of doing it.
+ */
+export function installCodex(projectDir: string): InstallResult {
+  const file = join(projectDir, CODEX_HOOKS_FILE)
+  const merged = mergeHooks(file, CODEX_EVENTS, CODEX_COMMAND)
+  if (!merged.ok) return merged
+  return {
+    ok: true,
+    written: merged.changed ? [file] : [],
+    unchanged: merged.changed ? [] : [file],
+    notes: [
+      `Codex hooks for ${CODEX_EVENTS.join(', ')} run \`${CODEX_COMMAND}\`.`,
+      'Codex runs them only in a trusted project, once you trust the hooks: start `codex` in this project,',
+      'accept the trust prompt, then review and trust the hooks with /hooks.'
     ]
-  ] as const
-  const written: string[] = []
-  const unchanged: string[] = []
-  for (const [file] of manifests) {
-    const read = readJsonObject(file)
-    if (!read.ok) return read
   }
-  for (const [file, content] of manifests) {
-    ;(writeIfChanged(file, `${JSON.stringify(content, null, 2)}\n`) ? written : unchanged).push(file)
-  }
-  const notes = [`Codex hooks for ${CODEX_EVENTS.join(', ')} run \`${CODEX_COMMAND}\`.`]
-  const commands = [
-    ['plugin', 'marketplace', 'add', root, '--json'],
-    ['plugin', 'add', `${PLUGIN_NAME}@${MARKETPLACE_NAME}`, '--json']
-  ]
-  const shown = commands.map((args) => ['codex', ...args.filter((a) => a !== '--json')].join(' '))
-  const codex = onPath('codex', env.PATH)
-  if (codex === undefined) {
-    notes.push('codex is not on the path. Register the plugin by running:', ...shown.map((c) => `  ${c}`))
-    return { ok: true, written, unchanged, notes }
-  }
-  try {
-    for (const args of commands) {
-      execFileSync(codex, args, {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: 20_000,
-        env: { ...process.env, PATH: env.PATH }
-      })
-    }
-  } catch (error) {
-    const stderr = (error as { stderr?: Buffer | string }).stderr?.toString().trim()
-    const files = written.length === 0 ? '' : ` Wrote: ${written.join(', ')}.`
-    return {
-      ok: false,
-      message: `codex could not register the plugin${stderr ? `: ${stderr}` : ''}.${files} Run:\n${shown.map((c) => `  ${c}`).join('\n')}`
-    }
-  }
-  // The files are written only when they differ; registration is codex's own and is repeated on every run.
-  notes.push(
-    "Registered the plugin with codex (a repeat registration is codex's to accept):",
-    ...shown.map((c) => `  ${c}`)
-  )
-  return { ok: true, written, unchanged, notes }
 }

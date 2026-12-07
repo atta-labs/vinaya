@@ -47,3 +47,27 @@ test('usage recorded writes the cost-unknown reason beside the tokens', async ()
     repo.clean()
   }
 })
+
+test('a time field given as a date string is recorded at that time', async () => {
+  const repo = fixture()
+  try {
+    const fields = '{"when":"2026-12-06T06:31:26Z","reason":"reverted by a later change"}'
+    expect(repo.call(['change', 'reverted', '--run', 'test-run', '--json', fields]).exitCode).toBe(0)
+    const { records } = await repo.read()
+    const reverted = records.find((record) => record.name === 'vinaya.change.reverted')
+    expect(reverted?.time).toBe(String(Date.parse('2026-12-06T06:31:26Z') * 1_000_000))
+  } finally {
+    repo.clean()
+  }
+})
+
+test('a time field that is not a date is refused', () => {
+  const repo = fixture()
+  try {
+    expect(repo.call(['change', 'reverted', '--run', 'test-run', '--json', '{"when":"yesterday-ish"}']).exitCode).toBe(
+      1
+    )
+  } finally {
+    repo.clean()
+  }
+})

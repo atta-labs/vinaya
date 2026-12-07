@@ -1,10 +1,13 @@
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '../contract/catalogue.js'
+import type { SpanParent } from '../contract/ids.js'
 import { emitEvent, runSpanRef, type WriterCore } from './attributes.js'
 
 export type ReviewVerdicts = {
   seats: readonly { seat: string; verdict: string }[]
   blockingCount: number
   findings: readonly { id: string; severity: string; place: string; blocking: boolean; seat?: string }[]
+  /** The round the verdicts belong to, when the writing process did not start it; else the round open here. */
+  parent?: SpanParent
 }
 
 export type FindingsCompared = {
@@ -28,7 +31,7 @@ export function reviewVerdicts(core: WriterCore, detail: ReviewVerdicts): void {
       [A.findingPlaces]: detail.findings.map(({ place }) => place),
       [A.findingBlocking]: detail.findings.map(({ blocking }) => blocking)
     },
-    core.current.round ?? runSpanRef(core)
+    detail.parent ?? core.current.round ?? runSpanRef(core)
   )
 }
 

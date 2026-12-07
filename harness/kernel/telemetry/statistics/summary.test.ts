@@ -333,6 +333,82 @@ describe('summarizeRun: rounds', () => {
     })
   })
 
+  test('seats that report in separate events each keep their own latest verdict and findings', () => {
+    const r1 = round(1, 110, 170)
+    const verdict = (time: number, seat: string, given: string, severities: string[]) =>
+      event(
+        E.reviewVerdicts,
+        time,
+        {
+          [A.seats]: [seat],
+          [A.verdicts]: [given],
+          [A.findingSeverities]: severities,
+          [A.findingSeats]: severities.map(() => seat),
+          [A.findingBlocking]: severities.map((severity) => severity === 'Important')
+        },
+        'event',
+        r1.spanId
+      )
+    const reviewer = verdict(120, 'code-reviewer', 'changes_requested', ['Important', 'Minor'])
+    const verifier = verdict(150, 'verifier', 'changes_requested', [])
+    // The verifier reports again: its later verdict replaces its earlier one, the reviewer's stays.
+    const verifierAgain = verdict(160, 'verifier', 'approve', [])
+    const one = summarizeRun([...baseRun(), r1, reviewer, verifier, verifierAgain])?.roundSummaries[0]
+    expect(one?.verdicts).toEqual({ known: true, value: { 'code-reviewer': 'changes_requested', verifier: 'approve' } })
+    expect(one?.findings).toEqual({
+      known: true,
+      value: {
+        total: 2,
+        bySeverity: { Important: 1, Minor: 1 },
+        blocking: 1,
+        notBlocking: 1,
+        bySeat: { 'code-reviewer': { total: 2, blocking: 1 } }
+      }
+    })
+  })
+
+  test('a seat that reports again drops its earlier findings, though another seat in that event stays', () => {
+    const r1 = round(1, 110, 170)
+    const both = event(
+      E.reviewVerdicts,
+      120,
+      {
+        [A.seats]: ['code-reviewer', 'security'],
+        [A.verdicts]: ['changes_requested', 'approve'],
+        [A.findingSeverities]: ['Important', 'Important', 'Minor'],
+        [A.findingSeats]: ['code-reviewer', 'code-reviewer', 'security'],
+        [A.findingBlocking]: [true, true, false]
+      },
+      'event',
+      r1.spanId
+    )
+    const again = event(
+      E.reviewVerdicts,
+      150,
+      {
+        [A.seats]: ['code-reviewer'],
+        [A.verdicts]: ['approve'],
+        [A.findingSeverities]: [],
+        [A.findingSeats]: [],
+        [A.findingBlocking]: []
+      },
+      'event',
+      r1.spanId
+    )
+    const one = summarizeRun([...baseRun(), r1, both, again])?.roundSummaries[0]
+    expect(one?.verdicts).toEqual({ known: true, value: { 'code-reviewer': 'approve', security: 'approve' } })
+    expect(one?.findings).toEqual({
+      known: true,
+      value: {
+        total: 1,
+        bySeverity: { Minor: 1 },
+        blocking: 0,
+        notBlocking: 1,
+        bySeat: { security: { total: 1, blocking: 0 } }
+      }
+    })
+  })
+
   test('a round with nothing recorded reads unknown figure by figure', () => {
     const only = event(E.roundStarted, 110, { [A.roundNumber]: 2 }, 'started')
     const two = summarizeRun([...baseRun(), only])?.roundSummaries[0]

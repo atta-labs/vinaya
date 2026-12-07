@@ -6,9 +6,13 @@
  * nothing here reads config or the environment — so a fake `fetch` proves
  * every behaviour with no network. A run is never summarized from one page of
  * the route: a run found there is read whole through the route's `run` filter.
+ * A run already stored finished is read again only when its records changed:
+ * merges, reverts, incidents and stop rules are written after its run span
+ * ends. A run id whose records are only `vinaya` command records is not a run.
  */
 
-import { readdir } from 'node:fs/promises'
+import { readdir, stat } from 'node:fs/promises'
+import { join } from 'node:path'
 import {
   ATTRIBUTE_NAMES as A,
   createFolderSource,
@@ -19,7 +23,7 @@ import {
   SPAN_NAMES as S,
   traceIdFor
 } from '@attalabs/vinaya-log-sdk'
-import { createStatisticsStore, type StatisticsStore } from './store'
+import { createStatisticsStore, type FolderPrint, type FolderPrintEntry, type StatisticsStore } from './store'
 import { type RunSummary, summarizeRun } from './summary'
 
 /** The route's own page bound (`apps/log-server/specs/server.md` § 5). */
@@ -63,7 +67,7 @@ export type ServerOutcome =
   | { readonly state: 'failed'; readonly kind: ServerFailureKind; readonly message: string }
 
 export type CollectReport = {
-  /** Runs read in this collect, from the folder and from the server. A run already stored finished is not read again. */
+  /** Runs read in this collect, from the folder and from the server. A run already stored finished is read again only when its records changed. */
   readonly runsRead: number
   /** Summaries stored for a trace the store had none of. */
   readonly summariesAdded: number
@@ -85,31 +89,63 @@ class ServerFailure extends Error {
 
 const RUN_FILE = /^([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)~[A-Za-z0-9._-]+~\d{12}\.(?:logs|traces)\.jsonl$/
 
-/** The run ids of a local-copy folder, from its file names. */
-export async function listRunIds(folder: string): Promise<string[]> {
+/** Each run id of a local-copy folder with its file names, from the folder's file names. */
+async function listRunFiles(folder: string): Promise<Map<string, string[]>> {
   let names: string[]
   try {
     names = await readdir(folder)
   } catch {
-    return []
+    return new Map()
   }
-  const ids = new Set<string>()
-  for (const name of names) {
+  const runs = new Map<string, string[]>()
+  for (const name of names.sort()) {
     const match = RUN_FILE.exec(name)
     const id = match?.[1]
-    if (id !== undefined && !id.includes('..')) ids.add(id)
+    if (id !== undefined && !id.includes('..')) runs.set(id, [...(runs.get(id) ?? []), name])
   }
-  return [...ids].sort()
+  return new Map([...runs].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
 }
+
+/** The run ids of a local-copy folder, from its file names. */
+export async function listRunIds(folder: string): Promise<string[]> {
+  return [...(await listRunFiles(folder)).keys()]
+}
+
+/** A run's files as they stand: names, sizes and modification times. A file gone meanwhile is left out. */
+async function folderPrintOf(folder: string, names: readonly string[]): Promise<FolderPrint> {
+  const entries: FolderPrintEntry[] = []
+  for (const name of names) {
+    try {
+      const info = await stat(join(folder, name))
+      entries.push({ name, size: info.size, mtimeMs: info.mtimeMs })
+    } catch {}
+  }
+  return entries
+}
+
+const samePrint = (a: FolderPrint, b: FolderPrint): boolean =>
+  a.length === b.length &&
+  a.every((entry, i) => entry.name === b[i]?.name && entry.size === b[i]?.size && entry.mtimeMs === b[i]?.mtimeMs)
+
+/** Whether a file of the earlier print is gone: the folder's cleaning removed it. */
+const lostFiles = (before: FolderPrint, now: FolderPrint): boolean => {
+  const names = new Set(now.map((entry) => entry.name))
+  return before.some((entry) => !names.has(entry.name))
+}
+
+/** A `vinaya` command's own record: written under a run id of its own, it is never part of a run. */
+const isCommandRecord = (record: OtelRecord): boolean => record.name === E.commandCompleted
+
+const onlyCommands = (records: readonly OtelRecord[]): boolean => records.length > 0 && records.every(isCommandRecord)
 
 async function decode(documents: readonly unknown[]): Promise<OtelRecord[]> {
   const source = createOtlpSource({ name: 'log server', supply: async () => ({ documents }), foreign: false })
   return (await createReader(source).readAll()).records
 }
 
-async function readFolderRun(folder: string, runId: string): Promise<RunSummary | null> {
+async function readFolderRun(folder: string, runId: string): Promise<OtelRecord[]> {
   const source = createFolderSource({ folder, runId })
-  return summarizeRun((await createReader(source).readAll()).records)
+  return (await createReader(source).readAll()).records
 }
 
 type Page = { documents: unknown[]; nextAfter: number; lastSeq: number | null }
@@ -207,21 +243,44 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
   let summariesAdded = 0
   let noRunStart = 0
 
-  async function keep(summary: RunSummary): Promise<void> {
-    const result = await store.put(summary)
+  async function keep(summary: RunSummary, stored: RunSummary | null): Promise<void> {
+    // A finished summary is replaced only by a finished one: a re-read that lost the run span keeps what was stored.
+    const replaceFinished = stored?.finished === true && summary.finished
+    const result = await store.put(summary, { replaceFinished })
     if (result === 'added') summariesAdded += 1
     touched.add(summary.traceId)
   }
 
-  const storedFinished = async (runId: string): Promise<boolean> =>
-    (await store.get(traceIdFor(runId)))?.finished === true
-
-  for (const runId of await listRunIds(options.folder)) {
-    if (await storedFinished(runId)) continue
+  for (const [runId, names] of await listRunFiles(options.folder)) {
+    const traceId = traceIdFor(runId)
+    const print = await folderPrintOf(options.folder, names)
+    const stored = await store.get(traceId)
+    const before = await store.folderPrint(traceId)
+    // A run stored finished before prints were kept: what is left of its files may be fewer than the summary was
+    // read from, so the summary stays and the print is kept from now on.
+    if (before === null && stored?.finished === true) {
+      await store.saveFolderPrint(traceId, print)
+      continue
+    }
+    // A print is saved only for a run stored finished, or a run id that held only command records.
+    if (before !== null && (stored === null || stored.finished)) {
+      if (samePrint(before, print)) continue
+      // Files the folder's cleaning removed: the summary read from them whole stays, though new files arrived.
+      if (stored !== null && lostFiles(before, print)) continue
+    }
+    const records = await readFolderRun(options.folder, runId)
+    if (stored === null && onlyCommands(records)) {
+      await store.saveFolderPrint(traceId, print)
+      continue
+    }
     runsRead += 1
-    const summary = await readFolderRun(options.folder, runId)
-    if (summary === null) noRunStart += 1
-    else await keep(summary)
+    const summary = summarizeRun(records)
+    if (summary === null) {
+      if (stored?.finished !== true) noRunStart += 1
+    } else {
+      await keep(summary, stored)
+    }
+    if ((await store.get(traceId))?.finished === true) await store.saveFolderPrint(traceId, print)
   }
 
   let server: ServerOutcome = { state: 'not-asked' }
@@ -230,7 +289,7 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
       const read = await collectFromServer(options.server, store)
       runsRead += read.runsRead
       noRunStart += read.noRunStart
-      for (const summary of read.summaries) await keep(summary)
+      for (const { summary, stored } of read.reads) await keep(summary, stored)
       // Only now, with every summary of the stretch stored, does the position move.
       const pending: string[] = []
       for (const { runId, summary } of read.reads) {
@@ -253,8 +312,8 @@ type ServerRead = {
   runsRead: number
   noRunStart: number
   after: number
-  summaries: RunSummary[]
-  reads: { runId: string; summary: RunSummary }[]
+  /** Each run read, with the summary stored for it before this collect began. */
+  reads: { runId: string; summary: RunSummary; stored: RunSummary | null }[]
 }
 
 /** Reads the server without storing anything: a failure anywhere leaves the store and its position as they were. */
@@ -266,14 +325,21 @@ async function collectFromServer(server: CollectServer, store: StatisticsStore):
 
   const started = new Set<string>()
   const seenTraces = new Set<string>()
+  // Traces with a record other than their run start or run span, with the run id one of those records carried.
+  const changed = new Map<string, string | null>()
   const note = async ({ documents }: Page): Promise<void> => {
     for (const record of await decode(documents)) {
+      if (isCommandRecord(record)) continue
       seenTraces.add(record.traceId)
       const isStart =
         (record.kind === 'started' && record.name === E.runStarted) ||
         (record.kind === 'span' && record.name === S.run && record.parentSpanId === null)
-      const runId = isStart ? stringAttribute(record, A.runId) : null
-      if (runId !== null) started.add(runId)
+      if (isStart) {
+        const runId = stringAttribute(record, A.runId)
+        if (runId !== null) started.add(runId)
+      } else {
+        changed.set(record.traceId, stringAttribute(record, A.runId) ?? changed.get(record.traceId) ?? null)
+      }
     }
   }
 
@@ -289,7 +355,16 @@ async function collectFromServer(server: CollectServer, store: StatisticsStore):
     end = await route.pages(first.nextAfter, undefined, note)
   }
 
-  const wanted = new Set<string>([...pending, ...started])
+  // A run stored finished whose records arrived on these pages is read again: they were written after its span ended.
+  const refresh = new Set<string>()
+  for (const [traceId, carried] of changed) {
+    const stored = await store.get(traceId)
+    if (stored?.finished !== true) continue
+    const runId = stored.runId.known ? stored.runId.value : carried
+    if (runId !== null && traceIdFor(runId) === traceId) refresh.add(runId)
+  }
+
+  const wanted = new Set<string>([...pending, ...started, ...refresh])
   const known = new Set<string>()
   for (const runId of wanted) known.add(traceIdFor(runId))
   let noRunStart = 0
@@ -297,11 +372,11 @@ async function collectFromServer(server: CollectServer, store: StatisticsStore):
     if (!known.has(traceId) && (await store.get(traceId)) === null) noRunStart += 1
   }
 
-  const summaries: RunSummary[] = []
-  const reads: { runId: string; summary: RunSummary }[] = []
+  const reads: ServerRead['reads'] = []
   let runsRead = 0
   for (const runId of wanted) {
-    if (await store.get(traceIdFor(runId)).then((stored) => stored?.finished === true)) continue
+    const stored = await store.get(traceIdFor(runId))
+    if (stored?.finished === true && !refresh.has(runId)) continue
     runsRead += 1
     const documents: unknown[] = []
     await route.pages(0, runId, async (next) => {
@@ -309,11 +384,10 @@ async function collectFromServer(server: CollectServer, store: StatisticsStore):
     })
     const summary = summarizeRun(await decode(documents))
     if (summary === null) {
-      noRunStart += 1
+      if (stored?.finished !== true) noRunStart += 1
       continue
     }
-    summaries.push(summary)
-    reads.push({ runId, summary })
+    reads.push({ runId, summary, stored })
   }
-  return { runsRead, noRunStart, after: end, summaries, reads }
+  return { runsRead, noRunStart, after: end, reads }
 }
