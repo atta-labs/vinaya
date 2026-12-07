@@ -1,5 +1,5 @@
 {
-  "about": "The frozen halt, inspect, resume and cancel proof every structural move reruns. Each entry names one test by its file, relative to the repository root, and its full name: its describe blocks and its own name joined by ' > '. An agent-parameterized test has one entry per agent; `agent` is null for a test of the packed runtime, which drives no agent. A move that relocates or renames a listed test updates its entry here and nowhere else.",
+  "about": "The frozen halt, inspect, resume and cancel proof every structural move reruns. Each entry names one test by its file, relative to the repository root, and its full name: its describe blocks and its own name joined by ' > '. An agent-parameterized test has one entry per agent; `agent` is null for a test of the engine package's public run control, which drives no agent. A move that relocates or renames a listed test updates its entry here and nowhere else.",
   "tests": [
     {
       "file": "harness/processes/vinaya-strict/tests/resume.test.ts",

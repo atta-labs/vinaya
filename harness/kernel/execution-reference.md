@@ -75,8 +75,9 @@ live smoke run against it did and did not establish.
 The Engine runtime itself comes from this repository: the flow compiler and
 the executor are the private workspace package `@attalabs/vinaya-engine`, in
 `packages/vinaya-engine`, and the runtime that drives a run on it lives in
-`harness/kernel/loops/runtimes/engine`. Nothing is installed from outside the
-repository for it.
+`harness/kernel/loops/runtimes/engine`. The package's own source is in this
+repository; its third-party dependencies (LangGraph, Handlebars, js-yaml and
+Zod) are installed from the npm registry like any other workspace dependency.
 
 For the Engine-backed developer-review workflow, the same split is judged
 capability by capability in
