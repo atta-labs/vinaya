@@ -1,14 +1,16 @@
 'use client'
 
-import { GitPullRequest } from 'lucide-react'
-import { motion, useIsPresent, useReducedMotion } from 'motion/react'
-import { type ReactNode, useEffect, useState } from 'react'
+import { Code, GitPullRequest, Lightbulb, ListChecks, NotebookPen, ShieldCheck } from 'lucide-react'
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react'
+import { Fragment, type ReactNode, useEffect, useState } from 'react'
+import { BrandIcon, type Brand } from '@/process/components/BrandIcon'
 import { improveFindings, improveProposals, improveStats, timeSplit } from '@/process/fixtures/lifecycle'
 import { cn, Text } from '@vinaya/ui'
-import { ELEMENT_ICONS } from './icons'
+import { ELEMENT_ICONS, NamedIcon } from './icons'
+import { BRAIN_PARTS } from './site-pages'
 
 // The Product menu's right-hand scenes: each feature's own content, played once per menu opening and then held on
-// its last frame. The Self-improvement infinity and the Log SDK's log are the ones that keep going while the menu is open. Under reduced
+// its last frame. The Brain overview's three steps are the one that keeps going while the menu is open. Under reduced
 // motion every scene draws its last frame. Each fills the panel's 446 × 176 visual area.
 
 const START_MS = 180
@@ -554,6 +556,290 @@ export function ProposalScene() {
           <Small>Once approved: a pull request, through the gates</Small>
         </Field>
       </motion.span>
+    </span>
+  )
+}
+
+/* ── The Brain's overview: the Brain page's "How it learns", plain. One step at a time, as the page's scroll goes:
+   any workflow (plan, code, review) runs, the Log writes it down, the Brain reads it into its four parts. The caption
+   line is the step indicator, and a spark runs along it from one step to the next as the work moves on. ── */
+
+type StepIndex = 0 | 1 | 2
+
+/** The three steps, each with what it says: the Brain page's own three screens. */
+const BRAIN_STEPS = [
+  { name: 'Any workflow', line: 'Plan, code, review: the Vinaya harness, or your own tools.' },
+  { name: 'Log', line: 'Every plan, review, check and stop, written as it happens.' },
+  { name: 'Brain', line: 'Reads the Log into four parts.' }
+] as const
+
+/** When each step takes the stage, in ms from the start of a loop. */
+const STEP_AT = [0, 3600, 7200] as const
+const BRAIN_LOOP = 11000
+
+/** A workflow's step as the scene draws it: an agent's drawn icon, a lucide icon, or a tool's brand. */
+type FlowStep = { agent: string } | { Icon: typeof Lightbulb } | { brand: Brand; tone: string }
+
+/** The workflows that write the Log, as on the Brain page: the Vinaya loop, Superpowers, and a loop of your own. */
+const FLOWS: readonly { name: string; note: string; steps: readonly FlowStep[] }[] = [
+  {
+    name: 'Vinaya loop',
+    note: 'the harness',
+    steps: [{ agent: 'planner' }, { agent: 'developer' }, { agent: 'reviewer' }, { agent: 'security-reviewer' }]
+  },
+  {
+    name: 'Superpowers',
+    note: 'obra/superpowers',
+    steps: [{ Icon: Lightbulb }, { Icon: NotebookPen }, { Icon: Code }, { Icon: ListChecks }, { Icon: ShieldCheck }]
+  },
+  {
+    name: 'Your own loop',
+    note: 'your tools',
+    steps: [
+      { brand: 'github', tone: 'text-foreground' },
+      { brand: 'copilot', tone: 'text-foreground' },
+      { brand: 'coderabbit', tone: 'text-ring' },
+      { brand: 'greptile', tone: 'text-success' }
+    ]
+  }
+]
+const FLOW_AT = 300
+const FLOW_STEP = 1000
+
+/** The Log's lines, as a run writes them: when, which task, what happened, and how it went. */
+const LOG_LINES = [
+  { time: '11:04:31', task: 'vinaya 893', text: 'Code review: changes requested', tone: 'text-destructive' },
+  { time: '11:05:08', task: 'rewind 903', text: 'Security: pass', tone: 'text-success' },
+  { time: '11:05:40', task: 'vinaya 907', text: 'Both approved, ready to merge', tone: 'text-success' },
+  { time: '11:06:12', task: 'vinaya 897', text: 'Merged', tone: 'text-success' },
+  { time: '11:06:30', task: 'vinaya 911', text: 'Plan reviewer: approved', tone: 'text-foreground' },
+  { time: '11:06:41', task: 'vinaya 903', text: 'Security wants a ruling', tone: 'text-ring' },
+  { time: '11:07:02', task: 'vinaya 901', text: 'No sign of life for 10 min', tone: 'text-destructive' }
+] as const
+const LINE_AT = STEP_AT[1] + 350
+const LINE_STEP = 420
+/** How many lines the terminal shows at once: the newest on top, the oldest pushed off the bottom. */
+const LINES_SHOWN = 6
+
+const PART_AT = STEP_AT[2] + 350
+const PART_STEP = 300
+
+/** Time inside the current loop, and which loop it is, while the menu is open; reduced motion holds the last frame. */
+function useBrainLoop() {
+  const isPresent = useIsPresent()
+  const reduced = useReducedMotion()
+  const [clock, setClock] = useState({ e: 0, cycle: 0 })
+  useEffect(() => {
+    if (!isPresent || reduced) {
+      setClock({ e: 0, cycle: 0 })
+      return
+    }
+    const t0 = performance.now()
+    let raf = 0
+    const tick = (now: number) => {
+      const run = Math.max(0, now - t0 - START_MS)
+      setClock({ e: run % BRAIN_LOOP, cycle: Math.floor(run / BRAIN_LOOP) })
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [isPresent, reduced])
+  return reduced ? { e: Number.POSITIVE_INFINITY, cycle: 0 } : clock
+}
+
+const clamp01 = (p: number) => Math.min(1, Math.max(0, p))
+
+/** The stepper: one bar per step, filling while that step is on stage (full once done), its number and name under it (the later two centred). */
+function StepIndicator({ step, e }: { step: StepIndex; e: number }) {
+  return (
+    <span className='mb-3 grid grid-cols-3 gap-3'>
+      {BRAIN_STEPS.map(({ name }, i) => {
+        const end = i < 2 ? STEP_AT[(i + 1) as StepIndex] : BRAIN_LOOP
+        const fill = clamp01((e - STEP_AT[i as StepIndex]) / (end - STEP_AT[i as StepIndex]))
+        return (
+          <span key={name} className='flex min-w-0 flex-col gap-2'>
+            <span className='relative h-0.5 overflow-hidden rounded-full bg-border'>
+              <span className='absolute inset-0 origin-left bg-ring' style={{ transform: `scaleX(${fill})` }} />
+            </span>
+            <Text
+              as='span'
+              variant='eyebrow'
+              size='2xs'
+              leading='none'
+              tone={i === step ? 'foreground' : 'muted'}
+              className={cn(
+                'flex items-center gap-1.5 whitespace-nowrap transition-[color,opacity] duration-300 motion-reduce:transition-none',
+                i > 0 && 'justify-center',
+                i > step && 'opacity-60'
+              )}
+            >
+              <span className={cn('tabular-nums', i <= step && 'text-ring')}>{`0${i + 1}`}</span>
+              {name}
+            </Text>
+          </span>
+        )
+      })}
+    </span>
+  )
+}
+
+/** One step of a workflow, at the row's icon size. */
+function FlowIcon({ step, lit }: { step: FlowStep; lit: boolean }) {
+  if ('agent' in step) return <NamedIcon name={step.agent} size='fill' still={!lit} />
+  if ('brand' in step) return <BrandIcon brand={step.brand} className={cn('size-full', step.tone)} />
+  const { Icon } = step
+  return <Icon aria-hidden className='size-full' strokeWidth={1.6} />
+}
+
+/** Step 1: three workflows, each running its steps in turn, any of them writing the same Log. */
+function WorkflowStep({ e }: { e: number }) {
+  return (
+    <span className='flex h-full flex-col'>
+      {FLOWS.map((flow, row) => {
+        const at = FLOW_AT + row * FLOW_STEP
+        const per = (FLOW_STEP * 0.8) / flow.steps.length
+        return (
+          <span
+            key={flow.name}
+            className='grid flex-1 grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-x-4 border-t border-border/50'
+          >
+            <span className='flex min-w-0 flex-col gap-1'>
+              <Body>{flow.name}</Body>
+              <Small mono>{flow.note}</Small>
+            </span>
+            <span className='flex items-center justify-end gap-2'>
+              {flow.steps.map((step, i) => {
+                const lit = e >= at + i * per
+                return (
+                  <Fragment key={i}>
+                    {i > 0 ? (
+                      <span
+                        className={cn(
+                          'h-px w-2.5 transition-colors duration-300 motion-reduce:transition-none',
+                          lit ? 'bg-ring' : 'bg-border'
+                        )}
+                      />
+                    ) : null}
+                    <span
+                      className={cn(
+                        'size-6 shrink-0 transition-opacity duration-300 motion-reduce:transition-none',
+                        lit ? 'opacity-100' : 'opacity-25'
+                      )}
+                    >
+                      <FlowIcon step={step} lit={lit} />
+                    </span>
+                  </Fragment>
+                )
+              })}
+            </span>
+          </span>
+        )
+      })}
+    </span>
+  )
+}
+
+/** Step 2: the Log as it is, a terminal writing a line for every event, the newest at the bottom. */
+function LogStep({ e }: { e: number }) {
+  const written = LOG_LINES.filter((_, i) => e >= LINE_AT + i * LINE_STEP).length
+  const shown = LOG_LINES.slice(Math.max(0, written - LINES_SHOWN), written).reverse()
+  return (
+    <span className='flex h-full flex-col overflow-hidden rounded-lg border border-border/60 bg-muted/40 px-3 py-2.5'>
+      <span className='flex items-center justify-between pb-2'>
+        <Text as='span' variant='eyebrow' size='2xs' leading='none' className='flex items-center gap-1.5'>
+          <span className='size-1.5 rounded-full bg-ring' />
+          Vinaya Log
+        </Text>
+        <Text as='span' size='2xs' family='mono' leading='none' tone='muted' className='flex items-center gap-1.5'>
+          <span className='size-1.5 animate-pulse rounded-full bg-success motion-reduce:animate-none' />
+          live
+        </Text>
+      </span>
+      <span className='flex flex-1 flex-col justify-start gap-1 font-mono text-[11px] leading-none'>
+        <AnimatePresence initial={false}>
+          {shown.map((line) => (
+            <motion.span
+              key={line.time}
+              layout='position'
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.25, ease: 'easeOut' }}
+              className='flex gap-2.5 whitespace-nowrap'
+            >
+              <span className='text-muted-foreground'>{line.time}</span>
+              <span className='text-muted-foreground'>{line.task} ·</span>
+              <span className={cn('truncate', line.tone)}>{line.text}</span>
+            </motion.span>
+          ))}
+        </AnimatePresence>
+      </span>
+    </span>
+  )
+}
+
+/** Step 3: the Brain reading the Log into its four parts, one after another. */
+function BrainStep({ e }: { e: number }) {
+  return (
+    <span className='grid h-full grid-cols-2 grid-rows-2'>
+      {BRAIN_PARTS.map((part, i) => {
+        const lit = e >= PART_AT + i * PART_STEP
+        return (
+          <span
+            key={part.id}
+            className={cn(
+              'flex items-center gap-3 border-t border-border/50 transition-opacity duration-300 motion-reduce:transition-none',
+              i % 2 === 1 && 'border-l pl-4',
+              lit ? 'opacity-100' : 'opacity-35'
+            )}
+          >
+            <motion.span
+              initial={false}
+              animate={{ scale: lit ? 1 : 0.85 }}
+              transition={{ duration: 0.35, ease: 'easeOut' }}
+              className='size-8 shrink-0'
+            >
+              <NamedIcon name={part.name} size='fill' still={!lit} />
+            </motion.span>
+            <span className='flex min-w-0 flex-col gap-1.5'>
+              <Text as='span' variant='eyebrow' size='2xs' leading='none' tone='accent'>
+                {part.verb}
+              </Text>
+              <Body>{part.name}</Body>
+            </span>
+          </span>
+        )
+      })}
+    </span>
+  )
+}
+
+export function BrainLearnsScene() {
+  const { e, cycle } = useBrainLoop()
+  const step: StepIndex = e >= STEP_AT[2] ? 2 : e >= STEP_AT[1] ? 1 : 0
+  return (
+    <span aria-hidden='true' className={SCENE}>
+      <StepIndicator step={step} e={e} />
+      {/* the three rows' height: each step fills it whole, so the frame matches the other scenes' */}
+      <span className='relative h-40'>
+        <AnimatePresence initial={false}>
+          <motion.span
+            key={`${cycle}-${step}`}
+            initial={{ opacity: 0, x: 12 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: -12 }}
+            transition={{ duration: 0.45, ease: 'easeInOut' }}
+            className='absolute inset-0 flex flex-col gap-2.5'
+          >
+            <Text as='span' size='xs' tone='muted' leading='none' className='truncate'>
+              {BRAIN_STEPS[step].line}
+            </Text>
+            <span className='min-h-0 flex-1'>
+              {step === 0 ? <WorkflowStep e={e} /> : step === 1 ? <LogStep e={e} /> : <BrainStep e={e} />}
+            </span>
+          </motion.span>
+        </AnimatePresence>
+      </span>
     </span>
   )
 }

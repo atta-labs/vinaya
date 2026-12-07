@@ -1,6 +1,6 @@
 'use client'
 
-import { Menu, X } from 'lucide-react'
+import { ArrowRight, Menu, X } from 'lucide-react'
 import { usePathname } from 'next/navigation'
 import type { ReactElement, ReactNode, RefObject } from 'react'
 import { cloneElement, isValidElement, useEffect, useRef, useState } from 'react'
@@ -63,6 +63,12 @@ export interface TopBarGroupSection {
   layout?: 'tiles' | 'cards' | 'preview' | 'list'
   /** For `tiles` and `cards`: how many sit in a row. Defaults to four tiles or two cards. */
   perRow?: 2 | 3 | 4
+  /**
+   * The page the whole section introduces. Set, the section's heading becomes a full-width link to it across the top
+   * of the panel (its `icon`, the section's title, larger, and the item's `description`), and the phone sheet lists it
+   * first.
+   */
+  overview?: TopBarGroupItem
   items: TopBarGroupItem[]
 }
 
@@ -290,7 +296,55 @@ function itemLinkProps(groupItem: TopBarGroupItem) {
   )
 }
 
-function SectionHeading({ section }: { section: TopBarGroupSection }) {
+function SectionHeading({
+  section,
+  isActive,
+  pointed = false,
+  onPoint
+}: {
+  section: TopBarGroupSection
+  isActive?: (href: string, exact?: boolean) => boolean
+  /** In a `preview` section, whether the overview's own preview is the one shown. */
+  pointed?: boolean
+  /** In a `preview` section, show the overview's own preview. */
+  onPoint?: () => void
+}) {
+  const overview = section.overview
+  if (overview) {
+    return (
+      <NavigationMenuLink
+        active={isActive?.(overview.href, overview.exact)}
+        render={itemLinkProps(overview)}
+        onMouseEnter={onPoint}
+        onFocus={(event) => {
+          if (event.currentTarget.matches(':focus-visible')) onPoint?.()
+        }}
+        className={cn(
+          'group/overview flex items-center gap-3 rounded-xl border border-border/60 px-4 py-3.5 text-foreground',
+          PANEL_LINK,
+          pointed && 'bg-accent'
+        )}
+      >
+        {overview.icon && <span className='flex shrink-0'>{sizedIcon(overview.icon, 'card')}</span>}
+        <span className='flex min-w-0 flex-1 flex-col gap-1'>
+          <Text as='span' size='lg' weight='medium' tone='foreground' leading='tight'>
+            {section.title}
+          </Text>
+          {overview.description && (
+            <Text as='span' size='sm' tone='muted' leading='snug'>
+              {overview.description}
+            </Text>
+          )}
+        </span>
+        <Button asChild variant='outline' size='sm'>
+          <span>
+            {overview.label}
+            <ArrowRight aria-hidden />
+          </span>
+        </Button>
+      </NavigationMenuLink>
+    )
+  }
   return (
     <Text size='sm' className='flex items-baseline gap-2 px-1'>
       <Text as='span' size='sm' weight='medium' tone='foreground'>
@@ -322,20 +376,30 @@ function SectionPanel({
   hideHeading?: boolean
 }) {
   // The preview opens on the page you are on, when it is one of these, else on the first item.
-  const [pointed, setPointed] = useState(() =>
-    Math.max(
+  // In a `preview` section, -1 points at the overview: its preview shows on the right, as an item's does.
+  const [pointed, setPointed] = useState(() => {
+    const overview = section.overview
+    if (overview?.preview && isActive(overview.href, overview.exact)) return -1
+    return Math.max(
       0,
       section.items.findIndex((groupItem) => isActive(groupItem.href, groupItem.exact))
     )
-  )
-  const heading = hideHeading ? null : <SectionHeading section={section} />
+  })
+  const heading = hideHeading ? null : <SectionHeading section={section} isActive={isActive} />
 
   if (section.layout === 'preview') {
-    const shown = section.items[pointed] ?? section.items[0]
+    const shown = (pointed === -1 ? section.overview : section.items[pointed]) ?? section.items[0]
     const preview = shown?.preview
     return (
       <div className='flex flex-col gap-2 py-3 first:pt-0 last:pb-0'>
-        {heading}
+        {!hideHeading && (
+          <SectionHeading
+            section={section}
+            isActive={isActive}
+            pointed={pointed === -1}
+            onPoint={section.overview?.preview ? () => setPointed(-1) : undefined}
+          />
+        )}
         <div className='grid h-80 grid-cols-[minmax(0,13rem)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] gap-3'>
           <ul className='grid auto-rows-fr gap-2'>
             {section.items.map((groupItem, index) => (
@@ -775,7 +839,7 @@ function SheetNavGroup({
             {section.title}
           </div>
         ) : null,
-        ...section.items.map((groupItem) => (
+        ...(section.overview ? [section.overview] : []).concat(section.items).map((groupItem) => (
           <SheetClose
             key={groupItem.href}
             render={
@@ -802,9 +866,14 @@ function SheetNavGroup({
   )
 }
 
+/** A menu icon drawn at a given size of its family, whatever size the menu's rows or cards draw it at. */
+function sizedIcon(icon: ReactNode, size: 'row' | 'card'): ReactNode {
+  return isValidElement(icon) ? cloneElement(icon as ReactElement<{ size?: string }>, { size }) : icon
+}
+
 /** A menu icon drawn at the row size, the size of the phone sheet's icon slot, whatever size the menu's cards draw it at. */
 function rowIcon(icon: ReactNode): ReactNode {
-  return isValidElement(icon) ? cloneElement(icon as ReactElement<{ size?: string }>, { size: 'row' }) : icon
+  return sizedIcon(icon, 'row')
 }
 
 // ─── Without Clerk auth ────────────────────────────────────────────────────────

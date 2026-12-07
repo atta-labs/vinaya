@@ -1,3 +1,5 @@
+'use client'
+
 import { GitMerge, GitPullRequest, GitPullRequestClosed } from 'lucide-react'
 import { motion } from 'motion/react'
 import type * as React from 'react'

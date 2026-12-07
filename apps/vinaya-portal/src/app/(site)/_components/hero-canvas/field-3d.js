@@ -259,9 +259,9 @@ export function buildField(THREE_ = THREE, opts = {}) {
   /* The latch's shock wave, and — with opts — smaller ripples that read as events rather
      than announcements: `amp` scales height and in-plane swing (and the crest light), `decay`
      is how long the front lives, which is what sets how far it travels. Defaults are the
-     latch wave exactly. */
+     latch wave exactly. `at` ({ x, z } on the sheet) starts the fronts there instead of at the sheet's middle. */
   function pulse(opts = {}) {
-    pulses.push({ t: 0, life: 1, amp: opts.amp ?? 1, decay: opts.decay ?? 5.2 })
+    pulses.push({ t: 0, life: 1, amp: opts.amp ?? 1, decay: opts.decay ?? 5.2, at: opts.at ?? null })
   }
 
   function update(dt, state = {}) {
@@ -317,13 +317,15 @@ export function buildField(THREE_ = THREE, opts = {}) {
          camera can see) and in height (which reads once the camera has tipped) */
       let crest = 0
       for (const p of pulses) {
-        const osc0 = Math.sin(acRipple[n] - p.t * 7) * p.life * p.amp
+        const pd = p.at ? Math.hypot(x - p.at.x, z - p.at.z) : d
+        const osc0 = Math.sin((p.at ? pd * 2.6 : acRipple[n]) - p.t * 7) * p.life * p.amp
         for (const fr of FRONTS) {
-          const dd = d - p.t * fr.speed
+          const dd = pd - p.t * fr.speed
           const env = Math.exp(-(dd * dd) / (fr.sigma * fr.sigma))
           const osc = osc0 * env
           y += osc * fr.amp * lift
-          radial += osc * fr.amp * 1.35
+          /* the in-plane push runs out from the sheet's middle, so a front started elsewhere only lifts */
+          if (!p.at) radial += osc * fr.amp * 1.35
           crest += env * p.life * p.amp * (fr.amp / FRONTS[0].amp)
         }
       }

@@ -168,7 +168,9 @@ const wingDistance = (() => {
   }
 })()
 const NERVE_EXTRA = 1400
-function brainMap() {
+/** The mark's brain as weighted pickers: its cap's two halves (left, right) and its branches (wire); each pick gives
+ * a cell's x, y and value. The Brain page's storm hangs the cap alone in its sky. */
+export function brainMap() {
   const n = BRAIN_REF_SIZE
   const raw = new Uint8Array(BRAIN_REF.length / 2)
   for (let b = 0; b < raw.length; b++) raw[b] = Number.parseInt(BRAIN_REF.slice(b * 2, b * 2 + 2), 16)
@@ -225,6 +227,43 @@ function brainMap() {
     right: pick(cells.right),
     wire: pick(cells.wire)
   }
+}
+/* a neuron's body: a soft soma, swelling into a point where each dendrite leaves it, a bright nucleus inside, and
+   short dendrites tapering away (the two upper ones run on as the branches), the axon down */
+const DENDRITES = [
+  [Math.PI * 0.62, 0.1],
+  [Math.PI * 0.38, 0.1],
+  [Math.PI * 0.95, 0.13],
+  [Math.PI * 0.05, 0.13],
+  [Math.PI * 1.25, 0.11],
+  [Math.PI * 1.75, 0.11],
+  [Math.PI * 1.5, 0.2]
+]
+const soma = (a) => {
+  let r = 0.052
+  for (const [d] of DENDRITES) {
+    const da = Math.atan2(Math.sin(a - d), Math.cos(a - d))
+    r += 0.022 * Math.exp(-((da / 0.28) ** 2))
+  }
+  return r
+}
+/** One point of the mark's neuron, centred on the mark's middle, in mark units: its x, y and how bright it is. The
+ * Brain page's storm draws the same neuron in its sky. */
+export function neuronPlace(rnd, gauss) {
+  const u = rnd()
+  if (u < 0.12) return [gauss() * 0.011, gauss() * 0.011, 1]
+  if (u < 0.62) {
+    const a = rnd() * Math.PI * 2
+    const r = soma(a) * (rnd() < 0.7 ? 1 + gauss() * 0.04 : Math.sqrt(rnd()))
+    return [Math.cos(a) * r, Math.sin(a) * r, 0.55]
+  }
+  const [d, len] = DENDRITES[Math.floor(rnd() * DENDRITES.length)]
+  const t = rnd() ** 1.3
+  const bend = 0.18 * Math.sin(t * 3 + d * 5) * t
+  const r = soma(d) * 0.8 + len * t
+  const a = d + bend
+  const w = 0.006 * (1 - t)
+  return [Math.cos(a) * r + gauss() * w, Math.sin(a) * r + gauss() * w, 0.75 * (1 - 0.7 * t)]
 }
 function markPoints(seed = 23) {
   const rnd = mulberry32(seed)
@@ -321,41 +360,7 @@ function markPoints(seed = 23) {
   }
   hexagon(HEX_POINTS + NERVE_EXTRA, 42, 13, 0, (x, y, i) => [...nervePlace(), i < HEX_POINTS ? 2 : 3])
   /* the core keeps its hexagon and becomes the neuron's body */
-  /* a neuron's body: a soft soma, swelling into a point where each dendrite leaves it, a bright nucleus inside, and
-     short dendrites tapering away (the two upper ones run on as the branches), the axon down */
-  const DENDRITES = [
-    [Math.PI * 0.62, 0.1],
-    [Math.PI * 0.38, 0.1],
-    [Math.PI * 0.95, 0.13],
-    [Math.PI * 0.05, 0.13],
-    [Math.PI * 1.25, 0.11],
-    [Math.PI * 1.75, 0.11],
-    [Math.PI * 1.5, 0.2]
-  ]
-  const soma = (a) => {
-    let r = 0.052
-    for (const [d] of DENDRITES) {
-      const da = Math.atan2(Math.sin(a - d), Math.cos(a - d))
-      r += 0.022 * Math.exp(-((da / 0.28) ** 2))
-    }
-    return r
-  }
-  hexagon(CORE_POINTS, 24, 18, 1, () => {
-    const u = rnd()
-    if (u < 0.12) return [gauss() * 0.011, gauss() * 0.011, 1, 4]
-    if (u < 0.62) {
-      const a = rnd() * Math.PI * 2
-      const r = soma(a) * (rnd() < 0.7 ? 1 + gauss() * 0.04 : Math.sqrt(rnd()))
-      return [Math.cos(a) * r, Math.sin(a) * r, 0.55, 4]
-    }
-    const [d, len] = DENDRITES[Math.floor(rnd() * DENDRITES.length)]
-    const t = rnd() ** 1.3
-    const bend = 0.18 * Math.sin(t * 3 + d * 5) * t
-    const r = soma(d) * 0.8 + len * t
-    const a = d + bend
-    const w = 0.006 * (1 - t)
-    return [Math.cos(a) * r + gauss() * w, Math.sin(a) * r + gauss() * w, 0.75 * (1 - 0.7 * t), 4]
-  })
+  hexagon(CORE_POINTS, 24, 18, 1, () => [...neuronPlace(rnd, gauss), 4])
   return { pos, part, seeds, pw }
 }
 

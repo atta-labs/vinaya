@@ -1,0 +1,51 @@
+/* The Mission Control page's few styles Tailwind has no class for: the shadow that lifts a window off its backdrop,
+   amber ink for a dark fill, the zoom each crop and glyph is drawn at, and the task table's subgrid. Every colour
+   is a theme variable. */
+
+/* A window of the app, lifted off the backdrop. */
+.win {
+  box-shadow: 0 30px 60px -20px color-mix(in oklch, var(--background) 85%, transparent);
+}
+
+/* Amber ink that still reads on a dark fill. */
+.warnInk {
+  color: color-mix(in oklch, var(--warning) 65%, var(--foreground));
+}
+
+/* Each crop is the app at its own size. On a phone a crop is the full width of its tile at zoom 1, its content
+   reflowed to fit; on a wide screen it is the app's own width, drawn smaller. */
+@media (min-width: 1024px) {
+  .zoomBoard {
+    width: 1200px;
+    zoom: 0.9;
+  }
+  .zoomTerminal {
+    width: 760px;
+    zoom: 0.86;
+  }
+}
+
+/* An agent's state glyph at the canvas's 28px and 26px. */
+.glyph28 {
+  zoom: 0.78;
+}
+.glyph26 {
+  zoom: 0.72;
+}
+
+/* The task table: one subgrid row per task, its columns shared by every row. */
+.table {
+  display: grid;
+  grid-template-columns: 8px 28px fit-content(320px) repeat(3, 128px) 56px minmax(180px, 1fr) 96px 8px;
+  column-gap: 16px;
+  min-width: 1160px;
+}
+.row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+.row > :first-child {
+  grid-column-start: 2;
+}

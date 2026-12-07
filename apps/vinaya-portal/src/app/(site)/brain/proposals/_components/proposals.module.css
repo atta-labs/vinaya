@@ -1,0 +1,26 @@
+/* The Proposals page's few styles Tailwind has no class for: the shadow that lifts a window off its backdrop, amber
+   ink for a dark fill, and the width and zoom each shot is drawn at. Every colour is a theme variable. */
+
+/* A window, lifted off the backdrop. */
+.win {
+  box-shadow: 0 30px 60px -20px color-mix(in oklch, var(--background) 85%, transparent);
+}
+
+/* Amber ink that still reads on a dark fill. */
+.warnInk {
+  color: color-mix(in oklch, var(--warning) 65%, var(--foreground));
+}
+
+/* On a phone every shot is drawn at its own size, the tile's full width, its content reflowed to fit. On a wide
+   screen the first shot is drawn wide and a little smaller, running off the tile's right edge. */
+.zoomWide,
+.zoomHalf {
+  width: 100%;
+}
+
+@media (min-width: 1024px) {
+  .zoomWide {
+    width: 1080px;
+    zoom: 0.9;
+  }
+}

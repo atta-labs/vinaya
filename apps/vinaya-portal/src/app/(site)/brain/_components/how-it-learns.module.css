@@ -1,0 +1,1038 @@
+/* "How it learns": across a wide screen each pinned screen is a 1440 × 810 design (the stage zooms it to the window);
+   below 900 px wide the same screens slide across a narrower track. One line runs through all three: it leaves the
+   loops, crosses the Log screen behind the Log card and enters the Brain card on the third, where it ends. The
+   scroll draws it, wire by wire. Colours are the theme's variables only; every motion stops for reduced motion. */
+
+/* a pinned screen: as wide as the window, its design centred in it */
+.screen {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  transition: opacity 0.5s ease;
+}
+
+.glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.glow0 {
+  background: radial-gradient(40% 45% at 40% 62%, color-mix(in oklch, var(--chart-5) 14%, transparent), transparent 70%);
+}
+
+.glow1 {
+  background: radial-gradient(40% 45% at 50% 62%, color-mix(in oklch, var(--ring) 12%, transparent), transparent 70%);
+}
+
+.glow2 {
+  background: radial-gradient(40% 45% at 50% 62%, color-mix(in oklch, var(--success) 12%, transparent), transparent 70%);
+}
+
+/* the title and its line, centred, 104 px down the design */
+.head {
+  position: absolute;
+  top: calc(50% - 301px);
+  left: 0;
+  right: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
+}
+
+.title {
+  font-size: 64px;
+  line-height: 68px;
+  letter-spacing: -0.04em;
+  font-weight: 500;
+  margin: 0;
+}
+
+.line {
+  font-size: 19px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+  margin: 0;
+}
+
+/* the body: 416 px tall, 262 px down the design; its middle is the line's height on every screen */
+.body {
+  position: absolute;
+  top: calc(50% - 143px);
+  height: 416px;
+  left: 0;
+  right: 0;
+  z-index: 1;
+}
+
+.flow {
+  display: flex;
+  align-items: center;
+}
+
+/* screen 1: room on the left so the loops sit centred, and the line leaves from their right edge */
+.lead {
+  flex: none;
+  width: calc(50% - 560px);
+}
+
+/* a wire: a faint hairline the scroll fills with light. As the scroll crosses the wire's stretch the frame scales the
+   light to that share of it and moves one packet along its tip, shown only while the wire is drawing (data-live). */
+.wire {
+  position: relative;
+  display: block;
+  flex: 1;
+  height: 2px;
+  background: color-mix(in oklch, var(--border) 55%, transparent);
+}
+
+.wire b {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in oklch, var(--ring) 75%, transparent);
+  transform: scaleX(0);
+  transform-origin: left center;
+}
+
+.wire i {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--ring);
+  box-shadow: 0 0 12px var(--ring);
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.wire[data-live] i {
+  opacity: 1;
+}
+
+/* screen 3: the Brain card with the line leaving the middle of its foot straight down to the bottom of the screen (the
+   screen clips it) */
+.brainHold {
+  position: relative;
+  flex: none;
+}
+
+.down {
+  position: absolute;
+  top: 100%;
+  left: calc(50% - 1px);
+  width: 2px;
+  height: 100vh;
+}
+
+.down b {
+  transform: scaleY(0);
+  transform-origin: center top;
+}
+
+.down i {
+  top: 0;
+  left: -3px;
+}
+
+/* screen 3: the line ends in the Brain; this keeps the card centred where the line would have left */
+.end {
+  flex: 1;
+}
+
+/* screen 1: the loops as lanes across three stage columns (plan, code, review). Every lane is a track with its steps
+   as nodes on it; on the pinned screen the three tracks merge at the right into the one line to the Log. The bands,
+   the stage heads and every lane share one column template, so the columns line up. On the pinned screen the block is
+   the body's 416 px: the stage heads 40 and three lanes of 112, so the middle lane's track is on the body's middle. */
+.loops {
+  display: flex;
+  flex-direction: column;
+}
+
+.lanes {
+  position: relative;
+}
+
+/* room under the last lane, so its name never sits on the stage columns' bottom edge */
+@media (min-width: 900px) {
+  .lanes {
+    padding-bottom: 24px;
+  }
+}
+
+.bands,
+.stages,
+.lane {
+  display: grid;
+  grid-template-columns: 216px repeat(3, minmax(0, 1fr));
+  column-gap: 16px;
+}
+
+.bands {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.band {
+  border-radius: var(--radius);
+  border: 1px solid color-mix(in oklch, var(--border) 45%, transparent);
+}
+
+.band.plan {
+  background: linear-gradient(color-mix(in oklch, var(--chart-5) 9%, transparent), transparent 55%);
+}
+
+.band.code {
+  background: linear-gradient(color-mix(in oklch, var(--ring) 9%, transparent), transparent 55%);
+}
+
+.band.review {
+  background: linear-gradient(color-mix(in oklch, var(--success) 9%, transparent), transparent 55%);
+}
+
+.stages {
+  position: relative;
+  height: 40px;
+  align-items: center;
+}
+
+.stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+
+.stage i {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: currentColor;
+}
+
+.stage.plan i {
+  background: var(--chart-5);
+  box-shadow: 0 0 10px var(--chart-5);
+}
+
+.stage.code i {
+  background: var(--ring);
+  box-shadow: 0 0 10px var(--ring);
+}
+
+.stage.review i {
+  background: var(--success);
+  box-shadow: 0 0 10px var(--success);
+}
+
+.lane {
+  position: relative;
+  height: 112px;
+  align-items: center;
+}
+
+.loopHead {
+  grid-row: 1;
+  grid-column: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding-left: 4px;
+}
+
+.loopIcon {
+  flex: none;
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+}
+
+.loopName {
+  font-size: 17px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.loopNote {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* the lane's track: from the first stage column to the lane's right end, drawn only in the gaps between the stage
+   columns and past the last one, so the line joins plan, code and review without crossing over them. The track spans
+   three columns of (100% - 48px) / 3 each, two 16 px gaps and the 16 px run-out past the last column. */
+.track {
+  mask-image: linear-gradient(
+    90deg,
+    transparent 0 calc((100% - 48px) / 3),
+    black calc((100% - 48px) / 3) calc(((100% - 48px) / 3) + 16px),
+    transparent calc(((100% - 48px) / 3) + 16px) calc(((100% - 48px) / 3) * 2 + 16px),
+    black calc(((100% - 48px) / 3) * 2 + 16px) calc(((100% - 48px) / 3) * 2 + 32px),
+    transparent calc(((100% - 48px) / 3) * 2 + 32px) calc(((100% - 48px) / 3) * 3 + 32px),
+    black calc(((100% - 48px) / 3) * 3 + 32px)
+  );
+  grid-row: 1;
+  grid-column: 2 / -1;
+  align-self: center;
+  margin-right: -16px;
+  background: color-mix(in oklch, var(--border) 80%, transparent);
+}
+
+/* the steps and the track under them: on the pinned screen they sit straight in the lane's columns */
+.row {
+  display: contents;
+}
+
+/* a stage's name inside a lane: only where the loops stack, below 900 px wide */
+.stageTag {
+  display: none;
+}
+
+.stageSteps {
+  grid-row: 1;
+  position: relative;
+  z-index: 1;
+  display: flex;
+  justify-content: space-evenly;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stageSteps:nth-of-type(1) {
+  grid-column: 2;
+}
+
+.stageSteps:nth-of-type(2) {
+  grid-column: 3;
+}
+
+.stageSteps:nth-of-type(3) {
+  grid-column: 4;
+}
+
+.step {
+  position: relative;
+  display: flex;
+  justify-content: center;
+}
+
+.node {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 9999px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  box-shadow: 0 0 0 6px var(--background);
+}
+
+/* an agent's drawing is its own frame: no ring round it, drawn a little larger */
+.node.bare {
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+
+.node.bare .stepIcon {
+  width: 46px;
+  height: 46px;
+}
+
+/* the drawing's hexagon filled with the page's background, so the track stops at its edge instead of crossing it */
+.node.bare .stepIcon {
+  position: relative;
+  isolation: isolate;
+}
+
+.node.bare .stepIcon::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  left: 16.7%;
+  width: 66.7%;
+  top: 20.4%;
+  height: 77.8%;
+  background: var(--background);
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+}
+
+.stepIcon {
+  display: inline-flex;
+  width: 26px;
+  height: 26px;
+}
+
+.stepName {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 13px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+
+.vinaya .stepName,
+.vinaya .loopName {
+  color: var(--foreground);
+}
+
+/* the lanes merging: a bracket from the first lane's track to the last's, the middle lane running through it, and
+   the line to the Log leaving from its middle; only on the pinned screen */
+.merge {
+  display: none;
+}
+
+/* the block is 440 px: the stage heads, three lanes and 24 px of room under the last. The 24 px on top balances that
+   room, so the middle lane's track, where the merge sends the line out, sits on the body's middle with the line. */
+.loopsPinned {
+  flex: none;
+  box-sizing: border-box;
+  width: 1120px;
+  height: 440px;
+  margin-top: 24px;
+  padding-right: 56px;
+}
+
+/* once the line out has started, the merge lights too: the three lanes become the one line to the Log */
+.merge {
+  transition: border-color 0.3s ease;
+}
+
+.flow:has(> .wire[data-on]) .loopsPinned .merge {
+  border-color: color-mix(in oklch, var(--ring) 75%, transparent);
+}
+
+.flow:has(> .wire[data-on]) .loopsPinned .merge::after {
+  background: color-mix(in oklch, var(--ring) 75%, transparent);
+}
+
+.loopsPinned .merge {
+  display: block;
+  position: absolute;
+  top: 95px;
+  height: 226px;
+  right: -56px;
+  width: 56px;
+  box-sizing: border-box;
+  border: 2px solid color-mix(in oklch, var(--border) 80%, transparent);
+  border-left: none;
+  border-radius: 0 28px 28px 0;
+}
+
+.loopsPinned .merge::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 111px;
+  height: 2px;
+  background: color-mix(in oklch, var(--border) 80%, transparent);
+}
+
+/* below 900 px wide: the same three stage columns (plan, code, review), narrower and with no column for the
+   loops' names. Each lane's name sits across the top of its row, inside the bands, and its steps sit under it in their
+   stage's column, smaller. The columns carry the order, so the lanes draw no track. */
+/* below 900 px wide the loops are one card, a block per loop: its name, then a row per stage, the stage's
+   name in a column on the left and its steps beside it in two equal columns, each a round icon with its name to its
+   right. The two columns line up from row to row and loop to loop and fill the card's width; from 560 px wide every
+   size steps up. */
+@media (max-width: 899px) {
+  .loops {
+    box-sizing: border-box;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--card);
+    padding: 0 16px;
+  }
+  .bands,
+  .stages,
+  .track {
+    display: none;
+  }
+  .lanes {
+    padding-bottom: 0;
+  }
+  .lane {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    height: auto;
+    padding: 14px 0;
+  }
+  .lane + .lane {
+    border-top: 1px solid color-mix(in oklch, var(--border) 70%, transparent);
+  }
+  .loopHead {
+    justify-content: flex-start;
+    gap: 10px;
+    padding: 0;
+    text-align: left;
+  }
+  .loopIcon {
+    width: 22px;
+    height: 22px;
+  }
+  .loopName {
+    font-size: 17px;
+    color: var(--foreground);
+  }
+  .loopNote {
+    font-size: 12px;
+  }
+  .loopHead > span:last-child {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 10px;
+  }
+  .row {
+    display: grid;
+    grid-template-columns: 60px minmax(0, 1fr);
+    align-items: center;
+    row-gap: 8px;
+  }
+  .stageTag {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--muted-foreground);
+  }
+  .stageTag i {
+    width: 6px;
+    height: 6px;
+    border-radius: 9999px;
+  }
+  .stageTag.plan i {
+    background: var(--chart-5);
+  }
+  .stageTag.code i {
+    background: var(--ring);
+  }
+  .stageTag.review i {
+    background: var(--success);
+  }
+  .stageSteps,
+  .stageSteps:nth-of-type(1),
+  .stageSteps:nth-of-type(2),
+  .stageSteps:nth-of-type(3) {
+    grid-column: 2;
+    grid-row: auto;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 10px;
+  }
+  .step {
+    flex-direction: row;
+    justify-content: flex-start;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  /* a stage with one step gives it the whole row */
+  .step:only-child {
+    grid-column: 1 / -1;
+  }
+  .node,
+  .node.bare {
+    position: relative;
+    flex: none;
+    width: 28px;
+    height: 28px;
+    border: 1px solid var(--border);
+    background: var(--background);
+    box-shadow: none;
+  }
+  .stepIcon {
+    width: 14px;
+    height: 14px;
+  }
+  /* an agent's drawing, antennae and all, inside the node's circle */
+  .node.bare .stepIcon {
+    width: 20px;
+    height: 20px;
+  }
+  .node.bare .stepIcon::before {
+    display: none;
+  }
+  .stepName,
+  .vinaya .stepName {
+    position: static;
+    transform: none;
+    min-width: 0;
+    font-size: 14px;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--foreground);
+  }
+}
+
+/* a tablet: everything a size up */
+@media (min-width: 560px) and (max-width: 899px) {
+  .loops {
+    padding: 0 24px;
+  }
+  .lane {
+    gap: 14px;
+    padding: 20px 0;
+  }
+  .loopIcon {
+    width: 26px;
+    height: 26px;
+  }
+  .loopName {
+    font-size: 20px;
+  }
+  .loopNote {
+    font-size: 13px;
+  }
+  .row {
+    grid-template-columns: 104px minmax(0, 1fr);
+    row-gap: 12px;
+  }
+  .stageTag {
+    font-size: 12px;
+  }
+  .node,
+  .node.bare {
+    width: 38px;
+    height: 38px;
+  }
+  .stepIcon {
+    width: 19px;
+    height: 19px;
+  }
+  .node.bare .stepIcon {
+    width: 28px;
+    height: 28px;
+  }
+  .stepName,
+  .vinaya .stepName {
+    font-size: 17px;
+  }
+}
+
+/* the narrower phones: tighter, so a stage's two steps keep their whole names side by side */
+@media (max-width: 374px) {
+  .loops {
+    padding: 0 12px;
+  }
+  .row {
+    grid-template-columns: 56px minmax(0, 1fr);
+  }
+  .stageTag {
+    font-size: 10px;
+    gap: 5px;
+  }
+  .stageSteps,
+  .stageSteps:nth-of-type(1),
+  .stageSteps:nth-of-type(2),
+  .stageSteps:nth-of-type(3) {
+    column-gap: 6px;
+  }
+  .step {
+    gap: 6px;
+  }
+  .node,
+  .node.bare {
+    width: 24px;
+    height: 24px;
+  }
+  .stepIcon {
+    width: 12px;
+    height: 12px;
+  }
+  .node.bare .stepIcon {
+    width: 18px;
+    height: 18px;
+  }
+  .stepName,
+  .vinaya .stepName {
+    font-size: 13px;
+  }
+}
+
+/* a screen of the phone or tablet track: the words at the top, in a block of the same height on every screen, then
+   the body filling the rest with its card centred on the line. So the line sits at the same height on every screen:
+   it runs from the screen's left edge into the card and from the card to its right edge, and while the track slides
+   it crosses from one screen into the next without a step. */
+.sideScreen {
+  position: relative;
+  box-sizing: border-box;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 88px 0 24px;
+  gap: 16px;
+  overflow: hidden;
+  transition: opacity 0.5s ease;
+}
+
+.sideHead {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 0 24px;
+  text-align: center;
+  min-height: 136px;
+  justify-content: flex-start;
+}
+
+.sideTitle {
+  margin: 0;
+  font-size: 36px;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  font-weight: 500;
+}
+
+.sideLine {
+  margin: 0;
+  max-width: 34rem;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+
+.sideBody {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+}
+
+.sideWire {
+  flex: 1 1 16px;
+  min-width: 16px;
+}
+
+.sideCard {
+  flex: none;
+  /* room for at least 16 px of line either side, so the card never runs off the screen */
+  width: min(40rem, calc(100% - 40px));
+}
+
+/* the narrower phones: the line either side of the card keeps 10 px, and the card takes the rest */
+@media (max-width: 374px) {
+  .sideWire {
+    flex-basis: 10px;
+    min-width: 10px;
+  }
+  .sideCard {
+    width: calc(100% - 20px);
+  }
+}
+
+/* on the pinned screens the Log and the Brain keep the design's widths */
+.logPinned {
+  width: 660px;
+  flex: none;
+}
+
+.brainPinned {
+  width: 720px;
+  flex: none;
+}
+
+/* screen 2: the Log, the line running behind it */
+.log {
+  box-sizing: border-box;
+  padding: 18px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.kicker {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--ring);
+  display: inline-block;
+}
+
+.stream {
+  position: relative;
+  height: 300px;
+  overflow: hidden;
+}
+
+.roll {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  animation: roll 22s linear infinite;
+}
+
+.fadeTop,
+.fadeBottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 56px;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.fadeTop {
+  top: 0;
+  background: linear-gradient(var(--card), transparent);
+}
+
+.fadeBottom {
+  bottom: 0;
+  background: linear-gradient(transparent, var(--card));
+}
+
+.entry {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.entry > span:last-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* on a narrow screen a line wraps rather than cutting off */
+@media (max-width: 899px) {
+  .entry {
+    grid-template-columns: 72px minmax(0, 1fr);
+    font-size: 13px;
+  }
+  .entry > span:last-child {
+    white-space: normal;
+  }
+}
+
+.time,
+.where {
+  color: var(--muted-foreground);
+}
+
+.warn {
+  color: color-mix(in oklch, var(--warning) 65%, var(--foreground));
+}
+
+.bad {
+  color: var(--destructive);
+}
+
+.good {
+  color: var(--success);
+}
+
+@keyframes roll {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(-50%);
+  }
+}
+
+/* screen 3: the Brain, the line entering it and fading out past it, and the line running back under it */
+.brain {
+  box-sizing: border-box;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* the four parts, two by two: each tile opens its part */
+.parts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.part {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  box-sizing: border-box;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid color-mix(in oklch, var(--border) 60%, transparent);
+  border-radius: var(--radius);
+  color: var(--foreground);
+  text-decoration: none;
+  transition:
+    transform 0.2s ease,
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+/* pointed at: the tile lifts and takes the accent, its screen comes up whole, and its button fills */
+.part:hover,
+.part:focus-visible {
+  border-color: var(--ring);
+  background: color-mix(in oklch, var(--ring) 6%, var(--card));
+  box-shadow: 0 18px 40px -24px color-mix(in oklch, var(--ring) 60%, transparent);
+  transform: translateY(-3px);
+}
+
+.part:hover .peek,
+.part:focus-visible .peek {
+  opacity: 1;
+}
+
+.part:hover .partCta,
+.part:focus-visible .partCta {
+  border-color: var(--ring);
+  background: var(--ring);
+  color: var(--primary-foreground);
+}
+
+.partTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.verb {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+
+.partIcon {
+  display: inline-flex;
+  width: 44px;
+  height: 44px;
+}
+
+.partName {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 18px;
+  font-weight: 500;
+}
+
+/* the part's screen, faded in from the tile's middle and out before its name; wide screens only */
+.peek {
+  display: none;
+  position: absolute;
+  z-index: -1;
+  top: 52px;
+  right: 0;
+  bottom: 0;
+  left: 42%;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0.75;
+  mask-image:
+    linear-gradient(to right, transparent, black 45%), linear-gradient(to bottom, black 30%, transparent 72%);
+  mask-composite: intersect;
+}
+
+.peekShot {
+  display: block;
+  width: 1080px;
+  zoom: 0.34;
+}
+
+@media (min-width: 900px) {
+  .peek {
+    display: block;
+  }
+}
+
+/* a phone's tile is too narrow for the name and its button side by side: the button goes under the name */
+@media (max-width: 899px) {
+  .partName {
+    flex-direction: column;
+    align-items: flex-start;
+    margin-top: auto;
+  }
+}
+
+.partCta {
+  flex: none;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease;
+}
+
+
+@media (prefers-reduced-motion: reduce) {
+  .wire b {
+    transform: none;
+  }
+  .wire i {
+    display: none;
+  }
+  .roll {
+    animation: none;
+  }
+  .part,
+  .partCta {
+    transition: none;
+  }
+  .screen,
+  .sideScreen {
+    transition: none;
+  }
+}

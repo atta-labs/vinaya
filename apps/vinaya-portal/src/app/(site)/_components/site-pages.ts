@@ -483,8 +483,8 @@ export const BRAIN_PARTS = [
 
 export type BrainPart = (typeof BRAIN_PARTS)[number]
 
-/** Where a Brain part opens: its section on the Brain's page. */
-export const brainPartHref = (part: Pick<BrainPart, 'id'>) => `${BRAIN_HREF}#${part.id}`
+/** Where a Brain part opens: its own page under the Brain's address. */
+export const brainPartHref = (part: Pick<BrainPart, 'id'>) => `${BRAIN_HREF}/${part.id}`
 
 /** The two review loops' own pages, each built by hand under its address. */
 export const PLAN_REVIEW_LOOP_HREF = '/harness/plan-review-loop'
