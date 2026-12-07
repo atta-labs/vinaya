@@ -1,0 +1,57 @@
+# Statistics
+
+Status: draft
+
+Statistics is the Studio screen that says what the Log adds up to. It answers ten questions, plus a comparison of stated confidence with the review outcome. Each answer is a figure, or unknown with the reason, and says how many runs it rests on.
+
+## What it never shows
+
+- A figure the Log does not hold. An answer the records cannot give reads "Unknown", with the reason, and a count of unknown figures sits at the top of the board.
+- A cause. Answers describe what the Log recorded; they never say one choice caused another. Every Statistics screen ends with that line.
+- A half-counted figure. While runs are still being read, no figure shows.
+- A run that has not ended, or one that names no task, plan task or phase. Both are counted as left out, never used.
+
+## The board
+
+At `/statistics`. From the top:
+
+- **Filters.** The period (last 7, 30 or 90 days, or all time; 30 days by default) as a menu, and the process (all processes, Vinaya strict, Superpowers, GSD) as chips. Both are kept in the page address as the `period` and `process` search parameters, left out while at their default, so they survive a reload. The header's repository filter narrows every answer to one repository. Beside the filters: how many runs were read, how many used, and how many were left out and why.
+- **Every answer at a glance.** A strip of counts: answers, runs used, processes, figures unknown, and escapes (reverts and incidents), "?" while none is recorded.
+- **Answer cards.** One card per question, three to a row on a wide screen, two below 1100px, one below 700px. A card shows its number and question, the figure and what it counts, one bar per key (a model, a seat, a check, a version, a change size), the unknown figures grouped by reason, its coverage and an **Open** link. The parts of the cards in one row line up.
+
+A run counts under a process only when its records name that workflow: a Vinaya run by its process name `vinaya`, or, in a summary kept before the name was summarized, by its process version. A Superpowers or GSD run records the host that ran it (Claude Code, Codex), not the workflow, so until the Log names the workflow those two filters find no run.
+
+## States
+
+- **Reading** — placeholders where the cards go, while the Log is read. The first read of a Log server can take over a minute; later reads come from the kept summaries.
+- **Empty** — no run to answer from. With no filter narrowing it, it says the Log holds no finished run yet; with a period or a process chosen, it names them ("No Superpowers runs in the last 30 days"). Either way it links to how a workflow connects to the Log.
+- **A source not reached** — a warning naming the source and what was read instead; the answers from the sources that were read stay.
+
+## One answer opened
+
+At `/statistics/<answer>`, where `<answer>` is `q1` to `q10` or `confidence`; any other is not found. It keeps the board's filters. From the top: a way back to every answer, the number and question, one sentence on what it counts, the coverage strip, a table with one row per key, and the runs behind the picked key.
+
+- **The table.** Each answer names its own columns. Q1's are started, green, paused, escalated, the rounds each green run took (as one bar split into round 1, round 2, and round 3 or later, with the counts) and the median time to green. Pressing a row picks it. The table lays itself out by its own width: below 700px a row becomes a block of labelled values two to a line, and a table of one value column keeps each key and its value on one line.
+- **Runs behind.** The picked key's runs: each run's state (green, escalated, paused, stopped), its title, repository and work reference, process and version, rounds and time, and a link to its Mission Control task page.
+
+## Where the figures come from
+
+Studio counts nothing itself. It reads each repository's Log the way `vinaya stats` does ([`harness/kernel/telemetry/statistics.md`](../../../harness/kernel/telemetry/statistics.md)): `collectSummaries` reads the same Log source Mission Control follows (the log server's records route, or the repository's local Log folder), summarises each run once into the repository's statistics store under `<runtimeDir>/statistics`, and the eleven questions are answered by `STATISTICS_QUESTIONS` over those summaries. A finished run whose files did not change is not read again.
+
+The server's translator (`src/server/statistics/present.ts`) turns those answers into the picture the components draw: it filters the runs by period and process, writes every figure and every unknown reason in plain words, and lists the runs behind each key. It is a pure function of the summaries, the filters and the clock.
+
+- **Freshness.** A repository's summaries are kept for 15 seconds; a request inside that window reuses them, and a read that failed is never kept.
+- **Credentials.** A Log server is read with the repository's `logs.readHeaders`, resolved on the server; a missing credential is reported by name, never by value, and never leaves the server.
+
+## The endpoint
+
+`/api/statistics` — an HTTP `GET` behind the launch session and the same Host and Origin checks as every route ([`studio.md`](studio.md)). Its search parameters are `repository` (an `owner/repo` of this launch), `period`, `process` and `answer`. Without `answer` it answers the board's picture; with one, that answer opened. An unknown repository or answer is not found, and any method but `GET` or `HEAD` is refused. Every answer is JSON with `Cache-Control: no-store`.
+
+## Shared components and data
+
+The board, the opened answer, the states and a short list of every question (`StatisticsQuestionList`: each question with its figure, one row each, pressed to pick one) live in the shared UI library, `@vinaya/ui`, and draw only the picture they are given. Their links come from the page. A page that opens answers in place passes `onOpenAnswer` to the board and `onBack` to the opened answer instead.
+
+Statistics' data with no React in it — the filters, the picture, the reply the endpoint sends, a made-up picture for the demo, and a fixed copy of real answers — is its own package, `@vinaya/statistics`.
+
+- **Demo.** At `/demo/statistics`, the board on the made-up picture, each answer opened at `/demo/statistics/<answer>`, with no Log read.
+- **The snapshot.** A copy of the real answers from Vinaya's own Log, taken with this server's translator: every period and process picture, and every answer opened over the last 30 days with the first five runs behind each key. The public site's Statistics page shows it. It is generated, never written by hand, and says the date it was taken.

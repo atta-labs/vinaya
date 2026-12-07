@@ -38,6 +38,8 @@ A component only one app needs is not shared: it lives in that app's own `src/ui
 
 Mission Control's components — the board and its feed, the task drawer, the terminal and the task page — are feature components in `packages/ui/src/mission-control/`, built from the library's atoms and imported from the package root. Their data, with no React in it — the wire format, the picture the board draws, the seats' titles and the mock engine — is its own package, `@vinaya/mission-control` under `packages/mission-control`, which `@vinaya/ui`, a server and a page all import.
 
+Statistics' components — the board with its filters and answer cards, the short list of every question, one answer opened with its table and the runs behind a figure, and the reading, empty and source-not-reached states — are feature components in `packages/ui/src/statistics/`, imported from the package root. Their data, with no React in it — the filters, the picture, the endpoint's reply, the demo's made-up picture and the snapshot of real answers — is its own package, `@vinaya/statistics` under `packages/statistics`.
+
 ## Rule 1 — every component is built in the library, on an Ariakit primitive
 
 Every UI component lives in `packages/ui/src` and takes its behaviour from an [Ariakit](https://ariakit.org) primitive (`@ariakit/react`). Focus management, keyboard handling, ARIA state, dismissal and positioning come from Ariakit; a component never reimplements them by hand, and the library imports no other headless library (no Radix, Base UI, Headless UI or React Aria).
