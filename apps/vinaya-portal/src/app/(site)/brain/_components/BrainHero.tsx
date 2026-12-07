@@ -3,7 +3,7 @@ import { band } from '../../_components/PageHead'
 import { BRAIN_PARTS, brainPartHref } from '../../_components/site-pages'
 import { BrainSky } from './BrainSky'
 
-/* The Brain page's opening screen: what the Brain is in one line, the two ways in and what is built today, centred
+/* The Brain page's opening screen: what the Brain is in one line and the two ways in, centred
    over the landing's universe and fabric (BrainSky). How it connects (any workflow writes the Log, the Brain reads it)
    is the "How it learns" scroll right under it. */
 

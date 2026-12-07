@@ -256,5 +256,5 @@ export const SITE_LINKS: TopBarNavItem[] = [
   menuLink(DOCS, { panelClassName: DOCS_WIDTH })
 ]
 
-/** Vinaya Brain's one page, where Mission Control shows the agents live and the Brain's results follow. */
+/** Vinaya Brain's overview page, which leads to each of its parts' own pages, Mission Control first. */
 export const STUDIO_HREF = BRAIN_HREF
