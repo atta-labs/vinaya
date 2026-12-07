@@ -51,7 +51,8 @@ const syncState = z
     conflictFor: z.string().optional(),
     ended: z.enum(['merged', 'closed']).optional(),
     mergedAt: z.number().optional(),
-    reverted: z.boolean().optional()
+    reverted: z.boolean().optional(),
+    revertReadTo: z.string().max(40).optional()
   })
   .strict()
 type SyncState = z.infer<typeof syncState>
@@ -206,18 +207,45 @@ function settledChecks(gh: Gh, repository: string, sha: string) {
   }
 }
 
-/** When the merge of `pr` was reverted on its base branch, and how; `undefined` when it was not. */
-function findRevert(gh: Gh, repository: string, pr: PullRequest): { when: number; reason: string } | undefined {
+const COMMIT_PAGES = 20
+
+/**
+ * When the merge of `pr` was reverted on its base branch, and how; `undefined` when it was not. The base branch's
+ * commits since `readTo` (the merge, at first) are read page by page, newest first; `readTo` moves to the newest one
+ * read once every page was read, so the next sync reads only what landed since.
+ */
+function findRevert(
+  gh: Gh,
+  repository: string,
+  pr: PullRequest,
+  state: SyncState
+): { when: number; reason: string } | undefined {
   const merge = pr.mergeCommit?.oid
-  if (merge !== undefined && pr.mergedAt) {
-    const since = encodeURIComponent(pr.mergedAt)
+  const from = state.revertReadTo ?? pr.mergedAt
+  if (merge !== undefined && from) {
+    const since = encodeURIComponent(from)
     const base = encodeURIComponent(pr.baseRefName)
-    const list = readJson(gh, ['api', `repos/${repository}/commits?sha=${base}&since=${since}&per_page=100`], commits)
-    const hit = (list ?? []).find((c) => c.commit.message.includes(`This reverts commit ${merge}`))
-    const when = ms(hit?.commit.committer.date)
-    if (hit !== undefined && when !== undefined) {
-      return { when, reason: `the merge commit was reverted by commit ${hit.sha.slice(0, 12)}` }
+    let newest: string | undefined
+    let whole = false
+    for (let page = 1; page <= COMMIT_PAGES; page += 1) {
+      const list = readJson(
+        gh,
+        ['api', `repos/${repository}/commits?sha=${base}&since=${since}&per_page=100&page=${page}`],
+        commits
+      )
+      if (list === undefined) break
+      newest ??= list[0]?.commit.committer.date
+      const hit = list.find((c) => c.commit.message.includes(`This reverts commit ${merge}`))
+      const when = ms(hit?.commit.committer.date)
+      if (hit !== undefined && when !== undefined) {
+        return { when, reason: `the merge commit was reverted by commit ${hit.sha.slice(0, 12)}` }
+      }
+      if (list.length < 100) {
+        whole = true
+        break
+      }
     }
+    if (whole && newest !== undefined && newest.length <= 40) state.revertReadTo = newest
   }
   const search = `"Reverts ${repository}#${pr.number}" in:body`
   const pulls = readJson(
@@ -423,7 +451,7 @@ export async function syncForge(options: SyncOptions): Promise<RunSync[]> {
           state.ended = 'closed'
         }
         if (state.ended === 'merged') {
-          const revert = findRevert(gh, repository, pr)
+          const revert = findRevert(gh, repository, pr, state)
           if (revert !== undefined) {
             log.change.reverted(revert)
             wrote.push('change.reverted')

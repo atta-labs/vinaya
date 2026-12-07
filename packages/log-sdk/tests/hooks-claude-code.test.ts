@@ -487,7 +487,9 @@ test('each turn end records the branch and commit once the session has committed
       return result.stdout.toString().trim()
     }
     git('init', '-q', '-b', 'feature/x')
-    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'one')
+    git('config', 'user.email', 't@t')
+    git('config', 'user.name', 't')
+    git('commit', '-q', '--allow-empty', '-m', 'one')
     const first = git('rev-parse', 'HEAD')
     const env = { VINAYA_LOG_FORGE_SYNC: 'off' }
     await log.call('SessionStart', {}, undefined, env)
@@ -495,11 +497,21 @@ test('each turn end records the branch and commit once the session has committed
     await log.call('Stop', {}, undefined, env)
     expect((await log.read()).records.some((r) => r.name === E.changeSaved)).toBe(false)
     expect(first).not.toBe('')
-    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'two')
+    // Someone else's commit arriving, as a pull or a checkout of their pull request brings it, saves nothing.
+    git('-c', 'user.email=other@x', 'commit', '-q', '--allow-empty', '-m', 'theirs')
+    await log.call('Stop', {}, undefined, env)
+    expect((await log.read()).records.some((r) => r.name === E.changeSaved)).toBe(false)
+    git('commit', '-q', '--allow-empty', '-m', 'two')
     const second = git('rev-parse', 'HEAD')
     await log.call('Stop', {}, undefined, env)
     await log.call('Stop', {}, undefined, env)
     git('switch', '-q', '-c', 'feature/y')
+    await log.call('Stop', {}, undefined, env)
+    // The default branch the remote names is never a pull request's head: work there records nothing.
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+    git('switch', '-q', '-c', 'main')
+    git('commit', '-q', '--allow-empty', '-m', 'on main')
     await log.call('Stop', {}, undefined, env)
     await log.call('SessionEnd', {}, undefined, env)
     const saved = (await log.read()).records.filter((r) => r.name === E.changeSaved)
@@ -510,7 +522,7 @@ test('each turn end records the branch and commit once the session has committed
   } finally {
     log.clean()
   }
-})
+}, 60_000)
 
 test('a turn that ends with no git branch records none', async () => {
   const log = harness()

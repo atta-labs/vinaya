@@ -222,7 +222,9 @@ test('each Codex turn end records the branch and commit once the session has com
       return result.stdout.toString().trim()
     }
     git('init', '-q', '-b', 'feature/y')
-    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'one')
+    git('config', 'user.email', 't@t')
+    git('config', 'user.name', 't')
+    git('commit', '-q', '--allow-empty', '-m', 'one')
     const first = git('rev-parse', 'HEAD')
     // A turn that commits nothing saved nothing.
     await log.send('UserPromptSubmit', { model: 'm' })
@@ -231,11 +233,13 @@ test('each Codex turn end records the branch and commit once the session has com
     // A turn that commits inside it, as `codex exec` does, records the commit at its end.
     await log.send('UserPromptSubmit', { model: 'm' })
     expect(first).not.toBe('')
-    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'two')
+    git('commit', '-q', '--allow-empty', '-m', 'two')
     const second = git('rev-parse', 'HEAD')
     await log.send('Stop', { model: 'm' })
     await log.send('UserPromptSubmit', { model: 'm' })
     await log.send('Stop', { model: 'm' })
+    // Every Codex turn is a run of its own: a branch made in a later turn on the session's earlier commit still counts.
+    await Bun.sleep(61_500)
     git('switch', '-q', '-c', 'feature/z')
     await log.send('UserPromptSubmit', { model: 'm' })
     await log.send('Stop', { model: 'm' })
@@ -247,4 +251,4 @@ test('each Codex turn end records the branch and commit once the session has com
   } finally {
     log.clean()
   }
-})
+}, 120_000)

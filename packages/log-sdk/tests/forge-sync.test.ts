@@ -80,7 +80,12 @@ function forge() {
       const sha = args[1].split('/commits/')[1]?.split('/')[0] ?? ''
       return JSON.stringify({ state: 'pending', statuses: world.statuses[sha] ?? [] })
     }
-    if (args[0] === 'api' && args[1]?.includes('/commits?')) return JSON.stringify(world.commits)
+    if (args[0] === 'api' && args[1]?.includes('/commits?')) {
+      const page = Number(args[1].match(/[?&]page=(\d+)/)?.[1] ?? 1)
+      const since = decodeURIComponent(args[1].match(/[?&]since=([^&]+)/)?.[1] ?? '')
+      const after = world.commits.filter((c) => since === '' || c.commit.committer.date >= since)
+      return JSON.stringify(after.slice((page - 1) * 100, page * 100))
+    }
     return undefined
   }
   return { world, gh }
@@ -409,6 +414,39 @@ test('a sync marks its lock alive at each forge read, so a slow sync is never ta
     expect((await r.sync(slow))[0]?.wrote).toEqual(['change.opened'])
     expect(ages.length).toBeGreaterThan(0)
     expect(Math.max(...ages)).toBeLessThan(60_000)
+  } finally {
+    r.clean()
+  }
+})
+
+test('a revert behind more than a page of later commits is found, and later syncs read only newer commits', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    const base = Date.now() + 5000
+    const mergedAt = new Date(base).toISOString()
+    world.pulls = [pr({ state: 'MERGED', mergedAt, mergeCommit: { oid: MERGE } })]
+    const at = (i: number) => new Date(base + i * 1000).toISOString()
+    const commit = (i: number, message = `work ${i}`) => ({
+      sha: i.toString(16).padStart(40, '0'),
+      commit: { message, committer: { date: at(i) } }
+    })
+    // Newest first, as GitHub lists them: 150 commits landed after the merge.
+    world.commits = Array.from({ length: 150 }, (_, k) => commit(150 - k))
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.opened', 'change.merged', 'run.stop_rule_met approved'])
+    // The next sync starts from the newest commit it read.
+    world.calls.length = 0
+    expect(await r.sync(gh)).toEqual([{ runId: RUN, pr: 7, wrote: [] }])
+    expect(world.calls.filter((c) => c.includes('/commits?'))).toEqual([
+      expect.stringContaining(`since=${encodeURIComponent(at(150))}`)
+    ])
+    // A revert lands, then 120 more commits on top of it.
+    world.commits = [
+      ...Array.from({ length: 120 }, (_, k) => commit(400 - k)),
+      commit(200, `Revert "x"\n\nThis reverts commit ${MERGE}.`),
+      ...world.commits
+    ]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.reverted'])
   } finally {
     r.clean()
   }

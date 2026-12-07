@@ -43,6 +43,7 @@ import {
   readVerification,
   type VerificationReading
 } from './gsd.js'
+import type { CheckedOut } from './branch.js'
 import { openRegularFile } from './files.js'
 import type { TranscriptProgress, TranscriptResult } from './transcript.js'
 
@@ -125,6 +126,7 @@ const sessionState = z
     branch: z.string().max(255).optional(),
     commit: z.string().max(64).optional(),
     startCommit: z.string().max(64).optional(),
+    startedAt: count.optional(),
     superpowers: superpowersState.optional(),
     gsd: gsdState.optional(),
     agents: z.record(agentState)
@@ -604,7 +606,9 @@ class HookSession {
     for (const found of named) {
       if (this.state.gsd?.phases[found.phase] === undefined) {
         if (!written.has(found.phase)) continue
-        this.openPhase(found.phase, found.dir, found.name, repoRoot, agent?.startTime ?? Date.now())
+        // A subagent's phase starts with the agent; the main thread's with the write that opens it, not the session.
+        const startTime = id === undefined ? Date.now() : (agent?.startTime ?? Date.now())
+        this.openPhase(found.phase, found.dir, found.name, repoRoot, startTime)
       }
       const phase = this.state.gsd?.phases[found.phase]
       if (phase === undefined || phase.ended === true) continue
@@ -876,18 +880,25 @@ class HookSession {
   }
 
   /** The commit checked out when the session began: work is saved once the session has moved past it. */
-  noteStart(checked: { branch: string; commit: string } | undefined): void {
-    if (checked !== undefined && this.state.startCommit === undefined) this.state.startCommit = checked.commit
+  noteStart(checked: CheckedOut | undefined): void {
+    if (checked !== undefined && this.state.startCommit === undefined) {
+      this.state.startCommit = checked.commit
+      this.state.startedAt = Date.now()
+    }
   }
 
   /**
-   * Records the branch and commit checked out when a turn ends, once each time they change after the session has
-   * committed work of its own (`vinaya.change.saved` says work was saved): the pull request a run worked in is found
-   * later from its branch. A session whose start was not seen records every change.
+   * Records the branch and commit checked out when a turn ends, once each time they change, when the commit is the
+   * session's own work (`vinaya.change.saved` says work was saved): made by this repository's git user since the
+   * session began (a Codex session starts a run each turn, so a turn's own start is not the session's), on a branch other than the default one. A pull, or a checkout of someone else's pull request, moves the
+   * head but saves nothing. The pull request a run worked in is found later from the branch.
    */
-  noteBranch(checked: { branch: string; commit: string } | undefined): boolean {
+  noteBranch(checked: CheckedOut | undefined): boolean {
     if (checked === undefined || typeof this.state.run !== 'number') return false
-    if (checked.commit === this.state.startCommit) return false
+    if (checked.commit === this.state.startCommit || checked.defaultBranch === true) return false
+    // A minute of slack: git stores whole seconds and clocks of one machine still drift a little.
+    const since = this.state.startedAt ?? this.state.run
+    if (checked.own === undefined || checked.own.committedAt < since - 60_000) return false
     if (this.state.branch === checked.branch && this.state.commit === checked.commit) return false
     this.log.change.saved({ branch: checked.branch, commit: checked.commit })
     this.checkWrite()

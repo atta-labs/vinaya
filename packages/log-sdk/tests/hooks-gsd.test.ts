@@ -280,3 +280,17 @@ test('an agent reading an earlier phase for context is seated in the phase it wr
     log.clean()
   }
 }, 120_000)
+
+test('a phase the main thread opens starts at the write that opens it, not at the session start', async () => {
+  const log = harness('claude-code', 'gsd-main-start')
+  try {
+    await log.send('SessionStart')
+    await Bun.sleep(1500)
+    const before = Date.now()
+    await log.write({}, `${DIR}/01-CONTEXT.md`, 'context')
+    const started = (await log.readRun(`${log.runId}-phase-1`)).records.find((r) => r.name === E.runStarted)
+    expect(Number(BigInt(started?.time ?? '0') / 1_000_000n)).toBeGreaterThanOrEqual(before - 50)
+  } finally {
+    log.clean()
+  }
+}, 60_000)

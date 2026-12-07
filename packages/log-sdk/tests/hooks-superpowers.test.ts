@@ -426,13 +426,16 @@ test('the Superpowers version is read from the plugin a skill is loaded from, on
       JSON.stringify({ name: 'superpowers', version: '7.0.1' })
     )
     const read = `cat ${codexPlugin}/skills/subagent-driven-development/SKILL.md`
-    expect(superpowersVersion('exec_command', { cmd: read }, project, claude)).toBe('7.0.1')
+    const codexHome = join(root, 'codex')
+    expect(superpowersVersion('exec_command', { cmd: read }, project, claude, codexHome)).toBe('7.0.1')
+    // A Superpowers folder outside the project and the hosts' own folders is never read.
+    expect(superpowersVersion('exec_command', { cmd: read }, project, claude, join(root, 'elsewhere'))).toBeUndefined()
     // A skill of another plugin, or a manifest that is not Superpowers', gives no version.
     expect(
       superpowersVersion('Bash', { command: `cat ${root}/other/skills/x/SKILL.md` }, project, claude)
     ).toBeUndefined()
     writeFileSync(join(codexPlugin, '.codex-plugin/plugin.json'), JSON.stringify({ name: 'other', version: '1.0.0' }))
-    expect(superpowersVersion('exec_command', { cmd: read }, project, claude)).toBeUndefined()
+    expect(superpowersVersion('exec_command', { cmd: read }, project, claude, codexHome)).toBeUndefined()
 
     const entry = (scope: string, version: string, projectPath?: string) => ({
       scope,

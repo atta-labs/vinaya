@@ -311,7 +311,8 @@ export function superpowersVersion(
   tool: string | undefined,
   input: unknown,
   repoRoot: string,
-  claudeDir = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude')
+  claudeDir = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'),
+  codexHome = process.env.CODEX_HOME ?? join(homedir(), '.codex')
 ): string | undefined {
   const skill = (input as { skill?: unknown } | undefined)?.skill
   if (tool === 'Skill' && typeof skill === 'string' && skill.startsWith('superpowers:')) {
@@ -338,9 +339,13 @@ export function superpowersVersion(
   } catch {
     return undefined
   }
+  // Only a plugin the host installed, or one inside the project, is read: a tool call can name any path.
+  const places = [repoRoot, claudeDir, codexHome].map(realOrSelf)
   for (const match of text.slice(0, 64 * 1024).matchAll(SKILL_FILE)) {
     const root = match[1]
     if (root === undefined || !root.split('/').some((part) => part.startsWith('superpowers'))) continue
+    const real = realOrSelf(root)
+    if (!places.some((place) => real.startsWith(`${place}/`))) continue
     const version = manifestVersion(root)
     if (version !== undefined) return version
   }
