@@ -292,4 +292,25 @@ describe('the engine runtime public run control with a caller-supplied executor'
     ].sort()
     expect(names).toEqual(runControl)
   })
+
+  it('cutover-gate:gate-1 — the engine package exports only its root entry and its package manifest, and the repository alias maps only the bare package name to the root entry', () => {
+    const root = join(import.meta.dir, '../../../../..')
+    const manifest = JSON.parse(readFileSync(join(root, 'packages/vinaya-engine/package.json'), 'utf8')) as {
+      name: string
+      exports: Record<string, unknown>
+    }
+    expect(manifest.name).toBe('@attalabs/vinaya-engine')
+    expect(Object.keys(manifest.exports).sort()).toEqual(['.', './package.json'])
+    expect(manifest.exports['./package.json']).toBe('./package.json')
+    const rootEntry = manifest.exports['.'] as Record<string, string>
+    expect(new Set(Object.values(rootEntry))).toEqual(new Set(['./src/index.ts']))
+
+    const tsconfig = JSON.parse(readFileSync(join(root, 'tsconfig.json'), 'utf8')) as {
+      compilerOptions: { paths: Record<string, string[]> }
+    }
+    const aliases = Object.entries(tsconfig.compilerOptions.paths).filter(([alias]) =>
+      alias.startsWith('@attalabs/vinaya-engine')
+    )
+    expect(aliases).toEqual([['@attalabs/vinaya-engine', ['packages/vinaya-engine/src/index.ts']]])
+  })
 })
