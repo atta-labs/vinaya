@@ -105,6 +105,7 @@ describe('words', () => {
     expect(tokenWords(940)).toBe('940')
     expect(tokenWords(12_400)).toBe('12K')
     expect(tokenWords(1_900_000)).toBe('1.9M')
+    expect(tokenWords(1_569_000_000)).toBe('1.6B')
     expect(median([])).toBeNull()
     expect(median([3, 1, 2])).toBe(2)
     expect(median([4, 1, 3, 2])).toBe(2)
@@ -202,22 +203,25 @@ describe('the picture', () => {
     expect(q5?.bars.find((b) => b.label === 'findings resolved')?.state).toBe('unknown')
   })
 
-  test('a seat with an unknown token figure is drawn unknown, never as a smaller total', () => {
+  test('a seat bar adds only the tasks the seat recorded in full, and names the ones it left out', () => {
     const partial = run('a', {
       seats: [
         seat('developer', { models: ['sonnet'] }),
-        seat('code-reviewer', { models: ['sonnet'], cacheReadTokens: U('no cache-read count recorded') })
+        seat('code-reviewer', { models: ['sonnet'], cacheReadTokens: U('no cache-read count recorded') }),
+        seat('security', { models: ['sonnet'], inputTokens: U('no input count recorded') })
       ]
     })
-    const picture = presentStatisticsPicture([partial], ALL, NOW, READ)
+    const whole = run('b', { workRef: known('2536') })
+    const picture = presentStatisticsPicture([partial, whole], ALL, NOW, READ)
     if (picture.kind !== 'answers') throw new Error(picture.kind)
     const q3 = picture.answers.find((a) => a.id === 'q3')
     expect(q3?.bars.map((b) => [b.label, b.value, b.state])).toEqual([
-      ['developer', '1K', 'known'],
-      ['code-reviewer', 'unknown', 'unknown']
+      ['developer', '2K', 'known'],
+      ['code-reviewer', '1K · 1 left out', 'known'],
+      ['security', 'unknown', 'unknown']
     ])
-    expect(q3?.bars[0]?.share).toBe(1)
-    expect(q3?.unknowns[0]?.what).toBe('Tokens for 1 seat')
+    expect(q3?.bars[1]?.share).toBeCloseTo(1 / 3)
+    expect(q3?.unknowns[0]?.what).toBe('Tokens of 2 tasks per seat')
   })
 
   test('tokens count input, output and cache reads; time is the median run', () => {

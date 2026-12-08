@@ -102,7 +102,8 @@ export function durationWords(ms: number): string {
 export function tokenWords(tokens: number): string {
   if (tokens < 1000) return String(Math.round(tokens))
   if (tokens < 1_000_000) return `${Math.round(tokens / 1000)}K`
-  return `${(tokens / 1_000_000).toFixed(tokens < 10_000_000 ? 1 : 0)}M`
+  if (tokens < 1_000_000_000) return `${(tokens / 1_000_000).toFixed(tokens < 10_000_000 ? 1 : 0)}M`
+  return `${(tokens / 1_000_000_000).toFixed(tokens < 10_000_000_000 ? 1 : 0)}B`
 }
 
 /** The middle value; for an even count, the lower of the two middle values, so it is always a recorded figure. */
@@ -303,9 +304,9 @@ const knownValue = (f: Figure<number>): number | null => (f.known ? f.value : nu
 
 function q3(a: Answers['q3']): Presented {
   const perUnit: number[] = []
-  // A seat's bar counts only seats whose every token figure is known: a seat with any unknown figure is drawn as
-  // unknown, never as a smaller total.
-  const perSeat = new Map<string, { tokens: number; partial: boolean; runIds: Set<string> }>()
+  // A seat's bar adds only the tasks where that seat recorded every token figure, and names how many it left out: a
+  // task with an unknown figure is never added as a smaller total. A seat with no complete task is drawn as unknown.
+  const perSeat = new Map<string, { tokens: number; complete: number; leftOut: number; runIds: Set<string> }>()
   let costUnknown = 0
   for (const unit of a.units) {
     let unitTotal = 0
@@ -313,38 +314,46 @@ function q3(a: Answers['q3']): Presented {
     for (const seat of unit.seats) {
       const tokens = [knownValue(seat.inputTokens), knownValue(seat.outputTokens), knownValue(seat.cacheReadTokens)]
       const seatComplete = tokens.every((t) => t !== null)
-      if (!seatComplete) complete = false
       const sum = tokens.reduce<number>((s, t) => s + (t ?? 0), 0)
-      unitTotal += sum
-      const acc = perSeat.get(seat.seat) ?? { tokens: 0, partial: false, runIds: new Set() }
-      acc.tokens += sum
-      if (!seatComplete) acc.partial = true
-      for (const id of seat.runIds) acc.runIds.add(id)
+      const acc = perSeat.get(seat.seat) ?? { tokens: 0, complete: 0, leftOut: 0, runIds: new Set() }
+      if (seatComplete) {
+        unitTotal += sum
+        acc.tokens += sum
+        acc.complete += 1
+        for (const id of seat.runIds) acc.runIds.add(id)
+      } else {
+        complete = false
+        acc.leftOut += 1
+      }
       perSeat.set(seat.seat, acc)
       if (!seat.cost.known) costUnknown += 1
     }
     if (complete && unit.seats.length > 0) perUnit.push(unitTotal)
   }
-  const whole = [...perSeat.values()].filter((v) => !v.partial)
-  const all = whole.reduce((s, v) => s + v.tokens, 0)
-  const partialSeats = [...perSeat.values()].filter((v) => v.partial).length
+  const all = [...perSeat.values()].reduce((s, v) => s + v.tokens, 0)
+  const leftOut = [...perSeat.values()].reduce((s, v) => s + v.leftOut, 0)
   const items = [...perSeat.entries()]
-    .sort((x, y) => Number(x[1].partial) - Number(y[1].partial) || y[1].tokens - x[1].tokens)
+    .sort((x, y) => Number(x[1].complete === 0) - Number(y[1].complete === 0) || y[1].tokens - x[1].tokens)
     .map(
       ([seat, v]): Item => ({
-        bar: v.partial
-          ? { label: seat, value: 'unknown', share: null, tone: 'muted', state: 'unknown' }
-          : bar(seat, tokenWords(v.tokens), share(v.tokens, all)),
+        bar:
+          v.complete === 0
+            ? { label: seat, value: 'unknown', share: null, tone: 'muted', state: 'unknown' }
+            : bar(
+                seat,
+                v.leftOut > 0 ? `${tokenWords(v.tokens)} · ${v.leftOut} left out` : tokenWords(v.tokens),
+                share(v.tokens, all)
+              ),
         runIds: [...v.runIds].sort()
       })
     )
   const mid = median(perUnit)
   const unknowns: StatisticsUnknown[] = [
-    ...(partialSeats > 0
+    ...(leftOut > 0
       ? [
           {
-            what: `Tokens for ${plural(partialSeats, 'seat')}`,
-            why: 'a run of the seat recorded no input, output or cache-read count'
+            what: `Tokens of ${plural(leftOut, 'task')} per seat`,
+            why: 'the seat recorded no input, output or cache-read count there, so its bar leaves the task out'
           }
         ]
       : []),
