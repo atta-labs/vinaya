@@ -63,9 +63,13 @@ export function StatisticsReading({
 function emptyWords(filters: StatisticsFilters | undefined): { title: string; text: string } {
   if (filters) {
     const period = filters.period !== 'all' ? ` in the ${STATISTICS_PERIOD_LABELS[filters.period].toLowerCase()}` : ''
+    const name = STATISTICS_PROCESS_LABELS[filters.process]
     return {
-      title: `No finished ${STATISTICS_PROCESS_LABELS[filters.process]} runs${period}`,
-      text: 'Pick another process or a longer period, or finish a task with a workflow connected to the Log.'
+      title: `No finished ${name} runs${period}`,
+      text:
+        filters.process === 'vinaya-strict'
+          ? 'Pick a longer period, or finish a task with Vinaya connected to the Log.'
+          : `A run counts as ${name} only when its run start names that workflow; a run that names only the agent that ran it (Claude Code, Codex) is not counted. Pick another workflow or a longer period.`
     }
   }
   return {

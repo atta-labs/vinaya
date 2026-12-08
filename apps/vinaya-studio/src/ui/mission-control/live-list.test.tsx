@@ -330,6 +330,8 @@ describe('last sign and motion', () => {
             pathname: '/',
             chosen: null,
             onChoose: () => {},
+            workflow: 'vinaya-strict',
+            onChooseWorkflow: () => {},
             paused: motion.paused,
             onPause: motion.setPaused
           }),
@@ -489,7 +491,9 @@ const head = (state: MissionControlState, over: { chosen?: string | null; pathna
       state,
       pathname: over.pathname ?? '/',
       chosen: over.chosen ?? null,
-      onChoose: () => {}
+      onChoose: () => {},
+      workflow: 'vinaya-strict',
+      onChooseWorkflow: () => {}
     })
   )
 
@@ -721,8 +725,9 @@ describe('the connected list', () => {
     }
   })
 
-  it('lists each repository by name with its task count, the chosen one marked, and no "all" choice', async () => {
+  it('lists each repository with its task count, then each workflow, the chosen ones marked, and no "all" choice', async () => {
     const chosenSeen: (string | null)[] = []
+    const workflowSeen: string[] = []
     const container = document.getElementById('root') as HTMLElement
     const root = createRoot(container)
     const state = stateOf([repo('widgets', [task(1), task(2)]), repo('gadgets', [task(3)])])
@@ -732,17 +737,31 @@ describe('the connected list', () => {
           state,
           pathname: '/',
           chosen: 'acme/gadgets',
-          onChoose: (value) => chosenSeen.push(value)
+          onChoose: (value) => chosenSeen.push(value),
+          workflow: 'vinaya-strict',
+          onChooseWorkflow: (value) => workflowSeen.push(value)
         })
       )
     )
     const trigger = container.querySelector('[data-header-control="repository-filter"]') as HTMLElement
     await act(async () => trigger.click())
     const items = Array.from(document.querySelectorAll('[role="menuitemradio"]'))
-    expect(items.map((item) => item.textContent)).toEqual(['acme/gadgets (1)', 'acme/widgets (2)'])
-    expect(items.map((item) => item.getAttribute('aria-checked'))).toEqual(['true', 'false'])
+    expect(items.map((item) => item.textContent)).toEqual([
+      'acme/gadgets (1)',
+      'acme/widgets (2)',
+      'Vinaya strict',
+      'Superpowers',
+      'GSD'
+    ])
+    expect(items.map((item) => item.getAttribute('aria-checked'))).toEqual(['true', 'false', 'true', 'false', 'false'])
+    const labels = Array.from(document.querySelectorAll('[data-slot="dropdown-menu-label"]')).map((l) => l.textContent)
+    expect(labels).toEqual(['Repository', 'Workflow'])
     await act(async () => (items[1] as HTMLElement).click())
     expect(chosenSeen).toEqual(['acme/widgets'])
+    await act(async () => trigger.click())
+    const again = Array.from(document.querySelectorAll('[role="menuitemradio"]'))
+    await act(async () => (again[3] as HTMLElement).click())
+    expect(workflowSeen).toEqual(['superpowers'])
     await act(async () => root.unmount())
   })
 

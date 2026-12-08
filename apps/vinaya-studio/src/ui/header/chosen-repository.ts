@@ -1,8 +1,9 @@
 'use client'
 
+import { isStatisticsProcess, STATISTICS_PROCESS_PARAM, type StatisticsProcess } from '@vinaya/statistics'
 import { repositoryName } from '@vinaya/ui'
 import { useSearchParams } from 'next/navigation'
-import { chosenRepository } from '@/lib/scope'
+import { chosenRepository, chosenWorkflow } from '@/lib/scope'
 import { useSharedMissionControl } from '@/ui/mission-control/connection-provider'
 import { REPOSITORY_PARAM } from './screens'
 
@@ -14,4 +15,10 @@ export function useChosenRepository(): string | null {
   const { state } = useSharedMissionControl()
   const named = useSearchParams()?.get(REPOSITORY_PARAM) || null
   return chosenRepository(Object.values(state.repositories).map(repositoryName), named)
+}
+
+/** The workflow every screen shows: the one the page address names, else Vinaya strict. */
+export function useChosenWorkflow(): StatisticsProcess {
+  const named = useSearchParams()?.get(STATISTICS_PROCESS_PARAM) || null
+  return chosenWorkflow(isStatisticsProcess(named) ? named : null)
 }

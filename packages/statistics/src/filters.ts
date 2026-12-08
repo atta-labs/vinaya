@@ -47,11 +47,6 @@ export const DEFAULT_STATISTICS_FILTERS: StatisticsFilters = {
 /** How many runs each process holds in one repository and period: what the process chips show beside each name. */
 export type StatisticsProcessRuns = Readonly<Record<StatisticsProcess, number>>
 
-/** The process a board opens on when none is named: the one with the most runs, the first in chip order on a tie. */
-export function busiestProcess(runs: StatisticsProcessRuns): StatisticsProcess {
-  return STATISTICS_PROCESSES.reduce((best, process) => (runs[process] > runs[best] ? process : best))
-}
-
 /** The page-address search parameters that keep the board's own filters. */
 export const STATISTICS_PERIOD_PARAM = 'period'
 export const STATISTICS_PROCESS_PARAM = 'process'
@@ -82,14 +77,11 @@ export function filtersFromParams(params: {
   }
 }
 
-/**
- * The search parameters that carry `filters`. The period is left out at its default; the process is always named,
- * because a reader that is given none opens on the busiest process, not on a fixed one.
- */
+/** The search parameters that carry `filters`, leaving out each one still at its default. */
 export function paramsFromFilters(filters: StatisticsFilters): Record<string, string> {
   const params: Record<string, string> = {}
   if (filters.repository) params.repository = filters.repository
   if (filters.period !== DEFAULT_STATISTICS_FILTERS.period) params[STATISTICS_PERIOD_PARAM] = filters.period
-  params[STATISTICS_PROCESS_PARAM] = filters.process
+  if (filters.process !== DEFAULT_STATISTICS_FILTERS.process) params[STATISTICS_PROCESS_PARAM] = filters.process
   return params
 }

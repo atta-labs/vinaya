@@ -122,11 +122,14 @@ export function StatisticsCoverageLine({ coverage }: { coverage: StatisticsCover
 export function StatisticsFilterRow({
   filters,
   processRuns,
+  processChips = true,
   coverage,
   onFiltersChange
 }: {
   filters: StatisticsFilters
   processRuns?: StatisticsProcessRuns | null
+  /** Whether the row offers the process chips; a page whose header picks the process leaves them out. */
+  processChips?: boolean
   coverage: StatisticsCoverage | null
   onFiltersChange?: StatisticsFiltersChange
 }) {
@@ -137,7 +140,9 @@ export function StatisticsFilterRow({
       className='flex flex-wrap items-center gap-x-5 gap-y-3 border-b border-border px-4 py-4 font-mono min-[640px]:px-6'
     >
       <StatisticsPeriodMenu period={filters.period} onChange={(period) => onFiltersChange?.({ ...filters, period })} />
-      <StatisticsProcessChips filters={filters} processRuns={processRuns} onFiltersChange={onFiltersChange} />
+      {processChips ? (
+        <StatisticsProcessChips filters={filters} processRuns={processRuns} onFiltersChange={onFiltersChange} />
+      ) : null}
       <div className='grow' />
       {coverage ? <StatisticsCoverageLine coverage={coverage} /> : null}
     </section>
@@ -152,11 +157,14 @@ export function StatisticsFilterRow({
 export function StatisticsBoard({
   picture,
   links,
+  processChips = true,
   onFiltersChange,
   onOpenAnswer
 }: {
   picture: StatisticsPicture
   links: StatisticsLinks
+  /** Whether the board offers its own process chips; Studio's header picks the process instead. */
+  processChips?: boolean
   onFiltersChange?: StatisticsFiltersChange
   onOpenAnswer?: (id: StatisticsAnswerId) => void
 }) {
@@ -167,6 +175,7 @@ export function StatisticsBoard({
       <StatisticsFilterRow
         filters={picture.filters}
         processRuns={picture.kind === 'reading' ? null : picture.processRuns}
+        processChips={processChips}
         coverage={coverage}
         onFiltersChange={onFiltersChange}
       />

@@ -111,6 +111,7 @@ export function LiveStatisticsBoard() {
     <StatisticsBoard
       picture={picture}
       links={linksFor(picture.filters)}
+      processChips={false}
       onFiltersChange={(next) => router.replace(`${pathname}${queryOf(next)}`, { scroll: false })}
     />
   )
@@ -130,5 +131,5 @@ export function LiveStatisticsAnswer({ id }: { id: StatisticsAnswerId }) {
       : read.state === 'failed'
         ? failedPicture(filters, read.message)
         : { kind: 'empty', filters, processRuns: null, gap: null }
-  return <StatisticsBoard picture={picture} links={links} />
+  return <StatisticsBoard picture={picture} links={links} processChips={false} />
 }

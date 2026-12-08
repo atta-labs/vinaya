@@ -15,7 +15,7 @@ Statistics is the Studio screen that says what the Log adds up to. It answers te
 
 At `/statistics`. From the top:
 
-- **Filters.** The period (last 7, 30 or 90 days, or all time; 30 days by default) as a menu, and the process (Vinaya strict, Superpowers, GSD) as chips, each chip with how many of its runs the chosen repository holds in the period. Processes are never mixed: there is no "all processes" chip, and every answer counts one repository's runs of one process. Both are kept in the page address as the `period` and `process` search parameters, the period left out at its default. With no process named, the board opens on the process with the most runs in that repository and period, the first in chip order on a tie, and the address then names it. The header's repository filter picks the one repository. Beside the filters: how many runs were read, how many used, and how many were left out and why.
+- **Filters.** The period (last 7, 30 or 90 days, or all time; 30 days by default) as a menu. In Studio the header's scope menu picks the one repository and the one workflow (the process: Vinaya strict, Superpowers or GSD; Vinaya strict by default); a page with no header, the public site's, shows the process as chips instead, each with how many of its runs the repository holds in the period. Processes are never mixed: there is no "all processes" choice, and every answer counts one repository's runs of one process. Both are kept in the page address as the `period` and `process` search parameters, each left out at its default. Beside the filters: how many runs were read, how many used, and how many were left out and why.
 - **Every answer at a glance.** A strip of counts: answers, runs used, processes, figures unknown, and escapes (reverts and incidents), "?" while none is recorded.
 - **Answer cards.** One card per question, three to a row on a wide screen, two below 1100px, one below 700px. A card shows its number and question, the figure and what it counts, one bar per key (a model, a seat, a check, a version, a change size), the unknown figures grouped by reason, its coverage and an **Open** link. The parts of the cards in one row line up.
 
@@ -24,7 +24,7 @@ A run counts under a process only when its records name that workflow: a Vinaya 
 ## States
 
 - **Reading** — placeholders where the cards go, while the Log is read. The first read of a Log server can take over a minute; later reads come from the kept summaries.
-- **Empty** — no run to answer from. It names the process and the period ("No finished Superpowers runs in the last 30 days") and links to how a workflow connects to the Log.
+- **Empty** — no run to answer from. It names the process and the period ("No finished Superpowers runs in the last 30 days"); for Superpowers or GSD it says that a run counts only when its run start names that workflow, not only the agent that ran it. It links to how a workflow connects to the Log.
 - **A source not reached** — a warning naming the source and what was read instead; the answers from the sources that were read stay.
 
 ## One answer opened
@@ -45,7 +45,7 @@ The server's translator (`src/server/statistics/present.ts`) turns those answers
 
 ## The endpoint
 
-`/api/statistics` — an HTTP `GET` behind the launch session and the same Host and Origin checks as every route ([`studio.md`](studio.md)). Its search parameters are `repository` (an `owner/repo` of this launch), `period`, `process` and `answer`. It reads exactly one repository and one process: with no `repository` it reads the launch's first by `owner/repo`, and with no `process` the one with the most runs there in the period; the picture's filters say which it read, and the picture carries each process's run count for the chips. Without `answer` it answers the board's picture; with one, that answer opened. An unknown repository or answer is not found, and any method but `GET` or `HEAD` is refused. Every answer is JSON with `Cache-Control: no-store`.
+`/api/statistics` — an HTTP `GET` behind the launch session and the same Host and Origin checks as every route ([`studio.md`](studio.md)). Its search parameters are `repository` (an `owner/repo` of this launch), `period`, `process` and `answer`. It reads exactly one repository and one process: with no `repository` it reads the launch's first by `owner/repo`, and with no `process` Vinaya strict; the picture's filters say which it read, and the picture carries each process's run count for the chips. Without `answer` it answers the board's picture; with one, that answer opened. An unknown repository or answer is not found, and any method but `GET` or `HEAD` is refused. Every answer is JSON with `Cache-Control: no-store`.
 
 ## Shared components and data
 

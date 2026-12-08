@@ -72,7 +72,7 @@ From left to right:
 - **Now-line.** Where the task stands now, in a narrow measure: a long line wraps to two rows, and the room left over falls after it.
 - **Last sign.** Says what it counts, by the task's state. A running task shows the time since it last said anything. A task waiting on a person reads "waiting" and the time since the wait began. A presumed-dead task reads "silent" and the time since it last said anything. A task ready to merge reads "ready" and the time since it ended ready. A merged or closed task reads "merged" or "closed" and the time since that record. A time that is not known reads "unknown", never zero. Amber when the server flags the task amber, red when its state is presumed dead; the page never counts the silence itself.
 
-The board follows the header's repository filter: the counts bar, the rows and the feed show only the chosen repository's tasks. Repositories are never mixed on the board.
+The board follows the header's scope menu: the counts bar, the rows and the feed show only the chosen repository's tasks. Repositories are never mixed on the board. The board reads tasks the way Vinaya strict runs them, so with another workflow chosen it shows no board and says that Mission Control does not show that workflow's tasks yet.
 
 A task's link, group, milestone and sources are shown as the run recorded them at its start, never as the task's current state.
 

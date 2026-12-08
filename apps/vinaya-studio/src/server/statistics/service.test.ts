@@ -201,7 +201,7 @@ describe('the statistics route', () => {
     expect(reply.picture.kind).toBe('answers')
   })
 
-  test('reads one repository and one process: the first repository and the busiest process when none is named', async () => {
+  test('reads one repository and one process: the first repository and Vinaya strict when none is named', async () => {
     const { service } = setup()
     const route = createStatisticsRoute(service, () => NOW)
     const picture = async (path: string) => {
@@ -212,12 +212,12 @@ describe('the statistics route', () => {
     const first = await picture('/api/statistics')
     expect(first.filters).toEqual({ repository: 'acme/one', period: '30d', process: 'vinaya-strict' })
     const two = await picture('/api/statistics?repository=acme/two')
-    expect(two.filters.process).toBe('superpowers')
+    expect(two.filters.process).toBe('vinaya-strict')
     expect(two.kind === 'reading' ? null : two.processRuns).toEqual({ 'vinaya-strict': 1, superpowers: 2, gsd: 0 })
-    expect(two.kind === 'answers' ? two.coverage.read : null).toBe(2)
-    const named = await picture('/api/statistics?repository=acme/two&process=vinaya-strict')
-    expect(named.filters.process).toBe('vinaya-strict')
-    expect(named.kind === 'answers' ? named.coverage.read : null).toBe(1)
+    expect(two.kind === 'answers' ? two.coverage.read : null).toBe(1)
+    const named = await picture('/api/statistics?repository=acme/two&process=superpowers')
+    expect(named.filters.process).toBe('superpowers')
+    expect(named.kind === 'answers' ? named.coverage.read : null).toBe(2)
   })
 
   test('answers one answer opened, and refuses an unknown answer, repository or method', async () => {

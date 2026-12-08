@@ -1,21 +1,15 @@
 import type { ServerResponse } from 'node:http'
-import {
-  busiestProcess,
-  filtersFromParams,
-  isStatisticsAnswerId,
-  isStatisticsProcess,
-  type StatisticsReply
-} from '@vinaya/statistics'
-import { chosenRepository } from '../../lib/scope.ts'
+import { filtersFromParams, isStatisticsAnswerId, isStatisticsProcess, type StatisticsReply } from '@vinaya/statistics'
+import { chosenRepository, chosenWorkflow } from '../../lib/scope.ts'
 import type { RouteHandler } from '../host.ts'
-import { presentStatisticsDetail, presentStatisticsPicture, processRunsOf } from './present.ts'
+import { presentStatisticsDetail, presentStatisticsPicture } from './present.ts'
 import type { StatisticsService } from './service.ts'
 
 /**
  * The Statistics route: reads one repository's runs through the shared service and answers the finished picture of one
  * process, or one answer opened. Repositories and processes are never mixed: with no repository named it reads the
- * launch's first by `owner/repo`, and with no process named the one with the most runs there in the period; the
- * picture's filters say which. The host's session, Host and Origin checks run before it. Only `GET` is answered; an
+ * launch's first by `owner/repo`, and with no process named Vinaya strict, the same rules the header's scope menu
+ * follows; the picture's filters say which. The host's session, Host and Origin checks run before it. Only `GET` is answered; an
  * unknown repository or answer is not found.
  */
 
@@ -56,7 +50,7 @@ export function createStatisticsRoute(service: StatisticsService | null, now: ()
     const filters = {
       ...named,
       repository,
-      process: isStatisticsProcess(process) ? process : busiestProcess(processRunsOf(read.summaries, named.period, at))
+      process: chosenWorkflow(isStatisticsProcess(process) ? process : null)
     }
     const sources = { repositoryOf: read.repositoryOf, sources: read.sources }
     const reply: StatisticsReply =
