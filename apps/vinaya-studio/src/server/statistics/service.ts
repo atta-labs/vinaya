@@ -28,6 +28,8 @@ export type StatisticsRead = {
 }
 
 export type StatisticsService = {
+  /** Every repository of the launch that has an `owner/repo`: the ones a Statistics page can show. */
+  repositories(): string[]
   /** The runs of the repository `id` names (`owner/repo`), or of every repository when `id` is `null`. */
   read(id: string | null): Promise<StatisticsRead | null>
 }
@@ -132,6 +134,9 @@ export function createStatisticsService(deps: StatisticsServiceDeps): Statistics
   }
 
   return {
+    repositories() {
+      return deps.repositories.map(repositoryWireId).filter((id): id is string => id !== null)
+    },
     async read(id) {
       const chosen = id === null ? deps.repositories : deps.repositories.filter((r) => repositoryWireId(r) === id)
       if (chosen.length === 0) return null

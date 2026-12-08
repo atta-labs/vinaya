@@ -18,7 +18,9 @@ import { taskPageHref } from '@/ui/mission-control/links'
 
 /**
  * Statistics on the real Log: the shared board and answer page, fed the finished picture Studio's server reads. The
- * filters live in the page address, so a reload or a shared link keeps them; the browser never counts anything.
+ * filters live in the page address, so a reload or a shared link keeps them; the browser never counts anything. A
+ * filter the address does not name is left to the server, which reads one repository and one process and says which
+ * in the picture's filters; the links then carry them.
  */
 
 const BOARD = '/statistics'
@@ -40,26 +42,26 @@ function linksFor(filters: StatisticsFilters): StatisticsLinks {
   }
 }
 
-/** The filters the page address names. */
-function useFilters(): StatisticsFilters {
+/** The filters the page address names, and the query that asks the server for exactly those, nothing assumed. */
+function useFilters(): { filters: StatisticsFilters; named: Record<string, string> } {
   const params = useSearchParams()
-  return useMemo(
-    () =>
-      filtersFromParams({
-        repository: params.get('repository'),
-        period: params.get('period'),
-        process: params.get('process')
-      }),
-    [params]
-  )
+  return useMemo(() => {
+    const named: Record<string, string> = {}
+    for (const key of ['repository', 'period', 'process']) {
+      const value = params.get(key)
+      if (value) named[key] = value
+    }
+    return { filters: filtersFromParams(named), named }
+  }, [params])
 }
 
 type Read<T> = { state: 'reading' } | { state: 'read'; value: T } | { state: 'failed'; message: string }
 
-/** Reads the Statistics route for `filters` (and one answer, when named); a newer read replaces an older one. */
-function useStatistics(filters: StatisticsFilters, answer: StatisticsAnswerId | null): Read<StatisticsReply> {
+/** Reads the Statistics route for the `named` filters (and one answer, when named); a newer read replaces an older one. */
+function useStatistics(named: Record<string, string>, answer: StatisticsAnswerId | null): Read<StatisticsReply> {
   const [read, setRead] = useState<Read<StatisticsReply>>({ state: 'reading' })
-  const query = queryOf(filters, answer ? { answer } : {})
+  const search = new URLSearchParams({ ...named, ...(answer ? { answer } : {}) }).toString()
+  const query = search ? `?${search}` : ''
   useEffect(() => {
     const controller = new AbortController()
     setRead({ state: 'reading' })
@@ -82,6 +84,7 @@ function failedPicture(filters: StatisticsFilters, message: string): StatisticsP
   return {
     kind: 'empty',
     filters,
+    processRuns: null,
     gap: {
       title: 'Statistics not read.',
       text: 'Studio could not read the Log for these answers.',
@@ -92,10 +95,10 @@ function failedPicture(filters: StatisticsFilters, message: string): StatisticsP
 
 /** The Statistics board on the real Log. */
 export function LiveStatisticsBoard() {
-  const filters = useFilters()
+  const { filters, named } = useFilters()
   const router = useRouter()
   const pathname = usePathname()
-  const read = useStatistics(filters, null)
+  const read = useStatistics(named, null)
   const picture: StatisticsPicture =
     read.state === 'reading'
       ? { kind: 'reading', filters, progress: null }
@@ -107,7 +110,7 @@ export function LiveStatisticsBoard() {
   return (
     <StatisticsBoard
       picture={picture}
-      links={linksFor(filters)}
+      links={linksFor(picture.filters)}
       onFiltersChange={(next) => router.replace(`${pathname}${queryOf(next)}`, { scroll: false })}
     />
   )
@@ -115,8 +118,8 @@ export function LiveStatisticsBoard() {
 
 /** One answer opened, on the real Log. */
 export function LiveStatisticsAnswer({ id }: { id: StatisticsAnswerId }) {
-  const filters = useFilters()
-  const read = useStatistics(filters, id)
+  const { filters, named } = useFilters()
+  const read = useStatistics(named, id)
   const links = linksFor(filters)
   const detail: StatisticsAnswerDetail | null =
     read.state === 'read' && read.value.kind === 'detail' ? read.value.detail : null
@@ -126,6 +129,6 @@ export function LiveStatisticsAnswer({ id }: { id: StatisticsAnswerId }) {
       ? { kind: 'reading', filters, progress: null }
       : read.state === 'failed'
         ? failedPicture(filters, read.message)
-        : { kind: 'empty', filters, gap: null }
+        : { kind: 'empty', filters, processRuns: null, gap: null }
   return <StatisticsBoard picture={picture} links={links} />
 }

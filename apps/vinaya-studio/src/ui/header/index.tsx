@@ -24,43 +24,44 @@ import type { MissionControlState } from '@/lib/mission-control-connection'
 import { useSharedMissionControl } from '@/ui/mission-control/connection-provider'
 import { useMotion } from '@/ui/mission-control/motion'
 import { boardStatus, DOT_CLASSES, pulseOf, repositoryName } from '@/ui/mission-control/live-list'
+import { useChosenRepository } from './chosen-repository'
 import { hrefWithRepository, isOnScreen, REPOSITORY_PARAM, STUDIO_SCREENS } from './screens'
 
-export const ALL_REPOSITORIES = 'All repositories'
-/** The radio value of the "All repositories" item; a repository's own value is its `owner/repo`, which never holds `*`. */
-const ALL_VALUE = '*'
+/** What the closed filter reads before Studio has named any repository. */
+export const NO_REPOSITORY_YET = 'No repository yet'
 
 export type StudioHeaderViewProps = {
   state: MissionControlState
   pathname: string | null
-  /** The chosen repository's `owner/repo`, `null` for all of them. */
+  /** The repository every screen shows, `owner/repo`; `null` only while no repository is known yet. */
   chosen: string | null
-  onChoose: (repository: string | null) => void
+  onChoose: (repository: string) => void
   /** Whether the board's motion is paused; absent, the header shows no pause switch. */
   paused?: boolean
   onPause?: (paused: boolean) => void
 }
 
-/** The header's markup: its mark, the repository filter, its four screens, the live dot and the colour-scheme switch. */
+/**
+ * The header's markup: its mark, the repository filter, its four screens, the live dot and the colour-scheme switch.
+ * The filter picks one repository; there is no "all" choice, because Studio never mixes repositories.
+ */
 export function StudioHeaderView({ state, pathname, chosen, onChoose, paused, onPause }: StudioHeaderViewProps) {
-  const repositories = Object.values(state.repositories)
+  const repositories = Object.values(state.repositories).sort((a, b) =>
+    repositoryName(a).localeCompare(repositoryName(b))
+  )
   const pulse = pulseOf(state, boardStatus(state))
   const repositoryFilter = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant='subtle' className='min-w-0' data-header-control='repository-filter'>
           <span className='truncate' data-header-field='repository-filter'>
-            {chosen ?? ALL_REPOSITORIES}
+            {chosen ?? NO_REPOSITORY_YET}
           </span>
           <ChevronDown aria-hidden />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent aria-label='Repository'>
-        <DropdownMenuRadioGroup
-          value={chosen ?? ALL_VALUE}
-          onValueChange={(value) => onChoose(value === ALL_VALUE ? null : value)}
-        >
-          <DropdownMenuRadioItem value={ALL_VALUE}>{ALL_REPOSITORIES}</DropdownMenuRadioItem>
+        <DropdownMenuRadioGroup value={chosen ?? ''} onValueChange={onChoose}>
           {repositories.map((repo) => (
             <DropdownMenuRadioItem key={repo.id} value={repositoryName(repo)}>
               {repositoryName(repo)} ({Object.keys(repo.tasks).length})
@@ -159,12 +160,11 @@ export function StudioHeader() {
   const searchParams = useSearchParams()
   const { state } = useSharedMissionControl()
   const motion = useMotion()
-  const chosen = searchParams?.get(REPOSITORY_PARAM) || null
+  const chosen = useChosenRepository()
 
-  const onChoose = (repository: string | null) => {
+  const onChoose = (repository: string) => {
     const next = new URLSearchParams(searchParams?.toString() ?? '')
-    if (repository === null) next.delete(REPOSITORY_PARAM)
-    else next.set(REPOSITORY_PARAM, repository)
+    next.set(REPOSITORY_PARAM, repository)
     const query = next.toString()
     router.replace(`${pathname ?? '/'}${query ? `?${query}` : ''}`)
   }

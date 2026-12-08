@@ -4,8 +4,8 @@ import type { StatisticsAnswerDetail, StatisticsAnswerId, StatisticsPicture } fr
 /**
  * A fixed copy of the real Statistics answers, taken from Vinaya's own Log (`atta-labs/vinaya`) on 2026-12-08 with Studio's
  * server translation: every figure, bar and unknown is what that Log recorded then. A landing page shows it so a visitor
- * sees real answers, not made-up ones. Superpowers and GSD runs do not name their workflow in the Log yet, so those two
- * filters read as an empty Log. Each opened answer keeps the first 5 runs behind each row. Generated, not written by
+ * sees real answers, not made-up ones. One repository and one process at a time, never mixed: a process with no
+ * named runs in that Log reads as empty. Each opened answer keeps the first 5 runs behind each row. Generated, not written by
  * hand: to refresh it, take the answers again.
  */
 
@@ -18,6 +18,7 @@ type Shown =
 const PICTURES: readonly Shown[] = [
   {
     kind: 'answers',
+    processRuns: { 'vinaya-strict': 77, superpowers: 0, gsd: 0 },
     coverage: { read: 77, used: 66, unfinished: 11, noWorkReference: 0 },
     counts: [
       { value: '11', label: 'ANSWERS', tone: 'foreground' },
@@ -349,9 +350,10 @@ const PICTURES: readonly Shown[] = [
     ],
     gap: null
   },
-  { kind: 'empty', gap: null },
+  { kind: 'empty', processRuns: { 'vinaya-strict': 77, superpowers: 0, gsd: 0 }, gap: null },
   {
     kind: 'answers',
+    processRuns: { 'vinaya-strict': 216, superpowers: 0, gsd: 0 },
     coverage: { read: 216, used: 195, unfinished: 21, noWorkReference: 0 },
     counts: [
       { value: '11', label: 'ANSWERS', tone: 'foreground' },
@@ -693,36 +695,33 @@ const PICTURES: readonly Shown[] = [
       }
     ],
     gap: null
-  }
+  },
+  { kind: 'empty', processRuns: { 'vinaya-strict': 216, superpowers: 0, gsd: 0 }, gap: null }
 ] as unknown as readonly Shown[]
 
 /** Which picture each `period|process` pair shows. */
 const BY_FILTERS: Readonly<Record<string, number>> = {
-  '7d|all': 0,
   '7d|vinaya-strict': 0,
   '7d|superpowers': 1,
   '7d|gsd': 1,
-  '30d|all': 2,
   '30d|vinaya-strict': 2,
-  '30d|superpowers': 1,
-  '30d|gsd': 1,
-  '90d|all': 2,
+  '30d|superpowers': 3,
+  '30d|gsd': 3,
   '90d|vinaya-strict': 2,
-  '90d|superpowers': 1,
-  '90d|gsd': 1,
-  'all|all': 2,
+  '90d|superpowers': 3,
+  '90d|gsd': 3,
   'all|vinaya-strict': 2,
-  'all|superpowers': 1,
-  'all|gsd': 1
+  'all|superpowers': 3,
+  'all|gsd': 3
 }
 
-/** The snapshot's picture under `filters`; the repository filter is not part of a snapshot. */
+/** The snapshot's picture under `filters`, always of `atta-labs/vinaya`, the one repository it holds. */
 export function snapshotStatisticsPicture(filters: StatisticsFilters): StatisticsPicture {
   const shown = PICTURES[BY_FILTERS[`${filters.period}|${filters.process}`] ?? 0] as Shown
-  return { ...shown, filters } as StatisticsPicture
+  return { ...shown, filters: { ...filters, repository: 'atta-labs/vinaya' } } as StatisticsPicture
 }
 
-/** Every answer opened, over the last 30 days and every process, with the first runs behind each row. */
+/** Every answer opened, over the last 30 days of Vinaya strict runs, with the first runs behind each row. */
 const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetail>>> = {
   q1: {
     answer: {
@@ -5564,7 +5563,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
   }
 } as unknown as Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetail>>>
 
-/** One answer opened, over the last 30 days and every process; `null` for an answer the snapshot does not hold. */
+/** One answer opened, over the last 30 days of Vinaya strict runs; `null` for an answer the snapshot does not hold. */
 export function snapshotStatisticsDetail(id: StatisticsAnswerId): StatisticsAnswerDetail | null {
   return DETAILS[id] ?? null
 }

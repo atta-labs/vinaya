@@ -1,0 +1,17 @@
+'use client'
+
+import { repositoryName } from '@vinaya/ui'
+import { useSearchParams } from 'next/navigation'
+import { chosenRepository } from '@/lib/scope'
+import { useSharedMissionControl } from '@/ui/mission-control/connection-provider'
+import { REPOSITORY_PARAM } from './screens'
+
+/**
+ * The repository every screen shows: the one the page address names when the launch has it, else the first by
+ * `owner/repo`. The header, Mission Control's list and the Statistics endpoint pick it by the same rule.
+ */
+export function useChosenRepository(): string | null {
+  const { state } = useSharedMissionControl()
+  const named = useSearchParams()?.get(REPOSITORY_PARAM) || null
+  return chosenRepository(Object.values(state.repositories).map(repositoryName), named)
+}

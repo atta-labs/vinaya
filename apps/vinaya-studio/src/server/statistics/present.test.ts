@@ -20,7 +20,7 @@ import {
 const U = <T = never>(reason = 'not recorded') => unknown<T>(reason)
 const NOW = Date.parse('2026-12-07T00:00:00.000Z')
 const DAY = 86_400_000
-const ALL: StatisticsFilters = { repository: null, period: 'all', process: 'all' }
+const ALL: StatisticsFilters = { repository: null, period: 'all', process: 'vinaya-strict' }
 const READ = {
   repositoryOf: () => 'atta-labs/vinaya',
   sources: [{ name: "this machine's copy", reached: true, detail: 'read' }]
@@ -252,7 +252,7 @@ describe('the picture', () => {
 
 describe('one answer opened', () => {
   test('Q1 lists each model with its rounds and the runs behind it', () => {
-    const runs = [run('a'), run('b', { rounds: known(2), workRef: known('Task 1'), processName: known('claude-code') })]
+    const runs = [run('a'), run('b', { rounds: known(2), workRef: known('Task 1') })]
     const detail = presentStatisticsDetail('q1', runs, ALL, NOW, READ)
     expect(detail?.keyLabel).toBe('MODEL')
     const row = detail?.rows[0]
@@ -261,7 +261,7 @@ describe('one answer opened', () => {
     expect(row?.cells[4]).toEqual({ kind: 'rounds', counts: [1, 1, 0] })
     expect(row?.runs.map((r) => [r.title, r.reference, r.taskNumber, r.process, r.repository])).toEqual([
       ['Task #2535', '#2535', 2535, 'vinaya strict 0.5.23', 'atta-labs/vinaya'],
-      ['Task 1', 'run b', null, 'unnamed process 0.5.23', 'atta-labs/vinaya']
+      ['Task 1', 'run b', null, 'vinaya strict 0.5.23', 'atta-labs/vinaya']
     ])
   })
 

@@ -14,7 +14,7 @@ import { createStatisticsService, STATISTICS_FRESH_MS } from './service.ts'
 const U = (reason = 'not recorded') => unknown(reason)
 const NOW = Date.parse('2026-12-07T00:00:00.000Z')
 
-function summary(id: string, traceHex: string): RunSummary {
+function summary(id: string, traceHex: string, process = 'vinaya'): RunSummary {
   return {
     runId: known(id),
     traceId: traceHex.padEnd(32, '0'),
@@ -37,7 +37,7 @@ function summary(id: string, traceHex: string): RunSummary {
     notPassed: [],
     checkTimeMs: U(),
     phaseTimeMs: U(),
-    processName: known('vinaya'),
+    processName: known(process),
     processVersion: known('1.0.0'),
     flowVersion: U(),
     processDigest: U(),
@@ -110,7 +110,10 @@ function setup(report = REPORT) {
   ]
   const stores = new Map([
     [join(root, 'one-store'), [summary('r1', 'a1')]],
-    [join(root, 'two-store'), [summary('r2', 'b2')]]
+    [
+      join(root, 'two-store'),
+      [summary('r2', 'b2'), summary('s1', 'c1', 'superpowers'), summary('s2', 'c2', 'superpowers')]
+    ]
   ])
   const calls: CollectOptions[] = []
   let now = NOW
@@ -131,8 +134,9 @@ describe('the statistics service', () => {
     const one = await service.read('acme/one')
     expect(one?.summaries.map((s) => s.traceId.slice(0, 2))).toEqual(['a1'])
     expect(one?.repositoryOf('r1')).toBe('acme/one')
+    expect(service.repositories()).toEqual(['acme/one', 'acme/two'])
     const all = await service.read(null)
-    expect(all?.summaries).toHaveLength(2)
+    expect(all?.summaries).toHaveLength(4)
     expect(all?.repositoryOf('r2')).toBe('acme/two')
     expect(await service.read('acme/none')).toBeNull()
   })
@@ -144,7 +148,7 @@ describe('the statistics service', () => {
     expect(calls.find((c) => c.storeDir.endsWith('two-store'))?.server).toBeUndefined()
     const missed = two?.sources.find((s) => !s.reached)
     expect(missed?.detail).toContain('READ_TOKEN')
-    expect(two?.summaries).toHaveLength(1)
+    expect(two?.summaries).toHaveLength(3)
   })
 
   test('a read is shared while fresh, and the Log is read again after', async () => {
@@ -193,8 +197,27 @@ describe('the statistics route', () => {
     const reply = answer.json as StatisticsReply
     expect(reply.kind).toBe('picture')
     if (reply.kind !== 'picture') return
-    expect(reply.picture.filters).toEqual({ repository: 'acme/one', period: '7d', process: 'all' })
+    expect(reply.picture.filters).toEqual({ repository: 'acme/one', period: '7d', process: 'vinaya-strict' })
     expect(reply.picture.kind).toBe('answers')
+  })
+
+  test('reads one repository and one process: the first repository and the busiest process when none is named', async () => {
+    const { service } = setup()
+    const route = createStatisticsRoute(service, () => NOW)
+    const picture = async (path: string) => {
+      const reply = (await get(route, path)).json as StatisticsReply
+      if (reply.kind !== 'picture') throw new Error(reply.kind)
+      return reply.picture
+    }
+    const first = await picture('/api/statistics')
+    expect(first.filters).toEqual({ repository: 'acme/one', period: '30d', process: 'vinaya-strict' })
+    const two = await picture('/api/statistics?repository=acme/two')
+    expect(two.filters.process).toBe('superpowers')
+    expect(two.kind === 'reading' ? null : two.processRuns).toEqual({ 'vinaya-strict': 1, superpowers: 2, gsd: 0 })
+    expect(two.kind === 'answers' ? two.coverage.read : null).toBe(2)
+    const named = await picture('/api/statistics?repository=acme/two&process=vinaya-strict')
+    expect(named.filters.process).toBe('vinaya-strict')
+    expect(named.kind === 'answers' ? named.coverage.read : null).toBe(1)
   })
 
   test('answers one answer opened, and refuses an unknown answer, repository or method', async () => {

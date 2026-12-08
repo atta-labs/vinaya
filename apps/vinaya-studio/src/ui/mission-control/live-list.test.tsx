@@ -501,7 +501,8 @@ describe('the header', () => {
     expect(labels.every((i) => i > 0)).toBe(true)
     expect(labels).toEqual([...labels].sort((x, y) => x - y))
     expect(out).not.toContain('Milestones')
-    expect(out).toContain('data-header-field="repository-filter">All repositories')
+    expect(out).toContain('data-header-field="repository-filter">No repository yet')
+    expect(out).not.toMatch(/All\s+repositories/)
     expect(out).toContain('data-board-dot="live"')
     expect(out).toContain('live · 10:29:30 UTC')
     expect(out).not.toContain('branch')
@@ -720,7 +721,7 @@ describe('the connected list', () => {
     }
   })
 
-  it('lists All repositories first, then each repository with its task count, the chosen one marked', async () => {
+  it('lists each repository by name with its task count, the chosen one marked, and no "all" choice', async () => {
     const chosenSeen: (string | null)[] = []
     const container = document.getElementById('root') as HTMLElement
     const root = createRoot(container)
@@ -738,8 +739,8 @@ describe('the connected list', () => {
     const trigger = container.querySelector('[data-header-control="repository-filter"]') as HTMLElement
     await act(async () => trigger.click())
     const items = Array.from(document.querySelectorAll('[role="menuitemradio"]'))
-    expect(items.map((item) => item.textContent)).toEqual(['All repositories', 'acme/widgets (2)', 'acme/gadgets (1)'])
-    expect(items.map((item) => item.getAttribute('aria-checked'))).toEqual(['false', 'false', 'true'])
+    expect(items.map((item) => item.textContent)).toEqual(['acme/gadgets (1)', 'acme/widgets (2)'])
+    expect(items.map((item) => item.getAttribute('aria-checked'))).toEqual(['true', 'false'])
     await act(async () => (items[1] as HTMLElement).click())
     expect(chosenSeen).toEqual(['acme/widgets'])
     await act(async () => root.unmount())

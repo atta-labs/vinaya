@@ -18,7 +18,9 @@ import {
   type StatisticsFilters,
   type StatisticsGap,
   type StatisticsPicture,
+  STATISTICS_PROCESSES,
   type StatisticsProcess,
+  type StatisticsProcessRuns,
   type StatisticsRow,
   type StatisticsRun,
   type StatisticsTone,
@@ -59,7 +61,7 @@ export type StatisticsReadSources = {
 // Filters
 
 /** The process a run belongs to, from what its run start recorded; `null` when it names none the board knows. */
-export function processOfRun(run: RunSummary): Exclude<StatisticsProcess, 'all'> | null {
+export function processOfRun(run: RunSummary): StatisticsProcess | null {
   // A summary stored before the process name was summarized has no such figure: a Vinaya run then shows by its version.
   const name = (run as Partial<RunSummary>).processName
   if (name?.known) {
@@ -80,8 +82,21 @@ export function filterRuns(summaries: readonly RunSummary[], filters: Statistics
       const started = Date.parse(run.startedAt.value)
       if (!Number.isFinite(started) || started < nowMs - span) return false
     }
-    return filters.process === 'all' || processOfRun(run) === filters.process
+    return processOfRun(run) === filters.process
   })
+}
+
+/** How many runs of each process start inside the period: what the process chips count, and how a default is chosen. */
+export function processRunsOf(
+  summaries: readonly RunSummary[],
+  period: StatisticsFilters['period'],
+  nowMs: number
+): StatisticsProcessRuns {
+  const runs = { 'vinaya-strict': 0, superpowers: 0, gsd: 0 }
+  for (const process of STATISTICS_PROCESSES) {
+    runs[process] = filterRuns(summaries, { repository: null, period, process }, nowMs).length
+  }
+  return runs
 }
 
 // ---------------------------------------------------------------------------
@@ -736,10 +751,11 @@ export function presentStatisticsPicture(
   read: StatisticsReadSources
 ): StatisticsPicture {
   const kept = filterRuns(summaries, filters, nowMs)
+  const processRuns = processRunsOf(summaries, filters.period, nowMs)
   const gap = gapOf(read)
   const { answers, presented } = presentAll(kept)
   const coverage = answers.q1.coverage
-  if (coverage.runsUsed === 0) return { kind: 'empty', filters, gap }
+  if (coverage.runsUsed === 0) return { kind: 'empty', filters, processRuns, gap }
   const processes = new Set(kept.map((r) => processOfRun(r) ?? 'unnamed')).size
   const unknownFigures = presented.reduce((s, p) => s + p.unknownCount, 0)
   const escapes = answers.q5.escapes.known
@@ -757,6 +773,7 @@ export function presentStatisticsPicture(
   return {
     kind: 'answers',
     filters,
+    processRuns,
     coverage: {
       read: coverage.runsRead,
       used: coverage.runsUsed,

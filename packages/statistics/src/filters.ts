@@ -1,6 +1,7 @@
 /**
- * What a statistics picture was built for: one repository or all of them, a period of run start times, and one
- * process or every process. The repository is the header's choice; the period and the process are the board's own.
+ * What a statistics picture was built for: one repository, a period of run start times, and one process (the
+ * workflow the runs belong to). Repositories and workflows are never mixed: the repository is the header's choice; the
+ * period and the process are the board's own.
  */
 
 export const STATISTICS_PERIODS = ['7d', '30d', '90d', 'all'] as const
@@ -21,24 +22,35 @@ export const STATISTICS_PERIOD_SPAN_MS: Record<StatisticsPeriod, number | null> 
   all: null
 }
 
-export const STATISTICS_PROCESSES = ['all', 'vinaya-strict', 'superpowers', 'gsd'] as const
+export const STATISTICS_PROCESSES = ['vinaya-strict', 'superpowers', 'gsd'] as const
 export type StatisticsProcess = (typeof STATISTICS_PROCESSES)[number]
 
 export const STATISTICS_PROCESS_LABELS: Record<StatisticsProcess, string> = {
-  all: 'All processes',
   'vinaya-strict': 'Vinaya strict',
   superpowers: 'Superpowers',
   gsd: 'GSD'
 }
 
 export type StatisticsFilters = {
-  /** The chosen repository's `owner/repo`; `null` reads every repository. */
+  /** The chosen repository's `owner/repo`; `null` until a reader names the one it read. */
   readonly repository: string | null
   readonly period: StatisticsPeriod
   readonly process: StatisticsProcess
 }
 
-export const DEFAULT_STATISTICS_FILTERS: StatisticsFilters = { repository: null, period: '30d', process: 'all' }
+export const DEFAULT_STATISTICS_FILTERS: StatisticsFilters = {
+  repository: null,
+  period: '30d',
+  process: 'vinaya-strict'
+}
+
+/** How many runs each process holds in one repository and period: what the process chips show beside each name. */
+export type StatisticsProcessRuns = Readonly<Record<StatisticsProcess, number>>
+
+/** The process a board opens on when none is named: the one with the most runs, the first in chip order on a tie. */
+export function busiestProcess(runs: StatisticsProcessRuns): StatisticsProcess {
+  return STATISTICS_PROCESSES.reduce((best, process) => (runs[process] > runs[best] ? process : best))
+}
 
 /** The page-address search parameters that keep the board's own filters. */
 export const STATISTICS_PERIOD_PARAM = 'period'
@@ -50,6 +62,11 @@ function isPeriod(value: string | null | undefined): value is StatisticsPeriod {
 
 function isProcess(value: string | null | undefined): value is StatisticsProcess {
   return value !== null && value !== undefined && (STATISTICS_PROCESSES as readonly string[]).includes(value)
+}
+
+/** Whether `value` names a process. */
+export function isStatisticsProcess(value: string | null | undefined): value is StatisticsProcess {
+  return isProcess(value)
 }
 
 /** The filters a page address names; an unknown or missing value falls back to the default. */
@@ -65,11 +82,14 @@ export function filtersFromParams(params: {
   }
 }
 
-/** The search parameters that carry `filters`, leaving out each one still at its default. */
+/**
+ * The search parameters that carry `filters`. The period is left out at its default; the process is always named,
+ * because a reader that is given none opens on the busiest process, not on a fixed one.
+ */
 export function paramsFromFilters(filters: StatisticsFilters): Record<string, string> {
   const params: Record<string, string> = {}
   if (filters.repository) params.repository = filters.repository
   if (filters.period !== DEFAULT_STATISTICS_FILTERS.period) params[STATISTICS_PERIOD_PARAM] = filters.period
-  if (filters.process !== DEFAULT_STATISTICS_FILTERS.process) params[STATISTICS_PROCESS_PARAM] = filters.process
+  params[STATISTICS_PROCESS_PARAM] = filters.process
   return params
 }

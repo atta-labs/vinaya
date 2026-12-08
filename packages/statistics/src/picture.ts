@@ -1,4 +1,4 @@
-import type { StatisticsFilters } from './filters'
+import type { StatisticsFilters, StatisticsProcessRuns } from './filters'
 
 /**
  * The statistics picture every Statistics screen draws: each answer ready to show, the coverage of what was read, and
@@ -110,11 +110,15 @@ export type StatisticsPicture =
   | {
       readonly kind: 'empty'
       readonly filters: StatisticsFilters
+      /** Runs of each process in the repository and period: the chips' counts; `null` when nothing was read. */
+      readonly processRuns: StatisticsProcessRuns | null
       readonly gap: StatisticsGap | null
     }
   | {
       readonly kind: 'answers'
       readonly filters: StatisticsFilters
+      /** Runs of each process in the repository and period: the chips' counts. */
+      readonly processRuns: StatisticsProcessRuns
       readonly coverage: StatisticsCoverage
       /** The strip of every answer at a glance. */
       readonly counts: readonly StatisticsCount[]
@@ -190,8 +194,9 @@ export type StatisticsLinks = {
 }
 
 /**
- * The Studio server's Statistics route. `GET` with `period`, `process` and, to read one repository, `repository`
- * (`owner/repo`) answers the board's picture; add `answer` (a question id) for that answer opened. The answer is a
+ * The Studio server's Statistics route. `GET` with `repository` (`owner/repo`), `period` and `process` answers the
+ * board's picture of that one repository and process; a missing repository reads the launch's first by `owner/repo`,
+ * and a missing process the one with the most runs there. The picture's filters name what was read; add `answer` (a question id) for that answer opened. The answer is a
  * `StatisticsReply`: the finished picture, never a run summary or a credential.
  */
 export const STATISTICS_ROUTE = '/api/statistics'

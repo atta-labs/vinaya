@@ -220,10 +220,17 @@ const SUPERPOWERS_Q2: StatisticsAnswer = answer(
 )
 
 /** How many runs each process stands for in the mock, and its version. */
-const PROCESS_RUNS: Record<Exclude<StatisticsProcess, 'all'>, { runs: number; version: string }> = {
+const PROCESS_RUNS: Record<StatisticsProcess, { runs: number; version: string }> = {
   'vinaya-strict': { runs: 12, version: 'vinaya strict 0.41' },
   superpowers: { runs: 8, version: 'superpowers 6.3.0' },
   gsd: { runs: 4, version: 'gsd 1.42.3' }
+}
+
+/** The chips' counts in the mock: each process's runs. */
+const MOCK_PROCESS_RUNS = {
+  'vinaya-strict': PROCESS_RUNS['vinaya-strict'].runs,
+  superpowers: PROCESS_RUNS.superpowers.runs,
+  gsd: PROCESS_RUNS.gsd.runs
 }
 
 function counts(used: number, processes: number, unknownFigures: number, escapes: number): StatisticsCount[] {
@@ -242,16 +249,6 @@ function unknownFigures(answers: readonly StatisticsAnswer[]): number {
 
 /** The mock picture for `filters`. Every process reads the same made-up answers, with its own coverage. */
 export function mockStatisticsPicture(filters: StatisticsFilters = DEFAULT_STATISTICS_FILTERS): StatisticsPicture {
-  if (filters.process === 'all') {
-    return {
-      kind: 'answers',
-      filters,
-      coverage: { read: 32, used: 24, unfinished: 2, noWorkReference: 6 },
-      counts: counts(24, 3, unknownFigures(ALL_ANSWERS), 1),
-      answers: ALL_ANSWERS,
-      gap: null
-    }
-  }
   const { runs, version } = PROCESS_RUNS[filters.process]
   const answers = ALL_ANSWERS.map((a) =>
     a.id === 'q2' && filters.process === 'superpowers'
@@ -261,6 +258,7 @@ export function mockStatisticsPicture(filters: StatisticsFilters = DEFAULT_STATI
   return {
     kind: 'answers',
     filters,
+    processRuns: MOCK_PROCESS_RUNS,
     coverage: { read: runs + 2, used: runs, unfinished: 1, noWorkReference: 1 },
     counts: counts(runs, 1, unknownFigures(answers), filters.process === 'vinaya-strict' ? 1 : 0),
     answers,
@@ -275,7 +273,7 @@ export function mockReadingPicture(filters: StatisticsFilters = DEFAULT_STATISTI
 
 /** The mock picture of a Log with no finished run. */
 export function mockEmptyPicture(filters: StatisticsFilters = DEFAULT_STATISTICS_FILTERS): StatisticsPicture {
-  return { kind: 'empty', filters, gap: null }
+  return { kind: 'empty', filters, processRuns: { 'vinaya-strict': 0, superpowers: 0, gsd: 0 }, gap: null }
 }
 
 /** A Log server the mock could not reach, its local copy read. */

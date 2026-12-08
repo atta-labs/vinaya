@@ -1,8 +1,7 @@
 'use client'
 
 import { LiveList as SharedLiveList, type LiveListProps } from '@vinaya/ui'
-import { useSearchParams } from 'next/navigation'
-import { REPOSITORY_PARAM } from '@/ui/header/screens'
+import { useChosenRepository } from '@/ui/header/chosen-repository'
 import { useSharedMissionControl } from './connection-provider'
 import { STUDIO_LINKS } from './links'
 
@@ -24,9 +23,9 @@ export function LiveList(props: LiveListProps) {
   return <SharedLiveList links={STUDIO_LINKS} {...props} />
 }
 
-/** The connected list: the page's one subscription to the live route. */
+/** The connected list: the page's one subscription to the live route, showing the one repository the header picks. */
 export function MissionControlLiveList() {
   const { state, now, retry } = useSharedMissionControl()
-  const chosen = useSearchParams()?.get(REPOSITORY_PARAM) || null
+  const chosen = useChosenRepository()
   return <LiveList state={state} repository={chosen} now={now} onRetry={retry} />
 }

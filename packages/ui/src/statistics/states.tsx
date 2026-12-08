@@ -59,20 +59,13 @@ export function StatisticsReading({
   )
 }
 
-/** What an empty board says: the whole Log empty, or only these filters, named. */
+/** What an empty board says: no runs of the chosen process in the period, named, or the whole Log empty. */
 function emptyWords(filters: StatisticsFilters | undefined): { title: string; text: string } {
-  const period =
-    filters && filters.period !== 'all' ? ` in the ${STATISTICS_PERIOD_LABELS[filters.period].toLowerCase()}` : ''
-  if (filters && filters.process !== 'all') {
+  if (filters) {
+    const period = filters.period !== 'all' ? ` in the ${STATISTICS_PERIOD_LABELS[filters.period].toLowerCase()}` : ''
     return {
-      title: `No ${STATISTICS_PROCESS_LABELS[filters.process]} runs${period}`,
-      text: 'Pick another process or a longer period.'
-    }
-  }
-  if (period) {
-    return {
-      title: `No finished runs${period}`,
-      text: 'Pick a longer period, or finish a task with a workflow connected to the Log.'
+      title: `No finished ${STATISTICS_PROCESS_LABELS[filters.process]} runs${period}`,
+      text: 'Pick another process or a longer period, or finish a task with a workflow connected to the Log.'
     }
   }
   return {

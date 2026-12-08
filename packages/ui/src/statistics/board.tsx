@@ -10,7 +10,8 @@ import {
   type StatisticsFilters,
   type StatisticsLinks,
   type StatisticsPeriod,
-  type StatisticsPicture
+  type StatisticsPicture,
+  type StatisticsProcessRuns
 } from '@vinaya/statistics'
 import { ChevronDown } from 'lucide-react'
 import {
@@ -61,12 +62,17 @@ export function StatisticsPeriodMenu({
   )
 }
 
-/** The process choice: one chip per process, the chosen one filled. Stays on one line and scrolls sideways. */
+/**
+ * The process choice: one chip per process with its run count when known, the chosen one filled; there is no "all"
+ * chip, because processes are never mixed. Stays on one line and scrolls sideways.
+ */
 export function StatisticsProcessChips({
   filters,
+  processRuns,
   onFiltersChange
 }: {
   filters: StatisticsFilters
+  processRuns?: StatisticsProcessRuns | null
   onFiltersChange?: StatisticsFiltersChange
 }) {
   return (
@@ -87,6 +93,7 @@ export function StatisticsProcessChips({
           }}
         >
           {STATISTICS_PROCESS_LABELS[process]}
+          {processRuns ? <span className='text-muted-foreground'>{processRuns[process]}</span> : null}
         </Toggle>
       ))}
     </div>
@@ -114,10 +121,12 @@ export function StatisticsCoverageLine({ coverage }: { coverage: StatisticsCover
 /** The filter row: period, process, and the coverage of what the answers read. */
 export function StatisticsFilterRow({
   filters,
+  processRuns,
   coverage,
   onFiltersChange
 }: {
   filters: StatisticsFilters
+  processRuns?: StatisticsProcessRuns | null
   coverage: StatisticsCoverage | null
   onFiltersChange?: StatisticsFiltersChange
 }) {
@@ -128,7 +137,7 @@ export function StatisticsFilterRow({
       className='flex flex-wrap items-center gap-x-5 gap-y-3 border-b border-border px-4 py-4 font-mono min-[640px]:px-6'
     >
       <StatisticsPeriodMenu period={filters.period} onChange={(period) => onFiltersChange?.({ ...filters, period })} />
-      <StatisticsProcessChips filters={filters} onFiltersChange={onFiltersChange} />
+      <StatisticsProcessChips filters={filters} processRuns={processRuns} onFiltersChange={onFiltersChange} />
       <div className='grow' />
       {coverage ? <StatisticsCoverageLine coverage={coverage} /> : null}
     </section>
@@ -155,7 +164,12 @@ export function StatisticsBoard({
   const gap = picture.kind === 'reading' ? null : picture.gap
   return (
     <div data-slot='statistics-board' data-state={picture.kind} className='flex flex-1 flex-col'>
-      <StatisticsFilterRow filters={picture.filters} coverage={coverage} onFiltersChange={onFiltersChange} />
+      <StatisticsFilterRow
+        filters={picture.filters}
+        processRuns={picture.kind === 'reading' ? null : picture.processRuns}
+        coverage={coverage}
+        onFiltersChange={onFiltersChange}
+      />
       {gap ? (
         <div className='border-b border-border px-4 py-4 min-[640px]:px-6'>
           <StatisticsGapNotice gap={gap} />
