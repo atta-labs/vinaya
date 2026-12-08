@@ -197,6 +197,8 @@ The report also gives, for the fault-and-attack and cutover-gate kinds, the Engi
 - the list cannot gain a row: the test pins its ceiling at the list's current length, so a row past the ceiling fails (`list_grew`), and a row that leaves lowers the ceiling in the same change;
 - a live-gated row stays listed until its entry records the pull request carrying the pasted live probe output; removing it before then fails (`live_run_unrecorded`).
 
+Cutover gate 1 (public-exports boundary) has left the list: `harness/kernel/loops/runtimes/engine/public-run-control.test.ts` holds a test named `cutover-gate:gate-1 — …` that reads the engine package manifest's `exports` and the root TypeScript configuration's path aliases, and the list's ceiling is 41.
+
 <!-- VINAYA:CLAIM: harness/kernel/evals/exit-check.ts contains:export function checkOwedEngineEvidence( -->
 
 ### Shared corpus runs

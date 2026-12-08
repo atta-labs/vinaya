@@ -3,7 +3,7 @@
 import { ArrowUpRight } from 'lucide-react'
 import { type RefObject, useEffect, useRef, useState } from 'react'
 import { TerminalCommand, NextLink } from '@vinaya/ui'
-import { enterProgress, pinProgress } from './pin-math'
+import { enterProgress } from './pin-math'
 
 // One shared ticker for every measuring hook on the page: a single capture-phase scroll listener
 // (the scroll parent is not `window` here — `SiteContentPad` is the `h-dvh overflow-y-auto`
@@ -79,14 +79,6 @@ function useProgress(ref: RefObject<HTMLElement | null>, compute: (bounds: DOMRe
     setProgress((previous) => (Math.abs(next - previous) > 0.003 ? next : previous))
   })
   return reduced ? 1 : progress
-}
-
-/**
- * 0..1 progress of a pinned section: 0 when its top hits the viewport top, 1 when its bottom hits
- * the viewport bottom. Reads 1 under reduced motion, so a section renders its final state.
- */
-export function usePinProgress(ref: RefObject<HTMLElement | null>): number {
-  return useProgress(ref, (bounds, viewport) => pinProgress(bounds.top, bounds.height, viewport))
 }
 
 /**

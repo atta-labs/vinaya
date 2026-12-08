@@ -120,14 +120,22 @@ export {
 export {
   SHOWCASE_BACKDROP,
   ShowcaseBackdrop,
+  ShowcaseClose,
   type ShowcaseColor,
   ShowcaseElement,
   ShowcaseGrid,
+  ShowcaseHead,
+  ShowcaseHeading,
+  ShowcasePage,
   ShowcasePanel,
   ShowcasePiece,
+  ShowcaseSplit,
+  type ShowcaseHalf,
   ShowcaseSection,
-  ShowcaseTile
+  ShowcaseTile,
+  ShowcaseTilePicture
 } from './showcase'
+export { type ShowcaseTab, ShowcaseTabs, type ShowcaseTabsLayout } from './showcase-tabs'
 export {
   SidebarContent,
   SidebarGroup,

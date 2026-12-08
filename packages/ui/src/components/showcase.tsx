@@ -1,9 +1,17 @@
+import { ArrowUpRight } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useId } from 'react'
+import { NextLink } from '../lib/next-link'
 import { cn } from '../lib/utils'
+import { Button } from './button'
+import { Heading } from './typography/heading'
+import { Text } from './typography/text'
+import { ShowcaseDrift, ShowcaseSlide } from './showcase-motion'
 
 /* Showcase framing for landing pages: a section's frame (ShowcaseSection), a piece laid over another (ShowcaseElement),
-   and a bento grid of framed tiles (ShowcaseGrid, ShowcaseTile). Styled with Tailwind on the theme's variables only. */
+   and a bento grid of framed tiles (ShowcaseGrid, ShowcaseTile); and the page they sit on, told one way on every page:
+   a head (ShowcaseHead), one thing per section, each a big title and a line over a panel or a bento (ShowcaseHeading),
+   then a close (ShowcaseClose), in one column (ShowcasePage). Styled with Tailwind on the theme's variables only. */
 
 /** A colour a section's fill can be washed with: the three role colours, and amber and red. */
 export type ShowcaseColor = 'purple' | 'orange' | 'green' | 'amber' | 'red'
@@ -23,41 +31,17 @@ const COMET_CLASS: Record<ShowcaseColor, string> = {
   red: 'via-destructive/25'
 }
 
-/** Each wash colour's glow. */
-const WASH_CLASS: Record<ShowcaseColor, string> = {
-  purple: 'from-chart-5/10',
-  orange: 'from-ring/8',
-  green: 'from-success/7',
-  amber: 'from-warning/8',
-  red: 'from-destructive/8'
-}
-
-/** A small, stable number from a string (FNV-1a), so each frame gets its own start and spots on server and client. */
+/** A small, stable number from a string (FNV-1a), so each frame gets its own start on server and client. */
 function seedOf(text: string): number {
   let hash = 2166136261
   for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619)
   return hash >>> 0
 }
 
-/** Where each wash sits along the top edge: its width by how many colours there are, its left edge spread across the
- * top and moved by the frame's seed, so no two sections glow from the same places. */
-function spotsOf(count: number, seed: number): { left: string; width: string }[] {
-  const width = count === 1 ? 70 : count === 2 ? 55 : 45
-  const room = 100 - width
-  return Array.from({ length: count }, (_, i) => {
-    // One colour may sit anywhere along the top; several are spread out, each moved a little.
-    const even = count === 1 ? ((seed >>> 3) % 101) / 100 : i / (count - 1)
-    const jitter = count === 1 ? 0 : (((seed >>> (i * 5)) % 41) - 20) / 100
-    const at = Math.min(1, Math.max(0, even + jitter))
-    return { left: `${Math.round(at * room)}%`, width: `${width}%` }
-  })
-}
-
 /**
- * A showcase section's frame: the thick band a section shows its picture in (a big panel, a tile). Its border carries
- * a slow streak of the section's own colours round it, and its fill is washed at the top with the section's own
- * `colors`: one colour glows across the top, two or three sit side by side and blend. Give each section on a page its
- * own mix. Size, position and grid span come from `className`; `contentClassName` lays out what it holds.
+ * A showcase section's frame: a thin border round what a section shows (a big panel, a tile), with no band inside it.
+ * The border carries a slow streak of the section's own `colors` round it; give each section on a page its own mix.
+ * Size, position and grid span come from `className`; `contentClassName` lays out (and pads) what it holds.
  */
 export function ShowcaseSection({
   colors,
@@ -72,10 +56,9 @@ export function ShowcaseSection({
 }) {
   const seed = seedOf(useId())
   const shown = colors.slice(0, 3)
-  const spots = spotsOf(shown.length, seed)
   return (
-    <div className={cn('relative isolate overflow-hidden rounded-[1.5rem] bg-border p-px', className)}>
-      {/* One arc per wash colour, each trailing the one before; a runtime start point on the turn puts each frame's
+    <div className={cn('relative isolate overflow-hidden rounded-2xl bg-border p-px', className)}>
+      {/* One arc per colour, each trailing the one before; a runtime start point on the turn puts each frame's
           streak somewhere else on its border. */}
       {shown.map((color, i) => (
         <div
@@ -91,18 +74,12 @@ export function ShowcaseSection({
           style={{ animationDelay: `-${(seed % COMET_TURN_S) + i * ARC_TRAIL_S}s` }}
         />
       ))}
-      <div className={cn('relative isolate h-full rounded-[calc(1.5rem-1px)] bg-card p-4 lg:p-6', contentClassName)}>
-        {shown.map((color, i) => (
-          <div
-            key={`${color}-${i}`}
-            aria-hidden
-            className={cn(
-              'pointer-events-none absolute top-0 -z-10 h-3/5 bg-radial-[60%_70%_at_50%_0%] to-transparent to-70%',
-              WASH_CLASS[color]
-            )}
-            style={spots[i]}
-          />
-        ))}
+      <div
+        className={cn(
+          'relative isolate h-full overflow-hidden rounded-[calc(var(--radius-2xl)-1px)] bg-card',
+          contentClassName
+        )}
+      >
         {children}
       </div>
     </div>
@@ -110,19 +87,31 @@ export function ShowcaseSection({
 }
 
 /**
- * A showcase element's frame: the thin band round one piece laid over another inside a showcase section, so it reads
- * as on top. Thinner and plainer than the section's frame; its band is the muted fill, so it reads apart from the piece it holds. Size, position and stacking come from `className`.
+ * A showcase element's frame: a thin border round one piece laid over another inside a showcase section, on the
+ * card's fill, so it reads as on top. `fade` fades what it holds out at its foot, inside the border; the border stays.
+ * Size, position and stacking come from `className`.
  */
-export function ShowcaseElement({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cn('rounded-[22px] border border-border bg-muted p-3 lg:p-4', className)}>{children}</div>
+export function ShowcaseElement({
+  fade,
+  className,
+  children
+}: {
+  fade?: boolean
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <div className={cn('overflow-hidden rounded-xl border border-border bg-card', className)}>
+      <div className={cn('h-full *:h-full', fade && 'mask-b-from-60%')}>{children}</div>
+    </div>
+  )
 }
 
-/** The page's own fill under a faint square grid: what a showcase's pictures sit on. */
-export const SHOWCASE_BACKDROP =
-  'bg-background bg-[linear-gradient(color-mix(in_oklch,var(--foreground)_6%,transparent)_1px,transparent_1px),linear-gradient(90deg,color-mix(in_oklch,var(--foreground)_6%,transparent)_1px,transparent_1px)] bg-[size:28px_28px] bg-[position:-1px_-1px]'
+/** The page's own fill: what a showcase's pictures sit on, on every page alike. */
+export const SHOWCASE_BACKDROP = 'bg-background'
 
 /**
- * A picture's backdrop: the square grid, rounded, with the picture inside it. On a wide screen `bleed` pins the
+ * A picture's backdrop: the page's own fill, rounded, with the picture inside it. On a wide screen `bleed` pins the
  * picture to the top left so it runs off the right and bottom edges; otherwise it sits centred under the top edge. On
  * a phone it sits 16px in on every side. Height comes from `className`.
  */
@@ -138,7 +127,7 @@ export function ShowcaseBackdrop({
   return (
     <div
       className={cn(
-        'relative min-w-0 overflow-hidden rounded-2xl p-4 lg:pb-0',
+        'relative min-w-0 overflow-hidden rounded-lg p-4 lg:pb-0',
         bleed ? 'lg:pl-11 lg:pr-0 lg:pt-11' : 'lg:px-9 lg:pt-10',
         SHOWCASE_BACKDROP,
         className
@@ -149,24 +138,84 @@ export function ShowcaseBackdrop({
   )
 }
 
+/** A fine film grain: white specks of noise with no colour of their own (an SVG noise filter), laid over a panel's
+ * grey light to give it texture. */
+const GRAIN =
+  'bg-[url("data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20width=%27160%27%20height=%27160%27%3E%3Cfilter%20id=%27g%27%3E%3CfeTurbulence%20type=%27fractalNoise%27%20baseFrequency=%270.9%27%20numOctaves=%273%27%20stitchTiles=%27stitch%27/%3E%3CfeColorMatrix%20values=%270%200%200%200%201%200%200%200%200%201%200%200%200%200%201%200%200%200%200.9%200%27/%3E%3C/filter%3E%3Crect%20width=%27100%25%27%20height=%27100%25%27%20filter=%27url(%23g)%27/%3E%3C/svg%3E")] bg-size-[160px_160px]'
+
+/** Where a panel's grey light falls from and how far it reaches: its glow, and the mask that lays its grain under the
+ * same light, and the side it falls on. One is picked per panel, from those on its `light` side when it names one. */
+type PanelLight = { glow: string; grain: string; side: 'left' | 'right' | 'middle' }
+const PANEL_LIGHTS: readonly [PanelLight, ...PanelLight[]] = [
+  {
+    glow: 'bg-radial-[90%_80%_at_15%_10%] from-foreground/14 via-foreground/5 via-35% to-transparent to-70%',
+    grain: 'mask-radial-[90%_80%] mask-radial-at-[15%_10%] mask-radial-from-10% mask-radial-to-70%',
+    side: 'left'
+  },
+  {
+    glow: 'bg-radial-[70%_60%_at_85%_15%] from-foreground/12 via-foreground/4 via-40% to-transparent to-75%',
+    grain: 'mask-radial-[70%_60%] mask-radial-at-[85%_15%] mask-radial-from-10% mask-radial-to-75%',
+    side: 'right'
+  },
+  {
+    glow: 'bg-radial-[110%_70%_at_40%_0%] from-foreground/13 via-foreground/5 via-30% to-transparent to-65%',
+    grain: 'mask-radial-[110%_70%] mask-radial-at-[40%_0%] mask-radial-from-10% mask-radial-to-65%',
+    side: 'middle'
+  },
+  {
+    glow: 'bg-radial-[60%_90%_at_10%_70%] from-foreground/12 via-foreground/4 via-35% to-transparent to-70%',
+    grain: 'mask-radial-[60%_90%] mask-radial-at-[10%_70%] mask-radial-from-10% mask-radial-to-70%',
+    side: 'left'
+  },
+  {
+    glow: 'bg-radial-[80%_100%_at_75%_60%] from-foreground/11 via-foreground/4 via-40% to-transparent to-75%',
+    grain: 'mask-radial-[80%_100%] mask-radial-at-[75%_60%] mask-radial-from-10% mask-radial-to-75%',
+    side: 'right'
+  }
+]
+
 /**
- * A showcase's big panel: a section frame round the square grid, with pieces laid on it by ShowcasePiece. Its foot
- * fades into the frame's fill unless `floor` says the pieces run into it and are cut there. `height` sizes it.
+ * A showcase's big panel: a section frame round the page's own fill, lit by a slow-drifting grey, grained light of its own, with pieces laid on it by ShowcasePiece. Its pieces run into its foot and are cut there (`floor`, the default); with `floor={false}` the foot
+ * fades into the frame's fill instead. `height` sizes it; `flip`
+ * swaps its pieces' sides on a wide screen, so the small piece in front sits on the left.
  */
 export function ShowcasePanel({
   colors,
-  height = 'h-[760px] lg:h-[700px]',
-  floor,
+  height = 'h-190 lg:h-175',
+  floor = true,
+  flip,
+  light: side,
   children
 }: {
   colors: [ShowcaseColor, ...ShowcaseColor[]]
   height?: string
   floor?: boolean
+  /** The side the grey light falls on, where nothing covers it; any side when not given. */
+  light?: 'left' | 'right'
+  /** On a wide screen, lay the pieces out mirrored: what the page places on the right sits on the left. */
+  flip?: boolean
   children: ReactNode
 }) {
+  const seed = seedOf(useId())
+  const lights = side ? PANEL_LIGHTS.filter((each) => each.side === side) : PANEL_LIGHTS
+  const light = lights[seed % lights.length] ?? PANEL_LIGHTS[0]
   return (
     <ShowcaseSection colors={colors}>
-      <div className={cn('relative overflow-hidden rounded-2xl', SHOWCASE_BACKDROP, height)}>
+      <div
+        className={cn(
+          'relative overflow-hidden',
+          SHOWCASE_BACKDROP,
+          height,
+          // mirrored as a whole, each piece mirrored back, so the pieces swap sides and still read the right way
+          flip && 'lg:-scale-x-100 lg:*:data-[slot=showcase-piece]:-scale-x-100'
+        )}
+      >
+        {/* a grey light, grained, fading out across the panel: each panel's falls from its own place, reaches its
+            own distance and drifts slowly, so no two panels look alike */}
+        <ShowcaseDrift seed={seed}>
+          <div className={cn('absolute inset-0', light.glow)} />
+          <div className={cn('absolute inset-0 opacity-20', GRAIN, light.grain)} />
+        </ShowcaseDrift>
         {children}
         {!floor && (
           <div
@@ -179,13 +228,26 @@ export function ShowcasePanel({
   )
 }
 
+/** Where the two pieces of a panel sit on a wide screen unless `at` says otherwise: the bigger one behind, wide and
+ * high on the left; the smaller one in front, low on the right and running off its edge; the two barely overlapping. */
+const PIECE_PLACE = {
+  back: 'lg:left-[3%] lg:top-[12%] lg:w-[74%]',
+  front: 'lg:-right-[2%] lg:top-[42%] lg:w-[32%]',
+  /** a `tall` piece in front: the panel's whole height, running off its top and its floor */
+  tall: 'lg:-right-[2%] lg:-top-2 lg:w-[38%]'
+} as const
+
 /**
  * One piece on a ShowcasePanel. The piece behind fills the top of the panel on a phone; a `front` piece is laid over
- * its lower half, in a ShowcaseElement so it reads as on top. On a wide screen `at` (lg: position and width) and
- * `height` (an lg: height) place each. `fade` fades the piece out at its foot.
+ * its lower half, in a ShowcaseElement so it reads as on top. On a wide screen the bigger piece behind sits wide and
+ * high on the left and the smaller piece in front low on the right, barely overlapping (`at`, lg: position and width, places one elsewhere),
+ * and every piece runs down into the panel's floor. `height` sizes each on a phone. `fade` fades the piece out at its
+ * foot (a front piece inside its border, which stays). `tall` runs a piece in front down the panel's whole height; on a phone
+ * it is a drawer that slides in from the right as the panel is scrolled into view.
  */
 export function ShowcasePiece({
   front,
+  tall,
   at,
   height,
   fade,
@@ -194,7 +256,8 @@ export function ShowcasePiece({
   children
 }: {
   front?: boolean
-  at: string
+  tall?: boolean
+  at?: string
   height: string
   fade?: boolean
   inert?: boolean
@@ -204,24 +267,82 @@ export function ShowcasePiece({
   return (
     <div
       inert={inert}
+      data-slot='showcase-piece'
       className={cn(
         'absolute lg:inset-x-auto',
-        front ? 'inset-x-6 top-[330px] z-[2] h-[460px]' : 'inset-x-3 top-3 h-[440px]',
-        at,
+        // on a phone a `tall` piece is a drawer over the piece behind, sliding in from the right as the panel is
+        // scrolled into view; any other piece in front is laid over the lower half of the one behind
+        front
+          ? tall
+            ? 'top-3 right-0 z-[2] h-110 w-[85%] sm:w-[70%] md:w-[58%]'
+            : 'inset-x-6 top-82.5 z-[2] h-115'
+          : 'inset-x-3 top-3 h-110',
+        at ?? PIECE_PLACE[front ? (tall ? 'tall' : 'front') : 'back'],
         height,
+        // on a wide screen every piece runs down into the panel's floor, its foot cut there
+        'lg:-bottom-2 lg:h-auto',
         className
       )}
     >
-      <div className={cn('h-full', fade && 'mask-b-from-72%')}>
-        {front ? (
-          <ShowcaseElement className='h-full shadow-[0_30px_70px_-20px_color-mix(in_oklch,var(--background)_80%,transparent)]'>
+      {front && tall ? (
+        <ShowcaseSlide>
+          <ShowcaseElement fade={fade} className='h-full'>
             {children}
           </ShowcaseElement>
-        ) : (
-          children
-        )}
-      </div>
+        </ShowcaseSlide>
+      ) : front ? (
+        <ShowcaseElement fade={fade} className='h-full'>
+          {children}
+        </ShowcaseElement>
+      ) : (
+        <div className={cn('h-full *:h-full', fade && 'mask-b-from-72%')}>{children}</div>
+      )}
     </div>
+  )
+}
+
+/** One half of a ShowcaseSplit: the words over it, and what it shows. */
+export interface ShowcaseHalf {
+  label: ReactNode
+  /** start this half lower, so it is shorter than the other */
+  short?: boolean
+  children: ReactNode
+}
+
+/**
+ * A showcase panel split down the middle: two pieces side by side, each exactly half the width they share, touching
+ * with no gap, each under its own centred title (a `short` half starts lower). They start below the titles and run down into the panel's floor. On a phone
+ * the halves stack. `height` sizes the panel.
+ */
+export function ShowcaseSplit({
+  colors,
+  height = 'h-250 lg:h-160',
+  halves
+}: {
+  colors: [ShowcaseColor, ...ShowcaseColor[]]
+  height?: string
+  halves: readonly [ShowcaseHalf, ShowcaseHalf]
+}) {
+  return (
+    <ShowcasePanel colors={colors} height={height}>
+      <div className='relative grid h-full grid-rows-2 gap-6 px-4 pt-8 lg:grid-cols-2 lg:grid-rows-1 lg:gap-0 lg:px-10 lg:pt-12'>
+        {halves.map((half, at) => (
+          <div key={at} className={cn('flex min-h-0 min-w-0 flex-col gap-4', half.short && 'lg:pt-28')}>
+            <Heading level={3} variant='title' weight='semibold' tone='foreground' className='m-0 px-1 text-center'>
+              {half.label}
+            </Heading>
+            <div
+              className={cn(
+                '-mb-2 min-h-0 flex-1 overflow-hidden rounded-t-xl border border-border bg-card *:h-full',
+                at === 0 ? 'lg:rounded-tr-none' : 'lg:rounded-tl-none lg:border-l-0'
+              )}
+            >
+              {half.children}
+            </div>
+          </div>
+        ))}
+      </div>
+    </ShowcasePanel>
   )
 }
 
@@ -244,33 +365,303 @@ const SPAN: Record<TileSize, string> = {
   full: 'md:col-span-6'
 }
 
-/** One tile of a ShowcaseGrid: its picture on top, cut at the grid's height and faded at its foot, its title and line below. */
+/**
+ * One tile of a ShowcaseGrid: its picture on top, cut at the grid's height and faded at its foot, then its title and
+ * its line, if it has one. A tile with no picture is told in words: its `icon`, if any, over its title and line.
+ * With `href` the whole tile is a link.
+ */
 export function ShowcaseTile({
   colors,
   size = 'sm',
+  icon,
   title,
   picture,
+  href,
   className,
   children
 }: {
   colors: [ShowcaseColor, ...ShowcaseColor[]]
   size?: TileSize
+  icon?: ReactNode
   title: ReactNode
-  picture: ReactNode
+  picture?: ReactNode
+  /** Where the tile leads: the whole tile is the link, its border darkening under the pointer. */
+  href?: string
+  className?: string
+  children?: ReactNode
+}) {
+  const tile = (
+    <ShowcaseSection
+      colors={colors}
+      className={cn(
+        'min-w-0',
+        href
+          ? 'h-full transition-colors duration-300 group-hover:bg-foreground/40 motion-reduce:transition-none'
+          : cn(SPAN[size], className)
+      )}
+      contentClassName='flex flex-col gap-5 p-4 lg:p-6'
+    >
+      {picture && <div className='relative h-75 overflow-hidden mask-b-from-[calc(100%-56px)] lg:h-85'>{picture}</div>}
+      <div className={cn('flex flex-col gap-2 px-1.5 pb-1.5', !picture && 'gap-3 p-3 lg:p-4')}>
+        {icon}
+        <Heading level={3} size='xl' weight='semibold' leading='tight' tone='foreground' className='m-0'>
+          {title}
+        </Heading>
+        {children && (
+          <Text tone='muted' leading='normal' className='m-0 max-w-155'>
+            {children}
+          </Text>
+        )}
+      </div>
+    </ShowcaseSection>
+  )
+  if (!href) return tile
+  return (
+    <NextLink
+      href={href}
+      variant='unstyled'
+      className={cn(
+        'group block min-w-0 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        SPAN[size],
+        className
+      )}
+    >
+      {tile}
+    </NextLink>
+  )
+}
+
+/** A bento tile's picture: the square grid, filling the tile's picture area, the picture inside it. */
+export function ShowcaseTilePicture({
+  bleed,
+  className,
+  children
+}: {
+  bleed?: boolean
   className?: string
   children: ReactNode
 }) {
   return (
-    <ShowcaseSection
-      colors={colors}
-      className={cn('min-w-0', SPAN[size], className)}
-      contentClassName='flex flex-col gap-5'
+    <ShowcaseBackdrop bleed={bleed} className={cn('h-full lg:pt-7', bleed ? 'lg:pl-7 lg:pr-0' : 'lg:px-6', className)}>
+      {children}
+    </ShowcaseBackdrop>
+  )
+}
+
+/** The page: one column, as wide as the site's content, with the same room between every section. */
+export function ShowcasePage({
+  id,
+  titleId,
+  className,
+  children
+}: {
+  id?: string
+  titleId?: string
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <section
+      id={id}
+      aria-labelledby={titleId}
+      className={cn('flex justify-center px-4 pb-24 pt-6 text-foreground lg:px-10 lg:pb-40 lg:pt-10', className)}
     >
-      <div className={'relative h-[300px] overflow-hidden mask-b-from-[calc(100%-56px)] lg:h-[340px]'}>{picture}</div>
-      <div className='flex flex-col gap-2 px-1.5 pb-1.5'>
-        <h3 className='m-0 text-xl font-semibold leading-tight tracking-[-0.02em] text-foreground'>{title}</h3>
-        <p className='m-0 max-w-[620px] text-base leading-normal text-muted-foreground'>{children}</p>
+      <div className='flex w-full max-w-300 flex-col gap-24 lg:gap-40'>{children}</div>
+    </section>
+  )
+}
+
+/** The docs link a head carries in its eyebrow row. */
+function DocsLink({ href }: { href: string }) {
+  return (
+    <NextLink href={href} variant='nav' className='inline-flex min-h-11 items-center gap-1.5 font-mono text-xs'>
+      Read the docs <ArrowUpRight aria-hidden className='size-3.25' />
+    </NextLink>
+  )
+}
+
+/**
+ * The page's head: a mark, the eyebrow (its accent word, then its context, faded), a badge and a docs link, a title
+ * of two lines (the second faded), the intro, and actions under it. `center` centres it, for a page told as one story.
+ */
+export function ShowcaseHead({
+  eyebrow,
+  context,
+  eyebrowClassName = 'text-ring',
+  badge,
+  mark,
+  docs,
+  titleId,
+  title,
+  line,
+  actions,
+  center,
+  children
+}: {
+  /** The accent word, in capitals. */
+  eyebrow: ReactNode
+  /** What the word belongs to, after a rule, faded. */
+  context?: ReactNode
+  /** The accent word's colour, a theme text class. */
+  eyebrowClassName?: string
+  badge?: ReactNode
+  mark?: ReactNode
+  docs?: string
+  titleId?: string
+  /** The title's first line. */
+  title: ReactNode
+  /** The title's second line, faded. */
+  line?: ReactNode
+  actions?: ReactNode
+  center?: boolean
+  children?: ReactNode
+}) {
+  return (
+    <header className={cn('flex flex-col gap-5.5', center && 'items-center text-center')}>
+      {mark}
+      <div className={cn('flex flex-wrap items-center gap-x-4 gap-y-3', center && 'justify-center')}>
+        <Text as='span' variant='eyebrow' size='xs' weight='bold' className={eyebrowClassName}>
+          {eyebrow}
+        </Text>
+        {context && (
+          <>
+            <span aria-hidden className='h-px w-4.5 bg-input' />
+            <Text as='span' variant='eyebrow' size='xs' tone='muted'>
+              {context}
+            </Text>
+          </>
+        )}
+        {badge}
+        {docs && !center && (
+          <>
+            <span className='grow' />
+            <DocsLink href={docs} />
+          </>
+        )}
       </div>
-    </ShowcaseSection>
+      <Heading id={titleId} level={1} variant='display' weight='semibold' tone='foreground' className='m-0'>
+        {title}
+        {line && (
+          <>
+            <br />
+            <span className='text-foreground/42'>{line}</span>
+          </>
+        )}
+      </Heading>
+      {children && (
+        <Text variant='lead' tone='muted' className='m-0 max-w-160'>
+          {children}
+        </Text>
+      )}
+      {actions && <div className={cn('flex flex-wrap gap-3', center && 'justify-center')}>{actions}</div>}
+    </header>
+  )
+}
+
+/** A section's big title and its line, centred, the way a landing page states one thing at a time. */
+function ShowcaseWords({
+  id,
+  eyebrow,
+  title,
+  children
+}: {
+  id: string
+  eyebrow?: ReactNode
+  title: ReactNode
+  children?: ReactNode
+}) {
+  return (
+    <div className='flex flex-col items-center gap-4 text-center lg:gap-6'>
+      {eyebrow && (
+        <Text as='span' variant='eyebrow' size='xs' weight='bold' tone='accent'>
+          {eyebrow}
+        </Text>
+      )}
+      <Heading id={id} level={2} variant='headline' weight='semibold' tone='foreground' className='m-0 max-w-225'>
+        {title}
+      </Heading>
+      {children && (
+        <Text variant='lead' tone='muted' className='m-0 max-w-160'>
+          {children}
+        </Text>
+      )}
+    </div>
+  )
+}
+
+/** A section: its big title and line, centred, under an optional eyebrow, above one big panel or a bento. */
+export function ShowcaseHeading({
+  id,
+  eyebrow,
+  title,
+  line,
+  className,
+  children
+}: {
+  id: string
+  eyebrow?: ReactNode
+  title: ReactNode
+  line?: ReactNode
+  className?: string
+  children?: ReactNode
+}) {
+  return (
+    <section aria-labelledby={id} className={cn('flex flex-col gap-10 lg:gap-14', className)}>
+      <ShowcaseWords id={id} eyebrow={eyebrow} title={title}>
+        {line}
+      </ShowcaseWords>
+      {children}
+    </section>
+  )
+}
+
+/**
+ * The page's close: a mark, an eyebrow, a last title and line, and its actions; with no actions given, the docs.
+ */
+export function ShowcaseClose({
+  id,
+  title,
+  line,
+  docs,
+  mark,
+  eyebrow,
+  eyebrowClassName = 'text-ring',
+  actions
+}: {
+  id: string
+  title: ReactNode
+  line?: ReactNode
+  docs?: string
+  mark?: ReactNode
+  eyebrow?: ReactNode
+  eyebrowClassName?: string
+  actions?: ReactNode
+}) {
+  return (
+    <section aria-labelledby={id} className='flex flex-col items-center gap-10'>
+      {(mark || eyebrow) && (
+        <div className='-mb-4 flex flex-col items-center gap-5'>
+          {mark}
+          {eyebrow && (
+            <Text as='span' variant='eyebrow' size='xs' weight='bold' className={eyebrowClassName}>
+              {eyebrow}
+            </Text>
+          )}
+        </div>
+      )}
+      <ShowcaseWords id={id} title={title}>
+        {line}
+      </ShowcaseWords>
+      <div className='flex flex-wrap justify-center gap-3'>
+        {actions ??
+          (docs && (
+            <Button asChild size='lg'>
+              <NextLink variant='unstyled' href={docs}>
+                Read the docs <ArrowUpRight aria-hidden className='size-4' />
+              </NextLink>
+            </Button>
+          ))}
+      </div>
+    </section>
   )
 }

@@ -1,6 +1,14 @@
-import { ShowcaseGrid, ShowcaseTile } from '@vinaya/ui'
+import {
+  ShowcaseClose,
+  ShowcaseGrid,
+  ShowcaseHead,
+  ShowcaseHeading,
+  ShowcasePage,
+  ShowcaseTile,
+  ShowcaseTilePicture
+} from '@vinaya/ui'
 import { BRAIN_PARTS } from '@/app/(site)/_components/site-pages'
-import { PartClose, PartHead, PartPage, PartSection, TilePicture } from '../../_components/part-page'
+import { PartBadge } from '../../_components/PartBadge'
 import { BoardPanel, FeedPanel, TaskPanel } from './MissionControlShowcase'
 import { ConnectionShot, NeedsYouShot, RoundsShot, SilenceShot, TokensShot } from './shots'
 
@@ -12,44 +20,45 @@ const [SEE] = BRAIN_PARTS
 
 export function MissionControlGrid() {
   return (
-    <PartPage id={SEE.id} titleId='mc-title'>
-      <PartHead
-        word='SEE'
-        status='built'
+    <ShowcasePage id={SEE.id} titleId='mc-title' className='bg-background'>
+      <ShowcaseHead
+        eyebrow='SEE'
+        context='VINAYA BRAIN'
+        badge={<PartBadge status='built' />}
         docs={SEE.docs}
         titleId='mc-title'
-        name='Mission Control'
+        title='Mission Control.'
         line='Every agent and every task, live.'
       >
         One board for every task in every repository, live from the Log. Vinaya Brain only reads: it shows you what to
         run, and never runs it for you.
-      </PartHead>
+      </ShowcaseHead>
 
-      <PartSection
+      <ShowcaseHeading
         id='mc-board'
         title='Every agent, every task, one board'
         line='See every agent at work, what needs you, and one live feed for every repository.'
       >
         <BoardPanel />
-      </PartSection>
+      </ShowcaseHeading>
 
-      <PartSection
+      <ShowcaseHeading
         id='mc-feed'
         title='Watch it happen, line by line'
         line="One live feed with every task's story as it happens. Open one task's terminal to follow it alone."
       >
         <FeedPanel />
-      </PartSection>
+      </ShowcaseHeading>
 
-      <PartSection
+      <ShowcaseHeading
         id='mc-task'
         title='Open any task, see everything'
         line="Its rounds, each agent's verdict, and its terminal, line by line."
       >
         <TaskPanel />
-      </PartSection>
+      </ShowcaseHeading>
 
-      <PartSection
+      <ShowcaseHeading
         id='mc-honest'
         title='Nothing hidden, nothing guessed'
         line='Every minute and every token, counted from the Log. When it needs you, it says so; what it cannot know, it says too.'
@@ -60,9 +69,9 @@ export function MissionControlGrid() {
             size='md'
             title='Every turn, timed'
             picture={
-              <TilePicture>
+              <ShowcaseTilePicture>
                 <RoundsShot all />
-              </TilePicture>
+              </ShowcaseTilePicture>
             }
           >
             Each agent's turn with when it started, how long it took and its verdict.
@@ -72,9 +81,9 @@ export function MissionControlGrid() {
             size='md'
             title='When a task stops, it says why'
             picture={
-              <TilePicture>
+              <ShowcaseTilePicture>
                 <NeedsYouShot />
-              </TilePicture>
+              </ShowcaseTilePicture>
             }
           >
             A paused or stopped task shows its reason and the exact command to run.
@@ -83,9 +92,9 @@ export function MissionControlGrid() {
             colors={['orange']}
             title='Every token, counted'
             picture={
-              <TilePicture>
+              <ShowcaseTilePicture>
                 <TokensShot />
-              </TilePicture>
+              </ShowcaseTilePicture>
             }
           >
             Each role's tokens in each round, from the Log. Unknown is never shown as zero.
@@ -94,9 +103,9 @@ export function MissionControlGrid() {
             colors={['amber']}
             title='Silence turns amber, then red'
             picture={
-              <TilePicture>
+              <ShowcaseTilePicture>
                 <SilenceShot />
-              </TilePicture>
+              </ShowcaseTilePicture>
             }
           >
             Five quiet minutes turn amber; ten mean presumed dead.
@@ -106,22 +115,22 @@ export function MissionControlGrid() {
             className='md:col-span-6 xl:col-span-2'
             title="It only reads, and says when it can't"
             picture={
-              <TilePicture>
+              <ShowcaseTilePicture>
                 <ConnectionShot />
-              </TilePicture>
+              </ShowcaseTilePicture>
             }
           >
             When the feed drops, the header says so and every age keeps counting.
           </ShowcaseTile>
         </ShowcaseGrid>
-      </PartSection>
+      </ShowcaseHeading>
 
-      <PartClose
+      <ShowcaseClose
         id='mc-close'
         title='Runs on your machine today'
         line='Mission Control is a local app that reads your Log.'
         docs={SEE.docs}
       />
-    </PartPage>
+    </ShowcasePage>
   )
 }

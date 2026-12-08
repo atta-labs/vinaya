@@ -1,7 +1,6 @@
 {
   "schemaVersion": 1,
   "owed": [
-    "cutover-gate:gate-1",
     "cutover-gate:gate-2",
     "cutover-gate:gate-3",
     "cutover-gate:gate-4",

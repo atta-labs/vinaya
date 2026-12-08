@@ -1,6 +1,16 @@
-import { ShowcaseGrid, ShowcasePanel, ShowcasePiece, ShowcaseTile } from '@vinaya/ui'
+import {
+  ShowcaseClose,
+  ShowcaseGrid,
+  ShowcaseHead,
+  ShowcaseHeading,
+  ShowcasePage,
+  ShowcasePanel,
+  ShowcasePiece,
+  ShowcaseTile,
+  ShowcaseTilePicture
+} from '@vinaya/ui'
 import { BRAIN_PARTS } from '@/app/(site)/_components/site-pages'
-import { PartClose, PartHead, PartPage, PartSection, TilePicture } from '../../_components/part-page'
+import { PartBadge } from '../../_components/PartBadge'
 import { ApproveShot, KindsShot, ProposalShot, QuestionsShot, VersionShot } from './shots'
 
 /* Proposals' own page, told like every Brain part's: a head, one proposal on a big panel with the approval laid over
@@ -11,37 +21,38 @@ const IMPROVE = BRAIN_PARTS[3]
 
 export function ProposalsGrid() {
   return (
-    <PartPage id={IMPROVE.id} titleId='proposals-title'>
-      <PartHead
-        word='IMPROVE'
-        status='defined'
+    <ShowcasePage id={IMPROVE.id} titleId='proposals-title' className='bg-background'>
+      <ShowcaseHead
+        eyebrow='IMPROVE'
+        context='VINAYA BRAIN'
+        badge={<PartBadge status='defined' />}
         docs={IMPROVE.docs}
         titleId='proposals-title'
-        name='Proposals'
+        title='Proposals.'
         line='It proposes. You decide.'
       >
         The Council reads the Log across many runs and proposes changes to the process. A person approves, and the
         change becomes a new process version.
-      </PartHead>
+      </ShowcaseHead>
 
-      <PartSection
+      <ShowcaseHeading
         id='proposals-what'
         title='What changes, and why'
         line='Each proposal names one change and the finding behind it. Nothing applies itself: a named person approves.'
       >
-        <ShowcasePanel colors={['orange', 'green']} height='h-[760px] lg:h-[640px]'>
-          <ShowcasePiece at='lg:left-[5%] lg:top-12 lg:w-[80%]' height='lg:h-[560px]'>
+        <ShowcasePanel colors={['orange', 'green']} height='h-190 lg:h-160' flip>
+          <ShowcasePiece height='lg:h-140'>
             <ProposalShot />
           </ShowcasePiece>
-          <ShowcasePiece front at='lg:-right-[3%] lg:top-[220px] lg:w-[42%]' height='lg:h-[400px]'>
+          <ShowcasePiece front height='lg:h-100'>
             <div className='h-full overflow-hidden [&>*]:mt-0'>
               <ApproveShot />
             </div>
           </ShowcasePiece>
         </ShowcasePanel>
-      </PartSection>
+      </ShowcaseHeading>
 
-      <PartSection
+      <ShowcaseHeading
         id='proposals-change'
         title='A new version, never mid-run'
         line='A proposal starts from the record, changes the process itself, and lands as a new version runs pick up next.'
@@ -52,9 +63,9 @@ export function ProposalsGrid() {
             size='lg'
             title='Runs keep their version'
             picture={
-              <TilePicture className='[&>*]:mt-0'>
+              <ShowcaseTilePicture className='[&>*]:mt-0'>
                 <VersionShot />
-              </TilePicture>
+              </ShowcaseTilePicture>
             }
           >
             An approved change becomes a new version. Runs in progress keep the one they started with.
@@ -64,9 +75,9 @@ export function ProposalsGrid() {
             className='md:col-span-6 xl:col-span-2'
             title='It starts from the record'
             picture={
-              <TilePicture className='[&>*]:mt-0'>
+              <ShowcaseTilePicture className='[&>*]:mt-0'>
                 <QuestionsShot />
-              </TilePicture>
+              </ShowcaseTilePicture>
             }
           >
             Ten questions the Log can answer. The Council looks for the patterns behind them.
@@ -76,22 +87,22 @@ export function ProposalsGrid() {
             size='full'
             title='Four kinds of change'
             picture={
-              <TilePicture className='[&>*]:mt-0'>
+              <ShowcaseTilePicture className='[&>*]:mt-0'>
                 <KindsShot />
-              </TilePicture>
+              </ShowcaseTilePicture>
             }
           >
             Its instructions, its gates, its settings or its roles.
           </ShowcaseTile>
         </ShowcaseGrid>
-      </PartSection>
+      </ShowcaseHeading>
 
-      <PartClose
+      <ShowcaseClose
         id='proposals-close'
         title='Defined, not built yet'
         line='How a proposal is made, approved and versioned is written down in the docs.'
         docs={IMPROVE.docs}
       />
-    </PartPage>
+    </ShowcasePage>
   )
 }

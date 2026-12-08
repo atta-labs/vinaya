@@ -6,9 +6,9 @@ import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { CastPlayer } from '@/process/components/CastPlayer'
 import { ImproverProposals, MilestoneReport } from '../landing/FeatureSections'
 
-/* What a landing section shows beside its words. Scroll picks the step: each of the section's three points is a step,
-   and the window shows that step's part of the story, played by time, never by scroll; it starts over each time the
-   step comes up. */
+/* What a landing section shows beside its words. The picked point is the step: each of the section's points is a
+   step, and the window shows that step's part of the story, played by time; it starts over each time the step is
+   picked. */
 export interface SectionStage {
   /** The window that shows step `step` under way: one window a step. */
   Window: (props: { step: number }) => ReactNode
@@ -50,11 +50,11 @@ function DispatchWindow({ step }: { step: number }) {
   )
 }
 
-/* windows that take turns in one place: each fills the same box, the one on show faded in. On a narrow screen the box
-   is the recordings' own shape, so it holds them with no empty band above or below; from `lg` it is a fixed height */
+/* windows that take turns in one place: each fills the same box, the one on show faded in. Every section's box is one
+   shape, a terminal's (the tallest of the recordings), so a section's panel keeps one size whichever point is picked */
 const TURN = 'col-start-1 row-start-1 h-full min-h-0 transition-opacity duration-500 motion-reduce:transition-none'
 const turn = (on: boolean) => (on ? 'opacity-100' : 'pointer-events-none opacity-0')
-const WINDOW_BOX = 'grid aspect-[11/8] max-h-full w-full grid-rows-1 lg:aspect-auto lg:h-[min(34rem,60dvh)]'
+const WINDOW_BOX = 'grid aspect-[25/18] w-full grid-rows-1'
 
 // Stay in your agent: four steps, one window each: Claude Code's terminal, its desktop app, Codex's terminal, its
 // desktop app.
@@ -86,9 +86,10 @@ function ScreenClip({ clip, playing }: { clip: Clip; playing: boolean }) {
       video.play().catch(() => undefined)
     } else video.pause()
   }, [playing, still, src])
-  // the video keeps its own shape, centred in the box, its border round the picture itself, not round the box
+  // the video fills the box, every window shown in one place one size; what overflows its shape is cut from the
+  // bottom and the sides, its top kept
   return (
-    <div className='flex h-full min-h-0 items-start justify-center lg:items-center'>
+    <div className='flex h-full min-h-0'>
       <video
         ref={ref}
         src={src}
@@ -98,7 +99,7 @@ function ScreenClip({ clip, playing }: { clip: Clip; playing: boolean }) {
         loop
         preload='metadata'
         aria-hidden
-        className='block max-h-full max-w-full rounded-lg border border-border'
+        className='block size-full rounded-lg border border-border object-cover object-top'
       />
     </div>
   )

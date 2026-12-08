@@ -287,10 +287,10 @@ describe('the global exit check', () => {
     expect(report.pass).toBe(true)
     const gates = report.kinds['cutover-gate'].engine
     const faultRows = report.kinds['fault-attack'].engine
-    const notOwedGates = ['cutover-gate:gate-9', 'cutover-gate:gate-16', 'cutover-gate:gate-11']
+    const notOwedGates = ['cutover-gate:gate-1', 'cutover-gate:gate-9', 'cutover-gate:gate-16', 'cutover-gate:gate-11']
     expect(gates).toEqual({
-      evidenced: 2,
-      owed: 14,
+      evidenced: 3,
+      owed: 13,
       owedIds: registry.components
         .map(({ row }) => row.id)
         .filter((id) => id.startsWith('cutover-gate:') && !notOwedGates.includes(id))

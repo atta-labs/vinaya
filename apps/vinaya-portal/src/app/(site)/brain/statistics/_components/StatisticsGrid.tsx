@@ -1,6 +1,7 @@
 import { STATISTICS_SNAPSHOT_TAKEN } from '@vinaya/statistics'
+import { ShowcaseClose, ShowcaseHead, ShowcaseHeading, ShowcasePage } from '@vinaya/ui'
 import { BRAIN_PARTS } from '@/app/(site)/_components/site-pages'
-import { PartClose, PartHead, PartPage, PartSection } from '../../_components/part-page'
+import { PartBadge } from '../../_components/PartBadge'
 import { StatisticsBoardPanel, StatisticsQuestionsPanel } from './StatisticsShowcase'
 
 /* Statistics' own page, told like every Brain part's: a head, the questions with one answer opened beside them, the
@@ -19,42 +20,43 @@ const TAKEN = new Date(`${STATISTICS_SNAPSHOT_TAKEN}T00:00:00Z`).toLocaleDateStr
 
 export function StatisticsGrid() {
   return (
-    <PartPage id={MEASURE.id} titleId='stats-title'>
-      <PartHead
-        word='MEASURE'
-        status='built'
+    <ShowcasePage id={MEASURE.id} titleId='stats-title' className='bg-background'>
+      <ShowcaseHead
+        eyebrow='MEASURE'
+        context='VINAYA BRAIN'
+        badge={<PartBadge status='built' />}
         docs={MEASURE.docs}
         titleId='stats-title'
-        name='Statistics'
+        title='Statistics.'
         line='What the Log adds up to.'
       >
         Ten questions, plus a confidence comparison, answered from what the Log stored. Each answer is a figure, or
         unknown with the reason, and says how much it rests on. The answers below are a fixed copy of Vinaya's own Log,
         taken on {TAKEN}.
-      </PartHead>
+      </ShowcaseHead>
 
-      <PartSection
+      <ShowcaseHeading
         id='stats-questions'
         title='Ten questions, answered from the Log'
         line='Pick a question to open its answer and the runs behind it.'
       >
         <StatisticsQuestionsPanel />
-      </PartSection>
+      </ShowcaseHeading>
 
-      <PartSection
+      <ShowcaseHeading
         id='stats-board'
         title='Every answer on one board'
         line='Filter by period and process. Open a card to see its answer.'
       >
         <StatisticsBoardPanel />
-      </PartSection>
+      </ShowcaseHeading>
 
-      <PartClose
+      <ShowcaseClose
         id='stats-close'
         title='Runs on your machine today'
         line='Statistics is a screen of the local app that reads your Log.'
         docs={MEASURE.docs}
       />
-    </PartPage>
+    </ShowcasePage>
   )
 }

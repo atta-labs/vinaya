@@ -31,8 +31,6 @@ export interface Cast {
 export const CAST_HOLD = 3
 /** The window's height beyond its text, in rem: the window bar (two rem and its border) and the text's padding. */
 const CHROME_Y = 3.1
-/** The window's width beyond its text, in rem: the text's padding. */
-const CHROME_X = 1.25
 /** How many times faster than recorded the player plays by default. */
 export const CAST_SPEED = 1.5
 
@@ -179,17 +177,11 @@ function CastScreen({
     return last || cast.rows
   }, [cast])
   return (
-    // the window takes the recording's own shape: as wide as the box allows and as tall as its text, the text's
-    // columns to rows (a cell about 0.6em wide, a row 1.25em tall) plus the window bar and padding (CHROME_Y, CHROME_X),
-    // centred in the box, so no empty band is left under the last row
-    <div ref={ref} className={cn('@container-[size] flex h-full min-h-0 items-center justify-center', className)}>
-      <Card
-        variant='terminal'
-        className='flex min-h-0 flex-col overflow-hidden'
-        style={{
-          width: `min(100cqw, (100cqh - ${CHROME_Y}rem) * ${(cast.cols * 0.6) / (used * 1.25)} + ${CHROME_X}rem)`
-        }}
-      >
+    // the window fills its box, whatever the recording's shape, so every window shown in one place is one size; the
+    // text is as large as fits both the box's width (the recording's columns) and its height (its written rows, under
+    // the window bar and padding, CHROME_Y), the rows from the top
+    <div ref={ref} className={cn('@container-[size] flex h-full min-h-0', className)}>
+      <Card variant='terminal' className='flex h-full min-h-0 w-full flex-col overflow-hidden'>
         {/* the macOS window bar the site's drawn terminals wear: three lights and the window's title */}
         <Text
           as='div'
@@ -209,8 +201,10 @@ function CastScreen({
             family='mono'
             leading='tight'
             tone='foreground'
-            // the size at which the recording's columns fill the window's width; its rows then fill its height
-            style={{ fontSize: `calc(100cqw / ${cast.cols * 0.6})` }}
+            // the size at which the recording fits the window: its columns across, its written rows down
+            style={{
+              fontSize: `min(100cqw / ${cast.cols * 0.6}, (100cqh - ${CHROME_Y}rem) / ${used * 1.25})`
+            }}
             aria-hidden
           >
             {Array.from({ length: used }, (_, y) => (
