@@ -15,7 +15,7 @@ import {
   TooltipTrigger
 } from '@vinaya/ui'
 import { JSDOM } from 'jsdom'
-import { act, createElement } from 'react'
+import { act, createElement, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 
@@ -108,6 +108,63 @@ describe('DropdownMenu interaction', () => {
       box.click()
     })
     expect(checks).toEqual([true])
+    await act(async () => root.unmount())
+  })
+
+  it('a controlled radio group that takes each choice reports it once, and never reports the value it held before', async () => {
+    const values: string[] = []
+    const host = document.getElementById('root') as HTMLElement
+    const root = createRoot(host)
+    // Two groups in one menu, each controlled by a parent that takes every choice, as Studio's scope menu does.
+    function Scope() {
+      const [repository, setRepository] = useState('r1')
+      const [workflow, setWorkflow] = useState('a')
+      return createElement(
+        DropdownMenu,
+        { defaultOpen: true },
+        createElement(DropdownMenuTrigger, null, 'Open'),
+        createElement(
+          DropdownMenuContent,
+          { portal: false },
+          createElement(
+            DropdownMenuRadioGroup,
+            { value: repository, onValueChange: setRepository },
+            createElement(DropdownMenuRadioItem, { value: 'r1' }, 'R1')
+          ),
+          createElement(
+            DropdownMenuRadioGroup,
+            {
+              value: workflow,
+              onValueChange: (v: string) => {
+                values.push(v)
+                setWorkflow(v)
+              }
+            },
+            createElement(DropdownMenuRadioItem, { value: 'a' }, 'A'),
+            createElement(DropdownMenuRadioItem, { value: 'b' }, 'B')
+          )
+        )
+      )
+    }
+    await act(async () => {
+      root.render(createElement(Scope))
+    })
+    const radios = () => host.querySelectorAll('[role="menuitemradio"]')
+    await act(async () => {
+      ;(radios()[2] as HTMLElement).click()
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    expect(values).toEqual(['b'])
+    expect(radios()[2]?.getAttribute('aria-checked')).toBe('true')
+    await act(async () => {
+      ;(radios()[1] as HTMLElement).click()
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    expect(values).toEqual(['b', 'a'])
     await act(async () => root.unmount())
   })
 })
