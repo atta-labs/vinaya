@@ -135,6 +135,10 @@
       "role": "Mission Control's React-free data package (wire format, board picture, seat titles, mock engine) with no tests of its own; Studio's suite runs its code through the components that import it"
     },
     {
+      "path": "packages/statistics",
+      "role": "Statistics' React-free data package (filters, picture, endpoint reply, mock picture, snapshot of real answers) with no tests of its own; Studio's statistics suite runs its code through the server translator that imports it"
+    },
+    {
       "path": "packages/ui",
       "role": "shared component library package with no tests of its own; the web apps that import it run its code in their suites"
     },
