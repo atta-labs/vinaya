@@ -1,6 +1,16 @@
-import { ShowcaseGrid, ShowcasePanel, ShowcasePiece, ShowcaseTile } from '@vinaya/ui'
+import {
+  ShowcaseClose,
+  ShowcaseGrid,
+  ShowcaseHead,
+  ShowcaseHeading,
+  ShowcasePage,
+  ShowcasePanel,
+  ShowcasePiece,
+  ShowcaseTile,
+  ShowcaseTilePicture
+} from '@vinaya/ui'
 import { BRAIN_PARTS, SITE_ITEMS } from '@/app/(site)/_components/site-pages'
-import { PartClose, PartHead, PartPage, PartSection, TilePicture } from '../../_components/part-page'
+import { PartBadge } from '../../_components/PartBadge'
 import { CoverageShot, EvidenceShot, FindingShot, ManyRunsShot, ProposalShot, QuestionsShot } from './shots'
 
 /* Findings, the Brain's Learn part, told like every Brain part's page: a head, one finding on a big panel with its
@@ -12,37 +22,38 @@ const ITEM = SITE_ITEMS.findings
 
 export function FindingsGrid() {
   return (
-    <PartPage id={LEARN.id} titleId='findings-title'>
-      <PartHead
-        word='LEARN'
-        status='defined'
+    <ShowcasePage id={LEARN.id} titleId='findings-title' className='bg-background'>
+      <ShowcaseHead
+        eyebrow='LEARN'
+        context='VINAYA BRAIN'
+        badge={<PartBadge status='defined' />}
         docs={LEARN.docs}
         titleId='findings-title'
-        name='Findings'
+        title='Findings.'
         line={ITEM.line}
       >
         A finding is a pattern that keeps coming back across runs: what it is, how often, what it costs, and the Log
         records behind it. The figures on this page are illustrative.
-      </PartHead>
+      </ShowcaseHead>
 
-      <PartSection
+      <ShowcaseHeading
         id='findings-one'
         title='One finding, the whole pattern'
         line='What keeps happening, how often, what it costs, and the runs and Log events behind it, so you can check the claim yourself.'
       >
-        <ShowcasePanel colors={['amber', 'purple']} height='h-[760px] lg:h-[640px]'>
-          <ShowcasePiece at='lg:left-[5%] lg:top-12 lg:w-[80%]' height='lg:h-[560px]'>
+        <ShowcasePanel colors={['amber', 'purple']} height='h-190 lg:h-160'>
+          <ShowcasePiece height='lg:h-140'>
             <FindingShot />
           </ShowcasePiece>
-          <ShowcasePiece front at='lg:-right-[3%] lg:top-[200px] lg:w-[46%]' height='lg:h-[440px]'>
+          <ShowcasePiece front height='lg:h-110'>
             <div className='h-full overflow-hidden [&>*]:mt-0'>
               <EvidenceShot />
             </div>
           </ShowcasePiece>
         </ShowcasePanel>
-      </PartSection>
+      </ShowcaseHeading>
 
-      <PartSection
+      <ShowcaseHeading
         id='findings-pattern'
         title='A pattern, never an accident'
         line='A single failure is an event. A finding is the same thing happening again and again, and it leads to a change you approve.'
@@ -53,9 +64,9 @@ export function FindingsGrid() {
             size='lg'
             title='A finding becomes a proposal you approve'
             picture={
-              <TilePicture className='flex items-center lg:pb-7'>
+              <ShowcaseTilePicture className='flex items-center lg:pb-7'>
                 <ProposalShot />
-              </TilePicture>
+              </ShowcaseTilePicture>
             }
           >
             A proposal suggests a change, such as running that check before push. You approve it, and it becomes a new
@@ -65,9 +76,9 @@ export function FindingsGrid() {
             colors={['amber']}
             title='Patterns across many runs, never one'
             picture={
-              <TilePicture className='[&>*]:mt-0'>
+              <ShowcaseTilePicture className='[&>*]:mt-0'>
                 <ManyRunsShot />
-              </TilePicture>
+              </ShowcaseTilePicture>
             }
           >
             The same thing happening again and again, across runs.
@@ -76,9 +87,9 @@ export function FindingsGrid() {
             colors={['purple']}
             title='Where rounds are lost'
             picture={
-              <TilePicture className='[&>*]:mt-0'>
+              <ShowcaseTilePicture className='[&>*]:mt-0'>
                 <QuestionsShot />
-              </TilePicture>
+              </ShowcaseTilePicture>
             }
           >
             Statistics answers which check catches most. A finding names the pattern worth acting on.
@@ -88,23 +99,23 @@ export function FindingsGrid() {
             size='lg'
             title='What happened, not why'
             picture={
-              <TilePicture>
+              <ShowcaseTilePicture>
                 <CoverageShot />
-              </TilePicture>
+              </ShowcaseTilePicture>
             }
           >
             The figures under a finding report what the Log recorded and how much of it they read. Unknown is never
             shown as zero, and a gap is never guessed.
           </ShowcaseTile>
         </ShowcaseGrid>
-      </PartSection>
+      </ShowcaseHeading>
 
-      <PartClose
+      <ShowcaseClose
         id='findings-close'
         title='Defined, not built yet'
         line='What a finding holds, and how one becomes a proposal, is written down in the docs.'
         docs={LEARN.docs}
       />
-    </PartPage>
+    </ShowcasePage>
   )
 }
