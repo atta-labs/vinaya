@@ -1,6 +1,6 @@
-import { type CollectReport, collectSummaries } from '../../../../../harness/kernel/telemetry/statistics/collect.ts'
-import { createStatisticsStore } from '../../../../../harness/kernel/telemetry/statistics/store.ts'
-import type { RunSummary } from '../../../../../harness/kernel/telemetry/statistics/summary.ts'
+import { type CollectReport, collectSummaries } from '@harness/kernel/telemetry/statistics/collect.ts'
+import { createStatisticsStore } from '@harness/kernel/telemetry/statistics/store.ts'
+import type { RunSummary } from '@harness/kernel/telemetry/statistics/summary.ts'
 import {
   credentialVarNames,
   repositoryWireId,

@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { schemaIssueDetail } from '../../../../harness/kernel/config/loader/config-loader.ts'
 import { resolveLogsSetting } from '../../../../harness/kernel/config/schema/config-schema.ts'
 import { resolveRuntimeDir } from '../../../../harness/kernel/run-paths.ts'
-import { statisticsStoreDir } from '../../../../harness/kernel/telemetry/statistics/store.ts'
+import { statisticsStoreDir } from '@harness/kernel/telemetry/statistics/store.ts'
 import {
   GLOBAL_CONFIG_PATH,
   LOCAL_CONFIG_FILENAME,
