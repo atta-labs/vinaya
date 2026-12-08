@@ -119,8 +119,14 @@ describe("Studio's screens", () => {
     expect(isOnScreen(null, '/')).toBe(false)
   })
 
-  it('says Statistics, Findings and Proposals are not built yet, and has no Milestones or Tasks page', async () => {
-    expect(renderToStaticMarkup(createElement(StatisticsPage))).toContain('Statistics is not built yet.')
+  it('opens Statistics on its board, reading the Log until the answers arrive', () => {
+    const html = renderToStaticMarkup(createElement(StatisticsPage))
+    expect(html).toContain('data-slot="statistics-board"')
+    expect(html).toContain('data-state="reading"')
+    expect(html).not.toContain('not built yet')
+  })
+
+  it('says Findings and Proposals are not built yet, and has no Milestones or Tasks page', async () => {
     expect(renderToStaticMarkup(createElement(FindingsPage))).toContain('Findings is not built yet.')
     expect(renderToStaticMarkup(createElement(ProposalsPage))).toContain('Proposals is not built yet.')
     expect(existsSync(new URL('./milestones/page.tsx', import.meta.url))).toBe(false)
