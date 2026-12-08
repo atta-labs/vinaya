@@ -30,7 +30,7 @@ import { type ReactNode, useMemo, useRef, useState } from 'react'
 /** Links that stay on this page; a run names no task page here. */
 const LINKS = mockStatisticsLinks('/brain/statistics', null)
 
-/** The snapshot's answers over the last 30 days, every process: what the question list shows. */
+/** The snapshot's answers over the last 30 days, Vinaya strict runs only: what the question list shows. */
 function snapshotAnswers(): readonly StatisticsAnswer[] {
   const picture = snapshotStatisticsPicture(DEFAULT_STATISTICS_FILTERS)
   return picture.kind === 'answers' ? picture.answers : []

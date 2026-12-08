@@ -86,7 +86,7 @@ export function filterRuns(summaries: readonly RunSummary[], filters: Statistics
   })
 }
 
-/** How many runs of each process start inside the period: what the process chips count, and how a default is chosen. */
+/** How many runs of each process start inside the period: what the process chips count beside each name. */
 export function processRunsOf(
   summaries: readonly RunSummary[],
   period: StatisticsFilters['period'],
@@ -367,7 +367,7 @@ function q3(a: Answers['q3']): Presented {
     ...(leftOut > 0
       ? [
           {
-            what: `Tokens of ${plural(leftOut, 'task')} per seat`,
+            what: `Tokens of ${plural(leftOut, 'seat on a task', 'seats on tasks')}`,
             why: 'the seat recorded no input, output or cache-read count there, so its bar leaves the task out'
           }
         ]

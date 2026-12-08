@@ -221,7 +221,7 @@ describe('the picture', () => {
       ['security', 'unknown', 'unknown']
     ])
     expect(q3?.bars[1]?.share).toBeCloseTo(1 / 3)
-    expect(q3?.unknowns[0]?.what).toBe('Tokens of 2 tasks per seat')
+    expect(q3?.unknowns[0]?.what).toBe('Tokens of 2 seats on tasks')
   })
 
   test('tokens count input, output and cache reads; time is the median run', () => {

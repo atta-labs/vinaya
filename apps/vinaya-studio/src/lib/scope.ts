@@ -6,13 +6,18 @@ import { DEFAULT_STATISTICS_FILTERS, type StatisticsProcess } from '@vinaya/stat
  * always agree on what a page shows.
  */
 
+/** The order repositories are listed and chosen in: by `owner/repo`, as the header's menu lists them. */
+export function compareRepositories(a: string, b: string): number {
+  return a.localeCompare(b)
+}
+
 /**
- * The repository a page shows: `named` when the launch has it, else the first of `repositories` by `owner/repo`;
+ * The repository a page shows: `named` when the launch has it, else the first of `repositories` in the menu's order;
  * `null` only while no repository is known yet.
  */
 export function chosenRepository(repositories: readonly string[], named: string | null): string | null {
   if (named !== null && repositories.includes(named)) return named
-  return [...repositories].sort()[0] ?? null
+  return [...repositories].sort(compareRepositories)[0] ?? null
 }
 
 /** The workflow a page shows: `named` when it names one, else Vinaya strict. */

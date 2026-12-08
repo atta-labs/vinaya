@@ -195,9 +195,10 @@ export type StatisticsLinks = {
 
 /**
  * The Studio server's Statistics route. `GET` with `repository` (`owner/repo`), `period` and `process` answers the
- * board's picture of that one repository and process; a missing repository reads the launch's first by `owner/repo`,
- * and a missing process the one with the most runs there. The picture's filters name what was read; add `answer` (a question id) for that answer opened. The answer is a
- * `StatisticsReply`: the finished picture, never a run summary or a credential.
+ * board's picture of that one repository and process; a missing repository, or one the launch does not have, reads
+ * the launch's first by `owner/repo`, and a missing process reads Vinaya strict. The picture's filters name what was
+ * read; add `answer` (a question id) for that answer opened. The answer is a `StatisticsReply`: the finished picture,
+ * never a run summary or a credential.
  */
 export const STATISTICS_ROUTE = '/api/statistics'
 

@@ -119,6 +119,43 @@ describe("Studio's screens", () => {
     expect(isOnScreen(null, '/')).toBe(false)
   })
 
+  it('marks the screen a demo page stands in for', () => {
+    expect(isOnScreen('/demo/statistics', '/statistics')).toBe(true)
+    expect(isOnScreen('/demo/statistics/q1', '/statistics')).toBe(true)
+    expect(isOnScreen('/demo/statistics', '/')).toBe(false)
+    expect(isOnScreen('/demo', '/')).toBe(true)
+    expect(isOnScreen('/demo', '/statistics')).toBe(false)
+    expect(isOnScreen('/demonstration', '/')).toBe(false)
+  })
+
+  it('says why a Superpowers or GSD board is empty, and asks Vinaya strict only to finish a task', async () => {
+    const { StatisticsBoard } = await import('@vinaya/ui')
+    const { DEFAULT_STATISTICS_FILTERS, mockStatisticsLinks } = await import('@vinaya/statistics')
+    const empty = (process: 'vinaya-strict' | 'superpowers' | 'gsd') =>
+      renderToStaticMarkup(
+        createElement(StatisticsBoard, {
+          picture: {
+            kind: 'empty',
+            filters: { ...DEFAULT_STATISTICS_FILTERS, repository: 'acme/one', process },
+            processRuns: null,
+            gap: null
+          },
+          links: mockStatisticsLinks('/statistics', null),
+          processChips: false
+        })
+      )
+    for (const [process, name] of [
+      ['superpowers', 'Superpowers'],
+      ['gsd', 'GSD']
+    ] as const) {
+      const html = empty(process)
+      expect(html).toContain(`No finished ${name} runs`)
+      expect(html).toContain(`A run counts as ${name} only when its run start names that workflow`)
+    }
+    expect(empty('vinaya-strict')).toContain('finish a task with Vinaya connected to the Log')
+    expect(empty('vinaya-strict')).not.toContain('only when its run start names that workflow')
+  })
+
   it('opens Statistics on its board, reading the Log until the answers arrive', () => {
     const html = renderToStaticMarkup(createElement(StatisticsPage))
     expect(html).toContain('data-slot="statistics-board"')

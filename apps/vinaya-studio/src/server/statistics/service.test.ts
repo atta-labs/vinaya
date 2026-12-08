@@ -226,7 +226,16 @@ describe('the statistics route', () => {
     const detail = (await get(route, '/api/statistics?answer=q1')).json as StatisticsReply
     expect(detail.kind === 'detail' ? detail.detail?.answer.id : null).toBe('q1')
     expect((await get(route, '/api/statistics?answer=q99')).status).toBe(404)
-    expect((await get(route, '/api/statistics?repository=acme/none')).status).toBe(404)
+    const unknown = (await get(route, '/api/statistics?repository=acme/none')).json as StatisticsReply
+    expect(unknown.kind === 'picture' ? unknown.picture.filters.repository : null).toBe('acme/one')
+    expect(
+      (
+        await get(
+          createStatisticsRoute(null, () => NOW),
+          '/api/statistics'
+        )
+      ).status
+    ).toBe(404)
     expect((await get(route, '/api/statistics', 'POST')).status).toBe(405)
   })
 

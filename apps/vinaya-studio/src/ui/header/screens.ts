@@ -9,10 +9,22 @@ export const STUDIO_SCREENS = [
 /** The page-address search parameter that keeps the repository filter's choice. */
 export const REPOSITORY_PARAM = 'repository'
 
-/** Whether `pathname` is on `href`'s screen: the landing screen matches only `/`, the others their own subtree. */
+/** Where the demo's pages live: each screen's made-up twin sits under it, `/demo` for Mission Control. */
+const DEMO_PREFIX = '/demo'
+
+/**
+ * Whether `pathname` is on `href`'s screen: the landing screen matches only `/`, the others their own subtree. A demo
+ * page counts as the screen it stands in for, so `/demo/statistics` is on Statistics and `/demo` on Mission Control.
+ */
 export function isOnScreen(pathname: string | null, href: string): boolean {
   if (!pathname) return false
-  return href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`)
+  const path =
+    pathname === DEMO_PREFIX
+      ? '/'
+      : pathname.startsWith(`${DEMO_PREFIX}/`)
+        ? pathname.slice(DEMO_PREFIX.length)
+        : pathname
+  return href === '/' ? path === '/' : path === href || path.startsWith(`${href}/`)
 }
 
 /** The page-address search parameter that keeps the scope menu's workflow; Vinaya strict is left out. */

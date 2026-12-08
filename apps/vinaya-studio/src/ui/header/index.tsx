@@ -32,6 +32,7 @@ import type { MissionControlState } from '@/lib/mission-control-connection'
 import { useSharedMissionControl } from '@/ui/mission-control/connection-provider'
 import { useMotion } from '@/ui/mission-control/motion'
 import { boardStatus, DOT_CLASSES, pulseOf, repositoryName } from '@/ui/mission-control/live-list'
+import { compareRepositories } from '@/lib/scope'
 import { useChosenRepository, useChosenWorkflow } from './chosen-repository'
 import { hrefWithRepository, isOnScreen, REPOSITORY_PARAM, STUDIO_SCREENS } from './screens'
 
@@ -67,20 +68,20 @@ export function StudioHeaderView({
   onPause
 }: StudioHeaderViewProps) {
   const repositories = Object.values(state.repositories).sort((a, b) =>
-    repositoryName(a).localeCompare(repositoryName(b))
+    compareRepositories(repositoryName(a), repositoryName(b))
   )
   const pulse = pulseOf(state, boardStatus(state))
   const repositoryFilter = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant='subtle' className='min-w-0' data-header-control='repository-filter'>
-          <span className='truncate' data-header-field='repository-filter'>
+        <Button variant='subtle' className='min-w-0 max-w-full shrink' data-header-control='repository-filter'>
+          <span className='min-w-0 truncate' data-header-field='repository-filter'>
             {chosen ?? NO_REPOSITORY_YET}
           </span>
           <span aria-hidden className='text-muted-foreground'>
             ·
           </span>
-          <span className='truncate' data-header-field='workflow-filter'>
+          <span className='min-w-0 truncate' data-header-field='workflow-filter'>
             {STATISTICS_PROCESS_LABELS[workflow]}
           </span>
           <ChevronDown aria-hidden />
@@ -151,8 +152,9 @@ export function StudioHeaderView({
         <VinayaBrainIcon size='heading' still={paused} />
       </NextLink>
       {/* One row at every width: the repository filter, the screens (in the menu when narrow), the pause switch, the
-          live dot and the colour-scheme switch. */}
-      <div className='flex min-w-0 items-center'>{repositoryFilter}</div>
+          live dot and the colour-scheme switch. The filter is the one part that gives way: on a narrow screen its words
+          are cut short, so it never runs under the dot or the switch. */}
+      <div className='flex min-w-0 shrink items-center'>{repositoryFilter}</div>
       <div className='hidden lg:flex'>{screens('row')}</div>
       <div className='flex-1' />
       <div className='hidden lg:flex'>{pauseSwitch}</div>

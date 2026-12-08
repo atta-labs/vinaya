@@ -3,6 +3,7 @@
 import { isStatisticsProcess, STATISTICS_PROCESS_PARAM, type StatisticsProcess } from '@vinaya/statistics'
 import { repositoryName } from '@vinaya/ui'
 import { useSearchParams } from 'next/navigation'
+import type { MissionControlState } from '@/lib/mission-control-connection'
 import { chosenRepository, chosenWorkflow } from '@/lib/scope'
 import { useSharedMissionControl } from '@/ui/mission-control/connection-provider'
 import { REPOSITORY_PARAM } from './screens'
@@ -13,7 +14,11 @@ import { REPOSITORY_PARAM } from './screens'
  */
 export function useChosenRepository(): string | null {
   const { state } = useSharedMissionControl()
-  const named = useSearchParams()?.get(REPOSITORY_PARAM) || null
+  return repositoryChosenIn(state, useSearchParams()?.get(REPOSITORY_PARAM) || null)
+}
+
+/** The repository `state` shows for the `named` one: `named` when the launch has it, else its first by `owner/repo`. */
+export function repositoryChosenIn(state: MissionControlState, named: string | null): string | null {
   return chosenRepository(Object.values(state.repositories).map(repositoryName), named)
 }
 
