@@ -2,14 +2,14 @@ import type { StatisticsFilters } from './filters'
 import type { StatisticsAnswerDetail, StatisticsAnswerId, StatisticsPicture } from './picture'
 
 /**
- * A fixed copy of the real Statistics answers, taken from Vinaya's own Log (`atta-labs/vinaya`) on 2026-12-07 with Studio's
+ * A fixed copy of the real Statistics answers, taken from Vinaya's own Log (`atta-labs/vinaya`) on 2026-12-08 with Studio's
  * server translation: every figure, bar and unknown is what that Log recorded then. A landing page shows it so a visitor
  * sees real answers, not made-up ones. Superpowers and GSD runs do not name their workflow in the Log yet, so those two
  * filters read as an empty Log. Each opened answer keeps the first 5 runs behind each row. Generated, not written by
  * hand: to refresh it, take the answers again.
  */
 
-export const STATISTICS_SNAPSHOT_TAKEN = '2026-12-07'
+export const STATISTICS_SNAPSHOT_TAKEN = '2026-12-08'
 
 type Shown =
   | Omit<Extract<StatisticsPicture, { kind: 'answers' }>, 'filters'>
@@ -18,12 +18,12 @@ type Shown =
 const PICTURES: readonly Shown[] = [
   {
     kind: 'answers',
-    coverage: { read: 83, used: 71, unfinished: 12, noWorkReference: 0 },
+    coverage: { read: 79, used: 68, unfinished: 11, noWorkReference: 0 },
     counts: [
       { value: '11', label: 'ANSWERS', tone: 'foreground' },
-      { value: '71', label: 'RUNS USED', tone: 'foreground' },
+      { value: '68', label: 'RUNS USED', tone: 'foreground' },
       { value: '1', label: 'PROCESS', tone: 'foreground' },
-      { value: '177', label: 'FIGURES UNKNOWN', tone: 'muted' },
+      { value: '169', label: 'FIGURES UNKNOWN', tone: 'muted' },
       { value: '?', label: 'ESCAPES', tone: 'muted', hint: 'No revert or incident is recorded yet' }
     ],
     answers: [
@@ -31,12 +31,12 @@ const PICTURES: readonly Shown[] = [
         id: 'q1',
         number: 'Q1',
         question: 'Does a cheaper model finish?',
-        figure: '68/71',
+        figure: '65/68',
         figureLabel: 'runs went green',
         figureTone: 'foreground',
         bars: [
-          { label: 'claude', value: '58 of 58 green', share: 1, tone: 'success', state: 'known' },
-          { label: 'sonnet', value: '33 of 33 green', share: 1, tone: 'success', state: 'known' },
+          { label: 'claude', value: '55 of 55 green', share: 1, tone: 'success', state: 'known' },
+          { label: 'sonnet', value: '31 of 31 green', share: 1, tone: 'success', state: 'known' },
           {
             label: 'claude-sonnet-5-5',
             value: '16 of 17 green',
@@ -45,31 +45,25 @@ const PICTURES: readonly Shown[] = [
             state: 'known'
           },
           { label: 'codex', value: '10 of 13 green', share: 0.7692307692307693, tone: 'success', state: 'known' },
-          { label: 'opus', value: '8 of 8 green', share: 1, tone: 'success', state: 'known' }
+          { label: 'opus', value: '7 of 7 green', share: 1, tone: 'success', state: 'known' }
         ],
         unknowns: [],
         note: null,
-        coverage: '71 runs · per model used'
+        coverage: '68 runs · per model used'
       },
       {
         id: 'q2',
         number: 'Q2',
         question: 'Are reviewers strict?',
         figure: '10%',
-        figureLabel: 'of 226 verdicts asked for changes',
+        figureLabel: 'of 220 verdicts asked for changes',
         figureTone: 'foreground',
         bars: [
-          {
-            label: 'code-reviewer',
-            value: '22 of 113 sent back',
-            share: 0.19469026548672566,
-            tone: 'destructive',
-            state: 'known'
-          },
+          { label: 'code-reviewer', value: '22 of 110 sent back', share: 0.2, tone: 'destructive', state: 'known' },
           {
             label: 'security',
-            value: '1 of 113 sent back',
-            share: 0.008849557522123894,
+            value: '1 of 110 sent back',
+            share: 0.00909090909090909,
             tone: 'destructive',
             state: 'known'
           }
@@ -79,37 +73,38 @@ const PICTURES: readonly Shown[] = [
           { what: 'Round verdicts · 8 runs', why: 'no review verdicts recorded for the round' }
         ],
         note: null,
-        coverage: '71 runs · 226 verdicts'
+        coverage: '68 runs · 220 verdicts'
       },
       {
         id: 'q3',
         number: 'Q3',
         question: 'What does a unit of work cost?',
-        figure: '4.4M',
+        figure: '4.5M',
         figureLabel: 'tokens for the median task, all seats',
         figureTone: 'foreground',
         bars: [
-          { label: 'developer', value: '562M', share: 0.8225159304896303, tone: 'primary', state: 'known' },
-          { label: 'code-reviewer', value: '74M', share: 0.10892548352720106, tone: 'primary', state: 'known' },
-          { label: 'security', value: '47M', share: 0.0685585859831686, tone: 'primary', state: 'known' }
+          { label: 'developer', value: 'unknown', share: null, tone: 'muted', state: 'unknown' },
+          { label: 'code-reviewer', value: 'unknown', share: null, tone: 'muted', state: 'unknown' },
+          { label: 'security', value: 'unknown', share: null, tone: 'muted', state: 'unknown' }
         ],
         unknowns: [
-          { what: 'Cost in money for 69 seats', why: 'their agents report tokens, not price' },
+          { what: 'Tokens for 3 seats', why: 'a run of the seat recorded no input, output or cache-read count' },
+          { what: 'Cost in money for 66 seats', why: 'their agents report tokens, not price' },
           { what: 'Developer input tokens · 8 runs', why: '1 of 1 runs record no complete input tokens' }
         ],
         note: null,
-        coverage: '71 runs · 62 of 69 tasks recorded every seat'
+        coverage: '68 runs · 59 of 66 tasks recorded every seat'
       },
       {
         id: 'q4',
         number: 'Q4',
         question: 'Where does the time go?',
-        figure: '27m 03s',
+        figure: '26m 40s',
         figureLabel: 'median task, start to ready',
         figureTone: 'foreground',
         bars: [
-          { label: 'agents working', value: '12m 10s', share: 0.5285723076254837, tone: 'primary', state: 'known' },
-          { label: 'checks', value: '10m 51s', share: 0.4714276923745163, tone: 'primary', state: 'known' },
+          { label: 'agents working', value: '11m 59s', share: 0.5220790727399489, tone: 'primary', state: 'known' },
+          { label: 'checks', value: '10m 58s', share: 0.47792092726005114, tone: 'primary', state: 'known' },
           { label: 'waiting', value: '0s', share: 0, tone: 'muted', state: 'known' }
         ],
         unknowns: [
@@ -117,17 +112,17 @@ const PICTURES: readonly Shown[] = [
           { what: 'Waited · 3 runs', why: '1 pause(s) not ended' }
         ],
         note: null,
-        coverage: '71 runs · overlapping agents counted once'
+        coverage: '68 runs · overlapping agents counted once'
       },
       {
         id: 'q5',
         number: 'Q5',
         question: 'Does the product catch anything?',
-        figure: '61',
-        figureLabel: 'check failures and findings fixed',
+        figure: '60',
+        figureLabel: 'check failures; findings resolved unknown',
         figureTone: 'foreground',
         bars: [
-          { label: 'check failures', value: '61', share: 1, tone: 'destructive', state: 'known' },
+          { label: 'check failures', value: '60', share: 1, tone: 'destructive', state: 'known' },
           { label: 'findings resolved', value: 'unknown', share: null, tone: 'muted', state: 'unknown' },
           { label: 'escapes: reverts', value: 'unknown', share: null, tone: 'muted', state: 'unknown' }
         ],
@@ -139,52 +134,52 @@ const PICTURES: readonly Shown[] = [
           { what: 'Escapes', why: 'nothing in the harness records a revert or an incident yet' }
         ],
         note: null,
-        coverage: '71 runs'
+        coverage: '68 runs'
       },
       {
         id: 'q6',
         number: 'Q6',
         question: 'Which check catches most?',
         figure: 'pr-premise-reassert',
-        figureLabel: '30 of 61 check failures',
+        figureLabel: '29 of 60 check failures',
         figureTone: 'foreground',
         bars: [
           {
             label: 'pr-premise-reassert',
-            value: '30 failures',
-            share: 0.4918032786885246,
+            value: '29 failures',
+            share: 0.48333333333333334,
             tone: 'destructive',
             state: 'known'
           },
           {
             label: 'changeset-coverage',
             value: '8 failures',
-            share: 0.13114754098360656,
+            share: 0.13333333333333333,
             tone: 'destructive',
             state: 'known'
           },
           {
             label: 'evidence-fresh',
             value: '8 failures',
-            share: 0.13114754098360656,
+            share: 0.13333333333333333,
             tone: 'destructive',
             state: 'known'
           },
           {
             label: 'pr-report-density',
             value: '7 failures',
-            share: 0.11475409836065574,
+            share: 0.11666666666666667,
             tone: 'destructive',
             state: 'known'
           },
-          { label: 'doc-claims', value: '3 failures', share: 0.04918032786885246, tone: 'destructive', state: 'known' }
+          { label: 'doc-claims', value: '3 failures', share: 0.05, tone: 'destructive', state: 'known' }
         ],
         unknowns: [
           { what: 'Time to fix a failure', why: "a check's pass is not recorded" },
           { what: 'False rejections', why: 'no labels recorded' }
         ],
         note: null,
-        coverage: '70 runs ran checks · 12505 ran, 12444 passed'
+        coverage: '67 runs ran checks · 11871 ran, 11811 passed'
       },
       {
         id: 'q7',
@@ -196,33 +191,33 @@ const PICTURES: readonly Shown[] = [
         bars: [
           {
             label: 'pr-premise-reassert',
-            value: '30 failures · v1',
-            share: 0.4918032786885246,
+            value: '29 failures · v1',
+            share: 0.48333333333333334,
             tone: 'muted',
             state: 'known'
           },
           {
             label: 'changeset-coverage',
             value: '8 failures · v1',
-            share: 0.13114754098360656,
+            share: 0.13333333333333333,
             tone: 'muted',
             state: 'known'
           },
           {
             label: 'evidence-fresh',
             value: '8 failures · v1',
-            share: 0.13114754098360656,
+            share: 0.13333333333333333,
             tone: 'muted',
             state: 'known'
           },
           {
             label: 'pr-report-density',
             value: '7 failures · v1',
-            share: 0.11475409836065574,
+            share: 0.11666666666666667,
             tone: 'muted',
             state: 'known'
           },
-          { label: 'doc-claims', value: '3 failures · v1', share: 0.04918032786885246, tone: 'muted', state: 'known' }
+          { label: 'doc-claims', value: '3 failures · v1', share: 0.05, tone: 'muted', state: 'known' }
         ],
         unknowns: [
           {
@@ -231,7 +226,7 @@ const PICTURES: readonly Shown[] = [
           }
         ],
         note: null,
-        coverage: '71 runs · failures by check version'
+        coverage: '68 runs · failures by check version'
       },
       {
         id: 'q8',
@@ -251,7 +246,7 @@ const PICTURES: readonly Shown[] = [
           }
         ],
         note: null,
-        coverage: '71 runs'
+        coverage: '68 runs'
       },
       {
         id: 'q9',
@@ -261,14 +256,14 @@ const PICTURES: readonly Shown[] = [
         figureLabel: 'process versions seen',
         figureTone: 'foreground',
         bars: [
-          { label: '0.5.20', value: '4 runs · 2 rounds', share: 0.07017543859649122, tone: 'primary', state: 'known' },
           { label: '0.5.21', value: '2 runs · 3 rounds', share: 0.03508771929824561, tone: 'primary', state: 'known' },
           { label: '0.5.22', value: '8 runs · 2 rounds', share: 0.14035087719298245, tone: 'primary', state: 'known' },
-          { label: '0.5.23', value: '57 runs · 2 rounds', share: 1, tone: 'primary', state: 'known' }
+          { label: '0.5.23', value: '57 runs · 2 rounds', share: 1, tone: 'primary', state: 'known' },
+          { label: '0.5.24', value: '1 run · 2 rounds', share: 0.017543859649122806, tone: 'primary', state: 'known' }
         ],
         unknowns: [{ what: 'Unmet objectives', why: 'verdicts record no objectives' }],
         note: null,
-        coverage: '71 runs · median rounds to green'
+        coverage: '68 runs · median rounds to green'
       },
       {
         id: 'q10',
@@ -281,28 +276,28 @@ const PICTURES: readonly Shown[] = [
           {
             label: '3 files or fewer',
             value: '8 runs · 1 round',
-            share: 0.17391304347826086,
+            share: 0.1702127659574468,
             tone: 'success',
             state: 'known'
           },
           {
             label: '4 to 10 files',
             value: '25 runs · 1 round',
-            share: 0.5434782608695652,
+            share: 0.5319148936170213,
             tone: 'success',
             state: 'known'
           },
           {
             label: '11 files or more',
-            value: '13 runs · 2 rounds',
-            share: 0.2826086956521739,
+            value: '14 runs · 2 rounds',
+            share: 0.2978723404255319,
             tone: 'warning',
             state: 'known'
           }
         ],
         unknowns: [],
         note: null,
-        coverage: '46 green runs · a band needs 5 runs'
+        coverage: '47 green runs · a band needs 5 runs'
       },
       {
         id: 'confidence',
@@ -337,12 +332,12 @@ const PICTURES: readonly Shown[] = [
   { kind: 'empty', gap: null },
   {
     kind: 'answers',
-    coverage: { read: 215, used: 194, unfinished: 21, noWorkReference: 0 },
+    coverage: { read: 216, used: 195, unfinished: 21, noWorkReference: 0 },
     counts: [
       { value: '11', label: 'ANSWERS', tone: 'foreground' },
-      { value: '194', label: 'RUNS USED', tone: 'foreground' },
+      { value: '195', label: 'RUNS USED', tone: 'foreground' },
       { value: '1', label: 'PROCESS', tone: 'foreground' },
-      { value: '824', label: 'FIGURES UNKNOWN', tone: 'muted' },
+      { value: '826', label: 'FIGURES UNKNOWN', tone: 'muted' },
       { value: '?', label: 'ESCAPES', tone: 'muted', hint: 'No revert or incident is recorded yet' }
     ],
     answers: [
@@ -350,11 +345,11 @@ const PICTURES: readonly Shown[] = [
         id: 'q1',
         number: 'Q1',
         question: 'Does a cheaper model finish?',
-        figure: '183/194',
+        figure: '184/195',
         figureLabel: 'runs went green',
         figureTone: 'foreground',
         bars: [
-          { label: 'claude', value: '132 of 134 green', share: 0.9850746268656716, tone: 'success', state: 'known' },
+          { label: 'claude', value: '133 of 135 green', share: 0.9851851851851852, tone: 'success', state: 'known' },
           {
             label: 'claude-sonnet-5-5',
             value: '53 of 55 green',
@@ -362,7 +357,7 @@ const PICTURES: readonly Shown[] = [
             tone: 'success',
             state: 'known'
           },
-          { label: 'sonnet', value: '50 of 51 green', share: 0.9803921568627451, tone: 'success', state: 'known' },
+          { label: 'sonnet', value: '51 of 52 green', share: 0.9807692307692307, tone: 'success', state: 'known' },
           { label: 'opus', value: '39 of 39 green', share: 1, tone: 'success', state: 'known' },
           { label: 'codex', value: '16 of 19 green', share: 0.8421052631578947, tone: 'success', state: 'known' }
         ],
@@ -371,25 +366,37 @@ const PICTURES: readonly Shown[] = [
           { what: 'Time to green · 4 runs', why: 'no time to green recorded' }
         ],
         note: null,
-        coverage: '194 runs · per model used'
+        coverage: '195 runs · per model used'
       },
       {
         id: 'q2',
         number: 'Q2',
         question: 'Are reviewers strict?',
         figure: '9%',
-        figureLabel: 'of 500 verdicts asked for changes',
+        figureLabel: 'of 504 verdicts asked for changes',
         figureTone: 'foreground',
         bars: [
-          { label: 'code-reviewer', value: '42 of 250 sent back', share: 0.168, tone: 'destructive', state: 'known' },
-          { label: 'security', value: '4 of 250 sent back', share: 0.016, tone: 'destructive', state: 'known' }
+          {
+            label: 'code-reviewer',
+            value: '42 of 252 sent back',
+            share: 0.16666666666666666,
+            tone: 'destructive',
+            state: 'known'
+          },
+          {
+            label: 'security',
+            value: '4 of 252 sent back',
+            share: 0.015873015873015872,
+            tone: 'destructive',
+            state: 'known'
+          }
         ],
         unknowns: [
           { what: 'Findings by severity, per seat', why: 'the run summary records severity per round, not per seat' },
           { what: 'Round verdicts · 16 runs', why: 'no review verdicts recorded for the round' }
         ],
         note: null,
-        coverage: '194 runs · 500 verdicts'
+        coverage: '195 runs · 504 verdicts'
       },
       {
         id: 'q3',
@@ -399,16 +406,17 @@ const PICTURES: readonly Shown[] = [
         figureLabel: 'tokens for the median task, all seats',
         figureTone: 'foreground',
         bars: [
-          { label: 'developer', value: '1678M', share: 0.8846322980371073, tone: 'primary', state: 'known' },
-          { label: 'code-reviewer', value: '133M', share: 0.07022279569649936, tone: 'primary', state: 'known' },
-          { label: 'security', value: '86M', share: 0.04514490626639333, tone: 'primary', state: 'known' }
+          { label: 'developer', value: 'unknown', share: null, tone: 'muted', state: 'unknown' },
+          { label: 'code-reviewer', value: 'unknown', share: null, tone: 'muted', state: 'unknown' },
+          { label: 'security', value: 'unknown', share: null, tone: 'muted', state: 'unknown' }
         ],
         unknowns: [
-          { what: 'Cost in money for 305 seats', why: 'their agents report tokens, not price' },
+          { what: 'Tokens for 3 seats', why: 'a run of the seat recorded no input, output or cache-read count' },
+          { what: 'Cost in money for 306 seats', why: 'their agents report tokens, not price' },
           { what: 'Code-reviewer cache-read tokens · 82 runs', why: '1 of 1 runs record no complete cache-read tokens' }
         ],
         note: null,
-        coverage: '194 runs · 144 of 185 tasks recorded every seat'
+        coverage: '195 runs · 145 of 186 tasks recorded every seat'
       },
       {
         id: 'q4',
@@ -418,8 +426,8 @@ const PICTURES: readonly Shown[] = [
         figureLabel: 'median task, start to ready',
         figureTone: 'foreground',
         bars: [
-          { label: 'agents working', value: '12m 38s', share: 0.5429380914287105, tone: 'primary', state: 'known' },
-          { label: 'checks', value: '10m 38s', share: 0.4570619085712894, tone: 'primary', state: 'known' },
+          { label: 'agents working', value: '12m 27s', share: 0.5391837103092225, tone: 'primary', state: 'known' },
+          { label: 'checks', value: '10m 38s', share: 0.4608162896907775, tone: 'primary', state: 'known' },
           { label: 'waiting', value: '0s', share: 0, tone: 'muted', state: 'known' }
         ],
         unknowns: [
@@ -427,17 +435,17 @@ const PICTURES: readonly Shown[] = [
           { what: 'Agent time.code-reviewer · 9 runs', why: 'no agent span for the seat' }
         ],
         note: null,
-        coverage: '194 runs · overlapping agents counted once'
+        coverage: '195 runs · overlapping agents counted once'
       },
       {
         id: 'q5',
         number: 'Q5',
         question: 'Does the product catch anything?',
-        figure: '114',
-        figureLabel: 'check failures and findings fixed',
+        figure: '115',
+        figureLabel: 'check failures; findings resolved unknown',
         figureTone: 'foreground',
         bars: [
-          { label: 'check failures', value: '114', share: 1, tone: 'destructive', state: 'known' },
+          { label: 'check failures', value: '115', share: 1, tone: 'destructive', state: 'known' },
           { label: 'findings resolved', value: 'unknown', share: null, tone: 'muted', state: 'unknown' },
           { label: 'escapes: reverts', value: 'unknown', share: null, tone: 'muted', state: 'unknown' }
         ],
@@ -449,52 +457,52 @@ const PICTURES: readonly Shown[] = [
           { what: 'Escapes', why: 'nothing in the harness records a revert or an incident yet' }
         ],
         note: null,
-        coverage: '194 runs'
+        coverage: '195 runs'
       },
       {
         id: 'q6',
         number: 'Q6',
         question: 'Which check catches most?',
         figure: 'pr-premise-reassert',
-        figureLabel: '60 of 114 check failures',
+        figureLabel: '60 of 115 check failures',
         figureTone: 'foreground',
         bars: [
           {
             label: 'pr-premise-reassert',
             value: '60 failures',
-            share: 0.5263157894736842,
+            share: 0.5217391304347826,
             tone: 'destructive',
             state: 'known'
           },
           {
             label: 'pr-report-density',
             value: '12 failures',
-            share: 0.10526315789473684,
+            share: 0.10434782608695652,
             tone: 'destructive',
             state: 'known'
           },
           {
             label: 'changeset-coverage',
             value: '9 failures',
-            share: 0.07894736842105263,
+            share: 0.0782608695652174,
             tone: 'destructive',
             state: 'known'
           },
           {
             label: 'evidence-fresh',
             value: '9 failures',
-            share: 0.07894736842105263,
+            share: 0.0782608695652174,
             tone: 'destructive',
             state: 'known'
           },
-          { label: 'coherence', value: '5 failures', share: 0.043859649122807015, tone: 'destructive', state: 'known' }
+          { label: 'coherence', value: '5 failures', share: 0.043478260869565216, tone: 'destructive', state: 'known' }
         ],
         unknowns: [
           { what: 'Time to fix a failure', why: "a check's pass is not recorded" },
           { what: 'False rejections', why: 'no labels recorded' }
         ],
         note: null,
-        coverage: '151 runs ran checks · 21222 ran, 21108 passed'
+        coverage: '152 runs ran checks · 21371 ran, 21256 passed'
       },
       {
         id: 'q7',
@@ -507,32 +515,32 @@ const PICTURES: readonly Shown[] = [
           {
             label: 'pr-premise-reassert',
             value: '60 failures · v1',
-            share: 0.5263157894736842,
+            share: 0.5217391304347826,
             tone: 'muted',
             state: 'known'
           },
           {
             label: 'pr-report-density',
             value: '12 failures · v1',
-            share: 0.10526315789473684,
+            share: 0.10434782608695652,
             tone: 'muted',
             state: 'known'
           },
           {
             label: 'changeset-coverage',
             value: '9 failures · v1',
-            share: 0.07894736842105263,
+            share: 0.0782608695652174,
             tone: 'muted',
             state: 'known'
           },
           {
             label: 'evidence-fresh',
             value: '9 failures · v1',
-            share: 0.07894736842105263,
+            share: 0.0782608695652174,
             tone: 'muted',
             state: 'known'
           },
-          { label: 'coherence', value: '5 failures · v1', share: 0.043859649122807015, tone: 'muted', state: 'known' }
+          { label: 'coherence', value: '5 failures · v1', share: 0.043478260869565216, tone: 'muted', state: 'known' }
         ],
         unknowns: [
           {
@@ -541,7 +549,7 @@ const PICTURES: readonly Shown[] = [
           }
         ],
         note: null,
-        coverage: '194 runs · failures by check version'
+        coverage: '195 runs · failures by check version'
       },
       {
         id: 'q8',
@@ -554,7 +562,7 @@ const PICTURES: readonly Shown[] = [
           {
             label: 'same finding stop',
             value: '1 run stopped on it',
-            share: 0.005154639175257732,
+            share: 0.005128205128205128,
             tone: 'destructive',
             state: 'known'
           },
@@ -567,13 +575,13 @@ const PICTURES: readonly Shown[] = [
           }
         ],
         note: null,
-        coverage: '194 runs'
+        coverage: '195 runs'
       },
       {
         id: 'q9',
         number: 'Q9',
         question: 'Is the instruction version the problem?',
-        figure: '13',
+        figure: '14',
         figureLabel: 'process versions seen',
         figureTone: 'foreground',
         bars: [
@@ -585,7 +593,7 @@ const PICTURES: readonly Shown[] = [
         ],
         unknowns: [{ what: 'Unmet objectives', why: 'verdicts record no objectives' }],
         note: null,
-        coverage: '194 runs · median rounds to green'
+        coverage: '195 runs · median rounds to green'
       },
       {
         id: 'q10',
@@ -598,28 +606,28 @@ const PICTURES: readonly Shown[] = [
           {
             label: '3 files or fewer',
             value: '16 runs · 1 round',
-            share: 0.13559322033898305,
+            share: 0.13445378151260504,
             tone: 'success',
             state: 'known'
           },
           {
             label: '4 to 10 files',
             value: '70 runs · 1 round',
-            share: 0.5932203389830508,
+            share: 0.5882352941176471,
             tone: 'success',
             state: 'known'
           },
           {
             label: '11 files or more',
-            value: '32 runs · 2 rounds',
-            share: 0.2711864406779661,
+            value: '33 runs · 2 rounds',
+            share: 0.2773109243697479,
             tone: 'warning',
             state: 'known'
           }
         ],
         unknowns: [],
         note: null,
-        coverage: '118 green runs · a band needs 5 runs'
+        coverage: '119 green runs · a band needs 5 runs'
       },
       {
         id: 'confidence',
@@ -631,8 +639,8 @@ const PICTURES: readonly Shown[] = [
         bars: [
           {
             label: '80 or more',
-            value: '66 of 76 approved',
-            share: 0.868421052631579,
+            value: '67 of 77 approved',
+            share: 0.8701298701298701,
             tone: 'success',
             state: 'known'
           },
@@ -646,7 +654,7 @@ const PICTURES: readonly Shown[] = [
         ],
         unknowns: [{ what: 'Rounds without a figure', why: '40 rounds stated no confidence or verdict' }],
         note: null,
-        coverage: '144 rounds from round 2 on'
+        coverage: '145 rounds from round 2 on'
       }
     ],
     gap: null
@@ -686,11 +694,11 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       id: 'q1',
       number: 'Q1',
       question: 'Does a cheaper model finish?',
-      figure: '183/194',
+      figure: '184/195',
       figureLabel: 'runs went green',
       figureTone: 'foreground',
       bars: [
-        { label: 'claude', value: '132 of 134 green', share: 0.9850746268656716, tone: 'success', state: 'known' },
+        { label: 'claude', value: '133 of 135 green', share: 0.9851851851851852, tone: 'success', state: 'known' },
         {
           label: 'claude-sonnet-5-5',
           value: '53 of 55 green',
@@ -698,7 +706,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
           tone: 'success',
           state: 'known'
         },
-        { label: 'sonnet', value: '50 of 51 green', share: 0.9803921568627451, tone: 'success', state: 'known' },
+        { label: 'sonnet', value: '51 of 52 green', share: 0.9807692307692307, tone: 'success', state: 'known' },
         { label: 'opus', value: '39 of 39 green', share: 1, tone: 'success', state: 'known' },
         { label: 'codex', value: '16 of 19 green', share: 0.8421052631578947, tone: 'success', state: 'known' }
       ],
@@ -707,13 +715,13 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         { what: 'Time to green · 4 runs', why: 'no time to green recorded' }
       ],
       note: null,
-      coverage: '194 runs · per model used'
+      coverage: '195 runs · per model used'
     },
     summary:
       'Runs started and finished per model, as each seat recorded it. A run counts under every model one of its seats used, so the rows add up to more than the runs read.',
     coverage: [
-      { value: '215', label: 'RUNS READ', tone: 'foreground' },
-      { value: '194', label: 'USED', tone: 'foreground' },
+      { value: '216', label: 'RUNS READ', tone: 'foreground' },
+      { value: '195', label: 'USED', tone: 'foreground' },
       { value: '21', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
       {
         value: '0',
@@ -737,14 +745,14 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       {
         key: 'claude',
         cells: [
-          { kind: 'text', text: '134', tone: 'foreground' },
-          { kind: 'text', text: '132', tone: 'success' },
+          { kind: 'text', text: '135', tone: 'foreground' },
+          { kind: 'text', text: '133', tone: 'success' },
           { kind: 'text', text: '34', tone: 'muted' },
           { kind: 'text', text: '0', tone: 'muted' },
-          { kind: 'rounds', counts: [48, 52, 32] },
+          { kind: 'rounds', counts: [48, 53, 32] },
           { kind: 'text', text: '33m 28s median', tone: 'muted' }
         ],
-        runCount: 134,
+        runCount: 135,
         runs: [
           {
             id: '00fd3a20-9bf2-4330-9930-62ca070ad85c',
@@ -875,14 +883,14 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       {
         key: 'sonnet',
         cells: [
-          { kind: 'text', text: '51', tone: 'foreground' },
-          { kind: 'text', text: '50', tone: 'success' },
+          { kind: 'text', text: '52', tone: 'foreground' },
+          { kind: 'text', text: '51', tone: 'success' },
           { kind: 'text', text: '15', tone: 'muted' },
           { kind: 'text', text: '0', tone: 'muted' },
-          { kind: 'rounds', counts: [23, 17, 10] },
-          { kind: 'text', text: '24m 51s median', tone: 'muted' }
+          { kind: 'rounds', counts: [23, 18, 10] },
+          { kind: 'text', text: '25m 34s median', tone: 'muted' }
         ],
-        runCount: 51,
+        runCount: 52,
         runs: [
           {
             id: '00fd3a20-9bf2-4330-9930-62ca070ad85c',
@@ -1149,6 +1157,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         ]
       }
     ],
+    gap: null,
     footnote:
       'Each figure keeps the runs it was built from. Answers describe what the Log recorded; they never say one choice caused another.'
   },
@@ -1158,24 +1167,36 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       number: 'Q2',
       question: 'Are reviewers strict?',
       figure: '9%',
-      figureLabel: 'of 500 verdicts asked for changes',
+      figureLabel: 'of 504 verdicts asked for changes',
       figureTone: 'foreground',
       bars: [
-        { label: 'code-reviewer', value: '42 of 250 sent back', share: 0.168, tone: 'destructive', state: 'known' },
-        { label: 'security', value: '4 of 250 sent back', share: 0.016, tone: 'destructive', state: 'known' }
+        {
+          label: 'code-reviewer',
+          value: '42 of 252 sent back',
+          share: 0.16666666666666666,
+          tone: 'destructive',
+          state: 'known'
+        },
+        {
+          label: 'security',
+          value: '4 of 252 sent back',
+          share: 0.015873015873015872,
+          tone: 'destructive',
+          state: 'known'
+        }
       ],
       unknowns: [
         { what: 'Findings by severity, per seat', why: 'the run summary records severity per round, not per seat' },
         { what: 'Round verdicts · 16 runs', why: 'no review verdicts recorded for the round' }
       ],
       note: null,
-      coverage: '194 runs · 500 verdicts'
+      coverage: '195 runs · 504 verdicts'
     },
     summary:
       'Each review seat’s verdicts, and how many asked for changes. A seat is named as the run recorded it; findings that name no seat are counted apart.',
     coverage: [
-      { value: '215', label: 'RUNS READ', tone: 'foreground' },
-      { value: '194', label: 'USED', tone: 'foreground' },
+      { value: '216', label: 'RUNS READ', tone: 'foreground' },
+      { value: '195', label: 'USED', tone: 'foreground' },
       { value: '21', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
       {
         value: '0',
@@ -1191,8 +1212,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
     rows: [
       {
         key: 'code-reviewer',
-        cells: [{ kind: 'text', text: '42 of 250 sent back', tone: 'foreground' }],
-        runCount: 148,
+        cells: [{ kind: 'text', text: '42 of 252 sent back', tone: 'foreground' }],
+        runCount: 149,
         runs: [
           {
             id: '00fd3a20-9bf2-4330-9930-62ca070ad85c',
@@ -1253,8 +1274,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       },
       {
         key: 'security',
-        cells: [{ kind: 'text', text: '4 of 250 sent back', tone: 'foreground' }],
-        runCount: 148,
+        cells: [{ kind: 'text', text: '4 of 252 sent back', tone: 'foreground' }],
+        runCount: 149,
         runs: [
           {
             id: '00fd3a20-9bf2-4330-9930-62ca070ad85c',
@@ -1314,6 +1335,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         ]
       }
     ],
+    gap: null,
     footnote:
       'Each figure keeps the runs it was built from. Answers describe what the Log recorded; they never say one choice caused another.'
   },
@@ -1326,22 +1348,23 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       figureLabel: 'tokens for the median task, all seats',
       figureTone: 'foreground',
       bars: [
-        { label: 'developer', value: '1678M', share: 0.8846322980371073, tone: 'primary', state: 'known' },
-        { label: 'code-reviewer', value: '133M', share: 0.07022279569649936, tone: 'primary', state: 'known' },
-        { label: 'security', value: '86M', share: 0.04514490626639333, tone: 'primary', state: 'known' }
+        { label: 'developer', value: 'unknown', share: null, tone: 'muted', state: 'unknown' },
+        { label: 'code-reviewer', value: 'unknown', share: null, tone: 'muted', state: 'unknown' },
+        { label: 'security', value: 'unknown', share: null, tone: 'muted', state: 'unknown' }
       ],
       unknowns: [
-        { what: 'Cost in money for 305 seats', why: 'their agents report tokens, not price' },
+        { what: 'Tokens for 3 seats', why: 'a run of the seat recorded no input, output or cache-read count' },
+        { what: 'Cost in money for 306 seats', why: 'their agents report tokens, not price' },
         { what: 'Code-reviewer cache-read tokens · 82 runs', why: '1 of 1 runs record no complete cache-read tokens' }
       ],
       note: null,
-      coverage: '194 runs · 144 of 185 tasks recorded every seat'
+      coverage: '195 runs · 145 of 186 tasks recorded every seat'
     },
     summary:
       'Tokens per task and seat (input, output and cache reads), added over the task’s runs. A task’s total counts only when every seat recorded its usage.',
     coverage: [
-      { value: '215', label: 'RUNS READ', tone: 'foreground' },
-      { value: '194', label: 'USED', tone: 'foreground' },
+      { value: '216', label: 'RUNS READ', tone: 'foreground' },
+      { value: '195', label: 'USED', tone: 'foreground' },
       { value: '21', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
       {
         value: '0',
@@ -1349,7 +1372,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         tone: 'muted',
         hint: 'Finished, but named no task, plan task or phase'
       },
-      { value: '452', label: 'FIGURES UNKNOWN', tone: 'muted' }
+      { value: '453', label: 'FIGURES UNKNOWN', tone: 'muted' }
     ],
     tableLabel: 'What does a unit of work cost?',
     keyLabel: 'SEAT',
@@ -1357,8 +1380,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
     rows: [
       {
         key: 'developer',
-        cells: [{ kind: 'text', text: '1678M', tone: 'foreground' }],
-        runCount: 194,
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 195,
         runs: [
           {
             id: '00fd3a20-9bf2-4330-9930-62ca070ad85c',
@@ -1419,8 +1442,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       },
       {
         key: 'code-reviewer',
-        cells: [{ kind: 'text', text: '133M', tone: 'foreground' }],
-        runCount: 194,
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 195,
         runs: [
           {
             id: '00fd3a20-9bf2-4330-9930-62ca070ad85c',
@@ -1481,8 +1504,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       },
       {
         key: 'security',
-        cells: [{ kind: 'text', text: '86M', tone: 'foreground' }],
-        runCount: 194,
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 195,
         runs: [
           {
             id: '00fd3a20-9bf2-4330-9930-62ca070ad85c',
@@ -1542,6 +1565,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         ]
       }
     ],
+    gap: null,
     footnote:
       'Each figure keeps the runs it was built from. Answers describe what the Log recorded; they never say one choice caused another.'
   },
@@ -1554,8 +1578,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       figureLabel: 'median task, start to ready',
       figureTone: 'foreground',
       bars: [
-        { label: 'agents working', value: '12m 38s', share: 0.5429380914287105, tone: 'primary', state: 'known' },
-        { label: 'checks', value: '10m 38s', share: 0.4570619085712894, tone: 'primary', state: 'known' },
+        { label: 'agents working', value: '12m 27s', share: 0.5391837103092225, tone: 'primary', state: 'known' },
+        { label: 'checks', value: '10m 38s', share: 0.4608162896907775, tone: 'primary', state: 'known' },
         { label: 'waiting', value: '0s', share: 0, tone: 'muted', state: 'known' }
       ],
       unknowns: [
@@ -1563,13 +1587,13 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         { what: 'Agent time.code-reviewer · 9 runs', why: 'no agent span for the seat' }
       ],
       note: null,
-      coverage: '194 runs · overlapping agents counted once'
+      coverage: '195 runs · overlapping agents counted once'
     },
     summary:
       'The median run’s time: agents working (overlapping seats counted once), checks running, and waiting on a person.',
     coverage: [
-      { value: '215', label: 'RUNS READ', tone: 'foreground' },
-      { value: '194', label: 'USED', tone: 'foreground' },
+      { value: '216', label: 'RUNS READ', tone: 'foreground' },
+      { value: '195', label: 'USED', tone: 'foreground' },
       { value: '21', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
       {
         value: '0',
@@ -1585,8 +1609,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
     rows: [
       {
         key: 'agents working',
-        cells: [{ kind: 'text', text: '12m 38s', tone: 'foreground' }],
-        runCount: 194,
+        cells: [{ kind: 'text', text: '12m 27s', tone: 'foreground' }],
+        runCount: 195,
         runs: [
           {
             id: '4fc6ae36-a781-4961-9eea-8f95f6e823c0',
@@ -1648,7 +1672,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       {
         key: 'checks',
         cells: [{ kind: 'text', text: '10m 38s', tone: 'foreground' }],
-        runCount: 194,
+        runCount: 195,
         runs: [
           {
             id: '4fc6ae36-a781-4961-9eea-8f95f6e823c0',
@@ -1710,7 +1734,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       {
         key: 'waiting',
         cells: [{ kind: 'text', text: '0s', tone: 'foreground' }],
-        runCount: 194,
+        runCount: 195,
         runs: [
           {
             id: '4fc6ae36-a781-4961-9eea-8f95f6e823c0',
@@ -1770,6 +1794,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         ]
       }
     ],
+    gap: null,
     footnote:
       'Each figure keeps the runs it was built from. Answers describe what the Log recorded; they never say one choice caused another.'
   },
@@ -1778,11 +1803,11 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       id: 'q5',
       number: 'Q5',
       question: 'Does the product catch anything?',
-      figure: '114',
-      figureLabel: 'check failures and findings fixed',
+      figure: '115',
+      figureLabel: 'check failures; findings resolved unknown',
       figureTone: 'foreground',
       bars: [
-        { label: 'check failures', value: '114', share: 1, tone: 'destructive', state: 'known' },
+        { label: 'check failures', value: '115', share: 1, tone: 'destructive', state: 'known' },
         { label: 'findings resolved', value: 'unknown', share: null, tone: 'muted', state: 'unknown' },
         { label: 'escapes: reverts', value: 'unknown', share: null, tone: 'muted', state: 'unknown' }
       ],
@@ -1794,12 +1819,12 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         { what: 'Escapes', why: 'nothing in the harness records a revert or an incident yet' }
       ],
       note: null,
-      coverage: '194 runs'
+      coverage: '195 runs'
     },
     summary: 'What the runs caught before merge (check failures, findings resolved) and what escaped after it.',
     coverage: [
-      { value: '215', label: 'RUNS READ', tone: 'foreground' },
-      { value: '194', label: 'USED', tone: 'foreground' },
+      { value: '216', label: 'RUNS READ', tone: 'foreground' },
+      { value: '195', label: 'USED', tone: 'foreground' },
       { value: '21', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
       {
         value: '0',
@@ -1815,8 +1840,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
     rows: [
       {
         key: 'check failures',
-        cells: [{ kind: 'text', text: '114', tone: 'foreground' }],
-        runCount: 151,
+        cells: [{ kind: 'text', text: '115', tone: 'foreground' }],
+        runCount: 152,
         runs: [
           {
             id: '00fd3a20-9bf2-4330-9930-62ca070ad85c',
@@ -1878,6 +1903,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       { key: 'findings resolved', cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }], runCount: 0, runs: [] },
       { key: 'escapes: reverts', cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }], runCount: 0, runs: [] }
     ],
+    gap: null,
     footnote:
       'Each figure keeps the runs it was built from. Answers describe what the Log recorded; they never say one choice caused another.'
   },
@@ -1887,50 +1913,50 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       number: 'Q6',
       question: 'Which check catches most?',
       figure: 'pr-premise-reassert',
-      figureLabel: '60 of 114 check failures',
+      figureLabel: '60 of 115 check failures',
       figureTone: 'foreground',
       bars: [
         {
           label: 'pr-premise-reassert',
           value: '60 failures',
-          share: 0.5263157894736842,
+          share: 0.5217391304347826,
           tone: 'destructive',
           state: 'known'
         },
         {
           label: 'pr-report-density',
           value: '12 failures',
-          share: 0.10526315789473684,
+          share: 0.10434782608695652,
           tone: 'destructive',
           state: 'known'
         },
         {
           label: 'changeset-coverage',
           value: '9 failures',
-          share: 0.07894736842105263,
+          share: 0.0782608695652174,
           tone: 'destructive',
           state: 'known'
         },
         {
           label: 'evidence-fresh',
           value: '9 failures',
-          share: 0.07894736842105263,
+          share: 0.0782608695652174,
           tone: 'destructive',
           state: 'known'
         },
-        { label: 'coherence', value: '5 failures', share: 0.043859649122807015, tone: 'destructive', state: 'known' }
+        { label: 'coherence', value: '5 failures', share: 0.043478260869565216, tone: 'destructive', state: 'known' }
       ],
       unknowns: [
         { what: 'Time to fix a failure', why: "a check's pass is not recorded" },
         { what: 'False rejections', why: 'no labels recorded' }
       ],
       note: null,
-      coverage: '151 runs ran checks · 21222 ran, 21108 passed'
+      coverage: '152 runs ran checks · 21371 ran, 21256 passed'
     },
     summary: 'Check failures by check, as each run’s checks recorded them, and how many checks ran and passed.',
     coverage: [
-      { value: '215', label: 'RUNS READ', tone: 'foreground' },
-      { value: '194', label: 'USED', tone: 'foreground' },
+      { value: '216', label: 'RUNS READ', tone: 'foreground' },
+      { value: '195', label: 'USED', tone: 'foreground' },
       { value: '21', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
       {
         value: '0',
@@ -2244,6 +2270,46 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         ]
       },
       {
+        key: 'doc-coverage',
+        cells: [{ kind: 'text', text: '4 failures', tone: 'foreground' }],
+        runCount: 3,
+        runs: [
+          {
+            id: '62d0782f-b380-4a7a-aabd-705d1da027a4',
+            state: 'green',
+            title: 'Task #2617',
+            repository: 'atta-labs/vinaya',
+            reference: '#2617',
+            taskNumber: 2617,
+            process: 'vinaya strict 0.5.24',
+            rounds: '2 rounds',
+            time: '25m 42s'
+          },
+          {
+            id: 'ba25981c-76df-4d46-acd9-a73f8101ffc9',
+            state: 'green',
+            title: 'Task #2380',
+            repository: 'atta-labs/vinaya',
+            reference: '#2380',
+            taskNumber: 2380,
+            process: 'vinaya strict 0.5.17',
+            rounds: '2 rounds',
+            time: '1h 32m'
+          },
+          {
+            id: 'dfe7197e-be18-4d6b-8bb2-63b3cde62c1d',
+            state: 'green',
+            title: 'Task #2361',
+            repository: 'atta-labs/vinaya',
+            reference: '#2361',
+            taskNumber: 2361,
+            process: 'vinaya strict 0.5.16',
+            rounds: '6 rounds',
+            time: '2h 05m'
+          }
+        ]
+      },
+      {
         key: 'dispatch-readiness',
         cells: [{ kind: 'text', text: '3 failures', tone: 'foreground' }],
         runCount: 3,
@@ -2309,35 +2375,6 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.23',
             rounds: '4 rounds',
             time: '1h 54m'
-          }
-        ]
-      },
-      {
-        key: 'doc-coverage',
-        cells: [{ kind: 'text', text: '3 failures', tone: 'foreground' }],
-        runCount: 2,
-        runs: [
-          {
-            id: 'ba25981c-76df-4d46-acd9-a73f8101ffc9',
-            state: 'green',
-            title: 'Task #2380',
-            repository: 'atta-labs/vinaya',
-            reference: '#2380',
-            taskNumber: 2380,
-            process: 'vinaya strict 0.5.17',
-            rounds: '2 rounds',
-            time: '1h 32m'
-          },
-          {
-            id: 'dfe7197e-be18-4d6b-8bb2-63b3cde62c1d',
-            state: 'green',
-            title: 'Task #2361',
-            repository: 'atta-labs/vinaya',
-            reference: '#2361',
-            taskNumber: 2361,
-            process: 'vinaya strict 0.5.16',
-            rounds: '6 rounds',
-            time: '2h 05m'
           }
         ]
       },
@@ -3084,6 +3121,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         ]
       }
     ],
+    gap: null,
     footnote:
       'Each figure keeps the runs it was built from. Answers describe what the Log recorded; they never say one choice caused another.'
   },
@@ -3099,44 +3137,38 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         {
           label: 'pr-premise-reassert',
           value: '60 failures · v1',
-          share: 0.5263157894736842,
+          share: 0.5217391304347826,
           tone: 'muted',
           state: 'known'
         },
         {
           label: 'pr-report-density',
           value: '12 failures · v1',
-          share: 0.10526315789473684,
+          share: 0.10434782608695652,
           tone: 'muted',
           state: 'known'
         },
         {
           label: 'changeset-coverage',
           value: '9 failures · v1',
-          share: 0.07894736842105263,
+          share: 0.0782608695652174,
           tone: 'muted',
           state: 'known'
         },
-        {
-          label: 'evidence-fresh',
-          value: '9 failures · v1',
-          share: 0.07894736842105263,
-          tone: 'muted',
-          state: 'known'
-        },
-        { label: 'coherence', value: '5 failures · v1', share: 0.043859649122807015, tone: 'muted', state: 'known' }
+        { label: 'evidence-fresh', value: '9 failures · v1', share: 0.0782608695652174, tone: 'muted', state: 'known' },
+        { label: 'coherence', value: '5 failures · v1', share: 0.043478260869565216, tone: 'muted', state: 'known' }
       ],
       unknowns: [
         { what: 'Determinism', why: 'no input fingerprint is recorded, and the recorded check version is one constant' }
       ],
       note: null,
-      coverage: '194 runs · failures by check version'
+      coverage: '195 runs · failures by check version'
     },
     summary:
       'Whether a check gives the same answer on the same input. The Log lists each check’s failures by version; it records no input fingerprint, so the answer itself stays unknown.',
     coverage: [
-      { value: '215', label: 'RUNS READ', tone: 'foreground' },
-      { value: '194', label: 'USED', tone: 'foreground' },
+      { value: '216', label: 'RUNS READ', tone: 'foreground' },
+      { value: '195', label: 'USED', tone: 'foreground' },
       { value: '21', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
       {
         value: '0',
@@ -3450,6 +3482,46 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         ]
       },
       {
+        key: 'doc-coverage',
+        cells: [{ kind: 'text', text: '4 failures · v1', tone: 'foreground' }],
+        runCount: 3,
+        runs: [
+          {
+            id: '62d0782f-b380-4a7a-aabd-705d1da027a4',
+            state: 'green',
+            title: 'Task #2617',
+            repository: 'atta-labs/vinaya',
+            reference: '#2617',
+            taskNumber: 2617,
+            process: 'vinaya strict 0.5.24',
+            rounds: '2 rounds',
+            time: '25m 42s'
+          },
+          {
+            id: 'ba25981c-76df-4d46-acd9-a73f8101ffc9',
+            state: 'green',
+            title: 'Task #2380',
+            repository: 'atta-labs/vinaya',
+            reference: '#2380',
+            taskNumber: 2380,
+            process: 'vinaya strict 0.5.17',
+            rounds: '2 rounds',
+            time: '1h 32m'
+          },
+          {
+            id: 'dfe7197e-be18-4d6b-8bb2-63b3cde62c1d',
+            state: 'green',
+            title: 'Task #2361',
+            repository: 'atta-labs/vinaya',
+            reference: '#2361',
+            taskNumber: 2361,
+            process: 'vinaya strict 0.5.16',
+            rounds: '6 rounds',
+            time: '2h 05m'
+          }
+        ]
+      },
+      {
         key: 'dispatch-readiness',
         cells: [{ kind: 'text', text: '3 failures · v1', tone: 'foreground' }],
         runCount: 3,
@@ -3515,35 +3587,6 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.23',
             rounds: '4 rounds',
             time: '1h 54m'
-          }
-        ]
-      },
-      {
-        key: 'doc-coverage',
-        cells: [{ kind: 'text', text: '3 failures · v1', tone: 'foreground' }],
-        runCount: 2,
-        runs: [
-          {
-            id: 'ba25981c-76df-4d46-acd9-a73f8101ffc9',
-            state: 'green',
-            title: 'Task #2380',
-            repository: 'atta-labs/vinaya',
-            reference: '#2380',
-            taskNumber: 2380,
-            process: 'vinaya strict 0.5.17',
-            rounds: '2 rounds',
-            time: '1h 32m'
-          },
-          {
-            id: 'dfe7197e-be18-4d6b-8bb2-63b3cde62c1d',
-            state: 'green',
-            title: 'Task #2361',
-            repository: 'atta-labs/vinaya',
-            reference: '#2361',
-            taskNumber: 2361,
-            process: 'vinaya strict 0.5.16',
-            rounds: '6 rounds',
-            time: '2h 05m'
           }
         ]
       },
@@ -4290,6 +4333,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         ]
       }
     ],
+    gap: null,
     footnote:
       'Each figure keeps the runs it was built from. Answers describe what the Log recorded; they never say one choice caused another.'
   },
@@ -4305,7 +4349,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         {
           label: 'same finding stop',
           value: '1 run stopped on it',
-          share: 0.005154639175257732,
+          share: 0.005128205128205128,
           tone: 'destructive',
           state: 'known'
         },
@@ -4318,12 +4362,12 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         }
       ],
       note: null,
-      coverage: '194 runs'
+      coverage: '195 runs'
     },
     summary: 'Findings a later round raised again, and the runs that stopped because the same finding came back.',
     coverage: [
-      { value: '215', label: 'RUNS READ', tone: 'foreground' },
-      { value: '194', label: 'USED', tone: 'foreground' },
+      { value: '216', label: 'RUNS READ', tone: 'foreground' },
+      { value: '195', label: 'USED', tone: 'foreground' },
       { value: '21', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
       {
         value: '0',
@@ -4357,6 +4401,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       },
       { key: 'recurring findings', cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }], runCount: 0, runs: [] }
     ],
+    gap: null,
     footnote:
       'Each figure keeps the runs it was built from. Answers describe what the Log recorded; they never say one choice caused another.'
   },
@@ -4365,7 +4410,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       id: 'q9',
       number: 'Q9',
       question: 'Is the instruction version the problem?',
-      figure: '13',
+      figure: '14',
       figureLabel: 'process versions seen',
       figureTone: 'foreground',
       bars: [
@@ -4377,12 +4422,12 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       ],
       unknowns: [{ what: 'Unmet objectives', why: 'verdicts record no objectives' }],
       note: null,
-      coverage: '194 runs · median rounds to green'
+      coverage: '195 runs · median rounds to green'
     },
     summary: 'Runs by the process version they ran, with the median round each went green in.',
     coverage: [
-      { value: '215', label: 'RUNS READ', tone: 'foreground' },
-      { value: '194', label: 'USED', tone: 'foreground' },
+      { value: '216', label: 'RUNS READ', tone: 'foreground' },
+      { value: '195', label: 'USED', tone: 'foreground' },
       { value: '21', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
       {
         value: '0',
@@ -4390,7 +4435,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         tone: 'muted',
         hint: 'Finished, but named no task, plan task or phase'
       },
-      { value: '55', label: 'FIGURES UNKNOWN', tone: 'muted' }
+      { value: '56', label: 'FIGURES UNKNOWN', tone: 'muted' }
     ],
     tableLabel: 'Is the instruction version the problem?',
     keyLabel: 'VERSION',
@@ -5036,8 +5081,27 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             time: '13m 19s'
           }
         ]
+      },
+      {
+        key: '0.5.24',
+        cells: [{ kind: 'text', text: '1 run · 2 rounds', tone: 'foreground' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '62d0782f-b380-4a7a-aabd-705d1da027a4',
+            state: 'green',
+            title: 'Task #2617',
+            repository: 'atta-labs/vinaya',
+            reference: '#2617',
+            taskNumber: 2617,
+            process: 'vinaya strict 0.5.24',
+            rounds: '2 rounds',
+            time: '25m 42s'
+          }
+        ]
       }
     ],
+    gap: null,
     footnote:
       'Each figure keeps the runs it was built from. Answers describe what the Log recorded; they never say one choice caused another.'
   },
@@ -5053,34 +5117,34 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         {
           label: '3 files or fewer',
           value: '16 runs · 1 round',
-          share: 0.13559322033898305,
+          share: 0.13445378151260504,
           tone: 'success',
           state: 'known'
         },
         {
           label: '4 to 10 files',
           value: '70 runs · 1 round',
-          share: 0.5932203389830508,
+          share: 0.5882352941176471,
           tone: 'success',
           state: 'known'
         },
         {
           label: '11 files or more',
-          value: '32 runs · 2 rounds',
-          share: 0.2711864406779661,
+          value: '33 runs · 2 rounds',
+          share: 0.2773109243697479,
           tone: 'warning',
           state: 'known'
         }
       ],
       unknowns: [],
       note: null,
-      coverage: '118 green runs · a band needs 5 runs'
+      coverage: '119 green runs · a band needs 5 runs'
     },
     summary:
       'Green runs banded by how many files the green round changed, with the median round each band went green in. A band of fewer than 5 runs shows its count and no figure.',
     coverage: [
-      { value: '215', label: 'RUNS READ', tone: 'foreground' },
-      { value: '194', label: 'USED', tone: 'foreground' },
+      { value: '216', label: 'RUNS READ', tone: 'foreground' },
+      { value: '195', label: 'USED', tone: 'foreground' },
       { value: '21', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
       {
         value: '0',
@@ -5220,8 +5284,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       },
       {
         key: '11 files or more',
-        cells: [{ kind: 'text', text: '32 runs · 2 rounds', tone: 'foreground' }],
-        runCount: 32,
+        cells: [{ kind: 'text', text: '33 runs · 2 rounds', tone: 'foreground' }],
+        runCount: 33,
         runs: [
           {
             id: '02546828-3b02-40aa-8078-cdeb646c4c47',
@@ -5281,6 +5345,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         ]
       }
     ],
+    gap: null,
     footnote:
       'Each figure keeps the runs it was built from. Answers describe what the Log recorded; they never say one choice caused another.'
   },
@@ -5293,7 +5358,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       figureLabel: 'of confident rounds were approved',
       figureTone: 'foreground',
       bars: [
-        { label: '80 or more', value: '66 of 76 approved', share: 0.868421052631579, tone: 'success', state: 'known' },
+        { label: '80 or more', value: '67 of 77 approved', share: 0.8701298701298701, tone: 'success', state: 'known' },
         {
           label: 'under 80',
           value: '26 of 28 approved',
@@ -5304,13 +5369,13 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       ],
       unknowns: [{ what: 'Rounds without a figure', why: '40 rounds stated no confidence or verdict' }],
       note: null,
-      coverage: '144 rounds from round 2 on'
+      coverage: '145 rounds from round 2 on'
     },
     summary:
       'The confidence a developer stated in each round from round 2 on, beside whether every reviewer approved that round. 80 or more counts as confident.',
     coverage: [
-      { value: '215', label: 'RUNS READ', tone: 'foreground' },
-      { value: '194', label: 'USED', tone: 'foreground' },
+      { value: '216', label: 'RUNS READ', tone: 'foreground' },
+      { value: '195', label: 'USED', tone: 'foreground' },
       { value: '21', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
       {
         value: '0',
@@ -5326,8 +5391,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
     rows: [
       {
         key: '80 or more',
-        cells: [{ kind: 'text', text: '66 of 76 approved', tone: 'foreground' }],
-        runCount: 63,
+        cells: [{ kind: 'text', text: '67 of 77 approved', tone: 'foreground' }],
+        runCount: 64,
         runs: [
           {
             id: '02546828-3b02-40aa-8078-cdeb646c4c47',
@@ -5449,6 +5514,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         ]
       }
     ],
+    gap: null,
     footnote:
       'Each figure keeps the runs it was built from. Answers describe what the Log recorded; they never say one choice caused another.'
   }

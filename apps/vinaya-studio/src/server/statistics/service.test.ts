@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,7 +7,7 @@ import type { CollectOptions, CollectReport } from '@harness/kernel/telemetry/st
 import { createStatisticsStore } from '@harness/kernel/telemetry/statistics/store.ts'
 import { known, type RunSummary, unknown } from '@harness/kernel/telemetry/statistics/summary.ts'
 import type { StatisticsReply } from '@vinaya/statistics'
-import type { StudioRepository } from '../repositories.ts'
+import { resolveStudioRepositories, type StudioRepository } from '../repositories.ts'
 import { createStatisticsRoute } from './route.ts'
 import { createStatisticsService, STATISTICS_FRESH_MS } from './service.ts'
 
@@ -75,15 +75,38 @@ function fakeCollect(byStore: Map<string, RunSummary[]>, calls: CollectOptions[]
   }
 }
 
+/**
+ * A repository whose configuration names a Log server and a read credential that is not set, resolved the way Studio
+ * resolves every launched repository: its source is a stated missing credential, never a server spec.
+ */
+function serverRepository(root: string, name: string): StudioRepository {
+  const checkout = join(root, `${name}-checkout`)
+  mkdirSync(checkout)
+  writeFileSync(
+    join(checkout, 'vinaya.config.json'),
+    JSON.stringify({
+      logs: {
+        url: 'https://log.example/v1/repos/acme/two/events',
+        headers: { authorization: 'Bearer ${INGEST_TOKEN}' },
+        otlp: {
+          url: 'https://log.example/v1/repos/acme/two/otlp',
+          headers: { authorization: 'Bearer ${INGEST_TOKEN}' }
+        },
+        readHeaders: { authorization: 'Bearer ${READ_TOKEN}' }
+      }
+    })
+  )
+  const [resolved] = resolveStudioRepositories([{ root: checkout, remote: { owner: 'acme', repo: name } }], { env: {} })
+  if (!resolved) throw new Error('the repository did not resolve')
+  return resolved
+}
+
 function setup(report = REPORT) {
   const root = mkdtempSync(join(tmpdir(), 'studio-stats-'))
   dirs.push(root)
   const repos = [
     repository('one', { ok: true, spec: { kind: 'folder', folderRoot: root, repoDir: join(root, 'one') } }),
-    repository('two', {
-      ok: true,
-      spec: { kind: 'server', url: 'https://log.example/acme', readHeaders: { authorization: 'Bearer ${READ_TOKEN}' } }
-    })
+    serverRepository(root, 'two')
   ]
   const stores = new Map([
     [join(root, 'one-store'), [summary('r1', 'a1')]],
@@ -99,7 +122,7 @@ function setup(report = REPORT) {
     now: () => now,
     collect: fakeCollect(stores, calls, report)
   })
-  return { service, calls, tick: (ms: number) => (now += ms) }
+  return { service, calls, repositories: repos, tick: (ms: number) => (now += ms) }
 }
 
 describe('the statistics service', () => {
@@ -115,7 +138,8 @@ describe('the statistics service', () => {
   })
 
   test('a missing read credential names the variable, never a value, and the local copy is still read', async () => {
-    const { service, calls } = setup()
+    const { service, calls, repositories } = setup()
+    expect(repositories[1]?.source).toMatchObject({ ok: false, code: 'missing_read_credential' })
     const two = await service.read('acme/two')
     expect(calls.find((c) => c.storeDir.endsWith('two-store'))?.server).toBeUndefined()
     const missed = two?.sources.find((s) => !s.reached)

@@ -303,35 +303,51 @@ const knownValue = (f: Figure<number>): number | null => (f.known ? f.value : nu
 
 function q3(a: Answers['q3']): Presented {
   const perUnit: number[] = []
-  const perSeat = new Map<string, { tokens: number; runIds: Set<string> }>()
+  // A seat's bar counts only seats whose every token figure is known: a seat with any unknown figure is drawn as
+  // unknown, never as a smaller total.
+  const perSeat = new Map<string, { tokens: number; partial: boolean; runIds: Set<string> }>()
   let costUnknown = 0
   for (const unit of a.units) {
     let unitTotal = 0
     let complete = true
     for (const seat of unit.seats) {
       const tokens = [knownValue(seat.inputTokens), knownValue(seat.outputTokens), knownValue(seat.cacheReadTokens)]
-      if (tokens.some((t) => t === null)) complete = false
+      const seatComplete = tokens.every((t) => t !== null)
+      if (!seatComplete) complete = false
       const sum = tokens.reduce<number>((s, t) => s + (t ?? 0), 0)
       unitTotal += sum
-      const acc = perSeat.get(seat.seat) ?? { tokens: 0, runIds: new Set() }
+      const acc = perSeat.get(seat.seat) ?? { tokens: 0, partial: false, runIds: new Set() }
       acc.tokens += sum
+      if (!seatComplete) acc.partial = true
       for (const id of seat.runIds) acc.runIds.add(id)
       perSeat.set(seat.seat, acc)
       if (!seat.cost.known) costUnknown += 1
     }
     if (complete && unit.seats.length > 0) perUnit.push(unitTotal)
   }
-  const all = [...perSeat.values()].reduce((s, v) => s + v.tokens, 0)
+  const whole = [...perSeat.values()].filter((v) => !v.partial)
+  const all = whole.reduce((s, v) => s + v.tokens, 0)
+  const partialSeats = [...perSeat.values()].filter((v) => v.partial).length
   const items = [...perSeat.entries()]
-    .sort((x, y) => y[1].tokens - x[1].tokens)
+    .sort((x, y) => Number(x[1].partial) - Number(y[1].partial) || y[1].tokens - x[1].tokens)
     .map(
       ([seat, v]): Item => ({
-        bar: bar(seat, tokenWords(v.tokens), share(v.tokens, all)),
+        bar: v.partial
+          ? { label: seat, value: 'unknown', share: null, tone: 'muted', state: 'unknown' }
+          : bar(seat, tokenWords(v.tokens), share(v.tokens, all)),
         runIds: [...v.runIds].sort()
       })
     )
   const mid = median(perUnit)
   const unknowns: StatisticsUnknown[] = [
+    ...(partialSeats > 0
+      ? [
+          {
+            what: `Tokens for ${plural(partialSeats, 'seat')}`,
+            why: 'a run of the seat recorded no input, output or cache-read count'
+          }
+        ]
+      : []),
     ...(costUnknown > 0
       ? [{ what: `Cost in money for ${plural(costUnknown, 'seat')}`, why: 'their agents report tokens, not price' }]
       : []),
@@ -414,9 +430,17 @@ function q5(a: Answers['q5']): Presented {
   if (!a.findingsResolved.known) unknowns.push({ what: 'Findings resolved', why: a.findingsResolved.reason })
   if (!a.escapes.known) unknowns.push({ what: 'Escapes', why: a.escapes.reason })
   if (!a.checkFailures.known) unknowns.push({ what: 'Check failures', why: a.checkFailures.reason })
-  const figure = failures === null && resolved === null ? null : String((failures ?? 0) + (resolved ?? 0))
+  // The headline adds the two catches only when both are known; with one unknown it names the known one alone.
+  const [figure, figureLabel] =
+    failures !== null && resolved !== null
+      ? [String(failures + resolved), 'check failures and findings fixed']
+      : failures !== null
+        ? [String(failures), 'check failures; findings resolved unknown']
+        : resolved !== null
+          ? [String(resolved), 'findings fixed; check failures unknown']
+          : [null, 'check failures and findings fixed']
   return {
-    answer: card('q5', figure, 'check failures and findings fixed', items, unknowns, coverageWords(a.coverage, '')),
+    answer: card('q5', figure, figureLabel, items, unknowns, coverageWords(a.coverage, '')),
     items,
     summary: 'What the runs caught before merge (check failures, findings resolved) and what escaped after it.',
     keyLabel: 'CATCH',
@@ -829,6 +853,7 @@ export function presentStatisticsDetail(
     keyLabel: found.keyLabel,
     columns: found.columns ?? [{ label: 'VALUE', kind: 'end' }],
     rows,
+    gap: gapOf(read),
     footnote:
       'Each figure keeps the runs it was built from. Answers describe what the Log recorded; they never say one choice caused another.'
   }

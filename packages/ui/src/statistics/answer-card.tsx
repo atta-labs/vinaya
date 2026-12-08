@@ -78,7 +78,7 @@ export function StatisticsAnswerCard({
   )
 }
 
-/** The grid of answer cards: three columns, two below 1100px, one below 700px. */
+/** The grid of answer cards: three columns, two when the grid is under 1100px wide, one under 700px. */
 export function StatisticsAnswerGrid({
   answers,
   answerHref,
@@ -90,18 +90,18 @@ export function StatisticsAnswerGrid({
   onOpenAnswer?: (id: StatisticsAnswerId) => void
 }) {
   return (
-    <div
-      data-slot='statistics-answer-grid'
-      className='grid grid-cols-1 gap-x-4 p-4 min-[701px]:grid-cols-2 min-[701px]:p-6 min-[1101px]:grid-cols-3'
-    >
-      {answers.map((answer) => (
-        <StatisticsAnswerCard
-          key={answer.id}
-          answer={answer}
-          href={answerHref?.(answer)}
-          onOpen={onOpenAnswer ? () => onOpenAnswer(answer.id) : undefined}
-        />
-      ))}
+    // Laid out by the grid's own width, not the window's: a board in a narrow box gets fewer columns.
+    <div data-slot='statistics-answer-grid' className='@container'>
+      <div className='grid grid-cols-1 gap-x-4 p-4 @min-[701px]:grid-cols-2 @min-[701px]:p-6 @min-[1101px]:grid-cols-3'>
+        {answers.map((answer) => (
+          <StatisticsAnswerCard
+            key={answer.id}
+            answer={answer}
+            href={answerHref?.(answer)}
+            onOpen={onOpenAnswer ? () => onOpenAnswer(answer.id) : undefined}
+          />
+        ))}
+      </div>
     </div>
   )
 }

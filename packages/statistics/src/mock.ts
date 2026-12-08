@@ -422,6 +422,7 @@ export function mockStatisticsDetail(
         modelRow('sol', 5, 4, 0, 1, [2, 1, 1], '9m 02s median'),
         modelRow('opus', 2, 2, 0, 0, [1, 1, 0], '11m 40s median')
       ],
+      gap: null,
       footnote:
         'Each figure keeps the runs it was built from. Answers describe; they never say a model caused an outcome.'
     }
@@ -443,6 +444,7 @@ export function mockStatisticsDetail(
         runs
       }
     }),
+    gap: null,
     footnote:
       'Each figure keeps the runs it was built from. Answers describe what the Log recorded; they never say one choice caused another.'
   }

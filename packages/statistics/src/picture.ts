@@ -173,6 +173,8 @@ export type StatisticsAnswerDetail = {
   readonly keyLabel: string
   readonly columns: readonly StatisticsColumn[]
   readonly rows: readonly StatisticsRow[]
+  /** A source the figures could not read, named as the board names it; `null` when every source was read. */
+  readonly gap: StatisticsGap | null
   /** The words under the page. */
   readonly footnote: string
 }

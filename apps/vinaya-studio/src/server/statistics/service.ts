@@ -75,7 +75,10 @@ export function createStatisticsService(deps: StatisticsServiceDeps): Statistics
     }
     let server: Parameters<typeof collectSummaries>[0]['server']
     const spec = repository.source.ok ? repository.source.spec : null
-    let credential: string | null = null
+    // A Log server whose read credential is missing resolves to no source at all: name it as not read, by the
+    // variable's name only, while the local copy is still read.
+    let credential: string | null =
+      !repository.source.ok && repository.source.code === 'missing_read_credential' ? repository.source.message : null
     if (spec?.kind === 'server') {
       try {
         server = {

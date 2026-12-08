@@ -189,6 +189,37 @@ describe('the picture', () => {
     expect(picture.counts.find((c) => c.label === 'ESCAPES')?.value).toBe('?')
   })
 
+  test('the catches headline never adds an unknown part as zero: it names the known part alone', () => {
+    const failed = run('a', {
+      failedNames: known(['lint']),
+      notPassed: [{ name: 'lint', version: 'v1', result: 'fail', round: 1 }]
+    })
+    const picture = presentStatisticsPicture([failed], ALL, NOW, READ)
+    if (picture.kind !== 'answers') throw new Error(picture.kind)
+    const q5 = picture.answers.find((a) => a.id === 'q5')
+    expect(q5?.figure).toBe('1')
+    expect(q5?.figureLabel).toBe('check failures; findings resolved unknown')
+    expect(q5?.bars.find((b) => b.label === 'findings resolved')?.state).toBe('unknown')
+  })
+
+  test('a seat with an unknown token figure is drawn unknown, never as a smaller total', () => {
+    const partial = run('a', {
+      seats: [
+        seat('developer', { models: ['sonnet'] }),
+        seat('code-reviewer', { models: ['sonnet'], cacheReadTokens: U('no cache-read count recorded') })
+      ]
+    })
+    const picture = presentStatisticsPicture([partial], ALL, NOW, READ)
+    if (picture.kind !== 'answers') throw new Error(picture.kind)
+    const q3 = picture.answers.find((a) => a.id === 'q3')
+    expect(q3?.bars.map((b) => [b.label, b.value, b.state])).toEqual([
+      ['developer', '1K', 'known'],
+      ['code-reviewer', 'unknown', 'unknown']
+    ])
+    expect(q3?.bars[0]?.share).toBe(1)
+    expect(q3?.unknowns[0]?.what).toBe('Tokens for 1 seat')
+  })
+
   test('tokens count input, output and cache reads; time is the median run', () => {
     const picture = presentStatisticsPicture([run('a'), run('b', { workRef: known('2536') })], ALL, NOW, READ)
     if (picture.kind !== 'answers') throw new Error(picture.kind)
@@ -228,6 +259,15 @@ describe('one answer opened', () => {
       ['Task #2535', '#2535', 2535, 'vinaya strict 0.5.23', 'atta-labs/vinaya'],
       ['Task 1', 'run b', null, 'unnamed process 0.5.23', 'atta-labs/vinaya']
     ])
+  })
+
+  test('an opened answer names a source it could not read, as the board does', () => {
+    const detail = presentStatisticsDetail('q1', [run('a')], ALL, NOW, {
+      ...READ,
+      sources: [...READ.sources, { name: 'Log server', reached: false, detail: 'not read · set READ_TOKEN' }]
+    })
+    expect(detail?.gap?.title).toBe('Log server not reached.')
+    expect(presentStatisticsDetail('q1', [run('a')], ALL, NOW, READ)?.gap).toBeNull()
   })
 
   test('an answer with no used run opens on nothing', () => {

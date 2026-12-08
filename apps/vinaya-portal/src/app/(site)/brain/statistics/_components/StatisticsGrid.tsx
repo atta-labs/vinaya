@@ -1,3 +1,4 @@
+import { STATISTICS_SNAPSHOT_TAKEN } from '@vinaya/statistics'
 import { BRAIN_PARTS } from '@/app/(site)/_components/site-pages'
 import { PartClose, PartHead, PartPage, PartSection } from '../../_components/part-page'
 import { StatisticsBoardPanel, StatisticsQuestionsPanel } from './StatisticsShowcase'
@@ -7,6 +8,14 @@ import { StatisticsBoardPanel, StatisticsQuestionsPanel } from './StatisticsShow
    of the real answers from Vinaya's own Log, and it works: a question or a card opens its answer in place. */
 
 const [, MEASURE] = BRAIN_PARTS
+
+/** The day the snapshot was read from the Log, in words: `7 December 2026`. */
+const TAKEN = new Date(`${STATISTICS_SNAPSHOT_TAKEN}T00:00:00Z`).toLocaleDateString('en-GB', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'UTC'
+})
 
 export function StatisticsGrid() {
   return (
@@ -20,7 +29,8 @@ export function StatisticsGrid() {
         line='What the Log adds up to.'
       >
         Ten questions, plus a confidence comparison, answered from what the Log stored. Each answer is a figure, or
-        unknown with the reason, and says how much it rests on.
+        unknown with the reason, and says how much it rests on. The answers below are a fixed copy of Vinaya's own Log,
+        taken on {TAKEN}.
       </PartHead>
 
       <PartSection

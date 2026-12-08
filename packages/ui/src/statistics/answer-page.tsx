@@ -15,6 +15,7 @@ import { useState } from 'react'
 import { NextLink } from '../lib/next-link'
 import { cn } from '../lib/utils'
 import { STATISTICS_TONE_INK, StatisticsCountStrip } from './parts'
+import { StatisticsGapNotice } from './states'
 
 /** Each column kind's width on a wide screen; the key column comes first. */
 const KEY_WIDTH = '10rem'
@@ -277,6 +278,11 @@ export function StatisticsAnswerPage({
         </div>
         <p className='m-0 max-w-3xl text-sm leading-normal text-muted-foreground'>{detail.summary}</p>
       </section>
+      {detail.gap ? (
+        <div className='border-b border-border px-4 py-4 @min-[640px]:px-6'>
+          <StatisticsGapNotice gap={detail.gap} />
+        </div>
+      ) : null}
       <StatisticsCountStrip counts={detail.coverage} label='Coverage' />
       <KeyTable detail={detail} picked={picked} onPick={setPicked} />
       {row ? <RunsBehind row={row} links={links} /> : null}
