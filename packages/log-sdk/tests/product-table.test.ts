@@ -583,7 +583,8 @@ test('the handle has exactly the functions of the table besides its own lifecycl
         ? [subject]
         : []
   )
-  const lifecycle = ['flush', 'shutdown', 'writeSpan']
+  // `swept` closes a run from records read elsewhere: the sweep's own entry, not a subject of the table.
+  const lifecycle = ['flush', 'shutdown', 'swept', 'writeSpan']
   // `settings` is the resolved configuration, not a subject.
   const subjectFns = written.filter((n) => n.startsWith('log.') && !n.startsWith('log.settings.'))
   expect(subjectFns.sort()).toEqual([...names].sort())

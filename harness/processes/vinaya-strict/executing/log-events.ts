@@ -254,7 +254,11 @@ export function createVinayaLogProducers(
       for (const event of assessment.events) if (event.event === 'gate_result_read') finalHead = event.head
       return []
     }
-    return absorbed(assessment.events)
+    // A ready close is the publication's alone: a deciding step that records the approval's events before the live
+    // check and the publication (a reviewer-output check, the ready push, the one CI read) never ends the run with it.
+    return absorbed(
+      assessment.events.filter((event) => !(event.event === 'journal_finalized' && event.result === 'merged_ready'))
+    )
   }
 
   /** The live check's outcome: the events it settled on, with the journal's close left for the publish step. */

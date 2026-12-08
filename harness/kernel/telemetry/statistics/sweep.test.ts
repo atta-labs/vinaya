@@ -1,0 +1,279 @@
+import { afterAll, describe, expect, test } from 'bun:test'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { connect, traceIdFor } from '@attalabs/vinaya-log-sdk'
+import { collectSummaries } from './collect'
+import { createStatisticsStore } from './store'
+import type { RunSummary } from './summary'
+import {
+  ACTIVE_MS,
+  decideSweep,
+  ghSweepForge,
+  type OpenRun,
+  openRunOf,
+  QUIET_MS,
+  type SweepForge,
+  sweepOpenRuns
+} from './sweep'
+
+const root = mkdtempSync(join(tmpdir(), 'statistics-sweep-'))
+afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+const NOW = Date.parse('2026-12-08T00:00:00Z')
+const DAY = 24 * 60 * 60 * 1000
+
+const run = (over: Partial<OpenRun> = {}): OpenRun => ({
+  runId: 'r1',
+  workRef: '2587',
+  lastAt: NOW - 2 * DAY,
+  pullRequest: null,
+  pullRequestState: null,
+  paused: false,
+  exited: true,
+  ...over
+})
+
+/** A forge that reads every Issue open unless told otherwise; `unread` makes every read fail. */
+const forge = (
+  pr: Record<number, 'open' | 'merged' | 'closed'> = {},
+  issues: Record<string, 'open' | 'closed'> = {},
+  unread = false
+) =>
+  ({
+    pullRequest: (n: number) => (unread ? null : (pr[n] ?? 'open')),
+    issue: (ref: string) => (unread ? null : (issues[ref] ?? 'open'))
+  }) satisfies SweepForge
+
+describe('the sweep rules', () => {
+  test('a pull request the run recorded merged closes it ready, even paused', () => {
+    expect(
+      decideSweep(run({ pullRequestState: 'merged', paused: true }), { newer: null, forge: forge(), now: NOW })
+    ).toEqual({ close: true, outcome: 'ready', rule: 'pull request merged' })
+  })
+
+  test('the forge is asked when the run recorded its pull request open', () => {
+    const decision = decideSweep(run({ pullRequest: 2603, pullRequestState: 'open', paused: true }), {
+      newer: null,
+      forge: forge({ 2603: 'merged' }),
+      now: NOW
+    })
+    expect(decision).toEqual({ close: true, outcome: 'ready', rule: 'pull request merged' })
+    const closed = decideSweep(run({ pullRequest: 2603 }), { newer: null, forge: forge({ 2603: 'closed' }), now: NOW })
+    expect(closed).toEqual({ close: true, outcome: 'stopped', rule: 'pull request closed' })
+  })
+
+  test('a later run of the same work closes a paused run as continued', () => {
+    expect(decideSweep(run({ paused: true }), { newer: 'r2', forge: forge(), now: NOW })).toEqual({
+      close: true,
+      outcome: 'stopped',
+      rule: 'continued as run r2'
+    })
+  })
+
+  test('a closed Issue closes the run stopped', () => {
+    expect(decideSweep(run({ paused: true }), { newer: null, forge: forge({}, { 2587: 'closed' }), now: NOW })).toEqual(
+      { close: true, outcome: 'stopped', rule: 'issue closed' }
+    )
+  })
+
+  test('a paused run waiting for a ruling stays open, however long', () => {
+    const decision = decideSweep(run({ paused: true, lastAt: NOW - 30 * DAY }), {
+      newer: null,
+      forge: forge(),
+      now: NOW
+    })
+    expect(decision).toEqual({ close: false, why: 'paused, waiting for a ruling' })
+  })
+
+  test('an exited run quiet for seven days closes stopped; quiet less stays', () => {
+    expect(decideSweep(run({ lastAt: NOW - QUIET_MS }), { newer: null, forge: forge(), now: NOW })).toEqual({
+      close: true,
+      outcome: 'stopped',
+      rule: 'quiet for seven days after it exited'
+    })
+    expect(decideSweep(run({ lastAt: NOW - QUIET_MS + 1 }), { newer: null, forge: forge(), now: NOW }).close).toBe(
+      false
+    )
+  })
+
+  test('a forge that cannot be read leaves the run open, never closed by a later rule', () => {
+    const quiet = { newer: null, forge: forge({}, {}, true), now: NOW }
+    expect(decideSweep(run({ pullRequest: 2244, pullRequestState: 'open', lastAt: NOW - QUIET_MS }), quiet)).toEqual({
+      close: false,
+      why: 'its pull request could not be read from the forge'
+    })
+    expect(decideSweep(run({ lastAt: NOW - QUIET_MS }), quiet)).toEqual({
+      close: false,
+      why: 'its Issue could not be read from the forge'
+    })
+  })
+
+  test('a run active in the last hour closes only when a new run of its task starts in its place', () => {
+    const recent = run({ paused: true, lastAt: NOW - 60_000 })
+    expect(decideSweep(recent, { newer: 'r2', forge: forge(), now: NOW, replacing: true })).toEqual({
+      close: true,
+      outcome: 'stopped',
+      rule: 'continued as run r2'
+    })
+  })
+
+  test('a run active in the last hour is never closed, whatever else holds', () => {
+    const decision = decideSweep(run({ pullRequestState: 'merged', lastAt: NOW - ACTIVE_MS + 1 }), {
+      newer: 'r2',
+      forge: forge(),
+      now: NOW
+    })
+    expect(decision).toEqual({ close: false, why: 'active in the last hour' })
+  })
+})
+
+describe('sweeping a local copy', () => {
+  /** A runtime folder whose local copy holds runs written through the real Log handle. */
+  function place() {
+    const runtimeDir = mkdtempSync(join(root, 'runtime-'))
+    const open = (runId: string) =>
+      connect({ runId, repository: 'acme/widgets', repoRoot: '/nonexistent-sweep-root', runtimeDir })
+    const folder = () => {
+      const logs = join(runtimeDir, 'logs')
+      return join(logs, readdirSync(logs)[0] as string)
+    }
+    return { open, folder, storeDir: join(runtimeDir, 'statistics') }
+  }
+
+  test('closes a run replaced by a later one, writes once, and leaves a paused one', async () => {
+    const p = place()
+    const t = (days: number) => new Date(NOW - days * DAY)
+    const old = p.open('old-run')
+    old.run.started({ process: 'vinaya', work: { ref: '7' }, startTime: t(5) })
+    old.round.started({ number: 2, startTime: t(5) })
+    old.run.paused({ round: 2, why: 'round_limit', startTime: t(4) })
+    old.run.exited({ kind: 'paused' })
+    await old.shutdown()
+    const later = p.open('later-run')
+    later.run.started({ process: 'vinaya', work: { ref: '7' }, startTime: t(3) })
+    later.run.ended({ outcome: 'ready', endTime: t(3) })
+    await later.shutdown()
+    const waiting = p.open('waiting-run')
+    waiting.run.started({ process: 'vinaya', work: { ref: '8' }, startTime: t(5) })
+    waiting.run.paused({ why: 'escalation', startTime: t(4) })
+    waiting.run.exited({ kind: 'paused' })
+    await waiting.shutdown()
+
+    await collectSummaries({ folder: p.folder(), storeDir: p.storeDir })
+    const options = {
+      storeDir: p.storeDir,
+      folder: p.folder(),
+      forge: forge(),
+      open: (runId: string) => p.open(runId),
+      // The exits are stamped with the real clock: the sweep runs two days later.
+      now: () => Date.now() + 2 * DAY
+    }
+    const report = await sweepOpenRuns(options)
+    expect(report.failed).toEqual([])
+    expect(report.closed).toEqual([
+      { runId: 'old-run', workRef: '7', outcome: 'stopped', rule: 'continued as run later-run' }
+    ])
+    expect(report.left).toEqual([{ runId: 'waiting-run', why: 'paused, waiting for a ruling' }])
+
+    await collectSummaries({ folder: p.folder(), storeDir: p.storeDir })
+    const summary = await createStatisticsStore(p.storeDir).get(traceIdFor('old-run'))
+    expect(summary?.finished).toBe(true)
+    expect(summary?.outcome).toEqual({ known: true, value: 'stopped' })
+    expect(summary?.sweptBecause).toBe('continued as run later-run')
+    const real = await createStatisticsStore(p.storeDir).get(traceIdFor('later-run'))
+    expect(real?.sweptBecause).toBeUndefined()
+    expect(summary?.pauses).toBe(1)
+    expect(summary?.waitedMs.known).toBe(true)
+
+    // A second sweep finds the run ended and writes nothing more.
+    const again = await sweepOpenRuns(options)
+    expect(again.closed).toEqual([])
+  })
+
+  test('at task start only the earlier runs of that work close, continued as the current run', async () => {
+    const p = place()
+    for (const [runId, ref] of [
+      ['first', '9'],
+      ['other', '10']
+    ] as const) {
+      const h = p.open(runId)
+      h.run.started({ process: 'vinaya', work: { ref }, startTime: new Date(NOW - 2 * DAY) })
+      h.run.paused({ why: 'escalation', startTime: new Date(NOW - 2 * DAY) })
+      h.run.exited({ kind: 'paused' })
+      await h.shutdown()
+    }
+    await collectSummaries({ folder: p.folder(), storeDir: p.storeDir })
+    const report = await sweepOpenRuns({
+      storeDir: p.storeDir,
+      folder: p.folder(),
+      forge: forge(),
+      open: (runId: string) => p.open(runId),
+      now: () => Date.now() + 2 * DAY,
+      only: { workRef: '9', current: 'second' }
+    })
+    expect(report.closed).toEqual([
+      { runId: 'first', workRef: '9', outcome: 'stopped', rule: 'continued as run second' }
+    ])
+    expect(report.left).toEqual([])
+  })
+})
+
+describe('the forge through gh', () => {
+  test('reads pull request and Issue states, and nothing for a work reference that is not an Issue number', () => {
+    const calls: string[][] = []
+    const gh = (args: readonly string[]) => {
+      calls.push([...args])
+      if (args[0] === 'pr') return '{"state":"MERGED"}'
+      if (args[0] === 'issue') return '{"state":"CLOSED"}'
+      return undefined
+    }
+    const f = ghSweepForge(gh, 'acme/widgets')
+    expect(f.pullRequest(12)).toBe('merged')
+    expect(f.issue('34')).toBe('closed')
+    expect(f.issue('feature/x')).toBeNull()
+    expect(calls).toEqual([
+      ['pr', 'view', '12', '--repo', 'acme/widgets', '--json', 'state'],
+      ['issue', 'view', '34', '--repo', 'acme/widgets', '--json', 'state']
+    ])
+    expect(ghSweepForge(() => undefined, 'acme/widgets').pullRequest(1)).toBeNull()
+  })
+})
+
+describe('the open run its records describe', () => {
+  test('its last record leaves out a writer that wrote only forge facts', () => {
+    const traceId = traceIdFor('run-x')
+    const record = (name: string, kind: 'started' | 'event', seconds: number, writerId: string) =>
+      ({
+        kind,
+        traceId,
+        spanId: 'a'.repeat(16),
+        parentSpanId: null,
+        name,
+        startTime: null,
+        time: (BigInt(seconds) * 1_000_000_000n).toString(),
+        attributes: {},
+        resource: {},
+        seq: null,
+        writerId,
+        eventId: null,
+        provenance: 'governed',
+        source: 'test'
+      }) as const
+    const records = [
+      record('vinaya.run.started', 'started', 100, 'runner'),
+      record('vinaya.run.exited', 'event', 200, 'runner'),
+      record('vinaya.change.merged', 'event', 150, 'sync'),
+      record('vinaya.checks.not_passed', 'event', 9_000, 'sync'),
+      record('vinaya.run.stop_rule_met', 'event', 9_000, 'sync')
+    ]
+    const summary = {
+      runId: { known: true, value: 'run-x' },
+      traceId,
+      workRef: { known: true, value: '1' },
+      pullRequestNumber: { known: false, reason: 'none' },
+      pullRequestState: { known: true, value: 'merged' }
+    } as unknown as RunSummary
+    expect(openRunOf(records, summary)?.lastAt).toBe(200_000)
+  })
+})

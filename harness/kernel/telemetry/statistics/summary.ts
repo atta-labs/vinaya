@@ -90,6 +90,8 @@ export type RunSummary = {
   readonly endedAt: Figure<string>
   /** False while the run span has not ended; the ended figures are then unknown. */
   readonly finished: boolean
+  /** Present when no runner wrote the run's end and the sweep closed it: the rule it closed it by. */
+  readonly sweptBecause?: string
   readonly outcome: Figure<string>
   readonly stopRule: Figure<string>
   readonly rounds: Figure<number>
@@ -520,12 +522,29 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
     finished ? figureOf(value, reason) : unknown(notEnded)
 
   const roundRecords = summarizeRounds(records)
-  const recordedRounds = num(ownAttrs, A.runRounds)
-  const total = num(spanAttrs, A.runTotalMs)
   const stop = records
     .filter((r) => isEvent(r, E.stopRuleMet))
     .sort(byTime)
     .at(-1)
+  // A run carried on by more than one process (it exited and a later process took it up) ends with the figures of
+  // its last process alone: its rounds, total and time to green are read over the whole run instead.
+  const legs = records.filter((r) => isEvent(r, E.exited)).length
+  const carried = legs > 1
+  const roundStarts = new Set(
+    records
+      .filter((r) => r.kind === 'started' && r.name === E.roundStarted)
+      .map((r) => `${r.writerId ?? ''}:${num(r.attributes, A.roundNumber) ?? r.time}`)
+  ).size
+  const recordedRounds = carried
+    ? Math.max(num(ownAttrs, A.runRounds) ?? 0, roundStarts) || null
+    : num(ownAttrs, A.runRounds)
+  const total = carried ? null : num(spanAttrs, A.runTotalMs)
+  const greenAt = stop !== undefined && str(stop.attributes, A.rule) === 'approved' ? ns(stop.time) : null
+  const recordedGreen = num(spanAttrs, A.runTimeToGreenMs)
+  const timeToGreen =
+    carried && recordedGreen !== null && greenAt !== null && startNs !== null
+      ? ms(greenAt) - ms(startNs)
+      : recordedGreen
 
   const pauseIds = new Set<string>()
   const pauseSpans = records.filter((r) => isSpan(r, S.pause))
@@ -572,6 +591,8 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
   const opened = records.some((r) => isEvent(r, E.changeOpened))
 
   const startedAt = startNs === null ? unknown<string>('no start time recorded') : known(isoOf(startNs))
+  const swept =
+    finished && str(spanAttrs, A.actor) === 'sweep' ? (str(spanAttrs, A.reason) ?? 'no rule recorded') : null
 
   return {
     runId: figureOf(own(A.runId), 'no run id recorded'),
@@ -580,6 +601,7 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
     startedAt,
     endedAt: endNs === null ? unknown(notEnded) : known(isoOf(endNs)),
     finished,
+    ...(swept === null ? {} : { sweptBecause: swept }),
     outcome: ended(str(spanAttrs, A.runOutcome), 'no run outcome recorded'),
     stopRule:
       stop === undefined
@@ -593,7 +615,7 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
         : startNs !== null && endNs !== null
           ? known(ms(endNs) - ms(startNs))
           : unknown('no total time recorded'),
-    timeToGreenMs: ended(num(spanAttrs, A.runTimeToGreenMs), 'no time to green recorded'),
+    timeToGreenMs: ended(timeToGreen, 'no time to green recorded'),
     pauses: pauseIds.size,
     waitedMs:
       pauseIds.size === 0 ? known(0) : openPauses > 0 ? unknown(`${openPauses} pause(s) not ended`) : known(waited),

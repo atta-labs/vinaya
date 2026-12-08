@@ -882,7 +882,8 @@ export function presentRun(run: RunSummary, key: string, repository: string | nu
         ? durationWords(run.timeToGreenMs.value)
         : run.totalMs.known
           ? durationWords(run.totalMs.value)
-          : state
+          : state,
+    ...(run.sweptBecause === undefined ? {} : { sweptBecause: run.sweptBecause })
   }
 }
 

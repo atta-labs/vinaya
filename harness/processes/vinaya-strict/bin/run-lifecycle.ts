@@ -235,6 +235,7 @@ export type PublishedWatchResult = 'merged' | 'closed' | 'conflicting' | 'red' |
  * conflicting with the default branch, or until its head's CI reads red once every run on it completed
  * (`readPublishedPullRequest`, the standalone watcher's read, given the CI read). `UNKNOWN` and pending CI are read
  * again on the next poll, never taken as conflicting, red or clean, and a read that fails is tried again; none ends it.
+ * A conflicting or red read is returned only once the pull request's state, read again, is still open.
  */
 export async function watchPublishedPullRequest(
   prNumber: number,
@@ -248,6 +249,19 @@ export async function watchPublishedPullRequest(
       read = readPublishedPullRequest(prNumber, watch)
     } catch (error) {
       narrate(`a forge read failed: ${error instanceof Error ? error.message : String(error)}; trying again`)
+    }
+    if (read === 'conflicting' || read === 'red') {
+      // A person may merge or close the pull request while its mergeability and CI are read: a re-entry would then
+      // send the Developer back to work that is already finished, so the state is read once more before it.
+      try {
+        const now = watch.fetchPrState(prNumber)
+        if (now === 'MERGED') return 'merged'
+        if (now === 'CLOSED') return 'closed'
+      } catch (error) {
+        narrate(
+          `a forge read failed: ${error instanceof Error ? error.message : String(error)}; keeping the ${read} read`
+        )
+      }
     }
     if (read !== 'watching') return read
     await watch.sleep(watch.pollMs, stop)

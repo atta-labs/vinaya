@@ -185,6 +185,9 @@ export function StatisticsRunRow({ run, href }: { run: StatisticsRun; href: stri
         <span className='truncate text-[0.9375rem] font-medium text-foreground'>{run.title}</span>
         <span className='font-mono text-xs text-muted-foreground'>
           <span className='text-foreground'>{run.repository}</span> · {run.reference}
+          {run.sweptBecause === undefined ? null : (
+            <span data-slot='statistics-run-swept'> · ended by the sweep: {run.sweptBecause}</span>
+          )}
         </span>
       </span>
       <span className='font-mono text-xs text-muted-foreground'>{run.process}</span>

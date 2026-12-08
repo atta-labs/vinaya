@@ -220,3 +220,71 @@ test('a later process keeps the five start work fields', () => {
     expect(alive?.attributes['vinaya.work.' + k]).toEqual(v)
   }
 })
+
+test('a carried-on leg that goes back to work without a resume ends the pause when it carried the run on', async () => {
+  const { first, later, timers } = twoProcesses('carried-pause-moved-on')
+  first.handle.run.started({ process: 'acme', startTime: T0 })
+  first.handle.round.started({ number: 3, startTime: new Date(2_000) })
+  first.handle.run.paused({ round: 3, why: 'infrastructure', startTime: new Date(3_000) })
+
+  later.handle.run.started({ process: 'acme' })
+  const carriedAt = timers.now()
+  timers.advance(5_000)
+  later.handle.run.stageChanged({ to: 'develop' })
+  later.handle.run.ended({ outcome: 'ready', endTime: new Date(carriedAt + 60_000) })
+  expect(later.errors).toEqual([])
+
+  const pauses = later.spans.getFinishedSpans().filter((s) => s.name === 'vinaya.pause')
+  expect(pauses).toHaveLength(1)
+  expect(pauses[0]?.startTime).toEqual([3, 0])
+  expect(pauses[0]?.endTime).toEqual([Math.floor(carriedAt / 1000), (carriedAt % 1000) * 1e6])
+  expect(pauses[0]?.attributes).toMatchObject({
+    [A.pauseBy]: 'run',
+    [A.pauseWhy]: 'infrastructure',
+    [A.roundNumber]: 3
+  })
+})
+
+test('a resume after a carried-on leg moved on ends the pause once, with no error', () => {
+  const { first, later } = twoProcesses('carried-pause-resumed-late')
+  first.handle.run.started({ process: 'acme', startTime: T0 })
+  first.handle.run.paused({ why: 'escalation', startTime: new Date(3_000) })
+
+  later.handle.run.started({ process: 'acme' })
+  later.handle.run.stageChanged({ to: 'develop' })
+  later.handle.run.resumed({ by: 'person' })
+  later.handle.run.ended({ outcome: 'stopped' })
+  expect(later.errors).toEqual([])
+  expect(later.spans.getFinishedSpans().filter((s) => s.name === 'vinaya.pause')).toHaveLength(1)
+})
+
+test('a cancel from another process ends the run with the pause and round it left open', () => {
+  const { first, later } = twoProcesses('cancelled-while-paused')
+  first.handle.run.started({ process: 'acme', startTime: T0 })
+  first.handle.round.started({ number: 1, startTime: new Date(2_000) })
+  first.handle.run.paused({ round: 1, why: 'infrastructure', startTime: new Date(3_000) })
+
+  later.handle.run.cancelled({ round: 1, by: 'person' })
+  later.handle.run.ended({ outcome: 'stopped', endTime: new Date(9_000) })
+  expect(later.errors).toEqual([])
+
+  const spans = later.spans.getFinishedSpans()
+  const pause = spans.find((s) => s.name === 'vinaya.pause')
+  expect(pause?.endTime).toEqual([9, 0])
+  expect(pause?.attributes[A.pauseBy]).toBe('run')
+  const round = spans.find((s) => s.name === 'vinaya.round 1')
+  expect(round?.endTime).toEqual([9, 0])
+  expect(round?.attributes[A.roundOutcome]).toBe('stopped')
+  expect(spans.find((s) => s.name === 'invoke_workflow acme')?.attributes[A.runOutcome]).toBe('stopped')
+})
+
+test('a run that ends in its own process ends the round it left open as stopped', () => {
+  const { first } = twoProcesses('own-round-open')
+  first.handle.run.started({ process: 'acme', startTime: T0 })
+  first.handle.round.started({ number: 2, startTime: new Date(2_000) })
+  first.handle.run.ended({ outcome: 'stopped', endTime: new Date(4_000) })
+  expect(first.errors).toEqual([])
+  const round = first.spans.getFinishedSpans().find((s) => s.name === 'vinaya.round 2')
+  expect(round?.endTime).toEqual([4, 0])
+  expect(round?.attributes[A.roundOutcome]).toBe('stopped')
+})

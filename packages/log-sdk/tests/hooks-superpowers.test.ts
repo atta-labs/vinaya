@@ -175,8 +175,9 @@ test('a Claude Code session replays as one run per plan task with seats, rounds 
     const first = await log.readRun(task)
     expect(first.gaps).toEqual([])
     const spans = first.records.filter((r) => r.kind === 'span')
-    const root = spans.find((r) => r.name === 'invoke_workflow claude-code')
+    const root = spans.find((r) => r.name === 'invoke_workflow superpowers')
     expect(root?.attributes).toMatchObject({
+      [A.processName]: 'superpowers',
       [A.workRef]: 'Task 1',
       [A.workTitle]: 'Parse the thing',
       [A.runOutcome]: 'ready',
@@ -251,7 +252,7 @@ test('a Codex session replays as one run per plan task, a review naming no task 
     const result = await log.readRun(`${log.runId}-task-1`)
     expect(result.gaps).toEqual([])
     const spans = result.records.filter((r) => r.kind === 'span')
-    const root = spans.find((r) => r.name === 'invoke_workflow codex')
+    const root = spans.find((r) => r.name === 'invoke_workflow superpowers')
     expect(root?.attributes).toMatchObject({
       [A.workRef]: 'Task 1',
       [A.workTitle]: 'Do the work',
@@ -296,7 +297,7 @@ test('a reply that does not follow the review format records an unknown verdict 
     const verdict = result.records.find((r) => r.name === E.reviewVerdicts)
     expect(verdict?.attributes).toMatchObject({ [A.verdicts]: ['unknown'], [A.blockingCount]: 0 })
     expect(result.records.filter((r) => r.kind === 'span' && r.name.startsWith('vinaya.round'))).toHaveLength(0)
-    expect(result.records.filter((r) => r.kind === 'span' && r.name === 'invoke_workflow claude-code')).toHaveLength(0)
+    expect(result.records.filter((r) => r.kind === 'span' && r.name === 'invoke_workflow superpowers')).toHaveLength(0)
   } finally {
     log.clean()
   }
@@ -356,7 +357,7 @@ test('with the dispatch text encrypted, agents are seated in a plan task by the 
     const result = await log.readRun(`${log.runId}-task-1`)
     expect(result.gaps).toEqual([])
     const spans = result.records.filter((r) => r.kind === 'span')
-    const root = spans.find((r) => r.name === 'invoke_workflow codex')
+    const root = spans.find((r) => r.name === 'invoke_workflow superpowers')
     expect(root?.attributes).toMatchObject({
       [A.workRef]: 'Task 1',
       [A.workTitle]: 'Slugify text',

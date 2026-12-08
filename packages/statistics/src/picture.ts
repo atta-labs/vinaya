@@ -144,6 +144,8 @@ export type StatisticsRun = {
   readonly process: string
   readonly rounds: string
   readonly time: string
+  /** Present when no runner wrote the run's end and the sweep closed it: the rule, in words. */
+  readonly sweptBecause?: string
 }
 
 /** A cell of the open answer's table: words, or the rounds a key went green in (round 1, round 2, round 3 or later). */

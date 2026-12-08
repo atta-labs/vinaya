@@ -12,6 +12,7 @@ import {
   filterRuns,
   median,
   presentStatisticsDetail,
+  presentRun,
   presentStatisticsPicture,
   processOfRun,
   tokenWords
@@ -340,5 +341,13 @@ describe('unknown figures', () => {
     const strip = (p: typeof one) => p.counts.find((c) => c.label === 'REASONS UNKNOWN')?.value
     expect(strip(four)).toBe(strip(one))
     expect(four.counts.some((c) => c.label === 'FIGURES UNKNOWN')).toBe(false)
+  })
+})
+
+describe('a run the sweep closed', () => {
+  test('its row says the sweep ended it and why; a run its runner ended says nothing of the kind', () => {
+    const swept = presentRun(run('a', { sweptBecause: 'pull request merged' }), 'a', 'acme/widgets')
+    expect(swept.sweptBecause).toBe('pull request merged')
+    expect('sweptBecause' in presentRun(run('b'), 'b', 'acme/widgets')).toBe(false)
   })
 })

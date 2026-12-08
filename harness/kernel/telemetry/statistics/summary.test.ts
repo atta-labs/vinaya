@@ -160,6 +160,39 @@ describe('summarizeRun: the run', () => {
     expect(summary?.waitedMs.known).toBe(false)
   })
 
+  test('a run carried on by a second process reads its rounds, total and time to green over the whole run', () => {
+    // The first process ran three rounds and exited; the second restarted its rounds at 1, ran one, and ended the run
+    // with its own figures alone: one round, three minutes.
+    const writer = (r: OtelRecord, w: string): OtelRecord => ({ ...r, writerId: w })
+    const [start, run] = baseRun({ [A.runRounds]: 1, [A.runTotalMs]: 180_000, [A.runTimeToGreenMs]: 180_000 }) as [
+      OtelRecord,
+      OtelRecord
+    ]
+    const records = [
+      start,
+      run,
+      writer(event(E.roundStarted, 110, { [A.roundNumber]: 1 }, 'started'), 'first'),
+      writer(event(E.roundStarted, 150, { [A.roundNumber]: 2 }, 'started'), 'first'),
+      writer(event(E.roundStarted, 190, { [A.roundNumber]: 3 }, 'started'), 'first'),
+      writer(event(E.exited, 200, { [A.exitKind]: 'signal' }), 'first'),
+      writer(event(E.roundStarted, 210, { [A.roundNumber]: 1 }, 'started'), 'second'),
+      writer(event(E.stopRuleMet, 300, { [A.rule]: 'approved' }), 'second'),
+      writer(event(E.exited, 400, { [A.exitKind]: 'finished' }), 'second')
+    ]
+    const summary = summarizeRun(records)
+    expect(summary?.rounds).toEqual({ known: true, value: 4 })
+    expect(summary?.totalMs).toEqual({ known: true, value: 300_000 })
+    expect(summary?.timeToGreenMs).toEqual({ known: true, value: 200_000 })
+  })
+
+  test('a run one process ran keeps the figures it recorded', () => {
+    const records = [...baseRun(), event(E.stopRuleMet, 390, { [A.rule]: 'approved' }), event(E.exited, 400, {})]
+    const summary = summarizeRun(records)
+    expect(summary?.rounds).toEqual({ known: true, value: 2 })
+    expect(summary?.totalMs).toEqual({ known: true, value: 300_000 })
+    expect(summary?.timeToGreenMs).toEqual({ known: true, value: 250_000 })
+  })
+
   test('a total time missing from the run span is derived from its own start and end', () => {
     const [start, run] = baseRun() as [OtelRecord, OtelRecord]
     const { [A.runTotalMs]: _drop, ...attrs } = run.attributes

@@ -189,7 +189,7 @@ export type DriverWatchDeps = {
   /** Where an automatic conflict re-entry goes — the run's Log handle, as `log.change.conflicted`. */
   logEvent: (event: DevReviewLoopEventInput) => void
   /** Where a watched pull request's merge or close goes: the run's own Log record, linked to the run. */
-  recordChangeEnded: (ended: { state: 'merged' | 'closed'; task: number; pr: number }) => void
+  recordChangeEnded: (ended: { state: 'merged' | 'closed'; task: number; pr: number; halted?: boolean }) => void
 }
 
 /** One driver run's count of automatic rate-limit resumes, kept across pauses so the bound survives each re-watch; keyed by the round the pauses belong to. */
@@ -475,7 +475,7 @@ export async function watchPauseThenResume(
     if (isUsageLimitPause && !isBoundedRetry) return { kind: 'unwatched' }
     const prState = watchReadOrFallback('pull-request state', () => w.fetchPrState(prNumber), 'OPEN' as const)
     if (prState === 'MERGED' || prState === 'CLOSED') {
-      w.recordChangeEnded({ state: prState === 'MERGED' ? 'merged' : 'closed', task, pr: prNumber })
+      w.recordChangeEnded({ state: prState === 'MERGED' ? 'merged' : 'closed', task, pr: prNumber, halted: true })
       return { kind: 'ended', reason: prState === 'MERGED' ? 'merged' : 'closed' }
     }
 
