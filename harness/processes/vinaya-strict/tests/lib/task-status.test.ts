@@ -2782,7 +2782,7 @@ console.log('ROWS:' + JSON.stringify(view.rows.map((r) => (${reader.row ?? '{ is
       before: `import { recordTaskRunner } from '../../harness/processes/vinaya-strict/loops/dev-review/run-control/task-run-engine.ts'
 import { appendLoopLogLine, loopLogPathFor } from '../../harness/kernel/log/client/loop-log.ts'
 import { formatStageLine } from '../../harness/processes/vinaya-strict/tools/follow-view.ts'
-recordTaskRunner(704, 'atta-engine')
+recordTaskRunner(704, 'vinaya-engine')
 const log = loopLogPathFor(null, 704)
 const ago = (minutes) => new Date(Date.now() - minutes * 60_000)
 appendLoopLogLine(log, formatStageLine({ round: 1, stage: 'develop' }, ago(40)))
@@ -2795,7 +2795,7 @@ appendLoopLogLine(log, ago(6).toISOString() + '  # Loop   Round 2 started.')`,
       .find((l) => l.startsWith('ROWS:'))
     if (!line) throw new Error(`reader printed no rows\n${child.stdout}\n${child.stderr}`)
     expect(JSON.parse(line.slice('ROWS:'.length))).toEqual([
-      { issue: 704, runner: 'atta-engine', round: 2, phase: 'review', minutesInPhase: 7 }
+      { issue: 704, runner: 'vinaya-engine', round: 2, phase: 'review', minutesInPhase: 7 }
     ])
   })
 

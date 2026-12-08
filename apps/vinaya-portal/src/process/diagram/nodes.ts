@@ -189,7 +189,7 @@ export const nodes: Record<string, DiagramNode> = {
     id: 'engine',
     icon: 'langgraph',
     tone: 'exec',
-    title: 'Atta Engine · LangGraph runtime',
+    title: 'Vinaya Engine · LangGraph runtime',
     tag: 'CHECKPOINTS · HALT AND RESUME · RECOVERY',
     flows: planned,
     at: 'loop',

@@ -231,11 +231,11 @@ export type { LaunchResult }
  */
 export function resumeContinuation(
   target: { pr: number | null; agent: AgentVendor; issue: number; branch: string; model?: string; effort?: string },
-  runner: 'standalone' | 'atta-engine',
+  runner: 'standalone' | 'vinaya-engine',
   program: string,
   launcher?: string
 ): { command: string; argv: string[] } {
-  if (runner === 'atta-engine') return { command: 'bun', argv: engineContinuationArgv(target) }
+  if (runner === 'vinaya-engine') return { command: 'bun', argv: engineContinuationArgv(target) }
   if (target.pr === null)
     return {
       command: program,

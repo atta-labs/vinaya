@@ -1048,7 +1048,7 @@ export type TaskStatusRow = {
 /** The runner a task's run recorded, and for an Engine run what its own run directory holds. */
 export function runnerReadingFor(issue: number, root: string): Pick<TaskStatusRow, 'runner' | 'engine'> {
   const runner = readTaskRunner(issue, root)
-  return { runner, engine: runner === 'atta-engine' ? readEngineRun(issue, root) : null }
+  return { runner, engine: runner === 'vinaya-engine' ? readEngineRun(issue, root) : null }
 }
 
 /** The state cell's note for an Engine run: whether its checkpoint is there to continue from and who holds its lock. */
@@ -1683,7 +1683,7 @@ function buildRow(
   // An Engine run records no `loop_state`: its round and stage are its driver log's newest stage-change line.
   const recordedPhase = readLoopPhase(root, ref.issue)
   const engineStage =
-    runnerReading.runner === 'atta-engine' && recordedPhase === null ? readEngineStage(root, ref.issue) : null
+    runnerReading.runner === 'vinaya-engine' && recordedPhase === null ? readEngineStage(root, ref.issue) : null
   const phase = engineStage ?? recordedPhase
   // One read per pull request, and none at all for a row without one.
   const prRead = pr ? readPrFacts(pr.number) : null

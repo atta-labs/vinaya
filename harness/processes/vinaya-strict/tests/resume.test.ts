@@ -12,9 +12,9 @@ import {
   type ResolutionRecord,
   StaleEpochWriteError
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
-import { createRunControl, type RunControl, type SpawnedProcessLike } from '@atta/executor-agent-spawn'
+import { createRunControl, type RunControl, type SpawnedProcessLike } from '@attalabs/vinaya-engine'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
-import type { ActionRegistry, ProcessAction } from '@harness/kernel/loops/runtimes/atta-engine/run-process'
+import type { ActionRegistry, ProcessAction } from '@harness/kernel/loops/runtimes/engine/run-process'
 import {
   escalationIdFor,
   readDriverLock,

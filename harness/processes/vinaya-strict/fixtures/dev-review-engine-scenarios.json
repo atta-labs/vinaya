@@ -3,7 +3,7 @@
   "description": "The normalized behavioral corpus the developer-review architecture exit test executes against the standalone loop. Each scenario states its portable expectation; the adapter drives the loop and the exit test classifies every difference.",
   "stateContract": "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/dev-review-engine-state-contract.fixture.ts",
   "invariantRegister": "harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json",
-  "capabilityMatrix": "harness/kernel/loops/runtimes/atta-engine/fixtures/dev-review-engine-capability-matrix.json",
+  "capabilityMatrix": "harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.json",
   "baseline": {
     "commit": "fcc11efee68dd3331887047ee80866ddebd26d07",
     "branch": "main",
@@ -46,7 +46,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/pause-resume.ts",
-        "sha256": "0c714ef206a42a969fc5b2d84fec5ab69a875a07369ace78712fca2bdab7536c"
+        "sha256": "90766eca0064b5e052436316adfc71f5d63e0613c2af2d088a3ae573c5d1671a"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/publication.ts",
@@ -90,7 +90,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/stop-decision.ts",
-        "sha256": "5f30147da75f735c44ff29465a3ee6cc4d019af3b5d14c0cb0778ec4fcb2077c"
+        "sha256": "ec1c51ab07286957b7aeea20e8e557b72e0af505d38217fd57a33890d7df7341"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/turn-result.ts",

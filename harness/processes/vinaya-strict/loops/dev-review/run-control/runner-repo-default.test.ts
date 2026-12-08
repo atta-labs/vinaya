@@ -78,17 +78,17 @@ function fixtureDeps(overrides: Partial<RunTaskDeps> = {}): RunTaskDeps {
 }
 
 describe('the runner this repository configures', () => {
-  it('resolves atta-engine from this repository and with no runner key, and standalone when selected', () => {
+  it('resolves vinaya-engine from this repository and with no runner key, and standalone when selected', () => {
     const repo = configFrom(REPO_ROOT)
-    expect(repo?.runner).toBe('atta-engine')
-    expect(resolveTaskRunner(undefined, repo)).toBe('atta-engine')
-    expect(resolveTaskRunner(undefined, configWithoutRunner())).toBe('atta-engine')
-    expect(resolveTaskRunner(undefined, null)).toBe('atta-engine')
+    expect(repo?.runner).toBe('vinaya-engine')
+    expect(resolveTaskRunner(undefined, repo)).toBe('vinaya-engine')
+    expect(resolveTaskRunner(undefined, configWithoutRunner())).toBe('vinaya-engine')
+    expect(resolveTaskRunner(undefined, null)).toBe('vinaya-engine')
     expect(resolveTaskRunner('standalone', repo)).toBe('standalone')
     expect(resolveTaskRunner(undefined, { ...repo, runner: 'standalone' })).toBe('standalone')
   })
 
-  it('records atta-engine as the runner a run started in this repository used', async () => {
+  it('records vinaya-engine as the runner a run started in this repository used', async () => {
     const runtime = root()
     const repo = configFrom(REPO_ROOT)
     const result = await runTask(
@@ -108,7 +108,7 @@ describe('the runner this repository configures', () => {
       })
     )
     expect('exitCode' in result && result.exitCode).toBe(0)
-    expect(readTaskRunner(42, runtime)).toBe('atta-engine')
+    expect(readTaskRunner(42, runtime)).toBe('vinaya-engine')
   })
 
   it('runs and records standalone when --runner standalone is passed in this repository', async () => {
@@ -139,9 +139,31 @@ describe('the runner this repository configures', () => {
   })
 })
 
+describe('a run recorded under the Engine runner name before the rename', () => {
+  it('is read as an Engine run', () => {
+    const runtime = root()
+    recordTaskRunner(12, 'vinaya-engine', runtime)
+    const path = taskRunnerRecordPath(12, runtime)
+    const recorded = JSON.parse(readFileSync(path, 'utf8'))
+    writeFileSync(path, `${JSON.stringify({ ...recorded, runner: 'atta-engine' })}\n`)
+    expect(readTaskRunner(12, runtime)).toBe('vinaya-engine')
+  })
+
+  it('reads a recorded runner that is not a string as standalone, the earlier name in a list included', () => {
+    const runtime = root()
+    recordTaskRunner(13, 'vinaya-engine', runtime)
+    const path = taskRunnerRecordPath(13, runtime)
+    const recorded = JSON.parse(readFileSync(path, 'utf8'))
+    for (const runner of [['atta-engine'], ['vinaya-engine'], 1, null]) {
+      writeFileSync(path, `${JSON.stringify({ ...recorded, runner })}\n`)
+      expect(readTaskRunner(13, runtime)).toBe('standalone')
+    }
+  })
+})
+
 describe('a run with no recorded runner', () => {
-  it('routes status and resume to standalone although this repository configures atta-engine', () => {
-    expect(configFrom(REPO_ROOT)?.runner).toBe('atta-engine')
+  it('routes status and resume to standalone although this repository configures vinaya-engine', () => {
+    expect(configFrom(REPO_ROOT)?.runner).toBe('vinaya-engine')
     const runtime = root()
     expect(Bun.file(taskRunnerRecordPath(9, runtime)).size).toBe(0)
     expect(readTaskRunner(9, runtime)).toBe('standalone')
@@ -154,7 +176,7 @@ describe('a run with no recorded runner', () => {
   })
 
   it('routes cancel to standalone: it never waits on an Engine run behind a live driver lock', async () => {
-    expect(configFrom(REPO_ROOT)?.runner).toBe('atta-engine')
+    expect(configFrom(REPO_ROOT)?.runner).toBe('vinaya-engine')
     const escalate: RoleOutcome = {
       findings: '',
       report: 'ESCALATE: authority\nSUMMARY: needs a call nobody made.\n',
@@ -224,10 +246,10 @@ describe('a run with no recorded runner', () => {
 })
 
 describe('the config reference runner entry', () => {
-  it('states the Atta Engine default, the Bun requirement and the refusal, and no fallback', () => {
+  it('states the Engine default, the Bun requirement and the refusal, and no fallback', () => {
     const entry = CONFIG_REFERENCE.find((field) => field.key === 'runner')
     const text = entry?.semantics.join('\n') ?? ''
-    expect(text).toContain('The default is `atta-engine`')
+    expect(text).toContain('The default is `vinaya-engine`')
     expect(text).toContain('Bun on the PATH')
     expect(text).toContain('is refused')
     expect(text).toContain('A run with no recorded runner')

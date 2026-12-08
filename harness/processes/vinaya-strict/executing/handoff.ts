@@ -198,13 +198,13 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
           escalationId: escalation?.escalationId,
           infrastructureRetries
         })
-        // An Engine run continues through `task run --runner atta-engine`, with or without a pull request.
+        // An Engine run continues through `task run --runner vinaya-engine`, with or without a pull request.
         const invocation = {
           agent: run.agent,
           ...(run.model ? { model: run.model } : {}),
           ...(run.effort ? { effort: run.effort } : {}),
-          runner: 'atta-engine' as const,
-          resumeCommand: noPushResumeCommandFor(run.task, run.branch, run.agent, run.model, 'atta-engine', run.effort)
+          runner: 'vinaya-engine' as const,
+          resumeCommand: noPushResumeCommandFor(run.task, run.branch, run.agent, run.model, 'vinaya-engine', run.effort)
         }
         const posted =
           pr === null

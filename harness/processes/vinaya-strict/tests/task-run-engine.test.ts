@@ -48,9 +48,9 @@ function fixture(overrides: Partial<RunTaskDeps> = {}): RunTaskDeps {
 }
 
 describe('task runner selection', () => {
-  it('defaults to the Atta Engine and accepts each configured runner', () => {
-    expect(resolveTaskRunner(undefined, VinayaConfigSchema.parse({}))).toBe('atta-engine')
-    for (const runner of ['standalone', 'atta-engine'] as const) {
+  it('defaults to the Engine and accepts each configured runner', () => {
+    expect(resolveTaskRunner(undefined, VinayaConfigSchema.parse({}))).toBe('vinaya-engine')
+    for (const runner of ['standalone', 'vinaya-engine'] as const) {
       expect(resolveTaskRunner(undefined, VinayaConfigSchema.parse({ runner }))).toBe(runner)
     }
   })
@@ -66,7 +66,7 @@ describe('task runner selection', () => {
     const root = mkdtempSync(join(tmpdir(), 'runner-config-'))
     try {
       writeFileSync(join(root, 'vinaya.config.json'), JSON.stringify({ runner: 'other', logs: false }))
-      for (const extra of [[], ['--runner', 'standalone'], ['--runner', 'atta-engine']]) {
+      for (const extra of [[], ['--runner', 'standalone'], ['--runner', 'vinaya-engine']]) {
         const result = await spawnBudgetedAsync(
           [
             process.execPath,
@@ -117,10 +117,10 @@ describe('task runner selection', () => {
   })
 
   it('parses a one-run flag override and refuses a missing flag value', () => {
-    const parsed = parseFlags(['--runner', 'atta-engine'])
+    const parsed = parseFlags(['--runner', 'vinaya-engine'])
     expect(parsed.unknown).toEqual([])
-    expect(runnerForFlags(parsed)).toBe('atta-engine')
-    expect(resolveTaskRunner('standalone', { runner: 'atta-engine' })).toBe('standalone')
+    expect(runnerForFlags(parsed)).toBe('vinaya-engine')
+    expect(resolveTaskRunner('standalone', { runner: 'vinaya-engine' })).toBe('standalone')
     expect(() => runnerForFlags(parseFlags(['--runner']))).toThrow('--runner')
     expect(() => runnerForFlags(parseFlags(['--runner', 'invalid']))).toThrow('runner')
   })
@@ -128,7 +128,7 @@ describe('task runner selection', () => {
   it('starts the script with the resolved issue, agent and model and inherits output', async () => {
     const calls: unknown[] = []
     const result = await runTask(
-      { tranche: 'sample', n: 2, agent: 'codex', runner: 'atta-engine' },
+      { tranche: 'sample', n: 2, agent: 'codex', runner: 'vinaya-engine' },
       fixture({
         developerBranchFor: (task) => {
           expect(task).toBe(42)
@@ -191,7 +191,7 @@ describe('task runner selection', () => {
   it('passes the chosen flow to the Engine script as --flow', async () => {
     const calls: string[][] = []
     await runTask(
-      { issue: 42, agent: 'claude', runner: 'atta-engine', flow: 'v2' },
+      { issue: 42, agent: 'claude', runner: 'vinaya-engine', flow: 'v2' },
       fixture({
         engine: {
           scriptPath: () => '/s/run-engine.ts',
@@ -214,7 +214,7 @@ describe('task runner selection', () => {
     const run = async (effort?: 'xhigh') => {
       const calls: string[][] = []
       await runTask(
-        { issue: 42, agent: 'claude', runner: 'atta-engine', ...(effort ? { effort } : {}) },
+        { issue: 42, agent: 'claude', runner: 'vinaya-engine', ...(effort ? { effort } : {}) },
         fixture({
           engine: {
             scriptPath: () => '/s/run-engine.ts',
@@ -245,11 +245,11 @@ describe('task runner selection', () => {
   })
 
   it('--flow parses, refuses an empty key, and refuses a flow other than v1 on the standalone runner', () => {
-    expect(flowForFlags(parseFlags(['--flow', 'v2']), 'atta-engine')).toBe('v2')
+    expect(flowForFlags(parseFlags(['--flow', 'v2']), 'vinaya-engine')).toBe('v2')
     expect(flowForFlags(parseFlags([]), 'standalone')).toBeUndefined()
     expect(flowForFlags(parseFlags(['--flow', 'v1']), 'standalone')).toBe('v1')
-    expect(() => flowForFlags(parseFlags(['--flow']), 'atta-engine')).toThrow('--flow requires a flow key')
-    expect(() => flowForFlags(parseFlags(['--flow', 'v2']), 'standalone')).toThrow('atta-engine runner only')
+    expect(() => flowForFlags(parseFlags(['--flow']), 'vinaya-engine')).toThrow('--flow requires a flow key')
+    expect(() => flowForFlags(parseFlags(['--flow', 'v2']), 'standalone')).toThrow('vinaya-engine runner only')
   })
 
   it('selects Engine from config and omits an unresolved model', async () => {
@@ -257,7 +257,7 @@ describe('task runner selection', () => {
     await runTask(
       { issue: 42, agent: 'claude' },
       fixture({
-        runnerConfig: () => ({ runner: 'atta-engine' }),
+        runnerConfig: () => ({ runner: 'vinaya-engine' }),
         resolveModelForDispatch: () => undefined,
         engine: {
           scriptPath: () => '/runner.ts',
@@ -273,7 +273,7 @@ describe('task runner selection', () => {
     expect(calls).toEqual([['bun', '/runner.ts', '--task', '42', '--agent', 'claude', '--effort', 'medium']])
   })
 
-  it('runs a repository that names no runner, started with no --runner, on the Atta Engine', async () => {
+  it('runs a repository that names no runner, started with no --runner, on the Engine', async () => {
     const calls: string[][] = []
     const recorded: string[] = []
     await runTask(
@@ -296,7 +296,7 @@ describe('task runner selection', () => {
       })
     )
     expect(calls).toHaveLength(1)
-    expect(recorded).toEqual(['atta-engine'])
+    expect(recorded).toEqual(['vinaya-engine'])
   })
 
   it('lets the invocation select standalone over configured Engine', async () => {
@@ -304,7 +304,7 @@ describe('task runner selection', () => {
     await runTask(
       { issue: 42, agent: 'claude', runner: 'standalone' },
       fixture({
-        runnerConfig: () => ({ runner: 'atta-engine' }),
+        runnerConfig: () => ({ runner: 'vinaya-engine' }),
         engine: {
           exists: () => {
             throw new Error('unexpected Engine lookup')
@@ -342,7 +342,7 @@ describe('whether the Engine runner can start', () => {
   it('answers nothing when the runner file and Bun are both there, and the cause when either is not', () => {
     expect(engineStartRefusal(undefined, '/runner.ts', present, bun)).toBeNull()
     const noFile = engineStartRefusal(undefined, '/runner.ts', absent, bun)
-    expect(noFile).toContain('the Atta Engine runner cannot start')
+    expect(noFile).toContain('the Engine runner cannot start')
     expect(noFile).toContain('runner file /runner.ts is absent')
     expect(noFile).toContain('`--runner standalone`')
     const bunMissing = engineStartRefusal(undefined, '/runner.ts', present, noBun)
@@ -420,7 +420,7 @@ describe('whether the Engine runner can start', () => {
     let loops = 0
     await expect(
       runTask(
-        { issue: 42, agent: 'claude', runner: 'atta-engine', flow: 'v2' },
+        { issue: 42, agent: 'claude', runner: 'vinaya-engine', flow: 'v2' },
         fixture({
           engine: { scriptPath: () => '/runner.ts', exists: () => false, findBun: () => BUN, spawn: async () => 0 },
           devReviewLoop: async () => {
@@ -484,7 +484,7 @@ describe('whether the Engine runner can start', () => {
           { cwd: root, env: { ...stripVinayaEnv(), HOME: root, PATH: root } }
         )
         expect(result.status).toBe(3)
-        expect(result.stderr).toContain('the Atta Engine runner cannot start: Bun is not on the PATH')
+        expect(result.stderr).toContain('the Engine runner cannot start: Bun is not on the PATH')
         expect(result.stderr).toContain('`--runner standalone`')
       }
     } finally {
@@ -496,12 +496,14 @@ describe('whether the Engine runner can start', () => {
     const missing = { script: '/runner.ts', exists: () => false, findBun: () => BUN }
     const noBunOnPath = { script: '/runner.ts', exists: () => true, findBun: () => null }
     const ready = { script: '/runner.ts', exists: () => true, findBun: () => BUN }
-    expect(engineStartRefusalForStart({ runner: 'atta-engine' }, missing)).toContain('runner file /runner.ts is absent')
-    expect(engineStartRefusalForStart({ runner: 'atta-engine' }, noBunOnPath)).toContain('Bun is not on the PATH')
-    expect(engineStartRefusalForStart({ runner: 'atta-engine', flow: 'v2' }, missing)).toContain(
+    expect(engineStartRefusalForStart({ runner: 'vinaya-engine' }, missing)).toContain(
+      'runner file /runner.ts is absent'
+    )
+    expect(engineStartRefusalForStart({ runner: 'vinaya-engine' }, noBunOnPath)).toContain('Bun is not on the PATH')
+    expect(engineStartRefusalForStart({ runner: 'vinaya-engine', flow: 'v2' }, missing)).toContain(
       'flow v2 needs the Engine'
     )
-    expect(engineStartRefusalForStart({ runner: 'atta-engine' }, ready)).toBeNull()
+    expect(engineStartRefusalForStart({ runner: 'vinaya-engine' }, ready)).toBeNull()
     const untouched = {
       script: '/runner.ts',
       exists: () => {
@@ -512,9 +514,9 @@ describe('whether the Engine runner can start', () => {
       }
     }
     expect(engineStartRefusalForStart({ runner: 'standalone' }, untouched)).toBeNull()
-    expect(engineStartRefusalForStart({ runner: 'atta-engine', rollback: true }, untouched)).toBeNull()
+    expect(engineStartRefusalForStart({ runner: 'vinaya-engine', rollback: true }, untouched)).toBeNull()
     // The same text runTask throws, so both callers print one message.
-    expect(engineStartRefusalForStart({ runner: 'atta-engine' }, missing)).toBe(
+    expect(engineStartRefusalForStart({ runner: 'vinaya-engine' }, missing)).toBe(
       engineStartRefusal(
         undefined,
         '/runner.ts',

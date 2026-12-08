@@ -22,7 +22,7 @@ const INVARIANT_SPEC = 'harness/processes/vinaya-strict/loops/dev-review/dev-rev
 const DESIGN_SPECS = [
   INVARIANT_SPEC,
   'harness/processes/vinaya-strict/loops/dev-review/dev-review-engine-state-machine.md',
-  'harness/kernel/loops/runtimes/atta-engine/dev-review-engine-capability-matrix.md'
+  'harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.md'
 ] as const
 
 /** The register's one classification vocabulary: the five the invariant specification defines. */

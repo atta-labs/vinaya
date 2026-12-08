@@ -19,7 +19,7 @@ import {
   type ControlStoreDeps,
   defaultControlStoreDeps
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
-import { createRunControl, type SpawnedProcessLike } from '@atta/executor-agent-spawn'
+import { createRunControl, type SpawnedProcessLike } from '@attalabs/vinaya-engine'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import { setEngineLogIdentity } from '../bin/engine-log-identity'
 import { LOG_IDENTITY_ENV_KEYS } from '../loops/dev-review/dispatch/dispatch'

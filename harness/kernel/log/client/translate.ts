@@ -1,4 +1,4 @@
-import type { ActionRegistry, ActionResult } from '../../loops/runtimes/atta-engine/run-process'
+import type { ActionRegistry, ActionResult } from '../../loops/runtimes/engine/run-process'
 
 // Turns what a Flow run does into Log events. The Engine reports a node
 // starting, completing or failing, the actions record what they returned, and

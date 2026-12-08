@@ -38,7 +38,7 @@
  * `--rollback` ends the task's in-flight Engine run and restarts it on the
  * standalone runner: `runTask` runs the terminate-and-restart procedure
  * (`lib/backend-rollback.js`), which refuses a task whose recorded runner is
- * not `atta-engine`.
+ * not `vinaya-engine`.
  *
  * Exit codes: `0` publish OR a watched
  * pause's own genuine end (`'ended'` — merged, closed, or `--cancel`), `1`
@@ -225,8 +225,8 @@ export function applyQuiet(parsed: Pick<ParsedFlags, 'quiet'>): void {
 }
 
 const USAGE = [
-  `Usage: vinaya task run <tranche> <n> --agent ${DISPATCH_AGENTS.join(' | ')} [--background] [--quiet] [--model <model>] [--effort <low|medium|high|xhigh>] [--runner <standalone|atta-engine>] [--flow <v1|v2>] [--widen-surface <glob,...> --reason <text>] [--rollback]`,
-  `   or: vinaya task run --issue <n> --agent ${DISPATCH_AGENTS.join(' | ')} [--background] [--quiet] [--model <model>] [--effort <low|medium|high|xhigh>] [--runner <standalone|atta-engine>] [--flow <v1|v2>] [--widen-surface <glob,...> --reason <text>] [--rollback]`
+  `Usage: vinaya task run <tranche> <n> --agent ${DISPATCH_AGENTS.join(' | ')} [--background] [--quiet] [--model <model>] [--effort <low|medium|high|xhigh>] [--runner <standalone|vinaya-engine>] [--flow <v1|v2>] [--widen-surface <glob,...> --reason <text>] [--rollback]`,
+  `   or: vinaya task run --issue <n> --agent ${DISPATCH_AGENTS.join(' | ')} [--background] [--quiet] [--model <model>] [--effort <low|medium|high|xhigh>] [--runner <standalone|vinaya-engine>] [--flow <v1|v2>] [--widen-surface <glob,...> --reason <text>] [--rollback]`
 ].join('\n')
 
 /**
@@ -293,14 +293,14 @@ function widenSurfaceOrExit(parsed: ParsedFlags): { widenSurface?: { globs: stri
 /** Rejects a missing or unknown runner before preparation or a background launch. */
 export function runnerForFlags(parsed: Pick<ParsedFlags, 'runner' | 'runnerFlagPresent'>): TaskRunner {
   if (parsed.runnerFlagPresent && (!parsed.runner || parsed.runner.startsWith('--'))) {
-    throw new Error('--runner requires standalone or atta-engine')
+    throw new Error('--runner requires standalone or vinaya-engine')
   }
   return loadTaskRunner(parsed.runner)
 }
 
 /**
  * `--flow <key>` chooses the developer-review flow a run uses (v1, today's
- * default, or v2, review locally and push once). Only the Atta Engine runner
+ * default, or v2, review locally and push once). Only the Engine runner
  * runs more than one flow; the standalone loop runs v1 only, so a flow other
  * than v1 on it is refused rather than silently ignored. `undefined` when the
  * flag is absent: the process's default flow.
@@ -313,8 +313,8 @@ export function flowForFlags(
   if (!parsed.flow || !/^[a-z0-9][a-z0-9-]*$/.test(parsed.flow)) {
     throw new Error('--flow requires a flow key such as v1 or v2')
   }
-  if (runner !== 'atta-engine' && parsed.flow !== 'v1') {
-    throw new Error(`--flow ${parsed.flow} runs on the atta-engine runner only; the standalone runner runs v1`)
+  if (runner !== 'vinaya-engine' && parsed.flow !== 'v1') {
+    throw new Error(`--flow ${parsed.flow} runs on the vinaya-engine runner only; the standalone runner runs v1`)
   }
   return parsed.flow
 }
@@ -339,7 +339,7 @@ export function engineStartRefusalForStart(
   start: { runner: TaskRunner; flow?: string; rollback?: boolean },
   engine: { script?: string; exists?: (path: string) => boolean; findBun?: () => string | null } = {}
 ): string | null {
-  if (start.rollback || start.runner !== 'atta-engine') return null
+  if (start.rollback || start.runner !== 'vinaya-engine') return null
   return engineStartRefusal(start.flow, engine.script, engine.exists, engine.findBun)
 }
 

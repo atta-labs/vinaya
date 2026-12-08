@@ -46,16 +46,16 @@ describe('processAndRunnerOf', () => {
     { name: 'standalone defaults', env: {}, expected: defaults },
     {
       name: 'Vinaya on Engine',
-      env: { processVersion: '1', processDigest: 'digest', runnerId: 'atta-engine', runnerVersion: '2' },
+      env: { processVersion: '1', processDigest: 'digest', runnerId: 'vinaya-engine', runnerVersion: '2' },
       expected: {
         process: { id: 'vinaya', version: '1', digest: 'digest' },
-        runner: { id: 'atta-engine', version: '2' }
+        runner: { id: 'vinaya-engine', version: '2' }
       }
     },
     {
       name: 'another process on Engine',
-      env: { processId: 'acme', runnerId: 'atta-engine' },
-      expected: { process: { id: 'acme', version: null, digest: null }, runner: { id: 'atta-engine', version: null } }
+      env: { processId: 'acme', runnerId: 'vinaya-engine' },
+      expected: { process: { id: 'acme', version: null, digest: null }, runner: { id: 'vinaya-engine', version: null } }
     },
     {
       name: 'third-party runner',

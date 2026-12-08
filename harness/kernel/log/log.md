@@ -137,7 +137,7 @@ them; neither the sink nor `buildHeader` invents a value.
   is the agent the run dispatches, once the entry has resolved it: the
   `--agent` given, or on a resume without one, the agent the pause recorded.
   <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/driver-helpers.ts contains:export async function setStandaloneLogIdentity( -->
-- **Engine runner.** `setEngineLogIdentity` sets runner `atta-engine` at the
+- **Engine runner.** `setEngineLogIdentity` sets runner `vinaya-engine` at the
   installed Engine's version, the loaded process's id, version and digest,
   and `VINAYA_RUNTIME` to the agent the run dispatches.
   <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/engine-log-identity.ts contains:env.VINAYA_RUNTIME = runtime -->

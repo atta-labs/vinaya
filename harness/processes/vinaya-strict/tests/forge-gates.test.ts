@@ -5,9 +5,9 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { DEFAULT_REVIEW_POLICY } from '../tools/task-contract/review-policy'
 import { objectivesVersion } from '../tools/task-contract/objectives'
-import type { SpawnedProcessLike } from '@atta/executor-agent-spawn'
+import type { SpawnedProcessLike } from '@attalabs/vinaya-engine'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
-import type { ActionRegistry } from '@harness/kernel/loops/runtimes/atta-engine/run-process'
+import type { ActionRegistry } from '@harness/kernel/loops/runtimes/engine/run-process'
 import { defaultRebaseOntoDefaultTip, publishingInstructionLine } from '../loops/dev-review/standalone/dev-review-loop'
 import {
   CI_PARENT_WAIT_MAX_MS,

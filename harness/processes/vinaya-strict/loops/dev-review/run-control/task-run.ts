@@ -157,7 +157,7 @@ export type RunTaskInput = ({ tranche: string; n: number } | { issue: number }) 
   /**
    * `--rollback`: end the task's in-flight Engine run and restart it on the
    * standalone runner (`terminateAndRestart`, `backend-rollback.ts`), refused
-   * when the task's recorded runner is not `atta-engine`.
+   * when the task's recorded runner is not `vinaya-engine`.
    */
   rollback?: boolean
 }
@@ -660,7 +660,7 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
     if (refusal === null) return null
     if (deps.hasPauseState(issue)) return new CrossRunnerRefusedError(refusal)
     // An Engine run halted or stopped with no pause held is still the Engine's: never taken over by a plain start.
-    return refusal.recorded === 'atta-engine' && deps.engineRunInFlight?.(issue)
+    return refusal.recorded === 'vinaya-engine' && deps.engineRunInFlight?.(issue)
       ? new CrossRunnerRefusedError(refusal, crossRunnerInFlightText(refusal))
       : null
   }
@@ -675,7 +675,7 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
     if (refusal !== null) throw new RunTaskError(`runTask: ${taskLabel} — ${refusal}`)
   }
   // A cancelled Engine run is terminal: its checkpoint is never resumed, only set aside by the switch.
-  if (runner === 'atta-engine') {
+  if (runner === 'vinaya-engine') {
     const cancelled = await deps.cancelledCheckpoint?.(issue)
     if (cancelled) {
       // Loaded here: this module statically loads neither the Engine runner nor its agent packages.
@@ -694,7 +694,7 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
   // detached child a `--background` start launches, and the Operator's
   // `task_start` tool all run `runTask` itself.
   deps.assignIssue(issue)
-  if (runner === 'atta-engine') {
+  if (runner === 'vinaya-engine') {
     const exitCode = await runTaskEngine(
       {
         task: issue,
@@ -704,7 +704,7 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
         ...(input.flow ? { flow: input.flow } : {})
       },
       deps.engine,
-      () => deps.recordRunner?.(issue, 'atta-engine')
+      () => deps.recordRunner?.(issue, 'vinaya-engine')
     )
     return { exitCode, task: issue, branch, prUrl: null, prNumber: null, finalDecision: null }
   }

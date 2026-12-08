@@ -35,7 +35,7 @@ function seedCheckpoint(task: number): void {
 function deps(overrides: Partial<SwitchTaskDeps> = {}): SwitchTaskDeps {
   return {
     runtimeDir: root,
-    readRunner: () => 'atta-engine',
+    readRunner: () => 'vinaya-engine',
     liveDriverPid: () => null,
     readCheckpointRecord: async () => ({ agent: 'codex', model: 'gpt-5.5' }),
     hasPublishedWork: () => false,
@@ -215,7 +215,7 @@ describe('switchTask', () => {
     } as Parameters<typeof writePauseState>[1])
     const live = {
       ...liveSwitchDeps(root, () => true),
-      readRunner: () => 'atta-engine' as const,
+      readRunner: () => 'vinaya-engine' as const,
       logLine: () => {},
       startBackground: async () => 'acknowledged'
     }
@@ -231,7 +231,7 @@ describe('switchTask', () => {
   it('leaves no pause record behind when none was held', async () => {
     const live = {
       ...liveSwitchDeps(root, () => false),
-      readRunner: () => 'atta-engine' as const,
+      readRunner: () => 'vinaya-engine' as const,
       logLine: () => {},
       startBackground: async () => 'acknowledged'
     }

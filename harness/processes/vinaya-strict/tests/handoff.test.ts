@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { createRunControl } from '@atta/executor-agent-spawn'
+import { createRunControl } from '@attalabs/vinaya-engine'
 import {
   escalationPrOf,
   pauseGrantsBareResume,
@@ -300,7 +300,7 @@ for (const agent of ['claude', 'codex'] as const) {
         )
         handoff.pause({ reason: 'escalation', detail: 'needs a call' })
         expect(bodies).toHaveLength(1)
-        expect(bodies[0]).toContain(`vinaya task run --issue ${TASK} --agent ${agent} --runner atta-engine`)
+        expect(bodies[0]).toContain(`vinaya task run --issue ${TASK} --agent ${agent} --runner vinaya-engine`)
         expect(bodies[0]).not.toContain('dev-review-loop --resume')
       }
     })

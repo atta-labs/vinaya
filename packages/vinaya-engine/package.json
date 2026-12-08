@@ -1,0 +1,35 @@
+{
+  "name": "@attalabs/vinaya-engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Compiles Vinaya's YAML flows into a graph and runs each step as a spawned Claude Code or Codex process, with checkpoints, halt and resume.",
+  "type": "module",
+  "license": "FSL-1.1-ALv2",
+  "author": "Daniel Estevez",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "bun": "./src/index.ts",
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "types": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@langchain/langgraph": "0.2.74",
+    "handlebars": "^4.7.8",
+    "js-yaml": "^4.1.1",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.4",
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^26.0.0",
+    "typescript": "^5.7.0"
+  }
+}

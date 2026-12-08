@@ -367,7 +367,7 @@ describe('a whole-loop trial, end to end against a fake forge, repository and ta
         '--agent',
         adapter === 'claude-code' ? 'claude' : 'codex',
         '--runner',
-        backend === 'engine' ? 'atta-engine' : 'standalone',
+        backend === 'engine' ? 'vinaya-engine' : 'standalone',
         '--flow',
         flow
       ])

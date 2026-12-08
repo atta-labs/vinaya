@@ -47,7 +47,7 @@ export const SCANNER_DECLARATIONS: readonly ScannerDeclaration[] = [
     roots: [
       'harness/processes/vinaya-strict/fixtures/dev-review-engine-scenarios.json',
       'harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json',
-      'harness/kernel/loops/runtimes/atta-engine/fixtures/dev-review-engine-capability-matrix.json',
+      'harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.json',
       'harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.ts',
       'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.ts',
       'harness/processes/',
@@ -58,8 +58,8 @@ export const SCANNER_DECLARATIONS: readonly ScannerDeclaration[] = [
   {
     test: 'harness/processes/vinaya-strict/integration/conformance/unit/adapter-contract.test.ts',
     roots: [
-      'harness/kernel/loops/runtimes/atta-engine/dev-review-engine-capability-matrix.md',
-      'harness/kernel/loops/runtimes/atta-engine/fixtures/dev-review-engine-capability-matrix.json',
+      'harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.md',
+      'harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.json',
       'harness/processes/vinaya-strict/evals/suites/registry/modules.json',
       'AGENTS.md',
       'CLAUDE.md'
@@ -88,11 +88,6 @@ export const SCANNER_DECLARATIONS: readonly ScannerDeclaration[] = [
       'harness/processes/vinaya-strict/tests/lib/dev-review-loop'
     ],
     trigger: 'tree-shape'
-  },
-  {
-    test: 'harness/kernel/loops/runtimes/atta-engine/packed-runtime-not-shipped.test.ts',
-    roots: ['apps/cli/src/'],
-    trigger: 'content'
   },
   // Lists every tracked test file with `git ls-files`, plus every `.ts` file under the CLI and process test folders,
   // and reads each one's syntax for a host-platform read: any file anywhere in the tree can join its corpus.
@@ -149,9 +144,9 @@ export const SCANNER_DECLARATIONS: readonly ScannerDeclaration[] = [
     test: 'harness/processes/vinaya-strict/evals/suites/registry-typed-sources.test.ts',
     roots: [
       'harness/processes/vinaya-strict/evals/suites/registry/',
-      'harness/kernel/loops/runtimes/atta-engine/fixtures/dev-review-engine-capability-matrix.json',
+      'harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.json',
       'harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json',
-      'harness/kernel/loops/runtimes/atta-engine/dev-review-engine-capability-matrix.md',
+      'harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.md',
       'harness/processes/vinaya-strict/loops/dev-review/dev-review-engine-state-machine.md',
       'harness/processes/vinaya-strict/loops/dev-review/dev-review-invariants.md'
     ],

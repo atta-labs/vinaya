@@ -104,13 +104,16 @@ describe('the kernel configuration resolvers', () => {
     expect(resolveLogsHeaderValues(undefined, {})).toBeUndefined()
   })
 
-  test('the runner defaults to the Atta Engine, keeps standalone selectable, and refuses an unknown name', () => {
-    expect(resolveTaskRunner(undefined, null)).toBe('atta-engine')
-    expect(resolveTaskRunner(undefined, {})).toBe('atta-engine')
+  test('the runner defaults to the Engine, keeps standalone selectable, and refuses an unknown name', () => {
+    expect(resolveTaskRunner(undefined, null)).toBe('vinaya-engine')
+    expect(resolveTaskRunner(undefined, {})).toBe('vinaya-engine')
     expect(resolveTaskRunner(undefined, { runner: 'standalone' })).toBe('standalone')
     expect(resolveTaskRunner('standalone', null)).toBe('standalone')
-    expect(resolveTaskRunner(undefined, { runner: 'atta-engine' })).toBe('atta-engine')
-    expect(() => resolveTaskRunner('other', null)).toThrow('runner: expected standalone or atta-engine')
+    expect(resolveTaskRunner(undefined, { runner: 'vinaya-engine' })).toBe('vinaya-engine')
+    // The Engine's name before the rename still selects the Engine, from a setting or from the flag.
+    expect(resolveTaskRunner(undefined, { runner: 'atta-engine' })).toBe('vinaya-engine')
+    expect(resolveTaskRunner('atta-engine', null)).toBe('vinaya-engine')
+    expect(() => resolveTaskRunner('other', null)).toThrow('runner: expected standalone or vinaya-engine')
   })
 
   test('an unrecorded vendor selection is every vendor; a recorded empty one stays empty', () => {

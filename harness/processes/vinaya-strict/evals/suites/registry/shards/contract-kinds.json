@@ -1166,7 +1166,7 @@
       "module": "6.3",
       "additionalModules": ["6.4", "6.8", "6.21", "6.22", "6.25"],
       "source": {
-        "document": "harness/kernel/loops/runtimes/atta-engine/dev-review-engine-capability-matrix.md",
+        "document": "harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.md",
         "revision": 17,
         "section": "One core contract for every adapter"
       },
@@ -1206,7 +1206,7 @@
       "module": "6.3",
       "additionalModules": ["6.4", "6.8", "6.21", "6.22", "6.25"],
       "source": {
-        "document": "harness/kernel/loops/runtimes/atta-engine/dev-review-engine-capability-matrix.md",
+        "document": "harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.md",
         "revision": 17,
         "section": "One core contract for every adapter"
       },

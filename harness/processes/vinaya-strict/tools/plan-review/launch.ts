@@ -31,8 +31,8 @@ import {
   createRoleLauncher,
   type ProcessRunOptions,
   startProcessRun
-} from '@harness/kernel/loops/runtimes/atta-engine/run-process'
-import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/atta-engine/sqlite-checkpointer'
+} from '@harness/kernel/loops/runtimes/engine/run-process'
+import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
 import {
   readClaudeTurnOutput,
   readCodexTurnOutput

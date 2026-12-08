@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { createRunControl, type RunControl } from '@atta/executor-agent-spawn'
+import { createRunControl, type RunControl } from '@attalabs/vinaya-engine'
 import { MemorySaver } from '@langchain/langgraph'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import {
@@ -12,7 +12,7 @@ import {
   startProcessRun,
   type ProcessAction,
   type ProcessRunOptions
-} from '@harness/kernel/loops/runtimes/atta-engine/run-process'
+} from '@harness/kernel/loops/runtimes/engine/run-process'
 import { isHostRepairPause, readPauseState } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import { DispatchSandboxRefused } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import type { EnforcementControl } from '@harness/kernel/gates/enforcement-controls'

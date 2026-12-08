@@ -24,7 +24,7 @@ import {
   isGitHubRateLimitError
 } from './round-assess.js'
 
-/** Which runner meets the stop — the original loop or the Atta Engine runner. */
+/** Which runner meets the stop — the original loop or the Engine runner. */
 export type StopRunner = 'loop' | 'engine'
 
 /** What a round-ending driver error is, decided once by the existing classifiers. */
@@ -121,7 +121,7 @@ export type StopDecision =
   | { type: 'accept' }
   | { type: 'pause'; reason: PauseReason; detail: string }
 
-/** The Atta Engine runner retries a forge connection failure after these growing waits, one per retry … */
+/** The Engine runner retries a forge connection failure after these growing waits, one per retry … */
 export const ENGINE_FORGE_RETRY_WAITS_MS: readonly number[] = [15_000, 30_000, 60_000, 60_000, 60_000, 60_000]
 /** … at most this many times: a total bound of 285 seconds of waiting. */
 export const ENGINE_FORGE_RETRY_MAX_ATTEMPTS = 6

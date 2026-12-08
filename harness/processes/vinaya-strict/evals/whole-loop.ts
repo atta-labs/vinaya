@@ -81,7 +81,7 @@ export type WholeLoopSplit = 'development' | 'held-out'
 /** Each backend's `task run --runner` value. */
 export const RUNNER_FLAG: Readonly<Record<WholeLoopBackend, string>> = {
   standalone: 'standalone',
-  engine: 'atta-engine'
+  engine: 'vinaya-engine'
 }
 /** Each adapter's `task run --agent` value. */
 export const AGENT_FLAG: Readonly<Record<StepOneAdapter, string>> = { 'claude-code': 'claude', codex: 'codex' }

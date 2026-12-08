@@ -36,10 +36,7 @@ const registry = loaded.value
 
 /** Universes assembled from each shard's own typed sources — never listed here. */
 const matrix = JSON.parse(
-  readFileSync(
-    join(CLI, '../../harness/kernel/loops/runtimes/atta-engine/fixtures/dev-review-engine-capability-matrix.json'),
-    'utf8'
-  )
+  readFileSync(join(CLI, '../../harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.json'), 'utf8')
 ) as { ports: string[] }
 const invariants = JSON.parse(
   readFileSync(

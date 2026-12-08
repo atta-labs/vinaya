@@ -23,10 +23,7 @@ const REGISTRY_DIR = join(import.meta.dir, 'registry')
 const SHARD_FILE = join(REGISTRY_DIR, 'shards/typed-sources.json')
 
 const matrix = JSON.parse(
-  readFileSync(
-    join(CLI, '../../harness/kernel/loops/runtimes/atta-engine/fixtures/dev-review-engine-capability-matrix.json'),
-    'utf8'
-  )
+  readFileSync(join(CLI, '../../harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.json'), 'utf8')
 ) as { ports: string[] }
 const register = JSON.parse(
   readFileSync(

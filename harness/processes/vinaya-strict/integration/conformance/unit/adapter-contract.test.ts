@@ -41,7 +41,7 @@ const MATRIX_DOC = join(
   'kernel',
   'loops',
   'runtimes',
-  'atta-engine',
+  'engine',
   'dev-review-engine-capability-matrix.md'
 )
 const MATRIX_DATA = join(
@@ -52,8 +52,7 @@ const MATRIX_DATA = join(
   'kernel',
   'loops',
   'runtimes',
-  'atta-engine',
-  'fixtures',
+  'engine',
   'dev-review-engine-capability-matrix.json'
 )
 const MODULES = join(import.meta.dir, '..', '..', '..', 'evals', 'suites', 'registry', 'modules.json')
