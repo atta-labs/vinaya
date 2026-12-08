@@ -15,9 +15,9 @@ import {
 import { type ReactNode, useEffect, useMemo, useRef } from 'react'
 
 /* Mission Control, alive: the real app's parts from `@vinaya/ui`, fed by the mock engine from `@vinaya/mission-control`,
-   laid out as a picture on one big panel: one part behind running off the edge, one in front, both cut and faded. The
-   parts are pictures here (inert), except the board's counts, which filter it in place. On a phone both parts show at
-   their own phone layout: the one behind at the top, the one in front laid over its lower half. */
+   laid out as a picture on one big panel: one part behind running off the edge, one in front, both cut to their
+   windows. The parts are pictures here (inert), except the board's counts, which filter it in place. On a phone the
+   part in front slides in over the one behind. */
 
 /** The mock task the task panel shows: five rounds, four sent back, approved in the fifth. */
 const PAGE_TASK = 2597
@@ -27,7 +27,7 @@ const TERMINAL_TASK = 2611
 
 /** A part's height on a phone, and whether it sits in front (and `tall`, down the panel's
  * whole height); the shared piece places it on a wide panel. */
-type Placement = { height: string; fade?: boolean; front?: boolean; tall?: boolean }
+type Placement = { height: string; front?: boolean; tall?: boolean }
 
 /** The board's parts that open a drawer over the page: on the landing page they are a picture. */
 const PICTURE_ONLY = "[data-board-part='list'], [data-board-control='feed']"
@@ -159,7 +159,7 @@ function Task() {
  * behind runs off the panel's edge; a part in front is laid over it in a showcase frame. */
 function Part({ place, live, children }: { place: Placement; live?: boolean; children: ReactNode }) {
   return (
-    <ShowcasePiece front={place.front} tall={place.tall} height={place.height} fade={place.fade} inert={!live}>
+    <ShowcasePiece front={place.front} tall={place.tall} height={place.height} inert={!live}>
       <Live>
         <Window>{children}</Window>
       </Live>

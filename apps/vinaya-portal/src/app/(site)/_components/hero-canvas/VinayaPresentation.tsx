@@ -60,8 +60,8 @@ const SECTIONS: Section[] = [
     title: 'Stay in your agent',
     line: 'Vinaya runs inside Claude Code and Codex. Your subscription, no new app.',
     points: [
-      { title: 'Claude in the terminal', line: 'Each run sandboxed, in its own worktree.' },
-      { title: 'Claude desktop app', line: 'The same, from the desktop app you already use.' },
+      { title: 'Claude Code in the terminal', line: 'Each run sandboxed, in its own worktree.' },
+      { title: 'Claude Code desktop app', line: 'The same, from the desktop app you already use.' },
       { title: 'Codex in the terminal', line: 'Each run sandboxed, in its own worktree.' },
       { title: 'Codex desktop app', line: 'Your own subscription, no API keys.' }
     ],
@@ -286,9 +286,8 @@ const SECTION_COLORS: readonly [ShowcaseColor, ...ShowcaseColor[]][] = [
 const SECTION_LAYOUTS: readonly ShowcaseTabsLayout[] = ['words-right', 'words-left']
 
 /* A landing section, told like every showcase section: its number, big title and line, centred, then its points as
-   showcase tabs on one panel: the tabs card with the section's window playing the picked point's part
-   (SectionVisuals.tsx), and laid over its corner a card with that point's title and line and the section's link, on
-   the right or the left by turns. One window at a time: the first point's to begin with. */
+   showcase tabs on one panel: the points in a side bar, on the right or the left by turns, beside the section's window
+   playing the picked point's part (SectionVisuals.tsx). One window at a time: the first point's to begin with. */
 function ShowcaseStory({ section, index, stage }: { section: Section; index: number; stage: SectionStage }) {
   return (
     <div id={section.id} className='relative px-4 pt-20 lg:px-10 lg:pt-32'>
@@ -313,11 +312,9 @@ function ShowcaseStory({ section, index, stage }: { section: Section; index: num
                 aria-hidden
                 data-section-visual={section.id}
                 // every picture on the page takes one shape, a terminal's (the tallest of them), so every panel is
-                // one height on every tab; each picture stands on its foot
+                // one height on every tab: a recorded window sets it itself; a drawn one stands on its foot in it
                 className={
-                  DRAWN_SECTIONS.has(section.id)
-                    ? 'flex aspect-[25/18] min-w-0 flex-col justify-end'
-                    : 'min-w-0 [&>div]:!aspect-[25/18] [&>div]:!h-auto [&>div>div>div]:!items-end'
+                  DRAWN_SECTIONS.has(section.id) ? 'flex aspect-[25/18] min-w-0 flex-col justify-end' : 'min-w-0'
                 }
               >
                 <stage.Window step={at} />
