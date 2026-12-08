@@ -439,15 +439,15 @@ for (const agent of AGENTS) {
           }
         }
       })
-      const ends: Array<{ state: 'merged' | 'closed'; task: number; pr: number }> = []
+      const ends: Array<{ state: 'merged' | 'closed'; task: number; pr: number; halted?: boolean }> = []
       first.options.lifecycle = { ...first.options.lifecycle, recordChangeEnded: (ended) => void ends.push(ended) }
       await runEngine(first.options)
       expect(forge.claims).toEqual([])
       expect(forge.prStateReads).toContain(PR)
       expect(first.spawns).toEqual(['develop'])
       expect(first.driverLog()).toContain('the pull request was merged while the run was halted; ending')
-      // The paused run's own watch recorded the merge, once, for the pull request the pause belongs to.
-      expect(ends).toEqual([{ state: 'merged', task: TASK, pr: PR }])
+      // The paused run's own watch recorded the merge, once, for the pull request the pause belongs to, as a halted run's end.
+      expect(ends).toEqual([{ state: 'merged', task: TASK, pr: PR, halted: true }])
       expect(readDriverLock(first.runtimeDir, TASK)).toBeNull()
     })
 
