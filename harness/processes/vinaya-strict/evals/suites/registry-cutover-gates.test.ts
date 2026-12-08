@@ -170,7 +170,7 @@ describe('the cutover-gates shard', () => {
     for (const row of shard.components) {
       expect(row.source).toEqual({
         document: PROGRAM_DOCUMENT,
-        revision: 11,
+        revision: 16,
         section: CUTOVER_GATES_HEADING
       })
     }

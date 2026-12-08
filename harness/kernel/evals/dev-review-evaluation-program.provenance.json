@@ -1,22 +1,22 @@
 {
   "sourceUrl": "https://linear.app/attalabs/document/tech-spec-developer-review-evaluation-program-768283062392",
   "sourceDocumentId": "535a4392-b658-4c92-835a-4b8f2d2830d4",
-  "revision": 15,
-  "retrieved": "2026-10-18",
+  "revision": 16,
+  "retrieved": "2026-12-07",
   "chunks": [
     {
-      "commentId": 6245834952,
-      "bytes": 59808,
-      "sha256": "bef78a72eeb8d717e6bab73c75580370a3d00c89b9c267e724a116b6ca413fe0"
+      "commentId": 7489193826,
+      "bytes": 51932,
+      "sha256": "40bdd594ce7a7927e497a3e264518f4027d8e6dd23271ba50c51fe0a4433dd61"
     },
     {
-      "commentId": 6245835283,
-      "bytes": 41341,
-      "sha256": "506cfe7f47a3f32c253f797ef92037fc5913979aa81bcf7d94bbf453f02f0aa9"
+      "commentId": 7489194924,
+      "bytes": 49944,
+      "sha256": "e59e3071af222ca9b206901ed91b2e67599a2c8a73f00fc3c4c7d2b0eed29f7d"
     }
   ],
-  "totalBytes": 101149,
-  "sha256": "505c714e5e8c36f748b5e3971c6680d28d40729804eb66f10abea39bd9b010b2",
+  "totalBytes": 101876,
+  "sha256": "b4e54d251e2f643d0e6b6f2c82b248ed9feb565f19c613950633953738ced34b",
   "documents": {
     "Tech spec — Developer-review on Atta Engine": {
       "path": "harness/processes/vinaya-strict/loops/dev-review/dev-review-engine-state-machine.md",

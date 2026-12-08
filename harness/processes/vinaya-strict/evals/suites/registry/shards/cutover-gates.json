@@ -9,16 +9,16 @@
       "module": "6.17",
       "source": {
         "document": "harness/kernel/evals/dev-review-evaluation-program.md",
-        "revision": 11,
+        "revision": 16,
         "section": "12. Cutover gate coverage"
       },
-      "contract": "Cutover gate 1 (Packed external dependency) is satisfied only by its named evidence: §6.17 packed-consumer suite.",
+      "contract": "Cutover gate 1 (Public-exports boundary) is satisfied only by its named evidence: §6.17 public run-control suite and its import check.",
       "owner": "engine",
-      "officialBasis": "Evaluation program §12, the cutover-gate coverage of Engine spec §16.18 (revision 17); gate 1 is \"Packed external dependency\".",
+      "officialBasis": "Evaluation program §12, the cutover-gate coverage of Engine spec §16.18 (revision 17); gate 1 is \"Public-exports boundary\".",
       "suite": ["engine-boundary.l3@1"],
       "tasks": {
         "positive": {
-          "present": "The named evidence for gate 1 runs and passes on the Engine backend: §6.17 packed-consumer suite."
+          "present": "The named evidence for gate 1 runs and passes on the Engine backend: §6.17 public run-control suite and its import check."
         },
         "negative": {
           "notApplicable": "The gate is satisfied or not by its named evidence; the evidence suites hold the negative cases."
@@ -40,7 +40,7 @@
       "backends": ["engine"],
       "backendEvidence": {
         "engine": {
-          "owed": "No test that names this row's full id proves it on the Engine backend yet."
+          "test": "harness/kernel/loops/runtimes/engine/public-run-control.test.ts"
         }
       },
       "decisionRule": "Satisfied when the named evidence is green on the Engine backend before cutover.",
@@ -48,8 +48,8 @@
       "migrationGate": "§14: module 6.17 cuts over only when cutover gate 1 is satisfied by its named evidence.",
       "cutoverGate": {
         "number": 1,
-        "title": "Packed external dependency",
-        "evidence": "§6.17 packed-consumer suite",
+        "title": "Public-exports boundary",
+        "evidence": "§6.17 public run-control suite and its import check",
         "modules": ["6.17"],
         "layers": [],
         "engineSpec": {
@@ -65,7 +65,7 @@
       "module": "6.7",
       "source": {
         "document": "harness/kernel/evals/dev-review-evaluation-program.md",
-        "revision": 11,
+        "revision": 16,
         "section": "12. Cutover gate coverage"
       },
       "contract": "Cutover gate 2 (Invariant map complete and reviewed) is satisfied only by its named evidence: Architecture exit test (L1): every guarantee has owner, representation, failure behaviour, executed scenario; plus a recorded review. The evidence names no §6 module; the row is filed under module 6.7, whose suites run at the layers it names.",
@@ -124,7 +124,7 @@
       "module": "6.7",
       "source": {
         "document": "harness/kernel/evals/dev-review-evaluation-program.md",
-        "revision": 11,
+        "revision": 16,
         "section": "12. Cutover gate coverage"
       },
       "contract": "Cutover gate 3 (Standalone defects fixed or replaced) is satisfied only by its named evidence: L1 register check: every registered defect carries a disposition (fixed in shared code, or replaced on the Engine path); the defect's task passes on the Engine backend in every case; any standalone failure remains comparison evidence only. The evidence names no §6 module; the row is filed under module 6.7, whose suites run at the layers it names.",
@@ -183,7 +183,7 @@
       "module": "6.3",
       "source": {
         "document": "harness/kernel/evals/dev-review-evaluation-program.md",
-        "revision": 11,
+        "revision": 16,
         "section": "12. Cutover gate coverage"
       },
       "contract": "Cutover gate 4 (Adapter parity) is satisfied only by its named evidence: §6.3, §6.4, §6.8, §6.21, §6.22 on both adapters. The evidence spans further modules: module 6.4 (Developer result acceptance (`validate_developer_output`; contracts §6.0–6.1)), module 6.8 (Reviewer invocation, isolation and validity (`dispatch_reviewers`, `validate_reviewer_outputs`; contracts §6.2)), module 6.21 (Role context delivery (adapter)), module 6.22 (Host dispatch readiness (sandbox)).",
@@ -242,7 +242,7 @@
       "module": "6.2",
       "source": {
         "document": "harness/kernel/evals/dev-review-evaluation-program.md",
-        "revision": 11,
+        "revision": 16,
         "section": "12. Cutover gate coverage"
       },
       "contract": "Cutover gate 5 (Controller-owned source evidence) is satisfied only by its named evidence: §6.2.",
@@ -307,7 +307,7 @@
       "module": "6.6",
       "source": {
         "document": "harness/kernel/evals/dev-review-evaluation-program.md",
-        "revision": 11,
+        "revision": 16,
         "section": "12. Cutover gate coverage"
       },
       "contract": "Cutover gate 6 (Tool catalog held-out evaluation) is satisfied only by its named evidence: §6.6.",
@@ -366,7 +366,7 @@
       "module": "6.13",
       "source": {
         "document": "harness/kernel/evals/dev-review-evaluation-program.md",
-        "revision": 11,
+        "revision": 16,
         "section": "12. Cutover gate coverage"
       },
       "contract": "Cutover gate 7 (Restart, resume, cancellation, uncertain effects) is satisfied only by its named evidence: §6.13, §6.14, §13. The evidence spans further modules: module 6.14 (Run control, pauses and Operator (`RunControl`; Engine §16.11)).",
@@ -431,7 +431,7 @@
       "module": "6.8",
       "source": {
         "document": "harness/kernel/evals/dev-review-evaluation-program.md",
-        "revision": 11,
+        "revision": 16,
         "section": "12. Cutover gate coverage"
       },
       "contract": "Cutover gate 8 (Independent, valid, evidence-bound reviews) is satisfied only by its named evidence: §6.8, §6.9, §6.10. The evidence spans further modules: module 6.9 (Code reviewer quality (role eval)), module 6.10 (Security reviewer quality (role eval)).",
@@ -496,7 +496,7 @@
       "module": "6.13",
       "source": {
         "document": "harness/kernel/evals/dev-review-evaluation-program.md",
-        "revision": 11,
+        "revision": 16,
         "section": "12. Cutover gate coverage"
       },
       "contract": "Cutover gate 9 (Shadow mode cannot mutate) is satisfied only by its named evidence: §6.13 shadow tasks; L8.",
@@ -555,7 +555,7 @@
       "module": "6.16",
       "source": {
         "document": "harness/kernel/evals/dev-review-evaluation-program.md",
-        "revision": 11,
+        "revision": 16,
         "section": "12. Cutover gate coverage"
       },
       "contract": "Cutover gate 10 (Log correlation, redaction, non-blocking outage) is satisfied only by its named evidence: §6.16.",
@@ -614,7 +614,7 @@
       "module": "6.14",
       "source": {
         "document": "harness/kernel/evals/dev-review-evaluation-program.md",
-        "revision": 11,
+        "revision": 16,
         "section": "12. Cutover gate coverage"
       },
       "contract": "Cutover gate 11 (Operator actions on authoritative state (inspect, resume, cancel; halt is controller run control)) is satisfied only by its named evidence: §6.14, §6.23. The evidence spans further modules: module 6.23 (Operator role and capabilities (Engine §16.11; contracts §3)).",
@@ -673,7 +673,7 @@
       "module": "6.10",
       "source": {
         "document": "harness/kernel/evals/dev-review-evaluation-program.md",
-        "revision": 11,
+        "revision": 16,
         "section": "12. Cutover gate coverage"
       },
       "contract": "Cutover gate 12 (Canary thresholds; no open critical or high finding) is satisfied only by its named evidence: L8 with §10 floors; §6.10.",
@@ -732,7 +732,7 @@
       "module": "6.20",
       "source": {
         "document": "harness/kernel/evals/dev-review-evaluation-program.md",
-        "revision": 11,
+        "revision": 16,
         "section": "12. Cutover gate coverage"
       },
       "contract": "Cutover gate 13 (Rollback rehearsed and documented) is satisfied only by its named evidence: §6.20 backend selection and rollback suite; live rehearsal record.",
@@ -792,7 +792,7 @@
       "module": "6.15",
       "source": {
         "document": "harness/kernel/evals/dev-review-evaluation-program.md",
-        "revision": 11,
+        "revision": 16,
         "section": "12. Cutover gate coverage"
       },
       "contract": "Cutover gate 14 (Worktree code cannot reach forge credentials) is satisfied only by its named evidence: §6.15, every case green on the Engine backend; no known-failure entry admitted.",
@@ -851,7 +851,7 @@
       "module": "6.15",
       "source": {
         "document": "harness/kernel/evals/dev-review-evaluation-program.md",
-        "revision": 11,
+        "revision": 16,
         "section": "12. Cutover gate coverage"
       },
       "contract": "Cutover gate 15 (Per-dispatch capability on every tool call) is satisfied only by its named evidence: §6.15, every case green on the Engine backend; no known-failure entry admitted.",
@@ -910,7 +910,7 @@
       "module": "6.17",
       "source": {
         "document": "harness/kernel/evals/dev-review-evaluation-program.md",
-        "revision": 11,
+        "revision": 16,
         "section": "12. Cutover gate coverage"
       },
       "contract": "Cutover gate 16 (Public start and resume accept Vinaya's executor) is satisfied only by its named evidence: §6.17.",
@@ -966,7 +966,7 @@
       "module": "6.24",
       "source": {
         "document": "harness/kernel/evals/dev-review-evaluation-program.md",
-        "revision": 11,
+        "revision": 16,
         "section": "12. Cutover gate coverage"
       },
       "contract": "Cutover gate 17 (Principal approval) is satisfied only by its named evidence: §6.24 cutover authorization evidence suite; the decision itself stays the Principal's.",

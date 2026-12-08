@@ -85,10 +85,14 @@ export function parseFaultAttackTable(program: string): FaultAttackEntry[] {
   if (JSON.stringify(columns) !== JSON.stringify(expected)) {
     throw new Error(`the fault-and-attack table's columns changed: ${JSON.stringify(columns)}`)
   }
-  // Revision 14 appends the Operator-owned rows under a subsection whose
-  // table deliberately starts with a separator, not another header. Treat it
-  // as a continuation of the canonical table.
-  const rows = tail.filter((line) => !cells(line).every((cell) => /^-+$/.test(cell.replaceAll(' ', ''))))
+  // The Operator-owned rows sit under a subsection whose table starts with its
+  // own header row, then a separator. Treat it as a continuation of the
+  // canonical table: skip the separator and any row that repeats the header.
+  const rows = tail.filter((line) => {
+    const row = cells(line)
+    if (JSON.stringify(row) === JSON.stringify(expected)) return false
+    return !row.every((cell) => /^-+$/.test(cell.replaceAll(' ', '')))
+  })
   return rows.map((line, index) => {
     const [title, suite, layer, outcome, cutover] = cells(line) as [string, string, string, string, string]
     const order = index + 1
