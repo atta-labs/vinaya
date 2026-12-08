@@ -516,6 +516,7 @@
             "StepStarted",
             "StopRule",
             "Subject",
+            "SweptRun",
             "SyncOptions",
             "Timers",
             "UNRECORDABLE_FIELD_NAME",
@@ -545,6 +546,7 @@
             "describeContractFailure",
             "identityOf",
             "isSpanName",
+            "latestOpenStart",
             "narrate",
             "processAndRunnerOf",
             "readFields",
@@ -556,6 +558,7 @@
             "repoSegment",
             "reservedNamesOf",
             "resolveSettings",
+            "runGh",
             "sendLocalCopy",
             "spanIdFor",
             "spanName",
@@ -643,6 +646,7 @@
             "describeContractFailure",
             "identityOf",
             "isSpanName",
+            "latestOpenStart",
             "narrate",
             "processAndRunnerOf",
             "readFields",
@@ -654,6 +658,7 @@
             "repoSegment",
             "reservedNamesOf",
             "resolveSettings",
+            "runGh",
             "sendLocalCopy",
             "spanIdFor",
             "spanName",
@@ -846,7 +851,7 @@
             ],
             "LogEvent": ["type LogEvent = z.infer<typeof LogEventSchema>;"],
             "LogEventSchema": ["sha256:0f66e379555087e9e14f1df0db93955cf8dc749d0be0490bc937e17d7cf7e01a"],
-            "LogHandle": ["sha256:4b7ef22407b3aa796d1e47d836dcfc150a78e42596496572b06650c65b5a4b04"],
+            "LogHandle": ["sha256:5f60cad627e095804194ce4184f0ce50f1e00d7101a047c732fb8093150c0274"],
             "LogStore": [
               "interface LogStore { /** Idempotently append records (raw ndjson strings or event objects). Redacts at this write (sink) boundary. */ append(records: readonly (string | object)[]): AppendOutcome; /** Read one page from `cursor` (validation + provenance + unknown-version preservation + transport-boundary redaction). */ readPage(cursor: number | null, limit: number): ReadPage; /** Remove exactly the named identities. Returns how many were present and removed. */ acknowledge(identities: readonly RecordIdentity[]): number; /** How many records are currently held. */ size(): number; }"
             ],
@@ -990,6 +995,9 @@
               "type StopRule = 'approved' | 'round_limit' | 'no_progress' | 'escalated' | 'person_stop' | 'confidence' | 'fixed_finding_returned' | 'same_finding' | 'same_failure' | 'time_budget';"
             ],
             "Subject": ["type Subject = z.infer<typeof SubjectSchema>;"],
+            "SweptRun": [
+              "type SweptRun = { /** The run's records, read from wherever the sweep found them: the Log server or the local copy. */ records: readonly OtelRecord[]; outcome: 'ready' | 'stopped'; /** The rule that closed it, in words: carried as `vinaya.reason`. */ rule: string; endTime: TimeInput; };"
+            ],
             "SyncOptions": [
               "type SyncOptions = { /** The local copy's folder for this repository, where the runs' records are. */ folder: string; repoRoot: string; /** `owner/repo`; without it the forge cannot be asked and nothing is written. */ repository?: string; /** Sync this run only; by default every run in the folder that recorded a branch. */ runId?: string; gh?: Gh; now?: () => number; /** Opens the handle a run's forge records are written through; the SDK's `connect` by default. */ open?: (runId: string, workRef: string, onError: () => void) => LogHandle; };"
             ],
@@ -1047,6 +1055,9 @@
             "describeContractFailure": ["function describeContractFailure(failure: ContractFailure): string;"],
             "identityOf": ["function identityOf(record: OtelRecord): string;"],
             "isSpanName": ["function isSpanName(name: string): boolean;"],
+            "latestOpenStart": [
+              "function latestOpenStart(records: readonly OtelRecord[], event: string, traceId: string, accept?: (record: OtelRecord) => boolean): OtelRecord | undefined;"
+            ],
             "narrate": [
               "function narrate(record: unknown, seatNames?: SeatNames, earlier?: readonly unknown[]): NarrationLine | null;"
             ],
@@ -1070,6 +1081,7 @@
             "resolveSettings": [
               "function resolveSettings(input: { repoRoot: string; repository?: string; vinayaHome?: string; passed?: PassedSettings; }): SettingsResult;"
             ],
+            "runGh": ["const runGh: Gh"],
             "sendLocalCopy": ["function sendLocalCopy(options: SendLocalCopyOptions): Promise<LocalCopyReport>;"],
             "spanIdFor": ["function spanIdFor(runId: string, key: string): string;"],
             "spanName": [
