@@ -1,0 +1,9 @@
+// @vinaya/statistics — Statistics' data, with no React and no UI in it: the filters a picture is built for
+// (`filters`), the picture every Statistics screen draws and the runs behind its figures (`picture`), and a made-up
+// picture for a demo (`mock`), and a fixed copy of real answers from Vinaya's own Log for a landing page
+// (`snapshot`). A server, a page and the components in `@vinaya/ui` all read it.
+
+export * from './filters'
+export * from './mock'
+export * from './picture'
+export * from './snapshot'

@@ -113,6 +113,8 @@ export type RunSummary = {
   readonly notPassed: readonly NotPassed[]
   readonly checkTimeMs: Figure<Readonly<Record<string, TimeTotal>>>
   readonly phaseTimeMs: Figure<Readonly<Record<string, TimeTotal>>>
+  /** The process the run start names (`vinaya.process.name`): the process for a Vinaya run, the host for a hook run. */
+  readonly processName: Figure<string>
   readonly processVersion: Figure<string>
   readonly flowVersion: Figure<string>
   readonly processDigest: Figure<string>
@@ -625,6 +627,7 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
       phaseSpans.length === 0
         ? unknown('no phase span recorded')
         : known(totals(phaseSpans, (r) => str(r.attributes, A.phaseName) ?? 'unrecorded')),
+    processName: figureOf(own(A.processName), 'no process name recorded'),
     processVersion: figureOf(own(A.processVersion) ?? resourceOf(A.processVersion), 'no process version recorded'),
     flowVersion: figureOf(resourceOf(A.flowVersion), 'no flow version recorded'),
     processDigest: figureOf(resourceOf(A.processDigest), 'no process digest recorded'),

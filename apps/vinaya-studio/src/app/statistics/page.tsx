@@ -1,12 +1,14 @@
-import { Heading, Text } from '@vinaya/ui'
+import { Suspense } from 'react'
+import { LiveStatisticsBoard } from '@/ui/statistics/live-statistics'
 
+/**
+ * Statistics: the eleven answers over the chosen repository's runs, read from its Log by Studio's server. The period
+ * and the process are the board's own filters, kept in the page address with the header's repository.
+ */
 export default function StatisticsPage() {
   return (
-    <section className='flex flex-col gap-2 p-6'>
-      <Heading level={1} size='2xl'>
-        Statistics
-      </Heading>
-      <Text tone='muted'>Statistics is not built yet.</Text>
-    </section>
+    <Suspense>
+      <LiveStatisticsBoard />
+    </Suspense>
   )
 }

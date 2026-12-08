@@ -1,8 +1,11 @@
 import { createStudioHost, createTerminalRoute, LIVE_ROUTE, TERMINAL_ROUTE } from './host.ts'
 import { createLiveSocket, type LiveSocketEndpoint } from './live-socket.ts'
 import { createPictureService, type PictureService } from './picture-service.ts'
-import { type LaunchContext, parseLaunchContext, resolveStudioRepositories } from './repositories.ts'
+import { type LaunchContext, parseLaunchContext, resolveStudioRepositories, statisticsPlaceOf } from './repositories.ts'
 import { isWellFormedSecret } from './session.ts'
+import { createStatisticsRoute } from './statistics/route.ts'
+import { createStatisticsService } from './statistics/service.ts'
+import { STATISTICS_ROUTE } from '@vinaya/statistics'
 
 /**
  * The normal way Studio starts: `entry --dir <next project> [--dev] --context-stdin`, listening on the loopback address
@@ -68,6 +71,15 @@ const host = createStudioHost({
     composition.socket(LIVE_ROUTE, (socket) => live?.handler(socket))
     // One task's terminal lines, paged over HTTP from the same service; never on the WebSocket.
     composition.route(TERMINAL_ROUTE, createTerminalRoute(pictures, composition.repositories))
+    // The Statistics screens' finished pictures, from each repository's runs, read on request and shared.
+    const statistics = createStatisticsService({
+      repositories: composition.repositories,
+      placeOf: (repository) => statisticsPlaceOf(repository),
+      env: process.env,
+      fetch: (input, init) => fetch(input, init),
+      now: composition.clock
+    })
+    composition.route(STATISTICS_ROUTE, createStatisticsRoute(statistics, composition.clock))
     void pictures.start()
   }
 })

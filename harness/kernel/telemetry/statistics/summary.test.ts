@@ -57,6 +57,7 @@ function baseRun(extra: Attrs = {}) {
       {
         [A.runId]: 'run-1',
         [A.workRef]: 'task-9',
+        [A.processName]: 'vinaya',
         [A.processVersion]: 'p-2',
         [A.runSeats]: ['seat-a', 'seat-b'],
         [A.runSeatModels]: ['seat-a=model-x']
@@ -103,6 +104,7 @@ describe('summarizeRun: the run', () => {
     expect(summary?.timeToGreenMs).toEqual({ known: true, value: 250_000 })
     expect(summary?.pauses).toBe(1)
     expect(summary?.waitedMs).toEqual({ known: true, value: 30_000 })
+    expect(summary?.processName).toEqual({ known: true, value: 'vinaya' })
     expect(summary?.processVersion).toEqual({ known: true, value: 'p-2' })
     expect(summary?.flowVersion).toEqual({ known: true, value: 'flow-3' })
     expect(summary?.processDigest).toEqual({ known: true, value: 'sha256:abc' })

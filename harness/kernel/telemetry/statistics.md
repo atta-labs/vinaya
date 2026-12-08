@@ -22,7 +22,7 @@ A run whose records hold no run start, neither the `vinaya.run.started` event no
 | `stopRule` | `vinaya.rule` on the latest `vinaya.run.stop_rule_met` event |
 | `pauses` | distinct `vinaya.pause` spans and `vinaya.pause.started` events |
 | `waitedMs` | the `vinaya.pause` spans' lengths summed; unknown while a started pause has no ended span |
-| `processVersion` | `vinaya.process.version` |
+| `processName`, `processVersion` | `vinaya.process.name`, `vinaya.process.version` |
 | `flowVersion`, `processDigest` | `vinaya.flow.version`, `vinaya.process.digest`, on the resource |
 | `pullRequestNumber` | the digits of `vinaya.change.id` on the latest `vinaya.change.opened` event |
 | `pullRequestState` | `merged` or `closed` from the latest `vinaya.change.merged` or `vinaya.change.closed` event; `open` when only an opened event exists |

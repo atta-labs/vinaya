@@ -1,0 +1,835 @@
+import type {
+  CompletionAnswer,
+  Coverage,
+  RoundCount,
+  Samples,
+  UnknownFigure
+} from '@harness/kernel/telemetry/statistics/answers-recorded.ts'
+import { STATISTICS_QUESTIONS } from '@harness/kernel/telemetry/statistics/questions.ts'
+import type { Figure, RunSummary } from '@harness/kernel/telemetry/statistics/summary.ts'
+import {
+  STATISTICS_PERIOD_SPAN_MS,
+  type StatisticsAnswer,
+  type StatisticsAnswerDetail,
+  type StatisticsAnswerId,
+  type StatisticsBar,
+  type StatisticsCell,
+  type StatisticsCount,
+  type StatisticsFilters,
+  type StatisticsGap,
+  type StatisticsPicture,
+  type StatisticsProcess,
+  type StatisticsRow,
+  type StatisticsRun,
+  type StatisticsTone,
+  type StatisticsUnknown
+} from '@vinaya/statistics'
+
+/**
+ * The one translation from the harness's eleven Statistics answers to the picture the Statistics screens draw. A pure
+ * function of run summaries, the filters and the time of reading: no I/O and no clock. The browser receives only what
+ * this returns; it never counts, rounds or decides what is unknown.
+ */
+
+/** The answers the harness computes, keyed by question id. */
+type Answers = { [K in StatisticsAnswerId]: ReturnType<(typeof STATISTICS_QUESTIONS)[K]['run']> }
+
+/** One bar with the runs it was built from, so an opened answer can list them. */
+type Item = { bar: StatisticsBar; runIds: readonly string[]; cells?: readonly StatisticsCell[] }
+
+/** One answer before it is drawn: its card, the keys an opened answer lists, and the table's labels. */
+type Presented = {
+  answer: StatisticsAnswer
+  items: Item[]
+  summary: string
+  keyLabel: string
+  columns?: StatisticsAnswerDetail['columns']
+  /** The figures this answer could not compute, counted. */
+  unknownCount: number
+}
+
+/** Where the runs a picture read came from: each source named, reached or not. */
+export type StatisticsReadSources = {
+  /** The repository a run was read from, `owner/repo`, by run key; `null` when it has no remote. */
+  readonly repositoryOf: (key: string) => string | null
+  readonly sources: readonly { readonly name: string; readonly reached: boolean; readonly detail: string }[]
+}
+
+// ---------------------------------------------------------------------------
+// Filters
+
+/** The process a run belongs to, from what its run start recorded; `null` when it names none the board knows. */
+export function processOfRun(run: RunSummary): Exclude<StatisticsProcess, 'all'> | null {
+  // A summary stored before the process name was summarized has no such figure: a Vinaya run then shows by its version.
+  const name = (run as Partial<RunSummary>).processName
+  if (name?.known) {
+    if (name.value === 'vinaya' || name.value === 'vinaya-strict') return 'vinaya-strict'
+    if (name.value === 'superpowers') return 'superpowers'
+    if (name.value === 'gsd') return 'gsd'
+    return null
+  }
+  return run.processVersion.known ? 'vinaya-strict' : null
+}
+
+/** The runs `filters` keeps: started inside the period, and of the chosen process. */
+export function filterRuns(summaries: readonly RunSummary[], filters: StatisticsFilters, nowMs: number): RunSummary[] {
+  const span = STATISTICS_PERIOD_SPAN_MS[filters.period]
+  return summaries.filter((run) => {
+    if (span !== null) {
+      if (!run.startedAt.known) return false
+      const started = Date.parse(run.startedAt.value)
+      if (!Number.isFinite(started) || started < nowMs - span) return false
+    }
+    return filters.process === 'all' || processOfRun(run) === filters.process
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Words
+
+const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`
+
+/** A duration in words: `41s`, `16m 20s`, `2h 05m`. */
+export function durationWords(ms: number): string {
+  const seconds = Math.round(ms / 1000)
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes}m ${String(seconds % 60).padStart(2, '0')}s`
+  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m`
+}
+
+/** A token count in words: `940`, `12K`, `1.9M`. */
+export function tokenWords(tokens: number): string {
+  if (tokens < 1000) return String(Math.round(tokens))
+  if (tokens < 1_000_000) return `${Math.round(tokens / 1000)}K`
+  return `${(tokens / 1_000_000).toFixed(tokens < 10_000_000 ? 1 : 0)}M`
+}
+
+/** The middle value; for an even count, the lower of the two middle values, so it is always a recorded figure. */
+export function median(values: readonly number[]): number | null {
+  if (values.length === 0) return null
+  const sorted = [...values].sort((a, b) => a - b)
+  return sorted[Math.floor((sorted.length - 1) / 2)] as number
+}
+
+const percent = (part: number, whole: number): string => `${Math.round((part / whole) * 100)}%`
+const share = (part: number, whole: number): number => (whole > 0 ? Math.min(1, Math.max(0, part / whole)) : 0)
+
+function bar(label: string, value: string, fraction: number, tone: StatisticsTone = 'primary'): StatisticsBar {
+  return { label, value, share: fraction, tone, state: 'known' }
+}
+
+/**
+ * The unknowns a card lists: one per distinct reason, its figure named without a run id, at most `limit`. The full
+ * count still reaches the strip.
+ */
+function unknownsOf(unknowns: readonly UnknownFigure[], limit = 2): StatisticsUnknown[] {
+  const byReason = new Map<string, { what: string; count: number }>()
+  for (const u of unknowns) {
+    const what =
+      u.figure
+        .replace(/, run .+$/, '')
+        .replace(/^run [^.]+\.?/, '')
+        .replace(/^round \d+\.?/, 'round ')
+        .replace(/^unit .+ seat ([^.]+)\./, '$1 ')
+        .replace(/^[^.]+\.(?=[a-zA-Z]+$)/, '')
+        .trim() || 'model'
+    const found = byReason.get(u.reason)
+    if (found) found.count += 1
+    else byReason.set(u.reason, { what, count: 1 })
+  }
+  return [...byReason.entries()]
+    .sort((a, b) => b[1].count - a[1].count)
+    .slice(0, limit)
+    .map(([why, { what, count }]) => ({
+      what: count > 1 ? `${humanFigure(what)} · ${count} runs` : humanFigure(what),
+      why
+    }))
+}
+
+/** A harness figure name in words: `roundsToGreen` reads `rounds to green`. */
+function humanFigure(name: string): string {
+  return name
+    .replace(/Ms$/, '')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .replace(/^./, (c) => c.toUpperCase())
+}
+
+function coverageWords(coverage: Coverage, tail: string): string {
+  return `${plural(coverage.runsUsed, 'run')}${tail ? ` · ${tail}` : ''}`
+}
+
+function roundsOf(rounds: readonly RoundCount[]): number[] {
+  return rounds.flatMap((r) => Array.from({ length: r.runs }, () => r.round))
+}
+
+function roundsWords(rounds: number | null): string {
+  return rounds === null ? 'rounds unknown' : plural(rounds, 'round')
+}
+
+function samplesOf(samples: Samples): number[] {
+  return samples.values.known ? [...samples.values.value] : []
+}
+
+/** Green in round 1, round 2, and round 3 or later. */
+function roundCells(rounds: readonly RoundCount[]): [number, number, number] {
+  const cells: [number, number, number] = [0, 0, 0]
+  for (const r of rounds) {
+    const index = r.round <= 1 ? 0 : r.round === 2 ? 1 : 2
+    cells[index] += r.runs
+  }
+  return cells
+}
+
+function text(value: string, tone: StatisticsTone = 'foreground'): StatisticsCell {
+  return { kind: 'text', text: value, tone }
+}
+
+function card(
+  id: StatisticsAnswerId,
+  figure: string | null,
+  figureLabel: string,
+  items: readonly Item[],
+  unknowns: StatisticsUnknown[],
+  coverage: string,
+  figureTone: StatisticsTone = figure === null ? 'muted' : 'foreground'
+): StatisticsAnswer {
+  const question = STATISTICS_QUESTIONS[id]
+  return {
+    id,
+    number: id === 'confidence' ? 'Q11' : `Q${question.number}`,
+    question: question.title,
+    figure,
+    figureLabel,
+    figureTone,
+    bars: items.slice(0, 5).map((i) => i.bar),
+    unknowns,
+    note: null,
+    coverage
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The eleven answers
+
+function q1(a: CompletionAnswer, used: readonly RunSummary[]): Presented {
+  const green = used.filter((r) => r.stopRule.known && r.stopRule.value === 'approved').length
+  const items = [...a.models]
+    .sort((x, y) => y.started.count - x.started.count || (x.model < y.model ? -1 : 1))
+    .map((m): Item => {
+      const escalated = m.escalated.count
+      const time = median(samplesOf(m.timeToGreenMs))
+      return {
+        bar: bar(
+          m.model,
+          `${m.green.count} of ${m.started.count} green${escalated > 0 ? ` · ${escalated} escalated` : ''}`,
+          share(m.green.count, m.started.count),
+          escalated > 0 ? 'warning' : 'success'
+        ),
+        runIds: m.started.runIds,
+        cells: [
+          text(String(m.started.count)),
+          text(String(m.green.count), 'success'),
+          text(String(m.paused.count), 'muted'),
+          text(String(escalated), escalated > 0 ? 'warning' : 'muted'),
+          { kind: 'rounds', counts: roundCells(m.roundsToGreen) },
+          text(time === null ? 'unknown' : `${durationWords(time)} median`, 'muted')
+        ]
+      }
+    })
+  return {
+    answer: card(
+      'q1',
+      `${green}/${a.coverage.runsUsed}`,
+      'runs went green',
+      items,
+      unknownsOf(a.coverage.unknowns),
+      coverageWords(a.coverage, 'per model used')
+    ),
+    items,
+    summary:
+      'Runs started and finished per model, as each seat recorded it. A run counts under every model one of its seats used, so the rows add up to more than the runs read.',
+    keyLabel: 'MODEL',
+    columns: [
+      { label: 'STARTED', kind: 'value' },
+      { label: 'GREEN', kind: 'value' },
+      { label: 'PAUSED', kind: 'value' },
+      { label: 'ESCALATED', kind: 'value' },
+      { label: 'GREEN IN ROUND 1 · 2 · 3+', kind: 'wide' },
+      { label: 'TIME TO GREEN', kind: 'end' }
+    ],
+    unknownCount: a.coverage.unknowns.length
+  }
+}
+
+function q2(a: Answers['q2']): Presented {
+  const verdicts = a.seats.reduce((s, seat) => s + seat.verdictsRead, 0)
+  const sentBack = a.seats.reduce((s, seat) => s + seat.changesRequested, 0)
+  const items = a.seats.map(
+    (seat): Item => ({
+      bar: bar(
+        seat.seat,
+        `${seat.changesRequested} of ${seat.verdictsRead} sent back`,
+        share(seat.changesRequested, seat.verdictsRead),
+        'destructive'
+      ),
+      runIds: seat.runIds
+    })
+  )
+  const perSeat = a.seats.find((s) => !s.findingsBySeverity.known)?.findingsBySeverity
+  const unknowns = [
+    ...(perSeat && !perSeat.known ? [{ what: 'Findings by severity, per seat', why: perSeat.reason }] : []),
+    ...unknownsOf(a.coverage.unknowns, 1)
+  ]
+  return {
+    answer: card(
+      'q2',
+      verdicts > 0 ? percent(sentBack, verdicts) : null,
+      verdicts > 0 ? `of ${plural(verdicts, 'verdict')} asked for changes` : 'no verdict recorded',
+      items,
+      unknowns,
+      coverageWords(a.coverage, plural(verdicts, 'verdict'))
+    ),
+    items,
+    summary:
+      'Each review seat’s verdicts, and how many asked for changes. A seat is named as the run recorded it; findings that name no seat are counted apart.',
+    keyLabel: 'SEAT',
+    unknownCount: a.coverage.unknowns.length + (perSeat && !perSeat.known ? 1 : 0)
+  }
+}
+
+const knownValue = (f: Figure<number>): number | null => (f.known ? f.value : null)
+
+function q3(a: Answers['q3']): Presented {
+  const perUnit: number[] = []
+  const perSeat = new Map<string, { tokens: number; runIds: Set<string> }>()
+  let costUnknown = 0
+  for (const unit of a.units) {
+    let unitTotal = 0
+    let complete = true
+    for (const seat of unit.seats) {
+      const tokens = [knownValue(seat.inputTokens), knownValue(seat.outputTokens), knownValue(seat.cacheReadTokens)]
+      if (tokens.some((t) => t === null)) complete = false
+      const sum = tokens.reduce<number>((s, t) => s + (t ?? 0), 0)
+      unitTotal += sum
+      const acc = perSeat.get(seat.seat) ?? { tokens: 0, runIds: new Set() }
+      acc.tokens += sum
+      for (const id of seat.runIds) acc.runIds.add(id)
+      perSeat.set(seat.seat, acc)
+      if (!seat.cost.known) costUnknown += 1
+    }
+    if (complete && unit.seats.length > 0) perUnit.push(unitTotal)
+  }
+  const all = [...perSeat.values()].reduce((s, v) => s + v.tokens, 0)
+  const items = [...perSeat.entries()]
+    .sort((x, y) => y[1].tokens - x[1].tokens)
+    .map(
+      ([seat, v]): Item => ({
+        bar: bar(seat, tokenWords(v.tokens), share(v.tokens, all)),
+        runIds: [...v.runIds].sort()
+      })
+    )
+  const mid = median(perUnit)
+  const unknowns: StatisticsUnknown[] = [
+    ...(costUnknown > 0
+      ? [{ what: `Cost in money for ${plural(costUnknown, 'seat')}`, why: 'their agents report tokens, not price' }]
+      : []),
+    ...unknownsOf(
+      a.coverage.unknowns.filter((u) => !u.figure.endsWith('.cost')),
+      1
+    )
+  ]
+  return {
+    answer: card(
+      'q3',
+      mid === null ? null : tokenWords(mid),
+      'tokens for the median task, all seats',
+      items,
+      unknowns,
+      coverageWords(a.coverage, `${perUnit.length} of ${plural(a.units.length, 'task')} recorded every seat`)
+    ),
+    items,
+    summary:
+      'Tokens per task and seat (input, output and cache reads), added over the task’s runs. A task’s total counts only when every seat recorded its usage.',
+    keyLabel: 'SEAT',
+    unknownCount: a.coverage.unknowns.length
+  }
+}
+
+function q4(a: Answers['q4']): Presented {
+  const totals = a.runs.flatMap((r) => (r.totalMs.known ? [r.totalMs.value] : []))
+  const parts = [
+    { label: 'agents working', values: a.runs.flatMap((r) => (r.agentClockMs.known ? [r.agentClockMs.value] : [])) },
+    { label: 'checks', values: a.runs.flatMap((r) => (r.checkTime.known ? [r.checkTime.value.summedMs] : [])) },
+    { label: 'waiting', values: a.runs.flatMap((r) => (r.waitedMs.known ? [r.waitedMs.value] : [])) }
+  ].map((p) => ({ ...p, mid: median(p.values) }))
+  const whole = parts.reduce((s, p) => s + (p.mid ?? 0), 0)
+  const runIds = a.runs.map((r) => r.runId)
+  const items = parts.map(
+    (p): Item => ({
+      bar:
+        p.mid === null
+          ? { label: p.label, value: 'unknown', share: null, tone: 'muted', state: 'unknown' }
+          : bar(p.label, durationWords(p.mid), share(p.mid, whole), p.label === 'waiting' ? 'muted' : 'primary'),
+      runIds
+    })
+  )
+  const mid = median(totals)
+  return {
+    answer: card(
+      'q4',
+      mid === null ? null : durationWords(mid),
+      'median task, start to ready',
+      items,
+      unknownsOf(a.coverage.unknowns),
+      coverageWords(a.coverage, 'overlapping agents counted once')
+    ),
+    items,
+    summary:
+      'The median run’s time: agents working (overlapping seats counted once), checks running, and waiting on a person.',
+    keyLabel: 'PART',
+    unknownCount: a.coverage.unknowns.length
+  }
+}
+
+function q5(a: Answers['q5']): Presented {
+  const failures = a.checkFailures.known ? a.checkFailures.value.total : null
+  const resolved = a.findingsResolved.known ? a.findingsResolved.value.count : null
+  const reverts = a.escapes.known ? a.escapes.value.reverts : null
+  const whole = (failures ?? 0) + (resolved ?? 0) + (reverts ?? 0)
+  const entry = (label: string, value: number | null, tone: StatisticsTone, runIds: readonly string[]): Item => ({
+    bar:
+      value === null
+        ? { label, value: 'unknown', share: null, tone: 'muted', state: 'unknown' }
+        : bar(label, String(value), share(value, whole), tone),
+    runIds
+  })
+  const items = [
+    entry('check failures', failures, 'destructive', a.checkFailures.known ? a.checkFailures.value.runIds : []),
+    entry('findings resolved', resolved, 'success', a.findingsResolved.known ? a.findingsResolved.value.runIds : []),
+    entry('escapes: reverts', reverts, 'warning', a.escapes.known ? a.escapes.value.runIds : [])
+  ]
+  const unknowns: StatisticsUnknown[] = []
+  if (!a.findingsResolved.known) unknowns.push({ what: 'Findings resolved', why: a.findingsResolved.reason })
+  if (!a.escapes.known) unknowns.push({ what: 'Escapes', why: a.escapes.reason })
+  if (!a.checkFailures.known) unknowns.push({ what: 'Check failures', why: a.checkFailures.reason })
+  const figure = failures === null && resolved === null ? null : String((failures ?? 0) + (resolved ?? 0))
+  return {
+    answer: card('q5', figure, 'check failures and findings fixed', items, unknowns, coverageWords(a.coverage, '')),
+    items,
+    summary: 'What the runs caught before merge (check failures, findings resolved) and what escaped after it.',
+    keyLabel: 'CATCH',
+    unknownCount: unknowns.length
+  }
+}
+
+function checkItems(checks: Answers['q6']['checks'], tone: StatisticsTone, withVersion: boolean): Item[] {
+  const total = checks.reduce((s, c) => s + (c.failures.known ? c.failures.value : 0), 0)
+  return [...checks]
+    .sort((x, y) => (y.failures.known ? y.failures.value : 0) - (x.failures.known ? x.failures.value : 0))
+    .map((c): Item => {
+      const n = c.failures.known ? c.failures.value : null
+      const version =
+        withVersion && c.versions.length > 0
+          ? ` · ${c.versions.map((v) => (/^\d/.test(v) ? `v${v}` : v)).join(', ')}`
+          : ''
+      return {
+        bar:
+          n === null
+            ? { label: c.check, value: 'unknown', share: null, tone: 'muted', state: 'unknown' }
+            : bar(c.check, `${plural(n, 'failure')}${version}`, share(n, total), tone),
+        runIds: c.runIds
+      }
+    })
+}
+
+function q6(a: Answers['q6']): Presented {
+  const items = checkItems(a.checks, 'destructive', false)
+  const total = a.checks.reduce((s, c) => s + (c.failures.known ? c.failures.value : 0), 0)
+  const top = a.checks.length > 0 ? items[0] : undefined
+  const topCount = top ? Number.parseInt(top.bar.value, 10) : 0
+  const unknowns: StatisticsUnknown[] = []
+  if (!a.correctionTimeMs.known) unknowns.push({ what: 'Time to fix a failure', why: a.correctionTimeMs.reason })
+  if (!a.falseRejections.known) unknowns.push({ what: 'False rejections', why: a.falseRejections.reason })
+  const ran = a.ran.value.known ? a.ran.value.value : null
+  const passed = a.passed.value.known ? a.passed.value.value : null
+  return {
+    answer: card(
+      'q6',
+      top && total > 0 ? top.bar.label : null,
+      top && total > 0 ? `${topCount} of ${plural(total, 'check failure')}` : 'no check failure recorded',
+      items,
+      unknowns,
+      ran === null
+        ? coverageWords(a.coverage, '')
+        : `${plural(a.ran.runIds.length, 'run')} ran checks · ${ran} ran${passed === null ? '' : `, ${passed} passed`}`
+    ),
+    items,
+    summary: 'Check failures by check, as each run’s checks recorded them, and how many checks ran and passed.',
+    keyLabel: 'CHECK',
+    unknownCount: unknowns.length + a.coverage.unknowns.length
+  }
+}
+
+function q7(a: Answers['q7']): Presented {
+  const items = checkItems(a.failures, 'muted', true)
+  const unknowns: StatisticsUnknown[] = a.determinism.known ? [] : [{ what: 'Determinism', why: a.determinism.reason }]
+  return {
+    answer: card(
+      'q7',
+      null,
+      'whether a check answers the same twice',
+      items,
+      unknowns,
+      coverageWords(a.coverage, 'failures by check version')
+    ),
+    items,
+    summary:
+      'Whether a check gives the same answer on the same input. The Log lists each check’s failures by version; it records no input fingerprint, so the answer itself stays unknown.',
+    keyLabel: 'CHECK',
+    unknownCount: unknowns.length
+  }
+}
+
+function q8(a: Answers['q8'], usedCount: number): Presented {
+  const findings = a.findings.known ? a.findings.value : null
+  const byFinding = new Map<string, Set<string>>()
+  for (const f of findings ?? []) {
+    const runs = byFinding.get(f.id) ?? new Set()
+    runs.add(f.runId)
+    byFinding.set(f.id, runs)
+  }
+  const stops = a.sameFindingStops.count
+  const items: Item[] = [
+    {
+      bar: bar('same finding stop', `${plural(stops, 'run')} stopped on it`, share(stops, usedCount), 'destructive'),
+      runIds: a.sameFindingStops.runIds
+    },
+    findings === null
+      ? {
+          bar: { label: 'recurring findings', value: 'unknown', share: null, tone: 'muted', state: 'unknown' },
+          runIds: []
+        }
+      : {
+          bar: bar(
+            'recurring findings',
+            plural(byFinding.size, 'finding'),
+            share(byFinding.size, Math.max(1, byFinding.size)),
+            'warning'
+          ),
+          runIds: [...new Set(findings.map((f) => f.runId))].sort()
+        }
+  ]
+  const unknowns: StatisticsUnknown[] = a.findings.known ? [] : [{ what: 'Recurring findings', why: a.findings.reason }]
+  return {
+    answer: card(
+      'q8',
+      findings === null ? null : String(byFinding.size),
+      'findings came back in a later round',
+      items,
+      unknowns,
+      coverageWords(a.coverage, '')
+    ),
+    items,
+    summary: 'Findings a later round raised again, and the runs that stopped because the same finding came back.',
+    keyLabel: 'KEY',
+    unknownCount: unknowns.length + a.coverage.unknowns.length
+  }
+}
+
+function q9(a: Answers['q9']): Presented {
+  const most = a.versions.reduce((m, v) => Math.max(m, v.runs.count), 0)
+  const items = a.versions.map((v): Item => {
+    const rounds = median(roundsOf(v.roundsToGreen))
+    return {
+      bar: bar(v.version, `${plural(v.runs.count, 'run')} · ${roundsWords(rounds)}`, share(v.runs.count, most)),
+      runIds: v.runs.runIds
+    }
+  })
+  const unmet = a.versions.find((v) => !v.unmetObjectives.known)?.unmetObjectives
+  const unknowns: StatisticsUnknown[] = unmet && !unmet.known ? [{ what: 'Unmet objectives', why: unmet.reason }] : []
+  return {
+    answer: card(
+      'q9',
+      a.versions.length > 0 ? String(a.versions.length) : null,
+      a.versions.length === 1 ? 'process version seen' : 'process versions seen',
+      items,
+      unknowns,
+      coverageWords(a.coverage, 'median rounds to green')
+    ),
+    items,
+    summary: 'Runs by the process version they ran, with the median round each went green in.',
+    keyLabel: 'VERSION',
+    unknownCount: unknowns.length + a.coverage.unknowns.length
+  }
+}
+
+const BAND_LABEL: Record<string, string> = {
+  'at most 3': '3 files or fewer',
+  '4 to 10': '4 to 10 files',
+  '11 or more': '11 files or more'
+}
+
+function q10(a: Answers['q10']): Presented {
+  const greens = a.bands.reduce((s, b) => s + b.runs.count, 0)
+  let figure: string | null = null
+  let figureLabel = 'no band has enough runs yet'
+  const items = a.bands.map((b): Item => {
+    const label = BAND_LABEL[b.band] ?? b.band
+    if (b.sample === 'insufficient') {
+      return {
+        bar: { label, value: `${plural(b.runs.count, 'run')} · too few`, share: null, tone: 'muted', state: 'too-few' },
+        runIds: b.runs.runIds
+      }
+    }
+    const rounds = median(roundsOf(b.roundsToGreen))
+    if (figure === null && rounds !== null) {
+      figure = plural(rounds, 'round')
+      figureLabel = `median, at ${label}`
+    }
+    return {
+      bar: bar(
+        label,
+        `${plural(b.runs.count, 'run')} · ${roundsWords(rounds)}`,
+        share(b.runs.count, greens),
+        rounds !== null && rounds <= 1 ? 'success' : 'warning'
+      ),
+      runIds: b.runs.runIds
+    }
+  })
+  const thin = a.bands.some((b) => b.sample === 'insufficient')
+  const presented = card('q10', figure, figureLabel, items, [], `${plural(greens, 'green run')} · a band needs 5 runs`)
+  return {
+    answer: thin
+      ? { ...presented, note: { lead: 'Too few runs', text: 'a band needs 5 runs before it gets a figure' } }
+      : presented,
+    items,
+    summary:
+      'Green runs banded by how many files the green round changed, with the median round each band went green in. A band of fewer than 5 runs shows its count and no figure.',
+    keyLabel: 'BAND',
+    unknownCount: a.coverage.unknowns.length
+  }
+}
+
+const CONFIDENT = 80
+
+function q11(a: Answers['confidence']): Presented {
+  const read = a.rounds.filter((r) => r.confidence.known && r.allApproved.known)
+  const groups = [
+    {
+      label: `${CONFIDENT} or more`,
+      rounds: read.filter((r) => (r.confidence as { value: number }).value >= CONFIDENT)
+    },
+    { label: `under ${CONFIDENT}`, rounds: read.filter((r) => (r.confidence as { value: number }).value < CONFIDENT) }
+  ]
+  const items = groups.map((g): Item => {
+    const approved = g.rounds.filter((r) => (r.allApproved as { value: boolean }).value).length
+    return {
+      bar: bar(
+        g.label,
+        `${approved} of ${g.rounds.length} approved`,
+        share(approved, g.rounds.length),
+        g.label.startsWith('under') ? 'destructive' : 'success'
+      ),
+      runIds: [...new Set(g.rounds.map((r) => r.runId))].sort()
+    }
+  })
+  const confident = groups[0]?.rounds ?? []
+  const approved = confident.filter((r) => (r.allApproved as { value: boolean }).value).length
+  const missing = a.rounds.length - read.length
+  const unknowns: StatisticsUnknown[] =
+    missing > 0
+      ? [{ what: 'Rounds without a figure', why: `${plural(missing, 'round')} stated no confidence or verdict` }]
+      : []
+  return {
+    answer: card(
+      'confidence',
+      confident.length > 0 ? percent(approved, confident.length) : null,
+      confident.length > 0 ? 'of confident rounds were approved' : 'no confident round recorded',
+      items,
+      unknowns,
+      `${plural(a.rounds.length, 'round')} from round 2 on`
+    ),
+    items,
+    summary: `The confidence a developer stated in each round from round 2 on, beside whether every reviewer approved that round. ${CONFIDENT} or more counts as confident.`,
+    keyLabel: 'CONFIDENCE',
+    unknownCount: a.coverage.unknowns.length
+  }
+}
+
+/** Every answer, presented, in screen order. */
+function presentAll(summaries: readonly RunSummary[]): { answers: Answers; presented: Presented[] } {
+  const answers = Object.fromEntries(
+    Object.entries(STATISTICS_QUESTIONS).map(([id, q]) => [id, q.run(summaries)])
+  ) as Answers
+  const used = summaries.filter((r) => r.finished && r.workRef.known)
+  return {
+    answers,
+    presented: [
+      q1(answers.q1, used),
+      q2(answers.q2),
+      q3(answers.q3),
+      q4(answers.q4),
+      q5(answers.q5),
+      q6(answers.q6),
+      q7(answers.q7),
+      q8(answers.q8, used.length),
+      q9(answers.q9),
+      q10(answers.q10),
+      q11(answers.confidence)
+    ]
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The picture
+
+function gapOf(read: StatisticsReadSources): StatisticsGap | null {
+  const missed = read.sources.filter((s) => !s.reached)
+  if (missed.length === 0) return null
+  return {
+    title: missed.length === 1 ? `${missed[0]?.name} not reached.` : 'Some sources not reached.',
+    text: 'Answers use the sources that were read. Runs only the missing source holds are not counted.',
+    sources: read.sources
+  }
+}
+
+/** The board's picture of `summaries` under `filters`, read at `nowMs` from `read`'s sources. */
+export function presentStatisticsPicture(
+  summaries: readonly RunSummary[],
+  filters: StatisticsFilters,
+  nowMs: number,
+  read: StatisticsReadSources
+): StatisticsPicture {
+  const kept = filterRuns(summaries, filters, nowMs)
+  const gap = gapOf(read)
+  const { answers, presented } = presentAll(kept)
+  const coverage = answers.q1.coverage
+  if (coverage.runsUsed === 0) return { kind: 'empty', filters, gap }
+  const processes = new Set(kept.map((r) => processOfRun(r) ?? 'unnamed')).size
+  const unknownFigures = presented.reduce((s, p) => s + p.unknownCount, 0)
+  const escapes = answers.q5.escapes.known
+    ? answers.q5.escapes.value.reverts + answers.q5.escapes.value.incidents
+    : null
+  const counts: StatisticsCount[] = [
+    { value: '11', label: 'ANSWERS', tone: 'foreground' },
+    { value: String(coverage.runsUsed), label: 'RUNS USED', tone: 'foreground' },
+    { value: String(processes), label: processes === 1 ? 'PROCESS' : 'PROCESSES', tone: 'foreground' },
+    { value: String(unknownFigures), label: 'FIGURES UNKNOWN', tone: 'muted' },
+    escapes === null
+      ? { value: '?', label: 'ESCAPES', tone: 'muted', hint: 'No revert or incident is recorded yet' }
+      : { value: String(escapes), label: escapes === 1 ? 'ESCAPE' : 'ESCAPES', tone: escapes > 0 ? 'warning' : 'muted' }
+  ]
+  return {
+    kind: 'answers',
+    filters,
+    coverage: {
+      read: coverage.runsRead,
+      used: coverage.runsUsed,
+      unfinished: coverage.unfinishedLeftOut,
+      noWorkReference: coverage.noWorkRefLeftOut
+    },
+    counts,
+    answers: presented.map((p) => p.answer),
+    gap
+  }
+}
+
+// ---------------------------------------------------------------------------
+// One answer opened
+
+const MAX_RUNS_LISTED = 20
+
+function runStateOf(run: RunSummary): StatisticsRun['state'] {
+  if (run.stopRule.known && run.stopRule.value === 'approved') return 'green'
+  if (run.stopRule.known && run.stopRule.value === 'escalated') return 'escalated'
+  if (run.pauses > 0) return 'paused'
+  return 'stopped'
+}
+
+function processWords(run: RunSummary): string {
+  const name = processOfRun(run)
+  const label = name === 'vinaya-strict' ? 'vinaya strict' : (name ?? 'unnamed process')
+  return run.processVersion.known ? `${label} ${run.processVersion.value}` : label
+}
+
+/** One run behind a figure, as the run list shows it. */
+export function presentRun(run: RunSummary, key: string, repository: string | null): StatisticsRun {
+  const work = run.workRef.known ? run.workRef.value : 'no work reference'
+  const taskNumber = /^\d+$/.test(work) ? Number(work) : null
+  const state = runStateOf(run)
+  return {
+    id: key,
+    state,
+    title: taskNumber !== null ? `Task #${taskNumber}` : work,
+    repository: repository ?? 'this repository',
+    reference: taskNumber !== null ? `#${taskNumber}` : `run ${key.slice(0, 8)}`,
+    taskNumber,
+    process: processWords(run),
+    rounds: run.rounds.known ? plural(run.rounds.value, 'round') : 'rounds unknown',
+    time:
+      state === 'green' && run.timeToGreenMs.known
+        ? durationWords(run.timeToGreenMs.value)
+        : run.totalMs.known
+          ? durationWords(run.totalMs.value)
+          : state
+  }
+}
+
+/** The open answer `id` over `summaries` under `filters`; `null` when no run is used. */
+export function presentStatisticsDetail(
+  id: StatisticsAnswerId,
+  summaries: readonly RunSummary[],
+  filters: StatisticsFilters,
+  nowMs: number,
+  read: StatisticsReadSources
+): StatisticsAnswerDetail | null {
+  const kept = filterRuns(summaries, filters, nowMs)
+  const { answers, presented } = presentAll(kept)
+  const coverage = answers.q1.coverage
+  if (coverage.runsUsed === 0) return null
+  const found = presented.find((p) => p.answer.id === id)
+  if (!found) return null
+  const byKey = new Map(kept.map((r) => [r.runId.known ? r.runId.value : r.traceId, r]))
+  const rows = found.items.map((item): StatisticsRow => {
+    const runs = item.runIds.flatMap((key) => {
+      const run = byKey.get(key)
+      return run ? [presentRun(run, key, read.repositoryOf(key))] : []
+    })
+    return {
+      key: item.bar.label,
+      cells: item.cells ?? [text(item.bar.value, item.bar.state === 'known' ? 'foreground' : 'muted')],
+      runCount: item.runIds.length,
+      runs: runs.slice(0, MAX_RUNS_LISTED)
+    }
+  })
+  const strip: StatisticsCount[] = [
+    { value: String(coverage.runsRead), label: 'RUNS READ', tone: 'foreground' },
+    { value: String(coverage.runsUsed), label: 'USED', tone: 'foreground' },
+    {
+      value: String(coverage.unfinishedLeftOut),
+      label: 'UNFINISHED · LEFT OUT',
+      tone: 'muted',
+      hint: 'Their run has not ended yet'
+    },
+    {
+      value: String(coverage.noWorkRefLeftOut),
+      label: 'NO WORK REFERENCE · LEFT OUT',
+      tone: 'muted',
+      hint: 'Finished, but named no task, plan task or phase'
+    },
+    { value: String(found.unknownCount), label: 'FIGURES UNKNOWN', tone: 'muted' }
+  ]
+  return {
+    answer: found.answer,
+    summary: found.summary,
+    coverage: strip,
+    tableLabel: found.answer.question,
+    keyLabel: found.keyLabel,
+    columns: found.columns ?? [{ label: 'VALUE', kind: 'end' }],
+    rows,
+    footnote:
+      'Each figure keeps the runs it was built from. Answers describe what the Log recorded; they never say one choice caused another.'
+  }
+}

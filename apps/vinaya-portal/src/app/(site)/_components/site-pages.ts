@@ -474,7 +474,7 @@ export const BRAIN_PARTS = [
     verb: 'Measure',
     name: 'Statistics',
     id: 'statistics',
-    built: false,
+    built: true,
     docs: '/docs/features/studio/dashboard-and-statistics'
   },
   { verb: 'Learn', name: 'Findings', id: 'findings', built: false, docs: '/docs/features/studio/findings' },

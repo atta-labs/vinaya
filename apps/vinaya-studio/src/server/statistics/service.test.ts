@@ -1,0 +1,196 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { CollectOptions, CollectReport } from '@harness/kernel/telemetry/statistics/collect.ts'
+import { createStatisticsStore } from '@harness/kernel/telemetry/statistics/store.ts'
+import { known, type RunSummary, unknown } from '@harness/kernel/telemetry/statistics/summary.ts'
+import type { StatisticsReply } from '@vinaya/statistics'
+import type { StudioRepository } from '../repositories.ts'
+import { createStatisticsRoute } from './route.ts'
+import { createStatisticsService, STATISTICS_FRESH_MS } from './service.ts'
+
+const U = (reason = 'not recorded') => unknown(reason)
+const NOW = Date.parse('2026-12-07T00:00:00.000Z')
+
+function summary(id: string, traceHex: string): RunSummary {
+  return {
+    runId: known(id),
+    traceId: traceHex.padEnd(32, '0'),
+    workRef: known('7'),
+    startedAt: known('2026-12-06T00:00:00.000Z'),
+    endedAt: known('2026-12-06T00:10:00.000Z'),
+    finished: true,
+    outcome: known('ok'),
+    stopRule: known('approved'),
+    rounds: known(1),
+    totalMs: known(600_000),
+    timeToGreenMs: known(500_000),
+    pauses: 0,
+    waitedMs: known(0),
+    seats: [],
+    agentClockMs: known(1),
+    roundSummaries: [],
+    checks: U(),
+    failedNames: U(),
+    notPassed: [],
+    checkTimeMs: U(),
+    phaseTimeMs: U(),
+    processName: known('vinaya'),
+    processVersion: known('1.0.0'),
+    flowVersion: U(),
+    processDigest: U(),
+    pullRequestNumber: U(),
+    pullRequestState: U(),
+    reverts: 0,
+    incidents: 0
+  }
+}
+
+const dirs: string[] = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+function repository(name: string, source: StudioRepository['source']): StudioRepository {
+  return { root: `/work/${name}`, remote: { owner: 'acme', repo: name }, source }
+}
+
+const REPORT: CollectReport = {
+  runsRead: 1,
+  summariesAdded: 1,
+  unfinished: 0,
+  noRunStart: 0,
+  server: { state: 'not-asked' }
+}
+
+/** A collector that stores the given summaries, as the harness's would from the folder. */
+function fakeCollect(byStore: Map<string, RunSummary[]>, calls: CollectOptions[], report = REPORT) {
+  return async (options: CollectOptions): Promise<CollectReport> => {
+    calls.push(options)
+    const store = createStatisticsStore(options.storeDir)
+    for (const s of byStore.get(options.storeDir) ?? []) await store.put(s)
+    return report
+  }
+}
+
+function setup(report = REPORT) {
+  const root = mkdtempSync(join(tmpdir(), 'studio-stats-'))
+  dirs.push(root)
+  const repos = [
+    repository('one', { ok: true, spec: { kind: 'folder', folderRoot: root, repoDir: join(root, 'one') } }),
+    repository('two', {
+      ok: true,
+      spec: { kind: 'server', url: 'https://log.example/acme', readHeaders: { authorization: 'Bearer ${READ_TOKEN}' } }
+    })
+  ]
+  const stores = new Map([
+    [join(root, 'one-store'), [summary('r1', 'a1')]],
+    [join(root, 'two-store'), [summary('r2', 'b2')]]
+  ])
+  const calls: CollectOptions[] = []
+  let now = NOW
+  const service = createStatisticsService({
+    repositories: repos,
+    placeOf: (r) => ({ folder: join(root, r.remote?.repo ?? ''), storeDir: join(root, `${r.remote?.repo}-store`) }),
+    env: {},
+    fetch: async () => new Response(''),
+    now: () => now,
+    collect: fakeCollect(stores, calls, report)
+  })
+  return { service, calls, tick: (ms: number) => (now += ms) }
+}
+
+describe('the statistics service', () => {
+  test('reads one repository by owner/repo, or every repository, naming each run’s repository', async () => {
+    const { service } = setup()
+    const one = await service.read('acme/one')
+    expect(one?.summaries.map((s) => s.traceId.slice(0, 2))).toEqual(['a1'])
+    expect(one?.repositoryOf('r1')).toBe('acme/one')
+    const all = await service.read(null)
+    expect(all?.summaries).toHaveLength(2)
+    expect(all?.repositoryOf('r2')).toBe('acme/two')
+    expect(await service.read('acme/none')).toBeNull()
+  })
+
+  test('a missing read credential names the variable, never a value, and the local copy is still read', async () => {
+    const { service, calls } = setup()
+    const two = await service.read('acme/two')
+    expect(calls.find((c) => c.storeDir.endsWith('two-store'))?.server).toBeUndefined()
+    const missed = two?.sources.find((s) => !s.reached)
+    expect(missed?.detail).toContain('READ_TOKEN')
+    expect(two?.summaries).toHaveLength(1)
+  })
+
+  test('a read is shared while fresh, and the Log is read again after', async () => {
+    const { service, calls, tick } = setup()
+    await Promise.all([service.read('acme/one'), service.read('acme/one')])
+    expect(calls).toHaveLength(1)
+    tick(STATISTICS_FRESH_MS + 1)
+    await service.read('acme/one')
+    expect(calls).toHaveLength(2)
+  })
+
+  test('a server that failed is named as not reached', async () => {
+    const { service } = setup({
+      ...REPORT,
+      server: { state: 'failed', kind: 'unreachable', message: 'the log server could not be reached.' }
+    })
+    const one = await service.read('acme/one')
+    expect(one?.sources.map((s) => s.reached)).toEqual([true, false])
+  })
+})
+
+/** Calls a route handler with a GET of `path` and returns the status and the JSON it answered. */
+async function get(handler: ReturnType<typeof createStatisticsRoute>, path: string, method = 'GET') {
+  let body = ''
+  const headers: Record<string, string> = {}
+  const res = {
+    statusCode: 200,
+    setHeader: (k: string, v: string) => {
+      headers[k] = v
+    },
+    end: (text?: string) => {
+      body = text ?? ''
+    }
+  } as unknown as ServerResponse
+  await handler({ method, url: path } as IncomingMessage, res)
+  return { status: res.statusCode, headers, json: body ? JSON.parse(body) : null }
+}
+
+describe('the statistics route', () => {
+  test('answers the picture for the filters the address names', async () => {
+    const { service } = setup()
+    const route = createStatisticsRoute(service, () => NOW)
+    const answer = await get(route, '/api/statistics?repository=acme/one&period=7d')
+    expect(answer.status).toBe(200)
+    expect(answer.headers['cache-control']).toBe('no-store')
+    const reply = answer.json as StatisticsReply
+    expect(reply.kind).toBe('picture')
+    if (reply.kind !== 'picture') return
+    expect(reply.picture.filters).toEqual({ repository: 'acme/one', period: '7d', process: 'all' })
+    expect(reply.picture.kind).toBe('answers')
+  })
+
+  test('answers one answer opened, and refuses an unknown answer, repository or method', async () => {
+    const { service } = setup()
+    const route = createStatisticsRoute(service, () => NOW)
+    const detail = (await get(route, '/api/statistics?answer=q1')).json as StatisticsReply
+    expect(detail.kind === 'detail' ? detail.detail?.answer.id : null).toBe('q1')
+    expect((await get(route, '/api/statistics?answer=q99')).status).toBe(404)
+    expect((await get(route, '/api/statistics?repository=acme/none')).status).toBe(404)
+    expect((await get(route, '/api/statistics', 'POST')).status).toBe(405)
+  })
+
+  test('never sends a run summary: only the finished picture', async () => {
+    const { service } = setup()
+    const answer = await get(
+      createStatisticsRoute(service, () => NOW),
+      '/api/statistics'
+    )
+    const text = JSON.stringify(answer.json)
+    expect(text).not.toContain('traceId')
+    expect(text).not.toContain('roundSummaries')
+  })
+})
