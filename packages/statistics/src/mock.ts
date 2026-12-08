@@ -233,17 +233,20 @@ const MOCK_PROCESS_RUNS = {
   gsd: PROCESS_RUNS.gsd.runs
 }
 
-function counts(used: number, processes: number, unknownFigures: number, escapes: number): StatisticsCount[] {
+function counts(used: number, processes: number, unknownReasons: number, escapes: number): StatisticsCount[] {
   return [
     { value: '11', label: 'ANSWERS', tone: 'foreground' },
     { value: String(used), label: 'RUNS USED', tone: 'foreground' },
     { value: String(processes), label: processes === 1 ? 'PROCESS' : 'PROCESSES', tone: 'foreground' },
-    { value: String(unknownFigures), label: 'FIGURES UNKNOWN', tone: 'muted' },
+    { value: String(unknownReasons), label: 'REASONS UNKNOWN', tone: 'muted', hint: UNKNOWN_HINT },
     { value: String(escapes), label: escapes === 1 ? 'ESCAPE' : 'ESCAPES', tone: escapes > 0 ? 'warning' : 'muted' }
   ]
 }
 
-function unknownFigures(answers: readonly StatisticsAnswer[]): number {
+/** What the strip's unknown count counts, as Studio's server words it. */
+const UNKNOWN_HINT = 'Each reason a figure could not be read, counted once however many runs it touches'
+
+function unknownReasons(answers: readonly StatisticsAnswer[]): number {
   return answers.reduce((sum, a) => sum + a.unknowns.length, 0)
 }
 
@@ -260,7 +263,7 @@ export function mockStatisticsPicture(filters: StatisticsFilters = DEFAULT_STATI
     filters,
     processRuns: MOCK_PROCESS_RUNS,
     coverage: { read: runs + 2, used: runs, unfinished: 1, noWorkReference: 1 },
-    counts: counts(runs, 1, unknownFigures(answers), filters.process === 'vinaya-strict' ? 1 : 0),
+    counts: counts(runs, 1, unknownReasons(answers), filters.process === 'vinaya-strict' ? 1 : 0),
     answers,
     gap: null
   }
@@ -381,7 +384,7 @@ function strip(answer: StatisticsAnswer, coverage: StatisticsPicture & { kind: '
       tone: 'muted',
       hint: 'Finished, but named no task, plan task or phase'
     },
-    { value: String(answer.unknowns.length), label: 'FIGURES UNKNOWN', tone: 'muted' }
+    { value: String(answer.unknowns.length), label: 'REASONS UNKNOWN', tone: 'muted', hint: UNKNOWN_HINT }
   ]
 }
 

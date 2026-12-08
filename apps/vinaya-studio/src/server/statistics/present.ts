@@ -46,7 +46,7 @@ type Presented = {
   summary: string
   keyLabel: string
   columns?: StatisticsAnswerDetail['columns']
-  /** The figures this answer could not compute, counted. */
+  /** The reasons a figure of this answer is unknown, each counted once however many runs it touches. */
   unknownCount: number
 }
 
@@ -136,29 +136,85 @@ function bar(label: string, value: string, fraction: number, tone: StatisticsTon
 }
 
 /**
- * The unknowns a card lists: one per distinct reason, its figure named without a run id, at most `limit`. The full
- * count still reaches the strip.
+ * What an unknown figure is counted in: the runs it names, or the seats when it is a seat's figure. A figure that names
+ * neither is not counted, so a card never says "runs" for something that is not a run.
  */
-function unknownsOf(unknowns: readonly UnknownFigure[], limit = 2): StatisticsUnknown[] {
-  const byReason = new Map<string, { what: string; count: number }>()
+function unitOf(figure: string): { unit: 'run' | 'seat'; key: string } | null {
+  const run = /^run ([^.]+)/.exec(figure) ?? /, run (\S+)$/.exec(figure)
+  if (run) return { unit: 'run', key: run[1] as string }
+  const seat = /^seat ([^.]+)/.exec(figure)
+  if (seat) return { unit: 'seat', key: seat[1] as string }
+  return null
+}
+
+/**
+ * An unknown figure's name without its run id, model, round number, seat's unit, check name or process version: what a
+ * card calls it, so one figure missing on many runs, checks or versions is one gap.
+ */
+function figureName(figure: string): string {
+  return (
+    figure
+      .replace(/, run .+$/, '')
+      .replace(/^run [^.]+\.?/, '')
+      .replace(/^round \d+\.?/, 'round ')
+      .replace(/^unit .+ seat ([^.]+)\./, '$1 ')
+      .replace(/^check .+\.(?=[a-zA-Z]+$)/, 'check ')
+      .replace(/^version \S+\.(?=[a-zA-Z]+$)/, '')
+      .replace(/^[^.]+\.(?=[a-zA-Z]+$)/, '')
+      .trim() || 'model'
+  )
+}
+
+type UnknownGroup = { what: string; why: string; count: number; unit: 'run' | 'seat' | null; keys: Set<string> }
+
+/**
+ * `unknowns` grouped by the figure they leave unknown, most touched first. A figure missing for several reasons is one
+ * group, given its most common reason, so a reason that carries its own number ("2 pause(s) not ended") never splits
+ * one gap into many.
+ */
+function groupUnknowns(unknowns: readonly UnknownFigure[]): UnknownGroup[] {
+  const groups = new Map<string, UnknownGroup & { reasons: Map<string, number> }>()
   for (const u of unknowns) {
-    const what =
-      u.figure
-        .replace(/, run .+$/, '')
-        .replace(/^run [^.]+\.?/, '')
-        .replace(/^round \d+\.?/, 'round ')
-        .replace(/^unit .+ seat ([^.]+)\./, '$1 ')
-        .replace(/^[^.]+\.(?=[a-zA-Z]+$)/, '')
-        .trim() || 'model'
-    const found = byReason.get(u.reason)
-    if (found) found.count += 1
-    else byReason.set(u.reason, { what, count: 1 })
+    const what = figureName(u.figure)
+    const unit = unitOf(u.figure)
+    const group = groups.get(what) ?? {
+      what,
+      why: u.reason,
+      count: 0,
+      unit: unit?.unit ?? null,
+      keys: new Set<string>(),
+      reasons: new Map<string, number>()
+    }
+    group.count += 1
+    group.reasons.set(u.reason, (group.reasons.get(u.reason) ?? 0) + 1)
+    if (unit && unit.unit === group.unit) group.keys.add(unit.key)
+    else group.unit = null
+    groups.set(what, group)
   }
-  return [...byReason.entries()]
-    .sort((a, b) => b[1].count - a[1].count)
+  return [...groups.values()]
+    .map(({ reasons, ...group }) => ({
+      ...group,
+      why: [...reasons.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? group.why
+    }))
+    .sort((a, b) => b.count - a.count || a.what.localeCompare(b.what))
+}
+
+/**
+ * How many figures an answer leaves unknown, each once however many runs it touches: the ones it names itself and the
+ * ones its coverage lists, a figure named in both counted once. What the strip adds up.
+ */
+function reasonsIn(unknowns: readonly UnknownFigure[], named: readonly StatisticsUnknown[] = []): number {
+  const key = (what: string) => what.toLowerCase().replace(/[^a-z]/g, '')
+  return new Set([...named.map((u) => key(u.what)), ...groupUnknowns(unknowns).map((g) => key(humanFigure(g.what)))])
+    .size
+}
+
+/** The unknowns a card lists: one per figure, named without a run id, at most `limit`. Every one reaches the strip. */
+function unknownsOf(unknowns: readonly UnknownFigure[], limit = 2): StatisticsUnknown[] {
+  return groupUnknowns(unknowns)
     .slice(0, limit)
-    .map(([why, { what, count }]) => ({
-      what: count > 1 ? `${humanFigure(what)} · ${count} runs` : humanFigure(what),
+    .map(({ what, why, unit, keys }) => ({
+      what: unit !== null && keys.size > 1 ? `${humanFigure(what)} · ${plural(keys.size, unit)}` : humanFigure(what),
       why
     }))
 }
@@ -171,6 +227,9 @@ function humanFigure(name: string): string {
     .toLowerCase()
     .replace(/^./, (c) => c.toUpperCase())
 }
+
+/** What the strip's unknown count counts. */
+const UNKNOWN_HINT = 'Each reason a figure could not be read, counted once however many runs it touches'
 
 function coverageWords(coverage: Coverage, tail: string): string {
   return `${plural(coverage.runsUsed, 'run')}${tail ? ` · ${tail}` : ''}`
@@ -275,7 +334,7 @@ function q1(a: CompletionAnswer, used: readonly RunSummary[]): Presented {
       { label: 'GREEN IN ROUND 1 · 2 · 3+', kind: 'wide' },
       { label: 'TIME TO GREEN', kind: 'end' }
     ],
-    unknownCount: a.coverage.unknowns.length
+    unknownCount: reasonsIn(a.coverage.unknowns)
   }
 }
 
@@ -311,7 +370,7 @@ function q2(a: Answers['q2']): Presented {
     summary:
       'Each review seat’s verdicts, and how many asked for changes. A seat is named as the run recorded it; findings that name no seat are counted apart.',
     keyLabel: 'SEAT',
-    unknownCount: a.coverage.unknowns.length + (perSeat && !perSeat.known ? 1 : 0)
+    unknownCount: reasonsIn(a.coverage.unknowns) + (perSeat && !perSeat.known ? 1 : 0)
   }
 }
 
@@ -393,7 +452,7 @@ function q3(a: Answers['q3']): Presented {
     summary:
       'Tokens per task and seat (input, output and cache reads), added over the task’s runs. A task’s total counts only when every seat recorded its usage.',
     keyLabel: 'SEAT',
-    unknownCount: a.coverage.unknowns.length
+    unknownCount: reasonsIn(a.coverage.unknowns)
   }
 }
 
@@ -429,7 +488,7 @@ function q4(a: Answers['q4']): Presented {
     summary:
       'The median run’s time: agents working (overlapping seats counted once), checks running, and waiting on a person.',
     keyLabel: 'PART',
-    unknownCount: a.coverage.unknowns.length
+    unknownCount: reasonsIn(a.coverage.unknowns)
   }
 }
 
@@ -516,7 +575,7 @@ function q6(a: Answers['q6']): Presented {
     items,
     summary: 'Check failures by check, as each run’s checks recorded them, and how many checks ran and passed.',
     keyLabel: 'CHECK',
-    unknownCount: unknowns.length + a.coverage.unknowns.length
+    unknownCount: reasonsIn(a.coverage.unknowns, unknowns)
   }
 }
 
@@ -582,7 +641,7 @@ function q8(a: Answers['q8'], usedCount: number): Presented {
     items,
     summary: 'Findings a later round raised again, and the runs that stopped because the same finding came back.',
     keyLabel: 'KEY',
-    unknownCount: unknowns.length + a.coverage.unknowns.length
+    unknownCount: reasonsIn(a.coverage.unknowns, unknowns)
   }
 }
 
@@ -609,7 +668,7 @@ function q9(a: Answers['q9']): Presented {
     items,
     summary: 'Runs by the process version they ran, with the median round each went green in.',
     keyLabel: 'VERSION',
-    unknownCount: unknowns.length + a.coverage.unknowns.length
+    unknownCount: reasonsIn(a.coverage.unknowns, unknowns)
   }
 }
 
@@ -656,7 +715,7 @@ function q10(a: Answers['q10']): Presented {
     summary:
       'Green runs banded by how many files the green round changed, with the median round each band went green in. A band of fewer than 5 runs shows its count and no figure.',
     keyLabel: 'BAND',
-    unknownCount: a.coverage.unknowns.length
+    unknownCount: reasonsIn(a.coverage.unknowns)
   }
 }
 
@@ -702,7 +761,7 @@ function q11(a: Answers['confidence']): Presented {
     items,
     summary: `The confidence a developer stated in each round from round 2 on, beside whether every reviewer approved that round. ${CONFIDENT} or more counts as confident.`,
     keyLabel: 'CONFIDENCE',
-    unknownCount: a.coverage.unknowns.length
+    unknownCount: reasonsIn(a.coverage.unknowns)
   }
 }
 
@@ -757,7 +816,7 @@ export function presentStatisticsPicture(
   const coverage = answers.q1.coverage
   if (coverage.runsUsed === 0) return { kind: 'empty', filters, processRuns, gap }
   const processes = new Set(kept.map((r) => processOfRun(r) ?? 'unnamed')).size
-  const unknownFigures = presented.reduce((s, p) => s + p.unknownCount, 0)
+  const unknownReasons = presented.reduce((s, p) => s + p.unknownCount, 0)
   const escapes = answers.q5.escapes.known
     ? answers.q5.escapes.value.reverts + answers.q5.escapes.value.incidents
     : null
@@ -765,7 +824,7 @@ export function presentStatisticsPicture(
     { value: '11', label: 'ANSWERS', tone: 'foreground' },
     { value: String(coverage.runsUsed), label: 'RUNS USED', tone: 'foreground' },
     { value: String(processes), label: processes === 1 ? 'PROCESS' : 'PROCESSES', tone: 'foreground' },
-    { value: String(unknownFigures), label: 'FIGURES UNKNOWN', tone: 'muted' },
+    { value: String(unknownReasons), label: 'REASONS UNKNOWN', tone: 'muted', hint: UNKNOWN_HINT },
     escapes === null
       ? { value: '?', label: 'ESCAPES', tone: 'muted', hint: 'No revert or incident is recorded yet' }
       : { value: String(escapes), label: escapes === 1 ? 'ESCAPE' : 'ESCAPES', tone: escapes > 0 ? 'warning' : 'muted' }
@@ -869,7 +928,7 @@ export function presentStatisticsDetail(
       tone: 'muted',
       hint: 'Finished, but named no task, plan task or phase'
     },
-    { value: String(found.unknownCount), label: 'FIGURES UNKNOWN', tone: 'muted' }
+    { value: String(found.unknownCount), label: 'REASONS UNKNOWN', tone: 'muted', hint: UNKNOWN_HINT }
   ]
   return {
     answer: found.answer,

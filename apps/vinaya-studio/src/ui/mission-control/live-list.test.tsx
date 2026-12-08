@@ -788,8 +788,14 @@ describe('the connected list', () => {
     expect(labels).toEqual(['Repository', 'Workflow'])
     await act(async () => (items[1] as HTMLElement).click())
     expect(chosenSeen).toEqual(['acme/widgets'])
-    await act(async () => trigger.click())
-    const again = Array.from(document.querySelectorAll('[role="menuitemradio"]'))
+    // A radio choice leaves the menu open, so the next choice is made in the same menu, once its items are there.
+    const radios = () => document.querySelectorAll('[role="menuitemradio"]')
+    for (let i = 0; i < 50 && radios().length !== 5; i++)
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      })
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    const again = Array.from(radios())
     await act(async () => (again[3] as HTMLElement).click())
     expect(workflowSeen).toEqual(['superpowers'])
     await act(async () => root.unmount())

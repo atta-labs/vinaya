@@ -290,4 +290,55 @@ describe('unknown figures', () => {
     if (picture.kind !== 'answers') throw new Error(picture.kind)
     expect(picture.answers[0]?.unknowns).toEqual([{ what: 'Time to green', why: 'no time to green recorded' }])
   })
+
+  const noFindings = known({ total: 0, bySeverity: {}, blocking: 0, notBlocking: 0, bySeat: {} })
+  const noVerdicts = (number: number) =>
+    round(number, { verdicts: U('no review verdicts recorded for the round'), findings: noFindings })
+  const q2Unknowns = (runs: RunSummary[]) => {
+    const picture = presentStatisticsPicture(runs, ALL, NOW, READ)
+    if (picture.kind !== 'answers') throw new Error(picture.kind)
+    return picture.answers.find((a) => a.id === 'q2')?.unknowns.map((u) => u.what)
+  }
+
+  test('a gap counts the runs it touches, never the rounds, and names no count for a single run', () => {
+    expect(q2Unknowns([run('a', { roundSummaries: [noVerdicts(1), noVerdicts(2)] })])).toContain('Round verdicts')
+    expect(
+      q2Unknowns([
+        run('a', { roundSummaries: [noVerdicts(1), noVerdicts(2)] }),
+        run('b', { roundSummaries: [noVerdicts(1)] })
+      ])
+    ).toContain('Round verdicts · 2 runs')
+  })
+
+  test("a seat's gap is counted in seats, not runs", () => {
+    const withFindings = round(1, {
+      findings: known({
+        total: 2,
+        bySeverity: { minor: 2 },
+        blocking: 0,
+        notBlocking: 2,
+        bySeat: { 'code-reviewer': { total: 1, blocking: 0 }, security: { total: 1, blocking: 0 } }
+      })
+    })
+    expect(q2Unknowns([run('a', { roundSummaries: [withFindings] })])).toContain('Findings by severity · 2 seats')
+  })
+
+  test('one figure missing for reasons that carry their own numbers is one gap, not one per number', () => {
+    const paused = (id: string, open: number) =>
+      run(id, { pauses: open, waitedMs: unknown(`${open} pause(s) not ended`) })
+    const picture = presentStatisticsPicture([paused('a', 1), paused('b', 2), paused('c', 3)], ALL, NOW, READ)
+    if (picture.kind !== 'answers') throw new Error(picture.kind)
+    const q4 = picture.answers.find((a) => a.id === 'q4')?.unknowns.map((u) => u.what) ?? []
+    expect(q4.filter((w) => w.startsWith('Waited'))).toEqual(['Waited · 3 runs'])
+  })
+
+  test('the strip counts each reason once, however many runs it touches', () => {
+    const many = ['a', 'b', 'c', 'd'].map((id) => run(id, { timeToGreenMs: unknown('no time to green recorded') }))
+    const one = presentStatisticsPicture([many[0] as RunSummary], ALL, NOW, READ)
+    const four = presentStatisticsPicture(many, ALL, NOW, READ)
+    if (one.kind !== 'answers' || four.kind !== 'answers') throw new Error('no answers')
+    const strip = (p: typeof one) => p.counts.find((c) => c.label === 'REASONS UNKNOWN')?.value
+    expect(strip(four)).toBe(strip(one))
+    expect(four.counts.some((c) => c.label === 'FIGURES UNKNOWN')).toBe(false)
+  })
 })
