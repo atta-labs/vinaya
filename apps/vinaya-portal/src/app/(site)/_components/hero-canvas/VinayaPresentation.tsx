@@ -4,10 +4,23 @@ import { AuraGlow } from '../AuraGlow'
 import { type RefObject, useEffect, useRef } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import { type MotionValue, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react'
-import { Button, cn, Dialog, DialogContent, DialogTitle, Heading, NextLink, TerminalCommand, Text } from '@vinaya/ui'
+import {
+  Button,
+  cn,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  Heading,
+  NextLink,
+  type ShowcaseColor,
+  ShowcaseHeading,
+  ShowcaseTabs,
+  type ShowcaseTabsLayout,
+  TerminalCommand,
+  Text
+} from '@vinaya/ui'
 import { BRAIN_PARTS, DEV_REVIEW_LOOP_HREF, PLAN_REVIEW_LOOP_HREF, brainPartHref } from '../site-pages'
 import { LetterText, usePlay } from './LetterText'
-import { usePinProgress, useReducedMotion as useStillMotion, useSeen } from '../landing/LandingInteractions'
 import { SECTION_STAGES, type SectionStage } from './SectionVisuals'
 
 /* What Vinaya is, told in six sections: each is one screen with a number, a big title and one line, both coming in
@@ -47,8 +60,8 @@ const SECTIONS: Section[] = [
     title: 'Stay in your agent',
     line: 'Vinaya runs inside Claude Code and Codex. Your subscription, no new app.',
     points: [
-      { title: 'Claude Code in the terminal', line: 'Each run sandboxed, in its own worktree.' },
-      { title: 'Claude Code desktop app', line: 'The same, from the desktop app you already use.' },
+      { title: 'Claude in the terminal', line: 'Each run sandboxed, in its own worktree.' },
+      { title: 'Claude desktop app', line: 'The same, from the desktop app you already use.' },
       { title: 'Codex in the terminal', line: 'Each run sandboxed, in its own worktree.' },
       { title: 'Codex desktop app', line: 'Your own subscription, no API keys.' }
     ],
@@ -257,105 +270,70 @@ function PresentationSection({
   )
 }
 
-/* A section that plays: a screen of scroll for each of its points (three or four), its one screen pinned. Scroll picks
-   the step, never more: the step's point is lit and the window plays that step's part by time, starting over each time
-   the step comes up (SectionVisuals.tsx). On a wide screen the window sits at the right; on a narrow one it sits under
-   the words, and only the lit point shows its line, so words and window fit one screen. Under reduced motion nothing
-   is pinned or played: every step is lit and the window shows its last step's finished state. */
-/** The scroll height of a playing section with this many steps: a screen of scroll for each. */
-const PINNED_HEIGHT: Record<number, string> = { 3: 'h-[300dvh]', 4: 'h-[400dvh]' }
+/** The sections whose picture is a drawn panel, not a screen recording. */
+const DRAWN_SECTIONS: ReadonlySet<string> = new Set(['learn'])
 
-/**
- * Scrolls a playing section to the middle of step `at`'s screen of scroll, so a point clicked plays its part. A
- * section that is not pinned (reduced motion) is at least one screen tall and has no steps to scroll to.
- */
-function goToStep(section: HTMLElement, at: number, steps: number) {
-  const range = section.offsetHeight - window.innerHeight
-  if (range <= 0) return
-  let scroller = section.parentElement
-  while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement
-  const by = section.getBoundingClientRect().top + ((at + 0.5) / steps) * range
-  ;(scroller ?? window).scrollBy({ top: by, behavior: 'smooth' })
-}
+/** Each landing section's frame colours: no two sections in a row washed alike. */
+const SECTION_COLORS: readonly [ShowcaseColor, ...ShowcaseColor[]][] = [
+  ['purple', 'orange'],
+  ['orange', 'purple'],
+  ['green', 'purple'],
+  ['amber', 'orange'],
+  ['purple', 'green']
+]
 
-function PinnedSection({ section, index, stage }: { section: Section; index: number; stage: SectionStage }) {
-  const ref = useRef<HTMLElement>(null)
-  // the letters play once the section is well into view, read off the same scroll measure the stage plays from
-  const seen = useSeen(ref, 0.65)
-  const pinned = !useStillMotion()
-  const progress = usePinProgress(ref)
-  const steps = section.points.length
-  const step = pinned ? Math.min(steps - 1, Math.floor(progress * steps)) : steps - 1
+/** Each landing section's arrangement, in turn, so no two sections in a row are laid out alike. */
+const SECTION_LAYOUTS: readonly ShowcaseTabsLayout[] = ['words-right', 'words-left']
+
+/* A landing section, told like every showcase section: its number, big title and line, centred, then its points as
+   showcase tabs on one panel: the tabs card with the section's window playing the picked point's part
+   (SectionVisuals.tsx), and laid over its corner a card with that point's title and line and the section's link, on
+   the right or the left by turns. One window at a time: the first point's to begin with. */
+function ShowcaseStory({ section, index, stage }: { section: Section; index: number; stage: SectionStage }) {
   return (
-    <section ref={ref} id={section.id} className={cn('relative w-full', pinned && PINNED_HEIGHT[steps])}>
-      <div
-        data-play={seen ? '' : undefined}
-        className={cn(
-          'relative isolate',
-          pinned ? 'sticky top-0 flex h-dvh items-center' : 'flex min-h-dvh items-center lg:h-dvh'
-        )}
+    <div id={section.id} className='relative px-4 pt-20 lg:px-10 lg:pt-32'>
+      <LandingAura index={index} />
+      <ShowcaseHeading
+        id={`${section.id}-title`}
+        eyebrow={`0${index + 1} · ${section.product}`}
+        title={section.title}
+        line={section.line}
+        className='relative mx-auto max-w-300'
       >
-        <LandingAura index={index} />
-        <div className='mx-auto flex h-full w-full max-w-[88rem] flex-col justify-center gap-6 px-[clamp(1rem,3vw,3rem)] pt-20 pb-6 lg:grid lg:grid-cols-[minmax(0,10fr)_minmax(0,13fr)] lg:items-center lg:gap-12 lg:py-10'>
-          <div className='relative shrink-0'>
-            <Text variant='eyebrow' tone='accent' className='m-0 mb-3 lg:mb-4'>
-              {`0${index + 1} · ${section.product}`}
-            </Text>
-            <Heading caps level={2} variant='page' weight='medium' family='sans' className='m-0'>
-              <LetterText text={section.title} mode='type' step={0.025} />
-            </Heading>
-            {/* a short phone leaves the section's line out, so its points and window share the one screen */}
-            <Text
-              size='lg'
-              leading='snug'
-              tone='muted'
-              className='m-0 mt-3 max-w-2xl lg:mt-4 max-lg:[@media(max-height:720px)]:hidden'
-            >
-              <LetterText text={section.line} mode='type' delay={0.6} />
-            </Text>
-            <ol className='m-0 mt-5 flex list-none flex-col gap-3 p-0 lg:mt-7 lg:gap-4'>
-              {section.points.map((point, at) => (
-                <li
-                  key={point.title}
-                  className={cn(
-                    'grid grid-cols-[3px_minmax(0,1fr)] gap-5 transition-opacity duration-300 motion-reduce:transition-none',
-                    pinned && step !== at && 'opacity-35'
-                  )}
-                >
-                  <span className='bg-foreground' />
-                  <Button
-                    variant='ghost'
-                    size='block'
-                    aria-current={pinned && step === at ? 'step' : undefined}
-                    onClick={() => pinned && ref.current && goToStep(ref.current, at, steps)}
-                    className='flex-col gap-1'
-                  >
-                    <Text as='span' variant='eyebrow'>{`0${at + 1} · ${point.title}`}</Text>
-                    {/* on a narrow screen only the lit point says its line, so the words leave room for the window */}
-                    <Text as='span' size='md' tone='muted' className={cn(pinned && step !== at && 'max-lg:hidden')}>
-                      {point.line}
-                    </Text>
-                  </Button>
-                </li>
-              ))}
-            </ol>
-            <Text size='sm' className='m-0 mt-5 lg:mt-7'>
+        <ShowcaseTabs
+          className='mx-auto w-full max-w-5xl'
+          colors={SECTION_COLORS[index % SECTION_COLORS.length] ?? ['orange']}
+          layout={SECTION_LAYOUTS[index % SECTION_LAYOUTS.length]}
+          tabs={section.points.map((point, at) => ({
+            label: point.title,
+            title: point.title,
+            line: point.line,
+            picture: (
+              <div
+                aria-hidden
+                data-section-visual={section.id}
+                // every picture on the page takes one shape, a terminal's (the tallest of them), so every panel is
+                // one height on every tab; each picture stands on its foot
+                className={
+                  DRAWN_SECTIONS.has(section.id)
+                    ? 'flex aspect-[25/18] min-w-0 flex-col justify-end'
+                    : 'min-w-0 [&>div]:!aspect-[25/18] [&>div]:!h-auto [&>div>div>div]:!items-end'
+                }
+              >
+                <stage.Window step={at} />
+              </div>
+            )
+          }))}
+          footer={
+            <Text size='sm' className='m-0'>
               <NextLink href={section.more.href} variant='link'>
                 {section.more.label} →
               </NextLink>
             </Text>
-          </div>
-          <div
-            aria-hidden
-            data-section-visual={section.id}
-            // on a narrow screen the window takes the room left under the words, and a short screen draws it smaller
-            className='flex min-h-0 min-w-0 flex-col justify-center lg:h-full'
-          >
-            <stage.Window step={step} />
-          </div>
-        </div>
-      </div>
-    </section>
+          }
+        />
+      </ShowcaseHeading>
+    </div>
   )
 }
 
@@ -496,7 +474,7 @@ export function VinayaSections({
       {PAGE_SECTIONS.map((section, i) => {
         const stage = SECTION_STAGES[section.id]
         return stage ? (
-          <PinnedSection key={section.id} section={section} index={i} stage={stage} />
+          <ShowcaseStory key={section.id} section={section} index={i} stage={stage} />
         ) : (
           <PresentationSection key={section.id} section={section} index={i} />
         )

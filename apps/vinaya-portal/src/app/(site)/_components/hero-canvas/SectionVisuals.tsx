@@ -86,9 +86,10 @@ function ScreenClip({ clip, playing }: { clip: Clip; playing: boolean }) {
       video.play().catch(() => undefined)
     } else video.pause()
   }, [playing, still, src])
-  // the video keeps its own shape, centred in the box, its border round the picture itself, not round the box
+  // the video fills the box, every window shown in one place one size; what overflows its shape is cut from the
+  // bottom and the sides, its top kept
   return (
-    <div className='flex h-full min-h-0 items-start justify-center lg:items-center'>
+    <div className='flex h-full min-h-0'>
       <video
         ref={ref}
         src={src}
@@ -98,7 +99,7 @@ function ScreenClip({ clip, playing }: { clip: Clip; playing: boolean }) {
         loop
         preload='metadata'
         aria-hidden
-        className='block max-h-full max-w-full rounded-lg border border-border'
+        className='block size-full rounded-lg border border-border object-cover object-top'
       />
     </div>
   )

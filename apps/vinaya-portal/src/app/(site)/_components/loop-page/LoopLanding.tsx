@@ -5,6 +5,7 @@ import { ButtonLink } from '../landing/ButtonLink'
 import { LoopMark } from '../LoopPanel'
 import { AuraGlow, type AuraPlace, type AuraShape } from '../AuraGlow'
 import { LetterText } from '../hero-canvas/LetterText'
+import { ArtBlock } from './ArtBlock'
 import { Figures } from './Figures'
 import { Play } from './Play'
 import { SkyPage } from '../hero-canvas/SkyPage'
@@ -89,30 +90,14 @@ export function LoopLanding({ page }: { page: LoopLandingContent }) {
               strong={AURAS[page.kind].strong}
               tone={AURAS[page.kind].tones[i % AURAS[page.kind].tones.length] ?? 'text-ring'}
             />
-            <div className={cn(WRAP, 'grid items-center gap-10 md:grid-cols-2 md:gap-16')}>
-              <div className={cn('grid place-items-center', i % 2 === 1 && 'md:order-2')}>
-                {/* every picture is drawn on one 520 by 304 stage; it is scaled to its column, never redrawn */}
-                <span
-                  aria-hidden='true'
-                  className='[zoom:0.64] sm:[zoom:0.95] md:[zoom:0.56] lg:[zoom:0.8] xl:[zoom:0.92]'
-                >
-                  {block.art}
-                </span>
-              </div>
-              <Play className='flex flex-col gap-4'>
-                <span className={accent}>
-                  <Text as='span' variant='eyebrow' size='xs'>
-                    {String(i + 1).padStart(2, '0')} · {block.eyebrow}
-                  </Text>
-                </span>
-                <Heading caps level={2} weight='medium' family='sans' variant='page'>
-                  <LetterText text={block.title} mode='type' step={0.025} />
-                </Heading>
-                <Text variant='lead' tone='muted' className='max-w-md'>
-                  <LetterText text={block.line} mode='type' delay={block.title.length * 0.025 + 0.2} />
-                </Text>
-              </Play>
-            </div>
+            <ArtBlock
+              index={i}
+              eyebrow={block.eyebrow}
+              title={block.title}
+              line={block.line}
+              art={block.art}
+              accent={accent}
+            />
           </section>
         ))}
 
