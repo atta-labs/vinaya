@@ -32,7 +32,7 @@ export default async function HomePage() {
           stages={3}
           logoUrl={logoUrl}
           words={{
-            tag: 'Harness',
+            tag: PART_WORDS.harness.tag,
             title: PART_WORDS.harness.title,
             icon: PART_WORDS.harness.icon,
             line: PART_WORDS.harness.line,

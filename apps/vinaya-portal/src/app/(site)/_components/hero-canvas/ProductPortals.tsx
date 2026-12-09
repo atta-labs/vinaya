@@ -17,10 +17,10 @@ import { PortalDoor } from './PortalDoor'
    hover, by itself a moment after it shuts). */
 
 const DOORS = [
-  // the same lines as the parts' tiles and sections (part-words.ts); the portal sets 'Vinaya' before each name itself
-  { name: 'Harness', line: PART_WORDS.harness.short, href: '/harness' },
-  { name: 'Log', line: PART_WORDS.log.short, href: '/docs/features/log' },
-  { name: 'Brain', line: PART_WORDS.brain.short, href: '/brain' }
+  // the same names and lines as the parts' tiles and sections (part-words.ts); the portal sets 'Vinaya' before each name
+  { name: PART_WORDS.harness.tag, line: PART_WORDS.harness.short, href: '/harness' },
+  { name: PART_WORDS.log.tag, line: PART_WORDS.log.short, href: '/docs/features/log' },
+  { name: PART_WORDS.brain.tag, line: PART_WORDS.brain.short, href: '/brain' }
 ] as const
 
 type Scene = {

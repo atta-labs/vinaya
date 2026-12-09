@@ -7,7 +7,7 @@ import { StatisticsBoardPieces } from '@/app/(site)/brain/statistics/_components
 import { WIN } from '@/app/(site)/brain/mission-control/_components/shots'
 import { ProductPanel, VinayaPanel } from '@/app/(site)/vinaya-process/_components/ProcessLanding'
 
-/* The pictures of the four parts after the harness, each a piece behind and a piece in front on the tab's panel:
+/* The pictures of the four parts after the harness, each a piece behind and a piece in front on its section's panel:
    the Engine's flow and a run of it, the Log's events as they are written and one of them opened, the Log SDK's calls
    and what every record carries, the Brain's Statistics board with an answer opened. The Brain's is the app's own
    component; the others are drawn from the Log's event reference and the SDK's README. */
@@ -224,11 +224,13 @@ export function LogShot() {
 
 /* ---------- Log SDK ---------- */
 
-const CALLS = `import { connect } from '@attalabs/vinaya-log-sdk'
+const CALLS = `import { connect, sendLocalCopy } from '@attalabs/vinaya-log-sdk'
 
 const log = connect({
   runId: 'deploy-42',
-  repository: 'acme/widget'
+  repository: 'acme/widget',
+  runtimeDir: '/var/tmp/widget-runtime',
+  identity: { runnerName: 'deploy', flowId: 'release' }
 })
 
 try {
@@ -237,13 +239,20 @@ try {
   log.run.ended()
 } finally {
   await log.shutdown()
-}`
+}
 
+await sendLocalCopy({
+  folder: '/var/tmp/widget-runtime/logs',
+  repository: 'acme/widget',
+  url: 'https://collector.example.com'
+})`
+
+// What the calls above do, in order: the handle records into a local copy, and sendLocalCopy delivers it.
 const RECORDS = [
   { mark: <ArrowRight className={ICON} />, tone: 'text-muted-foreground', text: 'run started', note: 'deploy-42' },
   { mark: <ArrowRight className={ICON} />, tone: 'text-muted-foreground', text: 'run ended', note: 'deploy-42' },
   { mark: <Check className={ICON} />, tone: 'text-success', text: 'kept in a local copy', note: 'runtime dir' },
-  { mark: <Check className={ICON} />, tone: 'text-success', text: 'sent to the Log', note: 'OpenTelemetry' }
+  { mark: <Check className={ICON} />, tone: 'text-success', text: 'sent to the Log', note: 'sendLocalCopy' }
 ] as const
 
 export function SdkShot() {

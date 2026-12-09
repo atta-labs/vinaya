@@ -68,8 +68,7 @@ export const SHIPPING_FRAMES: readonly Frame[] = [
   { at: [D, D, D, D, D, D, D], card: 6, name: 'task', note: 'closed and archived', tone: OK }
 ]
 
-/** How long each frame shows; how long the spark takes to carry the work to the next agent before it lights. */
-export const SHIPPING_FRAME_MS = 1300
+/** How long the spark takes to carry the work to the next agent before it lights. */
 const TRAVEL_MS = 600
 
 /** An agent's centre across the line, as a share of its width. */

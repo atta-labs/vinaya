@@ -27,7 +27,6 @@ function More({ href, children }: { href: string; children: string }) {
  * and its page. */
 interface Part {
   key: PartKey
-  label: string
   colors: [ShowcaseColor, ...ShowcaseColor[]]
   /** The panel's height: as tall as what it shows, so the whole section fits one screen. */
   height: string
@@ -40,7 +39,6 @@ const STORY: readonly Part[] = [
   {
     key: 'log',
     height: 'h-152 lg:h-[528px]',
-    label: 'Log',
     colors: ['green'],
     action: <More href='/docs/features/log'>Read about the Log</More>,
     picture: <LogShot />
@@ -48,7 +46,6 @@ const STORY: readonly Part[] = [
   {
     key: 'brain',
     height: 'h-152 lg:h-[528px]',
-    label: 'Brain',
     colors: ['purple'],
     action: <More href='/brain'>See the Brain</More>,
     picture: <BrainShot />
@@ -60,14 +57,12 @@ const OWN: readonly Part[] = [
   {
     key: 'engine',
     height: 'h-152 lg:h-[528px]',
-    label: 'Engine',
     colors: ['purple', 'orange'],
     picture: <EngineShot />
   },
   {
     key: 'sdk',
     height: 'h-152 lg:h-[528px]',
-    label: 'Log SDK',
     colors: ['green', 'purple'],
     action: <More href='/docs/features/log/sdk'>Read the SDK docs</More>,
     picture: <SdkShot />
@@ -82,7 +77,7 @@ function PartSection({ part }: { part: Part }) {
       {/* every head takes the room of the tallest (a two-line line and a link), so every part's section is the
           same height and its panel starts at the same place */}
       <div className='flex flex-col justify-end lg:min-h-56'>
-        <HeadWords center tag={part.label} title={words.title} icon={words.icon} line={words.line}>
+        <HeadWords center tag={words.tag} title={words.title} icon={words.icon} line={words.line}>
           {part.action}
         </HeadWords>
       </div>

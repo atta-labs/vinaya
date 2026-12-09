@@ -87,7 +87,7 @@ export function StatisticsBoardPanel() {
   )
 }
 
-/** The board's parts for any showcase panel, this page's and the landing's tabs alike: the board behind, and the
+/** The board's parts for any showcase panel, this page's and the landing's Brain section alike: the board behind, and the
  * answer a card opens in front of it; `opened` names the answer open to begin with. */
 export function StatisticsBoardPieces({ opened: first = null }: { opened?: StatisticsAnswerId | null }) {
   const [filters, setFilters] = useState<StatisticsFilters>(DEFAULT_STATISTICS_FILTERS)

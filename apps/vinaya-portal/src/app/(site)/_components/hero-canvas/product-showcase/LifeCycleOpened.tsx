@@ -1,5 +1,6 @@
 'use client'
 
+import { PART_WORDS } from '../part-words'
 import { TwoWorlds } from '@/app/(site)/vinaya-process/_components/ProcessLanding'
 import { SHIPPING_FRAMES, ShippingDetail } from './ShippingDetail'
 
@@ -10,8 +11,8 @@ export function LifeCycleOpened({ logoUrl }: { logoUrl: string | null }) {
     <TwoWorlds
       stages={3}
       logoUrl={logoUrl}
-      id='part-harness'
-      words={{ tag: 'Harness', title: 'Vinaya harness', line: 'From product to production, in three stages.' }}
+      id={PART_WORDS.harness.id}
+      words={{ tag: PART_WORDS.harness.tag, title: PART_WORDS.harness.title, line: PART_WORDS.harness.line }}
       inside={{ frames: SHIPPING_FRAMES.length, draw: (frame) => <ShippingDetail index={frame} /> }}
     />
   )

@@ -10,6 +10,8 @@ export const PART_WORDS: Record<
   {
     /** The section's anchor on the landing. */
     id: string
+    /** The part's short name: the section's eyebrow, and the name a portal sets after 'Vinaya'. */
+    tag: string
     title: string
     /** The name whose drawn icon stands beside the title. */
     icon: string
@@ -21,6 +23,7 @@ export const PART_WORDS: Record<
 > = {
   harness: {
     id: 'part-harness',
+    tag: 'Harness',
     title: 'Vinaya harness',
     icon: 'Vinaya harness',
     line: 'From product decision to merge. Agents build the change, Vinaya runs the checks and independent review. You merge.',
@@ -28,6 +31,7 @@ export const PART_WORDS: Record<
   },
   log: {
     id: 'part-log',
+    tag: 'Log',
     title: 'Vinaya Log',
     icon: 'Log',
     line: 'Records every plan, review, check and merge as it happens, across every task at once.',
@@ -35,6 +39,7 @@ export const PART_WORDS: Record<
   },
   brain: {
     id: 'part-brain',
+    tag: 'Brain',
     title: 'Vinaya Brain',
     icon: 'Vinaya Brain',
     line: 'Reads the Log, finds where the time goes, and proposes changes for your team to approve.',
@@ -42,6 +47,7 @@ export const PART_WORDS: Record<
   },
   engine: {
     id: 'part-engine',
+    tag: 'Engine',
     title: 'Vinaya Engine',
     icon: 'Vinaya Engine',
     line: 'Run your own workflow: written as YAML, each step a Claude Code or Codex process, with checkpoints, halt and resume.',
@@ -49,6 +55,7 @@ export const PART_WORDS: Record<
   },
   sdk: {
     id: 'part-log-sdk',
+    tag: 'Log SDK',
     title: 'Log SDK',
     icon: 'Log SDK',
     line: 'Send events from the workflow you already have to the same Log, with a few calls from Node.js or the command line.',

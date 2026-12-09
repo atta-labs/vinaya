@@ -11,10 +11,10 @@ import { PART_WORDS, type PartKey } from './part-words'
 import { LetterText, usePlay } from './LetterText'
 
 /* What Vinaya is, said once between the hero and the parts: one statement in the middle of the screen, typed in
-   letter by letter (LetterText.tsx), and under it the five parts in brief, each tile a link to its section: the
-   harness's agents' turns (Mission Control's), the Brain's first Statistics answer, the Engine's run, the Log's events
-   and the Log SDK's calls. The parts follow it on the page: the harness, as its Life cycle
-   (LifeCycleOpened.tsx), then the Engine, the Log, the Log SDK and the Brain (ProductFamily.tsx). */
+   letter by letter (LetterText.tsx), and under it the five parts in brief, each tile a link to its section. The parts
+   follow it on the page: the harness, as its Life cycle (TwoWorlds in ProcessLanding.tsx), the Log and the Brain
+   (ProductStory), then the Engine and the Log SDK under "Bring your own workflow" (ProductFamily, both in
+   ProductFamily.tsx). */
 
 const STATEMENT = 'Vinaya sees how your agents work, and makes them better.'
 
