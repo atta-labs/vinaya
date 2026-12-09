@@ -6,12 +6,24 @@ import { join } from 'node:path'
 import { ghApiGet, ghApiPost } from '@harness/kernel/adapters/code-host/github/gh.js'
 import { extractIssue } from '@harness/kernel/adapters/code-host/github/extract-issue.js'
 import { findCredentialPatterns } from '@harness/kernel/isolation/worker-boundary.js'
+import { runRecorder } from '@harness/kernel/log/run-recorder.js'
+import { sourceStoreDir } from '@harness/kernel/source-manifest.js'
+import { devToolsSocketPath } from '@harness/kernel/tools/dev-tools-registration.js'
+import { reviewerDevToolContext } from '@harness/kernel/tools/dev-tools-server.js'
+import { createReadSourceTool } from '@harness/kernel/tools/read-source.js'
+import {
+  prepareSources,
+  realSourceProviderDeps,
+  RequiredSourcesUnavailable
+} from '@harness/kernel/tools/source-provider.js'
+import type { ReviewResult } from '@harness/workflow/executing/code-reviewer/review-result.js'
 import {
   createVinayaReviewInputStager,
   reviewerRulings,
   type VinayaReviewInputStager
 } from '@harness/workflow/executing/review-input.js'
 import { resolveRoleDoctrineText } from '@harness/workflow/integration/roles/plan.js'
+import { loadTrustAnchorConfig } from '@harness/workflow/integration/config/compose.js'
 import { REGION_PREFIXES } from '@harness/workflow/tools/legacy-markers.js'
 import {
   checkReviewGate,
@@ -44,9 +56,18 @@ import {
   NO_SOURCE_REVISION,
   resolveIssueObjectives
 } from '../standalone/dev-review-loop/developer-dispatch.js'
-import type { ReviewerPromptFacts } from '../standalone/dev-review-loop/reviewer-dispatch.js'
+import { defaultStartDevTools } from '../standalone/dev-review-loop/developer-defaults.js'
+import { fetchCiConclusion } from '../standalone/dev-review-loop/gate-reading.js'
+import { defaultRunSecurityScanSubprocess } from '../standalone/dev-review-loop/git-defaults.js'
+import {
+  decideSecurityScan,
+  reviewerSourceFacts,
+  type ReviewerPromptFacts,
+  type SecurityScanOutcome
+} from '../standalone/dev-review-loop/reviewer-dispatch.js'
 import { cleanupReviewerIsolationForRound } from '../standalone/dev-review-loop/reviewer-isolation.js'
 import { dispatchReviewerRole } from '../standalone/dev-review-loop/reviewer-turn.js'
+import { resolveTrustAnchorSecurityScanCommand } from '../standalone/dev-review-loop/security-scan-command.js'
 
 const ROUND = 1
 const CHECKS_JOB = 'vinaya check --all --diff-only'
@@ -70,6 +91,8 @@ function scanProblem(scan: Exclude<ScanResult, { status: 'pass' }>, head: string
 
 type ReviewCheckout = {
   stager: VinayaReviewInputStager
+  sourceStore: string
+  changedPaths: () => string[]
   close: () => void
 }
 
@@ -80,6 +103,11 @@ type VibeReviewDeps = {
   readObjectives: typeof resolveIssueObjectives
   readRulings: (task: number, pr: number) => string[]
   readScan: (pr: number, branch: string, head: string) => ScanResult
+  readCi: typeof fetchCiConclusion
+  scanConfig: (candidate: string, changedPaths: () => string[]) => SecurityScanOutcome
+  prepareSources: typeof prepareSources
+  startTools: typeof defaultStartDevTools
+  logHandle: ReturnType<typeof runRecorder>['handle']
   readActor: () => string
   checkout: (input: {
     pr: number
@@ -153,6 +181,10 @@ function readScan(pr: number, branch: string, head: string): ScanResult {
     : { status }
 }
 
+export function reviewWorktreeArgs(path: string, head: string): string[] {
+  return ['-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '--detach', path, head]
+}
+
 function checkoutReview({
   pr,
   task,
@@ -188,7 +220,7 @@ function checkoutReview({
     // must refuse this command instead of dispatching with a placeholder.
     const base = shell('git', ['merge-base', baseSha, headSha]).trim()
     const diff = shell('git', ['diff', '--no-ext-diff', '--no-textconv', base, headSha, '--'])
-    shell('git', ['worktree', 'add', '--detach', worktreePath, headSha])
+    shell('git', reviewWorktreeArgs(worktreePath, headSha))
     added = true
     const stager = createVinayaReviewInputStager({
       root,
@@ -202,7 +234,12 @@ function checkoutReview({
       diff: () => diff,
       priorFindings: () => priorFindings
     })
-    return { stager, close }
+    return {
+      stager,
+      sourceStore: sourceStoreDir(root, task),
+      changedPaths: () => shell('git', ['diff', '--name-only', '-z', base, headSha, '--']).split('\0').filter(Boolean),
+      close
+    }
   } catch (error) {
     close()
     throw error
@@ -216,6 +253,26 @@ const LIVE: VibeReviewDeps = {
   readObjectives: resolveIssueObjectives,
   readRulings: (task, pr) => reviewerRulings({ task, prNumber: pr, fetchIssueRulingsAfterBrief, fetchRulings }),
   readScan,
+  readCi: fetchCiConclusion,
+  scanConfig: (candidate, changedPaths) => {
+    try {
+      return decideSecurityScan({
+        command: resolveTrustAnchorSecurityScanCommand(loadTrustAnchorConfig),
+        changedPaths: changedPaths(),
+        candidateDir: candidate,
+        runScan: defaultRunSecurityScanSubprocess
+      })
+    } catch (error) {
+      return { kind: 'failed', reason: error instanceof Error ? error.message : String(error) }
+    }
+  },
+  prepareSources,
+  startTools: defaultStartDevTools,
+  logHandle: (...args) => {
+    const recorder = runRecorder()
+    recorder.launching()
+    return recorder.handle(...args)
+  },
   readActor: () => ghApiGet<{ login: string }>('user').login,
   checkout: checkoutReview,
   dispatch: dispatchRole,
@@ -262,12 +319,13 @@ function requireSamePr(current: PullRequest, judged: PullRequest): void {
 
 async function runReviewers(
   deps: VibeReviewDeps,
-  stager: VinayaReviewInputStager,
+  checkout: ReviewCheckout,
   task: number,
   pr: number,
   agent: Parameters<typeof dispatchRole>[1],
   facts: ReviewerPromptFacts,
-  scan: ScanResult
+  scan: ScanResult,
+  rejected: string[]
 ) {
   const runId = randomUUID()
   const attribution = { VINAYA_RUN_ID: runId, VINAYA_WORK_REF: String(task), VINAYA_FLOW: 'vibe' }
@@ -275,8 +333,20 @@ async function runReviewers(
   // The dispatch Log sink and run recorder both read their identity from the
   // parent environment. Keep it installed until both dispatches have settled.
   Object.assign(process.env, attribution)
+  let finish: (() => void) | undefined
+  let outcome: 'ready' | 'stopped' = 'stopped'
   try {
-    return await Promise.allSettled(
+    try {
+      const log = deps.logHandle(runId, undefined, String(task))
+      log?.run.started({
+        process: 'vinaya',
+        work: { ref: String(task), change: String(pr), commit: facts.manifest.headSha }
+      })
+      finish = () => log?.run.ended({ outcome })
+    } catch {
+      // An unavailable Log must not affect the outcome of a review.
+    }
+    const results = await Promise.allSettled(
       (['reviewer', 'security'] as const).map((role) =>
         dispatchReviewerRole({
           role,
@@ -289,7 +359,25 @@ async function runReviewers(
           dispatch: deps.dispatch,
           dispatchOptions: { pr },
           ...(scan.status === 'pass' ? { securityScanEvidence: scan.evidence } : {}),
+          securityScanFact: scan.status,
           resolveDoctrine: deps.resolveDoctrine,
+          beforeAttempt: async (dispatchRoleName) => {
+            const sources = facts.requiredSources
+            if (!sources?.sources.length) return null
+            const readSource = createReadSourceTool({
+              storeDir: checkout.sourceStore,
+              manifestDigest: sources.manifestDigest,
+              readObject: realSourceProviderDeps(process.cwd()).readObject
+            })
+            return deps.startTools({
+              socketPath: devToolsSocketPath(`${runId}:${dispatchRoleName}`),
+              context: reviewerDevToolContext(readSource),
+              role: dispatchRoleName
+            })
+          },
+          onRejectedReview: (review) => {
+            rejected.push(...rejectedFindings(review))
+          },
           afterAttempt: (_role, handle) => {
             const output = JSON.stringify(handle.reviewOutput?.raw ?? null)
             if (findCredentialPatterns(output, 'review output').length > 0) {
@@ -297,19 +385,35 @@ async function runReviewers(
             }
           },
           stageAttempt: (attempt) => {
-            const staged = stager.stageAttempt(ROUND, role, attempt)
+            const staged = checkout.stager.stageAttempt(ROUND, role, attempt)
             if (!staged?.paths) throw new Error(`Could not stage the judged head for the ${role} attempt.`)
             return staged
           }
         })
       )
     )
+    if (scan.status === 'pass' && reviewProblems(results).length === 0) outcome = 'ready'
+    return results
   } finally {
+    try {
+      finish?.()
+    } catch {
+      // Logging is observational.
+    }
     for (const [key, value] of previous) {
       if (value === undefined) delete process.env[key]
       else process.env[key] = value
     }
   }
+}
+
+function rejectedFindings(review: ReviewResult): string[] {
+  if (review.status !== 'completed') return []
+  return review.findings.map(({ severity, file, line, description }) => {
+    const location = line === null ? file : `${file}:${line}`
+    const text = description?.replace(/\s+/g, ' ').trim() || '(no description given)'
+    return `${review.role} ${severity} ${location.replace(/\s+/g, ' ')} — ${text}`
+  })
 }
 
 function reviewProblems(results: Awaited<ReturnType<typeof runReviewers>>): string[] {
@@ -373,7 +477,7 @@ export async function runVibeReview(
       objectives: objectives?.text ?? '',
       resolvedObjectives: objectives?.objectives ?? [],
       rulings: deps.readRulings(task, pr),
-      ciConclusion: scan.status === 'pass' ? 'green' : scan.status === 'fail' ? 'red' : 'pending',
+      ciConclusion: deps.readCi(manifest.headSha),
       revision: extractSourceRevision(brief) ?? NO_SOURCE_REVISION,
       manifest,
       policy
@@ -388,16 +492,28 @@ export async function runVibeReview(
       priorFindings: [prior.reviewer, prior.security].filter(Boolean).join('\n\n') || '(No prior review verdicts.)'
     })
     let results: Awaited<ReturnType<typeof runReviewers>>
+    const rejected: string[] = []
     try {
-      if (!checkout.stager.stage(ROUND)?.paths) throw new Error('Could not stage the judged head and frozen brief.')
-      results = await runReviewers(deps, checkout.stager, task, pr, agent, facts, scan)
+      const staged = checkout.stager.stage(ROUND)
+      if (!staged?.paths) throw new Error('Could not stage the judged head and frozen brief.')
+      const sources = await deps.prepareSources({
+        brief,
+        round: ROUND,
+        base: extractSourceRevision(brief) ?? manifest.headSha,
+        storeDir: checkout.sourceStore,
+        deps: realSourceProviderDeps(process.cwd())
+      })
+      if (sources.unavailable.length > 0) throw new RequiredSourcesUnavailable(sources.unavailable)
+      facts.requiredSources = reviewerSourceFacts(sources.manifest, null)
+      facts.configScan = deps.scanConfig(staged.dir, checkout.changedPaths)
+      results = await runReviewers(deps, checkout, task, pr, agent, facts, scan, rejected)
     } finally {
       checkout.close()
     }
 
     const problems = reviewProblems(results)
     if (scan.status !== 'pass') problems.push(scanProblem(scan, manifest.headSha))
-    if (problems.length) throw new Error(problems.join('\n'))
+    if (problems.length) throw new Error([...problems, ...new Set(rejected)].join('\n'))
     const [code, security] = results
     if (code?.status !== 'fulfilled' || security?.status !== 'fulfilled' || scan.status !== 'pass') {
       throw new Error('Both reviews and a passing secret scan are required.')

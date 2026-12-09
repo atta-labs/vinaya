@@ -1,11 +1,15 @@
-import { runVibeReview } from '@harness/workflow/loops/dev-review/run-control/vibe-review.js'
-
 const USAGE = 'Usage: vinaya vibe review <pr> --agent <claude|codex>'
 
-/** Parse the pull request and reviewer vendor, then run the review pair. */
-export async function vibeReviewCommand(args: string[]): Promise<void> {
+/** Parse the pull request and vendor, then run the review pair. */
+export async function vibeReviewCommand(
+  args: string[],
+  runVibeReview: (input: {
+    pr: number
+    agent: 'claude' | 'codex'
+  }) => Promise<{ kind: 'posted' | 'refused'; message: string }>
+): Promise<void> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
-    console.log(USAGE)
+    process.stdout.write(`${USAGE}\n`)
     return
   }
   const [number, flag, agent] = args
@@ -28,6 +32,6 @@ export async function vibeReviewCommand(args: string[]): Promise<void> {
     console.error(result.message)
     process.exitCode = 3
   } else {
-    console.log(result.message)
+    process.stdout.write(`${result.message}\n`)
   }
 }

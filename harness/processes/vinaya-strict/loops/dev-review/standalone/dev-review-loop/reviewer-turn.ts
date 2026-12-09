@@ -122,6 +122,8 @@ type ReviewerRoleInput = {
   dispatch: typeof dispatchRole
   dispatchOptions: Pick<DispatchOpts, 'effort' | 'roleLogPath' | 'pr'>
   securityScanEvidence?: string
+  securityScanFact?: 'pass' | 'fail' | 'absent' | 'pending'
+  onRejectedReview?: (review: ReviewResult) => void
   resolveDoctrine?: (role: 'reviewer' | 'security') => Promise<string | null>
   stageAttempt: (attempt: number) => {
     dir: string | null
@@ -159,7 +161,11 @@ export async function dispatchReviewerRole(
   let lastHandle: DispatchHandle | null = null
   for (let attempt = 1; attempt <= 2; attempt++) {
     const { dir: scratchDir, paths: candidateInputPaths } = input.stageAttempt(attempt)
-    const prompt = renderReviewerDispatchPrompt(role, facts, roleDoctrine, candidateInputPaths)
+    const basePrompt = renderReviewerDispatchPrompt(role, facts, roleDoctrine, candidateInputPaths)
+    const prompt =
+      role === 'security' && input.securityScanFact !== undefined
+        ? `${basePrompt}\n\nThe CI line is the overall pull request CI status. For the secrets line, use the individual atta-labs/secret-scan status on the judged head (${input.securityScanFact}) independently of the overall CI status. Only cite a pass when the individual status is pass.`
+        : basePrompt
     const sourceTools = await input.beforeAttempt?.(dispatchRoleName)
     let handle: DispatchHandle
     try {
@@ -276,6 +282,7 @@ export async function dispatchReviewerRole(
       return { verdict, review: accepted }
     } catch (err) {
       if (!(err instanceof ReviewerResultRejected)) throw err
+      input.onRejectedReview?.(accepted)
       lastRejection = err
       lastMissing.push(`attempt ${attempt}: no review (rejected) — ${err.message}`)
     }
