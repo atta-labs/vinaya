@@ -18,6 +18,7 @@ import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '../contract/catalogue.js
 import { createFolderSource } from '../reader/folder-source.js'
 import type { OtelRecord } from '../reader/records.js'
 import { createReader } from '../reader/source.js'
+import { sessionMarkOf } from '../hooks/core.js'
 import { connect, type LogHandle } from '../writer/connect.js'
 
 /**
@@ -52,7 +53,12 @@ const syncState = z
     ended: z.enum(['merged', 'closed']).optional(),
     mergedAt: z.number().optional(),
     reverted: z.boolean().optional(),
-    revertReadTo: z.string().max(40).optional()
+    revertReadTo: z.string().max(40).optional(),
+    /** The commits last asked for the pull requests that hold them, and when, while no pull request was found. */
+    commitsAsked: z
+      .object({ commits: z.string().max(400), at: z.number() })
+      .strict()
+      .optional()
   })
   .strict()
 type SyncState = z.infer<typeof syncState>
@@ -75,6 +81,16 @@ type PullRequest = z.infer<typeof pullRequest>
 const PR_FIELDS =
   'number,url,state,headRefOid,baseRefName,createdAt,mergedAt,closedAt,mergedBy,mergeCommit,mergeable,isCrossRepository'
 const prCommits = z.array(z.object({ sha: z.string() }))
+/** A pull request as GitHub's list of the pull requests associated with a commit gives it. */
+const commitPulls = z.array(
+  z.object({
+    number: z.number().int().positive(),
+    created_at: z.string(),
+    merged_at: z.string().nullable().optional(),
+    closed_at: z.string().nullable().optional(),
+    head: z.object({ repo: z.object({ full_name: z.string() }).nullable() })
+  })
+)
 
 const checkRuns = z.object({
   total_count: z.number().int().nonnegative().optional(),
@@ -100,7 +116,7 @@ export type SyncOptions = {
   gh?: Gh
   now?: () => number
   /** Opens the handle a run's forge records are written through; the SDK's `connect` by default. */
-  open?: (runId: string, workRef: string, onError: () => void) => LogHandle
+  open?: (runId: string, workRef: string, onError: () => void, workflow?: string) => LogHandle
 }
 
 const ms = (iso: string | null | undefined): number | undefined => {
@@ -197,6 +213,51 @@ function findPullRequest(
     .filter((pr) => (ms(pr.mergedAt ?? pr.closedAt) ?? Number.POSITIVE_INFINITY) >= start)
     .sort((a, b) => (ms(b.createdAt) ?? 0) - (ms(a.createdAt) ?? 0))
   return candidates.find((pr) => holdsCommit(gh, repository, pr.number, commits) === true)
+}
+
+/** How many of a run's recorded commits, latest first, are asked for the pull requests that hold them. */
+const COMMITS_ASKED = 5
+
+/** How long after asking the forge about a run's commits, and finding no pull request, the same commits are asked again. */
+export const COMMIT_ASK_AGAIN_MS = 10 * 60 * 1000
+
+/**
+ * The pull request that holds one of the commits the run recorded, whatever its head branch was called: a branch
+ * renamed on push is still the run's. GitHub names the pull requests associated with each commit; those opened from
+ * this repository and not ended before the run began are read whole, latest opened first, and the first that passes
+ * the same filters as a branch match (not from a fork, not ended before the run, holding a recorded commit) is it.
+ */
+function findPullRequestByCommit(
+  gh: Gh,
+  repository: string,
+  start: number,
+  commits: ReadonlySet<string>
+): { pr?: PullRequest; answered: boolean } {
+  const own = repository.toLowerCase()
+  // Whether every read was answered: a forge that could not be read is asked again at the next sync.
+  let answered = true
+  const found = new Map<number, number>()
+  for (const sha of [...commits].slice(0, COMMITS_ASKED)) {
+    if (!/^[0-9a-f]{40,64}$/.test(sha)) continue
+    const pulls = readJson(gh, ['api', `repos/${repository}/commits/${sha}/pulls?per_page=100`], commitPulls)
+    if (pulls === undefined) answered = false
+    for (const pull of pulls ?? []) {
+      if (pull.head.repo?.full_name.toLowerCase() !== own) continue
+      if ((ms(pull.merged_at ?? pull.closed_at) ?? Number.POSITIVE_INFINITY) < start) continue
+      found.set(pull.number, ms(pull.created_at) ?? 0)
+    }
+  }
+  const newestFirst = [...found].sort((a, b) => b[1] - a[1]).map(([number]) => number)
+  for (const number of newestFirst) {
+    const pr = readJson(gh, ['pr', 'view', String(number), '--repo', repository, '--json', PR_FIELDS], pullRequest)
+    if (pr === undefined) answered = false
+    if (pr === undefined || pr.isCrossRepository === true) continue
+    if ((ms(pr.mergedAt ?? pr.closedAt) ?? Number.POSITIVE_INFINITY) < start) continue
+    const holds = holdsCommit(gh, repository, pr.number, commits)
+    if (holds === undefined) answered = false
+    if (holds === true) return { pr, answered: true }
+  }
+  return { answered }
 }
 
 const PASSING = new Set(['success', 'neutral', 'skipped'])
@@ -375,7 +436,7 @@ function takeLock(path: string): (() => void) | undefined {
  * Brings what the forge says of each run's pull request into the run's Log: the pull request it opened, its CI result
  * and failing checks for each head commit, conflicts and their recovery, its merge or close, the merge as the run's
  * approval, and a later revert of the merge. A run is linked to its pull request by the branches its hooks recorded
- * (`vinaya.change.saved`); each fact is written once, remembered in the folder's `.forge-sync` state.
+ * (`vinaya.change.saved`), or else by the commits it recorded on them; each fact is written once, remembered in the folder's `.forge-sync` state.
  */
 export async function syncForge(options: SyncOptions): Promise<RunSync[]> {
   const { folder, repository } = options
@@ -384,8 +445,15 @@ export async function syncForge(options: SyncOptions): Promise<RunSync[]> {
   const now = options.now ?? Date.now
   const open =
     options.open ??
-    ((runId: string, workRef: string, onError: () => void) =>
-      connect({ repoRoot: options.repoRoot, repository, runId, workRef, onError }))
+    ((runId: string, workRef: string, onError: () => void, workflow?: string) =>
+      connect({
+        repoRoot: options.repoRoot,
+        repository,
+        runId,
+        workRef,
+        ...(workflow === undefined ? {} : { workflow }),
+        onError
+      }))
   const stateDir = join(folder, STATE_DIR)
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
   const results: RunSync[] = []
@@ -423,14 +491,33 @@ export async function syncForge(options: SyncOptions): Promise<RunSync[]> {
           pr = findPullRequest(gh, repository, branch, linked.start, linked.commits)
           if (pr !== undefined) break
         }
+        // A branch pushed under another name than the one recorded is found by the commits it holds. The same
+        // commits are asked again only after a while: the sync each turn's end starts would otherwise ask each time.
+        const asked = [...linked.commits].slice(0, COMMITS_ASKED).join(',')
+        const recent = state.commitsAsked?.commits === asked && now() - state.commitsAsked.at < COMMIT_ASK_AGAIN_MS
+        if (pr === undefined && !recent) {
+          const byCommit = findPullRequestByCommit(gh, repository, linked.start, linked.commits)
+          pr = byCommit.pr
+          // Only a forge that answered says the commits are in no pull request yet; a failed read is tried again.
+          if (pr === undefined && byCommit.answered) {
+            state.commitsAsked = { commits: asked, at: now() }
+            saveState(statePath, state)
+          }
+        }
       }
       if (pr === undefined) continue
 
       const wrote: string[] = []
       let failed = false
-      const log = open(runId, `${repository}#${pr.number}`, () => {
-        failed = true
-      })
+      // A session run marked with a workflow keeps it on the records the sync writes into it after the mark.
+      const log = open(
+        runId,
+        `${repository}#${pr.number}`,
+        () => {
+          failed = true
+        },
+        sessionMarkOf(folder, runId)?.workflow
+      )
       try {
         if (state.pr === undefined) {
           log.change.opened({ change: String(pr.number), commit: pr.headRefOid, link: pr.url })

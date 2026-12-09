@@ -178,7 +178,7 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
         session.noteStart(checked)
         session.startAgent(undefined, seat, name(hook.model))
       },
-      { resume: hook.source === 'resume' }
+      { resume: hook.source === 'resume', live: true }
     )
     return
   }
@@ -197,6 +197,7 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
       },
       {
         end: true,
+        live: false,
         transcript: (offset, progress) => transcriptUsage(text(hook.transcript_path), deadline, offset, progress)
       }
     )
@@ -239,7 +240,7 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
         session.noteBranch(checked)
         branch = session.branch
       },
-      { agentId, ...transcript }
+      { agentId, ...transcript, ...(agentId === undefined ? { live: true } : {}) }
     )
     return branch === undefined ? undefined : { turnEnded: runId }
   }

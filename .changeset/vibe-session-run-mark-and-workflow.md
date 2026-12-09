@@ -1,0 +1,5 @@
+---
+"@attalabs/vinaya-log-sdk": minor
+---
+
+A vibe session's run is linked to its work and pull request and carries its workflow. The new `vinaya-log mark --work <ref> --workflow <name>` command, run inside a Claude Code or Codex session, marks the session's current run with no run id: the Claude Code session `CLAUDE_CODE_SESSION_ID` names, or the one session run the hooks hold as live in the checkout. It refuses, saying why, when none or more than one is live. Every record written after the mark carries the work reference and the new `vinaya.workflow.name` attribute (`workflowName` in the catalogue, `workflow` in `connect`'s options). Superpowers task runs carry `superpowers` in it, GSD phase runs carry `gsd`, and the forge records `vinaya-log forge sync` writes into a marked run carry its workflow too. `vinaya-log forge sync` now also links a run to the pull request holding one of its recorded commits, also when the branch was pushed under another name. A session whose start read no commit, then started again after its own commit (a resume, a compaction, a prompt sent mid-turn), now records that commit as `vinaya.change.saved`.

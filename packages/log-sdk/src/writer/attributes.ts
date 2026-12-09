@@ -64,6 +64,8 @@ export type WriterCore = {
   readonly provenance: RecordProvenance
   readonly trust: RecordTrust
   readonly work: Work
+  /** The workflow the run belongs to, carried on every record as `vinaya.workflow.name` when named. */
+  readonly workflow?: string | undefined
   readonly inputs: InputVersions
   readonly moment: Moment
   /** The handle's clock, in milliseconds; the time of the last record written is kept in `lastWrite`. */
@@ -166,6 +168,7 @@ function contextStamps(core: WriterCore): Attrs {
     [ATTRIBUTE_NAMES.workGroup]: work.group,
     [ATTRIBUTE_NAMES.workMilestone]: work.milestone,
     [ATTRIBUTE_NAMES.workSources]: work.sources,
+    [ATTRIBUTE_NAMES.workflowName]: core.workflow,
     [ATTRIBUTE_NAMES.round]: moment.round,
     [ATTRIBUTE_NAMES.seat]: moment.seat,
     [ATTRIBUTE_NAMES.inputBrief]: inputText(inputs.brief),
