@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S, traceIdFor } from '@attalabs/vinaya-log-sdk'
 import { collectSummaries, type CollectFetch, type CollectServer, listRunIds } from './collect'
+import { groupByWorkflow } from './questions'
 import { createStatisticsStore } from './store'
 
 const root = mkdtempSync(join(tmpdir(), 'statistics-collect-'))
@@ -305,6 +306,37 @@ describe('the local copy', () => {
       known: true,
       value: expect.any(String)
     })
+  })
+
+  test('a finished summary stored without a workflow is read again while its files remain, else it stays', async () => {
+    const { folder, storeDir } = dirs()
+    for (const id of ['run-w1', 'run-w2']) {
+      writeFolderFile(folder, id, 'logs', startedDocument(id, 'w1'))
+      writeFolderFile(folder, id, 'traces', runSpanDocument(id, 'w1'))
+    }
+    await collectSummaries({ folder, storeDir })
+    const store = createStatisticsStore(storeDir)
+    for (const id of ['run-w1', 'run-w2']) {
+      const stored = (await store.get(traceIdFor(id))) as unknown as Record<string, unknown>
+      expect(stored.workflow).toBe('vinaya-loop')
+      const { workflow: _gone, ...old } = stored
+      await store.put(old as never, { replaceFinished: true })
+      expect((await store.get(traceIdFor(id)))?.workflow).toBeUndefined()
+    }
+    // The folder print is unchanged, yet the summary without a workflow is read again.
+    expect((await collectSummaries({ folder, storeDir })).runsRead).toBe(2)
+    expect((await store.get(traceIdFor('run-w1')))?.workflow).toBe('vinaya-loop')
+    expect((await collectSummaries({ folder, storeDir })).runsRead).toBe(0)
+
+    // A run whose files are gone is not read: its summary stays without one, and the questions count it as unrecorded.
+    const stored = (await store.get(traceIdFor('run-w2'))) as unknown as Record<string, unknown>
+    const { workflow: _gone, ...old } = stored
+    await store.put(old as never, { replaceFinished: true })
+    rmSync(join(folder, 'run-w2~w1~000000000000.logs.jsonl'))
+    expect((await collectSummaries({ folder, storeDir })).runsRead).toBe(0)
+    const kept = await store.get(traceIdFor('run-w2'))
+    expect(kept?.workflow).toBeUndefined()
+    expect([...groupByWorkflow([kept as never]).keys()]).toEqual(['unrecorded'])
   })
 
   test('a run id holding only command records is not a run', async () => {

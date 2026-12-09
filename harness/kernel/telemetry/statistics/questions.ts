@@ -47,3 +47,16 @@ export const STATISTICS_QUESTIONS = {
 } satisfies Record<`q${number}` | 'confidence', StatisticsQuestion<unknown>>
 
 export type StatisticsQuestionId = keyof typeof STATISTICS_QUESTIONS
+
+/** The workflow a summary stored before the field existed is counted under. */
+export const UNRECORDED_WORKFLOW = 'unrecorded'
+
+/** Run summaries grouped by workflow, in name order; a summary with none is under `unrecorded`. */
+export function groupByWorkflow(summaries: readonly RunSummary[]): Map<string, RunSummary[]> {
+  const groups = new Map<string, RunSummary[]>()
+  for (const summary of summaries) {
+    const name = summary.workflow ?? UNRECORDED_WORKFLOW
+    groups.set(name, [...(groups.get(name) ?? []), summary])
+  }
+  return new Map([...groups].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+}
