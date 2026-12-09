@@ -26,9 +26,9 @@ import { join } from 'node:path'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import {
   exemptPrefixes,
+  isAgentHookState,
   isLocalCopyDeliveryState,
   isLogCacheReaderIndex,
-  isLogHookStatePath,
   isPlanDraftsPath,
   isSanctionedAppend,
   liveTaskPrefixes,
@@ -172,9 +172,15 @@ describe('real runtime directory guard', () => {
       writeFileSync(join(root, hookState, 'codex-run.shard.agent.json'), '{}')
       const staging = join(hookState, 'codex-run.json.staging.tmp')
       writeFileSync(join(root, staging), '{}')
-      expect(touchedSince(root, since, [])).toEqual([])
-      expect(isLogHookStatePath(hookState)).toBe(true)
-      expect(isLogHookStatePath(staging)).toBe(true)
+      const statted: string[] = []
+      const counting = ((path: string, ...rest: unknown[]) => {
+        statted.push(path)
+        return (lstatSync as (...a: unknown[]) => unknown)(path, ...rest)
+      }) as typeof lstatSync
+      expect(touchedSince(root, since, [], [], counting)).toEqual([])
+      expect(statted).toEqual([join(root, 'logs'), join(root, repository)])
+      expect(isAgentHookState(hookState)).toBe(true)
+      expect(isAgentHookState(staging)).toBe(true)
 
       const stray = join(repository, 'stray.jsonl')
       const misplaced = join('other', 'acme-widgets', '.hook-state')
@@ -185,8 +191,8 @@ describe('real runtime directory guard', () => {
       mkdirSync(join(root, nested), { recursive: true })
       mkdirSync(join(root, 'logs', 'other-repo'))
       writeFileSync(join(root, lookalike), 'x')
-      expect(isLogHookStatePath(misplaced)).toBe(false)
-      expect(isLogHookStatePath(nested)).toBe(false)
+      expect(isAgentHookState(misplaced)).toBe(false)
+      expect(isAgentHookState(nested)).toBe(false)
       expect(touchedSince(root, since, []).sort()).toEqual(
         [
           stray,

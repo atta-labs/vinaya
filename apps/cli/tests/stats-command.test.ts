@@ -241,6 +241,38 @@ describe('vinaya stats', () => {
   test('an unknown argument exits 1 with the usage', async () => {
     const h = harness()
     expect(await runStats(['--bogus'], h.deps)).toBe(1)
-    expect(h.err.join('')).toContain('usage: vinaya stats [--json] [--local]')
+    expect(h.err.join('')).toContain('usage: vinaya stats [--json] [--local] [--sweep [--dry-run]]')
+  })
+
+  test('--sweep runs the sweep after collecting and prints what it closed and left', async () => {
+    const h = harness({ served: ['r1'] })
+    const calls: { dryRun: boolean; server: boolean }[] = []
+    const deps: StatsDeps = {
+      ...h.deps,
+      sweep: async (_place, server, dryRun) => {
+        calls.push({ dryRun, server: server !== undefined })
+        return {
+          closed: [{ runId: 'old', workRef: '7', outcome: 'stopped', rule: 'continued as run new' }],
+          left: [{ runId: 'waiting', why: 'paused, waiting for a ruling' }],
+          failed: [],
+          delivery: 'sent 4 line(s) to the Log server, set aside 0, failed 0'
+        }
+      }
+    }
+    expect(await runStats(['--sweep', '--dry-run'], deps)).toBe(0)
+    expect(calls).toEqual([{ dryRun: true, server: true }])
+    const out = h.out.join('')
+    expect(out).toContain('Would close 1 open runs; left 1 open; 0 failed.')
+    expect(out).toContain('would close old (work 7): stopped, continued as run new')
+    expect(out).toContain('left waiting: paused, waiting for a ruling')
+    expect(out).toContain("The closed runs' ends: sent 4 line(s) to the Log server, set aside 0, failed 0.")
+  })
+
+  test('--dry-run alone, or --sweep with no sweep to run, exits 1', async () => {
+    const h = harness()
+    expect(await runStats(['--dry-run'], h.deps)).toBe(1)
+    expect(h.err.join('')).toContain('--dry-run goes with --sweep')
+    expect(await runStats(['--sweep'], h.deps)).toBe(1)
+    expect(h.err.join('')).toContain('--sweep is not available here.')
   })
 })

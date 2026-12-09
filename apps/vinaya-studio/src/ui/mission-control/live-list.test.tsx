@@ -7,12 +7,12 @@ import { JSDOM } from 'jsdom'
 import { act, createElement, Fragment } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { ConnectionSocket, MissionControlState, RepositoryState } from '@/lib/mission-control-connection'
-import type { CoverageView, StatusView, TaskView } from '@/lib/mission-control-protocol'
-import { taskView } from '@/server/projection'
+import type { ConnectionSocket, MissionControlState, RepositoryState } from '@/lib/mission-control/connection'
+import type { CoverageView, StatusView, TaskView } from '@/lib/mission-control/protocol'
+import { taskView } from '@/server/mission-control/projection'
 import { StudioHeaderView } from '@/ui/header'
 import { MissionControlProvider } from './connection-provider'
-import { ageText, boardStatus, LiveFeed, LiveList, MissionControlLiveList } from './live-list'
+import { ageText, boardStatus, LiveFeed, LiveList, MissionControlLiveList, MissionControlLiveView } from './live-list'
 import { MotionProvider, useMotion } from './motion'
 
 const NOW = Date.parse('2026-11-01T10:30:00.000Z')
@@ -80,6 +80,36 @@ const board = (props: { state: MissionControlState; now: number; repository?: st
     )
   )
 const html = (state: MissionControlState) => board({ state, now: NOW })
+
+describe('the connected list scope', () => {
+  const two = stateOf([repo('widgets', [task(7)]), repo('gadgets', [task(8)])])
+  const view = (named: string | null, workflow: 'vinaya-strict' | 'superpowers' | 'gsd' = 'vinaya-strict') =>
+    renderToStaticMarkup(createElement(MissionControlLiveView, { state: two, named, workflow, now: NOW }))
+
+  it('shows only the first repository by owner/repo when the address names none, or one the launch lacks', () => {
+    for (const named of [null, 'acme/none']) {
+      const out = view(named)
+      expect(out.match(/data-task-row/g)).toHaveLength(1)
+      expect(out).toContain('acme/gadgets')
+      expect(out).not.toContain('acme/widgets')
+    }
+    expect(view('acme/widgets')).toContain('acme/widgets')
+    expect(view('acme/widgets')).not.toContain('acme/gadgets')
+  })
+
+  it('says it does not show Superpowers or GSD tasks, and shows no row under their name', () => {
+    for (const [workflow, name] of [
+      ['superpowers', 'Superpowers'],
+      ['gsd', 'GSD']
+    ] as const) {
+      const out = view(null, workflow)
+      expect(out).toContain('data-board-part="workflow-not-read"')
+      expect(out).toContain(`Mission Control does not show ${name} tasks yet`)
+      expect(out).not.toContain('data-task-row')
+    }
+    expect(view(null)).not.toContain('workflow-not-read')
+  })
+})
 
 describe('the live list rows', () => {
   it('names the repository on every row, so identical task numbers stay distinct', () => {
@@ -330,6 +360,8 @@ describe('last sign and motion', () => {
             pathname: '/',
             chosen: null,
             onChoose: () => {},
+            workflow: 'vinaya-strict',
+            onChooseWorkflow: () => {},
             paused: motion.paused,
             onPause: motion.setPaused
           }),
@@ -489,7 +521,9 @@ const head = (state: MissionControlState, over: { chosen?: string | null; pathna
       state,
       pathname: over.pathname ?? '/',
       chosen: over.chosen ?? null,
-      onChoose: () => {}
+      onChoose: () => {},
+      workflow: 'vinaya-strict',
+      onChooseWorkflow: () => {}
     })
   )
 
@@ -501,7 +535,8 @@ describe('the header', () => {
     expect(labels.every((i) => i > 0)).toBe(true)
     expect(labels).toEqual([...labels].sort((x, y) => x - y))
     expect(out).not.toContain('Milestones')
-    expect(out).toContain('data-header-field="repository-filter">All repositories')
+    expect(out).toContain('data-header-field="repository-filter">No repository yet')
+    expect(out).not.toMatch(/All\s+repositories/)
     expect(out).toContain('data-board-dot="live"')
     expect(out).toContain('live · 10:29:30 UTC')
     expect(out).not.toContain('branch')
@@ -720,8 +755,9 @@ describe('the connected list', () => {
     }
   })
 
-  it('lists All repositories first, then each repository with its task count, the chosen one marked', async () => {
+  it('lists each repository with its task count, then each workflow, the chosen ones marked, and no "all" choice', async () => {
     const chosenSeen: (string | null)[] = []
+    const workflowSeen: string[] = []
     const container = document.getElementById('root') as HTMLElement
     const root = createRoot(container)
     const state = stateOf([repo('widgets', [task(1), task(2)]), repo('gadgets', [task(3)])])
@@ -731,17 +767,37 @@ describe('the connected list', () => {
           state,
           pathname: '/',
           chosen: 'acme/gadgets',
-          onChoose: (value) => chosenSeen.push(value)
+          onChoose: (value) => chosenSeen.push(value),
+          workflow: 'vinaya-strict',
+          onChooseWorkflow: (value) => workflowSeen.push(value)
         })
       )
     )
     const trigger = container.querySelector('[data-header-control="repository-filter"]') as HTMLElement
     await act(async () => trigger.click())
     const items = Array.from(document.querySelectorAll('[role="menuitemradio"]'))
-    expect(items.map((item) => item.textContent)).toEqual(['All repositories', 'acme/widgets (2)', 'acme/gadgets (1)'])
-    expect(items.map((item) => item.getAttribute('aria-checked'))).toEqual(['false', 'false', 'true'])
+    expect(items.map((item) => item.textContent)).toEqual([
+      'acme/gadgets (1)',
+      'acme/widgets (2)',
+      'Vinaya strict',
+      'Superpowers',
+      'GSD'
+    ])
+    expect(items.map((item) => item.getAttribute('aria-checked'))).toEqual(['true', 'false', 'true', 'false', 'false'])
+    const labels = Array.from(document.querySelectorAll('[data-slot="dropdown-menu-label"]')).map((l) => l.textContent)
+    expect(labels).toEqual(['Repository', 'Workflow'])
     await act(async () => (items[1] as HTMLElement).click())
     expect(chosenSeen).toEqual(['acme/widgets'])
+    // A radio choice leaves the menu open, so the next choice is made in the same menu, once its items are there.
+    const radios = () => document.querySelectorAll('[role="menuitemradio"]')
+    for (let i = 0; i < 50 && radios().length !== 5; i++)
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      })
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    const again = Array.from(radios())
+    await act(async () => (again[3] as HTMLElement).click())
+    expect(workflowSeen).toEqual(['superpowers'])
     await act(async () => root.unmount())
   })
 

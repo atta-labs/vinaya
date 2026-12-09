@@ -779,20 +779,31 @@ describe('a published pull request that falls into conflict with the default bra
       bound: { findOpenPrForBranch: () => ({ number: 70 }) }
     } as unknown as TaskInput
     let read = -1
+    // The watch reads the state once more before a re-entry: that read answers the poll's own state, not the next one.
+    let reReading = false
     const current = () => reads[Math.min(read, reads.length - 1)]!
-    const ends: Array<{ state: 'merged' | 'closed'; task: number; pr: number }> = []
+    const ends: Array<{ state: 'merged' | 'closed'; task: number; pr: number; halted?: boolean }> = []
     run.options.lifecycle = {
       recordChangeEnded: (ended) => void ends.push(ended),
       handleSignals: false,
       publishedWatch: {
         fetchPrState: () => {
-          read += 1
+          if (reReading) reReading = false
+          else read += 1
           return current().state
         },
-        fetchMergeableState: () => current().mergeable,
-        fetchHeadCiConclusion: () => current().ci ?? 'pending',
+        fetchMergeableState: () => {
+          reReading = true
+          return current().mergeable
+        },
+        fetchHeadCiConclusion: () => {
+          reReading = true
+          return current().ci ?? 'pending'
+        },
         pollMs: 0,
-        sleep: async () => {}
+        sleep: async () => {
+          reReading = false
+        }
       }
     }
     const generation = () => {

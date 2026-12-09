@@ -457,7 +457,17 @@ const writtenEnds = new WeakMap<object, Set<string>>()
  * writes nothing, since a merge linked to no run is not a record of the run.
  */
 export function recordWatchedChangeEnded(
-  ended: { state: 'merged' | 'closed'; task: number; pr: number },
+  ended: {
+    state: 'merged' | 'closed'
+    task: number
+    pr: number
+    /**
+     * The run was halted (paused) when the watch saw the end: nothing continues it, so its end is written here too —
+     * `ready` for a merge, `stopped` for a close — and the task's kept run id is forgotten. A run that published and
+     * then watched its pull request already wrote its end, and passes nothing.
+     */
+    halted?: boolean
+  },
   options: {
     runId?: string
     repository?: string
@@ -492,6 +502,12 @@ export function recordWatchedChangeEnded(
     }
     if (ended.state === 'merged') log.change.merged(detail)
     else log.change.closed(detail)
+    if (ended.halted === true) {
+      pausedRuns.delete(runId)
+      // Ended when the watch saw it: the run may have paused after the merge, so the merge's own time can be earlier.
+      log.run.ended({ outcome: ended.state === 'merged' ? 'ready' : 'stopped' })
+      forgetTaskRunId((options.runtimeDir ?? runtimeDirForThisRepo)(), ended.task)
+    }
   } catch {
     // The record of an end is never a reason to fail the watch that saw it.
   }

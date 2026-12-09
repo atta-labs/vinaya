@@ -75,8 +75,22 @@ export type WriterCore = {
   readonly logger: Logger | undefined
   readonly open: Map<string, OpenSpan>
   readonly current: { run?: SpanParent; round?: SpanParent; phase?: SpanParent; agent?: SpanParent }
-  /** Pauses begun by this handle and not yet resumed, by key. */
-  readonly pauses: Map<string, { ref: SpanParent; startTime: TimeInput; round?: number; why?: string }>
+  /**
+   * Pauses open on this handle, by key: begun by it and not yet resumed, or begun by an earlier process of the run and
+   * taken up when this one carried the run on (`carriedAt`, when it did). A carried pause the leg moves on from without
+   * a resume is ended at `carriedAt`; once ended so, `endedOnCarry` keeps a later resume of it from ending it twice.
+   */
+  readonly pauses: Map<
+    string,
+    {
+      ref: SpanParent
+      startTime: TimeInput
+      round?: number
+      why?: string
+      carriedAt?: number
+      endedOnCarry?: boolean
+    }
+  >
   seq: number
   /** The run's local copy: its folder and the name its files start with; `undefined` when nothing is copied. */
   readonly copy?: { folder(): string; prefix: string }
@@ -236,12 +250,16 @@ export function startSpan(core: WriterCore, input: StartSpanInput): SpanParent {
   if (!isSpanName(input.name)) throw new Error(`span "${input.name}" is not in the catalogue`)
   const attrs = sanitize(core, { ...contextStamps(core), ...input.attrs })
   core.lastWrite = core.now()
+  // One start time for the span and its started event. Left to themselves the span takes the tracer's performance
+  // clock and the event the wall clock; the two drift apart, and a started event later than its own span's start reads
+  // as a span still open (`latestOpenStart`), so a round already ended would be ended again.
+  const startTime = input.startTime ?? Date.now()
   if (spanId !== undefined) core.idGenerator.useNextSpanId(spanId)
   let span: Span
   try {
     span = core.tracer.startSpan(
       redact(input.name, core.home),
-      { attributes: attrs, ...(input.startTime !== undefined ? { startTime: input.startTime } : {}) },
+      { attributes: attrs, startTime },
       contextFor(input.parent)
     )
   } finally {
@@ -261,7 +279,7 @@ export function startSpan(core: WriterCore, input: StartSpanInput): SpanParent {
         [ATTRIBUTE_NAMES.parentSpanId]: input.parent?.spanId
       },
       ref,
-      input.startTime
+      startTime
     )
   }
   return ref

@@ -57,6 +57,7 @@ function baseRun(extra: Attrs = {}) {
       {
         [A.runId]: 'run-1',
         [A.workRef]: 'task-9',
+        [A.processName]: 'vinaya',
         [A.processVersion]: 'p-2',
         [A.runSeats]: ['seat-a', 'seat-b'],
         [A.runSeatModels]: ['seat-a=model-x']
@@ -103,6 +104,7 @@ describe('summarizeRun: the run', () => {
     expect(summary?.timeToGreenMs).toEqual({ known: true, value: 250_000 })
     expect(summary?.pauses).toBe(1)
     expect(summary?.waitedMs).toEqual({ known: true, value: 30_000 })
+    expect(summary?.processName).toEqual({ known: true, value: 'vinaya' })
     expect(summary?.processVersion).toEqual({ known: true, value: 'p-2' })
     expect(summary?.flowVersion).toEqual({ known: true, value: 'flow-3' })
     expect(summary?.processDigest).toEqual({ known: true, value: 'sha256:abc' })
@@ -156,6 +158,76 @@ describe('summarizeRun: the run', () => {
     const summary = summarizeRun([...baseRun(), open])
     expect(summary?.pauses).toBe(1)
     expect(summary?.waitedMs.known).toBe(false)
+  })
+
+  test('a run carried on by a second process reads its rounds, total and time to green over the whole run', () => {
+    // The first process ran three rounds and exited; the second restarted its rounds at 1, ran one, and ended the run
+    // with its own figures alone: one round, three minutes.
+    const writer = (r: OtelRecord, w: string): OtelRecord => ({ ...r, writerId: w })
+    const [start, run] = baseRun({ [A.runRounds]: 1, [A.runTotalMs]: 180_000, [A.runTimeToGreenMs]: 180_000 }) as [
+      OtelRecord,
+      OtelRecord
+    ]
+    const records = [
+      start,
+      run,
+      writer(event(E.roundStarted, 110, { [A.roundNumber]: 1 }, 'started', 'round-1'), 'first'),
+      writer(span(S.round, 110, 140, { [A.roundNumber]: 1 }, null, 'round-1'), 'first'),
+      writer(event(E.roundStarted, 150, { [A.roundNumber]: 2 }, 'started', 'round-2'), 'first'),
+      writer(span(S.round, 150, 180, { [A.roundNumber]: 2 }, null, 'round-2'), 'first'),
+      writer(event(E.roundStarted, 190, { [A.roundNumber]: 3 }, 'started', 'round-3'), 'first'),
+      writer(event(E.exited, 200, { [A.exitKind]: 'signal' }), 'first'),
+      writer(event(E.roundStarted, 210, { [A.roundNumber]: 1 }, 'started', 'round-1'), 'second'),
+      writer(event(E.stopRuleMet, 300, { [A.rule]: 'approved' }), 'second'),
+      writer(event(E.exited, 400, { [A.exitKind]: 'finished' }), 'second')
+    ]
+    const summary = summarizeRun(records)
+    expect(summary?.rounds).toEqual({ known: true, value: 4 })
+    expect(summary?.totalMs).toEqual({ known: true, value: 300_000 })
+    expect(summary?.timeToGreenMs).toEqual({ known: true, value: 200_000 })
+  })
+
+  test("a carried run's time to green ends at its own approval, not the one a later forge sync writes", () => {
+    const writer = (r: OtelRecord, w: string): OtelRecord => ({ ...r, writerId: w })
+    const [start, run] = baseRun({ [A.runTimeToGreenMs]: 90_000 }) as [OtelRecord, OtelRecord]
+    const records = [
+      start,
+      run,
+      writer(event(E.exited, 200, { [A.exitKind]: 'paused' }), 'first'),
+      writer(event(E.stopRuleMet, 300, { [A.rule]: 'approved' }), 'second'),
+      writer(event(E.exited, 400, { [A.exitKind]: 'finished' }), 'second'),
+      writer(event(E.changeMerged, 259_200, {}), 'sync'),
+      writer(event(E.stopRuleMet, 259_200, { [A.rule]: 'approved' }), 'sync')
+    ]
+    expect(summarizeRun(records)?.timeToGreenMs).toEqual({ known: true, value: 200_000 })
+  })
+
+  test('a resumed process re-opening the round it paused in counts that round once', () => {
+    const writer = (r: OtelRecord, w: string): OtelRecord => ({ ...r, writerId: w })
+    const [start, run] = baseRun({ [A.runRounds]: 3 }) as [OtelRecord, OtelRecord]
+    const records = [
+      start,
+      run,
+      writer(event(E.roundStarted, 110, { [A.roundNumber]: 1 }, 'started', 'round-1'), 'first'),
+      writer(span(S.round, 110, 140, { [A.roundNumber]: 1 }, null, 'round-1'), 'first'),
+      writer(event(E.roundStarted, 150, { [A.roundNumber]: 2 }, 'started', 'round-2'), 'first'),
+      writer(span(S.round, 150, 180, { [A.roundNumber]: 2 }, null, 'round-2'), 'first'),
+      writer(event(E.roundStarted, 190, { [A.roundNumber]: 3 }, 'started', 'round-3'), 'first'),
+      writer(event(E.exited, 200, { [A.exitKind]: 'paused' }), 'first'),
+      writer(event(E.roundStarted, 250, { [A.roundNumber]: 3 }, 'started', 'round-3'), 'second'),
+      writer(span(S.round, 190, 290, { [A.roundNumber]: 3 }, null, 'round-3'), 'second'),
+      writer(event(E.stopRuleMet, 300, { [A.rule]: 'approved' }), 'second'),
+      writer(event(E.exited, 400, { [A.exitKind]: 'finished' }), 'second')
+    ]
+    expect(summarizeRun(records)?.rounds).toEqual({ known: true, value: 3 })
+  })
+
+  test('a run one process ran keeps the figures it recorded', () => {
+    const records = [...baseRun(), event(E.stopRuleMet, 390, { [A.rule]: 'approved' }), event(E.exited, 400, {})]
+    const summary = summarizeRun(records)
+    expect(summary?.rounds).toEqual({ known: true, value: 2 })
+    expect(summary?.totalMs).toEqual({ known: true, value: 300_000 })
+    expect(summary?.timeToGreenMs).toEqual({ known: true, value: 250_000 })
   })
 
   test('a total time missing from the run span is derived from its own start and end', () => {

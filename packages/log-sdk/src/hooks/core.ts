@@ -47,6 +47,12 @@ import type { CheckedOut } from './branch.js'
 import { openRegularFile } from './files.js'
 import type { TranscriptProgress, TranscriptResult } from './transcript.js'
 
+/** The workflow a Superpowers plan task's run belongs to: its process, whichever coding agent ran it. */
+export const SUPERPOWERS_PROCESS = 'superpowers'
+
+/** The workflow a GSD phase's run belongs to: its process, whichever coding agent ran it. */
+export const GSD_PROCESS = 'gsd'
+
 const stepKind = z.enum([
   'reading',
   'searching',
@@ -444,7 +450,7 @@ class HookSession {
     const log = this.taskLog(task)
     if (log === undefined) return
     log.run.started({
-      process: this.host.name,
+      process: SUPERPOWERS_PROCESS,
       work: { ref: `Task ${task}`, title: name },
       startTime,
       ...(state.version === undefined ? {} : { processVersion: state.version })
@@ -502,14 +508,14 @@ class HookSession {
       log.run.stopRuleMet({ rule: 'approved' })
       this.checkWrite()
       this.end(
-        spanName(S.run, this.host.name),
+        spanName(S.run, SUPERPOWERS_PROCESS),
         'run',
         undefined,
         task.startTime,
         {
           [A.operationName]: 'invoke_workflow',
           [A.runId]: log.runId,
-          [A.processName]: this.host.name,
+          [A.processName]: SUPERPOWERS_PROCESS,
           [A.runRounds]: task.round,
           [A.runOutcome]: 'ready',
           [A.runTimeToGreenMs]: Math.max(0, now - task.startTime)
@@ -583,7 +589,7 @@ class HookSession {
     if (log === undefined) return
     const version = gsdVersion(repoRoot)
     log.run.started({
-      process: this.host.name,
+      process: GSD_PROCESS,
       work: { ref: `Phase ${phase}`, title: name },
       startTime,
       ...(version === undefined ? {} : { processVersion: version })
@@ -699,14 +705,14 @@ class HookSession {
     log.run.stopRuleMet({ rule: green ? 'approved' : 'escalated' })
     this.checkWrite()
     this.end(
-      spanName(S.run, this.host.name),
+      spanName(S.run, GSD_PROCESS),
       'run',
       undefined,
       phase.startTime,
       {
         [A.operationName]: 'invoke_workflow',
         [A.runId]: log.runId,
-        [A.processName]: this.host.name,
+        [A.processName]: GSD_PROCESS,
         [A.runRounds]: phase.round,
         [A.runOutcome]: green ? 'ready' : 'escalated',
         ...(green ? { [A.runTimeToGreenMs]: Math.max(0, now - phase.startTime) } : {})

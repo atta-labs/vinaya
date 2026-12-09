@@ -15,6 +15,7 @@ const config: NextConfig = {
     '@attalabs/vinaya-log-sdk',
     '@vinaya/cms',
     '@vinaya/mission-control',
+    '@vinaya/statistics',
     '@vinaya/ui'
   ]
 }

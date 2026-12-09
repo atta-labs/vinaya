@@ -53,6 +53,7 @@ function run(id: string, extra: Partial<RunSummary> = {}): RunSummary {
     notPassed: [],
     checkTimeMs: U(),
     phaseTimeMs: U(),
+    processName: U(),
     processVersion: U(),
     flowVersion: U(),
     processDigest: U(),

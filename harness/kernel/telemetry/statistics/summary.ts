@@ -90,6 +90,8 @@ export type RunSummary = {
   readonly endedAt: Figure<string>
   /** False while the run span has not ended; the ended figures are then unknown. */
   readonly finished: boolean
+  /** Present when no runner wrote the run's end and the sweep closed it: the rule it closed it by. */
+  readonly sweptBecause?: string
   readonly outcome: Figure<string>
   readonly stopRule: Figure<string>
   readonly rounds: Figure<number>
@@ -113,6 +115,8 @@ export type RunSummary = {
   readonly notPassed: readonly NotPassed[]
   readonly checkTimeMs: Figure<Readonly<Record<string, TimeTotal>>>
   readonly phaseTimeMs: Figure<Readonly<Record<string, TimeTotal>>>
+  /** The process the run start names (`vinaya.process.name`): the process for a Vinaya run, the host for a hook run. */
+  readonly processName: Figure<string>
   readonly processVersion: Figure<string>
   readonly flowVersion: Figure<string>
   readonly processDigest: Figure<string>
@@ -494,6 +498,50 @@ function pullRequestNumber(records: readonly OtelRecord[]): Figure<number> {
 }
 
 /**
+ * A fact the forge sync writes into a run from what GitHub says: its pull request and CI. A writer that wrote only
+ * these is the sync, never the run's own process, and its records' times say when the sync ran.
+ */
+export function forgeFact(record: OtelRecord): boolean {
+  return (
+    record.name.startsWith('vinaya.change.') || record.name.startsWith('vinaya.checks') || record.name === E.stopRuleMet
+  )
+}
+
+/** The writers of a run's own processes: every writer that wrote something other than a forge fact. */
+function runWritersOf(records: readonly OtelRecord[]): Set<string | null> {
+  return new Set(records.filter((r) => !forgeFact(r)).map((r) => r.writerId))
+}
+
+/**
+ * How many rounds a run's round starts name. A start counts as a new round unless it re-opens a round the run still
+ * holds open: a resumed process starting the round it paused in writes the same round span again, and that is one
+ * round, not two. A start whose span an earlier round already ended (a later process restarting its numbers at 1)
+ * is a new round.
+ */
+function countRoundStarts(records: readonly OtelRecord[]): number {
+  const starts = records.filter((r) => r.kind === 'started' && r.name === E.roundStarted).sort(byTime)
+  const ends = records.filter((r) => isSpan(r, S.round))
+  const lastStart = new Map<string, OtelRecord>()
+  let count = 0
+  for (const start of starts) {
+    const key = `${start.traceId}:${start.spanId}`
+    const previous = lastStart.get(key)
+    const at = ns(start.time) ?? 0n
+    const endedSince =
+      previous !== undefined &&
+      ends.some((end) => {
+        const endAt = ns(end.time)
+        return (
+          `${end.traceId}:${end.spanId}` === key && endAt !== null && endAt >= (ns(previous.time) ?? 0n) && endAt <= at
+        )
+      })
+    if (previous === undefined || endedSince) count += 1
+    lastStart.set(key, start)
+  }
+  return count
+}
+
+/**
  * One run's records as one summary, or `null` when they hold no run start
  * (neither the run's started event nor its run span). The records are one
  * run's; a run is never keyed by its work reference.
@@ -518,12 +566,32 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
     finished ? figureOf(value, reason) : unknown(notEnded)
 
   const roundRecords = summarizeRounds(records)
-  const recordedRounds = num(ownAttrs, A.runRounds)
-  const total = num(spanAttrs, A.runTotalMs)
   const stop = records
     .filter((r) => isEvent(r, E.stopRuleMet))
     .sort(byTime)
     .at(-1)
+  // A run carried on by more than one process (it exited and a later process took it up) ends with the figures of
+  // its last process alone: its rounds, total and time to green are read over the whole run instead.
+  const legs = records.filter((r) => isEvent(r, E.exited)).length
+  const carried = legs > 1
+  const roundStarts = countRoundStarts(records)
+  const recordedRounds = carried
+    ? Math.max(num(ownAttrs, A.runRounds) ?? 0, roundStarts) || null
+    : num(ownAttrs, A.runRounds)
+  const total = carried ? null : num(spanAttrs, A.runTotalMs)
+  // The run's own approval, never the one the forge sync writes when it first sees the merge: that one is stamped
+  // with the time the sync ran, which may be days after the run went green.
+  const writers = runWritersOf(records)
+  const approved = records
+    .filter((r) => isEvent(r, E.stopRuleMet) && str(r.attributes, A.rule) === 'approved' && writers.has(r.writerId))
+    .sort(byTime)
+    .at(-1)
+  const greenAt = approved === undefined ? null : ns(approved.time)
+  const recordedGreen = num(spanAttrs, A.runTimeToGreenMs)
+  const timeToGreen =
+    carried && recordedGreen !== null && greenAt !== null && startNs !== null
+      ? ms(greenAt) - ms(startNs)
+      : recordedGreen
 
   const pauseIds = new Set<string>()
   const pauseSpans = records.filter((r) => isSpan(r, S.pause))
@@ -570,6 +638,8 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
   const opened = records.some((r) => isEvent(r, E.changeOpened))
 
   const startedAt = startNs === null ? unknown<string>('no start time recorded') : known(isoOf(startNs))
+  const swept =
+    finished && str(spanAttrs, A.actor) === 'sweep' ? (str(spanAttrs, A.reason) ?? 'no rule recorded') : null
 
   return {
     runId: figureOf(own(A.runId), 'no run id recorded'),
@@ -578,6 +648,7 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
     startedAt,
     endedAt: endNs === null ? unknown(notEnded) : known(isoOf(endNs)),
     finished,
+    ...(swept === null ? {} : { sweptBecause: swept }),
     outcome: ended(str(spanAttrs, A.runOutcome), 'no run outcome recorded'),
     stopRule:
       stop === undefined
@@ -591,7 +662,7 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
         : startNs !== null && endNs !== null
           ? known(ms(endNs) - ms(startNs))
           : unknown('no total time recorded'),
-    timeToGreenMs: ended(num(spanAttrs, A.runTimeToGreenMs), 'no time to green recorded'),
+    timeToGreenMs: ended(timeToGreen, 'no time to green recorded'),
     pauses: pauseIds.size,
     waitedMs:
       pauseIds.size === 0 ? known(0) : openPauses > 0 ? unknown(`${openPauses} pause(s) not ended`) : known(waited),
@@ -625,6 +696,7 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
       phaseSpans.length === 0
         ? unknown('no phase span recorded')
         : known(totals(phaseSpans, (r) => str(r.attributes, A.phaseName) ?? 'unrecorded')),
+    processName: figureOf(own(A.processName), 'no process name recorded'),
     processVersion: figureOf(own(A.processVersion) ?? resourceOf(A.processVersion), 'no process version recorded'),
     flowVersion: figureOf(resourceOf(A.flowVersion), 'no flow version recorded'),
     processDigest: figureOf(resourceOf(A.processDigest), 'no process digest recorded'),

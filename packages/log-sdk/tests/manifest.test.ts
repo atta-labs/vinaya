@@ -186,6 +186,7 @@ const ROOT_ENTRY_NAMES = [
   'describeContractFailure',
   'identityOf',
   'isSpanName',
+  'latestOpenStart',
   'narrate',
   'processAndRunnerOf',
   'readFields',

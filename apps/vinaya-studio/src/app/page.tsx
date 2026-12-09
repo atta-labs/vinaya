@@ -1,9 +1,15 @@
-import { MissionControlLiveList } from '@/ui/mission-control/live-list'
+import { redirect } from 'next/navigation'
 
-/**
- * Mission Control, Studio's landing screen: the minimal live task list. The server renders the connecting frame; the
- * list fills in once the browser opens the application WebSocket with the session it already holds.
- */
-export default function MissionControlPage() {
-  return <MissionControlLiveList />
+/** Vinaya Brain opens on Mission Control; the header's repository and workflow choice rides along. */
+export default async function BrainHome({
+  searchParams
+}: {
+  searchParams: Promise<Record<string, string | string[]>>
+}) {
+  const query = new URLSearchParams()
+  for (const [key, value] of Object.entries(await searchParams)) {
+    for (const one of Array.isArray(value) ? value : [value]) query.append(key, one)
+  }
+  const rest = query.toString()
+  redirect(rest ? `/mission-control?${rest}` : '/mission-control')
 }

@@ -54,3 +54,4 @@ harness/kernel/evals/**  harness/kernel/evals/evals.md
 harness/processes/vinaya-strict/evals/**  harness/kernel/evals/evals.md
 packages/log-sdk/src/**  packages/log-sdk/specs/log-sdk.md
 harness/kernel/telemetry/statistics/**  harness/kernel/telemetry/statistics.md
+harness/kernel/telemetry/statistics-live.ts  harness/kernel/telemetry/statistics.md

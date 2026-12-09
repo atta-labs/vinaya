@@ -12,6 +12,13 @@ export function mockNextNavigation(): void {
   mock.module('next/navigation', () => ({
     usePathname: () => '/',
     useRouter: () => ({ replace: () => {} }),
-    useSearchParams: () => useContext(TestSearchParams) ?? new URLSearchParams()
+    useSearchParams: () => useContext(TestSearchParams) ?? new URLSearchParams(),
+    // Next's own redirect and not-found throw an error whose digest carries the outcome; these throw the same shape.
+    redirect: (url: string) => {
+      throw Object.assign(new Error('NEXT_REDIRECT'), { digest: `NEXT_REDIRECT;replace;${url};307;` })
+    },
+    notFound: () => {
+      throw Object.assign(new Error('NEXT_HTTP_ERROR_FALLBACK;404'), { digest: 'NEXT_HTTP_ERROR_FALLBACK;404' })
+    }
   }))
 }

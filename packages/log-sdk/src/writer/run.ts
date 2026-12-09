@@ -10,6 +10,8 @@ import {
   type WriterCore,
   type Work
 } from './attributes.js'
+import type { OtelRecord } from '../reader/records.js'
+import { latestOpenStart } from '../reader/span-start.js'
 import { endFromCopy, findOpenStart } from './carried.js'
 import { writeWholeSpan } from './whole-span.js'
 
@@ -114,7 +116,75 @@ export function started(core: WriterCore, options: StartRun = {}): SpanParent {
   return ref
 }
 
+/**
+ * Ends each pause an earlier process left open and this carried-on leg moved on from without a resume: the run went on
+ * when this process carried it on, so that is when the pause ended.
+ */
+export function endCarriedPauses(core: WriterCore): void {
+  for (const pause of core.pauses.values()) {
+    if (pause.carriedAt === undefined || pause.endedOnCarry === true) continue
+    pause.endedOnCarry = true
+    writeWholeSpan(core, S.pause, pause.ref, runSpanRef(core), pause.startTime, pause.carriedAt, {
+      [A.roundNumber]: pause.round,
+      [A.pauseWhy]: pause.why,
+      [A.pauseBy]: 'run'
+    })
+  }
+}
+
+/**
+ * What a run leaves open when it ends is ended with it: a pause no resume ended (`by` run) and the round no assessment
+ * closed (outcome `stopped`), whether this process or an earlier one began them.
+ */
+function endWhatIsOpen(core: WriterCore, endTime: TimeInput): void {
+  endCarriedPauses(core)
+  const ended = new Set<string>()
+  for (const [key, pause] of core.pauses) {
+    core.pauses.delete(key)
+    if (pause.endedOnCarry === true) continue
+    ended.add(pause.ref.spanId)
+    writeWholeSpan(core, S.pause, pause.ref, runSpanRef(core), pause.startTime, endTime, {
+      [A.roundNumber]: pause.round,
+      [A.pauseWhy]: pause.why,
+      [A.pauseBy]: 'run'
+    })
+  }
+  if (!core.enabled) return
+  for (;;) {
+    const start = findOpenStart(core, E.pauseStarted, (r) => !ended.has(r.spanId))
+    if (start === undefined) break
+    ended.add(start.spanId)
+    endFromCopy(core, {
+      event: E.pauseStarted,
+      base: S.pause,
+      start,
+      parent: runSpanRef(core),
+      attrs: { [A.pauseBy]: 'run' },
+      endTime
+    })
+  }
+  const round = core.current.round
+  if (round !== undefined && core.open.has(round.spanId)) {
+    endSpan(core, round, { [A.roundOutcome]: 'stopped' }, endTime)
+  } else {
+    const start = findOpenStart(core, E.roundStarted)
+    if (start !== undefined)
+      endFromCopy(core, {
+        event: E.roundStarted,
+        base: S.round,
+        suffix: A.roundNumber,
+        start,
+        parent: runSpanRef(core),
+        attrs: { [A.roundOutcome]: 'stopped' },
+        endTime
+      })
+  }
+  delete core.current.round
+  delete core.moment.round
+}
+
 export function ended(core: WriterCore, options: EndRun = {}): void {
+  endWhatIsOpen(core, options.endTime ?? core.now())
   const ref = core.current.run
   const attrs = {
     [A.runRounds]: options.rounds,
@@ -142,6 +212,62 @@ export function ended(core: WriterCore, options: EndRun = {}): void {
   })
   // The run is written; a second end must not find it open again.
   delete core.current.run
+}
+
+/** A run no runner ended, closed by the sweep from the run's own records. */
+export type SweptRun = {
+  /** The run's records, read from wherever the sweep found them: the Log server or the local copy. */
+  records: readonly OtelRecord[]
+  outcome: 'ready' | 'stopped'
+  /** The rule that closed it, in words: carried as `vinaya.reason`. */
+  rule: string
+  endTime: TimeInput
+}
+
+/**
+ * Closes a run no runner ended, from its records alone: each pause and round still open is ended at `endTime` (the
+ * pause by `run`, the round `stopped`), then the run span is written whole with the outcome, `vinaya.actor` `sweep` and
+ * the rule as `vinaya.reason`. `false` when the records hold no open run start, so a run already ended is never
+ * written again.
+ */
+export function swept(core: WriterCore, sweep: SweptRun): boolean {
+  if (!core.enabled) return false
+  const records = sweep.records
+  const spanId = spanIdFor(core.runId, 'run')
+  const start = latestOpenStart(records, E.runStarted, core.traceId, (r) => r.spanId === spanId)
+  if (start === undefined) return false
+  const parent = { traceId: start.traceId, spanId: start.spanId }
+  const by = { [A.actor]: 'sweep', [A.reason]: sweep.rule }
+  for (const [event, base, suffix, attrs] of [
+    [E.pauseStarted, S.pause, undefined, { [A.pauseBy]: 'run' }],
+    [E.roundStarted, S.round, A.roundNumber, { [A.roundOutcome]: 'stopped' }]
+  ] as const) {
+    const done = new Set<string>()
+    for (;;) {
+      const open = latestOpenStart(records, event, core.traceId, (r) => !done.has(r.spanId))
+      if (open === undefined) break
+      done.add(open.spanId)
+      endFromCopy(core, {
+        event,
+        base,
+        ...(suffix === undefined ? {} : { suffix }),
+        start: open,
+        parent,
+        attrs: { ...attrs, ...by },
+        endTime: sweep.endTime
+      })
+    }
+  }
+  endFromCopy(core, {
+    event: E.runStarted,
+    base: S.run,
+    suffix: A.processName,
+    start,
+    parent: undefined,
+    attrs: { [A.runOutcome]: sweep.outcome, ...by },
+    endTime: sweep.endTime
+  })
+  return true
 }
 
 /** The run is alive: the open round and phase, as an event on the run span. */
@@ -180,7 +306,13 @@ export function paused(core: WriterCore, options: Pause = {}): SpanParent {
 
 /** Ends the pause span, whole: its start was taken by `paused`, or is given by a later process. */
 export function resumed(core: WriterCore, options: Resume): void {
-  let ref = options.pause ?? [...core.pauses.values()].at(-1)?.ref
+  const latest = [...core.pauses.values()].at(-1)
+  // A carried pause this leg already ended when it moved on: the resume names the same pause, ended once.
+  if (options.pause === undefined && latest?.endedOnCarry === true) {
+    core.pauses.delete(latest.ref.spanId)
+    return
+  }
+  let ref = options.pause ?? latest?.ref
   if (ref === undefined) {
     // A later process: the latest pause left open in the local copy.
     const start = findOpenStart(core, E.pauseStarted)

@@ -4,7 +4,7 @@ import { type IncomingMessage, request, type ServerResponse } from 'node:http'
 import { WebSocket } from 'ws'
 import type { TaskPicture, TerminalEntry } from '@harness/workflow/tools/mission-control/picture.ts'
 import { emptyRecordMemory } from '@harness/workflow/tools/record-lines.ts'
-import { parseTerminalPage, TERMINAL_PAGE_MAX } from '../lib/mission-control-protocol.ts'
+import { parseTerminalPage, TERMINAL_PAGE_MAX } from '../lib/mission-control/protocol.ts'
 import {
   createStudioHost,
   createTerminalRoute,
@@ -15,7 +15,7 @@ import {
   TASK_LIST_ROUTE,
   TERMINAL_ROUTE
 } from './host'
-import type { RepositorySnapshot } from './picture-service.ts'
+import type { RepositorySnapshot } from './mission-control/picture-service.ts'
 import { BOOTSTRAP_ROUTE, createLaunchSecret } from './session.ts'
 
 const hosts: StudioHost[] = []

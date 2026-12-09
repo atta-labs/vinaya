@@ -1360,6 +1360,21 @@ describe('a watched pull request that ends is recorded on the run', () => {
     expect(world.errors).toEqual([])
   })
 
+  test('a pull request merged while its CI was read red is read as merged, never sent back to the Developer', async () => {
+    const watch = { ...watchOf(['OPEN', 'MERGED']), fetchHeadCiConclusion: () => 'red' as const }
+    expect(await watchPublishedPullRequest(330, watch, new AbortController().signal)).toBe('merged')
+  })
+
+  test('a pull request closed while its mergeability was read conflicting is read as closed', async () => {
+    const watch = { ...watchOf(['OPEN', 'CLOSED']), fetchMergeableState: () => 'CONFLICTING' as const }
+    expect(await watchPublishedPullRequest(331, watch, new AbortController().signal)).toBe('closed')
+  })
+
+  test('a red read on a pull request still open is returned as red', async () => {
+    const watch = { ...watchOf(['OPEN']), fetchHeadCiConclusion: () => 'red' as const }
+    expect(await watchPublishedPullRequest(332, watch, new AbortController().signal)).toBe('red')
+  })
+
   test('a pull request closed without merging writes one close and no merge', async () => {
     const world = createRunLifecycleWorld()
     const recorder = world.process()

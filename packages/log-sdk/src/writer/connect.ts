@@ -199,6 +199,11 @@ export type LogHandle = {
     endTime: TimeInput,
     attributes?: Attrs
   ): void
+  /**
+   * Closes a run no runner ended, from its records (read from the Log server or the local copy): its open pauses and
+   * rounds and the run span, marked as the sweep's. `false` when they hold no open run start.
+   */
+  swept(sweep: run.SweptRun): boolean
   flush(): Promise<void>
   shutdown(): Promise<void>
 }
@@ -442,6 +447,7 @@ function connectWriter(options: ConnectOptions, hookSettings?: Extract<SettingsR
 
   const methods = {
     settings,
+    swept: (o: run.SweptRun): boolean => guard(core, () => run.swept(core, o), false),
     run: {
       started: s((o?: run.StartRun) => {
         // A run another process started is carried on, not started again.
@@ -454,8 +460,15 @@ function connectWriter(options: ConnectOptions, hookSettings?: Extract<SettingsR
         run.ended(core, o)
       }),
       alive: g(() => run.alive(core)),
-      stageChanged: g((c: { from?: run.Stage; to: run.Stage; round?: number }) => run.stageChanged(core, c)),
-      paused: s((o?: run.Pause) => run.paused(core, o)),
+      stageChanged: g((c: { from?: run.Stage; to: run.Stage; round?: number }) => {
+        // A carried-on leg that moves to work again has left the pause an earlier process began.
+        if (!c.to.startsWith('paused')) run.endCarriedPauses(core)
+        run.stageChanged(core, c)
+      }),
+      paused: s((o?: run.Pause) => {
+        run.endCarriedPauses(core)
+        return run.paused(core, o)
+      }),
       resumed: g((o: run.Resume) => run.resumed(core, o)),
       cancelled: g((d?: { round?: number; by?: string }) => run.cancelled(core, d)),
       retried: g((d?: { failed?: string; tries?: number; recovered?: boolean }) => run.retried(core, d)),

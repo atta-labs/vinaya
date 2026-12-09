@@ -657,6 +657,32 @@ describe('the deciding steps write their own rows', () => {
     ])
   })
 
+  test('an approval a deciding step records before the publication writes no ready close', () => {
+    const loopEvent = (event: Record<string, unknown>) => ({
+      kind: 'dev_review_loop',
+      payload: {},
+      loop_id: 'l',
+      ...event
+    })
+    const stdout = JSON.stringify({
+      decision: { type: 'publish' },
+      events: [
+        loopEvent({ event: 'stop_condition_met', round: 3, condition: 'green' }),
+        loopEvent({
+          event: 'journal_finalized',
+          rounds: 3,
+          total_wall_ms: 10,
+          time_to_green_ms: 10,
+          files_changed_total: 1,
+          final_head: 'abc',
+          result: 'merged_ready'
+        })
+      ]
+    })
+    for (const step of ['validate-reviewer-outputs', 'ready-push', 'open-pull-request', 'read-ci-once'])
+      expect(written(step, { exitCode: 0, stdout })).toEqual(['dev_review_loop/stop_condition_met'])
+  })
+
   test('a red-gate turn that left work unpushed writes its one resume', async () => {
     const turn = {
       turnResult: {

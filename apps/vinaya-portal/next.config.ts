@@ -7,6 +7,7 @@ const config: NextConfig = {
     '@attalabs/harness',
     '@vinaya/cms',
     '@vinaya/mission-control',
+    '@vinaya/statistics',
     '@vinaya/ui'
   ],
   // The docs read their Markdown from disk with a computed path, which tracing cannot see.

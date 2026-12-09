@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { schemaIssueDetail } from '../../../../harness/kernel/config/loader/config-loader.ts'
 import { resolveLogsSetting } from '../../../../harness/kernel/config/schema/config-schema.ts'
 import { resolveRuntimeDir } from '../../../../harness/kernel/run-paths.ts'
+import { statisticsStoreDir } from '@harness/kernel/telemetry/statistics/store.ts'
 import {
   GLOBAL_CONFIG_PATH,
   LOCAL_CONFIG_FILENAME,
@@ -211,6 +212,32 @@ function resolveSource(repository: LaunchRepository, deps: ResolveDeps): Reposit
   return {
     ok: true,
     spec: { kind: 'folder', folderRoot, repoDir: join(folderRoot, repoFolderName(repository.remote)) }
+  }
+}
+
+/** Where one repository's statistics are read from and kept: its local-copy folder and the statistics store. */
+export type StatisticsPlace = { folder: string; storeDir: string }
+
+/**
+ * The repository's statistics place, from its own configuration: the same local-copy folder the Log source reads and
+ * the store `vinaya stats` keeps under the runtime folder, so Studio and the command share one store. `null` when the
+ * configuration is unreadable or turns the Log off.
+ */
+export function statisticsPlaceOf(repository: LaunchRepository, deps: ResolveDeps = {}): StatisticsPlace | null {
+  const read = readConfig(repository.root)
+  if (!read.ok || read.config?.logs === false) return null
+  const runtimeDir = resolveRuntimeDir({
+    repo: repository.remote,
+    localConfig: read.config,
+    unattended: false,
+    home: deps.home,
+    repoRoot: repository.root
+  })
+  const setting = resolveLogsSetting(read.config)
+  const folderRoot = setting && 'folder' in setting ? setting.folder : join(runtimeDir, 'logs')
+  return {
+    folder: join(folderRoot, repoFolderName(repository.remote)),
+    storeDir: statisticsStoreDir(runtimeDir)
   }
 }
 

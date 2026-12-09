@@ -146,6 +146,20 @@ export function carryOn(core: WriterCore, options: StartRun): SpanParent | undef
     const number = round.attributes[A.roundNumber]
     if (typeof number === 'number') core.moment.round = number
   }
+  // A pause an earlier process left open is the leg's to end: by a resume, or at this start when the leg moves on.
+  // Read over every file, this handle's own too: a resume it wrote before carrying the run on already ended the pause.
+  const pause = latestOpenStart(copyRecords(core, 'all'), E.pauseStarted, core.traceId)
+  if (pause !== undefined) {
+    const number = pause.attributes[A.roundNumber]
+    const why = pause.attributes[A.pauseWhy]
+    core.pauses.set(pause.spanId, {
+      ref: { traceId: pause.traceId, spanId: pause.spanId },
+      startTime: timeInput(pause.time),
+      ...(typeof number === 'number' ? { round: number } : {}),
+      ...(typeof why === 'string' ? { why } : {}),
+      carriedAt: core.now()
+    })
+  }
   const stage = records
     .filter((r) => r.kind === 'event' && r.name === E.stageChanged && r.traceId === core.traceId)
     .reduce<OtelRecord | undefined>(

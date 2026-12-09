@@ -158,8 +158,8 @@ export function isLocalCopyDeliveryState(rel: string): boolean {
   return parts.length >= 3 && parts[0] === 'logs' && parts[1] !== '' && parts[2] === '.otlp-delivery'
 }
 
-/** Whether `rel` is the Log hooks' state folder (`logs/<repository>/.hook-state`) or a path beneath it. */
-export function isLogHookStatePath(rel: string): boolean {
+/** Whether `rel` is an agent session's Log hook state folder (`logs/<repository>/.hook-state`) or a path beneath it. */
+export function isAgentHookState(rel: string): boolean {
   const parts = rel.split(sep)
   return (
     parts.length >= 3 &&
@@ -272,9 +272,9 @@ function runRecordNamesRunningProcess(taskDir: string): boolean {
  * Paths (relative to `root`) touched since `sinceMs`; `[]` when the directory does not exist.
  * `liveAtStart` is the live tasks' exempt prefixes read at start: by default the set this
  * module took when it loaded, when `root` is the directory it was taken from, else none.
- * Each folder is listed with entry types: a local copy's delivery folder is skipped by its path, unread, and a
- * regular file that names a sanctioned append is accepted by its name and listed type, neither stat'ed. `statFn`
- * is the stat every other entry gets (default `lstatSync`), so a test can count the calls.
+ * The walk uses listed entry types to skip delivery and hook state directories unread and to accept regular files
+ * that name sanctioned appends. Those entries need no stat. `statFn` defaults to `lstatSync` and lets tests count
+ * the stat calls for other entries.
  */
 export function touchedSince(
   root: string,
@@ -299,10 +299,14 @@ export function touchedSince(
       const full = join(dir, name)
       const rel = relative(root, full)
       if (exemptAll.some((p) => rel === p || rel.startsWith(`${p}/`))) continue
-      // Decided from the path and the listed type alone, before any stat: a local copy's delivery folder is
-      // skipped unread (it can hold tens of thousands of files), and a sanctioned append's regular file is
-      // recorded without a stat. A listing that reports no type answers false and falls through to the stat.
-      if (entry.isDirectory() && isLocalCopyDeliveryState(rel)) continue
+      // Use the path and listed type to skip exempt directories and record sanctioned files without a stat.
+      if (entry.isDirectory()) {
+        if (isLocalCopyDeliveryState(rel)) continue
+        if (isAgentHookState(rel)) {
+          sanctionedFolders.add(rel.split(sep)[1] as string)
+          continue
+        }
+      }
       if (entry.isFile() && isSanctionedAppend(rel)) {
         sanctionedFolders.add(rel.split(sep)[1] as string)
         continue
@@ -318,7 +322,7 @@ export function touchedSince(
       // only when it was created during this run; a changed file inside it is
       // flagged on its own path by the walk.
       if (st.isDirectory()) {
-        if (isLogHookStatePath(rel)) {
+        if (isAgentHookState(rel)) {
           sanctionedFolders.add(rel.split(sep)[1] as string)
           continue
         }
