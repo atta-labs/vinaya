@@ -25,6 +25,7 @@ import { spawnSyncBudgeted } from '@harness/kernel/conformance/unit/process-fixt
 import {
   claudePlannerSeatArgs,
   codexPlannerSeatMcpTable,
+  codexPlannerSeatRules,
   PLANNER_SEAT_SERVER_NAME,
   plannerSeatMcpConfigFileBody
 } from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
@@ -67,7 +68,7 @@ function hostToolsPath(): string {
   return [...found].filter((d) => !['claude', 'codex'].some((v) => existsSync(join(d, v)))).join(':')
 }
 
-type Run = { argv: string[]; codexConfig: string | null }
+type Run = { argv: string[]; codexConfig: string | null; codexRules: string | null }
 
 /** Runs one dispatch of the Planner role on `agent` with a fake vendor, and reads what the vendor was given. */
 function dispatchWithFakeVendor(agent: 'claude' | 'codex', withSeat: boolean): Run {
@@ -76,6 +77,7 @@ function dispatchWithFakeVendor(agent: 'claude' | 'codex', withSeat: boolean): R
   const bin = tempDir('vinaya-planner-seat-bin-')
   const argvFile = join(cwd, 'argv.txt')
   const configFile = join(cwd, 'codex-config.toml')
+  const rulesFile = join(cwd, 'codex-rules.rules')
   const promptFile = join(cwd, 'prompt.txt')
   writeFileSync(promptFile, 'draft the Issue')
   mkdirSync(join(home, '.codex'), { recursive: true })
@@ -85,6 +87,7 @@ function dispatchWithFakeVendor(agent: 'claude' | 'codex', withSeat: boolean): R
     '#!/bin/sh',
     `for a in "$@"; do printf '%s\\n' "$a" >> "${argvFile}"; done`,
     `if [ -n "$CODEX_HOME" ] && [ -f "$CODEX_HOME/config.toml" ]; then cat "$CODEX_HOME/config.toml" > "${configFile}"; fi`,
+    `if [ -n "$CODEX_HOME" ] && [ -d "$CODEX_HOME/rules" ]; then cat "$CODEX_HOME"/rules/*.rules > "${rulesFile}"; fi`,
     'cat > /dev/null',
     agent === 'claude'
       ? `printf '%s\\n' '{"type":"result","session_id":"s","usage":{"input_tokens":1,"output_tokens":1}}'`
@@ -112,7 +115,8 @@ function dispatchWithFakeVendor(agent: 'claude' | 'codex', withSeat: boolean): R
   expect(run.status, run.stderr).toBe(0)
   return {
     argv: existsSync(argvFile) ? readFileSync(argvFile, 'utf8').split('\n').filter(Boolean) : [],
-    codexConfig: existsSync(configFile) ? readFileSync(configFile, 'utf8') : null
+    codexConfig: existsSync(configFile) ? readFileSync(configFile, 'utf8') : null,
+    codexRules: existsSync(rulesFile) ? readFileSync(rulesFile, 'utf8') : null
   }
 }
 
@@ -125,7 +129,7 @@ describe('the Planner seat registration helpers', () => {
       '--allowedTools',
       `mcp__${PLANNER_SEAT_SERVER_NAME}`,
       '--disallowedTools',
-      `mcp__${PLANNER_SEAT_SERVER_NAME}__plan_approve,mcp__${PLANNER_SEAT_SERVER_NAME}__plan_publish`
+      `mcp__${PLANNER_SEAT_SERVER_NAME}__plan_approve,mcp__${PLANNER_SEAT_SERVER_NAME}__plan_publish,Bash(gh:*),Bash(git push:*)`
     ])
     const config = JSON.parse(plannerSeatMcpConfigFileBody(SEAT)) as {
       mcpServers: Record<string, { command: string; args: string[] }>
@@ -153,7 +157,7 @@ describe('dispatchRole with a Planner seat', () => {
     const configPath = argv[argv.indexOf('--mcp-config') + 1]
     expect(configPath).toBeDefined()
     expect(argv[argv.indexOf('--disallowedTools') + 1]).toBe(
-      `mcp__${PLANNER_SEAT_SERVER_NAME}__plan_approve,mcp__${PLANNER_SEAT_SERVER_NAME}__plan_publish`
+      `mcp__${PLANNER_SEAT_SERVER_NAME}__plan_approve,mcp__${PLANNER_SEAT_SERVER_NAME}__plan_publish,Bash(gh:*),Bash(git push:*)`
     )
     expect(argv[argv.indexOf('--allowedTools') + 1]).toBe(`mcp__${PLANNER_SEAT_SERVER_NAME}`)
     // The seat file lives only as long as the dispatch.
@@ -169,6 +173,13 @@ describe('dispatchRole with a Planner seat', () => {
     }
     expect(parsed.mcp_servers[PLANNER_SEAT_SERVER_NAME]?.disabled_tools).toEqual(['plan_approve', 'plan_publish'])
     expect(parsed.mcp_servers[PLANNER_SEAT_SERVER_NAME]?.args).toEqual(SEAT.args)
+  })
+
+  it('a Codex dispatch with the seat stages execpolicy rules forbidding the forge CLI and pushes', () => {
+    const { codexRules } = dispatchWithFakeVendor('codex', true)
+    expect(codexRules).toContain(codexPlannerSeatRules())
+    expect(codexRules).toContain('pattern = ["gh"], decision = "forbidden"')
+    expect(codexRules).toContain('pattern = ["git","push"], decision = "forbidden"')
   })
 
   it('a dispatch without the seat changes no argument and stages no seat', () => {

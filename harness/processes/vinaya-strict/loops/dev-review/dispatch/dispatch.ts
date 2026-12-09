@@ -185,8 +185,25 @@ export type PlannerSeatRegistration = {
 /** The name the Planner's tool server is registered under, the same name the repository's `.mcp.json` gives it. */
 export const PLANNER_SEAT_SERVER_NAME = 'vinaya-planner-tools'
 
-/** The rules file a Codex home staged only to carry the Planner seat holds: no rule, since the role has no floor. */
-const NO_MACHINE_STATE_FLOOR_RULES = '# This role carries no machine-state floor.\n'
+/**
+ * The shell commands a dispatch carrying the Planner seat refuses, on both
+ * vendors: the seat drafts and reviews only, so it holds no forge command and
+ * no push. Claude denies them as `Bash(<prefix>:*)`; Codex forbids them in the
+ * execpolicy rules of the home staged for the seat.
+ */
+export const PLANNER_SEAT_DENIED_COMMANDS: readonly (readonly string[])[] = [['gh'], ['git', 'push']]
+
+/** The Codex execpolicy rules a home staged for the Planner seat holds. */
+export function codexPlannerSeatRules(): string {
+  const justification = 'a Planner seat dispatch drafts and reviews only; it runs no forge command and no push'
+  return `${[
+    '# Vinaya Planner seat dispatch: forge commands and pushes are forbidden.',
+    ...PLANNER_SEAT_DENIED_COMMANDS.map(
+      (tokens) =>
+        `prefix_rule(pattern = ${JSON.stringify(tokens)}, decision = "forbidden", justification = ${JSON.stringify(justification)}, match = ${JSON.stringify([[...tokens, 'x']])})`
+    )
+  ].join('\n')}\n`
+}
 
 /** The Claude `--mcp-config` file body registering the Planner's tool server alone. */
 export function plannerSeatMcpConfigFileBody(seat: PlannerSeatRegistration): string {
@@ -206,11 +223,14 @@ export function plannerSeatMcpConfigFileBody(seat: PlannerSeatRegistration): str
 /**
  * The Claude flags registering the Planner's tool server and nothing else:
  * `--strict-mcp-config` so no other MCP source loads, the server's tools
- * allowed, and each withheld tool denied by its full `mcp__<server>__<tool>`
- * name — a deny wins over the server-wide allow.
+ * allowed, each withheld tool denied by its full `mcp__<server>__<tool>`
+ * name, and the seat's forge and push commands denied — a deny wins over an allow.
  */
 export function claudePlannerSeatArgs(mcpConfigPath: string, seat: PlannerSeatRegistration): string[] {
-  const denied = seat.withheldTools.map((tool) => `mcp__${PLANNER_SEAT_SERVER_NAME}__${tool}`)
+  const denied = [
+    ...seat.withheldTools.map((tool) => `mcp__${PLANNER_SEAT_SERVER_NAME}__${tool}`),
+    ...PLANNER_SEAT_DENIED_COMMANDS.map((tokens) => `Bash(${tokens.join(' ')}:*)`)
+  ]
   return [
     '--strict-mcp-config',
     '--mcp-config',
@@ -4935,7 +4955,8 @@ export async function dispatchRole(
   // A Planner seat needs a staged home even for a role with no floor: its
   // table is this dispatch's own `config.toml`, never the operator's file.
   const codexPlannerSeat = agent === 'codex' ? (opts.plannerSeat ?? null) : null
-  const codexPolicyRules = codexExecpolicyRules ?? (codexPlannerSeat !== null ? NO_MACHINE_STATE_FLOOR_RULES : null)
+  const codexPolicyRules =
+    codexPlannerSeat === null ? codexExecpolicyRules : `${codexExecpolicyRules ?? ''}${codexPlannerSeatRules()}`
   const withPlannerSeat = (toml: string): string =>
     codexPlannerSeat === null ? toml : `${toml}\n${codexPlannerSeatMcpTable(codexPlannerSeat)}`
   if (agent === 'codex' && codexPolicyRules !== null && !codexHomeAlreadyStaged) {

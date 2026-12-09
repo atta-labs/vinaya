@@ -121,27 +121,36 @@ function world(opts: { actor?: string; markFails?: boolean } = {}): World {
 
   const deps: VibeShipDeps = {
     cwd: work,
+    env: {},
     runtimeDir: () => runtime,
     remoteDefault: (cwd) => resolveRemoteDefaultBranch(cwd),
-    ops: {
-      readPlanDraft: (name) => {
+    planner: () => ({
+      call: async (tool, args) => {
+        const name = String(args.tranche)
         const stored = drafts.get(name)
-        return stored ? { ok: true, draft: stored.draft, fingerprint: FINGERPRINT } : { ok: false, message: 'none' }
+        if (tool === 'plan_draft_read') {
+          return stored
+            ? { ok: true, result: { draft: stored.draft, fingerprint: FINGERPRINT } }
+            : { ok: false, message: 'none' }
+        }
+        if (tool === 'plan_review_status') {
+          return { ok: true, result: { status: { approved: stored?.approved ?? false, openFindings: [] } } }
+        }
+        if (tool === 'plan_approve') {
+          calls.push(`approve ${name} ${String(args.fingerprint)}`)
+          return { ok: true, result: {} }
+        }
+        if (tool === 'plan_publish') {
+          calls.push(`publish ${name}`)
+          return {
+            ok: true,
+            result: { tasks: [{ task: 1, issue: ISSUE, url: null, alreadyPublished: false }], warnings: [] }
+          }
+        }
+        return { ok: false, message: `unknown tool ${tool}` }
       },
-      planReviewStatus: (name) =>
-        ({
-          ok: true,
-          status: { approved: drafts.get(name)?.approved ?? false, openFindings: [] }
-        }) as never,
-      approvePlanReview: (input) => {
-        calls.push(`approve ${input.tranche} ${input.fingerprint}`)
-        return { ok: true } as never
-      },
-      publishPlan: async (input) => {
-        calls.push(`publish ${input.tranche}`)
-        return { ok: true, tasks: [{ task: 1, issue: ISSUE, url: null, alreadyPublished: false }], warnings: [] }
-      }
-    },
+      close: () => {}
+    }),
     dispatch: async (role, agent, _prompt, dispatchOpts) => {
       calls.push(`dispatch ${role} ${agent} withheld=${dispatchOpts.plannerSeat?.withheldTools.join(',')}`)
       drafts.set(vibeDraftName('feature/shine'), { draft: draftOf(vibeDraftName('feature/shine')), approved: true })
@@ -304,4 +313,69 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
     expect(result.kind).toBe('refused')
     expect(w.calls.filter((c) => !c.startsWith('dispatch'))).toEqual([])
   })
+
+  it('the approving run ships the recorded head with uncommitted tracked changes left in place', async () => {
+    const w = world()
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    writeFileSync(join(w.work, 'src', 'feature.ts'), 'a later edit the person has not committed\n')
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind, result.message).toBe('opened')
+    expect(readFileSync(join(w.work, 'src', 'feature.ts'), 'utf8')).toBe('a later edit the person has not committed\n')
+    expect(git(w.remote, 'rev-parse', `refs/heads/task/issue-${ISSUE}`)).toBe(git(w.work, 'rev-parse', 'HEAD'))
+  })
+
+  it('a local task branch the command did not create is refused and left in place', async () => {
+    const w = world()
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    git(w.main, 'branch', `task/issue-${ISSUE}`, 'main')
+    const before = git(w.main, 'rev-parse', `refs/heads/task/issue-${ISSUE}`)
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain(`task/issue-${ISSUE}`)
+    expect(git(w.main, 'rev-parse', `refs/heads/task/issue-${ISSUE}`)).toBe(before)
+    expect(w.calls.some((c) => c.startsWith('program pr'))).toBe(false)
+  })
+
+  it('a failure after publishing resumes from the failed step on the next approving run', async () => {
+    const w = world()
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    const runProgram = w.deps.runProgram
+    let failReport = true
+    w.deps.runProgram = (name, args, cwd) => {
+      if (name === 'pr-report' && failReport) {
+        failReport = false
+        w.calls.push(`program ${name} ${args[0]}`)
+        return { status: 1, stdout: '', stderr: 'the checks could not run' }
+      }
+      return runProgram(name, args, cwd)
+    }
+    const failed = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(failed.kind).toBe('refused')
+    expect(failed.message).toContain(`Issue #${ISSUE} is published`)
+    expect(failed.message).toContain(`vinaya vibe ship --approve ${FINGERPRINT}`)
+    expect(git(w.work, 'branch', '--list', `task/issue-${ISSUE}`)).toBe('')
+
+    const resumed = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(resumed.kind, resumed.message).toBe('opened')
+    const draft = vibeDraftName('feature/shine')
+    expect(w.calls.slice(1)).toEqual([
+      `approve ${draft} ${FINGERPRINT}`,
+      `publish ${draft}`,
+      'program task-brief --issue',
+      'program pr-report --write',
+      'program pr-report --write',
+      'program pr create'
+    ])
+  })
+
+  for (const marker of ['VINAYA_ROLE', 'VINAYA_DRIVER_PID']) {
+    it(`the approving run refuses inside a dispatched agent session (${marker} set)`, async () => {
+      const w = world()
+      await runVibeShip({ agent: 'claude' }, w.deps)
+      const result = await runVibeShip({ approve: FINGERPRINT }, { ...w.deps, env: { [marker]: 'planner' } })
+      expect(result.kind).toBe('refused')
+      expect(result.message).toContain(marker)
+      expect(w.calls.filter((c) => !c.startsWith('dispatch'))).toEqual([])
+    })
+  }
 })
