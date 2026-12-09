@@ -32,12 +32,15 @@ const BRIEF = [
 
 const tempDirs: string[] = []
 const savedEnv: Record<string, string | undefined> = {}
+let gitConfigDir = ''
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 beforeAll(() => {
   // Every git call here, the library's included, reads a scratch identity and no machine-wide hook setting.
-  const config = join(tempDir('vinaya-vibe-ship-gitconfig-'), 'config')
+  // The identity outlives each test's own directories: it goes only after the last test.
+  gitConfigDir = realpathSync(mkdtempSync(join(tmpdir(), 'vinaya-vibe-ship-gitconfig-')))
+  const config = join(gitConfigDir, 'config')
   writeFileSync(config, '[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n')
   for (const [key, value] of Object.entries({ GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: '1' })) {
     savedEnv[key] = process.env[key]
@@ -49,6 +52,7 @@ afterAll(() => {
     if (value === undefined) delete process.env[key]
     else process.env[key] = value
   }
+  rmSync(gitConfigDir, { recursive: true, force: true })
 })
 
 function tempDir(prefix: string): string {
