@@ -120,6 +120,12 @@ export type RunSummary = {
   readonly processVersion: Figure<string>
   readonly flowVersion: Figure<string>
   readonly processDigest: Figure<string>
+  /**
+   * The workflow the run belongs to: the name its records carry (`vinaya.workflow.name`, the latest when two differ),
+   * else a governed run's flow id, else `vinaya-loop`, else `session`. A summary stored before the field existed has
+   * none; the questions group it under `unrecorded`.
+   */
+  readonly workflow?: string
   readonly pullRequestNumber: Figure<number>
   readonly pullRequestState: Figure<'open' | 'merged' | 'closed'>
   /** Revert and incident events recorded for the run; zero means none were recorded. */
@@ -633,6 +639,16 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
     return null
   }
 
+  const workflowOf = (): string => {
+    const named = records
+      .filter((r) => str(r.attributes, A.workflowName) !== null)
+      .sort(byTime)
+      .at(-1)
+    if (named !== undefined) return str(named.attributes, A.workflowName) as string
+    if (records.some((r) => r.provenance === 'governed')) return resourceOf(A.flowId) ?? 'vinaya-loop'
+    return 'session'
+  }
+
   const prEvents = records.filter((r) => isEvent(r, E.changeMerged) || isEvent(r, E.changeClosed)).sort(byTime)
   const lastEnd = prEvents.at(-1)
   const opened = records.some((r) => isEvent(r, E.changeOpened))
@@ -700,6 +716,7 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
     processVersion: figureOf(own(A.processVersion) ?? resourceOf(A.processVersion), 'no process version recorded'),
     flowVersion: figureOf(resourceOf(A.flowVersion), 'no flow version recorded'),
     processDigest: figureOf(resourceOf(A.processDigest), 'no process digest recorded'),
+    workflow: workflowOf(),
     pullRequestNumber: pullRequestNumber(records),
     pullRequestState:
       lastEnd !== undefined
