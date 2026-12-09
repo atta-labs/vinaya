@@ -1836,6 +1836,74 @@ describe('checkObjectivesRespectBoundary', () => {
     expect(r.status).toBe('fail')
     expect(r.errors[0]).toMatch(/apps\/cli\/src\/checks\/registry\.test\.ts/)
   })
+
+  const plain = 'The write gate validates the brief before it reaches the forge.'
+  const parentFolderBody = (
+    testLine: string,
+    objective: string,
+    exclusion: { surfaceOut: string; boundaryOut: string } = {
+      surfaceOut: 'apps/cli/src/checks',
+      boundaryOut: 'apps/cli/src/checks/registry.ts'
+    }
+  ): string =>
+    [
+      `**Boundary** — In: \`apps/cli/src/lib\`. Out: \`${exclusion.boundaryOut}\`.`,
+      '',
+      '## Objectives',
+      '',
+      `O1. ${objective}`,
+      '',
+      '## Surface',
+      '',
+      'in: apps/cli/src/lib',
+      `out: ${exclusion.surfaceOut}`,
+      '',
+      '## Parts',
+      '',
+      'Part 1 (O1) — the write gate validates the brief.',
+      '',
+      '## Test plan',
+      '',
+      '```',
+      `${testLine} → 0 fail`,
+      '```'
+    ].join('\n')
+  const surfaceOnly = { surfaceOut: 'apps/cli/src/checks', boundaryOut: 'the loop' }
+  const boundaryOnly = { surfaceOut: '—', boundaryOut: 'apps/cli/src/checks/registry.ts' }
+
+  it('passes a Test plan command run from a parent folder of an excluded glob or Boundary Out: file', () => {
+    const line = 'bun test --cwd apps/cli/src lib/a.test.ts'
+    expect(checkObjectivesRespectBoundary(parentFolderBody(line, plain, surfaceOnly)).status).toBe('pass')
+    expect(checkObjectivesRespectBoundary(parentFolderBody(line, plain, boundaryOnly)).status).toBe('pass')
+    expect(
+      checkObjectivesRespectBoundary(parentFolderBody('bun test --cwd apps/cli src/a.test.ts', plain, surfaceOnly))
+        .status
+    ).toBe('pass')
+  })
+
+  it('still fails a Test plan command naming the excluded path itself or a path inside it', () => {
+    for (const line of ['bun test --cwd apps/cli/src/checks a.test.ts', 'bun test apps/cli/src/checks/other.test.ts']) {
+      expect(checkObjectivesRespectBoundary(parentFolderBody(line, plain, surfaceOnly)).status).toBe('fail')
+    }
+    expect(
+      checkObjectivesRespectBoundary(
+        parentFolderBody('bun test apps/cli/src/checks/registry.test.ts', plain, boundaryOnly)
+      ).status
+    ).toBe('pass')
+    expect(
+      checkObjectivesRespectBoundary(
+        parentFolderBody('bun test --cwd apps/cli/src/checks/registry.ts a.test.ts', plain, boundaryOnly)
+      ).status
+    ).toBe('fail')
+  })
+
+  it('still fails an objective naming a parent folder of an excluded path', () => {
+    const r = checkObjectivesRespectBoundary(
+      parentFolderBody('bun test apps/cli/src/lib/a.test.ts', 'Everything under `apps/cli/src` is reworked.')
+    )
+    expect(r.status).toBe('fail')
+    expect(r.errors[0]).toMatch(/O1/)
+  })
 })
 
 describe('checkNoForeignTaskOwnership', () => {

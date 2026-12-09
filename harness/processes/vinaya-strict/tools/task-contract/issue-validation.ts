@@ -2449,12 +2449,22 @@ export function checkObjectivesRespectBoundary(body: string): IssueSectionResult
   const boundaryOutPaths = namedPathsIn(boundaryOutText(body))
   if (outGlobs.length === 0 && boundaryOutPaths.length === 0) return { status: 'pass', errors: [] }
 
-  const excludes = (path: string): string | null => {
-    const glob = outGlobs.find((g) => globCoversPath(g, path))
+  // `globCoversPath` also matches a path that is a PARENT of the excluded one;
+  // a prose claim over a parent folder still claims work inside the excluded
+  // path. A command run from a parent folder does not, so the Test plan check
+  // uses the narrower equal-or-inside test.
+  const insideOrEqual = (excluded: string, path: string): boolean => {
+    const g = excluded.replace(/\/\*\*?$/, '').replace(/\/+$/, '')
+    const p = path.replace(/\/+$/, '')
+    return globCoversPath(excluded, path) && (g === '*' || p === g || p.startsWith(`${g}/`))
+  }
+  const excludesBy = (match: (excluded: string, path: string) => boolean, path: string): string | null => {
+    const glob = outGlobs.find((g) => match(g, path))
     if (glob) return `the Surface's \`out:\` glob \`${glob}\``
-    const boundaryPath = boundaryOutPaths.find((p) => globCoversPath(p, path))
+    const boundaryPath = boundaryOutPaths.find((p) => match(p, path))
     return boundaryPath ? `the Boundary's \`Out:\` clause naming \`${boundaryPath}\`` : null
   }
+  const excludes = (path: string): string | null => excludesBy(globCoversPath, path)
 
   const errors: string[] = []
 
@@ -2490,7 +2500,7 @@ export function checkObjectivesRespectBoundary(body: string): IssueSectionResult
   if (testPlan.ok && testPlan.value.kind === 'commands') {
     for (const line of [...testPlan.value.lines, ...testPlan.value.principal, ...testPlan.value.live]) {
       for (const path of namedPathsInCommandLine(line)) {
-        const excluder = excludes(path)
+        const excluder = excludesBy(insideOrEqual, path)
         if (excluder) {
           errors.push(`issue-validation Test plan/Boundary: "${line}" names \`${path}\`, which ${excluder} excludes.`)
         }
