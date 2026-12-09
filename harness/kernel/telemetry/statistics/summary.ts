@@ -498,6 +498,21 @@ function pullRequestNumber(records: readonly OtelRecord[]): Figure<number> {
 }
 
 /**
+ * A fact the forge sync writes into a run from what GitHub says: its pull request and CI. A writer that wrote only
+ * these is the sync, never the run's own process, and its records' times say when the sync ran.
+ */
+export function forgeFact(record: OtelRecord): boolean {
+  return (
+    record.name.startsWith('vinaya.change.') || record.name.startsWith('vinaya.checks') || record.name === E.stopRuleMet
+  )
+}
+
+/** The writers of a run's own processes: every writer that wrote something other than a forge fact. */
+function runWritersOf(records: readonly OtelRecord[]): Set<string | null> {
+  return new Set(records.filter((r) => !forgeFact(r)).map((r) => r.writerId))
+}
+
+/**
  * How many rounds a run's round starts name. A start counts as a new round unless it re-opens a round the run still
  * holds open: a resumed process starting the round it paused in writes the same round span again, and that is one
  * round, not two. A start whose span an earlier round already ended (a later process restarting its numbers at 1)
@@ -564,7 +579,14 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
     ? Math.max(num(ownAttrs, A.runRounds) ?? 0, roundStarts) || null
     : num(ownAttrs, A.runRounds)
   const total = carried ? null : num(spanAttrs, A.runTotalMs)
-  const greenAt = stop !== undefined && str(stop.attributes, A.rule) === 'approved' ? ns(stop.time) : null
+  // The run's own approval, never the one the forge sync writes when it first sees the merge: that one is stamped
+  // with the time the sync ran, which may be days after the run went green.
+  const writers = runWritersOf(records)
+  const approved = records
+    .filter((r) => isEvent(r, E.stopRuleMet) && str(r.attributes, A.rule) === 'approved' && writers.has(r.writerId))
+    .sort(byTime)
+    .at(-1)
+  const greenAt = approved === undefined ? null : ns(approved.time)
   const recordedGreen = num(spanAttrs, A.runTimeToGreenMs)
   const timeToGreen =
     carried && recordedGreen !== null && greenAt !== null && startNs !== null

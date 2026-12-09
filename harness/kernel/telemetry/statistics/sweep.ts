@@ -21,7 +21,7 @@ import { execFile } from 'node:child_process'
 import { EVENT_NAMES as E, latestOpenStart, type OtelRecord, type SweptRun } from '@attalabs/vinaya-log-sdk'
 import { type CollectServer, readRunRecords } from './collect'
 import { createStatisticsStore } from './store'
-import type { RunSummary } from './summary'
+import { forgeFact, type RunSummary } from './summary'
 
 /** How long a run that exited stays quiet before the sweep closes it. */
 export const QUIET_MS = 7 * 24 * 60 * 60 * 1000
@@ -85,16 +85,6 @@ export async function decideSweep(
   if (run.exited && context.now - run.lastAt >= QUIET_MS)
     return { close: true, outcome: 'stopped', rule: 'quiet for seven days after it exited' }
   return { close: false, why: run.exited ? 'exited less than seven days ago' : 'no exit recorded' }
-}
-
-/**
- * A fact the forge sync writes into a run from what GitHub says: its pull request and CI. A writer that wrote only
- * these is the sync, never the run's own process, and its records' times say when the sync ran.
- */
-function forgeFact(record: OtelRecord): boolean {
-  return (
-    record.name.startsWith('vinaya.change.') || record.name.startsWith('vinaya.checks') || record.name === E.stopRuleMet
-  )
 }
 
 /**

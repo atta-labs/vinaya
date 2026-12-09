@@ -187,6 +187,21 @@ describe('summarizeRun: the run', () => {
     expect(summary?.timeToGreenMs).toEqual({ known: true, value: 200_000 })
   })
 
+  test("a carried run's time to green ends at its own approval, not the one a later forge sync writes", () => {
+    const writer = (r: OtelRecord, w: string): OtelRecord => ({ ...r, writerId: w })
+    const [start, run] = baseRun({ [A.runTimeToGreenMs]: 90_000 }) as [OtelRecord, OtelRecord]
+    const records = [
+      start,
+      run,
+      writer(event(E.exited, 200, { [A.exitKind]: 'paused' }), 'first'),
+      writer(event(E.stopRuleMet, 300, { [A.rule]: 'approved' }), 'second'),
+      writer(event(E.exited, 400, { [A.exitKind]: 'finished' }), 'second'),
+      writer(event(E.changeMerged, 259_200, {}), 'sync'),
+      writer(event(E.stopRuleMet, 259_200, { [A.rule]: 'approved' }), 'sync')
+    ]
+    expect(summarizeRun(records)?.timeToGreenMs).toEqual({ known: true, value: 200_000 })
+  })
+
   test('a resumed process re-opening the round it paused in counts that round once', () => {
     const writer = (r: OtelRecord, w: string): OtelRecord => ({ ...r, writerId: w })
     const [start, run] = baseRun({ [A.runRounds]: 3 }) as [OtelRecord, OtelRecord]
