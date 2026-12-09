@@ -298,8 +298,8 @@ function summarizeSeats(
     const reported = own.map((r) => str(r.attributes, A.responseModel)).filter((v): v is string => v !== null)
     const requested = own.map((r) => str(r.attributes, A.requestModel)).filter((v): v is string => v !== null)
     const fromStartList = fromStart === undefined ? [] : [fromStart]
-    const picked = reported.length > 0 ? reported : requested.length > 0 ? requested : fromStartList
-    const models = new Set<string>(picked.filter((m) => !codingAgents.has(m)))
+    const tiers = [reported, requested, fromStartList].map((tier) => tier.filter((m) => !codingAgents.has(m)))
+    const models = new Set<string>(tiers.find((tier) => tier.length > 0) ?? [])
     for (const span of mine) {
       const interval = intervalOf(span)
       if (interval === null) unfinished += 1
