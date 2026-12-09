@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { hookRunId } from '../src/hooks/core.js'
@@ -113,6 +113,39 @@ test('the mark command refuses a work reference or workflow it cannot carry, and
     expect(c.mark(['--work', 'a\nb', '--workflow', 'vibe']).stderr).toContain('--work takes one line')
     expect(c.mark(['--work', 'x', '--workflow', 'no spaces']).stderr).toContain('--workflow takes a name')
     expect(c.state(hookRunId('codex', 'one')).mark).toBeUndefined()
+  } finally {
+    c.clean()
+  }
+}, 60_000)
+
+test('a Codex session that has started and received no prompt is not live, so it makes no mark ambiguous', async () => {
+  const c = checkout()
+  try {
+    await c.hook('codex', 'SessionStart', 'idle')
+    const alone = c.mark(work)
+    expect(alone.code).toBe(1)
+    expect(alone.stderr).toContain('no session run is live in this checkout')
+    await c.hook('codex', 'UserPromptSubmit', 'working')
+    expect(c.mark(work).code).toBe(0)
+    expect(c.state(hookRunId('codex', 'working')).mark?.workflow).toBe('vibe')
+    expect(c.state(hookRunId('codex', 'idle')).mark).toBeUndefined()
+  } finally {
+    c.clean()
+  }
+}, 60_000)
+
+test('a live record entry not shaped as a session run id is never counted or marked', async () => {
+  const c = checkout()
+  try {
+    await c.hook('codex', 'UserPromptSubmit', 'one')
+    const directory = join(c.folder, '.hook-state')
+    const live = readdirSync(directory).find((f) => /^live-[0-9a-f]{32}\.json$/.test(f)) ?? ''
+    const record = JSON.parse(readFileSync(join(directory, live), 'utf8'))
+    record.runs['../../planted'] = { host: 'codex', seenAt: Date.now() }
+    writeFileSync(join(directory, live), JSON.stringify(record))
+    const result = c.mark(work)
+    expect(result.code).toBe(0)
+    expect(result.stdout).toContain(hookRunId('codex', 'one'))
   } finally {
     c.clean()
   }

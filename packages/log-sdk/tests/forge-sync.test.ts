@@ -553,3 +553,59 @@ test('a pull request found by commit that ended before the run, or holds none of
     r.clean()
   }
 })
+
+test('a session run vinaya-log mark marked carries its workflow on the records the sync writes; an unmarked run none', async () => {
+  const { world, gh } = forge()
+  const marked = await repo()
+  const unmarked = await repo()
+  try {
+    // The mark the hooks keep in the session's state, as `vinaya-log mark` writes it.
+    mkdirSync(join(marked.folder, '.hook-state'), { recursive: true })
+    writeFileSync(
+      join(marked.folder, '.hook-state', `${RUN}.json`),
+      JSON.stringify({ run: null, agents: {}, mark: { workRef: 'acme/widgets#12', workflow: 'vibe' } })
+    )
+    world.pulls = [pr()]
+    world.checks[HEAD] = [{ name: 'test', status: 'completed', conclusion: 'success' }]
+    expect((await marked.sync(gh))[0]?.wrote).toEqual(['change.opened', 'checks.ci green'])
+    world.pulls[0] = { ...pr(), state: 'MERGED', mergedAt: new Date().toISOString() }
+    expect((await marked.sync(gh))[0]?.wrote).toEqual(['change.merged', 'run.stop_rule_met approved'])
+    const written = (await marked.read()).filter((x) => x.name !== E.changeSaved)
+    expect(written.length).toBeGreaterThan(3)
+    expect(written.every((x) => x.attributes[A.workflowName] === 'vibe')).toBe(true)
+    expect(written.every((x) => x.attributes[A.workRef] === `${REPO}#7`)).toBe(true)
+
+    await unmarked.sync(gh)
+    expect((await unmarked.read()).some((x) => x.attributes[A.workflowName] !== undefined)).toBe(false)
+  } finally {
+    marked.clean()
+    unmarked.clean()
+  }
+})
+
+test('commits found in no pull request are not asked again for a while; after a failed read they are', async () => {
+  const { world, gh } = forge()
+  const r = await repo(['feature/none'])
+  try {
+    let at = Date.now()
+    const asks = () => world.calls.filter((c) => /\/commits\/[0-9a-f]+\/pulls\?/.test(c)).length
+    world.down = true
+    await r.sync(gh, () => at)
+    world.down = false
+    world.calls.length = 0
+    // The forge could not be read: the next sync asks.
+    expect(await r.sync(gh, () => at)).toEqual([])
+    expect(asks()).toBe(1)
+    world.calls.length = 0
+    at += 60_000
+    expect(await r.sync(gh, () => at)).toEqual([])
+    expect(asks()).toBe(0)
+    at += 10 * 60_000
+    world.pulls = [pr({ number: 30, headRef: 'renamed/none' })]
+    world.commitPulls[HEAD] = [30]
+    expect((await r.sync(gh, () => at))[0]).toEqual({ runId: RUN, pr: 30, wrote: ['change.opened'] })
+    expect(asks()).toBe(1)
+  } finally {
+    r.clean()
+  }
+})

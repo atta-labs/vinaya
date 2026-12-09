@@ -997,7 +997,7 @@
               "type SweptRun = { /** The run's records, read from wherever the sweep found them: the Log server or the local copy. */ records: readonly OtelRecord[]; outcome: 'ready' | 'stopped'; /** The rule that closed it, in words: carried as `vinaya.reason`. */ rule: string; endTime: TimeInput; };"
             ],
             "SyncOptions": [
-              "type SyncOptions = { /** The local copy's folder for this repository, where the runs' records are. */ folder: string; repoRoot: string; /** `owner/repo`; without it the forge cannot be asked and nothing is written. */ repository?: string; /** Sync this run only; by default every run in the folder that recorded a branch. */ runId?: string; gh?: Gh; now?: () => number; /** Opens the handle a run's forge records are written through; the SDK's `connect` by default. */ open?: (runId: string, workRef: string, onError: () => void) => LogHandle; };"
+              "type SyncOptions = { /** The local copy's folder for this repository, where the runs' records are. */ folder: string; repoRoot: string; /** `owner/repo`; without it the forge cannot be asked and nothing is written. */ repository?: string; /** Sync this run only; by default every run in the folder that recorded a branch. */ runId?: string; gh?: Gh; now?: () => number; /** Opens the handle a run's forge records are written through; the SDK's `connect` by default. */ open?: (runId: string, workRef: string, onError: () => void, workflow?: string) => LogHandle; };"
             ],
             "Timers": [
               "type Timers = { now(): number; setTimeout(fn: () => void, ms: number): unknown; clearTimeout(timer: unknown): void; };"

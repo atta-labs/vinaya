@@ -263,15 +263,39 @@ async function noteLive(
   }
 }
 
-/** The session runs the checkout's record holds as live, seen within the last day. */
+/** The shape of a session run's id as `hookRunId` makes it: the host, a dash and thirty-two hex digits. */
+export const HOOK_RUN_ID = /^(?:claude-code|codex)-[0-9a-f]{32}$/
+
+/**
+ * The session runs the checkout's record holds as live, seen within the last day. An entry not shaped as a session
+ * run's id is never handed back: it would name a file outside the hook state folder.
+ */
 export function liveRuns(directory: string, repoRoot: string): string[] {
   const parsed = liveRecord.safeParse(loadJson(join(directory, `live-${checkoutKey(repoRoot)}.json`)))
   if (!parsed.success) return []
   const now = Date.now()
   return Object.entries(parsed.data.runs)
-    .filter(([, entry]) => now - entry.seenAt <= LIVE_FOR_MS)
+    .filter(([id, entry]) => HOOK_RUN_ID.test(id) && now - entry.seenAt <= LIVE_FOR_MS)
     .map(([id]) => id)
     .sort()
+}
+
+/**
+ * The mark a session run's hook state holds, read from the Log folder `folder` (whose `.hook-state` the hooks keep);
+ * `undefined` when the run is not a session run, has no state there, or was never marked. A write replaces the state
+ * file whole, so a read needs no lock.
+ */
+export function sessionMarkOf(folder: string, runId: string): SessionMark | undefined {
+  if (!HOOK_RUN_ID.test(runId)) return undefined
+  try {
+    const parsed = z
+      .object({ mark: markState.optional() })
+      .passthrough()
+      .safeParse(loadJson(join(folder, '.hook-state', `${runId}.json`)))
+    return parsed.success ? parsed.data.mark : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /** Why a session run could not be marked, said to the person who asked. */
@@ -287,6 +311,7 @@ export async function markSessionRun(
   runId: string,
   mark: SessionMark
 ): Promise<MarkRefusal | undefined> {
+  if (!HOOK_RUN_ID.test(runId)) return { refused: `${runId.slice(0, 80)} is not a session run's id` }
   const found = hookStateFolder(location)
   if (found === undefined) return { refused: 'the Log records nothing here (logs are off or the settings are invalid)' }
   const path = join(found.directory, `${runId}.json`)

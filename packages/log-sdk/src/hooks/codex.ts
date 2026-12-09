@@ -109,7 +109,8 @@ export async function recordCodexHook(input: string, location: () => Location): 
         session.noteStart(checked)
         session.startAgent(undefined, seat, model)
       },
-      { resume: true, live: true }
+      // A Codex session is live once a prompt starts its turn: a session that has only started is not working yet.
+      { resume: true, ...(event === 'UserPromptSubmit' ? { live: true } : {}) }
     )
     return
   }

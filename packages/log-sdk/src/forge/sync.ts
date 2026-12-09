@@ -18,6 +18,7 @@ import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '../contract/catalogue.js
 import { createFolderSource } from '../reader/folder-source.js'
 import type { OtelRecord } from '../reader/records.js'
 import { createReader } from '../reader/source.js'
+import { sessionMarkOf } from '../hooks/core.js'
 import { connect, type LogHandle } from '../writer/connect.js'
 
 /**
@@ -52,7 +53,12 @@ const syncState = z
     ended: z.enum(['merged', 'closed']).optional(),
     mergedAt: z.number().optional(),
     reverted: z.boolean().optional(),
-    revertReadTo: z.string().max(40).optional()
+    revertReadTo: z.string().max(40).optional(),
+    /** The commits last asked for the pull requests that hold them, and when, while no pull request was found. */
+    commitsAsked: z
+      .object({ commits: z.string().max(400), at: z.number() })
+      .strict()
+      .optional()
   })
   .strict()
 type SyncState = z.infer<typeof syncState>
@@ -110,7 +116,7 @@ export type SyncOptions = {
   gh?: Gh
   now?: () => number
   /** Opens the handle a run's forge records are written through; the SDK's `connect` by default. */
-  open?: (runId: string, workRef: string, onError: () => void) => LogHandle
+  open?: (runId: string, workRef: string, onError: () => void, workflow?: string) => LogHandle
 }
 
 const ms = (iso: string | null | undefined): number | undefined => {
@@ -210,7 +216,10 @@ function findPullRequest(
 }
 
 /** How many of a run's recorded commits, latest first, are asked for the pull requests that hold them. */
-const COMMITS_ASKED = 10
+const COMMITS_ASKED = 5
+
+/** How long after asking the forge about a run's commits, and finding no pull request, the same commits are asked again. */
+export const COMMIT_ASK_AGAIN_MS = 10 * 60 * 1000
 
 /**
  * The pull request that holds one of the commits the run recorded, whatever its head branch was called: a branch
@@ -223,12 +232,15 @@ function findPullRequestByCommit(
   repository: string,
   start: number,
   commits: ReadonlySet<string>
-): PullRequest | undefined {
+): { pr?: PullRequest; answered: boolean } {
   const own = repository.toLowerCase()
+  // Whether every read was answered: a forge that could not be read is asked again at the next sync.
+  let answered = true
   const found = new Map<number, number>()
   for (const sha of [...commits].slice(0, COMMITS_ASKED)) {
     if (!/^[0-9a-f]{40,64}$/.test(sha)) continue
     const pulls = readJson(gh, ['api', `repos/${repository}/commits/${sha}/pulls?per_page=100`], commitPulls)
+    if (pulls === undefined) answered = false
     for (const pull of pulls ?? []) {
       if (pull.head.repo?.full_name.toLowerCase() !== own) continue
       if ((ms(pull.merged_at ?? pull.closed_at) ?? Number.POSITIVE_INFINITY) < start) continue
@@ -238,11 +250,14 @@ function findPullRequestByCommit(
   const newestFirst = [...found].sort((a, b) => b[1] - a[1]).map(([number]) => number)
   for (const number of newestFirst) {
     const pr = readJson(gh, ['pr', 'view', String(number), '--repo', repository, '--json', PR_FIELDS], pullRequest)
+    if (pr === undefined) answered = false
     if (pr === undefined || pr.isCrossRepository === true) continue
     if ((ms(pr.mergedAt ?? pr.closedAt) ?? Number.POSITIVE_INFINITY) < start) continue
-    if (holdsCommit(gh, repository, pr.number, commits) === true) return pr
+    const holds = holdsCommit(gh, repository, pr.number, commits)
+    if (holds === undefined) answered = false
+    if (holds === true) return { pr, answered: true }
   }
-  return undefined
+  return { answered }
 }
 
 const PASSING = new Set(['success', 'neutral', 'skipped'])
@@ -430,8 +445,15 @@ export async function syncForge(options: SyncOptions): Promise<RunSync[]> {
   const now = options.now ?? Date.now
   const open =
     options.open ??
-    ((runId: string, workRef: string, onError: () => void) =>
-      connect({ repoRoot: options.repoRoot, repository, runId, workRef, onError }))
+    ((runId: string, workRef: string, onError: () => void, workflow?: string) =>
+      connect({
+        repoRoot: options.repoRoot,
+        repository,
+        runId,
+        workRef,
+        ...(workflow === undefined ? {} : { workflow }),
+        onError
+      }))
   const stateDir = join(folder, STATE_DIR)
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
   const results: RunSync[] = []
@@ -469,16 +491,33 @@ export async function syncForge(options: SyncOptions): Promise<RunSync[]> {
           pr = findPullRequest(gh, repository, branch, linked.start, linked.commits)
           if (pr !== undefined) break
         }
-        // A branch pushed under another name than the one recorded is found by the commits it holds.
-        pr ??= findPullRequestByCommit(gh, repository, linked.start, linked.commits)
+        // A branch pushed under another name than the one recorded is found by the commits it holds. The same
+        // commits are asked again only after a while: the sync each turn's end starts would otherwise ask each time.
+        const asked = [...linked.commits].slice(0, COMMITS_ASKED).join(',')
+        const recent = state.commitsAsked?.commits === asked && now() - state.commitsAsked.at < COMMIT_ASK_AGAIN_MS
+        if (pr === undefined && !recent) {
+          const byCommit = findPullRequestByCommit(gh, repository, linked.start, linked.commits)
+          pr = byCommit.pr
+          // Only a forge that answered says the commits are in no pull request yet; a failed read is tried again.
+          if (pr === undefined && byCommit.answered) {
+            state.commitsAsked = { commits: asked, at: now() }
+            saveState(statePath, state)
+          }
+        }
       }
       if (pr === undefined) continue
 
       const wrote: string[] = []
       let failed = false
-      const log = open(runId, `${repository}#${pr.number}`, () => {
-        failed = true
-      })
+      // A session run marked with a workflow keeps it on the records the sync writes into it after the mark.
+      const log = open(
+        runId,
+        `${repository}#${pr.number}`,
+        () => {
+          failed = true
+        },
+        sessionMarkOf(folder, runId)?.workflow
+      )
       try {
         if (state.pr === undefined) {
           log.change.opened({ change: String(pr.number), commit: pr.headRefOid, link: pr.url })
