@@ -36,7 +36,7 @@ One entry per seat the run start listed (`vinaya.run.seats`, `vinaya.run.seat_mo
 
 | Field | Read from |
 | --- | --- |
-| `models` | the run start's `seat=model` entries and each agent span's `gen_ai.request.model`, distinct |
+| `models` | per seat, the agent spans' `gen_ai.response.model`, else their `gen_ai.request.model`, else the run start's `seat=model` entry, distinct; a value equal to a `vinaya.agent.coding_agent` the run's agent spans record is a coding agent, not a model, and is left out |
 | `agentTimeMs`, `intervals` | the seat's `invoke_agent` spans: lengths summed, and each ended span's start and end in epoch milliseconds |
 | `unfinishedSpans` | `vinaya.agent.started` events with no ended span |
 | `inputTokens`, `outputTokens`, `cacheReadTokens` | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens`, summed over the seat's agent spans; a `vinaya.usage.recorded` event for the span fills what the span lacks |
@@ -109,7 +109,7 @@ Each answers with what the summaries hold and reads every other figure unknown w
 | 8, "Which findings recur?" | Each recurring finding id the findings comparisons list, by run and round; its severity reads unknown, as the summary holds finding counts by severity and no ids. With no recurring id listed it reads unknown with the empty-lists reason of Question 5. It also counts the runs that stopped on the `same_finding` stop rule. |
 | 9, "Is the instruction version the problem?" | Per process version as recorded: the flow versions seen, runs, escalated (stop rule `escalated`), and the round each green run went green in, counted. Unmet objectives read unknown: verdicts record no objectives. A run with no process version is an unknown and sits under none. |
 
-A green run's green round is its recorded round count. Model values are reported as recorded and never merged.
+A green run's green round is its recorded round count. Model values are reported as recorded and never merged: `sonnet` and `claude-sonnet-5-5` stay two values. A coding agent's name is not a model, so a run whose seats name no model sits under the unknown reason. A run with no agent span keeps its run-start values as recorded, since the run start records no coding agent to tell them apart.
 
 ## The sweep
 
