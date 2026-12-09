@@ -13,6 +13,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { CLAUDE_CODE_EVENTS, CODEX_EVENTS, CODEX_TRUST_STEPS } from '@attalabs/vinaya-log-sdk'
 import {
   buildClaudeStopHookOps,
@@ -22,6 +23,7 @@ import {
   CLAUDE_STOP_HOOK_MARKER,
   CLAUDE_STOP_HOOK_SCRIPT_PATH,
   CODEX_HOOKS_PATH,
+  holdsLogSdkSource,
   LOG_SDK_SOURCE_BIN,
   logHookCommand,
   logSdkVersion,
@@ -96,6 +98,16 @@ describe('claude-stop-hook-emitter', () => {
 
     it('names a source file that exists in this repository, which holds the Log SDK source', () => {
       expect(existsSync(new URL(`../../../../${LOG_SDK_SOURCE_BIN}`, import.meta.url))).toBe(true)
+      expect(holdsLogSdkSource(fileURLToPath(new URL('../../../../', import.meta.url)))).toBe(true)
+    })
+
+    it('does not count a repository without the Log SDK source program as holding it', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'no-log-sdk-source-'))
+      try {
+        expect(holdsLogSdkSource(dir)).toBe(false)
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
     })
   })
 
@@ -128,7 +140,9 @@ describe('claude-stop-hook-emitter', () => {
 
   describe('buildCodexLogHookOps', () => {
     it('merges the Log hook for every Codex event into the Codex hooks file, created only by init, and prints the trust steps', () => {
-      const [merge, print] = buildCodexLogHookOps(null)
+      const ops = buildCodexLogHookOps(null)
+      expect(ops).toHaveLength(1)
+      const [merge] = ops
       expect(CODEX_HOOKS_PATH).toBe('.codex/hooks.json')
       expect(merge).toMatchObject({
         kind: 'hook-merge',
@@ -136,8 +150,7 @@ describe('claude-stop-hook-emitter', () => {
         hooks: [{ command: logHookCommand(null, 'codex'), events: CODEX_EVENTS }],
         createOnUpgrade: false
       })
-      expect(print.kind).toBe('print')
-      for (const step of CODEX_TRUST_STEPS) expect(print.message).toContain(step)
+      for (const step of CODEX_TRUST_STEPS) expect(merge.notice).toContain(step)
     })
   })
 

@@ -55,7 +55,11 @@ import {
   TRACKED_HOOK_DIR
 } from '@harness/workflow/integration/artifacts.js'
 import { CLAUDE_COMMAND_PATH } from '@harness/workflow/integration/claude-command-emitter.js'
-import { CLAUDE_SETTINGS_PATH, CODEX_HOOKS_PATH } from '@harness/workflow/integration/claude-stop-hook-emitter.js'
+import {
+  CLAUDE_SETTINGS_PATH,
+  CODEX_HOOKS_PATH,
+  holdsLogSdkSource
+} from '@harness/workflow/integration/claude-stop-hook-emitter.js'
 import { inspectCommandHook } from '@attalabs/vinaya-log-sdk'
 import { GEMINI_COMMAND_PATH } from '@harness/workflow/integration/gemini-command-emitter.js'
 import { type DoctrineSource, resolveDoctrineRootInfo } from '@harness/workflow/tools/doctrine/resolve-doctrine.js'
@@ -1910,6 +1914,7 @@ export async function runDoctor(args: string[], deps: DoctorDeps): Promise<numbe
       repo: repo.repo,
       hookDir,
       selfHost: detectVendoredVinaya(repo.repoRoot),
+      holdsLogSdkSource: holdsLogSdkSource(repo.repoRoot),
       ciSetup: readRepoCiSetup(repo.repoRoot),
       // Read back, never re-derived: a vendor the adopter deliberately
       // excluded via `--agents` must not be reported as "not installed".

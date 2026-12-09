@@ -72,6 +72,13 @@ export type InitContext = {
    */
   selfHost: VendoredVinaya | null
   /**
+   * Whether the repo being written into holds the Log SDK's source program —
+   * callers get it from `holdsLogSdkSource(repoRoot)`. The Log hooks use the
+   * source launch only when this is true and `selfHost` is set; absent or
+   * false, they use the published launch pinned to the Log SDK version.
+   */
+  holdsLogSdkSource?: boolean
+  /**
    * The adopter-declared CI preparation command (`vinaya.config.json`'s
    * `ci.setup`), or `null` when undeclared. Callers get it from
    * `readRepoCiSetup(repoRoot)` (lib/config.ts). Emitted as a step in the
@@ -2415,16 +2422,20 @@ export function buildInitOps(ctx: InitContext): Op[] {
     }
     return doctrineRoot
   }
+  // The Log hooks take the source launch only where the Log SDK's source is
+  // there to run; a repository vendoring just the command line gets the
+  // published launch.
+  const logHookSelfHost = ctx.holdsLogSdkSource === true ? ctx.selfHost : null
   if (ctx.agents.has('skills')) {
     ops.push(...buildAgentsSkillsOps(skillsDoctrineRoot('skills'), ctx.selfHost, 'agents'))
     // The skills entry point is the one Codex reads natively, so it also
     // carries Codex's Log hooks — merged into the project's Codex hooks file.
-    ops.push(...buildCodexLogHookOps(ctx.selfHost))
+    ops.push(...buildCodexLogHookOps(logHookSelfHost))
   }
   if (ctx.agents.has('claude')) {
     ops.push(...buildAgentsSkillsOps(skillsDoctrineRoot('claude'), ctx.selfHost, 'claude'))
     ops.push(...buildClaudeCommandOps(ctx.selfHost))
-    ops.push(...buildClaudeStopHookOps(ctx.selfHost))
+    ops.push(...buildClaudeStopHookOps(logHookSelfHost))
     // Claude's stdio MCP registration for the task-tools server (refuse-if-foreign
     // whole file: strict JSON, and nothing of the adopter's to keep in it).
     ops.push({

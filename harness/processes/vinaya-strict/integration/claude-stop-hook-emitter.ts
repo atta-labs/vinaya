@@ -32,10 +32,11 @@
 // command follows (`apps/cli/specs/self-hosting.md`): the Log SDK's
 // published `vinaya-log` program pinned to the exact version this command
 // line depends on, for an ordinary adopter; the Log SDK's source run by
-// `bun`, in a repository that vendors the command line and so holds that
-// source next to it.
+// `bun`, in a repository that vendors the command line and holds that source
+// next to it. A repository that vendors the command line without the Log
+// SDK's source gets the published launch, never a path to a missing file.
 
-import { readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   CLAUDE_CODE_EVENTS,
@@ -44,9 +45,11 @@ import {
   CODEX_TRUST_STEPS,
   type CommandHook
 } from '@attalabs/vinaya-log-sdk'
-import type { HookMergeOp, ManagedBlockOp, PrintOp } from '@harness/kernel/gates/ops.js'
-import { cliPackageRoot } from '../../../../apps/cli/src/lib/package-root.js'
+import type { HookMergeOp, ManagedBlockOp } from '@harness/kernel/gates/ops.js'
+import { LOG_SDK_PACKAGE_NAME, logSdkVersion } from '../tools/own-version.js'
 import type { VendoredVinaya } from '../tools/self-host.js'
+
+export { LOG_SDK_PACKAGE_NAME, logSdkVersion }
 
 export const CLAUDE_STOP_HOOK_GROUP = 'Claude Code Stop hook (transcript pointer)'
 
@@ -175,35 +178,22 @@ export const LOG_HOOKS_GROUP = 'Vinaya Log hooks'
 /** The Log SDK's command-line program in its source, from the root of a repository that holds that source. */
 export const LOG_SDK_SOURCE_BIN = 'packages/log-sdk/src/bin/vinaya-log.ts'
 
-/** The published Log SDK package the hook command runs in an ordinary adopter. */
-export const LOG_SDK_PACKAGE_NAME = '@attalabs/vinaya-log-sdk'
-
 /**
- * The exact Log SDK version this command line depends on, read from its own
- * `package.json`. The published launch pins it the way every generated
- * command pins the command line's own version, so the hook an adopter runs
- * is the one this release was built and tested against. A range or a
- * workspace reference has no single published version to pin, so it is
- * refused rather than guessed.
+ * Whether `repoRoot` holds the Log SDK's source program, the file the source
+ * launch runs. Vendoring the command line alone does not show that: its
+ * package name says nothing about whether the Log SDK sits beside it.
  */
-export function logSdkVersion(): string {
-  const pkg = JSON.parse(readFileSync(join(cliPackageRoot(), 'package.json'), 'utf-8')) as {
-    dependencies?: Record<string, string>
-  }
-  const spec = pkg.dependencies?.[LOG_SDK_PACKAGE_NAME]
-  if (spec === undefined || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(spec)) {
-    throw new Error(
-      `this command line's package.json must depend on ${LOG_SDK_PACKAGE_NAME} at an exact version to install its Log hooks (found ${spec ?? 'none'})`
-    )
-  }
-  return spec
+export function holdsLogSdkSource(repoRoot: string): boolean {
+  return existsSync(join(repoRoot, LOG_SDK_SOURCE_BIN))
 }
 
 /**
  * The command a Log hook runs for `host`, in the launch shape of the
  * repository it is written into: the published `vinaya-log` program pinned to
  * `logSdkVersion()` for an ordinary adopter, or the Log SDK's source run by
- * `bun` in a repository that vendors the command line. Claude Code runs a hook
+ * `bun` in a repository that vendors the command line and holds that source
+ * (`buildInitOps` passes `null` when `holdsLogSdkSource` is false, so a
+ * vendoring repository without it gets the published launch). Claude Code runs a hook
  * from the session's current directory, so its source launch is anchored at
  * `$CLAUDE_PROJECT_DIR`; Codex runs a project hook from the project, so its
  * source launch names the path from there. Either way the command ends in
@@ -260,12 +250,13 @@ export const CODEX_HOOKS_PATH = CODEX_HOOKS_FILE.split('\\').join('/')
 
 /**
  * Build the Codex ops: the Log hook merged into the project's Codex hooks
- * file, the same hooks `vinaya-log install codex` writes, and the trust steps
- * that installer prints. Only `init` creates the file (`createOnUpgrade:
- * false`): Codex runs it only once the person trusts the project's hooks, so
- * an upgrade never starts that on its own.
+ * file, the same hooks `vinaya-log install codex` writes, with the trust steps
+ * that installer prints as the op's notice, printed only when the file is
+ * written, so a repeat `init` that changes nothing prints nothing. Only `init`
+ * creates the file (`createOnUpgrade: false`): Codex runs it only once the
+ * person trusts the project's hooks, so an upgrade never starts that on its own.
  */
-export function buildCodexLogHookOps(selfHost: VendoredVinaya | null): [HookMergeOp, PrintOp] {
+export function buildCodexLogHookOps(selfHost: VendoredVinaya | null): [HookMergeOp] {
   const hook = codexLogHook(selfHost)
   return [
     {
@@ -273,11 +264,7 @@ export function buildCodexLogHookOps(selfHost: VendoredVinaya | null): [HookMerg
       path: CODEX_HOOKS_PATH,
       hooks: [hook],
       createOnUpgrade: false,
-      group: LOG_HOOKS_GROUP
-    },
-    {
-      kind: 'print',
-      message: [`Codex hooks for ${hook.events.join(', ')} run \`${hook.command}\`.`, ...CODEX_TRUST_STEPS].join('\n'),
+      notice: [`Codex hooks for ${hook.events.join(', ')} run \`${hook.command}\`.`, ...CODEX_TRUST_STEPS].join('\n'),
       group: LOG_HOOKS_GROUP
     }
   ]

@@ -49,7 +49,7 @@ import {
   LOG_SDK_SOURCE_BIN,
   logSdkVersion
 } from '@harness/workflow/integration/claude-stop-hook-emitter.js'
-import { CLAUDE_CODE_EVENTS, CODEX_EVENTS } from '@attalabs/vinaya-log-sdk'
+import { CLAUDE_CODE_EVENTS, CODEX_EVENTS, CODEX_TRUST_STEPS } from '@attalabs/vinaya-log-sdk'
 import { GEMINI_COMMAND_PATH } from '@harness/workflow/integration/gemini-command-emitter.js'
 import { resolveDoctrineRoot } from '@harness/workflow/tools/doctrine/resolve-doctrine.js'
 import type { VendoredVinaya } from '@harness/workflow/tools/self-host.js'
@@ -627,12 +627,17 @@ describe('never-clobber', () => {
   })
 
   it('a second init changes neither hook file, and an earlier Log hook version is replaced rather than doubled', async () => {
-    await captureStdout(() => runInit(['--yes'], makeDeps()))
+    const first = await captureStdout(() => runInit(['--yes'], makeDeps()))
     const claude = readFileSync(join(root, CLAUDE_SETTINGS_PATH), 'utf-8')
     const codex = readFileSync(join(root, CODEX_HOOKS_PATH), 'utf-8')
-    await captureStdout(() => runInit(['--yes'], makeDeps()))
+    const second = await captureStdout(() => runInit(['--yes'], makeDeps()))
     expect(readFileSync(join(root, CLAUDE_SETTINGS_PATH), 'utf-8')).toBe(claude)
     expect(readFileSync(join(root, CODEX_HOOKS_PATH), 'utf-8')).toBe(codex)
+    // The Codex trust steps are printed when the hooks file is written, not again when nothing changed.
+    for (const step of CODEX_TRUST_STEPS) {
+      expect(first).toContain(step)
+      expect(second).not.toContain(step)
+    }
 
     const earlier = 'npx --yes -p @attalabs/vinaya-log-sdk@0.0.1 vinaya-log hook claude-code'
     writeFileSync(join(root, CLAUDE_SETTINGS_PATH), claude.split(PUBLISHED_CLAUDE_LOG_HOOK()).join(earlier))
@@ -2951,7 +2956,7 @@ describe('the Log hooks: launch shape (published pinned launch vs Log SDK source
     for (const event of CODEX_EVENTS) expect(commandsFor(codex, event)).toEqual([PUBLISHED_CODEX_LOG_HOOK()])
   })
 
-  it('a repository holding the source runs the Log SDK source with bun, never npx', async () => {
+  function vendorTheCommandLine(): void {
     writeFileSync(
       join(root, 'package.json'),
       `${JSON.stringify({ name: 'vinaya', private: true, workspaces: ['apps/*', 'packages/*'] }, null, 2)}\n`
@@ -2961,6 +2966,21 @@ describe('the Log hooks: launch shape (published pinned launch vs Log SDK source
       join(root, 'apps/cli/package.json'),
       `${JSON.stringify({ name: '@attalabs/vinaya', version: '0.4.6', bin: { vinaya: './dist/index.js' } }, null, 2)}\n`
     )
+  }
+
+  it('a repository that vendors the command line without the Log SDK source gets the published launch', async () => {
+    vendorTheCommandLine()
+    await captureStdout(() => runInit(['--yes'], makeDeps()))
+    const claude = readHooks(CLAUDE_SETTINGS_PATH)
+    for (const event of CLAUDE_CODE_EVENTS) expect(commandsFor(claude, event)).toContain(PUBLISHED_CLAUDE_LOG_HOOK())
+    const codex = readHooks(CODEX_HOOKS_PATH)
+    for (const event of CODEX_EVENTS) expect(commandsFor(codex, event)).toEqual([PUBLISHED_CODEX_LOG_HOOK()])
+  })
+
+  it('a repository holding the source runs the Log SDK source with bun, never npx', async () => {
+    vendorTheCommandLine()
+    mkdirSync(join(root, dirname(LOG_SDK_SOURCE_BIN)), { recursive: true })
+    writeFileSync(join(root, LOG_SDK_SOURCE_BIN), '')
     await captureStdout(() => runInit(['--yes'], makeDeps()))
     const claude = readHooks(CLAUDE_SETTINGS_PATH)
     for (const event of CLAUDE_CODE_EVENTS) {

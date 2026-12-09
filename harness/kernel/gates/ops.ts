@@ -17,7 +17,7 @@
 // label is never modified, and no label is ever auto-deleted.
 
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { type CommandHook, mergeCommandHooks } from '@attalabs/vinaya-log-sdk'
 import type { ManagedBlockRecord, ManagedManifest } from '../config/schema/config-schema'
@@ -82,6 +82,12 @@ export type HookMergeOp = {
    * project hooks only once the person trusts them).
    */
   createOnUpgrade: boolean
+  /**
+   * Text printed when the op writes the file, and not when the hooks are
+   * already there — for example the steps a person takes before Codex runs
+   * the hooks — so a repeat run that changes nothing prints nothing.
+   */
+  notice?: string
   group: string
 }
 
@@ -285,8 +291,34 @@ export type HookMergeClassification =
   | { action: 'unchanged' }
   | { action: 'refuse'; message: string }
 
+/**
+ * The first repository-relative path along `relPath` — a parent folder or the
+ * file itself — that is a symbolic link, or `undefined` when none is. A hook
+ * merge rewrites the file it reads, so a link would carry the project's hooks
+ * into whatever file it points at, such as a person's user-level settings.
+ */
+function symlinkOnPath(repoRoot: string, relPath: string): string | undefined {
+  const parts = relPath.split('/')
+  for (let i = 1; i <= parts.length; i++) {
+    const partial = parts.slice(0, i).join('/')
+    try {
+      if (lstatSync(abs(repoRoot, partial)).isSymbolicLink()) return partial
+    } catch {
+      return undefined
+    }
+  }
+  return undefined
+}
+
 /** Classifies a hook-merge op against the file at its path — no writes. */
 export function classifyHookMerge(op: HookMergeOp, repoRoot: string): HookMergeClassification {
+  const link = symlinkOnPath(repoRoot, op.path)
+  if (link !== undefined) {
+    return {
+      action: 'refuse',
+      message: `${link} is a symbolic link; hooks are merged only into a file inside the repository, so ${op.path} is left untouched`
+    }
+  }
   const target = abs(repoRoot, op.path)
   const text = existsSync(target) ? readFileSync(target, 'utf-8') : undefined
   const merged = mergeCommandHooks(text, op.hooks, op.path)
@@ -436,11 +468,12 @@ export function renderInstallDiff(plan: InstallPlan): string {
 
 /** The diff lines for one classified hook-merge op — shared by `init` and `upgrade`. */
 export function renderHookMerge(op: HookMergeOp, c: HookMergeClassification): string {
+  const notice = op.notice === undefined ? '' : `\n  ⓘ ${op.notice.split('\n').join('\n    ')}`
   switch (c.action) {
     case 'create':
-      return `  + create ${op.path} (with these hooks)\n${indent(describeHooks(op))}`
+      return `  + create ${op.path} (with these hooks)\n${indent(describeHooks(op))}${notice}`
     case 'merge':
-      return `  ~ merge  hooks into ${op.path} (every other setting and hook kept)\n${indent(describeHooks(op))}`
+      return `  ~ merge  hooks into ${op.path} (every other setting and hook kept)\n${indent(describeHooks(op))}${notice}`
     case 'unchanged':
       return `  = keep   ${op.path} (hooks already present)`
     case 'refuse':
@@ -450,7 +483,9 @@ export function renderHookMerge(op: HookMergeOp, c: HookMergeClassification): st
 
 /** Writes a classified hook-merge op's merged bytes; an unchanged or refused one writes nothing. */
 export function applyHookMerge(repoRoot: string, op: HookMergeOp, c: HookMergeClassification): void {
-  if (c.action === 'create' || c.action === 'merge') writeFileWithDirs(abs(repoRoot, op.path), c.content)
+  if (c.action !== 'create' && c.action !== 'merge') return
+  writeFileWithDirs(abs(repoRoot, op.path), c.content)
+  if (op.notice !== undefined) process.stdout.write(`${op.notice}\n`)
 }
 
 // ---------------------------------------------------------------------------

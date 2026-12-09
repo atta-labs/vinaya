@@ -97,3 +97,26 @@ export function briefCliInvocation(selfHost: VendoredVinaya | null, repoRoot: st
   const entry = `${selfHost.dir}/src/index.ts`
   return existsSync(join(repoRoot, entry)) ? `bun ${entry}` : published
 }
+
+/** The published Log SDK package a generated Log hook runs in an ordinary adopter. */
+export const LOG_SDK_PACKAGE_NAME = '@attalabs/vinaya-log-sdk'
+
+/**
+ * The exact Log SDK version this command line depends on, read from its own
+ * `package.json`. A generated Log hook pins it the way every generated
+ * command pins `ownVersion()`, so the hook an adopter runs is the one this
+ * release was built and tested against. A range or a workspace reference has
+ * no single published version to pin, so it is refused rather than guessed.
+ */
+export function logSdkVersion(): string {
+  const pkg = JSON.parse(readFileSync(join(cliPackageRoot(), 'package.json'), 'utf-8')) as {
+    dependencies?: Record<string, string>
+  }
+  const spec = pkg.dependencies?.[LOG_SDK_PACKAGE_NAME]
+  if (spec === undefined || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(spec)) {
+    throw new Error(
+      `this command line's package.json must depend on ${LOG_SDK_PACKAGE_NAME} at an exact version to install its Log hooks (found ${spec ?? 'none'})`
+    )
+  }
+  return spec
+}

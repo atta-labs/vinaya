@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { HookMergeOp, LabelGateway, Op } from './ops.js'
@@ -416,6 +425,55 @@ describe('hook-merge op', () => {
       await applyInstall(plan, root, noLabels)
       expect(readFileSync(join(root, op.path), 'utf8')).toBe(before)
     } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('is refused, and writes nowhere, when the file or a folder on its path is a symbolic link', async () => {
+    const root = scratch()
+    const outside = scratch()
+    try {
+      const userSettings = join(outside, 'settings.json')
+      writeFileSync(userSettings, '{}')
+      mkdirSync(join(root, '.claude'))
+      symlinkSync(userSettings, join(root, op.path))
+      const plan = planInstall([op], root)
+      expect(plan.hasRefusals).toBe(true)
+      expect(renderInstallDiff(plan)).toContain(`REFUSE ${op.path} — ${op.path} is a symbolic link`)
+      await applyInstall(plan, root, noLabels)
+      expect(readFileSync(userSettings, 'utf8')).toBe('{}')
+
+      rmSync(join(root, '.claude'), { recursive: true, force: true })
+      symlinkSync(outside, join(root, '.claude'))
+      expect(classifyHookMerge(op, root)).toMatchObject({ action: 'refuse' })
+      expect(classifyHookMerge(op, root)).toMatchObject({
+        message: expect.stringContaining('.claude is a symbolic link')
+      })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+      rmSync(outside, { recursive: true, force: true })
+    }
+  })
+
+  it('prints its notice when it writes the file, and not when the hooks are already there', async () => {
+    const root = scratch()
+    const original = process.stdout.write.bind(process.stdout)
+    let out = ''
+    process.stdout.write = ((chunk: string) => {
+      out += chunk
+      return true
+    }) as typeof process.stdout.write
+    try {
+      const noticed: HookMergeOp = { ...op, notice: 'trust the hooks first' }
+      await applyInstall(planInstall([noticed], root), root, noLabels)
+      expect(out).toContain('trust the hooks first')
+      out = ''
+      const again = planInstall([noticed], root)
+      expect(renderInstallDiff(again)).not.toContain('trust the hooks first')
+      await applyInstall(again, root, noLabels)
+      expect(out).toBe('')
+    } finally {
+      process.stdout.write = original
       rmSync(root, { recursive: true, force: true })
     }
   })

@@ -49,7 +49,8 @@ import { isAgentSkillPath, staleAgentSkillPaths } from '@harness/workflow/integr
 import {
   CLAUDE_SETTINGS_PATH,
   CLAUDE_STOP_HOOK_MARKER,
-  CLAUDE_STOP_HOOK_SCRIPT_PATH
+  CLAUDE_STOP_HOOK_SCRIPT_PATH,
+  holdsLogSdkSource
 } from '@harness/workflow/integration/claude-stop-hook-emitter.js'
 import { resolveDoctrineRoot } from '@harness/workflow/tools/doctrine/resolve-doctrine.js'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'
@@ -915,6 +916,7 @@ export async function runUpgrade(args: string[], deps: UpgradeDeps): Promise<num
     repo: repo.repo,
     hookDir: routing.target,
     selfHost: detectVendoredVinaya(repo.repoRoot),
+    holdsLogSdkSource: holdsLogSdkSource(repo.repoRoot),
     ciSetup: readRepoCiSetup(repo.repoRoot),
     // Read back, never re-flagged: `upgrade` takes no `--agents` flag, so a
     // repo initialized with a narrowed selection must regenerate only that

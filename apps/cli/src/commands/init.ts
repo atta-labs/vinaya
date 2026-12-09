@@ -17,6 +17,7 @@ import {
   type InitContext,
   TRACKED_HOOK_DIR
 } from '@harness/workflow/integration/artifacts.js'
+import { holdsLogSdkSource } from '@harness/workflow/integration/claude-stop-hook-emitter.js'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'
 import {
   type ManagedManifest,
@@ -187,6 +188,7 @@ export async function runInit(args: string[], deps: InitDeps): Promise<number> {
     repo: repo.repo,
     hookDir: deps.hookDirFor(repo.repoRoot),
     selfHost: detectVendoredVinaya(repo.repoRoot),
+    holdsLogSdkSource: holdsLogSdkSource(repo.repoRoot),
     ciSetup: readRepoCiSetup(repo.repoRoot),
     agents: agentsFlag.agents
   }
