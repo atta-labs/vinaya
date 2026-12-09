@@ -23,7 +23,7 @@
 import { type RunSync, syncForge } from '@attalabs/vinaya-log-sdk'
 import { resolveLogsHeaderValues } from '@harness/kernel/config/schema/config-schema.js'
 import { type CollectServer, collectSummaries } from '@harness/kernel/telemetry/statistics/collect'
-import { STATISTICS_QUESTIONS } from '@harness/kernel/telemetry/statistics/questions'
+import { groupByWorkflow, STATISTICS_QUESTIONS } from '@harness/kernel/telemetry/statistics/questions'
 import { createStatisticsStore } from '@harness/kernel/telemetry/statistics/store'
 import type { RunSummary } from '@harness/kernel/telemetry/statistics/summary'
 import type { SweepReport } from '@harness/kernel/telemetry/statistics/sweep'
@@ -235,8 +235,11 @@ export async function runStats(args: readonly string[], deps: StatsDeps): Promis
   if (collected.server.state === 'failed') deps.stderr(`vinaya stats: log server: ${collected.server.message}\n`)
 
   const answers = answersOf(summaries)
+  const groups = groupByWorkflow(summaries)
   if (flags.json) {
-    deps.stdout(`${JSON.stringify(answers, null, 2)}\n`)
+    const byWorkflow: Record<string, Record<string, unknown>> = {}
+    for (const [name, group] of groups) byWorkflow[name] = answersOf(group)
+    deps.stdout(`${JSON.stringify({ ...answers, byWorkflow }, null, 2)}\n`)
     return 0
   }
 
@@ -244,11 +247,16 @@ export async function runStats(args: readonly string[], deps: StatsDeps): Promis
     `Collected ${collected.runsRead} runs (${collected.summariesAdded} added, ${collected.unfinished} unfinished, ` +
     `${collected.noRunStart} with no run start); the store holds ${summaries.length}.` +
     (forgeFacts > 0 ? ` ${forgeFacts} pull request facts were brought from the forge.` : '')
-  const blocks = Object.entries(STATISTICS_QUESTIONS).map(([id, question]) => {
-    const title = question.number === null ? question.title : `Question ${question.number}: ${question.title}`
-    return renderAnswer(title, answers[id])
-  })
-  deps.stdout(`${[header, ...blocks].join('\n\n')}\n`)
+  const blocksOf = (of: Record<string, unknown>, prefix: string): string[] =>
+    Object.entries(STATISTICS_QUESTIONS).map(([id, question]) => {
+      const title = question.number === null ? question.title : `Question ${question.number}: ${question.title}`
+      return renderAnswer(`${prefix}${title}`, of[id])
+    })
+  const sections = blocksOf(answers, '')
+  for (const [name, group] of groups) {
+    sections.push(`== Workflow ${name} (${group.length} runs) ==`, ...blocksOf(answersOf(group), `[${name}] `))
+  }
+  deps.stdout(`${[header, ...sections].join('\n\n')}\n`)
   return 0
 }
 

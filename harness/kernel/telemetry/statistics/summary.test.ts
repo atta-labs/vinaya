@@ -110,6 +110,24 @@ describe('summarizeRun: the run', () => {
     expect(summary?.processDigest).toEqual({ known: true, value: 'sha256:abc' })
   })
 
+  test('the workflow is the latest name any record carries, else the flow id, else vinaya-loop, else session', () => {
+    const marked = [...baseRun(), event(E.stopRuleMet, 390, { [A.workflowName]: 'vibe' })]
+    expect(summarizeRun(marked)?.workflow).toBe('vibe')
+    const remarked = [
+      ...marked,
+      event(E.stopRuleMet, 380, { [A.workflowName]: 'earlier' }),
+      event(E.stopRuleMet, 395, { [A.workflowName]: 'later' })
+    ]
+    expect(summarizeRun(remarked)?.workflow).toBe('later')
+
+    const flowed = baseRun().map((r) => ({ ...r, resource: { ...r.resource, [A.flowId]: 'vibe' } }))
+    expect(summarizeRun(flowed)?.workflow).toBe('vibe')
+    expect(summarizeRun(baseRun())?.workflow).toBe('vinaya-loop')
+
+    const hooked = baseRun().map((r) => ({ ...r, provenance: 'reported' as const }))
+    expect(summarizeRun(hooked)?.workflow).toBe('session')
+  })
+
   test('records with no run start give no summary', () => {
     expect(summarizeRun([])).toBeNull()
     expect(summarizeRun([event(E.stopRuleMet, 5, { [A.rule]: 'approved' }), span(`${S.round} 1`, 1, 2)])).toBeNull()

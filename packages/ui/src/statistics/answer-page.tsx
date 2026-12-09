@@ -168,7 +168,11 @@ const RUN_MARK: Record<StatisticsRunState, { icon: LucideIcon; label: string; in
   stopped: { icon: CircleX, label: 'Stopped', ink: STATISTICS_TONE_INK.destructive }
 }
 
-/** One run behind a figure: its state, title, repository and work, process, rounds, time, and its task page. */
+/**
+ * One run behind a figure: its state, title, repository and work, process, rounds, time, and its task page. Its six
+ * columns need about 1000px; in a narrower frame (a showcase panel, a side pane) the run's words take the first line
+ * and its process, rounds and time the second, so no column is ever squeezed to nothing and wrapped word by word.
+ */
 export function StatisticsRunRow({ run, href }: { run: StatisticsRun; href: string | null }) {
   const mark = RUN_MARK[run.state]
   const Icon = mark.icon
@@ -176,7 +180,7 @@ export function StatisticsRunRow({ run, href }: { run: StatisticsRun; href: stri
     <div
       data-slot='statistics-run'
       data-state={run.state}
-      className='grid grid-cols-[1.75rem_minmax(0,1fr)_10.5rem_7rem_7rem_9.5rem] items-center gap-3.5 border-b border-border px-5 py-3 last:border-b-0 @max-[700px]:grid-cols-[1.75rem_minmax(0,1fr)] @max-[700px]:gap-y-1.5 @max-[700px]:[&>:nth-child(n+3)]:col-start-2 @max-[700px]:[&>:nth-child(n+3)]:justify-start @max-[700px]:[&>:nth-child(n+3)]:text-left'
+      className='grid grid-cols-[1.75rem_minmax(0,1fr)_10.5rem_7rem_7rem_9.5rem] items-center gap-3.5 border-b border-border px-5 py-3 last:border-b-0 @max-[1000px]:grid-cols-[1.75rem_auto_auto_auto_minmax(0,1fr)] @max-[1000px]:gap-x-5 @max-[1000px]:gap-y-1.5 @max-[1000px]:[&>:nth-child(1)]:col-start-1 @max-[1000px]:[&>:nth-child(1)]:row-start-1 @max-[1000px]:[&>:nth-child(1)]:row-span-2 @max-[1000px]:[&>:nth-child(1)]:self-start @max-[1000px]:[&>:nth-child(2)]:col-start-2 @max-[1000px]:[&>:nth-child(2)]:col-span-4 @max-[1000px]:[&>:nth-child(2)]:row-start-1 @max-[1000px]:[&>:nth-child(n+3)]:row-start-2 @max-[1000px]:[&>:nth-child(3)]:col-start-2 @max-[1000px]:[&>:nth-child(4)]:col-start-3 @max-[1000px]:[&>:nth-child(5)]:col-start-4 @max-[1000px]:[&>:nth-child(6)]:col-start-5'
     >
       <span role='img' aria-label={mark.label} title={mark.label} className={cn('inline-flex', mark.ink)}>
         <Icon aria-hidden className='size-4.5' />

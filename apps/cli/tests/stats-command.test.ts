@@ -14,14 +14,14 @@ const NS = 1_000_000_000n
 const at = (seconds: number): string => (BigInt(seconds) * NS).toString()
 const str = (key: string, value: string) => ({ key, value: { stringValue: value } })
 const num = (key: string, value: number) => ({ key, value: { intValue: String(value) } })
-const stamp = (seq: number) => [
+const stamp = (seq: number, provenance = 'governed') => [
   num(A.seq, seq),
   str(A.writerId, 'w1'),
   str(A.eventId, `w1:${seq}`),
-  str(A.provenance, 'governed')
+  str(A.provenance, provenance)
 ]
 
-function startedDocument(runId: string) {
+function startedDocument(runId: string, extra: ReturnType<typeof str>[] = [], provenance = 'governed') {
   return {
     resourceLogs: [
       {
@@ -34,7 +34,7 @@ function startedDocument(runId: string) {
                 traceId: traceIdFor(runId),
                 spanId: 'a'.repeat(16),
                 timeUnixNano: at(10),
-                attributes: [str(A.runId, runId), ...stamp(0)]
+                attributes: [str(A.runId, runId), ...extra, ...stamp(0, provenance)]
               }
             ]
           }
@@ -44,7 +44,7 @@ function startedDocument(runId: string) {
   }
 }
 
-function runSpanDocument(runId: string) {
+function runSpanDocument(runId: string, extra: ReturnType<typeof str>[] = [], provenance = 'governed') {
   return {
     resourceSpans: [
       {
@@ -58,7 +58,7 @@ function runSpanDocument(runId: string) {
                 spanId: 'a'.repeat(16),
                 startTimeUnixNano: at(10),
                 endTimeUnixNano: at(20),
-                attributes: [str(A.runId, runId), str(A.runOutcome, 'merged'), ...stamp(1)]
+                attributes: [str(A.runId, runId), str(A.runOutcome, 'merged'), ...extra, ...stamp(1, provenance)]
               }
             ]
           }
@@ -142,7 +142,7 @@ describe('vinaya stats', () => {
     const text = h.out.join('')
     expect(text).toContain('Collected 2 runs (2 added')
     expect((text.match(/^Question \d+:/gm) ?? []).length).toBe(10)
-    expect((text.match(/^ {2}coverage: /gm) ?? []).length).toBe(11)
+    expect((text.match(/^ {2}coverage: /gm) ?? []).length).toBe(11 * 2)
     expect(text).toMatch(/unknown \(/)
     expect(h.requests.length).toBeGreaterThan(0)
     expect(h.err.join('')).toBe('')
@@ -153,8 +153,67 @@ describe('vinaya stats', () => {
     const h = harness({ served: ['run-server'] })
     expect(await runStats(['--json'], h.deps)).toBe(0)
     const parsed = JSON.parse(h.out.join('')) as Record<string, { coverage: { runsRead: number } }>
-    expect(Object.keys(parsed)).toEqual(['q1', 'q2', 'q3', 'q4', 'q5', 'q6', 'q7', 'q8', 'q9', 'q10', 'confidence'])
+    expect(Object.keys(parsed)).toEqual([
+      'q1',
+      'q2',
+      'q3',
+      'q4',
+      'q5',
+      'q6',
+      'q7',
+      'q8',
+      'q9',
+      'q10',
+      'confidence',
+      'byWorkflow'
+    ])
     expect(parsed.q1?.coverage.runsRead).toBe(1)
+  })
+
+  test('the answers are printed over all runs and once per workflow; --json adds them under byWorkflow', async () => {
+    const h = harness({ readHeaders: null })
+    const runs: [string, ReturnType<typeof str>[], string][] = [
+      ['run-vibe', [str(A.workflowName, 'vibe')], 'reported'],
+      ['run-loop', [], 'governed'],
+      ['run-sp', [str(A.workflowName, 'superpowers')], 'reported'],
+      ['run-session', [], 'reported']
+    ]
+    for (const [id, extra, provenance] of runs) {
+      writeCopy(h.place.folder, id, 'logs', startedDocument(id, extra, provenance))
+      writeCopy(h.place.folder, id, 'traces', runSpanDocument(id, extra, provenance))
+    }
+
+    expect(await runStats([], h.deps)).toBe(0)
+    const text = h.out.join('')
+    expect((text.match(/^Question \d+:/gm) ?? []).length).toBe(10)
+    for (const name of ['session', 'superpowers', 'vibe', 'vinaya-loop']) {
+      expect(text).toContain(`== Workflow ${name} (1 runs) ==`)
+      expect((text.match(new RegExp(`^\\[${name}\\] Question \\d+:`, 'gm')) ?? []).length).toBe(10)
+    }
+    expect((text.match(/^ {2}coverage: /gm) ?? []).length).toBe(11 * 5)
+
+    h.out.length = 0
+    expect(await runStats(['--json'], h.deps)).toBe(0)
+    const parsed = JSON.parse(h.out.join('')) as Record<string, { coverage: { runsRead: number } }>
+    expect(Object.keys(parsed)).toEqual([
+      'q1',
+      'q2',
+      'q3',
+      'q4',
+      'q5',
+      'q6',
+      'q7',
+      'q8',
+      'q9',
+      'q10',
+      'confidence',
+      'byWorkflow'
+    ])
+    const by = parsed.byWorkflow as unknown as Record<string, Record<string, { coverage: { runsRead: number } }>>
+    expect(Object.keys(by)).toEqual(['session', 'superpowers', 'vibe', 'vinaya-loop'])
+    expect(parsed.q1?.coverage.runsRead).toBe(4)
+    expect(by.vibe?.q1?.coverage.runsRead).toBe(1)
+    expect(Object.keys(by.vibe ?? {})).toEqual(Object.keys(parsed).filter((key) => key !== 'byWorkflow'))
   })
 
   test('the forge is synced before collecting, its new facts counted in the header; --local skips it', async () => {
