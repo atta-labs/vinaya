@@ -5,13 +5,12 @@ import './hero-core.css'
 import { Heading, NextLink, Text } from '@vinaya/ui'
 import { useRouter } from 'next/navigation'
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { LetterText } from './LetterText'
 import { PortalDoor } from './PortalDoor'
 
 /* The three doors into the product, a section of the landing below the hero: the scene (product-portals.js) builds a
    portal for each as the page scrolls, from the moment the section's top edge comes up on screen — energy growing down
-   with the scroll, a portal forming from each strand — and each portal is a link: its name and one line come up under it once it has formed — the name's letters flickering in, as
-   the hero's do, the line typed after it — and clicking it (or its words) flies through the portal into the page behind
+   with the scroll, a portal forming from each strand — and each portal is a link: its name and one line come up under
+   it, whole, once it has formed, and clicking it (or its words) flies through the portal into the page behind
    it. Each portal has a glass door (PortalDoor.tsx): open while the portal forms, so its tunnel shows first, it slides
    shut once the portal is whole, and opens again while the pointer or the keyboard is on it (on a screen with no
    hover, by itself a moment after it shuts). */
@@ -174,7 +173,6 @@ export function ProductPortals({
                 >
                   <span className='absolute top-[calc(100%+1.25rem)] left-1/2 flex w-max max-w-[min(18rem,30vw)] -translate-x-1/2 flex-col items-center gap-2 text-center'>
                     <Heading
-                      caps
                       level={3}
                       variant='subtitle'
                       weight='medium'
@@ -183,13 +181,10 @@ export function ProductPortals({
                       leading='none'
                       className='m-0 whitespace-nowrap'
                     >
-                      <LetterText text='Vinaya' mode='flicker' spread={0.5} />{' '}
-                      <span className='text-muted-foreground'>
-                        <LetterText text={door.name} mode='flicker' delay={0.15} spread={0.5} />
-                      </span>
+                      Vinaya <span className='text-muted-foreground'>{door.name}</span>
                     </Heading>
                     <Text size='sm' tone='muted' className='m-0'>
-                      <LetterText text={door.line} mode='type' delay={0.6} />
+                      {door.line}
                     </Text>
                   </span>
                 </NextLink>

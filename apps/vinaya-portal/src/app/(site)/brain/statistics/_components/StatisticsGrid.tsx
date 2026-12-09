@@ -22,13 +22,13 @@ export function StatisticsGrid() {
   return (
     <ShowcasePage id={MEASURE.id} titleId='stats-title' className='bg-background'>
       <ShowcaseHead
-        eyebrow='MEASURE'
-        context='VINAYA BRAIN'
+        eyebrow='Measure'
+        context='Vinaya Brain'
         badge={<PartBadge status='built' />}
         docs={MEASURE.docs}
         titleId='stats-title'
-        title='Statistics.'
-        line='What the Log adds up to.'
+        title='Statistics'
+        line='What the Log adds up to'
       >
         Ten questions, plus a confidence comparison, answered from what the Log stored. Each answer is a figure, or
         unknown with the reason, and says how much it rests on. The answers below are a fixed copy of Vinaya's own Log,

@@ -5,7 +5,8 @@ import { encodeExecutionRound } from '@harness/kernel/loops/runtimes/engine/chec
 import { describe, expect, test } from 'bun:test'
 import { recordedHandoff } from './handoff-fakes'
 import { handoffHaltReason } from '../executing/log-events'
-import { spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { testForge } from './round-fakes'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -75,6 +76,7 @@ import {
 import type { EscalationRecord, ResolutionRecord } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import {
   heldPullRequestConflictsLive,
+  liveTaskInput,
   runEngine,
   type EngineLifecycleOptions,
   type EngineRunOptions,
@@ -1827,5 +1829,61 @@ describe('the leg after the ruling watch records one resume in the paused round'
     const developers = world.spans().filter((span: { name: string }) => span.name === 'invoke_agent developer')
     expect(developers).toHaveLength(2)
     expect(new Set(developers.map((span: { spanId: string }) => span.spanId)).size).toBe(2)
+  })
+})
+
+describe("the run start's seat models", () => {
+  async function seatModelsFor(args: { model?: string }) {
+    const repo = fixtureDir('lifecycle-models-')
+    const runtimeDir = join(repo, 'runtime')
+    mkdirSync(runtimeDir)
+    const git = (...a: string[]) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], {
+        cwd: repo,
+        encoding: 'utf8'
+      }).trim()
+    git('init', '-q', '-b', 'main')
+    writeFileSync(join(repo, 'sample.ts'), 'export const value = 1\n')
+    git('add', 'sample.ts')
+    git('commit', '-q', '-m', 'base')
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    git('worktree', 'add', '-q', '-b', 'task/issue-7', join(repo, '.worktrees', 'task/issue-7'))
+    const objectives = [{ id: 'O1', text: 'Do the thing.' }]
+    const input = await liveTaskInput(
+      { task: 7, agent: 'claude', dryRun: false, ...args },
+      repo,
+      runtimeDir,
+      'models',
+      {
+        fetchLabels: () => [],
+        fetchTitle: () => 'A test task',
+        policy: () => DEFAULT_REVIEW_POLICY,
+        forge: testForge({
+          findOpenPrForBranch: () => ({ number: 70, branch: 'task/issue-7' }),
+          fetchFrozenBrief: () => '# Frozen brief\n',
+          resolveIssueObjectives: () => ({
+            objectives,
+            text: 'O1. Do the thing.',
+            version: objectivesVersion(objectives),
+            edit: null
+          }),
+          fetchNewestRulingOrdinal: () => 0,
+          fetchSourceRevision: () => 'abc',
+          fetchCiConclusion: () => 'green',
+          fetchIssueRulingsAfterBrief: () => [],
+          fetchRulings: () => [],
+          prBody: () => 'Closes #7'
+        })
+      }
+    )
+    return input.loopState!.config.models
+  }
+
+  test('a seat whose model the runner does not know records none, never the agent name', async () => {
+    expect(await seatModelsFor({})).toEqual({})
+  })
+
+  test('the developer seat records the model it was given', async () => {
+    expect(await seatModelsFor({ model: 'claude-sonnet-5-5' })).toEqual({ developer: 'claude-sonnet-5-5' })
   })
 })

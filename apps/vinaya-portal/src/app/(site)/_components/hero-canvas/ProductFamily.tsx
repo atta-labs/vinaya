@@ -1,8 +1,7 @@
 'use client'
 
 import { ArrowUpRight } from 'lucide-react'
-import { NextLink, type ShowcaseColor, ShowcasePanel, cn } from '@vinaya/ui'
-import { HeadWords } from '../PageHead'
+import { NextLink, type ShowcaseColor, ShowcaseHeading, ShowcasePanel, cn } from '@vinaya/ui'
 import { PART_WORDS, type PartKey } from './part-words'
 import { WRAP } from '../../vinaya-process/_components/process-styles'
 import type { ReactNode } from 'react'
@@ -72,19 +71,27 @@ const OWN: readonly Part[] = [
 function PartSection({ part }: { part: Part }) {
   const words = PART_WORDS[part.key]
   return (
-    // the same column and words as the harness's Life cycle before them, so the parts read as one run of sections
-    <section id={words.id} className={cn(WRAP, 'flex flex-col gap-6 py-10 lg:py-12')}>
-      {/* every head takes the room of the tallest (a two-line line and a link), so every part's section is the
-          same height and its panel starts at the same place */}
-      <div className='flex flex-col justify-end lg:min-h-56'>
-        <HeadWords center tag={words.tag} title={words.title} icon={words.icon} line={words.line}>
-          {part.action}
-        </HeadWords>
-      </div>
-      <ShowcasePanel colors={part.colors} height={part.height}>
-        {part.picture}
-      </ShowcasePanel>
-    </section>
+    // the same column and section heading as the harness's Life cycle before them, so the parts read as one run of
+    // sections; the anchor stays on the column, the heading takes its own id
+    <div id={words.id} className={cn(WRAP, 'scroll-mt-14 py-10 lg:py-12')}>
+      <ShowcaseHeading
+        id={`${words.id}-title`}
+        title={words.title}
+        line={
+          part.action ? (
+            <>
+              {words.line} {part.action}
+            </>
+          ) : (
+            words.line
+          )
+        }
+      >
+        <ShowcasePanel colors={part.colors} height={part.height}>
+          {part.picture}
+        </ShowcasePanel>
+      </ShowcaseHeading>
+    </div>
   )
 }
 
@@ -104,10 +111,9 @@ export function ProductStory() {
 export function ProductFamily() {
   return (
     <>
-      <div id='bring-your-own' className={cn(WRAP, 'pt-24 lg:pt-32')}>
-        <HeadWords
-          center
-          tag='Your own workflow'
+      <div id='bring-your-own' className={cn(WRAP, 'scroll-mt-14 pt-24 lg:pt-32')}>
+        <ShowcaseHeading
+          id='bring-your-own-title'
           title='Bring your own workflow'
           line='Use the Log without the harness: run your workflow on the Engine, or send events from the one you have.'
         />

@@ -23,13 +23,13 @@ export function ProposalsGrid() {
   return (
     <ShowcasePage id={IMPROVE.id} titleId='proposals-title' className='bg-background'>
       <ShowcaseHead
-        eyebrow='IMPROVE'
-        context='VINAYA BRAIN'
+        eyebrow='Improve'
+        context='Vinaya Brain'
         badge={<PartBadge status='defined' />}
         docs={IMPROVE.docs}
         titleId='proposals-title'
-        title='Proposals.'
-        line='It proposes. You decide.'
+        title='Proposals'
+        line='It proposes. You decide'
       >
         The Council reads the Log across many runs and proposes changes to the process. A person approves, and the
         change becomes a new process version.
