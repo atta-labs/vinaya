@@ -1,10 +1,7 @@
 import * as THREE from 'three'
 import { clamp01, easeInOutCubic, lerp, smoothstep } from '@vinaya/ui'
-import { buildFloaters } from '../canvas/floaters'
-import { buildBrain, buildFeed } from './brain-model'
 import { buildBlackHole, buildEnergyFlow, buildShield } from './cosmos'
 import { buildIntelligence } from './intelligence'
-import { LOOP_GLYPH } from './loop-glyph'
 import { boltCharge, dressHarness } from './harness-metal'
 import { buildField } from './field-3d'
 import { buildHarness, heroColor, heroFabricAlpha, readToken } from './harness-model'
@@ -20,10 +17,9 @@ import { buildBeam } from './underworld-beam'
  * `.claude/skills/vinaya-architecture/SKILL.md`).
  *
  * DO NOT retune the timeline below: its relative rhythm is the design. The scene opens on
- * main and the bolts already in place, framed extremely close on main; one fast zoom out
- * (ZOOM_HOLD, ZOOM_DUR) lands on the resting frame, and the columns close OPEN_GAP after it.
- * With the outer ring switched off (RING) its two beats are skipped and everything after
- * them moves up.
+ * the harness at its resting frame, the bolts dark until a charge runs through them, and the
+ * columns close once it has. With the outer ring switched off (RING) its two beats are
+ * skipped and everything after them moves up.
  * Every `document`/`window`/`getComputedStyle` read lives inside `mountHeroScene`.
  */
 
@@ -36,16 +32,9 @@ const RING = false
 const RING_BEATS = ['deploy', 'spark']
 const RING_SPAN = 3.85 - 2.05 // from the ring's first beat to `clamp`, the beat after its last
 const afterRing = (s) => (RING || s < 2.05 ? s : s - RING_SPAN)
-/* the cold open: held extremely close on main for ZOOM_HOLD, then one fast zoom out over ZOOM_DUR to the
-   resting distance. The start is as close as the frame allows while main stays whole and clear: its drawn
-   circle keeps ZOOM_CLEAR px from the lockup, the top bar and the viewport's edges. */
-const ZOOM_HOLD = 0.45
-const ZOOM_DUR = 0.6
-const ZOOM_CLEAR = 24
-const OPEN_GAP = 0.25 // from the end of the zoom to the columns starting to close
-/* the beats below are written against the old entrance (main opening, then the bolts rising), with the first
-   beat after it at 2.05 s; OPEN_SHIFT moves them all up so that beat starts OPEN_GAP after the zoom lands */
-const OPEN_SHIFT = 2.05 - (ZOOM_HOLD + ZOOM_DUR + OPEN_GAP)
+/* the beats below are written with their first at 2.05 s; OPEN_SHIFT moves them all up so that beat starts 1.3 s
+   in (the charge then holds them back further: beatShift) */
+const OPEN_SHIFT = 2.05 - 1.3
 const BUILD = [
   ['deploy', 2.05, 0.7],
   ['spark', 3.05, 0.45],
@@ -69,34 +58,23 @@ const INTRO_SPEED = RING ? 1.5 : 1
 const INTRO_END = FLASH_T + 2.2
 const TIP_FROM = 0.02
 const TIP_TO = 0.72
-const H1_FROM = 0.28
-const H1_SPAN = 0.18 // line 1 completes…
-const H1B_FROM = 0.47 // …before line 2 starts
+/* from this share of the hero's turn the shield is kept under the heading's last line (see the frame) */
 const SUB_FROM = 0.68
-const SUB_SPAN = 0.16
 /* The end of the scene. Over the last stretch of the scroll the harness rises (a view offset, END_LIFT of the
    viewport height) as it finishes turning, so the buttons have room under it; the buttons fade in only once that
    rise is done, at the scene's final state. Never at the start, never mid-way. */
 const LIFT_FROM = 0.55 // overlaps the end of the tip (TIP_TO), so the turn and the rise read as one move
 const LIFT_TO = 0.9
 const END_LIFT = 0.12
-/* the brain stays between the subtitle and the buttons: once the subtitle starts coming in, the frame zooms out if
-   the band between them is too small for the brain, then eases down as far as it takes to keep the brain's top this
-   far under the subtitle's last line, on any screen */
+/* the shield stays under the heading: once the turn reaches SUB_FROM the frame zooms out if the screen is too small
+   for it, then eases down as far as it takes to keep the shield's top this far under the heading's last line */
 const SUB_CLEAR_REM = 1
 /* the portal (a test of a longer scroll, the `portal` option): the hero plays out over the first PORTAL_SPLIT of the
    track, then the rest of the scroll flies the camera into the brain, to one neuron, and through a ring of light round
    it (portal-dive.js), the copy fading as the dive begins and the whole scene fading out once through */
 const PORTAL_SPLIT = 0.45
-const ACTIONS_CLEAR_REM = 1
-const ACTIONS_FROM = 0.92
-const ACTIONS_SPAN = 0.05
 const DISH = 0.62
-/* Vinaya Brain over main: its size against main's radius (main sits inside it and the brain reaches most of the way
-   out along the columns), how far its centre rises above main's (in brain units), and the feed: how long the pulse takes to run
-   in along the columns before the brain starts to grow */
-const BRAIN_PER_MAIN = 1 / 0.26
-const BRAIN_LIFT = 0.15
+/* how long after the build the shield starts growing from where the columns meet main */
 const FEED_DUR = 0.5
 const RELEASE_MS = 500 // the ease from the gated start into the live scroll position, once the intro ends
 /* the portal test's fabric: the same sheet a little weaker, so the cosmos reads through it */
@@ -176,27 +154,10 @@ const TIMELINE = {
   energyEnds: false,
   skyUnder: false,
   endLift: END_LIFT,
-  logoLift: LOGO_LIFT
-}
-
-/* split into per-character <i> so each letter can be driven independently. Class strings
-   come from `labelClass` (authored in the .tsx, per the WebGL-surface rule: Tailwind's
-   @source globs are .ts/.tsx only, so a class string literal in this .js file compiles to
-   nothing). */
-function splitLetters(el, labelClass) {
-  const words = (el.dataset.text ?? el.textContent ?? '').trim().split(' ')
-  const letter = (c) => `<i class="${labelClass.letter}">${c === '&' ? '&amp;' : c}</i>`
-  el.innerHTML = words
-    .map((w) => {
-      /* "loop": its two o's are the hero's infinity, drawn small and flowing (LOOP_GLYPH) */
-      const m = /^loop([^a-z]*)$/i.exec(w)
-      const inner = m
-        ? `${letter(w[0])}<i class="${labelClass.letter}">${LOOP_GLYPH}</i>${[...`p${m[1]}`].map(letter).join('')}`
-        : [...w].map(letter).join('')
-      return `<span class="${labelClass.word}">${inner}</span>`
-    })
-    .join(' ')
-  return [...el.querySelectorAll('i')]
+  logoLift: LOGO_LIFT,
+  holds: false,
+  loop: true,
+  still: false
 }
 
 /* Every design token the scene and its builders read, as one all-or-nothing snapshot, or
@@ -275,38 +236,8 @@ export function mountHeroScene(opts) {
   }
 }
 
-/* The drifting squares share the fabric's ink and its per-scheme strength (heroFabricAlpha), a touch
-   stronger because they are filled where the fabric is a hairline: so they sit in the same quiet
-   register as the fabric in light and in dark. */
-const FLOATER_ALPHA = 1
-
-/* One candidate position for a drifting square, in world space so they parallax as the camera
-   tips from top-down to the horizon. Two populations share the sky: one hangs over the fabric
-   around the harness (what the top-down opening frame sees, and what swings past as the camera
-   tips), the other spreads from just in front of the tipped camera out to the far horizon and up
-   the frame. A few land in the central column, never many. */
-function heroFloaterPlace(rnd) {
-  const spread = (half) => {
-    const u = rnd() * 2 - 1
-    return (Math.abs(u) < 0.3 && rnd() < 0.8 ? Math.sign(u || 1) * (0.3 + rnd() * 0.7) : u) * half
-  }
-  if (rnd() < 0.45) return [spread(9), 0.2 + rnd() * 7, (rnd() * 2 - 1) * 6]
-  const z = 8 - 38 * rnd() ** 1.4
-  const distance = Math.max(2.5, 10 - z)
-  return [spread(distance * 0.55), -0.3 + rnd() * 5, z]
-}
-
 function startHeroScene(
-  {
-    canvas,
-    root,
-    labelClass,
-    frameShiftRem = 0,
-    portal = false,
-    timeline = TIMELINE,
-    onReady = () => {},
-    onFirstFrame = () => {}
-  },
+  { canvas, root, frameShiftRem = 0, timeline = TIMELINE, onReady = () => {}, onFirstFrame = () => {} },
   palette
 ) {
   const {
@@ -321,26 +252,22 @@ function startHeroScene(
     energyEnds,
     skyUnder,
     endLift,
-    logoLift
+    logoLift,
+    holds,
+    loop = true,
+    still = false
   } = timeline
   const scope = root ?? document
   const track = scope.querySelector('[data-hero-track]')
   const hero = scope.querySelector('[data-hero-viewport]')
-  const h1a = scope.querySelector('[data-hero-h1a]')
+  /* the heading's last line, which the shield is kept under (see the frame), and the copy that fades as the dive
+     starts: either may be absent */
   const h1b = scope.querySelector('[data-hero-h1b]')
-  const subEl = scope.querySelector('[data-hero-sub]')
-  const descendEl = scope.querySelector('[data-hero-descend]')
-  const actionsEl = scope.querySelector('[data-hero-actions]')
   const copyEl = scope.querySelector('[data-hero-copy]')
 
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
   /* the harness stands built from the first frame: no beats, no flash, the loop leaving main at once */
-  const built = reduced || instantBuild
-
-  const L_H1A = splitLetters(h1a, labelClass)
-  const L_H1B = splitLetters(h1b, labelClass)
-  const L_SUB = subEl ? splitLetters(subEl, labelClass) : [] // the portal test shows no subtitle
-  for (const l of [...L_H1A, ...L_H1B, ...L_SUB]) l.style.transition = 'none'
+  const built = reduced || instantBuild || still
 
   /* every colour comes from the theme, read once by mountHeroScene's readPalette(). The
      fabric's ink and strength come from heroColor and heroFabricAlpha, per scheme */
@@ -365,26 +292,20 @@ function startHeroScene(
      instead left an unpainted strip under the transparent top bar. The raycaster reads
      the same projection, so the pointer's hit on the fabric stays under the cursor. */
   let shiftPx = 0
-  let subBottom = 0 // the subtitle's bottom edge, in hero pixels from the top
-  let actionsTop = 0 // the buttons' top edge, likewise
+  let subBottom = 0 // the heading's bottom edge, in hero pixels from the top
   const resize = () => {
     const w = hero.clientWidth
     const h = hero.clientHeight
     renderer.setSize(w, h, false)
     live?.infinity.setResolution(w, h, renderer.getPixelRatio())
     live?.harness.setResolution(w, h)
-    live?.brain.setResolution(w, h, renderer.getPixelRatio())
-    live?.feed?.setPixelRatio(renderer.getPixelRatio())
     live?.cosmos?.setPixelRatio(renderer.getPixelRatio())
     camera.aspect = w / h
     const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize)
     const shift = frameShiftRem * rem
     shiftPx = shift
     const heroTop = hero.getBoundingClientRect().top
-    /* the copy's last line: the subtitle, or the title's second line where there is no subtitle */
-    const lastLine = subEl ?? h1b
-    if (lastLine) subBottom = lastLine.getBoundingClientRect().bottom - heroTop + SUB_CLEAR_REM * rem
-    if (actionsEl) actionsTop = actionsEl.getBoundingClientRect().top - heroTop - ACTIONS_CLEAR_REM * rem
+    if (h1b) subBottom = h1b.getBoundingClientRect().bottom - heroTop + SUB_CLEAR_REM * rem
     if (shift > 0 && h > 0) camera.setViewOffset(w, h, 0, -shift, w, h)
     else camera.clearViewOffset()
     camera.updateProjectionMatrix()
@@ -421,33 +342,6 @@ function startHeroScene(
       Math.cos(e) * Math.cos(a) * dist
     )
     camera.lookAt(target)
-  }
-
-  /* the wordmark itself is the topbar's lockup (see hero-lockup-context.tsx) — VinayaHeroEmblem
-     drives it separately via lockup-flip.js. This scene owns only the title/sub/cta/descend
-     copy. */
-  function setCopy(p, buildDone) {
-    const cue = buildDone ? 1 - smoothstep(0.005, 0.06, p) : 0
-    descendEl.style.opacity = cue.toFixed(3)
-    revealLetters(L_H1A, p, H1_FROM, H1_SPAN)
-    revealLetters(L_H1B, p, H1B_FROM, H1_SPAN)
-    revealLetters(L_SUB, p, SUB_FROM, SUB_SPAN)
-    if (actionsEl) {
-      const a = smoothstep(ACTIONS_FROM, ACTIONS_FROM + ACTIONS_SPAN, p)
-      actionsEl.style.opacity = a.toFixed(3)
-      actionsEl.style.transform = `translateY(${((1 - a) * 8).toFixed(2)}px)`
-      actionsEl.style.pointerEvents = a > 0.5 ? 'auto' : 'none'
-      actionsEl.inert = a <= 0.5
-    }
-  }
-  /* letters are driven per frame, which is what lets them scrub smoothly */
-  function revealLetters(letters, p, from, span) {
-    const per = span / Math.max(1, letters.length)
-    letters.forEach((l, i) => {
-      const t = clamp01((p - (from + i * per * 0.65)) / Math.max(0.001, per * 2.2))
-      l.style.opacity = t.toFixed(3)
-      l.style.transform = `translateY(${((1 - t) * 4).toFixed(2)}px)`
-    })
   }
 
   function progress() {
@@ -505,8 +399,8 @@ function startHeroScene(
       tokenRoot: hero,
       ring: RING,
       core: { wire: 0.07, ramp: 'deep', contact: true, lift: 0.22 },
-      /* the portal test's harness is real metal: rounded edges, never a drawn line (harness-model.js plate) */
-      ...(portal ? { bevel: PORTAL_BEVEL } : {})
+      /* the harness is real metal: flat faces, never a drawn line (harness-model.js plate) */
+      bevel: PORTAL_BEVEL
     }
     const building = buildHarness(THREE, harnessOpts).then((harness) => {
       if (cancelled || disposed) return
@@ -517,8 +411,8 @@ function startHeroScene(
         dishDepth: DISH,
         dishR: 2.15,
         coreR: 0,
-        opacity: fabricAlpha * (portal ? PORTAL_FABRIC : 1),
-        horizonFade: portal ? 1 : 0,
+        opacity: fabricAlpha * PORTAL_FABRIC,
+        horizonFade: 1,
         surface: bg,
         flashHex: card,
         activeRadius: 13
@@ -538,13 +432,12 @@ function startHeroScene(
       /* the portal test: the pit under the sheet is the page's own background, in either scheme, so where the sheet
          dips round main nothing shows through it (it is drawn in the ink, light on a dark page, for the old hero) */
       const voidMeshes = []
-      if (portal)
-        beam.group.traverse((o) => {
-          if (o.name !== 'void' && o.name !== 'void-floor') return
-          o.material.userData.tint = undefined
-          o.material.color.setHex(bg)
-          voidMeshes.push(o)
-        })
+      beam.group.traverse((o) => {
+        if (o.name !== 'void' && o.name !== 'void-floor') return
+        o.material.userData.tint = undefined
+        o.material.color.setHex(bg)
+        voidMeshes.push(o)
+      })
       const infinity = buildInfinityFlow(THREE, {
         dims: harness.dims,
         seatY,
@@ -552,63 +445,20 @@ function startHeroScene(
         dishR: 2.15,
         colors: flow,
         fabric: field, // the strands lie on the sheet and ride its waves
-        pace: portal ? PORTAL_LOOP_PACE : 1
+        pace: PORTAL_LOOP_PACE
       })
+      // a timeline with no loop (hero-timeline.ts `loop`) builds it all the same but never shows it
+      infinity.group.visible = loop
       scene.add(infinity.group)
-      /* the bolts' slots become channels of the same current (infinity-flow.js electrify); not on the portal test,
-         where the bolts deploy with no energy on them */
-      if (!portal) {
-        const slots = []
-        harness.group.traverse((o) => {
-          if (/^screw-slot-/.test(o.name)) slots.push(o)
-        })
-        infinity.electrify(slots)
-      }
-      /* the drifting squares: floating above the fabric all round the harness, from the first frame */
-      const floaters = buildFloaters(THREE, {
-        count: 208,
-        color: fabricInk,
-        opacity: fabricAlpha * FLOATER_ALPHA,
-        size: 0.2,
-        maxSize: 9,
-        place: heroFloaterPlace,
-        // the fabric bows up around the dish and would hide every square behind it once the camera tips
-        depthTest: false,
-        center: [0, 0, 0],
-        extent: [0, 0, 0],
-        seed: 20261006
-      })
-      floaters.points.renderOrder = 10 // after the fabric sheet, which would otherwise paint over them
-      scene.add(floaters.points)
-      /* the portal test has no floating squares: they belong to the old hero */
-      floaters.points.visible = !portal
-      /* Vinaya Brain (brain-model.js): a network of neurons over main, a child of main's group so it rides main's
-         lift and latch. It waits until the build is done; then a pulse runs in along the columns from the bolts
-         (startBrain, below) and the brain grows from there, inside out. Its front points screen-up in the plan
-         view, the way the icon is drawn. */
-      const brainScale = harness.dims.coreRadius * BRAIN_PER_MAIN
-      /* the brain stands on the fabric: its floor is the fabric's well (field-3d.js, −DISH·e^(−1.35(d/dishR)²)) under
-         each point, in brain-local units from where the brain sits once main has settled, a hair above the sheet */
-      const brainY = seatY + harness.dims.coreLift + BRAIN_LIFT * brainScale
-      const floor = (x, z) => {
-        const d = Math.hypot(x, z) * brainScale
-        return (-DISH * Math.exp(-1.35 * (d / 2.15) ** 2) - brainY) / brainScale + 0.01
-      }
-      const brain = buildBrain(THREE, { motion: !reduced, floor })
-      brain.group.scale.setScalar(brainScale)
-      brain.group.position.y = BRAIN_LIFT * brainScale
-      brain.group.rotation.y = Math.PI
-      harness.group.getObjectByName('main').add(brain.group)
-      live = { harness, field, beam, floaters, infinity, brain, feed: null, voidMeshes }
+      live = { harness, field, beam, infinity, voidMeshes }
       applyTheme() // a theme flip during the async build lands on the tokens read now, not at kickoff
       resize()
       place(88, 13.5, seatY, 0)
 
       const rayc = new THREE.Raycaster()
       let viewY = 0 // the frame's vertical view offset this frame, before the dive eases it out
-      /* the dive (portal option only): from the hero's end pose to a point on the brain's own wall facing the camera,
-         where a hexagon opens (portal-dive.js), and through it into the world inside the brain */
-      const portalDive = portal ? makeDive() : null
+      /* the dive: from the hero's end pose up to the intelligence's ring over the shield (portal-dive.js) */
+      const portalDive = makeDive()
       live.portal = portalDive
       function makeDive() {
         const gate = buildPortal(THREE, { renderer, background: bg, shield: () => cosmos?.shield ?? null })
@@ -637,7 +487,7 @@ function startHeroScene(
         /* the opening: on one hemisphere's wall, on the line from the end pose's camera to a point inside that
            hemisphere, at the brain point nearest that line on the camera's side */
         function fix() {
-          if (cosmos) {
+          {
             /* straight in from the end pose, along the line from its camera to the shield's centre: from above, on the
                diagonal the hero already looks from, no turn and no drop on the way. The shell of hexagons, as it
                appears on screen, is the portal it goes through */
@@ -675,24 +525,7 @@ function startHeroScene(
             T.copy(centre).addScaledVector(dir, -shieldR)
             gateR = shieldR
             fixed = true
-            return
           }
-          brain.group.updateWorldMatrix(true, false)
-          const aim = new THREE.Vector3(0.22, 0.12, 0).applyMatrix4(brain.group.matrixWorld)
-          dir.subVectors(aim, C0).normalize()
-          const w = new THREE.Vector3()
-          let best = Number.POSITIVE_INFINITY
-          for (const v of brain.extent) {
-            w.copy(v).applyMatrix4(brain.group.matrixWorld)
-            const along = w.clone().sub(C0).dot(dir)
-            const off = w.clone().sub(C0).addScaledVector(dir, -along).length()
-            const score = off + 0.08 * along
-            if (along > 0 && score < best) {
-              best = score
-              T.copy(C0).addScaledVector(dir, along)
-            }
-          }
-          fixed = true
         }
         return {
           gate,
@@ -701,7 +534,6 @@ function startHeroScene(
             /* with the intelligence the ring's own tunnel is the portal: no composite */
             this.active = q > 0 && !(MIND && cosmos)
             if (copyEl) copyEl.style.opacity = (1 - smoothstep(0, 0.12, q)).toFixed(3)
-            if (!cosmos) brain.setApproach(0.5 * smoothstep(0.1, 0.8, q))
             /* the neurons go quiet before the shield's cells start to turn into the portal */
             if (cosmos) cosmos.shield.quietNeurons(smoothstep(0.03, 0.12, q))
             if (cosmos) {
@@ -966,32 +798,21 @@ function startHeroScene(
       let discover = 0 // the dive asked for by the Discover button, 0..1 (intelligence only)
       let rise = 0 // the rise to the mark on its own clock, 0..1 (a timeline with `riseSeconds`)
       let after = 0 // seconds since the mark became whole (a timeline with `energyEnds`)
-      /* the cold open's starting distance: the closest camera at which main's circle and the four
-         bolts' circles all keep ZOOM_CLEAR px from the lockup and the top bar, with main whole inside
-         the viewport. The zoom out only shrinks everything toward main, so a start that clears
-         stays clear all the way down. Found by bisection on the real projection; re-read every
-         frame of the zoom, since the lockup's box is wherever lockup-flip.js has put it. */
+      /* the camera's distance from main at rest, from above */
       const restDist = 13.5
-      const lockupEl = document.querySelector('[data-hero-lockup]')
-      const barEl = document.querySelector('[data-bare]')
-      const mainR = harness.dims.coreRadius * 1.02
-      const boltR = harness.dims.k * 22
-      const mainObj = harness.group.getObjectByName('main-sphere')
       const bolts = []
       harness.group.traverse((o) => {
         if (/^screw--?[\d.]+$/.test(o.name)) bolts.push(o)
       })
-      /* the portal test's cosmos (cosmos.js): main is a black hole instead of a sphere inside a shield of
-         hexagons, the bolts stand dark from the start until a charge runs through them, and energy flows through the
-         universe round it all */
-      const cosmos = portal ? makeCosmos() : null
+      /* the cosmos (cosmos.js): main is a black hole instead of a sphere inside a shield of hexagons, the bolts stand
+         dark from the start until a charge runs through them, and energy flows through the universe round it all */
+      const cosmos = makeCosmos()
       live.cosmos = cosmos
       function makeCosmos() {
         const mainGroup = harness.group.getObjectByName('main')
-        /* no sphere, no net, no label: only the hole. The brain is not grown here; the shield takes its place */
+        /* no sphere, no net, no label: only the hole, inside the shield */
         for (const name of ['main-sphere', 'main-wire', 'main-spinner'])
           harness.group.getObjectByName(name).visible = false
-        brain.group.visible = false
         /* the hole's disk orbits partly below the sheet's rim: the sheet still paints the page round it, but writes no
            depth, so the disk's ring stays whole under the hole as the view tips */
         field.mesh.getObjectByName('fabric-surface').material.depthWrite = false
@@ -1100,15 +921,14 @@ function startHeroScene(
           }
         }
       }
-      cosmos?.setPixelRatio(renderer.getPixelRatio())
+      cosmos.setPixelRatio(renderer.getPixelRatio())
       const clampStart = BUILD.find(([key]) => key === 'clamp')[1]
-      const beatShift = cosmos ? Math.max(0, CHARGE_AT + CHARGE_HANDOFF * CHARGE_DUR - clampStart) : 0
-      /* the brain's start, once the build is done: the feed runs in along each column from its bolt to where it meets
-         main, then the brain grows from those four points. Under reduced motion the brain is simply there. */
+      const beatShift = Math.max(0, CHARGE_AT + CHARGE_HANDOFF * CHARGE_DUR - clampStart)
+      /* the shield's start, once the build is done: it grows from where the columns meet main. Under reduced motion it
+         is simply there. */
       const startBrain = () => {
         if (reduced) {
-          if (cosmos) cosmos.shield.revealAll()
-          else brain.revealAll()
+          cosmos.shield.revealAll()
           return
         }
         harness.group.updateMatrixWorld(true)
@@ -1118,104 +938,11 @@ function startHeroScene(
           const to = new THREE.Vector3((from.x / len) * harness.dims.gripR, from.y, (from.z / len) * harness.dims.gripR)
           return [from, to]
         })
-        /* the portal test sends no pulse in along the columns: the shield simply grows from where they meet main */
-        if (cosmos) {
-          cosmos.shield.grow({
-            entries: paths.map(([, to]) => cosmos.shield.group.worldToLocal(to.clone())),
-            delay: FEED_DUR - 0.05
-          })
-          return
-        }
-        const feed = buildFeed(THREE, { paths, dur: FEED_DUR })
-        scene.add(feed.points)
-        live.feed = feed
-        feed.setPixelRatio(renderer.getPixelRatio())
-        feed.start()
-        const entries = paths.map(([, to]) => {
-          const v = brain.group.worldToLocal(to.clone())
-          return [v.x, v.y, v.z]
+        cosmos.shield.grow({
+          entries: paths.map(([, to]) => cosmos.shield.group.worldToLocal(to.clone())),
+          delay: FEED_DUR - 0.05
         })
-        brain.grow({ entries, delay: FEED_DUR - 0.05 })
       }
-      const wp = new THREE.Vector3()
-      const sp = new THREE.Vector3()
-      const circleOf = (obj, radius, w, h, focal) => {
-        obj.getWorldPosition(wp)
-        const d = wp.distanceTo(camera.position)
-        sp.copy(wp).project(camera)
-        return {
-          x: ((sp.x + 1) / 2) * w,
-          y: ((1 - sp.y) / 2) * h,
-          r: (focal * radius) / Math.sqrt(Math.max(1e-6, d * d - radius * radius))
-        }
-      }
-      /* how big the bolts are drawn at a point of the zoom: they are not in the first frame and
-         grow on screen from nothing to their resting size as the camera pulls back; the pivot's
-         scale cancels the zoom's magnification (~ the distance ratio) */
-      const boltShown = (zoom, startDist) => Math.min(1, zoom * (startDist / restDist) ** (1 - zoom))
-      const zoomedDist = (zoom, startDist) => restDist * (startDist / restDist) ** (1 - zoom)
-      const touches = (c, rects) =>
-        rects.some((b) => {
-          const dx = Math.max(b.left - c.x, 0, c.x - b.right)
-          const dy = Math.max(b.top - c.y, 0, c.y - b.bottom)
-          return Math.hypot(dx, dy) < c.r + ZOOM_CLEAR
-        })
-      /* does a zoom starting at startDist keep main (biggest in the first frame) and the bolts (at
-         their drawn size, sampled along the whole pull back) clear of the lockup and the top bar? */
-      const clearFrom = (startDist, rects, w, h) => {
-        const focal = h / 2 / Math.tan(((camera.fov / 2) * Math.PI) / 180)
-        place(88, startDist, seatY, 0)
-        camera.updateMatrixWorld()
-        const main = circleOf(mainObj, mainR, w, h, focal)
-        if (main.x - main.r < ZOOM_CLEAR || main.x + main.r > w - ZOOM_CLEAR || main.y + main.r > h - ZOOM_CLEAR)
-          return false
-        if (touches(main, rects)) return false
-        for (let i = 1; i <= 20; i++) {
-          const zoom = i / 20
-          place(88, zoomedDist(zoom, startDist), seatY, 0)
-          camera.updateMatrixWorld()
-          const r = boltR * boltShown(zoom, startDist)
-          for (const b of bolts) if (touches(circleOf(b, r, w, h, focal), rects)) return false
-        }
-        return true
-      }
-      /* the lockup's own box is narrower than its letters (its bare spans are zero width and
-         overflow), so the box that matters is the one around everything it draws */
-      const range = document.createRange()
-      const boxOf = (el) => {
-        range.selectNodeContents(el)
-        return range.getBoundingClientRect()
-      }
-      /* worked out once per viewport size: the lockup holds still at the top of the scroll */
-      let startKey = ''
-      let startDist = restDist
-      const clearDist = () => {
-        const w = hero.clientWidth
-        const h = hero.clientHeight
-        if (w <= 0 || h <= 0) return restDist
-        const box = hero.getBoundingClientRect()
-        const rects = []
-        /* the bar holds the lockup, so its own element box is the bar; the lockup is measured by what it draws */
-        for (const b of [lockupEl && boxOf(lockupEl), barEl?.getBoundingClientRect()]) {
-          if (b && b.width > 0)
-            rects.push({
-              left: b.left - box.left,
-              right: b.right - box.left,
-              top: b.top - box.top,
-              bottom: b.bottom - box.top
-            })
-        }
-        let lo = harness.dims.coreLift + mainR * 1.5
-        let hi = restDist
-        if (!clearFrom(hi, rects, w, h)) return restDist
-        for (let i = 0; i < 18; i++) {
-          const mid = (lo + hi) / 2
-          if (clearFrom(mid, rects, w, h)) hi = mid
-          else lo = mid
-        }
-        return hi
-      }
-
       const frame = (now) => {
         raf = requestAnimationFrame(frame)
         /* Consumed here, not in the observer callback — see resizePending's declaration
@@ -1234,18 +961,20 @@ function startHeroScene(
         const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)) * rate
         last = now
         const t = real < introReal ? real * INTRO_SPEED : INTRO_END + (real - introReal)
-        const pTarget = reduced
-          ? portal
+        /* a still timeline stands at the end of the hero's own turn from the first frame, as reduced motion does */
+        const pTargetRaw =
+          reduced || still
             ? split
-            : 1
-          : locked
-            ? 0
-            : autoSeconds > 0
-              ? autoFrom < 0
-                ? 0
-                : clamp01(((now - autoFrom) / 1000 - holdSeconds) / autoSeconds)
-              : progress()
-        if (reduced || locked) {
+            : locked
+              ? 0
+              : autoSeconds > 0
+                ? autoFrom < 0
+                  ? 0
+                  : clamp01(((now - autoFrom) / 1000 - holdSeconds) / autoSeconds)
+                : progress()
+        /* a timeline that holds stops at the end of the hero's own turn, before the rise to the mark */
+        const pTarget = holds ? Math.min(pTargetRaw, split) : pTargetRaw
+        if (reduced || still || locked) {
           pSmooth = pTarget // no added motion under reduced-motion; exact 0 through the build lock
         } else if (releasedAt >= 0 && now - releasedAt < RELEASE_MS) {
           // the intro just ended: ease from the gated 0 to the live scroll position, whatever it is
@@ -1261,10 +990,10 @@ function startHeroScene(
            (HeroPortalCopy.tsx) marks the viewport `data-hero-discover` — over DISCOVER_S, and plays back when the
            presentation closes. The viewport is marked `data-hero-at-ring` while the camera faces the ring, for the
            button */
-        const p = portal ? clamp01(pSmooth / split) : pSmooth
-        const scrolled = portal ? clamp01((pSmooth - split) / (ringReached - split)) : 0
-        let q = portal && !MIND ? clamp01((pSmooth - split) / (1 - split)) : 0
-        if (portal && MIND) {
+        const p = clamp01(pSmooth / split)
+        const scrolled = clamp01((pSmooth - split) / (ringReached - split))
+        let q = MIND ? 0 : clamp01((pSmooth - split) / (1 - split))
+        if (MIND) {
           /* how far up the rise is: where the scroll is, or, on a timeline with its own clock, where that clock is */
           let lift = scrolled
           if (riseSeconds > 0 && !reduced) {
@@ -1329,40 +1058,25 @@ function startHeroScene(
         state.buildFlash = built ? 0 : clamp01(1 - (tb - FLASH_T) / 2.2)
         /* the shock wave fires on its beat; a harness that stands built from the first frame (instantBuild) still waits
            for its moment, the charge's handoff on the portal test, so it is seen; only reduced motion fires it at once */
-        const waveDue = reduced || (built ? t >= (cosmos ? CHARGE_AT + CHARGE_HANDOFF * CHARGE_DUR : 0) : tb >= WAVE_T)
+        const waveDue =
+          reduced || still || (built ? t >= (cosmos ? CHARGE_AT + CHARGE_HANDOFF * CHARGE_DUR : 0) : tb >= WAVE_T)
         if (!firedWave && waveDue) {
           firedWave = true
           waveAt = t
-          field.pulse()
+          // a still scene has nothing play: its fabric stands settled, with no wave run across it
+          if (!still) field.pulse()
           hero.dataset.heroWave = 'on' // the portal test's name comes in from here (HeroPortalCopy.tsx)
         }
 
-        /* the zoom out is eased on a log scale, so the pull back reads as one even rush rather than
-           crawling at the far end; it is done before the scroll lock lifts, so tip is still 0 */
-        const zoom = reduced || portal ? 1 : easeInOutCubic(clamp01((t - ZOOM_HOLD) / ZOOM_DUR))
-        if (zoom < 1 && startKey !== `${hero.clientWidth}x${hero.clientHeight}`) {
-          startKey = `${hero.clientWidth}x${hero.clientHeight}`
-          startDist = clearDist()
-        }
-        const zoomDist = zoom < 1 ? startDist : restDist
         /* the electricity across the arms once they have deployed (merge current, travellers, micro-arcs), as on the
            landing */
         harness.update(state)
-        /* the bolts come in with the zoom (boltShown); after harness.update, which sets them to 1 */
-        if (cosmos) {
-          /* the bolts are there from the start instead of growing with the zoom; the charge runs through them */
-          cosmos.update(reduced ? 0 : t)
-          for (const [i, b] of bolts.entries()) {
-            b.visible = true
-            b.scale.setScalar(1)
-            cosmos.charges[i].set(built ? 1 : (t - CHARGE_AT) / CHARGE_DUR)
-          }
-        } else if (zoom < 1) {
-          const shown = boltShown(zoom, zoomDist)
-          for (const b of bolts) {
-            b.visible = shown > 0.001
-            b.scale.setScalar(Math.max(0.001, shown))
-          }
+        /* the bolts are there from the start; the charge runs through them */
+        cosmos.update(reduced ? 0 : t)
+        for (const [i, b] of bolts.entries()) {
+          b.visible = true
+          b.scale.setScalar(1)
+          cosmos.charges[i].set(built ? 1 : (t - CHARGE_AT) / CHARGE_DUR)
         }
         field.update(dt, {
           mass: 1, // main is there from the first frame, its well already deep
@@ -1374,24 +1088,21 @@ function startHeroScene(
         if (pointerIn) {
           rayc.setFromCamera(ndc, camera)
           if (rayc.ray.intersectPlane(groundPlane, hit)) field.setCursor(hit)
-          brain.touch(rayc.ray)
         }
         beam.update(t, camera)
-        infinity.update(
-          t,
-          /* never before the shock wave: the infinity leaves main just behind its front, as on main's own build */
-          reduced ? 0 : firedWave ? waveAt + (FLOW_T - WAVE_T) : null,
-          reduced,
-          loopRush
-        )
-        brain.update(reduced ? 0 : dt)
-        live?.feed?.update(dt)
-        floaters.update(reduced ? 0 : t)
-        setCopy(p, buildDone)
+        // a timeline with no loop never updates it: its update would show it again
+        if (loop)
+          infinity.update(
+            t,
+            /* never before the shock wave: the infinity leaves main just behind its front, as on main's own build */
+            reduced ? 0 : firedWave ? waveAt + (FLOW_T - WAVE_T) : null,
+            reduced,
+            loopRush
+          )
 
         px += (mx - px) * 0.05
         py += (my - py) * 0.05
-        const dist = lerp(restDist, 10.4, tip) * (zoomedDist(zoom, zoomDist) / restDist)
+        const dist = lerp(restDist, 10.4, tip)
         place(lerp(88, 17, tip) + py * 2.5 * tip, dist, lerp(seatY, seatY + 1, tip), px * 3.5 * tip)
         /* the end pose rises over the last stretch: the frame shift (down) eased back and past into a lift (up) */
         {
@@ -1403,12 +1114,12 @@ function startHeroScene(
             camera.zoom = 1
             camera.setViewOffset(w, h, 0, oy, w, h)
             camera.updateProjectionMatrix()
-            /* keep the brain between the subtitle and the buttons: zoom out if the band is too small, then ease the
-               frame down by however much the brain's top still reaches into the subtitle */
+            /* keep the shield under the heading: zoom out if the screen is too small for it, then ease the frame down
+               by however much the shield's top still reaches into the heading */
             const sub = smoothstep(SUB_FROM - 0.12, SUB_FROM, p)
             if (sub > 0 && subBottom > 0) {
               camera.updateMatrixWorld()
-              const framed = cosmos ? cosmos.shield : brain
+              const framed = cosmos.shield
               framed.group.updateWorldMatrix(true, false)
               const span = () => {
                 let top = h
@@ -1422,7 +1133,7 @@ function startHeroScene(
                 return [top, bottom]
               }
               let [top, bottom] = span()
-              const band = actionsTop > subBottom ? actionsTop - subBottom : h
+              const band = h
               if (bottom - top > band) {
                 camera.zoom = 1 + (band / (bottom - top) - 1) * sub
                 camera.updateProjectionMatrix()
@@ -1435,7 +1146,7 @@ function startHeroScene(
                 camera.updateProjectionMatrix()
               }
             }
-            if (portalDive) portalDive.frame(q, w, h, viewY, reduced ? 0 : dt)
+            portalDive.frame(q, w, h, viewY, reduced ? 0 : dt)
           }
         }
         /* once the camera is up at the mark, the loop and the harness below it are not drawn at all, so not a pixel of
@@ -1444,11 +1155,11 @@ function startHeroScene(
           const below = rise < 0.999
           harness.group.visible = below
           beam.group.visible = below
-          infinity.group.visible = below
+          infinity.group.visible = below && loop
         }
         field.setFade(dist * 0.8, dist * 2.7)
-        live.cosmos?.face(camera)
-        if (portalDive?.active) portalDive.render()
+        cosmos.face(camera)
+        if (portalDive.active) portalDive.render()
         else renderer.render(scene, camera)
         if (skyUnder) {
           skyLink.pinned = Math.max(0, track.clientHeight / Math.max(1, hero.clientHeight) - 1)
@@ -1469,15 +1180,10 @@ function startHeroScene(
         hero.removeEventListener('pointermove', onMove)
         hero.removeEventListener('pointerleave', onLeave)
         release()
-        brain.dispose()
-        if (live?.feed) {
-          scene.remove(live.feed.points)
-          live.feed.dispose()
-        }
-        portalDive?.gate.dispose()
-        live?.cosmos?.dispose()
+        portalDive.gate.dispose()
+        cosmos.dispose()
         live = null
-        scene.remove(harness.group, field.mesh, beam.group, floaters.points, infinity.group)
+        scene.remove(harness.group, field.mesh, beam.group, infinity.group)
         scene.traverse((o) => {
           o.geometry?.dispose?.()
           if (o.material) {
@@ -1517,15 +1223,12 @@ function startHeroScene(
     renderer.setClearColor(bg, 1)
     if (!live) return
     live.harness.retheme()
-    live.field.retheme({ ink: fabricInk, surface: bg, opacity: fabricAlpha * (portal ? PORTAL_FABRIC : 1) })
+    live.field.retheme({ ink: fabricInk, surface: bg, opacity: fabricAlpha * PORTAL_FABRIC })
     live.beam.retheme({ ink, sand, card })
     for (const v of live.voidMeshes ?? []) v.material.color.setHex(bg)
     live.portal?.gate.retheme(bg)
-    live.floaters.retheme(fabricInk, fabricAlpha * FLOATER_ALPHA)
     live.infinity.retheme(flow)
-    live.brain.retheme()
     live.cosmos?.retheme()
-    live.feed?.retheme()
   }
   const themeObserver = new MutationObserver(applyTheme)
   themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class'] })

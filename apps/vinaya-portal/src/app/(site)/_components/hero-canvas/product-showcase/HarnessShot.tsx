@@ -25,7 +25,7 @@ export const STATIONS: readonly Station[] = [
   { key: 'planner', name: 'Planner', does: 'writes the plan', icons: [iconForName('Planner')] },
   { key: 'plan-reviewer', name: 'Plan reviewer', does: 'checks the plan', icons: [iconForName('Reviewer')] },
   { key: 'developer', name: 'Developer', does: 'writes the code', icons: [iconForName('Developer')] },
-  { key: 'gates', name: 'Gates', does: 'before any reviewer', icons: [iconForName('Gates')] },
+  { key: 'gates', name: 'Gates', does: 'tests, CI, security scan', icons: [iconForName('Gates')] },
   {
     key: 'reviewers',
     name: 'Reviewers',
@@ -38,24 +38,30 @@ export const STATIONS: readonly Station[] = [
 /** Why each station is built the way it is, in the words the harness pages use. */
 export const WHY: readonly { title: string; line: string }[] = [
   {
-    title: 'A feature, a backlog Issue or a hot fix.',
-    line: 'Every size of work goes through the same plan, the same gates and the same record.'
+    title: 'A feature, a single issue or a hot fix.',
+    line: 'Each size of work has its own planning and review steps, and each leaves a record.'
   },
   {
     title: 'From your doc to the real code.',
-    line: 'The Planner reads your doc in Linear or Jira, finds every file it touches, and writes tasks with their proof.'
+    line: 'The Planner reads your doc in Linear or Jira, finds every file it touches, and writes each task with how it will be checked.'
   },
   {
     title: 'A fresh reviewer, six questions.',
-    line: 'Read-only, with evidence for every answer. Nothing is published until you approve.'
+    line: 'It checks the plan against six fixed questions, with evidence for every answer. No task is created until you approve.'
   },
   { title: 'A Developer that works alone.', line: 'Its own worktree, its own sandbox. Claude Code or Codex.' },
   {
     title: 'The same checks on every commit and every pull request.',
-    line: 'Tests, CI, mergeability and a security scan run before any reviewer is called. A red gate goes straight back to the Developer.'
+    line: 'Tests, CI, a merge-conflict check and a security scan run before any reviewer is called. A red gate goes straight back to the Developer.'
   },
-  { title: 'Two fresh reviewers, every round.', line: 'Code and security. A clean copy each time. No way to push.' },
-  { title: 'Merges only once every gate is green.', line: 'You approve the plan, and you merge.' }
+  {
+    title: 'Two fresh reviewers, every round.',
+    line: 'One for code, one for security. Each reads a clean, read-only copy and cannot change the code.'
+  },
+  {
+    title: 'Ready for you to merge.',
+    line: 'Required checks block the pull request until they pass. You approve the plan, and you merge.'
+  }
 ]
 
 export const BACK = 'text-destructive'
@@ -75,34 +81,53 @@ const TILE: Record<At, string> = {
 const ONE_INK = '[&_.stroke-ring]:stroke-current [&_.fill-ring]:fill-current'
 
 /** A station's square tile, its drawing inside in the state's ink. */
-export function StationTile({ station, at, size }: { station: Station; at: At; size: 'lg' | 'sm' }) {
+export function StationTile({
+  station,
+  at,
+  size,
+  dim = false
+}: {
+  station: Station
+  at: At
+  size: 'lg' | 'sm'
+  /** drawn faint, outside the stage on show: only the drawing fades, the tile's fill stays solid over the line */
+  dim?: boolean
+}) {
   const lg = size === 'lg'
   const icons = station.icons.filter((icon) => icon !== undefined)
+  // two drawings stand one over the other in a taller tile, growing upward from the same foot as a single one
+  const tall = icons.length > 1
   return (
     <span
       aria-hidden
       className={cn(
         'relative z-[1] inline-flex shrink-0 items-center justify-center border bg-card transition-colors duration-500',
-        lg ? 'size-16 rounded-xl' : 'size-12 rounded-xl',
+        lg
+          ? tall
+            ? 'mt-[-3rem] h-28 w-16 rounded-xl'
+            : 'size-16 rounded-xl'
+          : tall
+            ? 'mt-[-2.5rem] h-22 w-12 rounded-xl'
+            : 'size-12 rounded-xl',
         TILE[at],
         ONE_INK
       )}
     >
-      <span className={cn('flex items-center', at === 'working' && 'motion-safe:animate-pulse')}>
+      <span
+        className={cn(
+          'flex items-center transition-opacity duration-500',
+          tall && 'flex-col gap-1',
+          dim && 'opacity-45',
+          at === 'working' && 'motion-safe:animate-pulse'
+        )}
+      >
         {station.key === 'definition' ? (
           <FileText className={lg ? 'size-7' : 'size-5'} strokeWidth={1.25} />
         ) : station.key === 'pr' ? (
           <GitPullRequest className={lg ? 'size-7' : 'size-5'} strokeWidth={1.25} />
         ) : (
           icons.map((Icon, i) => (
-            <span
-              key={i}
-              className={cn(
-                'inline-flex',
-                icons.length > 1 ? (lg ? 'size-7' : 'size-5') : lg ? 'size-11' : 'size-9',
-                i > 0 && 'ml-0.5'
-              )}
-            >
+            <span key={i} className={cn('inline-flex', tall ? (lg ? 'size-10' : 'size-8') : lg ? 'size-11' : 'size-9')}>
               <Icon size='fill' still />
             </span>
           ))

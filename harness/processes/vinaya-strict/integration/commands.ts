@@ -31,6 +31,17 @@ export type Command = {
 
 export const COMMANDS: readonly Command[] = [
   {
+    name: 'vibe review',
+    needs: ['forge'],
+    description: 'Run the code and security reviewers on an open vibe pull request',
+    flags: [{ flag: '--agent <claude|codex>', description: 'Reviewer vendor for both roles' }],
+    details: [
+      'Run `vinaya vibe review <pr> --agent <claude|codex>` on an open pull request with a `task/issue-<n>` head branch and a frozen Issue brief. Both roles judge the same pull request head using the review loop’s staged inputs and reviewer prompts.',
+      'When both reviews approve and `atta-labs/secret-scan` passes on that head, a configured Principal can publish the verdict pair. The command re-reads both comments through the merge gate. Otherwise it reports the findings or the reason it refused publication. Reviewer runs are logged against the Issue under the `vibe` workflow.'
+    ],
+    status: 'shipped'
+  },
+  {
     name: 'help',
     needs: [],
     description: 'Show this help text',

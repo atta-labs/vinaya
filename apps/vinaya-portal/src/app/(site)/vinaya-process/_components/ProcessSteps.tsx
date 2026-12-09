@@ -49,13 +49,13 @@ export function ProcessSteps({ steps, progress }: { steps: readonly ProcessStep[
         const next = moving ? clamp01(gaps * fill - index) : 1
         const { className, face } = circleFace(step.circle, lit, index, step.mark, step.tone)
         return (
-          <li key={step.title} className='grid grid-cols-[auto_minmax(0,1fr)] gap-x-3'>
+          <li key={step.title} className='grid grid-cols-[auto_minmax(0,1fr)] gap-x-4'>
             <div aria-hidden='true' className='flex flex-col items-center'>
               <Text
                 as='span'
-                size='xs'
+                size='sm'
                 className={cn(
-                  'box-border grid size-7 shrink-0 place-items-center rounded-full !border transition duration-300 motion-reduce:transition-none',
+                  'box-border grid size-9 shrink-0 place-items-center rounded-full !border transition duration-300 motion-reduce:transition-none',
                   className
                 )}
               >
@@ -74,20 +74,20 @@ export function ProcessSteps({ steps, progress }: { steps: readonly ProcessStep[
                 'flex min-w-0 flex-col transition-opacity duration-400 motion-reduce:transition-none',
                 // Every step but the last takes the same height, whatever it holds (a grey line or a chip), so two panels
                 // set side by side keep one rhythm from circle to circle.
-                !last && 'min-h-18 pb-3',
+                !last && 'min-h-24 pb-4',
                 lit ? 'opacity-100' : 'opacity-35'
               )}
             >
-              <Text as='span' size='sm' weight='medium' leading='tight' tracking='tight' className='pt-1'>
+              <Text as='span' size='lg' weight='medium' leading='tight' tracking='tight' className='pt-1.5'>
                 {step.title}
               </Text>
               {step.line ? (
-                <Text as='span' size='xs' leading='normal' tone='muted' className='mt-0.5'>
+                <Text as='span' size='sm' leading='normal' tone='muted' className='mt-1'>
                   {step.line}
                 </Text>
               ) : last || step.chip ? null : (
                 // A title alone keeps the line's slot, so its steps fall on the same rhythm as a panel beside it.
-                <Text as='span' aria-hidden='true' size='xs' leading='normal' className='invisible mt-0.5'>
+                <Text as='span' aria-hidden='true' size='sm' leading='normal' className='invisible mt-1'>
                   ·
                 </Text>
               )}

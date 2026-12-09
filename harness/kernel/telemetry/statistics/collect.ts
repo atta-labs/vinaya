@@ -275,13 +275,15 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
     const before = await store.folderPrint(traceId)
     // A run stored finished before prints were kept: what is left of its files may be fewer than the summary was
     // read from, so the summary stays and the print is kept from now on.
-    if (before === null && stored?.finished === true) {
+    // A summary stored before the workflow existed has none: it is read again while its records remain.
+    const lacksWorkflow = stored !== null && stored.workflow === undefined
+    if (before === null && stored?.finished === true && !lacksWorkflow) {
       await store.saveFolderPrint(traceId, print)
       continue
     }
     // A print is saved only for a run stored finished, or a run id that held only command records.
     if (before !== null && (stored === null || stored.finished)) {
-      if (samePrint(before, print)) continue
+      if (samePrint(before, print) && !lacksWorkflow) continue
       // Files the folder's cleaning removed: the summary read from them whole stays, though new files arrived.
       if (stored !== null && lostFiles(before, print)) continue
     }

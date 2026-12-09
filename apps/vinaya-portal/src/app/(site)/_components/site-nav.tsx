@@ -86,14 +86,14 @@ const HARNESS_MAP: TopBarGroupSection[] = [
     mapRow('Complex work', '/harness#ways-of-work'),
     mapRow('Medium work', '/harness#ways-of-work'),
     mapRow('Simple task', '/harness#ways-of-work'),
-    mapRow('Hot issue', '/harness#ways-of-work')
+    mapRow('Vibe issue', '/harness#ways-of-work')
   ]),
   mapBlock('Life cycle', [
     mapRow('Thinking', '/harness#three-stages'),
     mapRow('Executing', '/harness#three-stages'),
     mapRow('Retrospecting', '/harness#three-stages'),
-    mapRow('Plan review loop', PLAN_REVIEW_HREF, 'planner-and-reviewer'),
-    mapRow('Dev review loop', LOOP_HREF, 'developer-and-reviewers'),
+    mapRow('How planning works', PLAN_REVIEW_HREF, 'planner-and-reviewer'),
+    mapRow('How the loop works', LOOP_HREF, 'developer-and-reviewers'),
     mapRow('Vinaya Engine', ENGINE_HREF)
   ]),
   mapBlock('Agents', [
@@ -112,7 +112,7 @@ const HARNESS_MAP: TopBarGroupSection[] = [
     mapRow('Local or remote', '/harness#what-you-get')
   ]),
   mapBlock('Gates', [
-    mapRow('Nothing merges unreviewed', '/harness#what-you-get'),
+    mapRow('Required checks before merge', '/harness#what-you-get'),
     mapRow('Every task stays in scope', '/harness#what-you-get'),
     mapRow('Evidence is always current', '/harness#what-you-get'),
     mapRow('All the checks', '/harness#what-you-get')

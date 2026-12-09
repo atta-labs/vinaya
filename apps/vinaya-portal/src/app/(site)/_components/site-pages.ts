@@ -283,11 +283,11 @@ const ITEMS = {
   },
   hotIssue: {
     tag: 'Ways of work',
-    title: 'Hot issue',
-    line: 'Urgent: a light brief, no Planner, the same gates and the same record.',
+    title: 'Vibe issue',
+    line: 'Pair with an agent and watch the change work live. The issue is written from the finished diff, then reviewed through the same gates.',
     shows: [
       'You and one agent, live, in Claude Code or Codex',
-      'A light brief, no planning step',
+      'The issue is written from the finished diff',
       'The same three rings of checks',
       'The same record in the Log'
     ]

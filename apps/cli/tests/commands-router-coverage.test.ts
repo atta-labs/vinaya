@@ -73,6 +73,7 @@ describe('router -> COMMANDS coverage', () => {
         'task run',
         'task status',
         'task switch',
+        'vibe review',
         'quickstart',
         'studio'
       ])

@@ -10,6 +10,18 @@ Rules: the three UI rule files under `.claude/rules/` (components, theme variabl
 
 **Atoms are not styled.** `Button`, `Badge`, `Card`, `Table`, `Tabs`, `Heading`, `Text` are used as the library ships them: their variants and sizes, nothing else. Tailwind classes on them are for layout only (grid, gap, margin, width). Type is set through `Text` and `Heading` props, never classes: `variant` picks a role (`Text`: `eyebrow`, `lead`, `intro`, `title`, `figure`, `stat`, `numeral`; `Heading`: `display`, `headline`, `page`, `title`, `subtitle`), and `size` (`Text`: `2xs`…`xl`), `weight`, `family`, `tone` (`muted`, `foreground`, `accent`), `leading`, `tracking`, `caps` and `italic` adjust it. The other atoms work the same way: `Badge` (`variant` `label`, `code`, `status`; `size` `2xs`…`2xl`; `tone` `primary`, `accent`, `success`, `warning`, `destructive`, `retired`), `Card` (`variant` `flat`, `inset`, `terminal`, `link`, `square`, `hover`; `CardTitle` `size`, `weight`, `family`), `Button` (`variant` `subtle`, `field`, `code`, `inverse`, `inverse-outline`; `size` `xl`) `Table` (`variant` `docs`, `data`) and `NextLink` (`variant` `prose`, `link`, `nav`, `subtle`, `quiet`, `card`, `unstyled`, `button`). Stage colour stays the `tone.ts` maps. Type sizes, line heights and tracking come from the theme's scale steps only, never bracket values; the one exception is a scaled drawing (the CSS-zoomed diagram miniatures, the `--k`-scaled SVG scene, the pad screen's container units) and `Code`'s size relative to its text. A composite the library lacks (a Banner, a LogRail, a choice card) is composed from `Card` and the other atoms, never hand-drawn. Icons: `lucide-react` for everything generic; brand marks through `BrandIcon` (simple-icons paths in `currentColor`: Linear, Jira, Claude (Claude's own mark, `siClaude`), Anthropic, Codex (OpenAI), Apple, Linux, Asana, Cloudflare, GitHub), never inline SVG.
 
+## House convention
+
+Every page follows these, so the pages read as one site.
+
+- **Words.** Sentence case everywhere; a title carries no trailing full stop. A tab's title is the thing it shows, one or two words, in sentence case.
+- **Eyebrow.** The `Text` `eyebrow` variant, which is 12px mono, bold, uppercase, widest tracking. No call site sets its size or weight. It is the accent colour; a step of a sequence sets it muted (`ShowcaseHeading`'s `eyebrowTone='muted'`).
+- **Headings, by role.** A landing section's title is `Heading` `headline`; a page's own title `page`; a section or panel `title`; a sub-section `subtitle`. A docs page uses the docs scale: `docTitle` (36px), `docSection` (24px), `docSubsection` (18px), all semibold. A picture of the app drawn inside a page adds no heading to the page's outline: Mission Control and Statistics components take `picture` (the board takes `asPicture`) to draw their titles as plain text.
+- **No shadows.** No component draws a depth shadow; a surface stands on its border and its card or muted fill. Focus rings stay. The shadow utilities remain defined in the stylesheet as theme variables, and no component uses them.
+- **Motion.** Picking another tab crossfades the panels in place: opacity only, 300ms, ease-out, no sideways travel. Content that replaces other content in place uses `FadeSwap`, which swaps at once under reduced motion. A hover or press moves nothing but colour, border or fill.
+- **Section rhythm.** A landing section is an eyebrow, a headline and a line, centred, over one panel or bento, with the same gap between sections down the page.
+- **One accent.** The single accent colour marks eyebrows and the one action a view leads to; every other emphasis is weight or the foreground and muted tones.
+
 ---
 
 ## 0. The portal
@@ -55,7 +67,7 @@ Shades are opacity on these (`bg-chart-3/10`). Nothing in `src/process` sets a r
 
 The 3D scene cannot read CSS classes, so it resolves the same theme tokens (`--chart-3`, `--chart-4`, `--chart-2`, `--primary`, `--destructive`) through a canvas (`resolveColor`) at mount and on every state change; oklch included.
 
-**Type.** UI: the CMS sans. Everything that is a command, an event, a label, a figure or an identifier: Geist Mono (`font-mono`), `tabular-nums` on figures. Eyebrows are 11px mono, uppercase, +12% tracking.
+**Type.** UI: the CMS sans. Everything that is a command, an event, a label, a figure or an identifier: Geist Mono (`font-mono`), `tabular-nums` on figures. Eyebrows are 12px mono, bold, uppercase, widest tracking: the `Text` `eyebrow` variant, with no size or weight passed.
 
 | Style | Size / line / tracking | Use |
 |---|---|---|
@@ -63,7 +75,7 @@ The 3D scene cannot read CSS classes, so it resolves the same theme tokens (`--c
 | `h2` | clamp(24, 3vw, 34) / 1.12 / −2% | step titles |
 | `body` | 15 / 1.5 | step text, muted |
 | `chat` | 12.5 / 20 mono | every typed line |
-| `label` | 11 / 16 / +12% caps mono | eyebrows, pills, chips, rail |
+| `label` | 12 / 16 / widest caps mono bold | eyebrows; pills, chips and rail are 11 |
 
 **Scrollbars** thin, in `muted-foreground` at 35%, on every element (`site.css`).
 

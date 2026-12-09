@@ -12,7 +12,7 @@ import {
   type TokensView
 } from '@vinaya/mission-control'
 import { ArrowLeft, ArrowUpRight } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { createContext, type ReactNode, useContext, useState } from 'react'
 import {
   ACTIVITY_GLYPH_STATE_LABELS,
   ActivityGlyph,
@@ -31,7 +31,7 @@ import {
   TerminalCommand,
   Text
 } from '../components'
-import type { TypeTone } from '../types'
+import type { HeadingProps, TypeTone } from '../types'
 import { NextLink } from '../lib/next-link'
 import { cn } from '../lib/utils'
 import { seatMark } from './live-list'
@@ -47,6 +47,8 @@ export type TaskPageViewProps = {
   read: TerminalFetch
   /** Where the breadcrumb's "Mission Control" leads: the board the page was opened from. */
   backHref: string
+  /** Draw the page as a picture inside another page: its titles are plain text and add no heading to the outline. */
+  picture?: boolean
 }
 
 /**
@@ -65,12 +67,20 @@ const STATES: Record<TaskStateName, { label: string; tone?: BadgeTone }> = {
   closed: { label: 'Closed' }
 }
 
+/** Whether the page is a picture inside another page, whose titles are plain text. */
+const PictureContext = createContext(false)
+
+/** A heading of the page; a picture draws it as plain text. */
+function PageHeading(props: HeadingProps) {
+  return <Heading plain={useContext(PictureContext)} {...props} />
+}
+
 /** A section's small mono heading, as on the board. */
 function SectionHeading({ children }: { children: ReactNode }) {
   return (
-    <Heading level={2} size='xs' weight='medium' family='mono' caps tracking='widest' tone='muted'>
+    <PageHeading level={2} size='xs' weight='medium' family='mono' caps tracking='widest' tone='muted'>
       {children}
-    </Heading>
+    </PageHeading>
   )
 }
 const ROUND_OUTCOMES = { green: 'Green', changes_requested: 'Changes requested', escalated: 'Escalated' }
@@ -164,10 +174,10 @@ function WaitingCard({ repository, task, now }: { repository: string; task: Task
       className='mx-4 mt-5 grid items-center gap-x-6 gap-y-3.5 px-4 py-4 sm:mx-7 sm:grid-cols-[minmax(0,1fr)_auto] sm:px-5 sm:py-4.5'
     >
       <div className='flex flex-col gap-2'>
-        <Heading level={2} size='xs' family='mono' tracking='widest' tone={amber ? 'warning' : 'destructive'}>
+        <PageHeading level={2} size='xs' family='mono' tracking='widest' tone={amber ? 'warning' : 'destructive'}>
           WAITING ON YOU · {durationText(elapsed(task.attentionSince, now))} · SINCE{' '}
           {updateTimeText(task.attentionSince)}
-        </Heading>
+        </PageHeading>
         <Text size='md' leading='normal' tone='foreground' className='wrap-anywhere'>
           {task.reason ?? UNKNOWN}
         </Text>
@@ -241,9 +251,9 @@ function RoundCard({
   return (
     <Card variant='flat' className='flex w-75 shrink-0 flex-col overflow-hidden sm:w-90'>
       <div className='flex items-baseline gap-2.5 whitespace-nowrap border-b border-border px-3.5 py-3'>
-        <Heading level={3} size='lg' family='mono'>
+        <PageHeading level={3} size='lg' family='mono'>
           Round {round.n}
-        </Heading>
+        </PageHeading>
         <Text as='span' size='xs' tone='muted' className='truncate'>
           started {updateTimeText(round.startedAt)} · {durationText(round.wallMs)}
         </Text>
@@ -435,9 +445,9 @@ function Tokens({ rounds, tokens }: { rounds: RoundView[]; tokens: TokensView })
     <Panel title='Tokens'>
       {counts.map(({ n, rows }) => (
         <Flex key={n} direction='column' gap={1}>
-          <Heading level={3} size='xs' family='mono' tone='muted'>
+          <PageHeading level={3} size='xs' family='mono' tone='muted'>
             Round {n}
-          </Heading>
+          </PageHeading>
           {rows.length ? (
             <DetailRows rows={rows.map(({ role, count }) => [seatTitle(role), tokenText(count)])} />
           ) : (
@@ -479,7 +489,15 @@ function Details({ repository, task, now }: { repository: string; task: TaskView
   )
 }
 
-export function TaskPageView({ repository, taskNumber, task, now, read, backHref }: TaskPageViewProps) {
+export function TaskPageView(props: TaskPageViewProps) {
+  return (
+    <PictureContext.Provider value={props.picture ?? false}>
+      <TaskPageBody {...props} />
+    </PictureContext.Provider>
+  )
+}
+
+function TaskPageBody({ repository, taskNumber, task, now, read, backHref, picture }: TaskPageViewProps) {
   const [scrollToTurn, setScrollToTurn] = useState<TerminalTurn>()
   const state = task && STATES[task.state]
   return (
@@ -506,9 +524,9 @@ export function TaskPageView({ repository, taskNumber, task, now, read, backHref
           </Breadcrumb>
         </Text>
         <div className='flex flex-wrap items-center gap-x-4.5 gap-y-2'>
-          <Heading level={1} variant='title' family='serif' weight='medium' className='wrap-anywhere'>
+          <PageHeading level={1} variant='title' family='serif' weight='medium' className='wrap-anywhere'>
             {task?.title ?? `Task ${taskNumber}`}
-          </Heading>
+          </PageHeading>
           {state && (
             <Badge variant='status' size='sm' tone={state.tone} data-task-state-badge>
               {state.label}
@@ -527,7 +545,14 @@ export function TaskPageView({ repository, taskNumber, task, now, read, backHref
           {task && <Rounds task={task} onChoose={setScrollToTurn} />}
           <section aria-label='Terminal' className='flex flex-col gap-3'>
             <SectionHeading>Terminal</SectionHeading>
-            <TaskTerminal repository={repository} task={taskNumber} read={read} embedded scrollToTurn={scrollToTurn} />
+            <TaskTerminal
+              repository={repository}
+              task={taskNumber}
+              read={read}
+              embedded
+              picture={picture}
+              scrollToTurn={scrollToTurn}
+            />
           </section>
         </div>
         {task && <Details repository={repository} task={task} now={now} />}
