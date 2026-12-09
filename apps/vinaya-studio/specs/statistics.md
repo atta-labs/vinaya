@@ -19,7 +19,7 @@ At `/statistics`. From the top:
 - **Every answer at a glance.** A strip of counts: answers, runs used, processes, the reasons a figure is unknown (each reason once, however many runs it touches, as the cards group them), and escapes (reverts and incidents), "?" while none is recorded.
 - **Answer cards.** One card per question, three to a row when the board is over 1100px wide, two from 700px, one below; the widths are the board's own, not the screen's. A card shows its number and question, the figure and what it counts, one bar per key (a model, a seat, a check, a version, a change size), the unknown figures grouped by reason, each with how many runs (or, for a seat's figure, seats) it touches, its coverage and an **Open** link. The parts of the cards in one row line up.
 
-A run counts under a process only when its records name that workflow: a Vinaya run by its process name `vinaya`, or, in a summary kept before the name was summarized, by its process version. A Superpowers or GSD run records the host that ran it (Claude Code, Codex), not the workflow, so until the Log names the workflow those two filters find no run.
+A run counts under a process only when its records name that workflow: a Vinaya run by its process name `vinaya`, or, in a summary kept before the name was summarized, by its process version. A Superpowers run records the process name `superpowers` and a GSD run `gsd`, so those two filters find their runs; a run with any other name, or with neither a name nor a version, counts under no process.
 
 ## States
 

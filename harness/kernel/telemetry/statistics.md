@@ -17,8 +17,8 @@ A run whose records hold no run start, neither the `vinaya.run.started` event no
 | `runId`, `workRef` | `vinaya.run.id`, `vinaya.work.ref` on the run span, else the run's started event |
 | `traceId` | the run record's trace id |
 | `startedAt`, `endedAt` | the run span's start and end; the started event's time when there is no span |
-| `outcome`, `rounds`, `timeToGreenMs` | `vinaya.run.outcome`, `vinaya.run.rounds`, `vinaya.run.time_to_green_ms` on the run span; `rounds` falls back to the number of distinct round numbers seen |
-| `totalMs` | `vinaya.run.total_ms`; else the run span's own end minus start |
+| `outcome`, `rounds`, `timeToGreenMs` | `vinaya.run.outcome`, `vinaya.run.rounds`, `vinaya.run.time_to_green_ms` on the run span; `rounds` falls back to the number of distinct round numbers seen. A run carried on by more than one process (more than one `vinaya.run.exited` event) is read over the whole run instead: `rounds` is the larger of the recorded figure and the rounds its round starts name, where a start re-opening a round the run still holds open (a resumed process starting the round it paused in) is that same round; `timeToGreenMs` runs from the run's start to its `approved` stop rule |
+| `totalMs` | `vinaya.run.total_ms`; else the run span's own end minus start. A carried run always takes the run span's own end minus start, since its last process records only its own length |
 | `stopRule` | `vinaya.rule` on the latest `vinaya.run.stop_rule_met` event |
 | `pauses` | distinct `vinaya.pause` spans and `vinaya.pause.started` events |
 | `waitedMs` | the `vinaya.pause` spans' lengths summed; unknown while a started pause has no ended span |
@@ -116,7 +116,7 @@ A run stays open when its process stopped before writing the end: it paused and 
 
 1. its pull request merged — from its own records, else from the forge when its records say open — ends it `ready`;
 2. its pull request closed unmerged ends it `stopped`;
-3. a later run of the same work reference and process started ends it `stopped`, continued as that run;
+3. a later run of the same work reference and process started ends it `stopped`, continued as that run; only a work reference naming one task (an Issue number) ties two runs, since a Superpowers `Task 3` or a GSD `Phase 2` is shared by every plan;
 4. its Issue closed ends it `stopped`;
 5. paused, a pause with no end: left open, waiting for a ruling;
 6. exited and quiet seven days (`QUIET_MS`) ends it `stopped`.

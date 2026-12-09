@@ -75,7 +75,7 @@ export function decideSweep(
   if (context.newer !== null) return { close: true, outcome: 'stopped', rule: `continued as run ${context.newer}` }
   const issue = run.workRef === null ? undefined : context.forge.issue(run.workRef)
   if (issue === 'closed') return { close: true, outcome: 'stopped', rule: 'issue closed' }
-  if (issue === null && /^#?\d+$/.test(run.workRef ?? ''))
+  if (issue === null && ISSUE_REF.test(run.workRef ?? ''))
     return { close: false, why: 'its Issue could not be read from the forge' }
   if (run.paused) return { close: false, why: 'paused, waiting for a ruling' }
   if (run.exited && context.now - run.lastAt >= QUIET_MS)
@@ -146,10 +146,17 @@ export type SweepReport = {
 const startedMs = (summary: RunSummary): number | null =>
   summary.startedAt.known ? Date.parse(summary.startedAt.value) : null
 
-/** The run id of the latest run of the same work and process started after this one, if any. */
-function newerRun(summary: RunSummary, all: readonly RunSummary[]): string | null {
+/** A work reference that names one task: an Issue number. `Task 3` or `Phase 2` is shared by every plan. */
+const ISSUE_REF = /^#?\d+$/
+
+/**
+ * The run id of the latest run of the same work and process started after this one, if any. Only a work reference
+ * naming one task (an Issue number) ties two runs together: a Superpowers `Task 3` of one plan is not a later run of
+ * another plan's `Task 3`.
+ */
+export function newerRun(summary: RunSummary, all: readonly RunSummary[]): string | null {
   const at = startedMs(summary)
-  if (at === null || !summary.workRef.known) return null
+  if (at === null || !summary.workRef.known || !ISSUE_REF.test(summary.workRef.value)) return null
   let best: { runId: string; at: number } | null = null
   for (const other of all) {
     const otherAt = startedMs(other)

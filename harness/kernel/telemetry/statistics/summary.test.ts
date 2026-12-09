@@ -171,11 +171,13 @@ describe('summarizeRun: the run', () => {
     const records = [
       start,
       run,
-      writer(event(E.roundStarted, 110, { [A.roundNumber]: 1 }, 'started'), 'first'),
-      writer(event(E.roundStarted, 150, { [A.roundNumber]: 2 }, 'started'), 'first'),
-      writer(event(E.roundStarted, 190, { [A.roundNumber]: 3 }, 'started'), 'first'),
+      writer(event(E.roundStarted, 110, { [A.roundNumber]: 1 }, 'started', 'round-1'), 'first'),
+      writer(span(S.round, 110, 140, { [A.roundNumber]: 1 }, null, 'round-1'), 'first'),
+      writer(event(E.roundStarted, 150, { [A.roundNumber]: 2 }, 'started', 'round-2'), 'first'),
+      writer(span(S.round, 150, 180, { [A.roundNumber]: 2 }, null, 'round-2'), 'first'),
+      writer(event(E.roundStarted, 190, { [A.roundNumber]: 3 }, 'started', 'round-3'), 'first'),
       writer(event(E.exited, 200, { [A.exitKind]: 'signal' }), 'first'),
-      writer(event(E.roundStarted, 210, { [A.roundNumber]: 1 }, 'started'), 'second'),
+      writer(event(E.roundStarted, 210, { [A.roundNumber]: 1 }, 'started', 'round-1'), 'second'),
       writer(event(E.stopRuleMet, 300, { [A.rule]: 'approved' }), 'second'),
       writer(event(E.exited, 400, { [A.exitKind]: 'finished' }), 'second')
     ]
@@ -183,6 +185,26 @@ describe('summarizeRun: the run', () => {
     expect(summary?.rounds).toEqual({ known: true, value: 4 })
     expect(summary?.totalMs).toEqual({ known: true, value: 300_000 })
     expect(summary?.timeToGreenMs).toEqual({ known: true, value: 200_000 })
+  })
+
+  test('a resumed process re-opening the round it paused in counts that round once', () => {
+    const writer = (r: OtelRecord, w: string): OtelRecord => ({ ...r, writerId: w })
+    const [start, run] = baseRun({ [A.runRounds]: 3 }) as [OtelRecord, OtelRecord]
+    const records = [
+      start,
+      run,
+      writer(event(E.roundStarted, 110, { [A.roundNumber]: 1 }, 'started', 'round-1'), 'first'),
+      writer(span(S.round, 110, 140, { [A.roundNumber]: 1 }, null, 'round-1'), 'first'),
+      writer(event(E.roundStarted, 150, { [A.roundNumber]: 2 }, 'started', 'round-2'), 'first'),
+      writer(span(S.round, 150, 180, { [A.roundNumber]: 2 }, null, 'round-2'), 'first'),
+      writer(event(E.roundStarted, 190, { [A.roundNumber]: 3 }, 'started', 'round-3'), 'first'),
+      writer(event(E.exited, 200, { [A.exitKind]: 'paused' }), 'first'),
+      writer(event(E.roundStarted, 250, { [A.roundNumber]: 3 }, 'started', 'round-3'), 'second'),
+      writer(span(S.round, 190, 290, { [A.roundNumber]: 3 }, null, 'round-3'), 'second'),
+      writer(event(E.stopRuleMet, 300, { [A.rule]: 'approved' }), 'second'),
+      writer(event(E.exited, 400, { [A.exitKind]: 'finished' }), 'second')
+    ]
+    expect(summarizeRun(records)?.rounds).toEqual({ known: true, value: 3 })
   })
 
   test('a run one process ran keeps the figures it recorded', () => {

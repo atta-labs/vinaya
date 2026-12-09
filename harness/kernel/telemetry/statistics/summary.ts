@@ -498,6 +498,35 @@ function pullRequestNumber(records: readonly OtelRecord[]): Figure<number> {
 }
 
 /**
+ * How many rounds a run's round starts name. A start counts as a new round unless it re-opens a round the run still
+ * holds open: a resumed process starting the round it paused in writes the same round span again, and that is one
+ * round, not two. A start whose span an earlier round already ended (a later process restarting its numbers at 1)
+ * is a new round.
+ */
+function countRoundStarts(records: readonly OtelRecord[]): number {
+  const starts = records.filter((r) => r.kind === 'started' && r.name === E.roundStarted).sort(byTime)
+  const ends = records.filter((r) => isSpan(r, S.round))
+  const lastStart = new Map<string, OtelRecord>()
+  let count = 0
+  for (const start of starts) {
+    const key = `${start.traceId}:${start.spanId}`
+    const previous = lastStart.get(key)
+    const at = ns(start.time) ?? 0n
+    const endedSince =
+      previous !== undefined &&
+      ends.some((end) => {
+        const endAt = ns(end.time)
+        return (
+          `${end.traceId}:${end.spanId}` === key && endAt !== null && endAt >= (ns(previous.time) ?? 0n) && endAt <= at
+        )
+      })
+    if (previous === undefined || endedSince) count += 1
+    lastStart.set(key, start)
+  }
+  return count
+}
+
+/**
  * One run's records as one summary, or `null` when they hold no run start
  * (neither the run's started event nor its run span). The records are one
  * run's; a run is never keyed by its work reference.
@@ -530,11 +559,7 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
   // its last process alone: its rounds, total and time to green are read over the whole run instead.
   const legs = records.filter((r) => isEvent(r, E.exited)).length
   const carried = legs > 1
-  const roundStarts = new Set(
-    records
-      .filter((r) => r.kind === 'started' && r.name === E.roundStarted)
-      .map((r) => `${r.writerId ?? ''}:${num(r.attributes, A.roundNumber) ?? r.time}`)
-  ).size
+  const roundStarts = countRoundStarts(records)
   const recordedRounds = carried
     ? Math.max(num(ownAttrs, A.runRounds) ?? 0, roundStarts) || null
     : num(ownAttrs, A.runRounds)

@@ -11,6 +11,7 @@ import {
   decideSweep,
   ghSweepForge,
   type OpenRun,
+  newerRun,
   openRunOf,
   QUIET_MS,
   type SweepForge,
@@ -275,5 +276,20 @@ describe('the open run its records describe', () => {
       pullRequestState: { known: true, value: 'merged' }
     } as unknown as RunSummary
     expect(openRunOf(records, summary)?.lastAt).toBe(200_000)
+  })
+  test("only an Issue number ties two runs: a later plan's Task 3 does not continue an earlier plan's Task 3", () => {
+    const run = (runId: string, workRef: string, processName: string, startedAt: string) =>
+      ({
+        runId: { known: true, value: runId },
+        workRef: { known: true, value: workRef },
+        processName: { known: true, value: processName },
+        startedAt: { known: true, value: startedAt }
+      }) as unknown as RunSummary
+    const planA = run('plan-a', 'Task 3', 'superpowers', '2026-12-01T00:00:00Z')
+    const planB = run('plan-b', 'Task 3', 'superpowers', '2026-12-02T00:00:00Z')
+    expect(newerRun(planA, [planA, planB])).toBeNull()
+    const first = run('first', '2587', 'vinaya', '2026-12-01T00:00:00Z')
+    const second = run('second', '2587', 'vinaya', '2026-12-02T00:00:00Z')
+    expect(newerRun(first, [first, second])).toBe('second')
   })
 })
