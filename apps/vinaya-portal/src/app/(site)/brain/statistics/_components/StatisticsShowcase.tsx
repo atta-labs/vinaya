@@ -80,12 +80,22 @@ export function StatisticsQuestionsPanel() {
 
 /** The board on the snapshot, its filters live; a card's Open lays its answer over the board, and back closes it. */
 export function StatisticsBoardPanel() {
+  return (
+    <ShowcasePanel colors={['green', 'purple']}>
+      <StatisticsBoardPieces />
+    </ShowcasePanel>
+  )
+}
+
+/** The board's parts for any showcase panel, this page's and the landing's Brain section alike: the board behind, and the
+ * answer a card opens in front of it; `opened` names the answer open to begin with. */
+export function StatisticsBoardPieces({ opened: first = null }: { opened?: StatisticsAnswerId | null }) {
   const [filters, setFilters] = useState<StatisticsFilters>(DEFAULT_STATISTICS_FILTERS)
-  const [opened, setOpened] = useState<StatisticsAnswerId | null>(null)
+  const [opened, setOpened] = useState<StatisticsAnswerId | null>(first)
   const picture = useMemo(() => snapshotStatisticsPicture(filters), [filters])
   const detail = opened ? snapshotStatisticsDetail(opened) : null
   return (
-    <ShowcasePanel colors={['green', 'purple']}>
+    <>
       <ShowcasePiece at='lg:left-[5%] lg:top-12 lg:w-[90%]' height='lg:h-[640px]' className='max-lg:h-[720px]'>
         <Window className='h-full'>
           <div className='h-full overflow-y-auto lg:[zoom:0.85]'>
@@ -107,12 +117,14 @@ export function StatisticsBoardPanel() {
           </Window>
         </ShowcasePiece>
       ) : null}
-    </ShowcasePanel>
+    </>
   )
 }
 
-/** The Brain page's peek at Statistics: the first answer's card, as the board draws it, with no way to open. */
-export function StatisticsPeek() {
-  const [first] = snapshotAnswers()
-  return first ? <StatisticsAnswerCard answer={first} /> : null
+/** A peek at Statistics: one answer's card, as the board draws it, with no way to open; the first answer unless
+ * `answer` names another. */
+export function StatisticsPeek({ answer: id }: { answer?: StatisticsAnswerId } = {}) {
+  const answers = snapshotAnswers()
+  const shown = id ? answers.find((each) => each.id === id) : answers[0]
+  return shown ? <StatisticsAnswerCard answer={shown} /> : null
 }
