@@ -380,6 +380,7 @@ export function EnergyCrossing({
         <Pipe handle={pipe} into={into} vertical at={wall} />
         <span
           ref={labelRef}
+          data-crossing-label=''
           className='absolute left-1/2 ml-4 -translate-y-1/2 whitespace-nowrap text-lg leading-none text-foreground opacity-0 transition-opacity duration-300'
           style={{ top: `${labelAt * 100}%` }}
         >
@@ -399,6 +400,7 @@ export function EnergyCrossing({
         <Pipe handle={pipe} into={into} vertical={false} at={wall} />
         <span
           ref={labelRef}
+          data-crossing-label=''
           className='absolute bottom-1/2 mb-3 -translate-x-1/2 whitespace-nowrap text-lg leading-none text-foreground opacity-0 transition-opacity duration-300'
           style={{ left: `${labelAt * 100}%` }}
         >

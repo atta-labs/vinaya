@@ -52,10 +52,13 @@ export function HeadWords({
   line,
   level = 2,
   docs,
+  center,
   children
 }: {
   tag: string
   title: string
+  /** Centred over what follows, as a section of the landing that opens on one wide scene. */
+  center?: boolean
   /** The name whose drawn icon stands beside the title; none for a name with no drawing. */
   icon?: string
   line: ReactNode
@@ -65,14 +68,14 @@ export function HeadWords({
   children?: ReactNode
 }) {
   return (
-    <div className='flex flex-col items-start gap-3'>
-      <div className='flex w-full items-baseline justify-between gap-6'>
+    <div className={cn('flex flex-col gap-3', center ? 'items-center text-center' : 'items-start')}>
+      <div className={cn('flex w-full items-baseline gap-6', center ? 'justify-center' : 'justify-between')}>
         <Text as='span' variant='eyebrow' tone='muted'>
           {tag}
         </Text>
         {docs && <DocsLink href={docs} title={title} />}
       </div>
-      <div className='flex flex-wrap items-center gap-4'>
+      <div className={cn('flex flex-wrap items-center gap-4', center && 'justify-center')}>
         {icon && <NamedIcon name={icon} size='card' />}
         <Heading level={level} weight='normal' variant='page'>
           {title}
