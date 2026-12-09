@@ -16,7 +16,7 @@ import {
   TICK_INTERVAL_MS
 } from './picture-service.ts'
 import { terminalPage } from './projection.ts'
-import type { StudioRepository } from './repositories.ts'
+import type { StudioRepository } from '../repositories.ts'
 
 // ---------------------------------------------------------------------------
 // Records written by the Log SDK's own writer into temporary Log folders: no record is typed by hand.

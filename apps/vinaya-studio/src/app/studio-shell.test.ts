@@ -23,8 +23,11 @@ mock.module('@vinaya/cms', () => ({
 
 const { NextWebShell } = await import('@vinaya/ui/server')
 const layout = await import('./layout')
-const { STUDIO_SCREENS, isOnScreen } = await import('@/ui/header/screens')
-const { default: MissionControlPage } = await import('./page')
+const { STUDIO_SCREENS, isOnScreen, screenHref } = await import('@/ui/header/screens')
+const { default: MissionControlPage } = await import('./mission-control/page')
+const { default: BrainHome } = await import('./page')
+const { default: DemoMissionControlPage } = await import('./demo/mission-control/page')
+const { default: DemoStatisticsPage } = await import('./demo/statistics/page')
 const { default: StatisticsPage } = await import('./statistics/page')
 const { default: FindingsPage } = await import('./findings/page')
 const { default: ProposalsPage } = await import('./proposals/page')
@@ -101,31 +104,42 @@ describe('Studio root layout', () => {
 })
 
 describe("Studio's screens", () => {
-  it('has Mission Control, Statistics, Findings and Proposals in its navigation, with Mission Control at the root', () => {
+  it('has Mission Control, Statistics, Findings and Proposals in its navigation, each an app under its own route', () => {
     expect(STUDIO_SCREENS.map((screen) => [screen.label, screen.href])).toEqual([
-      ['Mission Control', '/'],
+      ['Mission Control', '/mission-control'],
       ['Statistics', '/statistics'],
       ['Findings', '/findings'],
       ['Proposals', '/proposals']
     ])
   })
 
-  it('marks the screen the path is on, and the landing screen only at the root', () => {
-    expect(isOnScreen('/', '/')).toBe(true)
-    expect(isOnScreen('/findings', '/')).toBe(false)
+  it('marks the screen the path is on: its own route and everything under it', () => {
+    expect(isOnScreen('/mission-control', '/mission-control')).toBe(true)
+    expect(isOnScreen('/mission-control/task/acme/shop/7', '/mission-control')).toBe(true)
+    expect(isOnScreen('/', '/mission-control')).toBe(false)
+    expect(isOnScreen('/findings', '/mission-control')).toBe(false)
     expect(isOnScreen('/findings', '/findings')).toBe(true)
     expect(isOnScreen('/findings/12', '/findings')).toBe(true)
     expect(isOnScreen('/findingsx', '/findings')).toBe(false)
-    expect(isOnScreen(null, '/')).toBe(false)
+    expect(isOnScreen(null, '/mission-control')).toBe(false)
+  })
+
+  it("keeps a demo page's tabs in the demo, for the screens the demo has", () => {
+    expect(screenHref('/demo/mission-control', '/statistics')).toBe('/demo/statistics')
+    expect(screenHref('/demo/statistics/q1', '/mission-control')).toBe('/demo/mission-control')
+    expect(screenHref('/demo/statistics', '/findings')).toBe('/findings')
+    expect(screenHref('/statistics', '/mission-control')).toBe('/mission-control')
+    expect(screenHref('/demonstration', '/statistics')).toBe('/statistics')
   })
 
   it('marks the screen a demo page stands in for', () => {
     expect(isOnScreen('/demo/statistics', '/statistics')).toBe(true)
     expect(isOnScreen('/demo/statistics/q1', '/statistics')).toBe(true)
-    expect(isOnScreen('/demo/statistics', '/')).toBe(false)
-    expect(isOnScreen('/demo', '/')).toBe(true)
-    expect(isOnScreen('/demo', '/statistics')).toBe(false)
-    expect(isOnScreen('/demonstration', '/')).toBe(false)
+    expect(isOnScreen('/demo/statistics', '/mission-control')).toBe(false)
+    expect(isOnScreen('/demo/mission-control', '/mission-control')).toBe(true)
+    expect(isOnScreen('/demo/mission-control/task/acme/shop/7', '/mission-control')).toBe(true)
+    expect(isOnScreen('/demo/mission-control', '/statistics')).toBe(false)
+    expect(isOnScreen('/demonstration', '/mission-control')).toBe(false)
   })
 
   it('says why a Superpowers or GSD board is empty, and asks Vinaya strict only to finish a task', async () => {
@@ -168,6 +182,30 @@ describe("Studio's screens", () => {
     expect(renderToStaticMarkup(createElement(ProposalsPage))).toContain('Proposals is not built yet.')
     expect(existsSync(new URL('./milestones/page.tsx', import.meta.url))).toBe(false)
     expect(existsSync(new URL('./tasks/page.tsx', import.meta.url))).toBe(false)
+  })
+
+  it('opens on Mission Control, keeping the chosen repository and workflow', async () => {
+    const target = async (searchParams: Record<string, string>) => {
+      try {
+        await BrainHome({ searchParams: Promise.resolve(searchParams) })
+      } catch (error) {
+        return (error as { digest?: string }).digest?.split(';')[2]
+      }
+      return undefined
+    }
+    expect(await target({})).toBe('/mission-control')
+    expect(await target({ repository: 'acme/shop', process: 'gsd' })).toBe(
+      '/mission-control?repository=acme%2Fshop&process=gsd'
+    )
+  })
+
+  it('draws each demo page with the same view as the real page, so only the Log differs', () => {
+    expect(renderToStaticMarkup(createElement(DemoMissionControlPage))).toBe(
+      renderToStaticMarkup(createElement(MissionControlPage))
+    )
+    expect(renderToStaticMarkup(createElement(DemoStatisticsPage))).toBe(
+      renderToStaticMarkup(createElement(StatisticsPage))
+    )
   })
 
   it("lands on Mission Control's live list, connecting until the page hears from Studio", () => {

@@ -41,7 +41,7 @@ export function TaskPageView({
     <SharedTaskPageView
       {...props}
       read={read ?? endpoint}
-      backHref={backHref ?? hrefWithRepository(routes.pages || '/', chosenRepository)}
+      backHref={backHref ?? hrefWithRepository(`${routes.pages}/mission-control`, chosenRepository)}
     />
   )
 }

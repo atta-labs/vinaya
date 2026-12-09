@@ -11,7 +11,7 @@ import {
   terminalEnd,
   terminalEntriesAfter,
   type TerminalEntry
-} from '../../../../harness/processes/vinaya-strict/tools/mission-control/picture.ts'
+} from '@harness/workflow/tools/mission-control/picture.ts'
 import type {
   CoverageView,
   FindingCountsView,
@@ -23,7 +23,7 @@ import type {
   TerminalLineView,
   TerminalPageView,
   TokensView
-} from '../lib/mission-control-protocol.ts'
+} from '../../lib/mission-control/protocol.ts'
 import {
   FINDING_SEVERITIES_MAX,
   FINDING_SEVERITY_PATTERN,
@@ -36,7 +36,7 @@ import {
   TASKS_PER_REPOSITORY_MAX,
   TERMINAL_PAGE_MAX,
   TEXT_MAX
-} from '../lib/mission-control-protocol.ts'
+} from '../../lib/mission-control/protocol.ts'
 import type { RepositorySnapshot } from './picture-service.ts'
 
 /**

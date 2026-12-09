@@ -4,13 +4,13 @@ import { act, createElement } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
-import TaskTerminalPage from '@/app/task/[owner]/[repo]/[task]/page'
+import TaskTerminalPage from '@/app/mission-control/task/[owner]/[repo]/[task]/page'
 import {
   parseTerminalPage,
   type TaskView,
   type TerminalLineView,
   type TerminalPageView
-} from '@/lib/mission-control-protocol'
+} from '@/lib/mission-control/protocol'
 import { TaskDrawer } from '@/ui/mission-control/task-drawer'
 import { clockText, TaskTerminal, type TerminalFetch, TerminalView } from './task-terminal'
 

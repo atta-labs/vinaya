@@ -7,7 +7,7 @@ import {
   SEAT_STATES,
   TASK_STATES,
   type TaskPicture
-} from '../../../../harness/processes/vinaya-strict/tools/mission-control/picture.ts'
+} from '@harness/workflow/tools/mission-control/picture.ts'
 import { emptyRecordMemory } from '@harness/workflow/tools/record-lines.ts'
 import {
   parseServerMessage,
@@ -22,7 +22,7 @@ import {
   TASK_STATE_NAMES,
   TERMINAL_PAGE_MAX,
   TEXT_MAX
-} from '../lib/mission-control-protocol.ts'
+} from '../../lib/mission-control/protocol.ts'
 import type { RepositorySnapshot } from './picture-service.ts'
 import { repositoryView, storyId, taskView, terminalPage } from './projection.ts'
 

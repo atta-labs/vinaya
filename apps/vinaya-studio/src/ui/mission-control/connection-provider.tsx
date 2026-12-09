@@ -2,9 +2,13 @@
 
 import { usePathname } from 'next/navigation'
 import { createContext, type ReactNode, useContext } from 'react'
-import type { MissionControlState } from '@/lib/mission-control-connection'
+import type { MissionControlState } from '@/lib/mission-control/connection'
 import { routesFor } from '@/lib/studio-routes'
-import { type MissionControlHandle, type UseMissionControlOptions, useMissionControl } from '@/lib/use-mission-control'
+import {
+  type MissionControlHandle,
+  type UseMissionControlOptions,
+  useMissionControl
+} from '@/lib/mission-control/use-mission-control'
 
 const CONNECTING: MissionControlState = {
   phase: 'connecting',

@@ -1,6 +1,6 @@
-/** Vinaya Brain's screens, in the order the header shows them. Mission Control is the landing screen, at `/`. */
+/** Vinaya Brain's screens, in the order the header shows them; Brain opens on Mission Control. */
 export const STUDIO_SCREENS = [
-  { label: 'Mission Control', href: '/' },
+  { label: 'Mission Control', href: '/mission-control' },
   { label: 'Statistics', href: '/statistics' },
   { label: 'Findings', href: '/findings' },
   { label: 'Proposals', href: '/proposals' }
@@ -9,22 +9,26 @@ export const STUDIO_SCREENS = [
 /** The page-address search parameter that keeps the repository filter's choice. */
 export const REPOSITORY_PARAM = 'repository'
 
-/** Where the demo's pages live: each screen's made-up twin sits under it, `/demo` for Mission Control. */
+/** Where the demo's pages live: each screen's twin on the demo Log sits under it, as `/demo/mission-control`. */
 const DEMO_PREFIX = '/demo'
 
 /**
- * Whether `pathname` is on `href`'s screen: the landing screen matches only `/`, the others their own subtree. A demo
- * page counts as the screen it stands in for, so `/demo/statistics` is on Statistics and `/demo` on Mission Control.
+ * Whether `pathname` is on `href`'s screen: the screen's own subtree. A demo page counts as the screen it stands in
+ * for, so `/demo/statistics` is on Statistics and `/demo/mission-control` on Mission Control.
  */
+/** The screens with a twin on the demo Log: built apps, not the pages that say they are not built yet. */
+const DEMO_SCREENS: ReadonlySet<string> = new Set(['/mission-control', '/statistics'])
+
+/** Where `href`'s tab leads from `pathname`: inside the demo, a screen with a demo twin stays in the demo. */
+export function screenHref(pathname: string | null, href: string): string {
+  const inDemo = pathname === DEMO_PREFIX || (pathname?.startsWith(`${DEMO_PREFIX}/`) ?? false)
+  return inDemo && DEMO_SCREENS.has(href) ? `${DEMO_PREFIX}${href}` : href
+}
+
 export function isOnScreen(pathname: string | null, href: string): boolean {
   if (!pathname) return false
-  const path =
-    pathname === DEMO_PREFIX
-      ? '/'
-      : pathname.startsWith(`${DEMO_PREFIX}/`)
-        ? pathname.slice(DEMO_PREFIX.length)
-        : pathname
-  return href === '/' ? path === '/' : path === href || path.startsWith(`${href}/`)
+  const path = pathname.startsWith(`${DEMO_PREFIX}/`) ? pathname.slice(DEMO_PREFIX.length) : pathname
+  return path === href || path.startsWith(`${href}/`)
 }
 
 /** The page-address search parameter that keeps the scope menu's workflow; Vinaya strict is left out. */

@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:te
 import { JSDOM } from 'jsdom'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import type { RoundView, TaskView } from '@/lib/mission-control-protocol'
+import type { RoundView, TaskView } from '@/lib/mission-control/protocol'
 import { TaskDrawer } from './task-drawer'
 
 const NOW = Date.parse('2026-11-01T10:30:00.000Z')
@@ -136,7 +136,7 @@ test('shows the recorded tracker and task identity, needs-you command and note, 
   expect(tracker?.getAttribute('href')).toBe(TRACKER)
   expect(tracker?.textContent?.trim()).toBe('#17')
   expect(tracker?.querySelector('svg')).not.toBeNull()
-  const page = head?.querySelector('a[href="/task/example/own-repo/17"]')
+  const page = head?.querySelector('a[href="/mission-control/task/example/own-repo/17"]')
   expect(page?.textContent?.trim()).toBe('Open task page')
   expect(dialog.querySelector('button[data-slot="sheet-close"]')?.textContent).toBe('Close')
 

@@ -27,8 +27,8 @@ import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import WebSocket from 'ws'
-import MissionControlPage from '../src/app/page.tsx'
-import type { ConnectionSocket } from '../src/lib/mission-control-connection.ts'
+import MissionControlPage from '../src/app/mission-control/page.tsx'
+import type { ConnectionSocket } from '../src/lib/mission-control/connection.ts'
 import {
   createStudioHost,
   LIVE_ROUTE,
@@ -36,13 +36,13 @@ import {
   REPOSITORIES_ROUTE,
   TASK_LIST_ROUTE
 } from '../src/server/host.ts'
-import { createLiveSocket, type LiveSocketEndpoint } from '../src/server/live-socket.ts'
+import { createLiveSocket, type LiveSocketEndpoint } from '../src/server/mission-control/live-socket.ts'
 import {
   createPictureService,
   type PictureService,
   type RecordFeed,
   type SourceFactory
-} from '../src/server/picture-service.ts'
+} from '../src/server/mission-control/picture-service.ts'
 import type { StudioRepository } from '../src/server/repositories.ts'
 import { BOOTSTRAP_ROUTE } from '../src/server/session.ts'
 import { MissionControlProvider } from '../src/ui/mission-control/connection-provider.tsx'

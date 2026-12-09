@@ -1,2 +1,6 @@
-/** One Statistics answer opened on the demo Log: the real page, at `/demo/statistics/<question id>`. */
-export { default } from '../../../statistics/[answer]/page'
+import { StatisticsAnswerRoute } from '@/ui/statistics/answer-route'
+
+/** One Statistics answer of the demo Log, on the same view: `/demo/statistics/<answer>`. */
+export default function DemoStatisticsAnswerPage({ params }: { params: Promise<{ answer: string }> }) {
+  return StatisticsAnswerRoute({ params })
+}

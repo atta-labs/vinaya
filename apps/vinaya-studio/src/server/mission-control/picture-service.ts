@@ -12,12 +12,9 @@ import {
   type ReadGap,
   type Reader
 } from '@attalabs/vinaya-log-sdk'
-import {
-  type Picture,
-  emptyPicture
-} from '../../../../harness/processes/vinaya-strict/tools/mission-control/picture.ts'
-import { reduceRecord, tick } from '../../../../harness/processes/vinaya-strict/tools/mission-control/reading.ts'
-import { credentialVarNames, type LogSourceSpec, resolveReadHeaders, type StudioRepository } from './repositories.ts'
+import { type Picture, emptyPicture } from '@harness/workflow/tools/mission-control/picture.ts'
+import { reduceRecord, tick } from '@harness/workflow/tools/mission-control/reading.ts'
+import { credentialVarNames, type LogSourceSpec, resolveReadHeaders, type StudioRepository } from '../repositories.ts'
 
 /**
  * The repository-picture service: one per Studio launch, one shared task picture per selected repository. It combines a

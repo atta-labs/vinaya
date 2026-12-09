@@ -3,7 +3,7 @@
 import { isStatisticsProcess, STATISTICS_PROCESS_PARAM, type StatisticsProcess } from '@vinaya/statistics'
 import { repositoryName } from '@vinaya/ui'
 import { useSearchParams } from 'next/navigation'
-import type { MissionControlState } from '@/lib/mission-control-connection'
+import type { MissionControlState } from '@/lib/mission-control/connection'
 import { chosenRepository, chosenWorkflow } from '@/lib/scope'
 import { useSharedMissionControl } from '@/ui/mission-control/connection-provider'
 import { REPOSITORY_PARAM } from './screens'

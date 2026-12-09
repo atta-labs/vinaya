@@ -15,31 +15,6 @@
     "reason": "The target is a sibling folder of the same app; no alias covers the portal app."
   },
   {
-    "file": "apps/vinaya-studio/src/server/live-socket.test.ts",
-    "specifier": "../../../../harness/processes/vinaya-strict/tools/mission-control/picture.ts",
-    "reason": "The Studio app's own sources keep their relative imports; they are outside the alias rewrite."
-  },
-  {
-    "file": "apps/vinaya-studio/src/server/picture-service.ts",
-    "specifier": "../../../../harness/processes/vinaya-strict/tools/mission-control/picture.ts",
-    "reason": "The Studio app's own sources keep their relative imports; they are outside the alias rewrite."
-  },
-  {
-    "file": "apps/vinaya-studio/src/server/picture-service.ts",
-    "specifier": "../../../../harness/processes/vinaya-strict/tools/mission-control/reading.ts",
-    "reason": "The Studio app's own sources keep their relative imports; they are outside the alias rewrite."
-  },
-  {
-    "file": "apps/vinaya-studio/src/server/projection.test.ts",
-    "specifier": "../../../../harness/processes/vinaya-strict/tools/mission-control/picture.ts",
-    "reason": "The Studio app's own sources keep their relative imports; they are outside the alias rewrite."
-  },
-  {
-    "file": "apps/vinaya-studio/src/server/projection.ts",
-    "specifier": "../../../../harness/processes/vinaya-strict/tools/mission-control/picture.ts",
-    "reason": "The Studio app's own sources keep their relative imports; they are outside the alias rewrite."
-  },
-  {
     "file": "apps/vinaya-studio/src/server/repositories.ts",
     "specifier": "../../../../harness/kernel/config/loader/config-loader.ts",
     "reason": "The Studio app's own sources keep their relative imports; they are outside the alias rewrite."

@@ -3,7 +3,7 @@
 import { STATISTICS_PROCESS_LABELS, type StatisticsProcess } from '@vinaya/statistics'
 import { Heading, LiveList as SharedLiveList, type LiveListProps, Text } from '@vinaya/ui'
 import { useSearchParams } from 'next/navigation'
-import type { MissionControlState } from '@/lib/mission-control-connection'
+import type { MissionControlState } from '@/lib/mission-control/connection'
 import { repositoryChosenIn, useChosenWorkflow } from '@/ui/header/chosen-repository'
 import { REPOSITORY_PARAM } from '@/ui/header/screens'
 import { useSharedMissionControl } from './connection-provider'

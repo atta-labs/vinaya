@@ -4,10 +4,10 @@ import {
   PROTOCOL_VERSION,
   parseClientMessage,
   type ServerMessage
-} from '../lib/mission-control-protocol.ts'
+} from '../../lib/mission-control/protocol.ts'
 import type { PictureService, PictureServiceEvent, RepositorySnapshot, Timers } from './picture-service.ts'
 import { coverageView, repositoryView, statusView, taskView } from './projection.ts'
-import { repositoryWireId, type StudioRepository } from './repositories.ts'
+import { repositoryWireId, type StudioRepository } from '../repositories.ts'
 
 /**
  * The application WebSocket of Mission Control. It subscribes once to the shared picture service and fans each event

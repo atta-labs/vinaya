@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect } from '@attalabs/vinaya-log-sdk'
 import { WebSocket } from 'ws'
-import type { TaskPicture } from '../../../../harness/processes/vinaya-strict/tools/mission-control/picture.ts'
+import type { TaskPicture } from '@harness/workflow/tools/mission-control/picture.ts'
 import { emptyRecordMemory } from '@harness/workflow/tools/record-lines.ts'
-import { KEEPALIVE_MS, parseServerMessage, type ServerMessage } from '../lib/mission-control-protocol.ts'
-import { createStudioHost, LIVE_ROUTE, type StudioHost } from './host.ts'
+import { KEEPALIVE_MS, parseServerMessage, type ServerMessage } from '../../lib/mission-control/protocol.ts'
+import { createStudioHost, LIVE_ROUTE, type StudioHost } from '../host.ts'
 import { createLiveSocket, type LiveSocket } from './live-socket.ts'
 import {
   createPictureService,
@@ -17,8 +17,8 @@ import {
   type RepositorySnapshot,
   type SourceFactory
 } from './picture-service.ts'
-import type { StudioRepository } from './repositories.ts'
-import { createLaunchSecret } from './session.ts'
+import type { StudioRepository } from '../repositories.ts'
+import { createLaunchSecret } from '../session.ts'
 
 const ROOT = '/Users/secret-person/repo-one'
 const WIDGETS = { owner: 'acme', repo: 'widgets' }

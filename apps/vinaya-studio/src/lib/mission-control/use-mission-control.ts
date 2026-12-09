@@ -6,9 +6,9 @@ import {
   createMissionControlConnection,
   type MissionControlConnection,
   type MissionControlState
-} from './mission-control-connection.ts'
+} from './connection.ts'
 
-import { LIVE_ROUTES } from './studio-routes.ts'
+import { LIVE_ROUTES } from '../studio-routes.ts'
 
 /** How often the page re-reads the local clock so task ages keep advancing between frames. */
 export const AGE_TICK_MS = 1_000

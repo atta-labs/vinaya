@@ -5,7 +5,7 @@ import {
   type ConnectionSocket,
   createMissionControlConnection,
   type MissionControlConnectionOptions
-} from './mission-control-connection.ts'
+} from './connection.ts'
 import {
   FINDING_SEVERITIES_MAX,
   RECONNECT_DELAYS_MS,
@@ -24,7 +24,7 @@ import {
   type RepositoryView,
   type TaskView,
   type TerminalLineView
-} from './mission-control-protocol.ts'
+} from './protocol.ts'
 
 function taskView(n: number, over: Partial<TaskView> = {}): TaskView {
   return {

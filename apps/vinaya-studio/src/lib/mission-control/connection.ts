@@ -6,7 +6,7 @@ import {
   SILENCE_LIMIT_MS,
   type RepositoryView,
   type TaskView
-} from './mission-control-protocol.ts'
+} from './protocol.ts'
 import type { ConnectionPhase, MissionControlState, RepositoryState } from '@vinaya/mission-control'
 
 export type { ConnectionPhase, MissionControlState, RepositoryState }

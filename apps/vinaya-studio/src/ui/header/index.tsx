@@ -28,13 +28,13 @@ import {
   VinayaBrainIcon
 } from '@vinaya/ui'
 import { ChevronDown, Menu } from 'lucide-react'
-import type { MissionControlState } from '@/lib/mission-control-connection'
+import type { MissionControlState } from '@/lib/mission-control/connection'
 import { useSharedMissionControl } from '@/ui/mission-control/connection-provider'
 import { useMotion } from '@/ui/mission-control/motion'
 import { boardStatus, DOT_CLASSES, pulseOf, repositoryName } from '@/ui/mission-control/live-list'
 import { compareRepositories } from '@/lib/scope'
 import { useChosenRepository, useChosenWorkflow } from './chosen-repository'
-import { hrefWithRepository, isOnScreen, REPOSITORY_PARAM, STUDIO_SCREENS } from './screens'
+import { hrefWithRepository, isOnScreen, REPOSITORY_PARAM, STUDIO_SCREENS, screenHref } from './screens'
 
 /** What the closed filter reads before Studio has named any repository. */
 export const NO_REPOSITORY_YET = 'No repository yet'
@@ -121,7 +121,7 @@ export function StudioHeaderView({
         return (
           <NextLink
             key={screen.href}
-            href={hrefWithRepository(screen.href, chosen, workflow)}
+            href={hrefWithRepository(screenHref(pathname, screen.href), chosen, workflow)}
             variant='tab'
             active={active}
             aria-current={active ? 'page' : undefined}

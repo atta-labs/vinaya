@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import { JSDOM } from 'jsdom'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import type { RoundView, TaskView, TerminalLineView } from '@/lib/mission-control-protocol'
+import type { RoundView, TaskView, TerminalLineView } from '@/lib/mission-control/protocol'
 import { mockNextNavigation, TestSearchParams } from '@/testing/next-navigation'
 import type { TerminalFetch } from './task-terminal'
 
@@ -169,7 +169,7 @@ test('shows the breadcrumb, recorded links, task state, facts and waiting instru
   const root = await render()
   const breadcrumb = root.querySelector('nav')
   expect(breadcrumb?.textContent).toBe('Mission Control/acme/own-repo/17')
-  expect(breadcrumb?.querySelector('a')?.getAttribute('href')).toBe('/')
+  expect(breadcrumb?.querySelector('a')?.getAttribute('href')).toBe('/mission-control')
   expect(root.querySelector('h1')?.textContent).toBe('Show task details')
   expect(root.querySelector('h1 + *')?.textContent).toBe('Needs you')
   const facts = root.querySelector('[aria-label="Task facts"]')
@@ -197,7 +197,7 @@ test('shows the breadcrumb, recorded links, task state, facts and waiting instru
 
 test('preserves the header repository choice in the Mission Control breadcrumb', async () => {
   const root = await render(waitingTask, new URLSearchParams({ repository: 'acme/other-repo', ignored: 'value' }))
-  expect(root.querySelector('nav a')?.getAttribute('href')).toBe('/?repository=acme%2Fother-repo')
+  expect(root.querySelector('nav a')?.getAttribute('href')).toBe('/mission-control?repository=acme%2Fother-repo')
 })
 
 test('shows the recorded tracker link in a browser without URL.parse', async () => {

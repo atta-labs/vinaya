@@ -7,8 +7,8 @@ import { collectSummaries, listRunIds } from '@harness/kernel/telemetry/statisti
 import { createStatisticsStore, statisticsStoreDir } from '@harness/kernel/telemetry/statistics/store.ts'
 import type { RunSummary } from '@harness/kernel/telemetry/statistics/summary.ts'
 import type { StatisticsProcess } from '@vinaya/statistics'
-import { emptyPicture } from '../../../../../harness/processes/vinaya-strict/tools/mission-control/picture.ts'
-import { reduceRecord, tick } from '../../../../../harness/processes/vinaya-strict/tools/mission-control/reading.ts'
+import { emptyPicture } from '@harness/workflow/tools/mission-control/picture.ts'
+import { reduceRecord, tick } from '@harness/workflow/tools/mission-control/reading.ts'
 import { presentStatisticsDetail, presentStatisticsPicture, type StatisticsReadSources } from '../statistics/present.ts'
 import { DEMO_REPOSITORY, startDemoPlay, writeDemoHistory } from './demo-log.ts'
 

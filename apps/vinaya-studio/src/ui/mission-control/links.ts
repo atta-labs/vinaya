@@ -3,7 +3,7 @@
 import type { MissionControlLinks, TerminalFetch } from '@vinaya/mission-control'
 import { usePathname } from 'next/navigation'
 import { useMemo } from 'react'
-import { parseTerminalPage } from '@/lib/mission-control-protocol'
+import { parseTerminalPage } from '@/lib/mission-control/protocol'
 import { LIVE_ROUTES, routesFor, type StudioRoutes } from '@/lib/studio-routes'
 
 /** Reads a task's terminal from Studio's own endpoint: the real one, or the demo's over the demo Log. */
@@ -26,7 +26,7 @@ export function endpointFetch(repository: string, task: number, routes: StudioRo
 export function taskPageHref(repository: string, task: number, routes: StudioRoutes = LIVE_ROUTES): string | null {
   const [owner, repo, extra] = repository.split('/')
   return owner && repo && !extra
-    ? `${routes.pages}/task/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${task}`
+    ? `${routes.pages}/mission-control/task/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${task}`
     : null
 }
 

@@ -1,6 +1,6 @@
 import { createStudioHost, createTerminalRoute, LIVE_ROUTE, TERMINAL_ROUTE } from './host.ts'
-import { createLiveSocket, type LiveSocketEndpoint } from './live-socket.ts'
-import { createPictureService, type PictureService } from './picture-service.ts'
+import { createLiveSocket, type LiveSocketEndpoint } from './mission-control/live-socket.ts'
+import { createPictureService, type PictureService } from './mission-control/picture-service.ts'
 import { type LaunchContext, parseLaunchContext, resolveStudioRepositories, statisticsPlaceOf } from './repositories.ts'
 import { isWellFormedSecret } from './session.ts'
 import { createStatisticsRoute } from './statistics/route.ts'
