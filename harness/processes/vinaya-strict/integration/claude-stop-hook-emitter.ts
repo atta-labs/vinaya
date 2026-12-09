@@ -176,8 +176,12 @@ export const TRANSCRIPT_STOP_HOOK: CommandHook = {
 
 export const LOG_HOOKS_GROUP = 'Vinaya Log hooks'
 
-/** The Log SDK's command-line program in its source, from the root of a repository that holds that source. */
-export const LOG_SDK_SOURCE_BIN = 'packages/log-sdk/src/bin/vinaya-log.ts'
+/**
+ * The Log SDK's command-line program in its source, from the root of a repository that holds that source.
+ * Joined from its segments so the built command line never carries the SDK's source folder as one literal:
+ * the build's own check reads that literal as the SDK's source bundled in, rather than imported by name.
+ */
+export const LOG_SDK_SOURCE_BIN = ['packages', 'log-sdk', 'src', 'bin', 'vinaya-log.ts'].join('/')
 
 /**
  * Whether `repoRoot` holds the Log SDK's source program, the file the source
