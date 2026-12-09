@@ -187,27 +187,24 @@ export function PartsIcon({ className, size, weight, align, still = false }: Ico
 export function LifeCycleIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph size={size} weight={weight} align={align} className={className} viewBox='2.4 1.1 19.2 20.7'>
-      {/* The three stages on one ring, each arrow leading to the next and the last back to the first; the work, in
-          the accent, runs round them. Still, it rests on the first stage. */}
-      <path {...LINE} d='M12.00 1.60 L14.08 2.80 L14.08 5.20 L12.00 6.40 L9.92 5.20 L9.92 2.80Z' />
-      <path {...LINE} d='M18.93 13.60 L21.01 14.80 L21.01 17.20 L18.93 18.40 L16.85 17.20 L16.85 14.80Z' />
-      <path {...LINE} d='M5.07 13.60 L7.15 14.80 L7.15 17.20 L5.07 18.40 L2.99 17.20 L2.99 14.80Z' />
-      <path
-        {...LINE}
-        d='M15.25 4.69A8 8 0 0 1 19.96 12.84M16.70 18.47A8 8 0 0 1 7.30 18.47M4.04 12.84A8 8 0 0 1 8.75 4.69'
-      />
-      <path
-        {...LINE}
-        d='M19.22 11.19L19.96 12.84L21.01 11.38M9.09 18.66L7.30 18.47L8.03 20.12M7.69 6.15L8.75 4.69L6.96 4.50'
-      />
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='1.9 1.9 20.2 20.2'>
+      {/* A hexagon drawn as three arrows, one to a stage, each leading into the next and the last back to the first,
+          turning round the work in the accent at its heart. Still, the ring rests. */}
       <motion.g
         key={paused ? 'still-lc' : 'moving-lc'}
         className='origin-[12px_12px]! [transform-box:view-box]!'
         {...iconMotion('mv-sweep', paused)}
       >
-        <path {...DOT} d='M12.00 2.75 L13.08 3.38 L13.08 4.62 L12.00 5.25 L10.92 4.62 L10.92 3.38Z' />
+        <path
+          {...LINE}
+          d='M5.37 6.82 L12.00 3.00 L18.24 6.60 M19.79 8.85 L19.79 16.50 L13.56 20.10 M10.83 20.32 L4.21 16.50 L4.21 9.30'
+        />
+        <path
+          {...LINE}
+          d='M15.48 6.97 L18.24 6.60 L17.18 4.03 M14.61 17.53 L13.56 20.10 L16.31 20.47 M5.91 11.50 L4.21 9.30 L2.51 11.50'
+        />
       </motion.g>
+      <path {...MARK} d='M12.00 9.00 L14.60 10.50 L14.60 13.50 L12.00 15.00 L9.40 13.50 L9.40 10.50Z' />
     </Glyph>
   )
 }

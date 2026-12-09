@@ -341,6 +341,9 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
                 <div className='min-h-0 overflow-hidden'>
                   <div className='pt-6'>
                     <TerminalCommand command={INSTALL} size='sm' />
+                    <Text size='sm' tone='muted' className='m-0 mt-3'>
+                      Runs inside Claude Code or Codex, on your own subscription.
+                    </Text>
                   </div>
                 </div>
               </div>

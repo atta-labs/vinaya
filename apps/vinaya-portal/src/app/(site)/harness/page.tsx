@@ -1,91 +1,34 @@
+import { ShowcasePage } from '@vinaya/ui'
 import { getPortalCms } from '@/lib/portal-cms'
-import { SitePageView } from '../_components/SitePageView'
-import { Principal, Roles, ShipAllDay, TwoWorlds } from '../vinaya-process/_components/ProcessLanding'
-import type { SitePage } from '../_components/site-pages'
+import { VinayaSections } from '@/app/(site)/_components/hero-canvas/VinayaPresentation'
+import { HarnessHero } from './_components/HarnessHero'
+import { HarnessLifeCycle } from './_components/HarnessLifeCycle'
+import { Gates, Start, Team, WaysOfWork } from './_components/HarnessSections'
 
-const page: SitePage = {
-  href: '/harness',
-  tag: 'Vinaya Harness',
+export const metadata = {
   title: 'Vinaya Harness',
-  line: 'Run your coding agents through planning, implementation and independent review.',
-  sections: [
-    {
-      id: 'ways-of-work',
-      tag: 'Vinaya Harness',
-      title: 'Ways of work',
-      line: 'Work from a milestone, plan one feature, or start from a single issue.',
-      shows: [
-        'Complex work spans a milestone and several tranches.',
-        'Medium work fits in one tranche.',
-        'A simple task starts with one issue.'
-      ],
-      visual: 'flow-backlog',
-      docs: '/docs/process#ways-of-work'
-    },
-    {
-      id: 'three-stages',
-      tag: 'Vinaya Harness',
-      title: 'Life cycle',
-      line: 'Turn work into tasks, run the build and review loop, then close the work after merge.',
-      shows: [
-        'Thinking shapes the task and freezes its brief.',
-        'Executing builds, reviews and checks the change.',
-        'Retrospecting closes and archives the work.'
-      ],
-      docs: '/docs/process#the-three-stages'
-    },
-    {
-      id: 'agents',
-      tag: 'Vinaya Harness',
-      title: 'Agents',
-      line: 'Separate roles plan, build, review, operate and archive the work.',
-      shows: [],
-      visual: 'studio',
-      docs: '/docs/process/roles'
-    },
-    {
-      id: 'what-you-get',
-      tag: 'Vinaya Harness',
-      title: 'Capabilities',
-      line: 'The Harness connects the work in your tracker to the code in your forge.',
-      shows: [
-        'Coding agents work in isolated task workspaces.',
-        'Gates check the change on your machine and on the pull request, with audits after merge.',
-        'GitHub is the reference tracker and forge.'
-      ],
-      docs: '/docs/process/gates'
-    }
-  ]
+  description:
+    'A workflow of coding agents that takes a product need to a merged pull request: planned, reviewed, built, checked and archived.'
 }
 
-export const metadata = { title: 'Vinaya Harness' }
-
-// a block drawn in place of a plain section still links to that section's docs page
-const docsOf = (id: string) => page.sections?.find((section) => section.id === id)?.docs
-
-// Three of the page's sections are the parts the Vinaya process page already draws, under the names the menu gives
-// them: the four ways of work, the crossing from product into Vinaya's stages, and who does what. The crossing lists
-// the workflow's three stages; learning from the runs is the Brain's.
+/* The Harness page: the hero, the life cycle (product hands work to Vinaya's three stages, TwoWorlds), every size of
+   work on the same path, the planning and the build and review loop on real screens (VinayaSections), the gates
+   nothing merges without, who does what with the decisions a person keeps, and the install. The anchors the site's
+   menu opens (three-stages, ways-of-work, agents, what-you-get) stay on the sections that tell them. */
 export default async function HarnessPage() {
   const { branding } = await getPortalCms()
   const logoUrl = branding?.logoSolidDark?.url ?? branding?.logoSolidLight?.url ?? null
   return (
-    <SitePageView
-      page={page}
-      bare
-      shades={{ 'what-you-get': 4 }}
-      blocks={{
-        'ways-of-work': <ShipAllDay id='ways-of-work' docs={docsOf('ways-of-work')} shade={0} />,
-        'three-stages': (
-          <TwoWorlds id='three-stages' stages={3} logoUrl={logoUrl} docs={docsOf('three-stages')} shade={1} />
-        ),
-        agents: (
-          <>
-            <Roles id='agents' docs={docsOf('agents')} shade={2} />
-            <Principal docs={docsOf('agents')} shade={3} />
-          </>
-        )
-      }}
-    />
+    <main className='bg-background text-foreground'>
+      <HarnessHero />
+      <HarnessLifeCycle logoUrl={logoUrl} />
+      <VinayaSections only={['plan', 'dispatch']} />
+      <ShowcasePage className='pt-24 lg:pt-40'>
+        <Gates />
+        <Team />
+        <WaysOfWork />
+        <Start />
+      </ShowcasePage>
+    </main>
   )
 }

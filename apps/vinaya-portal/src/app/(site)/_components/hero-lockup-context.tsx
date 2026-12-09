@@ -6,9 +6,9 @@ import { createContext, type ReactNode, useCallback, useContext, useRef } from '
  * The single-lockup mechanism. This file is the mechanism's home, so its rule is stated here:
  *
  *   There is exactly one lockup in the DOM, and the topbar owns it. The hero renders no
- *   wordmark; it only writes a `transform` onto the topbar's lockup node (via
- *   `lockup-flip.js`'s `attachLockupFlip`). At the end of the scroll that transform is
- *   `none`, so the landing is exact by construction — the element was never anywhere else.
+ *   wordmark; it docks the topbar's lockup node at once (via `lockup-flip.js`'s
+ *   `dockImmediately`), its transform `none`, so the landing is exact by construction —
+ *   the element was never anywhere else.
  *
  *   Over the hero the topbar is the same component, same layout, same position — stripped
  *   ("bare"): bottom border and background transparent, the mark's slot `width: 0;

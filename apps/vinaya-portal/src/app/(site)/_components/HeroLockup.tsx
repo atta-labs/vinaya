@@ -46,7 +46,7 @@ function Letters({ text, delayStep }: { text: string; delayStep: number }) {
  * - the whole lockup starts at `opacity-0` — on a hard reload the SSR'd HTML is painted
  *   before any JS runs, which would otherwise flash the small, natural-position wordmark
  *   before it snaps to hero scale. `VinayaHeroEmblem.tsx` lifts it from a `useLayoutEffect`
- *   (before paint), in the same pass as `attachLockupFlip`'s synchronous first frame, so
+ *   (before paint), in the same pass as `dockImmediately`'s synchronous write, so
  *   opacity turns on only once a transform has been computed — never a frame earlier.
  *
  * `data-hero-lockup` on the root marks the lockup for `TopBarChromeHost`'s control-reveal

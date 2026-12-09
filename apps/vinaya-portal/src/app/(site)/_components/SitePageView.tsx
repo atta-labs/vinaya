@@ -45,12 +45,14 @@ function Body({ visual, shows }: { visual?: SiteVisual; shows?: readonly string[
 // draws at full width, which carries the section's anchor itself.
 // `bare` leaves the head out: the page opens straight on its first section, and keeps its title for screen readers.
 // `hero` opens the page in place of the head: a screen of its own that carries the page's title itself.
+// `lead` opens the page's body with blocks of its own, before its sections.
 export function SitePageView({
   page,
   blocks,
   bare = false,
   shades,
-  hero
+  hero,
+  lead
 }: {
   page: SitePage
   blocks?: Readonly<Record<string, ReactNode>>
@@ -59,6 +61,8 @@ export function SitePageView({
   shades?: Readonly<Record<string, boolean | number>>
   /** The page's opening screen, drawn by the page itself, with the page's title as its heading. */
   hero?: ReactNode
+  /** What the page draws before its sections, as whole blocks of its own. */
+  lead?: ReactNode
 }) {
   return (
     <main className='bg-background text-foreground'>
@@ -80,6 +84,7 @@ export function SitePageView({
           )}
         </section>
       )}
+      {lead}
       {page.sections?.map((section, index) =>
         blocks?.[section.id] ? (
           <div key={section.id}>{blocks[section.id]}</div>
