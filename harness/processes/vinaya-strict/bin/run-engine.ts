@@ -3526,7 +3526,8 @@ export async function liveTaskInput(
       // The Log's role names and models, exactly as the standalone loop records them in `loop_started`.
       const loopRoles: Pick<LoopConfig, 'reviewers' | 'models'> = {
         reviewers: ['code-reviewer', 'security'],
-        models: { developer: args.model ?? args.agent, 'code-reviewer': args.agent, security: args.agent }
+        // A seat whose model is not known has no key; the agent name is never a model.
+        models: args.model === undefined ? {} : { developer: args.model }
       }
       // Recovery reads this before the Flow starts. An unreadable policy must not throw here: the state is built from
       // the default caps and kept so later writes are not lost,
