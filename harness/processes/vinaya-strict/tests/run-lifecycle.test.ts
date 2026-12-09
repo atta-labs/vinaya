@@ -1680,3 +1680,152 @@ describe('the ruling watch knows the resolution its own claim recorded', () => {
     expect(result).toEqual({ kind: 'cancelled' })
   })
 })
+
+// --- a leg after the ruling watch records its resume, whatever run it starts -----------
+
+describe('the leg after the ruling watch records one resume in the paused round', () => {
+  const PAUSED_ROUND = 2
+
+  /**
+   * A watch over a held pause that a ruling (or a usage-limit reset) ends at once. `detail` makes the pause a usage
+   * limit when it is one; the claim records the resume resolution the way the store does.
+   */
+  const watchOf = (detail?: string, onClaim: () => void = () => {}): RulingWatch => {
+    const held: PauseState = {
+      task: TASK,
+      round: PAUSED_ROUND,
+      head: 'abc',
+      branch: 'task/issue-7',
+      prNumber: 410,
+      reason: 'escalation',
+      pausedAt: '2026-01-01T00:00:00.000Z',
+      agent: 'claude',
+      escalationId: 'esc-leg',
+      ...(detail === undefined ? {} : { detail })
+    }
+    let resolution: ResolutionRecord | null = null
+    const deps: ResumeDeps = {
+      ...liveResumeDeps,
+      readPauseState: () => held,
+      readEscalationRecord: () => ({ rulingOrdinal: 0 }) as EscalationRecord,
+      readResolution: () => resolution,
+      resolveEscalation: (_task, escalationId, _pr, decision, by, from) => {
+        onClaim()
+        resolution = {
+          version: 1,
+          kind: 'resolution',
+          task: TASK,
+          escalationId,
+          decision,
+          authenticatedBy: by,
+          authenticatedFrom: from,
+          consumedAt: '2026-01-01T00:00:00.000Z'
+        } as ResolutionRecord
+        return { escalation: {} as EscalationRecord, resolution, epoch: 1 }
+      },
+      fetchPrState: () => 'OPEN',
+      fetchNewestRulingOrdinal: () => 1,
+      fetchNewestRulingAuthor: () => 'principal-1'
+    }
+    return { deps, pollMs: 1, sleep: async () => {}, now: () => 0 }
+  }
+
+  /** A run whose first leg halts, wired to the watch; the paused round is the counter's value until a leg seeds it. */
+  function pausedRun(watch: RulingWatch, actions: Record<string, ProcessAction> = {}) {
+    const control = createRunControl()
+    let round = PAUSED_ROUND
+    let gateRuns = 0
+    const run = stubRun({
+      control,
+      lifecycle: { watch },
+      actions: {
+        'harness.run-gates': () => {
+          gateRuns += 1
+          return gateRuns === 1 ? haltThen(control, 'stop') : { exitCode: 0 }
+        },
+        ...actions
+      }
+    })
+    run.options.taskInput = {
+      branch: 'task/issue-7',
+      reviewRound: () => round,
+      seedRound: (n: number) => {
+        round = n
+      }
+    } as unknown as TaskInput
+    const resumes = () => run.events.filter((event) => event.event === 'resumed')
+    return {
+      run,
+      resumes,
+      setRound: (n: number) => {
+        round = n
+      }
+    }
+  }
+
+  test('a ruling that finds the pull request in conflict starts a fresh run and still ends the pause once', async () => {
+    const { run, resumes, setRound } = pausedRun(watchOf())
+    let reads = 0
+    run.options.heldPullRequestConflicts = async () => {
+      // A fresh run seeds the next round before its leg begins.
+      if (reads++ === 0) setRound(PAUSED_ROUND + 1)
+      return true
+    }
+    const result = await runEngine(run.options)
+    expect(result.exitCode).toBe(0)
+    expect(run.driverLog()).toContain('instead of resuming the checkpoint')
+    expect(resumes()).toHaveLength(1)
+    expect(resumes()[0]).toMatchObject({ by: 'principal', round: PAUSED_ROUND })
+  })
+
+  test('a ruling past an exhausted checkpoint starts a fresh run and still ends the pause once', async () => {
+    let ruled = false
+    const exhausting = {
+      // The first leg spends its budget instead of halting; the ruling lets the fresh run's gates pass.
+      'harness.run-gates': () => ({ exitCode: 0 }),
+      'vinaya.assess-gate': async () => (ruled ? { exitCode: 0 } : { exitCode: 1, stdout: 'checks failed' })
+    }
+    const { run, resumes } = pausedRun(
+      watchOf(undefined, () => {
+        ruled = true
+      }),
+      exhausting
+    )
+    const result = await runEngine(run.options)
+    expect(result.exitCode).toBe(0)
+    expect(run.driverLog()).toContain('the ruling continues past the round cap as a fresh run')
+    expect(resumes()).toHaveLength(1)
+    expect(resumes()[0]).toMatchObject({ by: 'principal', round: PAUSED_ROUND })
+  })
+
+  test('a ruling that resumes the checkpoint writes one resume, not two', async () => {
+    const { run, resumes } = pausedRun(watchOf())
+    run.options.heldPullRequestConflicts = async () => false
+    expect((await runEngine(run.options)).exitCode).toBe(0)
+    expect(run.driverLog()).toContain('resuming the run from its checkpoint')
+    expect(resumes()).toHaveLength(1)
+    expect(resumes()[0]).toMatchObject({ by: 'principal' })
+  })
+
+  test('a usage-limit recovery with no ruling is a resume by the driver', async () => {
+    const { usageLimitPauseDetail } = await import('../loops/dev-review/standalone/dev-review-loop/round-assess')
+    const detail = usageLimitPauseDetail({ agent: 'claude', resetAtMs: 0, message: 'limit' } as never, 0)
+    const { run, resumes } = pausedRun(watchOf(detail))
+    run.options.heldPullRequestConflicts = async () => true
+    expect((await runEngine(run.options)).exitCode).toBe(0)
+    expect(run.driverLog()).toContain('resumes with no ruling')
+    expect(resumes()).toHaveLength(1)
+    expect(resumes()[0]).toMatchObject({ by: 'driver', round: PAUSED_ROUND })
+  })
+
+  test('a Developer turn of the fresh run writes span ids the first run never wrote', async () => {
+    const world = createRunLifecycleWorld()
+    const { run } = pausedRun(watchOf())
+    run.options.turnRecorder = world.process()
+    run.options.heldPullRequestConflicts = async () => true
+    expect((await runEngine(run.options)).exitCode).toBe(0)
+    const developers = world.spans().filter((span: { name: string }) => span.name === 'invoke_agent developer')
+    expect(developers).toHaveLength(2)
+    expect(new Set(developers.map((span: { spanId: string }) => span.spanId)).size).toBe(2)
+  })
+})

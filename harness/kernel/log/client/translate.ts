@@ -52,6 +52,10 @@ export interface FailedNodeContext extends NodeContext {
 export interface LegContext {
   /** True when this leg continues a run that was halted. */
   resumed: boolean
+  /** Who resumed the leg after a pause, when a ruling or a usage-limit reset moved the run to it. */
+  resumedBy?: string
+  /** The round the pause was raised in, when the leg is not a checkpoint resume that restores it. */
+  resumedRound?: number
   steps: RecordedSteps
 }
 
@@ -84,7 +88,7 @@ export interface LogProducers {
 
 export interface LogTranslator {
   /** Begins a leg; call before the leg runs, with `resumed` true for a continuation of a halted run. */
-  beginLeg: (options?: { resumed?: boolean }) => void
+  beginLeg: (options?: { resumed?: boolean; resumedBy?: string; resumedRound?: number }) => void
   /** The Engine's `onEvent` callback. */
   onEvent: (event: NodeLifecycle) => void
   /** Records what a step's action returned; the actions wrapper below calls it. */
@@ -115,7 +119,15 @@ export function createLogTranslator(producers: LogProducers, emit: EmitLogEvent)
 
   return {
     produced,
-    beginLeg: (options) => send(producers.legStarted?.({ resumed: options?.resumed ?? false, steps: { ...steps } })),
+    beginLeg: (options) =>
+      send(
+        producers.legStarted?.({
+          resumed: options?.resumed ?? false,
+          ...(options?.resumedBy === undefined ? {} : { resumedBy: options.resumedBy }),
+          ...(options?.resumedRound === undefined ? {} : { resumedRound: options.resumedRound }),
+          steps: { ...steps }
+        })
+      ),
     onEvent: (event) => {
       if (event.type === 'node:start') starts.set(event.nodeId, (starts.get(event.nodeId) ?? 0) + 1)
       const context = node(event.nodeId, event.runId)
