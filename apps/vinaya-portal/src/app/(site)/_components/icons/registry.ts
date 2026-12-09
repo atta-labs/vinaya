@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react'
 import { AGENT_ICONS, type IconProps } from '@vinaya/ui'
-import { VinayaHarnessIcon, GetStartedIcon, FeaturesIcon, DevProcessIcon, CliIcon } from './harness'
+import { VinayaHarnessIcon, VinayaEngineIcon, GetStartedIcon, FeaturesIcon, DevProcessIcon, CliIcon } from './harness'
 import { LogIcon, NarrationIcon, TelemetryIcon, StudioIcon, SelfImprovementIcon, ConfigurationIcon } from './features'
 import {
   IntegrationIcon,
@@ -41,6 +41,7 @@ import {
   EventsIcon,
   DeliveryIcon,
   ArchitectAndPlannerIcon,
+  PlannerAndReviewerIcon,
   DeveloperAndReviewersIcon,
   ArchivistAndImproverIcon
 } from './topics'
@@ -50,9 +51,11 @@ type Icon = ComponentType<IconProps>
 
 export const ELEMENT_ICONS = {
   'vinaya-harness': VinayaHarnessIcon,
+  'vinaya-engine': VinayaEngineIcon,
   'vinaya-brain': VinayaBrainIcon,
   ...AGENT_ICONS,
   'architect-and-planner': ArchitectAndPlannerIcon,
+  'planner-and-reviewer': PlannerAndReviewerIcon,
   'developer-and-reviewers': DeveloperAndReviewersIcon,
   'archivist-and-improver': ArchivistAndImproverIcon,
   log: LogIcon,

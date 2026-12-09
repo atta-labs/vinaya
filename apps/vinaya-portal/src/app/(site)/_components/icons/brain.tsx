@@ -38,7 +38,7 @@ const WIRES =
   'M8.7 7.4L12.4 5.4M12.4 5.4L15.4 8M8.7 7.4L11.6 9.9M12.4 5.4L11.6 9.9M11.6 9.9L15.4 8M11.6 9.9L14.6 12.2M11.6 9.9L9 12.1M15.4 8L14.6 12.2'
 const CHECK = 'M8.8 9.4L11 11.6L15.4 7'
 
-export function FindingsIcon({ className, size, still = false }: IconProps) {
+export function FindingsIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   const network = (
     <>
@@ -49,7 +49,7 @@ export function FindingsIcon({ className, size, still = false }: IconProps) {
     </>
   )
   return (
-    <Glyph size={size} className={className} viewBox={BULB_BOX}>
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox={BULB_BOX}>
       <path {...LINE} d={BULB} />
       {/* Still (small, or reduced motion), the network sits quiet behind the check it led to. */}
       {paused ? (
@@ -89,10 +89,10 @@ const NUTS: [string, string][] = [
   ['M15.63 46.24 L12.24 49.63 L7.60 48.39 L6.36 43.75 L9.75 40.36 L14.39 41.60Z', 'M12.86 46.86L9.13 43.13'],
   ['M49.63 46.24 L46.24 49.63 L41.60 48.39 L40.36 43.75 L43.75 40.36 L48.39 41.60Z', 'M46.86 43.13L43.13 46.86']
 ]
-export function ProposalsIcon({ className, size, still = false }: IconProps) {
+export function ProposalsIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph size={size} className={className} viewBox='5.559 5.559 44.882 44.882'>
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='5.559 5.559 44.882 44.882'>
       <path {...LINE} d={ARMS} />
       {NUTS.map(([nut, screw], i) => (
         <motion.g

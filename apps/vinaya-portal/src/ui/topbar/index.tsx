@@ -2,8 +2,8 @@
 
 import { ArrowRight, Menu, X } from 'lucide-react'
 import { usePathname } from 'next/navigation'
-import type { ReactElement, ReactNode, RefObject } from 'react'
-import { cloneElement, isValidElement, useEffect, useRef, useState } from 'react'
+import type { ReactNode, RefObject } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Button,
   ChromeFrame,
@@ -23,6 +23,15 @@ import {
   Logo,
   Text
 } from '@vinaya/ui'
+import {
+  MENU_INSET,
+  MENU_LINK,
+  menuIcon,
+  PreviewMenu,
+  PreviewMenuItem,
+  PreviewMenuList,
+  PreviewMenuPanel
+} from './preview-menu'
 
 export interface TopBarLink {
   /**
@@ -46,8 +55,10 @@ export interface TopBarGroupItem extends TopBarLink {
   wide?: boolean
   /** In a `preview` section, what the right-hand panel shows while this item is pointed at or focused. */
   preview?: { title: ReactNode; line?: ReactNode; art?: ReactNode }
-  /** In a `tiles` or `cards` section, a small word above the label (a step's verb, say). */
+  /** In a `tiles`, `cards` or `preview` section, a small word above the label (a step's verb, say). */
   eyebrow?: ReactNode
+  /** In a `preview` section, a tag after the label, such as "New". */
+  badge?: ReactNode
 }
 
 /** A titled block of a sectioned group's panel: its items render as a grid of tiles. */
@@ -283,9 +294,6 @@ function groupTriggerClassName(active: boolean) {
   )
 }
 
-const PANEL_LINK =
-  'outline-none transition-colors hover:bg-accent hover:text-accent-foreground data-[active]:bg-accent data-[active-item]:bg-accent'
-
 function itemLinkProps(groupItem: TopBarGroupItem) {
   return (
     <NextLink
@@ -320,12 +328,14 @@ function SectionHeading({
           if (event.currentTarget.matches(':focus-visible')) onPoint?.()
         }}
         className={cn(
-          'group/overview flex items-center gap-3 rounded-xl border border-border/60 px-4 py-3.5 text-foreground',
-          PANEL_LINK,
+          // the edge is an inset ring, not a border, so it takes no room and the icon lines up with the rows' below
+          'group/overview flex items-center gap-3 rounded-xl py-3.5 text-foreground ring-1 ring-inset ring-border/60',
+          MENU_INSET,
+          MENU_LINK,
           pointed && 'bg-accent'
         )}
       >
-        {overview.icon && <span className='flex shrink-0'>{sizedIcon(overview.icon, 'card')}</span>}
+        {overview.icon && <span className='flex shrink-0'>{menuIcon(overview.icon, 'card')}</span>}
         <span className='flex min-w-0 flex-1 flex-col gap-1'>
           <Text as='span' size='lg' weight='medium' tone='foreground' leading='tight'>
             {section.title}
@@ -389,7 +399,6 @@ function SectionPanel({
 
   if (section.layout === 'preview') {
     const shown = (pointed === -1 ? section.overview : section.items[pointed]) ?? section.items[0]
-    const preview = shown?.preview
     return (
       <div className='flex flex-col gap-2 py-3 first:pt-0 last:pb-0'>
         {!hideHeading && (
@@ -400,80 +409,22 @@ function SectionPanel({
             onPoint={section.overview?.preview ? () => setPointed(-1) : undefined}
           />
         )}
-        <div className='grid h-80 grid-cols-[minmax(0,13rem)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] gap-3'>
-          <ul className='grid auto-rows-fr gap-2'>
-            {section.items.map((groupItem, index) => (
-              <li key={groupItem.href}>
-                <NavigationMenuLink
+        <PreviewMenu
+          list={
+            <PreviewMenuList>
+              {section.items.map((groupItem, index) => (
+                <PreviewMenuItem
+                  key={groupItem.href}
+                  entry={groupItem}
                   active={isActive(groupItem.href, groupItem.exact)}
-                  render={itemLinkProps(groupItem)}
-                  onMouseEnter={() => setPointed(index)}
-                  // Opening focuses the first item; follow focus only when it comes from the keyboard.
-                  onFocus={(event) => {
-                    if (event.currentTarget.matches(':focus-visible')) setPointed(index)
-                  }}
-                  className={cn(
-                    'grid h-full grid-cols-[auto_minmax(0,1fr)] content-center items-center gap-x-3 gap-y-1 rounded-xl p-2.5 text-foreground',
-                    PANEL_LINK,
-                    index === pointed && 'bg-accent'
-                  )}
-                >
-                  {groupItem.icon && (
-                    <span className={cn('size-7 self-start', groupItem.eyebrow && 'row-span-2')}>{groupItem.icon}</span>
-                  )}
-                  {groupItem.eyebrow && (
-                    <Text
-                      tracking='widest'
-                      caps
-                      as='span'
-                      size='xs'
-                      family='mono'
-                      tone='accent'
-                      leading='none'
-                      className='col-start-2'
-                    >
-                      {groupItem.eyebrow}
-                    </Text>
-                  )}
-                  <Text as='span' size='sm' weight='medium' leading='tight' className='col-start-2'>
-                    {groupItem.label}
-                  </Text>
-                  {groupItem.description && (
-                    <Text as='span' size='xs' tone='muted' leading='snug' className='col-span-full'>
-                      {groupItem.description}
-                    </Text>
-                  )}
-                </NavigationMenuLink>
-              </li>
-            ))}
-          </ul>
-          {shown && (
-            <NextLink
-              key={shown.href}
-              variant='unstyled'
-              href={shown.href}
-              tabIndex={-1}
-              aria-hidden='true'
-              onClick={() => closeNavigationMenus()}
-              className='flex h-full min-h-0 animate-in flex-col justify-between gap-2 overflow-hidden rounded-xl border border-border bg-card p-2.5 text-foreground transition-colors duration-150 fade-in hover:border-foreground/15 motion-reduce:animate-none'
-            >
-              <span className='flex flex-col gap-1.5'>
-                <Text tracking='widest' caps as='span' size='xs' family='mono' tone='accent'>
-                  {shown.label}
-                </Text>
-                <Text tracking='tight' as='span' size='xl' leading='tight'>
-                  {preview?.title ?? shown.label}
-                </Text>
-                {(preview?.line ?? shown.description) && (
-                  <Text as='span' size='sm' tone='muted' leading='normal'>
-                    {preview?.line ?? shown.description}
-                  </Text>
-                )}
-              </span>
-              {preview?.art}
-            </NextLink>
-          )}
-        </div>
+                  pointed={index === pointed}
+                  onPoint={() => setPointed(index)}
+                />
+              ))}
+            </PreviewMenuList>
+          }
+          panel={shown && <PreviewMenuPanel key={shown.href} entry={shown} />}
+        />
       </div>
     )
   }
@@ -502,7 +453,7 @@ function SectionPanel({
                 className={cn(
                   'flex h-full gap-3 rounded-lg text-foreground',
                   dense ? 'items-center px-2.5 py-2' : 'items-start p-2.5',
-                  PANEL_LINK
+                  MENU_LINK
                 )}
               >
                 {/* A box of the row size (a drawn icon brings its own); it overhangs the title's 24px line equally, so they share a centre line. */}
@@ -544,7 +495,7 @@ function SectionPanel({
               render={itemLinkProps(groupItem)}
               className={cn(
                 'flex h-full rounded-md border border-border text-foreground hover:border-foreground/15 data-[active]:border-foreground/15 data-[active-item]:border-foreground/15',
-                PANEL_LINK,
+                MENU_LINK,
                 cards
                   ? 'min-h-16 items-center gap-2.5 rounded-xl p-2.5'
                   : 'grid grid-cols-[auto_minmax(0,1fr)] content-start items-center gap-x-3 gap-y-1 p-3'
@@ -866,14 +817,9 @@ function SheetNavGroup({
   )
 }
 
-/** A menu icon drawn at a given size of its family, whatever size the menu's rows or cards draw it at. */
-function sizedIcon(icon: ReactNode, size: 'row' | 'card'): ReactNode {
-  return isValidElement(icon) ? cloneElement(icon as ReactElement<{ size?: string }>, { size }) : icon
-}
-
 /** A menu icon drawn at the row size, the size of the phone sheet's icon slot, whatever size the menu's cards draw it at. */
 function rowIcon(icon: ReactNode): ReactNode {
-  return sizedIcon(icon, 'row')
+  return menuIcon(icon, 'row')
 }
 
 // ─── Without Clerk auth ────────────────────────────────────────────────────────

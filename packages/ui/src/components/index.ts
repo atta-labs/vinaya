@@ -27,7 +27,22 @@ export {
   SecurityReviewerIcon,
   TrancheArchivistIcon
 } from './agent-icons'
-export { DOT, Glyph, GlyphStrokes, ICON_SIZE, type IconSize, LINE, MARK } from './glyph'
+export {
+  DOT,
+  FINE,
+  type GlyphAlign,
+  GLYPH_DETAIL,
+  Glyph,
+  GLYPH_WEIGHT,
+  type GlyphDetail,
+  GlyphStrokes,
+  type GlyphWeight,
+  HAIR,
+  ICON_SIZE,
+  type IconSize,
+  LINE,
+  MARK
+} from './glyph'
 export { iconMotion, type IconProps, SIGNATURE, swapMotion, useIconStill } from './icon-motion'
 export { BrainMark, CENTRED, hexPath, VinayaBrainIcon } from './vinaya-brain-icon'
 export { Badge, type BadgeProps, type BadgeSize, type BadgeTone, type BadgeVariant } from './badge'

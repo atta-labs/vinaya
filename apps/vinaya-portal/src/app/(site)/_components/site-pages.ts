@@ -490,6 +490,11 @@ export const brainPartHref = (part: Pick<BrainPart, 'id'>) => `${BRAIN_HREF}/${p
 export const PLAN_REVIEW_LOOP_HREF = '/harness/plan-review-loop'
 export const DEV_REVIEW_LOOP_HREF = '/harness/dev-review-loop'
 
+/** Vinaya Engine's own page: the runner the harness's loops run on. */
+export const ENGINE_HREF = '/harness/engine'
+/** The Vinaya harness's overview page, which leads to its loops and its Engine. */
+export const HARNESS_HREF = '/harness'
+
 /** What each item says, by its key, for the hand-built pages that show it. */
 export const SITE_ITEMS: Readonly<Record<ItemKey, SiteItem>> = ITEMS
 

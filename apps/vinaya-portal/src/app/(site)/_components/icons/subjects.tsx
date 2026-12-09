@@ -5,10 +5,10 @@ import { useId } from 'react'
 import { BULB, BULB_BOX } from './brain'
 import { DOT, Glyph, iconMotion, type IconProps, LINE, MARK, useIconStill } from '@vinaya/ui'
 
-export function IntegrationIcon({ className, size, still = false }: IconProps) {
+export function IntegrationIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph size={size} className={className} viewBox='4.972 2.064 14.057 19.965'>
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='4.972 2.064 14.057 19.965'>
       <motion.g key={paused ? 'still-1' : 'moving-1'} {...iconMotion('mv-plug', paused)}>
         <path {...LINE} d='M18.60 12.60 L15.30 18.31 L8.70 18.31 L5.40 12.60 L8.70 6.88 L15.30 6.88Z' />
         <path {...MARK} d='M9.5 2.6V6.9M14.5 2.6V6.9' />
@@ -24,10 +24,10 @@ export function IntegrationIcon({ className, size, still = false }: IconProps) {
   )
 }
 
-export function ThinkingIcon({ className, size, still = false }: IconProps) {
+export function ThinkingIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph size={size} className={className} viewBox={BULB_BOX}>
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox={BULB_BOX}>
       {/* The pointed bulb Findings uses, with a thought inside: one orange hexagon glowing. */}
       <path {...LINE} d={BULB} />
       <motion.g
@@ -41,10 +41,10 @@ export function ThinkingIcon({ className, size, still = false }: IconProps) {
   )
 }
 
-export function ExecutingIcon({ className, size, still = false }: IconProps) {
+export function ExecutingIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph size={size} className={className} viewBox='1.917 1.917 20.166 20.166'>
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='1.917 1.917 20.166 20.166'>
       {/* A gear whose six teeth are hexagons set into its rim, turning slowly round its hub, the orange hexagon set in it like a nut on an axle: work running. */}
       <motion.g
         key={paused ? 'still-4' : 'moving-4'}
@@ -68,7 +68,7 @@ const EYE = 'M2 12L8 7H16L22 12L16 17H8Z'
 const IRIS = 'M12 9.1L14.51 10.55V13.45L12 14.9L9.49 13.45V10.55Z'
 const PUPIL = 'M12 10.75L13.08 11.38V12.62L12 13.25L10.92 12.62V11.38Z'
 
-export function RetrospectingIcon({ className, size, still = false }: IconProps) {
+export function RetrospectingIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   const clip = `eye-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
   const iris = (
@@ -78,7 +78,7 @@ export function RetrospectingIcon({ className, size, still = false }: IconProps)
     </>
   )
   return (
-    <Glyph size={size} className={className} viewBox='1.533 6.533 20.935 10.935'>
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='1.533 6.533 20.935 10.935'>
       {paused ? (
         <g transform='translate(-2.6 0)'>{iris}</g>
       ) : (
@@ -105,10 +105,10 @@ export function RetrospectingIcon({ className, size, still = false }: IconProps)
   )
 }
 
-export function GatesIcon({ className, size, still = false }: IconProps) {
+export function GatesIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph size={size} className={className} viewBox='2.571 3.571 18.857 17.964'>
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='2.571 3.571 18.857 17.964'>
       <path {...LINE} d='M3 21V6H6V4H10V6H14V4H18V6H21V21' />
       <path {...LINE} d='M8 21V13.5L12 9.5L16 13.5V21' />
       <motion.g key={paused ? 'still-6' : 'moving-6'} {...iconMotion('mv-drop', paused)}>
@@ -118,10 +118,10 @@ export function GatesIcon({ className, size, still = false }: IconProps) {
   )
 }
 
-export function UsingItIcon({ className, size, still = false }: IconProps) {
+export function UsingItIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph size={size} className={className} viewBox='4.572 2.371 14.856 19.058'>
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='4.572 2.371 14.856 19.058'>
       <motion.g
         key={paused ? 'still-7' : 'moving-7'}
         className='origin-[12px_2.8px]! [transform-box:view-box]!'
@@ -135,10 +135,10 @@ export function UsingItIcon({ className, size, still = false }: IconProps) {
   )
 }
 
-export function GuidesIcon({ className, size, still = false }: IconProps) {
+export function GuidesIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph size={size} className={className} viewBox='2.071 4.072 19.857 17.356'>
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='2.071 4.072 19.857 17.356'>
       <path
         {...LINE}
         d='M2.5 5C5.8 4 9 4.5 12 6.5C15 4.5 18.2 4 21.5 5V19.5C18.2 18.5 15 19 12 21C9 19 5.8 18.5 2.5 19.5ZM12 6.5V21'
@@ -151,10 +151,10 @@ export function GuidesIcon({ className, size, still = false }: IconProps) {
   )
 }
 
-export function ReferenceIcon({ className, size, still = false }: IconProps) {
+export function ReferenceIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph size={size} className={className} viewBox='4.072 2.571 15.856 18.857'>
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='4.072 2.571 15.856 18.857'>
       <path {...LINE} d='M4.5 3H19.5V21H4.5Z' />
       <motion.g key={paused ? 'still-9' : 'moving-9'} {...iconMotion('mv-step', paused)}>
         <path {...DOT} d='M8.20 6.70 L9.32 7.35 L9.32 8.65 L8.20 9.30 L7.07 8.65 L7.07 7.35Z' />
@@ -166,10 +166,10 @@ export function ReferenceIcon({ className, size, still = false }: IconProps) {
   )
 }
 
-export function PartsIcon({ className, size, still = false }: IconProps) {
+export function PartsIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph size={size} className={className} viewBox='1.393 1.393 27.195 22.214'>
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='1.393 1.393 27.195 22.214'>
       {/* Four parts: two sit on a diagonal, the third locks into one corner, the fourth, in the accent, into the
           opposite corner. Still, all four in place. */}
       <path {...LINE} d='M12.39 2.00 L17.59 5.00 L17.59 11.00 L12.39 14.00 L7.20 11.00 L7.20 5.00Z' />
@@ -184,10 +184,10 @@ export function PartsIcon({ className, size, still = false }: IconProps) {
   )
 }
 
-export function LifeCycleIcon({ className, size, still = false }: IconProps) {
+export function LifeCycleIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph size={size} className={className} viewBox='2.4 1.1 19.2 20.7'>
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='2.4 1.1 19.2 20.7'>
       {/* The three stages on one ring, each arrow leading to the next and the last back to the first; the work, in
           the accent, runs round them. Still, it rests on the first stage. */}
       <path {...LINE} d='M12.00 1.60 L14.08 2.80 L14.08 5.20 L12.00 6.40 L9.92 5.20 L9.92 2.80Z' />

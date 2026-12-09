@@ -1,19 +1,19 @@
 'use client'
 
 import { motion } from 'motion/react'
-import { DOT, Glyph, iconMotion, type IconProps, LINE, MARK, useIconStill } from '@vinaya/ui'
+import { DOT, FINE, Glyph, iconMotion, type IconProps, LINE, MARK, useIconStill } from '@vinaya/ui'
 
 /* The Log: a terminal window with LOGS in its top bar and the lines of the log; the newest line writes itself in. */
 const LOGS_WORD =
   'M7.6 4V6H9.2M10.8 3.92L11.74 4.46V5.54L10.8 6.08L9.86 5.54V4.46ZM14 4H12.4V6H14V5H13.2M16.4 4H14.8V5H16.4V6H14.8'
 
-export function LogIcon({ className, size, still = false }: IconProps) {
+export function LogIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph size={size} className={className} viewBox='2.056 2.056 19.888 19.888'>
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='2.056 2.056 19.888 19.888'>
       <path {...LINE} d='M2.5 2.5H21.5V21.5H2.5ZM2.5 7.5H21.5M5.5 11.5H17.5M5.5 14.75H14.5' />
       {/* the word, a little lighter than the outline so its letters stay open */}
-      <path {...LINE} strokeWidth={0.57} d={LOGS_WORD} />
+      <path {...FINE} d={LOGS_WORD} />
       <g>
         <motion.path
           key={paused ? 'still-1' : 'moving-1'}
@@ -32,10 +32,10 @@ export function LogIcon({ className, size, still = false }: IconProps) {
  * Narration: the Log read as plain sentences. A pointed speech bubble holding two written lines; the newest line writes
  * itself in the accent, as the Log icon's does.
  */
-export function NarrationIcon({ className, size, still = false }: IconProps) {
+export function NarrationIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph size={size} className={className} viewBox='2.5 3 19 18'>
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='2.5 3 19 18'>
       <path {...LINE} d='M3 3.5H21V16.5H10L6 20.5V16.5H3ZM6 7.5H18M6 10.5H15' />
       <g>
         <motion.path
@@ -51,10 +51,10 @@ export function NarrationIcon({ className, size, still = false }: IconProps) {
   )
 }
 
-export function TelemetryIcon({ className, size, still = false }: IconProps) {
+export function TelemetryIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph size={size} className={className} viewBox='2.571 3.8 18.857 17.735'>
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='2.571 3.8 18.857 17.735'>
       <path {...LINE} d='M3 21H21M6 21V15M10.5 21V11M15 21V13' />
       <motion.g
         key={paused ? 'still-2' : 'moving-2'}
@@ -70,10 +70,10 @@ export function TelemetryIcon({ className, size, still = false }: IconProps) {
   )
 }
 
-export function StudioIcon({ className, size, still = false }: IconProps) {
+export function StudioIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph size={size} className={className} viewBox='2.071 3.071 19.857 18.357'>
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='2.071 3.071 19.857 18.357'>
       <path {...LINE} d='M2.5 3.5H21.5V17H2.5ZM9 21H15M12 17V21' />
       <path {...LINE} d='M5 7.8H19M5 12.8H19' />
       <motion.g key={paused ? 'still-4' : 'moving-4'} {...iconMotion('mv-seq', paused, 0)}>
@@ -122,10 +122,10 @@ export function StudioIcon({ className, size, still = false }: IconProps) {
   )
 }
 
-export function SelfImprovementIcon({ className, size, still = false }: IconProps) {
+export function SelfImprovementIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph size={size} className={className} viewBox='1.052 7.152 21.896 9.697'>
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='1.052 7.152 21.896 9.697'>
       <path {...LINE} d='M12 12L15.05 8.95A4.31 4.31 0 1 1 15.05 15.05L8.95 8.95A4.31 4.31 0 1 0 8.95 15.05L12 12' />
       <motion.path
         key={paused ? 'still-10' : 'moving-10'}
@@ -147,10 +147,10 @@ export function SelfImprovementIcon({ className, size, still = false }: IconProp
   )
 }
 
-export function ConfigurationIcon({ className, size, still = false }: IconProps) {
+export function ConfigurationIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph size={size} className={className} viewBox='2.571 3.972 18.857 15.280'>
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='2.571 3.972 18.857 15.280'>
       <path {...LINE} d='M3 7H21M3 17H21' />
       <path
         {...LINE}
