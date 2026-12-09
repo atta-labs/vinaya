@@ -3,9 +3,9 @@
 import { ArrowRight, Check, Pause, RotateCcw, X } from 'lucide-react'
 import { CodeBlock, ShowcasePiece, cn } from '@vinaya/ui'
 import type { ReactNode } from 'react'
-import { StatisticsBoardPieces } from '../../../brain/statistics/_components/StatisticsShowcase'
-import { WIN } from '../../../brain/mission-control/_components/shots'
-import { ProductPanel, VinayaPanel } from '../../../vinaya-process/_components/ProcessLanding'
+import { StatisticsBoardPieces } from '@/app/(site)/brain/statistics/_components/StatisticsShowcase'
+import { WIN } from '@/app/(site)/brain/mission-control/_components/shots'
+import { ProductPanel, VinayaPanel } from '@/app/(site)/vinaya-process/_components/ProcessLanding'
 
 /* The pictures of the four parts after the harness, each a piece behind and a piece in front on the tab's panel:
    the Engine's flow and a run of it, the Log's events as they are written and one of them opened, the Log SDK's calls

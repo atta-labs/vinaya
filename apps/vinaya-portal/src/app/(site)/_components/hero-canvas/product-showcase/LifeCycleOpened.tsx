@@ -1,6 +1,6 @@
 'use client'
 
-import { TwoWorlds } from '../../../vinaya-process/_components/ProcessLanding'
+import { TwoWorlds } from '@/app/(site)/vinaya-process/_components/ProcessLanding'
 import { SHIPPING_FRAMES, ShippingDetail } from './ShippingDetail'
 
 /** The harness, as the harness page's Life cycle, full screen and scrolled as it is there, under short words of its own, with Shipping opened in the middle: the
