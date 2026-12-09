@@ -2,7 +2,7 @@ import type { StatisticsFilters, StatisticsProcessRuns } from './filters'
 
 /**
  * The statistics picture every Statistics screen draws: each answer ready to show, the coverage of what was read, and
- * the runs behind a figure. A server builds it from the Log; a mock builds it by hand. Every value is already words or
+ * the runs behind a figure. A server builds it from the Log, a demo's made-up Log included. Every value is already words or
  * a share: a screen never counts, rounds or decides what is unknown.
  */
 
