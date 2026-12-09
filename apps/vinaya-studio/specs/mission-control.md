@@ -1,6 +1,6 @@
 # Mission Control
 
-Mission Control is Studio's landing screen. It is a live board with one row per task, and it answers one question first: does anything need you?
+Mission Control is the screen Studio opens on, at `/mission-control`. It is a live board with one row per task, and it answers one question first: does anything need you?
 
 ## What it never shows
 
@@ -72,7 +72,7 @@ From left to right:
 - **Now-line.** Where the task stands now, in a narrow measure: a long line wraps to two rows, and the room left over falls after it.
 - **Last sign.** Says what it counts, by the task's state. A running task shows the time since it last said anything. A task waiting on a person reads "waiting" and the time since the wait began. A presumed-dead task reads "silent" and the time since it last said anything. A task ready to merge reads "ready" and the time since it ended ready. A merged or closed task reads "merged" or "closed" and the time since that record. A time that is not known reads "unknown", never zero. Amber when the server flags the task amber, red when its state is presumed dead; the page never counts the silence itself.
 
-The board follows the header's repository filter: with one repository chosen, the counts bar, the rows and the feed show only that repository's tasks, and with all repositories they show every task.
+The board follows the header's scope menu: the counts bar, the rows and the feed show only the chosen repository's tasks. Repositories are never mixed on the board. The board reads tasks the way Vinaya strict runs them, so with another workflow chosen it shows no board and says that Mission Control does not show that workflow's tasks yet.
 
 A task's link, group, milestone and sources are shown as the run recorded them at its start, never as the task's current state.
 
@@ -125,7 +125,7 @@ Choosing a row's title opens a drawer beside the live board. The board and drawe
 
 ## The task page
 
-Each task has its own page under the shared Studio header. The breadcrumb reads **Mission Control / owner/repo / task number** and links back to the board with the header's repository selection. The title and state sit above a line with the repository, task number, pull request, model, machine, start time, running time and current round out of the limit. The task and pull request link to recorded addresses. A recorded pull request number with no address appears as a plain number.
+Each task has its own page under the shared Studio header, at `/mission-control/task/<owner>/<repo>/<number>`. The breadcrumb reads **Mission Control / owner/repo / task number** and links back to the board with the header's repository selection. The title and state sit above a line with the repository, task number, pull request, model, machine, start time, running time and current round out of the limit. The task and pull request link to recorded addresses. A recorded pull request number with no address appears as a plain number.
 
 When a task needs a person, **WAITING ON YOU** shows how long it has waited, when the wait began, the reason and the recorded command. The note reads “Vinaya Brain only reads. Run it from a checkout of <owner/repo>; this page moves on when the loop picks it up.”
 
@@ -170,7 +170,7 @@ One server-owned service holds one shared picture per selected repository. It ow
 
 ## The live list
 
-The landing screen is a minimal live list: one row per task, built from the picture the live WebSocket carries. A row shows, left to right, the state icon, the recorded title with the task's label underneath (the repository's name and the task number, so the same task number in two repositories stays two rows) and its model, the round glyphs, the pull request icon, the one line saying what is happening, and how long ago the task last said anything. A run with no recorded title reads "Task". A value the Log does not carry reads "unknown", never zero or blank.
+The board is a minimal live list: one row per task, built from the picture the live WebSocket carries. A row shows, left to right, the state icon, the recorded title with the task's label underneath (the repository's name and the task number, so the same task number in two repositories stays two rows) and its model, the round glyphs, the pull request icon, the one line saying what is happening, and how long ago the task last said anything. A run with no recorded title reads "Task". A value the Log does not carry reads "unknown", never zero or blank.
 
 Rows follow the board's state order, then the repository's launch order, then the task number. The page never works a state out from events: the state, the quiet flag and the now-line come from the server, which moves silence on its own clock. Ages are the one thing the page advances itself, once a second, from its own clock.
 
@@ -194,7 +194,7 @@ The board, the drawer, the terminal and the task page live in the shared UI libr
 
 Mission Control's data with no React in it — the wire format, the picture, the seats' titles and the mock engine — is its own package, `@vinaya/mission-control`, so the server, the page and the components read the same types, and no server imports a UI library.
 
-The **mock engine** plays a made-up picture for a demo or a landing page: one repository, five tasks, each replaying its own script on its own loop of a few minutes — a task merging, one waiting for a ruling, one whose reviewers ask for changes before approving, one ready to merge, and one that stops itself at its round limit. It is a pure function of the clock, so every page asking at the same moment draws the same board, and the first render draws the picture at one fixed moment on the server and in the browser alike. Its tasks carry what a real run records: sources, a decision for the one waiting, reviewer findings by severity, stated confidence and usage, and terminal lines with the tool steps between beats. Its terminal reader returns the lines the script has written. Studio shows it at `/demo`, with each task's page at `/demo/task/<number>`. `useMockMissionControl()` gives `LiveList` everything it needs. Nothing in the mock reads a Log, and a page shows it only where it says it is a demo.
+The **mock engine** plays a made-up picture for a demo or a landing page: one repository, five tasks, each replaying its own script on its own loop of a few minutes — a task merging, one waiting for a ruling, one whose reviewers ask for changes before approving, one ready to merge, and one that stops itself at its round limit. It is a pure function of the clock, so every page asking at the same moment draws the same board, and the first render draws the picture at one fixed moment on the server and in the browser alike. Its tasks carry what a real run records: sources, a decision for the one waiting, reviewer findings by severity, stated confidence and usage, and terminal lines with the tool steps between beats. Its terminal reader returns the lines the script has written. The public site's Mission Control page shows it. `useMockMissionControl()` gives `LiveList` everything it needs. Nothing in the mock reads a Log, and a page shows it only where it says it is a demo. Studio's own demo at `/demo/mission-control` does not use it: it reads the demo Log through the live socket (see [`studio.md`](studio.md)).
 
 ## The live endpoints
 

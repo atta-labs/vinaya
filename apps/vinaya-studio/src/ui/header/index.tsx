@@ -1,13 +1,21 @@
 'use client'
 
+import {
+  STATISTICS_PROCESS_LABELS,
+  STATISTICS_PROCESS_PARAM,
+  STATISTICS_PROCESSES,
+  type StatisticsProcess
+} from '@vinaya/statistics'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import {
   Button,
   ColorSchemeToggle,
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
   cn,
   NextLink,
@@ -20,50 +28,83 @@ import {
   VinayaBrainIcon
 } from '@vinaya/ui'
 import { ChevronDown, Menu } from 'lucide-react'
-import type { MissionControlState } from '@/lib/mission-control-connection'
+import type { MissionControlState } from '@/lib/mission-control/connection'
 import { useSharedMissionControl } from '@/ui/mission-control/connection-provider'
 import { useMotion } from '@/ui/mission-control/motion'
 import { boardStatus, DOT_CLASSES, pulseOf, repositoryName } from '@/ui/mission-control/live-list'
-import { hrefWithRepository, isOnScreen, REPOSITORY_PARAM, STUDIO_SCREENS } from './screens'
+import { compareRepositories } from '@/lib/scope'
+import { useChosenRepository, useChosenWorkflow } from './chosen-repository'
+import { hrefWithRepository, isOnScreen, REPOSITORY_PARAM, STUDIO_SCREENS, screenHref } from './screens'
 
-export const ALL_REPOSITORIES = 'All repositories'
-/** The radio value of the "All repositories" item; a repository's own value is its `owner/repo`, which never holds `*`. */
-const ALL_VALUE = '*'
+/** What the closed filter reads before Studio has named any repository. */
+export const NO_REPOSITORY_YET = 'No repository yet'
 
 export type StudioHeaderViewProps = {
   state: MissionControlState
   pathname: string | null
-  /** The chosen repository's `owner/repo`, `null` for all of them. */
+  /** The repository every screen shows, `owner/repo`; `null` only while no repository is known yet. */
   chosen: string | null
-  onChoose: (repository: string | null) => void
+  onChoose: (repository: string) => void
+  /** The workflow every screen shows. */
+  workflow: StatisticsProcess
+  onChooseWorkflow: (workflow: StatisticsProcess) => void
   /** Whether the board's motion is paused; absent, the header shows no pause switch. */
   paused?: boolean
   onPause?: (paused: boolean) => void
 }
 
-/** The header's markup: its mark, the repository filter, its four screens, the live dot and the colour-scheme switch. */
-export function StudioHeaderView({ state, pathname, chosen, onChoose, paused, onPause }: StudioHeaderViewProps) {
-  const repositories = Object.values(state.repositories)
+/**
+ * The header's markup: its mark, the scope menu, its four screens, the live dot and the colour-scheme switch. The scope
+ * menu picks one repository and one workflow; there is no "all" choice, because Studio never mixes either.
+ */
+export function StudioHeaderView({
+  state,
+  pathname,
+  chosen,
+  onChoose,
+  workflow,
+  onChooseWorkflow,
+  paused,
+  onPause
+}: StudioHeaderViewProps) {
+  const repositories = Object.values(state.repositories).sort((a, b) =>
+    compareRepositories(repositoryName(a), repositoryName(b))
+  )
   const pulse = pulseOf(state, boardStatus(state))
   const repositoryFilter = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant='subtle' className='min-w-0' data-header-control='repository-filter'>
-          <span className='truncate' data-header-field='repository-filter'>
-            {chosen ?? ALL_REPOSITORIES}
+        <Button variant='subtle' className='min-w-0 max-w-full shrink' data-header-control='repository-filter'>
+          <span className='min-w-0 truncate' data-header-field='repository-filter'>
+            {chosen ?? NO_REPOSITORY_YET}
+          </span>
+          <span aria-hidden className='text-muted-foreground'>
+            ·
+          </span>
+          <span className='min-w-0 truncate' data-header-field='workflow-filter'>
+            {STATISTICS_PROCESS_LABELS[workflow]}
           </span>
           <ChevronDown aria-hidden />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent aria-label='Repository'>
-        <DropdownMenuRadioGroup
-          value={chosen ?? ALL_VALUE}
-          onValueChange={(value) => onChoose(value === ALL_VALUE ? null : value)}
-        >
-          <DropdownMenuRadioItem value={ALL_VALUE}>{ALL_REPOSITORIES}</DropdownMenuRadioItem>
+      <DropdownMenuContent aria-label='Repository and workflow' className='min-w-80 p-2'>
+        <DropdownMenuRadioGroup value={chosen ?? ''} onValueChange={onChoose}>
+          <DropdownMenuLabel>Repository</DropdownMenuLabel>
           {repositories.map((repo) => (
             <DropdownMenuRadioItem key={repo.id} value={repositoryName(repo)}>
               {repositoryName(repo)} ({Object.keys(repo.tasks).length})
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuRadioGroup
+          value={workflow}
+          onValueChange={(value) => onChooseWorkflow(value as StatisticsProcess)}
+        >
+          <DropdownMenuLabel>Workflow</DropdownMenuLabel>
+          {STATISTICS_PROCESSES.map((process) => (
+            <DropdownMenuRadioItem key={process} value={process}>
+              {STATISTICS_PROCESS_LABELS[process]}
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
@@ -80,7 +121,7 @@ export function StudioHeaderView({ state, pathname, chosen, onChoose, paused, on
         return (
           <NextLink
             key={screen.href}
-            href={hrefWithRepository(screen.href, chosen)}
+            href={hrefWithRepository(screenHref(pathname, screen.href), chosen, workflow)}
             variant='tab'
             active={active}
             aria-current={active ? 'page' : undefined}
@@ -101,7 +142,7 @@ export function StudioHeaderView({ state, pathname, chosen, onChoose, paused, on
     <header className='flex items-center gap-x-4 border-b border-border [background:var(--header-background)] px-4 py-3 font-mono sm:gap-x-6 sm:px-6 sm:py-3.5'>
       {/* Vinaya Brain's own mark, no words: it leads home, and its name is read out to assistive technology. */}
       <NextLink
-        href={hrefWithRepository('/', chosen)}
+        href={hrefWithRepository('/', chosen, workflow)}
         variant='unstyled'
         aria-label='Vinaya Brain'
         title='Vinaya Brain'
@@ -111,8 +152,9 @@ export function StudioHeaderView({ state, pathname, chosen, onChoose, paused, on
         <VinayaBrainIcon size='heading' still={paused} />
       </NextLink>
       {/* One row at every width: the repository filter, the screens (in the menu when narrow), the pause switch, the
-          live dot and the colour-scheme switch. */}
-      <div className='flex min-w-0 items-center'>{repositoryFilter}</div>
+          live dot and the colour-scheme switch. The filter is the one part that gives way: on a narrow screen its words
+          are cut short, so it never runs under the dot or the switch. */}
+      <div className='flex min-w-0 shrink items-center'>{repositoryFilter}</div>
       <div className='hidden lg:flex'>{screens('row')}</div>
       <div className='flex-1' />
       <div className='hidden lg:flex'>{pauseSwitch}</div>
@@ -159,12 +201,12 @@ export function StudioHeader() {
   const searchParams = useSearchParams()
   const { state } = useSharedMissionControl()
   const motion = useMotion()
-  const chosen = searchParams?.get(REPOSITORY_PARAM) || null
+  const chosen = useChosenRepository()
+  const workflow = useChosenWorkflow()
 
-  const onChoose = (repository: string | null) => {
+  const choose = (param: string, value: string) => {
     const next = new URLSearchParams(searchParams?.toString() ?? '')
-    if (repository === null) next.delete(REPOSITORY_PARAM)
-    else next.set(REPOSITORY_PARAM, repository)
+    next.set(param, value)
     const query = next.toString()
     router.replace(`${pathname ?? '/'}${query ? `?${query}` : ''}`)
   }
@@ -174,7 +216,9 @@ export function StudioHeader() {
       state={state}
       pathname={pathname}
       chosen={chosen}
-      onChoose={onChoose}
+      onChoose={(repository) => choose(REPOSITORY_PARAM, repository)}
+      workflow={workflow}
+      onChooseWorkflow={(value) => choose(STATISTICS_PROCESS_PARAM, value)}
       paused={motion.paused}
       onPause={motion.setPaused}
     />

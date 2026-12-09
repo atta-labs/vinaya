@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, join, relative, sep } from 'node:path'
 import { connect } from '@attalabs/vinaya-log-sdk'
 // The route and frame come from the host itself, so the proof cannot drift from what Studio serves.
-import { LIVE_ROUTE } from '../../vinaya-studio/src/server/live-protocol'
+import { LIVE_ROUTE } from '../../vinaya-studio/src/server/mission-control/live-protocol'
 import { BOOTSTRAP_ROUTE } from '../src/commands/studio'
 
 // The task list route the host registers (`TASK_LIST_ROUTE` in the host, which this script does not import: it pulls in `ws`).

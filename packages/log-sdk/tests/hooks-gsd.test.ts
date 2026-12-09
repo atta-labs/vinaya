@@ -142,8 +142,13 @@ for (const host of ['claude-code', 'codex'] as const) {
       const result = await log.readRun(`${log.runId}-phase-1`)
       expect(result.gaps).toEqual([])
       const spans = result.records.filter((r) => r.kind === 'span')
-      const root = spans.find((r) => r.name === `invoke_workflow ${host}`)
-      expect(root?.attributes).toMatchObject({ [A.workRef]: 'Phase 1', [A.runOutcome]: 'ready', [A.runRounds]: 2 })
+      const root = spans.find((r) => r.name === 'invoke_workflow gsd')
+      expect(root?.attributes).toMatchObject({
+        [A.processName]: 'gsd',
+        [A.workRef]: 'Phase 1',
+        [A.runOutcome]: 'ready',
+        [A.runRounds]: 2
+      })
       expect(typeof root?.attributes[A.runTimeToGreenMs]).toBe('number')
       const started = result.records.find((r) => r.name === E.runStarted)
       expect(started?.attributes[A.processVersion]).toBe('1.42.3')
@@ -191,7 +196,7 @@ test('what a phase verification said before the run is not the run’s verdict; 
     await log.send('SessionEnd')
     result = await log.readRun(`${log.runId}-phase-1`)
     expect(result.records.find((r) => r.name === E.stopRuleMet)?.attributes[A.rule]).toBe('escalated')
-    const root = result.records.find((r) => r.kind === 'span' && r.name === 'invoke_workflow claude-code')
+    const root = result.records.find((r) => r.kind === 'span' && r.name === 'invoke_workflow gsd')
     expect(root?.attributes[A.runOutcome]).toBe('escalated')
   } finally {
     log.clean()
@@ -213,7 +218,7 @@ test('a decimal phase is its own run: phase 2.1 never falls into phase 2', async
 
     const decimal = await log.readRun(`${log.runId}-phase-2.1`)
     expect(decimal.gaps).toEqual([])
-    const root = decimal.records.find((r) => r.kind === 'span' && r.name === 'invoke_workflow claude-code')
+    const root = decimal.records.find((r) => r.kind === 'span' && r.name === 'invoke_workflow gsd')
     expect(root?.attributes).toMatchObject({ [A.workRef]: 'Phase 2.1', [A.runOutcome]: 'ready' })
     expect(decimal.records.find((r) => r.name === E.runStarted)?.attributes[A.workTitle]).toBe('hotfix')
     expect(decimal.records.some((r) => r.kind === 'span' && r.name === 'invoke_agent gsd-verifier')).toBe(true)

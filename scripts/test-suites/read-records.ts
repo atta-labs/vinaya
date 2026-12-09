@@ -198,20 +198,26 @@ export const RECORD_ANCESTOR_LIMIT = 10
  * base and leaves every test whose recorded paths changed in between to the static selection. A new default-branch
  * commit has no record until its recording run finishes, so the exact commit alone is rarely reachable. The first
  * download that runs out of time ends the search with its reason: every further commit could wait as long, so walking
- * on could cost more than running every test.
+ * on could cost more than running every test. A branch's own commits never have a record (only default-branch pushes
+ * record), so when none of the walked commits has one, the commit the branch left the default branch at is tried last:
+ * a branch longer than the walk still reaches the record its changes are measured from.
  */
 export function nearestReachableRecord(
   repoRoot: string,
   commit: string,
   fetch: RecordFetch = ghRecordFetch(repoRoot),
   limit: number = RECORD_ANCESTOR_LIMIT,
-  ancestors: (commit: string, limit: number) => string[] = (c, n) => firstParentLine(repoRoot, c, n)
+  ancestors: (commit: string, limit: number) => string[] = (c, n) => firstParentLine(repoRoot, c, n),
+  forkPoint: (commit: string) => string | null = (c) => defaultBranchForkPoint(repoRoot, c)
 ): ReachedRecord {
   if (process.env.VINAYA_READ_RECORD === 'off')
     return { record: null, reason: 'record use is switched off (VINAYA_READ_RECORD=off)' }
-  const line = ancestors(commit, limit)
+  const walked = ancestors(commit, limit)
+  const line = walked.length > 0 ? walked : [commit]
+  const fork = forkPoint(commit)
+  if (fork !== null && !line.includes(fork)) line.push(fork)
   const reasons: string[] = []
-  for (const candidate of line.length > 0 ? line : [commit]) {
+  for (const candidate of line) {
     const reached = reachableRecord(repoRoot, candidate, fetch)
     if (reached.record)
       return {
@@ -225,6 +231,25 @@ export function nearestReachableRecord(
     reasons.push(reached.reason)
   }
   return { record: null, reason: reasons[0] ?? `no record is reachable for ${commit}` }
+}
+
+/** The remote default branch refs tried, in order: the one the clone names, then `main`. */
+const DEFAULT_BRANCH_REFS = ['refs/remotes/origin/HEAD', 'refs/remotes/origin/main']
+
+/** The commit `commit`'s line left the remote default branch at, or null when no default branch ref is known. */
+function defaultBranchForkPoint(repoRoot: string, commit: string): string | null {
+  for (const ref of DEFAULT_BRANCH_REFS) {
+    try {
+      const base = execFileSync('git', ['merge-base', commit, ref], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        env: cleanEnv(),
+        stdio: ['ignore', 'pipe', 'ignore']
+      }).trim()
+      if (base !== '') return base
+    } catch {}
+  }
+  return null
 }
 
 function firstParentLine(repoRoot: string, commit: string, limit: number): string[] {

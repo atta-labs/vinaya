@@ -49,6 +49,42 @@ it('a commit with no record of its own uses the nearest earlier commit that has 
   }
 })
 
+it('a branch longer than the walk reaches the record of the commit it left the default branch at', () => {
+  const root = outside()
+  try {
+    const asked: string[] = []
+    const fetch = (c: string) => {
+      asked.push(c)
+      if (c !== 'main1') throw new Error(`no run for ${c}`)
+      return record(c)
+    }
+    // Every walked commit is the branch's own; the fork point lies past the walk.
+    const reached = nearestReachableRecord(
+      root,
+      'b3',
+      fetch,
+      3,
+      () => ['b3', 'b2', 'b1'],
+      () => 'main1'
+    )
+    expect(reached.record?.commit).toBe('main1')
+    expect(asked).toEqual(['b3', 'b2', 'b1', 'main1'])
+    // A fork point already walked is not asked twice.
+    asked.length = 0
+    nearestReachableRecord(
+      root,
+      'b1',
+      fetch,
+      3,
+      () => ['b1', 'main1'],
+      () => 'main1'
+    )
+    expect(asked).toEqual(['b1', 'main1'])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 it('the exact commit wins when it has a record, and nothing in reach gives no record with the first reason', () => {
   const root = outside()
   try {

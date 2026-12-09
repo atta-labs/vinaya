@@ -155,6 +155,17 @@ export function isLocalCopyDeliveryState(rel: string): boolean {
 }
 
 /**
+ * Whether `rel` is an agent session's hook state, its folder or a file in it (`logs/<repository>/.hook-state/…`): the
+ * Log hooks of every Claude Code or Codex session working in the repository rewrite their own state file there on each
+ * action, so its time says nothing about this run's tests. A test's hook records still land in local-copy segments,
+ * which stay judged. The walk skips the folder by its path, unread, as it skips the delivery state.
+ */
+export function isAgentHookState(rel: string): boolean {
+  const parts = rel.split(sep)
+  return parts.length >= 3 && parts[0] === 'logs' && parts[1] !== '' && parts[2] === '.hook-state'
+}
+
+/**
  * The folder, directly under the runtime directory, where the plan tools store a plan draft and its review state,
  * one folder per tranche. A literal, not an import, as the stream names above are; the guard's test holds it equal to
  * the run paths module's name for it.
@@ -285,7 +296,7 @@ export function touchedSince(
       // Decided from the path and the listed type alone, before any stat: a local copy's delivery folder is
       // skipped unread (it can hold tens of thousands of files), and a sanctioned append's regular file is
       // recorded without a stat. A listing that reports no type answers false and falls through to the stat.
-      if (entry.isDirectory() && isLocalCopyDeliveryState(rel)) continue
+      if (entry.isDirectory() && (isLocalCopyDeliveryState(rel) || isAgentHookState(rel))) continue
       if (entry.isFile() && isSanctionedAppend(rel)) {
         sanctionedFolders.add(rel.split(sep)[1] as string)
         continue
@@ -301,7 +312,13 @@ export function touchedSince(
       // only when it was created during this run; a changed file inside it is
       // flagged on its own path by the walk.
       if (st.isDirectory()) {
-        if (st.birthtimeMs >= sinceMs && !isLocalCopyDeliveryState(rel) && !isPlanDraftsPath(rel)) touched.push(rel)
+        if (
+          st.birthtimeMs >= sinceMs &&
+          !isLocalCopyDeliveryState(rel) &&
+          !isAgentHookState(rel) &&
+          !isPlanDraftsPath(rel)
+        )
+          touched.push(rel)
         walk(full)
       } else if (st.isFile() && isSanctionedAppend(rel)) {
         // Only a regular file: the append refuses anything else, so a symlink there is judged like any path.
@@ -310,6 +327,8 @@ export function touchedSince(
         // A reader's index, not a write: see `isLogCacheReaderIndex`.
       } else if (st.isFile() && isLocalCopyDeliveryState(rel)) {
         // Any delivering process's state, not this run's: see `isLocalCopyDeliveryState`.
+      } else if (st.isFile() && isAgentHookState(rel)) {
+        // An agent session's hook state, not this run's: see `isAgentHookState`.
       } else if (st.isFile() && isPlanDraftsPath(rel)) {
         // A stored draft, review state or staging file, not this run's: see `isPlanDraftsPath`.
       } else if (st.mtimeMs >= sinceMs || st.ctimeMs >= sinceMs) touched.push(rel)

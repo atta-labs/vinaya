@@ -24,7 +24,7 @@ import { BRAIN_PARTS, brainPartHref } from '../../_components/site-pages'
 import { FindingShot } from '../findings/_components/shots'
 import { BoardShot } from '../mission-control/_components/shots'
 import { ProposalShot } from '../proposals/_components/shots'
-import { QuestionsShot as StatisticsShot } from '../statistics/_components/shots'
+import { StatisticsPeek as StatisticsShot } from '../statistics/_components/StatisticsShowcase'
 import { usePinnedFrames } from '../../vinaya-process/_components/use-pinned-progress'
 import css from './how-it-learns.module.css'
 

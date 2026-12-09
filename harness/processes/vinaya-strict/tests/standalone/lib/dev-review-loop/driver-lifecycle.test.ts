@@ -391,6 +391,74 @@ describe('rounds, review and the change through the run handle', () => {
     expect(attributeOf(closed, 'vinaya.run.id')).toBe('run-1')
   })
 
+  it('ends a paused run whose pull request a person merged: ready, its pause ended, its kept run id forgotten', async () => {
+    const world = createRunLifecycleWorld()
+    const first = world.process()
+    lifecycle.taskRunId(world.runtimeDir, 7, () => 'run-1')
+    write(world, first, started)
+    write(world, first, loop({ event: 'round_started', round: 3, base_head: 'aaa' }))
+    write(
+      world,
+      first,
+      loop({ event: 'paused', round: 3, reason: 'principal_item', reason_code: 'developer_turn_blocked' })
+    )
+    write(
+      world,
+      first,
+      loop({
+        event: 'journal_finalized',
+        rounds: 3,
+        total_wall_ms: 10,
+        time_to_green_ms: null,
+        files_changed_total: 1,
+        final_head: 'abc',
+        result: 'stopped'
+      })
+    )
+    lifecycle.recordWatchedChangeEnded(
+      { state: 'merged', task: 7, pr: 318, halted: true },
+      { ...where, recorder: first, runtimeDir: () => world.runtimeDir, readEnd: () => ({}) }
+    )
+    await first.drain()
+    expect(world.errors).toEqual([])
+    const runs = world.spans().filter((s) => s.name.startsWith('invoke_workflow'))
+    expect(runs).toHaveLength(1)
+    expect(attributeOf(runs[0], 'vinaya.run.outcome')).toBe('ready')
+    expect(world.spans().filter((s) => s.name === 'vinaya.pause')).toHaveLength(1)
+    const round = world.spans().find((s) => s.name === 'vinaya.round 3')
+    expect(attributeOf(round, 'vinaya.round.outcome')).toBe('stopped')
+    // The next run of the task is a new run, not a carry-on of the ended one.
+    expect(lifecycle.taskRunId(world.runtimeDir, 7, () => 'run-2')).toBe('run-2')
+  })
+
+  it('ends a paused run whose pull request was closed as stopped', async () => {
+    const world = createRunLifecycleWorld()
+    const first = world.process()
+    write(world, first, started)
+    write(world, first, loop({ event: 'paused', round: 2, reason: 'principal_item', reason_code: 'escalated' }))
+    lifecycle.recordWatchedChangeEnded(
+      { state: 'closed', task: 7, pr: 318, halted: true },
+      { ...where, recorder: first, runtimeDir: () => world.runtimeDir, readEnd: () => ({}) }
+    )
+    await first.drain()
+    expect(world.errors).toEqual([])
+    const runs = world.spans().filter((s) => s.name.startsWith('invoke_workflow'))
+    expect(runs).toHaveLength(1)
+    expect(attributeOf(runs[0], 'vinaya.run.outcome')).toBe('stopped')
+  })
+
+  it('writes no run end for a pull request the run watched after it published', async () => {
+    const world = createRunLifecycleWorld()
+    const first = world.process()
+    write(world, first, started)
+    lifecycle.recordWatchedChangeEnded(
+      { state: 'merged', task: 7, pr: 318 },
+      { ...where, recorder: first, runtimeDir: () => world.runtimeDir, readEnd: () => ({}) }
+    )
+    await first.drain()
+    expect(world.spans().filter((s) => s.name.startsWith('invoke_workflow'))).toHaveLength(0)
+  })
+
   it('ends a round in a later process: one span, not two', async () => {
     const world = createRunLifecycleWorld()
     const first = world.process()

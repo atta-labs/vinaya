@@ -56,6 +56,7 @@ export {
   type SourceBatch,
   type SourceProblem
 } from './reader/source.js'
+export { latestOpenStart } from './reader/span-start.js'
 export { applyTrust } from './reader/trust.js'
 export { type LocalCopyReport, type SendLocalCopyOptions, sendLocalCopy } from './sender/send.js'
 export {
@@ -113,5 +114,5 @@ export type {
 } from './writer/checks.js'
 export type { PersonAnswered, PersonAsked, PersonKind } from './writer/person.js'
 export type { FindingsCompared, ReviewVerdicts } from './writer/review.js'
-export type { EndRun, ExitKind, Pause, Resume, Stage, StartRun, StopRule, Timers } from './writer/run.js'
+export type { EndRun, ExitKind, Pause, Resume, Stage, StartRun, StopRule, SweptRun, Timers } from './writer/run.js'
 export type { EndRound, PhaseEnded, StartRound } from './writer/round.js'

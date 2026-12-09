@@ -11,36 +11,26 @@
  * variable to set, never its value) and the answers come from what the store holds. A store that cannot be
  * written ends the command with exit 1 naming its folder.
  *
+ * `--sweep` closes the runs no runner ended, after collecting: a run whose pull request merged (`ready`) or closed, a
+ * run a later run of the same task replaced, a run whose Issue closed, and a run that exited and stayed quiet seven
+ * days (`stopped`). A paused run waiting for a ruling stays open. Each end is written through the Log, marked as the
+ * sweep's with its rule, and the store is collected again. `--dry-run` with it prints what would close, writing nothing.
+ *
  * The folder, the server and the credential are resolved in `resolveStatsPlace`, which no test needs to reach:
  * `runStats` takes them from its dependencies, so a fake server and a temporary folder prove every behaviour.
  */
 
-import { realpathSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
-import { type RunSync, repoSegment, syncForge } from '@attalabs/vinaya-log-sdk'
-import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
-import { configProvider } from '@harness/kernel/config/loader/config-provider.js'
+import { type RunSync, syncForge } from '@attalabs/vinaya-log-sdk'
 import { resolveLogsHeaderValues } from '@harness/kernel/config/schema/config-schema.js'
-import { resolveLocalCopySettings } from '@harness/kernel/log/local-copy-writer.js'
-import { RUNTIME_DIR_ENV_KEY, repoRootSync, runtimeDirForRepoAsync } from '@harness/kernel/run-paths.js'
-import { collectSummaries } from '@harness/kernel/telemetry/statistics/collect'
+import { type CollectServer, collectSummaries } from '@harness/kernel/telemetry/statistics/collect'
 import { STATISTICS_QUESTIONS } from '@harness/kernel/telemetry/statistics/questions'
-import { createStatisticsStore, statisticsStoreDir } from '@harness/kernel/telemetry/statistics/store'
+import { createStatisticsStore } from '@harness/kernel/telemetry/statistics/store'
 import type { RunSummary } from '@harness/kernel/telemetry/statistics/summary'
+import type { SweepReport } from '@harness/kernel/telemetry/statistics/sweep'
+import { liveSweep, resolveStatsPlace, type StatsPlace } from '@harness/kernel/telemetry/statistics-live'
 
-/** Where a repository's runs are read from and kept. */
-export type StatsPlace = {
-  /** The Log's local-copy folder for this repository. */
-  folder: string
-  /** The statistics store's folder. */
-  storeDir: string
-  /** The Log server's records route and the raw `logs.readHeaders` (`${VAR}` references intact); absent when none is named. */
-  server?: { recordsUrl: string; readHeaders: Record<string, string> | undefined }
-  /** The working tree and `owner/repo`, for reading what the forge says of each run's pull request. */
-  repoRoot?: string
-  repository?: string
-}
+export type { StatsPlace }
+export { resolveStatsPlace }
 
 export type StatsDeps = {
   place: () => Promise<StatsPlace>
@@ -50,20 +40,40 @@ export type StatsDeps = {
   stderr: (text: string) => void
   /** Brings each run's pull request facts from the forge into its Log before collecting; absent, nothing is synced. */
   syncForge?: (place: StatsPlace) => Promise<readonly RunSync[]>
+  /** Closes the open runs the sweep's rules settle; absent, `--sweep` is refused. */
+  sweep?: (place: StatsPlace, server: CollectServer | undefined, dryRun: boolean) => Promise<SweepReport>
 }
 
-type StatsFlags = { json: boolean; local: boolean }
+type StatsFlags = { json: boolean; local: boolean; sweep: boolean; dryRun: boolean }
 
-const USAGE = 'usage: vinaya stats [--json] [--local]'
+const USAGE = 'usage: vinaya stats [--json] [--local] [--sweep [--dry-run]]'
 
 function parseFlags(args: readonly string[]): StatsFlags | string {
-  const flags: StatsFlags = { json: false, local: false }
+  const flags: StatsFlags = { json: false, local: false, sweep: false, dryRun: false }
   for (const arg of args) {
     if (arg === '--json') flags.json = true
     else if (arg === '--local') flags.local = true
+    else if (arg === '--sweep') flags.sweep = true
+    else if (arg === '--dry-run') flags.dryRun = true
     else return `unknown argument ${JSON.stringify(arg)}; ${USAGE}`
   }
+  if (flags.dryRun && !flags.sweep) return `--dry-run goes with --sweep; ${USAGE}`
   return flags
+}
+
+/** The sweep's report as lines: each run closed with its rule, each left open with why, each failure. */
+function renderSweep(report: SweepReport, dryRun: boolean): string {
+  const lines = [
+    `${dryRun ? 'Would close' : 'Closed'} ${report.closed.length} open runs; left ${report.left.length} open; ${report.failed.length} failed.`
+  ]
+  for (const run of report.closed)
+    lines.push(
+      `  ${dryRun ? 'would close' : 'closed'} ${run.runId} (work ${run.workRef ?? 'unknown'}): ${run.outcome}, ${run.rule}`
+    )
+  for (const run of report.left) lines.push(`  left ${run.runId}: ${run.why}`)
+  for (const run of report.failed) lines.push(`  failed ${run.runId}: ${run.message}`)
+  if (report.delivery !== undefined) lines.push(`The closed runs' ends: ${report.delivery}.`)
+  return `${lines.join('\n')}\n`
 }
 
 /** The variables a header template references: names only, never values. */
@@ -203,6 +213,17 @@ export async function runStats(args: readonly string[], deps: StatsDeps): Promis
       storeDir: place.storeDir,
       ...(server ? { server } : {})
     })
+    if (flags.sweep) {
+      if (deps.sweep === undefined) {
+        deps.stderr('vinaya stats: --sweep is not available here.\n')
+        return 1
+      }
+      const report = await deps.sweep(place, server, flags.dryRun)
+      ;(flags.json ? deps.stderr : deps.stdout)(renderSweep(report, flags.dryRun))
+      // The ends just written are read back, so the answers count those runs as finished.
+      if (!flags.dryRun && report.closed.length > 0)
+        await collectSummaries({ folder: place.folder, storeDir: place.storeDir, ...(server ? { server } : {}) })
+    }
     summaries = await storedSummaries(place.storeDir)
   } catch (error) {
     deps.stderr(
@@ -231,53 +252,6 @@ export async function runStats(args: readonly string[], deps: StatsDeps): Promis
   return 0
 }
 
-/** Resolves symbolic links in the existing ancestors of a path that may not exist yet. */
-function physicalPath(path: string): string {
-  try {
-    return realpathSync(path)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || dirname(path) === path) throw error
-    return join(physicalPath(dirname(path)), basename(path))
-  }
-}
-
-/** The records route of an OpenTelemetry address: `<address>/records`. */
-function recordsUrlOf(address: string): string {
-  const url = new URL(address)
-  url.search = ''
-  url.hash = ''
-  url.pathname = `${url.pathname.replace(/\/+$/, '')}/records`
-  return url.toString()
-}
-
-/**
- * This repository's folders and server, from its configuration and git remote alone: no forge call. The local
- * copy's folder follows the Log SDK's own rule — the `logs.folder` setting when outside the working tree, else
- * `<runtime folder>/logs` — under the repository's segment.
- */
-export async function resolveStatsPlace(env: NodeJS.ProcessEnv = process.env): Promise<StatsPlace> {
-  const repo = await resolveRepo(undefined, { quiet: true })
-  const repository = repo === null ? undefined : `${repo.owner}/${repo.repo}`
-  const runtimeDir = await runtimeDirForRepoAsync(repo)
-  const config = configProvider().loadConfig()
-  const root = repoRootSync() ?? process.cwd()
-  const copy = resolveLocalCopySettings(
-    { home: homedir(), cwd: root, handedRuntimeDir: env[RUNTIME_DIR_ENV_KEY], unattended: false },
-    repository
-  )
-  const base = copy?.folder ?? join(runtimeDir, 'logs')
-  const folder = join(physicalPath(resolve(base)), repoSegment(repository))
-  const logs = config?.logs || undefined
-  const address = logs?.otlp?.url
-  return {
-    folder,
-    storeDir: statisticsStoreDir(runtimeDir),
-    repoRoot: root,
-    ...(repository === undefined ? {} : { repository }),
-    ...(address === undefined ? {} : { server: { recordsUrl: recordsUrlOf(address), readHeaders: logs?.readHeaders } })
-  }
-}
-
 export async function statsCommand(args: string[]): Promise<void> {
   process.exitCode = await runStats(args, {
     place: () => resolveStatsPlace(),
@@ -289,6 +263,7 @@ export async function statsCommand(args: string[]): Promise<void> {
             repoRoot: place.repoRoot,
             ...(place.repository === undefined ? {} : { repository: place.repository })
           }),
+    sweep: (place, server, dryRun) => liveSweep(place, server, { dryRun }),
     env: process.env,
     fetch: (input, init) => fetch(input, init),
     stdout: (text) => {

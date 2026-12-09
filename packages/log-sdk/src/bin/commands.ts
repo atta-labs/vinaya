@@ -11,7 +11,7 @@ import type { Fields } from './args.js'
 
 type Subjects = Omit<
   LogHandle,
-  'runId' | 'traceId' | 'writerId' | 'enabled' | 'settings' | 'writeSpan' | 'flush' | 'shutdown'
+  'runId' | 'traceId' | 'writerId' | 'enabled' | 'settings' | 'writeSpan' | 'swept' | 'flush' | 'shutdown'
 >
 type Table = { [Group in keyof Subjects]: { [Method in keyof Subjects[Group]]: true } }
 

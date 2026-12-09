@@ -148,6 +148,23 @@ async function readFolderRun(folder: string, runId: string): Promise<OtelRecord[
   return (await createReader(source).readAll()).records
 }
 
+/**
+ * Every record of one run: its local-copy files and, when a server is given, the server's records of it read whole
+ * through the route's `run` filter. A record found in both is kept twice; whether a span is open reads the same.
+ */
+export async function readRunRecords(
+  options: { folder: string; server?: CollectServer },
+  runId: string
+): Promise<OtelRecord[]> {
+  const records = (await listRunFiles(options.folder)).has(runId) ? await readFolderRun(options.folder, runId) : []
+  if (options.server === undefined) return records
+  const documents: unknown[] = []
+  await createRoute(options.server).pages(0, runId, async (next) => {
+    documents.push(...next.documents)
+  })
+  return [...records, ...(await decode(documents))]
+}
+
 type Page = { documents: unknown[]; nextAfter: number; lastSeq: number | null }
 
 function refusedMessage(variables: readonly string[]): string {

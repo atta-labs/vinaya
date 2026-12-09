@@ -17,16 +17,17 @@ A run whose records hold no run start, neither the `vinaya.run.started` event no
 | `runId`, `workRef` | `vinaya.run.id`, `vinaya.work.ref` on the run span, else the run's started event |
 | `traceId` | the run record's trace id |
 | `startedAt`, `endedAt` | the run span's start and end; the started event's time when there is no span |
-| `outcome`, `rounds`, `timeToGreenMs` | `vinaya.run.outcome`, `vinaya.run.rounds`, `vinaya.run.time_to_green_ms` on the run span; `rounds` falls back to the number of distinct round numbers seen |
-| `totalMs` | `vinaya.run.total_ms`; else the run span's own end minus start |
+| `outcome`, `rounds`, `timeToGreenMs` | `vinaya.run.outcome`, `vinaya.run.rounds`, `vinaya.run.time_to_green_ms` on the run span; `rounds` falls back to the number of distinct round numbers seen. A run carried on by more than one process (more than one `vinaya.run.exited` event) is read over the whole run instead: `rounds` is the larger of the recorded figure and the rounds its round starts name, where a start re-opening a round the run still holds open (a resumed process starting the round it paused in) is that same round; `timeToGreenMs` runs from the run's start to the latest `approved` stop rule its own processes wrote, never one the forge sync wrote (a writer that wrote only pull request, CI and stop-rule facts), since the sync stamps its record with the time it ran |
+| `totalMs` | `vinaya.run.total_ms`; else the run span's own end minus start. A carried run always takes the run span's own end minus start, since its last process records only its own length |
 | `stopRule` | `vinaya.rule` on the latest `vinaya.run.stop_rule_met` event |
 | `pauses` | distinct `vinaya.pause` spans and `vinaya.pause.started` events |
 | `waitedMs` | the `vinaya.pause` spans' lengths summed; unknown while a started pause has no ended span |
-| `processVersion` | `vinaya.process.version` |
+| `processName`, `processVersion` | `vinaya.process.name`, `vinaya.process.version` |
 | `flowVersion`, `processDigest` | `vinaya.flow.version`, `vinaya.process.digest`, on the resource |
 | `pullRequestNumber` | the digits of `vinaya.change.id` on the latest `vinaya.change.opened` event |
 | `pullRequestState` | `merged` or `closed` from the latest `vinaya.change.merged` or `vinaya.change.closed` event; `open` when only an opened event exists |
 | `reverts`, `incidents` | the count of `vinaya.change.reverted` and `vinaya.change.incident` events |
+| `sweptBecause` | present only on a run the sweep closed (`vinaya.actor` `sweep` on the run span): its `vinaya.reason`, the rule it closed the run by |
 
 ## Seats
 
@@ -109,8 +110,25 @@ Each answers with what the summaries hold and reads every other figure unknown w
 
 A green run's green round is its recorded round count. Model values are reported as recorded and never merged.
 
+## The sweep
+
+A run stays open when its process stopped before writing the end: it paused and exited, was killed, or was replaced by a later run of the same task. `sweepOpenRuns` in `harness/kernel/telemetry/statistics/sweep.ts` closes those runs. It takes the store's unfinished summaries as the open runs, reads each one's records whole (`readRunRecords`: the local copy and, when given, the server's `run` filter), and decides by `decideSweep`, first match wins:
+
+1. its pull request merged — from its own records, else from the forge when its records say open — ends it `ready`;
+2. its pull request closed unmerged ends it `stopped`;
+3. a later run of the same work reference and process started ends it `stopped`, continued as that run; only a work reference naming one task (an Issue number) ties two runs, since a Superpowers `Task 3` or a GSD `Phase 2` is shared by every plan;
+4. its Issue closed ends it `stopped`;
+5. paused, a pause with no end: left open, waiting for a ruling;
+6. exited and quiet seven days (`QUIET_MS`) ends it `stopped`.
+
+A run with a record in the last hour (`ACTIVE_MS`) is left open whatever else holds, except at a task's start, where the run starting now replaces it. The end is written by the Log handle's `swept`, from the records read: every pause and round still open ends at the run's last record (the pause by `run`, the round `stopped`), then the run span whole with its outcome, `vinaya.actor` `sweep` and the rule as `vinaya.reason`. Records holding no open run start write nothing, so a run a runner ended is never written over, and a run swept once is not swept again. The forge is read with `gh` (`ghSweepForge`): a pull request's or an Issue's state; a read that fails is `null` and never closes a run. The forge, the Log handle and the clock arrive as arguments.
+
+Two callers run it, both through `harness/kernel/telemetry/statistics-live.ts`, which resolves this repository's folders and server (`resolveStatsPlace`) and wires the live forge and Log. The live forge runs `gh` without blocking (`asyncGh`, killed after 15 seconds, a failed read leaving the run open), so the Engine runner's sweep beside its own task never holds the runner while the task's children run. The Log handle writes the ends to the local copy only, so once any run is closed it sends the local copy to the Log server by the address rule every run's copy is sent by (`processLocalCopyPlace`, `resolveProcessOtlpAddress`, `sendLocalCopy`) and reports what it sent. The callers: `vinaya stats --sweep`, and the Engine runner at a task's start, in the background beside its folder sweep (`sweepAtTaskStart`): it collects, closes the task's earlier open runs as continued by the run starting now, then every other open run the rules settle except the run starting now (`spare`), one driver-log line per run closed or failed.
+
 ## The command
 
 `vinaya stats` (`apps/cli/src/commands/stats.ts`) collects and prints. It resolves this repository's local-copy folder by the Log SDK's rule (the `logs.folder` setting when it lies outside the working tree, else `<runtime folder>/logs`, under the repository's segment); the store is `<runtime folder>/statistics`. When the configuration names `logs.otlp.url`, the records route is that address followed by `/records`, read with `logs.readHeaders` filled from the environment by `resolveLogsHeaderValues`; no value is ever printed. Unless given `--local`, it first runs the Log SDK's forge sync (`syncForge`) over that folder: it reads with `gh`, with the person's own sign-in, what GitHub says of each run's pull request, and writes those facts (`vinaya.change.*`, `vinaya.checks.*` and the stop rule) into the run's Log, the same records the hooks' own sync writes; a forge that cannot be read prints one line on standard error and the collect goes on. The header then says how many pull request facts were brought from the forge. It then calls `collectSummaries`, runs every entry of `STATISTICS_QUESTIONS` over all summaries the store holds, and prints each answer as plain text: each figure, or the word unknown with its reason, then the answer's coverage.
+
+`--sweep` runs the sweep after collecting, prints one line per run closed (with its rule), left open (with why) or failed, then collects again so the answers count the closed runs as finished; with `--json` those lines go to standard error. `--dry-run`, only with `--sweep`, prints what would close and writes nothing.
 
 `--json` prints the same answers as one JSON object keyed by question (`q1` to `q10` and `confidence`). `--local` collects the local copy only and makes no request. A server that cannot be reached or refuses the read credential prints one line on standard error naming the failure (for a refusal, the variable to set), and the command answers from the store and exits 0; a store that cannot be written exits 1 naming its folder.

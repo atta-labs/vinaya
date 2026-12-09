@@ -1,0 +1,153 @@
+import { type CollectReport, collectSummaries } from '@harness/kernel/telemetry/statistics/collect.ts'
+import { createStatisticsStore } from '@harness/kernel/telemetry/statistics/store.ts'
+import type { RunSummary } from '@harness/kernel/telemetry/statistics/summary.ts'
+import {
+  credentialVarNames,
+  repositoryWireId,
+  resolveReadHeaders,
+  type StatisticsPlace,
+  type StudioRepository
+} from '../repositories.ts'
+import type { StatisticsReadSources } from './present.ts'
+
+/**
+ * Reads each repository's runs for the Statistics screens: its local copy and, when it names one, its Log server, into
+ * the same statistics store `vinaya stats` keeps, then every summary the store holds. A read is shared by every request
+ * that arrives while it runs, and kept for a short while after, so moving between filters reads the Log once. The
+ * credential is resolved here, on the server, for one read; nothing of it reaches a browser.
+ */
+
+/** How long a finished read serves later requests before the Log is read again. */
+export const STATISTICS_FRESH_MS = 15_000
+
+export type StatisticsRead = {
+  readonly summaries: readonly RunSummary[]
+  /** Each summary's repository, `owner/repo`, by run key. */
+  readonly repositoryOf: (key: string) => string | null
+  readonly sources: StatisticsReadSources['sources']
+}
+
+export type StatisticsService = {
+  /** Every repository of the launch that has an `owner/repo`: the ones a Statistics page can show. */
+  repositories(): string[]
+  /** The runs of the repository `id` names (`owner/repo`), or of every repository when `id` is `null`. */
+  read(id: string | null): Promise<StatisticsRead | null>
+}
+
+export type StatisticsServiceDeps = {
+  repositories: readonly StudioRepository[]
+  placeOf: (repository: StudioRepository) => StatisticsPlace | null
+  env: Record<string, string | undefined>
+  fetch: (input: string, init?: RequestInit) => Promise<Response>
+  now: () => number
+  /** Replaced in tests; the harness's collector otherwise. */
+  collect?: typeof collectSummaries
+}
+
+type RepositoryRead = { summaries: RunSummary[]; sources: StatisticsReadSources['sources']; id: string | null }
+
+const keyOf = (run: RunSummary): string => (run.runId.known ? run.runId.value : run.traceId)
+
+type Source = { name: string; reached: boolean; detail: string }
+
+function sourceWords(report: CollectReport | null, kept: number, name: string): Source[] {
+  const sources: Source[] = [
+    { name: `${name} · this machine's copy`, reached: true, detail: `read · ${kept} runs kept` }
+  ]
+  if (report?.server.state === 'read') sources.push({ name: `${name} · Log server`, reached: true, detail: 'read' })
+  if (report?.server.state === 'failed')
+    sources.push({ name: `${name} · Log server`, reached: false, detail: `not reached · ${report.server.message}` })
+  return sources
+}
+
+export function createStatisticsService(deps: StatisticsServiceDeps): StatisticsService {
+  const collect = deps.collect ?? collectSummaries
+  const cache = new Map<string, { at: number; read: Promise<RepositoryRead> }>()
+
+  async function readOne(repository: StudioRepository): Promise<RepositoryRead> {
+    const id = repositoryWireId(repository)
+    const name = id ?? repository.root
+    const place = deps.placeOf(repository)
+    if (place === null) {
+      return {
+        id,
+        summaries: [],
+        sources: [{ name, reached: false, detail: 'not read · its configuration is unreadable or turns the Log off' }]
+      }
+    }
+    let server: Parameters<typeof collectSummaries>[0]['server']
+    const spec = repository.source.ok ? repository.source.spec : null
+    // A Log server whose read credential is missing resolves to no source at all: name it as not read, by the
+    // variable's name only, while the local copy is still read.
+    let credential: string | null =
+      !repository.source.ok && repository.source.code === 'missing_read_credential' ? repository.source.message : null
+    if (spec?.kind === 'server') {
+      try {
+        server = {
+          recordsUrl: `${spec.url}/records`,
+          headers: resolveReadHeaders(spec.readHeaders, deps.env),
+          fetch: deps.fetch,
+          credentialVariables: credentialVarNames(spec.readHeaders)
+        }
+      } catch (error) {
+        credential = error instanceof Error ? error.message : 'the read credential is missing'
+      }
+    }
+    let report: CollectReport | null = null
+    try {
+      report = await collect({ folder: place.folder, storeDir: place.storeDir, server })
+    } catch (error) {
+      // An unwritable store still leaves what it holds readable; the read is named as not reached.
+      const message = error instanceof Error ? error.message.split('\n')[0] : 'the store could not be written'
+      return {
+        id,
+        summaries: await stored(place.storeDir),
+        sources: [{ name, reached: false, detail: `not collected · ${message}` }]
+      }
+    }
+    const summaries = await stored(place.storeDir)
+    const sources = sourceWords(report, summaries.length, name)
+    if (credential !== null)
+      sources.push({ name: `${name} · Log server`, reached: false, detail: `not read · ${credential}` })
+    return { id, summaries, sources }
+  }
+
+  async function stored(storeDir: string): Promise<RunSummary[]> {
+    const store = createStatisticsStore(storeDir)
+    const summaries: RunSummary[] = []
+    for (const traceId of await store.traceIds()) {
+      const summary = await store.get(traceId)
+      if (summary !== null) summaries.push(summary)
+    }
+    return summaries
+  }
+
+  function cachedRead(repository: StudioRepository): Promise<RepositoryRead> {
+    const key = repository.root
+    const hit = cache.get(key)
+    if (hit && deps.now() - hit.at < STATISTICS_FRESH_MS) return hit.read
+    const read = readOne(repository)
+    cache.set(key, { at: deps.now(), read })
+    // A failed read is never kept: the next request reads again.
+    read.catch(() => cache.delete(key))
+    return read
+  }
+
+  return {
+    repositories() {
+      return deps.repositories.map(repositoryWireId).filter((id): id is string => id !== null)
+    },
+    async read(id) {
+      const chosen = id === null ? deps.repositories : deps.repositories.filter((r) => repositoryWireId(r) === id)
+      if (chosen.length === 0) return null
+      const reads = await Promise.all(chosen.map(cachedRead))
+      const owner = new Map<string, string | null>()
+      for (const read of reads) for (const run of read.summaries) owner.set(keyOf(run), read.id)
+      return {
+        summaries: reads.flatMap((r) => r.summaries),
+        repositoryOf: (key) => owner.get(key) ?? null,
+        sources: reads.flatMap((r) => r.sources)
+      }
+    }
+  }
+}

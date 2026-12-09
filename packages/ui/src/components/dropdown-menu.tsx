@@ -126,47 +126,33 @@ type RadioGroupProps = Omit<Ariakit.MenuGroupProps, 'store'> & {
   onValueChange?: (value: string) => void
 }
 
-const RadioValueContext = React.createContext<string | undefined>(undefined)
+/** The group an item belongs to: its name in the menu store, and who hears a choice. */
+const RadioValueContext = React.createContext<{ name: string; onValueChange?: (value: string) => void } | undefined>(
+  undefined
+)
 
 function DropdownMenuRadioGroup({ value, onValueChange, ...props }: RadioGroupProps) {
   // Ariakit keeps a radio group's value in the menu store, under the group's name.
   const name = React.useId()
+  const group = React.useMemo(() => ({ name, onValueChange }), [name, onValueChange])
   return (
-    <RadioValueContext.Provider value={name}>
+    <RadioValueContext.Provider value={group}>
       <Ariakit.MenuGroup data-slot='dropdown-menu-radio-group' {...props} />
-      <RadioSync name={name} value={value} onValueChange={onValueChange} />
+      <RadioSync name={name} value={value} />
     </RadioValueContext.Provider>
   )
 }
 
-/** Reports the store's value for the group to `onValueChange`, and holds it at `value` when controlled. */
-function RadioSync({
-  name,
-  value,
-  onValueChange
-}: {
-  name: string
-  value?: string
-  onValueChange?: (value: string) => void
-}) {
+/**
+ * Holds a controlled group's mark at `value`: a choice moves it only once the parent passes the new value. It never
+ * reports anything; a choice is reported by the item chosen, so the store catching up can never read as a new choice.
+ */
+function RadioSync({ name, value }: { name: string; value?: string }) {
   const menu = Ariakit.useMenuContext()
   const stored = Ariakit.useStoreState(menu, (state) => state?.values?.[name] as string | undefined)
-  const seen = React.useRef<string | undefined>(value)
   React.useEffect(() => {
-    if (value === undefined) return
-    seen.current = value
-    menu?.setValue(name, value)
-  }, [menu, name, value])
-  React.useEffect(() => {
-    if (stored === undefined || stored === seen.current) return
-    seen.current = stored
-    onValueChange?.(stored)
-    // A controlled group returns to `value` until the parent passes the new one.
-    if (value !== undefined && stored !== value) {
-      seen.current = value
-      menu?.setValue(name, value)
-    }
-  }, [menu, name, stored, value, onValueChange])
+    if (value !== undefined && stored !== value) menu?.setValue(name, value)
+  }, [menu, name, stored, value])
   return null
 }
 
@@ -174,14 +160,19 @@ type RadioItemProps = Omit<Ariakit.MenuItemRadioProps, 'store' | 'name'> & {
   value: string
 }
 
-function DropdownMenuRadioItem({ className, children, value, ...props }: RadioItemProps) {
-  const name = React.useContext(RadioValueContext) ?? 'radio'
+function DropdownMenuRadioItem({ className, children, value, onClick, ...props }: RadioItemProps) {
+  const group = React.useContext(RadioValueContext)
   return (
     <Ariakit.MenuItemRadio
       data-slot='dropdown-menu-radio-item'
-      name={name}
+      name={group?.name ?? 'radio'}
       value={value}
       className={cn(itemClass, 'pr-2 pl-8', className)}
+      // A click, or Enter or Space, which Ariakit turns into a click, is the one place a choice is reported.
+      onClick={(event) => {
+        onClick?.(event)
+        if (!event.defaultPrevented) group?.onValueChange?.(value)
+      }}
       {...props}
     >
       <span className='pointer-events-none absolute left-2 flex size-3.5 items-center justify-center'>

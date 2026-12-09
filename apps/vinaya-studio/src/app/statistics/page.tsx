@@ -1,5 +1,14 @@
-import { ScreenPlaceholder } from '@/ui/screen-placeholder'
+import { Suspense } from 'react'
+import { LiveStatisticsBoard } from '@/ui/statistics/live-statistics'
 
+/**
+ * Statistics: the eleven answers over the chosen repository's runs, read from its Log by Studio's server. The period
+ * and the process are the board's own filters, kept in the page address with the header's repository.
+ */
 export default function StatisticsPage() {
-  return <ScreenPlaceholder name='Statistics' />
+  return (
+    <Suspense>
+      <LiveStatisticsBoard />
+    </Suspense>
+  )
 }

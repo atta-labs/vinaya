@@ -219,6 +219,7 @@ import {
 import { formatAgentLine } from '@harness/kernel/adapters/agents/agent-line'
 import { formatStageLine, type Stage, type StageChange } from '../tools/follow-view'
 import { defaultTaskSweepAsyncDeps, sweepModernTasksAsync } from '../loops/dev-review/run-control/task-sweep'
+import { sweepAtTaskStart } from '@harness/kernel/telemetry/statistics-live'
 import {
   appendDriverLine,
   appendLoopLogLine,
@@ -1678,6 +1679,12 @@ export async function liveSweepTasks(
     { ...defaultTaskSweepAsyncDeps, runtimeDir: () => runtimeDir }
   )
   log(`Sweep finished: removed ${removed} finished folder${removed === 1 ? '' : 's'}, kept ${kept}.`, 'done')
+  // Runs no runner ended: this task's earlier ones first, continued as this run, then every other the rules settle.
+  try {
+    await sweepAtTaskStart(task, taskRunId(runtimeDir, task), log)
+  } catch (error) {
+    log(`Log sweep failed: ${error instanceof Error ? error.message : String(error)}`, 'failed')
+  }
 }
 
 export interface EngineLifecycleOptions {
@@ -1700,7 +1707,7 @@ export interface EngineLifecycleOptions {
    */
   publishedWatch?: PublishedWatch
   /** Where a watched pull request's merge or close is recorded: the run's own Log record, linked to the run. */
-  recordChangeEnded?: (ended: { state: 'merged' | 'closed'; task: number; pr: number }) => void
+  recordChangeEnded?: (ended: { state: 'merged' | 'closed'; task: number; pr: number; halted?: boolean }) => void
   /** The recorder and the forge read the default merge or close record uses; absent, the process's own. */
   changeRecorder?: Pick<RunRecorder, 'handle'>
   readChangeEnd?: (pr: number) => { when?: number; by?: string }
@@ -1934,7 +1941,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
   /** Set when the ruling watch found the pause's pull request merged or closed: the run ends and leaves no lock. */
   let endedByWatch = false
   let described = 'starting'
-  const recordChangeEnded = (ended: { state: 'merged' | 'closed'; task: number; pr: number }): void =>
+  const recordChangeEnded = (ended: { state: 'merged' | 'closed'; task: number; pr: number; halted?: boolean }): void =>
     (
       lifecycle.recordChangeEnded ??
       ((e) =>
@@ -2735,7 +2742,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         // A person merged or closed the pull request while the run was halted: nothing is left to continue, no
         // resolution is claimed, and the driver lock is released.
         endedByWatch = true
-        recordChangeEnded({ state: watched.state, task: args.task, pr: watched.pr })
+        recordChangeEnded({ state: watched.state, task: args.task, pr: watched.pr, halted: true })
         narrate(`the pull request was ${watched.state} while the run was halted; ending`)
       } else if (watched.kind === 'consumed') narrate('another process claimed the resolution and owns the run; ending')
       else if (watched.kind === 'refused') narrate(`the resolution was refused: ${watched.message}`)
