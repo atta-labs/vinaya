@@ -31,6 +31,15 @@ const COMET_CLASS: Record<ShowcaseColor, string> = {
   red: 'via-destructive/25'
 }
 
+/** Each wash colour at its comet arc's strength: the whole border's gradient under the pointer, no brighter. */
+const COLOR_VAR: Record<ShowcaseColor, string> = {
+  purple: 'color-mix(in oklab, var(--color-chart-5) 25%, transparent)',
+  orange: 'color-mix(in oklab, var(--color-ring) 25%, transparent)',
+  green: 'color-mix(in oklab, var(--color-success) 25%, transparent)',
+  amber: 'color-mix(in oklab, var(--color-warning) 25%, transparent)',
+  red: 'color-mix(in oklab, var(--color-destructive) 25%, transparent)'
+}
+
 /** A small, stable number from a string (FNV-1a), so each frame gets its own start on server and client. */
 function seedOf(text: string): number {
   let hash = 2166136261
@@ -41,15 +50,18 @@ function seedOf(text: string): number {
 /**
  * A showcase section's frame: a thin border round what a section shows (a big panel, a tile), with no band inside it.
  * The border carries a slow streak of the section's own `colors` round it; give each section on a page its own mix.
- * Size, position and grid span come from `className`; `contentClassName` lays out (and pads) what it holds.
+ * Size, position and grid span come from `className`; `contentClassName` lays out (and pads) what it holds. With
+ * `lights`, inside a `group` (a link), the whole border turns to a gradient of the same colours under the pointer.
  */
 export function ShowcaseSection({
   colors,
+  lights,
   className,
   contentClassName,
   children
 }: {
   colors: [ShowcaseColor, ...ShowcaseColor[]]
+  lights?: boolean
   className?: string
   contentClassName?: string
   children: ReactNode
@@ -74,6 +86,18 @@ export function ShowcaseSection({
           style={{ animationDelay: `-${(seed % COMET_TURN_S) + i * ARC_TRAIL_S}s` }}
         />
       ))}
+      {lights && (
+        <div
+          aria-hidden
+          className='absolute inset-0 -z-10 opacity-0 transition-opacity duration-300 group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none'
+          style={{
+            background:
+              shown.length > 1
+                ? `linear-gradient(135deg, ${shown.map((color) => COLOR_VAR[color]).join(', ')})`
+                : COLOR_VAR[shown[0] ?? 'orange']
+          }}
+        />
+      )}
       <div
         className={cn(
           'relative isolate h-full overflow-hidden rounded-[calc(var(--radius-2xl)-1px)] bg-card',
@@ -368,7 +392,8 @@ const SPAN: Record<TileSize, string> = {
 /**
  * One tile of a ShowcaseGrid: its picture on top, cut at the grid's height and faded at its foot, then its title and
  * its line, if it has one. A tile with no picture is told in words: its `icon`, if any, over its title and line.
- * With `href` the whole tile is a link.
+ * With `href` the whole tile is a link. With `wordsFirst` the title and line come first and the picture under them,
+ * for a grid read by its names, such as a summary of parts.
  */
 export function ShowcaseTile({
   colors,
@@ -377,15 +402,21 @@ export function ShowcaseTile({
   title,
   picture,
   href,
+  wordsFirst,
+  compact,
   className,
   children
 }: {
   colors: [ShowcaseColor, ...ShowcaseColor[]]
+  /** The title and line above the picture rather than under it. */
+  wordsFirst?: boolean
+  /** A short picture: a tile in a summary of a page, not one that stands for a whole section. */
+  compact?: boolean
   size?: TileSize
   icon?: ReactNode
   title: ReactNode
   picture?: ReactNode
-  /** Where the tile leads: the whole tile is the link, its border darkening under the pointer. */
+  /** Where the tile leads: the whole tile is the link, its whole border lit in its colours under the pointer. */
   href?: string
   className?: string
   children?: ReactNode
@@ -393,16 +424,23 @@ export function ShowcaseTile({
   const tile = (
     <ShowcaseSection
       colors={colors}
-      className={cn(
-        'min-w-0',
-        href
-          ? 'h-full transition-colors duration-300 group-hover:bg-foreground/40 motion-reduce:transition-none'
-          : cn(SPAN[size], className)
-      )}
-      contentClassName='flex flex-col gap-5 p-4 lg:p-6'
+      lights={Boolean(href)}
+      className={cn('min-w-0', href ? 'h-full' : cn(SPAN[size], className))}
+      contentClassName={cn('flex flex-col p-4', compact ? 'gap-4 lg:p-5' : 'gap-5 lg:p-6')}
     >
-      {picture && <div className='relative h-75 overflow-hidden mask-b-from-[calc(100%-56px)] lg:h-85'>{picture}</div>}
-      <div className={cn('flex flex-col gap-2 px-1.5 pb-1.5', !picture && 'gap-3 p-3 lg:p-4')}>
+      {picture && !wordsFirst && (
+        <div
+          className={cn(
+            'relative overflow-hidden mask-b-from-[calc(100%-56px)]',
+            compact ? 'h-36 lg:h-40' : 'h-75 lg:h-85'
+          )}
+        >
+          {picture}
+        </div>
+      )}
+      <div
+        className={cn('flex flex-col gap-2 px-1.5', wordsFirst ? 'pt-1.5' : 'pb-1.5', !picture && 'gap-3 p-3 lg:p-4')}
+      >
         {icon}
         <Heading level={3} size='xl' weight='semibold' leading='tight' tone='foreground' className='m-0'>
           {title}
@@ -413,6 +451,16 @@ export function ShowcaseTile({
           </Text>
         )}
       </div>
+      {picture && wordsFirst && (
+        <div
+          className={cn(
+            'relative mt-auto overflow-hidden mask-b-from-[calc(100%-56px)]',
+            compact ? 'h-36 lg:h-40' : 'h-75 lg:h-85'
+          )}
+        >
+          {picture}
+        </div>
+      )}
     </ShowcaseSection>
   )
   if (!href) return tile

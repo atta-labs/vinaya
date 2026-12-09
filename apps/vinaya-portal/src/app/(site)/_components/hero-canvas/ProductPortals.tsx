@@ -1,5 +1,6 @@
 'use client'
 
+import { PART_WORDS } from './part-words'
 import './hero-core.css'
 import { Heading, NextLink, Text } from '@vinaya/ui'
 import { useRouter } from 'next/navigation'
@@ -16,9 +17,10 @@ import { PortalDoor } from './PortalDoor'
    hover, by itself a moment after it shuts). */
 
 const DOORS = [
-  { name: 'Harness', line: 'Does the work, inside your agent.', href: '/harness' },
-  { name: 'Log', line: 'Records every plan, review, check and merge.', href: '/docs/features/log' },
-  { name: 'Brain', line: 'Learns from every run.', href: '/brain' }
+  // the same lines as the parts' tiles and sections (part-words.ts); the portal sets 'Vinaya' before each name itself
+  { name: 'Harness', line: PART_WORDS.harness.short, href: '/harness' },
+  { name: 'Log', line: PART_WORDS.log.short, href: '/docs/features/log' },
+  { name: 'Brain', line: PART_WORDS.brain.short, href: '/brain' }
 ] as const
 
 type Scene = {
