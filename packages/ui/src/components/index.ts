@@ -150,6 +150,7 @@ export {
   ShowcaseTile,
   ShowcaseTilePicture
 } from './showcase'
+export { type ShowcasePanelTab, ShowcasePanelTabs } from './showcase-panel-tabs'
 export { type ShowcaseTab, ShowcaseTabs, type ShowcaseTabsLayout } from './showcase-tabs'
 export {
   SidebarContent,

@@ -185,7 +185,8 @@ export function startProductPortals(canvas, { entered = () => 0, onFrame, reduce
       veil: VEIL,
       tunnelVeil: TUNNEL_VEIL,
       tunnelShare: TUNNEL_SHARE,
-      doorAlpha: DOOR
+      doorAlpha: DOOR,
+      outline: true
     })
   )
   for (const p of portals) scene.add(p.ring, p.energy)

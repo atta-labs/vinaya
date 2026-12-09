@@ -209,10 +209,13 @@ export function ShowcasePanel({
   floor = true,
   flip,
   light: side,
+  head,
   children
 }: {
   colors: [ShowcaseColor, ...ShowcaseColor[]]
   height?: string
+  /** What lies on top of the panel's light, above its pieces (tabs, say); the pieces then take the panel's height under it. */
+  head?: ReactNode
   floor?: boolean
   /** The side the grey light falls on, where nothing covers it; any side when not given. */
   light?: 'left' | 'right'
@@ -229,7 +232,7 @@ export function ShowcasePanel({
         className={cn(
           'relative overflow-hidden',
           SHOWCASE_BACKDROP,
-          height,
+          !head && height,
           // mirrored as a whole, each piece mirrored back, so the pieces swap sides and still read the right way
           flip && 'lg:-scale-x-100 lg:*:data-[slot=showcase-piece]:-scale-x-100'
         )}
@@ -240,7 +243,9 @@ export function ShowcasePanel({
           <div className={cn('absolute inset-0', light.glow)} />
           <div className={cn('absolute inset-0 opacity-20', GRAIN, light.grain)} />
         </ShowcaseDrift>
-        {children}
+        {/* a head lies on the same light, above what the panel holds, which then takes the panel's height */}
+        {head && <div className='relative z-[3]'>{head}</div>}
+        {head ? <div className={cn('relative', height)}>{children}</div> : children}
         {!floor && (
           <div
             aria-hidden

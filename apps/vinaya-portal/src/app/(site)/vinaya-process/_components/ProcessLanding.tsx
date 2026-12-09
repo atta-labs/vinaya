@@ -55,10 +55,10 @@ const DEPLOYS = [
   {
     tone: TONE.hot,
     bar: 'bg-destructive',
-    tag: 'Deploy a hot issue',
-    name: 'Hot issue',
+    tag: 'Pair on a vibe issue',
+    name: 'Vibe issue',
     docs: 'hotIssue',
-    line: 'Urgent: a light brief, no Planner, the same gates and the same record.'
+    line: 'Pair with an agent and watch the change work live. The issue is written from the finished diff, then reviewed through the same gates.'
   }
 ] as const
 
@@ -66,12 +66,12 @@ const DEPLOYS = [
 // becomes, each with its spec docs by short name.
 const RELEASES = {
   first: {
-    chip: 'Scope closed',
+    chip: 'Scope agreed',
     release: 'Checkout v2',
     specs: ['Ledger', 'Refunds', 'Mobile pay', 'Charge once', 'Fraud checks', 'Web checkout']
   },
   next: {
-    chip: 'Proposal accepted',
+    chip: 'Brain proposal accepted',
     release: 'Checkout v2.1',
     specs: ['Partial refunds', 'Ledger exports', 'Mobile pay retries', 'Refund webhooks', 'Fraud rules']
   }
@@ -152,8 +152,12 @@ const VINAYA_STAGES = [
     title: 'Thinking',
     line: 'The plan is drafted, reviewed and approved.'
   },
-  { tone: TONE.exec, title: 'Executing', line: 'Each task is developed, reviewed and merged.' },
-  { tone: TONE.retro, title: 'Retrospecting', line: 'On every merge the work is closed and archived.' },
+  {
+    tone: TONE.exec,
+    title: 'Executing',
+    line: 'Each task is built, checked and reviewed until it is ready for you to merge.'
+  },
+  { tone: TONE.retro, title: 'Retrospecting', line: 'After you merge, the task is closed and archived.' },
   {
     tone: TONE.hot,
     title: 'Self-improving',
@@ -253,7 +257,7 @@ export function ShipAllDay({ id, docs, shade = true }: { id?: string; docs?: str
 // The two panels' own titles, large enough to read from across the room.
 // The track's pieces at every width: a panel is a phone's width (sized to the column from `sm` up), a gap is wide
 // enough for its label and line.
-const PANEL_W = 'w-72 shrink-0 sm:w-88 lg:w-96'
+const PANEL_W = 'w-72 shrink-0 sm:w-96 lg:w-112'
 const GAP_W = 'w-44 shrink-0 lg:w-56'
 
 /** The product panel, outside Vinaya, in the ring; its steps light as `progress` runs. */
@@ -427,8 +431,13 @@ export function TwoWorlds({
   const proposingLine = useRef<CrossingHandle>(null)
   const glow = useRef<HTMLDivElement>(null)
   const opened = useRef<HTMLDivElement>(null)
+  const lead = useRef<HTMLDivElement>(null)
+  // the scale Shipping opened was last drawn at, so what it holds is measured at its own size
+  const scaled = useRef(1)
+  // the tallest Shipping opened has been, at its own size, for the screen height it was measured in
+  const reach = useRef({ tall: 0, view: 0 })
   const vertical = useVerticalTrack()
-  const zooms = Boolean(inside) && !vertical
+  const zooms = Boolean(inside)
   // With the workflow's three stages on show, the way back to product is named for who proposes: the Brain.
   const proposing = stages === 3 ? 'Vinaya Brain proposes' : 'Proposing'
   useFitToPin(block, !reduced && !vertical)
@@ -447,24 +456,30 @@ export function TwoWorlds({
       // Only the Shipping box goes in: it grows and gives way to Shipping opened, while everything around it (the
       // fabric walls, the lines, the glow) stays exactly as the life cycle draws it.
       if (zooms) {
+        // The camera goes into the Shipping box: it grows and gives way to Shipping opened, which grows in out of it,
+        // while everything around it (the fabric walls, the lines, the glow) stays as the life cycle draws it. Nothing
+        // moves up or down: the section's head only fades where it stands, and comes back on the way out
         const box = track.current?.querySelectorAll<HTMLElement>(':scope > [data-panel]')[1]
         if (box) {
           box.style.opacity = String(1 - Math.min(1, zoom * 2))
           box.style.transform = zoom > 0 ? `scale(${1 + zoom * 0.5})` : ''
         }
-        // the lines' words step aside while Shipping is open: its agents stand where they were
+        if (lead.current) lead.current.style.opacity = zoom > 0 ? String(1 - Math.min(1, zoom / 0.3)) : ''
+        // the lines' words step aside while Shipping is open
         track.current?.toggleAttribute('data-opened', zoom > 0.25)
         if (opened.current) {
-          const settled = Math.max(0, (zoom - 0.3) / 0.7)
-          opened.current.style.opacity = String(settled)
-          // Shipping's agents stand on the life cycle's line: the opened view is moved to it, measured, never assumed
-          const line = track.current?.querySelector('[data-crossing-label]')?.parentElement?.getBoundingClientRect()
-          const room = opened.current.parentElement?.getBoundingClientRect()
-          const drop =
-            zoom > 0 && line && room
-              ? line.top + line.height / 2 - (room.top + opened.current.offsetTop + opened.current.offsetHeight / 2)
-              : 0
-          opened.current.style.transform = `translateY(${drop}px) scale(${0.6 + 0.4 * zoom})`
+          opened.current.style.opacity = String(Math.max(0, (zoom - 0.3) / 0.7))
+          const room = opened.current.getBoundingClientRect()
+          // drawn smaller when the screen is shorter than what it holds: measured at its own size (the scale it was
+          // drawn at taken off), and at the most it has held, so it is sized once for its tallest card and stays that
+          // size instead of growing and shrinking with every card; a new screen size starts again
+          const shown = opened.current.firstElementChild?.firstElementChild?.getBoundingClientRect()
+          const tall = shown ? shown.height / scaled.current : 0
+          const most = reach.current.view === room.height ? reach.current.tall : 0
+          reach.current = { tall: Math.max(most, tall), view: room.height }
+          const fit = reach.current.tall > 0 ? Math.max(0.5, Math.min(1, (room.height - 32) / reach.current.tall)) : 1
+          scaled.current = (0.6 + 0.4 * zoom) * fit
+          opened.current.style.transform = `scale(${scaled.current})`
           opened.current.style.visibility = zoom > 0.001 ? 'visible' : 'hidden'
         }
       }
@@ -517,7 +532,7 @@ export function TwoWorlds({
         center={words?.center}
         line={
           words?.line ??
-          `From product to production. Product decides what to build, and Vinaya takes it from there in ${stages === 3 ? 'three' : 'four'} stages, every one written down in the Log.`
+          `Your team decides what to build. Vinaya takes it to merge in ${stages === 3 ? 'three' : 'four'} stages, and writes every one to the Log.`
         }
         docs={docs}
       />
@@ -586,7 +601,11 @@ export function TwoWorlds({
             </div>
           </div>
           <DriftingMotes />
-          {!vertical && <div className='shrink-0'>{intro}</div>}
+          {!vertical && (
+            <div ref={lead} className='shrink-0 overflow-hidden'>
+              {intro}
+            </div>
+          )}
           <div className='relative flex min-h-0 flex-1 items-center overflow-hidden'>
             <div aria-hidden='true' className={cn(WRAP, 'pointer-events-none absolute inset-x-0 top-0')}>
               <div ref={ruler} />
@@ -629,19 +648,19 @@ export function TwoWorlds({
                 </div>
               </div>
             </div>
-            {/* Shipping, opened across the screen: it grows out of the Vinaya box as the camera goes in */}
-            {zooms && inside && (
-              <div
-                ref={opened}
-                aria-hidden={insideFrame < 0}
-                className='invisible absolute inset-0 flex origin-center items-center opacity-0'
-              >
-                <div className={cn(WRAP, 'flex w-full justify-center')}>
-                  {insideFrame >= 0 && inside.draw(insideFrame)}
-                </div>
-              </div>
-            )}
           </div>
+          {/* Shipping, opened: it grows out of the Shipping box as the camera goes in, centred on the pinned screen */}
+          {zooms && inside && (
+            <div
+              ref={opened}
+              aria-hidden={insideFrame < 0}
+              className='invisible absolute inset-0 flex origin-center items-center opacity-0'
+            >
+              <div className={cn(WRAP, 'flex w-full justify-center')}>
+                {insideFrame >= 0 && inside.draw(insideFrame)}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </section>

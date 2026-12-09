@@ -138,6 +138,7 @@ export function iconForHref(href: string): Icon | undefined {
 const NAME_ALIASES: Record<string, Element> = {
   docs: 'reference',
   'ways-of-work': 'guides',
+  'vibe-issue': 'hot-issue',
   'what-you-get': 'gates',
   'three-stages': 'life-cycle',
   capabilities: 'gates',
