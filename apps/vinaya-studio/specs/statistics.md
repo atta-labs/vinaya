@@ -6,7 +6,7 @@ Statistics is the Studio screen that says what the Log adds up to. It answers te
 
 ## What it never shows
 
-- A figure the Log does not hold. An answer the records cannot give reads "Unknown", with the reason, and a count of unknown figures sits at the top of the board.
+- A figure the Log does not hold. An answer the records cannot give reads "Unknown", with the reason, and the strip at the top of the board counts the reasons unknown.
 - A cause. Answers describe what the Log recorded; they never say one choice caused another. Every Statistics screen ends with that line.
 - A half-counted figure. While runs are still being read, no figure shows.
 - A run that has not ended, or one that names no task, plan task or phase. Both are counted as left out, never used.
@@ -32,7 +32,7 @@ A run counts under a process only when its records name that workflow: a Vinaya 
 At `/statistics/<answer>`, where `<answer>` is `q1` to `q10` or `confidence`; any other is not found. It keeps the board's filters. From the top: a way back to every answer, the number and question, one sentence on what it counts, the coverage strip, a table with one row per key, and the runs behind the picked key.
 
 - **The table.** Each answer names its own columns. Q1's are started, green, paused, escalated, the rounds each green run took (as one bar split into round 1, round 2, and round 3 or later, with the counts) and the median time to green. Pressing a row picks it. The table lays itself out by its own width: below 700px a row becomes a block of labelled values two to a line, and a table of one value column keeps each key and its value on one line.
-- **Runs behind.** The picked key's runs: each run's state (green, escalated, paused, stopped), its title, repository and work reference, process and version, rounds and time, and a link to its Mission Control task page.
+- **Runs behind.** The picked key's runs: each run's state (green, escalated, paused, stopped), its title, repository and work reference, process and version, rounds and time, and a link to its Mission Control task page. A run the sweep ended says so, with the sweep's reason, and is never shown as paused.
 
 ## Where the figures come from
 

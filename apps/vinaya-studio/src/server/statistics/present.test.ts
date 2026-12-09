@@ -366,4 +366,14 @@ describe('a run the sweep closed', () => {
     expect(swept.sweptBecause).toBe('pull request merged')
     expect('sweptBecause' in presentRun(run('b'), 'b', 'acme/widgets')).toBe(false)
   })
+
+  test('a paused run the sweep closed shows as stopped, never paused; one its runner left paused stays paused', () => {
+    const swept = presentRun(
+      run('a', { pauses: 1, stopRule: U(), sweptBecause: 'pull request merged' }),
+      'a',
+      'acme/widgets'
+    )
+    expect(swept.state).toBe('stopped')
+    expect(presentRun(run('b', { pauses: 1, stopRule: U() }), 'b', 'acme/widgets').state).toBe('paused')
+  })
 })

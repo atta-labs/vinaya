@@ -101,7 +101,7 @@ export async function sendSweptEnds(repository: string, env: NodeJS.ProcessEnv):
 export async function liveSweep(
   place: StatsPlace,
   server: CollectServer | undefined,
-  options: Pick<SweepOptions, 'only' | 'dryRun'> = {},
+  options: Pick<SweepOptions, 'only' | 'spare' | 'dryRun'> = {},
   env: NodeJS.ProcessEnv = process.env
 ): Promise<SweepReport> {
   const repository = place.repository
@@ -147,7 +147,7 @@ export async function sweepAtTaskStart(
         }
   await collectSummaries({ folder: place.folder, storeDir: place.storeDir, ...(server ? { server } : {}) })
   const own = await liveSweep(place, server, { only: { workRef: String(task), current: currentRunId } }, env)
-  const rest = await liveSweep(place, server, {}, env)
+  const rest = await liveSweep(place, server, { spare: currentRunId }, env)
   for (const run of [...own.closed, ...rest.closed])
     log(`Log sweep closed run ${run.runId} (task ${run.workRef ?? 'unknown'}): ${run.outcome}, ${run.rule}.`, 'done')
   for (const run of [...own.failed, ...rest.failed])

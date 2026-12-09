@@ -125,6 +125,8 @@ export type SweepOptions = {
   now?: () => number
   /** Only the open runs of one work, which the run `current` now carries on: the task-start close. */
   only?: { workRef: string; current: string }
+  /** A run never closed, whatever the rules say: the run the caller itself is, still going. */
+  spare?: string
   /** Decide and report, write nothing. */
   dryRun?: boolean
 }
@@ -181,6 +183,7 @@ export async function sweepOpenRuns(options: SweepOptions): Promise<SweepReport>
   for (const summary of all) {
     if (summary.finished || !summary.runId.known) continue
     const runId = summary.runId.value
+    if (runId === options.spare) continue
     const only = options.only
     if (
       only !== undefined &&

@@ -225,6 +225,31 @@ describe('sweeping a local copy', () => {
     ])
     expect(report.left).toEqual([])
   })
+
+  test('the spared run is never closed, even when a rule would close it', async () => {
+    const p = place()
+    for (const runId of ['mine', 'theirs']) {
+      const h = p.open(runId)
+      h.run.started({
+        process: 'vinaya',
+        work: { ref: runId === 'mine' ? '9' : '10' },
+        startTime: new Date(NOW - 2 * DAY)
+      })
+      h.run.paused({ why: 'escalation', startTime: new Date(NOW - 2 * DAY) })
+      h.run.exited({ kind: 'paused' })
+      await h.shutdown()
+    }
+    await collectSummaries({ folder: p.folder(), storeDir: p.storeDir })
+    const report = await sweepOpenRuns({
+      storeDir: p.storeDir,
+      folder: p.folder(),
+      forge: forge({}, { '9': 'closed', '10': 'closed' }),
+      open: (runId: string) => p.open(runId),
+      now: () => Date.now() + 2 * DAY,
+      spare: 'mine'
+    })
+    expect(report.closed.map((c) => c.runId)).toEqual(['theirs'])
+  })
 })
 
 describe('the forge through gh', () => {

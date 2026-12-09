@@ -865,7 +865,8 @@ const MAX_RUNS_LISTED = 20
 function runStateOf(run: RunSummary): StatisticsRun['state'] {
   if (run.stopRule.known && run.stopRule.value === 'approved') return 'green'
   if (run.stopRule.known && run.stopRule.value === 'escalated') return 'escalated'
-  if (run.pauses > 0) return 'paused'
+  // A run the sweep closed is ended, not waiting: its pause ended with it.
+  if (run.pauses > 0 && run.sweptBecause === undefined) return 'paused'
   return 'stopped'
 }
 
