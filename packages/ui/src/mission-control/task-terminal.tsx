@@ -63,6 +63,8 @@ export type TerminalTurn = { seat: string; round: number; startedAt: number | nu
 
 type TerminalPresentation = {
   embedded?: boolean
+  /** Draw the page's title as plain text, so a picture inside a page adds no heading to its outline. */
+  picture?: boolean
   /** A new request jumps to the first visible line for this seat and round within the recorded turn bounds. */
   scrollToTurn?: TerminalTurn
 }
@@ -131,6 +133,7 @@ export function TerminalView({
   placement = 'page',
   received = lines.length,
   embedded = false,
+  picture = false,
   scrollToTurn
 }: TerminalViewProps) {
   const [seats, setSeats] = useState<readonly string[]>([])
@@ -214,7 +217,7 @@ export function TerminalView({
     >
       {placement === 'page' && !embedded && (
         <>
-          <Heading level={1} size='2xl'>
+          <Heading level={1} size='2xl' plain={picture}>
             Task {task}
           </Heading>
           <Text tone='muted' size='sm'>
@@ -340,8 +343,7 @@ export function TerminalView({
         {pausedAt !== null && (
           // Centred by its row, not by a transform: the button's own hover and tap motion owns its transform.
           <div className='pointer-events-none absolute inset-x-0 top-3 flex justify-center'>
-            {/* The float's shadow sits on its holder, so the button stays as the library draws it. */}
-            <div className='pointer-events-auto rounded-md shadow-lg'>
+            <div className='pointer-events-auto rounded-md'>
               <Button
                 size='sm'
                 onClick={() => {
@@ -402,6 +404,7 @@ function LiveTerminal({
   pollMs = TERMINAL_POLL_MS,
   placement = 'page',
   embedded,
+  picture,
   scrollToTurn
 }: TaskTerminalProps) {
   const [{ lines, received }, setHistory] = useState({ lines: [] as TerminalLineView[], received: 0 })
@@ -455,6 +458,7 @@ function LiveTerminal({
       placement={placement}
       received={received}
       embedded={embedded}
+      picture={picture}
       scrollToTurn={scrollToTurn}
     />
   )

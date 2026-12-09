@@ -52,7 +52,7 @@ function DropdownMenuContent({ className, sideOffset = 4, ...props }: ContentPro
       gutter={sideOffset}
       data-side={currentPlacement?.split('-')[0]}
       className={cn(
-        'z-50 min-w-32 overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md outline-none',
+        'z-50 min-w-32 overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground outline-none',
         popupMotion,
         className
       )}

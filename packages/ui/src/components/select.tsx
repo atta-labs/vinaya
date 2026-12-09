@@ -45,7 +45,7 @@ function Select<V extends string | string[]>({
 }
 
 const selectTriggerVariants = cva(
-  "inline-flex w-fit cursor-pointer items-center justify-between gap-2 whitespace-nowrap rounded-md border border-input bg-transparent text-sm shadow-xs outline-none transition-[color,box-shadow,background-color] hover:bg-accent/40 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 aria-expanded:bg-accent/40 dark:bg-input/30 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg]:text-muted-foreground",
+  "inline-flex w-fit cursor-pointer items-center justify-between gap-2 whitespace-nowrap rounded-md border border-input bg-transparent text-sm outline-none transition-[color,box-shadow,background-color] hover:bg-accent/40 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 aria-expanded:bg-accent/40 dark:bg-input/30 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg]:text-muted-foreground",
   {
     variants: {
       variant: {
@@ -123,7 +123,7 @@ function SelectContent({ className, sideOffset = 4, ...props }: SelectContentPro
       gutter={sideOffset}
       data-side={currentPlacement?.split('-')[0]}
       className={cn(
-        'z-50 max-h-(--popover-available-height) min-w-(--popover-anchor-width) overflow-y-auto rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md outline-none',
+        'z-50 max-h-(--popover-available-height) min-w-(--popover-anchor-width) overflow-y-auto rounded-md border border-border bg-popover p-1 text-popover-foreground outline-none',
         popupMotion,
         className
       )}

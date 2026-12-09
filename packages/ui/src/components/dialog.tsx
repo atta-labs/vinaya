@@ -91,7 +91,7 @@ function DialogContent({ className, children, showCloseButton = true, ...props }
       unmountOnHide
       backdrop={<div data-slot='dialog-overlay' className={overlayClasses} />}
       className={cn(
-        'fixed top-1/2 left-1/2 z-50 flex w-full max-w-lg -translate-x-1/2 flex-col gap-4 rounded-lg border border-border bg-popover p-6 text-popover-foreground shadow-lg outline-none',
+        'fixed top-1/2 left-1/2 z-50 flex w-full max-w-lg -translate-x-1/2 flex-col gap-4 rounded-lg border border-border bg-popover p-6 text-popover-foreground outline-none',
         'translate-y-[calc(-50%+0.5rem)] scale-[0.96] opacity-0 transition-[opacity,scale,translate] duration-150 ease-in',
         'data-enter:-translate-y-1/2 data-enter:scale-100 data-enter:opacity-100 data-enter:duration-200 data-enter:ease-out',
         'motion-reduce:translate-y-[-50%] motion-reduce:scale-100 motion-reduce:transition-opacity',

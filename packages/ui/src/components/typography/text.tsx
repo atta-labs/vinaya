@@ -15,7 +15,7 @@ const sizeClasses: Record<TextSize, string> = {
 }
 
 const variantClasses: Record<TextVariant, string> = {
-  eyebrow: 'font-mono uppercase tracking-widest',
+  eyebrow: 'font-mono font-bold uppercase tracking-widest',
   lead: 'text-lg leading-normal sm:text-xl',
   intro: 'text-xl leading-snug sm:text-2xl',
   title: 'text-xl leading-tight tracking-tight',
@@ -28,7 +28,7 @@ const variantClasses: Record<TextVariant, string> = {
 function sizeFor(variant: TextVariant | undefined, size: TextSize | undefined): TextSize | undefined {
   if (size) return size
   if (!variant) return 'md'
-  return variant === 'eyebrow' ? 'sm' : undefined
+  return variant === 'eyebrow' ? 'xs' : undefined
 }
 
 const Text = React.forwardRef<HTMLElement, TextProps>(
