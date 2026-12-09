@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test'
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { traceIdFor } from '../src/contract/ids.js'
 import { hookRunId } from '../src/hooks/core.js'
 import { fixture } from './bin-fixture.js'
 
@@ -139,7 +140,8 @@ test('a live record entry not shaped as a session run id is never counted or mar
   try {
     await c.hook('codex', 'UserPromptSubmit', 'one')
     const directory = join(c.folder, '.hook-state')
-    const live = readdirSync(directory).find((f) => /^live-[0-9a-f]{32}\.json$/.test(f)) ?? ''
+    // The checkout's record is named by the SHA-256 of its real path, as the hooks name it.
+    const live = `live-${traceIdFor(realpathSync(c.cwd))}.json`
     const record = JSON.parse(readFileSync(join(directory, live), 'utf8'))
     record.runs['../../planted'] = { host: 'codex', seenAt: Date.now() }
     writeFileSync(join(directory, live), JSON.stringify(record))
