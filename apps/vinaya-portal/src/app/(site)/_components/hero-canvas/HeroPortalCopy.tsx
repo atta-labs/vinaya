@@ -219,7 +219,6 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
             {firstScreen ? (
               <>
                 <Heading
-                  caps
                   level={2}
                   variant='display'
                   weight='medium'
@@ -230,13 +229,12 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
                 >
                   <LetterText text={NAME[0] ?? ''} mode='flicker' spread={0.9} />
                 </Heading>
-                <Heading caps level={3} variant='title' weight='normal' family='sans' tone='muted' className='m-0 mt-3'>
+                <Heading level={3} variant='title' weight='normal' family='sans' tone='muted' className='m-0 mt-3'>
                   <LetterText text={NAME[1] ?? ''} mode='flicker' delay={0.25} spread={0.9} />
                 </Heading>
               </>
             ) : (
               <Heading
-                caps
                 level={2}
                 variant='page'
                 weight='normal'
@@ -275,7 +273,6 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
               className='origin-bottom-left transition-transform duration-1000 ease-in-out data-[on=on]:scale-[0.55] max-md:origin-bottom'
             >
               <Heading
-                caps
                 level={1}
                 variant='page'
                 weight='medium'
