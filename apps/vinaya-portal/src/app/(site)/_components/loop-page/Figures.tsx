@@ -49,13 +49,11 @@ export function Figures({ stats, accent }: { stats: readonly (readonly [string, 
   return (
     <dl
       ref={ref}
-      className='m-0 grid w-full grid-cols-1 justify-items-center gap-y-12 md:grid-cols-2 md:gap-x-10 xl:grid-cols-[repeat(4,auto)] xl:justify-center xl:gap-x-0 xl:[&>div+div]:border-l xl:[&>div+div]:border-border'
+      // two by two on a phone; from a tablet up, every figure in one row, however many there are
+      className='m-0 grid w-full grid-cols-2 gap-y-12 md:auto-cols-fr md:grid-flow-col md:grid-cols-none [&>div:nth-child(even)]:border-l [&>div]:border-border md:[&>div+div]:border-l'
     >
       {stats.map(([figure, label], i) => (
-        <div
-          key={label}
-          className='flex w-full flex-col items-center gap-4 whitespace-nowrap px-6 text-center xl:px-12'
-        >
+        <div key={label} className='flex w-full flex-col items-center gap-4 text-balance px-4 text-center lg:px-6'>
           <dt className='order-2'>
             <Text tracking='wider' caps as='span' size='md' tone='muted' weight='medium'>
               {label}

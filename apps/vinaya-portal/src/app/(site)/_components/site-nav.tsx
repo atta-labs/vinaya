@@ -3,11 +3,19 @@ import type { ReactNode } from 'react'
 import type { TopBarGroupItem, TopBarGroupSection, TopBarLinkGroup, TopBarNavItem } from '@/ui/topbar'
 import { DOCS_NAV } from '../docs/_lib/portal-docs'
 import { NamedIcon } from './icons'
-import { LoopPanels } from './LoopPanel'
-import { CyclingMenuIcon } from './CyclingMenuIcon'
-import { WaysOfWorkMorph } from './WaysOfWorkMorph'
+import { Badge } from '@vinaya/ui'
+import { EngineScene, HarnessScene } from './harness-previews'
+import { LoopPreview } from './LoopPanel'
 import { BrainLearnsScene, FindingScene, ProposalScene, StudioScene, TelemetryScene } from './menu-previews'
-import { BRAIN_HREF, BRAIN_PARTS, DEV_REVIEW_LOOP_HREF, PLAN_REVIEW_LOOP_HREF, brainPartHref } from './site-pages'
+import {
+  BRAIN_HREF,
+  BRAIN_PARTS,
+  DEV_REVIEW_LOOP_HREF,
+  ENGINE_HREF,
+  HARNESS_HREF,
+  PLAN_REVIEW_LOOP_HREF,
+  brainPartHref
+} from './site-pages'
 
 /**
  * The site's one navigation, shared by every top bar: the site's own, the docs
@@ -55,15 +63,11 @@ const menuLink = (
 
 const LOOP_HREF = DEV_REVIEW_LOOP_HREF
 const PLAN_REVIEW_HREF = PLAN_REVIEW_LOOP_HREF
-// Each menu is as wide as what it holds, no wider: two columns of cards; the list and its preview; two
+// Each menu is as wide as what it holds, no wider: the list and its preview; the list and its preview; two
 // columns of cards.
-const HARNESS_WIDTH = 'w-[min(34rem,calc(100vw-2rem))]'
+const HARNESS_WIDTH = 'w-[min(40rem,calc(100vw-2rem))]'
 const BRAIN_WIDTH = 'w-[min(40rem,calc(100vw-2rem))]'
 const DOCS_WIDTH = 'w-[min(32rem,calc(100vw-2rem))]'
-
-function harnessSection(label: string, id: string, description: string, icon: ReactNode): TopBarGroupItem {
-  return { label, href: `/harness#${id}`, description, icon }
-}
 
 /** A row of the footer's map: a name behind its own small icon. The map sends each row to the docs page that
  * explains it (SiteMap.tsx), so the address here is only where a row with no docs page falls back to. */
@@ -88,8 +92,9 @@ const HARNESS_MAP: TopBarGroupSection[] = [
     mapRow('Thinking', '/harness#three-stages'),
     mapRow('Executing', '/harness#three-stages'),
     mapRow('Retrospecting', '/harness#three-stages'),
-    mapRow('Plan review loop', PLAN_REVIEW_HREF, 'loop'),
-    mapRow('Dev review loop', LOOP_HREF, 'loop')
+    mapRow('Plan review loop', PLAN_REVIEW_HREF, 'planner-and-reviewer'),
+    mapRow('Dev review loop', LOOP_HREF, 'developer-and-reviewers'),
+    mapRow('Vinaya Engine', ENGINE_HREF)
   ]),
   mapBlock('Agents', [
     mapRow('Architect and Planner', '/harness#agents'),
@@ -121,30 +126,58 @@ const HARNESS_MAP: TopBarGroupSection[] = [
   ])
 ]
 
+const HARNESS_STEPS: TopBarGroupItem[] = [
+  {
+    ...row('Plan review loop', PLAN_REVIEW_HREF, 'Draft, review, approve', 'planner-and-reviewer'),
+    eyebrow: 'Plan',
+    preview: {
+      title: 'A doc in, approved tasks out',
+      line: 'The Planner drafts, a Reviewer judges, round after round.',
+      art: <LoopPreview kind='plan' />
+    }
+  },
+  {
+    ...row('Dev review loop', LOOP_HREF, 'Develop, review, merge', 'developer-and-reviewers'),
+    eyebrow: 'Build',
+    preview: {
+      title: 'A task in, a merged PR out',
+      line: 'The Developer builds, a Reviewer judges, until it merges.',
+      art: <LoopPreview kind='dev' />
+    }
+  },
+  {
+    ...row('Vinaya Engine', ENGINE_HREF, 'Runs every loop'),
+    eyebrow: 'Run',
+    badge: (
+      <Badge variant='outline' tone='accent' size='2xs'>
+        New
+      </Badge>
+    ),
+    preview: {
+      title: 'The power behind every loop',
+      line: 'One Engine starts the loops and keeps them running.',
+      art: <EngineScene />
+    }
+  }
+]
+
 const HARNESS: SiteMenu = {
   name: 'Vinaya harness',
   sections: [
     {
       title: 'Vinaya Harness',
       description: 'Runs the work',
-      layout: 'cards',
-      perRow: 2,
-      items: [
-        harnessSection('Ways of work', 'ways-of-work', 'Issue to milestone', <WaysOfWorkMorph />),
-        harnessSection(
-          'Life cycle',
-          'three-stages',
-          'Plan, execute, close',
-          <CyclingMenuIcon names={['Thinking', 'Executing', 'Retrospecting']} />
-        ),
-        harnessSection('Agents', 'agents', 'Who does what', <NamedIcon name='The agents' size='card' />),
-        harnessSection(
-          'Capabilities',
-          'what-you-get',
-          'Sandboxes and gates',
-          <NamedIcon name='What you get' size='card' />
-        )
-      ]
+      layout: 'preview',
+      overview: {
+        ...row('Overview', HARNESS_HREF, 'How it runs the work, and its four parts', 'Vinaya harness'),
+        exact: true,
+        preview: {
+          title: 'Your agents, run under one harness',
+          line: 'Ways of work, a life cycle, agents and the gates around them.',
+          art: <HarnessScene />
+        }
+      },
+      items: HARNESS_STEPS
     }
   ],
   footer: HARNESS_MAP
@@ -248,10 +281,7 @@ const DOCS: SiteMenu = { name: 'Docs', sections: DOCS_SECTIONS }
 export const SITE_MENUS: SiteMenu[] = [HARNESS, BRAIN, DOCS]
 
 export const SITE_LINKS: TopBarNavItem[] = [
-  menuLink(HARNESS, {
-    panelClassName: HARNESS_WIDTH,
-    aside: <LoopPanels planHref={PLAN_REVIEW_HREF} loopHref={LOOP_HREF} />
-  }),
+  menuLink(HARNESS, { panelClassName: HARNESS_WIDTH }),
   menuLink(BRAIN, { panelClassName: BRAIN_WIDTH }),
   menuLink(DOCS, { panelClassName: DOCS_WIDTH })
 ]

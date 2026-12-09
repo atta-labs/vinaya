@@ -76,10 +76,10 @@ export function BrainMark({ paused, quiet = false }: { paused: boolean; quiet?: 
 }
 
 /** Vinaya Brain: its mark on its own, the box fitted to the hemispheres' outline. */
-export function VinayaBrainIcon({ className, size, still = false }: IconProps) {
+export function VinayaBrainIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph size={size} className={className} viewBox='17.05 16 21.9 24'>
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='18.1 16.55 19.8 22.9'>
       <BrainMark paused={paused} />
     </Glyph>
   )

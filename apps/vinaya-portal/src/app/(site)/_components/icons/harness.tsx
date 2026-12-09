@@ -2,11 +2,12 @@
 
 import { motion } from 'motion/react'
 import { DOT, Glyph, iconMotion, type IconProps, LINE, MARK, useIconStill } from '@vinaya/ui'
+import { EngineReactor } from '../engine-reactor'
 
-export function VinayaHarnessIcon({ className, size, still = false }: IconProps) {
+export function VinayaHarnessIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph size={size} className={className} viewBox='5.559 5.559 44.882 44.882'>
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='5.559 5.559 44.882 44.882'>
       <path {...LINE} d='M28 28L11 11' />
       <path {...LINE} d='M28 28L45 11' />
       <path {...LINE} d='M28 28L11 45' />
@@ -76,10 +77,16 @@ export function VinayaHarnessIcon({ className, size, still = false }: IconProps)
   )
 }
 
-export function GetStartedIcon({ className, size, still = false }: IconProps) {
+/** Vinaya Engine: the hexagon reactor (EngineReactor), at the family's sizes. At the compact sizes (a menu row, a
+ * sidebar label) its coils are left out; the housing, the inner hexagon and the core igniting in it stay. */
+export function VinayaEngineIcon({ className, size = 'display', weight, align, still = false }: IconProps) {
+  return <EngineReactor size={size} weight={weight} align={align} className={className} still={still} />
+}
+
+export function GetStartedIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph size={size} className={className} viewBox='4.072 2.071 15.856 20.464'>
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='4.072 2.071 15.856 20.464'>
       <path
         {...LINE}
         d='M12 2.5C16 5 17.5 9 17 14L14.5 16.5H9.5L7 14C6.5 9 8 5 12 2.5ZM7 14L4.5 16.5V19L8.5 17.5M17 14L19.5 16.5V19L15.5 17.5'
@@ -101,10 +108,10 @@ export function GetStartedIcon({ className, size, still = false }: IconProps) {
   )
 }
 
-export function FeaturesIcon({ className, size, still = false }: IconProps) {
+export function FeaturesIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph size={size} className={className} viewBox='1.208 0 21.584 21.900'>
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='1.208 0 21.584 21.900'>
       <path {...LINE} d='M6.80 0.40 L12.00 3.40 L12.00 9.40 L6.80 12.40 L1.60 9.40 L1.60 3.40Z' />
       <path {...LINE} d='M17.19 0.40 L22.39 3.40 L22.39 9.40 L17.19 12.40 L12.00 9.40 L12.00 3.40Z' />
       <path {...MARK} d='M12.00 9.40 L17.19 12.40 L17.19 18.40 L12.00 21.40 L6.80 18.40 L6.80 12.40Z' />
@@ -120,22 +127,18 @@ export function FeaturesIcon({ className, size, still = false }: IconProps) {
       {paused ? null : (
         <>
           <motion.g key={paused ? 'still-7' : 'moving-7'} opacity={1} {...iconMotion('fsig', paused, -0.0, 10.0)}>
-            <g transform='translate(2.724 2.320) scale(0.34)'>
-              <path {...LINE} d='M5 4H19V21H5Z' strokeWidth='1.82' />
-              <path {...LINE} d='M8.5 11H15.5M8.5 14.5H15.5' strokeWidth='1.82' />
-              <path {...LINE} d='M8.5 18H12.5' strokeWidth='1.82' />
-              <path
-                {...LINE}
-                d='M13.20 6.07 L10.80 6.07 L9.60 4.00 L10.80 1.92 L13.20 1.92 L14.40 4.00Z'
-                strokeWidth='1.82'
-              />
-              <path {...LINE} d='M10.68 4.00L13.32 4.00' strokeWidth='1.82' />
+            <g data-weight='fine' data-scale={0.34} transform='translate(2.724 2.320) scale(0.34)'>
+              <path {...LINE} d='M5 4H19V21H5Z' />
+              <path {...LINE} d='M8.5 11H15.5M8.5 14.5H15.5' />
+              <path {...LINE} d='M8.5 18H12.5' />
+              <path {...LINE} d='M13.20 6.07 L10.80 6.07 L9.60 4.00 L10.80 1.92 L13.20 1.92 L14.40 4.00Z' />
+              <path {...LINE} d='M10.68 4.00L13.32 4.00' />
             </g>
           </motion.g>
           <motion.g key={paused ? 'still-8' : 'moving-8'} opacity={0} {...iconMotion('fsig', paused, -2.0, 10.0)}>
-            <g transform='translate(2.724 2.320) scale(0.34)'>
-              <path {...LINE} d='M3 21H21M6 21V15M10.5 21V11M15 21V13' strokeWidth='1.82' />
-              <path {...LINE} d='M19 21V9.2' strokeWidth='1.82' />
+            <g data-weight='fine' data-scale={0.34} transform='translate(2.724 2.320) scale(0.34)'>
+              <path {...LINE} d='M3 21H21M6 21V15M10.5 21V11M15 21V13' />
+              <path {...LINE} d='M19 21V9.2' />
               <path
                 fill='currentColor'
                 stroke='none'
@@ -144,34 +147,14 @@ export function FeaturesIcon({ className, size, still = false }: IconProps) {
             </g>
           </motion.g>
           <motion.g key={paused ? 'still-9' : 'moving-9'} opacity={0} {...iconMotion('fsig', paused, -4.0, 10.0)}>
-            <g transform='translate(2.724 2.320) scale(0.34)'>
-              <path {...LINE} d='M2.5 3.5H21.5V17H2.5ZM9 21H15M12 17V21' strokeWidth='1.82' />
-              <path {...LINE} d='M5 7.8H19M5 12.8H19' strokeWidth='1.82' />
-              <path
-                {...LINE}
-                d='M6.50 6.45 L7.66 7.12 L7.66 8.47 L6.50 9.15 L5.33 8.47 L5.33 7.12Z'
-                strokeWidth='1.82'
-              />
-              <path
-                {...LINE}
-                d='M11.00 6.45 L12.16 7.12 L12.16 8.47 L11.00 9.15 L9.83 8.47 L9.83 7.12Z'
-                strokeWidth='1.82'
-              />
-              <path
-                {...LINE}
-                d='M15.50 6.45 L16.66 7.12 L16.66 8.47 L15.50 9.15 L14.33 8.47 L14.33 7.12Z'
-                strokeWidth='1.82'
-              />
-              <path
-                {...LINE}
-                d='M6.50 11.45 L7.66 12.12 L7.66 13.47 L6.50 14.15 L5.33 13.47 L5.33 12.12Z'
-                strokeWidth='1.82'
-              />
-              <path
-                {...LINE}
-                d='M11.00 11.45 L12.16 12.12 L12.16 13.47 L11.00 14.15 L9.83 13.47 L9.83 12.12Z'
-                strokeWidth='1.82'
-              />
+            <g data-weight='fine' data-scale={0.34} transform='translate(2.724 2.320) scale(0.34)'>
+              <path {...LINE} d='M2.5 3.5H21.5V17H2.5ZM9 21H15M12 17V21' />
+              <path {...LINE} d='M5 7.8H19M5 12.8H19' />
+              <path {...LINE} d='M6.50 6.45 L7.66 7.12 L7.66 8.47 L6.50 9.15 L5.33 8.47 L5.33 7.12Z' />
+              <path {...LINE} d='M11.00 6.45 L12.16 7.12 L12.16 8.47 L11.00 9.15 L9.83 8.47 L9.83 7.12Z' />
+              <path {...LINE} d='M15.50 6.45 L16.66 7.12 L16.66 8.47 L15.50 9.15 L14.33 8.47 L14.33 7.12Z' />
+              <path {...LINE} d='M6.50 11.45 L7.66 12.12 L7.66 13.47 L6.50 14.15 L5.33 13.47 L5.33 12.12Z' />
+              <path {...LINE} d='M11.00 11.45 L12.16 12.12 L12.16 13.47 L11.00 14.15 L9.83 13.47 L9.83 12.12Z' />
               <path
                 fill='currentColor'
                 stroke='none'
@@ -180,29 +163,17 @@ export function FeaturesIcon({ className, size, still = false }: IconProps) {
             </g>
           </motion.g>
           <motion.g key={paused ? 'still-10' : 'moving-10'} opacity={0} {...iconMotion('fsig', paused, -6.0, 10.0)}>
-            <g transform='translate(2.724 2.320) scale(0.34)'>
-              <path
-                {...LINE}
-                d='M15.05 8.95A4.31 4.31 0 1 1 15.05 15.05L8.95 8.95A4.31 4.31 0 1 0 8.95 15.05Z'
-                strokeWidth='1.82'
-              />
-              <path
-                {...LINE}
-                d='M13.81 10.95 L13.81 13.05 L12.00 14.10 L10.18 13.05 L10.18 10.95 L12.00 9.90Z'
-                strokeWidth='1.82'
-              />
-              <path {...LINE} d='M12.00 13.15L12.00 10.84' strokeWidth='1.82' />
+            <g data-weight='fine' data-scale={0.34} transform='translate(2.724 2.320) scale(0.34)'>
+              <path {...LINE} d='M15.05 8.95A4.31 4.31 0 1 1 15.05 15.05L8.95 8.95A4.31 4.31 0 1 0 8.95 15.05Z' />
+              <path {...LINE} d='M13.81 10.95 L13.81 13.05 L12.00 14.10 L10.18 13.05 L10.18 10.95 L12.00 9.90Z' />
+              <path {...LINE} d='M12.00 13.15L12.00 10.84' />
             </g>
           </motion.g>
           <motion.g key={paused ? 'still-11' : 'moving-11'} opacity={0} {...iconMotion('fsig', paused, -8.0, 10.0)}>
-            <g transform='translate(2.724 2.320) scale(0.34)'>
-              <path {...LINE} d='M3 7H21M3 17H21' strokeWidth='1.82' />
-              <path
-                {...LINE}
-                d='M10.25 5.70 L10.25 8.30 L8.00 9.60 L5.74 8.30 L5.74 5.70 L8.00 4.40Z'
-                strokeWidth='1.82'
-              />
-              <path {...LINE} d='M8.00 8.43L8.00 5.57' strokeWidth='1.82' />
+            <g data-weight='fine' data-scale={0.34} transform='translate(2.724 2.320) scale(0.34)'>
+              <path {...LINE} d='M3 7H21M3 17H21' />
+              <path {...LINE} d='M10.25 5.70 L10.25 8.30 L8.00 9.60 L5.74 8.30 L5.74 5.70 L8.00 4.40Z' />
+              <path {...LINE} d='M8.00 8.43L8.00 5.57' />
               <path
                 fill='currentColor'
                 stroke='none'
@@ -211,34 +182,14 @@ export function FeaturesIcon({ className, size, still = false }: IconProps) {
             </g>
           </motion.g>
           <motion.g key={paused ? 'still-12' : 'moving-12'} opacity={1} {...iconMotion('fsig', paused, -0.7, 11.5)}>
-            <g transform='translate(13.116 2.320) scale(0.34)'>
-              <path {...LINE} d='M2.5 3.5H21.5V17H2.5ZM9 21H15M12 17V21' strokeWidth='1.82' />
-              <path {...LINE} d='M5 7.8H19M5 12.8H19' strokeWidth='1.82' />
-              <path
-                {...LINE}
-                d='M6.50 6.45 L7.66 7.12 L7.66 8.47 L6.50 9.15 L5.33 8.47 L5.33 7.12Z'
-                strokeWidth='1.82'
-              />
-              <path
-                {...LINE}
-                d='M11.00 6.45 L12.16 7.12 L12.16 8.47 L11.00 9.15 L9.83 8.47 L9.83 7.12Z'
-                strokeWidth='1.82'
-              />
-              <path
-                {...LINE}
-                d='M15.50 6.45 L16.66 7.12 L16.66 8.47 L15.50 9.15 L14.33 8.47 L14.33 7.12Z'
-                strokeWidth='1.82'
-              />
-              <path
-                {...LINE}
-                d='M6.50 11.45 L7.66 12.12 L7.66 13.47 L6.50 14.15 L5.33 13.47 L5.33 12.12Z'
-                strokeWidth='1.82'
-              />
-              <path
-                {...LINE}
-                d='M11.00 11.45 L12.16 12.12 L12.16 13.47 L11.00 14.15 L9.83 13.47 L9.83 12.12Z'
-                strokeWidth='1.82'
-              />
+            <g data-weight='fine' data-scale={0.34} transform='translate(13.116 2.320) scale(0.34)'>
+              <path {...LINE} d='M2.5 3.5H21.5V17H2.5ZM9 21H15M12 17V21' />
+              <path {...LINE} d='M5 7.8H19M5 12.8H19' />
+              <path {...LINE} d='M6.50 6.45 L7.66 7.12 L7.66 8.47 L6.50 9.15 L5.33 8.47 L5.33 7.12Z' />
+              <path {...LINE} d='M11.00 6.45 L12.16 7.12 L12.16 8.47 L11.00 9.15 L9.83 8.47 L9.83 7.12Z' />
+              <path {...LINE} d='M15.50 6.45 L16.66 7.12 L16.66 8.47 L15.50 9.15 L14.33 8.47 L14.33 7.12Z' />
+              <path {...LINE} d='M6.50 11.45 L7.66 12.12 L7.66 13.47 L6.50 14.15 L5.33 13.47 L5.33 12.12Z' />
+              <path {...LINE} d='M11.00 11.45 L12.16 12.12 L12.16 13.47 L11.00 14.15 L9.83 13.47 L9.83 12.12Z' />
               <path
                 fill='currentColor'
                 stroke='none'
@@ -247,29 +198,17 @@ export function FeaturesIcon({ className, size, still = false }: IconProps) {
             </g>
           </motion.g>
           <motion.g key={paused ? 'still-13' : 'moving-13'} opacity={0} {...iconMotion('fsig', paused, -3.0, 11.5)}>
-            <g transform='translate(13.116 2.320) scale(0.34)'>
-              <path
-                {...LINE}
-                d='M15.05 8.95A4.31 4.31 0 1 1 15.05 15.05L8.95 8.95A4.31 4.31 0 1 0 8.95 15.05Z'
-                strokeWidth='1.82'
-              />
-              <path
-                {...LINE}
-                d='M13.81 10.95 L13.81 13.05 L12.00 14.10 L10.18 13.05 L10.18 10.95 L12.00 9.90Z'
-                strokeWidth='1.82'
-              />
-              <path {...LINE} d='M12.00 13.15L12.00 10.84' strokeWidth='1.82' />
+            <g data-weight='fine' data-scale={0.34} transform='translate(13.116 2.320) scale(0.34)'>
+              <path {...LINE} d='M15.05 8.95A4.31 4.31 0 1 1 15.05 15.05L8.95 8.95A4.31 4.31 0 1 0 8.95 15.05Z' />
+              <path {...LINE} d='M13.81 10.95 L13.81 13.05 L12.00 14.10 L10.18 13.05 L10.18 10.95 L12.00 9.90Z' />
+              <path {...LINE} d='M12.00 13.15L12.00 10.84' />
             </g>
           </motion.g>
           <motion.g key={paused ? 'still-14' : 'moving-14'} opacity={0} {...iconMotion('fsig', paused, -5.3, 11.5)}>
-            <g transform='translate(13.116 2.320) scale(0.34)'>
-              <path {...LINE} d='M3 7H21M3 17H21' strokeWidth='1.82' />
-              <path
-                {...LINE}
-                d='M10.25 5.70 L10.25 8.30 L8.00 9.60 L5.74 8.30 L5.74 5.70 L8.00 4.40Z'
-                strokeWidth='1.82'
-              />
-              <path {...LINE} d='M8.00 8.43L8.00 5.57' strokeWidth='1.82' />
+            <g data-weight='fine' data-scale={0.34} transform='translate(13.116 2.320) scale(0.34)'>
+              <path {...LINE} d='M3 7H21M3 17H21' />
+              <path {...LINE} d='M10.25 5.70 L10.25 8.30 L8.00 9.60 L5.74 8.30 L5.74 5.70 L8.00 4.40Z' />
+              <path {...LINE} d='M8.00 8.43L8.00 5.57' />
               <path
                 fill='currentColor'
                 stroke='none'
@@ -278,22 +217,18 @@ export function FeaturesIcon({ className, size, still = false }: IconProps) {
             </g>
           </motion.g>
           <motion.g key={paused ? 'still-15' : 'moving-15'} opacity={0} {...iconMotion('fsig', paused, -7.6, 11.5)}>
-            <g transform='translate(13.116 2.320) scale(0.34)'>
-              <path {...LINE} d='M5 4H19V21H5Z' strokeWidth='1.82' />
-              <path {...LINE} d='M8.5 11H15.5M8.5 14.5H15.5' strokeWidth='1.82' />
-              <path {...LINE} d='M8.5 18H12.5' strokeWidth='1.82' />
-              <path
-                {...LINE}
-                d='M13.20 6.07 L10.80 6.07 L9.60 4.00 L10.80 1.92 L13.20 1.92 L14.40 4.00Z'
-                strokeWidth='1.82'
-              />
-              <path {...LINE} d='M10.68 4.00L13.32 4.00' strokeWidth='1.82' />
+            <g data-weight='fine' data-scale={0.34} transform='translate(13.116 2.320) scale(0.34)'>
+              <path {...LINE} d='M5 4H19V21H5Z' />
+              <path {...LINE} d='M8.5 11H15.5M8.5 14.5H15.5' />
+              <path {...LINE} d='M8.5 18H12.5' />
+              <path {...LINE} d='M13.20 6.07 L10.80 6.07 L9.60 4.00 L10.80 1.92 L13.20 1.92 L14.40 4.00Z' />
+              <path {...LINE} d='M10.68 4.00L13.32 4.00' />
             </g>
           </motion.g>
           <motion.g key={paused ? 'still-16' : 'moving-16'} opacity={0} {...iconMotion('fsig', paused, -9.9, 11.5)}>
-            <g transform='translate(13.116 2.320) scale(0.34)'>
-              <path {...LINE} d='M3 21H21M6 21V15M10.5 21V11M15 21V13' strokeWidth='1.82' />
-              <path {...LINE} d='M19 21V9.2' strokeWidth='1.82' />
+            <g data-weight='fine' data-scale={0.34} transform='translate(13.116 2.320) scale(0.34)'>
+              <path {...LINE} d='M3 21H21M6 21V15M10.5 21V11M15 21V13' />
+              <path {...LINE} d='M19 21V9.2' />
               <path
                 fill='currentColor'
                 stroke='none'
@@ -302,14 +237,10 @@ export function FeaturesIcon({ className, size, still = false }: IconProps) {
             </g>
           </motion.g>
           <motion.g key={paused ? 'still-17' : 'moving-17'} opacity={1} {...iconMotion('fsig', paused, -1.4, 13.0)}>
-            <g transform='translate(7.920 11.320) scale(0.34)'>
-              <path {...LINE} d='M3 7H21M3 17H21' strokeWidth='1.82' />
-              <path
-                {...LINE}
-                d='M10.25 5.70 L10.25 8.30 L8.00 9.60 L5.74 8.30 L5.74 5.70 L8.00 4.40Z'
-                strokeWidth='1.82'
-              />
-              <path {...LINE} d='M8.00 8.43L8.00 5.57' strokeWidth='1.82' />
+            <g data-weight='fine' data-scale={0.34} transform='translate(7.920 11.320) scale(0.34)'>
+              <path {...LINE} d='M3 7H21M3 17H21' />
+              <path {...LINE} d='M10.25 5.70 L10.25 8.30 L8.00 9.60 L5.74 8.30 L5.74 5.70 L8.00 4.40Z' />
+              <path {...LINE} d='M8.00 8.43L8.00 5.57' />
               <path
                 fill='currentColor'
                 stroke='none'
@@ -318,22 +249,18 @@ export function FeaturesIcon({ className, size, still = false }: IconProps) {
             </g>
           </motion.g>
           <motion.g key={paused ? 'still-18' : 'moving-18'} opacity={0} {...iconMotion('fsig', paused, -4.0, 13.0)}>
-            <g transform='translate(7.920 11.320) scale(0.34)'>
-              <path {...LINE} d='M5 4H19V21H5Z' strokeWidth='1.82' />
-              <path {...LINE} d='M8.5 11H15.5M8.5 14.5H15.5' strokeWidth='1.82' />
-              <path {...LINE} d='M8.5 18H12.5' strokeWidth='1.82' />
-              <path
-                {...LINE}
-                d='M13.20 6.07 L10.80 6.07 L9.60 4.00 L10.80 1.92 L13.20 1.92 L14.40 4.00Z'
-                strokeWidth='1.82'
-              />
-              <path {...LINE} d='M10.68 4.00L13.32 4.00' strokeWidth='1.82' />
+            <g data-weight='fine' data-scale={0.34} transform='translate(7.920 11.320) scale(0.34)'>
+              <path {...LINE} d='M5 4H19V21H5Z' />
+              <path {...LINE} d='M8.5 11H15.5M8.5 14.5H15.5' />
+              <path {...LINE} d='M8.5 18H12.5' />
+              <path {...LINE} d='M13.20 6.07 L10.80 6.07 L9.60 4.00 L10.80 1.92 L13.20 1.92 L14.40 4.00Z' />
+              <path {...LINE} d='M10.68 4.00L13.32 4.00' />
             </g>
           </motion.g>
           <motion.g key={paused ? 'still-19' : 'moving-19'} opacity={0} {...iconMotion('fsig', paused, -6.6, 13.0)}>
-            <g transform='translate(7.920 11.320) scale(0.34)'>
-              <path {...LINE} d='M3 21H21M6 21V15M10.5 21V11M15 21V13' strokeWidth='1.82' />
-              <path {...LINE} d='M19 21V9.2' strokeWidth='1.82' />
+            <g data-weight='fine' data-scale={0.34} transform='translate(7.920 11.320) scale(0.34)'>
+              <path {...LINE} d='M3 21H21M6 21V15M10.5 21V11M15 21V13' />
+              <path {...LINE} d='M19 21V9.2' />
               <path
                 fill='currentColor'
                 stroke='none'
@@ -342,34 +269,14 @@ export function FeaturesIcon({ className, size, still = false }: IconProps) {
             </g>
           </motion.g>
           <motion.g key={paused ? 'still-20' : 'moving-20'} opacity={0} {...iconMotion('fsig', paused, -9.2, 13.0)}>
-            <g transform='translate(7.920 11.320) scale(0.34)'>
-              <path {...LINE} d='M2.5 3.5H21.5V17H2.5ZM9 21H15M12 17V21' strokeWidth='1.82' />
-              <path {...LINE} d='M5 7.8H19M5 12.8H19' strokeWidth='1.82' />
-              <path
-                {...LINE}
-                d='M6.50 6.45 L7.66 7.12 L7.66 8.47 L6.50 9.15 L5.33 8.47 L5.33 7.12Z'
-                strokeWidth='1.82'
-              />
-              <path
-                {...LINE}
-                d='M11.00 6.45 L12.16 7.12 L12.16 8.47 L11.00 9.15 L9.83 8.47 L9.83 7.12Z'
-                strokeWidth='1.82'
-              />
-              <path
-                {...LINE}
-                d='M15.50 6.45 L16.66 7.12 L16.66 8.47 L15.50 9.15 L14.33 8.47 L14.33 7.12Z'
-                strokeWidth='1.82'
-              />
-              <path
-                {...LINE}
-                d='M6.50 11.45 L7.66 12.12 L7.66 13.47 L6.50 14.15 L5.33 13.47 L5.33 12.12Z'
-                strokeWidth='1.82'
-              />
-              <path
-                {...LINE}
-                d='M11.00 11.45 L12.16 12.12 L12.16 13.47 L11.00 14.15 L9.83 13.47 L9.83 12.12Z'
-                strokeWidth='1.82'
-              />
+            <g data-weight='fine' data-scale={0.34} transform='translate(7.920 11.320) scale(0.34)'>
+              <path {...LINE} d='M2.5 3.5H21.5V17H2.5ZM9 21H15M12 17V21' />
+              <path {...LINE} d='M5 7.8H19M5 12.8H19' />
+              <path {...LINE} d='M6.50 6.45 L7.66 7.12 L7.66 8.47 L6.50 9.15 L5.33 8.47 L5.33 7.12Z' />
+              <path {...LINE} d='M11.00 6.45 L12.16 7.12 L12.16 8.47 L11.00 9.15 L9.83 8.47 L9.83 7.12Z' />
+              <path {...LINE} d='M15.50 6.45 L16.66 7.12 L16.66 8.47 L15.50 9.15 L14.33 8.47 L14.33 7.12Z' />
+              <path {...LINE} d='M6.50 11.45 L7.66 12.12 L7.66 13.47 L6.50 14.15 L5.33 13.47 L5.33 12.12Z' />
+              <path {...LINE} d='M11.00 11.45 L12.16 12.12 L12.16 13.47 L11.00 14.15 L9.83 13.47 L9.83 12.12Z' />
               <path
                 fill='currentColor'
                 stroke='none'
@@ -378,18 +285,10 @@ export function FeaturesIcon({ className, size, still = false }: IconProps) {
             </g>
           </motion.g>
           <motion.g key={paused ? 'still-21' : 'moving-21'} opacity={0} {...iconMotion('fsig', paused, -11.8, 13.0)}>
-            <g transform='translate(7.920 11.320) scale(0.34)'>
-              <path
-                {...LINE}
-                d='M15.05 8.95A4.31 4.31 0 1 1 15.05 15.05L8.95 8.95A4.31 4.31 0 1 0 8.95 15.05Z'
-                strokeWidth='1.82'
-              />
-              <path
-                {...LINE}
-                d='M13.81 10.95 L13.81 13.05 L12.00 14.10 L10.18 13.05 L10.18 10.95 L12.00 9.90Z'
-                strokeWidth='1.82'
-              />
-              <path {...LINE} d='M12.00 13.15L12.00 10.84' strokeWidth='1.82' />
+            <g data-weight='fine' data-scale={0.34} transform='translate(7.920 11.320) scale(0.34)'>
+              <path {...LINE} d='M15.05 8.95A4.31 4.31 0 1 1 15.05 15.05L8.95 8.95A4.31 4.31 0 1 0 8.95 15.05Z' />
+              <path {...LINE} d='M13.81 10.95 L13.81 13.05 L12.00 14.10 L10.18 13.05 L10.18 10.95 L12.00 9.90Z' />
+              <path {...LINE} d='M12.00 13.15L12.00 10.84' />
             </g>
           </motion.g>
         </>
@@ -398,10 +297,10 @@ export function FeaturesIcon({ className, size, still = false }: IconProps) {
   )
 }
 
-export function DevProcessIcon({ className, size, still = false }: IconProps) {
+export function DevProcessIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph size={size} className={className} viewBox='4.666 1.371 14.412 21.258'>
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='4.666 1.371 14.412 21.258'>
       <path {...LINE} d='M7 6.2V17.8' />
       <g>
         <motion.path
@@ -434,10 +333,10 @@ export function DevProcessIcon({ className, size, still = false }: IconProps) {
   )
 }
 
-export function CliIcon({ className, size, still = false }: IconProps) {
+export function CliIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph size={size} className={className} viewBox='2.071 3.571 19.857 16.857'>
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='2.071 3.571 19.857 16.857'>
       <path {...LINE} d='M2.5 4H21.5V20H2.5ZM2.5 8.4H21.5' />
       <path {...DOT} d='M5.60 5.05 L6.59 5.62 L6.59 6.77 L5.60 7.35 L4.60 6.77 L4.60 5.62Z' />
       <path {...LINE} d='M8.90 5.05 L9.89 5.62 L9.89 6.77 L8.90 7.35 L7.90 6.77 L7.90 5.62Z' />

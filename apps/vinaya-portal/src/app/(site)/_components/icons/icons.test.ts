@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { AGENT_ICONS } from '@vinaya/ui'
+import { AGENT_ICONS, GLYPH_DETAIL, GLYPH_WEIGHT } from '@vinaya/ui'
 import { JSDOM } from 'jsdom'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -22,7 +22,9 @@ describe('custom icon rendering', () => {
       const drawing = svg(key)
       const box = drawing.getAttribute('viewBox')!.split(' ').map(Number)
       const accent = drawing.querySelector('[data-weight="mark"]')!
-      expect(Number(accent.getAttribute('stroke-width'))).toBeCloseTo((2.5 * Math.max(box[2]!, box[3]!)) / 56)
+      expect(Number(accent.getAttribute('stroke-width'))).toBeCloseTo(
+        (GLYPH_WEIGHT.fine * GLYPH_DETAIL.mark * Math.max(box[2]!, box[3]!)) / 56
+      )
     }
   })
 
@@ -36,7 +38,7 @@ describe('custom icon rendering', () => {
   })
 
   it('renders the complete still drawings without animation transforms or dash hiding', () => {
-    expect(Object.keys(ELEMENT_ICONS)).toHaveLength(61)
+    expect(Object.keys(ELEMENT_ICONS)).toHaveLength(63)
     for (const key of Object.keys(ELEMENT_ICONS) as (keyof typeof ELEMENT_ICONS)[]) {
       const drawing = svg(key)
       expect(drawing.querySelector('[style]')).toBeNull()

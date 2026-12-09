@@ -2,13 +2,20 @@
 
 import { useReducedMotion, type TargetAndTransition, type Transition } from 'motion/react'
 
-import type { IconSize } from './glyph'
+import type { GlyphAlign, GlyphWeight, IconSize } from './glyph'
 
 /**
  * Every drawn icon's props. `size` is the one way to size it, from the family's scale (`ICON_SIZE` in `glyph.tsx`);
  * `className` is for layout and colour only, never a size.
  */
-export type IconProps = { className?: string; size?: IconSize; still?: boolean }
+export type IconProps = {
+  className?: string
+  size?: IconSize
+  weight?: GlyphWeight
+  /** where a drawing narrower than its box sits in it; `start` lines a list's icons up on one edge */
+  align?: GlyphAlign
+  still?: boolean
+}
 
 export function useIconStill(still: boolean) {
   return Boolean(useReducedMotion()) || still

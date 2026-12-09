@@ -1,22 +1,29 @@
 'use client'
 
-import { closeNavigationMenus, cn, colorHex, NextLink, Text } from '@vinaya/ui'
+import { cn, colorHex, Text } from '@vinaya/ui'
 import { Check, GitMerge, GitPullRequestDraft } from 'lucide-react'
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react'
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react'
-import { LOOP_ACCENT, type LoopKind } from './loop-page/accent'
+import type { LoopKind } from './loop-page/accent'
 import { INF, lerp, type Pt, rgb, STRANDS, sampleStrand } from './menu-previews'
 
-/* The harness menu's own row, under its four cards: the two review loops, side by side. Each is the hero's
-   infinity with what goes in on its left and what comes out on its right: a particle of light leaves the input, joins
-   the loop and lights it as it races round, leaves again as a particle to the output, and the loop goes dark again. The two play one life cycle in
-   turn (CYCLE, below): doc, plan loop, tasks, task, dev loop, PR. */
+/* The two review loops, each drawn on its own: the hero's infinity with what goes in on its left and what comes out
+   on its right. A particle of light leaves the input, joins the loop and lights it as it races round, leaves again as a
+   particle to the output, and the loop goes dark again; after a rest (CYCLE, below) it plays again. The Harness menu's
+   preview shows one beside each loop's row. */
 
-// Room either side of the infinity for the line in and the line out, and a little above and below for the glow.
-const SIDE = 84
+// Room either side of the infinity, and a little above and below for the glow. A loop page's mark keeps a wide margin
+// round its loop; a drawn loop's margin is only the line in from its input and the line out to its output, short so the
+// input and the output sit close to the loop.
+const MARK_SIDE = 84
+const DIAGRAM_SIDE = 44
 const PAD = 16
-const W = INF.w + 2 * SIDE // 614
+const MARK_W = INF.w + 2 * MARK_SIDE // 614
+const DIAGRAM_W = INF.w + 2 * DIAGRAM_SIDE // 534
 const H = INF.h + 2 * PAD // 208
+/** The drawing's margin either side, and its whole width: a mark's when it plays alone, a drawn loop's otherwise. */
+const sideOf = (solo: boolean) => (solo ? MARK_SIDE : DIAGRAM_SIDE)
+const widthOf = (solo: boolean) => (solo ? MARK_W : DIAGRAM_W)
 
 // The hero's three strands, spread further apart: at menu size the hero's own spread would merge them into one line.
 const SPREAD = [
@@ -49,6 +56,12 @@ const SOLO_PACE = 0.32
 const SOLO = { rounds: 2, topSpeed: 2.5 } as const
 // a mark shown running for good goes at this fraction of the solo pace: slow, like the hero's
 const FOREVER_PACE = 0.55
+// seconds a built loop with a life takes to dissipate once its life is over
+const DISSIPATE = 2
+/* How it dissipates: its line breaks into a speck at every `every`th point of each strand, `size` screen pixels across
+   and at most `bright`; the line itself is gone by `line` of the way through. Each speck drifts up to `drift` drawing
+   units outward from the loop's centre, a little upward (`rise`), slowing as it goes. */
+const DUST = { every: 3, size: 0.9, bright: 0.9, line: 0.3, drift: 70, rise: 18 } as const
 type Side = 'left' | 'right'
 // above this speed (turns a second) the lobes blur into one, and both names stay lit
 const BLUR_SPEED = 3
@@ -86,11 +99,10 @@ function motionAt(tau: number, span: number, t: ReturnType<typeof timings>) {
   return { run: span + ve * (tau - t.loop), speed: ve }
 }
 
-/* The two cards play one life cycle between them, one thing lit at a time: the doc, then the plan loop runs and the
-   tasks light, then a task, then the dev loop runs and the PR lights; a pause, and the doc again.
-   `lead` is how long an input is lit before its line leaves, `hold` how long the tasks stay lit before a task takes
-   over, `rest` how long the PR stays lit before the doc. */
-const CYCLE = { lead: 0.6, hold: 0.7, rest: 1.6 }
+/* One turn of a loop: its input lit, the run, its output lit, and again.
+   `lead` is how long the input is lit before its line leaves, `rest` how long the output stays lit before the next
+   turn. */
+const CYCLE = { lead: 0.6, rest: 1.6 }
 
 const fract = (x: number) => x - Math.floor(x)
 
@@ -139,6 +151,8 @@ const pathLength = (pts: Pt[]) =>
   }, 0)
 
 function geometry(solo = false, arrive: Side | false = false) {
+  const SIDE = sideOf(solo)
+  const W = widthOf(solo)
   // In the menu the light runs the loop the other way round from the mark's, so the particle bringing the work can
   // come down onto the left lobe from its top, already running the loop's way, and leave the right lobe from its foot
   // the same goes for a mark that an arriving particle builds: it comes down from the top left onto its left lobe's crown
@@ -193,7 +207,7 @@ function geometry(solo = false, arrive: Side | false = false) {
   const pace = timings(span, solo ? SOLO.topSpeed : FLOW.topSpeed)
   const loop = pace.loop
   const run = enter + loop + leave
-  const period = 2 * (CYCLE.lead + run) + CYCLE.hold + CYCLE.rest
+  const period = CYCLE.lead + run + CYCLE.rest
   // how far the packet runs from the left lobe's foot to the crossing, where it first changes lobe; it changes
   // again every half round after that (the strand crosses itself at u = 0 and u = 0.5)
   const firstCross = (1 - entry.u) % 0.5
@@ -225,7 +239,6 @@ function readRamp(names: readonly [string, string]) {
 
 function LoopFlow({
   ramp: names,
-  stage,
   ins,
   outs,
   roles,
@@ -233,11 +246,15 @@ function LoopFlow({
   solo = false,
   delay = 0,
   from = 'left',
-  forever = false
+  forever = false,
+  life,
+  onGone
 }: {
   ramp: readonly [string, string]
-  /** 0 for the plan loop, which plays first in the life cycle; 1 for the dev loop, which plays second */
-  stage: 0 | 1
+  /** built by an arriving particle: seconds it runs once built before it dissipates; without it, it runs for good */
+  life?: number
+  /** told when a loop with a `life` has dissipated */
+  onGone?: () => void
   /** plays by itself, once, at a gentler pace and with no lines in or out: a loop shown on its own */
   solo?: boolean
   /** alone: seconds it waits, drawn but still, before its run starts */
@@ -263,6 +280,7 @@ function LoopFlow({
     const el = canvas.current
     const ctx = el?.getContext('2d')
     if (!el || !ctx) return
+    const W = widthOf(solo)
     const dpr = window.devicePixelRatio || 1
     // drawn at the size it is shown, so line widths are screen pixels and stay crisp however small the card is
     let scale = 1
@@ -343,8 +361,8 @@ function LoopFlow({
       if (roles[0].current) roles[0].current.dataset.round = String(maker)
       if (roles[1].current) roles[1].current.dataset.round = String(judge)
     }
-    // the output keeps the work until the next stage takes it: the tasks until a task lights, the PR until the doc
-    const holdEnd = g.run + (stage === 0 ? CYCLE.hold : CYCLE.rest)
+    // the output keeps the work until the next turn's input lights
+    const holdEnd = g.run + CYCLE.rest
     const draw = (c: number) => {
       ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0)
       ctx.clearRect(0, 0, W, H)
@@ -453,11 +471,45 @@ function LoopFlow({
         mark(lobe % 2 === 0 ? 2 : 0, lobe % 2 === 1 ? 2 : 0)
       }
     }
-    // where this loop starts in the life cycle: the plan loop after the doc's lead, the dev loop after the plan loop
-    // has run, the tasks have held and the task has had its lead
-    const start = solo ? CYCLE.lead : CYCLE.lead + stage * (g.run + CYCLE.hold + CYCLE.lead)
-    // alone, a turn is its own lead, its run and its rest; in the life cycle, both loops' turns
-    const period = solo ? CYCLE.lead + g.run + CYCLE.rest : g.period
+    // a built loop's dust: specks along its strands, each sent off outward from the loop's centre, a little at random
+    const centre = { x: sideOf(solo) + INF.w / 2, y: H / 2 }
+    const dust =
+      build && life !== undefined
+        ? g.strands.flatMap((pts) =>
+            pts
+              .filter((_, i) => i % DUST.every === 0)
+              .map((p) => {
+                const dx = p.x - centre.x
+                const dy = p.y - centre.y
+                const len = Math.hypot(dx, dy) || 1
+                const push = DUST.drift * (0.4 + Math.random() * 0.6)
+                const turn = (Math.random() - 0.5) * 1.2
+                const ux = dx / len
+                const uy = dy / len
+                return {
+                  p,
+                  vx: (ux * Math.cos(turn) - uy * Math.sin(turn)) * push,
+                  vy: (ux * Math.sin(turn) + uy * Math.cos(turn)) * push - DUST.rise * Math.random(),
+                  shine: 0.5 + Math.random() * 0.5
+                }
+              })
+          )
+        : []
+    // `k` (0–1) through the dissipation: the specks leave the line, slowing as they go, and go out
+    const scatter = (k: number) => {
+      const out = 1 - (1 - k) ** 2
+      const fade = (1 - k) ** 1.4
+      for (const d of dust) {
+        const x = d.p.x + d.vx * out
+        const y = d.p.y + d.vy * out
+        ctx.beginPath()
+        ctx.arc(x, y, (DUST.size * (1 - k * 0.5)) / scale, 0, Math.PI * 2)
+        ctx.fillStyle = color(x, DUST.bright * d.shine * fade)
+        ctx.fill()
+      }
+    }
+    // its first turn starts after its input's lead
+    const start = CYCLE.lead
     if (reduced) {
       draw(0)
       return () => {
@@ -481,7 +533,16 @@ function LoopFlow({
             ? // already a round in when it is first shown, so all three packets are on the loop
               Math.max(0, since) * SOLO_PACE * FOREVER_PACE + FLOW.enter + 1 / FLOW.startSpeed
             : Math.max(0, since) * SOLO_PACE - CYCLE.lead
+        // a built loop with a life dissipates when it is over: its line breaks into dust, which drifts off and goes out
+        const gone = build && life !== undefined ? Math.max(0, (since - life) / DISSIPATE) : 0
+        ctx.globalAlpha = Math.max(0, 1 - gone / DUST.line)
         draw(c)
+        ctx.globalAlpha = 1
+        if (gone > 0) scatter(Math.min(1, gone))
+        if (gone >= 1) {
+          onGone?.()
+          return
+        }
         if (runs || c < end) raf = requestAnimationFrame(tick)
         return
       }
@@ -490,7 +551,7 @@ function LoopFlow({
       draw(
         t < start - CYCLE.lead
           ? Number.NEGATIVE_INFINITY
-          : fract((t - start + CYCLE.lead) / period) * period - CYCLE.lead
+          : fract((t - start + CYCLE.lead) / g.period) * g.period - CYCLE.lead
       )
       raf = requestAnimationFrame(tick)
     }
@@ -500,9 +561,9 @@ function LoopFlow({
       observer.disconnect()
       resize.disconnect()
     }
-  }, [isPresent, reduced, names, stage, ins, outs, roles, onOut, solo, delay, from, forever])
-  // the canvas keeps the drawing's W × H shape
-  return <canvas ref={canvas} className='block aspect-[614/208] h-auto w-full' />
+  }, [isPresent, reduced, names, ins, outs, roles, onOut, solo, delay, from, forever, life, onGone])
+  // the canvas keeps the drawing's own shape: a mark's MARK_W × H, a drawn loop's DIAGRAM_W × H
+  return <canvas ref={canvas} className={cn('block h-auto w-full', solo ? 'aspect-[614/208]' : 'aspect-[534/208]')} />
 }
 
 /* What goes in and what comes out, drawn as small pictures of the thing itself, each in its own colour. Each sits
@@ -530,12 +591,12 @@ const FADE =
 // a role's name: quiet; half lit while the loop races; fully lit while the slowing packet runs its lobe
 const ROLE =
   'text-muted-foreground data-[round=1]:text-foreground/75 data-[round=2]:text-foreground transition-colors duration-200 motion-reduce:transition-none'
-const SHEET = `relative flex w-9 flex-col rounded-sm border bg-background opacity-55 group-data-[lit=true]:opacity-100 ${FADE}`
+const SHEET = `relative flex w-12 flex-col rounded-sm border bg-background opacity-55 group-data-[lit=true]:opacity-100 ${FADE}`
 const BAR = 'h-0.5 rounded-full bg-muted-foreground/50'
 
 function DocArt() {
   return (
-    <span className={`${SHEET} ${TONE.ring} h-11 gap-1 p-1.5`}>
+    <span className={`${SHEET} ${TONE.ring} h-15 gap-1.5 p-2`}>
       <span className='h-0.5 w-3/5 rounded-full bg-foreground' />
       <span className={`${BAR} w-full`} />
       <span className={`${BAR} w-5/6`} />
@@ -567,7 +628,7 @@ function Tick({ lit, tone }: { lit: boolean; tone: 'success' | 'chart' }) {
 
 function TasksArt({ lit }: { lit: boolean }) {
   return (
-    <span className={`${SHEET} ${TONE.success} h-11 justify-around divide-y divide-border px-1`}>
+    <span className={`${SHEET} ${TONE.success} h-15 justify-around divide-y divide-border px-1.5`}>
       {['w-full', 'w-4/5', 'w-11/12', 'w-3/5'].map((w) => (
         <span key={w} className='flex flex-1 items-center gap-0.5'>
           <span className='size-1 shrink-0 rounded-full bg-success' />
@@ -581,7 +642,7 @@ function TasksArt({ lit }: { lit: boolean }) {
 
 function TaskArt() {
   return (
-    <span className={`${SHEET} ${TONE.ring} h-11 gap-1 p-1.5`}>
+    <span className={`${SHEET} ${TONE.ring} h-15 gap-1.5 p-2`}>
       <span className='flex items-center gap-1'>
         <span className='size-1.5 shrink-0 rounded-full border border-ring' />
         <span className='h-0.5 w-full rounded-full bg-foreground' />
@@ -598,7 +659,7 @@ function PrArt({ lit }: { lit: boolean }) {
   const reduced = useReducedMotion()
   return (
     <span
-      className={`${SHEET} ${TONE.chart} h-11 items-center justify-center text-muted-foreground group-data-[lit=true]:text-chart-5`}
+      className={`${SHEET} ${TONE.chart} h-15 items-center justify-center text-muted-foreground group-data-[lit=true]:text-chart-5`}
     >
       <AnimatePresence mode='popLayout' initial={false}>
         <motion.span
@@ -608,7 +669,7 @@ function PrArt({ lit }: { lit: boolean }) {
           exit={reduced ? { opacity: 0 } : { scale: 0.6, opacity: 0 }}
           transition={{ duration: reduced ? 0 : 0.3, ease: 'easeOut' }}
         >
-          {lit ? <GitMerge className='size-4' /> : <GitPullRequestDraft className='size-4' />}
+          {lit ? <GitMerge className='size-5' /> : <GitPullRequestDraft className='size-5' />}
         </motion.span>
       </AnimatePresence>
       <Tick lit={lit} tone='chart' />
@@ -618,7 +679,6 @@ function PrArt({ lit }: { lit: boolean }) {
 
 type LoopProps = {
   ramp: readonly [string, string]
-  stage: 0 | 1
   input: ReactNode
   inputLabel: string
   inputAccent: Accent
@@ -632,7 +692,6 @@ type LoopProps = {
 /** A loop drawn: what goes in, the infinity, what comes out, and under them who stands at each lobe. */
 function LoopDiagram({
   ramp,
-  stage,
   input,
   inputLabel,
   inputAccent,
@@ -655,11 +714,11 @@ function LoopDiagram({
   const roles = useRef([maker, judge] as const).current
   const art = 'group flex items-center justify-center'
   return (
-    <span aria-hidden='true' className='grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1'>
+    <span aria-hidden='true' className='grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1 gap-y-1'>
       <span ref={inArt} className={art}>
         {input}
       </span>
-      <LoopFlow ramp={ramp} stage={stage} ins={ins} outs={outs} roles={roles} onOut={setOutLit} />
+      <LoopFlow ramp={ramp} ins={ins} outs={outs} roles={roles} onOut={setOutLit} />
       <span ref={outArt} className={art}>
         {output(outLit)}
       </span>
@@ -689,48 +748,14 @@ function LoopDiagram({
   )
 }
 
-function LoopCard({
-  href,
-  label,
-  title,
-  accent,
-  ...loop
-}: LoopProps & { href: string; label: string; title: string; accent: string }) {
-  return (
-    <NextLink
-      variant='unstyled'
-      href={href}
-      onClick={() => closeNavigationMenus()}
-      className='flex w-64 min-w-0 flex-col gap-2 rounded-xl border border-border bg-card p-3 text-card-foreground transition-colors hover:border-foreground/30 lg:w-auto'
-    >
-      <span className='flex min-w-0 flex-col gap-0.5'>
-        <span className={accent}>
-          <Text as='span' variant='eyebrow' size='xs'>
-            {label}
-          </Text>
-        </span>
-        <Text as='span' size='sm' weight='medium' leading='tight' className='whitespace-nowrap'>
-          {title}
-        </Text>
-      </span>
-      {/* in, the loop, out; under them the input's name, who stands at each lobe, the output's name */}
-      <LoopDiagram {...loop} />
-    </NextLink>
-  )
-}
-
 const PLAN_RAMP = ['--success', '--warning'] as const
 const DEV_RAMP = ['--ring', '--destructive'] as const
 
-/** The two review loops: what goes in, who makes and who judges, what comes out, and their colours. The menu's cards
+/** The two review loops: what goes in, who makes and who judges, what comes out, and their colours. The menu's previews
  * and the loop pages draw the same two. */
 const LOOPS = {
   plan: {
-    label: 'Plan Review Loop',
-    title: 'Draft, Review, Approve',
-    accent: LOOP_ACCENT.plan,
     ramp: PLAN_RAMP,
-    stage: 0,
     input: <DocArt />,
     inputLabel: 'Doc',
     inputAccent: 'ring',
@@ -741,11 +766,7 @@ const LOOPS = {
     judges: 'Reviewer'
   },
   dev: {
-    label: 'Dev Review Loop',
-    title: 'Develop, Review, Merge',
-    accent: LOOP_ACCENT.dev,
     ramp: DEV_RAMP,
-    stage: 1,
     input: <TaskArt />,
     inputLabel: 'Task',
     inputAccent: 'ring',
@@ -758,11 +779,7 @@ const LOOPS = {
 } as const satisfies Record<
   string,
   {
-    label: string
-    title: string
-    accent: string
     ramp: readonly [string, string]
-    stage: 0 | 1
     input: ReactNode
     inputLabel: string
     inputAccent: Accent
@@ -776,26 +793,20 @@ const LOOPS = {
 
 export type { LoopKind }
 
-export function LoopPanels({ planHref, loopHref }: { planHref: string; loopHref: string }) {
-  const card = (kind: LoopKind, href: string) => {
-    return <LoopCard href={href} {...LOOPS[kind]} />
-  }
-  return (
-    // the menu's cards side by side; in the phone and tablet sheet, one below the other at the menu cards' width, like its rows
-    <div className='flex flex-col gap-2 lg:grid lg:grid-cols-2'>
-      {card('plan', planHref)}
-      {card('dev', loopHref)}
-    </div>
-  )
+/** One loop drawn by itself, with no card around it: what goes in, the infinity, what comes out, who makes and who
+ * judges. The Harness menu's preview panel shows it beside the loop's row. */
+export function LoopPreview({ kind }: { kind: LoopKind }) {
+  return <LoopDiagram {...LOOPS[kind]} />
 }
 
 const NO_OUT = () => {}
 
-/* The loop's arrival: one particle of light comes from a top corner of the screen onto the top of a lobe, a bright
-   head with a tail that fades behind it. The moment it reaches the loop it becomes the loop's own packet, whose first
-   round draws the loop. Drawn on a canvas over the whole screen for that flight, then gone.
-   Each loop's particle comes its own way. The plan's, the idea still forming, comes from the top left, wavering, and
-   lands on the maker's lobe. The dev's, a task already decided, comes from the top right in one straight, quicker
+/* The loop's arrival: one particle of light comes onto the top of a lobe, a bright head with a tail that fades behind
+   it. The moment it reaches the loop it becomes the loop's own packet, whose first round draws the loop. On a loop
+   page it comes from a top corner of the screen, drawn on a canvas over the whole screen for that flight; out of the
+   Engine it comes from the Engine's core, drawn on a canvas over the Engine's scene. Then it is gone.
+   Each loop's particle comes its own way. The plan's, the idea still forming, comes from the left, wavering, and
+   lands on the maker's lobe. The dev's, a task already decided, comes from the right in one straight, quicker
    dive and lands on the judge's lobe. `flight` is seconds to the loop, `wobble` how far it wavers, `trail` its tail. */
 const ARRIVALS = {
   plan: { side: 'left', flight: 2.2, wobble: 1, trail: 0.16 },
@@ -805,11 +816,15 @@ const ARRIVALS = {
 function LoopArrival({
   kind,
   mark,
+  source,
   ramp: names,
   onDone
 }: {
   kind: LoopKind
   mark: RefObject<HTMLSpanElement | null>
+  /** where the particle comes from: the centre of this element, its canvas covering the nearest positioned box round
+   * them both. Without it, the particle comes from a top corner of the screen, its canvas covering the screen. */
+  source?: RefObject<HTMLElement | null>
   ramp: readonly [string, string]
   onDone: () => void
 }) {
@@ -820,26 +835,34 @@ function LoopArrival({
     const box = mark.current
     if (!el || !ctx || !box) return
     const dpr = window.devicePixelRatio || 1
-    const vw = window.innerWidth
-    const vh = window.innerHeight
-    el.width = Math.round(vw * dpr)
-    el.height = Math.round(vh * dpr)
+    // the canvas's own box is the frame the flight is drawn in; a scaled container shows it smaller on screen than its
+    // own size, so screen positions are divided by `zoom` into the canvas's units
+    const fw = el.clientWidth
+    const fh = el.clientHeight
+    el.width = Math.round(fw * dpr)
+    el.height = Math.round(fh * dpr)
+    const frame0 = el.getBoundingClientRect()
+    const zoom = frame0.width / Math.max(1, fw)
+    const local = (x: number, y: number) => ({ x: (x - frame0.left) / zoom, y: (y - frame0.top) / zoom })
     const [c0 = [0, 0, 0]] = readRamp(names)
     const ink = (a: number) => `rgb(${c0.map(Math.round).join(' ')} / ${a.toFixed(3)})`
     const ARRIVAL = ARRIVALS[kind]
     const right = ARRIVAL.side === 'right'
-    // where it lands: the crown of the lobe on its side, on screen
+    // where it lands: the crown of the lobe on its side, in the canvas's units
     const rect = box.getBoundingClientRect()
-    const scale = rect.width / W
-    const foot = geometry(true, ARRIVAL.side).into.at(-1) ?? { x: SIDE, y: H / 2 }
-    const to = { x: rect.left + foot.x * scale, y: rect.top + foot.y * scale }
+    const scale = rect.width / MARK_W / zoom
+    const foot = geometry(true, ARRIVAL.side).into.at(-1) ?? { x: MARK_SIDE, y: H / 2 }
+    const to = { x: local(rect.left, rect.top).x + foot.x * scale, y: local(rect.left, rect.top).y + foot.y * scale }
     // it wavers as it goes: a wobble across its path that dies away as it nears the loop, so it lands true.
-    // It comes from the top corner on its side, falling and levelling out onto the lobe's crown: it never drops
-    // below it, so it stays clear of the words under the loop
-    const from = { x: right ? vw + 24 : -24, y: -24 }
+    // From a top corner it falls and levels out onto the lobe's crown: it never drops below it, so it stays clear of
+    // the words under the loop. From an element it leaves that element's centre
+    const origin = source?.current?.getBoundingClientRect()
+    const from = origin
+      ? local(origin.left + origin.width / 2, origin.top + origin.height / 2)
+      : { x: right ? fw + 24 : -24, y: -24 }
     const c1 = { x: from.x + (to.x - from.x) * 0.35, y: from.y + (to.y - from.y) * 0.9 }
     // it lands level, running the loop's way at that crown: rightward on the left lobe, leftward on the right one
-    const c2 = { x: to.x + (right ? 1 : -1) * vw * 0.12, y: to.y }
+    const c2 = { x: to.x + (right ? 1 : -1) * fw * 0.12, y: to.y }
     const curve = (k: number) => {
       const m = 1 - k
       const a = m * m * m
@@ -848,7 +871,7 @@ function LoopArrival({
       const d = k * k * k
       return { x: a * from.x + b * c1.x + c * c2.x + d * to.x, y: a * from.y + b * c1.y + c * c2.y + d * to.y }
     }
-    const WOBBLE = { size: Math.min(46, vh * 0.05) * ARRIVAL.wobble, turns: 2.6 }
+    const WOBBLE = { size: Math.min(46, fh * 0.05) * ARRIVAL.wobble, turns: 2.6 }
     const at = (k: number) => {
       const p = curve(k)
       const q = curve(Math.min(1, k + 0.002))
@@ -872,14 +895,17 @@ function LoopArrival({
     const ease = (x: number) => (x <= 1 ? (2 - land) * x + (land - 1) * x * x : 1 + land * (x - 1))
     const t0 = performance.now() / 1000
     let raf = 0
-    const frame = () => {
+    const tick = () => {
       const x = Math.min(1 + drain, (performance.now() / 1000 - t0) / ARRIVAL.flight)
-      // the path is on the page, not the screen: it moves with the loop when the page scrolls, so the particle always
-      // lands where the loop is drawn
+      // the path is on the loop, not the frame: it moves with the loop when the page scrolls under a canvas fixed to
+      // the screen, so the particle always lands where the loop is drawn
       const now = box.getBoundingClientRect()
+      const frame = el.getBoundingClientRect()
+      const dx = (now.left - frame.left - (rect.left - frame0.left)) / zoom
+      const dy = (now.top - frame.top - (rect.top - frame0.top)) / zoom
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-      ctx.clearRect(0, 0, vw, vh)
-      ctx.setTransform(dpr, 0, 0, dpr, dpr * (now.left - rect.left), dpr * (now.top - rect.top))
+      ctx.clearRect(0, 0, fw, fh)
+      ctx.setTransform(dpr, 0, 0, dpr, dpr * dx, dpr * dy)
       ctx.lineCap = 'round'
       const head = ease(x)
       const steps = 28
@@ -911,27 +937,43 @@ function LoopArrival({
         ctx.fill()
         ctx.shadowBlur = 0
       }
-      if (x < 1 + drain) raf = requestAnimationFrame(frame)
+      if (x < 1 + drain) raf = requestAnimationFrame(tick)
       else onDone()
     }
-    raf = requestAnimationFrame(frame)
+    raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-  }, [kind, mark, names, onDone])
-  return <canvas ref={canvas} className='pointer-events-none fixed inset-0 z-10 size-full' />
+  }, [kind, mark, source, names, onDone])
+  return (
+    <canvas ref={canvas} className={cn('pointer-events-none inset-0 z-10 size-full', source ? 'absolute' : 'fixed')} />
+  )
 }
 
-/** The menu's loop by itself, with no lines in or out, played once: a loop page's mark over its name. With `arrive`,
- * one particle of light comes from a top corner of the screen first (ARRIVALS) and, reaching it, draws the loop, which
- * then runs on. With `running`, it is shown already running, slowly, for good. */
+/** The box a mark is drawn in: a loop page's, over its name, or the full width of the box it is put in. */
+const MARK_BOX = { page: 'block w-72 sm:w-96', fill: 'block w-full' } as const
+
+/** The menu's loop by itself, with no lines in or out: a loop page's mark over its name, or one of the Engine's loops.
+ * With `arrive`, one particle of light comes first (ARRIVALS), from a top corner of the screen or, with `source`, out of
+ * that element, and reaching the loop draws it; the loop then runs on, for good or, with `life`, for that many seconds
+ * before it dissipates and `onGone` is told. With `running`, it is shown already running, slowly, for good. */
 export function LoopMark({
   kind,
   arrive = false,
-  running = false
+  running = false,
+  source,
+  life,
+  onGone,
+  size = 'page'
 }: {
   kind: LoopKind
   arrive?: boolean
   /** runs on for good, slowly, already running when shown */
   running?: boolean
+  /** the element the arriving particle leaves; its canvas covers the nearest positioned box round it and the loop */
+  source?: RefObject<HTMLElement | null>
+  /** seconds the built loop runs before it dissipates */
+  life?: number
+  onGone?: () => void
+  size?: keyof typeof MARK_BOX
 }) {
   const maker = useRef<HTMLSpanElement>(null)
   const judge = useRef<HTMLSpanElement>(null)
@@ -942,13 +984,12 @@ export function LoopMark({
   const coming = arrive && !reduced
   const [flying, setFlying] = useState(coming)
   const done = useRef(() => setFlying(false)).current
-  const { ramp, stage } = LOOPS[kind]
+  const { ramp } = LOOPS[kind]
   return (
     <>
-      <span ref={box} aria-hidden='true' className='block w-72 sm:w-96'>
+      <span ref={box} aria-hidden='true' className={MARK_BOX[size]}>
         <LoopFlow
           ramp={ramp}
-          stage={stage}
           ins={none}
           outs={none}
           roles={roles}
@@ -957,10 +998,12 @@ export function LoopMark({
           delay={coming ? ARRIVALS[kind].flight : 0}
           from={ARRIVALS[kind].side}
           forever={running}
+          life={life}
+          onGone={onGone}
         />
       </span>
-      {/* the particle flies over the whole screen, outside the loop's own box */}
-      {flying && <LoopArrival kind={kind} mark={box} ramp={ramp} onDone={done} />}
+      {/* the particle flies outside the loop's own box: over the whole screen, or over the box round its source */}
+      {flying && <LoopArrival kind={kind} mark={box} source={source} ramp={ramp} onDone={done} />}
     </>
   )
 }
