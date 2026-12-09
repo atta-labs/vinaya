@@ -4966,8 +4966,9 @@ export async function dispatchRole(
         : {})
     })
     if (staged === null) {
-      if (codexRequireIsolation || codexPlannerSeat !== null)
-        codexHomeFailureReason = missingSubscriptionLoginReason('codex')
+      if (codexRequireIsolation) codexHomeFailureReason = missingSubscriptionLoginReason('codex')
+      // A Planner seat cannot ride a home that was never staged.
+      else if (codexPlannerSeat !== null) codexHomeFailureReason = missingSubscriptionLoginReason('codex')
     } else {
       codexHomeDir = staged.codexHome
       // Prove the freshly-staged (copied) credential actually authenticates
