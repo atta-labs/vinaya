@@ -668,7 +668,7 @@
             "ALL_ATTRIBUTE_NAMES": ["const ALL_ATTRIBUTE_NAMES: readonly string[]"],
             "ALL_EVENT_NAMES": ["const ALL_EVENT_NAMES: readonly string[]"],
             "ALL_SPAN_NAMES": ["const ALL_SPAN_NAMES: readonly string[]"],
-            "ATTRIBUTE_NAMES": ["sha256:81b928c55e5af537aaa680774cb87ce17276f0315a33afff084225ccc9cd2f29"],
+            "ATTRIBUTE_NAMES": ["sha256:c82800b1be9b6ef7c4f4e9802d32b4a501321b39402d7762efd2a03b1923b4a3"],
             "ActionVerified": [
               "type ActionVerified = { action: string; target: string; result: 'success' | 'failure' | 'uncertain'; errorType?: string; };"
             ],
@@ -734,7 +734,7 @@
             "ConfidenceStated": [
               "type ConfidenceStated = { /** 0 to 100; absent when the agent gave none. */ confidence?: number; reason?: string; afterExtraTurn?: boolean; agent?: SpanParent; };"
             ],
-            "ConnectOptions": ["sha256:5db7f0105cc3927e1535c82fdb42c21d05fe9a92fb84bdd468785bc358a5b105"],
+            "ConnectOptions": ["sha256:e229f47e02d213c15d2d5032838cf13c584b196e93fe97b309855ab63c5e7a81"],
             "ContractFailure": ["type ContractFailure = ReservedName;"],
             "ConvertedEarlierRecord": [
               "type ConvertedEarlierRecord = { resource: Resource; } & ({ type: 'span'; record: Span; } | { type: 'log'; record: LogRecord; });"
@@ -1129,7 +1129,7 @@
             "ALL_ATTRIBUTE_NAMES": ["const ALL_ATTRIBUTE_NAMES: readonly string[]"],
             "ALL_EVENT_NAMES": ["const ALL_EVENT_NAMES: readonly string[]"],
             "ALL_SPAN_NAMES": ["const ALL_SPAN_NAMES: readonly string[]"],
-            "ATTRIBUTE_NAMES": ["sha256:81b928c55e5af537aaa680774cb87ce17276f0315a33afff084225ccc9cd2f29"],
+            "ATTRIBUTE_NAMES": ["sha256:c82800b1be9b6ef7c4f4e9802d32b4a501321b39402d7762efd2a03b1923b4a3"],
             "AttributeName": ["type AttributeName = (typeof ATTRIBUTE_NAMES)[keyof typeof ATTRIBUTE_NAMES];"],
             "EARLIER_EVENT_PREFIX": ["const EARLIER_EVENT_PREFIX = \"vinaya.earlier.\""],
             "EARLIER_WRITER_PREFIX": ["const EARLIER_WRITER_PREFIX = \"earlier:\""],

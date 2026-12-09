@@ -53,6 +53,12 @@ export const SUPERPOWERS_PROCESS = 'superpowers'
 /** The workflow a GSD phase's run belongs to: its process, whichever coding agent ran it. */
 export const GSD_PROCESS = 'gsd'
 
+/** A work reference a session run can be marked with: one line of printable text, such as `owner/repo#12`. */
+export const WORK_REF = /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]{1,200}$/u
+
+/** A workflow name a session run can be marked with, such as `vibe` or `superpowers`. */
+export const WORKFLOW = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9])?$/
+
 const stepKind = z.enum([
   'reading',
   'searching',
@@ -124,6 +130,8 @@ const agentState = z
   })
   .strict()
 
+const markState = z.object({ workRef: z.string().regex(WORK_REF), workflow: z.string().regex(WORKFLOW) }).strict()
+
 const sessionState = z
   .object({
     run: count.nullable().optional(),
@@ -135,12 +143,15 @@ const sessionState = z
     startedAt: count.optional(),
     superpowers: superpowersState.optional(),
     gsd: gsdState.optional(),
+    mark: markState.optional(),
     agents: z.record(agentState)
   })
   .strict()
   .refine((state) => typeof state.run === 'number' || Object.keys(state.agents).length === 0)
 
 type State = z.infer<typeof sessionState>
+/** What `vinaya-log mark` gave a session's run: the work it is for and the workflow it belongs to. */
+export type SessionMark = NonNullable<State['mark']>
 type Agent = z.infer<typeof agentState>
 export type StepDetails = z.infer<typeof stepDetails>
 type Location = { repoRoot: string; repository?: string }
@@ -194,6 +205,105 @@ function save(path: string, data: string): void {
   }
 }
 
+/**
+ * The hook state folder of the repository's Log folder (`.hook-state`), made when missing, and the settings it was
+ * found from; `undefined` when the Log records nothing.
+ */
+export function hookStateFolder(
+  location: Location
+): { directory: string; resolved: Extract<ReturnType<typeof resolveSettings>, { ok: true }> } | undefined {
+  const resolved = resolveSettings(location)
+  if (!resolved.ok || resolved.settings.logs === false) return undefined
+  const folder = copyFolder({ ...location, repository: location.repository, settings: resolved.settings })
+  const directory = join(folder, '.hook-state')
+  mkdirSync(directory, { recursive: true, mode: 0o700 })
+  if (realpathSync(directory) !== directory) throw new Error('unsafe hook state directory')
+  return { directory, resolved }
+}
+
+/** How long a live session run that no hook has seen since is still counted live: a session that died says nothing. */
+export const LIVE_FOR_MS = 24 * 60 * 60 * 1000
+
+const liveRecord = z.object({ runs: z.record(z.object({ host: z.string().max(40), seenAt: count }).strict()) }).strict()
+type LiveRecord = z.infer<typeof liveRecord>
+
+function checkoutKey(repoRoot: string): string {
+  let root = repoRoot
+  try {
+    root = realpathSync(repoRoot)
+  } catch {}
+  return traceIdFor(root)
+}
+
+/**
+ * The checkout's record of its live session runs, kept in the hook state folder, one per checkout (worktrees of one
+ * repository share the folder). The hooks write it under its own lock; runs no hook has seen for a day are dropped.
+ */
+async function noteLive(
+  directory: string,
+  repoRoot: string,
+  runId: string,
+  host: string,
+  live: boolean
+): Promise<void> {
+  const key = checkoutKey(repoRoot)
+  const path = join(directory, `live-${key}.json`)
+  const release = await acquireHookLock(join(directory, `live-${key}.locks`), 400)
+  try {
+    const before = loadJson(path)
+    const record: LiveRecord = liveRecord.safeParse(before).data ?? { runs: {} }
+    const now = Date.now()
+    for (const [id, entry] of Object.entries(record.runs)) if (now - entry.seenAt > LIVE_FOR_MS) delete record.runs[id]
+    if (live) record.runs[runId] = { host, seenAt: now }
+    else delete record.runs[runId]
+    const after = JSON.stringify(record)
+    if (after !== JSON.stringify(before)) save(path, after)
+  } finally {
+    release()
+  }
+}
+
+/** The session runs the checkout's record holds as live, seen within the last day. */
+export function liveRuns(directory: string, repoRoot: string): string[] {
+  const parsed = liveRecord.safeParse(loadJson(join(directory, `live-${checkoutKey(repoRoot)}.json`)))
+  if (!parsed.success) return []
+  const now = Date.now()
+  return Object.entries(parsed.data.runs)
+    .filter(([, entry]) => now - entry.seenAt <= LIVE_FOR_MS)
+    .map(([id]) => id)
+    .sort()
+}
+
+/** Why a session run could not be marked, said to the person who asked. */
+export type MarkRefusal = { refused: string }
+
+/**
+ * Marks a session's run with a work reference and a workflow, under the hook lock the hooks take: every record its
+ * hooks write after the mark carries them. Refused when the run has no state in this repository's hook state folder or
+ * is not open.
+ */
+export async function markSessionRun(
+  location: Location,
+  runId: string,
+  mark: SessionMark
+): Promise<MarkRefusal | undefined> {
+  const found = hookStateFolder(location)
+  if (found === undefined) return { refused: 'the Log records nothing here (logs are off or the settings are invalid)' }
+  const path = join(found.directory, `${runId}.json`)
+  const release = await acquireHookLock(join(found.directory, `${runId}.locks`), 1500)
+  try {
+    const before = loadJson(path)
+    if (before === undefined) return { refused: `run ${runId} has no hook state here: its hooks have not recorded it` }
+    const state = sessionState.parse(before)
+    if (typeof state.run !== 'number') return { refused: `run ${runId} is not open: its session ended` }
+    state.mark = markState.parse(mark)
+    save(path, JSON.stringify(state))
+    return undefined
+  } finally {
+    release()
+  }
+}
+
 export async function withHookSession(
   runId: string,
   location: Location,
@@ -204,14 +314,13 @@ export async function withHookSession(
     end?: boolean
     agentId?: string | undefined
     transcript?: (offset: number, progress?: TranscriptProgress) => Promise<TranscriptResult>
+    /** Whether the session's run is live in the checkout from this hook on (`true`) or no longer (`false`). */
+    live?: boolean
   } = {}
 ): Promise<void> {
-  const resolved = resolveSettings(location)
-  if (!resolved.ok || resolved.settings.logs === false) return
-  const folder = copyFolder({ ...location, repository: location.repository, settings: resolved.settings })
-  const directory = join(folder, '.hook-state')
-  mkdirSync(directory, { recursive: true, mode: 0o700 })
-  if (realpathSync(directory) !== directory) throw new Error('unsafe hook state directory')
+  const found = hookStateFolder(location)
+  if (found === undefined) return
+  const { directory, resolved } = found
   const path = join(directory, `${runId}.json`)
   const index = agentIndex(options.agentId)
   const shard = options.agentId === undefined ? undefined : join(directory, `${runId}.${traceIdFor(index)}.agent.json`)
@@ -252,6 +361,13 @@ export async function withHookSession(
   }
   try {
     if (state.run === null && !options.resume && !(shard !== undefined && options.end)) return
+    if (options.live !== undefined) {
+      try {
+        await noteLive(directory, location.repoRoot, runId, host.name, options.live)
+      } catch {
+        // The live record only helps `vinaya-log mark` find the run; a record it misses never stops the hook's own.
+      }
+    }
     const before = JSON.stringify(state)
     for (const [key, agent] of Object.entries(state.agents)) {
       if (key === 'main') continue
@@ -265,13 +381,14 @@ export async function withHookSession(
     let failed = false
     const taskHandles: LogHandle[] = []
     // A plan task is a run of its own, so its records go through a handle of its own.
-    const openLog = (taskRunId: string, work: Work): LogHandle => {
+    const openLog = (taskRunId: string, work: Work, workflow: string): LogHandle => {
       const opened = connectHookWriter(
         {
           ...location,
           runId: taskRunId,
           processName: host.name,
           work,
+          workflow,
           onError: () => {
             failed = true
           }
@@ -281,11 +398,14 @@ export async function withHookSession(
       taskHandles.push(opened)
       return opened
     }
+    // A run `vinaya-log mark` marked carries its work reference and workflow on every record written after the mark.
+    const mark = state.mark
     const handle = connectHookWriter(
       {
         ...location,
         runId,
         processName: host.name,
+        ...(mark === undefined ? {} : { work: { ref: mark.workRef }, workflow: mark.workflow }),
         onError: () => {
           failed = true
         }
@@ -358,7 +478,7 @@ class HookSession {
     private readonly state: State,
     private readonly host: HookHost,
     private readonly checkWrite: () => void,
-    private readonly openLog: (runId: string, work: Work) => LogHandle
+    private readonly openLog: (runId: string, work: Work, workflow: string) => LogHandle
   ) {}
 
   private readonly taskLogs = new Map<number, LogHandle>()
@@ -390,7 +510,11 @@ class HookSession {
     if (known !== undefined) return known
     const open = this.state.superpowers?.tasks[task]
     if (open === undefined) return undefined
-    const log = this.openLog(`${this.log.runId}-task-${task}`, { ref: `Task ${task}`, title: open.name })
+    const log = this.openLog(
+      `${this.log.runId}-task-${task}`,
+      { ref: `Task ${task}`, title: open.name },
+      SUPERPOWERS_PROCESS
+    )
     this.taskLogs.set(task, log)
     return log
   }
@@ -567,7 +691,11 @@ class HookSession {
     if (known !== undefined) return known
     const open = this.state.gsd?.phases[phase]
     if (open === undefined) return undefined
-    const log = this.openLog(`${this.log.runId}-phase-${phase}`, { ref: `Phase ${phase}`, title: open.name })
+    const log = this.openLog(
+      `${this.log.runId}-phase-${phase}`,
+      { ref: `Phase ${phase}`, title: open.name },
+      GSD_PROCESS
+    )
     this.phaseLogs.set(phase, log)
     return log
   }
@@ -889,19 +1017,30 @@ class HookSession {
     }
   }
 
-  /** The commit checked out when the session began: work is saved once the session has moved past it. */
+  /**
+   * When the session began and the commit checked out then: work is saved once the session has moved past it. Only
+   * the session's first start says so. A later start (a resume, a compaction, a Codex prompt) may come after the
+   * session's own commit, so it never takes the head it reads as the start: a start that read no commit (a detached
+   * head, or git too slow to answer) leaves the session with no start commit, never with its own work as one. A state
+   * an earlier version wrote with a run but no start time began at its run's start.
+   */
   noteStart(checked: CheckedOut | undefined): void {
-    if (checked !== undefined && this.state.startCommit === undefined) {
-      this.state.startCommit = checked.commit
+    if (this.state.startedAt !== undefined) return
+    if (this.state.run === undefined) {
       this.state.startedAt = Date.now()
+      if (checked !== undefined) this.state.startCommit = checked.commit
+    } else if (typeof this.state.run === 'number') {
+      this.state.startedAt = this.state.run
     }
   }
 
   /**
    * Records the branch and commit checked out when a turn ends, once each time they change, when the commit is the
    * session's own work (`vinaya.change.saved` says work was saved): made by this repository's git user since the
-   * session began (a Codex session starts a run each turn, so a turn's own start is not the session's), on a branch other than the default one. A pull, or a checkout of someone else's pull request, moves the
-   * head but saves nothing. The pull request a run worked in is found later from the branch.
+   * session began (a Codex session starts a run each turn, so a turn's own start is not the session's), past the
+   * commit it began on when its start read one, on a branch other than the default one. A pull, or a checkout of
+   * someone else's pull request, moves the head but saves nothing. The pull request a run worked in is found later
+   * from the branch, or from the commit.
    */
   noteBranch(checked: CheckedOut | undefined): boolean {
     if (checked === undefined || typeof this.state.run !== 'number') return false

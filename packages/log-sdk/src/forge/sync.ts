@@ -75,6 +75,16 @@ type PullRequest = z.infer<typeof pullRequest>
 const PR_FIELDS =
   'number,url,state,headRefOid,baseRefName,createdAt,mergedAt,closedAt,mergedBy,mergeCommit,mergeable,isCrossRepository'
 const prCommits = z.array(z.object({ sha: z.string() }))
+/** A pull request as GitHub's list of the pull requests associated with a commit gives it. */
+const commitPulls = z.array(
+  z.object({
+    number: z.number().int().positive(),
+    created_at: z.string(),
+    merged_at: z.string().nullable().optional(),
+    closed_at: z.string().nullable().optional(),
+    head: z.object({ repo: z.object({ full_name: z.string() }).nullable() })
+  })
+)
 
 const checkRuns = z.object({
   total_count: z.number().int().nonnegative().optional(),
@@ -197,6 +207,42 @@ function findPullRequest(
     .filter((pr) => (ms(pr.mergedAt ?? pr.closedAt) ?? Number.POSITIVE_INFINITY) >= start)
     .sort((a, b) => (ms(b.createdAt) ?? 0) - (ms(a.createdAt) ?? 0))
   return candidates.find((pr) => holdsCommit(gh, repository, pr.number, commits) === true)
+}
+
+/** How many of a run's recorded commits, latest first, are asked for the pull requests that hold them. */
+const COMMITS_ASKED = 10
+
+/**
+ * The pull request that holds one of the commits the run recorded, whatever its head branch was called: a branch
+ * renamed on push is still the run's. GitHub names the pull requests associated with each commit; those opened from
+ * this repository and not ended before the run began are read whole, latest opened first, and the first that passes
+ * the same filters as a branch match (not from a fork, not ended before the run, holding a recorded commit) is it.
+ */
+function findPullRequestByCommit(
+  gh: Gh,
+  repository: string,
+  start: number,
+  commits: ReadonlySet<string>
+): PullRequest | undefined {
+  const own = repository.toLowerCase()
+  const found = new Map<number, number>()
+  for (const sha of [...commits].slice(0, COMMITS_ASKED)) {
+    if (!/^[0-9a-f]{40,64}$/.test(sha)) continue
+    const pulls = readJson(gh, ['api', `repos/${repository}/commits/${sha}/pulls?per_page=100`], commitPulls)
+    for (const pull of pulls ?? []) {
+      if (pull.head.repo?.full_name.toLowerCase() !== own) continue
+      if ((ms(pull.merged_at ?? pull.closed_at) ?? Number.POSITIVE_INFINITY) < start) continue
+      found.set(pull.number, ms(pull.created_at) ?? 0)
+    }
+  }
+  const newestFirst = [...found].sort((a, b) => b[1] - a[1]).map(([number]) => number)
+  for (const number of newestFirst) {
+    const pr = readJson(gh, ['pr', 'view', String(number), '--repo', repository, '--json', PR_FIELDS], pullRequest)
+    if (pr === undefined || pr.isCrossRepository === true) continue
+    if ((ms(pr.mergedAt ?? pr.closedAt) ?? Number.POSITIVE_INFINITY) < start) continue
+    if (holdsCommit(gh, repository, pr.number, commits) === true) return pr
+  }
+  return undefined
 }
 
 const PASSING = new Set(['success', 'neutral', 'skipped'])
@@ -375,7 +421,7 @@ function takeLock(path: string): (() => void) | undefined {
  * Brings what the forge says of each run's pull request into the run's Log: the pull request it opened, its CI result
  * and failing checks for each head commit, conflicts and their recovery, its merge or close, the merge as the run's
  * approval, and a later revert of the merge. A run is linked to its pull request by the branches its hooks recorded
- * (`vinaya.change.saved`); each fact is written once, remembered in the folder's `.forge-sync` state.
+ * (`vinaya.change.saved`), or else by the commits it recorded on them; each fact is written once, remembered in the folder's `.forge-sync` state.
  */
 export async function syncForge(options: SyncOptions): Promise<RunSync[]> {
   const { folder, repository } = options
@@ -423,6 +469,8 @@ export async function syncForge(options: SyncOptions): Promise<RunSync[]> {
           pr = findPullRequest(gh, repository, branch, linked.start, linked.commits)
           if (pr !== undefined) break
         }
+        // A branch pushed under another name than the one recorded is found by the commits it holds.
+        pr ??= findPullRequestByCommit(gh, repository, linked.start, linked.commits)
       }
       if (pr === undefined) continue
 

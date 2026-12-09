@@ -113,6 +113,8 @@ export const ATTRIBUTE_NAMES = {
   workGroup: 'vinaya.work.group',
   workMilestone: 'vinaya.work.milestone',
   workSources: 'vinaya.work.sources',
+  /** The workflow a run belongs to: `superpowers`, `gsd`, or the name a session run was marked with. */
+  workflowName: 'vinaya.workflow.name',
   round: 'vinaya.round',
   seat: 'vinaya.seat',
   inputBrief: 'vinaya.input.brief',

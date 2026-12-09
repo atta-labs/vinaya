@@ -525,6 +525,115 @@ test('each turn end records the branch and commit once the session has committed
   }
 }, 60_000)
 
+test('a session that began with no start commit records its own commit, though a compaction restarts it after the commit', async () => {
+  const log = harness()
+  try {
+    const git = (...args: string[]) => {
+      const result = Bun.spawnSync(['git', ...args], { cwd: log.cwd })
+      expect(result.exitCode).toBe(0)
+      return result.stdout.toString().trim()
+    }
+    git('init', '-q', '-b', 'main')
+    git('config', 'user.email', 't@t')
+    git('config', 'user.name', 't')
+    git('commit', '-q', '--allow-empty', '-m', 'base')
+    // The session begins on a detached head, so its start reads no commit: the state the trial left, a run start
+    // and no start commit.
+    git('checkout', '-q', '--detach')
+    const env = { VINAYA_LOG_FORGE_SYNC: 'off' }
+    await log.call('SessionStart', { source: 'startup' }, undefined, env)
+    expect(JSON.parse(readFileSync(log.stateFile, 'utf8')).startCommit).toBeUndefined()
+    git('switch', '-q', '-c', 'feature/x')
+    git('commit', '-q', '--allow-empty', '-m', 'mine')
+    const mine = git('rev-parse', 'HEAD')
+    // Compaction in the same turn starts the session again, after its own commit: that commit is not where it began.
+    await log.call('SessionStart', { source: 'compact' }, undefined, env)
+    await log.call('Stop', {}, undefined, env)
+    const saved = (await log.read()).records.filter((r) => r.name === E.changeSaved)
+    expect(saved.map((r) => [r.attributes[A.branch], r.attributes[A.commit]])).toEqual([['feature/x', mine]])
+  } finally {
+    log.clean()
+  }
+}, 60_000)
+
+test('a state file an earlier hook left with a run start and no start commit still records the session’s own commit', async () => {
+  const log = harness()
+  try {
+    const git = (...args: string[]) => {
+      const result = Bun.spawnSync(['git', ...args], { cwd: log.cwd })
+      expect(result.exitCode).toBe(0)
+      return result.stdout.toString().trim()
+    }
+    git('init', '-q', '-b', 'feature/x')
+    git('config', 'user.email', 't@t')
+    git('config', 'user.name', 't')
+    const env = { VINAYA_LOG_FORGE_SYNC: 'off' }
+    // The run began fifty minutes ago and its start read no commit, as the trial's state files held.
+    const began = Date.now() - 50 * 60_000
+    await log.call('SessionStart', { source: 'startup' }, undefined, env)
+    const state = JSON.parse(readFileSync(log.stateFile, 'utf8'))
+    delete state.startedAt
+    delete state.startCommit
+    state.run = began
+    state.agents.main.startTime = began
+    writeFileSync(log.stateFile, JSON.stringify(state))
+    git('commit', '-q', '--allow-empty', '-m', 'mine')
+    const mine = git('rev-parse', 'HEAD')
+    await log.call('SessionStart', { source: 'resume' }, undefined, env)
+    await log.call('Stop', {}, undefined, env)
+    const saved = (await log.read()).records.filter((r) => r.name === E.changeSaved)
+    expect(saved.map((r) => [r.attributes[A.branch], r.attributes[A.commit]])).toEqual([['feature/x', mine]])
+  } finally {
+    log.clean()
+  }
+}, 60_000)
+
+test('records written after a mark carry its work reference and workflow; records before it, and an unmarked run, none', async () => {
+  const log = harness()
+  try {
+    const step = async (callId: string) => {
+      const call = { tool_name: 'Read', tool_use_id: callId, tool_input: { file_path: '/tmp/x' } }
+      await log.call('PreToolUse', call)
+      await log.call('PostToolUse', { ...call, tool_response: {} })
+    }
+    await log.call('SessionStart', { source: 'startup' })
+    await step('before')
+    const entry = fileURLToPath(new URL('../src/bin/vinaya-log.ts', import.meta.url))
+    const marked = Bun.spawnSync([process.execPath, entry, 'mark', '--work', 'acme/widgets#12', '--workflow', 'vibe'], {
+      cwd: log.cwd,
+      env: { ...process.env, CLAUDE_CODE_SESSION_ID: sessionId, CLAUDE_PROJECT_DIR: log.cwd, VINAYA_REPO: '' }
+    })
+    expect(marked.exitCode).toBe(0)
+    await step('after')
+    await log.call('SessionEnd')
+    const { records } = await log.read()
+    const stepOf = (callId: string) =>
+      records.find((r) => r.kind === 'span' && r.attributes[A.toolCallId] === callId)?.attributes
+    expect(stepOf('before')?.[A.workRef]).toBeUndefined()
+    expect(stepOf('before')?.[A.workflowName]).toBeUndefined()
+    expect(stepOf('after')?.[A.workRef]).toBe('acme/widgets#12')
+    expect(stepOf('after')?.[A.workflowName]).toBe('vibe')
+    const root = records.find((r) => r.kind === 'span' && r.name === 'invoke_workflow claude-code')
+    expect(root?.attributes[A.workflowName]).toBe('vibe')
+    expect(root?.attributes[A.processName]).toBe('claude-code')
+  } finally {
+    log.clean()
+  }
+}, 60_000)
+
+test('a session run never marked carries no workflow', async () => {
+  const log = harness()
+  try {
+    await log.call('SessionStart', { source: 'startup' })
+    await log.call('SessionEnd')
+    const { records } = await log.read()
+    expect(records.length).toBeGreaterThan(0)
+    expect(records.some((r) => r.attributes[A.workflowName] !== undefined)).toBe(false)
+  } finally {
+    log.clean()
+  }
+})
+
 test('a turn that ends on a recorded branch starts the forge sync for its run, detached', async () => {
   const log = harness()
   try {

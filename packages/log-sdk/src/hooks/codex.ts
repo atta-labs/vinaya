@@ -109,7 +109,7 @@ export async function recordCodexHook(input: string, location: () => Location): 
         session.noteStart(checked)
         session.startAgent(undefined, seat, model)
       },
-      { resume: true }
+      { resume: true, live: true }
     )
     return
   }
@@ -151,7 +151,7 @@ export async function recordCodexHook(input: string, location: () => Location): 
         branch = session.branch
         session.endRun(session.summedUsage(undefined))
       },
-      { end: true }
+      { end: true, live: false }
     )
     return branch === undefined ? undefined : { turnEnded: runId }
   }

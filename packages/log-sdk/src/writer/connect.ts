@@ -95,6 +95,8 @@ export type ConnectOptions = {
   workRef?: string
   /** The work the run is for; each part named is carried on every record. */
   work?: Work
+  /** The workflow the run belongs to, such as `superpowers`; carried on every record as vinaya.workflow.name. */
+  workflow?: string
   /** The versions of what the run was given; each named one is carried on every record. */
   inputs?: InputVersions
   /** `governed` only when the caller says so; the default is `reported`. */
@@ -401,6 +403,7 @@ function connectWriter(options: ConnectOptions, hookSettings?: Extract<SettingsR
     provenance: options.provenance === 'governed' ? 'governed' : 'reported',
     trust: options.trust ?? 'unavailable',
     work: { ...options.work, ...(options.workRef !== undefined ? { ref: options.workRef } : {}) },
+    ...(options.workflow === undefined || options.workflow === '' ? {} : { workflow: options.workflow }),
     inputs: { ...options.inputs },
     moment: {},
     now: () => timers.now(),
