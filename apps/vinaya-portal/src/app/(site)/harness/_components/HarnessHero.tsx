@@ -18,7 +18,7 @@ export function HarnessHero() {
             {PART_WORDS.harness.title}
           </Text>
           <Heading level={1} weight='normal' variant='display' className='text-balance sm:text-6xl lg:text-7xl'>
-            Your coding agents, from plan to merge.
+            Your coding agents, from plan to merge
           </Heading>
           <Text variant='lead' tone='muted' className='max-w-3xl text-balance'>
             Vinaya plans the work into tasks, builds each one, and has it checked and independently reviewed until its

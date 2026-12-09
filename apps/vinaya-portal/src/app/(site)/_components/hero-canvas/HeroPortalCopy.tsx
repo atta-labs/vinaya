@@ -18,7 +18,7 @@ import { LOOP_PATH } from './loop-glyph'
 
 const NAME = ['Vinaya', 'Development intelligence']
 /* the line after the name, word by word (each word lights as it comes up); "loop" draws its o's as the infinity */
-const LINE = 'One governed loop for your agents to plan, build, review, and improve.'.split(' ')
+const LINE = 'One governed loop for your agents to plan, build, review, and improve'.split(' ')
 /* the title under the mark */
 const TITLE = ['The engineering harness', 'for software teams']
 /* the same words as one plain line under the name, on a timeline that asks for it (`nameSub`) */
