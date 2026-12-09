@@ -7,6 +7,7 @@
 // under test, or the 60s ceiling neither test should ever reach. An optional
 // first argument names a file, handed on to the sleeping check, which appends
 // its own identity (pid and start time) to it once it is running.
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { installVinayaLogSinkFactory } from '@harness/workflow/integration/log/log-sink-factory'
 import { runChecks } from '@harness/kernel/gates/checks/runner'
@@ -21,9 +22,10 @@ const SLEEPER = join(import.meta.dir, '../../../../../../kernel/gates/checks/fix
 // An entry point, as `vinaya check` is: the runner's gate lines go through the default sink.
 installVinayaLogSinkFactory()
 
-const pidFile = process.argv[2]
+const pidFile = process.argv[2] || undefined
+const readyFile = process.argv[3]
 
-await runChecks(
+const checks = runChecks(
   [{ name: 'hang', run: SLEEPER, args: ['60000', ...(pidFile === undefined ? [] : [pidFile])], scope: 'full' }],
   {
     parallel: 1,
@@ -32,3 +34,6 @@ await runChecks(
     defaultTimeoutMs: 60_000
   }
 )
+// The runner starts its first check and installs signal forwarding before its first await.
+if (readyFile !== undefined) writeFileSync(readyFile, 'ready')
+await checks

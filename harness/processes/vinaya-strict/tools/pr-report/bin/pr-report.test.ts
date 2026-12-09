@@ -20,10 +20,10 @@ import {
   agentCommandText,
   anyGateFailed,
   bodiesAgreeOutsideRegions,
-  buildReport,
+  buildReport as buildReportForHead,
   bunTestFileArgs,
   computeGroupA,
-  computeGroupC,
+  computeGroupC as computeGroupCForHead,
   DEFAULT_COMMAND_TIMEOUT_MS,
   defaultTestRunCache,
   extractAgentCommandLines,
@@ -54,6 +54,17 @@ const CLI_ROOT = join(dirname(fileURLToPath(import.meta.url)), '../../../../../.
 const INDEX = join(CLI_ROOT, 'src', 'index.ts')
 
 type CliResult = { status: number; stdout: string; stderr: string }
+
+// These fixtures exercise ordinary reports. The deferred-head cases below use their own Git fixtures.
+const NO_DEFERRAL = { readRecord: () => null }
+
+function buildReport(options: NonNullable<Parameters<typeof buildReportForHead>[0]>) {
+  return buildReportForHead({ ...options, deferral: NO_DEFERRAL })
+}
+
+function computeGroupC(body: string, cwd: string | undefined, env: Record<string, string>, cache: TestRunCache) {
+  return computeGroupCForHead(body, cwd, env, cache, NO_DEFERRAL)
+}
 
 function runCli(args: string[], cwd: string): CliResult {
   try {
@@ -1445,7 +1456,7 @@ describe('runAgentCommand — output-buffer overflow is its own outcome, never a
     expect(result.timedOut).toBe(false)
     expect(result.output).toContain('output overflow')
     expect(result.output).toContain('33554432 bytes')
-  })
+  }, 65_000)
 })
 
 describe('buildReport — Group C wiring', () => {

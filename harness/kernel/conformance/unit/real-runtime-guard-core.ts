@@ -160,14 +160,14 @@ export function isLocalCopyDeliveryState(rel: string): boolean {
 
 /** Whether `rel` is an agent session's Log hook state folder (`logs/<repository>/.hook-state`) or a path beneath it. */
 export function isAgentHookState(rel: string): boolean {
-  const parts = rel.split(sep)
+  const [logs, repository, state] = rel.split(sep)
+  if (logs !== 'logs' || state !== '.hook-state' || repository === undefined) return false
+  // Mirror the SDK's repoSegment output without making the guard depend on the SDK.
+  if (repository === 'unresolved') return true
   return (
-    parts.length >= 3 &&
-    parts[0] === 'logs' &&
-    parts[1] !== '' &&
-    parts[1] !== '.' &&
-    parts[1] !== '..' &&
-    parts[2] === '.hook-state'
+    repository.length <= 255 &&
+    !repository.includes('..') &&
+    /^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?-[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/i.test(repository)
   )
 }
 

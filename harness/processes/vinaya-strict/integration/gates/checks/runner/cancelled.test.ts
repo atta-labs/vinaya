@@ -1,10 +1,34 @@
 import { describe, expect, it } from 'bun:test'
+import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { storedEvents } from '@harness/kernel/gates/checks/runner/local-copy-probe'
 import { isolatedConfigFixture } from '@harness/kernel/conformance/unit/process-fixture'
 
 const FIXTURES = join(import.meta.dir, '..', 'fixtures')
 const RUN_AND_HANG = join(FIXTURES, 'run-and-hang.ts')
+
+async function interruptRunningCheck(signalCount: number) {
+  const fixture = isolatedConfigFixture('vinaya-gate-cancelled-')
+  const ready = join(fixture.cwd, 'runner.ready')
+  const wrapper = Bun.spawn(['bun', RUN_AND_HANG, '', ready], {
+    cwd: fixture.cwd,
+    stdio: ['ignore', 'ignore', 'ignore'],
+    env: { ...fixture.env, VINAYA_TASK: '905' }
+  })
+  try {
+    const deadline = performance.now() + 15_000
+    // The wrapper marks readiness once the runner can forward signals to the check.
+    while (!existsSync(ready) && wrapper.exitCode === null && performance.now() < deadline) await Bun.sleep(25)
+    if (!existsSync(ready)) throw new Error('The check did not start before the cancellation test deadline')
+    for (let sent = 0; sent < signalCount; sent++) wrapper.kill('SIGINT')
+    expect(await wrapper.exited).toBe(130)
+    return notPassedEvents(fixture.logsDir)
+  } finally {
+    if (wrapper.exitCode === null && wrapper.signalCode === null) wrapper.kill('SIGTERM')
+    await wrapper.exited
+    rmSync(fixture.home, { recursive: true, force: true })
+  }
+}
 
 /** The not-passed events in the child's local copy: `<runtimeDir>/logs/<repo>/<run>~<writer>~<n>.logs.jsonl`. */
 function notPassedEvents(logsDir: string): Array<{ name?: unknown; result?: unknown; reason?: unknown }> {
@@ -47,60 +71,20 @@ function notPassedEvents(logsDir: string): Array<{ name?: unknown; result?: unkn
  */
 describe('runChecks — SIGINT/SIGTERM records every in-flight check as cancelled', () => {
   it('an interrupted check gets one gate line with outcome cancelled, not silence', async () => {
-    const fixture = isolatedConfigFixture('vinaya-gate-cancelled-')
-    const wrapper = Bun.spawn(['bun', RUN_AND_HANG], {
-      cwd: fixture.cwd,
-      stdio: ['ignore', 'ignore', 'ignore'],
-      env: { ...fixture.env, VINAYA_TASK: '905' }
-    })
-
-    // Give the wrapper time to start and spawn its own (detached) check
-    // child before interrupting it — same delay `runner.test.ts` uses for
-    // the identical wrapper.
-    await new Promise((resolve) => setTimeout(resolve, 500))
-    wrapper.kill('SIGINT')
-    await wrapper.exited
-
-    // Grace period for the fire-and-forget log write plus the SIGTERM/
-    // SIGKILL escalation to finish.
-    await new Promise((resolve) => setTimeout(resolve, 500))
-
-    // The default `logs` destination is a folder under the fixture's own
-    // `runtimeDir` — `<runtimeDir>/logs/<repo>/<task>.ndjson`. Both the
-    // `runtimeDir` and the inner `logs/` folder are named by the same repo
-    // segment, the one the fixture's own `VINAYA_REPO` declares.
-    const gateLines = notPassedEvents(fixture.logsDir)
+    const gateLines = await interruptRunningCheck(1)
     expect(gateLines).toHaveLength(1)
     expect(gateLines[0]?.name).toBe('hang')
     expect(gateLines[0]?.result).toBe('cancelled')
     expect(gateLines[0]?.reason).toBe('signal:SIGINT')
-  }, 10_000)
+  }, 20_000)
 
   it('a second SIGINT before the kill-grace exit does not double-emit the cancelled observation', async () => {
-    const fixture = isolatedConfigFixture('vinaya-gate-cancelled-double-')
-    const wrapper = Bun.spawn(['bun', RUN_AND_HANG], {
-      cwd: fixture.cwd,
-      stdio: ['ignore', 'ignore', 'ignore'],
-      env: { ...fixture.env, VINAYA_TASK: '905' }
-    })
-
-    await new Promise((resolve) => setTimeout(resolve, 500))
     // Two signals within the KILL_GRACE_MS window before `process.exit` fires
     // — a double Ctrl+C, or a supervisor sending TERM then INT/KILL — must
     // still yield exactly one `cancelled` gate observation per check.
-    wrapper.kill('SIGINT')
-    wrapper.kill('SIGINT')
-    await wrapper.exited
-
-    await new Promise((resolve) => setTimeout(resolve, 500))
-
-    // The default `logs` destination is a folder under the fixture's own
-    // `runtimeDir` — `<runtimeDir>/logs/<repo>/<task>.ndjson`. Both the
-    // `runtimeDir` and the inner `logs/` folder are named by the same repo
-    // segment, the one the fixture's own `VINAYA_REPO` declares.
-    const gateLines = notPassedEvents(fixture.logsDir)
+    const gateLines = await interruptRunningCheck(2)
     expect(gateLines).toHaveLength(1)
     expect(gateLines[0]?.name).toBe('hang')
     expect(gateLines[0]?.result).toBe('cancelled')
-  }, 10_000)
+  }, 20_000)
 })

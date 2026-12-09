@@ -181,18 +181,23 @@ describe('real runtime directory guard', () => {
       expect(statted).toEqual([join(root, 'logs'), join(root, repository)])
       expect(isAgentHookState(hookState)).toBe(true)
       expect(isAgentHookState(staging)).toBe(true)
+      expect(isAgentHookState(join('logs', 'unresolved', '.hook-state'))).toBe(true)
 
       const stray = join(repository, 'stray.jsonl')
       const misplaced = join('other', 'acme-widgets', '.hook-state')
       const nested = join(repository, 'nested', '.hook-state')
       const lookalike = join('logs', 'other-repo', '.hook-state')
+      const nonRepository = join('logs', '.hook-state')
+      const nestedLookalike = join(nonRepository, '.hook-state')
       writeFileSync(join(root, stray), 'x')
       mkdirSync(join(root, misplaced), { recursive: true })
       mkdirSync(join(root, nested), { recursive: true })
+      mkdirSync(join(root, nestedLookalike), { recursive: true })
       mkdirSync(join(root, 'logs', 'other-repo'))
       writeFileSync(join(root, lookalike), 'x')
       expect(isAgentHookState(misplaced)).toBe(false)
       expect(isAgentHookState(nested)).toBe(false)
+      expect(isAgentHookState(nestedLookalike)).toBe(false)
       expect(touchedSince(root, since, []).sort()).toEqual(
         [
           stray,
@@ -201,6 +206,8 @@ describe('real runtime directory guard', () => {
           misplaced,
           join(repository, 'nested'),
           nested,
+          nonRepository,
+          nestedLookalike,
           join('logs', 'other-repo'),
           lookalike
         ].sort()
