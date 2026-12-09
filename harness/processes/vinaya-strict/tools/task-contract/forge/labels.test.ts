@@ -21,7 +21,7 @@ import { mapForgeFacts } from './map-forge-facts'
 
 const RETIRED_PREFIX = COMMENT_MARKER_PREFIX.old
 
-const CATEGORIES: LabelCategory[] = ['state', 'tier', 'tranche', 'needs', 'waiver', 'flag', 'kind', 'type']
+const CATEGORIES: LabelCategory[] = ['state', 'tier', 'tranche', 'needs', 'waiver', 'flag', 'kind', 'origin', 'type']
 
 const KEYS: LabelKey[] = [
   'blocked',
@@ -41,6 +41,7 @@ const KEYS: LabelKey[] = [
   'direct-main-push',
   'dead-branch-push',
   'state-object',
+  'vibe',
   'type-build',
   'type-chore',
   'type-docs',
@@ -151,6 +152,12 @@ describe('LABELS — shape', () => {
   it('covers the one non-work kind — a storage object is not a task', () => {
     const kinds = LABELS.filter((l) => l.category === 'kind').map((l) => l.id)
     expect(kinds).toEqual(['vinaya/state-object'])
+  })
+
+  it('holds the vibe label as the one origin label, meaning written from a finished diff', () => {
+    const origins = LABELS.filter((l) => l.category === 'origin')
+    expect(origins.map((l) => l.id)).toEqual(['vinaya/vibe'])
+    expect(origins[0]?.carries).toContain('finished pair-programming diff')
   })
 
   it('covers all ten commit-shaped task types, verbatim from developer.md’s commit-type list', () => {
