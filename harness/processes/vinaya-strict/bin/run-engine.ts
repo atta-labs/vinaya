@@ -1322,6 +1322,8 @@ export function startLaunchTurn(
     loopId: string
     recorder?: RunRecorder
     inputs?: AgentTurnStart['inputs']
+    /** The run's generation: a fresh run of a later generation restarts its attempts, so its key names it. */
+    generation?: number
   },
   role: LaunchUsage['role'],
   attribution: LaunchLogAttribution | undefined,
@@ -1334,7 +1336,9 @@ export function startLaunchTurn(
     codingAgent: input.agent,
     ...(input.model === null ? {} : { model: input.model }),
     ...(attribution?.round === undefined ? {} : { round: attribution.round }),
-    key: `${input.loopId}:${seat}:${attribution?.attempt ?? startedAt}`,
+    key: `${input.loopId}:${seat}:${attribution?.attempt ?? startedAt}${
+      input.generation !== undefined && input.generation > 1 ? `:g${input.generation}` : ''
+    }`,
     startTime: startedAt,
     // The versions of the review inputs the launch was dispatched with; a launch with none writes none.
     ...(input.inputs === undefined ? {} : { inputs: input.inputs })
@@ -2339,6 +2343,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           agent: args.agent,
           model: args.model ?? null,
           loopId: options.loopId,
+          generation,
           ...(options.turnRecorder === undefined ? {} : { recorder: options.turnRecorder }),
           ...(inputs === undefined ? {} : { inputs })
         },
@@ -2375,6 +2380,9 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           })
         : restoreExecutionRound({ threadId, resumed, mirror: { status: 'absent' }, effects: [] })
     }
+    // Set when a ruling or a usage-limit reset moved the run from the watch to its next leg: who resumed it, and the
+    // round its pause was raised in, read before the leg seeds its round counter.
+    let legResume: { by: 'principal' | 'driver'; round: number | undefined } | null = null
     const runLeg = async (): Promise<void> => {
       outcome = null
       error = undefined
@@ -2487,7 +2495,20 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         throw new Error(recovery.refusal)
       }
       if (recovery?.launch.kind === 'fresh') narrate(freshDispatchLogLine(recovery.launch))
-      translator.beginLeg({ resumed: choice.kind === 'resume' })
+      const resumeRecord = legResume
+      legResume = null
+      translator.beginLeg({
+        resumed: choice.kind === 'resume',
+        ...(resumeRecord === null
+          ? {}
+          : {
+              resumedBy: resumeRecord.by,
+              // A checkpoint resume restores the paused round itself; a fresh run seeded the next one already.
+              ...(choice.kind !== 'resume' && resumeRecord.round !== undefined
+                ? { resumedRound: resumeRecord.round }
+                : {})
+            })
+      })
       // A held verdict is published only while its pull request is not in conflict: a conflicting head runs the
       // Flow, whose mergeability step sends it back to the Developer before any publication.
       const heldUsable =
@@ -2747,6 +2768,10 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       } else if (watched.kind === 'consumed') narrate('another process claimed the resolution and owns the run; ending')
       else if (watched.kind === 'refused') narrate(`the resolution was refused: ${watched.message}`)
       if (watched.kind !== 'ruled' && watched.kind !== 'recovered') break
+      legResume = {
+        by: watched.kind === 'ruled' ? 'principal' : 'driver',
+        round: options.taskInput?.reviewRound?.()
+      }
       // An exhausted checkpoint would exhaust again at once: the ruling continues as a fresh run of the next
       // generation, which attaches to the open pull request with a fresh revision budget.
       if (exhausted) {

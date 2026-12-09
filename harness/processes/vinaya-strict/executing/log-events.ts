@@ -282,10 +282,13 @@ export function createVinayaLogProducers(
   }
 
   return {
-    legStarted: ({ resumed }) => {
+    legStarted: ({ resumed, resumedBy, resumedRound }) => {
       lastDecision = null
       restarting = resumed
       if (config.flow === 'v2') round = config.reviewRound?.() ?? round
+      // One resume per pause: whoever moved the run to this leg is named, in the round the pause was raised in,
+      // whether the leg continues the checkpoint or starts a fresh run.
+      if (resumedBy !== undefined) return [loop({ event: 'resumed', round: resumedRound ?? round, by: resumedBy })]
       return resumed ? [loop({ event: 'resumed', round, by: 'principal' })] : []
     },
     // The driver's liveness is the timed heartbeat the runner emits and its exit record; no node writes either.

@@ -319,7 +319,7 @@ function setup(scenario: Scenario = {}) {
 async function runLeg(
   translator: LogTranslator,
   leg: () => Promise<RunOutcome>,
-  start: { resumed: boolean },
+  start: { resumed: boolean; resumedBy?: 'principal' | 'driver'; resumedRound?: number },
   cancelled = false
 ): Promise<RunOutcome> {
   translator.beginLeg(start)
@@ -425,6 +425,17 @@ describe('the Engine path writes the review loop events from the run', () => {
     const resumedEvent = run.emitted.find((entry) => entry.event.event === 'resumed')?.event
     expect(resumedEvent).toMatchObject({ by: 'principal', round: 1 })
     expect(expectValid(run)).toEqual(['paused', 'resumed', 'loop_started', ...assessedRound])
+  })
+
+  test('a fresh leg after a ruling or a usage-limit reset writes the resume its caller names, in the paused round', async () => {
+    const resumesOf = async (start: { resumedBy?: 'principal' | 'driver'; resumedRound?: number }) => {
+      const run = setup()
+      await runLeg(run.translator, () => startProcessRun(run.options), { resumed: false, ...start })
+      return run.emitted.map((entry) => entry.event).filter((event) => event.event === 'resumed')
+    }
+    expect(await resumesOf({})).toEqual([])
+    expect(await resumesOf({ resumedBy: 'principal', resumedRound: 4 })).toMatchObject([{ by: 'principal', round: 4 }])
+    expect(await resumesOf({ resumedBy: 'driver', resumedRound: 4 })).toMatchObject([{ by: 'driver', round: 4 }])
   })
 
   test('gates that exhaust the revision ceiling', async () => {
