@@ -46,10 +46,15 @@ export type InstallResult =
 /** One command hook to register: its command, the events it runs for, and an optional timeout in seconds. */
 export type CommandHook = { command: string; events: readonly string[]; timeout?: number }
 
-/** One event's hook for a command, as a settings file holds it: exactly, in another version or launch shape, or not at all. */
+/**
+ * One event's hook for a command, as a settings file holds it: exactly once, in another version, launch
+ * shape or timeout (`found` is the command there), more than once (`count` copies, which would record
+ * every event that many times), or not at all.
+ */
 export type HookEventState =
   | { event: string; state: 'current' }
   | { event: string; state: 'other'; found: string }
+  | { event: string; state: 'duplicate'; count: number }
   | { event: string; state: 'missing' }
 
 type Json = Record<string, unknown>
@@ -119,8 +124,8 @@ function commandHandlers(groups: unknown): Json[] {
 
 /**
  * Reads the text of a settings file (a Claude Code settings file or a Codex hooks file) and reports,
- * for every event of `hook`, whether its command is there exactly, there in another version or
- * launch shape, or missing. Nothing is written. `label` names the file in a refusal.
+ * for every event of `hook`, whether its command is there exactly once, there in another version,
+ * launch shape or timeout, there more than once, or missing. Nothing is written. `label` names the file in a refusal.
  */
 export function inspectCommandHook(
   text: string,
@@ -138,6 +143,7 @@ export function inspectCommandHook(
       (hook.timeout === undefined || same[0]?.timeout === hook.timeout)
     if (exact) events.push({ event, state: 'current' })
     else if (same.length === 0) events.push({ event, state: 'missing' })
+    else if (same.length > 1) events.push({ event, state: 'duplicate', count: same.length })
     else {
       const other = same.find((h) => h.command !== hook.command) ?? same[0]
       events.push({ event, state: 'other', found: String(other?.command) })

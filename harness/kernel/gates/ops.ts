@@ -310,15 +310,21 @@ function symlinkOnPath(repoRoot: string, relPath: string): string | undefined {
   return undefined
 }
 
+/**
+ * The refusal a hook-merge op meets when a symbolic link sits on its path, or
+ * `undefined` when none does — the one check `init`, `upgrade` and `doctor`
+ * share, so doctor never reports on a file the installers refuse to touch.
+ */
+export function hookMergeLinkRefusal(op: HookMergeOp, repoRoot: string): string | undefined {
+  const link = symlinkOnPath(repoRoot, op.path)
+  if (link === undefined) return undefined
+  return `${link} is a symbolic link; hooks are merged only into a file inside the repository, so ${op.path} is left untouched`
+}
+
 /** Classifies a hook-merge op against the file at its path — no writes. */
 export function classifyHookMerge(op: HookMergeOp, repoRoot: string): HookMergeClassification {
-  const link = symlinkOnPath(repoRoot, op.path)
-  if (link !== undefined) {
-    return {
-      action: 'refuse',
-      message: `${link} is a symbolic link; hooks are merged only into a file inside the repository, so ${op.path} is left untouched`
-    }
-  }
+  const linkRefusal = hookMergeLinkRefusal(op, repoRoot)
+  if (linkRefusal !== undefined) return { action: 'refuse', message: linkRefusal }
   const target = abs(repoRoot, op.path)
   const text = existsSync(target) ? readFileSync(target, 'utf-8') : undefined
   const merged = mergeCommandHooks(text, op.hooks, op.path)

@@ -11,6 +11,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -778,6 +779,37 @@ describe('vinaya doctor — agent-vendor emitters (--agents)', () => {
     expect(warned[0]?.message).toContain('for Stop')
     expect(warned[0]?.message).toContain(earlier)
     expect(warned[0]?.message).toContain('another version or launch shape')
+  })
+
+  it('warns that a Log hook held twice for one event is a duplicate, naming the file, the event and the count', async () => {
+    await runInit(['--yes'], initDeps())
+    const codexAbs = join(root, CODEX_HOOKS_PATH)
+    const command = logHookCommand(null, 'codex')
+    const hooks = JSON.parse(readFileSync(codexAbs, 'utf-8'))
+    hooks.hooks.Stop = [{ hooks: [{ type: 'command', command }] }, { hooks: [{ type: 'command', command }] }]
+    writeFileSync(codexAbs, JSON.stringify(hooks))
+
+    const report = await runDoctorJson()
+    const warned = report.findings.filter((f) => f.check === 'codex-log-hooks' && f.severity === 'warn')
+    expect(warned).toHaveLength(1)
+    expect(warned[0]?.message).toContain(CODEX_HOOKS_PATH)
+    expect(warned[0]?.message).toContain('2 times for Stop')
+    expect(warned[0]?.message).not.toContain('another version or launch shape')
+  })
+
+  it('reports the refusal init and upgrade give when the Claude Code settings file is a symbolic link', async () => {
+    await runInit(['--yes'], initDeps())
+    const settingsAbs = join(root, CLAUDE_SETTINGS_PATH)
+    const elsewhere = join(root, 'elsewhere-settings.json')
+    writeFileSync(elsewhere, readFileSync(settingsAbs, 'utf-8'))
+    rmSync(settingsAbs)
+    symlinkSync(elsewhere, settingsAbs)
+
+    const report = await runDoctorJson()
+    const warned = report.findings.filter((f) => f.check === 'claude-stop-hook' && f.severity === 'warn')
+    expect(warned).toHaveLength(1)
+    expect(warned[0]?.message).toContain(`${CLAUDE_SETTINGS_PATH} is a symbolic link`)
+    expect(report.findings.some((f) => f.check === 'claude-stop-hook' && f.severity === 'ok')).toBe(false)
   })
 
   it('reports a never-installed Codex hooks file as not installed, with the command that installs it', async () => {

@@ -238,6 +238,25 @@ test('the inspection names each event as current, another launch of the hook, or
   })
 })
 
+test('the inspection names a hook held more than once as a duplicate with its count, never as another version', () => {
+  const text = JSON.stringify({
+    hooks: {
+      Stop: [{ hooks: [{ type: 'command', command: PINNED }] }, { hooks: [{ type: 'command', command: PINNED }] }],
+      SessionStart: [
+        { hooks: [{ type: 'command', command: PINNED }] },
+        { hooks: [{ type: 'command', command: EARLIER }] }
+      ]
+    }
+  })
+  expect(inspectCommandHook(text, { command: PINNED, events: ['Stop', 'SessionStart'] }, 'f')).toEqual({
+    ok: true,
+    events: [
+      { event: 'Stop', state: 'duplicate', count: 2 },
+      { event: 'SessionStart', state: 'duplicate', count: 2 }
+    ]
+  })
+})
+
 test('install replaces an earlier version of its own Log hook', () => {
   const project = temp()
   const file = join(project, '.claude', 'settings.json')

@@ -43,7 +43,8 @@ import {
   CODEX_EVENTS,
   CODEX_HOOKS_FILE,
   CODEX_TRUST_STEPS,
-  type CommandHook
+  type CommandHook,
+  logHookHost
 } from '@attalabs/vinaya-log-sdk'
 import type { HookMergeOp, ManagedBlockOp } from '@harness/kernel/gates/ops.js'
 import { LOG_SDK_PACKAGE_NAME, logSdkVersion } from '../tools/own-version.js'
@@ -268,4 +269,35 @@ export function buildCodexLogHookOps(selfHost: VendoredVinaya | null): [HookMerg
       group: LOG_HOOKS_GROUP
     }
   ]
+}
+
+/**
+ * True when a settings or hooks file's text holds a hook Vinaya merges in: a
+ * Log hook command for either host, or the transcript Stop hook. Text that is
+ * not a JSON object with a `hooks` object holds none. `eject` names only such
+ * a file as one whose Vinaya hooks it leaves in place.
+ */
+export function carriesVinayaHook(text: string): boolean {
+  let settings: unknown
+  try {
+    settings = JSON.parse(text)
+  } catch {
+    return false
+  }
+  if (typeof settings !== 'object' || settings === null || Array.isArray(settings)) return false
+  const hooks = (settings as { hooks?: unknown }).hooks
+  if (typeof hooks !== 'object' || hooks === null || Array.isArray(hooks)) return false
+  for (const groups of Object.values(hooks)) {
+    if (!Array.isArray(groups)) continue
+    for (const group of groups) {
+      const handlers = (group as { hooks?: unknown } | null)?.hooks
+      if (!Array.isArray(handlers)) continue
+      for (const handler of handlers) {
+        const command = (handler as { command?: unknown } | null)?.command
+        if (typeof command !== 'string') continue
+        if (command === TRANSCRIPT_STOP_HOOK.command || logHookHost(command) !== undefined) return true
+      }
+    }
+  }
+  return false
 }

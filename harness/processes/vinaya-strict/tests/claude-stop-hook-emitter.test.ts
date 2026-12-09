@@ -23,6 +23,7 @@ import {
   CLAUDE_STOP_HOOK_MARKER,
   CLAUDE_STOP_HOOK_SCRIPT_PATH,
   CODEX_HOOKS_PATH,
+  carriesVinayaHook,
   holdsLogSdkSource,
   LOG_SDK_SOURCE_BIN,
   logHookCommand,
@@ -319,5 +320,22 @@ describe('claude-stop-hook-emitter', () => {
         rmSync(tmpDir, { recursive: true, force: true })
       }
     })
+  })
+})
+
+describe('carriesVinayaHook', () => {
+  const settings = (command: string) => JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command }] }] } })
+
+  it('finds a Log hook for either host and the transcript Stop hook', () => {
+    expect(carriesVinayaHook(settings(logHookCommand(null, 'claude-code')))).toBe(true)
+    expect(carriesVinayaHook(settings('npx --yes -p @attalabs/vinaya-log-sdk@0.0.1 vinaya-log hook codex'))).toBe(true)
+    expect(carriesVinayaHook(settings(TRANSCRIPT_STOP_HOOK.command))).toBe(true)
+  })
+
+  it('finds none in a file holding only foreign settings, foreign hooks or text that is not a JSON object', () => {
+    expect(carriesVinayaHook(settings('./scripts/my-own-hook.sh'))).toBe(false)
+    expect(carriesVinayaHook(JSON.stringify({ permissions: { allow: ['Bash(ls)'] } }))).toBe(false)
+    expect(carriesVinayaHook('[]')).toBe(false)
+    expect(carriesVinayaHook('not json')).toBe(false)
   })
 })

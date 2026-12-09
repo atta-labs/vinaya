@@ -119,7 +119,13 @@ import { printJson } from '@harness/kernel/effects/envelope.js'
 import { planGhPathFix } from '@harness/kernel/adapters/code-host/github/gh-path.js'
 import { checksMissingEnvDeclaration, envDeclarationWarning } from '@harness/kernel/gates/checks/env-lint.js'
 import { PROJECTS_REGISTRY_PATH } from '@harness/workflow/artifacts/registry-write.js'
-import { type HookMergeOp, markerLines, renderBlock, resolveManagedBlockPath } from '@harness/kernel/gates/ops.js'
+import {
+  type HookMergeOp,
+  hookMergeLinkRefusal,
+  markerLines,
+  renderBlock,
+  resolveManagedBlockPath
+} from '@harness/kernel/gates/ops.js'
 import { packageRoot } from '../lib/package-root.js'
 import { probeClaudeSandboxOnHost } from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
 import { realConfinementPlatformDeps } from '@harness/kernel/adapters/agents/claude-code/sandbox.js'
@@ -638,6 +644,10 @@ function diagnoseInstall(
 function diagnoseHookMerge(repoRoot: string, op: HookMergeOp): { findings: Finding[]; hasDrift: boolean } {
   const check = labelForPath(op.path)
   const abs = join(repoRoot, op.path)
+  // A symbolic link on the path is refused by `init` and `upgrade` alike, so
+  // doctor reports that refusal rather than reading through the link.
+  const linkRefusal = hookMergeLinkRefusal(op, repoRoot)
+  if (linkRefusal !== undefined) return { findings: [warn(check, `${linkRefusal}.`)], hasDrift: true }
   if (!existsSync(abs)) {
     return op.createOnUpgrade
       ? { findings: [error(check, `${op.path} is not installed — run \`vinaya upgrade\`.`)], hasDrift: true }
@@ -652,6 +662,22 @@ function diagnoseHookMerge(repoRoot: string, op: HookMergeOp): { findings: Findi
       if (state.state === 'missing') {
         findings.push(
           warn(check, `${op.path} has no \`${hook.command}\` hook for ${state.event} — run \`vinaya upgrade\`.`)
+        )
+      } else if (state.state === 'duplicate') {
+        findings.push(
+          warn(
+            check,
+            `${op.path} holds the \`${hook.command}\` hook ${state.count} times for ${state.event}, so it would ` +
+              'record each event more than once — run `vinaya upgrade` to keep one.'
+          )
+        )
+      } else if (state.state === 'other' && state.found === hook.command) {
+        findings.push(
+          warn(
+            check,
+            `${op.path} runs \`${hook.command}\` for ${state.event} with other settings than this command line ` +
+              'installs — run `vinaya upgrade`.'
+          )
         )
       } else if (state.state === 'other') {
         findings.push(
@@ -1966,5 +1992,5 @@ export async function doctorCommand(args: string[]): Promise<void> {
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  doctor: { date: '2026-09-05', callsToday: 24, retiresVia: 'sharedCommandShell' }
+  doctor: { date: '2026-09-05', callsToday: 26, retiresVia: 'sharedCommandShell' }
 }
