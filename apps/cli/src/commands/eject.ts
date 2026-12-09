@@ -15,7 +15,7 @@
 
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { CONFIG_PATH, TRACKED_HOOK_DIR } from '@harness/workflow/integration/artifacts.js'
+import { CONFIG_PATH, MERGED_HOOK_PATHS, TRACKED_HOOK_DIR } from '@harness/workflow/integration/artifacts.js'
 import { type ManagedManifest, VinayaConfigSchema } from '@harness/workflow/integration/config/compose.js'
 import {
   detectGitRepo,
@@ -157,6 +157,16 @@ export async function runEject(args: string[], deps: EjectDeps): Promise<number>
   if (unarm) await deps.unsetHooksPath(repo.repoRoot)
 
   process.stdout.write('\nVinaya ejected.\n')
+  // Hooks merged into an agent's settings are never owned, so never removed:
+  // the file may hold the adopter's own settings and hooks beside them.
+  const mergedHookFiles = MERGED_HOOK_PATHS.filter((p) => existsSync(join(repo.repoRoot, p)))
+  if (mergedHookFiles.length > 0) {
+    process.stdout.write(
+      'The Vinaya Log hooks (and the Claude Code transcript Stop hook) merged into these files were left in place — ' +
+        'remove their entries by hand if unused:\n'
+    )
+    for (const p of mergedHookFiles) process.stdout.write(`  ${p}\n`)
+  }
   if (removedLabelsToReport.length > 0) {
     process.stdout.write('These labels were created by vinaya and left in place — remove them manually if unused:\n')
     for (const name of removedLabelsToReport) process.stdout.write(`  gh label delete ${name}\n`)

@@ -73,16 +73,21 @@ import {
 } from '@harness/kernel/connectors/git/detect.js'
 import {
   appendBlock,
+  applyHookMerge,
   blockStripLeavesEmpty,
+  classifyHookMerge,
   containedAbs,
   createHost,
   indent,
   markerLines,
   type CommentStyle,
   type CreateFileOp,
+  type HookMergeClassification,
+  type HookMergeOp,
   type ManagedBlockOp,
   type Op,
   renderBlock,
+  renderHookMerge,
   resolveManagedBlockPath,
   stripBlockFromContent,
   writeFileWithDirs
@@ -356,6 +361,7 @@ type UpgradeEntry =
       triggerChange?: { from: string; to: string }
     }
   | { kind: 'managed-block'; op: ManagedBlockOp; action: BlockAction }
+  | { kind: 'hook-merge'; op: HookMergeOp; classification: HookMergeClassification | { action: 'not-installed' } }
 
 // ---------------------------------------------------------------------------
 // Workflow trigger-type migration detection.
@@ -383,6 +389,13 @@ export type UpgradePlan = {
   staleFiles: StaleFile[]
   /** null when the manifest is already at the package's current version. */
   versionMigration: { from: number; to: number } | null
+  /**
+   * True when the manifest still records `.claude/settings.json` as a whole
+   * file vinaya owns — an install from before its hooks were merged in. The
+   * record is dropped (the file itself is kept), so `eject` no longer
+   * deletes a settings file the adopter may have added to.
+   */
+  releasesClaudeSettings: boolean
   hasChanges: boolean
 }
 
@@ -398,7 +411,9 @@ export function planUpgrade(
     path,
     present: existsSync(join(repoRoot, path))
   }))
+  const releasesClaudeSettings = manifest.files.includes(CLAUDE_SETTINGS_PATH)
   let hasChanges =
+    releasesClaudeSettings ||
     routing.arm ||
     routing.migratesManifest ||
     routing.strips.some((s) => s.present) ||
@@ -449,21 +464,9 @@ export function planUpgrade(
         // ownership manifest itself — and is deliberately out of this fix's
         // scope; the guard above is what keeps it out of reach.
         action = 'keep'
-      } else if (op.path === CLAUDE_SETTINGS_PATH && !owned && !exists) {
-        // Retrofit: a repo that ran `init` before the Claude
-        // Stop hook existed never recorded this path, so the generic `!owned`
-        // branch below would skip it forever as `not-installed`. Strict JSON
-        // has no comment syntax, so — unlike the managed-block artifact
-        // below — this can never merge into foreign content: write it only
-        // when nothing exists yet. An adopter who already has a
-        // `.claude/settings.json` still falls through to the ordinary
-        // `!owned` branch just below and is refused/left untouched exactly
-        // like any other foreign file at a vinaya path.
-        action = 'recreate'
-        hasChanges = true
       } else if (op.path === MCP_JSON_PATH && !owned && !exists) {
-        // Retrofit for the task-tools `.mcp.json`, same shape as
-        // CLAUDE_SETTINGS_PATH above: a repo that ran `init` before the `.mcp.json`
+        // Retrofit for the task-tools `.mcp.json`: a repo that ran `init`
+        // before the `.mcp.json`
         // existed never recorded it, so the generic `!owned` branch below would
         // skip it forever as `not-installed`. It is emitted only when `claude`
         // is a selected vendor (the op is absent otherwise), and strict JSON has
@@ -513,8 +516,8 @@ export function planUpgrade(
       entries.push({ kind: 'create-file', op, action, ...(triggerChange ? { triggerChange } : {}) })
     } else if (op.kind === 'managed-block') {
       const abs = resolveManagedBlockPath(repoRoot, op.path)
-      // Retrofit: same reasoning as the settings.json branch
-      // above, but this artifact IS a managed block — the append/regenerate
+      // Retrofit: a repo that ran `init` before the Claude Stop hook existed
+      // never recorded this block. It IS a managed block — the append/regenerate
       // machinery just below already never clobbers foreign content, so
       // there is no narrower `!exists` guard needed here. The `commit-msg`
       // hook is the same situation: a manifest written before that hook
@@ -543,6 +546,18 @@ export function planUpgrade(
         }
       }
       entries.push({ kind: 'managed-block', op, action })
+    } else if (op.kind === 'hook-merge') {
+      // Merged, never owned: the hooks are added to whatever the file holds,
+      // so there is no foreign content to refuse and no ownership to check.
+      // A missing file is created only when every install of its vendor
+      // carries it (`createOnUpgrade`); otherwise creating it is `init`'s job.
+      if (!op.createOnUpgrade && !existsSync(join(repoRoot, op.path))) {
+        entries.push({ kind: 'hook-merge', op, classification: { action: 'not-installed' } })
+        continue
+      }
+      const classification = classifyHookMerge(op, repoRoot)
+      if (classification.action === 'create' || classification.action === 'merge') hasChanges = true
+      entries.push({ kind: 'hook-merge', op, classification })
     }
     // create-label / print ops are outside upgrade's surface: labels are
     // already create-if-absent idempotent, branch protection is print-only.
@@ -550,19 +565,16 @@ export function planUpgrade(
 
   const versionMigration =
     manifest.version === MANAGED_MANIFEST_VERSION ? null : { from: manifest.version, to: MANAGED_MANIFEST_VERSION }
-  return { entries, routing, staleFiles, versionMigration, hasChanges: hasChanges || versionMigration !== null }
+  return {
+    entries,
+    routing,
+    staleFiles,
+    versionMigration,
+    releasesClaudeSettings,
+    hasChanges: hasChanges || versionMigration !== null
+  }
 }
 
-/**
- * Merges the two Claude Stop-hook artifacts into the manifest
- * actually written to disk, once this run genuinely took ownership of them —
- * `.claude/settings.json` only on `recreate` (never on `refuse-foreign`,
- * which means an adopter's own file was left untouched and must NOT be
- * claimed), the managed block whenever its entry isn't `not-installed`. A
- * second `upgrade` run — and `doctor`, which reads the same manifest — then
- * see them as genuinely recorded rather than re-derived every time, exactly
- * as `init` records them for a fresh install.
- */
 /**
  * Drops every `plan.staleFiles` path from `manifest.files` — deleted from
  * disk above (or already gone), so the manifest must stop claiming
@@ -576,19 +588,22 @@ function withoutStaleFiles(manifest: ManagedManifest, plan: UpgradePlan): Manage
   return { ...manifest, files: manifest.files.filter((f) => !stale.has(f)) }
 }
 
+/**
+ * Records in the manifest actually written to disk what this run genuinely
+ * took ownership of — the Claude Stop-hook script's managed block whenever its
+ * entry isn't `not-installed`, and each retrofitted file — and releases
+ * `.claude/settings.json`, which hooks are merged into instead of owned. A
+ * second `upgrade` run — and `doctor`, which reads the same manifest — then
+ * see them as genuinely recorded rather than re-derived every time, exactly
+ * as `init` records them for a fresh install.
+ */
 function withClaudeStopHookRecorded(manifest: ManagedManifest, plan: UpgradePlan): ManagedManifest {
   let files = manifest.files
   let blocks = manifest.blocks
 
-  const settingsEntry = plan.entries.find((e) => e.kind === 'create-file' && e.op.path === CLAUDE_SETTINGS_PATH)
-  if (
-    settingsEntry &&
-    settingsEntry.kind === 'create-file' &&
-    settingsEntry.action === 'recreate' &&
-    !files.includes(CLAUDE_SETTINGS_PATH)
-  ) {
-    files = [...files, CLAUDE_SETTINGS_PATH]
-  }
+  // `.claude/settings.json` is merged into now, never owned whole: drop an
+  // earlier install's record of it, keeping the file.
+  if (files.includes(CLAUDE_SETTINGS_PATH)) files = files.filter((f) => f !== CLAUDE_SETTINGS_PATH)
 
   // A role skill the retrofit just wrote for a recorded selection is now
   // owned; a defaulted install (no recorded selection) keeps deriving
@@ -663,6 +678,15 @@ export function renderUpgradeDiff(plan: UpgradePlan): string {
   if (plan.versionMigration) {
     lines.push('── Manifest ─────────────────────────────')
     lines.push(`  ~ migrate manifest version ${plan.versionMigration.from} → ${plan.versionMigration.to}`)
+    lines.push('')
+  }
+
+  if (plan.releasesClaudeSettings) {
+    lines.push('── Manifest ─────────────────────────────')
+    lines.push(
+      `  ~ release  ${CLAUDE_SETTINGS_PATH} from the ownership manifest (file kept: its hooks are merged in now, ` +
+        'so `vinaya eject` leaves it)'
+    )
     lines.push('')
   }
 
@@ -758,6 +782,14 @@ export function renderUpgradeDiff(plan: UpgradePlan): string {
           lines.push(`  · skip      ${e.op.path} (not installed — that's \`vinaya init\`'s job, not upgrade's)`)
           break
       }
+    } else if (e.kind === 'hook-merge') {
+      if (e.classification.action === 'not-installed') {
+        lines.push(`  · skip      ${e.op.path} (not installed — that's \`vinaya init\`'s job, not upgrade's)`)
+      } else if (e.classification.action === 'unchanged') {
+        lines.push(`  = current    ${e.op.path}`)
+      } else {
+        lines.push(renderHookMerge(e.op, e.classification))
+      }
     } else {
       switch (e.action) {
         case 'regenerate-block':
@@ -804,6 +836,8 @@ export function applyUpgrade(plan: UpgradePlan, repoRoot: string): void {
       if (e.action === 'regenerate' || e.action === 'recreate') {
         writeFileWithDirs(join(repoRoot, e.op.path), e.op.content, e.op.mode)
       }
+    } else if (e.kind === 'hook-merge') {
+      if (e.classification.action !== 'not-installed') applyHookMerge(repoRoot, e.op, e.classification)
     } else {
       if (e.action === 'recreate-host') createHost(repoRoot, e.op)
       else if (e.action === 'recreate-append') appendBlock(repoRoot, e.op)

@@ -3,10 +3,11 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { LabelGateway, Op } from './ops.js'
+import type { HookMergeOp, LabelGateway, Op } from './ops.js'
 import {
   applyEject,
   applyInstall,
+  classifyHookMerge,
   containedAbs,
   containedManagedBlockAbs,
   planEject,
@@ -343,6 +344,93 @@ describe('containedManagedBlockAbs resolves the common dir exactly once', () => 
       expect(calls).toBe(1)
     } finally {
       // `finally`, so an assertion failure still removes the executable shim.
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('hook-merge op', () => {
+  const LOG = 'npx --yes -p @attalabs/vinaya-log-sdk@1.2.3 vinaya-log hook claude-code'
+  const op: HookMergeOp = {
+    kind: 'hook-merge',
+    path: '.claude/settings.json',
+    hooks: [
+      { command: '$CLAUDE_PROJECT_DIR/.claude/hooks/track-transcript.sh', events: ['Stop'], timeout: 5 },
+      { command: LOG, events: ['SessionStart', 'Stop'] }
+    ],
+    createOnUpgrade: true,
+    group: 'hooks'
+  }
+  const settingsOf = (root: string) => JSON.parse(readFileSync(join(root, op.path), 'utf8'))
+
+  it('is planned as create on a missing file, and applied without recording the file as owned', async () => {
+    const root = scratch()
+    try {
+      const plan = planInstall([op], root)
+      expect(plan.entries[0]).toMatchObject({ kind: 'hook-merge', classification: { action: 'create' } })
+      expect(plan.hasRefusals).toBe(false)
+      expect(renderInstallDiff(plan)).toContain(`+ create ${op.path}`)
+      const manifest = await applyInstall(plan, root, noLabels)
+      expect(manifest.files).toEqual([])
+      expect(settingsOf(root).hooks.SessionStart).toEqual([{ hooks: [{ type: 'command', command: LOG }] }])
+      expect(classifyHookMerge(op, root)).toEqual({ action: 'unchanged' })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('is planned as merge on an existing file and applied without dropping a foreign key or hook', async () => {
+    const root = scratch()
+    try {
+      mkdirSync(join(root, '.claude'))
+      const theirs = { matcher: 'Bash', hooks: [{ type: 'command', command: 'my-check' }] }
+      writeFileSync(
+        join(root, op.path),
+        JSON.stringify({ permissions: { allow: ['Bash(ls:*)'] }, env: { A: '1' }, hooks: { PreToolUse: [theirs] } })
+      )
+      const plan = planInstall([op], root)
+      expect(plan.entries[0]).toMatchObject({ classification: { action: 'merge' } })
+      expect(renderInstallDiff(plan)).toContain(`~ merge  hooks into ${op.path}`)
+      await applyInstall(plan, root, noLabels)
+      const settings = settingsOf(root)
+      expect(settings.permissions).toEqual({ allow: ['Bash(ls:*)'] })
+      expect(settings.env).toEqual({ A: '1' })
+      expect(settings.hooks.PreToolUse).toEqual([theirs])
+      expect(settings.hooks.Stop).toEqual([
+        { hooks: [{ type: 'command', command: '$CLAUDE_PROJECT_DIR/.claude/hooks/track-transcript.sh', timeout: 5 }] },
+        { hooks: [{ type: 'command', command: LOG }] }
+      ])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('is planned as unchanged once every hook is there, and leaves the bytes alone', async () => {
+    const root = scratch()
+    try {
+      await applyInstall(planInstall([op], root), root, noLabels)
+      const before = readFileSync(join(root, op.path), 'utf8')
+      const plan = planInstall([op], root)
+      expect(plan.entries[0]).toMatchObject({ classification: { action: 'unchanged' } })
+      expect(renderInstallDiff(plan)).toContain(`= keep   ${op.path}`)
+      await applyInstall(plan, root, noLabels)
+      expect(readFileSync(join(root, op.path), 'utf8')).toBe(before)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('is refused, and left untouched, when the file is not a JSON object', async () => {
+    const root = scratch()
+    try {
+      mkdirSync(join(root, '.claude'))
+      writeFileSync(join(root, op.path), '{ nope')
+      const plan = planInstall([op], root)
+      expect(plan.hasRefusals).toBe(true)
+      expect(renderInstallDiff(plan)).toContain(`REFUSE ${op.path}`)
+      await applyInstall(plan, root, noLabels)
+      expect(readFileSync(join(root, op.path), 'utf8')).toBe('{ nope')
+    } finally {
       rmSync(root, { recursive: true, force: true })
     }
   })

@@ -13,15 +13,26 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { CLAUDE_CODE_EVENTS, CODEX_EVENTS, CODEX_TRUST_STEPS } from '@attalabs/vinaya-log-sdk'
 import {
   buildClaudeStopHookOps,
+  buildCodexLogHookOps,
   CLAUDE_SETTINGS_PATH,
   CLAUDE_STOP_HOOK_GROUP,
   CLAUDE_STOP_HOOK_MARKER,
   CLAUDE_STOP_HOOK_SCRIPT_PATH,
-  renderClaudeSettingsWithStopHook,
-  renderTrackTranscriptScriptBody
+  CODEX_HOOKS_PATH,
+  LOG_SDK_SOURCE_BIN,
+  logHookCommand,
+  logSdkVersion,
+  renderTrackTranscriptScriptBody,
+  TRANSCRIPT_STOP_HOOK
 } from '../integration/claude-stop-hook-emitter.js'
+
+const cliPackage = JSON.parse(readFileSync(new URL('../../../../apps/cli/package.json', import.meta.url), 'utf8')) as {
+  dependencies: Record<string, string>
+}
+const VENDORED = { dir: 'apps/cli', bin: 'apps/cli/dist/index.js' }
 
 /**
  * Mirrors `harness/processes/vinaya-strict/tools/pr-report/tokens/bin/report-tokens.ts`'s `sanitizeKey`/
@@ -55,26 +66,42 @@ describe('claude-stop-hook-emitter', () => {
     })
   })
 
-  describe('renderClaudeSettingsWithStopHook', () => {
+  describe('the transcript Stop hook registration', () => {
     it('registers a Stop hook pointing at the managed script via $CLAUDE_PROJECT_DIR', () => {
-      const parsed = JSON.parse(renderClaudeSettingsWithStopHook())
-      expect(parsed.hooks.Stop).toHaveLength(1)
-      expect(parsed.hooks.Stop[0].hooks).toHaveLength(1)
-      expect(parsed.hooks.Stop[0].hooks[0]).toEqual({
-        type: 'command',
+      expect(TRANSCRIPT_STOP_HOOK).toEqual({
         command: `$CLAUDE_PROJECT_DIR/${CLAUDE_STOP_HOOK_SCRIPT_PATH}`,
+        events: ['Stop'],
         timeout: 5
       })
     })
+  })
 
-    it('is deterministic across calls (no per-invocation state)', () => {
-      expect(renderClaudeSettingsWithStopHook()).toBe(renderClaudeSettingsWithStopHook())
+  describe('logHookCommand', () => {
+    it('pins the published vinaya-log program to the exact Log SDK version this command line depends on', () => {
+      expect(logSdkVersion()).toBe(cliPackage.dependencies['@attalabs/vinaya-log-sdk'] as string)
+      expect(logHookCommand(null, 'claude-code')).toBe(
+        `npx --yes -p @attalabs/vinaya-log-sdk@${logSdkVersion()} vinaya-log hook claude-code`
+      )
+      expect(logHookCommand(null, 'codex')).toBe(
+        `npx --yes -p @attalabs/vinaya-log-sdk@${logSdkVersion()} vinaya-log hook codex`
+      )
+    })
+
+    it('runs the Log SDK source with bun in a repository that vendors the command line', () => {
+      expect(logHookCommand(VENDORED, 'claude-code')).toBe(
+        `bun "$CLAUDE_PROJECT_DIR"/${LOG_SDK_SOURCE_BIN} hook claude-code`
+      )
+      expect(logHookCommand(VENDORED, 'codex')).toBe(`bun ${LOG_SDK_SOURCE_BIN} hook codex`)
+    })
+
+    it('names a source file that exists in this repository, which holds the Log SDK source', () => {
+      expect(existsSync(new URL(`../../../../${LOG_SDK_SOURCE_BIN}`, import.meta.url))).toBe(true)
     })
   })
 
   describe('buildClaudeStopHookOps', () => {
-    it('produces exactly one managed-block op (the script) and one create-file op (settings.json)', () => {
-      const ops = buildClaudeStopHookOps()
+    it('yields the transcript script block and a settings merge op instead of a whole settings file', () => {
+      const ops = buildClaudeStopHookOps(null)
       expect(ops).toHaveLength(2)
       expect(ops[0]).toMatchObject({
         kind: 'managed-block',
@@ -85,11 +112,32 @@ describe('claude-stop-hook-emitter', () => {
         group: CLAUDE_STOP_HOOK_GROUP
       })
       expect(ops[1]).toEqual({
-        kind: 'create-file',
+        kind: 'hook-merge',
         path: CLAUDE_SETTINGS_PATH,
-        content: renderClaudeSettingsWithStopHook(),
+        hooks: [TRANSCRIPT_STOP_HOOK, { command: logHookCommand(null, 'claude-code'), events: CLAUDE_CODE_EVENTS }],
+        createOnUpgrade: true,
         group: CLAUDE_STOP_HOOK_GROUP
       })
+    })
+
+    it('uses the source launch for the Log hook in a repository that vendors the command line', () => {
+      const [, merge] = buildClaudeStopHookOps(VENDORED)
+      expect(merge.hooks[1]?.command).toBe(logHookCommand(VENDORED, 'claude-code'))
+    })
+  })
+
+  describe('buildCodexLogHookOps', () => {
+    it('merges the Log hook for every Codex event into the Codex hooks file, created only by init, and prints the trust steps', () => {
+      const [merge, print] = buildCodexLogHookOps(null)
+      expect(CODEX_HOOKS_PATH).toBe('.codex/hooks.json')
+      expect(merge).toMatchObject({
+        kind: 'hook-merge',
+        path: CODEX_HOOKS_PATH,
+        hooks: [{ command: logHookCommand(null, 'codex'), events: CODEX_EVENTS }],
+        createOnUpgrade: false
+      })
+      expect(print.kind).toBe('print')
+      for (const step of CODEX_TRUST_STEPS) expect(print.message).toContain(step)
     })
   })
 

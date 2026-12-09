@@ -55,7 +55,8 @@ import {
   TRACKED_HOOK_DIR
 } from '@harness/workflow/integration/artifacts.js'
 import { CLAUDE_COMMAND_PATH } from '@harness/workflow/integration/claude-command-emitter.js'
-import { CLAUDE_SETTINGS_PATH } from '@harness/workflow/integration/claude-stop-hook-emitter.js'
+import { CLAUDE_SETTINGS_PATH, CODEX_HOOKS_PATH } from '@harness/workflow/integration/claude-stop-hook-emitter.js'
+import { inspectCommandHook } from '@attalabs/vinaya-log-sdk'
 import { GEMINI_COMMAND_PATH } from '@harness/workflow/integration/gemini-command-emitter.js'
 import { type DoctrineSource, resolveDoctrineRootInfo } from '@harness/workflow/tools/doctrine/resolve-doctrine.js'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'
@@ -114,7 +115,7 @@ import { printJson } from '@harness/kernel/effects/envelope.js'
 import { planGhPathFix } from '@harness/kernel/adapters/code-host/github/gh-path.js'
 import { checksMissingEnvDeclaration, envDeclarationWarning } from '@harness/kernel/gates/checks/env-lint.js'
 import { PROJECTS_REGISTRY_PATH } from '@harness/workflow/artifacts/registry-write.js'
-import { markerLines, renderBlock, resolveManagedBlockPath } from '@harness/kernel/gates/ops.js'
+import { type HookMergeOp, markerLines, renderBlock, resolveManagedBlockPath } from '@harness/kernel/gates/ops.js'
 import { packageRoot } from '../lib/package-root.js'
 import { probeClaudeSandboxOnHost } from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
 import { realConfinementPlatformDeps } from '@harness/kernel/adapters/agents/claude-code/sandbox.js'
@@ -479,6 +480,7 @@ function labelForPath(path: string): string {
   if (path.startsWith('.agents/skills/')) return 'agent-skills'
   if (path === CLAUDE_COMMAND_PATH) return 'claude-command'
   if (path === CLAUDE_SETTINGS_PATH) return 'claude-stop-hook'
+  if (path === CODEX_HOOKS_PATH) return 'codex-log-hooks'
   if (path === GEMINI_COMMAND_PATH) return 'gemini-command'
   if (path === CHECKS_FOLDER_PLACEHOLDER_PATH || path === ROLES_FOLDER_PLACEHOLDER_PATH) return 'scaffold-folders'
   return 'workflows'
@@ -596,6 +598,10 @@ function diagnoseInstall(
       if (op.mode !== undefined && (statSync(abs).mode & 0o111) === 0) {
         findings.push(error(check, `${op.path} is not executable.`))
       }
+    } else if (op.kind === 'hook-merge') {
+      const result = diagnoseHookMerge(repoRoot, op)
+      findings.push(...result.findings)
+      if (result.hasDrift) hasDrift = true
     }
   }
 
@@ -613,6 +619,49 @@ function diagnoseInstall(
   }
 
   return { findings, hasDrift }
+}
+
+/**
+ * A settings or hooks file the hooks are merged into (a Claude Code settings
+ * file, a Codex hooks file), checked hook by hook and event by event through
+ * the Log SDK's own reading of it: each hook this command line installs must
+ * be there once, in the exact command it would write — a Log hook in another
+ * version or launch shape is drift, named with the event and the command
+ * found. A file `upgrade` creates (`createOnUpgrade`) is an error when
+ * missing, like any other install artifact; one only `init` creates was
+ * simply never installed, and is reported with the command that installs it.
+ */
+function diagnoseHookMerge(repoRoot: string, op: HookMergeOp): { findings: Finding[]; hasDrift: boolean } {
+  const check = labelForPath(op.path)
+  const abs = join(repoRoot, op.path)
+  if (!existsSync(abs)) {
+    return op.createOnUpgrade
+      ? { findings: [error(check, `${op.path} is not installed — run \`vinaya upgrade\`.`)], hasDrift: true }
+      : { findings: [info(check, `${op.path} is not installed — run \`vinaya init\` to install it.`)], hasDrift: false }
+  }
+  const text = readFileSync(abs, 'utf-8')
+  const findings: Finding[] = []
+  for (const hook of op.hooks) {
+    const inspected = inspectCommandHook(text, hook, op.path)
+    if (!inspected.ok) return { findings: [warn(check, inspected.message)], hasDrift: true }
+    for (const state of inspected.events) {
+      if (state.state === 'missing') {
+        findings.push(
+          warn(check, `${op.path} has no \`${hook.command}\` hook for ${state.event} — run \`vinaya upgrade\`.`)
+        )
+      } else if (state.state === 'other') {
+        findings.push(
+          warn(
+            check,
+            `${op.path} runs \`${state.found}\` for ${state.event}, not the \`${hook.command}\` this command line ` +
+              'installs (another version or launch shape) — run `vinaya upgrade`.'
+          )
+        )
+      }
+    }
+  }
+  if (findings.length > 0) return { findings, hasDrift: true }
+  return { findings: [ok(check, `${op.path} carries every hook the installed package installs.`)], hasDrift: false }
 }
 
 // ---------------------------------------------------------------------------

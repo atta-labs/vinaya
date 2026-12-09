@@ -18,19 +18,35 @@
 //     `.git/`, `.husky/`, `.vinaya/hooks/` — same discipline, one more
 //     prefix, not a new mechanism).
 //
-//   - `.claude/settings.json` is refuse-if-foreign (`CreateFileOp`, the same
-//     mechanism `.claude/commands/vinaya.md` already uses): strict JSON has
-//     no comment syntax, so the marker-delimited convention cannot apply to
-//     it without inventing a bespoke JSON-merge mechanism this task's Sizing
-//     does not call for and that risks corrupting adopter-owned keys
-//     (permissions, other hooks, env). A fresh adopter — no `settings.json`
-//     yet, exactly the Part-4 scratch-repo proof — gets it written with the
-//     Stop hook wired. An adopter who already has a `settings.json` is left
-//     untouched, exactly like every other refused artifact, with the
-//     install diff's standard refusal messaging as the guidance for wiring
-//     it in by hand.
+//   - `.claude/settings.json` is a hook merge (`HookMergeOp`): strict JSON
+//     has no comment syntax for a managed block, so the Stop hook running
+//     that script — and the Vinaya Log hook for every event the Log reads —
+//     are merged into the file's `hooks` object through the Log SDK's own
+//     merge, the one `vinaya-log install claude-code` uses. Every other key
+//     and hook an adopter already has (permissions, env, their own hooks)
+//     stays as it was; a missing file is created with only the hooks. The
+//     file is never recorded as vinaya-owned, so `eject` leaves it, hooks
+//     included.
+//
+// The Log hook command follows the two launch shapes every other generated
+// command follows (`apps/cli/specs/self-hosting.md`): the Log SDK's
+// published `vinaya-log` program pinned to the exact version this command
+// line depends on, for an ordinary adopter; the Log SDK's source run by
+// `bun`, in a repository that vendors the command line and so holds that
+// source next to it.
 
-import type { CreateFileOp, ManagedBlockOp } from '@harness/kernel/gates/ops.js'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import {
+  CLAUDE_CODE_EVENTS,
+  CODEX_EVENTS,
+  CODEX_HOOKS_FILE,
+  CODEX_TRUST_STEPS,
+  type CommandHook
+} from '@attalabs/vinaya-log-sdk'
+import type { HookMergeOp, ManagedBlockOp, PrintOp } from '@harness/kernel/gates/ops.js'
+import { cliPackageRoot } from '../../../../apps/cli/src/lib/package-root.js'
+import type { VendoredVinaya } from '../tools/self-host.js'
 
 export const CLAUDE_STOP_HOOK_GROUP = 'Claude Code Stop hook (transcript pointer)'
 
@@ -147,33 +163,77 @@ process.stdin.on("end", () => {
 exit 0`
 }
 
-/**
- * `.claude/settings.json` seed — written only when the file does not exist
- * yet (refuse-if-foreign, see module doc). `$CLAUDE_PROJECT_DIR` is Claude
- * Code's own substitution, resolved at hook-run time, not here.
- */
-export function renderClaudeSettingsWithStopHook(): string {
-  const settings = {
-    $schema: 'https://json.schemastore.org/claude-code-settings.json',
-    hooks: {
-      Stop: [
-        {
-          hooks: [
-            {
-              type: 'command',
-              command: `$CLAUDE_PROJECT_DIR/${CLAUDE_STOP_HOOK_SCRIPT_PATH}`,
-              timeout: 5
-            }
-          ]
-        }
-      ]
-    }
-  }
-  return `${JSON.stringify(settings, null, 2)}\n`
+/** The transcript Stop hook's registration — `$CLAUDE_PROJECT_DIR` is Claude Code's own substitution, resolved at hook-run time. */
+export const TRANSCRIPT_STOP_HOOK: CommandHook = {
+  command: `$CLAUDE_PROJECT_DIR/${CLAUDE_STOP_HOOK_SCRIPT_PATH}`,
+  events: ['Stop'],
+  timeout: 5
 }
 
-/** Build the two ops for the Stop-hook artifact. */
-export function buildClaudeStopHookOps(): [ManagedBlockOp, CreateFileOp] {
+export const LOG_HOOKS_GROUP = 'Vinaya Log hooks'
+
+/** The Log SDK's command-line program in its source, from the root of a repository that holds that source. */
+export const LOG_SDK_SOURCE_BIN = 'packages/log-sdk/src/bin/vinaya-log.ts'
+
+/** The published Log SDK package the hook command runs in an ordinary adopter. */
+export const LOG_SDK_PACKAGE_NAME = '@attalabs/vinaya-log-sdk'
+
+/**
+ * The exact Log SDK version this command line depends on, read from its own
+ * `package.json`. The published launch pins it the way every generated
+ * command pins the command line's own version, so the hook an adopter runs
+ * is the one this release was built and tested against. A range or a
+ * workspace reference has no single published version to pin, so it is
+ * refused rather than guessed.
+ */
+export function logSdkVersion(): string {
+  const pkg = JSON.parse(readFileSync(join(cliPackageRoot(), 'package.json'), 'utf-8')) as {
+    dependencies?: Record<string, string>
+  }
+  const spec = pkg.dependencies?.[LOG_SDK_PACKAGE_NAME]
+  if (spec === undefined || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(spec)) {
+    throw new Error(
+      `this command line's package.json must depend on ${LOG_SDK_PACKAGE_NAME} at an exact version to install its Log hooks (found ${spec ?? 'none'})`
+    )
+  }
+  return spec
+}
+
+/**
+ * The command a Log hook runs for `host`, in the launch shape of the
+ * repository it is written into: the published `vinaya-log` program pinned to
+ * `logSdkVersion()` for an ordinary adopter, or the Log SDK's source run by
+ * `bun` in a repository that vendors the command line. Claude Code runs a hook
+ * from the session's current directory, so its source launch is anchored at
+ * `$CLAUDE_PROJECT_DIR`; Codex runs a project hook from the project, so its
+ * source launch names the path from there. Either way the command ends in
+ * `vinaya-log hook <host>`, the tail the Log SDK's merge recognizes when it
+ * replaces an earlier version's hook.
+ */
+export function logHookCommand(selfHost: VendoredVinaya | null, host: 'claude-code' | 'codex'): string {
+  if (selfHost) {
+    const source = host === 'claude-code' ? `"$CLAUDE_PROJECT_DIR"/${LOG_SDK_SOURCE_BIN}` : LOG_SDK_SOURCE_BIN
+    return `bun ${source} hook ${host}`
+  }
+  return `npx --yes -p ${LOG_SDK_PACKAGE_NAME}@${logSdkVersion()} vinaya-log hook ${host}`
+}
+
+/** The Log hook for every Claude Code event the Log reads. */
+export function claudeLogHook(selfHost: VendoredVinaya | null): CommandHook {
+  return { command: logHookCommand(selfHost, 'claude-code'), events: CLAUDE_CODE_EVENTS }
+}
+
+/** The Log hook for every Codex event the Log reads. */
+export function codexLogHook(selfHost: VendoredVinaya | null): CommandHook {
+  return { command: logHookCommand(selfHost, 'codex'), events: CODEX_EVENTS }
+}
+
+/**
+ * Build the Claude Code ops: the transcript script's managed block, and one
+ * merge into `.claude/settings.json` registering the transcript Stop hook and
+ * the Log hook. One op for the file, so its hooks are merged in one pass.
+ */
+export function buildClaudeStopHookOps(selfHost: VendoredVinaya | null): [ManagedBlockOp, HookMergeOp] {
   return [
     {
       kind: 'managed-block',
@@ -186,10 +246,39 @@ export function buildClaudeStopHookOps(): [ManagedBlockOp, CreateFileOp] {
       group: CLAUDE_STOP_HOOK_GROUP
     },
     {
-      kind: 'create-file',
+      kind: 'hook-merge',
       path: CLAUDE_SETTINGS_PATH,
-      content: renderClaudeSettingsWithStopHook(),
+      hooks: [TRANSCRIPT_STOP_HOOK, claudeLogHook(selfHost)],
+      createOnUpgrade: true,
       group: CLAUDE_STOP_HOOK_GROUP
+    }
+  ]
+}
+
+/** The project's Codex hooks file, forward-slashed like every op path. */
+export const CODEX_HOOKS_PATH = CODEX_HOOKS_FILE.split('\\').join('/')
+
+/**
+ * Build the Codex ops: the Log hook merged into the project's Codex hooks
+ * file, the same hooks `vinaya-log install codex` writes, and the trust steps
+ * that installer prints. Only `init` creates the file (`createOnUpgrade:
+ * false`): Codex runs it only once the person trusts the project's hooks, so
+ * an upgrade never starts that on its own.
+ */
+export function buildCodexLogHookOps(selfHost: VendoredVinaya | null): [HookMergeOp, PrintOp] {
+  const hook = codexLogHook(selfHost)
+  return [
+    {
+      kind: 'hook-merge',
+      path: CODEX_HOOKS_PATH,
+      hooks: [hook],
+      createOnUpgrade: false,
+      group: LOG_HOOKS_GROUP
+    },
+    {
+      kind: 'print',
+      message: [`Codex hooks for ${hook.events.join(', ')} run \`${hook.command}\`.`, ...CODEX_TRUST_STEPS].join('\n'),
+      group: LOG_HOOKS_GROUP
     }
   ]
 }

@@ -43,7 +43,9 @@ import {
 import { CLAUDE_COMMAND_PATH } from '@harness/workflow/integration/claude-command-emitter.js'
 import {
   CLAUDE_SETTINGS_PATH,
-  CLAUDE_STOP_HOOK_SCRIPT_PATH
+  CLAUDE_STOP_HOOK_SCRIPT_PATH,
+  CODEX_HOOKS_PATH,
+  logHookCommand
 } from '@harness/workflow/integration/claude-stop-hook-emitter.js'
 import { GEMINI_COMMAND_PATH } from '@harness/workflow/integration/gemini-command-emitter.js'
 import type { LabelGateway } from '@harness/kernel/gates/ops.js'
@@ -735,7 +737,58 @@ describe('vinaya doctor — agent-vendor emitters (--agents)', () => {
     expect(afterRemoval.healthy).toBe(false)
     const missing = afterRemoval.findings.find((f) => f.check === 'claude-stop-hook')
     expect(missing?.severity).toBe('error')
-    expect(missing?.message).toContain('missing on disk')
+    expect(missing?.message).toContain(`${CLAUDE_SETTINGS_PATH} is not installed — run \`vinaya upgrade\``)
+  })
+
+  it('reports nothing for the Log hooks on a fresh install', async () => {
+    await runInit(['--yes'], initDeps())
+    const report = await runDoctorJson()
+    const logHooks = report.findings.filter((f) => f.check === 'claude-stop-hook' || f.check === 'codex-log-hooks')
+    expect(logHooks.map((f) => f.severity)).toEqual(['ok', 'ok'])
+    expect(logHooks.some((f) => f.message.includes(CODEX_HOOKS_PATH))).toBe(true)
+  })
+
+  it('warns with the file and the event for a removed Log hook', async () => {
+    await runInit(['--yes'], initDeps())
+    const settingsAbs = join(root, CLAUDE_SETTINGS_PATH)
+    const settings = JSON.parse(readFileSync(settingsAbs, 'utf-8'))
+    delete settings.hooks.PreToolUse
+    writeFileSync(settingsAbs, JSON.stringify(settings))
+
+    const report = await runDoctorJson()
+    const warned = report.findings.filter((f) => f.check === 'claude-stop-hook' && f.severity === 'warn')
+    expect(warned).toHaveLength(1)
+    expect(warned[0]?.message).toContain(CLAUDE_SETTINGS_PATH)
+    expect(warned[0]?.message).toContain('for PreToolUse')
+    expect(warned[0]?.message).toContain(logHookCommand(null, 'claude-code'))
+  })
+
+  it('warns with the file and the event for a Log hook that runs another version', async () => {
+    await runInit(['--yes'], initDeps())
+    const codexAbs = join(root, CODEX_HOOKS_PATH)
+    const earlier = 'npx --yes -p @attalabs/vinaya-log-sdk@0.0.1 vinaya-log hook codex'
+    const hooks = JSON.parse(readFileSync(codexAbs, 'utf-8'))
+    hooks.hooks.Stop = [{ hooks: [{ type: 'command', command: earlier }] }]
+    writeFileSync(codexAbs, JSON.stringify(hooks))
+
+    const report = await runDoctorJson()
+    const warned = report.findings.filter((f) => f.check === 'codex-log-hooks' && f.severity === 'warn')
+    expect(warned).toHaveLength(1)
+    expect(warned[0]?.message).toContain(CODEX_HOOKS_PATH)
+    expect(warned[0]?.message).toContain('for Stop')
+    expect(warned[0]?.message).toContain(earlier)
+    expect(warned[0]?.message).toContain('another version or launch shape')
+  })
+
+  it('reports a never-installed Codex hooks file as not installed, with the command that installs it', async () => {
+    await runInit(['--yes'], initDeps())
+    rmSync(join(root, '.codex'), { recursive: true, force: true })
+
+    const report = await runDoctorJson()
+    const codex = report.findings.find((f) => f.check === 'codex-log-hooks')
+    expect(codex?.severity).toBe('info')
+    expect(codex?.message).toBe(`${CODEX_HOOKS_PATH} is not installed — run \`vinaya init\` to install it.`)
+    expect(report.healthy).toBe(true)
   })
 
   it('a manifest with no recorded agents selection (pre-task-5) is treated as every vendor — missing files are reported as missing, not silently ignored forever', async () => {
