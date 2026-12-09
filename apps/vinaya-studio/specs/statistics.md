@@ -51,7 +51,7 @@ The server's translator (`src/server/statistics/present.ts`) turns those answers
 
 The board, the opened answer, the states and a short list of every question (`StatisticsQuestionList`: each question with its figure, one row each, pressed to pick one) live in the shared UI library, `@vinaya/ui`, and draw only the picture they are given. Their links come from the page. A page that opens answers in place passes `onOpenAnswer` to the board and `onBack` to the opened answer instead.
 
-Statistics' data with no React in it — the filters, the picture, the reply the endpoint sends, a made-up picture for the demo, and a fixed copy of real answers — is its own package, `@vinaya/statistics`.
+Statistics' data with no React in it — the filters, the picture, the reply the endpoint sends, fixed page links, and a fixed copy of real answers — is its own package, `@vinaya/statistics`.
 
-- **Demo.** At `/demo/statistics`, the board on the made-up picture, each answer opened at `/demo/statistics/<answer>`, with no Log read.
+- **Demo.** At `/demo/statistics`, the real board on the demo Log (see [`studio.md`](studio.md)), each answer opened at `/demo/statistics/<answer>`: the same pages, endpoint, collect, answers and translation as a real repository, at the demo's endpoint, `/api/demo/statistics`. Only the Log is made up.
 - **The snapshot.** A copy of the real answers from Vinaya's own Log, taken with this server's translator: every period and process picture, and every answer opened over the last 30 days with the first five runs behind each key. The public site's Statistics page shows it. It is generated, never written by hand, and says the date it was taken.

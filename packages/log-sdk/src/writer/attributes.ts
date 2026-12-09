@@ -250,12 +250,16 @@ export function startSpan(core: WriterCore, input: StartSpanInput): SpanParent {
   if (!isSpanName(input.name)) throw new Error(`span "${input.name}" is not in the catalogue`)
   const attrs = sanitize(core, { ...contextStamps(core), ...input.attrs })
   core.lastWrite = core.now()
+  // One start time for the span and its started event. Left to themselves the span takes the tracer's performance
+  // clock and the event the wall clock; the two drift apart, and a started event later than its own span's start reads
+  // as a span still open (`latestOpenStart`), so a round already ended would be ended again.
+  const startTime = input.startTime ?? Date.now()
   if (spanId !== undefined) core.idGenerator.useNextSpanId(spanId)
   let span: Span
   try {
     span = core.tracer.startSpan(
       redact(input.name, core.home),
-      { attributes: attrs, ...(input.startTime !== undefined ? { startTime: input.startTime } : {}) },
+      { attributes: attrs, startTime },
       contextFor(input.parent)
     )
   } finally {
@@ -275,7 +279,7 @@ export function startSpan(core: WriterCore, input: StartSpanInput): SpanParent {
         [ATTRIBUTE_NAMES.parentSpanId]: input.parent?.spanId
       },
       ref,
-      input.startTime
+      startTime
     )
   }
   return ref

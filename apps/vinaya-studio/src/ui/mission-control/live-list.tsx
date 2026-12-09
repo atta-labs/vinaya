@@ -7,7 +7,7 @@ import type { MissionControlState } from '@/lib/mission-control-connection'
 import { repositoryChosenIn, useChosenWorkflow } from '@/ui/header/chosen-repository'
 import { REPOSITORY_PARAM } from '@/ui/header/screens'
 import { useSharedMissionControl } from './connection-provider'
-import { STUDIO_LINKS } from './links'
+import { useStudioLinks } from './links'
 
 export {
   ageText,
@@ -24,7 +24,7 @@ export {
 
 /** The shared board, linking to Studio's task page and reading Studio's terminal endpoint. */
 export function LiveList(props: LiveListProps) {
-  return <SharedLiveList links={STUDIO_LINKS} {...props} />
+  return <SharedLiveList links={useStudioLinks()} {...props} />
 }
 
 /**

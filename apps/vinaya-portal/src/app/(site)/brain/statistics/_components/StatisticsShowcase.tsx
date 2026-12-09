@@ -2,7 +2,7 @@
 
 import {
   DEFAULT_STATISTICS_FILTERS,
-  mockStatisticsLinks,
+  statisticsPageLinks,
   type StatisticsAnswer,
   type StatisticsAnswerId,
   type StatisticsFilters,
@@ -28,7 +28,7 @@ import { type ReactNode, useMemo, useRef, useState } from 'react'
    Only a run's link would leave the page, and the snapshot names none. */
 
 /** Links that stay on this page; a run names no task page here. */
-const LINKS = mockStatisticsLinks('/brain/statistics', null)
+const LINKS = statisticsPageLinks('/brain/statistics', null)
 
 /** The snapshot's answers over the last 30 days, Vinaya strict runs only: what the question list shows. */
 function snapshotAnswers(): readonly StatisticsAnswer[] {

@@ -4,7 +4,6 @@ import { StatisticsAnswerPage, StatisticsBoard } from '@vinaya/ui'
 import {
   filtersFromParams,
   paramsFromFilters,
-  STATISTICS_ROUTE,
   type StatisticsAnswerDetail,
   type StatisticsAnswerId,
   type StatisticsFilters,
@@ -14,16 +13,16 @@ import {
 } from '@vinaya/statistics'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useEffect, useMemo, useState } from 'react'
-import { taskPageHref } from '@/ui/mission-control/links'
+import type { StudioRoutes } from '@/lib/studio-routes'
+import { taskPageHref, useStudioRoutes } from '@/ui/mission-control/links'
 
 /**
  * Statistics on the real Log: the shared board and answer page, fed the finished picture Studio's server reads. The
  * filters live in the page address, so a reload or a shared link keeps them; the browser never counts anything. A
  * filter the address does not name is left to the server, which reads one repository and one process and says which
- * in the picture's filters; the links then carry them.
+ * in the picture's filters; the links then carry them. A demo page reads the demo Log the same way, at the demo's
+ * route, and links under the demo's pages.
  */
-
-const BOARD = '/statistics'
 
 /** How to connect a workflow to the Log, for the empty state. */
 const CONNECT_HREF = 'https://vinaya.attalabs.dev/docs/start'
@@ -33,11 +32,12 @@ function queryOf(filters: StatisticsFilters, extra: Record<string, string> = {})
   return query ? `?${query}` : ''
 }
 
-function linksFor(filters: StatisticsFilters): StatisticsLinks {
+function linksFor(filters: StatisticsFilters, routes: StudioRoutes): StatisticsLinks {
+  const board = `${routes.pages}/statistics`
   return {
-    answerHref: (id) => `${BOARD}/${id}${queryOf(filters)}`,
-    boardHref: `${BOARD}${queryOf(filters)}`,
-    runHref: (run) => (run.taskNumber === null ? null : taskPageHref(run.repository, run.taskNumber)),
+    answerHref: (id) => `${board}/${id}${queryOf(filters)}`,
+    boardHref: `${board}${queryOf(filters)}`,
+    runHref: (run) => (run.taskNumber === null ? null : taskPageHref(run.repository, run.taskNumber, routes)),
     connectHref: CONNECT_HREF
   }
 }
@@ -58,14 +58,18 @@ function useFilters(): { filters: StatisticsFilters; named: Record<string, strin
 type Read<T> = { state: 'reading' } | { state: 'read'; value: T } | { state: 'failed'; message: string }
 
 /** Reads the Statistics route for the `named` filters (and one answer, when named); a newer read replaces an older one. */
-function useStatistics(named: Record<string, string>, answer: StatisticsAnswerId | null): Read<StatisticsReply> {
+function useStatistics(
+  route: string,
+  named: Record<string, string>,
+  answer: StatisticsAnswerId | null
+): Read<StatisticsReply> {
   const [read, setRead] = useState<Read<StatisticsReply>>({ state: 'reading' })
   const search = new URLSearchParams({ ...named, ...(answer ? { answer } : {}) }).toString()
   const query = search ? `?${search}` : ''
   useEffect(() => {
     const controller = new AbortController()
     setRead({ state: 'reading' })
-    fetch(`${STATISTICS_ROUTE}${query}`, { cache: 'no-store', signal: controller.signal })
+    fetch(`${route}${query}`, { cache: 'no-store', signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error(`Studio answered ${response.status}`)
         setRead({ state: 'read', value: (await response.json()) as StatisticsReply })
@@ -75,7 +79,7 @@ function useStatistics(named: Record<string, string>, answer: StatisticsAnswerId
         setRead({ state: 'failed', message: error instanceof Error ? error.message : 'the read failed' })
       })
     return () => controller.abort()
-  }, [query])
+  }, [route, query])
   return read
 }
 
@@ -98,7 +102,8 @@ export function LiveStatisticsBoard() {
   const { filters, named } = useFilters()
   const router = useRouter()
   const pathname = usePathname()
-  const read = useStatistics(named, null)
+  const routes = useStudioRoutes()
+  const read = useStatistics(routes.statistics, named, null)
   const picture: StatisticsPicture =
     read.state === 'reading'
       ? { kind: 'reading', filters, progress: null }
@@ -110,7 +115,7 @@ export function LiveStatisticsBoard() {
   return (
     <StatisticsBoard
       picture={picture}
-      links={linksFor(picture.filters)}
+      links={linksFor(picture.filters, routes)}
       processChips={false}
       onFiltersChange={(next) => router.replace(`${pathname}${queryOf(next)}`, { scroll: false })}
     />
@@ -120,8 +125,9 @@ export function LiveStatisticsBoard() {
 /** One answer opened, on the real Log. */
 export function LiveStatisticsAnswer({ id }: { id: StatisticsAnswerId }) {
   const { filters, named } = useFilters()
-  const read = useStatistics(named, id)
-  const links = linksFor(filters)
+  const routes = useStudioRoutes()
+  const read = useStatistics(routes.statistics, named, id)
+  const links = linksFor(filters, routes)
   const detail: StatisticsAnswerDetail | null =
     read.state === 'read' && read.value.kind === 'detail' ? read.value.detail : null
   if (read.state === 'read' && detail !== null) return <StatisticsAnswerPage detail={detail} links={links} />

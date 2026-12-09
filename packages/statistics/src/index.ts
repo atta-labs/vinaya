@@ -4,6 +4,6 @@
 // (`snapshot`). A server, a page and the components in `@vinaya/ui` all read it.
 
 export * from './filters'
-export * from './mock'
+export * from './links'
 export * from './picture'
 export * from './snapshot'

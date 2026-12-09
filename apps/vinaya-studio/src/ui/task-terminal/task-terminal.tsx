@@ -2,7 +2,7 @@
 
 import { TaskTerminal as SharedTaskTerminal } from '@vinaya/ui'
 import { type ComponentProps, useMemo } from 'react'
-import { endpointFetch } from '@/ui/mission-control/links'
+import { endpointFetch, useStudioRoutes } from '@/ui/mission-control/links'
 
 export {
   clockText,
@@ -24,6 +24,7 @@ type Props = Omit<ComponentProps<typeof SharedTaskTerminal>, 'read'> & {
 export function TaskTerminal({ read, ...props }: Props) {
   const { repository, task } = props
   // One reader per task: a new function each render would restart the terminal's polling.
-  const endpoint = useMemo(() => endpointFetch(repository, task), [repository, task])
+  const routes = useStudioRoutes()
+  const endpoint = useMemo(() => endpointFetch(repository, task, routes), [repository, task, routes])
   return <SharedTaskTerminal read={read ?? endpoint} {...props} />
 }

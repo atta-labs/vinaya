@@ -4,6 +4,8 @@ import { createPictureService, type PictureService } from './picture-service.ts'
 import { type LaunchContext, parseLaunchContext, resolveStudioRepositories, statisticsPlaceOf } from './repositories.ts'
 import { isWellFormedSecret } from './session.ts'
 import { createStatisticsRoute } from './statistics/route.ts'
+import { DEMO_ROUTES } from '../lib/studio-routes.ts'
+import { startDemoLog } from './demo/demo-place.ts'
 import { createStatisticsService } from './statistics/service.ts'
 import { STATISTICS_ROUTE } from '@vinaya/statistics'
 
@@ -54,9 +56,17 @@ for (const repository of repositories) {
   if (!repository.source.ok) console.error(`Studio: ${repository.root}: ${repository.source.message}`)
 }
 
+// The demo pages' Log: written at launch by the Log SDK's own writer, then read like any repository's.
+const demo = await startDemoLog(Date.now).catch((error: unknown) => {
+  console.error(`Studio: the demo Log could not be written: ${error instanceof Error ? error.message : String(error)}`)
+  return null
+})
+
 // One picture service for the whole launch: one source of records per repository, shared by every browser.
 let pictures: PictureService | null = null
 let live: LiveSocketEndpoint | null = null
+let demoPictures: PictureService | null = null
+let demoLive: LiveSocketEndpoint | null = null
 const host = createStudioHost({
   dir,
   dev,
@@ -81,6 +91,23 @@ const host = createStudioHost({
     })
     composition.route(STATISTICS_ROUTE, createStatisticsRoute(statistics, composition.clock))
     void pictures.start()
+    // The demo pages: the same picture service, live socket, terminal route and Statistics service, over the demo Log.
+    if (demo !== null) {
+      const demoRepositories = [demo.repository]
+      demoPictures = createPictureService({ repositories: demoRepositories, clock: composition.clock })
+      demoLive = createLiveSocket({ service: demoPictures, repositories: demoRepositories })
+      composition.socket(DEMO_ROUTES.live, (socket) => demoLive?.handler(socket))
+      composition.route(DEMO_ROUTES.terminal, createTerminalRoute(demoPictures, demoRepositories))
+      const demoStatistics = createStatisticsService({
+        repositories: demoRepositories,
+        placeOf: () => demo.place,
+        env: {},
+        fetch: (input, init) => fetch(input, init),
+        now: composition.clock
+      })
+      composition.route(DEMO_ROUTES.statistics, createStatisticsRoute(demoStatistics, composition.clock))
+      void demoPictures.start()
+    }
   }
 })
 
@@ -91,7 +118,9 @@ function stop(): void {
   const force = setTimeout(() => process.exit(1), FORCE_EXIT_MS)
   force.unref()
   live?.close()
-  Promise.all([pictures?.close(), host.close()]).then(
+  demoLive?.close()
+  demo?.stop()
+  Promise.all([pictures?.close(), demoPictures?.close(), host.close()]).then(
     () => process.exit(0),
     () => process.exit(1)
   )

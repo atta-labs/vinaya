@@ -288,3 +288,32 @@ test('a run that ends in its own process ends the round it left open as stopped'
   expect(round?.endTime).toEqual([4, 0])
   expect(round?.attributes[A.roundOutcome]).toBe('stopped')
 })
+
+test('a span and its started event carry one start time, so an ended round never reads as open', async () => {
+  const { first, copy } = twoProcesses('one-start-time')
+  // A wall clock a millisecond on at every read, as a loaded machine's can be between two reads of one start.
+  const wall = Date.now
+  let tick = wall()
+  Date.now = () => ++tick
+  try {
+    first.handle.run.started({ process: 'acme', processVersion: '1' })
+    for (const number of [1, 2]) {
+      first.handle.round.started({ number })
+      first.handle.round.ended({ outcome: 'changes-requested' })
+    }
+    first.handle.run.ended({ outcome: 'ready' })
+  } finally {
+    Date.now = wall
+  }
+  await first.handle.shutdown()
+  const records = await copy()
+  const spans = records.filter((r) => r.kind === 'span')
+  for (const started of records.filter((r) => r.kind === 'started')) {
+    const span = spans.find((r) => r.spanId === started.spanId)
+    expect(span?.startTime).toBe(started.time)
+  }
+  // Each round is ended once: the run's end found no round still open.
+  const names = spans.map((r) => r.name)
+  expect(names.filter((n) => n === 'vinaya.round 1')).toHaveLength(1)
+  expect(names.filter((n) => n === 'vinaya.round 2')).toHaveLength(1)
+})

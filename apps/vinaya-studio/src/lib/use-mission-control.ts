@@ -8,8 +8,7 @@ import {
   type MissionControlState
 } from './mission-control-connection.ts'
 
-/** The application WebSocket route; the same constant the host serves (`server/live-protocol.ts`). */
-const LIVE_PATH = '/api/mission-control/live'
+import { LIVE_ROUTES } from './studio-routes.ts'
 
 /** How often the page re-reads the local clock so task ages keep advancing between frames. */
 export const AGE_TICK_MS = 1_000
@@ -26,6 +25,8 @@ export type UseMissionControlOptions = {
   /** Opens one socket to the live route. Defaults to the browser's WebSocket on this page's own origin; the session cookie is the only credential. */
   createSocket?: () => ConnectionSocket
   clock?: () => number
+  /** The live route to open: the real pages' (the default) or the demo pages', over the demo Log. */
+  livePath?: string
 }
 
 export type MissionControlHandle = {
@@ -35,9 +36,9 @@ export type MissionControlHandle = {
   retry: () => void
 }
 
-function browserSocket(): ConnectionSocket {
+function browserSocket(path: string): ConnectionSocket {
   const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-  return new WebSocket(`${scheme}//${window.location.host}${LIVE_PATH}`) as unknown as ConnectionSocket
+  return new WebSocket(`${scheme}//${window.location.host}${path}`) as unknown as ConnectionSocket
 }
 
 /** Connects the page to Mission Control once it is mounted and gives the latest projected picture. Renders nothing itself. */
@@ -48,7 +49,11 @@ export function useMissionControl(options: UseMissionControlOptions = {}): Missi
   const [now, setNow] = useState<number>(() => clock())
 
   useEffect(() => {
-    const next = createMissionControlConnection({ createSocket: options.createSocket ?? browserSocket, clock })
+    const path = options.livePath ?? LIVE_ROUTES.live
+    const next = createMissionControlConnection({
+      createSocket: options.createSocket ?? (() => browserSocket(path)),
+      clock
+    })
     const unsubscribe = next.subscribe(() => setState(next.getState()))
     setConnection(next)
     next.connect()

@@ -130,7 +130,7 @@ describe("Studio's screens", () => {
 
   it('says why a Superpowers or GSD board is empty, and asks Vinaya strict only to finish a task', async () => {
     const { StatisticsBoard } = await import('@vinaya/ui')
-    const { DEFAULT_STATISTICS_FILTERS, mockStatisticsLinks } = await import('@vinaya/statistics')
+    const { DEFAULT_STATISTICS_FILTERS, statisticsPageLinks } = await import('@vinaya/statistics')
     const empty = (process: 'vinaya-strict' | 'superpowers' | 'gsd') =>
       renderToStaticMarkup(
         createElement(StatisticsBoard, {
@@ -140,7 +140,7 @@ describe("Studio's screens", () => {
             processRuns: null,
             gap: null
           },
-          links: mockStatisticsLinks('/statistics', null),
+          links: statisticsPageLinks('/statistics', null),
           processChips: false
         })
       )

@@ -5,7 +5,7 @@ import { useSearchParams } from 'next/navigation'
 import { useMemo } from 'react'
 import { hrefWithRepository, REPOSITORY_PARAM } from '@/ui/header/screens'
 import { useSharedMissionControl } from '@/ui/mission-control/connection-provider'
-import { endpointFetch } from '@/ui/mission-control/links'
+import { endpointFetch, useStudioRoutes } from '@/ui/mission-control/links'
 
 type TaskAddress = { repository: string; taskNumber: number }
 
@@ -35,12 +35,13 @@ export function TaskPageView({
   const { repository, taskNumber } = props
   const chosenRepository = useSearchParams()?.get(REPOSITORY_PARAM) ?? null
   // One reader per task: a new function each render would restart the terminal's polling.
-  const endpoint = useMemo(() => endpointFetch(repository, taskNumber), [repository, taskNumber])
+  const routes = useStudioRoutes()
+  const endpoint = useMemo(() => endpointFetch(repository, taskNumber, routes), [repository, taskNumber, routes])
   return (
     <SharedTaskPageView
       {...props}
       read={read ?? endpoint}
-      backHref={backHref ?? hrefWithRepository('/', chosenRepository)}
+      backHref={backHref ?? hrefWithRepository(routes.pages || '/', chosenRepository)}
     />
   )
 }
