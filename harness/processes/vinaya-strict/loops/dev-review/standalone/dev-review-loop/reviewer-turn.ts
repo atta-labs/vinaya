@@ -11,7 +11,7 @@ import { checkTurnConfinement } from './turn-confinement.js'
  */
 
 import { writeFileSync } from 'node:fs'
-import type { DispatchHandle } from '../../dispatch/dispatch.js'
+import type { DispatchHandle, DispatchOpts, dispatchRole } from '../../dispatch/dispatch.js'
 import {
   classifyReviewOutcome,
   manifestDigest as reviewManifestDigest,
@@ -22,6 +22,7 @@ import {
 import { ensureRunDir, runPath } from '@harness/kernel/run-paths.js'
 import { appendRoleLine } from '@harness/kernel/log/client/loop-log.js'
 import { withPromptFile } from './developer-dispatch.js'
+import { noneFoundClaimCitesScanCheck, opensNoneFoundClaim } from '../../bin/review-post.js'
 import {
   buildVerdictFromReview,
   renderReviewerDispatchPrompt,
@@ -72,27 +73,82 @@ export async function dispatchReviewer(
    */
   candidateInputsReady: boolean
 ): Promise<{ verdict: RoundVerdictParse }> {
-  const {
-    d,
+  const { d, root, task } = c
+  const { verdict } = await dispatchReviewerRole({
+    role,
+    task,
+    roundNum,
+    facts,
+    runId: c.runId,
+    policy: c.policy,
+    agent: c.dispatchAgent,
+    dispatch: d.dispatchRole,
+    dispatchOptions: { effort: c.dispatchEffort, roleLogPath: c.loopLogPath },
+    resolveDoctrine: d.resolveReviewerDoctrine,
+    log: (line) => appendRoleLine(c.loopLogPath, 'dev-review-loop', line),
+    stageAttempt: (attempt) => {
+      const dir = candidateDir ? buildReviewerScratch(root, task, roundNum, role, attempt, candidateDir) : null
+      return { dir, paths: dir && candidateInputsReady ? reviewerCandidateInputPaths(dir) : null }
+    },
+    beforeAttempt: (dispatchRoleName) => {
+      snapshotTurnConfinement(c, dispatchRoleName, roundNum)
+      return startReviewerSourceTools(c, dispatchRoleName, facts.requiredSources)
+    },
+    afterAttempt: (dispatchRoleName, handle) => {
+      const confinement = checkTurnConfinement(c, dispatchRoleName, reviewerScanTexts(c, handle))
+      if (confinement.changedPaths.length > 0 || confinement.credentialFindings.length > 0) {
+        throw new ReviewerConfinementViolation(
+          role,
+          describeTurnConfinementViolation(c, confinement),
+          handle.effectId ?? null,
+          handle.durationMs
+        )
+      }
+    }
+  })
+  return { verdict }
+}
 
-    dispatchAgent,
-    dispatchEffort,
-    loopLogPath,
+type ReviewerDispatchRole = 'code-reviewer' | 'security'
 
-    root,
-    runId,
+type ReviewerRoleInput = {
+  role: 'reviewer' | 'security'
+  task: number
+  roundNum: number
+  runId: string
+  facts: ReviewerPromptFacts
+  policy: ReviewerPromptFacts['policy']
+  agent: Parameters<typeof dispatchRole>[1]
+  dispatch: typeof dispatchRole
+  dispatchOptions: Pick<DispatchOpts, 'effort' | 'roleLogPath' | 'pr'>
+  securityScanEvidence?: string
+  securityScanFact?: 'pass' | 'fail' | 'absent' | 'pending'
+  onRejectedReview?: (review: ReviewResult) => void
+  resolveDoctrine?: (role: 'reviewer' | 'security') => Promise<string | null>
+  stageAttempt: (attempt: number) => {
+    dir: string | null
+    paths: ReturnType<typeof reviewerCandidateInputPaths> | null
+  }
+  beforeAttempt?: (
+    role: ReviewerDispatchRole
+  ) => Promise<{ bridge: NonNullable<DispatchOpts['devToolsBridge']>; close: () => Promise<void> } | null>
+  afterAttempt?: (role: ReviewerDispatchRole, handle: DispatchHandle) => void
+  log?: (line: string) => void
+}
 
-    task
-  } = c
-
-  const dispatchRoleName = role === 'reviewer' ? ('code-reviewer' as const) : ('security' as const)
+/** Dispatch one role with fresh staging per attempt and derive its verdict from the bound result. */
+export async function dispatchReviewerRole(
+  input: ReviewerRoleInput
+): Promise<{ verdict: RoundVerdictParse; review: ReviewResult }> {
+  const { role, task, roundNum, facts, runId, agent, log } = input
+  const dispatchRoleName: ReviewerDispatchRole = role === 'reviewer' ? 'code-reviewer' : 'security'
   // O1/O2: resolved once per role, before the attempt loop — the doctrine
   // does not change between a failed first attempt and its fresh retry.
   // A dep that throws (or is absent) leaves the doctrine block off rather
   // than failing the round, the pre-task behaviour.
   let roleDoctrine: string | null = null
   try {
-    roleDoctrine = d.resolveReviewerDoctrine ? await d.resolveReviewerDoctrine(role) : null
+    roleDoctrine = (await input.resolveDoctrine?.(role)) ?? null
   } catch {
     roleDoctrine = null
   }
@@ -104,33 +160,21 @@ export async function dispatchReviewer(
   // and timing it against the whole round.
   let lastHandle: DispatchHandle | null = null
   for (let attempt = 1; attempt <= 2; attempt++) {
-    // O1/O2: a fresh, writable copy of this round's shared,
-    // read-only candidate (built once, below, before both roles
-    // dispatch) — never the candidate itself, never the sibling role's
-    // own copy, and never a prior attempt's own (fresh per attempt).
-    // `null` when no candidate was built this round — `cwd` is then
-    // omitted, exactly as every dispatch before this task. Built BEFORE
-    // the prompt (O1): the prompt names the staged inputs' paths INSIDE
-    // this attempt's own scratch copy, which only exists once this call
-    // returns.
-    const scratchDir = candidateDir ? buildReviewerScratch(root, task, roundNum, role, attempt, candidateDir) : null
-    const candidateInputPaths = scratchDir && candidateInputsReady ? reviewerCandidateInputPaths(scratchDir) : null
-    const prompt = renderReviewerDispatchPrompt(role, facts, roleDoctrine, candidateInputPaths)
-    // O1/O2: the protected-path snapshot this attempt's own after-dispatch
-    // check compares against — taken right before this dispatch, never
-    // from a cached copy (Traps to avoid).
-    snapshotTurnConfinement(c, dispatchRoleName, roundNum)
-    const sourceTools = await startReviewerSourceTools(c, dispatchRoleName, facts.requiredSources)
+    const { dir: scratchDir, paths: candidateInputPaths } = input.stageAttempt(attempt)
+    const basePrompt = renderReviewerDispatchPrompt(role, facts, roleDoctrine, candidateInputPaths)
+    const prompt =
+      role === 'security' && input.securityScanFact !== undefined
+        ? `${basePrompt}\n\nThe CI line is the overall pull request CI status. For the secrets line, use the individual atta-labs/secret-scan status on the judged head (${input.securityScanFact}) independently of the overall CI status. Only cite a pass when the individual status is pass.`
+        : basePrompt
+    const sourceTools = await input.beforeAttempt?.(dispatchRoleName)
     let handle: DispatchHandle
     try {
       handle = await withPromptFile(prompt, (promptFile) =>
-        d.dispatchRole(dispatchRoleName, dispatchAgent, prompt, {
-          task: task,
+        input.dispatch(dispatchRoleName, agent, prompt, {
+          ...input.dispatchOptions,
+          task,
           round: roundNum,
           promptFile,
-          // Both reviewers run at the run's effort; the model each gets is unchanged.
-          effort: dispatchEffort,
-          roleLogPath: loopLogPath,
           inputVersions: {
             manifestVersion: facts.manifest.manifestVersion ?? 2,
             objectivesVersion: facts.manifest.objectivesVersion,
@@ -154,24 +198,13 @@ export async function dispatchReviewer(
     }
     await assertDispatchOrEscalate(
       handle,
-      dispatchAgent,
+      agent,
       false,
       false,
       role === 'reviewer' ? 'the reviewer' : 'the security reviewer'
     )
     lastHandle = handle
-    // O1/O2: never trust this attempt's structured result once a
-    // protected path changed or a recognized credential pattern
-    // appeared — thrown before the result is ever classified.
-    const confinement = checkTurnConfinement(c, dispatchRoleName, reviewerScanTexts(c, handle))
-    if (confinement.changedPaths.length > 0 || confinement.credentialFindings.length > 0) {
-      throw new ReviewerConfinementViolation(
-        role,
-        describeTurnConfinementViolation(c, confinement),
-        handle.effectId ?? null,
-        handle.durationMs
-      )
-    }
+    input.afterAttempt?.(dispatchRoleName, handle)
     // The controller's own binding: nothing in it is read from the agent.
     const binding: ReviewBinding = {
       role: dispatchRoleName === 'security' ? 'security-reviewer' : 'code-reviewer',
@@ -206,11 +239,7 @@ export async function dispatchReviewer(
       // manifest is ever read; a crossed or stale one is no review above.
       const blocked = outcome.blocked
       if (blocked === undefined || !reviewBlockerNeedsRuling(blocked.blocker.kind)) {
-        appendRoleLine(
-          loopLogPath,
-          'dev-review-loop',
-          `review_not_accepted: round=${roundNum} attempt=${attempt} role=${role} reason=${outcome.reason}`
-        )
+        log?.(`review_not_accepted: round=${roundNum} attempt=${attempt} role=${role} reason=${outcome.reason}`)
         lastMissing.push(
           `attempt ${attempt} (session ${handle.resumeId ?? '(unknown)'}): no review (${outcome.reason}) — ${outcome.detail}`
         )
@@ -223,29 +252,37 @@ export async function dispatchReviewer(
       // passes.
       accepted = blocked
     }
-    appendRoleLine(
-      loopLogPath,
-      'dev-review-loop',
+    log?.(
       `review_bound: round=${roundNum} attempt=${attempt} role=${role} status=${accepted.status} head=${binding.headSha} manifest=${binding.manifestDigest}`
     )
     // O6: the SAME one-fresh-retry treatment a missing result gets — a
     // result that breaks a rule every review is held to is retried once,
     // as a fresh dispatch, before it becomes a pause.
     try {
+      const evidence = input.securityScanEvidence
+      const review =
+        role === 'security' &&
+        accepted.status === 'completed' &&
+        evidence &&
+        opensNoneFoundClaim(accepted.summary) &&
+        noneFoundClaimCitesScanCheck(accepted.summary, null)
+          ? { ...accepted, summary: `${accepted.summary} — ${evidence}` }
+          : accepted
       const verdict = buildVerdictFromReview(
         role,
-        accepted,
-        dispatchAgent,
+        review,
+        agent,
         task,
         handle,
         facts.manifest,
-        c.policy,
+        input.policy,
         facts.resolvedObjectives,
         facts.deferralContext ?? {}
       )
-      return { verdict }
+      return { verdict, review: accepted }
     } catch (err) {
       if (!(err instanceof ReviewerResultRejected)) throw err
+      input.onRejectedReview?.(accepted)
       lastRejection = err
       lastMissing.push(`attempt ${attempt}: no review (rejected) — ${err.message}`)
     }
