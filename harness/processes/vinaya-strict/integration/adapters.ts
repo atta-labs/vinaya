@@ -9,9 +9,8 @@
  *
  *   - **Claude** registers a stdio MCP server in the project-root `.mcp.json`
  *     (`mcpServers.<name>.command`/`args`), generated through `artifacts.ts`
- *     (`buildInitOps`) as a refuse-if-foreign whole file, the same treatment
- *     `.claude/settings.json` already gets — strict JSON carries no comment
- *     markers, so it is never a managed block. It is a managed file
+ *     (`buildInitOps`) as a refuse-if-foreign whole file — strict JSON
+ *     carries no comment markers, so it is never a managed block. It is a managed file
  *     (`vinaya.config.json`'s `managed.files`), so `vinaya upgrade` regenerates it.
  *   - **Codex** registers the same command through its documented
  *     `~/.codex/config.toml` `[mcp_servers.<name>]` table (`command`/`args`).

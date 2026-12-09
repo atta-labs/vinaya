@@ -35,7 +35,12 @@ import {
   REVIEW_WORKFLOW_PATH
 } from '@harness/kernel/gates/ring1-ci/workflows/managed-workflow-paths.js'
 import { buildClaudeCommandOps } from './claude-command-emitter.js'
-import { buildClaudeStopHookOps } from './claude-stop-hook-emitter.js'
+import {
+  buildClaudeStopHookOps,
+  buildCodexLogHookOps,
+  CLAUDE_SETTINGS_PATH,
+  CODEX_HOOKS_PATH
+} from './claude-stop-hook-emitter.js'
 import type { VinayaConfig } from './config/compose.js'
 import { buildGeminiCommandOp } from './gemini-command-emitter.js'
 import { type HookDir, TRACKED_HOOK_DIR } from '@harness/kernel/gates/ring0-hooks/init-hook-paths.js'
@@ -66,6 +71,13 @@ export type InitContext = {
    * published `npx` invocation cannot work in such a repo.
    */
   selfHost: VendoredVinaya | null
+  /**
+   * Whether the repo being written into holds the Log SDK's source program —
+   * callers get it from `holdsLogSdkSource(repoRoot)`. The Log hooks use the
+   * source launch only when this is true and `selfHost` is set; absent or
+   * false, they use the published launch pinned to the Log SDK version.
+   */
+  holdsLogSdkSource?: boolean
   /**
    * The adopter-declared CI preparation command (`vinaya.config.json`'s
    * `ci.setup`), or `null` when undeclared. Callers get it from
@@ -112,6 +124,13 @@ export const DOCTRINE_POINTER_PATHS: readonly string[] = [
   GEMINI_SETTINGS_PATH
 ]
 export { BODY_CHECKS_WORKFLOW_PATH, CHECKS_WORKFLOW_PATH, REVIEW_VERDICT_WORKFLOW_PATH, REVIEW_WORKFLOW_PATH }
+
+/**
+ * The agents' settings files hooks are merged into — the Claude Code
+ * settings file and the Codex hooks file. Never owned, so `eject` leaves
+ * them, naming each one that exists.
+ */
+export const MERGED_HOOK_PATHS: readonly string[] = [CLAUDE_SETTINGS_PATH, CODEX_HOOKS_PATH]
 export const ARCHIVIST_WORKFLOW_PATH = '.github/workflows/vinaya-archivist.yml'
 export const TASK_LOG_COLLECTOR_WORKFLOW_PATH = '.github/workflows/vinaya-task-log-collector.yml'
 // Empty scaffold folders — `vinaya new noop-check` writes into
@@ -123,8 +142,9 @@ export const TASK_LOG_COLLECTOR_WORKFLOW_PATH = '.github/workflows/vinaya-task-l
 export const CHECKS_FOLDER_PLACEHOLDER_PATH = 'vinaya/checks/.gitkeep'
 export const ROLES_FOLDER_PLACEHOLDER_PATH = 'vinaya/roles/.gitkeep'
 // Claude's project-root MCP registration for the task-tools server. Strict
-// JSON, so — like `.claude/settings.json` — it is a refuse-if-foreign whole
-// file, never a managed block, and it is written only
+// JSON, so it is a refuse-if-foreign whole file, never a managed block (the
+// one JSON file merged into instead is `.claude/settings.json`, whose hooks
+// an adopter's own settings must keep), and it is written only
 // when `claude` is one of the selected agent vendors. The Codex equivalent
 // (`~/.codex/config.toml` `[mcp_servers]`) is a user-home file, not a repo
 // artifact, so it is documented in `apps/cli/specs/self-hosting.md` rather than
@@ -190,6 +210,9 @@ export function starterConfig(): VinayaConfig {
 // closing an import cycle through the task-tools server.
 // ---------------------------------------------------------------------------
 export { ownVersion } from '../tools/own-version.js'
+// The merged-hook helpers the command line's `init` and `eject` read, through
+// this one install-artifact entry rather than a second process import each.
+export { carriesVinayaHook, holdsLogSdkSource } from './claude-stop-hook-emitter.js'
 
 // ---------------------------------------------------------------------------
 // Workflow files (four, all refuse-if-foreign, all vinaya-prefixed)
@@ -2074,7 +2097,7 @@ Run \`/vinaya <role>\` to load that role's doctrine for this session.
 // .gemini/settings.json — Gemini CLI's project settings. `context.fileName`
 // replaces Gemini's default `GEMINI.md`, so a Gemini session loads the same
 // pointer Codex and Claude Code do. Strict JSON: a refuse-if-foreign whole
-// file, like `.claude/settings.json` and `.mcp.json`.
+// file, like `.mcp.json`.
 export function geminiSettings(): string {
   return `${JSON.stringify({ context: { fileName: DOCTRINE_POINTER_PATH } }, null, 2)}\n`
 }
@@ -2402,15 +2425,22 @@ export function buildInitOps(ctx: InitContext): Op[] {
     }
     return doctrineRoot
   }
+  // The Log hooks take the source launch only where the Log SDK's source is
+  // there to run; a repository vendoring just the command line gets the
+  // published launch.
+  const logHookSelfHost = ctx.holdsLogSdkSource === true ? ctx.selfHost : null
   if (ctx.agents.has('skills')) {
     ops.push(...buildAgentsSkillsOps(skillsDoctrineRoot('skills'), ctx.selfHost, 'agents'))
+    // The skills entry point is the one Codex reads natively, so it also
+    // carries Codex's Log hooks — merged into the project's Codex hooks file.
+    ops.push(...buildCodexLogHookOps(logHookSelfHost))
   }
   if (ctx.agents.has('claude')) {
     ops.push(...buildAgentsSkillsOps(skillsDoctrineRoot('claude'), ctx.selfHost, 'claude'))
     ops.push(...buildClaudeCommandOps(ctx.selfHost))
-    ops.push(...buildClaudeStopHookOps())
+    ops.push(...buildClaudeStopHookOps(logHookSelfHost))
     // Claude's stdio MCP registration for the task-tools server (refuse-if-foreign
-    // whole file, same treatment as `.claude/settings.json`).
+    // whole file: strict JSON, and nothing of the adopter's to keep in it).
     ops.push({
       kind: 'create-file',
       path: MCP_JSON_PATH,

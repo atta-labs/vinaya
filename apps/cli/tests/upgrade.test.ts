@@ -260,7 +260,7 @@ describe('vinaya upgrade', () => {
     expect(content).toContain('vinaya:managed:pre-push')
   })
 
-  it('regenerates a drifted Claude Code Stop-hook script and settings.json, then doctor reports clean', async () => {
+  it('regenerates a drifted Claude Code Stop-hook script and merges the hooks back into settings.json, then doctor reports clean', async () => {
     await runInit(['--yes'], initDeps())
     writeFileSync(join(root, CLAUDE_SETTINGS_PATH), '{ "hand-edited": true }\n')
     const script = readFileSync(join(root, CLAUDE_STOP_HOOK_SCRIPT_PATH), 'utf-8')
@@ -271,8 +271,11 @@ describe('vinaya upgrade', () => {
       rc = await runUpgrade(['--yes'], upgradeDeps())
     })
     expect(rc).toBe(0)
-    expect(out).toContain(`regenerate ${CLAUDE_SETTINGS_PATH}`)
-    expect(readFileSync(join(root, CLAUDE_SETTINGS_PATH), 'utf-8')).not.toBe('{ "hand-edited": true }\n')
+    expect(out).toContain(`merge  hooks into ${CLAUDE_SETTINGS_PATH}`)
+    const settings = JSON.parse(readFileSync(join(root, CLAUDE_SETTINGS_PATH), 'utf-8'))
+    // The adopter's own key stays; the hooks are added back beside it.
+    expect(settings['hand-edited']).toBe(true)
+    expect(JSON.stringify(settings.hooks.Stop)).toContain(CLAUDE_STOP_HOOK_SCRIPT_PATH)
     expect(readFileSync(join(root, CLAUDE_STOP_HOOK_SCRIPT_PATH), 'utf-8')).toContain('vinaya:managed:track-transcript')
 
     const doctorRc = await runDoctor([], doctorDeps())

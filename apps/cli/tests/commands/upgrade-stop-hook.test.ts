@@ -14,8 +14,15 @@ import { CONFIG_PATH, TRACKED_HOOK_DIR } from '@harness/workflow/integration/art
 import {
   CLAUDE_SETTINGS_PATH,
   CLAUDE_STOP_HOOK_MARKER,
-  CLAUDE_STOP_HOOK_SCRIPT_PATH
+  CLAUDE_STOP_HOOK_SCRIPT_PATH,
+  logHookCommand
 } from '@harness/workflow/integration/claude-stop-hook-emitter.js'
+import { CLAUDE_CODE_EVENTS } from '@attalabs/vinaya-log-sdk'
+
+type Settings = { hooks: Record<string, { hooks: { command: string }[] }[]> } & Record<string, unknown>
+const commandsFor = (settings: Settings, event: string): string[] =>
+  (settings.hooks[event] ?? []).flatMap((group) => group.hooks.map((h) => h.command))
+const TRANSCRIPT = `$CLAUDE_PROJECT_DIR/${CLAUDE_STOP_HOOK_SCRIPT_PATH}`
 import type { LabelGateway } from '@harness/kernel/gates/ops.js'
 
 // Task 3 (#397): a repo that ran `vinaya init` before the Claude Code Stop
@@ -138,8 +145,12 @@ describe('vinaya upgrade — retrofits the Claude Code Stop hook (task 3, #397)'
     const script = readFileSync(join(root, CLAUDE_STOP_HOOK_SCRIPT_PATH), 'utf-8')
     expect(script).toContain('vinaya:managed:track-transcript')
 
+    for (const event of CLAUDE_CODE_EVENTS)
+      expect(commandsFor(settings, event)).toContain(logHookCommand(null, 'claude-code'))
+
     const cfg = JSON.parse(readFileSync(join(root, CONFIG_PATH), 'utf-8'))
-    expect(cfg.managed.files).toContain(CLAUDE_SETTINGS_PATH)
+    // The settings file is merged into, never owned — so never in the manifest.
+    expect(cfg.managed.files).not.toContain(CLAUDE_SETTINGS_PATH)
     expect(cfg.managed.blocks).toContainEqual({
       path: CLAUDE_STOP_HOOK_SCRIPT_PATH,
       marker: CLAUDE_STOP_HOOK_MARKER,
@@ -159,7 +170,7 @@ describe('vinaya upgrade — retrofits the Claude Code Stop hook (task 3, #397)'
     expect(out).toContain('already current')
   })
 
-  it('never overwrites a foreign .claude/settings.json — refuses and leaves it exactly as found', async () => {
+  it('merges into a foreign .claude/settings.json, keeping its own keys, and never claims it in the manifest', async () => {
     await runInit(['--yes', '--agents=claude'], initDeps())
     revertToPreStopHookInstall()
     mkdirSync(join(root, '.claude'), { recursive: true })
@@ -167,16 +178,63 @@ describe('vinaya upgrade — retrofits the Claude Code Stop hook (task 3, #397)'
 
     const out = await captureStdout(() => runUpgrade(['--yes'], upgradeDeps()))
 
-    expect(readFileSync(join(root, CLAUDE_SETTINGS_PATH), 'utf-8')).toBe('{ "hand-rolled": true }\n')
-    expect(out).toContain('REFUSE')
-    expect(out).toContain(CLAUDE_SETTINGS_PATH)
+    const settings = JSON.parse(readFileSync(join(root, CLAUDE_SETTINGS_PATH), 'utf-8')) as Settings
+    expect(settings['hand-rolled']).toBe(true)
+    expect(commandsFor(settings, 'Stop')).toEqual([TRANSCRIPT, logHookCommand(null, 'claude-code')])
+    expect(out).toContain(`merge  hooks into ${CLAUDE_SETTINGS_PATH}`)
 
     const cfg = JSON.parse(readFileSync(join(root, CONFIG_PATH), 'utf-8'))
     expect(cfg.managed.files).not.toContain(CLAUDE_SETTINGS_PATH)
 
-    // the Stop-hook script (a managed block, never foreign-blocked the same
-    // way) is still retrofitted in the same run.
+    // the Stop-hook script (a managed block) is still retrofitted in the same run.
     expect(existsSync(join(root, CLAUDE_STOP_HOOK_SCRIPT_PATH))).toBe(true)
+  })
+
+  it('the transcript Stop hook and the Log hooks both stay present after an upgrade over an existing settings file', async () => {
+    await runInit(['--yes', '--agents=claude'], initDeps())
+    // An install from before the hooks were merged: the manifest owns the
+    // settings file whole, which holds the adopter's own hook, the transcript
+    // Stop hook, and an earlier version's Log hook.
+    const configAbs = join(root, CONFIG_PATH)
+    const cfg = JSON.parse(readFileSync(configAbs, 'utf-8'))
+    cfg.managed.files = [...cfg.managed.files, CLAUDE_SETTINGS_PATH]
+    writeFileSync(configAbs, `${JSON.stringify(cfg, null, 2)}\n`, 'utf-8')
+    const earlier = 'npx --yes -p @attalabs/vinaya-log-sdk@0.0.1 vinaya-log hook claude-code'
+    const theirs = { hooks: [{ type: 'command', command: 'notify-me' }] }
+    writeFileSync(
+      join(root, CLAUDE_SETTINGS_PATH),
+      `${JSON.stringify(
+        {
+          env: { KEEP: '1' },
+          hooks: {
+            Stop: [{ hooks: [{ type: 'command', command: TRANSCRIPT, timeout: 5 }] }, theirs],
+            SessionStart: [{ hooks: [{ type: 'command', command: earlier }] }]
+          }
+        },
+        null,
+        2
+      )}\n`
+    )
+
+    const out = await captureStdout(() => runUpgrade(['--yes'], upgradeDeps()))
+    expect(out).toContain(`release  ${CLAUDE_SETTINGS_PATH} from the ownership manifest`)
+
+    const settings = JSON.parse(readFileSync(join(root, CLAUDE_SETTINGS_PATH), 'utf-8')) as Settings
+    expect(settings.env).toEqual({ KEEP: '1' })
+    expect(commandsFor(settings, 'Stop')).toEqual([TRANSCRIPT, 'notify-me', logHookCommand(null, 'claude-code')])
+    // The earlier version's Log hook is replaced, never joined by a second one.
+    expect(commandsFor(settings, 'SessionStart')).toEqual([logHookCommand(null, 'claude-code')])
+    for (const event of CLAUDE_CODE_EVENTS) {
+      expect(commandsFor(settings, event).filter((c) => c.endsWith('vinaya-log hook claude-code'))).toHaveLength(1)
+    }
+    const after = JSON.parse(readFileSync(configAbs, 'utf-8'))
+    expect(after.managed.files).not.toContain(CLAUDE_SETTINGS_PATH)
+
+    // A second upgrade changes nothing, and doctor is clean.
+    const before = readFileSync(join(root, CLAUDE_SETTINGS_PATH), 'utf-8')
+    expect(await captureStdout(() => runUpgrade(['--yes'], upgradeDeps()))).toContain('already current')
+    expect(readFileSync(join(root, CLAUDE_SETTINGS_PATH), 'utf-8')).toBe(before)
+    expect(await runDoctor([], doctorDeps())).toBe(0)
   })
 
   it('appends to an existing Stop-hook script with foreign content — never overwrites it', async () => {

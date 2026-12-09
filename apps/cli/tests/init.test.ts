@@ -44,8 +44,12 @@ import { agentSkillPath, discoverRoleNames } from '@harness/workflow/integration
 import { CLAUDE_COMMAND_PATH } from '@harness/workflow/integration/claude-command-emitter.js'
 import {
   CLAUDE_SETTINGS_PATH,
-  CLAUDE_STOP_HOOK_SCRIPT_PATH
+  CLAUDE_STOP_HOOK_SCRIPT_PATH,
+  CODEX_HOOKS_PATH,
+  LOG_SDK_SOURCE_BIN,
+  logSdkVersion
 } from '@harness/workflow/integration/claude-stop-hook-emitter.js'
+import { CLAUDE_CODE_EVENTS, CODEX_EVENTS, CODEX_TRUST_STEPS } from '@attalabs/vinaya-log-sdk'
 import { GEMINI_COMMAND_PATH } from '@harness/workflow/integration/gemini-command-emitter.js'
 import { resolveDoctrineRoot } from '@harness/workflow/tools/doctrine/resolve-doctrine.js'
 import type { VendoredVinaya } from '@harness/workflow/tools/self-host.js'
@@ -127,6 +131,24 @@ function ejectDeps(overrides: Partial<EjectDeps> = {}): EjectDeps {
     ...overrides
   }
 }
+
+/** The settings files Vinaya merges hooks into — never owned, so `eject` leaves them (and says so). */
+const MERGED_HOOK_FILES = [CLAUDE_SETTINGS_PATH, CODEX_HOOKS_PATH]
+
+/** A snapshot without the merged hook files, for comparing a tree before `init` with one after `eject`. */
+function withoutMergedHookFiles(snap: Map<string, string>): Map<string, string> {
+  const out = new Map(snap)
+  for (const p of MERGED_HOOK_FILES) out.delete(p)
+  return out
+}
+
+type HookFile = { hooks: Record<string, { hooks: { type: string; command: string; timeout?: number }[] }[]> }
+const readHooks = (path: string): HookFile => JSON.parse(readFileSync(join(root, path), 'utf-8')) as HookFile
+const commandsFor = (file: HookFile, event: string): string[] =>
+  (file.hooks[event] ?? []).flatMap((group) => group.hooks.map((h) => h.command))
+const PUBLISHED_CLAUDE_LOG_HOOK = () =>
+  `npx --yes -p @attalabs/vinaya-log-sdk@${logSdkVersion()} vinaya-log hook claude-code`
+const PUBLISHED_CODEX_LOG_HOOK = () => `npx --yes -p @attalabs/vinaya-log-sdk@${logSdkVersion()} vinaya-log hook codex`
 
 /** Recursive snapshot of the fixture tree: relative path → content. */
 function snapshot(dir: string): Map<string, string> {
@@ -226,6 +248,7 @@ describe('vinaya init', () => {
       CLAUDE_COMMAND_PATH,
       CLAUDE_STOP_HOOK_SCRIPT_PATH,
       CLAUDE_SETTINGS_PATH,
+      CODEX_HOOKS_PATH,
       MCP_JSON_PATH,
       GEMINI_COMMAND_PATH,
       GEMINI_SETTINGS_PATH
@@ -272,6 +295,7 @@ describe('vinaya init', () => {
       CLAUDE_COMMAND_PATH,
       CLAUDE_STOP_HOOK_SCRIPT_PATH,
       CLAUDE_SETTINGS_PATH,
+      CODEX_HOOKS_PATH,
       MCP_JSON_PATH,
       GEMINI_COMMAND_PATH,
       GEMINI_SETTINGS_PATH
@@ -314,7 +338,9 @@ describe('vinaya init', () => {
     expect(cfg.managed.files).toContain(ROLES_FOLDER_PLACEHOLDER_PATH)
     expect(cfg.managed.blocks.some((b: { path: string }) => b.path === '.husky/pre-commit')).toBe(true)
     expect(cfg.managed.blocks.some((b: { path: string }) => b.path === CLAUDE_STOP_HOOK_SCRIPT_PATH)).toBe(true)
-    expect(cfg.managed.files).toContain(CLAUDE_SETTINGS_PATH)
+    // Hooks are merged into the agents' settings files, which stay the adopter's.
+    expect(cfg.managed.files).not.toContain(CLAUDE_SETTINGS_PATH)
+    expect(cfg.managed.files).not.toContain(CODEX_HOOKS_PATH)
     // the --agents selection itself is persisted, default all three, sorted
     expect(cfg.managed.agents).toEqual([...AGENT_VENDORS].sort())
     // hooks are executable
@@ -578,18 +604,49 @@ describe('never-clobber', () => {
     expect(out).toContain(`append managed block to ${CLAUDE_STOP_HOOK_SCRIPT_PATH}`)
   })
 
-  it('REFUSES a foreign .claude/settings.json rather than merging into it — strict JSON has no comment/marker syntax to append safely', async () => {
+  it('merges the Log hooks and the transcript Stop hook into an existing .claude/settings.json, keeping every setting and hook in it', async () => {
     mkdirSync(join(root, '.claude'), { recursive: true })
-    const foreign = '{\n  "permissions": {\n    "allow": ["Bash(ls:*)"]\n  }\n}\n'
-    writeFileSync(join(root, CLAUDE_SETTINGS_PATH), foreign)
+    const theirs = { matcher: 'Bash', hooks: [{ type: 'command', command: 'my-check' }] }
+    writeFileSync(
+      join(root, CLAUDE_SETTINGS_PATH),
+      JSON.stringify({ permissions: { allow: ['Bash(ls:*)'] }, hooks: { PreToolUse: [theirs] } }, null, 2)
+    )
 
     const out = await captureStdout(() => runInit(['--yes'], makeDeps()))
 
-    expect(readFileSync(join(root, CLAUDE_SETTINGS_PATH), 'utf-8')).toBe(foreign)
-    expect(out).toContain('REFUSE')
-    expect(out).toContain(CLAUDE_SETTINGS_PATH)
-    // the script still installs — the two artifacts refuse/append independently
+    const settings = JSON.parse(readFileSync(join(root, CLAUDE_SETTINGS_PATH), 'utf-8'))
+    expect(settings.permissions).toEqual({ allow: ['Bash(ls:*)'] })
+    expect(settings.hooks.PreToolUse[0]).toEqual(theirs)
+    for (const event of CLAUDE_CODE_EVENTS) {
+      expect(commandsFor(settings, event)).toContain(PUBLISHED_CLAUDE_LOG_HOOK())
+    }
+    expect(commandsFor(settings, 'Stop')).toContain(`$CLAUDE_PROJECT_DIR/${CLAUDE_STOP_HOOK_SCRIPT_PATH}`)
+    expect(out).toContain(`merge  hooks into ${CLAUDE_SETTINGS_PATH}`)
+    expect(out).not.toContain('REFUSE')
     expect(existsSync(join(root, CLAUDE_STOP_HOOK_SCRIPT_PATH))).toBe(true)
+  })
+
+  it('a second init changes neither hook file, and an earlier Log hook version is replaced rather than doubled', async () => {
+    const first = await captureStdout(() => runInit(['--yes'], makeDeps()))
+    const claude = readFileSync(join(root, CLAUDE_SETTINGS_PATH), 'utf-8')
+    const codex = readFileSync(join(root, CODEX_HOOKS_PATH), 'utf-8')
+    const second = await captureStdout(() => runInit(['--yes'], makeDeps()))
+    expect(readFileSync(join(root, CLAUDE_SETTINGS_PATH), 'utf-8')).toBe(claude)
+    expect(readFileSync(join(root, CODEX_HOOKS_PATH), 'utf-8')).toBe(codex)
+    // The Codex trust steps are printed when the hooks file is written, not again when nothing changed.
+    for (const step of CODEX_TRUST_STEPS) {
+      expect(first).toContain(step)
+      expect(second).not.toContain(step)
+    }
+
+    const earlier = 'npx --yes -p @attalabs/vinaya-log-sdk@0.0.1 vinaya-log hook claude-code'
+    writeFileSync(join(root, CLAUDE_SETTINGS_PATH), claude.split(PUBLISHED_CLAUDE_LOG_HOOK()).join(earlier))
+    await captureStdout(() => runInit(['--yes'], makeDeps()))
+    const settings = readHooks(CLAUDE_SETTINGS_PATH)
+    for (const event of CLAUDE_CODE_EVENTS) {
+      const logHooks = commandsFor(settings, event).filter((c) => c.endsWith('vinaya-log hook claude-code'))
+      expect(logHooks).toEqual([PUBLISHED_CLAUDE_LOG_HOOK()])
+    }
   })
 
   it('REFUSES a foreign .vinaya/doc-owners rather than overwriting it', async () => {
@@ -2108,7 +2165,14 @@ describe('round-trip: init then eject returns the repo to pre-init state', () =>
     await runInit(['--yes'], makeDeps())
     expect(snapshot(root)).not.toEqual(before) // init changed things
     const out = await captureStdout(() => runEject(['--yes'], ejectDeps()))
-    expect(snapshot(root)).toEqual(before) // eject restored exactly
+    // eject restored exactly, except the hooks merged into the agents'
+    // settings files: those files are never owned, so they stay, named.
+    expect(withoutMergedHookFiles(snapshot(root))).toEqual(before)
+    for (const p of MERGED_HOOK_FILES) {
+      expect(existsSync(join(root, p))).toBe(true)
+      expect(out).toContain(`  ${p}\n`)
+    }
+    expect(out).toContain('were left in place')
     // labels reported for manual removal, never auto-deleted
     expect(out).toContain('gh label delete vinaya/tier:0')
   })
@@ -2135,8 +2199,8 @@ describe('round-trip: init then eject returns the repo to pre-init state', () =>
     const hook = readFileSync(join(root, '.husky/pre-commit'), 'utf-8')
     expect(hook).toContain('npm run lint')
     expect(hook).not.toContain('vinaya:managed')
-    // everything else restored
-    expect(snapshot(root)).toEqual(before)
+    // everything else restored, but the never-owned merged hook files
+    expect(withoutMergedHookFiles(snapshot(root))).toEqual(before)
   })
 
   it('eject is a no-op on an untouched repo', async () => {
@@ -2585,14 +2649,26 @@ describe('vinaya init --agents narrowing', () => {
     expect(cfg.managed.agents).toEqual(['claude'])
     expect(cfg.managed.files).toContain(CLAUDE_COMMAND_PATH)
     expect(cfg.managed.files).toContain(agentSkillPath('developer', 'claude'))
-    expect(cfg.managed.files).toContain(CLAUDE_SETTINGS_PATH)
+    expect(cfg.managed.files).not.toContain(CLAUDE_SETTINGS_PATH)
     expect(cfg.managed.blocks.some((b: { path: string }) => b.path === CLAUDE_STOP_HOOK_SCRIPT_PATH)).toBe(true)
     expect(cfg.managed.files).not.toContain(GEMINI_COMMAND_PATH)
+    // The Codex hooks file belongs to the skills entry point, not to Claude Code.
+    expect(existsSync(join(root, CODEX_HOOKS_PATH))).toBe(false)
   })
 
   it('--agents=skills installs the portable .agents/skills/ role skills only — no Claude skills, no command', async () => {
-    const rc = await runInit(['--yes', '--agents=skills'], makeDeps())
+    let rc = -1
+    const out = await captureStdout(async () => {
+      rc = await runInit(['--yes', '--agents=skills'], makeDeps())
+    })
     expect(rc).toBe(0)
+    // Codex reads the skills entry point natively, so it gets the Log hooks
+    // `vinaya-log install codex` writes, and the trust steps that installer prints.
+    const codex = readHooks(CODEX_HOOKS_PATH)
+    expect(Object.keys(codex.hooks).sort()).toEqual([...CODEX_EVENTS].sort())
+    for (const event of CODEX_EVENTS) expect(commandsFor(codex, event)).toEqual([PUBLISHED_CODEX_LOG_HOOK()])
+    expect(out).toContain('accept the trust prompt, then review and trust the hooks with /hooks.')
+    expect(existsSync(join(root, CLAUDE_SETTINGS_PATH))).toBe(false)
     expect(existsSync(join(root, agentSkillPath('developer', 'agents')))).toBe(true)
     expect(existsSync(join(root, '.claude/skills'))).toBe(false)
     expect(existsSync(join(root, CLAUDE_COMMAND_PATH))).toBe(false)
@@ -2609,6 +2685,7 @@ describe('vinaya init --agents narrowing', () => {
     expect(existsSync(join(root, CLAUDE_COMMAND_PATH))).toBe(false)
     expect(existsSync(join(root, CLAUDE_STOP_HOOK_SCRIPT_PATH))).toBe(false)
     expect(existsSync(join(root, CLAUDE_SETTINGS_PATH))).toBe(false)
+    expect(existsSync(join(root, CODEX_HOOKS_PATH))).toBe(false)
     expect(existsSync(join(root, GEMINI_COMMAND_PATH))).toBe(false)
     expect(existsSync(join(root, '.agents/skills'))).toBe(false)
     expect(existsSync(join(root, '.claude/skills'))).toBe(false)
@@ -2644,7 +2721,7 @@ describe('vinaya eject removes all three agent-vendor emitters from a full insta
     expect(existsSync(join(root, CLAUDE_COMMAND_PATH))).toBe(false)
     expect(existsSync(join(root, GEMINI_COMMAND_PATH))).toBe(false)
     for (const p of skillPaths) expect(existsSync(join(root, p))).toBe(false)
-    expect(snapshot(root)).toEqual(before)
+    expect(withoutMergedHookFiles(snapshot(root))).toEqual(before)
   })
 })
 
@@ -2863,5 +2940,56 @@ describe('generated workflows — verified PR-body fetch, bounded backoff (O3)',
       return content.slice(start, end === -1 ? undefined : end)
     }
     expect(extractFetchStep(checks.content)).toBe(extractFetchStep(bodyChecks.content))
+  })
+})
+
+describe('the Log hooks: launch shape (published pinned launch vs Log SDK source)', () => {
+  it('an ordinary adopter runs the published vinaya-log program at the exact Log SDK version this command line depends on', async () => {
+    await captureStdout(() => runInit(['--yes'], makeDeps()))
+    const cliPackage = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8')) as {
+      dependencies: Record<string, string>
+    }
+    expect(logSdkVersion()).toBe(cliPackage.dependencies['@attalabs/vinaya-log-sdk'] as string)
+    const claude = readHooks(CLAUDE_SETTINGS_PATH)
+    for (const event of CLAUDE_CODE_EVENTS) expect(commandsFor(claude, event)).toContain(PUBLISHED_CLAUDE_LOG_HOOK())
+    const codex = readHooks(CODEX_HOOKS_PATH)
+    for (const event of CODEX_EVENTS) expect(commandsFor(codex, event)).toEqual([PUBLISHED_CODEX_LOG_HOOK()])
+  })
+
+  function vendorTheCommandLine(): void {
+    writeFileSync(
+      join(root, 'package.json'),
+      `${JSON.stringify({ name: 'vinaya', private: true, workspaces: ['apps/*', 'packages/*'] }, null, 2)}\n`
+    )
+    mkdirSync(join(root, 'apps/cli'), { recursive: true })
+    writeFileSync(
+      join(root, 'apps/cli/package.json'),
+      `${JSON.stringify({ name: '@attalabs/vinaya', version: '0.4.6', bin: { vinaya: './dist/index.js' } }, null, 2)}\n`
+    )
+  }
+
+  it('a repository that vendors the command line without the Log SDK source gets the published launch', async () => {
+    vendorTheCommandLine()
+    await captureStdout(() => runInit(['--yes'], makeDeps()))
+    const claude = readHooks(CLAUDE_SETTINGS_PATH)
+    for (const event of CLAUDE_CODE_EVENTS) expect(commandsFor(claude, event)).toContain(PUBLISHED_CLAUDE_LOG_HOOK())
+    const codex = readHooks(CODEX_HOOKS_PATH)
+    for (const event of CODEX_EVENTS) expect(commandsFor(codex, event)).toEqual([PUBLISHED_CODEX_LOG_HOOK()])
+  })
+
+  it('a repository holding the source runs the Log SDK source with bun, never npx', async () => {
+    vendorTheCommandLine()
+    mkdirSync(join(root, dirname(LOG_SDK_SOURCE_BIN)), { recursive: true })
+    writeFileSync(join(root, LOG_SDK_SOURCE_BIN), '')
+    await captureStdout(() => runInit(['--yes'], makeDeps()))
+    const claude = readHooks(CLAUDE_SETTINGS_PATH)
+    for (const event of CLAUDE_CODE_EVENTS) {
+      expect(commandsFor(claude, event)).toContain(`bun "$CLAUDE_PROJECT_DIR"/${LOG_SDK_SOURCE_BIN} hook claude-code`)
+    }
+    const codex = readHooks(CODEX_HOOKS_PATH)
+    for (const event of CODEX_EVENTS) {
+      expect(commandsFor(codex, event)).toEqual([`bun ${LOG_SDK_SOURCE_BIN} hook codex`])
+    }
+    expect(readFileSync(join(root, CLAUDE_SETTINGS_PATH), 'utf-8')).not.toContain('npx')
   })
 })

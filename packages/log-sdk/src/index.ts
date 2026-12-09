@@ -25,6 +25,19 @@ export {
   reasonWaitsOn
 } from './narration/wording.js'
 export { type Gh, type RunSync, type SyncOptions, syncForge } from './forge/sync.js'
+export {
+  CLAUDE_CODE_COMMAND,
+  CLAUDE_CODE_EVENTS,
+  CODEX_COMMAND,
+  CODEX_EVENTS,
+  CODEX_HOOKS_FILE,
+  CODEX_TRUST_STEPS,
+  type CommandHook,
+  type HookEventState,
+  inspectCommandHook,
+  logHookHost,
+  mergeCommandHooks
+} from './hooks/install.js'
 export { createFolderSource, type FolderSourceOptions } from './reader/folder-source.js'
 export {
   createLineReader,

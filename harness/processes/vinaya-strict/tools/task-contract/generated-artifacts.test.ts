@@ -38,7 +38,15 @@ describe('generated artifact sources', () => {
       selfHost: null,
       ciSetup: null,
       agents: new Set(['skills', 'claude', 'gemini'])
-    }).flatMap((op) => (op.kind === 'create-file' || op.kind === 'managed-block' ? [op.path] : []))
+    }).flatMap((op) =>
+      op.kind === 'create-file' || op.kind === 'managed-block'
+        ? [op.path]
+        : // A file hooks are merged into is generated only where the repository has it — this one carries the
+          // Claude Code settings file and no Codex hooks file (see "lists only generated files the repository has").
+          op.kind === 'hook-merge' && existsSync(resolve(ROOT, op.path))
+          ? [op.path]
+          : []
+    )
     const mapped = Object.keys(GENERATED_ARTIFACT_WRITERS).filter((path) => !path.startsWith('.husky/'))
     expect([...mapped, ...NON_SOURCED_GENERATED_FILES].sort()).toEqual(generated.sort())
   })

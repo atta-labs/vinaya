@@ -14,6 +14,7 @@ import {
   buildInitOps,
   CONFIG_PATH,
   type HookDir,
+  holdsLogSdkSource,
   type InitContext,
   TRACKED_HOOK_DIR
 } from '@harness/workflow/integration/artifacts.js'
@@ -187,6 +188,7 @@ export async function runInit(args: string[], deps: InitDeps): Promise<number> {
     repo: repo.repo,
     hookDir: deps.hookDirFor(repo.repoRoot),
     selfHost: detectVendoredVinaya(repo.repoRoot),
+    holdsLogSdkSource: holdsLogSdkSource(repo.repoRoot),
     ciSetup: readRepoCiSetup(repo.repoRoot),
     agents: agentsFlag.agents
   }
@@ -365,6 +367,6 @@ export async function initProductCommand(args: string[]): Promise<void> {
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  init: { date: '2026-09-05', callsToday: 9, retiresVia: 'sharedCommandShell' },
+  init: { date: '2026-09-05', callsToday: 10, retiresVia: 'sharedCommandShell' },
   'init product': { date: '2026-09-05', callsToday: 8, retiresVia: 'sharedCommandShell' }
 }

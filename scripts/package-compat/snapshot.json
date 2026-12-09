@@ -342,6 +342,12 @@
             "AttributeName",
             "AttributeValue",
             "Attributes",
+            "CLAUDE_CODE_COMMAND",
+            "CLAUDE_CODE_EVENTS",
+            "CODEX_COMMAND",
+            "CODEX_EVENTS",
+            "CODEX_HOOKS_FILE",
+            "CODEX_TRUST_STEPS",
             "CODE_TOKEN_PATTERN",
             "CONFIDENCE_REASON_MAX_LENGTH",
             "CUSTOM_EVENT_MAX_FIELDS",
@@ -370,6 +376,7 @@
             "ChecksRead",
             "ChecksRerun",
             "CommandCompleted",
+            "CommandHook",
             "ConfidenceStated",
             "ConnectOptions",
             "ContractFailure",
@@ -433,6 +440,7 @@
             "HeaderMetaV4",
             "HeaderMetaV4Schema",
             "HeaderSchema",
+            "HookEventState",
             "Host",
             "HostSchema",
             "InputVersions",
@@ -545,8 +553,11 @@
             "defaultRuntimeDir",
             "describeContractFailure",
             "identityOf",
+            "inspectCommandHook",
             "isSpanName",
             "latestOpenStart",
+            "logHookHost",
+            "mergeCommandHooks",
             "narrate",
             "processAndRunnerOf",
             "readFields",
@@ -570,6 +581,12 @@
             "ALL_EVENT_NAMES",
             "ALL_SPAN_NAMES",
             "ATTRIBUTE_NAMES",
+            "CLAUDE_CODE_COMMAND",
+            "CLAUDE_CODE_EVENTS",
+            "CODEX_COMMAND",
+            "CODEX_EVENTS",
+            "CODEX_HOOKS_FILE",
+            "CODEX_TRUST_STEPS",
             "CODE_TOKEN_PATTERN",
             "CONFIDENCE_REASON_MAX_LENGTH",
             "CUSTOM_EVENT_MAX_FIELDS",
@@ -644,8 +661,11 @@
             "defaultRuntimeDir",
             "describeContractFailure",
             "identityOf",
+            "inspectCommandHook",
             "isSpanName",
             "latestOpenStart",
+            "logHookHost",
+            "mergeCommandHooks",
             "narrate",
             "processAndRunnerOf",
             "readFields",
@@ -689,6 +709,18 @@
               "type AttributeValue = string | number | boolean | null | AttributeValue[] | { [key: string]: AttributeValue; };"
             ],
             "Attributes": ["type Attributes = Readonly<Record<string, AttributeValue>>;"],
+            "CLAUDE_CODE_COMMAND": ["const CLAUDE_CODE_COMMAND = \"vinaya-log hook claude-code\""],
+            "CLAUDE_CODE_EVENTS": [
+              "const CLAUDE_CODE_EVENTS: readonly [\"SessionStart\", \"SessionEnd\", \"SubagentStart\", \"SubagentStop\", \"PreToolUse\", \"PostToolUse\", \"PostToolUseFailure\", \"Stop\"]"
+            ],
+            "CODEX_COMMAND": ["const CODEX_COMMAND = \"vinaya-log hook codex\""],
+            "CODEX_EVENTS": [
+              "const CODEX_EVENTS: readonly [\"SessionStart\", \"UserPromptSubmit\", \"SubagentStart\", \"SubagentStop\", \"PreToolUse\", \"PostToolUse\", \"PostModelRequest\", \"Stop\"]"
+            ],
+            "CODEX_HOOKS_FILE": ["const CODEX_HOOKS_FILE: string"],
+            "CODEX_TRUST_STEPS": [
+              "const CODEX_TRUST_STEPS: readonly [\"Codex runs them only in a trusted project, once you trust the hooks: start `codex` in this project,\", \"accept the trust prompt, then review and trust the hooks with /hooks.\"]"
+            ],
             "CODE_TOKEN_PATTERN": ["const CODE_TOKEN_PATTERN: RegExp"],
             "CONFIDENCE_REASON_MAX_LENGTH": ["const CONFIDENCE_REASON_MAX_LENGTH = 280"],
             "CUSTOM_EVENT_MAX_FIELDS": ["const CUSTOM_EVENT_MAX_FIELDS = 20"],
@@ -731,6 +763,7 @@
             "CommandCompleted": [
               "type CommandCompleted = { action: string; target?: string; result: 'ok' | 'error' | 'refused' | 'timeout' | 'cancelled' | 'unavailable'; errorType?: string; };"
             ],
+            "CommandHook": ["type CommandHook = { command: string; events: readonly string[]; timeout?: number; };"],
             "ConfidenceStated": [
               "type ConfidenceStated = { /** 0 to 100; absent when the agent gave none. */ confidence?: number; reason?: string; afterExtraTurn?: boolean; agent?: SpanParent; };"
             ],
@@ -826,6 +859,9 @@
             "HeaderMetaV4": ["type HeaderMetaV4 = z.infer<typeof HeaderMetaV4Schema>;"],
             "HeaderMetaV4Schema": ["sha256:d36b63975519909494bea137e9dc1a7d8ec1c8b38fa11930e2b5fab3198ab13f"],
             "HeaderSchema": ["sha256:7966d28245b9bc312d322900d02b6dee9ea38237daaaf8a57f9f1b6cbcd69d25"],
+            "HookEventState": [
+              "type HookEventState = { event: string; state: 'current'; } | { event: string; state: 'other'; found: string; } | { event: string; state: 'duplicate'; count: number; } | { event: string; state: 'missing'; };"
+            ],
             "Host": ["type Host = z.infer<typeof HostSchema>;"],
             "HostSchema": ["const HostSchema: z.ZodEnum<[\"hook\", \"ci\", \"cli\", \"loop\"]>"],
             "InputVersions": [
@@ -1052,9 +1088,16 @@
             ],
             "describeContractFailure": ["function describeContractFailure(failure: ContractFailure): string;"],
             "identityOf": ["function identityOf(record: OtelRecord): string;"],
+            "inspectCommandHook": [
+              "function inspectCommandHook(text: string, hook: CommandHook, label: string): { ok: true; events: HookEventState[]; } | { ok: false; message: string; };"
+            ],
             "isSpanName": ["function isSpanName(name: string): boolean;"],
             "latestOpenStart": [
               "function latestOpenStart(records: readonly OtelRecord[], event: string, traceId: string, accept?: (record: OtelRecord) => boolean): OtelRecord | undefined;"
+            ],
+            "logHookHost": ["function logHookHost(command: string): 'claude-code' | 'codex' | undefined;"],
+            "mergeCommandHooks": [
+              "function mergeCommandHooks(text: string | undefined, wanted: readonly CommandHook[], label: string): { ok: true; content: string | undefined; } | { ok: false; message: string; };"
             ],
             "narrate": [
               "function narrate(record: unknown, seatNames?: SeatNames, earlier?: readonly unknown[]): NarrationLine | null;"

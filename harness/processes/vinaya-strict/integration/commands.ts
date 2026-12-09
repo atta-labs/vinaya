@@ -301,7 +301,7 @@ export const COMMANDS: readonly Command[] = [
       { flag: '--yes', description: 'Skip the confirmation prompt' }
     ],
     details: [
-      'When `claude` is a selected agent vendor, also retrofits the Claude Code `Stop` hook (`.claude/hooks/track-transcript.sh`, `.claude/settings.json`) the same way `init` installs it on a fresh repo — for a repo that ran `init` before this hook existed, closing the gap that left token rows reading `—/—/—` with no operator ever told to re-run `init`. Never overwrites a foreign `.claude/settings.json` (refuse-if-foreign, same as `init`); appends to a foreign Stop-hook script rather than replacing it (managed-block, same discipline as the git hooks).'
+      'When `claude` is a selected agent vendor, also retrofits the Claude Code `Stop` hook (`.claude/hooks/track-transcript.sh`, `.claude/settings.json`) the same way `init` installs it on a fresh repo — for a repo that ran `init` before this hook existed, closing the gap that left token rows reading `—/—/—` with no operator ever told to re-run `init`. Merges that Stop hook and the Vinaya Log hooks into `.claude/settings.json` (and the Log hooks into an existing `.codex/hooks.json`), keeping every other setting and hook and replacing a Log hook of an earlier version rather than adding a second; appends to a foreign Stop-hook script rather than replacing it (managed-block, same discipline as the git hooks).'
     ],
     status: 'shipped'
   },
