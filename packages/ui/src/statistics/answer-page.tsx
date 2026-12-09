@@ -255,16 +255,20 @@ export function StatisticsAnswerPage({
   links,
   defaultPicked,
   onBack,
-  back = true
+  back = true,
+  picture = false
 }: {
   detail: StatisticsAnswerDetail
   links: StatisticsLinks
   defaultPicked?: string
   onBack?: () => void
   back?: boolean
+  /** Draw the question as plain text, so a picture inside a page adds no heading to its outline. */
+  picture?: boolean
 }) {
   const [picked, setPicked] = useState<string | null>(defaultPicked ?? detail.rows[0]?.key ?? null)
   const row = detail.rows.find((r) => r.key === picked) ?? null
+  const Title = picture ? 'p' : 'h1'
   return (
     <div data-slot='statistics-answer-page' data-answer={detail.answer.id} className='@container flex flex-1 flex-col'>
       <section className='flex flex-col gap-2.5 border-b border-border px-4 pt-5.5 pb-5 @min-[640px]:px-6'>
@@ -281,7 +285,7 @@ export function StatisticsAnswerPage({
         )}
         <div className='flex flex-wrap items-baseline gap-3.5'>
           <span className='font-mono text-xs tracking-[0.16em] text-muted-foreground'>{detail.answer.number}</span>
-          <h1 className='m-0 text-[1.75rem] font-semibold text-foreground'>{detail.answer.question}</h1>
+          <Title className='m-0 text-[1.75rem] font-semibold text-foreground'>{detail.answer.question}</Title>
         </div>
         <p className='m-0 max-w-3xl text-sm leading-normal text-muted-foreground'>{detail.summary}</p>
       </section>

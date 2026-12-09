@@ -24,8 +24,17 @@ export type HeadingWeight = 'normal' | 'medium' | 'semibold' | 'bold'
  * - `page`: a document page's title
  * - `title`: a section or panel title
  * - `subtitle`: a sub-section title
+ * - `docTitle`, `docSection`, `docSubsection`: the docs scale, 36px, 24px and 18px, all semibold
  */
-export type HeadingVariant = 'display' | 'headline' | 'page' | 'title' | 'subtitle'
+export type HeadingVariant =
+  | 'display'
+  | 'headline'
+  | 'page'
+  | 'title'
+  | 'subtitle'
+  | 'docTitle'
+  | 'docSection'
+  | 'docSubsection'
 
 /**
  * Heading component props contract.
@@ -57,4 +66,6 @@ export interface HeadingProps extends React.HTMLAttributes<HTMLHeadingElement> {
   tracking?: TypeTracking
   /** Set in capitals */
   caps?: boolean
+  /** Draw the text in the heading's style but not as a heading: no h element, so it adds nothing to the page's outline. */
+  plain?: boolean
 }

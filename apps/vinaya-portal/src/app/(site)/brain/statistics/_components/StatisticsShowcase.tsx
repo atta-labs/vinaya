@@ -70,7 +70,7 @@ export function StatisticsQuestionsPanel() {
         {/* As tall as the list on a wide screen, scrolling inside; a fixed height on a phone. */}
         <Window className='relative h-[640px] md:h-auto md:min-h-[560px]'>
           <div ref={answer} className='absolute inset-0 scroll-mt-24 overflow-y-auto'>
-            {detail ? <StatisticsAnswerPage key={picked} detail={detail} links={LINKS} back={false} /> : null}
+            {detail ? <StatisticsAnswerPage key={picked} detail={detail} links={LINKS} back={false} picture /> : null}
           </div>
         </Window>
       </div>
@@ -99,7 +99,13 @@ export function StatisticsBoardPieces({ opened: first = null }: { opened?: Stati
       <ShowcasePiece at='lg:left-[5%] lg:top-12 lg:w-[90%]' height='lg:h-[640px]' className='max-lg:h-[720px]'>
         <Window className='h-full'>
           <div className='h-full overflow-y-auto lg:[zoom:0.85]'>
-            <StatisticsBoard picture={picture} links={LINKS} onFiltersChange={setFilters} onOpenAnswer={setOpened} />
+            <StatisticsBoard
+              picture={picture}
+              links={LINKS}
+              onFiltersChange={setFilters}
+              onOpenAnswer={setOpened}
+              asPicture
+            />
           </div>
         </Window>
       </ShowcasePiece>
@@ -108,6 +114,7 @@ export function StatisticsBoardPieces({ opened: first = null }: { opened?: Stati
           <Window className='h-full'>
             <div className='h-full overflow-y-auto lg:[zoom:0.85]'>
               <StatisticsAnswerPage
+                picture
                 key={detail.answer.id}
                 detail={detail}
                 links={LINKS}
@@ -126,5 +133,5 @@ export function StatisticsBoardPieces({ opened: first = null }: { opened?: Stati
 export function StatisticsPeek({ answer: id }: { answer?: StatisticsAnswerId } = {}) {
   const answers = snapshotAnswers()
   const shown = id ? answers.find((each) => each.id === id) : answers[0]
-  return shown ? <StatisticsAnswerCard answer={shown} /> : null
+  return shown ? <StatisticsAnswerCard answer={shown} picture /> : null
 }

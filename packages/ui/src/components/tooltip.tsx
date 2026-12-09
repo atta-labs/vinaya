@@ -59,7 +59,7 @@ function TooltipContent({ className, sideOffset = 4, ...props }: ContentProps) {
       unmountOnHide
       gutter={sideOffset}
       className={cn(
-        'z-50 w-fit max-w-xs rounded-md border border-border bg-popover px-3 py-1.5 text-balance text-popover-foreground text-xs shadow-md',
+        'z-50 w-fit max-w-xs rounded-md border border-border bg-popover px-3 py-1.5 text-balance text-popover-foreground text-xs',
         'opacity-0 transition-opacity duration-150 data-enter:opacity-100 motion-reduce:transition-none',
         className
       )}

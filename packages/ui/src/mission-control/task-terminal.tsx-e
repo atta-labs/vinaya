@@ -1,0 +1,462 @@
+'use client'
+
+import { atNewest, LogLines } from './log-lines'
+import {
+  Button,
+  Code,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  Flex,
+  Heading,
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
+  Text,
+  Toggle,
+  toneClasses
+} from '../components'
+import { cn } from '../lib/utils'
+import { ArrowUp, Check, ChevronRight, Diamond, type LucideIcon, TriangleAlert, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  currentSeatTitle,
+  STEP_RECORD_NAME,
+  TERMINAL_SEATS,
+  type TerminalLineView,
+  type TerminalMarkName
+} from '@vinaya/mission-control'
+import type { TerminalFetch } from '@vinaya/mission-control'
+
+/** How often the terminal asks for lines after the newest it holds. */
+export const TERMINAL_POLL_MS = 2_000
+const DRAWER_LINE_LIMIT = 200
+
+/** The shell follower's five marks as line icons, each with its name for hover and assistive technology. */
+const WARNING_TEXT = toneClasses.warning
+
+/** Each mark's icon, its name, its colour, and the colour of the words beside it. */
+const MARKS: Record<TerminalMarkName, { Icon: LucideIcon; name: string; ink: string; words: string }> = {
+  working: { Icon: ChevronRight, name: 'working', ink: 'text-muted-foreground', words: '' },
+  done: { Icon: Check, name: 'done', ink: 'text-success', words: '' },
+  failed: { Icon: X, name: 'failed', ink: 'text-destructive', words: 'text-destructive' },
+  waiting: { Icon: TriangleAlert, name: 'waiting', ink: WARNING_TEXT, words: WARNING_TEXT },
+  round: { Icon: Diamond, name: 'round', ink: 'text-muted-foreground', words: 'text-muted-foreground' }
+}
+
+/** A recorded time as UTC to the second. */
+export function clockText(at: number): string {
+  return at > 0 ? new Date(at).toISOString().slice(11, 19) : 'unknown'
+}
+
+export type TerminalReading = 'loading' | 'open' | 'not-found' | 'failed'
+type TerminalPlacement = 'page' | 'drawer'
+export type TerminalTurn = { seat: string; round: number; startedAt: number | null; endedAt: number | null }
+
+type TerminalPresentation = {
+  embedded?: boolean
+  /** Draw the page's title as plain text, so a picture inside a page adds no heading to its outline. */
+  picture?: boolean
+  /** A new request jumps to the first visible line for this seat and round within the recorded turn bounds. */
+  scrollToTurn?: TerminalTurn
+}
+
+export type TerminalViewProps = TerminalPresentation & {
+  repository: string
+  task: number
+  lines: readonly TerminalLineView[]
+  leftOut: number
+  reading: TerminalReading
+  placement?: TerminalPlacement
+  received?: number
+}
+
+function readingText(reading: TerminalReading, empty: boolean): string | null {
+  if (reading === 'not-found') return 'This task is not in the picture Studio holds.'
+  if (reading === 'failed') return 'The terminal could not be read; the lines shown are the last ones read.'
+  if (reading === 'loading') return 'Reading the terminal…'
+  return empty ? 'No line recorded yet.' : null
+}
+
+/** Finished step records carry the formatted duration at the end of their narrated words. */
+function recordedDuration(line: TerminalLineView): string | undefined {
+  const { recordName } = line
+  if (recordName !== STEP_RECORD_NAME && !recordName?.startsWith(`${STEP_RECORD_NAME} `)) return undefined
+  const suffix = / (in|after) (\d+ms|\d+\.\ds|\d+m \d+s)(?:, (?:no test failed|\d+ tests? failed))?$/
+  const match = suffix.exec(line.words)
+  if (line.mark === 'done' && line.words.startsWith('Finished ') && match?.[1] === 'in') return match[2]
+  if (line.mark === 'failed' && line.words.startsWith('Failed ') && match?.[1] === 'after') return match[2]
+  return undefined
+}
+
+function RecordDetails({ line }: { line: TerminalLineView }) {
+  const fields = [
+    ['Record name', line.recordName || 'unknown'],
+    ['Seat', line.seat],
+    ['Round', line.round === null ? 'unknown' : `R${line.round}`],
+    ['Outcome', MARKS[line.mark].name],
+    ['Took', recordedDuration(line) ?? 'unknown'],
+    ['Position', line.position ?? 'unknown']
+  ]
+  return (
+    <Table aria-label='Record details'>
+      <TableBody>
+        {fields.map(([label, value]) => (
+          <TableRow key={label}>
+            <TableHead scope='row'>{label}</TableHead>
+            <TableCell>
+              <Text as='span' size='sm' family='mono' className='whitespace-normal wrap-anywhere'>
+                {value}
+              </Text>
+            </TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  )
+}
+
+export function TerminalView({
+  repository,
+  task,
+  lines,
+  leftOut,
+  reading,
+  placement = 'page',
+  received = lines.length,
+  embedded = false,
+  scrollToTurn
+}: TerminalViewProps) {
+  const [seats, setSeats] = useState<readonly string[]>([])
+  const [round, setRound] = useState<number | null>(null)
+  const [failuresOnly, setFailuresOnly] = useState(false)
+  const [find, setFind] = useState('')
+  const [pausedAt, setPausedAt] = useState<number | null>(null)
+  const [record, setRecord] = useState<TerminalLineView | null>(null)
+  const [recordOpen, setRecordOpen] = useState(false)
+  const viewport = useRef<HTMLDivElement>(null)
+  const lastScrollTop = useRef(0)
+  const listChanging = useRef(false)
+  const handledTurn = useRef<TerminalTurn | undefined>(undefined)
+  const needle = find.trim().toLowerCase()
+  const newLines = pausedAt === null ? 0 : received - pausedAt
+
+  const { rounds, failures, visible } = useMemo(() => {
+    const rounds = new Set<number>()
+    if (round !== null) rounds.add(round)
+    let failures = 0
+    const visible = lines.filter((line) => {
+      if (line.round !== null) rounds.add(line.round)
+      if (line.mark === 'failed') failures++
+      return (
+        (seats.length === 0 || seats.includes(currentSeatTitle(line.seat))) &&
+        (round === null || round === line.round) &&
+        (!failuresOnly || line.mark === 'failed') &&
+        line.words.toLowerCase().includes(needle)
+      )
+    })
+    return { rounds: [...rounds].sort((a, b) => a - b), failures, visible }
+  }, [lines, seats, round, failuresOnly, needle])
+  const newestFirst = useMemo(() => visible.slice().reverse(), [visible])
+
+  useLayoutEffect(() => {
+    const el = viewport.current
+    if (!el) return
+    // The log keeps itself at its newest line while following; reading after the list changes captures the
+    // browser's clamped position before it dispatches scroll.
+    lastScrollTop.current = el.scrollTop
+  }, [pausedAt, visible])
+
+  useLayoutEffect(() => {
+    if (handledTurn.current === scrollToTurn) return
+    handledTurn.current = scrollToTurn
+    if (!scrollToTurn) return
+    const { seat, round, startedAt, endedAt } = scrollToTurn
+    // The turn's first line, set at the foot of the view: newest first, the rest of the turn reads on above it.
+    const line = visible.find(
+      (line) =>
+        currentSeatTitle(line.seat) === currentSeatTitle(seat) &&
+        line.round === round &&
+        (startedAt === null || line.at >= startedAt) &&
+        (endedAt === null || line.at <= endedAt)
+    )
+    const el = viewport.current
+    const row = line && el?.querySelector(`[data-terminal-line="${line.n}"]`)
+    if (!el || !row) return
+    row.scrollIntoView({ block: 'end' })
+    lastScrollTop.current = el.scrollTop
+    if (!atNewest(el)) setPausedAt((previous) => previous ?? received)
+  }, [scrollToTurn, visible, received])
+
+  // A filter changing the list makes the browser clamp the scroll position and dispatch a scroll event on the
+  // next frame; that event is the list changing, never the reader returning to the end.
+  const filter = (apply: () => void) => {
+    listChanging.current = true
+    requestAnimationFrame(() => {
+      listChanging.current = false
+    })
+    apply()
+  }
+
+  const note = readingText(reading, lines.length === 0)
+  return (
+    <Flex
+      direction='column'
+      gap={3}
+      className={cn('min-w-0', placement === 'drawer' && 'min-h-0 flex-1')}
+      data-task-terminal
+    >
+      {placement === 'page' && !embedded && (
+        <>
+          <Heading level={1} size='2xl' plain={picture}>
+            Task {task}
+          </Heading>
+          <Text tone='muted' size='sm'>
+            Same words as <Code>vinaya task status --follow</Code> shows in a checkout of {repository}.
+          </Text>
+        </>
+      )}
+      {/* One row, every control the library's default height: two menus (seats, round), the failures toggle and the find box. */}
+      <div role='toolbar' aria-label='Terminal filters' className='flex flex-wrap items-center gap-2'>
+        <Select<string[]> value={[...seats]} onValueChange={(next) => filter(() => setSeats(next))}>
+          <SelectTrigger variant='code' chosen={seats.length > 0} aria-label='Seats' data-terminal-filter='seats'>
+            <SelectValue>
+              {(value) => (value.length === 0 ? 'All seats' : value.length === 1 ? value[0] : `${value.length} seats`)}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent aria-label='Seats'>
+            {TERMINAL_SEATS.map((seat) => (
+              <SelectItem key={seat} value={seat}>
+                {seat}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select<string>
+          value={round === null ? 'all' : String(round)}
+          onValueChange={(next) => filter(() => setRound(next === 'all' ? null : Number(next)))}
+        >
+          <SelectTrigger variant='code' chosen={round !== null} aria-label='Round' data-terminal-filter='round'>
+            <SelectValue>{(value) => (value === 'all' ? 'All rounds' : `R${value}`)}</SelectValue>
+          </SelectTrigger>
+          <SelectContent aria-label='Round'>
+            <SelectItem value='all'>All rounds</SelectItem>
+            {rounds.map((n) => (
+              <SelectItem key={n} value={String(n)}>
+                R{n}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Toggle
+          variant='chip-destructive'
+          pressed={failuresOnly}
+          onPressedChange={(pressed) => filter(() => setFailuresOnly(pressed))}
+          data-terminal-filter='failures'
+        >
+          Failures ({failures})
+        </Toggle>
+        <Input
+          type='search'
+          aria-label='Find a file or command'
+          placeholder='Find file or command'
+          value={find}
+          onInput={(event) => {
+            const { value } = event.currentTarget
+            filter(() => setFind(value))
+          }}
+          className='min-w-40 flex-1'
+        />
+      </div>
+      {leftOut > 0 ? (
+        <Text tone='muted' size='xs' family='mono' data-left-out>
+          {leftOut} older line{leftOut === 1 ? ' is' : 's are'} not shown.
+        </Text>
+      ) : null}
+      <div className={cn('relative flex min-h-0 flex-col', placement === 'drawer' && 'flex-1')}>
+        <LogLines
+          viewportRef={viewport}
+          label='Terminal lines'
+          oneRowFrom={720}
+          following={pausedAt === null}
+          onScroll={(event) => {
+            const el = event.currentTarget
+            if (el.scrollTop === lastScrollTop.current) return
+            lastScrollTop.current = el.scrollTop
+            if (listChanging.current) return
+            const atTop = atNewest(el)
+            setPausedAt((previous) => (atTop ? null : (previous ?? received)))
+          }}
+          className={placement === 'drawer' ? undefined : 'max-h-[65vh]'}
+          gutter={false}
+          attributes={{ 'data-terminal-lines': '' }}
+          lines={newestFirst.map((line) => {
+            const mark = MARKS[line.mark]
+            return {
+              key: String(line.n),
+              attributes: { 'data-terminal-line': String(line.n), 'data-mark': line.mark },
+              time: <span data-cell='time'>{clockText(line.at)}</span>,
+              who: (
+                <>
+                  <span data-cell='seat'>{line.seat}</span>
+                  {line.round === null ? null : (
+                    <>
+                      {' '}
+                      <span data-cell='round'>R{line.round}</span>
+                    </>
+                  )}
+                </>
+              ),
+              mark: (
+                <span title={mark.name} className={cn('flex', mark.ink)} data-cell='mark'>
+                  <mark.Icon className='size-4' aria-label={mark.name} role='img' />
+                </span>
+              ),
+              words: (
+                <span className={mark.words} data-cell='words'>
+                  {line.words}
+                </span>
+              ),
+              detail:
+                line.detail === null ? undefined : (
+                  <>
+                    <span aria-hidden>· </span>
+                    <span data-cell='detail'>{line.detail}</span>
+                  </>
+                ),
+              onSelect: () => {
+                setRecord(line)
+                setRecordOpen(true)
+              }
+            }
+          })}
+        />
+        {pausedAt !== null && (
+          // Centred by its row, not by a transform: the button's own hover and tap motion owns its transform.
+          <div className='pointer-events-none absolute inset-x-0 top-3 flex justify-center'>
+            <div className='pointer-events-auto rounded-md'>
+              <Button
+                size='sm'
+                onClick={() => {
+                  viewport.current?.focus({ preventScroll: true })
+                  setPausedAt(null)
+                }}
+              >
+                <ArrowUp aria-hidden />
+                {newLines === 0
+                  ? 'Back to live'
+                  : `${newLines} new ${newLines === 1 ? 'line' : 'lines'} · back to live`}
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+      {lines.length > 0 && visible.length === 0 && (
+        <Text size='sm' tone='muted'>
+          No lines match these filters.
+        </Text>
+      )}
+      {note === null ? null : (
+        <Text tone='muted' size='sm' data-terminal-reading={reading}>
+          {note}
+        </Text>
+      )}
+      <Dialog open={recordOpen} onOpenChange={setRecordOpen}>
+        <DialogContent>
+          <DialogTitle>Terminal record</DialogTitle>
+          {record && <RecordDetails line={record} />}
+        </DialogContent>
+      </Dialog>
+    </Flex>
+  )
+}
+
+/** One read of the endpoint: a page, `'not-found'` for an unknown task, or `'failed'` for anything else. */
+export type { TerminalFetch } from '@vinaya/mission-control'
+
+export type TaskTerminalProps = TerminalPresentation & {
+  repository: string
+  task: number
+  placement?: TerminalPlacement
+  /** Reads the task's lines: Studio's endpoint, a test's stub or the mock engine. */
+  read: TerminalFetch
+  pollMs?: number
+}
+
+export function TaskTerminal(props: TaskTerminalProps) {
+  return <LiveTerminal key={`${props.repository}#${props.task}:${props.placement ?? 'page'}`} {...props} />
+}
+
+/** Read every page after the last cursor, keeping the drawer's history bounded independently of paging. */
+function LiveTerminal({
+  repository,
+  task,
+  read,
+  pollMs = TERMINAL_POLL_MS,
+  placement = 'page',
+  embedded,
+  scrollToTurn
+}: TaskTerminalProps) {
+  const [{ lines, received }, setHistory] = useState({ lines: [] as TerminalLineView[], received: 0 })
+  const [leftOut, setLeftOut] = useState(0)
+  const [reading, setReading] = useState<TerminalReading>('loading')
+
+  useEffect(() => {
+    const fetchPage = read
+    let after = 0
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const step = async (): Promise<void> => {
+      const page = await fetchPage(after)
+      if (stopped) return
+      if (page === 'not-found' || page === 'failed') {
+        setReading(page)
+      } else {
+        after = page.next
+        setReading('open')
+        if (page.leftOut > 0) setLeftOut((held) => held + page.leftOut)
+        if (page.lines.length > 0) {
+          setHistory((held) => {
+            const appended = [...held.lines, ...page.lines]
+            return {
+              lines: placement === 'drawer' ? appended.slice(-DRAWER_LINE_LIMIT) : appended,
+              received: held.received + page.lines.length
+            }
+          })
+        }
+        if (page.more) {
+          void step()
+          return
+        }
+      }
+      timer = setTimeout(() => void step(), pollMs)
+    }
+    void step()
+    return () => {
+      stopped = true
+      if (timer !== null) clearTimeout(timer)
+    }
+  }, [repository, task, read, pollMs, placement])
+
+  return (
+    <TerminalView
+      repository={repository}
+      task={task}
+      lines={lines}
+      leftOut={leftOut}
+      reading={reading}
+      placement={placement}
+      received={received}
+      embedded={embedded}
+      scrollToTurn={scrollToTurn}
+    />
+  )
+}

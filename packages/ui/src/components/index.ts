@@ -102,6 +102,7 @@ export {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from './dropdown-menu'
+export { FadeSwap, type FadeSwapProps } from './fade-swap'
 export { Input, type InputProps } from './input'
 export { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './popover'
 export {

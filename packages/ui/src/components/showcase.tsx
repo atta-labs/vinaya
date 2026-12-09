@@ -573,7 +573,7 @@ export function ShowcaseHead({
     <header className={cn('flex flex-col gap-5.5', center && 'items-center text-center')}>
       {mark}
       <div className={cn('flex flex-wrap items-center gap-x-4 gap-y-3', center && 'justify-center')}>
-        <Text as='span' variant='eyebrow' size='xs' weight='bold' className={eyebrowClassName}>
+        <Text as='span' variant='eyebrow' className={eyebrowClassName}>
           {eyebrow}
         </Text>
         {context && (
@@ -615,18 +615,20 @@ export function ShowcaseHead({
 function ShowcaseWords({
   id,
   eyebrow,
+  eyebrowTone = 'accent',
   title,
   children
 }: {
   id: string
   eyebrow?: ReactNode
+  eyebrowTone?: 'accent' | 'muted'
   title: ReactNode
   children?: ReactNode
 }) {
   return (
     <div className='flex flex-col items-center gap-4 text-center lg:gap-6'>
       {eyebrow && (
-        <Text as='span' variant='eyebrow' size='xs' weight='bold' tone='accent'>
+        <Text as='span' variant='eyebrow' tone={eyebrowTone}>
           {eyebrow}
         </Text>
       )}
@@ -646,6 +648,7 @@ function ShowcaseWords({
 export function ShowcaseHeading({
   id,
   eyebrow,
+  eyebrowTone,
   title,
   line,
   className,
@@ -653,6 +656,8 @@ export function ShowcaseHeading({
 }: {
   id: string
   eyebrow?: ReactNode
+  /** `muted` for a step of a sequence; the default is the accent. */
+  eyebrowTone?: 'accent' | 'muted'
   title: ReactNode
   line?: ReactNode
   className?: string
@@ -660,7 +665,7 @@ export function ShowcaseHeading({
 }) {
   return (
     <section aria-labelledby={id} className={cn('flex flex-col gap-10 lg:gap-14', className)}>
-      <ShowcaseWords id={id} eyebrow={eyebrow} title={title}>
+      <ShowcaseWords id={id} eyebrow={eyebrow} eyebrowTone={eyebrowTone} title={title}>
         {line}
       </ShowcaseWords>
       {children}
@@ -696,7 +701,7 @@ export function ShowcaseClose({
         <div className='-mb-4 flex flex-col items-center gap-5'>
           {mark}
           {eyebrow && (
-            <Text as='span' variant='eyebrow' size='xs' weight='bold' className={eyebrowClassName}>
+            <Text as='span' variant='eyebrow' className={eyebrowClassName}>
               {eyebrow}
             </Text>
           )}

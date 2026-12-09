@@ -12,7 +12,7 @@ const toggleVariants = cva(
     variants: {
       variant: {
         default: 'bg-transparent',
-        outline: 'border border-input bg-transparent shadow-xs hover:bg-accent/40 hover:text-accent-foreground',
+        outline: 'border border-input bg-transparent hover:bg-accent/40 hover:text-accent-foreground',
         // No fill at rest, on hover or when pressed: the content is the whole look. Keyboard focus still shows the ring.
         bare: 'bg-transparent hover:bg-transparent hover:text-current data-[state=on]:text-current',
         // A filter chip: outlined and quiet at rest, filled with the primary ink while pressed.

@@ -159,7 +159,8 @@ export function StatisticsBoard({
   links,
   processChips = true,
   onFiltersChange,
-  onOpenAnswer
+  onOpenAnswer,
+  asPicture
 }: {
   picture: StatisticsPicture
   links: StatisticsLinks
@@ -167,6 +168,8 @@ export function StatisticsBoard({
   processChips?: boolean
   onFiltersChange?: StatisticsFiltersChange
   onOpenAnswer?: (id: StatisticsAnswerId) => void
+  /** Draw the titles as plain text, so a board shown inside a page adds no heading to its outline. */
+  asPicture?: boolean
 }) {
   const coverage = picture.kind === 'answers' ? picture.coverage : null
   const gap = picture.kind === 'reading' ? null : picture.gap
@@ -185,7 +188,9 @@ export function StatisticsBoard({
         </div>
       ) : null}
       {picture.kind === 'reading' ? <StatisticsReading progress={picture.progress} /> : null}
-      {picture.kind === 'empty' ? <StatisticsEmpty connectHref={links.connectHref} filters={picture.filters} /> : null}
+      {picture.kind === 'empty' ? (
+        <StatisticsEmpty connectHref={links.connectHref} filters={picture.filters} picture={asPicture} />
+      ) : null}
       {picture.kind === 'answers' ? (
         <>
           <StatisticsCountStrip counts={picture.counts} label='Every answer at a glance' />
@@ -193,6 +198,7 @@ export function StatisticsBoard({
             answers={picture.answers}
             answerHref={(answer) => links.answerHref(answer.id)}
             onOpenAnswer={onOpenAnswer}
+            asPicture={asPicture}
           />
         </>
       ) : null}
