@@ -324,8 +324,6 @@ function ShowcaseStory({
   numbered: boolean
 }) {
   const wide = useWide()
-  // picking another point crossfades its recording in place: the panels keep their fade and lose their slide
-  const fade = '[&_[data-slot=tabs-content]]:![translate:0]'
   const colors = SECTION_COLORS[index % SECTION_COLORS.length] ?? ['orange']
   const more = (
     <Text size='sm' className='m-0'>
@@ -347,7 +345,7 @@ function ShowcaseStory({
         {wide !== false && (
           <div className={wide === undefined ? 'hidden lg:block' : undefined}>
             <ShowcaseTabs
-              className={cn('mx-auto w-full max-w-5xl', fade)}
+              className='mx-auto w-full max-w-5xl'
               colors={colors}
               layout={SECTION_LAYOUTS[index % SECTION_LAYOUTS.length]}
               tabs={section.points.map((point, at) => ({
@@ -375,7 +373,7 @@ function ShowcaseStory({
         {wide !== true && (
           // on a phone the points are tabs along the panel's top edge, the window under them
           <ShowcasePanelTabs
-            className={cn('mx-auto w-full', wide === undefined && 'lg:hidden', fade)}
+            className={cn('mx-auto w-full', wide === undefined && 'lg:hidden')}
             colors={colors}
             label={section.title}
             height='h-80 sm:h-110'

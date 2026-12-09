@@ -1140,7 +1140,7 @@ export function LiveList({
       <Sheet open={feedOpen} onOpenChange={setFeedOpen}>
         <SheetContent
           showCloseButton={false}
-          className='flex flex-col gap-0 bg-popover p-0 text-popover-foreground shadow-xl data-[side=right]:w-full data-[side=right]:sm:max-w-190'
+          className='flex flex-col gap-0 bg-popover p-0 text-popover-foreground data-[side=right]:w-full data-[side=right]:sm:max-w-190'
         >
           <SheetTitle className='sr-only'>Live feed</SheetTitle>
           <LiveFeed state={state} taskState={shown} onClose={() => setFeedOpen(false)} />

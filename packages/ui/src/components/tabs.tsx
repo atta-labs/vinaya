@@ -133,8 +133,7 @@ type TabsContentProps = Omit<Ariakit.TabPanelProps, 'tabId'> & {
 }
 
 /**
- * A panel that slides in from the side of the tab it replaces and the old one
- * out the other way. `data-was-open` marks the panel that was showing a moment
+ * A panel that crossfades, in place, with the one it replaces, by opacity alone. `data-was-open` marks the panel that was showing a moment
  * ago; nothing animates on first render, only once a panel has been left.
  */
 function TabsContent({ value, keepMounted, forceMount, className, ...props }: TabsContentProps) {
@@ -149,12 +148,10 @@ function TabsContent({ value, keepMounted, forceMount, className, ...props }: Ta
       unmountOnHide={!(forceMount ?? keepMounted)}
       className={cn(
         'col-start-1 row-start-1 mt-6 outline-none',
-        'transition-[opacity,translate] duration-300 ease-out motion-reduce:transition-none',
+        'transition-opacity duration-300 ease-out motion-reduce:transition-none',
         // Hidden state, only once a panel has been left (no animation on load).
-        '[:has(>[data-was-open])>&]:opacity-0 [:has(>[data-was-open])>&]:[translate:-100%]',
-        // Panels after the one showing wait on the right.
-        '[:is([data-was-open],[data-open])~&]:[translate:100%]',
-        'data-enter:![translate:0] data-enter:!opacity-100',
+        '[:has(>[data-was-open])>&]:opacity-0',
+        'data-enter:!opacity-100',
         className
       )}
       {...props}

@@ -103,6 +103,7 @@ function Feed() {
             <Live>
               <div className='flex min-h-0 flex-1 flex-col p-6 [&_[data-terminal-lines]]:pl-1'>
                 <TaskTerminal
+                  picture
                   repository={MOCK_REPOSITORY}
                   task={TERMINAL_TASK}
                   read={read}
@@ -129,6 +130,7 @@ function Task() {
       <Part place={{ height: 'lg:h-150' }}>
         <div className='[&_[role=complementary]]:hidden [&_div:has(>[role=complementary])]:grid-cols-1'>
           <TaskPageView
+            picture
             repository={MOCK_REPOSITORY}
             taskNumber={PAGE_TASK}
             task={task}
@@ -148,7 +150,7 @@ function Task() {
         }}
       >
         <div className='flex min-h-0 flex-1 flex-col p-6 [&_[data-terminal-lines]]:pl-1'>
-          <TaskTerminal repository={MOCK_REPOSITORY} task={PAGE_TASK} read={read} placement='drawer' embedded />
+          <TaskTerminal repository={MOCK_REPOSITORY} task={PAGE_TASK} read={read} placement='drawer' embedded picture />
         </div>
       </Part>
     </ShowcasePanel>
