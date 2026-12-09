@@ -33,7 +33,7 @@ The work block of `log.run.started` names the task the run is for: `ref`, `title
 | -- | -- | -- |
 | `connect` | — | Opens the Log: destination, credential, declared events |
 | `log.run.started` | span `invoke_workflow {process}` starts (the trace's root) | Work reference, title, tracker, address, group, milestone and source documents, process and its version, round limit, seats, model per seat |
-| `log.run.ended` | that span ends | Rounds, total time, time to green, files changed, ready or stopped |
+| `log.run.ended` | that span ends | Rounds, total time, time to green, files changed, ready or stopped; first ends every pause and round still open, whichever process began it (the pause by `run`, the round `stopped`) |
 | `log.run.alive` | event `vinaya.run.alive` | Sent automatically when an open run has written nothing for two minutes: round, phase |
 | `log.run.stageChanged` | event `vinaya.run.stage_changed` | Develop, local checks, review, ready push, focused checks, change opened, waiting on CI, waiting for merge, paused for a person |
 | `log.run.paused` | span `vinaya.pause` starts | Round, why |
@@ -87,7 +87,7 @@ An open run that has written nothing for two minutes writes `vinaya.run.alive` b
 
 <!-- VINAYA:CLAIM: packages/log-sdk/src/writer/run.ts contains:export const HEARTBEAT_MS = 2 * 60 * 1000 -->
 
-When another process already wrote the run's started record to the run's local copy, `log.run.started` writes no second start: the handle carries that run on, nesting under the same run span.
+When another process already wrote the run's started record to the run's local copy, `log.run.started` writes no second start: the handle carries that run on, nesting under the same run span. A pause the earlier process left open is taken up with it: when the carried-on handle moves to work again (`log.run.stageChanged` to a stage that is not a pause) or opens a pause of its own (`log.run.paused`), that pause ends at the moment the run was carried on, by `run`, and a later `log.run.resumed` naming it ends nothing twice. `log.run.ended` then closes whatever is still open: each pause and round open in the handle, and each one open in the run's local copy that an earlier process began, ended at the run's end time.
 
 ## 3. The local copy
 

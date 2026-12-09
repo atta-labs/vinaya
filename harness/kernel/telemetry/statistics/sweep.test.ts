@@ -8,6 +8,7 @@ import { createStatisticsStore } from './store'
 import type { RunSummary } from './summary'
 import {
   ACTIVE_MS,
+  asyncGh,
   decideSweep,
   ghSweepForge,
   type OpenRun,
@@ -47,39 +48,43 @@ const forge = (
   }) satisfies SweepForge
 
 describe('the sweep rules', () => {
-  test('a pull request the run recorded merged closes it ready, even paused', () => {
+  test('a pull request the run recorded merged closes it ready, even paused', async () => {
     expect(
-      decideSweep(run({ pullRequestState: 'merged', paused: true }), { newer: null, forge: forge(), now: NOW })
+      await decideSweep(run({ pullRequestState: 'merged', paused: true }), { newer: null, forge: forge(), now: NOW })
     ).toEqual({ close: true, outcome: 'ready', rule: 'pull request merged' })
   })
 
-  test('the forge is asked when the run recorded its pull request open', () => {
-    const decision = decideSweep(run({ pullRequest: 2603, pullRequestState: 'open', paused: true }), {
+  test('the forge is asked when the run recorded its pull request open', async () => {
+    const decision = await decideSweep(run({ pullRequest: 2603, pullRequestState: 'open', paused: true }), {
       newer: null,
       forge: forge({ 2603: 'merged' }),
       now: NOW
     })
     expect(decision).toEqual({ close: true, outcome: 'ready', rule: 'pull request merged' })
-    const closed = decideSweep(run({ pullRequest: 2603 }), { newer: null, forge: forge({ 2603: 'closed' }), now: NOW })
+    const closed = await decideSweep(run({ pullRequest: 2603 }), {
+      newer: null,
+      forge: forge({ 2603: 'closed' }),
+      now: NOW
+    })
     expect(closed).toEqual({ close: true, outcome: 'stopped', rule: 'pull request closed' })
   })
 
-  test('a later run of the same work closes a paused run as continued', () => {
-    expect(decideSweep(run({ paused: true }), { newer: 'r2', forge: forge(), now: NOW })).toEqual({
+  test('a later run of the same work closes a paused run as continued', async () => {
+    expect(await decideSweep(run({ paused: true }), { newer: 'r2', forge: forge(), now: NOW })).toEqual({
       close: true,
       outcome: 'stopped',
       rule: 'continued as run r2'
     })
   })
 
-  test('a closed Issue closes the run stopped', () => {
-    expect(decideSweep(run({ paused: true }), { newer: null, forge: forge({}, { 2587: 'closed' }), now: NOW })).toEqual(
-      { close: true, outcome: 'stopped', rule: 'issue closed' }
-    )
+  test('a closed Issue closes the run stopped', async () => {
+    expect(
+      await decideSweep(run({ paused: true }), { newer: null, forge: forge({}, { 2587: 'closed' }), now: NOW })
+    ).toEqual({ close: true, outcome: 'stopped', rule: 'issue closed' })
   })
 
-  test('a paused run waiting for a ruling stays open, however long', () => {
-    const decision = decideSweep(run({ paused: true, lastAt: NOW - 30 * DAY }), {
+  test('a paused run waiting for a ruling stays open, however long', async () => {
+    const decision = await decideSweep(run({ paused: true, lastAt: NOW - 30 * DAY }), {
       newer: null,
       forge: forge(),
       now: NOW
@@ -87,40 +92,42 @@ describe('the sweep rules', () => {
     expect(decision).toEqual({ close: false, why: 'paused, waiting for a ruling' })
   })
 
-  test('an exited run quiet for seven days closes stopped; quiet less stays', () => {
-    expect(decideSweep(run({ lastAt: NOW - QUIET_MS }), { newer: null, forge: forge(), now: NOW })).toEqual({
+  test('an exited run quiet for seven days closes stopped; quiet less stays', async () => {
+    expect(await decideSweep(run({ lastAt: NOW - QUIET_MS }), { newer: null, forge: forge(), now: NOW })).toEqual({
       close: true,
       outcome: 'stopped',
       rule: 'quiet for seven days after it exited'
     })
-    expect(decideSweep(run({ lastAt: NOW - QUIET_MS + 1 }), { newer: null, forge: forge(), now: NOW }).close).toBe(
-      false
-    )
+    expect(
+      (await decideSweep(run({ lastAt: NOW - QUIET_MS + 1 }), { newer: null, forge: forge(), now: NOW })).close
+    ).toBe(false)
   })
 
-  test('a forge that cannot be read leaves the run open, never closed by a later rule', () => {
+  test('a forge that cannot be read leaves the run open, never closed by a later rule', async () => {
     const quiet = { newer: null, forge: forge({}, {}, true), now: NOW }
-    expect(decideSweep(run({ pullRequest: 2244, pullRequestState: 'open', lastAt: NOW - QUIET_MS }), quiet)).toEqual({
+    expect(
+      await decideSweep(run({ pullRequest: 2244, pullRequestState: 'open', lastAt: NOW - QUIET_MS }), quiet)
+    ).toEqual({
       close: false,
       why: 'its pull request could not be read from the forge'
     })
-    expect(decideSweep(run({ lastAt: NOW - QUIET_MS }), quiet)).toEqual({
+    expect(await decideSweep(run({ lastAt: NOW - QUIET_MS }), quiet)).toEqual({
       close: false,
       why: 'its Issue could not be read from the forge'
     })
   })
 
-  test('a run active in the last hour closes only when a new run of its task starts in its place', () => {
+  test('a run active in the last hour closes only when a new run of its task starts in its place', async () => {
     const recent = run({ paused: true, lastAt: NOW - 60_000 })
-    expect(decideSweep(recent, { newer: 'r2', forge: forge(), now: NOW, replacing: true })).toEqual({
+    expect(await decideSweep(recent, { newer: 'r2', forge: forge(), now: NOW, replacing: true })).toEqual({
       close: true,
       outcome: 'stopped',
       rule: 'continued as run r2'
     })
   })
 
-  test('a run active in the last hour is never closed, whatever else holds', () => {
-    const decision = decideSweep(run({ pullRequestState: 'merged', lastAt: NOW - ACTIVE_MS + 1 }), {
+  test('a run active in the last hour is never closed, whatever else holds', async () => {
+    const decision = await decideSweep(run({ pullRequestState: 'merged', lastAt: NOW - ACTIVE_MS + 1 }), {
       newer: 'r2',
       forge: forge(),
       now: NOW
@@ -221,7 +228,7 @@ describe('sweeping a local copy', () => {
 })
 
 describe('the forge through gh', () => {
-  test('reads pull request and Issue states, and nothing for a work reference that is not an Issue number', () => {
+  test('reads pull request and Issue states, and nothing for a work reference that is not an Issue number', async () => {
     const calls: string[][] = []
     const gh = (args: readonly string[]) => {
       calls.push([...args])
@@ -230,14 +237,14 @@ describe('the forge through gh', () => {
       return undefined
     }
     const f = ghSweepForge(gh, 'acme/widgets')
-    expect(f.pullRequest(12)).toBe('merged')
-    expect(f.issue('34')).toBe('closed')
-    expect(f.issue('feature/x')).toBeNull()
+    expect(await f.pullRequest(12)).toBe('merged')
+    expect(await f.issue('34')).toBe('closed')
+    expect(await f.issue('feature/x')).toBeNull()
     expect(calls).toEqual([
       ['pr', 'view', '12', '--repo', 'acme/widgets', '--json', 'state'],
       ['issue', 'view', '34', '--repo', 'acme/widgets', '--json', 'state']
     ])
-    expect(ghSweepForge(() => undefined, 'acme/widgets').pullRequest(1)).toBeNull()
+    expect(await ghSweepForge(() => undefined, 'acme/widgets').pullRequest(1)).toBeNull()
   })
 })
 
@@ -291,5 +298,21 @@ describe('the open run its records describe', () => {
     const first = run('first', '2587', 'vinaya', '2026-12-01T00:00:00Z')
     const second = run('second', '2587', 'vinaya', '2026-12-02T00:00:00Z')
     expect(newerRun(first, [first, second])).toBe('second')
+  })
+  test('the live forge reader never blocks: timers run while a read is pending, and a failed read is undefined', async () => {
+    const slow = asyncGh(process.execPath, [
+      '-e',
+      'setTimeout(() => process.stdout.write(JSON.stringify({ state: "MERGED" })), 300)'
+    ])
+    let ticks = 0
+    const timer = setInterval(() => {
+      ticks += 1
+    }, 20)
+    const read = ghSweepForge(slow, 'acme/widgets').pullRequest(12)
+    expect(ticks).toBe(0)
+    expect(await read).toBe('merged')
+    clearInterval(timer)
+    expect(ticks).toBeGreaterThan(3)
+    expect(await asyncGh(process.execPath, ['-e', 'process.exit(1)'])(['pr', 'view'])).toBeUndefined()
   })
 })

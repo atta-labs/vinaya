@@ -198,7 +198,6 @@ const ROOT_ENTRY_NAMES = [
   'repoSegment',
   'reservedNamesOf',
   'resolveSettings',
-  'runGh',
   'sendLocalCopy',
   'spanIdFor',
   'spanName',

@@ -2,14 +2,14 @@ import type { StatisticsFilters } from './filters'
 import type { StatisticsAnswerDetail, StatisticsAnswerId, StatisticsPicture } from './picture'
 
 /**
- * A fixed copy of the real Statistics answers, taken from Vinaya's own Log (`atta-labs/vinaya`) on 2026-12-08 with Studio's
+ * A fixed copy of the real Statistics answers, taken from Vinaya's own Log (`atta-labs/vinaya`) on 2026-12-09 with Studio's
  * server translation: every figure, bar and unknown is what that Log recorded then. A landing page shows it so a visitor
  * sees real answers, not made-up ones. One repository and one process at a time, never mixed: a process with no
  * named runs in that Log reads as empty. Each opened answer keeps the first 5 runs behind each row. Generated, not written by
  * hand: to refresh it, take the answers again.
  */
 
-export const STATISTICS_SNAPSHOT_TAKEN = '2026-12-08'
+export const STATISTICS_SNAPSHOT_TAKEN = '2026-12-09'
 
 type Shown =
   | Omit<Extract<StatisticsPicture, { kind: 'answers' }>, 'filters'>
@@ -18,14 +18,14 @@ type Shown =
 const PICTURES: readonly Shown[] = [
   {
     kind: 'answers',
-    processRuns: { 'vinaya-strict': 75, superpowers: 0, gsd: 0 },
-    coverage: { read: 75, used: 64, unfinished: 11, noWorkReference: 0 },
+    processRuns: { 'vinaya-strict': 63, superpowers: 0, gsd: 0 },
+    coverage: { read: 63, used: 63, unfinished: 0, noWorkReference: 0 },
     counts: [
       { value: '11', label: 'ANSWERS', tone: 'foreground' },
-      { value: '64', label: 'RUNS USED', tone: 'foreground' },
+      { value: '63', label: 'RUNS USED', tone: 'foreground' },
       { value: '1', label: 'PROCESS', tone: 'foreground' },
       {
-        value: '34',
+        value: '39',
         label: 'REASONS UNKNOWN',
         tone: 'muted',
         hint: 'Each reason a figure could not be read, counted once however many runs it touches'
@@ -37,12 +37,12 @@ const PICTURES: readonly Shown[] = [
         id: 'q1',
         number: 'Q1',
         question: 'Does a cheaper model finish?',
-        figure: '61/64',
+        figure: '53/63',
         figureLabel: 'runs went green',
         figureTone: 'foreground',
         bars: [
-          { label: 'claude', value: '51 of 51 green', share: 1, tone: 'success', state: 'known' },
-          { label: 'sonnet', value: '28 of 28 green', share: 1, tone: 'success', state: 'known' },
+          { label: 'claude', value: '43 of 47 green', share: 0.9148936170212766, tone: 'success', state: 'known' },
+          { label: 'sonnet', value: '22 of 24 green', share: 0.9166666666666666, tone: 'success', state: 'known' },
           {
             label: 'claude-sonnet-5-5',
             value: '16 of 17 green',
@@ -50,106 +50,94 @@ const PICTURES: readonly Shown[] = [
             tone: 'success',
             state: 'known'
           },
-          { label: 'codex', value: '10 of 13 green', share: 0.7692307692307693, tone: 'success', state: 'known' },
-          { label: 'gpt-6.2-sol', value: '5 of 6 green', share: 0.8333333333333334, tone: 'success', state: 'known' }
+          { label: 'codex', value: '10 of 16 green', share: 0.625, tone: 'success', state: 'known' },
+          { label: 'opus', value: '5 of 7 green', share: 0.7142857142857143, tone: 'success', state: 'known' }
         ],
-        unknowns: [],
+        unknowns: [{ what: 'Time to green', why: 'no time to green recorded' }],
         note: null,
-        coverage: '64 runs · per model used'
+        coverage: '63 runs · per model used'
       },
       {
         id: 'q2',
         number: 'Q2',
         question: 'Are reviewers strict?',
-        figure: '11%',
-        figureLabel: 'of 202 verdicts asked for changes',
+        figure: '13%',
+        figureLabel: 'of 216 verdicts asked for changes',
         figureTone: 'foreground',
         bars: [
-          {
-            label: 'code-reviewer',
-            value: '22 of 101 sent back',
-            share: 0.21782178217821782,
-            tone: 'destructive',
-            state: 'known'
-          },
+          { label: 'code-reviewer', value: '27 of 108 sent back', share: 0.25, tone: 'destructive', state: 'known' },
           {
             label: 'security',
-            value: '1 of 101 sent back',
-            share: 0.009900990099009901,
+            value: '2 of 108 sent back',
+            share: 0.018518518518518517,
             tone: 'destructive',
             state: 'known'
           }
         ],
         unknowns: [
           { what: 'Findings by severity, per seat', why: 'the run summary records severity per round, not per seat' },
-          { what: 'Round findings · 3 runs', why: 'no review verdicts recorded for the round' }
+          { what: 'Round findings · 4 runs', why: 'no review verdicts recorded for the round' }
         ],
         note: null,
-        coverage: '64 runs · 202 verdicts'
+        coverage: '63 runs · 216 verdicts'
       },
       {
         id: 'q3',
         number: 'Q3',
         question: 'What does a unit of work cost?',
-        figure: '4.3M',
+        figure: '4.5M',
         figureLabel: 'tokens for the median task, all seats',
         figureTone: 'foreground',
         bars: [
-          {
-            label: 'developer',
-            value: '486M · 7 left out',
-            share: 0.8072170738983372,
-            tone: 'primary',
-            state: 'known'
-          },
+          { label: 'developer', value: '722M · 8 left out', share: 0.844623252136379, tone: 'primary', state: 'known' },
           {
             label: 'code-reviewer',
-            value: '71M · 3 left out',
-            share: 0.11804790932202001,
+            value: '80M · 4 left out',
+            share: 0.09369069115070588,
             tone: 'primary',
             state: 'known'
           },
-          { label: 'security', value: '45M · 2 left out', share: 0.07473501677964284, tone: 'primary', state: 'known' }
+          { label: 'security', value: '53M · 3 left out', share: 0.061686056712915105, tone: 'primary', state: 'known' }
         ],
         unknowns: [
           {
-            what: 'Tokens of 12 seats on tasks',
+            what: 'Tokens of 15 seats on tasks',
             why: 'the seat recorded no input, output or cache-read count there, so its bar leaves the task out'
           },
-          { what: 'Cost in money for 62 seats', why: 'their agents report tokens, not price' },
+          { what: 'Cost in money for 70 seats', why: 'their agents report tokens, not price' },
           { what: 'Developer cache-read tokens', why: '1 of 1 runs record no complete cache-read tokens' }
         ],
         note: null,
-        coverage: '64 runs · 55 of 62 tasks recorded every seat'
+        coverage: '63 runs · 49 of 57 tasks recorded every seat'
       },
       {
         id: 'q4',
         number: 'Q4',
         question: 'Where does the time go?',
-        figure: '25m 52s',
+        figure: '28m 28s',
         figureLabel: 'median task, start to ready',
         figureTone: 'foreground',
         bars: [
-          { label: 'agents working', value: '9m 49s', share: 0.472403055530613, tone: 'primary', state: 'known' },
-          { label: 'checks', value: '10m 58s', share: 0.527596944469387, tone: 'primary', state: 'known' },
+          { label: 'agents working', value: '12m 10s', share: 0.5288199966973466, tone: 'primary', state: 'known' },
+          { label: 'checks', value: '10m 51s', share: 0.4711800033026534, tone: 'primary', state: 'known' },
           { label: 'waiting', value: '0s', share: 0, tone: 'muted', state: 'known' }
         ],
         unknowns: [
-          { what: 'Waited · 3 runs', why: '1 pause(s) not ended' },
-          { what: 'Agent time.code-reviewer · 2 runs', why: 'no agent span for the seat' }
+          { what: 'Agent time.code-reviewer · 3 runs', why: 'no agent span for the seat' },
+          { what: 'Security · 3 runs', why: 'no agent span for the seat' }
         ],
         note: null,
-        coverage: '64 runs · overlapping agents counted once'
+        coverage: '63 runs · overlapping agents counted once'
       },
       {
         id: 'q5',
         number: 'Q5',
         question: 'Does the product catch anything?',
-        figure: '58',
+        figure: '98',
         figureLabel: 'check failures; findings resolved unknown',
         figureTone: 'foreground',
         bars: [
-          { label: 'check failures', value: '58', share: 1, tone: 'destructive', state: 'known' },
+          { label: 'check failures', value: '98', share: 1, tone: 'destructive', state: 'known' },
           { label: 'findings resolved', value: 'unknown', share: null, tone: 'muted', state: 'unknown' },
           { label: 'escapes: reverts', value: 'unknown', share: null, tone: 'muted', state: 'unknown' }
         ],
@@ -161,52 +149,58 @@ const PICTURES: readonly Shown[] = [
           { what: 'Escapes', why: 'nothing in the harness records a revert or an incident yet' }
         ],
         note: null,
-        coverage: '64 runs'
+        coverage: '63 runs'
       },
       {
         id: 'q6',
         number: 'Q6',
         question: 'Which check catches most?',
         figure: 'pr-premise-reassert',
-        figureLabel: '28 of 58 check failures',
+        figureLabel: '26 of 98 check failures',
         figureTone: 'foreground',
         bars: [
           {
             label: 'pr-premise-reassert',
-            value: '28 failures',
-            share: 0.4827586206896552,
+            value: '26 failures',
+            share: 0.2653061224489796,
             tone: 'destructive',
             state: 'known'
           },
           {
             label: 'changeset-coverage',
-            value: '8 failures',
-            share: 0.13793103448275862,
+            value: '10 failures',
+            share: 0.10204081632653061,
+            tone: 'destructive',
+            state: 'known'
+          },
+          {
+            label: 'pr-report-density',
+            value: '9 failures',
+            share: 0.09183673469387756,
             tone: 'destructive',
             state: 'known'
           },
           {
             label: 'evidence-fresh',
             value: '8 failures',
-            share: 0.13793103448275862,
+            share: 0.08163265306122448,
             tone: 'destructive',
             state: 'known'
           },
           {
-            label: 'pr-report-density',
-            value: '6 failures',
-            share: 0.10344827586206896,
+            label: 'vinaya check --all --diff-only',
+            value: '5 failures',
+            share: 0.05102040816326531,
             tone: 'destructive',
             state: 'known'
-          },
-          { label: 'doc-claims', value: '3 failures', share: 0.05172413793103448, tone: 'destructive', state: 'known' }
+          }
         ],
         unknowns: [
           { what: 'Time to fix a failure', why: "a check's pass is not recorded" },
           { what: 'False rejections', why: 'no labels recorded' }
         ],
         note: null,
-        coverage: '63 runs ran checks · 11130 ran, 11072 passed'
+        coverage: '61 runs ran checks · 12239 ran, 12122 passed'
       },
       {
         id: 'q7',
@@ -218,33 +212,39 @@ const PICTURES: readonly Shown[] = [
         bars: [
           {
             label: 'pr-premise-reassert',
-            value: '28 failures · v1',
-            share: 0.4827586206896552,
+            value: '26 failures · v1',
+            share: 0.2653061224489796,
             tone: 'muted',
             state: 'known'
           },
           {
             label: 'changeset-coverage',
-            value: '8 failures · v1',
-            share: 0.13793103448275862,
+            value: '10 failures · v1',
+            share: 0.10204081632653061,
+            tone: 'muted',
+            state: 'known'
+          },
+          {
+            label: 'pr-report-density',
+            value: '9 failures · v1',
+            share: 0.09183673469387756,
             tone: 'muted',
             state: 'known'
           },
           {
             label: 'evidence-fresh',
             value: '8 failures · v1',
-            share: 0.13793103448275862,
+            share: 0.08163265306122448,
             tone: 'muted',
             state: 'known'
           },
           {
-            label: 'pr-report-density',
-            value: '6 failures · v1',
-            share: 0.10344827586206896,
+            label: 'vinaya check --all --diff-only',
+            value: '5 failures',
+            share: 0.05102040816326531,
             tone: 'muted',
             state: 'known'
-          },
-          { label: 'doc-claims', value: '3 failures · v1', share: 0.05172413793103448, tone: 'muted', state: 'known' }
+          }
         ],
         unknowns: [
           {
@@ -253,344 +253,7 @@ const PICTURES: readonly Shown[] = [
           }
         ],
         note: null,
-        coverage: '64 runs · failures by check version'
-      },
-      {
-        id: 'q8',
-        number: 'Q8',
-        question: 'Which findings recur?',
-        figure: null,
-        figureLabel: 'findings came back in a later round',
-        figureTone: 'muted',
-        bars: [
-          { label: 'same finding stop', value: '0 runs stopped on it', share: 0, tone: 'destructive', state: 'known' },
-          { label: 'recurring findings', value: 'unknown', share: null, tone: 'muted', state: 'unknown' }
-        ],
-        unknowns: [
-          {
-            what: 'Recurring findings',
-            why: "the comparison's lists stay empty while review reports carry no finding state"
-          }
-        ],
-        note: null,
-        coverage: '64 runs'
-      },
-      {
-        id: 'q9',
-        number: 'Q9',
-        question: 'Is the instruction version the problem?',
-        figure: '3',
-        figureLabel: 'process versions seen',
-        figureTone: 'foreground',
-        bars: [
-          { label: '0.5.22', value: '6 runs · 1 round', share: 0.10526315789473684, tone: 'primary', state: 'known' },
-          { label: '0.5.23', value: '57 runs · 2 rounds', share: 1, tone: 'primary', state: 'known' },
-          { label: '0.5.24', value: '1 run · 2 rounds', share: 0.017543859649122806, tone: 'primary', state: 'known' }
-        ],
-        unknowns: [{ what: 'Unmet objectives', why: 'verdicts record no objectives' }],
-        note: null,
-        coverage: '64 runs · median rounds to green'
-      },
-      {
-        id: 'q10',
-        number: 'Q10',
-        question: 'What change size converges?',
-        figure: '1 round',
-        figureLabel: 'median, at 3 files or fewer',
-        figureTone: 'foreground',
-        bars: [
-          {
-            label: '3 files or fewer',
-            value: '8 runs · 1 round',
-            share: 0.18181818181818182,
-            tone: 'success',
-            state: 'known'
-          },
-          {
-            label: '4 to 10 files',
-            value: '25 runs · 1 round',
-            share: 0.5681818181818182,
-            tone: 'success',
-            state: 'known'
-          },
-          { label: '11 files or more', value: '11 runs · 2 rounds', share: 0.25, tone: 'warning', state: 'known' }
-        ],
-        unknowns: [],
-        note: null,
-        coverage: '44 green runs · a band needs 5 runs'
-      },
-      {
-        id: 'confidence',
-        number: 'Q11',
-        question: 'Does stated confidence predict review outcome?',
-        figure: '77%',
-        figureLabel: 'of confident rounds were approved',
-        figureTone: 'foreground',
-        bars: [
-          {
-            label: '80 or more',
-            value: '24 of 31 approved',
-            share: 0.7741935483870968,
-            tone: 'success',
-            state: 'known'
-          },
-          {
-            label: 'under 80',
-            value: '8 of 9 approved',
-            share: 0.8888888888888888,
-            tone: 'destructive',
-            state: 'known'
-          }
-        ],
-        unknowns: [{ what: 'Rounds without a figure', why: '1 round stated no confidence or verdict' }],
-        note: null,
-        coverage: '41 rounds from round 2 on'
-      }
-    ],
-    gap: null
-  },
-  { kind: 'empty', processRuns: { 'vinaya-strict': 75, superpowers: 0, gsd: 0 }, gap: null },
-  {
-    kind: 'answers',
-    processRuns: { 'vinaya-strict': 216, superpowers: 0, gsd: 0 },
-    coverage: { read: 216, used: 195, unfinished: 21, noWorkReference: 0 },
-    counts: [
-      { value: '11', label: 'ANSWERS', tone: 'foreground' },
-      { value: '195', label: 'RUNS USED', tone: 'foreground' },
-      { value: '1', label: 'PROCESS', tone: 'foreground' },
-      {
-        value: '42',
-        label: 'REASONS UNKNOWN',
-        tone: 'muted',
-        hint: 'Each reason a figure could not be read, counted once however many runs it touches'
-      },
-      { value: '?', label: 'ESCAPES', tone: 'muted', hint: 'No revert or incident is recorded yet' }
-    ],
-    answers: [
-      {
-        id: 'q1',
-        number: 'Q1',
-        question: 'Does a cheaper model finish?',
-        figure: '184/195',
-        figureLabel: 'runs went green',
-        figureTone: 'foreground',
-        bars: [
-          { label: 'claude', value: '133 of 135 green', share: 0.9851851851851852, tone: 'success', state: 'known' },
-          {
-            label: 'claude-sonnet-5-5',
-            value: '53 of 55 green',
-            share: 0.9636363636363636,
-            tone: 'success',
-            state: 'known'
-          },
-          { label: 'sonnet', value: '51 of 52 green', share: 0.9807692307692307, tone: 'success', state: 'known' },
-          { label: 'opus', value: '39 of 39 green', share: 1, tone: 'success', state: 'known' },
-          { label: 'codex', value: '16 of 19 green', share: 0.8421052631578947, tone: 'success', state: 'known' }
-        ],
-        unknowns: [
-          { what: 'Model · 34 runs', why: 'no seat of the run names a model' },
-          { what: 'Time to green · 4 runs', why: 'no time to green recorded' }
-        ],
-        note: null,
-        coverage: '195 runs · per model used'
-      },
-      {
-        id: 'q2',
-        number: 'Q2',
-        question: 'Are reviewers strict?',
-        figure: '9%',
-        figureLabel: 'of 504 verdicts asked for changes',
-        figureTone: 'foreground',
-        bars: [
-          {
-            label: 'code-reviewer',
-            value: '42 of 252 sent back',
-            share: 0.16666666666666666,
-            tone: 'destructive',
-            state: 'known'
-          },
-          {
-            label: 'security',
-            value: '4 of 252 sent back',
-            share: 0.015873015873015872,
-            tone: 'destructive',
-            state: 'known'
-          }
-        ],
-        unknowns: [
-          { what: 'Findings by severity, per seat', why: 'the run summary records severity per round, not per seat' },
-          { what: 'Round findings · 7 runs', why: 'no review verdicts recorded for the round' }
-        ],
-        note: null,
-        coverage: '195 runs · 504 verdicts'
-      },
-      {
-        id: 'q3',
-        number: 'Q3',
-        question: 'What does a unit of work cost?',
-        figure: '5.2M',
-        figureLabel: 'tokens for the median task, all seats',
-        figureTone: 'foreground',
-        bars: [
-          {
-            label: 'developer',
-            value: '1.6B · 39 left out',
-            share: 0.8821529269126585,
-            tone: 'primary',
-            state: 'known'
-          },
-          {
-            label: 'code-reviewer',
-            value: '128M · 35 left out',
-            share: 0.07198185420298564,
-            tone: 'primary',
-            state: 'known'
-          },
-          { label: 'security', value: '82M · 33 left out', share: 0.0458652188843559, tone: 'primary', state: 'known' }
-        ],
-        unknowns: [
-          {
-            what: 'Tokens of 107 seats on tasks',
-            why: 'the seat recorded no input, output or cache-read count there, so its bar leaves the task out'
-          },
-          { what: 'Cost in money for 306 seats', why: 'their agents report tokens, not price' },
-          { what: 'Developer cache-read tokens', why: '1 of 1 runs record no complete cache-read tokens' }
-        ],
-        note: null,
-        coverage: '195 runs · 145 of 186 tasks recorded every seat'
-      },
-      {
-        id: 'q4',
-        number: 'Q4',
-        question: 'Where does the time go?',
-        figure: '29m 00s',
-        figureLabel: 'median task, start to ready',
-        figureTone: 'foreground',
-        bars: [
-          { label: 'agents working', value: '12m 27s', share: 0.5391837103092225, tone: 'primary', state: 'known' },
-          { label: 'checks', value: '10m 38s', share: 0.4608162896907775, tone: 'primary', state: 'known' },
-          { label: 'waiting', value: '0s', share: 0, tone: 'muted', state: 'known' }
-        ],
-        unknowns: [
-          { what: 'Waited · 14 runs', why: '1 pause(s) not ended' },
-          { what: 'Agent time.code-reviewer · 4 runs', why: 'no agent span for the seat' }
-        ],
-        note: null,
-        coverage: '195 runs · overlapping agents counted once'
-      },
-      {
-        id: 'q5',
-        number: 'Q5',
-        question: 'Does the product catch anything?',
-        figure: '115',
-        figureLabel: 'check failures; findings resolved unknown',
-        figureTone: 'foreground',
-        bars: [
-          { label: 'check failures', value: '115', share: 1, tone: 'destructive', state: 'known' },
-          { label: 'findings resolved', value: 'unknown', share: null, tone: 'muted', state: 'unknown' },
-          { label: 'escapes: reverts', value: 'unknown', share: null, tone: 'muted', state: 'unknown' }
-        ],
-        unknowns: [
-          {
-            what: 'Findings resolved',
-            why: "the comparison's lists stay empty while review reports carry no finding state"
-          },
-          { what: 'Escapes', why: 'nothing in the harness records a revert or an incident yet' }
-        ],
-        note: null,
-        coverage: '195 runs'
-      },
-      {
-        id: 'q6',
-        number: 'Q6',
-        question: 'Which check catches most?',
-        figure: 'pr-premise-reassert',
-        figureLabel: '60 of 115 check failures',
-        figureTone: 'foreground',
-        bars: [
-          {
-            label: 'pr-premise-reassert',
-            value: '60 failures',
-            share: 0.5217391304347826,
-            tone: 'destructive',
-            state: 'known'
-          },
-          {
-            label: 'pr-report-density',
-            value: '12 failures',
-            share: 0.10434782608695652,
-            tone: 'destructive',
-            state: 'known'
-          },
-          {
-            label: 'changeset-coverage',
-            value: '9 failures',
-            share: 0.0782608695652174,
-            tone: 'destructive',
-            state: 'known'
-          },
-          {
-            label: 'evidence-fresh',
-            value: '9 failures',
-            share: 0.0782608695652174,
-            tone: 'destructive',
-            state: 'known'
-          },
-          { label: 'coherence', value: '5 failures', share: 0.043478260869565216, tone: 'destructive', state: 'known' }
-        ],
-        unknowns: [
-          { what: 'Time to fix a failure', why: "a check's pass is not recorded" },
-          { what: 'False rejections', why: 'no labels recorded' }
-        ],
-        note: null,
-        coverage: '152 runs ran checks · 21371 ran, 21256 passed'
-      },
-      {
-        id: 'q7',
-        number: 'Q7',
-        question: 'Are checks deterministic?',
-        figure: null,
-        figureLabel: 'whether a check answers the same twice',
-        figureTone: 'muted',
-        bars: [
-          {
-            label: 'pr-premise-reassert',
-            value: '60 failures · v1',
-            share: 0.5217391304347826,
-            tone: 'muted',
-            state: 'known'
-          },
-          {
-            label: 'pr-report-density',
-            value: '12 failures · v1',
-            share: 0.10434782608695652,
-            tone: 'muted',
-            state: 'known'
-          },
-          {
-            label: 'changeset-coverage',
-            value: '9 failures · v1',
-            share: 0.0782608695652174,
-            tone: 'muted',
-            state: 'known'
-          },
-          {
-            label: 'evidence-fresh',
-            value: '9 failures · v1',
-            share: 0.0782608695652174,
-            tone: 'muted',
-            state: 'known'
-          },
-          { label: 'coherence', value: '5 failures · v1', share: 0.043478260869565216, tone: 'muted', state: 'known' }
-        ],
-        unknowns: [
-          {
-            what: 'Determinism',
-            why: 'no input fingerprint is recorded, and the recorded check version is one constant'
-          }
-        ],
-        note: null,
-        coverage: '195 runs · failures by check version'
+        coverage: '63 runs · failures by check version'
       },
       {
         id: 'q8',
@@ -603,7 +266,7 @@ const PICTURES: readonly Shown[] = [
           {
             label: 'same finding stop',
             value: '1 run stopped on it',
-            share: 0.005128205128205128,
+            share: 0.015873015873015872,
             tone: 'destructive',
             state: 'known'
           },
@@ -616,25 +279,22 @@ const PICTURES: readonly Shown[] = [
           }
         ],
         note: null,
-        coverage: '195 runs'
+        coverage: '63 runs'
       },
       {
         id: 'q9',
         number: 'Q9',
         question: 'Is the instruction version the problem?',
-        figure: '14',
+        figure: '2',
         figureLabel: 'process versions seen',
         figureTone: 'foreground',
         bars: [
-          { label: '0.5.10', value: '4 runs · 2 rounds', share: 0.07017543859649122, tone: 'primary', state: 'known' },
-          { label: '0.5.11', value: '22 runs · 3 rounds', share: 0.38596491228070173, tone: 'primary', state: 'known' },
-          { label: '0.5.12', value: '10 runs · 2 rounds', share: 0.17543859649122806, tone: 'primary', state: 'known' },
-          { label: '0.5.14', value: '2 runs · 1 round', share: 0.03508771929824561, tone: 'primary', state: 'known' },
-          { label: '0.5.15', value: '1 run · 1 round', share: 0.017543859649122806, tone: 'primary', state: 'known' }
+          { label: '0.5.23', value: '62 runs · 2 rounds', share: 1, tone: 'primary', state: 'known' },
+          { label: '0.5.24', value: '1 run · 2 rounds', share: 0.016129032258064516, tone: 'primary', state: 'known' }
         ],
         unknowns: [{ what: 'Unmet objectives', why: 'verdicts record no objectives' }],
         note: null,
-        coverage: '195 runs · median rounds to green'
+        coverage: '63 runs · median rounds to green'
       },
       {
         id: 'q10',
@@ -646,56 +306,413 @@ const PICTURES: readonly Shown[] = [
         bars: [
           {
             label: '3 files or fewer',
-            value: '16 runs · 1 round',
-            share: 0.13445378151260504,
+            value: '6 runs · 1 round',
+            share: 0.16216216216216217,
             tone: 'success',
             state: 'known'
           },
           {
             label: '4 to 10 files',
-            value: '70 runs · 1 round',
-            share: 0.5882352941176471,
+            value: '23 runs · 1 round',
+            share: 0.6216216216216216,
             tone: 'success',
             state: 'known'
           },
           {
             label: '11 files or more',
-            value: '33 runs · 2 rounds',
-            share: 0.2773109243697479,
+            value: '8 runs · 1 round',
+            share: 0.21621621621621623,
+            tone: 'success',
+            state: 'known'
+          }
+        ],
+        unknowns: [],
+        note: null,
+        coverage: '37 green runs · a band needs 5 runs'
+      },
+      {
+        id: 'confidence',
+        number: 'Q11',
+        question: 'Does stated confidence predict review outcome?',
+        figure: '69%',
+        figureLabel: 'of confident rounds were approved',
+        figureTone: 'foreground',
+        bars: [
+          {
+            label: '80 or more',
+            value: '24 of 35 approved',
+            share: 0.6857142857142857,
+            tone: 'success',
+            state: 'known'
+          },
+          {
+            label: 'under 80',
+            value: '13 of 14 approved',
+            share: 0.9285714285714286,
+            tone: 'destructive',
+            state: 'known'
+          }
+        ],
+        unknowns: [{ what: 'Rounds without a figure', why: '1 round stated no confidence or verdict' }],
+        note: null,
+        coverage: '50 rounds from round 2 on'
+      }
+    ],
+    gap: null
+  },
+  { kind: 'empty', processRuns: { 'vinaya-strict': 63, superpowers: 0, gsd: 0 }, gap: null },
+  {
+    kind: 'answers',
+    processRuns: { 'vinaya-strict': 216, superpowers: 0, gsd: 0 },
+    coverage: { read: 216, used: 216, unfinished: 0, noWorkReference: 0 },
+    counts: [
+      { value: '11', label: 'ANSWERS', tone: 'foreground' },
+      { value: '216', label: 'RUNS USED', tone: 'foreground' },
+      { value: '1', label: 'PROCESS', tone: 'foreground' },
+      {
+        value: '44',
+        label: 'REASONS UNKNOWN',
+        tone: 'muted',
+        hint: 'Each reason a figure could not be read, counted once however many runs it touches'
+      },
+      { value: '?', label: 'ESCAPES', tone: 'muted', hint: 'No revert or incident is recorded yet' }
+    ],
+    answers: [
+      {
+        id: 'q1',
+        number: 'Q1',
+        question: 'Does a cheaper model finish?',
+        figure: '193/216',
+        figureLabel: 'runs went green',
+        figureTone: 'foreground',
+        bars: [
+          { label: 'claude', value: '141 of 151 green', share: 0.9337748344370861, tone: 'success', state: 'known' },
+          { label: 'claude-sonnet-5-5', value: '57 of 60 green', share: 0.95, tone: 'success', state: 'known' },
+          { label: 'sonnet', value: '54 of 59 green', share: 0.9152542372881356, tone: 'success', state: 'known' },
+          { label: 'opus', value: '40 of 42 green', share: 0.9523809523809523, tone: 'success', state: 'known' },
+          { label: 'codex', value: '16 of 22 green', share: 0.7272727272727273, tone: 'success', state: 'known' }
+        ],
+        unknowns: [
+          { what: 'Model · 36 runs', why: 'no seat of the run names a model' },
+          { what: 'Time to green · 12 runs', why: 'no time to green recorded' }
+        ],
+        note: null,
+        coverage: '216 runs · per model used'
+      },
+      {
+        id: 'q2',
+        number: 'Q2',
+        question: 'Are reviewers strict?',
+        figure: '9%',
+        figureLabel: 'of 572 verdicts asked for changes',
+        figureTone: 'foreground',
+        bars: [
+          {
+            label: 'code-reviewer',
+            value: '48 of 286 sent back',
+            share: 0.16783216783216784,
+            tone: 'destructive',
+            state: 'known'
+          },
+          {
+            label: 'security',
+            value: '5 of 286 sent back',
+            share: 0.017482517482517484,
+            tone: 'destructive',
+            state: 'known'
+          }
+        ],
+        unknowns: [
+          { what: 'Findings by severity, per seat', why: 'the run summary records severity per round, not per seat' },
+          { what: 'Round findings · 9 runs', why: 'no review verdicts recorded for the round' }
+        ],
+        note: null,
+        coverage: '216 runs · 572 verdicts'
+      },
+      {
+        id: 'q3',
+        number: 'Q3',
+        question: 'What does a unit of work cost?',
+        figure: '5.4M',
+        figureLabel: 'tokens for the median task, all seats',
+        figureTone: 'foreground',
+        bars: [
+          {
+            label: 'developer',
+            value: '2.0B · 42 left out',
+            share: 0.895979405035028,
+            tone: 'primary',
+            state: 'known'
+          },
+          {
+            label: 'code-reviewer',
+            value: '143M · 38 left out',
+            share: 0.06326840222883595,
+            tone: 'primary',
+            state: 'known'
+          },
+          { label: 'security', value: '92M · 36 left out', share: 0.04075219273613598, tone: 'primary', state: 'known' }
+        ],
+        unknowns: [
+          {
+            what: 'Tokens of 116 seats on tasks',
+            why: 'the seat recorded no input, output or cache-read count there, so its bar leaves the task out'
+          },
+          { what: 'Cost in money for 340 seats', why: 'their agents report tokens, not price' },
+          { what: 'Developer cache-read tokens', why: '1 of 1 runs record no complete cache-read tokens' }
+        ],
+        note: null,
+        coverage: '216 runs · 157 of 201 tasks recorded every seat'
+      },
+      {
+        id: 'q4',
+        number: 'Q4',
+        question: 'Where does the time go?',
+        figure: '33m 25s',
+        figureLabel: 'median task, start to ready',
+        figureTone: 'foreground',
+        bars: [
+          { label: 'agents working', value: '13m 17s', share: 0.5561139437395811, tone: 'primary', state: 'known' },
+          { label: 'checks', value: '10m 36s', share: 0.44388605626041894, tone: 'primary', state: 'known' },
+          { label: 'waiting', value: '0s', share: 0, tone: 'muted', state: 'known' }
+        ],
+        unknowns: [
+          { what: 'Waited · 14 runs', why: '1 pause(s) not ended' },
+          { what: 'Agent time.code-reviewer · 5 runs', why: 'no agent span for the seat' }
+        ],
+        note: null,
+        coverage: '216 runs · overlapping agents counted once'
+      },
+      {
+        id: 'q5',
+        number: 'Q5',
+        question: 'Does the product catch anything?',
+        figure: '171',
+        figureLabel: 'check failures; findings resolved unknown',
+        figureTone: 'foreground',
+        bars: [
+          { label: 'check failures', value: '171', share: 1, tone: 'destructive', state: 'known' },
+          { label: 'findings resolved', value: 'unknown', share: null, tone: 'muted', state: 'unknown' },
+          { label: 'escapes: reverts', value: 'unknown', share: null, tone: 'muted', state: 'unknown' }
+        ],
+        unknowns: [
+          {
+            what: 'Findings resolved',
+            why: "the comparison's lists stay empty while review reports carry no finding state"
+          },
+          { what: 'Escapes', why: 'nothing in the harness records a revert or an incident yet' }
+        ],
+        note: null,
+        coverage: '216 runs'
+      },
+      {
+        id: 'q6',
+        number: 'Q6',
+        question: 'Which check catches most?',
+        figure: 'pr-premise-reassert',
+        figureLabel: '63 of 171 check failures',
+        figureTone: 'foreground',
+        bars: [
+          {
+            label: 'pr-premise-reassert',
+            value: '63 failures',
+            share: 0.3684210526315789,
+            tone: 'destructive',
+            state: 'known'
+          },
+          {
+            label: 'pr-report-density',
+            value: '17 failures',
+            share: 0.09941520467836257,
+            tone: 'destructive',
+            state: 'known'
+          },
+          {
+            label: 'changeset-coverage',
+            value: '11 failures',
+            share: 0.06432748538011696,
+            tone: 'destructive',
+            state: 'known'
+          },
+          {
+            label: 'evidence-fresh',
+            value: '11 failures',
+            share: 0.06432748538011696,
+            tone: 'destructive',
+            state: 'known'
+          },
+          {
+            label: 'dispatch-readiness',
+            value: '7 failures',
+            share: 0.04093567251461988,
+            tone: 'destructive',
+            state: 'known'
+          }
+        ],
+        unknowns: [
+          { what: 'Time to fix a failure', why: "a check's pass is not recorded" },
+          { what: 'False rejections', why: 'no labels recorded' }
+        ],
+        note: null,
+        coverage: '170 runs ran checks · 25231 ran, 25041 passed'
+      },
+      {
+        id: 'q7',
+        number: 'Q7',
+        question: 'Are checks deterministic?',
+        figure: null,
+        figureLabel: 'whether a check answers the same twice',
+        figureTone: 'muted',
+        bars: [
+          {
+            label: 'pr-premise-reassert',
+            value: '63 failures · v1',
+            share: 0.3684210526315789,
+            tone: 'muted',
+            state: 'known'
+          },
+          {
+            label: 'pr-report-density',
+            value: '17 failures · v1',
+            share: 0.09941520467836257,
+            tone: 'muted',
+            state: 'known'
+          },
+          {
+            label: 'changeset-coverage',
+            value: '11 failures · v1',
+            share: 0.06432748538011696,
+            tone: 'muted',
+            state: 'known'
+          },
+          {
+            label: 'evidence-fresh',
+            value: '11 failures · v1',
+            share: 0.06432748538011696,
+            tone: 'muted',
+            state: 'known'
+          },
+          {
+            label: 'dispatch-readiness',
+            value: '7 failures · v1',
+            share: 0.04093567251461988,
+            tone: 'muted',
+            state: 'known'
+          }
+        ],
+        unknowns: [
+          {
+            what: 'Determinism',
+            why: 'no input fingerprint is recorded, and the recorded check version is one constant'
+          }
+        ],
+        note: null,
+        coverage: '216 runs · failures by check version'
+      },
+      {
+        id: 'q8',
+        number: 'Q8',
+        question: 'Which findings recur?',
+        figure: null,
+        figureLabel: 'findings came back in a later round',
+        figureTone: 'muted',
+        bars: [
+          {
+            label: 'same finding stop',
+            value: '2 runs stopped on it',
+            share: 0.009259259259259259,
+            tone: 'destructive',
+            state: 'known'
+          },
+          { label: 'recurring findings', value: 'unknown', share: null, tone: 'muted', state: 'unknown' }
+        ],
+        unknowns: [
+          {
+            what: 'Recurring findings',
+            why: "the comparison's lists stay empty while review reports carry no finding state"
+          }
+        ],
+        note: null,
+        coverage: '216 runs'
+      },
+      {
+        id: 'q9',
+        number: 'Q9',
+        question: 'Is the instruction version the problem?',
+        figure: '14',
+        figureLabel: 'process versions seen',
+        figureTone: 'foreground',
+        bars: [
+          { label: '0.5.10', value: '6 runs · 2 rounds', share: 0.09230769230769231, tone: 'primary', state: 'known' },
+          { label: '0.5.11', value: '24 runs · 3 rounds', share: 0.36923076923076925, tone: 'primary', state: 'known' },
+          { label: '0.5.12', value: '11 runs · 2 rounds', share: 0.16923076923076924, tone: 'primary', state: 'known' },
+          { label: '0.5.14', value: '2 runs · 1 round', share: 0.03076923076923077, tone: 'primary', state: 'known' },
+          { label: '0.5.15', value: '1 run · 1 round', share: 0.015384615384615385, tone: 'primary', state: 'known' }
+        ],
+        unknowns: [{ what: 'Unmet objectives', why: 'verdicts record no objectives' }],
+        note: null,
+        coverage: '216 runs · median rounds to green'
+      },
+      {
+        id: 'q10',
+        number: 'Q10',
+        question: 'What change size converges?',
+        figure: '1 round',
+        figureLabel: 'median, at 3 files or fewer',
+        figureTone: 'foreground',
+        bars: [
+          {
+            label: '3 files or fewer',
+            value: '18 runs · 1 round',
+            share: 0.14173228346456693,
+            tone: 'success',
+            state: 'known'
+          },
+          {
+            label: '4 to 10 files',
+            value: '72 runs · 1 round',
+            share: 0.5669291338582677,
+            tone: 'success',
+            state: 'known'
+          },
+          {
+            label: '11 files or more',
+            value: '37 runs · 2 rounds',
+            share: 0.29133858267716534,
             tone: 'warning',
             state: 'known'
           }
         ],
         unknowns: [],
         note: null,
-        coverage: '119 green runs · a band needs 5 runs'
+        coverage: '127 green runs · a band needs 5 runs'
       },
       {
         id: 'confidence',
         number: 'Q11',
         question: 'Does stated confidence predict review outcome?',
-        figure: '87%',
+        figure: '84%',
         figureLabel: 'of confident rounds were approved',
         figureTone: 'foreground',
         bars: [
           {
             label: '80 or more',
-            value: '67 of 77 approved',
-            share: 0.8701298701298701,
+            value: '72 of 86 approved',
+            share: 0.8372093023255814,
             tone: 'success',
             state: 'known'
           },
           {
             label: 'under 80',
-            value: '26 of 28 approved',
-            share: 0.9285714285714286,
+            value: '34 of 36 approved',
+            share: 0.9444444444444444,
             tone: 'destructive',
             state: 'known'
           }
         ],
-        unknowns: [{ what: 'Rounds without a figure', why: '40 rounds stated no confidence or verdict' }],
+        unknowns: [{ what: 'Rounds without a figure', why: '44 rounds stated no confidence or verdict' }],
         note: null,
-        coverage: '145 rounds from round 2 on'
+        coverage: '166 rounds from round 2 on'
       }
     ],
     gap: null
@@ -732,35 +749,29 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       id: 'q1',
       number: 'Q1',
       question: 'Does a cheaper model finish?',
-      figure: '184/195',
+      figure: '193/216',
       figureLabel: 'runs went green',
       figureTone: 'foreground',
       bars: [
-        { label: 'claude', value: '133 of 135 green', share: 0.9851851851851852, tone: 'success', state: 'known' },
-        {
-          label: 'claude-sonnet-5-5',
-          value: '53 of 55 green',
-          share: 0.9636363636363636,
-          tone: 'success',
-          state: 'known'
-        },
-        { label: 'sonnet', value: '51 of 52 green', share: 0.9807692307692307, tone: 'success', state: 'known' },
-        { label: 'opus', value: '39 of 39 green', share: 1, tone: 'success', state: 'known' },
-        { label: 'codex', value: '16 of 19 green', share: 0.8421052631578947, tone: 'success', state: 'known' }
+        { label: 'claude', value: '141 of 151 green', share: 0.9337748344370861, tone: 'success', state: 'known' },
+        { label: 'claude-sonnet-5-5', value: '57 of 60 green', share: 0.95, tone: 'success', state: 'known' },
+        { label: 'sonnet', value: '54 of 59 green', share: 0.9152542372881356, tone: 'success', state: 'known' },
+        { label: 'opus', value: '40 of 42 green', share: 0.9523809523809523, tone: 'success', state: 'known' },
+        { label: 'codex', value: '16 of 22 green', share: 0.7272727272727273, tone: 'success', state: 'known' }
       ],
       unknowns: [
-        { what: 'Model · 34 runs', why: 'no seat of the run names a model' },
-        { what: 'Time to green · 4 runs', why: 'no time to green recorded' }
+        { what: 'Model · 36 runs', why: 'no seat of the run names a model' },
+        { what: 'Time to green · 12 runs', why: 'no time to green recorded' }
       ],
       note: null,
-      coverage: '195 runs · per model used'
+      coverage: '216 runs · per model used'
     },
     summary:
       'Runs started and finished per model, as each seat recorded it. A run counts under every model one of its seats used, so the rows add up to more than the runs read.',
     coverage: [
       { value: '216', label: 'RUNS READ', tone: 'foreground' },
-      { value: '195', label: 'USED', tone: 'foreground' },
-      { value: '21', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
+      { value: '216', label: 'USED', tone: 'foreground' },
+      { value: '0', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
       {
         value: '0',
         label: 'NO WORK REFERENCE · LEFT OUT',
@@ -788,14 +799,14 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       {
         key: 'claude',
         cells: [
-          { kind: 'text', text: '135', tone: 'foreground' },
-          { kind: 'text', text: '133', tone: 'success' },
-          { kind: 'text', text: '34', tone: 'muted' },
+          { kind: 'text', text: '151', tone: 'foreground' },
+          { kind: 'text', text: '141', tone: 'success' },
+          { kind: 'text', text: '48', tone: 'muted' },
           { kind: 'text', text: '0', tone: 'muted' },
-          { kind: 'rounds', counts: [48, 53, 32] },
+          { kind: 'rounds', counts: [51, 55, 35] },
           { kind: 'text', text: '33m 28s median', tone: 'muted' }
         ],
-        runCount: 135,
+        runCount: 151,
         runs: [
           {
             id: '00fd3a20-9bf2-4330-9930-62ca070ad85c',
@@ -857,14 +868,14 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       {
         key: 'claude-sonnet-5-5',
         cells: [
-          { kind: 'text', text: '55', tone: 'foreground' },
-          { kind: 'text', text: '53', tone: 'success' },
-          { kind: 'text', text: '20', tone: 'muted' },
+          { kind: 'text', text: '60', tone: 'foreground' },
+          { kind: 'text', text: '57', tone: 'success' },
+          { kind: 'text', text: '24', tone: 'muted' },
           { kind: 'text', text: '0', tone: 'muted' },
-          { kind: 'rounds', counts: [14, 16, 23] },
+          { kind: 'rounds', counts: [16, 16, 25] },
           { kind: 'text', text: '35m 33s median', tone: 'muted' }
         ],
-        runCount: 55,
+        runCount: 60,
         runs: [
           {
             id: '03cb7096-78d2-46e0-be60-5d9c5f7a7ef5',
@@ -926,14 +937,14 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       {
         key: 'sonnet',
         cells: [
-          { kind: 'text', text: '52', tone: 'foreground' },
-          { kind: 'text', text: '51', tone: 'success' },
-          { kind: 'text', text: '15', tone: 'muted' },
+          { kind: 'text', text: '59', tone: 'foreground' },
+          { kind: 'text', text: '54', tone: 'success' },
+          { kind: 'text', text: '22', tone: 'muted' },
           { kind: 'text', text: '0', tone: 'muted' },
-          { kind: 'rounds', counts: [23, 18, 10] },
+          { kind: 'rounds', counts: [24, 19, 11] },
           { kind: 'text', text: '25m 34s median', tone: 'muted' }
         ],
-        runCount: 52,
+        runCount: 59,
         runs: [
           {
             id: '00fd3a20-9bf2-4330-9930-62ca070ad85c',
@@ -995,14 +1006,14 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       {
         key: 'opus',
         cells: [
-          { kind: 'text', text: '39', tone: 'foreground' },
-          { kind: 'text', text: '39', tone: 'success' },
-          { kind: 'text', text: '10', tone: 'muted' },
+          { kind: 'text', text: '42', tone: 'foreground' },
+          { kind: 'text', text: '40', tone: 'success' },
+          { kind: 'text', text: '12', tone: 'muted' },
           { kind: 'text', text: '0', tone: 'muted' },
-          { kind: 'rounds', counts: [11, 22, 6] },
+          { kind: 'rounds', counts: [11, 23, 6] },
           { kind: 'text', text: '37m 47s median', tone: 'muted' }
         ],
-        runCount: 39,
+        runCount: 42,
         runs: [
           {
             id: '02546828-3b02-40aa-8078-cdeb646c4c47',
@@ -1038,6 +1049,18 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             time: '39m 04s'
           },
           {
+            id: '0ad2d110-4191-4b10-8572-22979ce3377a',
+            state: 'paused',
+            title: 'Task #2541',
+            repository: 'atta-labs/vinaya',
+            reference: '#2541',
+            taskNumber: 2541,
+            process: 'vinaya strict 0.5.23',
+            rounds: '3 rounds',
+            time: '20h 24m',
+            sweptBecause: 'pull request merged'
+          },
+          {
             id: '15c251a5-715e-49ef-a6b3-4070d5139664',
             state: 'green',
             title: 'Task #2453',
@@ -1047,32 +1070,45 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.20',
             rounds: '2 rounds',
             time: '10m 48s'
-          },
-          {
-            id: '15f4c9e8-2447-4d9c-b072-e22979f5ede6',
-            state: 'green',
-            title: 'Task #2389',
-            repository: 'atta-labs/vinaya',
-            reference: '#2389',
-            taskNumber: 2389,
-            process: 'vinaya strict 0.5.18',
-            rounds: '2 rounds',
-            time: '30m 50s'
           }
         ]
       },
       {
         key: 'codex',
         cells: [
-          { kind: 'text', text: '19', tone: 'foreground' },
+          { kind: 'text', text: '22', tone: 'foreground' },
           { kind: 'text', text: '16', tone: 'success' },
-          { kind: 'text', text: '15', tone: 'muted' },
+          { kind: 'text', text: '18', tone: 'muted' },
           { kind: 'text', text: '0', tone: 'muted' },
           { kind: 'rounds', counts: [3, 3, 10] },
           { kind: 'text', text: '27m 12s median', tone: 'muted' }
         ],
-        runCount: 19,
+        runCount: 22,
         runs: [
+          {
+            id: '25074c36-761c-4b67-8c94-a9d91c4819e1',
+            state: 'paused',
+            title: 'Task #2571',
+            repository: 'atta-labs/vinaya',
+            reference: '#2571',
+            taskNumber: 2571,
+            process: 'vinaya strict 0.5.23',
+            rounds: '4 rounds',
+            time: '22h 03m',
+            sweptBecause: 'issue closed'
+          },
+          {
+            id: '2746febe-fc07-4679-acf6-5a121b5cfac1',
+            state: 'paused',
+            title: 'Task #2503',
+            repository: 'atta-labs/vinaya',
+            reference: '#2503',
+            taskNumber: 2503,
+            process: 'vinaya strict 0.5.23',
+            rounds: '4 rounds',
+            time: '11h 26m',
+            sweptBecause: 'issue closed'
+          },
           {
             id: '2f47f539-c773-4fe8-8268-545b1d6e846d',
             state: 'green',
@@ -1085,6 +1121,18 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             time: '27m 12s'
           },
           {
+            id: '3c0a5b7f-3b26-41da-8a69-260a0009ee88',
+            state: 'paused',
+            title: 'Task #2566',
+            repository: 'atta-labs/vinaya',
+            reference: '#2566',
+            taskNumber: 2566,
+            process: 'vinaya strict 0.5.23',
+            rounds: '1 round',
+            time: '33m 42s',
+            sweptBecause: 'pull request merged'
+          },
+          {
             id: '3e3b7462-35d7-4bf9-9e67-a78126fb84ed',
             state: 'green',
             title: 'Task #2530',
@@ -1094,39 +1142,6 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.23',
             rounds: '3 rounds',
             time: '28m 28s'
-          },
-          {
-            id: '423ef8b4-60a2-4d53-8189-c0de20063d7e',
-            state: 'green',
-            title: 'Task #2500',
-            repository: 'atta-labs/vinaya',
-            reference: '#2500',
-            taskNumber: 2500,
-            process: 'vinaya strict 0.5.23',
-            rounds: '1 round',
-            time: '23m 04s'
-          },
-          {
-            id: '45cbaab7-a777-495c-be28-0742eeabc290',
-            state: 'green',
-            title: 'Task #2526',
-            repository: 'atta-labs/vinaya',
-            reference: '#2526',
-            taskNumber: 2526,
-            process: 'vinaya strict 0.5.23',
-            rounds: '5 rounds',
-            time: '42m 02s'
-          },
-          {
-            id: '52459a0a-40ae-45ae-b690-bd4bf786d33b',
-            state: 'green',
-            title: 'Task #2582',
-            repository: 'atta-labs/vinaya',
-            reference: '#2582',
-            taskNumber: 2582,
-            process: 'vinaya strict 0.5.23',
-            rounds: '1 round',
-            time: '3m 34s'
           }
         ]
       },
@@ -1198,6 +1213,32 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             time: '29m 00s'
           }
         ]
+      },
+      {
+        key: 'haiku',
+        cells: [
+          { kind: 'text', text: '1', tone: 'foreground' },
+          { kind: 'text', text: '1', tone: 'success' },
+          { kind: 'text', text: '1', tone: 'muted' },
+          { kind: 'text', text: '0', tone: 'muted' },
+          { kind: 'rounds', counts: [1, 0, 0] },
+          { kind: 'text', text: 'unknown', tone: 'muted' }
+        ],
+        runCount: 1,
+        runs: [
+          {
+            id: '8d9315ff-f88b-46e1-87f8-d3f7585b2b5c',
+            state: 'green',
+            title: 'Task #2358',
+            repository: 'atta-labs/vinaya',
+            reference: '#2358',
+            taskNumber: 2358,
+            process: 'vinaya strict 0.5.16',
+            rounds: '1 round',
+            time: '30m 42s',
+            sweptBecause: 'pull request merged'
+          }
+        ]
       }
     ],
     gap: null,
@@ -1210,37 +1251,37 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       number: 'Q2',
       question: 'Are reviewers strict?',
       figure: '9%',
-      figureLabel: 'of 504 verdicts asked for changes',
+      figureLabel: 'of 572 verdicts asked for changes',
       figureTone: 'foreground',
       bars: [
         {
           label: 'code-reviewer',
-          value: '42 of 252 sent back',
-          share: 0.16666666666666666,
+          value: '48 of 286 sent back',
+          share: 0.16783216783216784,
           tone: 'destructive',
           state: 'known'
         },
         {
           label: 'security',
-          value: '4 of 252 sent back',
-          share: 0.015873015873015872,
+          value: '5 of 286 sent back',
+          share: 0.017482517482517484,
           tone: 'destructive',
           state: 'known'
         }
       ],
       unknowns: [
         { what: 'Findings by severity, per seat', why: 'the run summary records severity per round, not per seat' },
-        { what: 'Round findings · 7 runs', why: 'no review verdicts recorded for the round' }
+        { what: 'Round findings · 9 runs', why: 'no review verdicts recorded for the round' }
       ],
       note: null,
-      coverage: '195 runs · 504 verdicts'
+      coverage: '216 runs · 572 verdicts'
     },
     summary:
       'Each review seat’s verdicts, and how many asked for changes. A seat is named as the run recorded it; findings that name no seat are counted apart.',
     coverage: [
       { value: '216', label: 'RUNS READ', tone: 'foreground' },
-      { value: '195', label: 'USED', tone: 'foreground' },
-      { value: '21', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
+      { value: '216', label: 'USED', tone: 'foreground' },
+      { value: '0', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
       {
         value: '0',
         label: 'NO WORK REFERENCE · LEFT OUT',
@@ -1260,8 +1301,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
     rows: [
       {
         key: 'code-reviewer',
-        cells: [{ kind: 'text', text: '42 of 252 sent back', tone: 'foreground' }],
-        runCount: 149,
+        cells: [{ kind: 'text', text: '48 of 286 sent back', tone: 'foreground' }],
+        runCount: 166,
         runs: [
           {
             id: '00fd3a20-9bf2-4330-9930-62ca070ad85c',
@@ -1322,8 +1363,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       },
       {
         key: 'security',
-        cells: [{ kind: 'text', text: '4 of 252 sent back', tone: 'foreground' }],
-        runCount: 149,
+        cells: [{ kind: 'text', text: '5 of 286 sent back', tone: 'foreground' }],
+        runCount: 166,
         runs: [
           {
             id: '00fd3a20-9bf2-4330-9930-62ca070ad85c',
@@ -1392,37 +1433,37 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       id: 'q3',
       number: 'Q3',
       question: 'What does a unit of work cost?',
-      figure: '5.2M',
+      figure: '5.4M',
       figureLabel: 'tokens for the median task, all seats',
       figureTone: 'foreground',
       bars: [
-        { label: 'developer', value: '1.6B · 39 left out', share: 0.8821529269126585, tone: 'primary', state: 'known' },
+        { label: 'developer', value: '2.0B · 42 left out', share: 0.895979405035028, tone: 'primary', state: 'known' },
         {
           label: 'code-reviewer',
-          value: '128M · 35 left out',
-          share: 0.07198185420298564,
+          value: '143M · 38 left out',
+          share: 0.06326840222883595,
           tone: 'primary',
           state: 'known'
         },
-        { label: 'security', value: '82M · 33 left out', share: 0.0458652188843559, tone: 'primary', state: 'known' }
+        { label: 'security', value: '92M · 36 left out', share: 0.04075219273613598, tone: 'primary', state: 'known' }
       ],
       unknowns: [
         {
-          what: 'Tokens of 107 seats on tasks',
+          what: 'Tokens of 116 seats on tasks',
           why: 'the seat recorded no input, output or cache-read count there, so its bar leaves the task out'
         },
-        { what: 'Cost in money for 306 seats', why: 'their agents report tokens, not price' },
+        { what: 'Cost in money for 340 seats', why: 'their agents report tokens, not price' },
         { what: 'Developer cache-read tokens', why: '1 of 1 runs record no complete cache-read tokens' }
       ],
       note: null,
-      coverage: '195 runs · 145 of 186 tasks recorded every seat'
+      coverage: '216 runs · 157 of 201 tasks recorded every seat'
     },
     summary:
       'Tokens per task and seat (input, output and cache reads), added over the task’s runs. A task’s total counts only when every seat recorded its usage.',
     coverage: [
       { value: '216', label: 'RUNS READ', tone: 'foreground' },
-      { value: '195', label: 'USED', tone: 'foreground' },
-      { value: '21', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
+      { value: '216', label: 'USED', tone: 'foreground' },
+      { value: '0', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
       {
         value: '0',
         label: 'NO WORK REFERENCE · LEFT OUT',
@@ -1442,8 +1483,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
     rows: [
       {
         key: 'developer',
-        cells: [{ kind: 'text', text: '1.6B · 39 left out', tone: 'foreground' }],
-        runCount: 147,
+        cells: [{ kind: 'text', text: '2.0B · 42 left out', tone: 'foreground' }],
+        runCount: 161,
         runs: [
           {
             id: '00fd3a20-9bf2-4330-9930-62ca070ad85c',
@@ -1504,8 +1545,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       },
       {
         key: 'code-reviewer',
-        cells: [{ kind: 'text', text: '128M · 35 left out', tone: 'foreground' }],
-        runCount: 152,
+        cells: [{ kind: 'text', text: '143M · 38 left out', tone: 'foreground' }],
+        runCount: 166,
         runs: [
           {
             id: '00fd3a20-9bf2-4330-9930-62ca070ad85c',
@@ -1566,8 +1607,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       },
       {
         key: 'security',
-        cells: [{ kind: 'text', text: '82M · 33 left out', tone: 'foreground' }],
-        runCount: 154,
+        cells: [{ kind: 'text', text: '92M · 36 left out', tone: 'foreground' }],
+        runCount: 168,
         runs: [
           {
             id: '00fd3a20-9bf2-4330-9930-62ca070ad85c',
@@ -1636,27 +1677,27 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       id: 'q4',
       number: 'Q4',
       question: 'Where does the time go?',
-      figure: '29m 00s',
+      figure: '33m 25s',
       figureLabel: 'median task, start to ready',
       figureTone: 'foreground',
       bars: [
-        { label: 'agents working', value: '12m 27s', share: 0.5391837103092225, tone: 'primary', state: 'known' },
-        { label: 'checks', value: '10m 38s', share: 0.4608162896907775, tone: 'primary', state: 'known' },
+        { label: 'agents working', value: '13m 17s', share: 0.5561139437395811, tone: 'primary', state: 'known' },
+        { label: 'checks', value: '10m 36s', share: 0.44388605626041894, tone: 'primary', state: 'known' },
         { label: 'waiting', value: '0s', share: 0, tone: 'muted', state: 'known' }
       ],
       unknowns: [
         { what: 'Waited · 14 runs', why: '1 pause(s) not ended' },
-        { what: 'Agent time.code-reviewer · 4 runs', why: 'no agent span for the seat' }
+        { what: 'Agent time.code-reviewer · 5 runs', why: 'no agent span for the seat' }
       ],
       note: null,
-      coverage: '195 runs · overlapping agents counted once'
+      coverage: '216 runs · overlapping agents counted once'
     },
     summary:
       'The median run’s time: agents working (overlapping seats counted once), checks running, and waiting on a person.',
     coverage: [
       { value: '216', label: 'RUNS READ', tone: 'foreground' },
-      { value: '195', label: 'USED', tone: 'foreground' },
-      { value: '21', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
+      { value: '216', label: 'USED', tone: 'foreground' },
+      { value: '0', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
       {
         value: '0',
         label: 'NO WORK REFERENCE · LEFT OUT',
@@ -1664,7 +1705,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         hint: 'Finished, but named no task, plan task or phase'
       },
       {
-        value: '6',
+        value: '7',
         label: 'REASONS UNKNOWN',
         tone: 'muted',
         hint: 'Each reason a figure could not be read, counted once however many runs it touches'
@@ -1676,8 +1717,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
     rows: [
       {
         key: 'agents working',
-        cells: [{ kind: 'text', text: '12m 27s', tone: 'foreground' }],
-        runCount: 195,
+        cells: [{ kind: 'text', text: '13m 17s', tone: 'foreground' }],
+        runCount: 216,
         runs: [
           {
             id: '4fc6ae36-a781-4961-9eea-8f95f6e823c0',
@@ -1691,6 +1732,18 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             time: '9h 04m'
           },
           {
+            id: '3353be99-e9cd-4fa1-bbbf-c9aac4cb3886',
+            state: 'paused',
+            title: 'Task #2146',
+            repository: 'atta-labs/vinaya',
+            reference: '#2146',
+            taskNumber: 2146,
+            process: 'vinaya strict',
+            rounds: '1 round',
+            time: '5m 39s',
+            sweptBecause: 'continued as run e8561eb1-53eb-460d-b8ef-c50567111c37'
+          },
+          {
             id: 'e8561eb1-53eb-460d-b8ef-c50567111c37',
             state: 'green',
             title: 'Task #2146',
@@ -1702,6 +1755,18 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             time: '2h 01m'
           },
           {
+            id: '24c48bcb-b026-41f2-b30b-ce2fa2280aec',
+            state: 'paused',
+            title: 'Task #2147',
+            repository: 'atta-labs/vinaya',
+            reference: '#2147',
+            taskNumber: 2147,
+            process: 'vinaya strict 0.5.22',
+            rounds: '1 round',
+            time: '1h 21m',
+            sweptBecause: 'pull request merged'
+          },
+          {
             id: '3f0f1bc4-154a-4b18-a07c-f11d5c27eb71',
             state: 'green',
             title: 'Task #2148',
@@ -1711,35 +1776,13 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.23',
             rounds: '1 round',
             time: '10m 59s'
-          },
-          {
-            id: '1f993fb9-4cfe-4372-bb0c-f8e785650bdb',
-            state: 'green',
-            title: 'Task #2149',
-            repository: 'atta-labs/vinaya',
-            reference: '#2149',
-            taskNumber: 2149,
-            process: 'vinaya strict 0.5.23',
-            rounds: '1 round',
-            time: '13m 49s'
-          },
-          {
-            id: 'ef9c72f4-a4ab-4dc9-b79b-1318d81d929e',
-            state: 'green',
-            title: 'Task #2160',
-            repository: 'atta-labs/vinaya',
-            reference: '#2160',
-            taskNumber: 2160,
-            process: 'vinaya strict',
-            rounds: '1 round',
-            time: '2m 52s'
           }
         ]
       },
       {
         key: 'checks',
-        cells: [{ kind: 'text', text: '10m 38s', tone: 'foreground' }],
-        runCount: 195,
+        cells: [{ kind: 'text', text: '10m 36s', tone: 'foreground' }],
+        runCount: 216,
         runs: [
           {
             id: '4fc6ae36-a781-4961-9eea-8f95f6e823c0',
@@ -1753,6 +1796,18 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             time: '9h 04m'
           },
           {
+            id: '3353be99-e9cd-4fa1-bbbf-c9aac4cb3886',
+            state: 'paused',
+            title: 'Task #2146',
+            repository: 'atta-labs/vinaya',
+            reference: '#2146',
+            taskNumber: 2146,
+            process: 'vinaya strict',
+            rounds: '1 round',
+            time: '5m 39s',
+            sweptBecause: 'continued as run e8561eb1-53eb-460d-b8ef-c50567111c37'
+          },
+          {
             id: 'e8561eb1-53eb-460d-b8ef-c50567111c37',
             state: 'green',
             title: 'Task #2146',
@@ -1764,6 +1819,18 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             time: '2h 01m'
           },
           {
+            id: '24c48bcb-b026-41f2-b30b-ce2fa2280aec',
+            state: 'paused',
+            title: 'Task #2147',
+            repository: 'atta-labs/vinaya',
+            reference: '#2147',
+            taskNumber: 2147,
+            process: 'vinaya strict 0.5.22',
+            rounds: '1 round',
+            time: '1h 21m',
+            sweptBecause: 'pull request merged'
+          },
+          {
             id: '3f0f1bc4-154a-4b18-a07c-f11d5c27eb71',
             state: 'green',
             title: 'Task #2148',
@@ -1773,35 +1840,13 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.23',
             rounds: '1 round',
             time: '10m 59s'
-          },
-          {
-            id: '1f993fb9-4cfe-4372-bb0c-f8e785650bdb',
-            state: 'green',
-            title: 'Task #2149',
-            repository: 'atta-labs/vinaya',
-            reference: '#2149',
-            taskNumber: 2149,
-            process: 'vinaya strict 0.5.23',
-            rounds: '1 round',
-            time: '13m 49s'
-          },
-          {
-            id: 'ef9c72f4-a4ab-4dc9-b79b-1318d81d929e',
-            state: 'green',
-            title: 'Task #2160',
-            repository: 'atta-labs/vinaya',
-            reference: '#2160',
-            taskNumber: 2160,
-            process: 'vinaya strict',
-            rounds: '1 round',
-            time: '2m 52s'
           }
         ]
       },
       {
         key: 'waiting',
         cells: [{ kind: 'text', text: '0s', tone: 'foreground' }],
-        runCount: 195,
+        runCount: 216,
         runs: [
           {
             id: '4fc6ae36-a781-4961-9eea-8f95f6e823c0',
@@ -1815,6 +1860,18 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             time: '9h 04m'
           },
           {
+            id: '3353be99-e9cd-4fa1-bbbf-c9aac4cb3886',
+            state: 'paused',
+            title: 'Task #2146',
+            repository: 'atta-labs/vinaya',
+            reference: '#2146',
+            taskNumber: 2146,
+            process: 'vinaya strict',
+            rounds: '1 round',
+            time: '5m 39s',
+            sweptBecause: 'continued as run e8561eb1-53eb-460d-b8ef-c50567111c37'
+          },
+          {
             id: 'e8561eb1-53eb-460d-b8ef-c50567111c37',
             state: 'green',
             title: 'Task #2146',
@@ -1826,6 +1883,18 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             time: '2h 01m'
           },
           {
+            id: '24c48bcb-b026-41f2-b30b-ce2fa2280aec',
+            state: 'paused',
+            title: 'Task #2147',
+            repository: 'atta-labs/vinaya',
+            reference: '#2147',
+            taskNumber: 2147,
+            process: 'vinaya strict 0.5.22',
+            rounds: '1 round',
+            time: '1h 21m',
+            sweptBecause: 'pull request merged'
+          },
+          {
             id: '3f0f1bc4-154a-4b18-a07c-f11d5c27eb71',
             state: 'green',
             title: 'Task #2148',
@@ -1835,28 +1904,6 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.23',
             rounds: '1 round',
             time: '10m 59s'
-          },
-          {
-            id: '1f993fb9-4cfe-4372-bb0c-f8e785650bdb',
-            state: 'green',
-            title: 'Task #2149',
-            repository: 'atta-labs/vinaya',
-            reference: '#2149',
-            taskNumber: 2149,
-            process: 'vinaya strict 0.5.23',
-            rounds: '1 round',
-            time: '13m 49s'
-          },
-          {
-            id: 'ef9c72f4-a4ab-4dc9-b79b-1318d81d929e',
-            state: 'green',
-            title: 'Task #2160',
-            repository: 'atta-labs/vinaya',
-            reference: '#2160',
-            taskNumber: 2160,
-            process: 'vinaya strict',
-            rounds: '1 round',
-            time: '2m 52s'
           }
         ]
       }
@@ -1870,11 +1917,11 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       id: 'q5',
       number: 'Q5',
       question: 'Does the product catch anything?',
-      figure: '115',
+      figure: '171',
       figureLabel: 'check failures; findings resolved unknown',
       figureTone: 'foreground',
       bars: [
-        { label: 'check failures', value: '115', share: 1, tone: 'destructive', state: 'known' },
+        { label: 'check failures', value: '171', share: 1, tone: 'destructive', state: 'known' },
         { label: 'findings resolved', value: 'unknown', share: null, tone: 'muted', state: 'unknown' },
         { label: 'escapes: reverts', value: 'unknown', share: null, tone: 'muted', state: 'unknown' }
       ],
@@ -1886,13 +1933,13 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         { what: 'Escapes', why: 'nothing in the harness records a revert or an incident yet' }
       ],
       note: null,
-      coverage: '195 runs'
+      coverage: '216 runs'
     },
     summary: 'What the runs caught before merge (check failures, findings resolved) and what escaped after it.',
     coverage: [
       { value: '216', label: 'RUNS READ', tone: 'foreground' },
-      { value: '195', label: 'USED', tone: 'foreground' },
-      { value: '21', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
+      { value: '216', label: 'USED', tone: 'foreground' },
+      { value: '0', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
       {
         value: '0',
         label: 'NO WORK REFERENCE · LEFT OUT',
@@ -1912,8 +1959,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
     rows: [
       {
         key: 'check failures',
-        cells: [{ kind: 'text', text: '115', tone: 'foreground' }],
-        runCount: 152,
+        cells: [{ kind: 'text', text: '171', tone: 'foreground' }],
+        runCount: 170,
         runs: [
           {
             id: '00fd3a20-9bf2-4330-9930-62ca070ad85c',
@@ -1985,51 +2032,57 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       number: 'Q6',
       question: 'Which check catches most?',
       figure: 'pr-premise-reassert',
-      figureLabel: '60 of 115 check failures',
+      figureLabel: '63 of 171 check failures',
       figureTone: 'foreground',
       bars: [
         {
           label: 'pr-premise-reassert',
-          value: '60 failures',
-          share: 0.5217391304347826,
+          value: '63 failures',
+          share: 0.3684210526315789,
           tone: 'destructive',
           state: 'known'
         },
         {
           label: 'pr-report-density',
-          value: '12 failures',
-          share: 0.10434782608695652,
+          value: '17 failures',
+          share: 0.09941520467836257,
           tone: 'destructive',
           state: 'known'
         },
         {
           label: 'changeset-coverage',
-          value: '9 failures',
-          share: 0.0782608695652174,
+          value: '11 failures',
+          share: 0.06432748538011696,
           tone: 'destructive',
           state: 'known'
         },
         {
           label: 'evidence-fresh',
-          value: '9 failures',
-          share: 0.0782608695652174,
+          value: '11 failures',
+          share: 0.06432748538011696,
           tone: 'destructive',
           state: 'known'
         },
-        { label: 'coherence', value: '5 failures', share: 0.043478260869565216, tone: 'destructive', state: 'known' }
+        {
+          label: 'dispatch-readiness',
+          value: '7 failures',
+          share: 0.04093567251461988,
+          tone: 'destructive',
+          state: 'known'
+        }
       ],
       unknowns: [
         { what: 'Time to fix a failure', why: "a check's pass is not recorded" },
         { what: 'False rejections', why: 'no labels recorded' }
       ],
       note: null,
-      coverage: '152 runs ran checks · 21371 ran, 21256 passed'
+      coverage: '170 runs ran checks · 25231 ran, 25041 passed'
     },
     summary: 'Check failures by check, as each run’s checks recorded them, and how many checks ran and passed.',
     coverage: [
       { value: '216', label: 'RUNS READ', tone: 'foreground' },
-      { value: '195', label: 'USED', tone: 'foreground' },
-      { value: '21', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
+      { value: '216', label: 'USED', tone: 'foreground' },
+      { value: '0', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
       {
         value: '0',
         label: 'NO WORK REFERENCE · LEFT OUT',
@@ -2049,8 +2102,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
     rows: [
       {
         key: 'pr-premise-reassert',
-        cells: [{ kind: 'text', text: '60 failures', tone: 'foreground' }],
-        runCount: 52,
+        cells: [{ kind: 'text', text: '63 failures', tone: 'foreground' }],
+        runCount: 55,
         runs: [
           {
             id: '00fd3a20-9bf2-4330-9930-62ca070ad85c',
@@ -2111,8 +2164,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       },
       {
         key: 'pr-report-density',
-        cells: [{ kind: 'text', text: '12 failures', tone: 'foreground' }],
-        runCount: 11,
+        cells: [{ kind: 'text', text: '17 failures', tone: 'foreground' }],
+        runCount: 13,
         runs: [
           {
             id: '00fd3a20-9bf2-4330-9930-62ca070ad85c',
@@ -2173,9 +2226,21 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       },
       {
         key: 'changeset-coverage',
-        cells: [{ kind: 'text', text: '9 failures', tone: 'foreground' }],
-        runCount: 9,
+        cells: [{ kind: 'text', text: '11 failures', tone: 'foreground' }],
+        runCount: 11,
         runs: [
+          {
+            id: '2746febe-fc07-4679-acf6-5a121b5cfac1',
+            state: 'paused',
+            title: 'Task #2503',
+            repository: 'atta-labs/vinaya',
+            reference: '#2503',
+            taskNumber: 2503,
+            process: 'vinaya strict 0.5.23',
+            rounds: '4 rounds',
+            time: '11h 26m',
+            sweptBecause: 'issue closed'
+          },
           {
             id: '423ef8b4-60a2-4d53-8189-c0de20063d7e',
             state: 'green',
@@ -2219,24 +2284,13 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.23',
             rounds: '4 rounds',
             time: '1h 54m'
-          },
-          {
-            id: '7e87c29a-0653-4a1e-83fc-48bd37eeed0d',
-            state: 'paused',
-            title: 'Task #2571',
-            repository: 'atta-labs/vinaya',
-            reference: '#2571',
-            taskNumber: 2571,
-            process: 'vinaya strict 0.5.23',
-            rounds: '1 round',
-            time: '26m 40s'
           }
         ]
       },
       {
         key: 'evidence-fresh',
-        cells: [{ kind: 'text', text: '9 failures', tone: 'foreground' }],
-        runCount: 5,
+        cells: [{ kind: 'text', text: '11 failures', tone: 'foreground' }],
+        runCount: 6,
         runs: [
           {
             id: '45cbaab7-a777-495c-be28-0742eeabc290',
@@ -2272,6 +2326,18 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             time: '17m 15s'
           },
           {
+            id: 'b393a421-dbb1-46ad-bc22-7aedba356ce1',
+            state: 'green',
+            title: 'Task #2440',
+            repository: 'atta-labs/vinaya',
+            reference: '#2440',
+            taskNumber: 2440,
+            process: 'vinaya strict 0.5.20',
+            rounds: '2 rounds',
+            time: '3h 22m',
+            sweptBecause: 'pull request merged'
+          },
+          {
             id: 'e23523df-f15d-48e8-93a4-c45fcabfd836',
             state: 'green',
             title: 'Task #2531',
@@ -2281,24 +2347,77 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.23',
             rounds: '4 rounds',
             time: '1h 33m'
+          }
+        ]
+      },
+      {
+        key: 'dispatch-readiness',
+        cells: [{ kind: 'text', text: '7 failures', tone: 'foreground' }],
+        runCount: 5,
+        runs: [
+          {
+            id: '25074c36-761c-4b67-8c94-a9d91c4819e1',
+            state: 'paused',
+            title: 'Task #2571',
+            repository: 'atta-labs/vinaya',
+            reference: '#2571',
+            taskNumber: 2571,
+            process: 'vinaya strict 0.5.23',
+            rounds: '4 rounds',
+            time: '22h 03m',
+            sweptBecause: 'issue closed'
           },
           {
-            id: 'f8ae3828-9a91-42db-8058-7f8269603ff9',
+            id: '377676ce-e537-4d7a-b01a-9631c0629052',
             state: 'green',
-            title: 'Task #2406',
+            title: 'Task #2238',
             repository: 'atta-labs/vinaya',
-            reference: '#2406',
-            taskNumber: 2406,
+            reference: '#2238',
+            taskNumber: 2238,
+            process: 'vinaya strict 0.5.10',
+            rounds: '4 rounds',
+            time: '1h 23m'
+          },
+          {
+            id: '95db5157-057c-429b-801e-7d5277a82afb',
+            state: 'green',
+            title: 'Task #2429',
+            repository: 'atta-labs/vinaya',
+            reference: '#2429',
+            taskNumber: 2429,
             process: 'vinaya strict 0.5.18',
             rounds: '3 rounds',
-            time: '46m 44s'
+            time: '33m 28s'
+          },
+          {
+            id: 'b393a421-dbb1-46ad-bc22-7aedba356ce1',
+            state: 'green',
+            title: 'Task #2440',
+            repository: 'atta-labs/vinaya',
+            reference: '#2440',
+            taskNumber: 2440,
+            process: 'vinaya strict 0.5.20',
+            rounds: '2 rounds',
+            time: '3h 22m',
+            sweptBecause: 'pull request merged'
+          },
+          {
+            id: 'b6d96232-2054-4af9-b520-e9553fa0ff95',
+            state: 'green',
+            title: 'Task #2412',
+            repository: 'atta-labs/vinaya',
+            reference: '#2412',
+            taskNumber: 2412,
+            process: 'vinaya strict 0.5.18',
+            rounds: '1 round',
+            time: '22m 03s'
           }
         ]
       },
       {
         key: 'coherence',
-        cells: [{ kind: 'text', text: '5 failures', tone: 'foreground' }],
-        runCount: 4,
+        cells: [{ kind: 'text', text: '6 failures', tone: 'foreground' }],
+        runCount: 5,
         runs: [
           {
             id: '377676ce-e537-4d7a-b01a-9631c0629052',
@@ -2334,6 +2453,18 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             time: '9m 27s'
           },
           {
+            id: 'b393a421-dbb1-46ad-bc22-7aedba356ce1',
+            state: 'green',
+            title: 'Task #2440',
+            repository: 'atta-labs/vinaya',
+            reference: '#2440',
+            taskNumber: 2440,
+            process: 'vinaya strict 0.5.20',
+            rounds: '2 rounds',
+            time: '3h 22m',
+            sweptBecause: 'pull request merged'
+          },
+          {
             id: 'b6d96232-2054-4af9-b520-e9553fa0ff95',
             state: 'green',
             title: 'Task #2412',
@@ -2348,8 +2479,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       },
       {
         key: 'doc-coverage',
-        cells: [{ kind: 'text', text: '4 failures', tone: 'foreground' }],
-        runCount: 3,
+        cells: [{ kind: 'text', text: '5 failures', tone: 'foreground' }],
+        runCount: 4,
         runs: [
           {
             id: '62d0782f-b380-4a7a-aabd-705d1da027a4',
@@ -2374,6 +2505,18 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             time: '1h 32m'
           },
           {
+            id: 'dc0f0c8c-ac24-42a5-9977-749a5f9bd8dc',
+            state: 'green',
+            title: 'Task #2209',
+            repository: 'atta-labs/vinaya',
+            reference: '#2209',
+            taskNumber: 2209,
+            process: 'vinaya strict 0.5.10',
+            rounds: '3 rounds',
+            time: '8h 04m',
+            sweptBecause: 'pull request merged'
+          },
+          {
             id: 'dfe7197e-be18-4d6b-8bb2-63b3cde62c1d',
             state: 'green',
             title: 'Task #2361',
@@ -2387,50 +2530,400 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         ]
       },
       {
-        key: 'dispatch-readiness',
-        cells: [{ kind: 'text', text: '3 failures', tone: 'foreground' }],
-        runCount: 3,
+        key: 'vinaya check --all --diff-only',
+        cells: [{ kind: 'text', text: '5 failures', tone: 'foreground' }],
+        runCount: 5,
         runs: [
           {
-            id: '377676ce-e537-4d7a-b01a-9631c0629052',
+            id: '62d0782f-b380-4a7a-aabd-705d1da027a4',
             state: 'green',
-            title: 'Task #2238',
+            title: 'Task #2617',
             repository: 'atta-labs/vinaya',
-            reference: '#2238',
-            taskNumber: 2238,
-            process: 'vinaya strict 0.5.10',
-            rounds: '4 rounds',
-            time: '1h 23m'
+            reference: '#2617',
+            taskNumber: 2617,
+            process: 'vinaya strict 0.5.24',
+            rounds: '2 rounds',
+            time: '25m 42s'
           },
           {
-            id: '95db5157-057c-429b-801e-7d5277a82afb',
+            id: '7bc9a51c-8c50-4358-bb0c-88ea87a96d3b',
             state: 'green',
-            title: 'Task #2429',
+            title: 'Task #2590',
             repository: 'atta-labs/vinaya',
-            reference: '#2429',
-            taskNumber: 2429,
-            process: 'vinaya strict 0.5.18',
-            rounds: '3 rounds',
-            time: '33m 28s'
-          },
-          {
-            id: 'b6d96232-2054-4af9-b520-e9553fa0ff95',
-            state: 'green',
-            title: 'Task #2412',
-            repository: 'atta-labs/vinaya',
-            reference: '#2412',
-            taskNumber: 2412,
-            process: 'vinaya strict 0.5.18',
+            reference: '#2590',
+            taskNumber: 2590,
+            process: 'vinaya strict 0.5.23',
             rounds: '1 round',
-            time: '22m 03s'
+            time: '14m 18s'
+          },
+          {
+            id: '8f1125d3-2cb3-4a00-8296-053c1eeb89a0',
+            state: 'green',
+            title: 'Task #2584',
+            repository: 'atta-labs/vinaya',
+            reference: '#2584',
+            taskNumber: 2584,
+            process: 'vinaya strict 0.5.23',
+            rounds: '2 rounds',
+            time: '22m 27s'
+          },
+          {
+            id: 'dc50ad7e-a30d-4e87-aa91-e55f53b48eba',
+            state: 'green',
+            title: 'Task #2587',
+            repository: 'atta-labs/vinaya',
+            reference: '#2587',
+            taskNumber: 2587,
+            process: 'vinaya strict 0.5.23',
+            rounds: '3 rounds',
+            time: '2h 14m',
+            sweptBecause: 'pull request merged'
+          },
+          {
+            id: 'f2c478d9-dc66-4c18-9b14-365f1a3a1fbe',
+            state: 'green',
+            title: 'Task #2589',
+            repository: 'atta-labs/vinaya',
+            reference: '#2589',
+            taskNumber: 2589,
+            process: 'vinaya strict 0.5.23',
+            rounds: '2 rounds',
+            time: '34m 20s'
+          }
+        ]
+      },
+      {
+        key: 'vinaya check body-bare-digits',
+        cells: [{ kind: 'text', text: '5 failures', tone: 'foreground' }],
+        runCount: 5,
+        runs: [
+          {
+            id: '62d0782f-b380-4a7a-aabd-705d1da027a4',
+            state: 'green',
+            title: 'Task #2617',
+            repository: 'atta-labs/vinaya',
+            reference: '#2617',
+            taskNumber: 2617,
+            process: 'vinaya strict 0.5.24',
+            rounds: '2 rounds',
+            time: '25m 42s'
+          },
+          {
+            id: '7bc9a51c-8c50-4358-bb0c-88ea87a96d3b',
+            state: 'green',
+            title: 'Task #2590',
+            repository: 'atta-labs/vinaya',
+            reference: '#2590',
+            taskNumber: 2590,
+            process: 'vinaya strict 0.5.23',
+            rounds: '1 round',
+            time: '14m 18s'
+          },
+          {
+            id: '8f1125d3-2cb3-4a00-8296-053c1eeb89a0',
+            state: 'green',
+            title: 'Task #2584',
+            repository: 'atta-labs/vinaya',
+            reference: '#2584',
+            taskNumber: 2584,
+            process: 'vinaya strict 0.5.23',
+            rounds: '2 rounds',
+            time: '22m 27s'
+          },
+          {
+            id: 'dc50ad7e-a30d-4e87-aa91-e55f53b48eba',
+            state: 'green',
+            title: 'Task #2587',
+            repository: 'atta-labs/vinaya',
+            reference: '#2587',
+            taskNumber: 2587,
+            process: 'vinaya strict 0.5.23',
+            rounds: '3 rounds',
+            time: '2h 14m',
+            sweptBecause: 'pull request merged'
+          },
+          {
+            id: 'f2c478d9-dc66-4c18-9b14-365f1a3a1fbe',
+            state: 'green',
+            title: 'Task #2589',
+            repository: 'atta-labs/vinaya',
+            reference: '#2589',
+            taskNumber: 2589,
+            process: 'vinaya strict 0.5.23',
+            rounds: '2 rounds',
+            time: '34m 20s'
+          }
+        ]
+      },
+      {
+        key: 'vinaya check evidence-fresh',
+        cells: [{ kind: 'text', text: '5 failures', tone: 'foreground' }],
+        runCount: 5,
+        runs: [
+          {
+            id: '62d0782f-b380-4a7a-aabd-705d1da027a4',
+            state: 'green',
+            title: 'Task #2617',
+            repository: 'atta-labs/vinaya',
+            reference: '#2617',
+            taskNumber: 2617,
+            process: 'vinaya strict 0.5.24',
+            rounds: '2 rounds',
+            time: '25m 42s'
+          },
+          {
+            id: '7bc9a51c-8c50-4358-bb0c-88ea87a96d3b',
+            state: 'green',
+            title: 'Task #2590',
+            repository: 'atta-labs/vinaya',
+            reference: '#2590',
+            taskNumber: 2590,
+            process: 'vinaya strict 0.5.23',
+            rounds: '1 round',
+            time: '14m 18s'
+          },
+          {
+            id: '8f1125d3-2cb3-4a00-8296-053c1eeb89a0',
+            state: 'green',
+            title: 'Task #2584',
+            repository: 'atta-labs/vinaya',
+            reference: '#2584',
+            taskNumber: 2584,
+            process: 'vinaya strict 0.5.23',
+            rounds: '2 rounds',
+            time: '22m 27s'
+          },
+          {
+            id: 'dc50ad7e-a30d-4e87-aa91-e55f53b48eba',
+            state: 'green',
+            title: 'Task #2587',
+            repository: 'atta-labs/vinaya',
+            reference: '#2587',
+            taskNumber: 2587,
+            process: 'vinaya strict 0.5.23',
+            rounds: '3 rounds',
+            time: '2h 14m',
+            sweptBecause: 'pull request merged'
+          },
+          {
+            id: 'f2c478d9-dc66-4c18-9b14-365f1a3a1fbe',
+            state: 'green',
+            title: 'Task #2589',
+            repository: 'atta-labs/vinaya',
+            reference: '#2589',
+            taskNumber: 2589,
+            process: 'vinaya strict 0.5.23',
+            rounds: '2 rounds',
+            time: '34m 20s'
+          }
+        ]
+      },
+      {
+        key: 'vinaya check principal-test-plan-wait',
+        cells: [{ kind: 'text', text: '5 failures', tone: 'foreground' }],
+        runCount: 5,
+        runs: [
+          {
+            id: '62d0782f-b380-4a7a-aabd-705d1da027a4',
+            state: 'green',
+            title: 'Task #2617',
+            repository: 'atta-labs/vinaya',
+            reference: '#2617',
+            taskNumber: 2617,
+            process: 'vinaya strict 0.5.24',
+            rounds: '2 rounds',
+            time: '25m 42s'
+          },
+          {
+            id: '7bc9a51c-8c50-4358-bb0c-88ea87a96d3b',
+            state: 'green',
+            title: 'Task #2590',
+            repository: 'atta-labs/vinaya',
+            reference: '#2590',
+            taskNumber: 2590,
+            process: 'vinaya strict 0.5.23',
+            rounds: '1 round',
+            time: '14m 18s'
+          },
+          {
+            id: '8f1125d3-2cb3-4a00-8296-053c1eeb89a0',
+            state: 'green',
+            title: 'Task #2584',
+            repository: 'atta-labs/vinaya',
+            reference: '#2584',
+            taskNumber: 2584,
+            process: 'vinaya strict 0.5.23',
+            rounds: '2 rounds',
+            time: '22m 27s'
+          },
+          {
+            id: 'dc50ad7e-a30d-4e87-aa91-e55f53b48eba',
+            state: 'green',
+            title: 'Task #2587',
+            repository: 'atta-labs/vinaya',
+            reference: '#2587',
+            taskNumber: 2587,
+            process: 'vinaya strict 0.5.23',
+            rounds: '3 rounds',
+            time: '2h 14m',
+            sweptBecause: 'pull request merged'
+          },
+          {
+            id: 'f2c478d9-dc66-4c18-9b14-365f1a3a1fbe',
+            state: 'green',
+            title: 'Task #2589',
+            repository: 'atta-labs/vinaya',
+            reference: '#2589',
+            taskNumber: 2589,
+            process: 'vinaya strict 0.5.23',
+            rounds: '2 rounds',
+            time: '34m 20s'
+          }
+        ]
+      },
+      {
+        key: 'vinaya read pull request',
+        cells: [{ kind: 'text', text: '5 failures', tone: 'foreground' }],
+        runCount: 5,
+        runs: [
+          {
+            id: '62d0782f-b380-4a7a-aabd-705d1da027a4',
+            state: 'green',
+            title: 'Task #2617',
+            repository: 'atta-labs/vinaya',
+            reference: '#2617',
+            taskNumber: 2617,
+            process: 'vinaya strict 0.5.24',
+            rounds: '2 rounds',
+            time: '25m 42s'
+          },
+          {
+            id: '7bc9a51c-8c50-4358-bb0c-88ea87a96d3b',
+            state: 'green',
+            title: 'Task #2590',
+            repository: 'atta-labs/vinaya',
+            reference: '#2590',
+            taskNumber: 2590,
+            process: 'vinaya strict 0.5.23',
+            rounds: '1 round',
+            time: '14m 18s'
+          },
+          {
+            id: '8f1125d3-2cb3-4a00-8296-053c1eeb89a0',
+            state: 'green',
+            title: 'Task #2584',
+            repository: 'atta-labs/vinaya',
+            reference: '#2584',
+            taskNumber: 2584,
+            process: 'vinaya strict 0.5.23',
+            rounds: '2 rounds',
+            time: '22m 27s'
+          },
+          {
+            id: 'dc50ad7e-a30d-4e87-aa91-e55f53b48eba',
+            state: 'green',
+            title: 'Task #2587',
+            repository: 'atta-labs/vinaya',
+            reference: '#2587',
+            taskNumber: 2587,
+            process: 'vinaya strict 0.5.23',
+            rounds: '3 rounds',
+            time: '2h 14m',
+            sweptBecause: 'pull request merged'
+          },
+          {
+            id: 'f2c478d9-dc66-4c18-9b14-365f1a3a1fbe',
+            state: 'green',
+            title: 'Task #2589',
+            repository: 'atta-labs/vinaya',
+            reference: '#2589',
+            taskNumber: 2589,
+            process: 'vinaya strict 0.5.23',
+            rounds: '2 rounds',
+            time: '34m 20s'
+          }
+        ]
+      },
+      {
+        key: 'vinaya review gate',
+        cells: [{ kind: 'text', text: '5 failures', tone: 'foreground' }],
+        runCount: 5,
+        runs: [
+          {
+            id: '62d0782f-b380-4a7a-aabd-705d1da027a4',
+            state: 'green',
+            title: 'Task #2617',
+            repository: 'atta-labs/vinaya',
+            reference: '#2617',
+            taskNumber: 2617,
+            process: 'vinaya strict 0.5.24',
+            rounds: '2 rounds',
+            time: '25m 42s'
+          },
+          {
+            id: '7bc9a51c-8c50-4358-bb0c-88ea87a96d3b',
+            state: 'green',
+            title: 'Task #2590',
+            repository: 'atta-labs/vinaya',
+            reference: '#2590',
+            taskNumber: 2590,
+            process: 'vinaya strict 0.5.23',
+            rounds: '1 round',
+            time: '14m 18s'
+          },
+          {
+            id: '8f1125d3-2cb3-4a00-8296-053c1eeb89a0',
+            state: 'green',
+            title: 'Task #2584',
+            repository: 'atta-labs/vinaya',
+            reference: '#2584',
+            taskNumber: 2584,
+            process: 'vinaya strict 0.5.23',
+            rounds: '2 rounds',
+            time: '22m 27s'
+          },
+          {
+            id: 'dc50ad7e-a30d-4e87-aa91-e55f53b48eba',
+            state: 'green',
+            title: 'Task #2587',
+            repository: 'atta-labs/vinaya',
+            reference: '#2587',
+            taskNumber: 2587,
+            process: 'vinaya strict 0.5.23',
+            rounds: '3 rounds',
+            time: '2h 14m',
+            sweptBecause: 'pull request merged'
+          },
+          {
+            id: 'f2c478d9-dc66-4c18-9b14-365f1a3a1fbe',
+            state: 'green',
+            title: 'Task #2589',
+            repository: 'atta-labs/vinaya',
+            reference: '#2589',
+            taskNumber: 2589,
+            process: 'vinaya strict 0.5.23',
+            rounds: '2 rounds',
+            time: '34m 20s'
           }
         ]
       },
       {
         key: 'doc-claims',
-        cells: [{ kind: 'text', text: '3 failures', tone: 'foreground' }],
-        runCount: 2,
+        cells: [{ kind: 'text', text: '4 failures', tone: 'foreground' }],
+        runCount: 3,
         runs: [
+          {
+            id: '25074c36-761c-4b67-8c94-a9d91c4819e1',
+            state: 'paused',
+            title: 'Task #2571',
+            repository: 'atta-labs/vinaya',
+            reference: '#2571',
+            taskNumber: 2571,
+            process: 'vinaya strict 0.5.23',
+            rounds: '4 rounds',
+            time: '22h 03m',
+            sweptBecause: 'issue closed'
+          },
           {
             id: '45cbaab7-a777-495c-be28-0742eeabc290',
             state: 'green',
@@ -2485,6 +2978,48 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         ]
       },
       {
+        key: 'test-plan',
+        cells: [{ kind: 'text', text: '3 failures', tone: 'foreground' }],
+        runCount: 3,
+        runs: [
+          {
+            id: '3c0a5b7f-3b26-41da-8a69-260a0009ee88',
+            state: 'paused',
+            title: 'Task #2566',
+            repository: 'atta-labs/vinaya',
+            reference: '#2566',
+            taskNumber: 2566,
+            process: 'vinaya strict 0.5.23',
+            rounds: '1 round',
+            time: '33m 42s',
+            sweptBecause: 'pull request merged'
+          },
+          {
+            id: '9870be57-48e0-4c96-8bab-3286aaaa835d',
+            state: 'green',
+            title: 'Task #2548',
+            repository: 'atta-labs/vinaya',
+            reference: '#2548',
+            taskNumber: 2548,
+            process: 'vinaya strict 0.5.23',
+            rounds: '3 rounds',
+            time: '17m 15s'
+          },
+          {
+            id: 'b393a421-dbb1-46ad-bc22-7aedba356ce1',
+            state: 'green',
+            title: 'Task #2440',
+            repository: 'atta-labs/vinaya',
+            reference: '#2440',
+            taskNumber: 2440,
+            process: 'vinaya strict 0.5.20',
+            rounds: '2 rounds',
+            time: '3h 22m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
         key: 'branch-topology',
         cells: [{ kind: 'text', text: '2 failures', tone: 'foreground' }],
         runCount: 2,
@@ -2532,6 +3067,55 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         ]
       },
       {
+        key: 'registry-gates',
+        cells: [{ kind: 'text', text: '2 failures', tone: 'foreground' }],
+        runCount: 2,
+        runs: [
+          {
+            id: '25074c36-761c-4b67-8c94-a9d91c4819e1',
+            state: 'paused',
+            title: 'Task #2571',
+            repository: 'atta-labs/vinaya',
+            reference: '#2571',
+            taskNumber: 2571,
+            process: 'vinaya strict 0.5.23',
+            rounds: '4 rounds',
+            time: '22h 03m',
+            sweptBecause: 'issue closed'
+          },
+          {
+            id: 'f205c87e-d64d-40fe-addb-92919829439e',
+            state: 'green',
+            title: 'Task #2432',
+            repository: 'atta-labs/vinaya',
+            reference: '#2432',
+            taskNumber: 2432,
+            process: 'vinaya strict 0.5.18',
+            rounds: '2 rounds',
+            time: '33m 29s'
+          }
+        ]
+      },
+      {
+        key: 'atta-labs/no-aeg-token',
+        cells: [{ kind: 'text', text: '1 failure', tone: 'foreground' }],
+        runCount: 1,
+        runs: [
+          {
+            id: 'd60523ef-54e2-4b69-9aab-7da6be82084d',
+            state: 'paused',
+            title: 'Task #2468',
+            repository: 'atta-labs/vinaya',
+            reference: '#2468',
+            taskNumber: 2468,
+            process: 'vinaya strict 0.5.22',
+            rounds: '1 round',
+            time: '41m 54s',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
         key: 'atta-labs/process-version-bump',
         cells: [{ kind: 'text', text: '1 failure', tone: 'foreground' }],
         runCount: 1,
@@ -2550,38 +3134,97 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         ]
       },
       {
-        key: 'registry-gates',
+        key: 'atta-labs/ui-rules',
         cells: [{ kind: 'text', text: '1 failure', tone: 'foreground' }],
         runCount: 1,
         runs: [
           {
-            id: 'f205c87e-d64d-40fe-addb-92919829439e',
-            state: 'green',
-            title: 'Task #2432',
+            id: '2746febe-fc07-4679-acf6-5a121b5cfac1',
+            state: 'paused',
+            title: 'Task #2503',
             repository: 'atta-labs/vinaya',
-            reference: '#2432',
-            taskNumber: 2432,
-            process: 'vinaya strict 0.5.18',
-            rounds: '2 rounds',
-            time: '33m 29s'
+            reference: '#2503',
+            taskNumber: 2503,
+            process: 'vinaya strict 0.5.23',
+            rounds: '4 rounds',
+            time: '11h 26m',
+            sweptBecause: 'issue closed'
           }
         ]
       },
       {
-        key: 'test-plan',
+        key: 'dead-branch-push',
         cells: [{ kind: 'text', text: '1 failure', tone: 'foreground' }],
         runCount: 1,
         runs: [
           {
-            id: '9870be57-48e0-4c96-8bab-3286aaaa835d',
-            state: 'green',
-            title: 'Task #2548',
+            id: '25074c36-761c-4b67-8c94-a9d91c4819e1',
+            state: 'paused',
+            title: 'Task #2571',
             repository: 'atta-labs/vinaya',
-            reference: '#2548',
-            taskNumber: 2548,
+            reference: '#2571',
+            taskNumber: 2571,
             process: 'vinaya strict 0.5.23',
-            rounds: '3 rounds',
-            time: '17m 15s'
+            rounds: '4 rounds',
+            time: '22h 03m',
+            sweptBecause: 'issue closed'
+          }
+        ]
+      },
+      {
+        key: 'doctrine-portability',
+        cells: [{ kind: 'text', text: '1 failure', tone: 'foreground' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '25074c36-761c-4b67-8c94-a9d91c4819e1',
+            state: 'paused',
+            title: 'Task #2571',
+            repository: 'atta-labs/vinaya',
+            reference: '#2571',
+            taskNumber: 2571,
+            process: 'vinaya strict 0.5.23',
+            rounds: '4 rounds',
+            time: '22h 03m',
+            sweptBecause: 'issue closed'
+          }
+        ]
+      },
+      {
+        key: 'Build, lint & typecheck (job 138424452328, step "vinaya doctor — managed files match their generator", https://github.com/atta-labs/vinaya/actions/runs/45388160523/job/138424452328)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '9338638e-9a6c-4746-988c-1a9f68d8e313',
+            state: 'green',
+            title: 'Task #2215',
+            repository: 'atta-labs/vinaya',
+            reference: '#2215',
+            taskNumber: 2215,
+            process: 'vinaya strict 0.5.11',
+            rounds: '5 rounds',
+            time: '17h 34m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'Build, lint & typecheck (job 138427065328, step "Test the architecture ratchet against the base", https://github.com/atta-labs/vinaya/actions/runs/45388904055/job/138427065328)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '9338638e-9a6c-4746-988c-1a9f68d8e313',
+            state: 'green',
+            title: 'Task #2215',
+            repository: 'atta-labs/vinaya',
+            reference: '#2215',
+            taskNumber: 2215,
+            process: 'vinaya strict 0.5.11',
+            rounds: '5 rounds',
+            time: '17h 34m',
+            sweptBecause: 'pull request merged'
           }
         ]
       },
@@ -2690,6 +3333,25 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.18',
             rounds: '2 rounds',
             time: '33m 29s'
+          }
+        ]
+      },
+      {
+        key: 'Build, lint & typecheck (job 142297849716, step "Test the architecture ratchet against the base", https://github.com/atta-labs/vinaya/actions/runs/46546309226/job/142297849716)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: 'b393a421-dbb1-46ad-bc22-7aedba356ce1',
+            state: 'green',
+            title: 'Task #2440',
+            repository: 'atta-labs/vinaya',
+            reference: '#2440',
+            taskNumber: 2440,
+            process: 'vinaya strict 0.5.20',
+            rounds: '2 rounds',
+            time: '3h 22m',
+            sweptBecause: 'pull request merged'
           }
         ]
       },
@@ -2838,6 +3500,44 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         ]
       },
       {
+        key: 'Sandbox conformance (Linux) (job 137547199788, step "Run the suite under both sandboxes", https://github.com/atta-labs/vinaya/actions/runs/45130761966/job/137547199788)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: 'cbe0a5b1-a0a6-469b-9716-a697d8ca6ad5',
+            state: 'paused',
+            title: 'Task #2240',
+            repository: 'atta-labs/vinaya',
+            reference: '#2240',
+            taskNumber: 2240,
+            process: 'vinaya strict 0.5.11',
+            rounds: '1 round',
+            time: '3h 40m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'Sandbox conformance (Linux) (job 138437523142, step "Run the suite under both sandboxes", https://github.com/atta-labs/vinaya/actions/runs/45390882272/job/138437523142)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '9338638e-9a6c-4746-988c-1a9f68d8e313',
+            state: 'green',
+            title: 'Task #2215',
+            repository: 'atta-labs/vinaya',
+            reference: '#2215',
+            taskNumber: 2215,
+            process: 'vinaya strict 0.5.11',
+            rounds: '5 rounds',
+            time: '17h 34m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
         key: 'Sandbox conformance (Linux) (job 144822748807, step "Run the suite under both sandboxes", https://github.com/atta-labs/vinaya/actions/runs/47267405491/job/144822748807)',
         cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
         runCount: 1,
@@ -2852,6 +3552,25 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.23',
             rounds: '4 rounds',
             time: '1h 03m'
+          }
+        ]
+      },
+      {
+        key: 'Sandbox conformance (Linux) (job 144838369545, step "Run the suite under both sandboxes", https://github.com/atta-labs/vinaya/actions/runs/47272018921/job/144838369545)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '0ad2d110-4191-4b10-8572-22979ce3377a',
+            state: 'paused',
+            title: 'Task #2541',
+            repository: 'atta-labs/vinaya',
+            reference: '#2541',
+            taskNumber: 2541,
+            process: 'vinaya strict 0.5.23',
+            rounds: '3 rounds',
+            time: '20h 24m',
+            sweptBecause: 'pull request merged'
           }
         ]
       },
@@ -2888,6 +3607,158 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.14',
             rounds: '3 rounds',
             time: '18m 16s'
+          }
+        ]
+      },
+      {
+        key: 'Sandbox conformance (macOS) (run 142799540276, started 2026-12-01T16:27:37Z)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '89a2a6f2-cc70-43bf-9ef8-068ba57c2f65',
+            state: 'paused',
+            title: 'Task #2467',
+            repository: 'atta-labs/vinaya',
+            reference: '#2467',
+            taskNumber: 2467,
+            process: 'vinaya strict 0.5.22',
+            rounds: '3 rounds',
+            time: '2h 07m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'Sandbox conformance (macOS) (run 142812466029, started 2026-12-01T16:45:21Z)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '89a2a6f2-cc70-43bf-9ef8-068ba57c2f65',
+            state: 'paused',
+            title: 'Task #2467',
+            repository: 'atta-labs/vinaya',
+            reference: '#2467',
+            taskNumber: 2467,
+            process: 'vinaya strict 0.5.22',
+            rounds: '3 rounds',
+            time: '2h 07m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'Sandbox conformance (macOS) (run 142826429844, started 2026-12-01T17:04:45Z)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '89a2a6f2-cc70-43bf-9ef8-068ba57c2f65',
+            state: 'paused',
+            title: 'Task #2467',
+            repository: 'atta-labs/vinaya',
+            reference: '#2467',
+            taskNumber: 2467,
+            process: 'vinaya strict 0.5.22',
+            rounds: '3 rounds',
+            time: '2h 07m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'Sandbox conformance (macOS) (run 142846225339, started 2026-12-01T17:32:33Z)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '89a2a6f2-cc70-43bf-9ef8-068ba57c2f65',
+            state: 'paused',
+            title: 'Task #2467',
+            repository: 'atta-labs/vinaya',
+            reference: '#2467',
+            taskNumber: 2467,
+            process: 'vinaya strict 0.5.22',
+            rounds: '3 rounds',
+            time: '2h 07m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'Sandbox conformance (macOS) (run 142882493537, started 2026-12-01T18:24:50Z)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: 'd60523ef-54e2-4b69-9aab-7da6be82084d',
+            state: 'paused',
+            title: 'Task #2468',
+            repository: 'atta-labs/vinaya',
+            reference: '#2468',
+            taskNumber: 2468,
+            process: 'vinaya strict 0.5.22',
+            rounds: '1 round',
+            time: '41m 54s',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'Sandbox conformance (macOS) (run 142904381827, started 2026-12-01T18:56:17Z)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '24c48bcb-b026-41f2-b30b-ce2fa2280aec',
+            state: 'paused',
+            title: 'Task #2147',
+            repository: 'atta-labs/vinaya',
+            reference: '#2147',
+            taskNumber: 2147,
+            process: 'vinaya strict 0.5.22',
+            rounds: '1 round',
+            time: '1h 21m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'Sandbox conformance (macOS) (run 142919025744, started 2026-12-01T19:17:31Z)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '24c48bcb-b026-41f2-b30b-ce2fa2280aec',
+            state: 'paused',
+            title: 'Task #2147',
+            repository: 'atta-labs/vinaya',
+            reference: '#2147',
+            taskNumber: 2147,
+            process: 'vinaya strict 0.5.22',
+            rounds: '1 round',
+            time: '1h 21m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'Sandbox conformance (macOS) (run 142932455720, started 2026-12-01T19:37:03Z)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '24c48bcb-b026-41f2-b30b-ce2fa2280aec',
+            state: 'paused',
+            title: 'Task #2147',
+            repository: 'atta-labs/vinaya',
+            reference: '#2147',
+            taskNumber: 2147,
+            process: 'vinaya strict 0.5.22',
+            rounds: '1 round',
+            time: '1h 21m',
+            sweptBecause: 'pull request merged'
           }
         ]
       },
@@ -2942,6 +3813,25 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.18',
             rounds: '2 rounds',
             time: '41m 12s'
+          }
+        ]
+      },
+      {
+        key: 'Test (apps/cli, shard 1) (job 144838872460, step "Test shard 1\'s selected files", https://github.com/atta-labs/vinaya/actions/runs/47272077798/job/144838872460)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '3c0a5b7f-3b26-41da-8a69-260a0009ee88',
+            state: 'paused',
+            title: 'Task #2566',
+            repository: 'atta-labs/vinaya',
+            reference: '#2566',
+            taskNumber: 2566,
+            process: 'vinaya strict 0.5.23',
+            rounds: '1 round',
+            time: '33m 42s',
+            sweptBecause: 'pull request merged'
           }
         ]
       },
@@ -3036,6 +3926,25 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         ]
       },
       {
+        key: 'Test (apps/cli, shard 5) (job 138461322151, step "Test shard 5\'s selected files", https://github.com/atta-labs/vinaya/actions/runs/45397013556/job/138461322151)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '9338638e-9a6c-4746-988c-1a9f68d8e313',
+            state: 'green',
+            title: 'Task #2215',
+            repository: 'atta-labs/vinaya',
+            reference: '#2215',
+            taskNumber: 2215,
+            process: 'vinaya strict 0.5.11',
+            rounds: '5 rounds',
+            time: '17h 34m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
         key: 'Test (apps/cli, shard 5) (job 139767244580, step "Test shard 5\'s selected files", https://github.com/atta-labs/vinaya/actions/runs/45777623697/job/139767244580)',
         cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
         runCount: 1,
@@ -3068,6 +3977,25 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.12',
             rounds: '11 rounds',
             time: '1h 54m'
+          }
+        ]
+      },
+      {
+        key: 'Test (apps/cli, shard 5) (job 144848380309, step "Test shard 5\'s selected files", https://github.com/atta-labs/vinaya/actions/runs/47275115908/job/144848380309)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '0ad2d110-4191-4b10-8572-22979ce3377a',
+            state: 'paused',
+            title: 'Task #2541',
+            repository: 'atta-labs/vinaya',
+            reference: '#2541',
+            taskNumber: 2541,
+            process: 'vinaya strict 0.5.23',
+            rounds: '3 rounds',
+            time: '20h 24m',
+            sweptBecause: 'pull request merged'
           }
         ]
       },
@@ -3194,6 +4122,139 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.14',
             rounds: '3 rounds',
             time: '18m 16s'
+          }
+        ]
+      },
+      {
+        key: 'workflow Sandbox conformance (macOS) run 46691413044 ended failure',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '89a2a6f2-cc70-43bf-9ef8-068ba57c2f65',
+            state: 'paused',
+            title: 'Task #2467',
+            repository: 'atta-labs/vinaya',
+            reference: '#2467',
+            taskNumber: 2467,
+            process: 'vinaya strict 0.5.22',
+            rounds: '3 rounds',
+            time: '2h 07m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'workflow Sandbox conformance (macOS) run 46695010725 ended failure',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '89a2a6f2-cc70-43bf-9ef8-068ba57c2f65',
+            state: 'paused',
+            title: 'Task #2467',
+            repository: 'atta-labs/vinaya',
+            reference: '#2467',
+            taskNumber: 2467,
+            process: 'vinaya strict 0.5.22',
+            rounds: '3 rounds',
+            time: '2h 07m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'workflow Sandbox conformance (macOS) run 46698865380 ended failure',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '89a2a6f2-cc70-43bf-9ef8-068ba57c2f65',
+            state: 'paused',
+            title: 'Task #2467',
+            repository: 'atta-labs/vinaya',
+            reference: '#2467',
+            taskNumber: 2467,
+            process: 'vinaya strict 0.5.22',
+            rounds: '3 rounds',
+            time: '2h 07m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'workflow Sandbox conformance (macOS) run 46714429949 ended failure',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: 'd60523ef-54e2-4b69-9aab-7da6be82084d',
+            state: 'paused',
+            title: 'Task #2468',
+            repository: 'atta-labs/vinaya',
+            reference: '#2468',
+            taskNumber: 2468,
+            process: 'vinaya strict 0.5.22',
+            rounds: '1 round',
+            time: '41m 54s',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'workflow Sandbox conformance (macOS) run 46720529402 ended failure',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '24c48bcb-b026-41f2-b30b-ce2fa2280aec',
+            state: 'paused',
+            title: 'Task #2147',
+            repository: 'atta-labs/vinaya',
+            reference: '#2147',
+            taskNumber: 2147,
+            process: 'vinaya strict 0.5.22',
+            rounds: '1 round',
+            time: '1h 21m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'workflow Sandbox conformance (macOS) run 46724617681 ended failure',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '24c48bcb-b026-41f2-b30b-ce2fa2280aec',
+            state: 'paused',
+            title: 'Task #2147',
+            repository: 'atta-labs/vinaya',
+            reference: '#2147',
+            taskNumber: 2147,
+            process: 'vinaya strict 0.5.22',
+            rounds: '1 round',
+            time: '1h 21m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'workflow Sandbox conformance (macOS) run 46728337256 ended failure',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '24c48bcb-b026-41f2-b30b-ce2fa2280aec',
+            state: 'paused',
+            title: 'Task #2147',
+            repository: 'atta-labs/vinaya',
+            reference: '#2147',
+            taskNumber: 2147,
+            process: 'vinaya strict 0.5.22',
+            rounds: '1 round',
+            time: '1h 21m',
+            sweptBecause: 'pull request merged'
           }
         ]
       }
@@ -3213,40 +4274,52 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       bars: [
         {
           label: 'pr-premise-reassert',
-          value: '60 failures · v1',
-          share: 0.5217391304347826,
+          value: '63 failures · v1',
+          share: 0.3684210526315789,
           tone: 'muted',
           state: 'known'
         },
         {
           label: 'pr-report-density',
-          value: '12 failures · v1',
-          share: 0.10434782608695652,
+          value: '17 failures · v1',
+          share: 0.09941520467836257,
           tone: 'muted',
           state: 'known'
         },
         {
           label: 'changeset-coverage',
-          value: '9 failures · v1',
-          share: 0.0782608695652174,
+          value: '11 failures · v1',
+          share: 0.06432748538011696,
           tone: 'muted',
           state: 'known'
         },
-        { label: 'evidence-fresh', value: '9 failures · v1', share: 0.0782608695652174, tone: 'muted', state: 'known' },
-        { label: 'coherence', value: '5 failures · v1', share: 0.043478260869565216, tone: 'muted', state: 'known' }
+        {
+          label: 'evidence-fresh',
+          value: '11 failures · v1',
+          share: 0.06432748538011696,
+          tone: 'muted',
+          state: 'known'
+        },
+        {
+          label: 'dispatch-readiness',
+          value: '7 failures · v1',
+          share: 0.04093567251461988,
+          tone: 'muted',
+          state: 'known'
+        }
       ],
       unknowns: [
         { what: 'Determinism', why: 'no input fingerprint is recorded, and the recorded check version is one constant' }
       ],
       note: null,
-      coverage: '195 runs · failures by check version'
+      coverage: '216 runs · failures by check version'
     },
     summary:
       'Whether a check gives the same answer on the same input. The Log lists each check’s failures by version; it records no input fingerprint, so the answer itself stays unknown.',
     coverage: [
       { value: '216', label: 'RUNS READ', tone: 'foreground' },
-      { value: '195', label: 'USED', tone: 'foreground' },
-      { value: '21', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
+      { value: '216', label: 'USED', tone: 'foreground' },
+      { value: '0', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
       {
         value: '0',
         label: 'NO WORK REFERENCE · LEFT OUT',
@@ -3266,8 +4339,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
     rows: [
       {
         key: 'pr-premise-reassert',
-        cells: [{ kind: 'text', text: '60 failures · v1', tone: 'foreground' }],
-        runCount: 52,
+        cells: [{ kind: 'text', text: '63 failures · v1', tone: 'foreground' }],
+        runCount: 55,
         runs: [
           {
             id: '00fd3a20-9bf2-4330-9930-62ca070ad85c',
@@ -3328,8 +4401,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       },
       {
         key: 'pr-report-density',
-        cells: [{ kind: 'text', text: '12 failures · v1', tone: 'foreground' }],
-        runCount: 11,
+        cells: [{ kind: 'text', text: '17 failures · v1', tone: 'foreground' }],
+        runCount: 13,
         runs: [
           {
             id: '00fd3a20-9bf2-4330-9930-62ca070ad85c',
@@ -3390,9 +4463,21 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       },
       {
         key: 'changeset-coverage',
-        cells: [{ kind: 'text', text: '9 failures · v1', tone: 'foreground' }],
-        runCount: 9,
+        cells: [{ kind: 'text', text: '11 failures · v1', tone: 'foreground' }],
+        runCount: 11,
         runs: [
+          {
+            id: '2746febe-fc07-4679-acf6-5a121b5cfac1',
+            state: 'paused',
+            title: 'Task #2503',
+            repository: 'atta-labs/vinaya',
+            reference: '#2503',
+            taskNumber: 2503,
+            process: 'vinaya strict 0.5.23',
+            rounds: '4 rounds',
+            time: '11h 26m',
+            sweptBecause: 'issue closed'
+          },
           {
             id: '423ef8b4-60a2-4d53-8189-c0de20063d7e',
             state: 'green',
@@ -3436,24 +4521,13 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.23',
             rounds: '4 rounds',
             time: '1h 54m'
-          },
-          {
-            id: '7e87c29a-0653-4a1e-83fc-48bd37eeed0d',
-            state: 'paused',
-            title: 'Task #2571',
-            repository: 'atta-labs/vinaya',
-            reference: '#2571',
-            taskNumber: 2571,
-            process: 'vinaya strict 0.5.23',
-            rounds: '1 round',
-            time: '26m 40s'
           }
         ]
       },
       {
         key: 'evidence-fresh',
-        cells: [{ kind: 'text', text: '9 failures · v1', tone: 'foreground' }],
-        runCount: 5,
+        cells: [{ kind: 'text', text: '11 failures · v1', tone: 'foreground' }],
+        runCount: 6,
         runs: [
           {
             id: '45cbaab7-a777-495c-be28-0742eeabc290',
@@ -3489,6 +4563,18 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             time: '17m 15s'
           },
           {
+            id: 'b393a421-dbb1-46ad-bc22-7aedba356ce1',
+            state: 'green',
+            title: 'Task #2440',
+            repository: 'atta-labs/vinaya',
+            reference: '#2440',
+            taskNumber: 2440,
+            process: 'vinaya strict 0.5.20',
+            rounds: '2 rounds',
+            time: '3h 22m',
+            sweptBecause: 'pull request merged'
+          },
+          {
             id: 'e23523df-f15d-48e8-93a4-c45fcabfd836',
             state: 'green',
             title: 'Task #2531',
@@ -3498,24 +4584,77 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.23',
             rounds: '4 rounds',
             time: '1h 33m'
+          }
+        ]
+      },
+      {
+        key: 'dispatch-readiness',
+        cells: [{ kind: 'text', text: '7 failures · v1', tone: 'foreground' }],
+        runCount: 5,
+        runs: [
+          {
+            id: '25074c36-761c-4b67-8c94-a9d91c4819e1',
+            state: 'paused',
+            title: 'Task #2571',
+            repository: 'atta-labs/vinaya',
+            reference: '#2571',
+            taskNumber: 2571,
+            process: 'vinaya strict 0.5.23',
+            rounds: '4 rounds',
+            time: '22h 03m',
+            sweptBecause: 'issue closed'
           },
           {
-            id: 'f8ae3828-9a91-42db-8058-7f8269603ff9',
+            id: '377676ce-e537-4d7a-b01a-9631c0629052',
             state: 'green',
-            title: 'Task #2406',
+            title: 'Task #2238',
             repository: 'atta-labs/vinaya',
-            reference: '#2406',
-            taskNumber: 2406,
+            reference: '#2238',
+            taskNumber: 2238,
+            process: 'vinaya strict 0.5.10',
+            rounds: '4 rounds',
+            time: '1h 23m'
+          },
+          {
+            id: '95db5157-057c-429b-801e-7d5277a82afb',
+            state: 'green',
+            title: 'Task #2429',
+            repository: 'atta-labs/vinaya',
+            reference: '#2429',
+            taskNumber: 2429,
             process: 'vinaya strict 0.5.18',
             rounds: '3 rounds',
-            time: '46m 44s'
+            time: '33m 28s'
+          },
+          {
+            id: 'b393a421-dbb1-46ad-bc22-7aedba356ce1',
+            state: 'green',
+            title: 'Task #2440',
+            repository: 'atta-labs/vinaya',
+            reference: '#2440',
+            taskNumber: 2440,
+            process: 'vinaya strict 0.5.20',
+            rounds: '2 rounds',
+            time: '3h 22m',
+            sweptBecause: 'pull request merged'
+          },
+          {
+            id: 'b6d96232-2054-4af9-b520-e9553fa0ff95',
+            state: 'green',
+            title: 'Task #2412',
+            repository: 'atta-labs/vinaya',
+            reference: '#2412',
+            taskNumber: 2412,
+            process: 'vinaya strict 0.5.18',
+            rounds: '1 round',
+            time: '22m 03s'
           }
         ]
       },
       {
         key: 'coherence',
-        cells: [{ kind: 'text', text: '5 failures · v1', tone: 'foreground' }],
-        runCount: 4,
+        cells: [{ kind: 'text', text: '6 failures · v1', tone: 'foreground' }],
+        runCount: 5,
         runs: [
           {
             id: '377676ce-e537-4d7a-b01a-9631c0629052',
@@ -3551,6 +4690,18 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             time: '9m 27s'
           },
           {
+            id: 'b393a421-dbb1-46ad-bc22-7aedba356ce1',
+            state: 'green',
+            title: 'Task #2440',
+            repository: 'atta-labs/vinaya',
+            reference: '#2440',
+            taskNumber: 2440,
+            process: 'vinaya strict 0.5.20',
+            rounds: '2 rounds',
+            time: '3h 22m',
+            sweptBecause: 'pull request merged'
+          },
+          {
             id: 'b6d96232-2054-4af9-b520-e9553fa0ff95',
             state: 'green',
             title: 'Task #2412',
@@ -3565,8 +4716,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       },
       {
         key: 'doc-coverage',
-        cells: [{ kind: 'text', text: '4 failures · v1', tone: 'foreground' }],
-        runCount: 3,
+        cells: [{ kind: 'text', text: '5 failures · v1', tone: 'foreground' }],
+        runCount: 4,
         runs: [
           {
             id: '62d0782f-b380-4a7a-aabd-705d1da027a4',
@@ -3591,6 +4742,18 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             time: '1h 32m'
           },
           {
+            id: 'dc0f0c8c-ac24-42a5-9977-749a5f9bd8dc',
+            state: 'green',
+            title: 'Task #2209',
+            repository: 'atta-labs/vinaya',
+            reference: '#2209',
+            taskNumber: 2209,
+            process: 'vinaya strict 0.5.10',
+            rounds: '3 rounds',
+            time: '8h 04m',
+            sweptBecause: 'pull request merged'
+          },
+          {
             id: 'dfe7197e-be18-4d6b-8bb2-63b3cde62c1d',
             state: 'green',
             title: 'Task #2361',
@@ -3604,50 +4767,400 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         ]
       },
       {
-        key: 'dispatch-readiness',
-        cells: [{ kind: 'text', text: '3 failures · v1', tone: 'foreground' }],
-        runCount: 3,
+        key: 'vinaya check --all --diff-only',
+        cells: [{ kind: 'text', text: '5 failures', tone: 'foreground' }],
+        runCount: 5,
         runs: [
           {
-            id: '377676ce-e537-4d7a-b01a-9631c0629052',
+            id: '62d0782f-b380-4a7a-aabd-705d1da027a4',
             state: 'green',
-            title: 'Task #2238',
+            title: 'Task #2617',
             repository: 'atta-labs/vinaya',
-            reference: '#2238',
-            taskNumber: 2238,
-            process: 'vinaya strict 0.5.10',
-            rounds: '4 rounds',
-            time: '1h 23m'
+            reference: '#2617',
+            taskNumber: 2617,
+            process: 'vinaya strict 0.5.24',
+            rounds: '2 rounds',
+            time: '25m 42s'
           },
           {
-            id: '95db5157-057c-429b-801e-7d5277a82afb',
+            id: '7bc9a51c-8c50-4358-bb0c-88ea87a96d3b',
             state: 'green',
-            title: 'Task #2429',
+            title: 'Task #2590',
             repository: 'atta-labs/vinaya',
-            reference: '#2429',
-            taskNumber: 2429,
-            process: 'vinaya strict 0.5.18',
-            rounds: '3 rounds',
-            time: '33m 28s'
-          },
-          {
-            id: 'b6d96232-2054-4af9-b520-e9553fa0ff95',
-            state: 'green',
-            title: 'Task #2412',
-            repository: 'atta-labs/vinaya',
-            reference: '#2412',
-            taskNumber: 2412,
-            process: 'vinaya strict 0.5.18',
+            reference: '#2590',
+            taskNumber: 2590,
+            process: 'vinaya strict 0.5.23',
             rounds: '1 round',
-            time: '22m 03s'
+            time: '14m 18s'
+          },
+          {
+            id: '8f1125d3-2cb3-4a00-8296-053c1eeb89a0',
+            state: 'green',
+            title: 'Task #2584',
+            repository: 'atta-labs/vinaya',
+            reference: '#2584',
+            taskNumber: 2584,
+            process: 'vinaya strict 0.5.23',
+            rounds: '2 rounds',
+            time: '22m 27s'
+          },
+          {
+            id: 'dc50ad7e-a30d-4e87-aa91-e55f53b48eba',
+            state: 'green',
+            title: 'Task #2587',
+            repository: 'atta-labs/vinaya',
+            reference: '#2587',
+            taskNumber: 2587,
+            process: 'vinaya strict 0.5.23',
+            rounds: '3 rounds',
+            time: '2h 14m',
+            sweptBecause: 'pull request merged'
+          },
+          {
+            id: 'f2c478d9-dc66-4c18-9b14-365f1a3a1fbe',
+            state: 'green',
+            title: 'Task #2589',
+            repository: 'atta-labs/vinaya',
+            reference: '#2589',
+            taskNumber: 2589,
+            process: 'vinaya strict 0.5.23',
+            rounds: '2 rounds',
+            time: '34m 20s'
+          }
+        ]
+      },
+      {
+        key: 'vinaya check body-bare-digits',
+        cells: [{ kind: 'text', text: '5 failures', tone: 'foreground' }],
+        runCount: 5,
+        runs: [
+          {
+            id: '62d0782f-b380-4a7a-aabd-705d1da027a4',
+            state: 'green',
+            title: 'Task #2617',
+            repository: 'atta-labs/vinaya',
+            reference: '#2617',
+            taskNumber: 2617,
+            process: 'vinaya strict 0.5.24',
+            rounds: '2 rounds',
+            time: '25m 42s'
+          },
+          {
+            id: '7bc9a51c-8c50-4358-bb0c-88ea87a96d3b',
+            state: 'green',
+            title: 'Task #2590',
+            repository: 'atta-labs/vinaya',
+            reference: '#2590',
+            taskNumber: 2590,
+            process: 'vinaya strict 0.5.23',
+            rounds: '1 round',
+            time: '14m 18s'
+          },
+          {
+            id: '8f1125d3-2cb3-4a00-8296-053c1eeb89a0',
+            state: 'green',
+            title: 'Task #2584',
+            repository: 'atta-labs/vinaya',
+            reference: '#2584',
+            taskNumber: 2584,
+            process: 'vinaya strict 0.5.23',
+            rounds: '2 rounds',
+            time: '22m 27s'
+          },
+          {
+            id: 'dc50ad7e-a30d-4e87-aa91-e55f53b48eba',
+            state: 'green',
+            title: 'Task #2587',
+            repository: 'atta-labs/vinaya',
+            reference: '#2587',
+            taskNumber: 2587,
+            process: 'vinaya strict 0.5.23',
+            rounds: '3 rounds',
+            time: '2h 14m',
+            sweptBecause: 'pull request merged'
+          },
+          {
+            id: 'f2c478d9-dc66-4c18-9b14-365f1a3a1fbe',
+            state: 'green',
+            title: 'Task #2589',
+            repository: 'atta-labs/vinaya',
+            reference: '#2589',
+            taskNumber: 2589,
+            process: 'vinaya strict 0.5.23',
+            rounds: '2 rounds',
+            time: '34m 20s'
+          }
+        ]
+      },
+      {
+        key: 'vinaya check evidence-fresh',
+        cells: [{ kind: 'text', text: '5 failures', tone: 'foreground' }],
+        runCount: 5,
+        runs: [
+          {
+            id: '62d0782f-b380-4a7a-aabd-705d1da027a4',
+            state: 'green',
+            title: 'Task #2617',
+            repository: 'atta-labs/vinaya',
+            reference: '#2617',
+            taskNumber: 2617,
+            process: 'vinaya strict 0.5.24',
+            rounds: '2 rounds',
+            time: '25m 42s'
+          },
+          {
+            id: '7bc9a51c-8c50-4358-bb0c-88ea87a96d3b',
+            state: 'green',
+            title: 'Task #2590',
+            repository: 'atta-labs/vinaya',
+            reference: '#2590',
+            taskNumber: 2590,
+            process: 'vinaya strict 0.5.23',
+            rounds: '1 round',
+            time: '14m 18s'
+          },
+          {
+            id: '8f1125d3-2cb3-4a00-8296-053c1eeb89a0',
+            state: 'green',
+            title: 'Task #2584',
+            repository: 'atta-labs/vinaya',
+            reference: '#2584',
+            taskNumber: 2584,
+            process: 'vinaya strict 0.5.23',
+            rounds: '2 rounds',
+            time: '22m 27s'
+          },
+          {
+            id: 'dc50ad7e-a30d-4e87-aa91-e55f53b48eba',
+            state: 'green',
+            title: 'Task #2587',
+            repository: 'atta-labs/vinaya',
+            reference: '#2587',
+            taskNumber: 2587,
+            process: 'vinaya strict 0.5.23',
+            rounds: '3 rounds',
+            time: '2h 14m',
+            sweptBecause: 'pull request merged'
+          },
+          {
+            id: 'f2c478d9-dc66-4c18-9b14-365f1a3a1fbe',
+            state: 'green',
+            title: 'Task #2589',
+            repository: 'atta-labs/vinaya',
+            reference: '#2589',
+            taskNumber: 2589,
+            process: 'vinaya strict 0.5.23',
+            rounds: '2 rounds',
+            time: '34m 20s'
+          }
+        ]
+      },
+      {
+        key: 'vinaya check principal-test-plan-wait',
+        cells: [{ kind: 'text', text: '5 failures', tone: 'foreground' }],
+        runCount: 5,
+        runs: [
+          {
+            id: '62d0782f-b380-4a7a-aabd-705d1da027a4',
+            state: 'green',
+            title: 'Task #2617',
+            repository: 'atta-labs/vinaya',
+            reference: '#2617',
+            taskNumber: 2617,
+            process: 'vinaya strict 0.5.24',
+            rounds: '2 rounds',
+            time: '25m 42s'
+          },
+          {
+            id: '7bc9a51c-8c50-4358-bb0c-88ea87a96d3b',
+            state: 'green',
+            title: 'Task #2590',
+            repository: 'atta-labs/vinaya',
+            reference: '#2590',
+            taskNumber: 2590,
+            process: 'vinaya strict 0.5.23',
+            rounds: '1 round',
+            time: '14m 18s'
+          },
+          {
+            id: '8f1125d3-2cb3-4a00-8296-053c1eeb89a0',
+            state: 'green',
+            title: 'Task #2584',
+            repository: 'atta-labs/vinaya',
+            reference: '#2584',
+            taskNumber: 2584,
+            process: 'vinaya strict 0.5.23',
+            rounds: '2 rounds',
+            time: '22m 27s'
+          },
+          {
+            id: 'dc50ad7e-a30d-4e87-aa91-e55f53b48eba',
+            state: 'green',
+            title: 'Task #2587',
+            repository: 'atta-labs/vinaya',
+            reference: '#2587',
+            taskNumber: 2587,
+            process: 'vinaya strict 0.5.23',
+            rounds: '3 rounds',
+            time: '2h 14m',
+            sweptBecause: 'pull request merged'
+          },
+          {
+            id: 'f2c478d9-dc66-4c18-9b14-365f1a3a1fbe',
+            state: 'green',
+            title: 'Task #2589',
+            repository: 'atta-labs/vinaya',
+            reference: '#2589',
+            taskNumber: 2589,
+            process: 'vinaya strict 0.5.23',
+            rounds: '2 rounds',
+            time: '34m 20s'
+          }
+        ]
+      },
+      {
+        key: 'vinaya read pull request',
+        cells: [{ kind: 'text', text: '5 failures', tone: 'foreground' }],
+        runCount: 5,
+        runs: [
+          {
+            id: '62d0782f-b380-4a7a-aabd-705d1da027a4',
+            state: 'green',
+            title: 'Task #2617',
+            repository: 'atta-labs/vinaya',
+            reference: '#2617',
+            taskNumber: 2617,
+            process: 'vinaya strict 0.5.24',
+            rounds: '2 rounds',
+            time: '25m 42s'
+          },
+          {
+            id: '7bc9a51c-8c50-4358-bb0c-88ea87a96d3b',
+            state: 'green',
+            title: 'Task #2590',
+            repository: 'atta-labs/vinaya',
+            reference: '#2590',
+            taskNumber: 2590,
+            process: 'vinaya strict 0.5.23',
+            rounds: '1 round',
+            time: '14m 18s'
+          },
+          {
+            id: '8f1125d3-2cb3-4a00-8296-053c1eeb89a0',
+            state: 'green',
+            title: 'Task #2584',
+            repository: 'atta-labs/vinaya',
+            reference: '#2584',
+            taskNumber: 2584,
+            process: 'vinaya strict 0.5.23',
+            rounds: '2 rounds',
+            time: '22m 27s'
+          },
+          {
+            id: 'dc50ad7e-a30d-4e87-aa91-e55f53b48eba',
+            state: 'green',
+            title: 'Task #2587',
+            repository: 'atta-labs/vinaya',
+            reference: '#2587',
+            taskNumber: 2587,
+            process: 'vinaya strict 0.5.23',
+            rounds: '3 rounds',
+            time: '2h 14m',
+            sweptBecause: 'pull request merged'
+          },
+          {
+            id: 'f2c478d9-dc66-4c18-9b14-365f1a3a1fbe',
+            state: 'green',
+            title: 'Task #2589',
+            repository: 'atta-labs/vinaya',
+            reference: '#2589',
+            taskNumber: 2589,
+            process: 'vinaya strict 0.5.23',
+            rounds: '2 rounds',
+            time: '34m 20s'
+          }
+        ]
+      },
+      {
+        key: 'vinaya review gate',
+        cells: [{ kind: 'text', text: '5 failures', tone: 'foreground' }],
+        runCount: 5,
+        runs: [
+          {
+            id: '62d0782f-b380-4a7a-aabd-705d1da027a4',
+            state: 'green',
+            title: 'Task #2617',
+            repository: 'atta-labs/vinaya',
+            reference: '#2617',
+            taskNumber: 2617,
+            process: 'vinaya strict 0.5.24',
+            rounds: '2 rounds',
+            time: '25m 42s'
+          },
+          {
+            id: '7bc9a51c-8c50-4358-bb0c-88ea87a96d3b',
+            state: 'green',
+            title: 'Task #2590',
+            repository: 'atta-labs/vinaya',
+            reference: '#2590',
+            taskNumber: 2590,
+            process: 'vinaya strict 0.5.23',
+            rounds: '1 round',
+            time: '14m 18s'
+          },
+          {
+            id: '8f1125d3-2cb3-4a00-8296-053c1eeb89a0',
+            state: 'green',
+            title: 'Task #2584',
+            repository: 'atta-labs/vinaya',
+            reference: '#2584',
+            taskNumber: 2584,
+            process: 'vinaya strict 0.5.23',
+            rounds: '2 rounds',
+            time: '22m 27s'
+          },
+          {
+            id: 'dc50ad7e-a30d-4e87-aa91-e55f53b48eba',
+            state: 'green',
+            title: 'Task #2587',
+            repository: 'atta-labs/vinaya',
+            reference: '#2587',
+            taskNumber: 2587,
+            process: 'vinaya strict 0.5.23',
+            rounds: '3 rounds',
+            time: '2h 14m',
+            sweptBecause: 'pull request merged'
+          },
+          {
+            id: 'f2c478d9-dc66-4c18-9b14-365f1a3a1fbe',
+            state: 'green',
+            title: 'Task #2589',
+            repository: 'atta-labs/vinaya',
+            reference: '#2589',
+            taskNumber: 2589,
+            process: 'vinaya strict 0.5.23',
+            rounds: '2 rounds',
+            time: '34m 20s'
           }
         ]
       },
       {
         key: 'doc-claims',
-        cells: [{ kind: 'text', text: '3 failures · v1', tone: 'foreground' }],
-        runCount: 2,
+        cells: [{ kind: 'text', text: '4 failures · v1', tone: 'foreground' }],
+        runCount: 3,
         runs: [
+          {
+            id: '25074c36-761c-4b67-8c94-a9d91c4819e1',
+            state: 'paused',
+            title: 'Task #2571',
+            repository: 'atta-labs/vinaya',
+            reference: '#2571',
+            taskNumber: 2571,
+            process: 'vinaya strict 0.5.23',
+            rounds: '4 rounds',
+            time: '22h 03m',
+            sweptBecause: 'issue closed'
+          },
           {
             id: '45cbaab7-a777-495c-be28-0742eeabc290',
             state: 'green',
@@ -3702,6 +5215,48 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         ]
       },
       {
+        key: 'test-plan',
+        cells: [{ kind: 'text', text: '3 failures · v1', tone: 'foreground' }],
+        runCount: 3,
+        runs: [
+          {
+            id: '3c0a5b7f-3b26-41da-8a69-260a0009ee88',
+            state: 'paused',
+            title: 'Task #2566',
+            repository: 'atta-labs/vinaya',
+            reference: '#2566',
+            taskNumber: 2566,
+            process: 'vinaya strict 0.5.23',
+            rounds: '1 round',
+            time: '33m 42s',
+            sweptBecause: 'pull request merged'
+          },
+          {
+            id: '9870be57-48e0-4c96-8bab-3286aaaa835d',
+            state: 'green',
+            title: 'Task #2548',
+            repository: 'atta-labs/vinaya',
+            reference: '#2548',
+            taskNumber: 2548,
+            process: 'vinaya strict 0.5.23',
+            rounds: '3 rounds',
+            time: '17m 15s'
+          },
+          {
+            id: 'b393a421-dbb1-46ad-bc22-7aedba356ce1',
+            state: 'green',
+            title: 'Task #2440',
+            repository: 'atta-labs/vinaya',
+            reference: '#2440',
+            taskNumber: 2440,
+            process: 'vinaya strict 0.5.20',
+            rounds: '2 rounds',
+            time: '3h 22m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
         key: 'branch-topology',
         cells: [{ kind: 'text', text: '2 failures · v1', tone: 'foreground' }],
         runCount: 2,
@@ -3749,6 +5304,55 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         ]
       },
       {
+        key: 'registry-gates',
+        cells: [{ kind: 'text', text: '2 failures · v1', tone: 'foreground' }],
+        runCount: 2,
+        runs: [
+          {
+            id: '25074c36-761c-4b67-8c94-a9d91c4819e1',
+            state: 'paused',
+            title: 'Task #2571',
+            repository: 'atta-labs/vinaya',
+            reference: '#2571',
+            taskNumber: 2571,
+            process: 'vinaya strict 0.5.23',
+            rounds: '4 rounds',
+            time: '22h 03m',
+            sweptBecause: 'issue closed'
+          },
+          {
+            id: 'f205c87e-d64d-40fe-addb-92919829439e',
+            state: 'green',
+            title: 'Task #2432',
+            repository: 'atta-labs/vinaya',
+            reference: '#2432',
+            taskNumber: 2432,
+            process: 'vinaya strict 0.5.18',
+            rounds: '2 rounds',
+            time: '33m 29s'
+          }
+        ]
+      },
+      {
+        key: 'atta-labs/no-aeg-token',
+        cells: [{ kind: 'text', text: '1 failure · v1', tone: 'foreground' }],
+        runCount: 1,
+        runs: [
+          {
+            id: 'd60523ef-54e2-4b69-9aab-7da6be82084d',
+            state: 'paused',
+            title: 'Task #2468',
+            repository: 'atta-labs/vinaya',
+            reference: '#2468',
+            taskNumber: 2468,
+            process: 'vinaya strict 0.5.22',
+            rounds: '1 round',
+            time: '41m 54s',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
         key: 'atta-labs/process-version-bump',
         cells: [{ kind: 'text', text: '1 failure · v1', tone: 'foreground' }],
         runCount: 1,
@@ -3767,38 +5371,97 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         ]
       },
       {
-        key: 'registry-gates',
+        key: 'atta-labs/ui-rules',
         cells: [{ kind: 'text', text: '1 failure · v1', tone: 'foreground' }],
         runCount: 1,
         runs: [
           {
-            id: 'f205c87e-d64d-40fe-addb-92919829439e',
-            state: 'green',
-            title: 'Task #2432',
+            id: '2746febe-fc07-4679-acf6-5a121b5cfac1',
+            state: 'paused',
+            title: 'Task #2503',
             repository: 'atta-labs/vinaya',
-            reference: '#2432',
-            taskNumber: 2432,
-            process: 'vinaya strict 0.5.18',
-            rounds: '2 rounds',
-            time: '33m 29s'
+            reference: '#2503',
+            taskNumber: 2503,
+            process: 'vinaya strict 0.5.23',
+            rounds: '4 rounds',
+            time: '11h 26m',
+            sweptBecause: 'issue closed'
           }
         ]
       },
       {
-        key: 'test-plan',
+        key: 'dead-branch-push',
         cells: [{ kind: 'text', text: '1 failure · v1', tone: 'foreground' }],
         runCount: 1,
         runs: [
           {
-            id: '9870be57-48e0-4c96-8bab-3286aaaa835d',
-            state: 'green',
-            title: 'Task #2548',
+            id: '25074c36-761c-4b67-8c94-a9d91c4819e1',
+            state: 'paused',
+            title: 'Task #2571',
             repository: 'atta-labs/vinaya',
-            reference: '#2548',
-            taskNumber: 2548,
+            reference: '#2571',
+            taskNumber: 2571,
             process: 'vinaya strict 0.5.23',
-            rounds: '3 rounds',
-            time: '17m 15s'
+            rounds: '4 rounds',
+            time: '22h 03m',
+            sweptBecause: 'issue closed'
+          }
+        ]
+      },
+      {
+        key: 'doctrine-portability',
+        cells: [{ kind: 'text', text: '1 failure · v1', tone: 'foreground' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '25074c36-761c-4b67-8c94-a9d91c4819e1',
+            state: 'paused',
+            title: 'Task #2571',
+            repository: 'atta-labs/vinaya',
+            reference: '#2571',
+            taskNumber: 2571,
+            process: 'vinaya strict 0.5.23',
+            rounds: '4 rounds',
+            time: '22h 03m',
+            sweptBecause: 'issue closed'
+          }
+        ]
+      },
+      {
+        key: 'Build, lint & typecheck (job 138424452328, step "vinaya doctor — managed files match their generator", https://github.com/atta-labs/vinaya/actions/runs/45388160523/job/138424452328)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '9338638e-9a6c-4746-988c-1a9f68d8e313',
+            state: 'green',
+            title: 'Task #2215',
+            repository: 'atta-labs/vinaya',
+            reference: '#2215',
+            taskNumber: 2215,
+            process: 'vinaya strict 0.5.11',
+            rounds: '5 rounds',
+            time: '17h 34m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'Build, lint & typecheck (job 138427065328, step "Test the architecture ratchet against the base", https://github.com/atta-labs/vinaya/actions/runs/45388904055/job/138427065328)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '9338638e-9a6c-4746-988c-1a9f68d8e313',
+            state: 'green',
+            title: 'Task #2215',
+            repository: 'atta-labs/vinaya',
+            reference: '#2215',
+            taskNumber: 2215,
+            process: 'vinaya strict 0.5.11',
+            rounds: '5 rounds',
+            time: '17h 34m',
+            sweptBecause: 'pull request merged'
           }
         ]
       },
@@ -3907,6 +5570,25 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.18',
             rounds: '2 rounds',
             time: '33m 29s'
+          }
+        ]
+      },
+      {
+        key: 'Build, lint & typecheck (job 142297849716, step "Test the architecture ratchet against the base", https://github.com/atta-labs/vinaya/actions/runs/46546309226/job/142297849716)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: 'b393a421-dbb1-46ad-bc22-7aedba356ce1',
+            state: 'green',
+            title: 'Task #2440',
+            repository: 'atta-labs/vinaya',
+            reference: '#2440',
+            taskNumber: 2440,
+            process: 'vinaya strict 0.5.20',
+            rounds: '2 rounds',
+            time: '3h 22m',
+            sweptBecause: 'pull request merged'
           }
         ]
       },
@@ -4055,6 +5737,44 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         ]
       },
       {
+        key: 'Sandbox conformance (Linux) (job 137547199788, step "Run the suite under both sandboxes", https://github.com/atta-labs/vinaya/actions/runs/45130761966/job/137547199788)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: 'cbe0a5b1-a0a6-469b-9716-a697d8ca6ad5',
+            state: 'paused',
+            title: 'Task #2240',
+            repository: 'atta-labs/vinaya',
+            reference: '#2240',
+            taskNumber: 2240,
+            process: 'vinaya strict 0.5.11',
+            rounds: '1 round',
+            time: '3h 40m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'Sandbox conformance (Linux) (job 138437523142, step "Run the suite under both sandboxes", https://github.com/atta-labs/vinaya/actions/runs/45390882272/job/138437523142)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '9338638e-9a6c-4746-988c-1a9f68d8e313',
+            state: 'green',
+            title: 'Task #2215',
+            repository: 'atta-labs/vinaya',
+            reference: '#2215',
+            taskNumber: 2215,
+            process: 'vinaya strict 0.5.11',
+            rounds: '5 rounds',
+            time: '17h 34m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
         key: 'Sandbox conformance (Linux) (job 144822748807, step "Run the suite under both sandboxes", https://github.com/atta-labs/vinaya/actions/runs/47267405491/job/144822748807)',
         cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
         runCount: 1,
@@ -4069,6 +5789,25 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.23',
             rounds: '4 rounds',
             time: '1h 03m'
+          }
+        ]
+      },
+      {
+        key: 'Sandbox conformance (Linux) (job 144838369545, step "Run the suite under both sandboxes", https://github.com/atta-labs/vinaya/actions/runs/47272018921/job/144838369545)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '0ad2d110-4191-4b10-8572-22979ce3377a',
+            state: 'paused',
+            title: 'Task #2541',
+            repository: 'atta-labs/vinaya',
+            reference: '#2541',
+            taskNumber: 2541,
+            process: 'vinaya strict 0.5.23',
+            rounds: '3 rounds',
+            time: '20h 24m',
+            sweptBecause: 'pull request merged'
           }
         ]
       },
@@ -4105,6 +5844,158 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.14',
             rounds: '3 rounds',
             time: '18m 16s'
+          }
+        ]
+      },
+      {
+        key: 'Sandbox conformance (macOS) (run 142799540276, started 2026-12-01T16:27:37Z)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '89a2a6f2-cc70-43bf-9ef8-068ba57c2f65',
+            state: 'paused',
+            title: 'Task #2467',
+            repository: 'atta-labs/vinaya',
+            reference: '#2467',
+            taskNumber: 2467,
+            process: 'vinaya strict 0.5.22',
+            rounds: '3 rounds',
+            time: '2h 07m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'Sandbox conformance (macOS) (run 142812466029, started 2026-12-01T16:45:21Z)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '89a2a6f2-cc70-43bf-9ef8-068ba57c2f65',
+            state: 'paused',
+            title: 'Task #2467',
+            repository: 'atta-labs/vinaya',
+            reference: '#2467',
+            taskNumber: 2467,
+            process: 'vinaya strict 0.5.22',
+            rounds: '3 rounds',
+            time: '2h 07m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'Sandbox conformance (macOS) (run 142826429844, started 2026-12-01T17:04:45Z)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '89a2a6f2-cc70-43bf-9ef8-068ba57c2f65',
+            state: 'paused',
+            title: 'Task #2467',
+            repository: 'atta-labs/vinaya',
+            reference: '#2467',
+            taskNumber: 2467,
+            process: 'vinaya strict 0.5.22',
+            rounds: '3 rounds',
+            time: '2h 07m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'Sandbox conformance (macOS) (run 142846225339, started 2026-12-01T17:32:33Z)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '89a2a6f2-cc70-43bf-9ef8-068ba57c2f65',
+            state: 'paused',
+            title: 'Task #2467',
+            repository: 'atta-labs/vinaya',
+            reference: '#2467',
+            taskNumber: 2467,
+            process: 'vinaya strict 0.5.22',
+            rounds: '3 rounds',
+            time: '2h 07m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'Sandbox conformance (macOS) (run 142882493537, started 2026-12-01T18:24:50Z)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: 'd60523ef-54e2-4b69-9aab-7da6be82084d',
+            state: 'paused',
+            title: 'Task #2468',
+            repository: 'atta-labs/vinaya',
+            reference: '#2468',
+            taskNumber: 2468,
+            process: 'vinaya strict 0.5.22',
+            rounds: '1 round',
+            time: '41m 54s',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'Sandbox conformance (macOS) (run 142904381827, started 2026-12-01T18:56:17Z)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '24c48bcb-b026-41f2-b30b-ce2fa2280aec',
+            state: 'paused',
+            title: 'Task #2147',
+            repository: 'atta-labs/vinaya',
+            reference: '#2147',
+            taskNumber: 2147,
+            process: 'vinaya strict 0.5.22',
+            rounds: '1 round',
+            time: '1h 21m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'Sandbox conformance (macOS) (run 142919025744, started 2026-12-01T19:17:31Z)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '24c48bcb-b026-41f2-b30b-ce2fa2280aec',
+            state: 'paused',
+            title: 'Task #2147',
+            repository: 'atta-labs/vinaya',
+            reference: '#2147',
+            taskNumber: 2147,
+            process: 'vinaya strict 0.5.22',
+            rounds: '1 round',
+            time: '1h 21m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'Sandbox conformance (macOS) (run 142932455720, started 2026-12-01T19:37:03Z)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '24c48bcb-b026-41f2-b30b-ce2fa2280aec',
+            state: 'paused',
+            title: 'Task #2147',
+            repository: 'atta-labs/vinaya',
+            reference: '#2147',
+            taskNumber: 2147,
+            process: 'vinaya strict 0.5.22',
+            rounds: '1 round',
+            time: '1h 21m',
+            sweptBecause: 'pull request merged'
           }
         ]
       },
@@ -4159,6 +6050,25 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.18',
             rounds: '2 rounds',
             time: '41m 12s'
+          }
+        ]
+      },
+      {
+        key: 'Test (apps/cli, shard 1) (job 144838872460, step "Test shard 1\'s selected files", https://github.com/atta-labs/vinaya/actions/runs/47272077798/job/144838872460)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '3c0a5b7f-3b26-41da-8a69-260a0009ee88',
+            state: 'paused',
+            title: 'Task #2566',
+            repository: 'atta-labs/vinaya',
+            reference: '#2566',
+            taskNumber: 2566,
+            process: 'vinaya strict 0.5.23',
+            rounds: '1 round',
+            time: '33m 42s',
+            sweptBecause: 'pull request merged'
           }
         ]
       },
@@ -4253,6 +6163,25 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         ]
       },
       {
+        key: 'Test (apps/cli, shard 5) (job 138461322151, step "Test shard 5\'s selected files", https://github.com/atta-labs/vinaya/actions/runs/45397013556/job/138461322151)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '9338638e-9a6c-4746-988c-1a9f68d8e313',
+            state: 'green',
+            title: 'Task #2215',
+            repository: 'atta-labs/vinaya',
+            reference: '#2215',
+            taskNumber: 2215,
+            process: 'vinaya strict 0.5.11',
+            rounds: '5 rounds',
+            time: '17h 34m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
         key: 'Test (apps/cli, shard 5) (job 139767244580, step "Test shard 5\'s selected files", https://github.com/atta-labs/vinaya/actions/runs/45777623697/job/139767244580)',
         cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
         runCount: 1,
@@ -4285,6 +6214,25 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.12',
             rounds: '11 rounds',
             time: '1h 54m'
+          }
+        ]
+      },
+      {
+        key: 'Test (apps/cli, shard 5) (job 144848380309, step "Test shard 5\'s selected files", https://github.com/atta-labs/vinaya/actions/runs/47275115908/job/144848380309)',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '0ad2d110-4191-4b10-8572-22979ce3377a',
+            state: 'paused',
+            title: 'Task #2541',
+            repository: 'atta-labs/vinaya',
+            reference: '#2541',
+            taskNumber: 2541,
+            process: 'vinaya strict 0.5.23',
+            rounds: '3 rounds',
+            time: '20h 24m',
+            sweptBecause: 'pull request merged'
           }
         ]
       },
@@ -4413,6 +6361,139 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             time: '18m 16s'
           }
         ]
+      },
+      {
+        key: 'workflow Sandbox conformance (macOS) run 46691413044 ended failure',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '89a2a6f2-cc70-43bf-9ef8-068ba57c2f65',
+            state: 'paused',
+            title: 'Task #2467',
+            repository: 'atta-labs/vinaya',
+            reference: '#2467',
+            taskNumber: 2467,
+            process: 'vinaya strict 0.5.22',
+            rounds: '3 rounds',
+            time: '2h 07m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'workflow Sandbox conformance (macOS) run 46695010725 ended failure',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '89a2a6f2-cc70-43bf-9ef8-068ba57c2f65',
+            state: 'paused',
+            title: 'Task #2467',
+            repository: 'atta-labs/vinaya',
+            reference: '#2467',
+            taskNumber: 2467,
+            process: 'vinaya strict 0.5.22',
+            rounds: '3 rounds',
+            time: '2h 07m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'workflow Sandbox conformance (macOS) run 46698865380 ended failure',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '89a2a6f2-cc70-43bf-9ef8-068ba57c2f65',
+            state: 'paused',
+            title: 'Task #2467',
+            repository: 'atta-labs/vinaya',
+            reference: '#2467',
+            taskNumber: 2467,
+            process: 'vinaya strict 0.5.22',
+            rounds: '3 rounds',
+            time: '2h 07m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'workflow Sandbox conformance (macOS) run 46714429949 ended failure',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: 'd60523ef-54e2-4b69-9aab-7da6be82084d',
+            state: 'paused',
+            title: 'Task #2468',
+            repository: 'atta-labs/vinaya',
+            reference: '#2468',
+            taskNumber: 2468,
+            process: 'vinaya strict 0.5.22',
+            rounds: '1 round',
+            time: '41m 54s',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'workflow Sandbox conformance (macOS) run 46720529402 ended failure',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '24c48bcb-b026-41f2-b30b-ce2fa2280aec',
+            state: 'paused',
+            title: 'Task #2147',
+            repository: 'atta-labs/vinaya',
+            reference: '#2147',
+            taskNumber: 2147,
+            process: 'vinaya strict 0.5.22',
+            rounds: '1 round',
+            time: '1h 21m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'workflow Sandbox conformance (macOS) run 46724617681 ended failure',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '24c48bcb-b026-41f2-b30b-ce2fa2280aec',
+            state: 'paused',
+            title: 'Task #2147',
+            repository: 'atta-labs/vinaya',
+            reference: '#2147',
+            taskNumber: 2147,
+            process: 'vinaya strict 0.5.22',
+            rounds: '1 round',
+            time: '1h 21m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
+      },
+      {
+        key: 'workflow Sandbox conformance (macOS) run 46728337256 ended failure',
+        cells: [{ kind: 'text', text: 'unknown', tone: 'muted' }],
+        runCount: 1,
+        runs: [
+          {
+            id: '24c48bcb-b026-41f2-b30b-ce2fa2280aec',
+            state: 'paused',
+            title: 'Task #2147',
+            repository: 'atta-labs/vinaya',
+            reference: '#2147',
+            taskNumber: 2147,
+            process: 'vinaya strict 0.5.22',
+            rounds: '1 round',
+            time: '1h 21m',
+            sweptBecause: 'pull request merged'
+          }
+        ]
       }
     ],
     gap: null,
@@ -4430,8 +6511,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       bars: [
         {
           label: 'same finding stop',
-          value: '1 run stopped on it',
-          share: 0.005128205128205128,
+          value: '2 runs stopped on it',
+          share: 0.009259259259259259,
           tone: 'destructive',
           state: 'known'
         },
@@ -4444,13 +6525,13 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         }
       ],
       note: null,
-      coverage: '195 runs'
+      coverage: '216 runs'
     },
     summary: 'Findings a later round raised again, and the runs that stopped because the same finding came back.',
     coverage: [
       { value: '216', label: 'RUNS READ', tone: 'foreground' },
-      { value: '195', label: 'USED', tone: 'foreground' },
-      { value: '21', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
+      { value: '216', label: 'USED', tone: 'foreground' },
+      { value: '0', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
       {
         value: '0',
         label: 'NO WORK REFERENCE · LEFT OUT',
@@ -4470,8 +6551,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
     rows: [
       {
         key: 'same finding stop',
-        cells: [{ kind: 'text', text: '1 run stopped on it', tone: 'foreground' }],
-        runCount: 1,
+        cells: [{ kind: 'text', text: '2 runs stopped on it', tone: 'foreground' }],
+        runCount: 2,
         runs: [
           {
             id: '3393965e-93d7-40c0-aa26-af26865ee06a',
@@ -4483,6 +6564,18 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict',
             rounds: '3 rounds',
             time: '1h 41m'
+          },
+          {
+            id: 'aace8672-92dc-4d7d-8a85-264395dd03d6',
+            state: 'paused',
+            title: 'Task #2585',
+            repository: 'atta-labs/vinaya',
+            reference: '#2585',
+            taskNumber: 2585,
+            process: 'vinaya strict 0.5.23',
+            rounds: '2 rounds',
+            time: '4h 21m',
+            sweptBecause: 'continued as run 3ecf4d41-1c46-4ee8-bf10-f0531a4cfca7'
           }
         ]
       },
@@ -4501,21 +6594,21 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       figureLabel: 'process versions seen',
       figureTone: 'foreground',
       bars: [
-        { label: '0.5.10', value: '4 runs · 2 rounds', share: 0.07017543859649122, tone: 'primary', state: 'known' },
-        { label: '0.5.11', value: '22 runs · 3 rounds', share: 0.38596491228070173, tone: 'primary', state: 'known' },
-        { label: '0.5.12', value: '10 runs · 2 rounds', share: 0.17543859649122806, tone: 'primary', state: 'known' },
-        { label: '0.5.14', value: '2 runs · 1 round', share: 0.03508771929824561, tone: 'primary', state: 'known' },
-        { label: '0.5.15', value: '1 run · 1 round', share: 0.017543859649122806, tone: 'primary', state: 'known' }
+        { label: '0.5.10', value: '6 runs · 2 rounds', share: 0.09230769230769231, tone: 'primary', state: 'known' },
+        { label: '0.5.11', value: '24 runs · 3 rounds', share: 0.36923076923076925, tone: 'primary', state: 'known' },
+        { label: '0.5.12', value: '11 runs · 2 rounds', share: 0.16923076923076924, tone: 'primary', state: 'known' },
+        { label: '0.5.14', value: '2 runs · 1 round', share: 0.03076923076923077, tone: 'primary', state: 'known' },
+        { label: '0.5.15', value: '1 run · 1 round', share: 0.015384615384615385, tone: 'primary', state: 'known' }
       ],
       unknowns: [{ what: 'Unmet objectives', why: 'verdicts record no objectives' }],
       note: null,
-      coverage: '195 runs · median rounds to green'
+      coverage: '216 runs · median rounds to green'
     },
     summary: 'Runs by the process version they ran, with the median round each went green in.',
     coverage: [
       { value: '216', label: 'RUNS READ', tone: 'foreground' },
-      { value: '195', label: 'USED', tone: 'foreground' },
-      { value: '21', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
+      { value: '216', label: 'USED', tone: 'foreground' },
+      { value: '0', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
       {
         value: '0',
         label: 'NO WORK REFERENCE · LEFT OUT',
@@ -4535,8 +6628,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
     rows: [
       {
         key: '0.5.10',
-        cells: [{ kind: 'text', text: '4 runs · 2 rounds', tone: 'foreground' }],
-        runCount: 4,
+        cells: [{ kind: 'text', text: '6 runs · 2 rounds', tone: 'foreground' }],
+        runCount: 6,
         runs: [
           {
             id: '14e64b2c-940b-4762-b45c-38ab6b149a98',
@@ -4548,6 +6641,18 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.10',
             rounds: '5 rounds',
             time: '3h 23m'
+          },
+          {
+            id: '1ea2d82e-6bdd-49e3-b001-6ebb8787fd24',
+            state: 'green',
+            title: 'Task #2239',
+            repository: 'atta-labs/vinaya',
+            reference: '#2239',
+            taskNumber: 2239,
+            process: 'vinaya strict 0.5.10',
+            rounds: '1 round',
+            time: '1h 37m',
+            sweptBecause: 'pull request merged'
           },
           {
             id: '377676ce-e537-4d7a-b01a-9631c0629052',
@@ -4586,8 +6691,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       },
       {
         key: '0.5.11',
-        cells: [{ kind: 'text', text: '22 runs · 3 rounds', tone: 'foreground' }],
-        runCount: 22,
+        cells: [{ kind: 'text', text: '24 runs · 3 rounds', tone: 'foreground' }],
+        runCount: 24,
         runs: [
           {
             id: '0d7906e1-bc30-4ea0-a9db-93b40a7f78a6',
@@ -4648,8 +6753,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       },
       {
         key: '0.5.12',
-        cells: [{ kind: 'text', text: '10 runs · 2 rounds', tone: 'foreground' }],
-        runCount: 10,
+        cells: [{ kind: 'text', text: '11 runs · 2 rounds', tone: 'foreground' }],
+        runCount: 11,
         runs: [
           {
             id: '074eef54-ea82-460b-81cb-87ae299ccd5b',
@@ -4696,15 +6801,16 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             time: '35m 45s'
           },
           {
-            id: '6e9528f6-bbf3-40dc-ac2b-c975115f79a3',
+            id: '542ddfab-0d88-4c5e-91a6-51177342e3df',
             state: 'green',
-            title: 'Task #2310',
+            title: 'Task #2302',
             repository: 'atta-labs/vinaya',
-            reference: '#2310',
-            taskNumber: 2310,
+            reference: '#2302',
+            taskNumber: 2302,
             process: 'vinaya strict 0.5.12',
             rounds: '1 round',
-            time: '18m 43s'
+            time: '47m 28s',
+            sweptBecause: 'pull request merged'
           }
         ]
       },
@@ -4757,8 +6863,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       },
       {
         key: '0.5.16',
-        cells: [{ kind: 'text', text: '2 runs · 1 round', tone: 'foreground' }],
-        runCount: 2,
+        cells: [{ kind: 'text', text: '3 runs · 1 round', tone: 'foreground' }],
+        runCount: 3,
         runs: [
           {
             id: '6221dbe4-75ff-41ca-ae33-6eeb1130de23',
@@ -4770,6 +6876,18 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.16',
             rounds: '1 round',
             time: '13m 00s'
+          },
+          {
+            id: '8d9315ff-f88b-46e1-87f8-d3f7585b2b5c',
+            state: 'green',
+            title: 'Task #2358',
+            repository: 'atta-labs/vinaya',
+            reference: '#2358',
+            taskNumber: 2358,
+            process: 'vinaya strict 0.5.16',
+            rounds: '1 round',
+            time: '30m 42s',
+            sweptBecause: 'pull request merged'
           },
           {
             id: 'dfe7197e-be18-4d6b-8bb2-63b3cde62c1d',
@@ -4786,8 +6904,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       },
       {
         key: '0.5.17',
-        cells: [{ kind: 'text', text: '8 runs · 2 rounds', tone: 'foreground' }],
-        runCount: 8,
+        cells: [{ kind: 'text', text: '9 runs · 2 rounds', tone: 'foreground' }],
+        runCount: 9,
         runs: [
           {
             id: '51c9c9af-562a-46f8-b0a0-46f6fb0b9aed',
@@ -4972,8 +7090,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       },
       {
         key: '0.5.20',
-        cells: [{ kind: 'text', text: '4 runs · 2 rounds', tone: 'foreground' }],
-        runCount: 4,
+        cells: [{ kind: 'text', text: '5 runs · 2 rounds', tone: 'foreground' }],
+        runCount: 5,
         runs: [
           {
             id: '15c251a5-715e-49ef-a6b3-4070d5139664',
@@ -4996,6 +7114,18 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.20',
             rounds: '2 rounds',
             time: '11m 18s'
+          },
+          {
+            id: 'b393a421-dbb1-46ad-bc22-7aedba356ce1',
+            state: 'green',
+            title: 'Task #2440',
+            repository: 'atta-labs/vinaya',
+            reference: '#2440',
+            taskNumber: 2440,
+            process: 'vinaya strict 0.5.20',
+            rounds: '2 rounds',
+            time: '3h 22m',
+            sweptBecause: 'pull request merged'
           },
           {
             id: 'd6b65c9e-8577-4f4b-a5f7-5f25ddbf37b4',
@@ -5052,8 +7182,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       },
       {
         key: '0.5.22',
-        cells: [{ kind: 'text', text: '8 runs · 2 rounds', tone: 'foreground' }],
-        runCount: 8,
+        cells: [{ kind: 'text', text: '11 runs · 2 rounds', tone: 'foreground' }],
+        runCount: 11,
         runs: [
           {
             id: '19d152d2-e9b6-4be5-857d-445980b273df',
@@ -5065,6 +7195,18 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.22',
             rounds: '2 rounds',
             time: '23m 30s'
+          },
+          {
+            id: '24c48bcb-b026-41f2-b30b-ce2fa2280aec',
+            state: 'paused',
+            title: 'Task #2147',
+            repository: 'atta-labs/vinaya',
+            reference: '#2147',
+            taskNumber: 2147,
+            process: 'vinaya strict 0.5.22',
+            rounds: '1 round',
+            time: '1h 21m',
+            sweptBecause: 'pull request merged'
           },
           {
             id: '35233fcd-35ab-45af-acb3-a1b8fae2e1a2',
@@ -5098,24 +7240,13 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.22',
             rounds: '1 round',
             time: '34m 10s'
-          },
-          {
-            id: 'c50c48f7-d99a-4cb4-80d2-c91b7248a6c0',
-            state: 'green',
-            title: 'Task #2465',
-            repository: 'atta-labs/vinaya',
-            reference: '#2465',
-            taskNumber: 2465,
-            process: 'vinaya strict 0.5.22',
-            rounds: '1 round',
-            time: '13m 59s'
           }
         ]
       },
       {
         key: '0.5.23',
-        cells: [{ kind: 'text', text: '57 runs · 2 rounds', tone: 'foreground' }],
-        runCount: 57,
+        cells: [{ kind: 'text', text: '65 runs · 2 rounds', tone: 'foreground' }],
+        runCount: 65,
         runs: [
           {
             id: '00fd3a20-9bf2-4330-9930-62ca070ad85c',
@@ -5140,6 +7271,18 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             time: '39m 04s'
           },
           {
+            id: '0ad2d110-4191-4b10-8572-22979ce3377a',
+            state: 'paused',
+            title: 'Task #2541',
+            repository: 'atta-labs/vinaya',
+            reference: '#2541',
+            taskNumber: 2541,
+            process: 'vinaya strict 0.5.23',
+            rounds: '3 rounds',
+            time: '20h 24m',
+            sweptBecause: 'pull request merged'
+          },
+          {
             id: '0f325ac9-b11b-4903-a784-7837891c7a2a',
             state: 'green',
             title: 'Task #2510',
@@ -5160,17 +7303,6 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.23',
             rounds: '1 round',
             time: '6m 07s'
-          },
-          {
-            id: '1ef3c1ee-93a0-456f-919f-a87a11678146',
-            state: 'green',
-            title: 'Task #2519',
-            repository: 'atta-labs/vinaya',
-            reference: '#2519',
-            taskNumber: 2519,
-            process: 'vinaya strict 0.5.23',
-            rounds: '3 rounds',
-            time: '13m 19s'
           }
         ]
       },
@@ -5208,36 +7340,36 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       bars: [
         {
           label: '3 files or fewer',
-          value: '16 runs · 1 round',
-          share: 0.13445378151260504,
+          value: '18 runs · 1 round',
+          share: 0.14173228346456693,
           tone: 'success',
           state: 'known'
         },
         {
           label: '4 to 10 files',
-          value: '70 runs · 1 round',
-          share: 0.5882352941176471,
+          value: '72 runs · 1 round',
+          share: 0.5669291338582677,
           tone: 'success',
           state: 'known'
         },
         {
           label: '11 files or more',
-          value: '33 runs · 2 rounds',
-          share: 0.2773109243697479,
+          value: '37 runs · 2 rounds',
+          share: 0.29133858267716534,
           tone: 'warning',
           state: 'known'
         }
       ],
       unknowns: [],
       note: null,
-      coverage: '119 green runs · a band needs 5 runs'
+      coverage: '127 green runs · a band needs 5 runs'
     },
     summary:
       'Green runs banded by how many files the green round changed, with the median round each band went green in. A band of fewer than 5 runs shows its count and no figure.',
     coverage: [
       { value: '216', label: 'RUNS READ', tone: 'foreground' },
-      { value: '195', label: 'USED', tone: 'foreground' },
-      { value: '21', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
+      { value: '216', label: 'USED', tone: 'foreground' },
+      { value: '0', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
       {
         value: '0',
         label: 'NO WORK REFERENCE · LEFT OUT',
@@ -5257,8 +7389,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
     rows: [
       {
         key: '3 files or fewer',
-        cells: [{ kind: 'text', text: '16 runs · 1 round', tone: 'foreground' }],
-        runCount: 16,
+        cells: [{ kind: 'text', text: '18 runs · 1 round', tone: 'foreground' }],
+        runCount: 18,
         runs: [
           {
             id: '00fd3a20-9bf2-4330-9930-62ca070ad85c',
@@ -5319,8 +7451,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       },
       {
         key: '4 to 10 files',
-        cells: [{ kind: 'text', text: '70 runs · 1 round', tone: 'foreground' }],
-        runCount: 70,
+        cells: [{ kind: 'text', text: '72 runs · 1 round', tone: 'foreground' }],
+        runCount: 72,
         runs: [
           {
             id: '074eef54-ea82-460b-81cb-87ae299ccd5b',
@@ -5367,22 +7499,23 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             time: '33m 25s'
           },
           {
-            id: '1f7bc4ea-3c5f-41b4-8ccb-c8c1a8756897',
+            id: '17196306-82d4-4a78-a86e-311d4ae7671c',
             state: 'green',
-            title: 'Task #2217',
+            title: 'Task #2226',
             repository: 'atta-labs/vinaya',
-            reference: '#2217',
-            taskNumber: 2217,
+            reference: '#2226',
+            taskNumber: 2226,
             process: 'vinaya strict',
-            rounds: '2 rounds',
-            time: '22m 22s'
+            rounds: '3 rounds',
+            time: '2h 01m',
+            sweptBecause: 'quiet for seven days after it exited'
           }
         ]
       },
       {
         key: '11 files or more',
-        cells: [{ kind: 'text', text: '33 runs · 2 rounds', tone: 'foreground' }],
-        runCount: 33,
+        cells: [{ kind: 'text', text: '37 runs · 2 rounds', tone: 'foreground' }],
+        runCount: 37,
         runs: [
           {
             id: '02546828-3b02-40aa-8078-cdeb646c4c47',
@@ -5451,29 +7584,29 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
       id: 'confidence',
       number: 'Q11',
       question: 'Does stated confidence predict review outcome?',
-      figure: '87%',
+      figure: '84%',
       figureLabel: 'of confident rounds were approved',
       figureTone: 'foreground',
       bars: [
-        { label: '80 or more', value: '67 of 77 approved', share: 0.8701298701298701, tone: 'success', state: 'known' },
+        { label: '80 or more', value: '72 of 86 approved', share: 0.8372093023255814, tone: 'success', state: 'known' },
         {
           label: 'under 80',
-          value: '26 of 28 approved',
-          share: 0.9285714285714286,
+          value: '34 of 36 approved',
+          share: 0.9444444444444444,
           tone: 'destructive',
           state: 'known'
         }
       ],
-      unknowns: [{ what: 'Rounds without a figure', why: '40 rounds stated no confidence or verdict' }],
+      unknowns: [{ what: 'Rounds without a figure', why: '44 rounds stated no confidence or verdict' }],
       note: null,
-      coverage: '145 rounds from round 2 on'
+      coverage: '166 rounds from round 2 on'
     },
     summary:
       'The confidence a developer stated in each round from round 2 on, beside whether every reviewer approved that round. 80 or more counts as confident.',
     coverage: [
       { value: '216', label: 'RUNS READ', tone: 'foreground' },
-      { value: '195', label: 'USED', tone: 'foreground' },
-      { value: '21', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
+      { value: '216', label: 'USED', tone: 'foreground' },
+      { value: '0', label: 'UNFINISHED · LEFT OUT', tone: 'muted', hint: 'Their run has not ended yet' },
       {
         value: '0',
         label: 'NO WORK REFERENCE · LEFT OUT',
@@ -5481,7 +7614,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         hint: 'Finished, but named no task, plan task or phase'
       },
       {
-        value: '3',
+        value: '4',
         label: 'REASONS UNKNOWN',
         tone: 'muted',
         hint: 'Each reason a figure could not be read, counted once however many runs it touches'
@@ -5493,8 +7626,8 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
     rows: [
       {
         key: '80 or more',
-        cells: [{ kind: 'text', text: '67 of 77 approved', tone: 'foreground' }],
-        runCount: 64,
+        cells: [{ kind: 'text', text: '72 of 86 approved', tone: 'foreground' }],
+        runCount: 70,
         runs: [
           {
             id: '02546828-3b02-40aa-8078-cdeb646c4c47',
@@ -5506,6 +7639,18 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.18',
             rounds: '2 rounds',
             time: '41m 54s'
+          },
+          {
+            id: '0ad2d110-4191-4b10-8572-22979ce3377a',
+            state: 'paused',
+            title: 'Task #2541',
+            repository: 'atta-labs/vinaya',
+            reference: '#2541',
+            taskNumber: 2541,
+            process: 'vinaya strict 0.5.23',
+            rounds: '3 rounds',
+            time: '20h 24m',
+            sweptBecause: 'pull request merged'
           },
           {
             id: '0d7906e1-bc30-4ea0-a9db-93b40a7f78a6',
@@ -5539,24 +7684,13 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
             process: 'vinaya strict 0.5.10',
             rounds: '5 rounds',
             time: '3h 23m'
-          },
-          {
-            id: '15f4c9e8-2447-4d9c-b072-e22979f5ede6',
-            state: 'green',
-            title: 'Task #2389',
-            repository: 'atta-labs/vinaya',
-            reference: '#2389',
-            taskNumber: 2389,
-            process: 'vinaya strict 0.5.18',
-            rounds: '2 rounds',
-            time: '30m 50s'
           }
         ]
       },
       {
         key: 'under 80',
-        cells: [{ kind: 'text', text: '26 of 28 approved', tone: 'foreground' }],
-        runCount: 25,
+        cells: [{ kind: 'text', text: '34 of 36 approved', tone: 'foreground' }],
+        runCount: 30,
         runs: [
           {
             id: '092020ab-dde4-45a2-a5ee-4c425f6baea9',

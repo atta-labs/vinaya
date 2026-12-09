@@ -342,6 +342,22 @@ describe('unknown figures', () => {
     expect(strip(four)).toBe(strip(one))
     expect(four.counts.some((c) => c.label === 'FIGURES UNKNOWN')).toBe(false)
   })
+
+  test('a figure missing for two different reasons shows each reason, and the strip counts both', () => {
+    const missing = run('a', { timeToGreenMs: unknown('no time to green recorded') })
+    const twice = [missing, run('b', { timeToGreenMs: unknown('no time to green recorded') })]
+    const other = run('c', { timeToGreenMs: unknown('the run has not ended') })
+    const one = presentStatisticsPicture(twice, ALL, NOW, READ)
+    const two = presentStatisticsPicture([...twice, other], ALL, NOW, READ)
+    if (one.kind !== 'answers' || two.kind !== 'answers') throw new Error('no answers')
+    const q1 = two.answers.find((a) => a.id === 'q1')?.unknowns ?? []
+    expect(q1.filter((u) => u.what.startsWith('Time to green'))).toEqual([
+      { what: 'Time to green · 2 runs', why: 'no time to green recorded' },
+      { what: 'Time to green', why: 'the run has not ended' }
+    ])
+    const strip = (p: typeof one) => Number(p.counts.find((c) => c.label === 'REASONS UNKNOWN')?.value)
+    expect(strip(two)).toBe(strip(one) + 1)
+  })
 })
 
 describe('a run the sweep closed', () => {

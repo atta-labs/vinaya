@@ -167,17 +167,23 @@ function figureName(figure: string): string {
 
 type UnknownGroup = { what: string; why: string; count: number; unit: 'run' | 'seat' | null; keys: Set<string> }
 
+/** A reason without the numbers it carries ("2 pause(s) not ended"), so one reason counted on many runs is one. */
+function reasonKey(reason: string): string {
+  return reason.replace(/\d+/g, '#')
+}
+
 /**
- * `unknowns` grouped by the figure they leave unknown, most touched first. A figure missing for several reasons is one
- * group, given its most common reason, so a reason that carries its own number ("2 pause(s) not ended") never splits
- * one gap into many.
+ * `unknowns` grouped by the figure they leave unknown and the reason it is unknown, most touched first. Reasons that
+ * differ only by the number they carry ("2 pause(s) not ended", "1 pause(s) not ended") are one reason, shown as its
+ * most common wording; a figure missing for two different reasons is two groups, each with its own reason.
  */
 function groupUnknowns(unknowns: readonly UnknownFigure[]): UnknownGroup[] {
   const groups = new Map<string, UnknownGroup & { reasons: Map<string, number> }>()
   for (const u of unknowns) {
     const what = figureName(u.figure)
     const unit = unitOf(u.figure)
-    const group = groups.get(what) ?? {
+    const groupKey = `${what}\u0000${reasonKey(u.reason)}`
+    const group = groups.get(groupKey) ?? {
       what,
       why: u.reason,
       count: 0,
@@ -189,7 +195,7 @@ function groupUnknowns(unknowns: readonly UnknownFigure[]): UnknownGroup[] {
     group.reasons.set(u.reason, (group.reasons.get(u.reason) ?? 0) + 1)
     if (unit && unit.unit === group.unit) group.keys.add(unit.key)
     else group.unit = null
-    groups.set(what, group)
+    groups.set(groupKey, group)
   }
   return [...groups.values()]
     .map(({ reasons, ...group }) => ({
@@ -200,16 +206,22 @@ function groupUnknowns(unknowns: readonly UnknownFigure[]): UnknownGroup[] {
 }
 
 /**
- * How many figures an answer leaves unknown, each once however many runs it touches: the ones it names itself and the
- * ones its coverage lists, a figure named in both counted once. What the strip adds up.
+ * How many reasons an answer gives for a figure it cannot read, each once however many runs it touches: a figure with
+ * the reason it is unknown, from the ones the answer names itself and the ones its coverage lists, a pair named in
+ * both counted once. What the strip adds up.
  */
 function reasonsIn(unknowns: readonly UnknownFigure[], named: readonly StatisticsUnknown[] = []): number {
-  const key = (what: string) => what.toLowerCase().replace(/[^a-z]/g, '')
-  return new Set([...named.map((u) => key(u.what)), ...groupUnknowns(unknowns).map((g) => key(humanFigure(g.what)))])
-    .size
+  const key = (what: string, why: string) =>
+    `${what.toLowerCase().replace(/[^a-z]/g, '')}:${reasonKey(why)
+      .toLowerCase()
+      .replace(/[^a-z#]/g, '')}`
+  return new Set([
+    ...named.map((u) => key(u.what, u.why)),
+    ...groupUnknowns(unknowns).map((g) => key(humanFigure(g.what), g.why))
+  ]).size
 }
 
-/** The unknowns a card lists: one per figure, named without a run id, at most `limit`. Every one reaches the strip. */
+/** The unknowns a card lists: one per figure and reason, named without a run id, at most `limit`. Every one reaches the strip. */
 function unknownsOf(unknowns: readonly UnknownFigure[], limit = 2): StatisticsUnknown[] {
   return groupUnknowns(unknowns)
     .slice(0, limit)

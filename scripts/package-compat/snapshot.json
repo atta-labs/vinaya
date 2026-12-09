@@ -558,7 +558,6 @@
             "repoSegment",
             "reservedNamesOf",
             "resolveSettings",
-            "runGh",
             "sendLocalCopy",
             "spanIdFor",
             "spanName",
@@ -658,7 +657,6 @@
             "repoSegment",
             "reservedNamesOf",
             "resolveSettings",
-            "runGh",
             "sendLocalCopy",
             "spanIdFor",
             "spanName",
@@ -1081,7 +1079,6 @@
             "resolveSettings": [
               "function resolveSettings(input: { repoRoot: string; repository?: string; vinayaHome?: string; passed?: PassedSettings; }): SettingsResult;"
             ],
-            "runGh": ["const runGh: Gh"],
             "sendLocalCopy": ["function sendLocalCopy(options: SendLocalCopyOptions): Promise<LocalCopyReport>;"],
             "spanIdFor": ["function spanIdFor(runId: string, key: string): string;"],
             "spanName": [

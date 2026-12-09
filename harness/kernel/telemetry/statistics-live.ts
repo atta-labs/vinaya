@@ -7,7 +7,7 @@
 import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import { connect, repoSegment, runGh, sendLocalCopy } from '@attalabs/vinaya-log-sdk'
+import { connect, repoSegment, sendLocalCopy } from '@attalabs/vinaya-log-sdk'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import { configProvider } from '@harness/kernel/config/loader/config-provider.js'
 import { resolveLogsHeaderValues } from '@harness/kernel/config/schema/config-schema.js'
@@ -16,7 +16,7 @@ import { processLocalCopyPlace, resolveProcessOtlpAddress } from '@harness/kerne
 import { RUNTIME_DIR_ENV_KEY, repoRootSync, runtimeDirForRepoAsync } from '@harness/kernel/run-paths.js'
 import { type CollectServer, collectSummaries } from './statistics/collect'
 import { statisticsStoreDir } from './statistics/store'
-import { ghSweepForge, type SweepOptions, type SweepReport, sweepOpenRuns } from './statistics/sweep'
+import { asyncGh, ghSweepForge, type SweepOptions, type SweepReport, sweepOpenRuns } from './statistics/sweep'
 
 /** Where a repository's runs are read from and kept. */
 export type StatsPlace = {
@@ -110,7 +110,7 @@ export async function liveSweep(
     storeDir: place.storeDir,
     folder: place.folder,
     ...(server === undefined ? {} : { server }),
-    forge: ghSweepForge(runGh, repository),
+    forge: ghSweepForge(asyncGh(), repository),
     open: (runId, workRef) =>
       connect({
         runId,

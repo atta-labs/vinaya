@@ -17,6 +17,7 @@
  * The forge and the Log handle arrive as arguments, so a test proves every rule with no network.
  */
 
+import { execFile } from 'node:child_process'
 import { EVENT_NAMES as E, latestOpenStart, type OtelRecord, type SweptRun } from '@attalabs/vinaya-log-sdk'
 import { type CollectServer, readRunRecords } from './collect'
 import { createStatisticsStore } from './store'
@@ -29,10 +30,13 @@ export const ACTIVE_MS = 60 * 60 * 1000
 
 export type PullRequestState = 'open' | 'merged' | 'closed'
 
-/** What the forge says now; `null` when it could not be read, which leaves the run open for a later sweep. */
+/**
+ * What the forge says now; `null` when it could not be read, which leaves the run open for a later sweep. A read may
+ * answer later: the live forge runs `gh` without blocking, so a runner sweeping beside its own task keeps running.
+ */
 export type SweepForge = {
-  pullRequest(number: number): PullRequestState | null
-  issue(workRef: string): 'open' | 'closed' | null
+  pullRequest(number: number): Promise<PullRequestState | null> | PullRequestState | null
+  issue(workRef: string): Promise<'open' | 'closed' | null> | 'open' | 'closed' | null
 }
 
 /** An open run as the sweep sees it. */
@@ -53,7 +57,7 @@ export type OpenRun = {
 export type SweepDecision = { close: true; outcome: SweptRun['outcome']; rule: string } | { close: false; why: string }
 
 /** The rules, applied to one open run. `newer` is the run id of a later run of the same work, when one started. */
-export function decideSweep(
+export async function decideSweep(
   run: OpenRun,
   context: {
     newer: string | null
@@ -62,18 +66,18 @@ export function decideSweep(
     /** The run `newer` is starting now in its place: the task-start close, where recent activity is that run's past. */
     replacing?: boolean
   }
-): SweepDecision {
+): Promise<SweepDecision> {
   if (context.replacing !== true && context.now - run.lastAt < ACTIVE_MS)
     return { close: false, why: 'active in the last hour' }
   const settled = run.pullRequestState === 'merged' || run.pullRequestState === 'closed'
-  const read = settled || run.pullRequest === null ? undefined : context.forge.pullRequest(run.pullRequest)
+  const read = settled || run.pullRequest === null ? undefined : await context.forge.pullRequest(run.pullRequest)
   // A forge that could not be read settles nothing: the run waits for a sweep that can read it.
   if (read === null) return { close: false, why: 'its pull request could not be read from the forge' }
   const state = read ?? run.pullRequestState
   if (state === 'merged') return { close: true, outcome: 'ready', rule: 'pull request merged' }
   if (state === 'closed') return { close: true, outcome: 'stopped', rule: 'pull request closed' }
   if (context.newer !== null) return { close: true, outcome: 'stopped', rule: `continued as run ${context.newer}` }
-  const issue = run.workRef === null ? undefined : context.forge.issue(run.workRef)
+  const issue = run.workRef === null ? undefined : await context.forge.issue(run.workRef)
   if (issue === 'closed') return { close: true, outcome: 'stopped', rule: 'issue closed' }
   if (issue === null && ISSUE_REF.test(run.workRef ?? ''))
     return { close: false, why: 'its Issue could not be read from the forge' }
@@ -204,7 +208,7 @@ export async function sweepOpenRuns(options: SweepOptions): Promise<SweepReport>
         continue
       }
       const newer = only !== undefined ? only.current : newerRun(summary, all)
-      const decision = decideSweep(open, { newer, forge: options.forge, now, replacing: only !== undefined })
+      const decision = await decideSweep(open, { newer, forge: options.forge, now, replacing: only !== undefined })
       if (!decision.close) {
         report.left.push({ runId, why: decision.why })
         continue
@@ -232,7 +236,7 @@ export async function sweepOpenRuns(options: SweepOptions): Promise<SweepReport>
 }
 
 /** Runs `gh` with the given arguments: standard output on success, `undefined` on any failure. */
-export type SweepGh = (args: readonly string[]) => string | undefined
+export type SweepGh = (args: readonly string[]) => Promise<string | undefined> | string | undefined
 
 function stateOf(output: string | undefined): string | null {
   if (output === undefined) return null
@@ -244,17 +248,35 @@ function stateOf(output: string | undefined): string | null {
   }
 }
 
+/**
+ * A forge reader that runs `command` (by default `gh`) without blocking: its output when it exits 0, else
+ * `undefined`. The Engine runner sweeps beside its own task, so a read never holds the runner's event loop while the
+ * task's own children run; a read that takes more than `timeoutMs` is killed and reads as `undefined`, which leaves
+ * the run open.
+ */
+export function asyncGh(command = 'gh', prefix: readonly string[] = [], timeoutMs = 15_000): SweepGh {
+  return (args) =>
+    new Promise((done) => {
+      execFile(
+        command,
+        [...prefix, ...args],
+        { encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL' },
+        (error, stdout) => done(error === null ? stdout : undefined)
+      )
+    })
+}
+
 /** The forge as `gh` reads it for one repository. A work reference that is not an Issue number is never read. */
 export function ghSweepForge(gh: SweepGh, repository: string): SweepForge {
   return {
-    pullRequest(number) {
-      const state = stateOf(gh(['pr', 'view', String(number), '--repo', repository, '--json', 'state']))
+    async pullRequest(number) {
+      const state = stateOf(await gh(['pr', 'view', String(number), '--repo', repository, '--json', 'state']))
       return state === 'open' || state === 'merged' || state === 'closed' ? state : null
     },
-    issue(workRef) {
+    async issue(workRef) {
       const number = /^#?(\d+)$/.exec(workRef)?.[1]
       if (number === undefined) return null
-      const state = stateOf(gh(['issue', 'view', number, '--repo', repository, '--json', 'state']))
+      const state = stateOf(await gh(['issue', 'view', number, '--repo', repository, '--json', 'state']))
       return state === 'open' || state === 'closed' ? state : null
     }
   }
