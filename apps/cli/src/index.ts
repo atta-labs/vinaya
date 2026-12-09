@@ -176,6 +176,18 @@ try {
       }
       break
     }
+    case 'vibe': {
+      const [subcommand, ...rest] = args
+      if (subcommand === 'review') {
+        await (await import('./commands/vibe-review.js')).vibeReviewCommand(rest)
+      } else if (subcommand === '--help' || subcommand === '-h') {
+        printGroupHelp('vibe')
+      } else {
+        console.error(`Unknown 'vibe' subcommand: ${subcommand ?? '(none)'} (expected 'review')`)
+        process.exit(2)
+      }
+      break
+    }
     case 'quickstart': {
       await (await import('./commands/quickstart.js')).quickstartCommand(args)
       break
