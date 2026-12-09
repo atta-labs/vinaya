@@ -274,14 +274,15 @@ function summarizeSeats(
   const seatNames = new Set<string>([...(strings(runAttrs, A.runSeats) ?? []), ...named.keys()])
   for (const r of [...spans, ...startedOnly]) seatNames.add(seatOfAgent(r))
 
+  const codingAgents = new Set<string>(
+    [...spans, ...startedOnly].map((r) => str(r.attributes, A.codingAgent)).filter((v): v is string => v !== null)
+  )
   const seats: SeatSummary[] = []
   const all: Interval[] = []
   for (const seat of [...seatNames].sort()) {
     const mine = spans.filter((r) => seatOfAgent(r) === seat)
     const open = startedOnly.filter((r) => seatOfAgent(r) === seat).length
-    const models = new Set<string>()
     const fromStart = named.get(seat)
-    if (fromStart !== undefined) models.add(fromStart)
     const intervals: Interval[] = []
     let timed = 0
     let sum = 0
@@ -291,10 +292,14 @@ function summarizeSeats(
     const reasons: string[] = []
     let unknownUsage = 0
     let unknownCost = 0
-    for (const span of [...mine, ...startedOnly.filter((r) => seatOfAgent(r) === seat)]) {
-      const requested = str(span.attributes, A.requestModel)
-      if (requested !== null) models.add(requested)
-    }
+    // What the agent reported, else what it was asked to run, else the run start.
+    // A value equal to a coding agent this run's agent spans record is a vendor, not a model.
+    const own = [...mine, ...startedOnly.filter((r) => seatOfAgent(r) === seat)]
+    const reported = own.map((r) => str(r.attributes, A.responseModel)).filter((v): v is string => v !== null)
+    const requested = own.map((r) => str(r.attributes, A.requestModel)).filter((v): v is string => v !== null)
+    const fromStartList = fromStart === undefined ? [] : [fromStart]
+    const picked = reported.length > 0 ? reported : requested.length > 0 ? requested : fromStartList
+    const models = new Set<string>(picked.filter((m) => !codingAgents.has(m)))
     for (const span of mine) {
       const interval = intervalOf(span)
       if (interval === null) unfinished += 1

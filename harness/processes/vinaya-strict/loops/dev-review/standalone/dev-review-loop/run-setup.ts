@@ -110,14 +110,10 @@ export async function initializeRunBody(c: LoopRunContext): Promise<void> {
     // fails schema validation silently (`log()` never throws — `loop_started`
     // just never lands in the outbox; found live authoring this task).
     reviewers: ['code-reviewer', 'security'],
-    // issue-661, O1: the developer's own resolved model when `runTask`
-    // resolved one, else the vendor name unchanged — reviewer/security
-    // model resolution is out of this task's boundary.
-    models: {
-      developer: c.dispatchModel ?? c.dispatchAgent,
-      'code-reviewer': c.dispatchAgent,
-      security: c.dispatchAgent
-    },
+    // The developer's own resolved model when `runTask` resolved one; a seat
+    // whose model is not known has no key, so the run start writes it bare.
+    // The agent vendor name is never a model.
+    models: c.dispatchModel ? { developer: c.dispatchModel } : {},
     // O4: the repo-wide default, corrected to the REAL
     // `reviewPolicy()` value the moment the widened `try` below reads it
     // successfully (O6: `config` must be valid — never built from a

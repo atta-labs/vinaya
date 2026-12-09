@@ -299,6 +299,40 @@ describe('summarizeRun: seats', () => {
     expect(summary?.agentClockMs).toEqual({ known: true, value: 50_000 })
   })
 
+  test('a seat counts the response model, never the coding agent the run start named, and keeps aliases apart', () => {
+    const named = (seatModel: string) =>
+      baseRun().map((r) =>
+        r.attributes?.[A.runSeatModels] === undefined
+          ? r
+          : { ...r, attributes: { ...r.attributes, [A.runSeatModels]: [`seat-a=${seatModel}`] } }
+      )
+    const seatA = (records: ReturnType<typeof baseRun>) =>
+      summarizeRun(records)?.seats.find((s) => s.seat === 'seat-a')?.models
+    // Response model wins over the request model and the run start's vendor name.
+    expect(
+      seatA([
+        ...named('claude'),
+        agent('seat-a', 110, 120, {
+          [A.codingAgent]: 'claude',
+          [A.requestModel]: 'sonnet',
+          [A.responseModel]: 'claude-sonnet-5-5'
+        })
+      ])
+    ).toEqual(['claude-sonnet-5-5'])
+    // No model on the span: the run's coding agent is not a model.
+    expect(seatA([...named('claude'), agent('seat-a', 110, 120, { [A.codingAgent]: 'claude' })])).toEqual([])
+    // No agent span: the run-start value stays as recorded.
+    expect(seatA(named('claude'))).toEqual(['claude'])
+    // Aliases stay two values.
+    expect(
+      seatA([
+        ...named('claude'),
+        agent('seat-a', 110, 120, { [A.codingAgent]: 'claude', [A.responseModel]: 'claude-sonnet-5-5' }),
+        agent('seat-a', 120, 130, { [A.codingAgent]: 'claude', [A.responseModel]: 'sonnet' })
+      ])
+    ).toEqual(['claude-sonnet-5-5', 'sonnet'])
+  })
+
   test('a seat with no usage reads unknown, with a count and each distinct reason', () => {
     const records = [
       ...baseRun(),
