@@ -14,7 +14,7 @@ import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'rea
 /** How long one tick lasts, in ms. */
 export const TICK = 280
 
-const CARD = 'absolute rounded-lg border border-border bg-card text-card-foreground shadow-xs'
+const CARD = 'absolute rounded-lg border border-border bg-card text-card-foreground'
 
 /**
  * A card in a picture: the one surface every part of every picture is drawn on, placed by its caller (a position and

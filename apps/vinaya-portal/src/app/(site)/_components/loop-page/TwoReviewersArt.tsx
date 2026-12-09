@@ -1,8 +1,8 @@
 'use client'
 
-import { Text, cn } from '@vinaya/ui'
+import { FadeSwap, Text, cn } from '@vinaya/ui'
 import { GitMerge, GitPullRequest } from 'lucide-react'
-import { AnimatePresence, motion } from 'motion/react'
+import { motion } from 'motion/react'
 import { NamedIcon } from '../icons'
 import { ArtCard, ArtFrame, ArtHead, Chip, Meta, Slot, type Mood, useLoopClock } from './loop-kit'
 
@@ -48,13 +48,7 @@ function Reviewer({
   mood: Mood
 }) {
   return (
-    <ArtCard
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -10 }}
-      transition={{ duration: 0.3 }}
-      className={cn('top-0 flex h-76 w-38 flex-col items-center', place)}
-    >
+    <ArtCard className={cn('top-0 flex h-76 w-38 flex-col items-center', place)}>
       <span className='mt-10 flex'>
         <NamedIcon name={agent} size='display' still={!reading} />
       </span>
@@ -104,10 +98,9 @@ export function TwoReviewersArt() {
         <Meta className='text-muted-foreground'>Security</Meta>
         <Meta className='text-muted-foreground/80'>closed</Meta>
       </Slot>
-      <AnimatePresence mode='wait' initial={false}>
+      <FadeSwap swapKey={fixing ? 'code-gap' : `code-${round}`}>
         {!fixing && (
           <Reviewer
-            key={`code-${round}`}
             place='left-0'
             agent='Reviewer'
             name='Code'
@@ -117,11 +110,10 @@ export function TwoReviewersArt() {
             mood={round === 1 ? 'destructive' : 'success'}
           />
         )}
-      </AnimatePresence>
-      <AnimatePresence mode='wait' initial={false}>
+      </FadeSwap>
+      <FadeSwap swapKey={fixing ? 'security-gap' : `security-${round}`}>
         {!fixing && (
           <Reviewer
-            key={`security-${round}`}
             place='left-92'
             agent='Security Reviewer'
             name='Security'
@@ -131,7 +123,7 @@ export function TwoReviewersArt() {
             mood='success'
           />
         )}
-      </AnimatePresence>
+      </FadeSwap>
 
       {/* the pull request between them: its diff, rewritten by the fix, and ready to merge at the end */}
       <ArtCard

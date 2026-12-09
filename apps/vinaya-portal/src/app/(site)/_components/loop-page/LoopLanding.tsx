@@ -1,13 +1,13 @@
 import { LoopMark } from '../LoopPanel'
-import { type LoopKind, loopAccent } from './accent'
+import type { LoopKind } from './loop-kind'
 import { type PartAuras, type PartLandingContent, PartLanding } from './PartLanding'
 
 /** A review loop's page: the part page (PartLanding), its mark the loop itself, arriving and drawing itself, and its
  * close the other loop, running. */
-export interface LoopLandingContent extends Omit<PartLandingContent, 'mark' | 'accent' | 'auras' | 'next'> {
+export interface LoopLandingContent extends Omit<PartLandingContent, 'mark' | 'auras' | 'next'> {
   kind: LoopKind
   docs: string
-  next: Omit<PartLandingContent['next'], 'mark' | 'accent'> & { kind: LoopKind; docs: string }
+  next: Omit<PartLandingContent['next'], 'mark'> & { kind: LoopKind; docs: string }
 }
 
 /** each loop's auras: no colour shared between the two pages */
@@ -29,9 +29,8 @@ export function LoopLanding({ page }: { page: LoopLandingContent }) {
       page={{
         ...rest,
         mark: <LoopMark kind={kind} arrive />,
-        accent: loopAccent(kind),
         auras: AURAS[kind],
-        next: { ...next, mark: <LoopMark kind={next.kind} running />, accent: loopAccent(next.kind) }
+        next: { ...next, mark: <LoopMark kind={next.kind} running /> }
       }}
     />
   )

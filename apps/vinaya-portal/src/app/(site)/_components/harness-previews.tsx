@@ -6,7 +6,7 @@ import { Flex, Text } from '@vinaya/ui'
 import { EngineReactor, POWER } from './engine-reactor'
 import { ELEMENT_ICONS } from './icons'
 import { LoopMark } from './LoopPanel'
-import type { LoopKind } from './loop-page/accent'
+import type { LoopKind } from './loop-page/loop-kind'
 
 // The Harness menu's right-hand scenes for its overview and its Engine. The two loops' scenes are the loops themselves
 // (LoopPreview in LoopPanel.tsx), and the Engine draws them as the loop pages do (LoopMark). Each is drawn 140 pixels

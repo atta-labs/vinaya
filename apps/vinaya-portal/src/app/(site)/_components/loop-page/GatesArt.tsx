@@ -1,8 +1,8 @@
 'use client'
 
-import { Text, cn } from '@vinaya/ui'
+import { FadeSwap, Text, cn } from '@vinaya/ui'
 import { GitCommitHorizontal } from 'lucide-react'
-import { AnimatePresence, motion } from 'motion/react'
+import { motion } from 'motion/react'
 import { NamedIcon } from '../icons'
 import { ArtCard, ArtFrame, ArtHead, Chip, Label, Meta, Threads, Tick, type Mood, useLoopClock } from './loop-kit'
 
@@ -101,20 +101,11 @@ export function GatesArt() {
       >
         <ArtHead icon={<GitCommitHorizontal />}>push {second ? 2 : 1}</ArtHead>
         <span className='absolute inset-x-4 top-18'>
-          <AnimatePresence mode='wait' initial={false}>
-            <motion.span
-              key={sha}
-              className='block'
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.25 }}
-            >
-              <Text as='span' size='xl' family='mono' weight='medium' leading='none'>
-                {sha}
-              </Text>
-            </motion.span>
-          </AnimatePresence>
+          <FadeSwap swapKey={sha}>
+            <Text as='span' size='xl' family='mono' weight='medium' leading='none'>
+              {sha}
+            </Text>
+          </FadeSwap>
         </span>
         <span className='absolute top-28 left-4 flex items-center gap-2 text-muted-foreground'>
           <NamedIcon name='Developer' size='sidebar' />
