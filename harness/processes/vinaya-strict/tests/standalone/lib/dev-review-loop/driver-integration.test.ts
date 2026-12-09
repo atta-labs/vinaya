@@ -571,6 +571,24 @@ describe('devReviewLoop — round 1 clean, ends on publish', () => {
     expect(securityVerdict).toMatch(/^O1: MET — done\.$/m)
   })
 
+  it("records the developer's resolved model at run start and leaves the reviewer seats' model keys out", async () => {
+    const world = makeWorld()
+    await runLoopInProcess(world, { task: world.task, agent: 'claude', model: 'claude-sonnet-5-5' })
+    const started = world.runEvents.find((l) => l.event === 'loop_started') as {
+      policy: { models: Record<string, string> }
+    }
+    expect(started.policy.models).toEqual({ developer: 'claude-sonnet-5-5' })
+  })
+
+  it('records no model for any seat when none was resolved, never the agent name', async () => {
+    const world = makeWorld()
+    await runLoopInProcess(world, { task: world.task, agent: 'claude' })
+    const started = world.runEvents.find((l) => l.event === 'loop_started') as {
+      policy: { models: Record<string, string> }
+    }
+    expect(started.policy.models).toEqual({})
+  })
+
   it('logs the exact assessRound event sequence for a clean round 1, byte-for-byte on event names', async () => {
     const world = makeWorld()
     const result = await runLoopInProcess(world)
