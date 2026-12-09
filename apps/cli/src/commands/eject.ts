@@ -15,8 +15,12 @@
 
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { CONFIG_PATH, MERGED_HOOK_PATHS, TRACKED_HOOK_DIR } from '@harness/workflow/integration/artifacts.js'
-import { carriesVinayaHook } from '@harness/workflow/integration/claude-stop-hook-emitter.js'
+import {
+  CONFIG_PATH,
+  carriesVinayaHook,
+  MERGED_HOOK_PATHS,
+  TRACKED_HOOK_DIR
+} from '@harness/workflow/integration/artifacts.js'
 import { type ManagedManifest, VinayaConfigSchema } from '@harness/workflow/integration/config/compose.js'
 import {
   detectGitRepo,

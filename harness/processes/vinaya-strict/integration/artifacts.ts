@@ -210,6 +210,9 @@ export function starterConfig(): VinayaConfig {
 // closing an import cycle through the task-tools server.
 // ---------------------------------------------------------------------------
 export { ownVersion } from '../tools/own-version.js'
+// The merged-hook helpers the command line's `init` and `eject` read, through
+// this one install-artifact entry rather than a second process import each.
+export { carriesVinayaHook, holdsLogSdkSource } from './claude-stop-hook-emitter.js'
 
 // ---------------------------------------------------------------------------
 // Workflow files (four, all refuse-if-foreign, all vinaya-prefixed)

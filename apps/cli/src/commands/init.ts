@@ -14,10 +14,10 @@ import {
   buildInitOps,
   CONFIG_PATH,
   type HookDir,
+  holdsLogSdkSource,
   type InitContext,
   TRACKED_HOOK_DIR
 } from '@harness/workflow/integration/artifacts.js'
-import { holdsLogSdkSource } from '@harness/workflow/integration/claude-stop-hook-emitter.js'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'
 import {
   type ManagedManifest,
