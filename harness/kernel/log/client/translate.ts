@@ -53,7 +53,7 @@ export interface LegContext {
   /** True when this leg continues a run that was halted. */
   resumed: boolean
   /** Who resumed the leg after a pause, when a ruling or a usage-limit reset moved the run to it. */
-  resumedBy?: 'principal' | 'driver'
+  resumedBy?: string
   /** The round the pause was raised in, when the leg is not a checkpoint resume that restores it. */
   resumedRound?: number
   steps: RecordedSteps
@@ -88,7 +88,7 @@ export interface LogProducers {
 
 export interface LogTranslator {
   /** Begins a leg; call before the leg runs, with `resumed` true for a continuation of a halted run. */
-  beginLeg: (options?: { resumed?: boolean; resumedBy?: 'principal' | 'driver'; resumedRound?: number }) => void
+  beginLeg: (options?: { resumed?: boolean; resumedBy?: string; resumedRound?: number }) => void
   /** The Engine's `onEvent` callback. */
   onEvent: (event: NodeLifecycle) => void
   /** Records what a step's action returned; the actions wrapper below calls it. */
