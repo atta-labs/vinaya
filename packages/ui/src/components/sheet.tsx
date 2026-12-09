@@ -40,7 +40,7 @@ function SheetContent({ className, children, side = 'right', showCloseButton = t
       unmountOnHide
       backdrop={<div data-slot='sheet-overlay' className={overlayClasses} />}
       className={cn(
-        'fixed z-50 flex flex-col gap-4 bg-popover bg-clip-padding text-sm text-popover-foreground shadow-lg outline-none',
+        'fixed z-50 flex flex-col gap-4 bg-popover bg-clip-padding text-sm text-popover-foreground outline-none',
         'opacity-0 transition-[opacity,translate] duration-200 ease-in data-enter:opacity-100 data-enter:duration-300 data-enter:ease-out motion-reduce:transition-opacity',
         sideClasses,
         className

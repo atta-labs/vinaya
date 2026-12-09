@@ -28,7 +28,10 @@ const variantClasses: Record<HeadingVariant, string> = {
   headline: 'text-4xl leading-none tracking-tighter sm:text-6xl',
   page: 'text-4xl leading-tight sm:text-5xl',
   title: 'text-2xl leading-tight sm:text-3xl',
-  subtitle: 'text-lg leading-snug'
+  subtitle: 'text-lg leading-snug',
+  docTitle: 'text-4xl font-semibold leading-tight',
+  docSection: 'text-2xl font-semibold leading-snug',
+  docSubsection: 'text-lg font-semibold leading-snug'
 }
 
 const Heading = React.forwardRef<HTMLHeadingElement, HeadingProps>(
@@ -43,13 +46,14 @@ const Heading = React.forwardRef<HTMLHeadingElement, HeadingProps>(
       leading,
       tracking = 'tight',
       caps,
+      plain,
       className,
       children,
       ...props
     },
     ref
   ) => {
-    const Tag = `h${level}` as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'
+    const Tag = (plain ? 'div' : `h${level}`) as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'
     const sizeClass = size ? sizeClasses[size] : variant ? undefined : defaultSizeByLevel[level]
 
     return (
