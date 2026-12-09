@@ -171,8 +171,74 @@ import {
   claudeDevToolsArgs,
   codexDevToolsConfigToml,
   devToolsMcpConfigFileBody,
-  watchClaudeDevToolsStart
+  watchClaudeDevToolsStart,
+  DEV_TOOLS_TOOL_TIMEOUT_SEC
 } from '@harness/kernel/tools/dev-tools-registration.js'
+
+/** The Planner's tool server as one dispatch registers it: how to start it, and the tools withheld from the agent. */
+export type PlannerSeatRegistration = {
+  command: string
+  args: readonly string[]
+  withheldTools: readonly string[]
+}
+
+/** The name the Planner's tool server is registered under, the same name the repository's `.mcp.json` gives it. */
+export const PLANNER_SEAT_SERVER_NAME = 'vinaya-planner-tools'
+
+/** The rules file a Codex home staged only to carry the Planner seat holds: no rule, since the role has no floor. */
+const NO_MACHINE_STATE_FLOOR_RULES = '# This role carries no machine-state floor.\n'
+
+/** The Claude `--mcp-config` file body registering the Planner's tool server alone. */
+export function plannerSeatMcpConfigFileBody(seat: PlannerSeatRegistration): string {
+  const config = {
+    mcpServers: {
+      [PLANNER_SEAT_SERVER_NAME]: {
+        type: 'stdio',
+        command: seat.command,
+        args: [...seat.args],
+        timeout: DEV_TOOLS_TOOL_TIMEOUT_SEC * 1000
+      }
+    }
+  }
+  return `${JSON.stringify(config, null, 2)}\n`
+}
+
+/**
+ * The Claude flags registering the Planner's tool server and nothing else:
+ * `--strict-mcp-config` so no other MCP source loads, the server's tools
+ * allowed, and each withheld tool denied by its full `mcp__<server>__<tool>`
+ * name — a deny wins over the server-wide allow.
+ */
+export function claudePlannerSeatArgs(mcpConfigPath: string, seat: PlannerSeatRegistration): string[] {
+  const denied = seat.withheldTools.map((tool) => `mcp__${PLANNER_SEAT_SERVER_NAME}__${tool}`)
+  return [
+    '--strict-mcp-config',
+    '--mcp-config',
+    mcpConfigPath,
+    '--allowedTools',
+    `mcp__${PLANNER_SEAT_SERVER_NAME}`,
+    ...(denied.length > 0 ? ['--disallowedTools', denied.join(',')] : [])
+  ]
+}
+
+/**
+ * The Codex `[mcp_servers.vinaya-planner-tools]` table: the server, its tools
+ * approved under a non-interactive run, the withheld ones in `disabled_tools`,
+ * and a start requirement so Codex refuses to run without the server.
+ */
+export function codexPlannerSeatMcpTable(seat: PlannerSeatRegistration): string {
+  const list = (values: readonly string[]) => `[${values.map((v) => JSON.stringify(v)).join(', ')}]`
+  return [
+    `[mcp_servers.${PLANNER_SEAT_SERVER_NAME}]`,
+    `command = ${JSON.stringify(seat.command)}`,
+    `args = ${list(seat.args)}`,
+    'default_tools_approval_mode = "approve"',
+    `disabled_tools = ${list(seat.withheldTools)}`,
+    'required = true',
+    `tool_timeout_sec = ${DEV_TOOLS_TOOL_TIMEOUT_SEC}`,
+    ''
+  ].join('\n')
+}
 
 /**
  * Terminal colour, applied only at the point a line is written to a real
@@ -397,6 +463,19 @@ export type DispatchOpts = {
    * which registers no dev-tools server and changes no argv.
    */
   devToolsBridge?: { command: string; args: readonly string[] }
+  /**
+   * The Planner's tool server for THIS dispatch, with named tools withheld:
+   * the server program and its arguments (its own `--seat planner`), and the
+   * tool names the agent must not be able to call. Registered through the
+   * vendor's own per-dispatch channel — Claude via `--strict-mcp-config
+   * --mcp-config <file>` with the server's tools allowed and the withheld ones
+   * named in `--disallowedTools`, so the worktree's committed `.mcp.json`
+   * (whose Planner seat lists every tool) is never loaded; Codex via a
+   * `[mcp_servers.vinaya-planner-tools]` table with `disabled_tools` in a
+   * `config.toml` staged for this dispatch alone. Omitted by every caller but
+   * `vibe ship`, which changes no argument and stages nothing.
+   */
+  plannerSeat?: PlannerSeatRegistration
   /**
    * Container mode, set only by the evaluation's layer-`G` trial entry when
    * the trial runs inside a container that is its own sandbox; no command and
@@ -4853,14 +4932,23 @@ export async function dispatchRole(
   const codexHomeAlreadyStaged = reusedCodexHome !== null
   let codexHomeFailureReason: string | null = null
   let codexHomeDir: string | null = codexHomeAlreadyStaged ? codexHomeTargetDir : null
-  if (agent === 'codex' && codexExecpolicyRules !== null && !codexHomeAlreadyStaged) {
+  // A Planner seat needs a staged home even for a role with no floor: its
+  // table is this dispatch's own `config.toml`, never the operator's file.
+  const codexPlannerSeat = agent === 'codex' ? (opts.plannerSeat ?? null) : null
+  const codexPolicyRules = codexExecpolicyRules ?? (codexPlannerSeat !== null ? NO_MACHINE_STATE_FLOOR_RULES : null)
+  const withPlannerSeat = (toml: string): string =>
+    codexPlannerSeat === null ? toml : `${toml}\n${codexPlannerSeatMcpTable(codexPlannerSeat)}`
+  if (agent === 'codex' && codexPolicyRules !== null && !codexHomeAlreadyStaged) {
     const staged = stageCodexPolicyHome({
       targetDir: codexHomeTargetDir as string,
       realHome: homedir(),
       // Staged from the real home, so the login is wherever this process's
       // own CODEX_HOME names, else `.codex` under the home directory.
       env: process.env,
-      execpolicyRules: codexExecpolicyRules,
+      execpolicyRules: codexPolicyRules,
+      ...(codexPlannerSeat !== null && !(codexRequireIsolation && codexConfinement?.ok === true)
+        ? { sandboxConfigToml: codexPlannerSeatMcpTable(codexPlannerSeat) }
+        : {}),
       ...(codexRequireIsolation && codexConfinement?.ok === true
         ? {
             // O2: the dev-tools `[mcp_servers.<name>]` table (with the
@@ -4869,14 +4957,17 @@ export async function dispatchRole(
             // worktree's committed `.mcp.json` plays no part. The socket path
             // the loop passes is stable per task, so a reused `CODEX_HOME`
             // (`codexHomeAlreadyStaged`) keeps a still-valid registration.
-            sandboxConfigToml: devToolsBridge
-              ? codexDevToolsConfigToml(devToolsBridge, codexConfinement.configToml)
-              : codexConfinement.configToml
+            sandboxConfigToml: withPlannerSeat(
+              devToolsBridge
+                ? codexDevToolsConfigToml(devToolsBridge, codexConfinement.configToml)
+                : codexConfinement.configToml
+            )
           }
         : {})
     })
     if (staged === null) {
-      if (codexRequireIsolation) codexHomeFailureReason = missingSubscriptionLoginReason('codex')
+      if (codexRequireIsolation || codexPlannerSeat !== null)
+        codexHomeFailureReason = missingSubscriptionLoginReason('codex')
     } else {
       codexHomeDir = staged.codexHome
       // Prove the freshly-staged (copied) credential actually authenticates
@@ -4920,8 +5011,12 @@ export async function dispatchRole(
   // OR this task's own staged `CODEX_HOME` could not be established — one
   // combined refusal, before the 'dispatched' event, matching the fail-closed
   // shape every other pre-spawn refusal in this function already takes.
+  // A Planner seat whose home could not be staged refuses the same way: Codex
+  // would otherwise start on the operator's own configuration, without the seat.
   const codexUnattendedFailureReason: string | null = !codexRequireIsolation
-    ? null
+    ? codexPlannerSeat !== null
+      ? codexHomeFailureReason
+      : null
     : codexConfinement !== null && !codexConfinement.ok
       ? codexConfinement.reason
       : codexHomeFailureReason
@@ -5248,6 +5343,21 @@ export async function dispatchRole(
           return claudeDevToolsArgs(mcpConfigPath)
         })()
       : []
+  // The Planner seat's Claude registration: its own `--mcp-config` file in a
+  // directory minted for this dispatch and removed in `finish()`, so the
+  // checkout's `.mcp.json`, whose Planner seat lists every tool, never loads.
+  const plannerSeatDir =
+    agent === 'claude' && opts.plannerSeat !== undefined
+      ? realpathSync(mkdtempSync(join(tmpdir(), 'vinaya-planner-seat-')))
+      : null
+  const plannerSeatClaudeArgs =
+    plannerSeatDir !== null && opts.plannerSeat !== undefined
+      ? (() => {
+          const mcpConfigPath = join(plannerSeatDir, 'planner-seat.mcp.json')
+          writeFileSync(mcpConfigPath, plannerSeatMcpConfigFileBody(opts.plannerSeat), { mode: 0o600 })
+          return claudePlannerSeatArgs(mcpConfigPath, opts.plannerSeat)
+        })()
+      : []
   // O1: every Developer dispatch, first and resumed alike, asks for its turn
   // result as the CLI's own native structured final output — Claude Code
   // `--json-schema <schema>`, Codex `--output-schema <file>` — with the one
@@ -5288,8 +5398,12 @@ export async function dispatchRole(
     return args
   }
   const spawnArgs = dispatchSettingsPath
-    ? [...turnResultArgs([...baseArgs, ...devToolsClaudeArgs]), '--settings', dispatchSettingsPath]
-    : turnResultArgs([...baseArgs, ...devToolsClaudeArgs])
+    ? [
+        ...turnResultArgs([...baseArgs, ...devToolsClaudeArgs, ...plannerSeatClaudeArgs]),
+        '--settings',
+        dispatchSettingsPath
+      ]
+    : turnResultArgs([...baseArgs, ...devToolsClaudeArgs, ...plannerSeatClaudeArgs])
 
   // The agent is sent: its turn is one `invoke_agent` span, written to the run's local copy before this returns.
   const agentTurn = beginTurn()
@@ -5709,7 +5823,7 @@ export async function dispatchRole(
       // `reviewer-isolation.ts`'s own posture), never blocking `finish()` on
       // a filesystem fault.
       if (claudeScratchDir !== null) releaseClaudeScratchDir(claudeScratchDir, writeLifecycle)
-      for (const scratchDir of [codexScratchDir, turnSchemaDir]) {
+      for (const scratchDir of [codexScratchDir, turnSchemaDir, plannerSeatDir]) {
         if (scratchDir === null) continue
         try {
           rmSync(scratchDir, { recursive: true, force: true })

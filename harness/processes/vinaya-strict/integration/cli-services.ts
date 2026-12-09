@@ -46,3 +46,7 @@ export async function runVibeReview(input: { pr: number; agent: 'claude' | 'code
   const { runVibeReview } = await import('../loops/dev-review/run-control/vibe-review.js')
   return runVibeReview(input)
 }
+export async function runVibeShip(input: { agent: 'claude' | 'codex' } | { approve: string }) {
+  const { runVibeShip } = await import('../loops/dev-review/run-control/vibe-ship.js')
+  return runVibeShip(input)
+}

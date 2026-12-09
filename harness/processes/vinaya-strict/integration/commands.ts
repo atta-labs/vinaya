@@ -31,6 +31,21 @@ export type Command = {
 
 export const COMMANDS: readonly Command[] = [
   {
+    name: 'vibe ship',
+    needs: ['forge'],
+    description:
+      'Turn a finished pair-programming branch into a planned Issue, a frozen brief and an open pull request',
+    flags: [
+      { flag: '--agent <claude|codex>', description: 'Planner vendor that drafts and reviews the Issue' },
+      { flag: '--approve <fingerprint>', description: "The reviewed draft's fingerprint the Principal approves" }
+    ],
+    details: [
+      'Run `vinaya vibe ship --agent <claude|codex>` from a committed branch, in any worktree of the repository, that is ahead of the default branch. It dispatches a Planner on that vendor with the Planner tool server minus `plan_approve` and `plan_publish`. The Planner drafts one single-fix Issue from the branch diff, with the `vinaya/vibe` label and a Surface covering every changed path, and runs the plan review on it. When the review approves the draft, the command prints its fingerprint, the Issue title and body, and the command that continues.',
+      'Run `vinaya vibe ship --approve <fingerprint>` as a configured Principal to record the approval and publish the Issue. The command freezes the brief from a throwaway detached checkout at the remote default branch tip, pushes the branch as `task/issue-<n>`, fills the evidence with `vinaya-pr-report` and opens the pull request with `vinaya-pr create`. It then marks the current session Log run with the Issue and the `vibe` workflow. No checkout of yours is switched, fast-forwarded or required to be clean.'
+    ],
+    status: 'shipped'
+  },
+  {
     name: 'vibe review',
     needs: ['forge'],
     description: 'Run the code and security reviewers on an open vibe pull request',

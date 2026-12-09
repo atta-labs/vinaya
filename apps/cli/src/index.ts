@@ -6,7 +6,12 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { printJson } from '@harness/kernel/effects/envelope.js'
 import { ensureGhOnPath } from '@harness/kernel/adapters/code-host/github/gh-path.js'
-import { installServices, registerOperationRecord, runVibeReview } from '@harness/workflow/integration/cli-services.js'
+import {
+  installServices,
+  registerOperationRecord,
+  runVibeReview,
+  runVibeShip
+} from '@harness/workflow/integration/cli-services.js'
 import { printGroupHelp, printHelp } from './lib/output.js'
 import { packageRoot } from './lib/package-root.js'
 import { resolveAuthorRepoSourceEntry } from '@harness/workflow/tools/self-host.js'
@@ -180,10 +185,12 @@ try {
       const [subcommand, ...rest] = args
       if (subcommand === 'review') {
         await (await import('./commands/vibe-review.js')).vibeReviewCommand(rest, runVibeReview)
+      } else if (subcommand === 'ship') {
+        await (await import('./commands/vibe-ship.js')).vibeShipCommand(rest, runVibeShip)
       } else if (subcommand === '--help' || subcommand === '-h') {
         printGroupHelp('vibe')
       } else {
-        console.error(`Unknown 'vibe' subcommand: ${subcommand ?? '(none)'} (expected 'review')`)
+        console.error(`Unknown 'vibe' subcommand: ${subcommand ?? '(none)'} (expected 'review' or 'ship')`)
         process.exit(2)
       }
       break
