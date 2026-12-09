@@ -114,7 +114,7 @@ export function PartBlock({ block, index, auras }: { block: PartBlockContent; in
       />
       <div className='grid place-items-center'>
         {/* every picture is drawn on one 520 by 304 stage; it is scaled to its column, never redrawn */}
-        <span aria-hidden='true' className='[zoom:0.64] sm:[zoom:0.95] md:[zoom:0.8] lg:[zoom:0.92] xl:[zoom:1]'>
+        <span aria-hidden='true' className='[zoom:0.64] sm:[zoom:0.95] md:[zoom:0.56] lg:[zoom:0.8] xl:[zoom:0.92]'>
           {block.art}
         </span>
       </div>

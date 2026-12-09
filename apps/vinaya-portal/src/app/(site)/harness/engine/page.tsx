@@ -13,9 +13,9 @@ export default function EnginePage() {
   return (
     <PartLanding
       page={{
-        // its own colours and its own shape: no aura here is drawn like a loop page's
+        // the site's one accent, in its own places and shape
         auras: {
-          tones: ['text-chart-1', 'text-warning', 'text-destructive'],
+          tones: ['text-ring'],
           places: ['left', 'middle', 'right'],
           shape: 0
         },
