@@ -213,6 +213,94 @@ test('Codex inputs that are not recognized leave recordings alone', async () => 
   }
 }, 30_000)
 
+test('a Codex run marked with no session id variable carries the mark; its Superpowers task and GSD phase runs carry their workflow', async () => {
+  const log = harness()
+  try {
+    const entry = fileURLToPath(new URL('../src/bin/vinaya-log.ts', import.meta.url))
+    const { CLAUDE_CODE_SESSION_ID: _id, CLAUDE_PROJECT_DIR: _dir, ...env } = process.env
+    await log.send('SessionStart', { model: 'm' })
+    await log.send('UserPromptSubmit', { model: 'm' })
+    const step = (id: string) => ({ tool_name: 'Bash', tool_use_id: id, tool_input: { command: 'ls' } })
+    await log.send('PreToolUse', step('before'))
+    await log.send('PostToolUse', { ...step('before'), tool_response: {} })
+    const marked = Bun.spawnSync([process.execPath, entry, 'mark', '--work', 'acme/widgets#12', '--workflow', 'vibe'], {
+      cwd: log.cwd,
+      env: { ...env, VINAYA_REPO: '' }
+    })
+    expect({ code: marked.exitCode, stderr: marked.stderr.toString() }).toEqual({ code: 0, stderr: '' })
+    await log.send('PreToolUse', step('after'))
+    await log.send('PostToolUse', { ...step('after'), tool_response: {} })
+
+    // A Superpowers plan task dispatched in the marked session is a run of its own, in the superpowers workflow.
+    const implement = {
+      tool_name: 'spawn_agent',
+      tool_use_id: 'spawn-1',
+      tool_input: { message: 'You are implementing Task 1: Do the work\nprivate body' }
+    }
+    await log.send('PreToolUse', implement)
+    await log.send('SubagentStart', { agent_id: 'w1', agent_type: 'default', model: 'm' })
+    await log.send('SubagentStop', { agent_id: 'w1', agent_type: 'default', last_assistant_message: 'done' })
+    await log.send('PostToolUse', { ...implement, tool_response: { agent_id: 'w1' } })
+    // A GSD phase written in is a run of its own, in the gsd workflow.
+    const patch = {
+      tool_name: 'apply_patch',
+      tool_use_id: 'patch-1',
+      tool_input: {
+        command: '*** Begin Patch\n*** Add File: .planning/phases/01-text-utils/01-CONTEXT.md\n+x\n*** End Patch'
+      }
+    }
+    await log.send('PreToolUse', patch)
+    await log.send('PostToolUse', { ...patch, tool_response: {} })
+    await log.send('Stop', { model: 'm' })
+
+    const records = (await log.read()).records
+    const stepOf = (id: string) => records.find((r) => r.kind === 'span' && r.attributes[A.toolCallId] === id)
+    expect(stepOf('before')?.attributes[A.workRef]).toBeUndefined()
+    expect(stepOf('before')?.attributes[A.workflowName]).toBeUndefined()
+    expect(stepOf('after')?.attributes[A.workRef]).toBe('acme/widgets#12')
+    expect(stepOf('after')?.attributes[A.workflowName]).toBe('vibe')
+    const run = (id: string) => createReader(createFolderSource({ folder: log.folder, runId: id })).readAll()
+    const task = (await run(`${runId}-task-1`)).records
+    const phase = (await run(`${runId}-phase-1`)).records
+    expect(task.length).toBeGreaterThan(0)
+    expect(phase.length).toBeGreaterThan(0)
+    expect(task.every((r) => r.attributes[A.workflowName] === 'superpowers')).toBe(true)
+    expect(phase.every((r) => r.attributes[A.workflowName] === 'gsd')).toBe(true)
+    expect(task.every((r) => r.attributes[A.workRef] === 'Task 1')).toBe(true)
+  } finally {
+    log.clean()
+  }
+}, 60_000)
+
+test('a Codex session that began with no start commit records its own commit, though a prompt starts it again after the commit', async () => {
+  const log = harness()
+  try {
+    const git = (...args: string[]) => {
+      const result = Bun.spawnSync(['git', ...args], { cwd: log.cwd })
+      expect(result.exitCode).toBe(0)
+      return result.stdout.toString().trim()
+    }
+    git('init', '-q', '-b', 'main')
+    git('config', 'user.email', 't@t')
+    git('config', 'user.name', 't')
+    git('commit', '-q', '--allow-empty', '-m', 'base')
+    // On a detached head the session's start reads no commit: a run start and no start commit, as the trial left.
+    git('checkout', '-q', '--detach')
+    await log.send('SessionStart', { model: 'm' })
+    await log.send('UserPromptSubmit', { model: 'm' })
+    git('switch', '-q', '-c', 'feature/x')
+    git('commit', '-q', '--allow-empty', '-m', 'mine')
+    const mine = git('rev-parse', 'HEAD')
+    // A prompt sent while the turn works starts the session again after its own commit: not where it began.
+    await log.send('UserPromptSubmit', { model: 'm' })
+    await log.send('Stop', { model: 'm' })
+    const saved = (await log.read()).records.filter((r) => r.name === E.changeSaved)
+    expect(saved.map((r) => [r.attributes[A.branch], r.attributes[A.commit]])).toEqual([['feature/x', mine]])
+  } finally {
+    log.clean()
+  }
+}, 60_000)
+
 test('each Codex turn end records the branch and commit once the session has committed, once each time they change', async () => {
   const log = harness()
   try {

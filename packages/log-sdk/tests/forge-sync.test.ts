@@ -29,6 +29,8 @@ type Pr = {
   mergeCommit: { oid: string } | null
   mergeable: string
   isCrossRepository: boolean
+  /** The head branch's name; `feature/x` when not given. */
+  headRef?: string
 }
 
 function pr(over: Partial<Pr> = {}): Pr {
@@ -59,6 +61,8 @@ function forge() {
     revertPulls: [] as { number: number; mergedAt: string | null }[],
     /** The commits each pull request holds; by default the one the run recorded. */
     prCommits: {} as Record<number, string[]>,
+    /** The pull requests GitHub associates with each commit, whatever their head branch is called. */
+    commitPulls: {} as Record<string, number[]>,
     down: false,
     calls: [] as string[]
   }
@@ -67,13 +71,27 @@ function forge() {
     if (world.down) return undefined
     if (args[0] === 'pr' && args[1] === 'list' && args.includes('--head')) {
       const branch = args[args.indexOf('--head') + 1]
-      return JSON.stringify(branch === 'feature/x' ? world.pulls : [])
+      return JSON.stringify(world.pulls.filter((p) => (p.headRef ?? 'feature/x') === branch))
     }
     if (args[0] === 'pr' && args[1] === 'view') {
       const found = world.pulls.find((p) => String(p.number) === args[2])
       return found === undefined ? undefined : JSON.stringify(found)
     }
     if (args[0] === 'pr' && args[1] === 'list' && args.includes('--search')) return JSON.stringify(world.revertPulls)
+    if (args[0] === 'api' && /\/commits\/[0-9a-f]+\/pulls\?/.test(args[1] ?? '')) {
+      const sha = args[1]?.split('/commits/')[1]?.split('/')[0] ?? ''
+      return JSON.stringify(
+        (world.commitPulls[sha] ?? [])
+          .flatMap((number) => world.pulls.filter((p) => p.number === number))
+          .map((p) => ({
+            number: p.number,
+            created_at: p.createdAt,
+            merged_at: p.mergedAt,
+            closed_at: p.closedAt,
+            head: { ref: p.headRef, repo: { full_name: p.isCrossRepository ? 'mallory/widgets' : REPO } }
+          }))
+      )
+    }
     if (args[0] === 'api' && /\/pulls\/\d+\/commits/.test(args[1] ?? '')) {
       const number = Number(args[1]?.match(/\/pulls\/(\d+)\//)?.[1])
       return JSON.stringify((world.prCommits[number] ?? [HEAD]).map((sha) => ({ sha })))
@@ -472,6 +490,121 @@ test('a pull request is the run’s only when opened from this repository and ho
     expect((await r.read()).some((x) => x.name === E.changeOpened)).toBe(false)
     world.pulls.push(pr({ number: 7, createdAt: new Date(Date.now() + 500).toISOString() }))
     expect((await r.sync(gh))[0]).toEqual({ runId: RUN, pr: 7, wrote: ['change.opened'] })
+  } finally {
+    r.clean()
+  }
+})
+
+test('a run is linked by a recorded commit to a pull request whose head branch has another name, and gets its facts', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    const opened = new Date(Date.now() + 500).toISOString()
+    // The run recorded feature/x; the same commit was pushed as renamed/x and opened there. A fork's pull request
+    // holding the commit too is never the run's, though it is the newest.
+    world.pulls = [
+      pr({ number: 12, headRef: 'renamed/x', createdAt: opened }),
+      pr({
+        number: 13,
+        headRef: 'renamed/x',
+        isCrossRepository: true,
+        createdAt: new Date(Date.now() + 900).toISOString()
+      })
+    ]
+    world.commitPulls[HEAD] = [13, 12]
+    world.checks[HEAD] = [{ name: 'test', status: 'completed', conclusion: 'success' }]
+    expect((await r.sync(gh))[0]).toEqual({ runId: RUN, pr: 12, wrote: ['change.opened', 'checks.ci green'] })
+    expect(world.calls.some((c) => c.startsWith('pr view 13'))).toBe(false)
+    const records = await r.read()
+    expect(records.find((x) => x.name === E.changeOpened)?.attributes[A.change]).toBe('12')
+    const ci = records.find((x) => x.kind === 'span' && x.attributes[A.checksRan] !== undefined)
+    expect(ci?.attributes[A.workRef]).toBe(`${REPO}#12`)
+
+    // Once linked, it is read by its number: the merge is written once, as for a pull request found by its branch.
+    world.pulls[0] = {
+      ...pr({ number: 12, headRef: 'renamed/x', createdAt: opened }),
+      state: 'MERGED',
+      mergedAt: opened
+    }
+    world.pulls[0].mergedBy = { login: 'ana' }
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.merged', 'run.stop_rule_met approved'])
+    expect((await r.sync(gh))[0]?.wrote).toEqual([])
+    expect((await r.read()).filter((x) => x.name === E.changeOpened)).toHaveLength(1)
+  } finally {
+    r.clean()
+  }
+})
+
+test('a pull request found by commit that ended before the run, or holds none of its commits, is not linked', async () => {
+  const { world, gh } = forge()
+  const r = await repo()
+  try {
+    const before = new Date(Date.now() - 86_400_000).toISOString()
+    world.pulls = [
+      pr({ number: 20, headRef: 'old', state: 'CLOSED', createdAt: before, closedAt: before }),
+      pr({ number: 21, headRef: 'other' })
+    ]
+    world.commitPulls[HEAD] = [20, 21]
+    world.prCommits[21] = ['e'.repeat(40)]
+    expect(await r.sync(gh)).toEqual([])
+    expect(world.calls.some((c) => c.startsWith('pr view 20'))).toBe(false)
+    expect(world.calls.some((c) => c.startsWith('pr view 21'))).toBe(true)
+  } finally {
+    r.clean()
+  }
+})
+
+test('a session run vinaya-log mark marked carries its workflow on the records the sync writes; an unmarked run none', async () => {
+  const { world, gh } = forge()
+  const marked = await repo()
+  const unmarked = await repo()
+  try {
+    // The mark the hooks keep in the session's state, as `vinaya-log mark` writes it.
+    mkdirSync(join(marked.folder, '.hook-state'), { recursive: true })
+    writeFileSync(
+      join(marked.folder, '.hook-state', `${RUN}.json`),
+      JSON.stringify({ run: null, agents: {}, mark: { workRef: 'acme/widgets#12', workflow: 'vibe' } })
+    )
+    world.pulls = [pr()]
+    world.checks[HEAD] = [{ name: 'test', status: 'completed', conclusion: 'success' }]
+    expect((await marked.sync(gh))[0]?.wrote).toEqual(['change.opened', 'checks.ci green'])
+    world.pulls[0] = { ...pr(), state: 'MERGED', mergedAt: new Date().toISOString() }
+    expect((await marked.sync(gh))[0]?.wrote).toEqual(['change.merged', 'run.stop_rule_met approved'])
+    const written = (await marked.read()).filter((x) => x.name !== E.changeSaved)
+    expect(written.length).toBeGreaterThan(3)
+    expect(written.every((x) => x.attributes[A.workflowName] === 'vibe')).toBe(true)
+    expect(written.every((x) => x.attributes[A.workRef] === `${REPO}#7`)).toBe(true)
+
+    await unmarked.sync(gh)
+    expect((await unmarked.read()).some((x) => x.attributes[A.workflowName] !== undefined)).toBe(false)
+  } finally {
+    marked.clean()
+    unmarked.clean()
+  }
+})
+
+test('commits found in no pull request are not asked again for a while; after a failed read they are', async () => {
+  const { world, gh } = forge()
+  const r = await repo(['feature/none'])
+  try {
+    let at = Date.now()
+    const asks = () => world.calls.filter((c) => /\/commits\/[0-9a-f]+\/pulls\?/.test(c)).length
+    world.down = true
+    await r.sync(gh, () => at)
+    world.down = false
+    world.calls.length = 0
+    // The forge could not be read: the next sync asks.
+    expect(await r.sync(gh, () => at)).toEqual([])
+    expect(asks()).toBe(1)
+    world.calls.length = 0
+    at += 60_000
+    expect(await r.sync(gh, () => at)).toEqual([])
+    expect(asks()).toBe(0)
+    at += 10 * 60_000
+    world.pulls = [pr({ number: 30, headRef: 'renamed/none' })]
+    world.commitPulls[HEAD] = [30]
+    expect((await r.sync(gh, () => at))[0]).toEqual({ runId: RUN, pr: 30, wrote: ['change.opened'] })
+    expect(asks()).toBe(1)
   } finally {
     r.clean()
   }

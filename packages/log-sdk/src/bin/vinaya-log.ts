@@ -6,8 +6,9 @@ import { isAbsolute } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkCustomEvent } from '../contract/custom.js'
 import { isSyncRunId, syncForge } from '../forge/sync.js'
-import { type HookOutcome, recordClaudeCodeHook } from '../hooks/claude-code.js'
+import { type HookOutcome, name, recordClaudeCodeHook } from '../hooks/claude-code.js'
 import { recordCodexHook } from '../hooks/codex.js'
+import { hookRunId, hookStateFolder, liveRuns, markSessionRun, WORK_REF, WORKFLOW } from '../hooks/core.js'
 import { installClaudeCode, installCodex } from '../hooks/install.js'
 import { connect } from '../writer/connect.js'
 import { resolveSettings } from '../writer/settings.js'
@@ -55,6 +56,7 @@ function usage(command?: string, message?: string): number {
     console.error('       vinaya-log hook claude-code | codex (reads standard input)')
     console.error('       vinaya-log install claude-code | codex')
     console.error('       vinaya-log forge sync [--run <id>]')
+    console.error('       vinaya-log mark --work <ref> --workflow <name>')
     console.error('Commands: %s', [...commands.keys()].join(', '))
   }
   return 2
@@ -78,6 +80,59 @@ function startForgeSync(repoRoot: string, runId: string): void {
   } catch {
     // The sync is tried again at the next turn's end and by `vinaya-log forge sync`.
   }
+}
+
+const MARK_USAGE = 'Usage: vinaya-log mark --work <ref> --workflow <name>'
+
+/**
+ * `vinaya-log mark --work <ref> --workflow <name>`, run inside a Claude Code or Codex session, marks that session's
+ * run: every record its hooks write after the mark carries the work reference and the workflow. The run is the
+ * Claude Code session `CLAUDE_CODE_SESSION_ID` names when it is set, else the one session run the checkout's record
+ * holds as live; with none, or more than one, the command refuses and says why.
+ */
+async function mark(argv: string[]): Promise<number> {
+  const args = [...argv]
+  const workRef = takeOption(args, '--work')
+  const workflow = takeOption(args, '--workflow')
+  if (args.length > 0 || typeof workRef !== 'string' || typeof workflow !== 'string') {
+    console.error(MARK_USAGE)
+    return 2
+  }
+  const refuse = (reason: string): number => {
+    console.error(`vinaya-log mark: refused — ${reason}`)
+    return 1
+  }
+  if (!WORK_REF.test(workRef)) return refuse('--work takes one line of printable text, at most 200 characters')
+  if (!WORKFLOW.test(workflow))
+    return refuse('--workflow takes a name of letters, digits, ".", "_" and "-", at most 64 characters')
+  const claudeSession = process.env.CLAUDE_CODE_SESSION_ID || undefined
+  if (claudeSession !== undefined && name(claudeSession) === undefined)
+    return refuse('CLAUDE_CODE_SESSION_ID is not a session id')
+  const projectDir = process.env.CLAUDE_PROJECT_DIR
+  const location = locationFrom(
+    claudeSession !== undefined && projectDir && isAbsolute(projectDir) ? projectDir : process.cwd()
+  )
+  let runId: string
+  if (claudeSession !== undefined) {
+    runId = hookRunId('claude-code', claudeSession)
+  } else {
+    const found = hookStateFolder(location)
+    if (found === undefined) return refuse('the Log records nothing here (logs are off or the settings are invalid)')
+    const live = liveRuns(found.directory, location.repoRoot)
+    if (live.length === 0)
+      return refuse(
+        'no session run is live in this checkout: run it inside a Claude Code or Codex session whose hooks are installed'
+      )
+    if (live.length > 1)
+      return refuse(
+        `${live.length} session runs are live in this checkout (${live.join(', ')}): cannot tell which is current`
+      )
+    runId = live[0] as string
+  }
+  const refused = await markSessionRun(location, runId, { workRef, workflow })
+  if (refused !== undefined) return refuse(refused.refused)
+  console.log(`vinaya-log mark: ${runId} marked with ${workRef}, workflow ${workflow}`)
+  return 0
 }
 
 export async function main(argv: string[]): Promise<number> {
@@ -126,6 +181,7 @@ export async function main(argv: string[]): Promise<number> {
     for (const note of result.notes) console.log(note)
     return 0
   }
+  if (argv[0] === 'mark') return mark(argv.slice(1))
   if (argv[0] === 'forge') {
     const args = argv.slice(1)
     const runId = takeOption(args, '--run')
