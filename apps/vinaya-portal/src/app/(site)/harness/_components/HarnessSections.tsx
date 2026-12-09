@@ -156,7 +156,7 @@ export function Team() {
     <ShowcaseHeading
       id='agents'
       title='Agents do the work. You decide.'
-      line='Each agent has only the tools its role needs. The engineer responsible for the work is the Principal: four decisions stay with you, and each is written to the Log under your name.'
+      line='Each agent has only the tools its role needs. The engineer responsible for the work is the Principal: four decisions stay with you.'
     >
       <ShowcaseSection colors={['green', 'orange']}>
         <div className='grid divide-y divide-border lg:grid-cols-3 lg:divide-x lg:divide-y-0'>

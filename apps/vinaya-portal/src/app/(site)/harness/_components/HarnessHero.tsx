@@ -6,7 +6,7 @@ import { HARNESS_TIMELINE } from '@/app/(site)/_components/hero-canvas/hero-time
 import { PART_WORDS } from '@/app/(site)/_components/hero-canvas/part-words'
 
 /* The Harness page's opening screen: the landing's own scene (VinayaHeroEmblem), the harness standing on the fabric
-   with its loop running (HARNESS_TIMELINE holds it there), under what the Harness is in one line and the two ways in.
+   with no loop round it (HARNESS_TIMELINE holds it there), under what the Harness is in one line and the two ways in.
    The scene keeps the harness under the buttons (`data-hero-h1b`). */
 export function HarnessHero() {
   return (

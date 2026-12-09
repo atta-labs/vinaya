@@ -51,7 +51,7 @@ export type HeroTimeline = {
   firstScreen: boolean
   /* the title above the finished mark */
   title: boolean
-  /* the timeline stops at the end of the hero's own turn: the harness stays on the fabric, its loop running, and the
+  /* the timeline stops at the end of the hero's own turn: the harness stays on the fabric, its loop running if it has one, and the
      energy never rises to the mark */
   holds: boolean
   /* the loop, the infinity of currents round the harness on the fabric; without it the harness stands alone */
@@ -116,8 +116,7 @@ export const SELF_PLAYING_TIMELINE: HeroTimeline = {
 
 /* A product page's hero (the Harness page): the landing's scene as it stands at the end of its turn, from the first
    frame and with nothing to watch play, the harness alone on the fabric, with no loop round it, under the page's own
-   words. It paints its own
-   background and scrolls away with the page. */
+   words. It paints its own background and scrolls away with the page. */
 export const HARNESS_TIMELINE: HeroTimeline = {
   ...SELF_PLAYING_TIMELINE,
   riseSeconds: 0,

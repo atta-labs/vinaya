@@ -432,9 +432,7 @@ export function TwoWorlds({
   const glow = useRef<HTMLDivElement>(null)
   const opened = useRef<HTMLDivElement>(null)
   const lead = useRef<HTMLDivElement>(null)
-  // the scale Shipping opened was last drawn at, so what it holds is measured at its own size
-  const scaled = useRef(1)
-  // the tallest Shipping opened has been, at its own size, for the screen height it was measured in
+  // the tallest Shipping opened has been, for the screen height it was measured in
   const reach = useRef({ tall: 0, view: 0 })
   const vertical = useVerticalTrack()
   const zooms = Boolean(inside)
@@ -469,17 +467,16 @@ export function TwoWorlds({
         track.current?.toggleAttribute('data-opened', zoom > 0.25)
         if (opened.current) {
           opened.current.style.opacity = String(Math.max(0, (zoom - 0.3) / 0.7))
-          const room = opened.current.getBoundingClientRect()
-          // drawn smaller when the screen is shorter than what it holds: measured at its own size (the scale it was
-          // drawn at taken off), and at the most it has held, so it is sized once for its tallest card and stays that
-          // size instead of growing and shrinking with every card; a new screen size starts again
-          const shown = opened.current.firstElementChild?.firstElementChild?.getBoundingClientRect()
-          const tall = shown ? shown.height / scaled.current : 0
-          const most = reach.current.view === room.height ? reach.current.tall : 0
-          reach.current = { tall: Math.max(most, tall), view: room.height }
-          const fit = reach.current.tall > 0 ? Math.max(0.5, Math.min(1, (room.height - 32) / reach.current.tall)) : 1
-          scaled.current = (0.6 + 0.4 * zoom) * fit
-          opened.current.style.transform = `scale(${scaled.current})`
+          // drawn smaller when the screen is shorter than what it holds. Both heights are layout heights, which the
+          // scale transform never changes, so the fit never feeds back into itself. It is sized for the tallest card it
+          // has held, so it stays one size instead of growing and shrinking with every card; a new screen size starts again
+          const room = opened.current.offsetHeight
+          const shown = opened.current.firstElementChild?.firstElementChild
+          const tall = shown instanceof HTMLElement ? shown.offsetHeight : 0
+          const most = reach.current.view === room ? reach.current.tall : 0
+          reach.current = { tall: Math.max(most, tall), view: room }
+          const fit = reach.current.tall > 0 ? Math.max(0.5, Math.min(1, (room - 32) / reach.current.tall)) : 1
+          opened.current.style.transform = `scale(${(0.6 + 0.4 * zoom) * fit})`
           opened.current.style.visibility = zoom > 0.001 ? 'visible' : 'hidden'
         }
       }
@@ -532,7 +529,7 @@ export function TwoWorlds({
         center={words?.center}
         line={
           words?.line ??
-          `Your team decides what to build. Vinaya takes it to merge in ${stages === 3 ? 'three' : 'four'} stages, and writes every one to the Log.`
+          `Your team decides what to build, and Vinaya takes it to merge in ${stages === 3 ? 'three' : 'four'} stages, each one written to the Log.`
         }
         docs={docs}
       />
