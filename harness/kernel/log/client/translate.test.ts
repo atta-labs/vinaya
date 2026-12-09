@@ -62,6 +62,24 @@ describe('the log translator', () => {
     expect(seen).toEqual([false, true])
   })
 
+  test('tells legStarted who resumed the leg and the round its pause was raised in', () => {
+    const seen: unknown[] = []
+    const { translator } = recorder({
+      legStarted: ({ resumedBy, resumedRound }) => {
+        seen.push({ resumedBy, resumedRound })
+        return []
+      }
+    })
+    translator.beginLeg()
+    translator.beginLeg({ resumedBy: 'driver' })
+    translator.beginLeg({ resumed: true, resumedBy: 'principal', resumedRound: 3 })
+    expect(seen).toEqual([
+      { resumedBy: undefined, resumedRound: undefined },
+      { resumedBy: 'driver', resumedRound: undefined },
+      { resumedBy: 'principal', resumedRound: 3 }
+    ])
+  })
+
   test('a producer reads the result a step recorded before it completed', async () => {
     const { translator, emitted } = recorder({
       nodeCompleted: ({ nodeId, steps }) => [{ kind: 'test', event: 'done', output: steps[nodeId]?.stdout }]
