@@ -9,7 +9,7 @@ import {
   ShowcaseTile,
   ShowcaseTilePicture
 } from '@vinaya/ui'
-import { BRAIN_PARTS, SITE_ITEMS } from '@/app/(site)/_components/site-pages'
+import { BRAIN_PARTS } from '@/app/(site)/_components/site-pages'
 import { PartBadge } from '../../_components/PartBadge'
 import { CoverageShot, EvidenceShot, FindingShot, ManyRunsShot, ProposalShot, QuestionsShot } from './shots'
 
@@ -18,19 +18,18 @@ import { CoverageShot, EvidenceShot, FindingShot, ManyRunsShot, ProposalShot, Qu
    built: every figure is the docs' illustrative example. */
 
 const LEARN = BRAIN_PARTS.find((part) => part.id === 'findings') ?? BRAIN_PARTS[2]
-const ITEM = SITE_ITEMS.findings
 
 export function FindingsGrid() {
   return (
     <ShowcasePage id={LEARN.id} titleId='findings-title' className='bg-background'>
       <ShowcaseHead
-        eyebrow='LEARN'
-        context='VINAYA BRAIN'
+        eyebrow='Learn'
+        context='Vinaya Brain'
         badge={<PartBadge status='defined' />}
         docs={LEARN.docs}
         titleId='findings-title'
-        title='Findings.'
-        line={ITEM.line}
+        title='Findings'
+        line='What keeps costing you, with the evidence'
       >
         A finding is a pattern that keeps coming back across runs: what it is, how often, what it costs, and the Log
         records behind it. The figures on this page are illustrative.

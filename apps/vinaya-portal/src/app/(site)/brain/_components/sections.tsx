@@ -1,11 +1,10 @@
-import { Card, Heading, Text, cn } from '@vinaya/ui'
-import { band, HeadWords } from '../../_components/PageHead'
+import { ArrowUpRight } from 'lucide-react'
+import { Card, Heading, NextLink, ShowcaseHeading, Text } from '@vinaya/ui'
 import { BRAIN_HREF } from '../../_components/site-pages'
-import { WRAP } from '../../vinaya-process/_components/process-styles'
 import { SyncScene } from './SyncScene'
 
-/* The Brain page's own sections, each drawn whole: where the Brain runs, and what it never does. Each of the Brain's
-   four parts has a page of its own (brain/<part>). */
+/* The Brain page's own sections, each the showcase's section heading over what it shows: where the Brain runs, and
+   what it never does. Each of the Brain's four parts has a page of its own (brain/<part>). */
 
 /** The docs page about the Brain as a whole. */
 export const BRAIN_DOCS = `/docs/features${BRAIN_HREF}`
@@ -31,16 +30,31 @@ const PLACES = [
   }
 ] as const
 
-export function WhereItRunsSection({ shade }: { shade: boolean | number }) {
+/** A section's line, with the docs page about the Brain linked at its end. */
+function WithDocs({ children }: { children: string }) {
   return (
-    <section id='where-it-runs' className={band(shade)}>
-      <div className={cn(WRAP, 'flex flex-col gap-8')}>
-        <HeadWords
-          tag='Install'
-          title='Where it runs'
-          line="Each team runs its own Brain. One command, no Docker. We host nothing and keep nobody's data."
-          docs={BRAIN_DOCS}
-        />
+    <>
+      {children}{' '}
+      <NextLink href={BRAIN_DOCS} variant='nav' className='inline-flex min-h-11 items-center gap-1.5'>
+        Read the docs <ArrowUpRight aria-hidden className='size-3.5' />
+      </NextLink>
+    </>
+  )
+}
+
+/** Where a Brain runs: the showcase's section heading over the two places, at the anchor the hero's Install opens. */
+export function WhereItRunsSection() {
+  return (
+    <div id='where-it-runs' className='scroll-mt-14'>
+      <ShowcaseHeading
+        id='where-it-runs-title'
+        title='Where it runs'
+        line={
+          <WithDocs>
+            Each team runs its own Brain. One command, no Docker. We host nothing and keep nobody's data.
+          </WithDocs>
+        }
+      >
         <Card variant='flat' className='flex flex-col gap-3 p-4 sm:p-8'>
           <div className='hidden gap-10 md:grid md:grid-cols-2'>
             {PLACES.map((place) => (
@@ -79,8 +93,8 @@ export function WhereItRunsSection({ shade }: { shade: boolean | number }) {
             ))}
           </div>
         </Card>
-      </div>
-    </section>
+      </ShowcaseHeading>
+    </div>
   )
 }
 
@@ -96,17 +110,16 @@ const RULES: readonly [string, string][] = [
   ['Calls nobody.', 'Theme, fonts and images ship inside the package.']
 ]
 
-export function NeverSection({ shade }: { shade: boolean | number }) {
+/** What the Brain never does: the showcase's section heading over its rules, numbered. */
+export function NeverSection() {
   return (
-    <section id='never' className={band(shade)}>
-      <div className={cn(WRAP, 'grid items-start gap-10 lg:grid-cols-2')}>
-        <HeadWords
-          tag='What it never does'
-          title='It reads. A named person decides.'
-          line='Every fact on screen comes from the Log. Nothing is typed in by hand.'
-          docs={BRAIN_DOCS}
-        />
-        <ol className='flex flex-col border-t border-border/60'>
+    <div id='never' className='scroll-mt-14'>
+      <ShowcaseHeading
+        id='never-title'
+        title='It reads. A named person decides'
+        line={<WithDocs>Every fact on screen comes from the Log. Nothing is typed in by hand.</WithDocs>}
+      >
+        <ol className='mx-auto flex w-full max-w-3xl flex-col border-t border-border/60'>
           {RULES.map(([title, line], i) => (
             <li key={title} className='grid grid-cols-[3rem_minmax(0,1fr)] gap-3 border-b border-border/60 py-4'>
               <Text as='span' size='sm' family='mono' tone='accent' leading='relaxed'>
@@ -118,7 +131,7 @@ export function NeverSection({ shade }: { shade: boolean | number }) {
             </li>
           ))}
         </ol>
-      </div>
-    </section>
+      </ShowcaseHeading>
+    </div>
   )
 }

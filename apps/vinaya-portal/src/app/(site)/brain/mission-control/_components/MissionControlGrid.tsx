@@ -22,13 +22,13 @@ export function MissionControlGrid() {
   return (
     <ShowcasePage id={SEE.id} titleId='mc-title' className='bg-background'>
       <ShowcaseHead
-        eyebrow='SEE'
-        context='VINAYA BRAIN'
+        eyebrow='See'
+        context='Vinaya Brain'
         badge={<PartBadge status='built' />}
         docs={SEE.docs}
         titleId='mc-title'
-        title='Mission Control.'
-        line='Every agent and every task, live.'
+        title='Mission Control'
+        line='Every agent and every task, live'
       >
         One board for every task in every repository, live from the Log. Vinaya Brain only reads: it shows you what to
         run, and never runs it for you.

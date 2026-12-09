@@ -232,9 +232,8 @@ const components: Components = {
   h2: ({ children }) => (
     <Heading
       level={2}
-      weight='semibold'
       id={sectionId(textOf(children))}
-      size='2xl'
+      variant='docSection'
       family='sans'
       tone='foreground'
       className='scroll-mt-16 pt-8'
@@ -245,10 +244,9 @@ const components: Components = {
   h3: ({ children }) => (
     <Heading
       level={3}
-      weight='semibold'
       id={sectionId(textOf(children))}
       family='sans'
-      size='lg'
+      variant='docSubsection'
       tone='foreground'
       className='scroll-mt-16 pt-4'
     >
@@ -335,7 +333,7 @@ export async function MarkdownDoc({ page, eyebrow }: { page: DocsPage & { source
           {eyebrow}
         </Text>
         <div className='flex items-start justify-between gap-4'>
-          <Heading level={1} weight='semibold' size='4xl' family='sans' tone='foreground'>
+          <Heading level={1} variant='docTitle' family='sans' tone='foreground'>
             <PageTitle title={page.title} href={page.href} />
           </Heading>
           <CopyPageButton />

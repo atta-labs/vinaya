@@ -99,19 +99,10 @@ export function useSeen(ref: RefObject<HTMLElement | null>, threshold = 0.8): bo
   return seen || reduced
 }
 
-/** Below this width the stacked variants kick in (`⇅` instead of `⇄`, Studio's step list collapses). */
-const NARROW_WIDTH = 820
-
 export function useViewportHeight(): number {
   const [height, setHeight] = useState(800)
   useScrollMeasure(null, () => setHeight(window.innerHeight || 800))
   return height
-}
-
-export function useNarrow(): boolean {
-  const [narrow, setNarrow] = useState(false)
-  useScrollMeasure(null, () => setNarrow(window.innerWidth < NARROW_WIDTH))
-  return narrow
 }
 
 // The zero-lock-in pair: a label linking to the command's docs page above a terminal-styled copy box,

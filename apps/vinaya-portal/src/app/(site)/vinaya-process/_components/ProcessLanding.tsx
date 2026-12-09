@@ -1,14 +1,12 @@
 'use client'
 
-import { NamedIcon } from '../../_components/icons'
-import { docsFor } from '../../_components/site-pages'
-import { band, HeadWords, surface } from '../../_components/PageHead'
-import { ArrowDown, ArrowRight, CircleCheck, Lightbulb } from 'lucide-react'
+import { surface } from '../../_components/section-fill'
+import { ArrowDown, ArrowRight, ArrowUpRight, CircleCheck, Lightbulb } from 'lucide-react'
 import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import { BrandIcon } from '@/process/components/BrandIcon'
 import type { Tone } from '@/process/types'
-import { Card, easeInOutQuad, progressBetween, cn, Heading, Logo, NextLink, Text } from '@vinaya/ui'
-import { useReducedMotion, useSeen } from '../../_components/landing/LandingInteractions'
+import { easeInOutQuad, progressBetween, cn, Heading, Logo, NextLink, ShowcaseHeading, Text } from '@vinaya/ui'
+import { useReducedMotion } from '../../_components/landing/LandingInteractions'
 import { AuraGlow } from '../../_components/AuraGlow'
 import { DriftingMotes } from './DriftingMotes'
 import { type CrossingHandle, EnergyCrossing } from './EnergyCrossing'
@@ -16,51 +14,14 @@ import { type ProcessStep, ProcessSteps } from './ProcessSteps'
 import { WRAP } from './process-styles'
 import { useFitToPin, usePinnedFrames } from './use-pinned-progress'
 
-// /vinaya-process: what Vinaya brings, every kind of deploy, product beside Vinaya, the four stages with the Studio bridge between 2 and 3, the
-// gates, the roles with the five decisions a person keeps, and the way in. Backgrounds alternate background /
-// secondary down to the CTA.
+// The Life cycle: product beside Vinaya, the stages between them, and the lines that cross from one to the other, as
+// one scroll-driven scene, under the showcase's section heading.
 
 // This page draws its stages in one ink, the way Home draws its steps: every stage uses the `log` tone, the theme's
 // `primary` (near black in light, near white in dark). The only other colours are meaningful ones: the theme's `ring`
 // (orange) where a person decides, product included, and `success` / `destructive` for checks that passed or caught
 // something. The diagrams keep their own stage palette.
 const TONE = { think: 'log', exec: 'log', retro: 'log', hot: 'log' } as const satisfies Record<string, Tone>
-
-const DEPLOYS = [
-  {
-    tone: TONE.exec,
-    // The card's top bar: ring for planned work, the page's info blue for a backlog Issue, destructive for hot.
-    bar: 'bg-ring',
-    tag: 'Deploy complex work',
-    name: 'Complex work',
-    docs: 'complexWork',
-    line: 'A feature with product specs: one milestone, several tranches, many tasks.'
-  },
-  {
-    tone: TONE.exec,
-    bar: 'bg-ring',
-    tag: 'Deploy medium work',
-    name: 'Medium work',
-    docs: 'mediumWork',
-    line: 'An engineering need with several tasks: one standalone tranche.'
-  },
-  {
-    tone: TONE.exec,
-    bar: 'bg-chart-2',
-    tag: 'Deploy a backlog issue',
-    name: 'Simple task',
-    docs: 'simpleTask',
-    line: 'A single fix found while working: one backlog Issue.'
-  },
-  {
-    tone: TONE.hot,
-    bar: 'bg-destructive',
-    tag: 'Pair on a vibe issue',
-    name: 'Vibe issue',
-    docs: 'hotIssue',
-    line: 'Pair with an agent and watch the change work live. The issue is written from the finished diff, then reviewed through the same gates.'
-  }
-] as const
 
 // What product hands over, twice on the track: the release Vinaya builds, then the one Vinaya Brain's proposal
 // becomes, each with its spec docs by short name.
@@ -109,7 +70,7 @@ function productSteps({ chip }: (typeof RELEASES)[keyof typeof RELEASES]): reado
 function SpecSheet({ name }: { name: string }) {
   return (
     <span className='relative flex min-w-0 flex-col gap-1.5 rounded-md border border-ring/25 bg-ring/5 p-2.5'>
-      <Text tracking='widest' caps as='span' size='xs' family='mono' tone='accent' leading='none'>
+      <Text as='span' variant='eyebrow' tone='accent' leading='none'>
         Spec
       </Text>
       <Text as='span' size='xs' weight='medium' tone='foreground' leading='tight' className='line-clamp-2'>
@@ -134,7 +95,7 @@ function ReleaseDocs({ release, specs, shown }: { release: string; specs: readon
         shown ? 'translate-y-0 opacity-100' : 'translate-y-2 opacity-0'
       )}
     >
-      <Text as='span' family='mono' size='xs' tracking='widest' tone='accent' caps>
+      <Text as='span' variant='eyebrow' tone='accent'>
         {release}
       </Text>
       <div className='grid grid-cols-2 gap-2 sm:grid-cols-3'>
@@ -164,95 +125,6 @@ const VINAYA_STAGES = [
     line: 'Vinaya Brain learns and proposes changes.'
   }
 ] as const
-
-// Who does what (The Vinaya process — definition §14), in the order work meets them.
-const ROLES = [
-  ['Architect', 'Thinking', 'Sets the milestone and names its tranches', 'Agent'],
-  ['Planner', 'Thinking', 'Reads the code first, writes each task as an Issue', 'Agent'],
-  ['Operator', 'Executing', 'Starts, watches, resumes and cancels tasks; never plans or rules', 'Agent or person'],
-  ['Developer', 'Executing', 'Builds one task in a sandbox, through the controller’s tools', 'Agent'],
-  ['Reviewer and Security', 'Executing', 'Judge the change, fresh each round, never talking to each other', 'Agents'],
-  ['Archivist and Tranche Archivist', 'Retrospecting', 'Close the task, then the tranche, after merge', 'Agents']
-] as const
-
-const DECISIONS = [
-  ['Approve the plan', 'Before any task is dispatched'],
-  ['Rule at a pause', 'When a task cannot continue safely'],
-  ['Ask for review on a hot Issue', 'Per Issue, the Principal’s call'],
-  ['Merge', 'Only once every gate is green'],
-  ['Adopt an improvement', 'The Improver proposes, the Principal approves']
-] as const
-const ENTER = 'transition duration-400 ease-out motion-reduce:transition-none'
-
-// "What Vinaya brings" plays in once as it comes up the screen, with the site's own reveals: the eyebrow fades in,
-// the title wipes in left to right (WipeReveal, as Home's titles do), the line fades up 300ms later; then the four
-// kinds of deploy, 120ms apart, each drawing its coloured rule left to right with its words rising in behind it.
-// Under reduced motion everything shows at once.
-const CARD_DELAYS = ['delay-0', 'delay-120', 'delay-240', 'delay-360'] as const
-const CARD_WORD_DELAYS = ['delay-200', 'delay-320', 'delay-440', 'delay-560'] as const
-
-/** The four ways of work: one section of the harness page, at the anchor `id`. */
-export function ShipAllDay({ id, docs, shade = true }: { id?: string; docs?: string; shade?: boolean | number } = {}) {
-  const cards = useRef<HTMLUListElement>(null)
-  const cardsIn = useSeen(cards, 0.85)
-  const rise = (on: boolean) => (on ? 'translate-y-0 opacity-100' : 'translate-y-3 opacity-0')
-  return (
-    <section id={id} className={band(shade)}>
-      <div className={cn(WRAP, 'flex flex-col gap-8')}>
-        <HeadWords
-          tag='Vinaya harness'
-          title='Ways of work'
-          icon='Ways of work'
-          line='Ship all day, break nothing. Every deploy, from a hot fix to a whole feature, goes through the same plan, the same gates and the same record.'
-          docs={docs}
-        />
-        <ul ref={cards} className='m-0 grid list-none gap-4 p-0 sm:grid-cols-2 lg:grid-cols-4'>
-          {DEPLOYS.map((deploy, i) => (
-            <li key={deploy.name} className='flex'>
-              <NextLink
-                href={docsFor(deploy.docs) ?? '/docs/process'}
-                variant='unstyled'
-                className='flex w-full rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-              >
-                <Card variant='hover' className='relative flex w-full flex-col gap-4 overflow-hidden p-5'>
-                  <span
-                    aria-hidden='true'
-                    className={cn(
-                      'absolute inset-x-0 top-0 h-0.5 origin-left transition-transform duration-600 ease-out motion-reduce:transition-none',
-                      deploy.bar,
-                      CARD_DELAYS[i],
-                      'motion-reduce:delay-0',
-                      cardsIn ? 'scale-x-100' : 'scale-x-0'
-                    )}
-                  />
-                  <span
-                    className={cn(
-                      'flex flex-col gap-4',
-                      ENTER,
-                      CARD_WORD_DELAYS[i],
-                      'motion-reduce:delay-0',
-                      rise(cardsIn)
-                    )}
-                  >
-                    <NamedIcon name={deploy.name} size='heading' />
-                    <span className='flex flex-col gap-2'>
-                      <Text tracking='tight' as='span' size='lg' leading='tight'>
-                        {deploy.name}
-                      </Text>
-                      <Text as='span' size='md' tone='muted' leading='normal'>
-                        {deploy.line}
-                      </Text>
-                    </span>
-                  </span>
-                </Card>
-              </NextLink>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </section>
-  )
-}
 
 // The two panels' own titles, large enough to read from across the room.
 // The track's pieces at every width: a panel is a phone's width (sized to the column from `sm` up), a gap is wide
@@ -416,8 +288,8 @@ export function TwoWorlds({
    * `frames` frames of `draw` across the screen, and comes back out. Across only; a phone keeps the plain track. */
   inside?: { frames: number; draw: (frame: number) => ReactNode }
   /** The section's own words, in place of the Life cycle's: a page that shows it under another name. */
-  words?: { tag: string; title: string; icon?: string; line?: string; center?: boolean }
-  /** The section's fill (`surface` in PageHead.tsx): the page's own background unless a page picks another. */
+  words?: { title: string; line?: string }
+  /** The section's fill (`surface` in section-fill.ts): the page's own background unless a page picks another. */
   shade?: boolean | number
   /** The docs page its head links to, at the end of its line. */
   docs?: string
@@ -519,19 +391,28 @@ export function TwoWorlds({
   usePinnedFrames(ref, frame, !reduced)
 
   // Across, the section's words stay at the top of the pinned screen, so the heading and the animation are seen together;
-  // down a phone, where the screen is too short for both, they scroll away first.
+  // down a phone, where the screen is too short for both, they scroll away first. The words are the showcase's section
+  // heading, with the docs link, when there is one, under the line.
+  const line =
+    words?.line ??
+    `Your team decides what to build, and Vinaya takes it to merge in ${stages === 3 ? 'three' : 'four'} stages, each one written to the Log.`
   const intro = (
     <div className={cn(WRAP, 'pt-8')}>
-      <HeadWords
-        tag={words?.tag ?? 'Vinaya harness'}
+      <ShowcaseHeading
+        id={`${id ?? 'life-cycle'}-title`}
         title={words?.title ?? 'Life cycle'}
-        icon={words?.icon ?? 'Life cycle'}
-        center={words?.center}
         line={
-          words?.line ??
-          `Your team decides what to build, and Vinaya takes it to merge in ${stages === 3 ? 'three' : 'four'} stages, each one written to the Log.`
+          docs ? (
+            <>
+              {line}{' '}
+              <NextLink href={docs} variant='nav' className='inline-flex min-h-11 items-center gap-1.5'>
+                Read the docs <ArrowUpRight aria-hidden className='size-3.5' />
+              </NextLink>
+            </>
+          ) : (
+            line
+          )
         }
-        docs={docs}
       />
     </div>
   )
@@ -685,80 +566,3 @@ function openTimeline(scroll: number): { p: number; zoom: number; through: numbe
 const LIFE_CYCLE_TONES = ['text-chart-5', 'text-ring', 'text-success'] as const
 /** and where each sits on its screen, as the landing page's glows drift from the left edge to the right one */
 const LIFE_CYCLE_PLACES = ['left', 'middle', 'right'] as const
-
-/** Who does what: one section of the harness page, at the anchor `id`. */
-export function Roles({ id, docs, shade = true }: { id?: string; docs?: string; shade?: boolean | number } = {}) {
-  return (
-    <section id={id} className={band(shade)}>
-      <div className={cn(WRAP, 'flex flex-col gap-8')}>
-        <HeadWords
-          tag='Vinaya harness'
-          title='Agents'
-          icon='Agents'
-          line='Who does what. Agents do the work, each with only the tools its role needs. A person holds the decisions.'
-          docs={docs}
-        />
-        <ul className='m-0 list-none border-t border-border/50 p-0'>
-          {ROLES.map(([role, stage, does, who]) => (
-            <li
-              key={role}
-              className='grid grid-cols-[minmax(0,1fr)] gap-y-1 border-b border-border/50 py-2.5 sm:grid-cols-[minmax(0,4fr)_minmax(0,7fr)_11rem] sm:items-baseline sm:gap-x-8'
-            >
-              <span className='flex items-center gap-3'>
-                <NamedIcon name={role.split(' ')[0] ?? role} size='row' />
-                <span className='flex flex-col gap-1'>
-                  <Text tracking='tight' as='span' size='lg' leading='snug'>
-                    {role}
-                  </Text>
-                  <Text as='span' variant='eyebrow' tone='muted'>
-                    {stage}
-                  </Text>
-                </span>
-              </span>
-              <Text as='span' size='md' tone='muted' leading='normal'>
-                {does}
-              </Text>
-              <Text as='span' variant='eyebrow' tone='muted' className='sm:text-right'>
-                {who}
-              </Text>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </section>
-  )
-}
-
-/** The five decisions that stay with a person: the section after the agents, on the page's own shade. */
-export function Principal({ docs, shade = false }: { docs?: string; shade?: boolean | number } = {}) {
-  return (
-    <section className={band(shade)}>
-      <div className={cn(WRAP, 'flex flex-col gap-8')}>
-        <HeadWords
-          tag='Vinaya harness'
-          title='The Principal'
-          line='Five decisions stay with a person. Any engineer can hold the seat, and every decision is written to the Log under their name.'
-          docs={docs}
-        />
-        <ul className='m-0 list-none border-t border-border/50 p-0'>
-          {DECISIONS.map(([what, when]) => (
-            <li
-              key={what}
-              className='grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1.5 border-b border-border/50 py-4 sm:grid-cols-[auto_minmax(0,1fr)_auto]'
-            >
-              <Text as='span' size='md' tone='accent' leading='snug' aria-hidden='true' className='w-6'>
-                ☞
-              </Text>
-              <Text tracking='tight' as='span' size='lg' leading='snug'>
-                {what}
-              </Text>
-              <Text as='span' size='md' tone='muted' leading='normal' className='col-start-2 sm:col-start-auto'>
-                {when}
-              </Text>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </section>
-  )
-}

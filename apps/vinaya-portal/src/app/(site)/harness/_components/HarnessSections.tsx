@@ -155,7 +155,7 @@ export function Team() {
   return (
     <ShowcaseHeading
       id='agents'
-      title='Agents do the work. You decide.'
+      title='Agents do the work. You decide'
       line='Each agent has only the tools its role needs. The engineer responsible for the work is the Principal: four decisions stay with you.'
     >
       <ShowcaseSection colors={['green', 'orange']}>

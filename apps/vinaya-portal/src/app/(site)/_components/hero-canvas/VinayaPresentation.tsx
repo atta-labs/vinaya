@@ -21,11 +21,10 @@ import {
   Text
 } from '@vinaya/ui'
 import { BRAIN_PARTS, DEV_REVIEW_LOOP_HREF, PLAN_REVIEW_LOOP_HREF, brainPartHref } from '../site-pages'
-import { LetterText, usePlay } from './LetterText'
 import { SECTION_STAGES, type SectionStage } from './SectionVisuals'
 
-/* What Vinaya is, told in five sections: each is one screen with a number, a big title and one line, both coming in
-   letter by letter (LetterText.tsx), then the three points that carry that section's part of the story, and one link
+/* What Vinaya is, told in five sections: each is one screen with a number, a big title and one line (the showcase's
+   section heading), then the three points that carry that section's part of the story, and one link
    to the page that says more. The story reads on the sections' own faces; nothing waits behind a click. Each section
    leaves its right-hand side free, marked `data-section-visual`, for the animation that shows it.
 
@@ -220,37 +219,25 @@ function Backdrop({ screens }: { screens: MotionValue<number> }) {
   )
 }
 
-/* one section, one screen: at the left its number, title and line, then its three points and its link; the right is
-   left free for the section's animation (the points sit under the text until the screen is wide enough for both) */
-function PresentationSection({
-  section,
-  index,
-  scroller
-}: {
-  section: Section
-  index: number
-  scroller?: RefObject<HTMLDivElement | null>
-}) {
-  const ref = useRef<HTMLElement>(null)
-  usePlay(ref, scroller)
+/* one section, one screen: at the left its number, title and line (the showcase's section heading, its number muted as
+   a step of the run), then its three points and its link; the right is left free for the section's animation (the
+   points sit under the text until the screen is wide enough for both) */
+function PresentationSection({ section, index }: { section: Section; index: number }) {
   return (
     <section
-      ref={ref}
       id={section.id}
       className='relative isolate grid min-h-dvh w-full snap-start items-center gap-12 px-[clamp(1rem,8vw,8rem)] py-24 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]'
     >
       <LandingAura index={index} />
-      <div className='relative max-w-4xl'>
-        <Text variant='eyebrow' tone='accent' className='m-0 mb-6'>
-          {`0${index + 1} · ${section.product}`}
-        </Text>
-        <Heading caps level={2} variant='page' weight='medium' family='sans' className='m-0'>
-          <LetterText text={section.title} mode='type' step={0.025} />
-        </Heading>
-        <Text variant='intro' tone='muted' className='m-0 mt-6 max-w-2xl'>
-          <LetterText text={section.line} mode='type' delay={0.6} />
-        </Text>
-        <ul className='m-0 mt-12 grid list-none gap-x-8 gap-y-6 p-0 sm:grid-cols-3'>
+      <ShowcaseHeading
+        id={`${section.id}-title`}
+        eyebrow={`0${index + 1} · ${section.product}`}
+        eyebrowTone='muted'
+        title={section.title}
+        line={section.line}
+        className='relative max-w-4xl'
+      >
+        <ul className='m-0 grid list-none gap-x-8 gap-y-6 p-0 sm:grid-cols-3'>
           {section.points.map((point) => (
             <li key={point.title} className='border-t border-border pt-4'>
               <Heading level={3} variant='subtitle' weight='medium' className='m-0'>
@@ -263,16 +250,16 @@ function PresentationSection({
           ))}
         </ul>
         {section.command ? (
-          <div className='mt-10 max-w-xl'>
+          <div className='max-w-xl'>
             <TerminalCommand command={section.command} />
           </div>
         ) : null}
-        <Text size='sm' className='m-0 mt-10'>
+        <Text size='sm' className='m-0'>
           <NextLink href={section.more.href} variant='link'>
             {section.more.label} →
           </NextLink>
         </Text>
-      </div>
+      </ShowcaseHeading>
       <div aria-hidden data-section-visual={section.id} className='hidden h-full lg:block' />
     </section>
   )
@@ -476,7 +463,7 @@ function PresentationBody({ onClose }: { onClose: () => void }) {
       <Backdrop screens={screens} />
       <div ref={scroller} className='absolute inset-0 snap-y snap-mandatory overflow-y-auto'>
         {SECTIONS.map((section, i) => (
-          <PresentationSection key={section.id} section={section} index={i} scroller={scroller} />
+          <PresentationSection key={section.id} section={section} index={i} />
         ))}
       </div>
       <Button

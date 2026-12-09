@@ -31,13 +31,7 @@ export default async function HomePage() {
           id={PART_WORDS.harness.id}
           stages={3}
           logoUrl={logoUrl}
-          words={{
-            tag: PART_WORDS.harness.tag,
-            title: PART_WORDS.harness.title,
-            icon: PART_WORDS.harness.icon,
-            line: PART_WORDS.harness.line,
-            center: true
-          }}
+          words={{ title: PART_WORDS.harness.title, line: PART_WORDS.harness.line }}
         />
         <ProductStory />
         <ProductFamily />

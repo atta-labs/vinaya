@@ -18,7 +18,7 @@ import { LOOP_PATH } from './loop-glyph'
 
 const NAME = ['Vinaya', 'Development intelligence']
 /* the line after the name, word by word (each word lights as it comes up); "loop" draws its o's as the infinity */
-const LINE = 'One governed loop for your agents to plan, build, review, and improve.'.split(' ')
+const LINE = 'One governed loop for your agents to plan, build, review, and improve'.split(' ')
 /* the title under the mark */
 const TITLE = ['The engineering harness', 'for software teams']
 /* the same words as one plain line under the name, on a timeline that asks for it (`nameSub`) */
@@ -219,7 +219,6 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
             {firstScreen ? (
               <>
                 <Heading
-                  caps
                   level={2}
                   variant='display'
                   weight='medium'
@@ -230,13 +229,12 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
                 >
                   <LetterText text={NAME[0] ?? ''} mode='flicker' spread={0.9} />
                 </Heading>
-                <Heading caps level={3} variant='title' weight='normal' family='sans' tone='muted' className='m-0 mt-3'>
+                <Heading level={3} variant='title' weight='normal' family='sans' tone='muted' className='m-0 mt-3'>
                   <LetterText text={NAME[1] ?? ''} mode='flicker' delay={0.25} spread={0.9} />
                 </Heading>
               </>
             ) : (
               <Heading
-                caps
                 level={2}
                 variant='page'
                 weight='normal'
@@ -275,7 +273,6 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
               className='origin-bottom-left transition-transform duration-1000 ease-in-out data-[on=on]:scale-[0.55] max-md:origin-bottom'
             >
               <Heading
-                caps
                 level={1}
                 variant='page'
                 weight='medium'
