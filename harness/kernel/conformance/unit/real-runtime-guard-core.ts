@@ -21,6 +21,10 @@
  * The plan drafts folder (`plan-drafts`, directly under the runtime directory) is exempt whole: a plan tool on the host
  * stores drafts and review states there while tests run, and those files and their staging files are not a test's.
  *
+ * The Log hooks' state folder (`logs/<repository>/.hook-state`) is skipped whole: a Claude Code or Codex session on
+ * the host writes session and agent state, locks and staging files there during a run. Hooks can create both parent
+ * folders, so their birth is also ignored when they hold this folder. Other paths beneath the parents are still judged.
+ *
  * Liveness is read twice: once when this module loads, before any test writes,
  * and again at the check; a task live at either is exempt. A loop that is live
  * when this process starts and ends before the check (its lock removed, or left
@@ -154,6 +158,19 @@ export function isLocalCopyDeliveryState(rel: string): boolean {
   return parts.length >= 3 && parts[0] === 'logs' && parts[1] !== '' && parts[2] === '.otlp-delivery'
 }
 
+/** Whether `rel` is the Log hooks' state folder (`logs/<repository>/.hook-state`) or a path beneath it. */
+export function isLogHookStatePath(rel: string): boolean {
+  const parts = rel.split(sep)
+  return (
+    parts.length >= 3 &&
+    parts[0] === 'logs' &&
+    parts[1] !== '' &&
+    parts[1] !== '.' &&
+    parts[1] !== '..' &&
+    parts[2] === '.hook-state'
+  )
+}
+
 /**
  * The folder, directly under the runtime directory, where the plan tools store a plan draft and its review state,
  * one folder per tranche. A literal, not an import, as the stream names above are; the guard's test holds it equal to
@@ -267,7 +284,7 @@ export function touchedSince(
   statFn: typeof lstatSync = lstatSync
 ): string[] {
   const touched: string[] = []
-  // The repository folders under `logs` that hold the sanctioned append's file.
+  // Repository folders under `logs` that hold a sanctioned append or a hook state directory.
   const sanctionedFolders = new Set<string>()
   const exemptAll = [...exempt, ...liveAtStart, ...liveTaskPrefixes(root)]
   const walk = (dir: string): void => {
@@ -301,6 +318,10 @@ export function touchedSince(
       // only when it was created during this run; a changed file inside it is
       // flagged on its own path by the walk.
       if (st.isDirectory()) {
+        if (isLogHookStatePath(rel)) {
+          sanctionedFolders.add(rel.split(sep)[1] as string)
+          continue
+        }
         if (st.birthtimeMs >= sinceMs && !isLocalCopyDeliveryState(rel) && !isPlanDraftsPath(rel)) touched.push(rel)
         walk(full)
       } else if (st.isFile() && isSanctionedAppend(rel)) {
@@ -316,7 +337,7 @@ export function touchedSince(
     }
   }
   walk(root)
-  // A parent the sanctioned append created is not a leak of its own; every
+  // A parent a sanctioned append or a Log hook created is not a leak of its own; every
   // other path beneath it was judged on its own above.
   return touched.filter((rel) => {
     if (sanctionedFolders.size === 0) return true

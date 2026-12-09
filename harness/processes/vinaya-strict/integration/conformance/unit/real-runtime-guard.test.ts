@@ -28,6 +28,7 @@ import {
   exemptPrefixes,
   isLocalCopyDeliveryState,
   isLogCacheReaderIndex,
+  isLogHookStatePath,
   isPlanDraftsPath,
   isSanctionedAppend,
   liveTaskPrefixes,
@@ -154,6 +155,50 @@ describe('real runtime directory guard', () => {
       expect(touchedSince(root, since, [])).toEqual([join('logs', 'acme-widgets', 'stray.jsonl')])
       expect(isLocalCopyDeliveryState(join('logs', 'acme-widgets', '.otlp-delivery', 'line.sent'))).toBe(true)
       expect(isLocalCopyDeliveryState(join('tasks-execution', 'acme-widgets', '.otlp-delivery', 'x'))).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('skips Log hook state created during the run and reports paths outside that folder', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'real-runtime-guard-'))
+    try {
+      const repository = join('logs', 'acme-widgets')
+      const hookState = join(repository, '.hook-state')
+      const since = Date.now()
+      await Bun.sleep(30)
+      mkdirSync(join(root, hookState, 'codex-run.locks'), { recursive: true })
+      writeFileSync(join(root, hookState, 'codex-run.json'), '{}')
+      writeFileSync(join(root, hookState, 'codex-run.shard.agent.json'), '{}')
+      const staging = join(hookState, 'codex-run.json.staging.tmp')
+      writeFileSync(join(root, staging), '{}')
+      expect(touchedSince(root, since, [])).toEqual([])
+      expect(isLogHookStatePath(hookState)).toBe(true)
+      expect(isLogHookStatePath(staging)).toBe(true)
+
+      const stray = join(repository, 'stray.jsonl')
+      const misplaced = join('other', 'acme-widgets', '.hook-state')
+      const nested = join(repository, 'nested', '.hook-state')
+      const lookalike = join('logs', 'other-repo', '.hook-state')
+      writeFileSync(join(root, stray), 'x')
+      mkdirSync(join(root, misplaced), { recursive: true })
+      mkdirSync(join(root, nested), { recursive: true })
+      mkdirSync(join(root, 'logs', 'other-repo'))
+      writeFileSync(join(root, lookalike), 'x')
+      expect(isLogHookStatePath(misplaced)).toBe(false)
+      expect(isLogHookStatePath(nested)).toBe(false)
+      expect(touchedSince(root, since, []).sort()).toEqual(
+        [
+          stray,
+          'other',
+          join('other', 'acme-widgets'),
+          misplaced,
+          join(repository, 'nested'),
+          nested,
+          join('logs', 'other-repo'),
+          lookalike
+        ].sort()
+      )
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
