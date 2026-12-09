@@ -1,11 +1,4 @@
 import { describe, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { createRunRecorder } from '@harness/kernel/log/run-recorder.js'
-import { listRunIds, readRunRecords } from '@harness/kernel/telemetry/statistics/collect.js'
-import { summarizeRun } from '@harness/kernel/telemetry/statistics/summary.js'
-import { ATTRIBUTE_NAMES } from '@attalabs/vinaya-log-sdk'
 import {
   briefHash,
   compareManifest,
@@ -41,7 +34,6 @@ function world(
     failed?: boolean
     unfinished?: boolean
     rejected?: boolean
-    recorder?: ReturnType<typeof createRunRecorder>
     tamper?: (body: string) => string
   } = {}
 ) {
@@ -124,7 +116,6 @@ function world(
         sourceToolsClosed++
       }
     }),
-    logHandle: (...args) => options.recorder?.handle(...args),
     readScan: (pr, branch, head) => {
       expect([pr, branch, head]).toEqual([PR, `task/issue-${ISSUE}`, HEAD])
       const status = scanReads++ > 0 ? (options.scanAfter ?? options.scan) : options.scan
@@ -149,16 +140,6 @@ function world(
       }
     },
     dispatch: async (role, agent, prompt, opts) => {
-      options.recorder
-        ?.turn({
-          seat: role,
-          provider: agent,
-          codingAgent: agent,
-          runId: process.env.VINAYA_RUN_ID,
-          workRef: String(ISSUE),
-          round: 1
-        })
-        .returned()
       dispatches.push({ role, agent, flow: process.env.VINAYA_FLOW, workRef: process.env.VINAYA_WORK_REF })
       expect(opts.task).toBe(ISSUE)
       expect(opts.pr).toBe(PR)
@@ -245,46 +226,6 @@ describe('vibe review', () => {
     expect(result.kind).toBe('refused')
     expect(result.message).toContain('HIGH src/example.ts:12')
     expect(fixture.posts).toEqual([])
-  })
-
-  it('records the review pair as a finished vibe run for the Issue', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'vinaya-vibe-records-'))
-    const folder = join(root, 'logs')
-    const checkout = join(root, 'checkout')
-    mkdirSync(checkout)
-    const errors: unknown[] = []
-    const recorder = createRunRecorder({
-      runId: () => process.env.VINAYA_RUN_ID ?? 'fixture',
-      workRef: () => process.env.VINAYA_WORK_REF,
-      repository: () => 'example/fixture',
-      place: (repository) => ({ folder, repository }),
-      processIdentity: () => undefined,
-      runIdentity: () => ({ flowId: process.env.VINAYA_FLOW }),
-      sender: () => ({ request: () => {}, remember: () => {}, drain: async () => {} }),
-      home: () => root,
-      cwd: () => checkout,
-      onError: (error) => {
-        errors.push(error)
-      }
-    })
-    try {
-      const fixture = world({ recorder })
-      expect((await fixture.run()).kind).toBe('posted')
-      expect(fixture.sourceToolsClosed()).toBe(2)
-      await recorder.drain()
-      expect(errors).toEqual([])
-      const repoFolder = join(folder, readdirSync(folder)[0] ?? '')
-      const ids = await listRunIds(repoFolder)
-      expect(ids).toHaveLength(1)
-      const records = await readRunRecords({ folder: repoFolder }, ids[0] ?? '')
-      const summary = summarizeRun(records)
-      expect(summary?.finished).toBe(true)
-      expect(summary?.workRef).toMatchObject({ value: String(ISSUE) })
-      expect(summary?.seats).toHaveLength(2)
-      expect(records.some((record) => record.resource[ATTRIBUTE_NAMES.flowId] === 'vibe')).toBe(true)
-    } finally {
-      rmSync(root, { force: true, recursive: true })
-    }
   })
 
   it('reads the scan result from the checks step even when another check fails', () => {

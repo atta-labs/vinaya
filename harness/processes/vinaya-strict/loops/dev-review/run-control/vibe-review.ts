@@ -6,7 +6,6 @@ import { join } from 'node:path'
 import { ghApiGet, ghApiPost } from '@harness/kernel/adapters/code-host/github/gh.js'
 import { extractIssue } from '@harness/kernel/adapters/code-host/github/extract-issue.js'
 import { findCredentialPatterns } from '@harness/kernel/isolation/worker-boundary.js'
-import { runRecorder } from '@harness/kernel/log/run-recorder.js'
 import { sourceStoreDir } from '@harness/kernel/source-manifest.js'
 import { devToolsSocketPath } from '@harness/kernel/tools/dev-tools-registration.js'
 import { reviewerDevToolContext } from '@harness/kernel/tools/dev-tools-server.js'
@@ -107,7 +106,6 @@ type VibeReviewDeps = {
   scanConfig: (candidate: string, changedPaths: () => string[]) => SecurityScanOutcome
   prepareSources: typeof prepareSources
   startTools: typeof defaultStartDevTools
-  logHandle: ReturnType<typeof runRecorder>['handle']
   readActor: () => string
   checkout: (input: {
     pr: number
@@ -268,11 +266,6 @@ const LIVE: VibeReviewDeps = {
   },
   prepareSources,
   startTools: defaultStartDevTools,
-  logHandle: (...args) => {
-    const recorder = runRecorder()
-    recorder.launching()
-    return recorder.handle(...args)
-  },
   readActor: () => ghApiGet<{ login: string }>('user').login,
   checkout: checkoutReview,
   dispatch: dispatchRole,
@@ -330,22 +323,10 @@ async function runReviewers(
   const runId = randomUUID()
   const attribution = { VINAYA_RUN_ID: runId, VINAYA_WORK_REF: String(task), VINAYA_FLOW: 'vibe' }
   const previous = Object.entries(attribution).map(([key]) => [key, process.env[key]] as const)
-  // The dispatch Log sink and run recorder both read their identity from the
-  // parent environment. Keep it installed until both dispatches have settled.
+  // Each reviewer dispatch's Log sink reads the run, work reference and flow
+  // from the parent environment. Keep them installed until both have settled.
   Object.assign(process.env, attribution)
-  let finish: (() => void) | undefined
-  let outcome: 'ready' | 'stopped' = 'stopped'
   try {
-    try {
-      const log = deps.logHandle(runId, undefined, String(task))
-      log?.run.started({
-        process: 'vinaya',
-        work: { ref: String(task), change: String(pr), commit: facts.manifest.headSha }
-      })
-      finish = () => log?.run.ended({ outcome })
-    } catch {
-      // An unavailable Log must not affect the outcome of a review.
-    }
     const results = await Promise.allSettled(
       (['reviewer', 'security'] as const).map((role) =>
         dispatchReviewerRole({
@@ -392,14 +373,8 @@ async function runReviewers(
         })
       )
     )
-    if (scan.status === 'pass' && reviewProblems(results).length === 0) outcome = 'ready'
     return results
   } finally {
-    try {
-      finish?.()
-    } catch {
-      // Logging is observational.
-    }
     for (const [key, value] of previous) {
       if (value === undefined) delete process.env[key]
       else process.env[key] = value
