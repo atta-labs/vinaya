@@ -181,6 +181,21 @@ When an automation layer dispatches, it passes the model through; the dispatch a
 
 ---
 
+## Writing a vibe Issue — from a finished diff
+
+A vibe Issue is written after the work, from a finished pair-programming diff the Principal watched working live. It is a single-fix Issue: it takes the single-fix form of the Issue rationale template and carries no tranche label. It carries the `vinaya/vibe` label, which says the Issue was derived from a finished diff and is judged against it.
+
+What it holds, each taken from the diff, never invented ahead of it:
+
+- **Surface and pinned files** are the files the diff touches. The Surface `in:` globs cover each touched file, and the Boundary's `Pinned files:` names them; a file the diff touches that the Surface does not cover is a defect in the Issue.
+- **Objectives** state what the diff does, as outcomes, one per behavior the diff changes. An objective the diff does not do is a defect, and so is a behavior the diff changes that no objective states.
+- **The Test plan** holds commands that pass on the diff. Run each against the diff before writing it; a command the diff would not pass does not belong.
+- **No `[principal]` item** for what the Principal already saw working live. A Principal-checked line stays only for something the Principal did not see.
+
+The rest of the Issue follows the single-fix form unchanged: the header block, Documentation, Premises, Parts, Stop conditions and Check decisions, under the same gates as any Issue.
+
+---
+
 ## Boundary self-lint — run it before presenting the topology
 
 Before presenting the topology to the Principal, re-read every task's **Boundary** field hunting hedge language — "or", "if present", "maybe", "possibly", "as needed". Each hit is an undisclosed ambiguity: a decision you did not make, shipped embedded in a task body for the executing agent to guess at mid-task, where guessing wrong is expensive. Surface it now — name the task, quote the hedged phrase, and put the underlying question to the Principal — rather than presenting a topology with the ambiguity folded in.

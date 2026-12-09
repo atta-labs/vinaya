@@ -88,6 +88,12 @@ export type LabelCategory =
    */
   | 'kind'
   /**
+   * How a task Issue came to be written — the one axis that says the Issue
+   * was derived from finished work rather than planned ahead of it. It
+   * changes how the Issue is judged, never what state it is in.
+   */
+  | 'origin'
+  /**
    * The commit-type shape of a task Issue's work — same vocabulary as the
    * commit-message `Type(scope):` prefix, applied to the Issue instead of
    * the commit. A Planner-declared classification fact, not derived
@@ -126,6 +132,7 @@ export type LabelKey =
   | 'direct-main-push'
   | 'dead-branch-push'
   | 'state-object'
+  | 'vibe'
   | 'type-build'
   | 'type-chore'
   | 'type-docs'
@@ -274,6 +281,13 @@ export const LABELS: Label[] = [
     category: 'kind',
     form: 'literal',
     carries: 'A permanent forge-native storage object, never actionable work — excluded from every backlog.'
+  },
+  {
+    key: 'vibe',
+    id: 'vinaya/vibe',
+    category: 'origin',
+    form: 'literal',
+    carries: 'The Issue was written from a finished pair-programming diff, not planned ahead of the work.'
   },
   {
     key: 'type-build',

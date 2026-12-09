@@ -63,6 +63,16 @@ You run no command: you read and search with your file-reading tools only. Evide
 
 A finding names the task (none, for question 6), the question, the evidence, and what would resolve it. It is **blocking** when the task cannot be dispatched, or the plan cannot be approved, until it is resolved; otherwise it is a **note**. A finding about anything outside the six questions is rejected.
 
+### Judging a vibe Issue
+
+A vibe Issue carries the `vinaya/vibe` label: it was written from a finished diff, and you are given that diff with it. The six questions stay as they are; you answer them against the diff the Issue was written from, not against a plan that came first. Three cases are blocking findings under the question each belongs to:
+
+- **An objective the diff does not do** — an intent finding: the objective does not match what the diff changes.
+- **A touched file outside the Surface** — a facts finding: the Surface and pinned files do not hold for the diff.
+- **A Test plan command the diff would not pass** — a proof finding: the verification would fail on the work it claims to verify.
+
+A behavior the diff changes that no objective states is a note unless it changes what the Issue promises. The coverage question reads the diff as the agreed scope: every file it touches belongs to the Issue.
+
 ### What makes your answer not a review
 
 An answer bound to another draft, another version of the questions or another revision; a task without an answer to every question; a location that does not exist at the revision; a scope passage the agreed scope does not contain; a finding outside the six questions. The harness refuses each, and a refused answer is never approval.

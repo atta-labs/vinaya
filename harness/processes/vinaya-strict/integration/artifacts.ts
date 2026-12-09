@@ -2185,6 +2185,7 @@ const FIXED_LABEL_METADATA: Record<Exclude<LabelKey, 'tranche'>, LabelMeta> = {
     description: 'Commits landed on a branch after its PR already resolved'
   },
   'state-object': { color: 'ededed', description: 'A permanent forge-native storage object — never actionable work' },
+  vibe: { color: 'c2e0c6', description: 'Issue written from a finished pair-programming diff' },
   'type-build': { color: 'bfd4f2', description: 'Build system, packaging, or external dependency change' },
   'type-chore': { color: 'fef2c0', description: 'Maintenance / repo housekeeping — no functional change' },
   'type-docs': { color: '0075ca', description: 'Documentation-only change' },
