@@ -23,7 +23,7 @@ export default function EnginePage() {
         },
         tag: 'Vinaya Engine',
         title: ['Write it in YAML.', 'Run it as a graph.'],
-        lead: 'Every step a real Claude Code or Codex agent. Every step saved. Every run able to stop and pick up again.',
+        lead: 'Every agent step a real Claude Code or Codex agent. Every step saved. Every run able to stop and pick up again.',
         // the figures are the dev review loop's own flow file, the one Vinaya runs its work on
         stats: [
           ['35', 'steps in one flow file'],
