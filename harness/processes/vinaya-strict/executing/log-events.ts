@@ -149,7 +149,7 @@ export function createVinayaLogProducers(
   let restarting = false
   let lastDecision: string | null = null
   let finalHead: string | null = null
-  let roundsEnded = 0
+  let highestRoundEnded = 0
   let totalWallMs = 0
   let filesChanged = 0
   let finalized = false
@@ -217,7 +217,7 @@ export function createVinayaLogProducers(
     return [
       loop({
         event: 'journal_finalized',
-        rounds: roundsEnded,
+        rounds: highestRoundEnded,
         total_wall_ms: totalWallMs,
         time_to_green_ms: null,
         files_changed_total: filesChanged,
@@ -227,19 +227,33 @@ export function createVinayaLogProducers(
     ]
   }
 
-  /** Takes the totals a later journal close needs from `events`, and returns them as Log events. */
+  /**
+   * Takes the totals a later journal close needs from `events`, and returns them as Log events. A close the
+   * assessment wrote names the highest round ended as its round count: the assessment counts one round record per
+   * ending, so a round the ready push sent back would count again.
+   */
   const absorbed = (events: readonly DevReviewLoopEventInput[]): LogEventInput[] => {
+    const logged: DevReviewLoopEventInput[] = []
     for (const event of events) {
       if (event.event === 'gate_result_read') finalHead = event.head
       if (event.event === 'round_ended') {
-        roundsEnded += 1
+        // The highest round ended, never the number of endings: a ready push that sends the developer back ends the
+        // same round again. Its time and files changed still add every ending.
+        highestRoundEnded = Math.max(highestRoundEnded, event.round)
         totalWallMs += event.wall_ms
         filesChanged += event.files_changed
         finalHead = event.head
       }
-      if (event.event === 'journal_finalized') finalized = true
+      if (event.event === 'journal_finalized') {
+        finalized = true
+        if (highestRoundEnded > 0) {
+          logged.push({ ...event, rounds: highestRoundEnded })
+          continue
+        }
+      }
+      logged.push(event)
     }
-    return events as unknown as LogEventInput[]
+    return logged as unknown as LogEventInput[]
   }
 
   /**

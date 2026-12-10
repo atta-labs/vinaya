@@ -86,7 +86,7 @@ export type NotPassed = {
  * read differently: collecting reads every stored summary of an older version again, whole, from the Log server.
  * A summary stored before versions were kept has none and counts as older than every version.
  */
-export const SUMMARY_VERSION = 1
+export const SUMMARY_VERSION = 2
 
 /** The version a stored summary was built with: none recorded reads as zero, older than every version. */
 export const summaryVersionOf = (summary: RunSummary): number =>
@@ -571,6 +571,17 @@ function countRoundStarts(records: readonly OtelRecord[]): number {
   return count
 }
 
+/** The highest round number any of a run's records names, by its round number or its round stamp; `null` for none. */
+function highestRoundNamed(records: readonly OtelRecord[]): number | null {
+  let highest: number | null = null
+  for (const r of records) {
+    for (const n of [num(r.attributes, A.roundNumber), num(r.attributes, A.round)]) {
+      if (n !== null && Number.isInteger(n) && n >= 1 && (highest === null || n > highest)) highest = n
+    }
+  }
+  return highest
+}
+
 /**
  * One run's records as one summary, or `null` when they hold no run start
  * (neither the run's started event nor its run span). The records are one
@@ -604,10 +615,13 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
   // its last process alone: its rounds, total and time to green are read over the whole run instead.
   const legs = records.filter((r) => isEvent(r, E.exited)).length
   const carried = legs > 1
-  const roundStarts = countRoundStarts(records)
-  const recordedRounds = carried
-    ? Math.max(num(ownAttrs, A.runRounds) ?? 0, roundStarts) || null
-    : num(ownAttrs, A.runRounds)
+  // The highest round number the records name is the run's round count, never a recorded count above it: a runner
+  // that counted every round ending recorded one more round each time a ready push sent the developer back. A carried
+  // run also counts its round starts, for a later process that restarted its numbers at 1. The recorded count stands
+  // in only when no record names a round.
+  const highestRound = highestRoundNamed(records)
+  const namedRounds = carried ? Math.max(highestRound ?? 0, countRoundStarts(records)) || null : highestRound
+  const recordedRounds = namedRounds ?? num(ownAttrs, A.runRounds)
   const total = carried ? null : num(spanAttrs, A.runTotalMs)
   // The run's own approval, never the one the forge sync writes when it first sees the merge: that one is stamped
   // with the time the sync ran, which may be days after the run went green.

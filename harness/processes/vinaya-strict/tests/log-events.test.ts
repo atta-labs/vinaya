@@ -533,6 +533,69 @@ describe('the producers cover every end a run can come to', () => {
     expect(ends).toEqual(['paused', 'journal_finalized'])
   })
 
+  describe('the recorded round count is the highest round ended, never the number of endings', () => {
+    const loopEvent = (event: Record<string, unknown>) => ({
+      kind: 'dev_review_loop',
+      payload: {},
+      loop_id: 'l',
+      ...event
+    })
+    const ended = (round: number, outcome: string) =>
+      loopEvent({
+        event: 'round_ended',
+        round,
+        base_head: `base-${round}`,
+        head: `head-${round}`,
+        files_changed: 2,
+        insertions: 10,
+        deletions: 1,
+        wall_ms: 1000,
+        outcome
+      })
+    const assessed = (...events: unknown[]) => ({
+      'assess-round': { exitCode: 1, stdout: JSON.stringify({ decision: { type: 'develop' }, events }), stderr: '' }
+    })
+    /** Round 1 ends with changes requested; round 2 ends three times, twice sent back by the ready push. */
+    const roundTwoThreeTimes = (run: ReturnType<typeof producers>) => {
+      run.nodeCompleted?.({
+        nodeId: 'assess-round',
+        runId: 'r',
+        attempt: 1,
+        steps: assessed(ended(1, 'changes_requested'))
+      })
+      for (const attempt of [2, 3, 4])
+        run.nodeCompleted?.({ nodeId: 'assess-round', runId: 'r', attempt, steps: assessed(ended(2, 'green')) })
+    }
+
+    test('a run whose round 2 ends three times and goes green records 2 rounds', () => {
+      const run = producers()
+      roundTwoThreeTimes(run)
+      const close = loopEvent({
+        event: 'journal_finalized',
+        rounds: 4,
+        total_wall_ms: 4000,
+        time_to_green_ms: 4000,
+        files_changed_total: 8,
+        final_head: 'head-2',
+        result: 'merged_ready'
+      })
+      const steps = {
+        'publish-ready-for-merge': { exitCode: 0, stdout: JSON.stringify({ events: [close] }), stderr: '' }
+      }
+      const published = run.nodeCompleted?.({ nodeId: 'publish-ready-for-merge', runId: 'r', attempt: 1, steps })
+      expect(names(published)).toEqual(['journal_finalized'])
+      expect(published?.[0]).toMatchObject({ rounds: 2, total_wall_ms: 4000, files_changed_total: 8 })
+    })
+
+    test('a stopped close it writes itself names the highest round, and still adds every ending', () => {
+      const run = producers()
+      roundTwoThreeTimes(run)
+      const ends = run.runEnded?.({ outcome: { reason: 'failed', error: 'x' }, cancelled: false, steps: {} })
+      expect(names(ends)).toEqual(['paused', 'journal_finalized'])
+      expect(ends?.[1]).toMatchObject({ rounds: 2, total_wall_ms: 4000, files_changed_total: 8 })
+    })
+  })
+
   test('a decided pause is not written a second time when its run fails', () => {
     const run = producers()
     const pause = JSON.stringify({
