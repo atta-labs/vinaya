@@ -1,10 +1,9 @@
 'use client'
 
 import { ArrowRight, Check, Pause, RotateCcw, X } from 'lucide-react'
-import { CodeBlock, ShowcasePiece, cn } from '@vinaya/ui'
+import { ChromeFrame, CodeBlock, ShowcasePiece, cn } from '@vinaya/ui'
 import type { ReactNode } from 'react'
 import { StatisticsBoardPieces } from '@/app/(site)/brain/statistics/_components/StatisticsShowcase'
-import { Win } from '@/app/(site)/brain/mission-control/_components/shots'
 import { ProductPanel, VinayaPanel } from '@/app/(site)/vinaya-process/_components/ProcessLanding'
 
 /* The pictures of the four parts after the harness, each a piece behind and a piece in front on its section's panel:
@@ -26,12 +25,12 @@ function Bar({ name, children }: { name: string; children?: ReactNode }) {
 /** A file in a window: its name in the bar, its text under it. */
 function FileWindow({ name, note, children }: { name: string; note?: string; children: string }) {
   return (
-    <Win className='h-full'>
+    <ChromeFrame variant='window' className='h-full'>
       <Bar name={name}>{note && <span className='text-muted-foreground'>{note}</span>}</Bar>
       <CodeBlock className='m-0 rounded-none border-0 bg-transparent px-5 py-4 text-[13px] leading-6'>
         {children}
       </CodeBlock>
-    </Win>
+    </ChromeFrame>
   )
 }
 
@@ -177,7 +176,7 @@ export function LogShot() {
   return (
     <>
       <ShowcasePiece height='h-110' at='lg:left-6 lg:top-20 lg:w-[60%]'>
-        <Win className='h-full'>
+        <ChromeFrame variant='window' className='h-full'>
           <Bar name='events.jsonl'>
             <span className='text-muted-foreground'>Example run</span>
           </Bar>
@@ -203,7 +202,7 @@ export function LogShot() {
               </li>
             ))}
           </ol>
-        </Win>
+        </ChromeFrame>
       </ShowcasePiece>
       <ShowcasePiece front height='h-100' at='lg:right-6 lg:top-6 lg:w-[42%]'>
         <div className='flex flex-col'>
@@ -331,17 +330,17 @@ export function HarnessTileShot({ logoUrl, alone }: { logoUrl: string | null; al
 /** The Engine's tile: a run of the workflow, step by step. */
 export function EngineTileShot() {
   return (
-    <Win>
+    <ChromeFrame variant='window'>
       <Bar name='a run, step by step' />
       <MarkList rows={RUN} />
-    </Win>
+    </ChromeFrame>
   )
 }
 
 /** The Log's tile: one task's events, as an example run. */
 export function LogTileShot() {
   return (
-    <Win>
+    <ChromeFrame variant='window'>
       <Bar name='events.jsonl'>
         <span className='text-muted-foreground'>Example run</span>
       </Bar>
@@ -356,7 +355,7 @@ export function LogTileShot() {
           </li>
         ))}
       </ol>
-    </Win>
+    </ChromeFrame>
   )
 }
 
