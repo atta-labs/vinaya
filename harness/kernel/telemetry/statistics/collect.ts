@@ -329,7 +329,12 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
       for (const { runId, summary } of read.reads) {
         if (!summary.finished && (await store.get(summary.traceId))?.finished !== true) pending.push(runId)
       }
-      await store.savePosition({ route: options.server.recordsUrl, after: read.after, pending })
+      await store.savePosition({
+        route: options.server.recordsUrl,
+        after: read.after,
+        pending,
+        ...(read.unavailable.length > 0 ? { unavailable: { version: SUMMARY_VERSION, runs: read.unavailable } } : {})
+      })
       server = { state: 'read', after: read.after }
     } catch (error) {
       if (!(error instanceof ServerFailure)) throw error
@@ -348,6 +353,8 @@ type ServerRead = {
   after: number
   /** Each run read, with the summary stored for it before this collect began. */
   reads: { runId: string; summary: RunSummary; stored: RunSummary | null; whole: boolean }[]
+  /** Runs of an older summary version the server answered for without a whole replacement. */
+  unavailable: string[]
 }
 
 /** Reads the server without storing anything: a failure anywhere leaves the store and its position as they were. */
@@ -400,12 +407,21 @@ async function collectFromServer(server: CollectServer, store: StatisticsStore):
 
   // A summary built with an older version is read again whole, so a change to how a run is summarized reaches it. A
   // read that fails leaves it as stored, still older, so a later collect reads it again.
+  // A run the server answered for without a whole replacement at this version is not asked for again until records of
+  // it arrive on the pages or the version is raised: the server keeps every record, so asking again gains nothing.
+  const answered =
+    saved !== null && saved.route === server.recordsUrl && saved.unavailable?.version === SUMMARY_VERSION
+      ? new Set(saved.unavailable.runs)
+      : new Set<string>()
   const outdated = new Set<string>()
+  const unavailable = new Set<string>()
   for (const traceId of await store.traceIds()) {
     const stored = await store.get(traceId)
     if (stored === null || summaryVersionOf(stored) >= SUMMARY_VERSION || !stored.runId.known) continue
     const runId = stored.runId.value
-    if (traceIdFor(runId) === traceId) outdated.add(runId)
+    if (traceIdFor(runId) !== traceId) continue
+    if (answered.has(runId) && !seenTraces.has(traceId)) unavailable.add(runId)
+    else outdated.add(runId)
   }
 
   const wanted = new Set<string>([...pending, ...started, ...refresh, ...outdated])
@@ -428,11 +444,13 @@ async function collectFromServer(server: CollectServer, store: StatisticsStore):
     })
     const records = await decode(documents)
     const summary = summarizeRun(records)
+    const whole = summary !== null && holdsRunStart(records) && (stored?.finished !== true || summary.finished)
+    if (outdated.has(runId) && !whole) unavailable.add(runId)
     if (summary === null) {
       if (stored?.finished !== true && !outdated.has(runId)) noRunStart += 1
       continue
     }
     reads.push({ runId, summary, stored, whole: holdsRunStart(records) })
   }
-  return { runsRead, noRunStart, after: end, reads }
+  return { runsRead, noRunStart, after: end, reads, unavailable: [...unavailable].sort() }
 }

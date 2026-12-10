@@ -743,5 +743,23 @@ describe('the summary version', () => {
     const report = await collectSummaries({ folder, storeDir, server: partial.server() })
     expect(report).toMatchObject({ summariesAdded: 0 })
     expect(await store.get(traceIdFor('run-v'))).toEqual(old)
+
+    // Answered without a whole run, it is not asked for again while nothing new of it arrives.
+    partial.requests.length = 0
+    expect(await collectSummaries({ folder, storeDir, server: partial.server() })).toMatchObject({ runsRead: 0 })
+    expect(partial.requests).toEqual([{ after: 1, run: null, authorization: 'Bearer good' }])
+    expect(await store.get(traceIdFor('run-v'))).toEqual(old)
+
+    // Its start arrives: it is read again whole and replaced at the current version.
+    partial.add('started', 'run-v', startedDocument('run-v', 'w2'))
+    partial.add('span', 'run-v', agentSpanDocument('run-v', 'w2'))
+    expect(await collectSummaries({ folder, storeDir, server: partial.server() })).toMatchObject({
+      runsRead: 1,
+      summariesAdded: 0
+    })
+    const rebuilt = await store.get(traceIdFor('run-v'))
+    expect(rebuilt?.summaryVersion).toBe(SUMMARY_VERSION)
+    expect(rebuilt?.seats.map((seat) => seat.seat)).toEqual(['developer'])
+    expect((await store.position())?.unavailable).toBeUndefined()
   })
 })
