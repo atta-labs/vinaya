@@ -50,7 +50,7 @@ import {
   renderTaskList,
   resolveDraftEdges
 } from './draft'
-import { inStagedRevision, publishedIssueOf } from './preview'
+import { headFinding, inStagedRevision, publishedIssueOf } from './preview'
 
 export const CHECK_DRAFT_EDGES = 'plan-draft-edges'
 export const CHECK_DRAFT_COLLISION = 'plan-draft-collision'
@@ -399,7 +399,9 @@ export async function checkDraft(draft: PlanDraft, deps: DraftCheckDeps = {}): P
   if (!staged.ok) {
     return { fingerprint, tasks: [], cross: [staged.finding], coverage, blocking: true }
   }
-  const { tasks, cross } = staged.value
+  const { tasks } = staged.value
+  const missingHead = draft.head === undefined ? null : headFinding(draft.head, deps.cwd)
+  const cross = missingHead === null ? staged.value.cross : [...staged.value.cross, missingHead]
   const blocking = [...tasks.flatMap((t) => t.findings), ...cross, ...coverage].some(blocks)
   return { fingerprint, tasks, cross, coverage, blocking }
 }

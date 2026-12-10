@@ -65,7 +65,7 @@ A finding names the task (none, for question 6), the question, the evidence, and
 
 ### Judging a vibe Issue
 
-A vibe Issue carries the `vinaya/vibe` label: it was written from a finished diff, and you are given that diff with it. The six questions stay as they are; you answer them against the diff the Issue was written from, not against a plan that came first. Three cases are blocking findings under the question each belongs to:
+A vibe Issue carries the `vinaya/vibe` label: it was written from a finished diff, and you are given that diff with it, in your prompt, as the change from the draft's revision to the head the draft names. Your copy of the code stays at the revision, without the change. The six questions stay as they are; you answer them against the diff the Issue was written from, not against a plan that came first. Three cases are blocking findings under the question each belongs to:
 
 - **An objective the diff does not do** — an intent finding: the objective does not match what the diff changes.
 - **A touched file outside the Surface** — a facts finding: the Surface and pinned files do not hold for the diff.

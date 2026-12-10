@@ -387,6 +387,14 @@ describe('the draft check', () => {
     expect(report.tasks[0]?.findings.some((e) => e.message.includes('#41'))).toBe(false)
   })
 
+  it('is a finding when the checkout does not hold the draft head, and none when it does', async () => {
+    const missing = await checkDraft({ ...draftOf(revision, [{}]), head: 'c'.repeat(40) }, OFFLINE)
+    expect(checksOf(missing.cross)).toContain('plan-draft-revision')
+    expect(missing.blocking).toBe(true)
+    const held = await checkDraft({ ...draftOf(revision, [{}]), head: revision }, OFFLINE)
+    expect(checksOf(held.cross)).not.toContain('plan-draft-revision')
+  })
+
   it('is a finding, not a fall back to the working tree, when the revision is unknown', async () => {
     const report = await checkDraft(draftOf('c'.repeat(40), [{}]), OFFLINE)
     expect(report.blocking).toBe(true)

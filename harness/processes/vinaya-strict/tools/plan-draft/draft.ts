@@ -68,6 +68,13 @@ export const PlanDraftSchema = z
     tranche: z.string().regex(SLUG, 'a tranche slug is letters, digits and hyphens'),
     /** A commit of the default branch the plan was written against. */
     revision: z.string().regex(COMMIT, 'the revision is a full 40-character commit id'),
+    /**
+     * The head commit of the finished branch a vibe draft was written from.
+     * The revision stays a commit of the default branch; a review round reads
+     * the change from the revision to this head. Part of the fingerprint when
+     * present; absent on a draft written against the default branch alone.
+     */
+    head: z.string().regex(COMMIT, 'the head is a full 40-character commit id').optional(),
     /** The version of the review questions the draft will be reviewed under. */
     reviewQuestionVersion: z.string().min(1),
     tasks: z.array(TaskSchema).min(1),
@@ -227,6 +234,7 @@ export function canonicalDraft(draft: PlanDraft): string {
     schemaVersion: draft.schemaVersion,
     tranche: draft.tranche,
     revision: draft.revision,
+    ...(draft.head === undefined ? {} : { head: draft.head }),
     reviewQuestionVersion: draft.reviewQuestionVersion,
     tasks: [...draft.tasks]
       .sort((a, b) => a.number - b.number)

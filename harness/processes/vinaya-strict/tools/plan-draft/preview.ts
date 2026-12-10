@@ -106,6 +106,20 @@ const revisionFinding = (message: string): { ok: false; finding: CheckError } =>
 })
 
 /**
+ * The finding for a draft's head the checkout does not hold, or `null` when it
+ * holds that commit. A head is never required to be on the default branch.
+ */
+export function headFinding(head: string, cwd: string = process.cwd()): CheckError | null {
+  const top = git(cwd, ['rev-parse', '--show-toplevel'])
+  if (top.ok && git(top.out, ['cat-file', '-e', `${head}^{commit}`]).ok) return null
+  return makeCheckError(
+    CHECK_DRAFT_REVISION,
+    `the draft's head ${head} is unknown to this checkout`,
+    "Fetch the branch the draft was written from, or submit the draft again with the finished branch's head commit."
+  )
+}
+
+/**
  * A read-only copy of the code at `revision`: a clone of the checkout at `cwd`
  * that borrows its objects, checked out at exactly that commit, with the same
  * `origin` so the repository still names itself. It reads nothing from the

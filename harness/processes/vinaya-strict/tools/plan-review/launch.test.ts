@@ -188,6 +188,25 @@ describe('one review round', () => {
     expect(prompt).toContain(`revision: ${revision}`)
   })
 
+  test('a draft that names a head puts the diff from the revision to it in the prompt; one without does not', async () => {
+    writeFileSync(join(repo, 'a.ts'), 'one\ntwo\nthree\nfour-from-head\n')
+    git('add', '.')
+    git('commit', '-q', '-m', 'finished change')
+    const head = git('rev-parse', 'HEAD')
+    const draft = { ...makeDraft(), head }
+    const { launch, seen } = fixtureLauncher(() => ({ raw: answerFor(draft) }))
+    await runPlanReviewRound(request('claude-code', draft), launch)
+    expect(seen[0]?.prompt).toContain('+four-from-head')
+    expect(seen[0]?.prompt).toContain(`git diff ${revision}...${head}`)
+    expect(seen[0]?.stagedFiles).toBe('one\ntwo\nthree\n')
+    const plain = makeDraft()
+    const bare = fixtureLauncher(() => ({ raw: answerFor(plain) }))
+    await runPlanReviewRound(request('claude-code', plain), bare.launch)
+    expect(bare.seen[0]?.prompt).toBe(planReviewPrompt(plain))
+    expect(bare.seen[0]?.prompt).not.toContain('four-from-head')
+    git('reset', '-q', '--hard', revision)
+  })
+
   test('first and later rounds ask for exactly the required answers in the prompt and schema', async () => {
     const draft = makeDraft()
     const taskNumbers = Array.from({ length: 15 }, (_, index) => index + 1)

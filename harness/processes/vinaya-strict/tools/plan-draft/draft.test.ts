@@ -128,6 +128,17 @@ describe('draftFingerprint', () => {
     }
   })
 
+  it('stores a head and changes with it, and a draft with no head keeps its fingerprint', () => {
+    const base = draftFingerprint(draft())
+    const headed = draft({ head: 'c'.repeat(40) })
+    expect(parsePlanDraft(headed).ok).toBe(true)
+    expect(draftFingerprint(headed)).not.toBe(base)
+    expect(draftFingerprint(draft({ head: 'd'.repeat(40) }))).not.toBe(draftFingerprint(headed))
+    expect(draftFingerprint(draft({ head: undefined }))).toBe(base)
+    expect(canonicalDraft(draft())).not.toContain('"head"')
+    expect(parsePlanDraft({ ...draft(), head: 'short' }).ok).toBe(false)
+  })
+
   it('serializes in one fixed order', () => {
     expect(canonicalDraft(draft())).toBe(canonicalDraft(clone(draft())))
     expect(canonicalDraft(draft()).startsWith('{"reviewQuestionVersion":"q1","revision":')).toBe(true)

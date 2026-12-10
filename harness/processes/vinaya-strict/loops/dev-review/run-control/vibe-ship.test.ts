@@ -117,6 +117,7 @@ function world(opts: { actor?: string; markFails?: boolean } = {}): World {
       schemaVersion: 1,
       tranche: name,
       revision: 'a'.repeat(40),
+      head: git(work, 'rev-parse', 'HEAD'),
       reviewQuestionVersion: 'v1',
       singleIssue: true,
       tasks: [{ number: 1, issue: null, title: 'The feature', body: ISSUE_BODY, labels: ['vinaya/vibe'] }],
@@ -305,6 +306,29 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
     const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
     expect(result.kind).toBe('refused')
     expect(result.message).toContain('someone-else')
+    expect(w.calls.filter((c) => !c.startsWith('dispatch'))).toEqual([])
+  })
+
+  it("the Planner's prompt names the branch head as the draft's head", async () => {
+    const w = world()
+    const prompts: string[] = []
+    const dispatch = w.deps.dispatch
+    w.deps.dispatch = (role, agent, prompt, opts) => {
+      prompts.push(prompt)
+      return dispatch(role, agent, prompt, opts)
+    }
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(prompts[0]).toContain(`head \`${git(w.work, 'rev-parse', 'HEAD')}\``)
+  })
+
+  it('a draft whose head is not the ship record head publishes nothing', async () => {
+    const w = world()
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    const stored = w.drafts.get(vibeDraftName('feature/shine'))
+    if (stored) (stored.draft as { head?: string }).head = 'b'.repeat(40)
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('head')
     expect(w.calls.filter((c) => !c.startsWith('dispatch'))).toEqual([])
   })
 

@@ -277,7 +277,7 @@ function recordPath(deps: VibeShipDeps, draft: string): string {
 }
 
 type DraftTask = { title: string; body: string; labels: string[] }
-type StoredDraft = { singleIssue?: boolean; tasks: DraftTask[] }
+type StoredDraft = { singleIssue?: boolean; head?: string; tasks: DraftTask[] }
 type ReviewState = { approved: boolean; openFindings?: { id: string; question: number }[] }
 
 /** Calls one planner tool and refuses with `what` and the tool's own refusal when it refuses. */
@@ -322,7 +322,7 @@ async function checkDraft(seat: PlannerSeatClient, draftName: string, changed: r
     "The draft's review status could not be read"
   )
   const review = status.status as ReviewState
-  return { task, fingerprint, review }
+  return { task, fingerprint, review, head: draft.head }
 }
 
 function plannerPrompt(deps: VibeShipDeps, fit: Fit, draft: string, changed: readonly string[], diff: string): string {
@@ -330,7 +330,7 @@ function plannerPrompt(deps: VibeShipDeps, fit: Fit, draft: string, changed: rea
     `You are the Vinaya Planner. Run \`${deps.doctrineCommand()}\` and read its output first, including its section on writing a vibe Issue from a finished diff.`,
     '',
     `Write one vibe Issue for the finished branch \`${fit.branch}\`, from its diff against the default branch \`${fit.defaultBranch}\` below.`,
-    `- Submit it with \`plan_draft_submit\` as a one-task draft marked \`singleIssue: true\`, stored under the name \`${draft}\`, with revision \`${fit.remoteSha}\`.`,
+    `- Submit it with \`plan_draft_submit\` as a one-task draft marked \`singleIssue: true\`, stored under the name \`${draft}\`, with revision \`${fit.remoteSha}\` and head \`${fit.head}\` (the \`head\` field of the draft, the branch's head commit).`,
     `- Give the Issue the \`${label('vibe')}\` label. Its Surface \`in:\` globs cover every changed path listed below, and its Test plan holds no \`[principal]\` item.`,
     '- Run `plan_draft_check` until it reports no blocking finding, then run the plan review with `plan_review_start`, answering findings and reviewing again until `plan_review_status` reports the current fingerprint approved.',
     '- You hold no approval or publish tool: the Principal approves and publishes by running the command again. Stop once the review approved the draft, or when it cannot.',
@@ -522,6 +522,11 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
   try {
     const checked = await checkDraft(seat, draft, changed)
     task = checked.task
+    if (checked.head !== record.head) {
+      refuse(
+        `The stored draft's head (${checked.head ?? 'none'}) is not the head its ship record pins (${record.head}): draft it again.`
+      )
+    }
     if (fingerprint !== checked.fingerprint) {
       refuse(`The fingerprint ${fingerprint} is not the stored draft's (${checked.fingerprint}).`)
     }

@@ -192,6 +192,8 @@ What it holds, each taken from the diff, never invented ahead of it:
 - **The Test plan** holds commands that pass on the diff. Run each against the diff before writing it; a command the diff would not pass does not belong.
 - **No `[principal]` item** for what the Principal already saw working live. A Principal-checked line stays only for something the Principal did not see.
 
+The draft names the finished branch's head commit as its `head`, next to its `revision`. The revision stays a commit of the default branch, because publication and the brief freeze check premises against it; the plan review reads the change from the revision to the head. `plan_draft_check` reports a head the checkout does not hold, and `vinaya vibe ship --approve` refuses a draft whose head is not the one the ship record pins.
+
 The rest of the Issue follows the single-fix form unchanged: the header block, Documentation, Premises, Parts, Stop conditions and Check decisions, under the same gates as any Issue.
 
 ---
