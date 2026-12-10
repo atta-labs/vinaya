@@ -6,17 +6,18 @@ import type { ReactNode } from 'react'
 import { StatisticsPeek } from '../../brain/statistics/_components/StatisticsShowcase'
 import { EngineTileShot, HarnessTileShot, LogTileShot, SdkTileShot } from './product-showcase/PartShots'
 import { NamedIcon } from '../icons'
+import { ENGINE_HREF } from '../site-pages'
 import { PART_WORDS, type PartKey } from './part-words'
 
 /* What Vinaya is, said once between the hero and the parts: one statement in the middle of the screen (the
    showcase's section heading), and under it the five parts in brief, each tile a link to its section. The parts
    follow it on the page: the harness, as its Life cycle (TwoWorlds in ProcessLanding.tsx), the Log and the Brain
-   (ProductStory), then the Engine and the Log SDK under "Bring your own workflow" (ProductFamily, both in
-   ProductFamily.tsx). */
+   (ProductStory, ProductFamily.tsx). The Engine and the Log SDK have no section here: their tiles link to their own
+   pages. */
 
 const STATEMENT = 'Vinaya sees how your agents work, and makes them better'
 
-/** The five parts in brief, each a tile linking down to its own section, in the bento grid Mission Control's
+/** The five parts in brief, each a tile linking down to its own section (or, for a part with none, its own page), in the bento grid Mission Control's
  * "Nothing hidden, nothing guessed" uses, in the order of one task's story: the harness runs it, the Log records it,
  * the Brain reads the record; then the Engine and the Log SDK, the two ways to bring your own workflow, in the wide
  * cells under them. Names and lines come from part-words.ts, the same the sections and the portals use. */
@@ -28,6 +29,8 @@ const parts = (
   colors: [ShowcaseColor, ...ShowcaseColor[]]
   size?: 'sm' | 'md' | 'full'
   className?: string
+  /** where the tile goes when the part has no section on the landing */
+  href?: string
 }[] => [
   {
     key: 'harness',
@@ -38,8 +41,8 @@ const parts = (
   },
   { key: 'log', picture: <LogTileShot />, colors: ['green'], size: 'sm' },
   { key: 'brain', picture: <StatisticsPeek answer='q4' />, colors: ['purple'], size: 'sm' },
-  { key: 'engine', picture: <EngineTileShot />, colors: ['purple', 'orange'], size: 'md' },
-  { key: 'sdk', picture: <SdkTileShot />, colors: ['green', 'purple'], size: 'md' }
+  { key: 'engine', picture: <EngineTileShot />, colors: ['purple', 'orange'], size: 'md', href: ENGINE_HREF },
+  { key: 'sdk', picture: <SdkTileShot />, colors: ['green', 'purple'], size: 'md', href: '/docs/features/log/sdk' }
 ]
 
 export function VinayaIntro({ logoUrl }: { logoUrl: string | null }) {
@@ -58,7 +61,7 @@ export function VinayaIntro({ logoUrl }: { logoUrl: string | null }) {
           {parts(logoUrl).map((part) => (
             <ShowcaseTile
               key={part.key}
-              href={`#${PART_WORDS[part.key].id}`}
+              href={part.href ?? `#${PART_WORDS[part.key].id}`}
               wordsFirst
               compact
               colors={part.colors}

@@ -93,31 +93,35 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
     }
   }, [skyUnder])
 
-  /* the page does not scroll while the intro plays, from the first frame until the energy has carried the
-     camera on its way up to the mark (the viewport's `data-hero-stage` leaving `hero`), so nothing of the page after it ever comes up over a
-     scene still building. Only from the top of the page, never with reduced motion, and never for longer than
-     INTRO_LOCK_MAX_MS, whatever the scene does. */
+  /* the page does not scroll while the intro plays, from the first paint until the energy is out of main and rising
+     in view (the viewport's `data-hero-energy`), so the hero's lower edge never comes up over a scene still building.
+     The hold is server-rendered (`data-hero-hold`, hero-core.css), so no scroll gets in before the scripts run; this
+     lifts it. Never with reduced motion (the CSS skips it), at once when the page opens already scrolled (a restored
+     position), and never later than INTRO_LOCK_MAX_MS, whatever the scene does. */
   useEffect(() => {
     const hero = heroViewportRef.current
-    if (!skyUnder || !hero || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    let scroller: HTMLElement | null = hero.parentElement
-    while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement
-    if (!scroller || scroller.scrollTop > 0) return
-    const locked = scroller
-    locked.style.overflowY = 'hidden'
+    if (!hero?.hasAttribute('data-hero-hold')) return
     const release = () => {
-      locked.style.overflowY = ''
+      hero.removeAttribute('data-hero-hold')
       watch.disconnect()
       window.clearTimeout(cap)
     }
     const watch = new MutationObserver(() => {
-      const stage = hero.dataset.heroStage
-      if (stage === 'rise' || stage === 'ring') release()
+      if (hero.dataset.heroEnergy === 'on') release()
     })
-    watch.observe(hero, { attributes: true, attributeFilter: ['data-hero-stage'] })
+    const scroller = hero.closest<HTMLElement>('[data-site-scroll]')
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || (scroller && scroller.scrollTop > 0)) {
+      release()
+      return
+    }
+    watch.observe(hero, { attributes: true, attributeFilter: ['data-hero-energy'] })
     const cap = window.setTimeout(release, INTRO_LOCK_MAX_MS)
-    return release
-  }, [skyUnder])
+    /* only stop watching: the hold goes with the hero, and a remount (StrictMode) must find it still in place */
+    return () => {
+      watch.disconnect()
+      window.clearTimeout(cap)
+    }
+  }, [])
 
   // The hero renders no wordmark of its own: the lockup sits in the top bar from the start, docked here before paint
   // (a layout effect) and revealed with the scene's first painted frame, so main, the fabric and the lockup arrive in
@@ -151,6 +155,7 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
         <div
           ref={heroViewportRef}
           data-hero-viewport
+          data-hero-hold={skyUnder ? '' : undefined}
           className={`sticky top-0 h-dvh w-full overflow-hidden ${skyUnder ? '' : 'bg-background'}`}
         >
           {/* Covers the whole viewport box from y = 0, so the fabric runs under the transparent top bar to the very
