@@ -32,7 +32,7 @@ const RELEASES = {
     specs: ['Ledger', 'Refunds', 'Mobile pay', 'Charge once', 'Fraud checks', 'Web checkout']
   },
   next: {
-    chip: 'Brain proposal accepted',
+    chip: 'Planned example: Brain proposal accepted',
     release: 'Checkout v2.1',
     specs: ['Partial refunds', 'Ledger exports', 'Mobile pay retries', 'Refund webhooks', 'Fraud rules']
   }
