@@ -23,7 +23,7 @@
  *
  * Three more writers on the host are exempt by path, whatever runs. A stats run's store (`statistics`, directly under
  * the runtime directory, matched as the whole first path segment) is exempt whole and skipped unread; a sibling whose
- * name only starts the same way (`statistics-old`) is judged like any path. A forge sync's state folder
+ * name only starts the same way (`statistics-old`), or a regular file named `statistics`, is judged like any path. A forge sync's state folder
  * (`logs/<repository>/.forge-sync`, exactly one repository folder below `logs`) is exempt whole and skipped unread, as
  * the hook state is; a `.forge-sync` folder at any other depth is judged like any path. A task launch writes two files
  * before its run record or lock exists, and each is exempt by exact name and depth, never by its folder:
@@ -434,8 +434,9 @@ export function touchedSince(
         // An agent session's hook state, not this run's: see `isAgentHookState`.
       } else if (st.isFile() && isPlanDraftsPath(rel)) {
         // A stored draft, review state or staging file, not this run's: see `isPlanDraftsPath`.
-      } else if (st.isFile() && isStatisticsStorePath(rel)) {
-        // A stats run's store, not this run's: see `isStatisticsStorePath`.
+      } else if (st.isFile() && rel.includes(sep) && isStatisticsStorePath(rel)) {
+        // A stats run's store, not this run's: see `isStatisticsStorePath`. A file named like the folder, directly
+        // under the runtime directory, is not the store and stays judged.
       } else if (st.isFile() && isForgeSyncState(rel)) {
         // A forge sync's state, not this run's: see `isForgeSyncState`.
       } else if (st.isFile() && isTaskLaunchFile(rel)) {

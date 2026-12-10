@@ -275,6 +275,10 @@ describe('real runtime directory guard', () => {
       )
       expect(isStatisticsStorePath(join(STATISTICS_STORE_DIRNAME, 'runs', 'a.json'))).toBe(true)
       expect(isStatisticsStorePath(join('tasks-execution', STATISTICS_STORE_DIRNAME, 'x'))).toBe(false)
+      // A regular file named like the store, directly under the runtime directory, is not the store.
+      rmSync(join(root, STATISTICS_STORE_DIRNAME), { recursive: true, force: true })
+      writeFileSync(join(root, STATISTICS_STORE_DIRNAME), 'y')
+      expect(touchedSince(root, since, [])).toContain(STATISTICS_STORE_DIRNAME)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
