@@ -103,6 +103,8 @@ const LONG_LENS = 0.65
    rises with the energy, turns up to the ring, leaving the harness below the frame, and flies through it: the ring
    is the portal. With it, main has no shield round it. Off, the dive goes into the shield as before. */
 const MIND = true
+/* how far into the dive the energy is out of main's top cell and rising in view */
+const ENERGY_OUT = 0.36
 const MIND_GAP = 2.4
 const MIND_RING = 1.3
 /* how far from the ring, in ring radii, the dive stops rising and turns to fly through it */
@@ -1027,6 +1029,10 @@ function startHeroScene(
           /* where the scroll is: on the hero, rising to the ring, or at it (the top bar follows this, HeroPortalCopy.tsx) */
           const stage = lift <= 0 ? 'hero' : atRing === 'on' ? 'ring' : 'rise'
           if (hero.dataset.heroStage !== stage) hero.dataset.heroStage = stage
+          /* the energy is out of main's top cell and rising in view (the cell opens over the first ENERGY_OUT of the
+             dive): the page may scroll from here (VinayaHeroEmblem.tsx) */
+          const energy = q >= ENERGY_OUT ? 'on' : 'off'
+          if (hero.dataset.heroEnergy !== energy) hero.dataset.heroEnergy = energy
         }
         // The lockup flip (lockup-flip.js) follows this same gated progress, not the raw scroll.
         hero.dataset.heroP = p.toFixed(4)

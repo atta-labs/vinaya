@@ -125,3 +125,11 @@ body:has([data-portal-bar="hold"]) [data-bare] :is(a[href="/"], button[aria-labe
     animation: none;
   }
 }
+
+/* The landing holds the page at the top while its intro plays (VinayaHeroEmblem.tsx lifts `data-hero-hold` once the
+   energy rises out of main). Server-rendered, so it holds from the first paint, before any script runs. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-site-scroll]:has([data-hero-hold]) {
+    overflow-y: hidden;
+  }
+}

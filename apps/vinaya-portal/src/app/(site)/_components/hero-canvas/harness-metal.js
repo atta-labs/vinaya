@@ -93,7 +93,7 @@ LIGHT_FINISHES.ink = {
 }
 /* experiment: ?harness= picks the light finish (blend | carbon | graphite | greyMetal | warmWhite | beigeMatte) */
 const pickedFinish = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('harness')
-export const LIGHT_FINISH = pickedFinish && LIGHT_FINISHES[pickedFinish] ? pickedFinish : 'blend'
+export const LIGHT_FINISH = pickedFinish && LIGHT_FINISHES[pickedFinish] ? pickedFinish : 'fibre'
 export const lightFinish = () => LIGHT_FINISHES[LIGHT_FINISH]
 
 export const METAL_LOOKS = {

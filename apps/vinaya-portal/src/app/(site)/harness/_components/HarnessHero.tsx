@@ -35,9 +35,8 @@ export function HarnessHero() {
               </div>
             }
           >
-            Vinaya plans the work into tasks, builds each one, and has it checked and independently reviewed until its
-            pull request is ready. Vinaya runs the checks. You merge. Inside Claude Code or Codex, on your own
-            subscription.
+            Vinaya plans the work, builds each task, and has it checked and reviewed until the pull request is ready.
+            You merge.
           </ShowcaseHead>
         </div>
       }

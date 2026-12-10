@@ -66,8 +66,8 @@ const LIGHT_BALLS = {
     mark: '--background'
   }
 }
-const lightHalo = () => new URLSearchParams(location.search).get('halo') ?? 'soft'
-const lightBall = () => LIGHT_BALLS[new URLSearchParams(location.search).get('ball')] ?? LIGHT_BALLS.carbon
+const lightHalo = () => new URLSearchParams(location.search).get('halo') ?? 'none'
+const lightBall = () => LIGHT_BALLS[new URLSearchParams(location.search).get('ball')] ?? LIGHT_BALLS.fibre
 
 function readCosmosPalette() {
   try {
@@ -186,7 +186,7 @@ const HALO_FS = `
 const DISK_VS = `
   uniform float uTime; uniform float uR; uniform float uIn; uniform float uOut; uniform float uDpr;
   attribute float aU; attribute float aA; attribute float aH; attribute float aS; attribute float aT;
-  varying float vA; varying float vT;
+  varying float vA; varying float vT; varying float vOver;
   void main() {
     float u = fract(aU - uTime * 0.012);
     float r = mix(uIn, uOut, pow(u, 1.7));
@@ -197,6 +197,28 @@ const DISK_VS = `
     gl_PointSize = aS * uDpr * (1.0 + 2.5 / -mv.z);
     vA = smoothstep(0.0, 0.06, u) * (1.0 - smoothstep(0.5, 1.0, u)) * (0.3 + 0.7 * pow(uIn / r, 2.0));
     vT = aT;
+    /* in front of the hole as the camera sees it: the view ray through it passes within the hole's radius of its
+       centre (this group's origin) */
+    vec3 cv = (modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    vec3 dir = normalize(mv.xyz);
+    float holeR = uR * length(modelViewMatrix[0].xyz);
+    vOver = 1.0 - smoothstep(holeR * 0.92, holeR, length(cv - dot(cv, dir) * dir));
+  }`
+/* the disk's dust: DOT_FS, and in light, where a speck crosses the dark hole it is drawn in the page's colour,
+   stronger, so the dust shows over the ball as it does in the dark */
+const DISK_FS = `
+  uniform vec3 uGlow; uniform vec3 uW; uniform vec3 uD; uniform vec3 uS; uniform float uAlpha;
+  uniform vec3 uOverCol; uniform float uOver; uniform float uOverGain;
+  varying float vA; varying float vT; varying float vOver;
+  void main() {
+    float d = length(gl_PointCoord - 0.5);
+    if (d > 0.5) discard;
+    vec3 col = vT < 0.5 ? uGlow : vT < 1.5 ? uW : vT < 2.5 ? uD : uS;
+    col = mix(uGlow, col, 0.45);
+    float over = vOver * uOver;
+    col = mix(col, uOverCol, over);
+    gl_FragColor = vec4(col, min(1.0, smoothstep(0.5, 0.08, d) * vA * uAlpha * mix(1.0, uOverGain, over)));
+    #include <colorspace_fragment>
   }`
 const DOT_FS = `
   uniform vec3 uGlow; uniform vec3 uW; uniform vec3 uD; uniform vec3 uS; uniform float uAlpha;
@@ -302,10 +324,13 @@ export function buildBlackHole(THREE, { radius, seed = 11 }) {
       uR: { value: radius },
       uIn: { value: radius * 1.12 },
       uOut: { value: radius * 3.4 },
-      uDpr: { value: 1 }
+      uDpr: { value: 1 },
+      uOverCol: { value: new THREE.Color() },
+      uOver: { value: 0 },
+      uOverGain: { value: 1.8 }
     },
     vertexShader: DISK_VS,
-    fragmentShader: DOT_FS,
+    fragmentShader: DISK_FS,
     transparent: true,
     depthWrite: false
   })
@@ -401,6 +426,9 @@ export function buildBlackHole(THREE, { radius, seed = 11 }) {
     haloMat.uniforms.uBurn.value = p.dark || lightHalo() === 'dust' ? 0 : 1
     paintRamp(THREE, diskMat, p)
     diskMat.uniforms.uAlpha.value = p.dark ? 0.32 : 0.55
+    /* experiment: ?dust=plain keeps the light dust in the ink over the ball too */
+    diskMat.uniforms.uOver.value = p.dark || new URLSearchParams(location.search).get('dust') === 'plain' ? 0 : 1
+    diskMat.uniforms.uOverCol.value.copy(lin(THREE, tokenHex('--background')))
     for (const m of [haloMat, diskMat]) {
       m.blending = p.dark ? THREE.AdditiveBlending : THREE.NormalBlending
       m.needsUpdate = true
@@ -591,8 +619,9 @@ export function buildEnergyFlow(THREE, { seed = 31 } = {}) {
 const SHIELD_VS = `
   uniform float uTime; uniform float uGrow0; uniform float uDpr; uniform vec3 uE[4]; uniform float uGap; uniform float uH;
   uniform float uTarget; uniform float uTargetOn; uniform float uOpenI; uniform float uOpenAmt;
+  uniform float uHoleR;
   attribute vec3 aC; attribute float aG; attribute float aI;
-  varying float vA; varying float vF; varying float vT;
+  varying float vA; varying float vF; varying float vT; varying float vOver;
   void main() {
     /* one cell can open (uOpenI, by uOpenAmt): its outline widens out from its middle and fades */
     float opening = abs(aI - uOpenI) < 0.5 ? uOpenAmt : 0.0;
@@ -617,6 +646,13 @@ const SHIELD_VS = `
     vA = ((on * (0.11 + 0.05 * wave + 0.35 * lit) + flash * 0.2) * edge + target * 0.7) * (1.0 - opening);
     vF = clamp(lit * 0.7 + target * 0.8, 0.0, 1.0);
     vT = 0.0;
+    /* whether this point lies in front of the hole as the camera sees it: the view ray through it passes within the
+       hole's radius of main's centre (the shield's own centre) */
+    vec3 cv = (modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    vec3 dir = normalize(mv.xyz);
+    float miss = length(cv - dot(cv, dir) * dir);
+    float holeR = uHoleR * length(modelViewMatrix[0].xyz);
+    vOver = 1.0 - smoothstep(holeR * 0.92, holeR, miss);
     gl_Position = projectionMatrix * mv;
     /* the gap between two dots of an outline, in device pixels: as the camera comes close the cells grow on screen
        and the dots would drift apart into nothing, so they grow with it (only as far as it takes, to a limit) */
@@ -625,14 +661,20 @@ const SHIELD_VS = `
   }`
 const SHIELD_FS = `
   uniform vec3 uGlow; uniform vec3 uFire; uniform vec3 uW; uniform vec3 uD; uniform vec3 uS; uniform float uAlpha;
-  varying float vA; varying float vF; varying float vT;
+  uniform vec3 uOverCol; uniform float uOver; uniform float uOverGain;
+  varying float vA; varying float vF; varying float vT; varying float vOver;
   void main() {
     float d = length(gl_PointCoord - 0.5);
     if (d > 0.5) discard;
     vec3 col = vT < 0.5 ? uGlow : vT < 1.5 ? uW : vT < 2.5 ? uD : uS;
     /* quiet: a lit group only leans toward its colour */
     col = mix(uGlow, col, 0.45);
-    gl_FragColor = vec4(mix(col, uFire, vF), smoothstep(0.5, 0.1, d) * vA * uAlpha);
+    /* light: where the net crosses the dark hole it is drawn in the page's colour, stronger, so it shows on the ball
+       as it does in the dark */
+    float over = vOver * uOver;
+    col = mix(col, uOverCol, over);
+    float alpha = vA * uAlpha * mix(1.0, uOverGain, over);
+    gl_FragColor = vec4(mix(col, uFire, vF), smoothstep(0.5, 0.1, d) * alpha);
     #include <colorspace_fragment>
   }`
 
@@ -1159,7 +1201,11 @@ export function buildShield(THREE, { radius, detail = 5, inset = 0.82, perEdge =
       uTargetOn: { value: 0 },
       uOpenI: { value: -1 },
       uOpenAmt: { value: 0 },
-      uE: { value: [0, 1, 2, 3].map(() => new THREE.Vector3(0, 1, 0)) }
+      uE: { value: [0, 1, 2, 3].map(() => new THREE.Vector3(0, 1, 0)) },
+      uHoleR: { value: radius / 1.6 },
+      uOverCol: { value: new THREE.Color() },
+      uOver: { value: 0 },
+      uOverGain: { value: 2.5 }
     },
     vertexShader: SHIELD_VS,
     fragmentShader: SHIELD_FS,
@@ -1246,7 +1292,11 @@ export function buildShield(THREE, { radius, detail = 5, inset = 0.82, perEdge =
     shellMat.uniforms.uColor.value.copy(lin(THREE, tokenHex('--background')))
     paintRamp(THREE, mat, pal)
     mat.uniforms.uFire.value.copy(lin(THREE, pal.fire))
-    mat.uniforms.uAlpha.value = pal.dark ? 0.45 : 0.4
+    mat.uniforms.uAlpha.value = pal.dark ? 0.45 : 0.6
+    /* experiment: ?shield=plain turns the light net back to the ink everywhere */
+    const plain = new URLSearchParams(location.search).get('shield') === 'plain'
+    mat.uniforms.uOver.value = pal.dark || plain ? 0 : 1
+    mat.uniforms.uOverCol.value.copy(lin(THREE, tokenHex('--background')))
     mat.blending = pal.dark ? THREE.AdditiveBlending : THREE.NormalBlending
     mat.needsUpdate = true
     neurons.retheme()
