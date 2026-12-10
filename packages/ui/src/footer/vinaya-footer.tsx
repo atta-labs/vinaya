@@ -44,7 +44,7 @@ export function VinayaFooter({ logoUrl, logoMarkup, siteUrl = '', brainHref, map
         </NextLink>
       }
       links={[
-        { label: 'Vinaya harness', href: `${siteUrl}/harness`, external },
+        { label: 'Vinaya Harness', href: `${siteUrl}/harness`, external },
         { label: 'Vinaya Brain', href: brainHref },
         { label: 'Docs', href: `${siteUrl}/docs/start`, external },
         { label: 'npm', href: 'https://www.npmjs.com/package/@attalabs/vinaya', external: true }
