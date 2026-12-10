@@ -1,11 +1,13 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   assembleDeveloperDoctrine,
   checkTaskDispatchReadiness,
+  CONFIG_LOCK_STALE_MS,
+  type ConfigLockEnv,
   createTaskWorktree,
   createTaskWorktreeFromRemote,
   DEVELOPER_CHECKLIST_HEADINGS,
@@ -843,5 +845,114 @@ describe('retryOnConfigLock', () => {
       )
     ).toThrow('not a git repository')
     expect(calls).toBe(1)
+  })
+
+  describe('a lock left behind', () => {
+    const dirs: string[] = []
+    afterEach(() => {
+      for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
+    })
+    const LOCKED = 'error: could not lock config file .git/config: File exists'
+    const NOW = 1_000_000_000_000
+
+    function lockAged(ageMs: number): { lockPath: string; logs: string[]; env: ConfigLockEnv } {
+      const dir = mkdtempSync(join(tmpdir(), 'vinaya-config-lock-'))
+      dirs.push(dir)
+      const lockPath = join(dir, 'config.lock')
+      writeFileSync(lockPath, '')
+      utimesSync(lockPath, (NOW - ageMs) / 1000, (NOW - ageMs) / 1000)
+      const logs: string[] = []
+      return { lockPath, logs, env: { lockPath: () => lockPath, now: () => NOW, log: (line) => void logs.push(line) } }
+    }
+
+    it('is removed once after every retry, logged with its path and age, and the write is made once more', () => {
+      const { lockPath, logs, env } = lockAged(CONFIG_LOCK_STALE_MS + 5 * 60_000)
+      let calls = 0
+      const waits: number[] = []
+      const result = retryOnConfigLock(
+        () => {
+          calls += 1
+          if (existsSync(lockPath)) throw new Error(LOCKED)
+          return 'written'
+        },
+        (ms) => void waits.push(ms),
+        env
+      )
+      expect(result).toBe('written')
+      expect(calls).toBe(6)
+      expect(waits).toEqual([500, 500, 500, 500])
+      expect(existsSync(lockPath)).toBe(false)
+      expect(logs).toHaveLength(1)
+      expect(logs[0]).toContain(lockPath)
+      expect(logs[0]).toContain('15 minutes')
+    })
+
+    it('younger than the stale age is kept, and the write fails as before after its retries', () => {
+      const { lockPath, logs, env } = lockAged(CONFIG_LOCK_STALE_MS - 60_000)
+      let calls = 0
+      expect(() =>
+        retryOnConfigLock(
+          () => {
+            calls += 1
+            throw new Error(LOCKED)
+          },
+          () => {},
+          env
+        )
+      ).toThrow('could not lock config file')
+      expect(calls).toBe(5)
+      expect(existsSync(lockPath)).toBe(true)
+      expect(logs).toEqual([])
+    })
+
+    it('removed lock does not excuse a second failure: the retry write throws', () => {
+      const { env } = lockAged(CONFIG_LOCK_STALE_MS * 2)
+      let calls = 0
+      expect(() =>
+        retryOnConfigLock(
+          () => {
+            calls += 1
+            throw new Error(LOCKED)
+          },
+          () => {},
+          env
+        )
+      ).toThrow('could not lock config file')
+      expect(calls).toBe(6)
+    })
+
+    it('the worktree-from-remote upstream write waits out and clears a stale repository config lock', () => {
+      const base = realpathSync(mkdtempSync(join(tmpdir(), 'vinaya-config-lock-repo-')))
+      dirs.push(base)
+      const originDir = join(base, 'origin.git')
+      const repoDir = join(base, 'repo')
+      const git = (cwd: string, ...args: string[]): string =>
+        execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+      execFileSync('git', ['init', '--bare', '-b', 'main', originDir])
+      execFileSync('git', ['init', '-b', 'main', repoDir])
+      git(repoDir, 'config', 'user.email', 'test@example.com')
+      git(repoDir, 'config', 'user.name', 'Test')
+      git(repoDir, 'remote', 'add', 'origin', originDir)
+      git(repoDir, 'commit', '--allow-empty', '-m', 'initial')
+      git(repoDir, 'push', 'origin', 'main')
+      git(repoDir, 'push', 'origin', 'main:refs/heads/task/x/3')
+      git(repoDir, 'fetch', 'origin')
+      git(repoDir, 'branch', 'task/x/3', 'main')
+      const lockPath = join(repoDir, '.git', 'config.lock')
+      writeFileSync(lockPath, '')
+      const old = (Date.now() - CONFIG_LOCK_STALE_MS - 60_000) / 1000
+      utimesSync(lockPath, old, old)
+      const prev = process.cwd()
+      process.chdir(repoDir)
+      try {
+        createTaskWorktreeFromRemote('task/x/3')
+      } finally {
+        process.chdir(prev)
+      }
+      expect(existsSync(lockPath)).toBe(false)
+      expect(git(join(repoDir, '.worktrees', 'task/x/3'), 'rev-parse', '--abbrev-ref', 'task/x/3@{upstream}')).toBe(
+        'origin/task/x/3'
+      )
+    })
   })
 })
