@@ -1,5 +1,5 @@
 import { tokenHex } from '@vinaya/ui'
-import { lightFinish, lookHex } from './harness-metal'
+import { injectCarbon, lookHex, WEAVE } from './harness-metal'
 
 /* The cosmos of the portal test (the `portal` option of hero-scene.js): main as a black hole, the shield of hexagons
    round it, and the energy flowing through the universe round it all.
@@ -11,6 +11,69 @@ import { lightFinish, lookHex } from './harness-metal'
    round it but its disk's dust (buildBlackHole's retheme). */
 
 const isDark = () => document.documentElement.dataset.theme === 'dark'
+
+/* the light scheme's ball: fibre (carbon fibre) by default; ?ball= picks another to compare (carbon, graphite, pewter,
+   pearl, dusk, gunmetal, fibre, smoke) */
+const LIGHT_BALLS = {
+  carbon: { colour: '--foreground', metal: 1, rough: 0.4, env: 0.1, mark: '--background' },
+  graphite: {
+    colour: { from: '--foreground', to: '--muted-foreground', share: 45 },
+    metal: 1,
+    rough: 0.35,
+    env: 0.5,
+    mark: '--background'
+  },
+  pewter: {
+    colour: { from: '--hero-muted', to: '--muted-foreground', share: 35 },
+    metal: 1,
+    rough: 0.3,
+    env: 1,
+    mark: '--foreground'
+  },
+  pearl: {
+    colour: { from: '--hero-muted', to: '--muted-foreground', share: 12 },
+    metal: 0.5,
+    rough: 0.25,
+    env: 0.9,
+    mark: '--foreground'
+  },
+  dusk: {
+    colour: { from: '--foreground', to: '--hero-muted', share: 55 },
+    metal: 1,
+    rough: 0.3,
+    env: 0.6,
+    mark: '--background'
+  },
+  gunmetal: {
+    colour: { from: '--foreground', to: '--hero-muted', share: 62, space: 'oklab' },
+    metal: 1,
+    rough: 0.22,
+    env: 1.2,
+    mark: '--background'
+  },
+  fibre: {
+    colour: { from: '--foreground', to: '--hero-muted', share: 16, space: 'oklab' },
+    metal: 1,
+    rough: 0.5,
+    env: 0.4,
+    mark: '--background',
+    fibre: true
+  },
+  smoke: {
+    colour: { from: '--foreground', to: '--muted-foreground', share: 20 },
+    metal: 0.6,
+    rough: 0.22,
+    env: 0.7,
+    mark: '--background'
+  }
+}
+/* the light halo: none by default; ?halo= brings one back to compare (well, soft or dust) */
+const lightHalo = () => new URLSearchParams(location.search).get('halo') ?? 'none'
+const lightBall = () => {
+  const name = new URLSearchParams(location.search).get('ball')
+  /* only the object's own keys count, so a name such as `constructor` falls back to the default */
+  return name && Object.hasOwn(LIGHT_BALLS, name) ? LIGHT_BALLS[name] : LIGHT_BALLS.fibre
+}
 
 function readCosmosPalette() {
   try {
@@ -72,7 +135,7 @@ const HALO_VS = `
   }`
 const HALO_FS = `
   uniform float uR; uniform float uHalf; uniform float uTime; uniform float uAlpha;
-  uniform vec3 uGlow; uniform vec3 uHorizon; uniform float uBurn; uniform float uPit; uniform vec3 uPage;
+  uniform vec3 uGlow; uniform vec3 uHorizon; uniform float uBurn; uniform float uPit; uniform vec3 uPage; uniform float uPitAmt; uniform float uReach;
   varying vec2 vUv;
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float soft(vec2 p) {
@@ -86,7 +149,7 @@ const HALO_FS = `
        a thin ring of matter in the page's colour orbiting just outside the edge, faster the closer it is, so the
        hole's limit shows against the pit */
     if (uPit > 0.5) {
-      float pit = x < 1.0 ? 1.0 : pow(1.0 - smoothstep(1.0, 2.75, x), 2.2);
+      float pit = uPitAmt * (x < 1.0 ? 1.0 : pow(1.0 - smoothstep(1.0, uReach, x), 2.2));
       float ph = atan(p.y, p.x) + uTime * 0.5 * pow(1.0 / max(x, 1.0), 3.0);
       vec2 pc = vec2(floor(ph * 240.0), floor(log(max(x, 1.0)) * 260.0));
       float speck = pow(hash(pc), 9.0) * 2.2;
@@ -129,7 +192,7 @@ const HALO_FS = `
 const DISK_VS = `
   uniform float uTime; uniform float uR; uniform float uIn; uniform float uOut; uniform float uDpr;
   attribute float aU; attribute float aA; attribute float aH; attribute float aS; attribute float aT;
-  varying float vA; varying float vT;
+  varying float vA; varying float vT; varying float vOver;
   void main() {
     float u = fract(aU - uTime * 0.012);
     float r = mix(uIn, uOut, pow(u, 1.7));
@@ -140,6 +203,28 @@ const DISK_VS = `
     gl_PointSize = aS * uDpr * (1.0 + 2.5 / -mv.z);
     vA = smoothstep(0.0, 0.06, u) * (1.0 - smoothstep(0.5, 1.0, u)) * (0.3 + 0.7 * pow(uIn / r, 2.0));
     vT = aT;
+    /* in front of the hole as the camera sees it: the view ray through it passes within the hole's radius of its
+       centre (this group's origin) */
+    vec3 cv = (modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    vec3 dir = normalize(mv.xyz);
+    float holeR = uR * length(modelViewMatrix[0].xyz);
+    vOver = 1.0 - smoothstep(holeR * 0.92, holeR, length(cv - dot(cv, dir) * dir));
+  }`
+/* the disk's dust: DOT_FS, and in light, where a speck crosses the dark hole it is drawn in the page's colour,
+   stronger, so the dust shows over the ball as it does in the dark */
+const DISK_FS = `
+  uniform vec3 uGlow; uniform vec3 uW; uniform vec3 uD; uniform vec3 uS; uniform float uAlpha;
+  uniform vec3 uOverCol; uniform float uOver; uniform float uOverGain;
+  varying float vA; varying float vT; varying float vOver;
+  void main() {
+    float d = length(gl_PointCoord - 0.5);
+    if (d > 0.5) discard;
+    vec3 col = vT < 0.5 ? uGlow : vT < 1.5 ? uW : vT < 2.5 ? uD : uS;
+    col = mix(uGlow, col, 0.45);
+    float over = vOver * uOver;
+    col = mix(col, uOverCol, over);
+    gl_FragColor = vec4(col, min(1.0, smoothstep(0.5, 0.08, d) * vA * uAlpha * mix(1.0, uOverGain, over)));
+    #include <colorspace_fragment>
   }`
 const DOT_FS = `
   uniform vec3 uGlow; uniform vec3 uW; uniform vec3 uD; uniform vec3 uS; uniform float uAlpha;
@@ -187,7 +272,9 @@ export function buildBlackHole(THREE, { radius, seed = 11 }) {
   })
   /* in light the hole is a ball of dark carbon metal lit by the room the harness is lit by (harness-metal.js sets
      the scene's environment): the same family as the harness's plates, and nothing round it (retheme) */
-  const carbonMat = new THREE.MeshStandardMaterial({ name: 'black-hole-carbon', metalness: 1, roughness: 0.32 })
+  const carbonMat = new THREE.MeshPhysicalMaterial({ name: 'black-hole-carbon', metalness: 1, roughness: 0.32 })
+  const fibre = { uCarbon: { value: 0 }, uWeave: { value: WEAVE } }
+  carbonMat.onBeforeCompile = (shader) => injectCarbon(shader, fibre)
   const horizon = new THREE.Mesh(new THREE.SphereGeometry(radius, 96, 64), horizonMat)
   horizon.name = 'black-hole-horizon'
   group.add(horizon)
@@ -203,7 +290,9 @@ export function buildBlackHole(THREE, { radius, seed = 11 }) {
       uHorizon: { value: new THREE.Color() },
       uBurn: { value: 0 },
       uPit: { value: 0 },
-      uPage: { value: new THREE.Color() }
+      uPage: { value: new THREE.Color() },
+      uPitAmt: { value: 1 },
+      uReach: { value: 2.75 }
     },
     vertexShader: HALO_VS,
     fragmentShader: HALO_FS,
@@ -241,10 +330,13 @@ export function buildBlackHole(THREE, { radius, seed = 11 }) {
       uR: { value: radius },
       uIn: { value: radius * 1.12 },
       uOut: { value: radius * 3.4 },
-      uDpr: { value: 1 }
+      uDpr: { value: 1 },
+      uOverCol: { value: new THREE.Color() },
+      uOver: { value: 0 },
+      uOverGain: { value: 1.8 }
     },
     vertexShader: DISK_VS,
-    fragmentShader: DOT_FS,
+    fragmentShader: DISK_FS,
     transparent: true,
     depthWrite: false
   })
@@ -303,35 +395,42 @@ export function buildBlackHole(THREE, { radius, seed = 11 }) {
   }
 
   function retheme() {
-    /* the mark stands off the hole: the ink's light colour on the dark ball when dark, the page's colour on the ink
-       disc when light */
-    paintMark(tokenHex(isDark() ? '--foreground' : '--background'))
+    /* the mark stands off the hole: the ink's light colour on the dark ball when dark, the light ball's own mark colour
+       (the page's colour on the carbon ball) when light */
+    paintMark(tokenHex(isDark() ? '--foreground' : lightBall().mark))
     const p = readCosmosPalette()
     if (!p) return
-    /* the carbon ball: when dark in the scheme's darkest colour; when light the light finish's ball (harness-metal.js
-       LIGHT_FINISHES); the halo's grain and burning edge are off, and in light the disk's dust is faint */
-    /* in light there is no ball: the hole is a flat disc of solid ink with no shading or shine (the horizon shader),
-       main's name on it in the page's colour, and the halo becomes the well, a pit in the ink sinking into the page
-       behind the whole harness */
-    horizon.material = p.dark ? carbonMat : horizonMat
-    halo.visible = !p.dark
-    haloMat.uniforms.uPit.value = p.dark ? 0 : 1
+    /* the ball in both schemes: when dark in the scheme's darkest colour; when light the light ball (LIGHT_BALLS,
+       carbon fibre by default, its weave from harness-metal.js injectCarbon). The halo shows only in light and only
+       when ?halo= asks for it (well: the pit in the ink | soft: a lighter, shorter pit | dust: the swirling grain, no
+       pit); by default the net and the dust drawn over the ball carry the hole */
+    horizon.material = carbonMat
+    const hv = lightHalo()
+    halo.visible = !p.dark && hv !== 'none'
+    haloMat.uniforms.uPit.value = hv === 'well' || hv === 'soft' ? 1 : 0
+    haloMat.uniforms.uPitAmt.value = hv === 'soft' ? 0.5 : 1
+    haloMat.uniforms.uReach.value = hv === 'soft' ? 2.0 : 2.75
     haloMat.uniforms.uPage.value.copy(lin(THREE, tokenHex('--background')))
-    const ball = lightFinish().sphere
-    carbonMat.color.copy(lin(THREE, p.dark ? p.horizon : lookHex(ball.colour)))
-    /* on a dark page the room's full light turns the ball to chrome: it takes a fraction of it, so it stays carbon */
-    carbonMat.envMapIntensity = p.dark ? 0.1 : 1
-    carbonMat.roughness = p.dark ? 0.4 : ball.rough
-    carbonMat.metalness = p.dark ? 1 : ball.metal
+    const lb = lightBall()
+    carbonMat.color.copy(lin(THREE, p.dark ? p.horizon : lookHex(lb.colour)))
+    carbonMat.envMapIntensity = p.dark ? 0.1 : lb.env
+    carbonMat.roughness = p.dark ? 0.4 : lb.rough
+    carbonMat.metalness = p.dark ? 1 : lb.metal
+    fibre.uCarbon.value = !p.dark && lb.fibre ? 1 : 0
+    carbonMat.clearcoat = !p.dark && lb.fibre ? 0.15 : 0
+    carbonMat.clearcoatRoughness = 0.4
     horizonMat.uniforms.uHorizon.value.copy(lin(THREE, p.horizon))
     horizonMat.uniforms.uGlow.value.copy(lin(THREE, p.glow))
     horizonMat.uniforms.uRim.value = 0 // no line round main: the hole's edge is the hole's own colour
     haloMat.uniforms.uGlow.value.copy(lin(THREE, p.glow))
-    haloMat.uniforms.uAlpha.value = p.dark ? 0.7 : 0.55
+    haloMat.uniforms.uAlpha.value = p.dark ? 0.7 : lightHalo() === 'dust' ? 1 : 0.55
     haloMat.uniforms.uHorizon.value.copy(lin(THREE, p.horizon))
-    haloMat.uniforms.uBurn.value = p.dark ? 0 : 1
+    haloMat.uniforms.uBurn.value = p.dark || lightHalo() === 'dust' ? 0 : 1
     paintRamp(THREE, diskMat, p)
     diskMat.uniforms.uAlpha.value = p.dark ? 0.32 : 0.55
+    /* in light the dust that crosses the ball is drawn in the page's colour; ?dust=plain keeps it in the ink */
+    diskMat.uniforms.uOver.value = p.dark || new URLSearchParams(location.search).get('dust') === 'plain' ? 0 : 1
+    diskMat.uniforms.uOverCol.value.copy(lin(THREE, tokenHex('--background')))
     for (const m of [haloMat, diskMat]) {
       m.blending = p.dark ? THREE.AdditiveBlending : THREE.NormalBlending
       m.needsUpdate = true
@@ -522,8 +621,9 @@ export function buildEnergyFlow(THREE, { seed = 31 } = {}) {
 const SHIELD_VS = `
   uniform float uTime; uniform float uGrow0; uniform float uDpr; uniform vec3 uE[4]; uniform float uGap; uniform float uH;
   uniform float uTarget; uniform float uTargetOn; uniform float uOpenI; uniform float uOpenAmt;
+  uniform float uHoleR;
   attribute vec3 aC; attribute float aG; attribute float aI;
-  varying float vA; varying float vF; varying float vT;
+  varying float vA; varying float vF; varying float vT; varying float vOver;
   void main() {
     /* one cell can open (uOpenI, by uOpenAmt): its outline widens out from its middle and fades */
     float opening = abs(aI - uOpenI) < 0.5 ? uOpenAmt : 0.0;
@@ -548,6 +648,13 @@ const SHIELD_VS = `
     vA = ((on * (0.11 + 0.05 * wave + 0.35 * lit) + flash * 0.2) * edge + target * 0.7) * (1.0 - opening);
     vF = clamp(lit * 0.7 + target * 0.8, 0.0, 1.0);
     vT = 0.0;
+    /* whether this point lies in front of the hole as the camera sees it: the view ray through it passes within the
+       hole's radius of main's centre (the shield's own centre) */
+    vec3 cv = (modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    vec3 dir = normalize(mv.xyz);
+    float miss = length(cv - dot(cv, dir) * dir);
+    float holeR = uHoleR * length(modelViewMatrix[0].xyz);
+    vOver = 1.0 - smoothstep(holeR * 0.92, holeR, miss);
     gl_Position = projectionMatrix * mv;
     /* the gap between two dots of an outline, in device pixels: as the camera comes close the cells grow on screen
        and the dots would drift apart into nothing, so they grow with it (only as far as it takes, to a limit) */
@@ -556,14 +663,20 @@ const SHIELD_VS = `
   }`
 const SHIELD_FS = `
   uniform vec3 uGlow; uniform vec3 uFire; uniform vec3 uW; uniform vec3 uD; uniform vec3 uS; uniform float uAlpha;
-  varying float vA; varying float vF; varying float vT;
+  uniform vec3 uOverCol; uniform float uOver; uniform float uOverGain;
+  varying float vA; varying float vF; varying float vT; varying float vOver;
   void main() {
     float d = length(gl_PointCoord - 0.5);
     if (d > 0.5) discard;
     vec3 col = vT < 0.5 ? uGlow : vT < 1.5 ? uW : vT < 2.5 ? uD : uS;
     /* quiet: a lit group only leans toward its colour */
     col = mix(uGlow, col, 0.45);
-    gl_FragColor = vec4(mix(col, uFire, vF), smoothstep(0.5, 0.1, d) * vA * uAlpha);
+    /* light: where the net crosses the dark hole it is drawn in the page's colour, stronger, so it shows on the ball
+       as it does in the dark */
+    float over = vOver * uOver;
+    col = mix(col, uOverCol, over);
+    float alpha = vA * uAlpha * mix(1.0, uOverGain, over);
+    gl_FragColor = vec4(mix(col, uFire, vF), smoothstep(0.5, 0.1, d) * alpha);
     #include <colorspace_fragment>
   }`
 
@@ -1090,7 +1203,11 @@ export function buildShield(THREE, { radius, detail = 5, inset = 0.82, perEdge =
       uTargetOn: { value: 0 },
       uOpenI: { value: -1 },
       uOpenAmt: { value: 0 },
-      uE: { value: [0, 1, 2, 3].map(() => new THREE.Vector3(0, 1, 0)) }
+      uE: { value: [0, 1, 2, 3].map(() => new THREE.Vector3(0, 1, 0)) },
+      uHoleR: { value: radius / 1.6 },
+      uOverCol: { value: new THREE.Color() },
+      uOver: { value: 0 },
+      uOverGain: { value: 2.5 }
     },
     vertexShader: SHIELD_VS,
     fragmentShader: SHIELD_FS,
@@ -1177,7 +1294,11 @@ export function buildShield(THREE, { radius, detail = 5, inset = 0.82, perEdge =
     shellMat.uniforms.uColor.value.copy(lin(THREE, tokenHex('--background')))
     paintRamp(THREE, mat, pal)
     mat.uniforms.uFire.value.copy(lin(THREE, pal.fire))
-    mat.uniforms.uAlpha.value = pal.dark ? 0.45 : 0.4
+    mat.uniforms.uAlpha.value = pal.dark ? 0.45 : 0.6
+    /* in light the net's cells that cross the ball are drawn in the page's colour; ?shield=plain keeps them in the ink */
+    const plain = new URLSearchParams(location.search).get('shield') === 'plain'
+    mat.uniforms.uOver.value = pal.dark || plain ? 0 : 1
+    mat.uniforms.uOverCol.value.copy(lin(THREE, tokenHex('--background')))
     mat.blending = pal.dark ? THREE.AdditiveBlending : THREE.NormalBlending
     mat.needsUpdate = true
     neurons.retheme()

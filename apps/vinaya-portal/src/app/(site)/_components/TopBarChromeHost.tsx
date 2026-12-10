@@ -35,13 +35,15 @@ const LOCKUP_BARE_CLASS = '[&[data-bare=true]_[data-hero-lockup]]:pointer-events
  * The same reason applies to the bar itself: its strip (and any open nav panel) sits over the
  * content but outside the scroller, so a wheel or a touch drag that starts on it scrolled
  * nothing. A wheel or a vertical drag on the bar is handed to the scroller (`[data-site-scroll]`).
- * Nothing is prevented, so clicks, taps and hover menus behave as before.
+ * Nothing is prevented, so clicks, taps and hover menus behave as before. Nothing is handed on while the landing's
+ * intro holds the page at the top (`data-hero-hold`, VinayaHeroEmblem.tsx): `scrollBy` would move it anyway.
  */
 function useForwardScrollToPage(barRef: { current: HTMLElement | null }, pathname: string) {
   useEffect(() => {
     const bar = barRef.current
     if (!bar) return
-    const page = () => document.querySelector<HTMLElement>('[data-site-scroll]')
+    const page = () =>
+      document.querySelector('[data-hero-hold]') ? null : document.querySelector<HTMLElement>('[data-site-scroll]')
     const onWheel = (event: WheelEvent) => {
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1
       page()?.scrollBy({ top: event.deltaY * unit, left: event.deltaX * unit })

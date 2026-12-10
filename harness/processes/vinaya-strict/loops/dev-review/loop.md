@@ -823,6 +823,10 @@ Whichever path is taken, a poll that still gives up names everything it waited f
 
 Round numbering: `round` advances only when a genuine review round concludes `changes_requested` and hands back another developer dispatch. A mechanical-gate-red retry and the confidence rule's one-extra-turn both resubmit the same round number — advancing on every developer dispatch would make a CI hiccup on round 1 silently trigger the round-1-never-asks confidence question.
 
+## The task start's worktree setup waits out, then clears, a stale config lock
+
+The task start's worktree setup writes the shared repository config (`push.autoSetupRemote` and each worktree's upstream, including the upstream of a worktree created from a branch already on the remote), and each write waits out a held config lock with a few retries. When every retry still finds the lock and the lock file was last changed more than ten minutes ago, by its own modification time against this machine's clock, it is a killed run's leftover: the start removes that lock file once, logs one line naming the file and its age, and makes the write once more. A younger lock is never removed.
+
 ## The live check
 
 A task's `## Test plan` holds three kinds of check, and the brief's §9 carries each one through unchanged (`parseIssueTestPlan`, `renderSection9`). Fenced command lines are run by the Developer. `- [ ] **[principal]**` items are what only a person can judge. `- **[live]** <command>` items are commands a machine can judge by their exit code but that need real signed-in Claude Code or Codex sessions — for example a live conformance test switched on by an environment variable. Those sessions are absent from the Developer's sandbox, the push hook and CI, so a `[live]` line's live cases are skipped in all three, and no CI workflow runs one.

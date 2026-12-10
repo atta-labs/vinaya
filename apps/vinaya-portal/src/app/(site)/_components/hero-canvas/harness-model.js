@@ -116,7 +116,7 @@ const HERO_COLORS = {
     fabricInk: 'var(--foreground)'
   }
 }
-const FABRIC_ALPHA = { light: 0.08, dark: 0.12 }
+const FABRIC_ALPHA = { light: 0.12, dark: 0.12 }
 const colorScheme = () => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light')
 /* One of the hero's derived colours (`coreShade`, `coreDeep`, `fabricInk`) as a hex. */
 export function heroColor(root, role) {
