@@ -150,6 +150,55 @@ function isWithheldFromStudio(name: string): boolean {
   return WITHHELD_NAMES.has(name) || /_API_KEY$/.test(name)
 }
 
+/**
+ * A host name team mode serves: a lower-case DNS name of dot-separated labels (each 1 to 63 letters, digits or inner
+ * hyphens), optionally followed by `:<port>`. The Studio server applies the same rule to its team launch context; the
+ * CLI checks it too, so a malformed name is refused before anything starts.
+ */
+const HOST_LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+const HOST_NAME_PATTERN = new RegExp(`^(${HOST_LABEL}(?:\\.${HOST_LABEL})*)(?::(\\d{1,5}))?$`)
+
+export function isWellFormedHostName(value: string): boolean {
+  const match = HOST_NAME_PATTERN.exec(value)
+  if (!match || (match[1]?.length ?? 0) > 253) return false
+  const port = match[2]
+  return port === undefined || (Number(port) >= 1 && Number(port) <= 65_535)
+}
+
+/**
+ * The team-mode flags: `--serve`, and every `--host-name <name>` / `--host-name=<name>`, in order. `--serve` needs at
+ * least one host name, a host name needs `--serve`, and each must be well formed; any fault is an error naming it.
+ */
+export function parseServeFlags(args: string[]): { serve: boolean; hostNames: string[] } | { error: string } {
+  let serve = false
+  const hostNames: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string
+    if (arg === '--serve') {
+      serve = true
+      continue
+    }
+    let raw: string | undefined
+    if (arg === '--host-name') raw = args[++i]
+    else if (arg.startsWith('--host-name=')) raw = arg.slice('--host-name='.length)
+    else continue
+    if (!raw) return { error: "--host-name needs the host name the team's proxy forwards to Studio." }
+    if (!isWellFormedHostName(raw)) {
+      return { error: `--host-name "${raw}" is not a lower-case DNS name with an optional port.` }
+    }
+    if (!hostNames.includes(raw)) hostNames.push(raw)
+  }
+  if (serve && hostNames.length === 0) {
+    return {
+      error: "--serve needs at least one --host-name <name>: the host names the team's proxy forwards to Studio."
+    }
+  }
+  if (!serve && hostNames.length > 0) {
+    return { error: '--host-name is only for team mode: add --serve to serve Studio to a team.' }
+  }
+  return { serve, hostNames }
+}
+
 /** A fresh one-time launch secret: 256 random bits, base64url. */
 export function createLaunchSecret(): string {
   return randomBytes(32).toString('base64url')
@@ -316,6 +365,11 @@ export type StudioLaunch = { port: number; url: string; child: ChildProcess; exi
 /**
  * Starts Studio and returns once it answers on its port and the browser has been asked to open. Resolves to an exit
  * code instead when Studio could not be started.
+ *
+ * With `--serve`, Studio runs in team mode instead: on the loopback address behind the team's own proxy, answering only
+ * the `--host-name` values, on port 3008 or exactly `--port` and never a fallback, since the proxy points at one fixed
+ * port. It runs only from an installed package's production bundle, makes no secret, opens no browser and prints no
+ * link: it prints one line naming the address it listens on and the host names it serves.
  */
 export async function launchStudio(
   cwd: string,
@@ -325,6 +379,12 @@ export async function launchStudio(
   const log = deps.log ?? ((line: string) => console.log(line))
   const error = deps.error ?? ((line: string) => console.error(line))
 
+  const team = parseServeFlags(args)
+  if ('error' in team) {
+    error(team.error)
+    return { exitCode: 2 }
+  }
+
   const target = resolveStudioTarget(cwd, deps.moduleUrl)
   if (target.kind === 'missing') {
     error(
@@ -332,6 +392,14 @@ export async function launchStudio(
         'Reinstall `@attalabs/vinaya`, or run this from a checkout of the vinaya repository.'
     )
     return { exitCode: 1 }
+  }
+  if (team.serve && target.kind !== 'shipped') {
+    // A checkout runs Studio in development mode, which serves source maps and the development reload to whoever reaches it.
+    error(
+      'Team mode runs only from an installed package: a checkout runs Studio in development mode, which must not be ' +
+        'served to a team. Install `@attalabs/vinaya` and run `vinaya studio --serve` from it.'
+    )
+    return { exitCode: 2 }
   }
 
   const flag = parsePortFlag(args)
@@ -349,14 +417,26 @@ export async function launchStudio(
     error(selected.error)
     return { exitCode: 2 }
   }
-  const choice = await choosePort(flag.port, deps.free, deps.ports)
-  if (!choice.ok) {
-    error(choice.message)
-    return { exitCode: 1 }
-  }
-  const { port } = choice
   const ports = deps.ports ?? { primary: PRIMARY_PORT, fallback: FALLBACK_PORT }
-  if (flag.port === null && port !== ports.primary) {
+  let port: number
+  if (team.serve) {
+    // Team mode takes one fixed port, the primary or the explicit one, refused when taken and never moved to the fallback.
+    port = flag.port ?? ports.primary
+    if (!(await (deps.free ?? isPortFree)(port))) {
+      error(
+        `Port ${port} is taken. Team mode listens on one fixed port for the team's proxy: free it, or pick another with --port.`
+      )
+      return { exitCode: 1 }
+    }
+  } else {
+    const choice = await choosePort(flag.port, deps.free, deps.ports)
+    if (!choice.ok) {
+      error(choice.message)
+      return { exitCode: 1 }
+    }
+    port = choice.port
+  }
+  if (!team.serve && flag.port === null && port !== ports.primary) {
     log(`[studio] port ${ports.primary} is taken — using ${port}`)
   }
 
@@ -372,11 +452,16 @@ export async function launchStudio(
       return { exitCode: 1 }
     }
   }
-  const secret = deps.secret ?? createLaunchSecret()
+  // Team mode has no secret: the team's proxy holds the login, and Studio answers only the host names it is given.
+  const secret = team.serve ? null : (deps.secret ?? createLaunchSecret())
+  const context =
+    secret === null
+      ? { mode: 'team', hostNames: team.hostNames, repositories: selected.repositories }
+      : { secret, repositories: selected.repositories }
   const child = spawn(plan.command, plan.args, { cwd: plan.cwd, env: plan.env, stdio: ['pipe', 'inherit', 'inherit'] })
   // The launch context travels over the child's standard input only: not an argument, an environment variable or a URL.
   child.stdin?.on('error', () => {})
-  child.stdin?.end(JSON.stringify({ secret, repositories: selected.repositories }))
+  child.stdin?.end(JSON.stringify(context))
   let exitedEarly = false
   const exited = new Promise<number>((resolve) => {
     child.once('error', (e) => {
@@ -403,6 +488,12 @@ export async function launchStudio(
   }
 
   const url = `http://${STUDIO_HOST}:${port}`
+  if (secret === null) {
+    log(
+      `Studio team mode is listening on ${STUDIO_HOST}:${port}, serving ${team.hostNames.join(', ')} behind the team's proxy.`
+    )
+    return { port, url, child, exited }
+  }
   const link = bootstrapUrl(url, secret)
   let opened = false
   try {

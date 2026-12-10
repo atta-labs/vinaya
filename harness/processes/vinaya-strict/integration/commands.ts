@@ -331,9 +331,20 @@ export const COMMANDS: readonly Command[] = [
     description: "Build and open this repository's own Studio, with nothing downloaded",
     details: [
       "Inside a checkout of this repository it runs the Studio app from its source for development; from an installed CLI it runs the standalone Studio that `prepack` built from this repository's source and shipped in the package. When neither is present it refuses, saying the package is missing Studio.",
-      "Studio listens on the loopback address only, whatever `HOSTNAME` the caller sets. It uses port 3008, or 3108 when 3008 is taken; an explicit `--port` is used exactly or refused. Once the port answers, the command opens your browser on Studio's address, and prints that address once when the browser cannot be opened."
+      "Studio listens on the loopback address only, whatever `HOSTNAME` the caller sets. It uses port 3008, or 3108 when 3008 is taken; an explicit `--port` is used exactly or refused. Once the port answers, the command opens your browser on Studio's address, and prints that address once when the browser cannot be opened.",
+      "With `--serve` and one or more `--host-name <name>`, it starts Studio's server in team mode instead, meant to sit behind the team's own proxy, which serves it over HTTPS and holds the login: still on the loopback address, answering only those host names, on port 3008 or exactly `--port`, refused rather than moved when that port is taken. Team mode makes no one-time link, opens no browser, and prints one line naming the address it listens on and the host names it serves. It runs only from an installed package's production bundle; from a checkout of this repository it exits `2`. `--serve` with no `--host-name`, `--host-name` without `--serve`, or a host name that is not a lower-case DNS name with an optional port exits `2` naming the fault."
     ],
-    flags: [{ flag: '--port <n>', description: 'Use exactly this port, or refuse when it is taken' }],
+    flags: [
+      { flag: '--port <n>', description: 'Use exactly this port, or refuse when it is taken' },
+      {
+        flag: '--serve',
+        description: "Run in team mode behind the team's own proxy: a fixed port, no browser, no one-time link"
+      },
+      {
+        flag: '--host-name <name>',
+        description: "A host name the team's proxy forwards to Studio in team mode; repeatable, needs --serve"
+      }
+    ],
     status: 'shipped'
   }
 ]

@@ -92,6 +92,12 @@ describe('COMMANDS -> needs declaration', () => {
     }
   })
 
+  it("the studio row lists its team-mode flags and says team mode sits behind the team's own proxy", () => {
+    const studio = COMMANDS.find((c) => c.name === 'studio')
+    expect(studio?.flags?.map((f) => f.flag)).toEqual(['--port <n>', '--serve', '--host-name <name>'])
+    expect(studio?.details?.join('\n')).toContain("behind the team's own proxy")
+  })
+
   it('declares the reference examples the Test plan gate depends on', () => {
     const needs = (name: string) => COMMANDS.find((c) => c.name === name)?.needs
     expect(needs('task status')).toEqual(['forge'])

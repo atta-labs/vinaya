@@ -6,12 +6,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
+  BOOTSTRAP_ROUTE,
   bootstrapUrl,
   choosePort,
   FALLBACK_PORT,
+  isPortFree,
+  isWellFormedHostName,
   launchStudio as launchStudioWith,
   parsePortFlag,
   parseRepoFlags,
+  parseServeFlags,
   planLaunch,
   PRIMARY_PORT,
   remoteIdentity,
@@ -342,6 +346,169 @@ describe('studio launch of the shipped server', () => {
     })
     expect(result).toEqual({ exitCode: 2 })
     expect(errors.join('\n')).toContain('not inside a git checkout')
+  })
+})
+
+/** A shipped Studio whose fake server records its standard input and arguments, then answers on its port. */
+function recordingInstall(): { moduleUrl: string; report: string } {
+  const install = fakeInstall(true)
+  const report = join(scratch(), 'context.json')
+  writeFileSync(
+    join(studioServerDir(install.bundleRoot), STUDIO_ENTRY_FILENAME),
+    `import http from 'node:http'\nimport { writeFileSync } from 'node:fs'\nlet stdin = ''\nprocess.stdin.on('data', (d) => (stdin += d))\nprocess.stdin.on('end', () => {\n  writeFileSync(${JSON.stringify(report)}, JSON.stringify({ stdin, argv: process.argv.slice(2) }))\n  http.createServer((req, res) => res.end('ok')).listen(Number(process.env.PORT), process.env.HOSTNAME)\n})\n`
+  )
+  return { moduleUrl: install.moduleUrl, report }
+}
+
+describe('studio team mode', () => {
+  test('--serve with two host names sends the team context with no secret, opens no browser and prints its address', async () => {
+    const { moduleUrl, report } = recordingInstall()
+    const primary = await freePort()
+    const fallback = await freePort()
+    const opened: string[] = []
+    const logs: string[] = []
+    const root = realpathSync(scratch())
+    const launch = await launchStudio(
+      scratch(),
+      ['--serve', '--host-name', 'studio.example', '--host-name=brain.team.example:8443'],
+      {
+        moduleUrl,
+        ports: { primary, fallback },
+        repositories: () => ({ repositories: [{ root, remote: { owner: 'acme', repo: 'widgets' } }] }),
+        openBrowser: async (url) => {
+          opened.push(url)
+          return true
+        },
+        log: (line) => logs.push(line),
+        error: () => {}
+      }
+    )
+    if ('exitCode' in launch) throw new Error(`launch failed with exit ${launch.exitCode}`)
+    closers.push(async () => {
+      launch.child.kill()
+      await launch.exited
+    })
+    expect(launch.port).toBe(primary)
+    const seen = JSON.parse(readFileSync(report, 'utf-8')) as { stdin: string; argv: string[] }
+    expect(JSON.parse(seen.stdin)).toEqual({
+      mode: 'team',
+      hostNames: ['studio.example', 'brain.team.example:8443'],
+      repositories: [{ root, remote: { owner: 'acme', repo: 'widgets' } }]
+    })
+    // The shipped production bundle runs, never development mode, and the host names are not in its arguments.
+    expect(seen.argv).not.toContain('--dev')
+    expect(JSON.stringify(seen.argv)).not.toContain('studio.example')
+    expect(opened).toEqual([])
+    expect(logs).toHaveLength(1)
+    expect(logs[0]).toContain(`127.0.0.1:${primary}`)
+    expect(logs[0]).toContain('studio.example')
+    expect(logs[0]).toContain('brain.team.example:8443')
+    expect(logs[0]).not.toContain(BOOTSTRAP_ROUTE)
+    expect(logs[0]).not.toContain(SECRET)
+  })
+
+  test('--serve uses exactly the --port given', async () => {
+    const port = await freePort()
+    const launch = await launchStudio(scratch(), ['--serve', '--host-name', 'studio.example', '--port', String(port)], {
+      moduleUrl: recordingInstall().moduleUrl,
+      openBrowser: async () => true,
+      log: () => {},
+      error: () => {}
+    })
+    if ('exitCode' in launch) throw new Error(`launch failed with exit ${launch.exitCode}`)
+    closers.push(async () => {
+      launch.child.kill()
+      await launch.exited
+    })
+    expect(launch.port).toBe(port)
+  })
+
+  test('a taken primary port is refused, never moved to the fallback, and nothing starts', async () => {
+    const primary = (await occupy()).port
+    const fallback = await freePort()
+    const errors: string[] = []
+    const { moduleUrl, report } = recordingInstall()
+    const result = await launchStudio(scratch(), ['--serve', '--host-name', 'studio.example'], {
+      moduleUrl,
+      ports: { primary, fallback },
+      openBrowser: async () => true,
+      log: () => {},
+      error: (line) => errors.push(line)
+    })
+    expect(result).toEqual({ exitCode: 1 })
+    expect(errors.join('\n')).toContain(String(primary))
+    expect(existsSync(report)).toBe(false)
+    expect(await isPortFree(fallback)).toBe(true)
+  })
+
+  test('the default team port is 3008, the same primary as the laptop launch', async () => {
+    const asked: number[] = []
+    const errors: string[] = []
+    const result = await launchStudio(scratch(), ['--serve', '--host-name', 'studio.example'], {
+      moduleUrl: recordingInstall().moduleUrl,
+      free: async (p) => {
+        asked.push(p)
+        return false
+      },
+      error: (line) => errors.push(line)
+    })
+    expect(result).toEqual({ exitCode: 1 })
+    expect(asked).toEqual([3008])
+    expect(errors.join('\n')).toContain('3008')
+  })
+
+  for (const [name, args, fault] of [
+    ['--serve with no --host-name', ['--serve'], '--serve needs at least one --host-name'],
+    ['--host-name without --serve', ['--host-name', 'studio.example'], 'add --serve'],
+    ['a malformed host name', ['--serve', '--host-name', 'Studio.Example'], 'Studio.Example'],
+    ['a host name with a scheme', ['--serve', '--host-name=https://studio.example'], 'https://studio.example'],
+    ['a host name flag with no value', ['--serve', '--host-name'], '--host-name needs']
+  ] as const) {
+    test(`${name} exits 2 naming the fault and starts nothing`, async () => {
+      const errors: string[] = []
+      const { moduleUrl, report } = recordingInstall()
+      const result = await launchStudio(scratch(), [...args], {
+        moduleUrl,
+        openBrowser: async () => {
+          throw new Error('no browser in this test')
+        },
+        error: (line) => errors.push(line)
+      })
+      expect(result).toEqual({ exitCode: 2 })
+      expect(errors.join('\n')).toContain(fault)
+      expect(existsSync(report)).toBe(false)
+    })
+  }
+
+  test('--serve from a checkout of this repository exits 2: team mode runs only from an installed package', async () => {
+    const root = scratch()
+    const appDir = join(root, ...STUDIO_APP_RELPATH.split('/'))
+    mkdirSync(appDir, { recursive: true })
+    writeFileSync(join(appDir, 'package.json'), '{"name":"@vinaya/studio"}')
+    const errors: string[] = []
+    const result = await launchStudio(root, ['--serve', '--host-name', 'studio.example'], {
+      moduleUrl: fakeInstall(true).moduleUrl,
+      free: async () => {
+        throw new Error('no port is chosen for a refused launch')
+      },
+      error: (line) => errors.push(line)
+    })
+    expect(result).toEqual({ exitCode: 2 })
+    expect(errors.join('\n')).toContain('Team mode runs only from an installed package')
+  })
+
+  test('host names follow the server rule: a lower-case DNS name with an optional port', () => {
+    for (const good of ['studio.example', 'a', 'brain-1.team.example:8443', 'localhost:3008']) {
+      expect(isWellFormedHostName(good)).toBe(true)
+    }
+    for (const bad of ['', 'Studio.example', 'studio.example/', 'studio.example:0', 'studio..example', '[::1]:3008']) {
+      expect(isWellFormedHostName(bad)).toBe(false)
+    }
+    expect(parseServeFlags([])).toEqual({ serve: false, hostNames: [] })
+    expect(parseServeFlags(['--serve', '--host-name', 'a.example', '--host-name=a.example'])).toEqual({
+      serve: true,
+      hostNames: ['a.example']
+    })
   })
 })
 
