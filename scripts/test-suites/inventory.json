@@ -44,6 +44,14 @@
       "preload": null
     },
     {
+      "id": "ui",
+      "owner": "@vinaya/ui",
+      "kind": "workspace",
+      "dir": "packages/ui",
+      "runner": "bun",
+      "preload": null
+    },
+    {
       "id": "test-selection",
       "owner": "@attalabs/test-selection",
       "kind": "workspace",
@@ -139,10 +147,6 @@
       "role": "Statistics' React-free data package (filters, picture, endpoint reply, mock picture, snapshot of real answers) with no tests of its own; Studio's statistics suite runs its code through the server translator that imports it"
     },
     {
-      "path": "packages/ui",
-      "role": "shared component library package with no tests of its own; the web apps that import it run its code in their suites"
-    },
-    {
       "path": "packages/typescript-config",
       "role": "shared TypeScript configuration package with no tests"
     },
@@ -184,6 +188,7 @@
             "portal",
             "studio",
             "cms",
+            "ui",
             "test-selection",
             "log-sdk",
             "vinaya-engine",
@@ -232,6 +237,18 @@
         }
       ],
       "reason": "The golden comparison reads the snapshot's bytes from disk."
+    },
+    {
+      "id": "ui-use-library-skill",
+      "kind": "fixture",
+      "paths": [".agents/skills/ui-use-library/SKILL.md"],
+      "readers": [
+        {
+          "kind": "raw-bytes",
+          "tests": ["packages/ui/src/skill-table.test.ts"]
+        }
+      ],
+      "reason": "The skill-table test reads the ui-use-library skill's table from disk, outside any import, and checks every component it names against the package's exports."
     },
     {
       "id": "bun-lock-fixtures",
