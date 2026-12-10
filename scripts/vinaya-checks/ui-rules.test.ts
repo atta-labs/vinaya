@@ -1,9 +1,9 @@
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { isScanned, parseAddedLines, scanAddedLines, scanLine } from './ui-rules'
+import { BASELINE_FILE, type Baseline, isScanned, parseDiff, scanLine } from './ui-rules'
 
 const PAGE = 'apps/vinaya-portal/src/app/page.tsx'
 const LIB = 'packages/ui/src/components/button.tsx'
@@ -114,6 +114,12 @@ describe('the shared packages', () => {
   const UI_PACKAGE_FILE = 'packages/ui/src/components/card.tsx'
   const CMS_PACKAGE_FILE = 'packages/cms/src/utils/theme.ts'
 
+  test.each([PAGE, UI_PACKAGE_FILE, CMS_PACKAGE_FILE])('a change to %s alone triggers the registered check', (file) => {
+    const config = JSON.parse(readFileSync(join(import.meta.dir, '../../vinaya.config.json'), 'utf8'))
+    const { include } = config.checks['atta-labs/ui-rules']
+    expect(include.some((pattern: string) => new Bun.Glob(pattern).match(file))).toBe(true)
+  })
+
   test('both shared package folders are scanned', () => {
     expect(isScanned(UI_PACKAGE_FILE)).toBe(true)
     expect(isScanned('packages/ui/src/styles/extra.css')).toBe(true)
@@ -154,34 +160,30 @@ describe('the shared packages', () => {
   })
 })
 
-describe('added lines', () => {
-  test('parseAddedLines numbers only added lines', () => {
+describe('diff lines', () => {
+  test('numbers added and removed lines including content resembling patch headers', () => {
     const diff = [
-      `diff --git a/${PAGE} b/${PAGE}`,
+      `:100644 100644 be526ce db8d2b1 M\0${PAGE}\0\0diff --git a/${PAGE} b/${PAGE}`,
       `--- a/${PAGE}`,
       `+++ b/${PAGE}`,
       '@@ -3,0 +4,2 @@',
       '+one',
       '+two',
       '@@ -10 +12 @@',
-      '-old',
-      '+three'
+      '--- old',
+      '+++ three'
     ].join('\n')
-    expect(parseAddedLines(diff)).toEqual([
-      { file: PAGE, line: 4, text: 'one' },
-      { file: PAGE, line: 5, text: 'two' },
-      { file: PAGE, line: 12, text: 'three' }
+    expect(parseDiff(diff)).toEqual([
+      {
+        file: PAGE,
+        added: [
+          { file: PAGE, line: 4, text: 'one' },
+          { file: PAGE, line: 5, text: 'two' },
+          { file: PAGE, line: 12, text: '++ three' }
+        ],
+        removed: [{ file: PAGE, line: 10, text: '-- old' }]
+      }
     ])
-  })
-
-  test('removed lines are never scanned', () => {
-    const diff = [
-      `+++ b/${PAGE}`,
-      '@@ -1 +1 @@',
-      '-<p className="text-white">',
-      '+<p className="text-foreground">'
-    ].join('\n')
-    expect(scanAddedLines(parseAddedLines(diff))).toEqual([])
   })
 })
 
@@ -207,6 +209,7 @@ describe('the check run against a git branch', () => {
     git('config', 'user.name', 't')
     git('config', 'commit.gpgsign', 'false')
     write(PAGE, 'export const a = <p className="text-white">old</p>\n')
+    write(BASELINE_FILE, '{"baseline":{}}\n')
     git('add', '.')
     git('commit', '-q', '-m', 'base')
     git('checkout', '-q', '-b', 'feature')
@@ -240,6 +243,10 @@ describe('the check run against a git branch', () => {
       severity: 'error'
     })
     expect(findings[0].message).toContain('Tailwind palette colour class')
+
+    write(PAGE, 'export const a = <p className="text-foreground">ok</p>\n')
+    git('commit', '-qam', 'remove legacy violations')
+    expect(run().exitCode).toBe(0)
   })
 
   test('reports added violations in both shared package folders', () => {
@@ -259,5 +266,220 @@ describe('the check run against a git branch', () => {
       .map((l) => JSON.parse(l).file)
       .sort()
     expect(files).toEqual([cmsFile, uiFile])
+  })
+})
+
+describe('arbitrary values and the baseline ratchet', () => {
+  const FONT = 'arbitrary font size'
+  const fixture = (classes: string) => `  <Text className="${classes}" />\n`
+  const debt = fixture('text-[13px]')
+  const clean = fixture('grid gap-4')
+  let root: string
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'ui-rules-baseline-'))
+    git('init', '-q', '-b', 'main')
+    git('config', 'user.email', 't@t.t')
+    git('config', 'user.name', 't')
+    git('config', 'commit.gpgsign', 'false')
+    baseline({})
+  })
+  afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+  function git(...args: string[]): Buffer {
+    return execFileSync('git', args, { cwd: root, stdio: 'pipe' })
+  }
+  function write(file: string, text: string): void {
+    const path = join(root, file)
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, text)
+  }
+  function baseline(counts: Baseline): void {
+    write(BASELINE_FILE, JSON.stringify({ baseline: counts }))
+  }
+  function start(text: string, count = 0, file = PAGE): void {
+    write(file, text)
+    if (count) baseline({ [file]: { [FONT]: count } })
+    git('add', '.')
+    git('commit', '-qm', 'base')
+    git('checkout', '-qb', 'feature')
+  }
+  function run(script = 'ui-rules.ts') {
+    return Bun.spawnSync(['bun', join(import.meta.dir, script)], {
+      cwd: root,
+      env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', BASE_SHA: 'main' },
+      stderr: 'pipe',
+      stdout: 'pipe'
+    })
+  }
+  function findings(result: ReturnType<typeof run>) {
+    return result.stderr
+      .toString()
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line))
+  }
+
+  test.each([
+    ['text-[13px] text-[0.8125rem] sm:text-[2.6cqw]/tight', 'text-sm', FONT, '<Text size=', 3],
+    ['hover:tracking-[.04em]', 'tracking-tight', 'arbitrary tracking', '<Text tracking=', 1],
+    ['leading-[1.25]', 'leading-snug', 'arbitrary leading', '<Text leading=', 1],
+    ['rounded-[6px] rounded-tl-[var(--radius)]', 'rounded-md', 'arbitrary radius', 'rounded-md', 2],
+    ['p-[13px] gap-[0.4rem] -mt-[.5em] space-x-[2px]', 'p-3 gap-2', 'arbitrary spacing', 'gap-2', 4]
+  ])('flags %s with a concrete recovery prompt', (forbidden, allowed, rule, recovery, count) => {
+    start(clean)
+    write(PAGE, fixture(forbidden))
+    const bad = run()
+    expect(bad.exitCode).toBe(1)
+    const matches = findings(bad).filter((f) => f.line === 1)
+    expect(matches).toHaveLength(count)
+    for (const match of matches) {
+      expect(match.message).toContain(rule)
+      expect(match.agent_recovery_prompt).toContain(recovery)
+    }
+    write(PAGE, fixture(allowed))
+    expect(run().exitCode).toBe(0)
+  })
+
+  test('allows layout, semantic text, shared variants and comments', () => {
+    start(clean)
+    write(
+      PAGE,
+      `<Text variant='eyebrow' size='2xs'/>\n// text-[2rem]\n` +
+        fixture(
+          'grid gap-4 w-full w-[calc(100%-1rem)] grid-cols-[1fr_2fr] top-[2px] p-[var(--spacing)] gap-[calc(2*1rem)] text-[var(--foreground)]'
+        )
+    )
+    write(LIB, fixture('text-[2rem] tracking-[.05em] leading-[1.5] rounded-[4px] space-y-[1px]'))
+    write(
+      'packages/ui/src/styles/extra.css',
+      '@apply text-[2rem] tracking-[.05em] leading-[1.5] rounded-[4px] space-y-[1px];\n'
+    )
+    git('add', '.')
+    expect(run().exitCode).toBe(0)
+  })
+
+  test('a swapped font size fails even when the per-rule count matches', () => {
+    start(debt, 1)
+    write(PAGE, fixture('text-[14px]'))
+    const bad = run()
+    expect(bad.exitCode).toBe(1)
+    expect(findings(bad)).toEqual([
+      expect.objectContaining({ file: PAGE, line: 1, message: expect.stringContaining('text-[14px]') })
+    ])
+  })
+
+  test('moving one identical line within the file passes, adding a second copy fails', () => {
+    const paragraph = clean.repeat(6)
+    start(debt + paragraph, 1)
+    write(PAGE, paragraph + debt)
+    const [{ added, removed }] = parseDiff(git('diff', '--raw', '-z', '-U0', '--patch', 'main').toString())
+    expect(added).toContainEqual({ file: PAGE, line: 7, text: debt.trimEnd() })
+    expect(removed).toContainEqual({ file: PAGE, line: 1, text: debt.trimEnd() })
+    expect(run().exitCode).toBe(0)
+    write(PAGE, paragraph + debt + debt)
+    const bad = run()
+    expect(bad.exitCode).toBe(1)
+    expect(findings(bad)).toEqual([
+      expect.objectContaining({ file: PAGE, line: 8 }),
+      expect.objectContaining({
+        file: PAGE,
+        message: expect.stringContaining('2 occurrences in the file, 1 in the baseline')
+      })
+    ])
+  })
+
+  test('an edit above a violation keeps its count valid', () => {
+    start(clean + debt, 1)
+    write(PAGE, clean + clean + debt)
+    expect(run().exitCode).toBe(0)
+  })
+
+  test('a removal in one file cannot pay for an identical added line in another file', () => {
+    const otherFile = 'packages/ui/src/features/example.tsx'
+    write(otherFile, clean)
+    start(debt, 1)
+    write(PAGE, clean)
+    write(otherFile, clean + debt)
+    baseline({ [otherFile]: { [FONT]: 1 } })
+    const bad = run()
+    expect(bad.exitCode).toBe(1)
+    expect(findings(bad)).toEqual([expect.objectContaining({ file: otherFile, line: 2 })])
+  })
+
+  test('removing a violation requires lowering the baseline', () => {
+    start(debt, 1)
+    write(PAGE, clean)
+    const stale = run()
+    expect(stale.exitCode).toBe(1)
+    expect(findings(stale)[0].message).toContain('0 occurrences in the file, 1 in the baseline')
+    expect(run('ui-rules-baseline.ts').exitCode).toBe(0)
+    expect(readFileSync(join(root, BASELINE_FILE), 'utf8')).toBe('{\n  "baseline": {}\n}\n')
+    expect(run().exitCode).toBe(0)
+  })
+
+  test('deleting a file requires removing its baseline row', () => {
+    const file = 'packages/cms/src/Résumé draft.tsx'
+    start(debt, 1, file)
+    git('rm', file)
+    expect(findings(run())[0]).toMatchObject({ file, message: expect.stringContaining('0 occurrences') })
+    baseline({})
+    expect(run().exitCode).toBe(0)
+  })
+
+  test('renaming a file requires cleaning debt instead of migrating its allowance', () => {
+    const newFile = 'apps/vinaya-portal/src/app/renamed.tsx'
+    start(debt + clean, 1)
+    git('mv', PAGE, newFile)
+    expect(findings(run())).toContainEqual(
+      expect.objectContaining({ file: PAGE, message: expect.stringContaining('0 occurrences') })
+    )
+    baseline({ [newFile]: { [FONT]: 1 } })
+    const moved = run()
+    expect(moved.exitCode).toBe(1)
+    expect(findings(moved)).toEqual([expect.objectContaining({ file: newFile, line: 1 })])
+    write(newFile, clean)
+    baseline({})
+    expect(run().exitCode).toBe(0)
+  })
+
+  test('a pure rename does not recheck existing legacy violations', () => {
+    start(fixture('text-white'))
+    git('mv', PAGE, 'apps/vinaya-portal/src/app/renamed.tsx')
+    expect(run().exitCode).toBe(0)
+  })
+
+  test('a regular file replaced by a symlink has no remaining debt', () => {
+    start(debt, 1)
+    rmSync(join(root, PAGE))
+    symlinkSync('target.tsx', join(root, PAGE))
+    expect(findings(run())).toEqual([
+      expect.objectContaining({ file: PAGE, message: expect.stringContaining('0 occurrences') })
+    ])
+    baseline({})
+    expect(run().exitCode).toBe(0)
+  })
+
+  test('regeneration counts only tracked, in-scope debt and produces stable JSON', () => {
+    start(debt + fixture('p-[13px] p-[14px]'), 1)
+    write(LIB, fixture('text-[4px]'))
+    git('add', LIB)
+    write('packages/cms/src/untracked.tsx', debt)
+    expect(run('ui-rules-baseline.ts').exitCode).toBe(0)
+    const data = readFileSync(join(root, BASELINE_FILE), 'utf8')
+    expect(data).toBe(`${JSON.stringify({ baseline: { [PAGE]: { [FONT]: 1, 'arbitrary spacing': 2 } } }, null, 2)}\n`)
+    expect(run('ui-rules-baseline.ts').exitCode).toBe(0)
+    expect(readFileSync(join(root, BASELINE_FILE), 'utf8')).toBe(data)
+  })
+
+  test('an invalid baseline fails with a structured finding', () => {
+    start(clean)
+    write(PAGE, clean + clean)
+    baseline({ [PAGE]: { [FONT]: -1 } })
+    const bad = run()
+    expect(bad.exitCode).toBe(1)
+    expect(findings(bad)).toEqual([
+      expect.objectContaining({ check: 'atta-labs/ui-rules', message: expect.stringContaining(BASELINE_FILE) })
+    ])
   })
 })
