@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { BASELINE_FILE, type Baseline, isScanned, parseDiff, scanLine } from './ui-rules'
@@ -113,12 +113,6 @@ describe('allowed', () => {
 describe('the shared packages', () => {
   const UI_PACKAGE_FILE = 'packages/ui/src/components/card.tsx'
   const CMS_PACKAGE_FILE = 'packages/cms/src/utils/theme.ts'
-
-  test.each([PAGE, UI_PACKAGE_FILE, CMS_PACKAGE_FILE])('a change to %s alone triggers the registered check', (file) => {
-    const config = JSON.parse(readFileSync(join(import.meta.dir, '../../vinaya.config.json'), 'utf8'))
-    const { include } = config.checks['atta-labs/ui-rules']
-    expect(include.some((pattern: string) => new Bun.Glob(pattern).match(file))).toBe(true)
-  })
 
   test('both shared package folders are scanned', () => {
     expect(isScanned(UI_PACKAGE_FILE)).toBe(true)
@@ -320,12 +314,84 @@ describe('arbitrary values and the baseline ratchet', () => {
       .map((line) => JSON.parse(line))
   }
 
+  function installRegisteredCheck(): void {
+    const config = JSON.parse(readFileSync(join(import.meta.dir, '../../vinaya.config.json'), 'utf8'))
+    const name = 'atta-labs/ui-rules'
+    write('vinaya.config.json', JSON.stringify({ checks: { [name]: config.checks[name] } }))
+    const script = 'scripts/vinaya-checks/ui-rules.ts'
+    write(script, readFileSync(join(import.meta.dir, 'ui-rules.ts'), 'utf8'))
+    chmodSync(join(root, script), 0o755)
+  }
+
+  function runRegisteredCheck() {
+    return Bun.spawnSync(
+      [
+        'bun',
+        join(import.meta.dir, '../../harness/processes/vinaya-strict/checks/check.ts'),
+        'atta-labs/ui-rules',
+        '--diff-only'
+      ],
+      {
+        cwd: root,
+        env: {
+          PATH: process.env.PATH ?? '',
+          HOME: process.env.HOME ?? '',
+          TMPDIR: tmpdir(),
+          VINAYA_RUNTIME_DIR: join(root, 'runtime'),
+          BASE_SHA: 'main'
+        },
+        stderr: 'pipe',
+        stdout: 'pipe'
+      }
+    )
+  }
+
+  test.each([PAGE, 'packages/ui/src/features/example.tsx', 'packages/cms/src/Résumé draft.tsx'])(
+    'a committed deletion of %s alone triggers the registered check',
+    (file) => {
+      installRegisteredCheck()
+      git('config', 'core.quotePath', 'true')
+      start(debt, 1, file)
+      git('rm', file)
+      git('commit', '-qm', 'delete UI source')
+      const result = runRegisteredCheck()
+      expect(result.stdout.toString()).toContain('arbitrary font size: 0 occurrences in the file, 1 in the baseline')
+      expect(result.exitCode).toBe(1)
+    },
+    20_000
+  )
+
+  test('a baseline-only change triggers the registered check and cannot increase or erase debt', () => {
+    installRegisteredCheck()
+    start(debt, 1)
+    baseline({ [PAGE]: { [FONT]: 2 } })
+    git('commit', '-qam', 'change baseline only')
+    const increased = runRegisteredCheck()
+    expect(increased.stdout.toString()).toContain('the baseline count increased from 1 to 2')
+    expect(increased.exitCode).toBe(1)
+    baseline({})
+    git('commit', '-qam', 'clear baseline only')
+    const decreased = runRegisteredCheck()
+    expect(decreased.stdout.toString()).toContain('1 occurrences in the file, 0 in the baseline')
+    expect(decreased.exitCode).toBe(1)
+  }, 20_000)
+
+  test('a rename out of UI scope still triggers the check for the source path', () => {
+    installRegisteredCheck()
+    start(debt, 1)
+    git('mv', PAGE, 'archived-page.tsx')
+    git('commit', '-qm', 'move UI source out of scope')
+    const result = runRegisteredCheck()
+    expect(result.stdout.toString()).toContain('arbitrary font size: 0 occurrences in the file, 1 in the baseline')
+    expect(result.exitCode).toBe(1)
+  }, 20_000)
+
   test.each([
     ['text-[13px] text-[0.8125rem] sm:text-[2.6cqw]/tight', 'text-sm', FONT, '<Text size=', 3],
     ['hover:tracking-[.04em]', 'tracking-tight', 'arbitrary tracking', '<Text tracking=', 1],
     ['leading-[1.25]', 'leading-snug', 'arbitrary leading', '<Text leading=', 1],
     ['rounded-[6px] rounded-tl-[var(--radius)]', 'rounded-md', 'arbitrary radius', 'rounded-md', 2],
-    ['p-[13px] gap-[0.4rem] -mt-[.5em] space-x-[2px]', 'p-3 gap-2', 'arbitrary spacing', 'gap-2', 4]
+    ['p-[13px] p-[13PX] gap-[0.4rem] -mt-[.5em] space-x-[2px]', 'p-3 gap-2', 'arbitrary spacing', 'gap-2', 5]
   ])('flags %s with a concrete recovery prompt', (forbidden, allowed, rule, recovery, count) => {
     start(clean)
     write(PAGE, fixture(forbidden))
@@ -369,6 +435,42 @@ describe('arbitrary values and the baseline ratchet', () => {
     ])
   })
 
+  test('Git binary diff attributes do not hide changes to source utility classes', () => {
+    write('.gitattributes', '*.tsx -diff\n')
+    start(debt, 1)
+    write(PAGE, fixture('text-[14px]'))
+    const bad = run()
+    expect(bad.exitCode).toBe(1)
+    expect(findings(bad)).toEqual([
+      expect.objectContaining({ file: PAGE, line: 1, message: expect.stringContaining('text-[14px]') })
+    ])
+  })
+
+  test('app stylesheets use the new rules while keeping the legacy stylesheet exemption', () => {
+    const stylesheet = 'apps/vinaya-portal/src/ui/styles/site.css'
+    start('.site { color: #fff; }\n', 0, stylesheet)
+    write(stylesheet, '.site { color: #abc; @apply text-[13px] gap-[0.4rem]; }\n')
+    const bad = run()
+    expect(bad.exitCode).toBe(1)
+    expect(findings(bad).filter((finding) => finding.line === 1)).toEqual([
+      expect.objectContaining({ file: stylesheet, message: expect.stringContaining('arbitrary font size') }),
+      expect.objectContaining({ file: stylesheet, message: expect.stringContaining('arbitrary spacing') })
+    ])
+    write(stylesheet, '.site { color: #abc; @apply text-sm gap-2; }\n')
+    expect(run().exitCode).toBe(0)
+  })
+
+  test('the initial baseline must match the full tracked tree', () => {
+    rmSync(join(root, BASELINE_FILE))
+    start(debt)
+    baseline({})
+    const incomplete = run()
+    expect(incomplete.exitCode).toBe(1)
+    expect(findings(incomplete)[0].message).toContain('1 occurrences in the file, 0 in the baseline')
+    expect(run('ui-rules-baseline.ts').exitCode).toBe(0)
+    expect(run().exitCode).toBe(0)
+  })
+
   test('moving one identical line within the file passes, adding a second copy fails', () => {
     const paragraph = clean.repeat(6)
     start(debt + paragraph, 1)
@@ -404,7 +506,10 @@ describe('arbitrary values and the baseline ratchet', () => {
     baseline({ [otherFile]: { [FONT]: 1 } })
     const bad = run()
     expect(bad.exitCode).toBe(1)
-    expect(findings(bad)).toEqual([expect.objectContaining({ file: otherFile, line: 2 })])
+    expect(findings(bad)).toEqual([
+      expect.objectContaining({ file: otherFile, line: 2 }),
+      expect.objectContaining({ file: otherFile, message: expect.stringContaining('baseline count increased') })
+    ])
   })
 
   test('removing a violation requires lowering the baseline', () => {
@@ -437,7 +542,10 @@ describe('arbitrary values and the baseline ratchet', () => {
     baseline({ [newFile]: { [FONT]: 1 } })
     const moved = run()
     expect(moved.exitCode).toBe(1)
-    expect(findings(moved)).toEqual([expect.objectContaining({ file: newFile, line: 1 })])
+    expect(findings(moved)).toEqual([
+      expect.objectContaining({ file: newFile, line: 1 }),
+      expect.objectContaining({ file: newFile, message: expect.stringContaining('baseline count increased') })
+    ])
     write(newFile, clean)
     baseline({})
     expect(run().exitCode).toBe(0)

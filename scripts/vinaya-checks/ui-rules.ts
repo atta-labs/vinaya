@@ -156,13 +156,13 @@ const RAW_ELEMENT_RE = /<(button|a|input|textarea|select|option|dialog|details|s
 
 const NUMBER = String.raw`[+-]?(?:\d*\.\d+|\d+)`
 const LENGTH_UNIT =
-  'px|cm|mm|[qQ]|in|pt|pc|r?em|r?ex|r?ch|r?cap|r?ic|r?lh|(?:[sld])?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max)'
+  'px|cm|mm|q|in|pt|pc|r?em|r?ex|r?ch|r?cap|r?ic|r?lh|(?:[sld])?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max)'
 const LENGTH = `${NUMBER}(?:${LENGTH_UNIT})`
 const BASELINE_RULES = {
   'arbitrary font size': {
     pattern: new RegExp(
       String.raw`(?<![\w-])!?text-\[(?:length:[^\]\r\n]+|${LENGTH}|${NUMBER}%|(?:calc|min|max|clamp)\([^\]\r\n]+\))\]`,
-      'g'
+      'gi'
     ),
     recovery: "Use the `size` prop on `Text` or `Heading`, such as `<Text size='sm'>`."
   },
@@ -181,7 +181,7 @@ const BASELINE_RULES = {
   'arbitrary spacing': {
     pattern: new RegExp(
       String.raw`(?<![\w-])!?-?(?:[pm](?:[xytrblse]|[bi][se])?|gap(?:-[xy])?|space-[xy])-\[${LENGTH}\]`,
-      'g'
+      'gi'
     ),
     recovery: 'Use the spacing scale, for example `p-3`, `gap-2` or `space-x-2`.'
   }
@@ -193,7 +193,7 @@ const WEB_APP_RE = /^apps\/vinaya-[^/]+\//
 
 // The packages every web app shares: the UI library and the CMS client with its
 // theme renderer. Their added lines are scanned like a web app's.
-export const UI_PATHS = ['apps/', 'packages/ui/', 'packages/cms/']
+const UI_PATHS = [':(glob)apps/vinaya-*/**', 'packages/ui/', 'packages/cms/']
 const SHARED_PACKAGE_RE = /^packages\/(?:ui|cms)\//
 const VARIANT_DIR_RE = /^packages\/ui\/src\/(?:components|styles)\//
 
@@ -219,12 +219,12 @@ const EXEMPT_RES = [
   /^apps\/vinaya-[^/]+\/src\/app\/.*\/fabric-wall\.js$/
 ]
 
+function isUISource(file: string): boolean {
+  return (WEB_APP_RE.test(file) || SHARED_PACKAGE_RE.test(file)) && UI_FILE_RE.test(file)
+}
+
 export function isScanned(file: string): boolean {
-  return (
-    (WEB_APP_RE.test(file) || SHARED_PACKAGE_RE.test(file)) &&
-    UI_FILE_RE.test(file) &&
-    !EXEMPT_RES.some((re) => re.test(file))
-  )
+  return isUISource(file) && !EXEMPT_RES.some((re) => re.test(file))
 }
 
 function isCommentLine(trimmed: string): boolean {
@@ -290,7 +290,7 @@ export function scanLine(file: string, line: number, text: string): Finding[] {
 }
 
 function isBaselineScanned(file: string): boolean {
-  return isScanned(file) && !VARIANT_DIR_RE.test(file)
+  return isUISource(file) && !VARIANT_DIR_RE.test(file)
 }
 
 function scanBaselineLine({ file, line, text }: AddedLine): Finding[] {
@@ -370,15 +370,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-function readBaseline(root: string): Baseline {
-  const doc: unknown = JSON.parse(readFileSync(join(root, BASELINE_FILE), 'utf8'))
+function parseBaseline(text: string): Baseline {
+  const doc: unknown = JSON.parse(text)
   const baseline = isRecord(doc) ? doc.baseline : undefined
   if (
     !isRecord(baseline) ||
     !Object.entries(baseline).every(
       ([file, counts]) =>
         isBaselineScanned(file) &&
+        file.split('/').every((part) => part !== '.' && part !== '..' && part !== '') &&
         isRecord(counts) &&
+        Object.keys(counts).length > 0 &&
         Object.entries(counts).every(
           ([rule, count]) =>
             Object.hasOwn(BASELINE_RULES, rule) && typeof count === 'number' && Number.isSafeInteger(count) && count > 0
@@ -394,7 +396,6 @@ function currentLines(root: string, file: string): AddedLine[] {
   const path = join(root, file)
   if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return []
   const text = readFileSync(path, 'utf8')
-  if (text.includes('\0')) return []
   return text.split('\n').map((text, index) => ({ file, line: index + 1, text }))
 }
 
@@ -404,7 +405,10 @@ function countViolations(findings: Finding[]): Counts {
   return counts
 }
 
-export function buildBaseline(root: string, files: string[]): Baseline {
+export function buildBaseline(root: string): Baseline {
+  const paths = git(['ls-files', '-z', '--', ...UI_PATHS], root)
+  if (paths === null) throw new Error('Git could not enumerate tracked UI files.')
+  const files = paths.split('\0').filter(Boolean)
   const baseline: Baseline = {}
   for (const file of files.sort()) {
     if (!isBaselineScanned(file)) continue
@@ -449,7 +453,24 @@ function emitFinding(f: Finding): void {
   })
 }
 
-function checkBaseline(root: string, files: FileDiff[]): boolean {
+function baselineAtMergeBase(root: string, base: string): Baseline | null {
+  const entry = git(['ls-tree', '-z', base, '--', BASELINE_FILE], root)
+  if (entry === '') return null
+  if (!entry?.startsWith('100644 blob ') && !entry?.startsWith('100755 blob ')) {
+    throw new Error(`Git could not resolve ${BASELINE_FILE} at the merge base.`)
+  }
+  const text = git(['show', `${base}:${BASELINE_FILE}`], root)
+  if (text === null) throw new Error(`Git could not read ${BASELINE_FILE} at the merge base.`)
+  return parseBaseline(text)
+}
+
+function checkBaseline(root: string, base: string, files: FileDiff[]): boolean {
+  const baselinePath = join(root, BASELINE_FILE)
+  if (!lstatSync(baselinePath, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error(`${BASELINE_FILE} must be a regular file.`)
+  }
+  const baseline = parseBaseline(readFileSync(baselinePath, 'utf8'))
+  const previous = baselineAtMergeBase(root, base)
   const changed = new Map<string, Counts>()
   let failed = false
   for (const { file, renamedFrom, added, removed } of files) {
@@ -463,9 +484,32 @@ function checkBaseline(root: string, files: FileDiff[]): boolean {
     for (const finding of unmatched) emitFinding(finding)
     failed ||= unmatched.length > 0
   }
-  if (changed.size === 0) return !failed
+  if (previous === null) {
+    // On introduction, verify the baseline against the full tracked tree.
+    // The added-line check above still applies to source edits in this branch.
+    for (const [file, counts] of Object.entries(buildBaseline(root))) changed.set(file, counts)
+    for (const file of Object.keys(baseline)) if (!changed.has(file)) changed.set(file, {})
+  } else {
+    for (const file of new Set([...Object.keys(previous), ...Object.keys(baseline)])) {
+      for (const [rule, { recovery }] of Object.entries(BASELINE_RULES)) {
+        const before = previous[file]?.[rule] ?? 0
+        const after = baseline[file]?.[rule] ?? 0
+        if (before === after) continue
+        if (!changed.has(file)) changed.set(file, countViolations(currentLines(root, file).flatMap(scanBaselineLine)))
+        if (after <= before) continue
+        emitCheckError({
+          schema: 1,
+          check: CHECK_NAME,
+          severity: 'error',
+          file,
+          message: `${rule}: the baseline count increased from ${before} to ${after}.`,
+          agent_recovery_prompt: `${recovery} Restore the previous count or lower it with a cleanup.`
+        })
+        failed = true
+      }
+    }
+  }
 
-  const baseline = readBaseline(root)
   for (const [file, counts] of changed) {
     for (const [rule, { recovery }] of Object.entries(BASELINE_RULES)) {
       const actual = counts[rule] ?? 0
@@ -524,6 +568,7 @@ function main(): void {
         '-z',
         '--patch',
         '--unified=0',
+        '--text',
         '--no-color',
         '--no-ext-diff',
         '--no-textconv',
@@ -538,7 +583,7 @@ function main(): void {
     const files = parseDiff(diff)
     const findings = files.flatMap(({ added }) => added.flatMap(({ file, line, text }) => scanLine(file, line, text)))
     for (const finding of findings) emitFinding(finding)
-    const baselinePassed = checkBaseline(root, files)
+    const baselinePassed = checkBaseline(root, base, files)
     process.exitCode = baselinePassed && findings.length === 0 ? 0 : 1
   } catch (error) {
     emitCheckError({
