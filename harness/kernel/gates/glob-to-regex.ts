@@ -25,5 +25,5 @@ export function globToRegex(pat: string): RegExp {
     }
   }
   re += '$'
-  return new RegExp(re)
+  return new RegExp(re, 's')
 }
