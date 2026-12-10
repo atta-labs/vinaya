@@ -5,11 +5,10 @@ import { NextLink, type ShowcaseColor, ShowcaseHeading, ShowcasePanel, cn } from
 import { PART_WORDS, type PartKey } from './part-words'
 import { WRAP } from '../../vinaya-process/_components/process-styles'
 import type { ReactNode } from 'react'
-import { BrainShot, EngineShot, LogShot, SdkShot } from './product-showcase/PartShots'
+import { BrainShot, LogShot } from './product-showcase/PartShots'
 
 /* The parts on the landing after the harness (whose part is its Life cycle), one showcase section to a part, in the
-   order one task's story runs: the Log that records it and the Brain that reads the record (ProductStory); then, under
-   a head of their own, the two ways to bring your own workflow, the Engine and the Log SDK (ProductFamily). Each
+   order one task's story runs: the Log that records it and the Brain that reads the record (ProductStory). Each
    section names the part, says what it does (part-words.ts), shows it working on a panel, and a part with a page of
    its own links to it under its line. */
 
@@ -51,23 +50,6 @@ const STORY: readonly Part[] = [
   }
 ]
 
-/** Bringing your own workflow: the Engine to run it, the Log SDK to record the one you have. */
-const OWN: readonly Part[] = [
-  {
-    key: 'engine',
-    height: 'h-152 lg:h-[528px]',
-    colors: ['purple', 'orange'],
-    picture: <EngineShot />
-  },
-  {
-    key: 'sdk',
-    height: 'h-152 lg:h-[528px]',
-    colors: ['green', 'purple'],
-    action: <More href='/docs/features/log/sdk'>Read the SDK docs</More>,
-    picture: <SdkShot />
-  }
-]
-
 function PartSection({ part }: { part: Part }) {
   const words = PART_WORDS[part.key]
   return (
@@ -100,25 +82,6 @@ export function ProductStory() {
   return (
     <>
       {STORY.map((part) => (
-        <PartSection key={part.key} part={part} />
-      ))}
-    </>
-  )
-}
-
-/** Bring your own workflow: a head of its own, then the Engine and the Log SDK, so it reads plainly that a team can
- * use the Log without the harness or the Engine. */
-export function ProductFamily() {
-  return (
-    <>
-      <div id='bring-your-own' className={cn(WRAP, 'scroll-mt-14 pt-24 lg:pt-32')}>
-        <ShowcaseHeading
-          id='bring-your-own-title'
-          title='Bring your own workflow'
-          line='Use the Log without the harness: run your workflow on the Engine, or send events from the one you have.'
-        />
-      </div>
-      {OWN.map((part) => (
         <PartSection key={part.key} part={part} />
       ))}
     </>
