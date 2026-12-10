@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { request } from 'node:http'
 import { WebSocket } from 'ws'
 import { createStudioHost, LIVE_HELLO, LIVE_ROUTE, type NextFactory, type StudioHost, TASK_LIST_ROUTE } from './host.ts'
-import { BOOTSTRAP_ROUTE, bootstrapUrl, createLaunchSecret } from './session.ts'
+import { BOOTSTRAP_ROUTE, bootstrapUrl, createLaunchSecret, createTeamGuard, isWellFormedHostName } from './session.ts'
 
 const hosts: StudioHost[] = []
 afterEach(async () => {
@@ -205,5 +205,121 @@ describe('application upgrades', () => {
     expect(await upgrade(url, { cookie, origin: 'http://evil.example' })).toBe(403)
     expect(await upgrade(url, { cookie, origin: 'null' })).toBe(403)
     expect(await upgrade(url, { cookie, origin: `http://localhost:${port}` })).toBe(403)
+  })
+})
+
+describe('team mode', () => {
+  const NAME = 'studio.team.example'
+  const OTHER = 'brain.team.example:8443'
+  const ORIGIN = `https://${NAME}`
+
+  async function startTeam(hostNames: string[] = [NAME, OTHER]) {
+    const host = createStudioHost({
+      dir: '.',
+      hostname: '127.0.0.1',
+      port: 0,
+      dev: false,
+      next: fakeNext,
+      team: { hostNames }
+    })
+    hosts.push(host)
+    return { port: await host.listen() }
+  }
+
+  test('a given Host with its own https Origin, or none, reads pages and data with no cookie', async () => {
+    const { port } = await startTeam()
+    const page = await send(port, '/', { host: NAME })
+    expect(page).toMatchObject({ status: 200, body: 'page:/' })
+    expect(page.headers['set-cookie']).toBeUndefined()
+    expect((await send(port, TASK_LIST_ROUTE, { host: NAME, origin: ORIGIN })).status).toBe(200)
+    expect((await send(port, TASK_LIST_ROUTE, { host: OTHER, origin: `https://${OTHER}` })).status).toBe(200)
+    expect((await send(port, TASK_LIST_ROUTE, { host: NAME, 'sec-fetch-site': 'same-origin' })).status).toBe(200)
+  })
+
+  test('the Host is compared lower-cased', async () => {
+    const { port } = await startTeam()
+    expect((await send(port, TASK_LIST_ROUTE, { host: 'Studio.Team.Example', origin: ORIGIN })).status).toBe(200)
+  })
+
+  test('a Host that is not given, an http or other Origin and a cross-site request are refused', async () => {
+    const { port } = await startTeam()
+    const refused: Record<string, string>[] = [
+      {},
+      { host: `127.0.0.1:${port}` },
+      { host: 'evil.example' },
+      { host: `${NAME}:443` },
+      { host: 'brain.team.example' },
+      { host: NAME, origin: `http://${NAME}` },
+      { host: NAME, origin: 'https://evil.example' },
+      { host: NAME, origin: `https://${OTHER}` },
+      { host: NAME, origin: 'null' },
+      { host: NAME, 'sec-fetch-site': 'cross-site' }
+    ]
+    for (const headers of refused) {
+      const reply = await send(port, TASK_LIST_ROUTE, headers)
+      expect(reply.status).toBe(403)
+      expect(reply.body).not.toContain('tasks')
+    }
+  })
+
+  test('a state-changing request must name the https Origin of its Host', async () => {
+    const { port } = await startTeam()
+    expect((await send(port, '/', { host: NAME }, 'POST')).status).toBe(403)
+    expect((await send(port, '/', { host: NAME, origin: `http://${NAME}` }, 'POST')).status).toBe(403)
+    expect((await send(port, '/', { host: NAME, origin: ORIGIN }, 'POST')).status).toBe(200)
+  })
+
+  test('identity headers grant nothing: a refused request stays refused', async () => {
+    const { port } = await startTeam()
+    const identity = { 'cf-access-authenticated-user-email': 'someone@team.example', 'cf-access-jwt-assertion': 'x' }
+    expect((await send(port, TASK_LIST_ROUTE, { ...identity, host: 'evil.example' })).status).toBe(403)
+  })
+
+  test('no bootstrap link exists: the route is not served and sets no cookie', async () => {
+    const { port } = await startTeam()
+    const reply = await send(port, `${BOOTSTRAP_ROUTE}?token=${createLaunchSecret()}`, { host: NAME })
+    expect(reply.status).toBe(404)
+    expect(reply.headers['set-cookie']).toBeUndefined()
+    expect(reply.body).not.toContain('page:')
+  })
+
+  test('an application upgrade needs the https Origin of a given Host, and no cookie', async () => {
+    const { port } = await startTeam()
+    const url = `ws://127.0.0.1:${port}${LIVE_ROUTE}`
+    expect(await upgrade(url, { host: NAME, origin: ORIGIN })).toBe('open')
+    expect(await upgrade(url, { host: NAME })).toBe(403)
+    expect(await upgrade(url, { host: NAME, origin: `http://${NAME}` })).toBe(403)
+    expect(await upgrade(url, { host: NAME, origin: 'https://evil.example' })).toBe(403)
+    expect(await upgrade(url, { host: 'evil.example', origin: 'https://evil.example' })).toBe(403)
+    expect(await upgrade(url, { host: NAME, origin: ORIGIN, 'sec-fetch-site': 'cross-site' })).toBe(403)
+  })
+
+  test('the guard refuses no host name or a malformed one', () => {
+    expect(() => createTeamGuard({ hostNames: [] })).toThrow('at least one host name')
+    expect(() => createTeamGuard({ hostNames: ['Studio.Example'] })).toThrow('Studio.Example')
+  })
+
+  test('a host name is a lower-case DNS name with an optional port', () => {
+    for (const good of ['studio.example', 'a', 'brain-1.team.example:8443', 'localhost:3008']) {
+      expect(isWellFormedHostName(good)).toBe(true)
+    }
+    for (const bad of [
+      '',
+      'Studio.example',
+      'https://studio.example',
+      'studio.example/',
+      'studio.example:',
+      'studio.example:0',
+      'studio.example:70000',
+      '-studio.example',
+      'studio-.example',
+      'studio..example',
+      '[::1]:3008',
+      'studio example',
+      `${'a'.repeat(64)}.example`,
+      7
+    ]) {
+      expect(isWellFormedHostName(bad)).toBe(false)
+    }
   })
 })

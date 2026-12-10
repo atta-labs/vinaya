@@ -9,6 +9,7 @@ import {
   LOCAL_CONFIG_FILENAME,
   VinayaConfigSchema
 } from '../../../../harness/processes/vinaya-strict/integration/config/compose.ts'
+import { isWellFormedHostName } from './session.ts'
 
 /**
  * The repositories one Studio launch observes. The launcher names each checkout explicitly; this module turns every one
@@ -32,6 +33,12 @@ export type LaunchRepository = { root: string; remote: RemoteIdentity | null }
 
 /** The server-only startup context the launcher writes to the server's standard input. */
 export type LaunchContext = { secret: string; repositories: LaunchRepository[] }
+
+/**
+ * The startup context of team mode: the host names the team's proxy forwards to this server, each a lower-case DNS name
+ * with an optional port, and no secret, because the proxy holds the login.
+ */
+export type TeamLaunchContext = { mode: 'team'; hostNames: string[]; repositories: LaunchRepository[] }
 
 /** Why a repository has no usable Log source. A failure is reported; no other source is ever chosen instead. */
 export type SourceFailureCode = 'invalid_config' | 'missing_read_credential' | 'logs_disabled'
@@ -66,19 +73,49 @@ function isRemote(value: unknown): value is RemoteIdentity | null {
   return typeof v === 'object' && typeof v.owner === 'string' && typeof v.repo === 'string'
 }
 
-/** Reads the launcher's startup context; throws a message naming what is wrong. */
-export function parseLaunchContext(text: string): LaunchContext {
+/**
+ * Reads the launcher's startup context; throws a message naming what is wrong. A context naming `mode: 'team'` is team
+ * mode and must carry at least one well-formed host name and no secret. Any other `mode` is refused as unknown, so a
+ * mistyped mode never falls back to the laptop launch; a context naming no mode is the laptop launch's.
+ */
+export function parseLaunchContext(text: string): LaunchContext | TeamLaunchContext {
   let raw: unknown
   try {
     raw = JSON.parse(text)
   } catch {
     throw new Error('the launch context is not JSON')
   }
-  const value = raw as { secret?: unknown; repositories?: unknown }
+  const value = raw as { mode?: unknown; hostNames?: unknown; secret?: unknown; repositories?: unknown }
+  if (value !== null && typeof value === 'object' && value.mode !== undefined) {
+    if (value.mode !== 'team') throw new Error('the launch context names an unknown mode')
+    if ('secret' in value) throw new Error('the team launch context carries a secret; team mode has none')
+    if (!Array.isArray(value.hostNames) || value.hostNames.length === 0) {
+      throw new Error('the team launch context needs at least one host name')
+    }
+    for (const name of value.hostNames as unknown[]) {
+      if (!isWellFormedHostName(name)) {
+        throw new Error(
+          `the team launch context has a host name that is not a lower-case DNS name with an optional port: ${JSON.stringify(name)}`
+        )
+      }
+    }
+    if (!Array.isArray(value.repositories) || value.repositories.length === 0) {
+      throw new Error('the team launch context needs at least one repository')
+    }
+    return {
+      mode: 'team',
+      hostNames: [...(value.hostNames as string[])],
+      repositories: parseRepositories(value.repositories)
+    }
+  }
   if (typeof value?.secret !== 'string' || !Array.isArray(value.repositories) || value.repositories.length === 0) {
     throw new Error('the launch context needs a secret and at least one repository')
   }
-  const repositories = value.repositories.map((entry: unknown) => {
+  return { secret: value.secret, repositories: parseRepositories(value.repositories) }
+}
+
+function parseRepositories(entries: unknown[]): LaunchRepository[] {
+  return entries.map((entry: unknown) => {
     const e = entry as { root?: unknown; remote?: unknown }
     if (
       typeof e?.root !== 'string' ||
@@ -89,7 +126,6 @@ export function parseLaunchContext(text: string): LaunchContext {
     }
     return { root: e.root, remote: e.remote ?? null }
   })
-  return { secret: value.secret, repositories }
 }
 
 type ConfigRead =

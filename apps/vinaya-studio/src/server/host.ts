@@ -7,7 +7,13 @@ import { LIVE_HELLO, LIVE_ROUTE } from './mission-control/live-protocol.ts'
 import type { PictureService } from './mission-control/picture-service.ts'
 import { terminalPage } from './mission-control/projection.ts'
 import { type RepositoryView, repositoryViews, repositoryWireId, type StudioRepository } from './repositories.ts'
-import { BOOTSTRAP_ROUTE, createSessionGuard, type SessionDecision } from './session.ts'
+import {
+  BOOTSTRAP_ROUTE,
+  createSessionGuard,
+  createTeamGuard,
+  type SessionDecision,
+  type TeamGuard
+} from './session.ts'
 
 /**
  * Studio's one local application server. It owns the HTTP listener, answers WebSocket upgrades on the application
@@ -113,6 +119,11 @@ export type StudioHostOptions = {
   dev: boolean
   /** The one-time session. Absent only for a programmatic host, which then answers loopback requests without one. */
   session?: { secret: string; ttlMs?: number }
+  /**
+   * Team mode, instead of the one-time session: the host names the team's proxy forwards to this loopback server. No
+   * secret, bootstrap route or cookie exists; every request and upgrade passes the team guard's Host and Origin rules.
+   */
+  team?: { hostNames: readonly string[] }
   /** The repositories the launcher selected, already resolved. */
   repositories?: readonly StudioRepository[]
   /** Programmatic only: the clock subsequent tasks read. */
@@ -175,7 +186,9 @@ export function createStudioHost(options: StudioHostOptions): StudioHost {
   const clock = options.clock ?? Date.now
   const repositories = options.repositories ?? []
   let boundPort = options.port
-  const guard = options.session
+  if (options.session && options.team)
+    throw new Error('a Studio host takes the one-time session or team mode, not both')
+  const session = options.session
     ? createSessionGuard({
         secret: options.session.secret,
         ttlMs: options.session.ttlMs,
@@ -184,6 +197,9 @@ export function createStudioHost(options: StudioHostOptions): StudioHost {
           `${options.hostname.includes(':') ? `[${options.hostname}]` : options.hostname}:${boundPort}`
       })
     : null
+  const team = options.team ? createTeamGuard({ hostNames: options.team.hostNames }) : null
+  // Either guard decides every request and upgrade before any route, page or Next upgrade.
+  const guard: TeamGuard | null = session ?? team
   const wss = new WebSocketServer({ noServer: true })
   // Next attaches its own upgrade listener (development hot reload) to whatever `httpServer` it is given. It is given
   // this private emitter, never the real listener, so Next can never answer an application upgrade; the host forwards
@@ -218,18 +234,25 @@ export function createStudioHost(options: StudioHostOptions): StudioHost {
     res.setHeader('cache-control', 'no-store')
     res.setHeader('referrer-policy', 'no-referrer')
     res.setHeader('content-type', 'text/plain; charset=utf-8')
-    res.end('Open Studio with `vinaya studio`.\n')
+    res.end(team ? 'This Studio does not answer this request.\n' : 'Open Studio with `vinaya studio`.\n')
   }
 
   const server = createServer((req, res) => {
     if (guard) {
-      if (pathOf(req) === BOOTSTRAP_ROUTE) {
-        guard.exchange(req, res)
+      if (session && pathOf(req) === BOOTSTRAP_ROUTE) {
+        session.exchange(req, res)
         return
       }
       const decision = guard.authorizeHttp(req)
       if (!decision.ok) {
         refuseRequest(res, decision)
+        return
+      }
+      // Team mode has no bootstrap link: its route is not served, and never reaches Next.
+      if (team && pathOf(req) === BOOTSTRAP_ROUTE) {
+        res.statusCode = 404
+        res.setHeader('cache-control', 'no-store')
+        res.end()
         return
       }
     }
@@ -248,7 +271,8 @@ export function createStudioHost(options: StudioHostOptions): StudioHost {
 
   server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     if (guard) {
-      // Every upgrade, the application's and Next's hot reload alike, needs the session and the exact local Origin.
+      // Every upgrade, the application's and Next's hot reload alike, needs the guard's Origin: with the one-time
+      // session, the cookie and the exact local Origin; in team mode, `https://` and one of the team's host names.
       const decision = guard.authorizeUpgrade(req)
       if (!decision.ok) {
         socket.end(`HTTP/1.1 ${decision.status} Refused\r\nConnection: close\r\n\r\n`)
@@ -290,13 +314,13 @@ export function createStudioHost(options: StudioHostOptions): StudioHost {
           server.off('error', reject)
           const address = server.address()
           boundPort = typeof address === 'object' && address ? address.port : options.port
-          guard?.arm()
+          session?.arm()
           resolve(boundPort)
         })
       })
     },
     async close() {
-      guard?.invalidate()
+      session?.invalidate()
       for (const client of wss.clients) client.close(1001)
       const closed = new Promise<void>((resolve) => server.close(() => resolve()))
       const timer = setTimeout(() => {
