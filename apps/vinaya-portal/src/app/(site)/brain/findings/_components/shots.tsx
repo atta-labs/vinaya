@@ -85,7 +85,7 @@ const FACTS: { label: string; value: string; note: string; warn?: boolean }[] = 
 
 export function FindingShot() {
   return (
-    <Win className={cn(s.zoomWide)}>
+    <Win className={s.zoomWide}>
       <WinHead>
         <span>FINDING</span>
         <span className='grow' />
@@ -196,14 +196,14 @@ export function EvidenceShot() {
 export function ManyRunsShot() {
   return (
     <div className='flex flex-col gap-4 lg:mt-6'>
-      <Win className={cn('flex items-center gap-4 px-4 py-3.5 opacity-70')}>
+      <Win className='flex items-center gap-4 px-4 py-3.5 opacity-70'>
         <RunCell hit className='size-7 shrink-0' />
         <div className='flex flex-col gap-0.5'>
           <span className='text-sm'>One run failed the check</span>
           <span className='font-mono text-xs text-muted-foreground'>an event, not a finding</span>
         </div>
       </Win>
-      <Win className={cn('flex flex-col gap-3.5 px-4 py-4')}>
+      <Win className='flex flex-col gap-3.5 px-4 py-4'>
         <div className='grid grid-cols-8 gap-1.5 lg:grid-cols-6 lg:gap-2'>
           {RUNS.map((hit, i) => (
             <RunCell key={i} hit={hit} className='aspect-square' />
@@ -231,7 +231,7 @@ const TOP = Math.max(...CATCHES.map((row) => row.n))
 
 export function QuestionsShot() {
   return (
-    <Win className={cn('lg:mt-6')}>
+    <Win className='lg:mt-6'>
       <WinHead>
         <span>WHICH CHECK CATCHES MOST?</span>
       </WinHead>
@@ -291,7 +291,7 @@ export function ProposalShot() {
         className='border-ring/50'
       />
       <Arrow />
-      <Win className={cn('flex w-full shrink-0 flex-col gap-2 border-success/50 px-4 py-4 lg:w-[220px]')}>
+      <Win className='flex w-full shrink-0 flex-col gap-2 border-success/50 px-4 py-4 lg:w-[220px]'>
         <span className='inline-flex items-center gap-1.5 font-mono text-[11px] tracking-[0.16em] text-success'>
           <Check aria-hidden className='size-3' />
           YOU APPROVE
@@ -319,7 +319,7 @@ const COVERAGE: { key: string; value: string; quiet?: boolean }[] = [
 
 export function CoverageShot() {
   return (
-    <Win className={cn('font-mono')}>
+    <Win className='font-mono'>
       <WinHead>
         <span>COVERAGE · ILLUSTRATIVE</span>
       </WinHead>

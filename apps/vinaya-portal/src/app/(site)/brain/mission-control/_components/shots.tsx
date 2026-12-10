@@ -191,7 +191,7 @@ function LatestRound({ rounds }: { rounds: TaskRow['rounds'] }) {
  * round. */
 function PhoneBoard() {
   return (
-    <Win className={cn('lg:hidden')}>
+    <Win className='lg:hidden'>
       <div className='flex items-center justify-between gap-3 border-b border-border px-4 py-3 font-mono [background:var(--header-background)]'>
         <span className='whitespace-nowrap text-[13px] font-bold tracking-[0.14em]'>VINAYA BRAIN</span>
         <span className='flex items-center gap-2 whitespace-nowrap text-[13px]'>
@@ -341,7 +341,7 @@ function WideBoard() {
 
 export function NeedsYouShot() {
   return (
-    <Win className={cn('bg-popover')}>
+    <Win className='bg-popover'>
       <div className='flex flex-wrap items-start gap-3 border-b border-border px-4 pb-4 pt-[18px] lg:flex-nowrap lg:px-6 lg:pb-[18px] lg:pt-[22px]'>
         <div className='flex min-w-0 grow flex-col gap-1.5'>
           <div className='font-mono text-xs text-muted-foreground'>
@@ -501,7 +501,7 @@ export function RoundsShot({ all }: { all?: boolean }) {
 /** Each role's tokens in each round, read from the Log; a figure the Log does not hold is written "unknown". */
 export function TokensShot() {
   return (
-    <Win className={cn('grid grid-cols-[1fr_auto_auto] gap-x-5 gap-y-3 px-5 py-4 text-base')}>
+    <Win className='grid grid-cols-[1fr_auto_auto] gap-x-5 gap-y-3 px-5 py-4 text-base'>
       <span className='whitespace-nowrap font-mono text-[11px] tracking-[0.16em] text-muted-foreground'>TOKENS</span>
       <span className='text-right font-mono text-[11px] tracking-[0.16em] text-muted-foreground'>R1</span>
       <span className='text-right font-mono text-[11px] tracking-[0.16em] text-muted-foreground'>R2</span>
@@ -546,7 +546,7 @@ const LINES: { t: string; m: keyof typeof MARK; seat: string; text: string }[] =
 
 export function TerminalShot() {
   return (
-    <Win className={cn(s.zoomTerminal)}>
+    <Win className={s.zoomTerminal}>
       <div className='flex flex-wrap items-center gap-2.5 border-b border-border px-3.5 py-3 font-mono'>
         <span className='text-xs tracking-[0.16em] text-muted-foreground'>TERMINAL · 437 LINES</span>
         <span className='grow' />
@@ -614,7 +614,7 @@ const LINKS: { line: string; card: string; tone: Tone; solid: boolean }[] = [
 
 export function ConnectionShot() {
   return (
-    <Win className={cn('font-mono')}>
+    <Win className='font-mono'>
       <div className='flex flex-col gap-2 border-b border-border px-[18px] py-3.5'>
         <div className='flex items-center gap-3'>
           <span className='inline-flex items-center gap-2 rounded-sm border border-success/40 bg-success/10 px-2.5 py-[5px] text-[11px] font-bold tracking-[0.16em] text-success'>

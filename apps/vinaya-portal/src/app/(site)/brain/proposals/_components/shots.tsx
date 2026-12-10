@@ -45,10 +45,10 @@ function Bar({ label, children }: { label: ReactNode; children?: ReactNode }) {
   )
 }
 
-/** The library's button inside a sketch: drawn, never pressable, so it takes no focus and hides from readers. */
+/** The library's button inside a sketch: drawn, never pressable, and `inert`, so it takes no focus and no click. */
 function SketchButton({ off, children }: { off?: boolean; children: ReactNode }) {
   return (
-    <Button aria-hidden tabIndex={-1} variant={off ? 'subtle' : 'default'} className='pointer-events-none'>
+    <Button inert variant={off ? 'subtle' : 'default'} className='pointer-events-none'>
       {children}
     </Button>
   )
@@ -66,7 +66,7 @@ const EVIDENCE: [string, string][] = [
 
 export function ProposalShot() {
   return (
-    <Win className={cn(s.zoomWide)}>
+    <Win className={s.zoomWide}>
       <Bar
         label={
           <>
@@ -191,7 +191,7 @@ export function ApproveShot() {
           </SketchButton>
         </div>
       </Win>
-      <Win className={cn('opacity-90')}>
+      <Win className='opacity-90'>
         <Bar label='NO LOGIN SET UP'>
           <span className='inline-flex items-center gap-2 text-xs text-muted-foreground'>
             <Lock aria-hidden className='size-3' />

@@ -105,6 +105,7 @@
   height: 8px;
   border-radius: 9999px;
   background: var(--ring);
+  outline: 2px solid color-mix(in oklch, var(--ring) 35%, transparent);
   opacity: 0;
   transition: opacity 0.2s ease;
 }
@@ -221,14 +222,17 @@
 
 .stage.plan i {
   background: var(--chart-5);
+  outline: 2px solid color-mix(in oklch, var(--chart-5) 35%, transparent);
 }
 
 .stage.code i {
   background: var(--ring);
+  outline: 2px solid color-mix(in oklch, var(--ring) 35%, transparent);
 }
 
 .stage.review i {
   background: var(--success);
+  outline: 2px solid color-mix(in oklch, var(--success) 35%, transparent);
 }
 
 .lane {
