@@ -194,6 +194,29 @@ const wingDistance = (() => {
   }
 })()
 const NERVE_EXTRA = 1400
+/** The mark's brain (brain-ref.js) as a texture: red how white the cap is, green the neuron's branches; rows from the
+ * top, flipped so uv's y runs up. */
+let brainTex = null
+function brainRefTexture(THREE) {
+  if (brainTex) return brainTex
+  const n = BRAIN_REF_SIZE
+  const data = new Uint8Array(n * n * 4)
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const k = (j * n + i) * 4
+      const o = ((n - 1 - j) * n + i) * 4
+      data[o] = Number.parseInt(BRAIN_REF.slice(k, k + 2), 16)
+      data[o + 1] = Number.parseInt(BRAIN_REF.slice(k + 2, k + 4), 16)
+      data[o + 3] = 255
+    }
+  }
+  brainTex = new THREE.DataTexture(data, n, n, THREE.RGBAFormat)
+  brainTex.magFilter = THREE.LinearFilter
+  brainTex.minFilter = THREE.LinearFilter
+  brainTex.needsUpdate = true
+  return brainTex
+}
+
 /** The mark's brain as weighted pickers: its cap's two halves (left, right) and its branches (wire); each pick gives
  * a cell's x, y and value. The Brain page's storm hangs the cap alone in its sky. */
 export function brainMap() {
@@ -771,7 +794,7 @@ const MEMBRANE_FS = `
    mist and the far ridge drift. Ring-local units, a softened hexagon of radius 1 (scaled to the channel's end). */
 const VISTA_FS = `
   uniform float uTime; uniform float uOpen; uniform float uAlpha; uniform float uSeed; uniform float uDark;
-  uniform float uShow; uniform vec3 uInk;
+  uniform float uShow; uniform vec3 uInk; uniform sampler2D uBrainRef;
   varying vec2 vPos;
   const float PI = 3.14159265;
   float hexR(float a) { return 0.8660254 / cos(mod(a + PI / 6.0, PI / 3.0) - PI / 6.0); }
@@ -890,83 +913,48 @@ const VISTA_FS = `
       float logs = on * tone * smoothstep(0.95, 0.4, abs(p.y)) * mix(1.0, 0.35, farHill);
       shown = logs;
     }
-    /* 2, the harness: its loop, the hero's infinity (hero-core.css's .hero-loop), with the harness drawn in lines at
-       its crossing, in the middle of the view: a faint
-       figure of eight with three packets of energy running round it, a third of the way apart, a lap in about 14s as
-       the hero's do, each a bright head trailing a fading path of the light it has left */
-    if (uShow > 1.5 && uShow < 2.5) {
-      vec2 c = vec2(0.0, 0.04);
-      float w = 0.52;
-      float head = uTime * 0.8;
-      float best = 1e3;
-      float bt = 0.0;
-      vec2 prev = eight(0.0, c, w);
-      for (int j = 1; j <= 64; j++) {
-        float t1 = float(j) / 64.0 * 6.2831853;
-        vec2 next = eight(t1, c, w);
-        vec2 d = seg(p, prev, next);
-        if (d.x < best) { best = d.x; bt = t1 - (1.0 - d.y) * 6.2831853 / 64.0; }
-        prev = next;
-      }
-      float trail = 0.0;
-      float halo = 0.0;
-      for (int k = 0; k < 3; k++) {
-        float hk = head + float(k) * 2.0943951;
-        float behind = mod(hk - bt, 6.2831853);
-        /* the hero's packet: a long dim tail, a shorter brighter middle, a short bright head */
-        trail = max(trail, 0.25 * smoothstep(1.3, 1.0, behind) + 0.25 * smoothstep(0.75, 0.5, behind)
-          + 0.45 * smoothstep(0.34, 0.2, behind) * smoothstep(0.0, 0.03, behind));
-        halo += smoothstep(0.08, 0.0, length(p - eight(hk, c, w)));
-      }
-      float line = smoothstep(0.016, 0.004, best);
-      float loopInk = line * (0.2 + 0.8 * trail) + 0.3 * halo;
-      /* the harness at the loop's crossing, as the hero has it, drawn as a few plain lines: main, a circle the loop
-         runs under, and its four arms on the diagonals, each ending in a hexagon foot */
-      vec2 q = p - c;
-      float hd = abs(length(q) - 0.065);
-      for (int k = 0; k < 4; k++) {
-        float a0 = 0.7853982 + float(k) * 1.5707963;
-        vec2 dir = vec2(cos(a0), sin(a0));
-        hd = min(hd, seg(q, dir * 0.065, dir * 0.19).x);
-        vec2 f = q - dir * 0.215;
-        hd = min(hd, abs(length(f) - 0.028 * hexR(atan(f.y, f.x))));
-      }
-      loopInk *= smoothstep(0.055, 0.07, length(q));
-      shown = max(loopInk, 0.75 * smoothstep(0.012, 0.004, hd));
-    }
-    /* 3, the Brain: the hero's brain seen from above, drawn in lines as the harness's loop is: each hemisphere's edge
-       a faint line with two packets of energy running round it, a bright head trailing a fading path, and inside the
-       folds, faint, lit where the current spreading from a firing spot passes */
+    /* 2, the harness: the land is empty sky and hills; the harness itself is the real model, set in front of the
+       land by the portals' scene (product-portals.js), orbiting slowly */
+    /* 3, the Brain: the hero's brain (brain-ref.js, the mark's last form): its cap and, under it, the neuron's
+       branches, floating a little in the middle of the sky, the branches lit by a slow pulse; now and then a thin bolt
+       of light strikes down from the sky onto the cap */
     if (uShow > 2.5) {
-      vec2 q = p - vec2(0.0, 0.04);
-      float side = q.x < 0.0 ? -1.0 : 1.0;
-      /* the hemisphere's edge: its outer curve, then back along the split; u, 0..1 round it */
-      float best = 1e3;
-      float bu = 0.0;
-      vec2 prev = brainRim(0.0, side);
-      for (int j = 1; j <= 48; j++) {
-        vec2 next = brainRim(float(j) / 48.0, side);
-        vec2 d = seg(q, prev, next);
-        if (d.x < best) { best = d.x; bu = (float(j) - 1.0 + d.y) / 56.0; }
-        prev = next;
+      vec2 q = (p - vec2(0.0, -0.18 + 0.015 * sin(uTime * 0.3))) / 0.62;
+      vec2 uv = vec2(q.x * 0.5 + 0.5, q.y * 0.5 + 0.5);
+      float inside = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
+      vec4 ref = texture2D(uBrainRef, uv) * inside;
+      float cap = smoothstep(0.08, 0.6, ref.r);
+      float wire = smoothstep(0.02, 0.3, ref.g);
+      float pulse = 0.5 + 0.5 * sin(uTime * 1.6 - length(q) * 6.0);
+      /* the neuron: its body where the branches meet under the cap, a beating cell, short dendrites round it */
+      vec2 nb = q - vec2(0.0, 0.06);
+      float beat = 0.6 + 0.4 * sin(uTime * 2.2);
+      float body = smoothstep(0.06, 0.035, length(nb)) * beat + smoothstep(0.012, 0.0, abs(length(nb) - 0.075)) * 0.6;
+      float den = 0.0;
+      for (int k = 0; k < 6; k++) {
+        float a0 = -2.6 + float(k) * 0.55 + 0.08 * sin(uTime * 0.7 + float(k));
+        vec2 dir = vec2(cos(a0), sin(a0));
+        den = max(den, smoothstep(0.012, 0.003, seg(nb, dir * 0.075, dir * 0.2).x));
       }
-      vec2 d = seg(q, prev, brainRim(0.0, side));
-      if (d.x < best) { best = d.x; bu = (48.0 + 8.0 * d.y) / 56.0; }
-      float trail = 0.0;
-      for (int k = 0; k < 2; k++) {
-        float head = fract(uTime * 0.12 + float(k) * 0.5 + (side > 0.0 ? 0.25 : 0.0));
-        float behind = fract(head - bu);
-        trail = max(trail, 0.25 * smoothstep(0.2, 0.15, behind) + 0.25 * smoothstep(0.11, 0.07, behind)
-          + 0.45 * smoothstep(0.05, 0.03, behind) * smoothstep(0.0, 0.005, behind));
+      float brain = cap * 0.8 + wire * (0.6 + 0.4 * pulse) + body + den * (0.5 + 0.5 * pulse);
+      /* the bolts: each a jagged line from the top of the sky down to the cap, struck for a moment, then gone */
+      float bolt = 0.0;
+      for (int k = 0; k < 3; k++) {
+        float fk = float(k);
+        float period = 3.0 + fk * 1.3;
+        float cycle = floor((uTime + fk * 1.7) / period);
+        float local = fract((uTime + fk * 1.7) / period) * period;
+        float life = smoothstep(0.0, 0.05, local) * smoothstep(0.35, 0.1, local);
+        float x0 = (hash(vec2(cycle, fk + uSeed)) - 0.5) * 0.7;
+        float yTop = 0.95;
+        float yEnd = 0.32 + 0.1 * hash(vec2(fk, cycle + 3.0));
+        if (p.y < yEnd || p.y > yTop) continue;
+        float tt = (yTop - p.y) / (yTop - yEnd);
+        float jag = (hash(vec2(floor(tt * 9.0), cycle + fk)) - 0.5) * 0.07;
+        float bx = mix(x0, x0 * 0.2, tt) + jag;
+        bolt = max(bolt, life * smoothstep(0.009, 0.002, abs(p.x - bx)));
       }
-      float rim = smoothstep(0.016, 0.004, best) * (0.2 + 0.8 * trail);
-      /* the folds: where the warped noise crosses zero, drawn an even width whatever its slope */
-      vec2 warp = vec2(fbm(q * 3.0 + vec2(1.3, 0.0)), fbm(q * 3.0 + vec2(0.0, 5.1))) - 0.5;
-      vec2 at = vec2(q.x * 13.0, q.y * 10.0) + warp * 2.5;
-      float f = gnoise(at);
-      vec2 grad = vec2(gnoise(at + vec2(0.0195, 0.0)) - f, gnoise(at + vec2(0.0, 0.015)) - f) / 0.0015;
-      float fold = smoothstep(0.011, 0.003, abs(f) / (length(grad) + 1e-4)) * inBrain(q);
-      shown = max(rim, fold * (0.22 + 1.1 * firing(q)));
+      shown = max(brain, bolt);
     }
     /* the Brain's fine lines are inked a little harder on a light page, where the hills behind would drown them */
     float weight = uShow > 2.5 ? mix(0.6, 0.55, uDark) : mix(0.22, 0.55, uDark);
@@ -1216,7 +1204,8 @@ export function buildIntelligence(
       uSeed: { value: variant * 1.37 },
       uDark: { value: pal.dark ? 1 : 0 },
       uShow: { value: show },
-      uInk: { value: pal.ink.clone() }
+      uInk: { value: pal.ink.clone() },
+      uBrainRef: { value: show === 3 ? brainRefTexture(THREE) : null }
     },
     vertexShader: MEMBRANE_VS,
     fragmentShader: VISTA_FS,
@@ -1289,6 +1278,8 @@ export function buildIntelligence(
   return {
     ring,
     energy,
+    /* the land at the channel's end, for a scene that sets something of its own in it */
+    land,
     /* t: seconds; grow: how far up the energy has reached (0..1); form: how far the ring has formed (0..1); px: the
        distance (world) at which a point is drawn at its base size; drain: how far the energy has been drawn up into
        the ring, its lower end rising (0 none, past 1 gone); lit: how strongly the ring's thinking shows, its pulse

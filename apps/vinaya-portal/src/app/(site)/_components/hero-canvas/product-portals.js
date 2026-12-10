@@ -10,6 +10,7 @@
    portals keep intelligence.js's own (--foreground and --ring). Everything repaints when <html>'s data-theme flips. */
 import * as THREE from 'three'
 import { clamp01, easeInOutCubic, lerp, smoothstep, tokenHex } from '@vinaya/ui'
+import { buildHarness } from './harness-model'
 import { buildIntelligence } from './intelligence'
 
 const isDark = () => document.documentElement.dataset.theme === 'dark'
@@ -72,6 +73,12 @@ const RIBS = 0.45
 /* what each land shows (intelligence.js's show), in ProductPortals.tsx's door order: the harness's loop, the Log's
    lines, the Brain's folds lit by firing */
 const SHOWS = [2, 1, 3]
+/* the harness behind its door: how small (world units per metre of the model), how far up its land, its tilt toward
+   the camera, radians, and how fast it turns, radians a second (very slow: a lap in about two minutes) */
+const HARNESS_SCALE = 0.17
+const HARNESS_UP = 0.05
+const HARNESS_TILT = Math.PI / 2
+const HARNESS_ORBIT = 0.05
 /* how far the camera stands from the portals, in radii: the hero's own (RING_FAR in hero-scene.js), so each portal and
    its tunnel look exactly as the hero's did; the view widens instead to fit all three */
 const CAMERA_FAR = 8
@@ -190,6 +197,26 @@ export function startProductPortals(canvas, { entered = () => 0, onFrame, reduce
     })
   )
   for (const p of portals) scene.add(p.ring, p.energy)
+
+  /* behind the harness's door, the harness itself (harness-model.js), small and far off over its land, tilted to show
+     its top and turning very slowly, as if in orbit */
+  const harnessAt = SHOWS.indexOf(2)
+  const harnessHolder = new THREE.Group()
+  const harnessSpin = new THREE.Group()
+  harnessHolder.add(harnessSpin)
+  harnessHolder.rotation.x = HARNESS_TILT
+  harnessHolder.visible = false
+  let harnessGone = false
+  if (harnessAt >= 0) {
+    const landAt = portals[harnessAt].land.position
+    harnessHolder.position.set(0, HARNESS_UP, landAt.z + 0.05)
+    harnessHolder.scale.setScalar(HARNESS_SCALE)
+    portals[harnessAt].ring.add(harnessHolder)
+    buildHarness(THREE, { ring: false }).then((harness) => {
+      if (harnessGone) return
+      harnessSpin.add(harness.group)
+    })
+  }
 
   const centres = portals.map((_, i) => {
     const off = i - (PORTALS - 1) / 2
@@ -335,6 +362,11 @@ export function startProductPortals(canvas, { entered = () => 0, onFrame, reduce
         px: dist
       })
       p.sway(0.05 * Math.sin(t * 0.2 + i * 1.7))
+      if (i === harnessAt) {
+        harnessHolder.visible = smoothstep(LAND[0], LAND[1], b) > 0.4
+        harnessSpin.rotation.y = t * HARNESS_ORBIT
+        harnessHolder.position.x = 0.03 * Math.sin(t * 0.05)
+      }
       labels[i].formed = form
       labels[i].opened = b
     }
@@ -412,6 +444,7 @@ export function startProductPortals(canvas, { entered = () => 0, onFrame, reduce
       themeWatch.disconnect()
       sizeWatch.disconnect()
       stars.dispose()
+      harnessGone = true
       for (const p of portals) p.dispose()
       threadPts.material.dispose()
       renderer.dispose()
