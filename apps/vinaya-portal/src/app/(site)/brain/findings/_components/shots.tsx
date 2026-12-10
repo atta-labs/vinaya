@@ -86,7 +86,7 @@ export function FindingShot() {
       <div className='flex flex-col gap-5 px-4 pb-5 pt-4 lg:gap-7 lg:px-8 lg:pb-8 lg:pt-7'>
         <div className='flex flex-col items-start gap-3 lg:flex-row lg:gap-4'>
           <div className='flex min-w-0 grow flex-col gap-2'>
-            <Text as='span' variant='title' size='2xl' weight='semibold' leading='snug'>
+            <Text as='span' variant='title' size='lg' weight='semibold' leading='snug' className='lg:text-2xl'>
               The documentation check fails late
             </Text>
             <Text as='span' size='sm' leading='normal' tone='muted'>
@@ -106,7 +106,13 @@ export function FindingShot() {
               <Text as='span' variant='eyebrow' size='2xs' tone='muted'>
                 {fact.label}
               </Text>
-              <Text as='span' size='2xl' weight='semibold' tone={fact.warn ? 'warning' : 'foreground'}>
+              <Text
+                as='span'
+                size='xl'
+                weight='semibold'
+                tone={fact.warn ? 'warning' : 'foreground'}
+                className='lg:text-2xl'
+              >
                 {fact.value}
               </Text>
               <Text as='span' size='xs' tone='muted'>
