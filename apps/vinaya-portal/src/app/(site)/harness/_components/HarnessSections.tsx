@@ -78,7 +78,7 @@ const GATES = [
   {
     icon: GitPullRequest,
     title: 'On every pull request',
-    line: 'GitHub runs the same checks again in CI and blocks the merge while any is red, whoever made the change.'
+    line: 'GitHub runs the same checks again in CI. When the repository requires them in its branch protection, which Vinaya recommends and does not apply itself, GitHub blocks the merge while any is red, whoever made the change.'
   },
   {
     icon: ScanSearch,
@@ -92,7 +92,7 @@ export function Gates() {
     <ShowcaseHeading
       id='what-you-get'
       title='Nothing merges unchecked'
-      line='Local checks run on commit and push. GitHub runs the same checks again before you can merge. Scheduled audits report drift on the main branch.'
+      line='Local checks run on commit and push. GitHub runs the same checks again, and with required checks in branch protection it blocks a red merge. Scheduled audits report drift on the main branch.'
     >
       <ShowcaseGrid>
         {GATES.map((gate, i) => (
@@ -148,7 +148,7 @@ const DECISIONS = [
   ['Approve the plan', 'Before any task starts.'],
   ['Decide at a pause', 'When a task cannot continue safely, it waits for you.'],
   ['Merge', 'Only you, once every required check is green.'],
-  ['Adopt an improvement', 'Vinaya Brain proposes from the run history. Nothing changes until you approve.']
+  ['Adopt an improvement', 'Planned: Vinaya Brain proposes from the run history. Nothing changes until you approve.']
 ] as const
 
 export function Team() {

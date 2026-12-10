@@ -70,8 +70,8 @@ export function ProposalShot() {
       <Bar
         label={
           <>
-            <span className='lg:hidden'>AWAITING APPROVAL</span>
-            <span className='max-lg:hidden'>PROPOSAL · WAITING FOR APPROVAL</span>
+            <span className='lg:hidden'>PLANNED EXAMPLE · AWAITING APPROVAL</span>
+            <span className='max-lg:hidden'>EXAMPLE OF THE PLANNED WORKFLOW · PROPOSAL WAITING FOR APPROVAL</span>
           </>
         }
       >
@@ -178,7 +178,7 @@ export function ApproveShot() {
   return (
     <div className={cn('mt-6 flex flex-col gap-4', s.zoomHalf)}>
       <Win>
-        <Bar label='SIGNED IN'>
+        <Bar label='PLANNED EXAMPLE · SIGNED IN'>
           <span className='inline-flex items-center gap-2 text-xs text-success'>
             <span aria-hidden className='size-[7px] rounded-full bg-success' />a named person
           </span>
@@ -192,7 +192,7 @@ export function ApproveShot() {
         </div>
       </Win>
       <Win className='opacity-90'>
-        <Bar label='NO LOGIN SET UP'>
+        <Bar label='PLANNED EXAMPLE · NO LOGIN SET UP'>
           <span className='inline-flex items-center gap-2 text-xs text-muted-foreground'>
             <Lock aria-hidden className='size-3' />
             read-only

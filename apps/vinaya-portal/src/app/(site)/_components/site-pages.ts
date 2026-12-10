@@ -109,7 +109,7 @@ const ITEMS = {
       'Planner writes every task as an issue',
       'The loop reads each task and writes back any stop',
       'Archivist closes tasks, tranches and the milestone',
-      'Improver files proposals for a person to approve'
+      'Improver files proposals for a person to approve (planned)'
     ]
   },
   forge: {
@@ -384,12 +384,12 @@ const ITEMS = {
   findings: {
     tag: 'Vinaya Brain',
     title: 'Findings',
-    line: 'What keeps costing you, with the evidence.',
+    line: 'Planned: what keeps costing you, with the evidence.',
     shows: [
       'Patterns across many runs, never one',
       'Each with the runs and events behind it',
       'Where rounds are lost, which check catches most, which findings recur',
-      'A finding becomes a proposal you approve'
+      'A finding becomes a proposal you approve (planned)'
     ]
   },
   planReview: {

@@ -1,6 +1,6 @@
 /* The five parts' names and words, written once for the landing: the summary tiles under the statement, the parts'
    own sections and the portals at the foot all read from here, so a reader learns one set of names and verbs. The
-   harness runs the work, the Log records it, the Brain reads the record and proposes changes; the Engine and the
+   harness runs the work, the Log records it, the Brain reads the record (proposing changes is planned); the Engine and the
    Log SDK are how a team brings its own workflow. The harness's words stop at the merge, which a person makes. */
 
 export type PartKey = 'harness' | 'log' | 'brain' | 'engine' | 'sdk'
@@ -42,8 +42,9 @@ export const PART_WORDS: Record<
     tag: 'Brain',
     title: 'Vinaya Brain',
     icon: 'Vinaya Brain',
-    line: 'Reads the Log, finds where the time goes, and proposes changes for your team to approve.',
-    short: 'Reads the Log and proposes changes for your team to approve.'
+    line: 'Reads the Log: Mission Control shows work in progress and Statistics measure it across runs. Findings and proposals for your team to approve are planned.',
+    short:
+      'Reads the Log: Mission Control for work in progress, Statistics across runs. Findings and proposals are planned.'
   },
   engine: {
     id: 'part-engine',

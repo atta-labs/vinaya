@@ -31,7 +31,8 @@ export function ZeroLockInSection() {
         <LabeledCommandCopy href='/docs/start/cli#command-eject' label='unplug' command='vinaya eject' />
       </div>
       <Text variant='lead' tone='muted' className='mt-10 max-w-[40rem] sm:mt-12'>
-        Eject removes exactly what quickstart installed. Nothing else.
+        Eject removes Vinaya's managed setup from your repository, and lists any GitHub labels it created for you to
+        remove by hand.
       </Text>
       <NextLink
         href='/docs/start/cli'

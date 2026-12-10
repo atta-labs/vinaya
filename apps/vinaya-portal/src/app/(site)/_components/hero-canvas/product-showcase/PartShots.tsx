@@ -323,7 +323,7 @@ export function HarnessTileShot({ logoUrl, alone }: { logoUrl: string | null; al
       <div className={cn('flex w-full max-w-sm max-sm:[&>div]:justify-start', alone && '[&>div]:justify-start')}>
         <VinayaPanel lit logoUrl={logoUrl} stages={3} />
       </div>
-      <Handover label='Vinaya Brain proposes' />
+      <Handover label='Planned: Vinaya Brain proposes' />
       <div data-around='' className='hidden w-full max-w-sm lg:flex'>
         <ProductPanel release='next' />
       </div>
