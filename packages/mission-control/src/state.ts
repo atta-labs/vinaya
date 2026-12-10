@@ -8,6 +8,8 @@ export type RepositoryState = {
   remote: string | null
   status: StatusView
   coverage: CoverageView
+  /** The zone the repository's times are read in, as served; absent reads as UTC. */
+  timeZone?: string
   tasks: Record<number, TaskView>
 }
 

@@ -520,6 +520,7 @@ export function feedLines(state: MissionControlState): FeedLine[] {
 /** The zone the board's times are read in: the one any task was served with; UTC when the payload named none. */
 export function boardTimeZone(state: MissionControlState): string {
   for (const repository of Object.values(state.repositories)) {
+    if (repository.timeZone) return timeZoneOf(repository.timeZone)
     for (const task of Object.values(repository.tasks)) {
       if (task.timeZone) return timeZoneOf(task.timeZone)
     }
