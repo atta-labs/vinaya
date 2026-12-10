@@ -9,6 +9,10 @@
  * A run already stored finished is read again only when its records changed:
  * merges, reverts, incidents and stop rules are written after its run span
  * ends. A run id whose records are only `vinaya` command records is not a run.
+ * A summary already stored is never replaced by one read from records that lack
+ * the run's started event: the folder may hold only part of a run, such as the
+ * sweep's end of it. A stored summary built with an older `SUMMARY_VERSION` is
+ * read again whole from the server, and only from there.
  */
 
 import { readdir, stat } from 'node:fs/promises'
@@ -24,7 +28,7 @@ import {
   traceIdFor
 } from '@attalabs/vinaya-log-sdk'
 import { createStatisticsStore, type FolderPrint, type FolderPrintEntry, type StatisticsStore } from './store'
-import { type RunSummary, summarizeRun } from './summary'
+import { type RunSummary, SUMMARY_VERSION, summarizeRun, summaryVersionOf, withSummaryVersion } from './summary'
 
 /** The route's own page bound (`apps/log-server/specs/server.md` § 5). */
 export const RECORDS_PAGE_MAX = 1000
@@ -67,7 +71,7 @@ export type ServerOutcome =
   | { readonly state: 'failed'; readonly kind: ServerFailureKind; readonly message: string }
 
 export type CollectReport = {
-  /** Runs read in this collect, from the folder and from the server. A run already stored finished is read again only when its records changed. */
+  /** Runs read in this collect, from the folder and from the server. A run already stored finished is read again only when its records changed or its summary is of an older version. */
   readonly runsRead: number
   /** Summaries stored for a trace the store had none of. */
   readonly summariesAdded: number
@@ -137,6 +141,13 @@ const lostFiles = (before: FolderPrint, now: FolderPrint): boolean => {
 const isCommandRecord = (record: OtelRecord): boolean => record.name === E.commandCompleted
 
 const onlyCommands = (records: readonly OtelRecord[]): boolean => records.length > 0 && records.every(isCommandRecord)
+
+/**
+ * Whether the records hold the run's started event. Records without it are part of a run at most — the sweep writes
+ * a run's end, its run span, with no start — so a summary built from them never replaces one already stored.
+ */
+const holdsRunStart = (records: readonly OtelRecord[]): boolean =>
+  records.some((record) => record.kind === 'started' && record.name === E.runStarted)
 
 async function decode(documents: readonly unknown[]): Promise<OtelRecord[]> {
   const source = createOtlpSource({ name: 'log server', supply: async () => ({ documents }), foreign: false })
@@ -260,10 +271,12 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
   let summariesAdded = 0
   let noRunStart = 0
 
-  async function keep(summary: RunSummary, stored: RunSummary | null): Promise<void> {
+  async function keep(summary: RunSummary, stored: RunSummary | null, whole: boolean): Promise<void> {
+    // Records without the run's started event are part of the run at most: what is stored stays.
+    if (stored !== null && !whole) return
     // A finished summary is replaced only by a finished one: a re-read that lost the run span keeps what was stored.
     const replaceFinished = stored?.finished === true && summary.finished
-    const result = await store.put(summary, { replaceFinished })
+    const result = await store.put(withSummaryVersion(summary), { replaceFinished })
     if (result === 'added') summariesAdded += 1
     touched.add(summary.traceId)
   }
@@ -297,7 +310,9 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
     if (summary === null) {
       if (stored?.finished !== true) noRunStart += 1
     } else {
-      await keep(summary, stored)
+      // A folder holding only part of a run, such as the sweep's end of it, never replaces its stored summary: the
+      // server read below rebuilds the run whole when a server is given.
+      await keep(summary, stored, holdsRunStart(records))
     }
     if ((await store.get(traceId))?.finished === true) await store.saveFolderPrint(traceId, print)
   }
@@ -308,13 +323,18 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
       const read = await collectFromServer(options.server, store)
       runsRead += read.runsRead
       noRunStart += read.noRunStart
-      for (const { summary, stored } of read.reads) await keep(summary, stored)
+      for (const { summary, stored, whole } of read.reads) await keep(summary, stored, whole)
       // Only now, with every summary of the stretch stored, does the position move.
       const pending: string[] = []
       for (const { runId, summary } of read.reads) {
         if (!summary.finished && (await store.get(summary.traceId))?.finished !== true) pending.push(runId)
       }
-      await store.savePosition({ route: options.server.recordsUrl, after: read.after, pending })
+      await store.savePosition({
+        route: options.server.recordsUrl,
+        after: read.after,
+        pending,
+        ...(read.unavailable.length > 0 ? { unavailable: { version: SUMMARY_VERSION, runs: read.unavailable } } : {})
+      })
       server = { state: 'read', after: read.after }
     } catch (error) {
       if (!(error instanceof ServerFailure)) throw error
@@ -332,7 +352,9 @@ type ServerRead = {
   noRunStart: number
   after: number
   /** Each run read, with the summary stored for it before this collect began. */
-  reads: { runId: string; summary: RunSummary; stored: RunSummary | null }[]
+  reads: { runId: string; summary: RunSummary; stored: RunSummary | null; whole: boolean }[]
+  /** Runs of an older summary version the server answered for without a whole replacement. */
+  unavailable: string[]
 }
 
 /** Reads the server without storing anything: a failure anywhere leaves the store and its position as they were. */
@@ -383,7 +405,26 @@ async function collectFromServer(server: CollectServer, store: StatisticsStore):
     if (runId !== null && traceIdFor(runId) === traceId) refresh.add(runId)
   }
 
-  const wanted = new Set<string>([...pending, ...started, ...refresh])
+  // A summary built with an older version is read again whole, so a change to how a run is summarized reaches it. A
+  // read that fails leaves it as stored, still older, so a later collect reads it again.
+  // A run the server answered for without a whole replacement at this version is not asked for again until records of
+  // it arrive on the pages or the version is raised: the server keeps every record, so asking again gains nothing.
+  const answered =
+    saved !== null && saved.route === server.recordsUrl && saved.unavailable?.version === SUMMARY_VERSION
+      ? new Set(saved.unavailable.runs)
+      : new Set<string>()
+  const outdated = new Set<string>()
+  const unavailable = new Set<string>()
+  for (const traceId of await store.traceIds()) {
+    const stored = await store.get(traceId)
+    if (stored === null || summaryVersionOf(stored) >= SUMMARY_VERSION || !stored.runId.known) continue
+    const runId = stored.runId.value
+    if (traceIdFor(runId) !== traceId) continue
+    if (answered.has(runId) && !seenTraces.has(traceId)) unavailable.add(runId)
+    else outdated.add(runId)
+  }
+
+  const wanted = new Set<string>([...pending, ...started, ...refresh, ...outdated])
   const known = new Set<string>()
   for (const runId of wanted) known.add(traceIdFor(runId))
   let noRunStart = 0
@@ -395,18 +436,21 @@ async function collectFromServer(server: CollectServer, store: StatisticsStore):
   let runsRead = 0
   for (const runId of wanted) {
     const stored = await store.get(traceIdFor(runId))
-    if (stored?.finished === true && !refresh.has(runId)) continue
+    if (stored?.finished === true && !refresh.has(runId) && !outdated.has(runId)) continue
     runsRead += 1
     const documents: unknown[] = []
     await route.pages(0, runId, async (next) => {
       documents.push(...next.documents)
     })
-    const summary = summarizeRun(await decode(documents))
+    const records = await decode(documents)
+    const summary = summarizeRun(records)
+    const whole = summary !== null && holdsRunStart(records) && (stored?.finished !== true || summary.finished)
+    if (outdated.has(runId) && !whole) unavailable.add(runId)
     if (summary === null) {
-      if (stored?.finished !== true) noRunStart += 1
+      if (stored?.finished !== true && !outdated.has(runId)) noRunStart += 1
       continue
     }
-    reads.push({ runId, summary, stored })
+    reads.push({ runId, summary, stored, whole: holdsRunStart(records) })
   }
-  return { runsRead, noRunStart, after: end, reads }
+  return { runsRead, noRunStart, after: end, reads, unavailable: [...unavailable].sort() }
 }

@@ -29,6 +29,11 @@ export type StoredPosition = {
   readonly after: number
   /** Run ids whose run span had not arrived when last read. */
   readonly pending: readonly string[]
+  /**
+   * Run ids whose stored summary is of an older version and which the route answered for, at `version`, without a
+   * whole run: not asked for again until their records arrive on the pages or the summary version is raised.
+   */
+  readonly unavailable?: { readonly version: number; readonly runs: readonly string[] }
 }
 
 /** What putting a summary did. */
@@ -41,7 +46,11 @@ export type FolderPrintEntry = { readonly name: string; readonly size: number; r
 export type FolderPrint = readonly FolderPrintEntry[]
 
 export type PutOptions = {
-  /** Replace a finished summary already stored, because its run was read again from changed records. */
+  /**
+   * Replace a finished summary already stored, because its run was read again whole: from changed records, or from the
+   * Log server because the stored summary was built with an older `SUMMARY_VERSION`. Collecting never sets it for a
+   * summary read from part of a run's records.
+   */
   readonly replaceFinished?: boolean
 }
 
@@ -50,7 +59,7 @@ export type StatisticsStore = {
   /**
    * Keeps the summary of a trace: an unfinished one is replaced; a finished one
    * already stored stays unless `replaceFinished` says its run was read again
-   * from changed records.
+   * whole, from changed records or for an older summary version.
    */
   put(summary: RunSummary, options?: PutOptions): Promise<PutResult>
   /** The folder print saved for a trace, or `null` when none was saved. */
@@ -160,10 +169,22 @@ export function createStatisticsStore(dir: string): StatisticsStore {
         ) {
           return null
         }
+        const unavailable = parsed.unavailable as { version?: unknown; runs?: unknown } | undefined
         return {
           route: parsed.route,
           after: parsed.after,
-          pending: parsed.pending.filter((id): id is string => typeof id === 'string')
+          pending: parsed.pending.filter((id): id is string => typeof id === 'string'),
+          ...(typeof unavailable === 'object' &&
+          unavailable !== null &&
+          typeof unavailable.version === 'number' &&
+          Array.isArray(unavailable.runs)
+            ? {
+                unavailable: {
+                  version: unavailable.version,
+                  runs: unavailable.runs.filter((id): id is string => typeof id === 'string')
+                }
+              }
+            : {})
         }
       } catch {
         return null

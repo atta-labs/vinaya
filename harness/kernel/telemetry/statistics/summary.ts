@@ -81,7 +81,26 @@ export type NotPassed = {
   readonly round: number | null
 }
 
+/**
+ * The version of how `summarizeRun` builds a summary. Raise it whenever a summary built from the same records would
+ * read differently: collecting reads every stored summary of an older version again, whole, from the Log server.
+ * A summary stored before versions were kept has none and counts as older than every version.
+ */
+export const SUMMARY_VERSION = 1
+
+/** The version a stored summary was built with: none recorded reads as zero, older than every version. */
+export const summaryVersionOf = (summary: RunSummary): number =>
+  typeof summary.summaryVersion === 'number' && Number.isInteger(summary.summaryVersion) ? summary.summaryVersion : 0
+
+/** The summary stamped with the version it is built with now, as the store keeps it. */
+export const withSummaryVersion = (summary: RunSummary): RunSummary => ({ ...summary, summaryVersion: SUMMARY_VERSION })
+
 export type RunSummary = {
+  /**
+   * The `SUMMARY_VERSION` the summary was built with, stamped when collecting stores it. A summary stored before
+   * versions were kept has none.
+   */
+  readonly summaryVersion?: number
   readonly runId: Figure<string>
   readonly traceId: string
   readonly workRef: Figure<string>
