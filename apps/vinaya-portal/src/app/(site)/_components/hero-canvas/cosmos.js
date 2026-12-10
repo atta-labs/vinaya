@@ -12,7 +12,8 @@ import { injectCarbon, lookHex, WEAVE } from './harness-metal'
 
 const isDark = () => document.documentElement.dataset.theme === 'dark'
 
-/* experiment: the light scheme's ball, picked by ?ball= (carbon | graphite | pewter | smoke) */
+/* the light scheme's ball: fibre (carbon fibre) by default; ?ball= picks another to compare (carbon, graphite, pewter,
+   pearl, dusk, gunmetal, fibre, smoke) */
 const LIGHT_BALLS = {
   carbon: { colour: '--foreground', metal: 1, rough: 0.4, env: 0.1, mark: '--background' },
   graphite: {
@@ -66,8 +67,13 @@ const LIGHT_BALLS = {
     mark: '--background'
   }
 }
+/* the light halo: none by default; ?halo= brings one back to compare (well, soft or dust) */
 const lightHalo = () => new URLSearchParams(location.search).get('halo') ?? 'none'
-const lightBall = () => LIGHT_BALLS[new URLSearchParams(location.search).get('ball')] ?? LIGHT_BALLS.fibre
+const lightBall = () => {
+  const name = new URLSearchParams(location.search).get('ball')
+  /* only the object's own keys count, so a name such as `constructor` falls back to the default */
+  return name && Object.hasOwn(LIGHT_BALLS, name) ? LIGHT_BALLS[name] : LIGHT_BALLS.fibre
+}
 
 function readCosmosPalette() {
   try {
@@ -389,20 +395,16 @@ export function buildBlackHole(THREE, { radius, seed = 11 }) {
   }
 
   function retheme() {
-    /* the mark stands off the hole: the ink's light colour on the dark ball when dark, the page's colour on the ink
-       disc when light */
+    /* the mark stands off the hole: the ink's light colour on the dark ball when dark, the light ball's own mark colour
+       (the page's colour on the carbon ball) when light */
     paintMark(tokenHex(isDark() ? '--foreground' : lightBall().mark))
     const p = readCosmosPalette()
     if (!p) return
-    /* the carbon ball: when dark in the scheme's darkest colour; when light the light finish's ball (harness-metal.js
-       LIGHT_FINISHES); the halo's grain and burning edge are off, and in light the disk's dust is faint */
-    /* in light there is no ball: the hole is a flat disc of solid ink with no shading or shine (the horizon shader),
-       main's name on it in the page's colour, and the halo becomes the well, a pit in the ink sinking into the page
-       behind the whole harness */
-    /* experiment: the same carbon ball in both schemes (the dark one), no well round it in light */
+    /* the ball in both schemes: when dark in the scheme's darkest colour; when light the light ball (LIGHT_BALLS,
+       carbon fibre by default, its weave from harness-metal.js injectCarbon). The halo shows only in light and only
+       when ?halo= asks for it (well: the pit in the ink | soft: a lighter, shorter pit | dust: the swirling grain, no
+       pit); by default the net and the dust drawn over the ball carry the hole */
     horizon.material = carbonMat
-    /* experiment: the light halo, picked by ?halo= (well: the old pit | soft: a lighter, shorter pit | dust: the
-       swirling grain in the ink, no pit | none) */
     const hv = lightHalo()
     halo.visible = !p.dark && hv !== 'none'
     haloMat.uniforms.uPit.value = hv === 'well' || hv === 'soft' ? 1 : 0
@@ -426,7 +428,7 @@ export function buildBlackHole(THREE, { radius, seed = 11 }) {
     haloMat.uniforms.uBurn.value = p.dark || lightHalo() === 'dust' ? 0 : 1
     paintRamp(THREE, diskMat, p)
     diskMat.uniforms.uAlpha.value = p.dark ? 0.32 : 0.55
-    /* experiment: ?dust=plain keeps the light dust in the ink over the ball too */
+    /* in light the dust that crosses the ball is drawn in the page's colour; ?dust=plain keeps it in the ink */
     diskMat.uniforms.uOver.value = p.dark || new URLSearchParams(location.search).get('dust') === 'plain' ? 0 : 1
     diskMat.uniforms.uOverCol.value.copy(lin(THREE, tokenHex('--background')))
     for (const m of [haloMat, diskMat]) {
@@ -1293,7 +1295,7 @@ export function buildShield(THREE, { radius, detail = 5, inset = 0.82, perEdge =
     paintRamp(THREE, mat, pal)
     mat.uniforms.uFire.value.copy(lin(THREE, pal.fire))
     mat.uniforms.uAlpha.value = pal.dark ? 0.45 : 0.6
-    /* experiment: ?shield=plain turns the light net back to the ink everywhere */
+    /* in light the net's cells that cross the ball are drawn in the page's colour; ?shield=plain keeps them in the ink */
     const plain = new URLSearchParams(location.search).get('shield') === 'plain'
     mat.uniforms.uOver.value = pal.dark || plain ? 0 : 1
     mat.uniforms.uOverCol.value.copy(lin(THREE, tokenHex('--background')))

@@ -69,31 +69,33 @@ LIGHT_FINISHES.blend = {
     mark: '--foreground'
   }
 }
-/* experiment: graphite, the ink lifted toward the page, a step lighter than carbon */
+/* graphite, the ink lifted toward the page, a step lighter than carbon */
 LIGHT_FINISHES.graphite = {
   harness: { colour: { from: '--foreground', to: '--hero-muted', share: 35 }, lit: 0.3, cap: 1.2 },
   sphere: LIGHT_FINISHES.carbon.sphere
 }
-/* experiment: gunmetal, the ink and the page mixed in oklab so their hues cancel to a neutral graphite (oklch turns
+/* gunmetal, the ink and the page mixed in oklab so their hues cancel to a neutral graphite (oklch turns
    the violet ink and the warm page pink), lit by the room in full with its highlights held short of white */
 LIGHT_FINISHES.gunmetal = {
   harness: { colour: { from: '--foreground', to: '--hero-muted', share: 40, space: 'oklab' }, lit: 1, cap: 2.4 },
   sphere: LIGHT_FINISHES.carbon.sphere
 }
-/* experiment: carbon fibre, near-black neutral twill under a clear coat (injectCarbon) */
+/* carbon fibre, the light default: near-black neutral twill under a clear coat (injectCarbon) */
 LIGHT_FINISHES.fibre = {
   harness: { colour: { from: '--foreground', to: '--hero-muted', share: 16, space: 'oklab' }, lit: 1, cap: 1.8 },
   sphere: LIGHT_FINISHES.carbon.sphere,
   fibre: true
 }
-/* experiment: ink, carbon held off the room's light so it stays near black instead of turning slate */
+/* ink, carbon held off the room's light so it stays near black instead of turning slate */
 LIGHT_FINISHES.ink = {
   harness: { colour: { from: '--foreground', to: '--muted-foreground', share: 25 }, lit: 0.25, cap: 1.2 },
   sphere: LIGHT_FINISHES.carbon.sphere
 }
-/* experiment: ?harness= picks the light finish (blend | carbon | graphite | greyMetal | warmWhite | beigeMatte) */
+/* ?harness= picks another light finish to compare (any key of LIGHT_FINISHES: fibre, the default, blend, carbon,
+   graphite, gunmetal, ink, greyMetal, warmWhite, beigeMatte); only the object's own keys count, so a name such as
+   `constructor` falls back to the default */
 const pickedFinish = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('harness')
-export const LIGHT_FINISH = pickedFinish && LIGHT_FINISHES[pickedFinish] ? pickedFinish : 'fibre'
+export const LIGHT_FINISH = pickedFinish && Object.hasOwn(LIGHT_FINISHES, pickedFinish) ? pickedFinish : 'fibre'
 export const lightFinish = () => LIGHT_FINISHES[LIGHT_FINISH]
 
 export const METAL_LOOKS = {
@@ -159,7 +161,7 @@ const sheenLit = (sheen) => (sheen?.lit ? (isDark() ? sheen.lit.dark : sheen.lit
 /* how high the room's light on a look may go, as a multiple of its own colour, in this scheme (0: no cap) */
 const lookCap = (cap) => (cap ? (isDark() ? cap.dark : cap.light) : 0)
 
-/* experiment: carbon fibre. A 2x2 twill of rounded tows laid in world space on whichever plane a face looks along
+/* Carbon fibre. A 2x2 twill of rounded tows laid in world space on whichever plane a face looks along
    (warp and weft alternate in a diagonal staircase), each tow's normal rolled across its width so the room's light
    catches the tows of one direction and not the other, fine fibres along each tow, and a clear coat over it all
    (the material's clearcoat, set where it is on). uCarbon 0 leaves the material as it was. */
@@ -222,7 +224,7 @@ export function injectCarbon(shader, uniforms) {
     .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>${CARBON_ROUGH}`)
     .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${CARBON_NORMAL}`)
 }
-/* the weave's density: tows per world unit, ?weave= to try others */
+/* the weave's density: tows per world unit, 40 unless ?weave= asks for another positive number */
 export const WEAVE = (() => {
   const w = typeof location === 'undefined' ? Number.NaN : Number(new URLSearchParams(location.search).get('weave'))
   return w > 0 ? w : 40
