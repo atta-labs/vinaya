@@ -1,11 +1,9 @@
-import { Heading, Text, cn } from '@vinaya/ui'
+import { ShowcaseHead, ShowcaseHeading, Text, cn } from '@vinaya/ui'
 import { ArrowRight } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { ButtonLink } from '../landing/ButtonLink'
 import { AuraGlow, type AuraPlace, type AuraShape } from '../AuraGlow'
-import { LetterText } from '../hero-canvas/LetterText'
 import { Figures } from './Figures'
-import { Play } from './Play'
 import { SkyPage } from '../hero-canvas/SkyPage'
 import { WRAP } from '../../vinaya-process/_components/process-styles'
 
@@ -23,14 +21,12 @@ export interface PartAuras {
  * the Engine's are all this page, built from the same sections below with their own words, pictures and mark, so a
  * change to a section changes it on all three. */
 export interface PartLandingContent {
-  /** the part's own drawing, playing over its name; a page without one opens on its name alone */
+  /** the part's own drawing, above its name; a page without one opens on its name alone */
   mark?: ReactNode
-  /** the colour its numbers and labels are marked in */
-  accent: string
   auras: PartAuras
   tag: string
-  /** the headline, one line per phrase */
-  title: readonly string[]
+  /** the headline's two lines: the title, then the faded line under it */
+  title: readonly [string, string]
   lead: string
   /** its docs page, where it has one */
   docs?: string
@@ -40,7 +36,7 @@ export interface PartLandingContent {
   stack: readonly { icon: ReactNode; name: string }[]
   /** the three things the page says, each with its picture */
   blocks: readonly PartBlockContent[]
-  /** where to go next, told in its own words for the closing section, with its own mark and colour */
+  /** where to go next, told in its own words for the closing section, with its own mark */
   next: PartNext
 }
 
@@ -53,7 +49,6 @@ export interface PartBlockContent {
 
 export interface PartNext {
   mark: ReactNode
-  accent: string
   href: string
   label: string
   eyebrow: string
@@ -65,94 +60,74 @@ export interface PartNext {
 /** every section's room above and below; the hero takes the whole first screen instead */
 const SECTION = 'py-20 md:py-28'
 
-/** The opening screen: the part's mark, its name, the headline, the lead and the way on. It fills the screen under
- * the top bar with its words in the middle, whether the part has a mark or not. */
+/** An id from words: lower case, one dash between them */
+const slug = (words: string): string => words.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+
+/** The opening screen: the part's mark, its name, the headline, the lead and the way on, on the library's page head,
+ * centred. It fills the screen under the top bar with its words in the middle, whether the part has a mark or not. */
 export function PartHero({ page }: { page: PartLandingContent }) {
+  const [title, line] = page.title
   return (
     <section className='relative flex min-h-[calc(100dvh-3.5rem)] flex-col justify-center overflow-hidden py-16'>
       <div className={cn(WRAP, 'relative')}>
-        <Play className='mx-auto flex max-w-3xl flex-col items-center gap-6 text-center'>
-          {page.mark}
-          <span className={cn('-mt-2', page.accent)}>
-            <Text as='span' variant='eyebrow'>
-              <LetterText text={page.tag} mode='type' step={0.03} />
-            </Text>
-          </span>
-          <Heading caps level={1} weight='medium' family='sans' variant='display'>
-            {page.title.map((line, n) => (
-              <span key={line} className='block'>
-                <LetterText text={line} mode='flicker' delay={n * 0.25} />
-              </span>
-            ))}
-          </Heading>
-          <Text tracking='wide' caps variant='lead' tone='muted' weight='medium' className='max-w-2xl'>
-            <LetterText text={page.lead} mode='type' delay={0.8} />
-          </Text>
-          <div className='after-words flex flex-wrap justify-center gap-3'>
-            {page.docs && <ButtonLink href={page.docs}>Read the docs</ButtonLink>}
-            <ButtonLink href={page.next.href} variant={page.docs ? 'outline' : 'default'}>
-              {page.next.label}
-              <ArrowRight />
-            </ButtonLink>
-          </div>
-        </Play>
+        <ShowcaseHead
+          center
+          mark={page.mark}
+          eyebrow={page.tag}
+          titleId={`${slug(page.tag)}-title`}
+          title={title}
+          line={line}
+          actions={
+            <>
+              {page.docs && <ButtonLink href={page.docs}>Read the docs</ButtonLink>}
+              <ButtonLink href={page.next.href} variant={page.docs ? 'outline' : 'default'}>
+                {page.next.label}
+                <ArrowRight />
+              </ButtonLink>
+            </>
+          }
+        >
+          {page.lead}
+        </ShowcaseHead>
       </div>
     </section>
   )
 }
 
-/** One thing the page says: its number and eyebrow, its title, its line, and its picture beside them, the picture on
- * alternate sides down the page, over the aura its place and tone pick. */
-export function PartBlock({
-  block,
-  index,
-  accent,
-  auras
-}: {
-  block: PartBlockContent
-  index: number
-  accent: string
-  auras: PartAuras
-}) {
+/** One thing the page says: a section heading (its number and name as a muted eyebrow, its title and its line) over its
+ * picture, over the aura its place and tone pick. */
+export function PartBlock({ block, index, auras }: { block: PartBlockContent; index: number; auras: PartAuras }) {
   return (
-    <section className={cn(SECTION, 'relative isolate')}>
+    <ShowcaseHeading
+      id={`${slug(block.eyebrow)}-${index + 1}`}
+      eyebrow={`${String(index + 1).padStart(2, '0')} · ${block.eyebrow}`}
+      eyebrowTone='muted'
+      title={block.title}
+      line={block.line}
+      className={cn(WRAP, SECTION, 'relative isolate')}
+    >
       <AuraGlow
         at={auras.places[index % auras.places.length] ?? 'middle'}
         shape={auras.shape}
         strong={auras.strong}
         tone={auras.tones[index % auras.tones.length] ?? 'text-ring'}
       />
-      <div className={cn(WRAP, 'grid items-center gap-10 md:grid-cols-2 md:gap-16')}>
-        <div className={cn('grid place-items-center', index % 2 === 1 && 'md:order-2')}>
-          {/* every picture is drawn on one 520 by 304 stage; it is scaled to its column, never redrawn */}
-          <span aria-hidden='true' className='[zoom:0.64] sm:[zoom:0.95] md:[zoom:0.56] lg:[zoom:0.8] xl:[zoom:0.92]'>
-            {block.art}
-          </span>
-        </div>
-        <Play className='flex flex-col gap-4'>
-          <span className={accent}>
-            <Text as='span' variant='eyebrow' size='xs'>
-              {String(index + 1).padStart(2, '0')} · {block.eyebrow}
-            </Text>
-          </span>
-          <Heading caps level={2} weight='medium' family='sans' variant='page'>
-            <LetterText text={block.title} mode='type' step={0.025} />
-          </Heading>
-          <Text variant='lead' tone='muted' className='max-w-md'>
-            <LetterText text={block.line} mode='type' delay={block.title.length * 0.025 + 0.2} />
-          </Text>
-        </Play>
+      <div className='grid place-items-center'>
+        {/* every picture is drawn on one 520 by 304 stage; it is scaled to its column, never redrawn */}
+        <span aria-hidden='true' className='[zoom:0.64] sm:[zoom:0.95] md:[zoom:0.56] lg:[zoom:0.8] xl:[zoom:0.92]'>
+          {block.art}
+        </span>
       </div>
-    </section>
+    </ShowcaseHeading>
   )
 }
 
 /** The part in figures, and what it runs on: each tool's mark and name in a pill */
-export function PartFigures({ stats, stack, accent }: Pick<PartLandingContent, 'stats' | 'stack' | 'accent'>) {
+export function PartFigures({ stats, stack }: Pick<PartLandingContent, 'stats' | 'stack'>) {
   return (
     <section className={cn(SECTION, 'relative')}>
       <div className={cn(WRAP, 'flex flex-col items-center gap-12')}>
-        <Figures stats={stats} accent={accent} />
+        <Figures stats={stats} />
         <div className='flex flex-col items-center gap-4'>
           <Text as='span' variant='eyebrow' size='sm' tone='muted'>
             Runs on
@@ -178,25 +153,21 @@ export function PartFigures({ stats, stack, accent }: Pick<PartLandingContent, '
   )
 }
 
-/** The close: where to go next, in its own words, with its own mark */
+/** The close: where to go next, in its own words, with its own mark, on a section heading */
 export function PartClose({ next }: { next: PartNext }) {
   return (
     <section className={SECTION}>
       <div className={WRAP}>
-        <div className='grid items-center gap-10 rounded-2xl border border-border bg-card p-8 md:grid-cols-[minmax(0,1fr)_auto] md:gap-16 md:p-16'>
-          <Play className='flex flex-col gap-5'>
-            <span className={next.accent}>
-              <Text as='span' variant='eyebrow' size='xs'>
-                <LetterText text={next.eyebrow} mode='type' step={0.03} />
-              </Text>
-            </span>
-            <Heading caps level={2} weight='medium' family='sans' variant='page'>
-              <LetterText text={next.title} mode='type' step={0.025} />
-            </Heading>
-            <Text variant='lead' tone='muted' className='max-w-md'>
-              {next.lead}
-            </Text>
-            <div className='mt-2 flex flex-wrap gap-3'>
+        <div className='flex flex-col items-center gap-8 rounded-2xl border border-border bg-card p-8 md:p-16'>
+          {next.mark}
+          <ShowcaseHeading
+            id={`${slug(next.title)}-next`}
+            eyebrow={next.eyebrow}
+            eyebrowTone='muted'
+            title={next.title}
+            line={next.lead}
+          >
+            <div className='flex flex-wrap justify-center gap-3'>
               <ButtonLink href={next.href}>
                 {next.label}
                 <ArrowRight />
@@ -207,8 +178,7 @@ export function PartClose({ next }: { next: PartNext }) {
                 </ButtonLink>
               )}
             </div>
-          </Play>
-          <div className='justify-self-center'>{next.mark}</div>
+          </ShowcaseHeading>
         </div>
       </div>
     </section>
@@ -224,10 +194,10 @@ export function PartLanding({ page }: { page: PartLandingContent }) {
       <main className='text-foreground'>
         <PartHero page={page} />
         {page.blocks.map((block, i) => (
-          <PartBlock key={block.title} block={block} index={i} accent={page.accent} auras={page.auras} />
+          <PartBlock key={block.title} block={block} index={i} auras={page.auras} />
         ))}
         <div className='bg-muted'>
-          <PartFigures stats={page.stats} stack={page.stack} accent={page.accent} />
+          <PartFigures stats={page.stats} stack={page.stack} />
           <PartClose next={page.next} />
         </div>
       </main>

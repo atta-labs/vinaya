@@ -14,7 +14,7 @@ export default function DevReviewLoopPage() {
       page={{
         kind: 'dev',
         tag: 'Dev review loop',
-        title: ['Develop, review,', 'merge.'],
+        title: ['Develop, review,', 'merge'],
         lead: 'One task goes round until it is ready to merge. Or it stops and tells you why.',
         docs: '/docs/process/executing/the-loop',
         stats: [
@@ -33,19 +33,19 @@ export default function DevReviewLoopPage() {
         blocks: [
           {
             eyebrow: 'Build',
-            title: 'A Developer that works alone.',
+            title: 'A Developer that works alone',
             line: 'Its own worktree, its own sandbox. Claude Code or Codex.',
             art: <BuildArt />
           },
           {
             eyebrow: 'Gates',
-            title: 'Machines check first.',
+            title: 'Machines check first',
             line: 'Tests, CI, mergeability and a security scan run before any reviewer is called. A red gate goes straight back to the Developer.',
             art: <GatesArt />
           },
           {
             eyebrow: 'Review',
-            title: 'Two fresh reviewers, every round.',
+            title: 'Two fresh reviewers, every round',
             line: 'Code and security. A clean copy each time. No way to push.',
             art: <TwoReviewersArt />
           }
@@ -55,7 +55,7 @@ export default function DevReviewLoopPage() {
           href: PLAN_REVIEW_LOOP_HREF,
           label: 'Draft, review, approve',
           eyebrow: 'Before it · Plan review loop',
-          title: 'Draft, review, approve.',
+          title: 'Draft, review, approve',
           lead: 'Your doc becomes tasks an agent can finish. Nothing is published until you approve.',
           docs: '/docs/process/thinking'
         }
