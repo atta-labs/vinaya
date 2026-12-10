@@ -76,7 +76,7 @@ export function ProposalShot() {
             <Text as='span' variant='eyebrow' size='2xs' tone='muted'>
               WHAT CHANGES
             </Text>
-            <Text as='span' variant='title' size='2xl' weight='medium'>
+            <Text as='span' variant='title' size='xl' weight='medium' className='lg:text-2xl'>
               Run the documentation check before push
             </Text>
           </div>
