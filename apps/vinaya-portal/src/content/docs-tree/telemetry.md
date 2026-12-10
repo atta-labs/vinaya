@@ -1,6 +1,6 @@
 # Telemetry — definition
 
-Summary: The Log's record, counted: cost, time, review strictness, which checks catch most. vinaya-sync reads stored events from your folder or server into a local cache, and a set of questions reads the cache.
+Summary: The Log's record, counted: cost, time, review strictness, which checks fail most often. vinaya-sync reads stored events from your folder or server into a local cache, and a set of questions reads the cache.
 Parent: Features
 Badges: vinaya-sync · Local cache · Ten questions, plus a confidence comparison · Unknown, never zero
 
