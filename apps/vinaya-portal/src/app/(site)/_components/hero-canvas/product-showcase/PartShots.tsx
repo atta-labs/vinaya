@@ -179,10 +179,7 @@ export function LogShot() {
       <ShowcasePiece height='h-110' at='lg:left-6 lg:top-20 lg:w-[60%]'>
         <Win className='h-full'>
           <Bar name='events.jsonl'>
-            <span className='inline-flex items-center gap-1.5 text-success'>
-              <span aria-hidden className='size-1.5 rounded-full bg-success motion-safe:animate-pulse' />
-              delivered live
-            </span>
+            <span className='text-muted-foreground'>Example run</span>
           </Bar>
           <ol className='flex flex-col font-mono text-xs'>
             {EVENTS.map((row, i) => (
@@ -323,7 +320,7 @@ export function HarnessTileShot({ logoUrl, alone }: { logoUrl: string | null; al
       <div className={cn('flex w-full max-w-sm max-sm:[&>div]:justify-start', alone && '[&>div]:justify-start')}>
         <VinayaPanel lit logoUrl={logoUrl} stages={3} />
       </div>
-      <Handover label='Vinaya Brain proposes' />
+      <Handover label='Planned: Vinaya Brain proposes' />
       <div data-around='' className='hidden w-full max-w-sm lg:flex'>
         <ProductPanel release='next' />
       </div>
@@ -341,15 +338,12 @@ export function EngineTileShot() {
   )
 }
 
-/** The Log's tile: one task's events, delivered live. */
+/** The Log's tile: one task's events, as an example run. */
 export function LogTileShot() {
   return (
     <Win>
       <Bar name='events.jsonl'>
-        <span className='inline-flex items-center gap-1.5 text-success'>
-          <span aria-hidden className='size-1.5 rounded-full bg-success motion-safe:animate-pulse' />
-          live
-        </span>
+        <span className='text-muted-foreground'>Example run</span>
       </Bar>
       <ol className='flex flex-col font-mono text-xs'>
         {EVENTS.map((row, i) => (

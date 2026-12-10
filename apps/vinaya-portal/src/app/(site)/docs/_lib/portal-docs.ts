@@ -271,7 +271,7 @@ export const DOCS_NAV: DocsGroup[] = [
           {
             title: 'Overview',
             href: `${F}/brain`,
-            line: 'What the Brain shows, measures, finds and proposes',
+            line: 'What the Brain shows and measures; finding and proposing are planned',
             source: 'brain-overview.md'
           },
           {
@@ -309,11 +309,17 @@ export const DOCS_NAV: DocsGroup[] = [
               )
             ]
           },
-          md(F, 'studio/findings', 'Findings', 'Investigate recurring patterns in the Log', 'brain-findings.md'),
+          md(
+            F,
+            'studio/findings',
+            'Findings',
+            'Planned: investigate recurring patterns in the Log',
+            'brain-findings.md'
+          ),
           {
             title: 'Proposals',
             href: `${F}/proposals`,
-            line: 'The Log turns runs into proposals; the Principal approves',
+            line: 'Planned: the Log turns runs into proposals; the Principal approves',
             source: '1.1.4-self-improvement.md'
           }
         ]

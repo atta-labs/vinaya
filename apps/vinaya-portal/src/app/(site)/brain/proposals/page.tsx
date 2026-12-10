@@ -4,7 +4,8 @@ import { ProposalsGrid } from './_components/ProposalsGrid'
 
 export const metadata = {
   title: 'Proposals · Vinaya Brain',
-  description: 'The Council reads the Log across many runs and proposes changes to the process. A person approves.'
+  description:
+    'Planned: the Council reads the Log across many runs and proposes changes to the process, and a person approves. Not built yet.'
 }
 
 export default function ProposalsPage() {

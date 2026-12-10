@@ -27,7 +27,7 @@ export function ImproverProposals({ on }: { on: (from: number) => boolean }) {
       <div className='flex items-start justify-between gap-3 px-4 pt-4 pb-3.5 @md:gap-4 @md:px-6 @md:pt-[22px] @md:pb-[18px]'>
         <div className='flex flex-col gap-1'>
           <Text as='span' size='sm' tone='muted'>
-            From Checkout v2<span className='@md:hidden'> · 3 proposals</span>
+            Example of the planned workflow, from Checkout v2<span className='@md:hidden'> · 3 proposals</span>
           </Text>
           <Heading level={3} weight='medium' className='text-lg tracking-tight @md:text-[1.375rem]'>
             The Improver
