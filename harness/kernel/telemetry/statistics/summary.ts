@@ -616,7 +616,7 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
   const legs = records.filter((r) => isEvent(r, E.exited)).length
   const carried = legs > 1
   // The highest round number the records name is the run's round count, never a recorded count above it: a runner
-  // that counted every round ending recorded one more round each time a ready push sent the developer back. A carried
+  // that counted every round ending recorded one more round each time a failed ready push reopened the round. A carried
   // run also counts its round starts, for a later process that restarted its numbers at 1. The recorded count stands
   // in only when no record names a round.
   const highestRound = highestRoundNamed(records)
