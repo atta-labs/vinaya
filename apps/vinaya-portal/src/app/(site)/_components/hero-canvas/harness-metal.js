@@ -69,7 +69,31 @@ LIGHT_FINISHES.blend = {
     mark: '--foreground'
   }
 }
-export const LIGHT_FINISH = 'blend'
+/* experiment: graphite, the ink lifted toward the page, a step lighter than carbon */
+LIGHT_FINISHES.graphite = {
+  harness: { colour: { from: '--foreground', to: '--hero-muted', share: 35 }, lit: 0.3, cap: 1.2 },
+  sphere: LIGHT_FINISHES.carbon.sphere
+}
+/* experiment: gunmetal, the ink and the page mixed in oklab so their hues cancel to a neutral graphite (oklch turns
+   the violet ink and the warm page pink), lit by the room in full with its highlights held short of white */
+LIGHT_FINISHES.gunmetal = {
+  harness: { colour: { from: '--foreground', to: '--hero-muted', share: 40, space: 'oklab' }, lit: 1, cap: 2.4 },
+  sphere: LIGHT_FINISHES.carbon.sphere
+}
+/* experiment: carbon fibre, near-black neutral twill under a clear coat (injectCarbon) */
+LIGHT_FINISHES.fibre = {
+  harness: { colour: { from: '--foreground', to: '--hero-muted', share: 16, space: 'oklab' }, lit: 1, cap: 1.8 },
+  sphere: LIGHT_FINISHES.carbon.sphere,
+  fibre: true
+}
+/* experiment: ink, carbon held off the room's light so it stays near black instead of turning slate */
+LIGHT_FINISHES.ink = {
+  harness: { colour: { from: '--foreground', to: '--muted-foreground', share: 25 }, lit: 0.25, cap: 1.2 },
+  sphere: LIGHT_FINISHES.carbon.sphere
+}
+/* experiment: ?harness= picks the light finish (blend | carbon | graphite | greyMetal | warmWhite | beigeMatte) */
+const pickedFinish = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('harness')
+export const LIGHT_FINISH = pickedFinish && LIGHT_FINISHES[pickedFinish] ? pickedFinish : 'blend'
 export const lightFinish = () => LIGHT_FINISHES[LIGHT_FINISH]
 
 export const METAL_LOOKS = {
@@ -117,7 +141,7 @@ const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyV
 const colourCss = (colour) =>
   typeof colour === 'string'
     ? cssVar(colour)
-    : `color-mix(in oklch, ${colourCss(colour.from)}, ${colourCss(colour.to)} ${colour.share}%)`
+    : `color-mix(in ${colour.space ?? 'oklch'}, ${colourCss(colour.from)}, ${colourCss(colour.to)} ${colour.share}%)`
 /* a colour named by a look: a theme variable, or a mix of two ({ from, to, share }), mixes nesting */
 export const lookHex = (colour) => (typeof colour === 'string' ? tokenHex(colour) : colorHex(colourCss(colour)))
 /* a look's colour variable: one name, or one per colour scheme ({ dark, light }) */
@@ -135,8 +159,78 @@ const sheenLit = (sheen) => (sheen?.lit ? (isDark() ? sheen.lit.dark : sheen.lit
 /* how high the room's light on a look may go, as a multiple of its own colour, in this scheme (0: no cap) */
 const lookCap = (cap) => (cap ? (isDark() ? cap.dark : cap.light) : 0)
 
+/* experiment: carbon fibre. A 2x2 twill of rounded tows laid in world space on whichever plane a face looks along
+   (warp and weft alternate in a diagonal staircase), each tow's normal rolled across its width so the room's light
+   catches the tows of one direction and not the other, fine fibres along each tow, and a clear coat over it all
+   (the material's clearcoat, set where it is on). uCarbon 0 leaves the material as it was. */
+const CARBON_VERT_HEAD = 'varying vec3 vCfPos;\nvarying vec3 vCfNrm;\n'
+const CARBON_VERT_BODY =
+  '  vCfPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\n  vCfNrm = normalize(mat3(modelMatrix) * objectNormal);\n'
+const CARBON_FRAG_HEAD = `varying vec3 vCfPos;
+varying vec3 vCfNrm;
+uniform float uCarbon;
+uniform float uWeave;
+float cfHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+float cfNoise(vec3 p) {
+  vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(cfHash(i), cfHash(i + vec3(1, 0, 0)), f.x), mix(cfHash(i + vec3(0, 1, 0)), cfHash(i + vec3(1, 1, 0)), f.x), f.y),
+    mix(mix(cfHash(i + vec3(0, 0, 1)), cfHash(i + vec3(1, 0, 1)), f.x), mix(cfHash(i + vec3(0, 1, 1)), cfHash(i + vec3(1, 1, 1)), f.x), f.y),
+    f.z);
+}
+vec2 cfWeave(vec3 p, vec3 nW, out vec3 tilt) {
+  vec3 a = abs(nW);
+  vec2 q; vec3 ax; vec3 ay;
+  if (a.x >= a.y && a.x >= a.z) { q = p.yz; ax = vec3(0.0, 1.0, 0.0); ay = vec3(0.0, 0.0, 1.0); }
+  else if (a.y >= a.z) { q = p.xz; ax = vec3(1.0, 0.0, 0.0); ay = vec3(0.0, 0.0, 1.0); }
+  else { q = p.xy; ax = vec3(1.0, 0.0, 0.0); ay = vec3(0.0, 1.0, 0.0); }
+  q *= uWeave;
+  /* band-limit: where a tow covers only a few pixels the weave would alias into jagged pixels, so it fades to its own
+     average as it nears the pixel size (fwidth: how many tows one pixel spans) */
+  vec2 dq = fwidth(q);
+  float fade = 1.0 - smoothstep(0.12, 0.45, max(dq.x, dq.y));
+  vec2 c = floor(q); vec2 f = fract(q);
+  bool warp = mod(c.x + c.y, 4.0) < 2.0;
+  float across = warp ? f.y : f.x;
+  float along = warp ? f.x : f.y;
+  /* rounded across its width; a tow floats on unbroken over its two cells (the twill), so nothing marks the cell */
+  float prof = sin(3.14159 * across);
+  /* fine fibres running along the tow: streaks across its width, long along it */
+  float fib = 0.96 + 0.04 * cfNoise(vec3((warp ? q.x : q.y) * 1.5, (warp ? q.y : q.x) * 24.0, warp ? 0.0 : 5.0));
+  tilt = (warp ? ay : ax) * cos(3.14159 * across) * 0.08 * fade;
+  float tone = mix(0.86, 1.0, prof) * fib * (warp ? 1.0 : 0.93);
+  return vec2(mix(0.93, tone, fade), mix(0.5, warp ? 0.48 : 0.53, fade));
+}
+`
+const CARBON_ROUGH = `
+  vec3 cfTilt = vec3(0.0);
+  vec2 cf = cfWeave(vCfPos, normalize(vCfNrm), cfTilt);
+  diffuseColor.rgb *= mix(1.0, cf.x, uCarbon);
+  roughnessFactor = mix(roughnessFactor, cf.y, uCarbon);`
+const CARBON_NORMAL = `
+  normal = normalize(normal + uCarbon * (viewMatrix * vec4(cfTilt, 0.0)).xyz);`
+
+/* add the carbon fibre to a standard or physical material's shader (uniforms: uCarbon, uWeave) */
+export function injectCarbon(shader, uniforms) {
+  shader.uniforms.uCarbon = uniforms.uCarbon
+  shader.uniforms.uWeave = uniforms.uWeave
+  shader.vertexShader = shader.vertexShader
+    .replace('void main() {', `${CARBON_VERT_HEAD}void main() {`)
+    .replace('#include <begin_vertex>', `#include <begin_vertex>\n${CARBON_VERT_BODY}`)
+  shader.fragmentShader = shader.fragmentShader
+    .replace('void main() {', `${CARBON_FRAG_HEAD}void main() {`)
+    .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>${CARBON_ROUGH}`)
+    .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${CARBON_NORMAL}`)
+}
+/* the weave's density: tows per world unit, ?weave= to try others */
+export const WEAVE = (() => {
+  const w = typeof location === 'undefined' ? Number.NaN : Number(new URLSearchParams(location.search).get('weave'))
+  return w > 0 ? w : 40
+})()
+export const carbonOn = () => !isDark() && !!lightFinish().fibre
+
 function wornMetal({ token, lean, metalness, roughness, wear, streak, sheen = null, cap = null }) {
-  const mat = new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshPhysicalMaterial({
     name: 'harness-worn-metal',
     color: lookColor({ token, lean }),
     metalness,
@@ -156,7 +250,12 @@ function wornMetal({ token, lean, metalness, roughness, wear, streak, sheen = nu
   mat.userData.uLit = uLit
   const uCap = { value: lookCap(cap) }
   mat.userData.uCap = uCap
+  const carbon = { uCarbon: { value: carbonOn() ? 1 : 0 }, uWeave: { value: WEAVE } }
+  mat.userData.carbon = carbon
+  mat.clearcoat = carbonOn() ? 0.12 : 0
+  mat.clearcoatRoughness = 0.35
   mat.onBeforeCompile = (shader) => {
+    injectCarbon(shader, carbon)
     shader.uniforms.uSheen = uSheen
     shader.uniforms.uLit = uLit
     shader.uniforms.uCap = uCap
@@ -239,6 +338,10 @@ export function dressHarness(harness, { renderer, scene, look = 'gunmetal' }) {
   return {
     retheme() {
       mat.color.copy(lookColor(spec))
+      const fibre = carbonOn()
+      mat.userData.carbon.uCarbon.value = fibre ? 1 : 0
+      mat.clearcoat = fibre ? 0.12 : 0
+      mat.clearcoatRoughness = 0.35
       if (spec.sheen) mat.userData.uSheen.value.copy(sheenColor(spec.sheen))
       mat.userData.uLit.value = sheenLit(spec.sheen)
       mat.userData.uCap.value = lookCap(spec.cap)

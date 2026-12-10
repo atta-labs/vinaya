@@ -1,5 +1,5 @@
 import { tokenHex } from '@vinaya/ui'
-import { lightFinish, lookHex } from './harness-metal'
+import { injectCarbon, lookHex, WEAVE } from './harness-metal'
 
 /* The cosmos of the portal test (the `portal` option of hero-scene.js): main as a black hole, the shield of hexagons
    round it, and the energy flowing through the universe round it all.
@@ -11,6 +11,63 @@ import { lightFinish, lookHex } from './harness-metal'
    round it but its disk's dust (buildBlackHole's retheme). */
 
 const isDark = () => document.documentElement.dataset.theme === 'dark'
+
+/* experiment: the light scheme's ball, picked by ?ball= (carbon | graphite | pewter | smoke) */
+const LIGHT_BALLS = {
+  carbon: { colour: '--foreground', metal: 1, rough: 0.4, env: 0.1, mark: '--background' },
+  graphite: {
+    colour: { from: '--foreground', to: '--muted-foreground', share: 45 },
+    metal: 1,
+    rough: 0.35,
+    env: 0.5,
+    mark: '--background'
+  },
+  pewter: {
+    colour: { from: '--hero-muted', to: '--muted-foreground', share: 35 },
+    metal: 1,
+    rough: 0.3,
+    env: 1,
+    mark: '--foreground'
+  },
+  pearl: {
+    colour: { from: '--hero-muted', to: '--muted-foreground', share: 12 },
+    metal: 0.5,
+    rough: 0.25,
+    env: 0.9,
+    mark: '--foreground'
+  },
+  dusk: {
+    colour: { from: '--foreground', to: '--hero-muted', share: 55 },
+    metal: 1,
+    rough: 0.3,
+    env: 0.6,
+    mark: '--background'
+  },
+  gunmetal: {
+    colour: { from: '--foreground', to: '--hero-muted', share: 62, space: 'oklab' },
+    metal: 1,
+    rough: 0.22,
+    env: 1.2,
+    mark: '--background'
+  },
+  fibre: {
+    colour: { from: '--foreground', to: '--hero-muted', share: 16, space: 'oklab' },
+    metal: 1,
+    rough: 0.5,
+    env: 0.4,
+    mark: '--background',
+    fibre: true
+  },
+  smoke: {
+    colour: { from: '--foreground', to: '--muted-foreground', share: 20 },
+    metal: 0.6,
+    rough: 0.22,
+    env: 0.7,
+    mark: '--background'
+  }
+}
+const lightHalo = () => new URLSearchParams(location.search).get('halo') ?? 'soft'
+const lightBall = () => LIGHT_BALLS[new URLSearchParams(location.search).get('ball')] ?? LIGHT_BALLS.carbon
 
 function readCosmosPalette() {
   try {
@@ -72,7 +129,7 @@ const HALO_VS = `
   }`
 const HALO_FS = `
   uniform float uR; uniform float uHalf; uniform float uTime; uniform float uAlpha;
-  uniform vec3 uGlow; uniform vec3 uHorizon; uniform float uBurn; uniform float uPit; uniform vec3 uPage;
+  uniform vec3 uGlow; uniform vec3 uHorizon; uniform float uBurn; uniform float uPit; uniform vec3 uPage; uniform float uPitAmt; uniform float uReach;
   varying vec2 vUv;
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float soft(vec2 p) {
@@ -86,7 +143,7 @@ const HALO_FS = `
        a thin ring of matter in the page's colour orbiting just outside the edge, faster the closer it is, so the
        hole's limit shows against the pit */
     if (uPit > 0.5) {
-      float pit = x < 1.0 ? 1.0 : pow(1.0 - smoothstep(1.0, 2.75, x), 2.2);
+      float pit = uPitAmt * (x < 1.0 ? 1.0 : pow(1.0 - smoothstep(1.0, uReach, x), 2.2));
       float ph = atan(p.y, p.x) + uTime * 0.5 * pow(1.0 / max(x, 1.0), 3.0);
       vec2 pc = vec2(floor(ph * 240.0), floor(log(max(x, 1.0)) * 260.0));
       float speck = pow(hash(pc), 9.0) * 2.2;
@@ -187,7 +244,9 @@ export function buildBlackHole(THREE, { radius, seed = 11 }) {
   })
   /* in light the hole is a ball of dark carbon metal lit by the room the harness is lit by (harness-metal.js sets
      the scene's environment): the same family as the harness's plates, and nothing round it (retheme) */
-  const carbonMat = new THREE.MeshStandardMaterial({ name: 'black-hole-carbon', metalness: 1, roughness: 0.32 })
+  const carbonMat = new THREE.MeshPhysicalMaterial({ name: 'black-hole-carbon', metalness: 1, roughness: 0.32 })
+  const fibre = { uCarbon: { value: 0 }, uWeave: { value: WEAVE } }
+  carbonMat.onBeforeCompile = (shader) => injectCarbon(shader, fibre)
   const horizon = new THREE.Mesh(new THREE.SphereGeometry(radius, 96, 64), horizonMat)
   horizon.name = 'black-hole-horizon'
   group.add(horizon)
@@ -203,7 +262,9 @@ export function buildBlackHole(THREE, { radius, seed = 11 }) {
       uHorizon: { value: new THREE.Color() },
       uBurn: { value: 0 },
       uPit: { value: 0 },
-      uPage: { value: new THREE.Color() }
+      uPage: { value: new THREE.Color() },
+      uPitAmt: { value: 1 },
+      uReach: { value: 2.75 }
     },
     vertexShader: HALO_VS,
     fragmentShader: HALO_FS,
@@ -305,7 +366,7 @@ export function buildBlackHole(THREE, { radius, seed = 11 }) {
   function retheme() {
     /* the mark stands off the hole: the ink's light colour on the dark ball when dark, the page's colour on the ink
        disc when light */
-    paintMark(tokenHex(isDark() ? '--foreground' : '--background'))
+    paintMark(tokenHex(isDark() ? '--foreground' : lightBall().mark))
     const p = readCosmosPalette()
     if (!p) return
     /* the carbon ball: when dark in the scheme's darkest colour; when light the light finish's ball (harness-metal.js
@@ -313,23 +374,31 @@ export function buildBlackHole(THREE, { radius, seed = 11 }) {
     /* in light there is no ball: the hole is a flat disc of solid ink with no shading or shine (the horizon shader),
        main's name on it in the page's colour, and the halo becomes the well, a pit in the ink sinking into the page
        behind the whole harness */
-    horizon.material = p.dark ? carbonMat : horizonMat
-    halo.visible = !p.dark
-    haloMat.uniforms.uPit.value = p.dark ? 0 : 1
+    /* experiment: the same carbon ball in both schemes (the dark one), no well round it in light */
+    horizon.material = carbonMat
+    /* experiment: the light halo, picked by ?halo= (well: the old pit | soft: a lighter, shorter pit | dust: the
+       swirling grain in the ink, no pit | none) */
+    const hv = lightHalo()
+    halo.visible = !p.dark && hv !== 'none'
+    haloMat.uniforms.uPit.value = hv === 'well' || hv === 'soft' ? 1 : 0
+    haloMat.uniforms.uPitAmt.value = hv === 'soft' ? 0.5 : 1
+    haloMat.uniforms.uReach.value = hv === 'soft' ? 2.0 : 2.75
     haloMat.uniforms.uPage.value.copy(lin(THREE, tokenHex('--background')))
-    const ball = lightFinish().sphere
-    carbonMat.color.copy(lin(THREE, p.dark ? p.horizon : lookHex(ball.colour)))
-    /* on a dark page the room's full light turns the ball to chrome: it takes a fraction of it, so it stays carbon */
-    carbonMat.envMapIntensity = p.dark ? 0.1 : 1
-    carbonMat.roughness = p.dark ? 0.4 : ball.rough
-    carbonMat.metalness = p.dark ? 1 : ball.metal
+    const lb = lightBall()
+    carbonMat.color.copy(lin(THREE, p.dark ? p.horizon : lookHex(lb.colour)))
+    carbonMat.envMapIntensity = p.dark ? 0.1 : lb.env
+    carbonMat.roughness = p.dark ? 0.4 : lb.rough
+    carbonMat.metalness = p.dark ? 1 : lb.metal
+    fibre.uCarbon.value = !p.dark && lb.fibre ? 1 : 0
+    carbonMat.clearcoat = !p.dark && lb.fibre ? 0.15 : 0
+    carbonMat.clearcoatRoughness = 0.4
     horizonMat.uniforms.uHorizon.value.copy(lin(THREE, p.horizon))
     horizonMat.uniforms.uGlow.value.copy(lin(THREE, p.glow))
     horizonMat.uniforms.uRim.value = 0 // no line round main: the hole's edge is the hole's own colour
     haloMat.uniforms.uGlow.value.copy(lin(THREE, p.glow))
-    haloMat.uniforms.uAlpha.value = p.dark ? 0.7 : 0.55
+    haloMat.uniforms.uAlpha.value = p.dark ? 0.7 : lightHalo() === 'dust' ? 1 : 0.55
     haloMat.uniforms.uHorizon.value.copy(lin(THREE, p.horizon))
-    haloMat.uniforms.uBurn.value = p.dark ? 0 : 1
+    haloMat.uniforms.uBurn.value = p.dark || lightHalo() === 'dust' ? 0 : 1
     paintRamp(THREE, diskMat, p)
     diskMat.uniforms.uAlpha.value = p.dark ? 0.32 : 0.55
     for (const m of [haloMat, diskMat]) {
