@@ -31,8 +31,8 @@ export function FindingsGrid() {
         title='Findings'
         line='What keeps costing you, with the evidence'
       >
-        A finding is a pattern that keeps coming back across runs: what it is, how often, what it costs, and the Log
-        records behind it. The figures on this page are illustrative.
+        Planned: a finding is a pattern that keeps coming back across runs: what it is, how often, what it costs, and
+        the Log records behind it. The pictures and figures on this page are an example of the planned workflow.
       </ShowcaseHead>
 
       <ShowcaseHeading
@@ -55,7 +55,7 @@ export function FindingsGrid() {
       <ShowcaseHeading
         id='findings-pattern'
         title='A pattern, never an accident'
-        line='A single failure is an event. A finding is the same thing happening again and again, and it leads to a change you approve.'
+        line='Planned: a single failure is an event. A finding is the same thing happening again and again, and it leads to a change you approve.'
       >
         <ShowcaseGrid>
           <ShowcaseTile

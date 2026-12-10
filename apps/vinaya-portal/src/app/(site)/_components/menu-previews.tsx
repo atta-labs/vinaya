@@ -438,7 +438,7 @@ export function FindingScene() {
   const costed = e >= HITS_DONE + 550
   return (
     <span aria-hidden='true' className={SCENE}>
-      <Caption note='Checkout v2'>Example · {EXAMPLE_FINDING.runs} runs</Caption>
+      <Caption note='Checkout v2'>Example of the planned workflow · {EXAMPLE_FINDING.runs} runs</Caption>
       <FindingField shown={e >= HITS_DONE + 150} reduced={reduced} />
       <span className={cn(ROW, FIELD)}>
         <Field label='Evidence'>
@@ -522,7 +522,7 @@ export function ProposalScene() {
           </Text>
         }
       >
-        Example · 1 proposal
+        Example of the planned workflow · 1 proposal
       </Caption>
       <FindingField shown={e >= 0} reduced={reduced} />
       <motion.span {...row(PROPOSAL_STEP)} className={cn(ROW, FIELD)}>

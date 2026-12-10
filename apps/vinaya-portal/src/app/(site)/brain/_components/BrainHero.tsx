@@ -32,8 +32,8 @@ export function BrainHero({ shade }: { shade: boolean | number }) {
             </>
           }
         >
-          Connect your workflow's Log to Vinaya Brain. It shows every run live, measures what the work costs, finds what
-          keeps costing you, and proposes the fix.
+          Connect your workflow's Log to Vinaya Brain. Mission Control shows every run live and Statistics measure what
+          the work costs across runs. Findings, proposals and your approval of them are planned.
         </ShowcaseHead>
       </div>
     </section>

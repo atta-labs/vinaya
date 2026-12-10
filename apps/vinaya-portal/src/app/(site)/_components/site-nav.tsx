@@ -203,20 +203,20 @@ const BRAIN_STEPS: TopBarGroupItem[] = [
     }
   },
   {
-    ...row('Findings', brainPartHref(BRAIN_PARTS[2]), 'What keeps costing you'),
+    ...row('Findings', brainPartHref(BRAIN_PARTS[2]), 'Planned: what keeps costing you'),
     eyebrow: 'Learn',
     preview: {
       title: 'See what keeps costing the team',
-      line: 'A failure that repeats, with its cost and its proof.',
+      line: 'Planned: a failure that repeats, with its cost and its proof. The scene is an example.',
       art: <FindingScene />
     }
   },
   {
-    ...row('Proposals', brainPartHref(BRAIN_PARTS[3]), 'Approve changes'),
+    ...row('Proposals', brainPartHref(BRAIN_PARTS[3]), 'Planned: approve changes'),
     eyebrow: 'Improve',
     preview: {
       title: 'One change per finding. You approve.',
-      line: 'Planned: nothing ships until someone approves it.',
+      line: 'Planned: nothing ships until someone approves it. The scene is an example.',
       art: <ProposalScene />
     }
   }
@@ -256,7 +256,7 @@ const BRAIN: SiteMenu = {
 const DOCS_CAPTIONS: Record<(typeof DOCS_NAV)[number]['id'], string> = {
   start: 'Install and run a task',
   process: 'Workflow, roles and gates',
-  brain: 'Runs, metrics and findings',
+  brain: 'Runs and metrics; findings planned',
   log: 'The record of each run',
   configuration: 'Settings and trust',
   reference: 'CLI, contracts and checks'
