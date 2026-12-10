@@ -487,6 +487,43 @@ describe('arbitrary values and the baseline ratchet', () => {
     expect(run().exitCode).toBe(0)
   }, 20_000)
 
+  test('utilities after a closed JSX comment are reported and counted', () => {
+    start(clean)
+    write(PAGE, '{/* Card label text-[42px] */}<Text className="text-[13px] gap-[0.4rem]" />\n')
+    const bad = run()
+    expect(bad.exitCode).toBe(1)
+    expect(findings(bad)).toEqual([
+      expect.objectContaining({ file: PAGE, line: 1, message: expect.stringContaining('text-[13px]') }),
+      expect.objectContaining({ file: PAGE, line: 1, message: expect.stringContaining('gap-[0.4rem]') }),
+      expect.objectContaining({
+        file: PAGE,
+        message: 'arbitrary font size: 1 occurrences in the file, 0 in the baseline.'
+      }),
+      expect.objectContaining({
+        file: PAGE,
+        message: 'arbitrary spacing: 1 occurrences in the file, 0 in the baseline.'
+      })
+    ])
+  })
+
+  test.each([0x2028, 0x2029])('keeps Unicode separator %d inside one Git patch section', (separator) => {
+    start(clean)
+    const line = `const template = \`${String.fromCodePoint(separator)}diff --git literal\``
+    write(PAGE, `${clean}${line}\n`)
+    const records = parseDiff(git('diff', '--raw', '-z', '-U0', '--patch', 'main').toString())
+    expect(records).toEqual([{ file: PAGE, added: [{ file: PAGE, line: 2, text: line }], removed: [] }])
+  })
+
+  test('baseline regeneration refuses a symlink and preserves its target', () => {
+    start(debt, 1)
+    const target = join(root, 'baseline-target.json')
+    write('baseline-target.json', 'keep this file\n')
+    rmSync(join(root, BASELINE_FILE))
+    symlinkSync(target, join(root, BASELINE_FILE))
+    expect(run('ui-rules-baseline.ts').exitCode).toBe(1)
+    expect(readFileSync(target, 'utf8')).toBe('keep this file\n')
+  })
+
   test('the initial baseline must match the full tracked tree', () => {
     rmSync(join(root, BASELINE_FILE))
     start(debt)

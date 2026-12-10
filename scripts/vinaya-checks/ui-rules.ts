@@ -300,10 +300,11 @@ function isBaselineScanned(file: string): boolean {
 
 function scanBaselineLine({ file, line, text }: AddedLine): Finding[] {
   let source = text.trimStart()
-  while (source.startsWith('/*')) {
-    const end = source.indexOf('*/', 2)
-    if (end === -1) return []
-    source = source.slice(end + 2).trimStart()
+  while (source.startsWith('/*') || source.startsWith('{/*')) {
+    const close = source.startsWith('{') ? /^\{\/\*.*?\*\/\s*\}/s : /^\/\*.*?\*\//s
+    const comment = source.match(close)
+    if (!comment) return []
+    source = source.slice(comment[0].length).trimStart()
   }
   // A CSS universal selector starts with *, just like a doc-comment line.
   if (!file.endsWith('.css') && isCommentLine(source)) return []
@@ -325,10 +326,7 @@ export function parseDiff(diff: string): FileDiff[] {
   const separator = diff.indexOf('\0\0')
   if (separator === -1) throw new Error('Git diff is missing the raw path records.')
   const records = diff.slice(0, separator).split('\0')
-  const patches = diff
-    .slice(separator + 2)
-    .split(/^diff --git /m)
-    .slice(1)
+  const patches = `\n${diff.slice(separator + 2)}`.split('\ndiff --git ').slice(1)
   const files: FileDiff[] = []
   let patchIndex = 0
   for (let i = 0; i < records.length; ) {
