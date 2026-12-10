@@ -22,6 +22,7 @@ import {
   logDestinationTargetFrom,
   otlpAddressTargetFrom,
   probeLogDestinationServer,
+  readLogServerDigestReal,
   runDoctor,
   urlForDisplay,
   withoutCredentialValues
@@ -1591,6 +1592,49 @@ describe('vinaya doctor — the log destination works (Issue #793)', () => {
       expect(finding.message).toContain('digest was not checked: the stats route answered HTTP 401')
     })
 
+    it.each([401, 403])(
+      'warns, naming the variable and what cannot read, when the read is refused with HTTP %i',
+      async (status) => {
+        await runInit(['--yes'], initDeps())
+        const report = await runDoctorJson({
+          ...server,
+          readLogServerDigest: async () => ({ kind: 'read-refused', status, variables: ['VINAYA_LOG_READ_TOKEN'] })
+        })
+        const finding = logFinding(report.findings)
+        expect(finding.severity).toBe('warn')
+        expect(finding.message).toContain('VINAYA_LOG_READ_TOKEN')
+        expect(finding.message).toContain(`HTTP ${status}`)
+        for (const reader of ['Statistics', 'Mission Control', 'start-of-run sweep']) {
+          expect(finding.message).toContain(reader)
+        }
+        expect(finding.message).not.toContain('real-token')
+      }
+    )
+
+    it('warns, naming the variable, when a variable the read credential references is unset', async () => {
+      await runInit(['--yes'], initDeps())
+      const report = await runDoctorJson({
+        ...server,
+        readLogServerDigest: async () => ({ kind: 'read-variable-unset', variables: ['VINAYA_LOG_READ_TOKEN'] })
+      })
+      const finding = logFinding(report.findings)
+      expect(finding.severity).toBe('warn')
+      expect(finding.message).toContain('VINAYA_LOG_READ_TOKEN')
+      expect(finding.message).toContain('not set')
+      expect(finding.message).toContain('Statistics, Mission Control and the start-of-run sweep')
+    })
+
+    it('keeps an ordinary server error as an ok line saying the digest was not checked', async () => {
+      await runInit(['--yes'], initDeps())
+      const report = await runDoctorJson({
+        ...server,
+        readLogServerDigest: async () => ({ kind: 'unread', detail: 'the stats route answered HTTP 500' })
+      })
+      const finding = logFinding(report.findings)
+      expect(finding.severity).toBe('ok')
+      expect(finding.message).toContain('digest was not checked: the stats route answered HTTP 500')
+    })
+
     it('never asks for the digest when the ingest probe failed', async () => {
       await runInit(['--yes'], initDeps())
       let asked = 0
@@ -1604,6 +1648,100 @@ describe('vinaya doctor — the log destination works (Issue #793)', () => {
       })
       expect(asked).toBe(0)
     })
+  })
+
+  describe('readLogServerDigestReal — the real read', () => {
+    const READ_URL = 'https://log.example.test/v1/repos/acme/widget/events'
+    const realFetch = globalThis.fetch
+    const realCwd = process.cwd()
+    let calls: { url: string; authorization: string | null }[]
+
+    function configure(readHeaders: Record<string, string> | undefined): void {
+      writeFileSync(
+        join(root, 'vinaya.config.json'),
+        JSON.stringify({ logs: { url: READ_URL, ...(readHeaders ? { readHeaders } : {}) } })
+      )
+      process.chdir(root)
+    }
+    function answer(status: number, body = '{}'): void {
+      globalThis.fetch = (async (input: unknown, init?: { headers?: Record<string, string> }) => {
+        calls.push({ url: String(input), authorization: init?.headers?.authorization ?? null })
+        return new Response(body, { status })
+      }) as unknown as typeof fetch
+    }
+    beforeEach(() => {
+      calls = []
+      process.env.DOCTOR_TEST_READ_TOKEN = 'read-secret'
+    })
+    afterEach(() => {
+      globalThis.fetch = realFetch
+      process.chdir(realCwd)
+      delete process.env.DOCTOR_TEST_READ_TOKEN
+    })
+
+    it.each([401, 403])('reads HTTP %i as a refusal, naming the variable', async (status) => {
+      configure({ authorization: 'Bearer ${DOCTOR_TEST_READ_TOKEN}' })
+      answer(status)
+      const read = await readLogServerDigestReal(READ_URL)
+      expect(read).toEqual({ kind: 'read-refused', status, variables: ['DOCTOR_TEST_READ_TOKEN'] })
+      expect(calls[0]?.authorization).toBe('Bearer read-secret')
+    })
+
+    it('reads a server error as unread, not a refusal', async () => {
+      configure({ authorization: 'Bearer ${DOCTOR_TEST_READ_TOKEN}' })
+      answer(500)
+      expect(await readLogServerDigestReal(READ_URL)).toEqual({
+        kind: 'unread',
+        detail: 'the stats route answered HTTP 500'
+      })
+    })
+
+    it('names an unset variable and asks nothing', async () => {
+      configure({ authorization: 'Bearer ${DOCTOR_TEST_READ_TOKEN}' })
+      delete process.env.DOCTOR_TEST_READ_TOKEN
+      answer(200)
+      expect(await readLogServerDigestReal(READ_URL)).toEqual({
+        kind: 'read-variable-unset',
+        variables: ['DOCTOR_TEST_READ_TOKEN']
+      })
+      expect(calls).toHaveLength(0)
+    })
+
+    it('reports no read credential, and asks nothing, when readHeaders is absent', async () => {
+      configure(undefined)
+      answer(200)
+      expect(await readLogServerDigestReal(READ_URL)).toEqual({ kind: 'no-read-credential' })
+      expect(calls).toHaveLength(0)
+    })
+
+    it('reads an accepted answer as the digest', async () => {
+      configure({ authorization: 'Bearer ${DOCTOR_TEST_READ_TOKEN}' })
+      answer(200, JSON.stringify({ schema_digest: 'sha256:abc' }))
+      expect((await readLogServerDigestReal(READ_URL)).kind).toBe('read')
+    })
+
+    it('reads a network failure as unread', async () => {
+      configure({ authorization: 'Bearer ${DOCTOR_TEST_READ_TOKEN}' })
+      globalThis.fetch = (async () => {
+        throw new Error('connect ECONNREFUSED')
+      }) as unknown as typeof fetch
+      expect((await readLogServerDigestReal(READ_URL)).kind).toBe('unread')
+    })
+  })
+
+  it('a refused read with no variable reference names `logs.readHeaders` as the thing to set', async () => {
+    await runInit(['--yes'], initDeps())
+    const report = await runDoctorJson({
+      resolveLogDestination: async () => ({
+        destination: { kind: 'server' as const, url: SERVER, headers: { authorization: 'Bearer real-token' } },
+        credentialVars: ['VINAYA_LOG_TOKEN']
+      }),
+      probeLogServer: async () => ({ kind: 'accepted' as const, status: 200 }),
+      readLogServerDigest: async () => ({ kind: 'read-refused', status: 401, variables: [] })
+    })
+    const finding = logFinding(report.findings)
+    expect(finding.severity).toBe('warn')
+    expect(finding.message).toContain('set `logs.readHeaders` to the server')
   })
 
   it('reports a rejected credential as an error naming the variable to fix, never its value', async () => {
