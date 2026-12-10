@@ -179,10 +179,7 @@ export function LogShot() {
       <ShowcasePiece height='h-110' at='lg:left-6 lg:top-20 lg:w-[60%]'>
         <Win className='h-full'>
           <Bar name='events.jsonl'>
-            <span className='inline-flex items-center gap-1.5 text-success'>
-              <span aria-hidden className='size-1.5 rounded-full bg-success motion-safe:animate-pulse' />
-              delivered live
-            </span>
+            <span className='text-muted-foreground'>Example run</span>
           </Bar>
           <ol className='flex flex-col font-mono text-xs'>
             {EVENTS.map((row, i) => (
@@ -341,15 +338,12 @@ export function EngineTileShot() {
   )
 }
 
-/** The Log's tile: one task's events, delivered live. */
+/** The Log's tile: one task's events, as an example run. */
 export function LogTileShot() {
   return (
     <Win>
       <Bar name='events.jsonl'>
-        <span className='inline-flex items-center gap-1.5 text-success'>
-          <span aria-hidden className='size-1.5 rounded-full bg-success motion-safe:animate-pulse' />
-          live
-        </span>
+        <span className='text-muted-foreground'>Example run</span>
       </Bar>
       <ol className='flex flex-col font-mono text-xs'>
         {EVENTS.map((row, i) => (
