@@ -587,6 +587,37 @@ describe('the producers cover every end a run can come to', () => {
       expect(published?.[0]).toMatchObject({ rounds: 2, total_wall_ms: 4000, files_changed_total: 8 })
     })
 
+    test('a resumed process that only publishes closes on the highest round its recorded loop state names', () => {
+      // A later process: its producers saw no round end, and the recorded state holds one record per ending.
+      const run = producers()
+      const state = {
+        config: { task: 1570, maxRounds: 3, reviewers: [], models: {} },
+        pending: null,
+        rounds: [{ round: 1 }, { round: 2 }, { round: 2 }, { round: 2 }]
+      }
+      const close = loopEvent({
+        event: 'journal_finalized',
+        rounds: 4,
+        total_wall_ms: 4000,
+        time_to_green_ms: 4000,
+        files_changed_total: 8,
+        final_head: 'head-2',
+        result: 'merged_ready'
+      })
+      const steps = {
+        'assess-round': {
+          exitCode: 0,
+          stdout: JSON.stringify({ seq: 4, state, decision: { type: 'publish' }, events: [] }),
+          stderr: ''
+        },
+        'publish-ready-for-merge': { exitCode: 0, stdout: JSON.stringify({ events: [close] }), stderr: '' }
+      }
+      const published = run.nodeCompleted?.({ nodeId: 'publish-ready-for-merge', runId: 'r', attempt: 1, steps })
+      const closes = (published ?? []).filter((event) => event.event === 'journal_finalized')
+      expect(closes).toHaveLength(1)
+      expect(closes[0]).toMatchObject({ rounds: 2, total_wall_ms: 4000, files_changed_total: 8 })
+    })
+
     test('a stopped close it writes itself names the highest round, and still adds every ending', () => {
       const run = producers()
       roundTwoThreeTimes(run)

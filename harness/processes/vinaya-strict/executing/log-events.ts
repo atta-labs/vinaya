@@ -111,6 +111,23 @@ function readLiveOutcome(steps: RecordedSteps): LiveOutcome | null {
 interface RecordedLoopState {
   config: Pick<LoopConfig, 'task' | 'title' | 'taskStart' | 'maxRounds' | 'reviewers' | 'models'>
   pending: { round: number; stats: { baseHead: string } } | null
+  /** One record per round ending, each naming its round; a round the ready push sent back has more than one. */
+  rounds?: ReadonlyArray<{ round?: unknown }>
+}
+
+/**
+ * The highest round number the newest recorded loop state's round records name; 0 when none. A later process that
+ * ends no round of its own reads the run's rounds from here, never from how many records there are.
+ */
+function highestRecordedRound(steps: RecordedSteps): number {
+  const rounds = recordedLoopState(steps)?.rounds
+  if (!Array.isArray(rounds)) return 0
+  let highest = 0
+  for (const record of rounds) {
+    const n = (record as { round?: unknown } | null)?.round
+    if (typeof n === 'number' && Number.isInteger(n) && n > highest) highest = n
+  }
+  return highest
 }
 
 /** The newest loop state a deciding step recorded, by sequence number; null before any. */
@@ -283,6 +300,15 @@ export function createVinayaLogProducers(
     return absorbed(outcome.events)
   }
 
+  /**
+   * Takes the highest round the recorded loop state names into the round count, so a process that ends no round of
+   * its own (resumed into the publication after a restart) still closes on the highest round. Writes nothing.
+   */
+  const noteRecordedRounds = (steps: RecordedSteps): LogEventInput[] => {
+    highestRoundEnded = Math.max(highestRoundEnded, highestRecordedRound(steps))
+    return []
+  }
+
   /** The journal's close, written only once the publication succeeded: the publish step hands on what it held. */
   const published = (steps: RecordedSteps): LogEventInput[] => {
     const stdout = steps[PUBLISH_STEP]?.stdout
@@ -318,6 +344,7 @@ export function createVinayaLogProducers(
       return []
     },
     nodeCompleted: ({ nodeId, steps }) => [
+      ...noteRecordedRounds(steps),
       ...restarted(
         steps,
         DECIDING_STEPS.includes(nodeId)
@@ -331,13 +358,15 @@ export function createVinayaLogProducers(
       ...timed(nodeId, steps)
     ],
     nodeFailed: ({ nodeId, steps }) => [
+      ...noteRecordedRounds(steps),
       ...restarted(
         steps,
         DECIDING_STEPS.includes(nodeId) ? assessed(steps, nodeId) : nodeId === LIVE_STEP ? liveChecked(steps) : []
       ),
       ...timed(nodeId, steps)
     ],
-    runEnded: ({ outcome, cancelled }) => {
+    runEnded: ({ outcome, cancelled, steps }) => {
+      noteRecordedRounds(steps ?? {})
       if (cancelled) return [loop({ event: 'cancelled', round, by: 'principal' })]
       switch (outcome.reason) {
         case 'completed':
