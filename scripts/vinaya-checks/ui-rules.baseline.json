@@ -32,16 +32,6 @@
     "apps/vinaya-portal/src/app/(site)/brain/_components/SyncScene.tsx": {
       "arbitrary font size": 8
     },
-    "apps/vinaya-portal/src/app/(site)/brain/findings/_components/shots.tsx": {
-      "arbitrary font size": 21,
-      "arbitrary leading": 2,
-      "arbitrary radius": 1,
-      "arbitrary tracking": 9
-    },
-    "apps/vinaya-portal/src/app/(site)/brain/proposals/_components/shots.tsx": {
-      "arbitrary font size": 21,
-      "arbitrary tracking": 6
-    },
     "apps/vinaya-portal/src/app/(site)/docs/(guide)/process/checks/ChecksCatalog.tsx": {
       "arbitrary font size": 1
     },
