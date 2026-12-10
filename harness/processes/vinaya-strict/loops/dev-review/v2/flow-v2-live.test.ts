@@ -1,7 +1,7 @@
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { DevToolContext } from '@harness/kernel/tools/dev-tools-server'
 import { DEV_TOOL_CATALOG } from '@harness/kernel/tools/tool-catalog'
@@ -1532,6 +1532,8 @@ describe('runRoundTestsLive', () => {
     argvFile?: string
     /** Where `run` writes the `VINAYA_TEST_CONCURRENCY` it was started with (`<unset>` when absent). */
     concurrencyFile?: string
+    /** Where `select` writes the `VINAYA_PUSH_BASE` it was started with (`<unset>` when absent). */
+    baseFile?: string
     failedRecord?: boolean
     result?: {
       outcome: 'passed' | 'failed'
@@ -1554,6 +1556,7 @@ const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' 
 const note = (line) => { if (cfg.events) appendFileSync(cfg.events, line + '\\n') }
 const dir = join(cwd, '.git', 'vinaya')
 if (process.argv[2] === 'select') {
+  if (cfg.baseFile) writeFileSync(cfg.baseFile, process.env.VINAYA_PUSH_BASE ?? '<unset>')
   if (cfg.selectFails) { console.error('refused: no plan'); process.exit(1) }
   console.log((cfg.selected ?? []).join('\\n'))
   process.exit(0)
@@ -2076,6 +2079,139 @@ process.exit(cfg.exit ?? 0)
     const argv = JSON.parse(readFileSync(argvFile, 'utf8')) as string[]
     expect(argv[0]).toBe('run')
     expect(argv).toContain('--all-groups')
+  })
+
+  describe('a failing file run again at the base commit', () => {
+    // The default branch's commit: real Bun test files, a lockfile and a workspace package, under `origin/main`.
+    const BASE_FILES: Record<string, string> = {
+      '.gitignore': 'node_modules\n',
+      'bun.lock': 'base lock\n',
+      'packages/pkg/package.json': '{ "name": "@w/pkg", "type": "module", "main": "index.ts" }\n',
+      'packages/pkg/index.ts': "export const value = 'base'\n",
+      // Fails at the base: a pre-existing failure when it fails on the head too.
+      'shared.test.ts': "import { expect, test } from 'bun:test'\ntest('shared', () => expect(1).toBe(2))\n",
+      // Passes at the base only through the task worktree's installed dependency and the base's own workspace package.
+      'passes.test.ts':
+        "import { expect, test } from 'bun:test'\nimport { dep } from 'dep'\nimport { value } from '@w/pkg'\ntest('passes', () => { expect(dep).toBe(41); expect(value).toBe('base') })\n",
+      'slow.test.ts':
+        "import { test } from 'bun:test'\ntest('slow', async () => { await Bun.sleep(120_000) }, 300_000)\n"
+    }
+    const groupStart = (tests: string[]) =>
+      `vinaya-test-group-start ${JSON.stringify({ group: 'g1', runner: 'bun', cwd: '.', tests })}`
+
+    /** A repository whose `origin/main` is the base commit above, and whose head fails `failing` in the fake run. */
+    const repoAtBase = (
+      failing: string[],
+      cfg: { headLock?: boolean; baseFile?: string; noStartLine?: boolean } = {}
+    ) => {
+      const dir = repo()
+      for (const [path, text] of Object.entries(BASE_FILES)) {
+        mkdirSync(dirname(join(dir, path)), { recursive: true })
+        writeFileSync(join(dir, path), text)
+      }
+      git(dir, 'add', '-A')
+      git(dir, 'commit', '-q', '-m', 'base')
+      const base = git(dir, 'rev-parse', 'HEAD')
+      git(dir, 'update-ref', 'refs/remotes/origin/main', base)
+      // The task worktree's installed dependencies: one package, and the workspace package's link into the sources.
+      mkdirSync(join(dir, 'node_modules', 'dep'), { recursive: true })
+      writeFileSync(
+        join(dir, 'node_modules', 'dep', 'package.json'),
+        '{ "name": "dep", "type": "module", "main": "index.js" }\n'
+      )
+      writeFileSync(join(dir, 'node_modules', 'dep', 'index.js'), 'export const dep = 41\n')
+      mkdirSync(join(dir, 'node_modules', '@w'), { recursive: true })
+      symlinkSync('../../packages/pkg', join(dir, 'node_modules', '@w', 'pkg'))
+      // The head changes the workspace package, so a base run that read the head's sources would fail `passes`.
+      writeFileSync(join(dir, 'packages', 'pkg', 'index.ts'), "export const value = 'head'\n")
+      writeFileSync(join(dir, 'new.test.ts'), "import { test } from 'bun:test'\ntest('new', () => {})\n")
+      if (cfg.headLock) writeFileSync(join(dir, 'bun.lock'), 'head lock\n')
+      mkdirSync(join(dir, 'scripts', 'test-suites'), { recursive: true })
+      writeFileSync(
+        join(dir, 'scripts', 'test-suites', 'local-run.ts'),
+        adapterSource({
+          selected: failing,
+          exit: 1,
+          ...(cfg.baseFile ? { baseFile: cfg.baseFile } : {}),
+          output: [
+            ...(cfg.noStartLine ? [] : [groupStart(failing)]),
+            ...failing.flatMap((file) => [`${file}:`, 'error: it failed'])
+          ].join('\n'),
+          result: { outcome: 'failed', failed: failing.map((file) => `__DIR__/${file}`) }
+        }).replaceAll('__DIR__', dir)
+      )
+      git(dir, 'add', '-A')
+      git(dir, 'commit', '-q', '-m', 'head')
+      return { dir, head: git(dir, 'rev-parse', 'HEAD'), base }
+    }
+
+    const failures = (result: Awaited<ReturnType<typeof runRoundTestsLive>>) =>
+      [result.firstFailure, ...(result.otherFailures ?? [])].map((failure) => [failure?.test, failure?.atBase])
+
+    const onlyTaskWorktree = (dir: string) =>
+      git(dir, 'worktree', 'list', '--porcelain')
+        .split('\n')
+        .filter((line) => line.startsWith('worktree '))
+
+    test('the base ref is resolved once to a commit the selection measures against, and the failing files run at it', async () => {
+      const baseFile = join(fixtureDir('round-base-'), 'base')
+      const { dir, head, base } = repoAtBase(['shared.test.ts', 'passes.test.ts', 'new.test.ts'], { baseFile })
+      const logs: string[] = []
+      const result = await runRoundTestsLive({ ...common(dir), head, log: (line) => logs.push(line) })
+      expect(readFileSync(baseFile, 'utf8')).toBe(base)
+      expect(result.outcome).toBe('failed')
+      expect(result.baseCommit).toBe(base)
+      expect(failures(result)).toEqual([
+        ['shared.test.ts', { outcome: 'failed' }],
+        ['passes.test.ts', { outcome: 'passed' }],
+        ['new.test.ts', { outcome: 'none', detail: 'the file is absent at the base' }]
+      ])
+      expect(logs.at(-1)).toContain(`failing at the base ${base.slice(0, 12)} too (pre-existing): shared.test.ts`)
+      // The base worktree is gone, and so is its registration; the task worktree's own links are untouched.
+      expect(onlyTaskWorktree(dir)).toEqual([`worktree ${dir}`])
+      expect(existsSync(join(dir, 'node_modules', '.vinaya-junit'))).toBe(false)
+    }, 60_000)
+
+    test('a lockfile that differs between the base and the head gives every failing file no verdict', async () => {
+      const { dir, head } = repoAtBase(['shared.test.ts'], { headLock: true })
+      const result = await runRoundTestsLive({ ...common(dir), head })
+      expect(failures(result)).toEqual([
+        ['shared.test.ts', { outcome: 'none', detail: 'the dependency lockfile differs between the base and the head' }]
+      ])
+      expect(onlyTaskWorktree(dir)).toEqual([`worktree ${dir}`])
+    }, 60_000)
+
+    test('a base run stopped at the round deadline gives no verdict, and the base worktree is removed', async () => {
+      const { dir, head } = repoAtBase(['slow.test.ts', 'shared.test.ts'])
+      const result = await runRoundTestsLive({ ...common(dir), head, deadlineMs: 8_000 })
+      expect(result.outcome).toBe('failed')
+      expect(failures(result)).toEqual([
+        ['slow.test.ts', { outcome: 'none', detail: "timed out at the round's limit" }],
+        ['shared.test.ts', { outcome: 'none', detail: "timed out at the round's limit" }]
+      ])
+      expect(onlyTaskWorktree(dir)).toEqual([`worktree ${dir}`])
+    }, 60_000)
+
+    test('a base ref that cannot be resolved leaves the selection on the ref and gives no verdict', async () => {
+      const baseFile = join(fixtureDir('round-base-'), 'base')
+      const { dir, head } = repoAtBase(['shared.test.ts'], { baseFile })
+      git(dir, 'update-ref', '-d', 'refs/remotes/origin/main')
+      const result = await runRoundTestsLive({ ...common(dir), head })
+      expect(readFileSync(baseFile, 'utf8')).toBe('origin/main')
+      expect(result.baseCommit).toBeUndefined()
+      expect(failures(result)).toEqual([
+        ['shared.test.ts', { outcome: 'none', detail: 'the base ref could not be resolved' }]
+      ])
+    }, 60_000)
+
+    test('a failing file with no recorded runner folder is never run at the base', async () => {
+      // The capture keeps no group start line, so the file's runner folder is unknown.
+      const { dir, head } = repoAtBase(['shared.test.ts'], { noStartLine: true })
+      const result = await runRoundTestsLive({ ...common(dir), head })
+      expect(failures(result)).toEqual([
+        ['shared.test.ts', { outcome: 'none', detail: 'no runner folder was recorded for the file' }]
+      ])
+    }, 60_000)
   })
 
   test('the live function bag binds runRoundTests', () => {

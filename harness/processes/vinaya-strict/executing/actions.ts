@@ -953,6 +953,25 @@ export function isPlainDirectory(directory: string): boolean {
   return directory.split('/').every((segment) => segment !== '..')
 }
 
+/**
+ * How one failing test file ran again at the round's base commit after a red round. Only `failed`, a verified red
+ * run there, makes the failure pre-existing; `passed` and `none` (no verdict, with why) leave it blocking.
+ */
+export interface RoundTestBaseRun {
+  outcome: 'failed' | 'passed' | 'none'
+  /** Why the base run gave no verdict (set with `none`). */
+  detail?: string
+}
+
+/** One failing test file of a red round as recorded, with how it ran at the base commit when it ran there. */
+export interface RecordedRoundTestFailure {
+  test: string
+  location: string
+  excerpt: string
+  directory?: string
+  atBase?: RoundTestBaseRun
+}
+
 /** What the round-test step recorded: the round and head it ran for, and the sanitized result of its run. */
 export interface RecordedRoundTests {
   round: number
@@ -960,14 +979,38 @@ export interface RecordedRoundTests {
   result: {
     outcome: 'passed' | 'failed' | 'none' | 'timed_out' | 'unavailable'
     /** Set with `failed`: the first failing test, its `file:line` and its failure lines, all sanitized. */
-    firstFailure?: { test: string; location: string; excerpt: string; directory?: string }
+    firstFailure?: RecordedRoundTestFailure
     /** Every other test file the run reported failing, each with its location and excerpt, sanitized. */
-    otherFailures?: Array<{ test: string; location: string; excerpt: string; directory?: string }>
+    otherFailures?: RecordedRoundTestFailure[]
     /** Failing files past the carried list, counted. */
     otherFailuresOmitted?: number
     detail?: string
     wallMs?: number
+    /** The commit the round's base ref resolved to: the selection's base and the failing files' re-run commit. */
+    baseCommit?: string
   }
+}
+
+/** Whether a failing file fails at the round's base commit too: a verified red run there, at a recorded commit. */
+const isPreExisting = (failure: RecordedRoundTestFailure, baseCommit: string | undefined): boolean =>
+  baseCommit !== undefined && failure.atBase?.outcome === 'failed'
+
+/** The named failing files of a recorded round, first one first. */
+const namedRoundTestFailures = (result: RecordedRoundTests['result']): RecordedRoundTestFailure[] =>
+  result.firstFailure ? [result.firstFailure, ...(result.otherFailures ?? [])] : []
+
+/** The failing files a recorded round shares with its base commit: they fail there too, so they never block it. */
+export function preExistingRoundTests(result: RecordedRoundTests['result']): string[] {
+  return namedRoundTestFailures(result)
+    .filter((failure) => isPreExisting(failure, result.baseCommit))
+    .map((failure) => failure.test)
+}
+
+/** The failing files that block a recorded round: every named one that is not pre-existing. */
+export function blockingRoundTests(result: RecordedRoundTests['result']): string[] {
+  return namedRoundTestFailures(result)
+    .filter((failure) => !isPreExisting(failure, result.baseCommit))
+    .map((failure) => failure.test)
 }
 
 /** The round-test step's recorded result, or null before it ran or when its record cannot be read. */
@@ -989,6 +1032,11 @@ export function recordedRoundTests(results: Results): RecordedRoundTests | null 
 /**
  * The red test the judged head carries: the round-test result when it is `failed` and was recorded for the head and
  * round the newest reviewer dispatch took its inputs at. A result for another head or round is absent.
+ *
+ * A failing file that also failed when run again at the round's base commit is pre-existing: it is left out of the
+ * red test and its other failures, and listed apart in `preExisting`. A round whose every failing file is
+ * pre-existing carries no red test at all, so it is assessed as if its tests passed. Failing files past the carried
+ * list were never run at the base, so a round with any of them keeps its failure when no named file is new.
  */
 export function failedRoundTest(results: Results): {
   test: string
@@ -998,20 +1046,35 @@ export function failedRoundTest(results: Results): {
   directory?: string
   otherFailures: Array<{ test: string; location: string; excerpt: string; directory?: string }>
   otherFailuresOmitted: number
+  /** The failing files that fail at the base commit too, each with its location: named, never blocking. */
+  preExisting: Array<{ test: string; location: string }>
+  /** The base commit the pre-existing files were checked at, when any were. */
+  baseCommit?: string
 } | null {
   const recorded = recordedRoundTests(results)
   const dispatch = recordedDispatch(results)
   const judged = dispatch?.inputs?.manifest.headSha
   if (recorded === null || dispatch === null || judged === undefined) return null
   if (recorded.round !== dispatch.round || recorded.head !== judged) return null
-  const failure = recorded.result.outcome === 'failed' ? recorded.result.firstFailure : undefined
-  return failure
-    ? {
-        ...failure,
-        otherFailures: recorded.result.otherFailures ?? [],
-        otherFailuresOmitted: recorded.result.otherFailuresOmitted ?? 0
-      }
-    : null
+  const result = recorded.result
+  if (result.outcome !== 'failed' || result.firstFailure === undefined) return null
+  const omitted = result.otherFailuresOmitted ?? 0
+  const named = namedRoundTestFailures(result)
+  const blocking = named.filter((failure) => !isPreExisting(failure, result.baseCommit))
+  const shared = named.filter((failure) => isPreExisting(failure, result.baseCommit))
+  // Every named file pre-existing, with files past the list never checked: the round keeps its failure as recorded.
+  const [first, ...others] = blocking.length > 0 || omitted === 0 ? blocking : named
+  if (first === undefined) return null
+  const { atBase: _atBase, ...firstFields } = first
+  return {
+    ...firstFields,
+    otherFailures: others.map(({ atBase: _other, ...fields }) => fields),
+    otherFailuresOmitted: omitted,
+    preExisting: blocking.length > 0 ? shared.map(({ test, location }) => ({ test, location })) : [],
+    ...(blocking.length > 0 && shared.length > 0 && result.baseCommit !== undefined
+      ? { baseCommit: result.baseCommit }
+      : {})
+  }
 }
 
 /** The most a failure's error line holds in a log line or a finding. */
@@ -1049,6 +1112,7 @@ function foldRoundTestFailure(
     excerpt: string
     otherFailures: Array<{ test: string }>
     otherFailuresOmitted: number
+    preExisting: Array<{ test: string }>
   }
 ): VerdictObservation[] {
   if (verdicts.some((verdict) => verdict.verdict === 'ESCALATE')) return verdicts
@@ -1058,10 +1122,15 @@ function foldRoundTestFailure(
     failure.otherFailures.length > 0
       ? `; these selected tests fail too: ${failure.otherFailures.map((other) => other.test).join(', ')}${omitted}`
       : ''
+  // Pre-existing files are named so the finding is complete, but they are not part of what it asks to fix.
+  const shared =
+    failure.preExisting.length > 0
+      ? `; failing on the default branch too, so not part of this finding: ${failure.preExisting.map((other) => other.test).join(', ')}`
+      : ''
   const subject = isUnnamedTest(failure.test)
     ? `A selected test at ${failure.location}`
     : `The selected test ${failure.test}`
-  const description = `${subject} fails${line ? `: ${line}` : ''}${others}`
+  const description = `${subject} fails${line ? `: ${line}` : ''}${others}${shared}`
   return verdicts.map((verdict) =>
     verdict.role !== 'reviewer'
       ? verdict
