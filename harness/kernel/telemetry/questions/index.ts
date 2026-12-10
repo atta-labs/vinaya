@@ -23,12 +23,12 @@ export type Question<Answer> = {
 }
 
 export const QUESTIONS = {
-  q1: { number: 1, title: 'Does a cheaper model finish?', run: completionByModel },
-  q2: { number: 2, title: 'Are reviewers strict?', run: reviewerStrictness },
+  q1: { number: 1, title: 'How often do runs reach green, by model?', run: completionByModel },
+  q2: { number: 2, title: 'How often do reviewers ask for changes?', run: reviewerStrictness },
   q3: { number: 3, title: 'What does a unit of work cost?', run: usageByUnitAndRole },
   q4: { number: 4, title: 'Where does the time go?', run: timeByUnit },
   q5: { number: 5, title: 'Does the product catch anything?', run: catchesAndEscapes },
-  q6: { number: 6, title: 'Which check catches most?', run: checkOutcomes },
+  q6: { number: 6, title: 'Which checks fail most often?', run: checkOutcomes },
   q7: { number: 7, title: 'Are checks deterministic?', run: determinism },
   q8: { number: 8, title: 'Which findings recur?', run: recurringFindings },
   q9: { number: 9, title: 'Is the instruction version the problem?', run: outcomesByInstructionVersion },
