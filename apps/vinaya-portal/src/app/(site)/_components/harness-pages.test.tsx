@@ -49,7 +49,7 @@ describe('the Harness part pages', () => {
 
 describe('the Harness menu', () => {
   it('leads its Run row to the Engine page with a New badge', () => {
-    const harness = SITE_MENUS.find((menu) => menu.name === 'Vinaya harness')!
+    const harness = SITE_MENUS.find((menu) => menu.name === 'Vinaya Harness')!
     const rows = harness.sections.flatMap((section) => section.items ?? [])
     const engine = rows.find((row) => row.href === ENGINE_HREF)!
     expect(engine.eyebrow).toBe('Run')

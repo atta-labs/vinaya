@@ -2,12 +2,13 @@ import { ArrowUpRight, ChevronDown, Hand } from 'lucide-react'
 import {
   ActivityGlyph,
   type ActivityGlyphState,
+  ChromeFrame,
   PullRequestIcon,
   TaskStateIcon,
   type TaskStateIconName,
   cn
 } from '@vinaya/ui'
-import { Fragment } from 'react'
+import { Fragment, type ComponentProps } from 'react'
 import s from './mission-control.module.css'
 
 /* The six crops of Mission Control the page shows, each the real app's parts with the same sample data: the board,
@@ -16,11 +17,19 @@ import s from './mission-control.module.css'
    each is the tile's width at full size, its content reflowed: the board as stacked cards, the terminal without its
    clock column, one round card instead of two. */
 
-/** A window of the app: its border, its card fill and its shadow. */
-export const WIN = cn(
-  'overflow-hidden rounded-lg border border-border bg-card leading-[normal] text-card-foreground',
-  s.win
-)
+/** A window of the app: the library's panel frame with a border and rounded corners, standing on its own fill. */
+export function Win({ className, ...props }: Omit<ComponentProps<typeof ChromeFrame>, 'variant'>) {
+  return (
+    <ChromeFrame
+      variant='panel'
+      className={cn(
+        'block h-auto w-auto flex-row overflow-hidden rounded-lg border border-border leading-[normal] text-card-foreground',
+        className
+      )}
+      {...props}
+    />
+  )
+}
 
 type Tone = 'muted' | 'warn' | 'bad' | 'ok' | 'ink'
 
@@ -182,7 +191,7 @@ function LatestRound({ rounds }: { rounds: TaskRow['rounds'] }) {
  * round. */
 function PhoneBoard() {
   return (
-    <div className={cn(WIN, 'lg:hidden')}>
+    <Win className='lg:hidden'>
       <div className='flex items-center justify-between gap-3 border-b border-border px-4 py-3 font-mono [background:var(--header-background)]'>
         <span className='whitespace-nowrap text-[13px] font-bold tracking-[0.14em]'>VINAYA BRAIN</span>
         <span className='flex items-center gap-2 whitespace-nowrap text-[13px]'>
@@ -225,7 +234,7 @@ function PhoneBoard() {
           </li>
         ))}
       </ul>
-    </div>
+    </Win>
   )
 }
 
@@ -241,7 +250,7 @@ export function BoardShot() {
 /** The board on a wide screen: the app's own table, drawn smaller and cut at the right. */
 function WideBoard() {
   return (
-    <div className={cn(WIN, s.zoomBoard, 'hidden lg:block')}>
+    <Win className={cn(s.zoomBoard, 'hidden lg:block')}>
       <div className='flex items-center gap-6 border-b border-border px-6 py-3.5 font-mono [background:var(--header-background)]'>
         <span className='text-[15px] font-bold tracking-[0.18em]'>VINAYA BRAIN</span>
         <span className='inline-flex items-center gap-2 rounded-md border border-input px-3 py-2 text-[13px]'>
@@ -324,7 +333,7 @@ function WideBoard() {
           ))}
         </div>
       </div>
-    </div>
+    </Win>
   )
 }
 
@@ -332,7 +341,7 @@ function WideBoard() {
 
 export function NeedsYouShot() {
   return (
-    <div className={cn(WIN, 'bg-popover')}>
+    <Win className='bg-popover'>
       <div className='flex flex-wrap items-start gap-3 border-b border-border px-4 pb-4 pt-[18px] lg:flex-nowrap lg:px-6 lg:pb-[18px] lg:pt-[22px]'>
         <div className='flex min-w-0 grow flex-col gap-1.5'>
           <div className='font-mono text-xs text-muted-foreground'>
@@ -344,8 +353,9 @@ export function NeedsYouShot() {
           </div>
           <div className='text-xl font-medium lg:text-2xl'>Retention policy</div>
         </div>
-        <span className='whitespace-nowrap rounded-md bg-primary px-3.5 py-3 font-mono text-[13px] text-primary-foreground lg:self-center'>
-          Open task page →
+        <span className='inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-primary px-3.5 py-3 font-mono text-[13px] text-primary-foreground lg:self-center'>
+          Open task page
+          <ArrowUpRight aria-hidden className='size-3.5' />
         </span>
       </div>
       <div className='mx-4 mb-4 mt-4 flex flex-col gap-2.5 rounded-lg border border-warning/50 bg-warning/8 px-4 py-4 lg:mx-6 lg:mb-6 lg:mt-[18px] lg:px-[18px]'>
@@ -365,7 +375,7 @@ export function NeedsYouShot() {
           up.
         </div>
       </div>
-    </div>
+    </Win>
   )
 }
 
@@ -389,7 +399,7 @@ const SIGNS: { span: string; words: string; tone: Tone; fill?: string }[] = [
 
 export function SilenceShot() {
   return (
-    <div className={WIN}>
+    <Win>
       <div className='border-b border-border px-4 py-3.5 font-mono text-[11px] tracking-[0.16em] text-muted-foreground'>
         LAST SIGN OF LIFE
       </div>
@@ -405,7 +415,7 @@ export function SilenceShot() {
           <span>{sign.words}</span>
         </div>
       ))}
-    </div>
+    </Win>
   )
 }
 
@@ -462,7 +472,7 @@ export function RoundsShot({ all }: { all?: boolean }) {
   return (
     <div className='flex flex-col gap-3'>
       {(all ? ROUND_CARDS : ROUND_CARDS.slice(-1)).map((round) => (
-        <div key={round.name} className={cn(WIN, round.border)}>
+        <Win key={round.name} className={round.border}>
           <div className='flex flex-wrap items-baseline gap-x-2.5 gap-y-1 border-b border-border px-3.5 py-3 font-mono'>
             <span className='text-[15px] font-bold'>{round.name}</span>
             <span className='whitespace-nowrap text-xs text-muted-foreground'>{round.span}</span>
@@ -482,7 +492,7 @@ export function RoundsShot({ all }: { all?: boolean }) {
               <span className={cn('font-mono text-xs', TONE[turn.tone])}>{turn.verdict}</span>
             </div>
           ))}
-        </div>
+        </Win>
       ))}
     </div>
   )
@@ -491,7 +501,7 @@ export function RoundsShot({ all }: { all?: boolean }) {
 /** Each role's tokens in each round, read from the Log; a figure the Log does not hold is written "unknown". */
 export function TokensShot() {
   return (
-    <div className={cn(WIN, 'grid grid-cols-[1fr_auto_auto] gap-x-5 gap-y-3 px-5 py-4 text-base')}>
+    <Win className='grid grid-cols-[1fr_auto_auto] gap-x-5 gap-y-3 px-5 py-4 text-base'>
       <span className='whitespace-nowrap font-mono text-[11px] tracking-[0.16em] text-muted-foreground'>TOKENS</span>
       <span className='text-right font-mono text-[11px] tracking-[0.16em] text-muted-foreground'>R1</span>
       <span className='text-right font-mono text-[11px] tracking-[0.16em] text-muted-foreground'>R2</span>
@@ -502,7 +512,7 @@ export function TokensShot() {
           <span className={cn('text-right font-mono', row.r2 === 'unknown' && 'text-muted-foreground')}>{row.r2}</span>
         </Fragment>
       ))}
-    </div>
+    </Win>
   )
 }
 
@@ -536,7 +546,7 @@ const LINES: { t: string; m: keyof typeof MARK; seat: string; text: string }[] =
 
 export function TerminalShot() {
   return (
-    <div className={cn(WIN, s.zoomTerminal)}>
+    <Win className={s.zoomTerminal}>
       <div className='flex flex-wrap items-center gap-2.5 border-b border-border px-3.5 py-3 font-mono'>
         <span className='text-xs tracking-[0.16em] text-muted-foreground'>TERMINAL · 437 LINES</span>
         <span className='grow' />
@@ -575,7 +585,7 @@ export function TerminalShot() {
           </div>
         ))}
       </div>
-    </div>
+    </Win>
   )
 }
 
@@ -604,7 +614,7 @@ const LINKS: { line: string; card: string; tone: Tone; solid: boolean }[] = [
 
 export function ConnectionShot() {
   return (
-    <div className={cn(WIN, 'font-mono')}>
+    <Win className='font-mono'>
       <div className='flex flex-col gap-2 border-b border-border px-[18px] py-3.5'>
         <div className='flex items-center gap-3'>
           <span className='inline-flex items-center gap-2 rounded-sm border border-success/40 bg-success/10 px-2.5 py-[5px] text-[11px] font-bold tracking-[0.16em] text-success'>
@@ -637,6 +647,6 @@ export function ConnectionShot() {
           </div>
         ))}
       </div>
-    </div>
+    </Win>
   )
 }

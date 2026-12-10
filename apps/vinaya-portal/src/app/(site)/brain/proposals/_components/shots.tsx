@@ -10,9 +10,9 @@ import {
   UserCheck,
   Users
 } from 'lucide-react'
-import { cn } from '@vinaya/ui'
+import { Button, ChromeFrame, cn } from '@vinaya/ui'
 import type { LucideIcon } from 'lucide-react'
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import s from './proposals.module.css'
 
 /* The six shots the Proposals page shows: one proposal with its finding and evidence, the four kinds of change, the
@@ -20,8 +20,19 @@ import s from './proposals.module.css'
    path from any process through the Log to a proposal. Proposals is not built yet: every shot is a sketch of what the
    docs describe, and every figure in it is illustrative. */
 
-/** A window: its border, its card fill and its shadow. */
-const WIN = cn('overflow-hidden rounded-lg border border-border bg-card leading-[normal] text-card-foreground', s.win)
+/** A window: the library's panel frame with a border and rounded corners, standing on its own fill. */
+function Win({ className, ...props }: Omit<ComponentProps<typeof ChromeFrame>, 'variant'>) {
+  return (
+    <ChromeFrame
+      variant='panel'
+      className={cn(
+        'block h-auto w-auto flex-row overflow-hidden rounded-lg border border-border leading-[normal] text-card-foreground',
+        className
+      )}
+      {...props}
+    />
+  )
+}
 
 /** A window's top bar: a mono label and whatever sits on its right. */
 function Bar({ label, children }: { label: ReactNode; children?: ReactNode }) {
@@ -34,18 +45,12 @@ function Bar({ label, children }: { label: ReactNode; children?: ReactNode }) {
   )
 }
 
-/** A look-alike button inside a sketch: never pressable, only drawn. */
-function FakeButton({ off, children }: { off?: boolean; children: ReactNode }) {
+/** The library's button inside a sketch: drawn, never pressable, and `inert`, so it takes no focus and no click. */
+function SketchButton({ off, children }: { off?: boolean; children: ReactNode }) {
   return (
-    <span
-      aria-hidden
-      className={cn(
-        'inline-flex items-center gap-2 whitespace-nowrap rounded-md px-4 py-2.5 font-mono text-[13px]',
-        off ? 'border border-dashed border-input text-muted-foreground' : 'bg-primary text-primary-foreground'
-      )}
-    >
+    <Button inert variant={off ? 'subtle' : 'default'} className='pointer-events-none'>
       {children}
-    </span>
+    </Button>
   )
 }
 
@@ -61,7 +66,7 @@ const EVIDENCE: [string, string][] = [
 
 export function ProposalShot() {
   return (
-    <div className={cn(WIN, s.zoomWide)}>
+    <Win className={s.zoomWide}>
       <Bar
         label={
           <>
@@ -99,10 +104,10 @@ export function ProposalShot() {
             </span>
           </div>
           <div className='flex flex-wrap items-center gap-3 pt-1'>
-            <FakeButton>
+            <SketchButton>
               <UserCheck aria-hidden className='size-[13px]' />
               Approve
-            </FakeButton>
+            </SketchButton>
             <span className='text-[12.5px] text-muted-foreground'>Nothing changes until a person approves.</span>
           </div>
         </div>
@@ -132,7 +137,7 @@ export function ProposalShot() {
           </div>
         </div>
       </div>
-    </div>
+    </Win>
   )
 }
 
@@ -147,7 +152,7 @@ const KINDS: { icon: LucideIcon; kind: string; what: string }[] = [
 
 export function KindsShot() {
   return (
-    <div className={cn(WIN, s.zoomHalf, 'mt-6')}>
+    <Win className={cn(s.zoomHalf, 'mt-6')}>
       <Bar label='WHAT A PROPOSAL CAN CHANGE' />
       {KINDS.map(({ icon: Icon, kind, what }) => (
         <div
@@ -163,7 +168,7 @@ export function KindsShot() {
           </span>
         </div>
       ))}
-    </div>
+    </Win>
   )
 }
 
@@ -172,7 +177,7 @@ export function KindsShot() {
 export function ApproveShot() {
   return (
     <div className={cn('mt-6 flex flex-col gap-4', s.zoomHalf)}>
-      <div className={WIN}>
+      <Win>
         <Bar label='SIGNED IN'>
           <span className='inline-flex items-center gap-2 text-xs text-success'>
             <span aria-hidden className='size-[7px] rounded-full bg-success' />a named person
@@ -180,13 +185,13 @@ export function ApproveShot() {
         </Bar>
         <div className='flex flex-col items-start gap-3 px-4 py-4 lg:flex-row lg:items-center lg:gap-4 lg:px-5'>
           <span className='min-w-0 grow text-[15px] lg:truncate'>Run the documentation check before push</span>
-          <FakeButton>
+          <SketchButton>
             <UserCheck aria-hidden className='size-[13px]' />
             Approve
-          </FakeButton>
+          </SketchButton>
         </div>
-      </div>
-      <div className={cn(WIN, 'opacity-90')}>
+      </Win>
+      <Win className='opacity-90'>
         <Bar label='NO LOGIN SET UP'>
           <span className='inline-flex items-center gap-2 text-xs text-muted-foreground'>
             <Lock aria-hidden className='size-3' />
@@ -197,12 +202,12 @@ export function ApproveShot() {
           <span className='min-w-0 grow text-[15px] text-muted-foreground lg:truncate'>
             Run the documentation check before push
           </span>
-          <FakeButton off>
+          <SketchButton off>
             <Lock aria-hidden className='size-[13px]' />
             Approve
-          </FakeButton>
+          </SketchButton>
         </div>
-      </div>
+      </Win>
     </div>
   )
 }
@@ -217,7 +222,7 @@ const RUNS: { name: string; version: string; state: string; pinned: boolean }[] 
 
 export function VersionShot() {
   return (
-    <div className={cn(WIN, s.zoomHalf, 'mt-6')}>
+    <Win className={cn(s.zoomHalf, 'mt-6')}>
       <Bar label='PROCESS VERSIONS' />
       <div className='flex flex-wrap items-center gap-2 border-b border-border px-4 py-4 font-mono text-[13px] lg:flex-nowrap lg:gap-3 lg:px-5 lg:py-5'>
         <span className='rounded-md border border-border bg-background px-3 py-2 text-muted-foreground'>v7</span>
@@ -258,7 +263,7 @@ export function VersionShot() {
           </span>
         </div>
       ))}
-    </div>
+    </Win>
   )
 }
 
@@ -279,7 +284,7 @@ const QUESTIONS = [
 
 export function QuestionsShot() {
   return (
-    <div className={cn(WIN, s.zoomHalf, 'mt-6')}>
+    <Win className={cn(s.zoomHalf, 'mt-6')}>
       <Bar label='WHAT THE RECORD ANSWERS' />
       <ol className='grid grid-cols-1 px-4 py-2 lg:px-5'>
         {QUESTIONS.map((question, i) => (
@@ -295,6 +300,6 @@ export function QuestionsShot() {
       <div className='border-t border-border bg-background/40 px-5 py-3 text-[13px] text-muted-foreground'>
         And one more: does stated confidence predict the review outcome?
       </div>
-    </div>
+    </Win>
   )
 }

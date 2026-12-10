@@ -1,8 +1,8 @@
 'use client'
 
-import { cn, ShowcaseElement, ShowcaseSection } from '@vinaya/ui'
+import { cn, FadeSwap, ShowcaseElement, ShowcaseSection } from '@vinaya/ui'
 import { ChevronDown, Undo2 } from 'lucide-react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { motion, useReducedMotion } from 'motion/react'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { iconForName } from '../../icons/registry'
 import { type At, BACK, OK, STATIONS, type Station, StationTile, WHY } from './HarnessShot'
@@ -156,15 +156,8 @@ export function ShippingDetail({ index }: { index: number }) {
       contentClassName='relative flex flex-col items-center px-8 pt-10 pb-8 max-sm:px-4 max-sm:pt-6 max-sm:pb-4'
     >
       {/* the stage the work is in, in the middle */}
-      <AnimatePresence mode='wait' initial={false}>
-        <motion.div
-          key={stage.name}
-          className='mb-28 flex flex-col items-center gap-3 text-center max-sm:mb-6 max-sm:gap-2'
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -8 }}
-          transition={{ duration: 0.35, ease: 'easeOut' }}
-        >
+      <FadeSwap swapKey={stage.name} className='mb-28 max-sm:mb-6'>
+        <div className='flex flex-col items-center gap-3 text-center max-sm:gap-2'>
           <span className='inline-flex items-center gap-4 text-5xl font-semibold tracking-tight text-foreground max-sm:gap-3 max-sm:text-3xl'>
             <span className='inline-flex size-12 items-center justify-center rounded-full border border-foreground/50 font-mono text-2xl max-sm:size-8 max-sm:text-base'>
               {stage.n}
@@ -172,8 +165,8 @@ export function ShippingDetail({ index }: { index: number }) {
             {stage.name}
           </span>
           <span className='text-xl text-muted-foreground max-sm:text-base'>{stage.line}</span>
-        </motion.div>
-      </AnimatePresence>
+        </div>
+      </FadeSwap>
       {/* the agents across the line, their names under them */}
       <div className='relative w-full pb-14 max-sm:pb-0'>
         {AGENTS.slice(1).map((agent, i) => (

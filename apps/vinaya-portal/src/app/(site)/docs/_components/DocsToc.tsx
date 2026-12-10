@@ -2,7 +2,7 @@
 
 import { usePathname } from 'next/navigation'
 import { type MouseEvent, useEffect, useState } from 'react'
-import { NextLink, cn } from '@vinaya/ui'
+import { NextLink, Text, cn } from '@vinaya/ui'
 
 type Heading = { id: string; text: string }
 
@@ -52,7 +52,9 @@ export function DocsToc() {
   if (headings.length < 2) return null
   return (
     <nav aria-label='On this page' className='flex flex-col gap-3'>
-      <p className='font-mono text-xs uppercase tracking-widest text-muted-foreground'>On this page</p>
+      <Text variant='eyebrow' tone='muted'>
+        On this page
+      </Text>
       <ul className='flex flex-col border-l border-border'>
         {headings.map((h) => (
           <li key={h.id}>

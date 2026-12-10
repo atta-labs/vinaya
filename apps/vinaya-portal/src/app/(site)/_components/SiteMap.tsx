@@ -5,12 +5,12 @@ import type { IconProps } from '@vinaya/ui'
 import { SITE_MENUS, type SiteMenu } from './site-nav'
 
 /**
- * Where each menu sits at desktop width, on a grid of four even columns. The Vinaya harness fills the first rows, its
+ * Where each menu sits at desktop width, on a grid of four even columns. The Vinaya Harness fills the first rows, its
  * blocks four to a row. Vinaya Brain and Docs share the row under it: the Brain over two columns, its blocks side by
  * side, then Docs.
  */
 const PLACE: Record<string, string> = {
-  'Vinaya harness': 'xl:col-span-4 xl:col-start-1',
+  'Vinaya Harness': 'xl:col-span-4 xl:col-start-1',
   'Vinaya Brain': 'xl:col-span-2 xl:col-start-1',
   Docs: 'xl:col-span-1 xl:col-start-3'
 }

@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { CHECKS, type CheckRow } from '@/content/checks'
-import { Button, Code, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, NextLink } from '@vinaya/ui'
+import { Button, Code, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, NextLink, Text } from '@vinaya/ui'
 
 const STAGES: CheckRow['stage'][] = ['Commit', 'Push', 'Pull request', 'Issue write']
 const KINDS = ['Generic gate', 'Vinaya-specific'] as const
@@ -24,7 +24,9 @@ function Filter<T extends string>({
 }) {
   return (
     <div className='flex flex-wrap items-center gap-2'>
-      <span className='w-24 font-mono text-xs uppercase tracking-widest text-muted-foreground'>{label}</span>
+      <Text as='span' variant='eyebrow' tone='muted' className='w-24'>
+        {label}
+      </Text>
       {options.map((o) => (
         <Button
           key={o}
