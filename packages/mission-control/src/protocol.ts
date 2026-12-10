@@ -167,6 +167,8 @@ export type TaskView = {
   reviewerRoles: string[]
   /** When the current wait for a person began; `null` when the task is not waiting or the time is unknown. */
   attentionSince: number | null
+  /** The zone every time of this task is read in; absent on earlier frames, which read as UTC. */
+  timeZone?: string
   /** The newest narrated events, oldest first. */
   story: StoryEntryView[]
   rounds: RoundView[]
@@ -186,6 +188,8 @@ export type RepositoryView = {
   remote: string | null
   status: StatusView
   coverage: CoverageView
+  /** The zone every time of this repository is read in (the machine Studio runs on); absent on earlier frames. */
+  timeZone?: string
   tasks: TaskView[]
 }
 
@@ -329,6 +333,17 @@ function isCoverage(v: unknown): v is CoverageView {
   )
 }
 
+/** A zone name the runtime's own time-zone data knows, e.g. `Asia/Bangkok` or `UTC`. */
+function isTimeZone(v: unknown): v is string {
+  if (typeof v !== 'string' || v.length === 0 || v.length > 64) return false
+  try {
+    new Intl.DateTimeFormat('en-GB', { timeZone: v })
+    return true
+  } catch {
+    return false
+  }
+}
+
 function isTask(v: unknown): v is TaskView {
   return (
     isRecord(v) &&
@@ -366,6 +381,7 @@ function isTask(v: unknown): v is TaskView {
     v.reviewerRoles.length <= REVIEWER_ROLES_MAX &&
     v.reviewerRoles.every(isBoundedText) &&
     isNullableTime(v.attentionSince) &&
+    (v.timeZone === undefined || isTimeZone(v.timeZone)) &&
     Array.isArray(v.story) &&
     v.story.length <= STORY_PER_TASK_MAX &&
     v.story.every(isStoryEntry) &&
@@ -382,6 +398,7 @@ function isRepository(v: unknown): v is RepositoryView {
     isNullableText(v.remote) &&
     isStatus(v.status) &&
     isCoverage(v.coverage) &&
+    (v.timeZone === undefined || isTimeZone(v.timeZone)) &&
     Array.isArray(v.tasks) &&
     v.tasks.length <= TASKS_PER_REPOSITORY_MAX &&
     v.tasks.every(isTask)

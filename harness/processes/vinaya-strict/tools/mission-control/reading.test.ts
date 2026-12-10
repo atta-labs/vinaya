@@ -895,9 +895,9 @@ describe('the record reading — O5, last sign and silence', () => {
     const events = await recordsOf(runId, T0, 0)
     const replay = (delay: number) => {
       const initial = reduceAllRecords(emptyPicture(), events)
-      const amber = tick(initial, T0 + 5 * MIN + delay)
+      const amber = tick(initial, T0 + 5 * MIN + delay, 'UTC')
       expect(amber.changed).toEqual([2701])
-      const dead = tick(amber.picture, T0 + 10 * MIN + delay)
+      const dead = tick(amber.picture, T0 + 10 * MIN + delay, 'UTC')
       expect(dead.changed).toEqual([2701])
       const unchanged = tick(dead.picture, T0 + 12 * MIN)
       expect(unchanged.changed).toEqual([])
@@ -911,6 +911,15 @@ describe('the record reading — O5, last sign and silence', () => {
       { at: T0 + 10 * MIN, text: 'No sign of life for 10 min · presumed dead' }
     ])
     expect(new Set(lines.map((line) => line.id)).size).toBe(2)
+  })
+
+  it('writes the last sign in the zone it is given, named after the clock', async () => {
+    const { runId, log } = startRun(2702)
+    log.round.started({ number: 1 })
+    const events = await recordsOf(runId, T0, 0)
+    const amber = tick(reduceAllRecords(emptyPicture(), events), T0 + 5 * MIN, 'Asia/Bangkok').picture
+    const warning = only(amber).feed.find((line) => line.position === null)
+    expect(warning?.text).toBe('Quiet for 5 min · last sign 17:00:00 Asia/Bangkok')
   })
 
   it('does not emit an evicted silence warning again after replaying older records', async () => {

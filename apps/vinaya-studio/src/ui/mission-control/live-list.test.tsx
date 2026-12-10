@@ -1001,6 +1001,19 @@ describe('the live feed', () => {
     expect(out).not.toMatch(/[\u{1F300}-\u{1FAFF}☀-➿]/u)
   })
 
+  it('reads every line in the zone the server served and names it once in the head, with no UTC text', () => {
+    const zoned = (n: number, story: TaskView['story']) => task(n, { timeZone: 'Asia/Bangkok', story })
+    const out = html(
+      stateOf([
+        repo('widgets', [zoned(1, [line(1, { kind: 'starting' }), line(3, { kind: 'done', text: 'Round 1 done' })])])
+      ])
+    )
+    expect(out).toContain('data-feed-part="zone">Asia/Bangkok<')
+    expect(out).toContain('data-feed-part="time">17:28:21<')
+    expect(out).not.toContain('UTC')
+    expect(out).not.toContain('data-feed-part="time">10:28:21<')
+  })
+
   it('marks waiting, paused and blocked lines as warnings and a person-needed line as a raised hand', () => {
     const out = html(
       stateOf([

@@ -353,6 +353,37 @@ describe('projection', () => {
     expect(alone.rounds[0]?.reviewers[0]?.shared).toBe(false)
   })
 
+  test('every payload carries the zone it was read in, and a payload with no zone still parses', () => {
+    const view = repositoryView('acme/widgets', snapshotOf([internalTask()]), 'Asia/Bangkok')
+    expect(view.timeZone).toBe('Asia/Bangkok')
+    expect(view.tasks.every((t) => t.timeZone === 'Asia/Bangkok')).toBe(true)
+    const frame = { v: 1 as const, type: 'snapshot' as const, generation: 1, repositories: [view] }
+    expect(parseServerMessage(JSON.stringify(frame))).toEqual(frame)
+    const bare = { ...view, timeZone: undefined, tasks: view.tasks.map((t) => ({ ...t, timeZone: undefined })) }
+    expect(parseServerMessage(JSON.stringify({ ...frame, repositories: [bare] }))).not.toBeNull()
+    expect(
+      parseServerMessage(JSON.stringify({ ...frame, repositories: [{ ...view, timeZone: 'Not/AZone' }] }))
+    ).toBeNull()
+    expect(taskView(internalTask()).timeZone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone)
+  })
+
+  test('a story lists its entries by recorded time, with untimed entries keeping their arrival place', () => {
+    const entry = (id: string, at: number): FeedLine => ({
+      id,
+      position: null,
+      at,
+      kind: 'working',
+      text: id,
+      personNeeded: false,
+      command: null
+    })
+    const story = taskView(
+      internalTask({ feed: [entry('c', 300), entry('none', 0), entry('a', 100), entry('b', 200)] })
+    ).story
+    expect(story.map((s) => s.at)).toEqual([100, null, 200, 300])
+    expect(story.map((s) => s.text)).toEqual(['a', 'none', 'b', 'c'])
+  })
+
   test('the attention start is carried as the reading holds it, and unknown stays null', () => {
     expect(taskView(internalTask({ state: 'needs_you', attentionSince: 5000 })).attentionSince).toBe(5000)
     expect(taskView(internalTask({ state: 'needs_you', attentionSince: null })).attentionSince).toBeNull()

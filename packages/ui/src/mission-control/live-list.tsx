@@ -30,6 +30,7 @@ import {
   type TaskView
 } from '@vinaya/mission-control'
 import { useMotion } from './motion'
+import { clockText, timeZoneOf } from './task-terminal'
 import { type FeedMarkName, feedMarkOf, StoryMark, TaskDrawer, updateTimeText, waitText } from './task-drawer'
 
 export { type FeedMarkName, feedMarkOf, updateTimeText, waitText } from './task-drawer'
@@ -350,7 +351,7 @@ export type Pulse = { tone: 'live' | 'working' | 'down' | 'idle'; text: string }
 
 /** The header's one line about the link. An open socket alone is never called live: the Log's own standing decides. */
 export function pulseOf(state: MissionControlState, status: BoardStatus): Pulse {
-  const last = updateTimeText(state.lastUpdateAt)
+  const last = updateTimeText(state.lastUpdateAt, boardTimeZone(state))
   if (state.phase === 'connecting') return { tone: 'idle', text: 'connecting' }
   if (state.phase === 'reconnecting') return { tone: 'down', text: `reconnecting · ${last}` }
   if (state.phase === 'failed' || state.phase === 'disposed') return { tone: 'down', text: `disconnected · ${last}` }
@@ -516,6 +517,16 @@ export function feedLines(state: MissionControlState): FeedLine[] {
   return lines.sort((a, b) => a.at - b.at || a.order - b.order)
 }
 
+/** The zone the board's times are read in: the one any task was served with; UTC when the payload named none. */
+export function boardTimeZone(state: MissionControlState): string {
+  for (const repository of Object.values(state.repositories)) {
+    for (const task of Object.values(repository.tasks)) {
+      if (task.timeZone) return timeZoneOf(task.timeZone)
+    }
+  }
+  return timeZoneOf(null)
+}
+
 /** Whether the feed starts mid-history: a repository declares a limit, or a task's story is at its bound. */
 function feedIsPartial(state: MissionControlState): boolean {
   return Object.values(state.repositories).some(
@@ -538,10 +549,6 @@ export type LiveFeedProps = {
 }
 
 /** The live feed: every task's story lines in one stream. The board opens it in a drawer; a page can also place it inline. */
-/** A feed line's time: the clock alone, since the feed's head says the zone once. */
-function clockText(at: number | null): string {
-  return updateTimeText(at).replace(/ UTC$/, '')
-}
 
 export function LiveFeed({ state: full, repository = null, taskState = null, onClose }: LiveFeedProps) {
   const state = filterByTaskState(filterByRepository(full, repository), taskState)
@@ -567,7 +574,7 @@ export function LiveFeed({ state: full, repository = null, taskState = null, onC
     key: line.key,
     className: FEED_LINE_CLASSES[line.mark],
     attributes: { 'data-feed-line': line.key, 'data-feed-mark': line.mark },
-    time: <span data-feed-part='time'>{clockText(line.entry.at)}</span>,
+    time: <span data-feed-part='time'>{clockText(line.entry.at, line.task.timeZone)}</span>,
     who: (
       <Button
         variant='inline'
@@ -604,7 +611,7 @@ export function LiveFeed({ state: full, repository = null, taskState = null, onC
           {taskState ? ` · ${COUNT_LABELS[taskState]}` : ''}
         </Text>
         <Text as='span' size='sm' family='mono' tone='muted' data-feed-part='zone'>
-          UTC
+          {boardTimeZone(state)}
         </Text>
         <span className='flex-1' />
         <div className='flex flex-wrap items-center gap-2' role='group' aria-label='Feed view'>
