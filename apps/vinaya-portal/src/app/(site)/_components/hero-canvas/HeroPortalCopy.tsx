@@ -3,6 +3,7 @@
 import { useEffect, useRef } from 'react'
 import { ArrowDown } from 'lucide-react'
 import { Button, clamp01, Heading, TerminalCommand, Text } from '@vinaya/ui'
+import { ButtonLink } from '../landing/ButtonLink'
 import { LetterText } from './LetterText'
 import { type HeroTimeline, LANDING_TIMELINE } from './hero-timeline'
 import { LOOP_PATH } from './loop-glyph'
@@ -25,6 +26,8 @@ const TITLE = ['The engineering harness', 'for software teams']
 const NAME_SUB = TITLE.join(' ')
 /* the install command, on a timeline that shows it on the first screen (`firstScreen`) */
 const INSTALL = 'npx @attalabs/vinaya quickstart'
+/* what Vinaya does, in one line, shown with the install command */
+const PITCH = 'Agents build. Vinaya runs the checks and independent review. You merge.'
 /* where the words sit: the title centred over the mark, the name at the bottom left; on one screen the title is at
    the bottom left and the name centred under the top bar, over the mark */
 const NAME_OVER_MARK = 'absolute inset-x-0 top-[clamp(4.5rem,11vh,7rem)] flex flex-col items-center px-4 text-center'
@@ -337,10 +340,23 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
               >
                 <div className='min-h-0 overflow-hidden'>
                   <div className='pt-6'>
-                    <TerminalCommand command={INSTALL} size='sm' />
-                    <Text size='sm' tone='muted' className='m-0 mt-3'>
+                    <Text size='sm' tone='foreground' className='m-0 mb-3 max-md:hidden'>
+                      {PITCH}
+                    </Text>
+                    <div className='max-md:hidden'>
+                      <TerminalCommand command={INSTALL} size='sm' />
+                    </div>
+                    <Text size='sm' tone='muted' className='m-0 mt-3 max-md:hidden'>
                       Runs inside Claude Code or Codex, on your own subscription.
                     </Text>
+                    <div className='mt-4 flex flex-wrap gap-3 max-md:justify-center'>
+                      <ButtonLink href='/harness' size='default'>
+                        Explore the Harness
+                      </ButtonLink>
+                      <ButtonLink href='/docs/start/get-started' variant='outline' size='default'>
+                        Get started
+                      </ButtonLink>
+                    </div>
                   </div>
                 </div>
               </div>

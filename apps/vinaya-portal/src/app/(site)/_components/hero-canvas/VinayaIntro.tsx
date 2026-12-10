@@ -54,7 +54,7 @@ export function VinayaIntro({ logoUrl }: { logoUrl: string | null }) {
       <ShowcaseHeading
         id='vinaya-title'
         title={STATEMENT}
-        line='Vinaya Brain reads the Log and proposes changes for your team to approve.'
+        line='Vinaya Brain reads the Log: Mission Control shows work in progress, Statistics measure it across runs. Findings and proposals are planned.'
         className='w-full max-w-6xl'
       >
         <ShowcaseGrid className='w-full text-left'>

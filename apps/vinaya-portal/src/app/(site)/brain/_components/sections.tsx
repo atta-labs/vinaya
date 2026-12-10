@@ -102,9 +102,9 @@ export function WhereItRunsSection() {
 const RULES: readonly [string, string][] = [
   [
     'Only reads.',
-    'One exception: a named person approves a proposal. Nothing on it starts, resumes, cancels or merges.'
+    'Planned, one exception: a named person approves a proposal. Nothing on it starts, resumes, cancels or merges.'
   ],
-  ['Without a name, read-only.', 'With no login set up, the approve button is off.'],
+  ['Without a name, read-only.', 'Planned: with no login set up, the approve button is off.'],
   ['Only as true as the record.', 'A silent task shows as presumed dead. Every answer says what is unknown.'],
   ['No secret in the page.', 'No secret ever reaches the browser.'],
   ['Calls nobody.', 'Theme, fonts and images ship inside the package.']
@@ -116,7 +116,7 @@ export function NeverSection() {
     <div id='never' className='scroll-mt-14'>
       <ShowcaseHeading
         id='never-title'
-        title='It reads. A named person decides'
+        title='It reads. Planned: a named person decides'
         line={<WithDocs>Every fact on screen comes from the Log. Nothing is typed in by hand.</WithDocs>}
       >
         <ol className='mx-auto flex w-full max-w-3xl flex-col border-t border-border/60'>

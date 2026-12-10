@@ -5,7 +5,7 @@ import { FindingsGrid } from './_components/FindingsGrid'
 export const metadata = {
   title: 'Findings · Vinaya Brain',
   description:
-    'What keeps costing you, with the evidence: recurring patterns across runs and the Log records behind them.'
+    'Planned: what keeps costing you, with the evidence, as recurring patterns across runs and the Log records behind them. Not built yet.'
 }
 
 export default function FindingsPage() {

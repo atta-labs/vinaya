@@ -114,11 +114,11 @@ const SECTIONS: Section[] = [
     id: 'learn',
     product: 'Vinaya Brain',
     title: 'Learn from every run',
-    line: 'Vinaya Brain reads the Log, shows what keeps costing you and proposes the fix. You approve, it ships.',
+    line: 'Vinaya Brain reads the Log: Mission Control shows your work in progress, Statistics measure it across runs. Findings and proposals are planned.',
     points: [
       { title: 'See and measure', line: 'Your agents live, and what each run cost: rounds, time, bottlenecks.' },
-      { title: 'Learn', line: 'What keeps costing you, found across your runs.' },
-      { title: 'Improve', line: 'Each finding becomes a proposal you approve before it ships.' }
+      { title: 'Learn (planned)', line: 'What keeps costing you, found across your runs.' },
+      { title: 'Improve (planned)', line: 'Each finding becomes a proposal you approve before it ships.' }
     ],
     more: { label: 'Mission Control', href: brainPartHref(BRAIN_PARTS[0]) }
   },

@@ -1,12 +1,12 @@
 # Vinaya Brain — overview
 
-Summary: Vinaya Brain learns from how your software gets made. It reads the Log of every run, shows what is happening, measures it, finds what keeps costing the team and proposes fixes. A named person approves.
+Summary: Vinaya Brain learns from how your software gets made. It reads the Log of every run, shows what is happening in Mission Control and measures it in Statistics. Finding what keeps costing the team, proposing fixes and a named person approving them are planned.
 Parent: Vinaya Brain
-Badges: Reads the Log · Four parts · A person approves
+Badges: Reads the Log · Four parts · Approval planned
 
 ## About Vinaya Brain
 
-Every run of every agent, on every machine, writes the [Log](/docs/features/log). Vinaya Brain reads that Log, works out what is happening and what keeps costing the team, and proposes fixes. [Mission Control](/docs/features/studio/mission-control) is its screen.
+Every run of every agent, on every machine, writes the [Log](/docs/features/log). Vinaya Brain reads that Log, shows what is happening in [Mission Control](/docs/features/studio/mission-control) and measures it in [Statistics](/docs/features/studio/dashboard-and-statistics). Working out what keeps costing the team and proposing fixes are planned.
 
 There are two products over one Log. Vinaya Harness runs the agents. Vinaya Brain learns from what ran.
 
@@ -17,8 +17,8 @@ The Brain works for [Vinaya Harness](/docs/process) and for any team's own loop 
 ```cards
 - [See: Mission Control](/docs/features/studio/mission-control) Every run in flight now: its task, stage, round and agent, and the last thing that happened.
 - [Measure: Statistics](/docs/features/studio/dashboard-and-statistics) Cost per task, time per stage, rounds and bottlenecks, per agent and per check.
-- [Learn: Findings](/docs/features/studio/findings) The patterns that keep costing the team: how often, what they cost, when first and last seen, and the records behind them.
-- [Improve: Proposals](/docs/features/proposals) Fixes to instructions, checks, settings or roles, each with its evidence and expected effect.
+- [Learn: Findings](/docs/features/studio/findings) Planned. The patterns that keep costing the team: how often, what they cost, when first and last seen, and the records behind them.
+- [Improve: Proposals](/docs/features/proposals) Planned. Fixes to instructions, checks, settings or roles, each with its evidence and expected effect.
 ```
 
 Every answer says how much data it used and what is unknown. Answers describe what the Log recorded; they never claim that one thing caused another.
@@ -34,16 +34,16 @@ Each run records its checks, reviews, decisions and stops as it happens. The Bra
 ### The Brain shows and measures
 Mission Control follows the runs in flight. Statistics count the finished ones.
 
-### Patterns become findings
+### Patterns become findings (planned)
 A failure that repeats across runs becomes a finding, with what it costs and the Log records that prove it.
 
-### A finding becomes a proposal
+### A finding becomes a proposal (planned)
 The Council, the Brain's agent loop, turns a finding into one proposed change.
 
-### A named person approves
+### A named person approves (planned)
 Nothing changes without that approval, unless factory mode is on. An approved proposal is planned like any other work and goes through the same gates. Once merged, it is a new workflow version.
 
-### The loop closes
+### The loop closes (planned)
 The next runs write the Log under the new version, and the Brain measures whether the change helped.
 ```
 
@@ -56,7 +56,7 @@ The Council is a harness agent, not a process role. The Operator only operates; 
 | Part | Today |
 | --- | --- |
 | Mission Control | Built, as a local app |
-| Statistics | The computations exist. No screen shows them yet |
+| Statistics | Built, as a local app |
 | Findings | Defined, not built |
 | Proposals and the Council | Defined, not built. Today a person reads the record and decides changes by hand |
 

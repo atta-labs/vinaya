@@ -32,7 +32,7 @@ const RELEASES = {
     specs: ['Ledger', 'Refunds', 'Mobile pay', 'Charge once', 'Fraud checks', 'Web checkout']
   },
   next: {
-    chip: 'Brain proposal accepted',
+    chip: 'Planned example: Brain proposal accepted',
     release: 'Checkout v2.1',
     specs: ['Partial refunds', 'Ledger exports', 'Mobile pay retries', 'Refund webhooks', 'Fraud rules']
   }
@@ -122,7 +122,7 @@ const VINAYA_STAGES = [
   {
     tone: TONE.hot,
     title: 'Self-improving',
-    line: 'Vinaya Brain learns and proposes changes.'
+    line: 'Planned: Vinaya Brain learns and proposes changes.'
   }
 ] as const
 
@@ -145,7 +145,11 @@ export function ProductPanel({ release, progress }: { release: keyof typeof RELE
         <ProcessSteps steps={productSteps(RELEASES[release])} progress={progress} />
         {/* lit with Defining, the last step: ProcessSteps lights it as its fill reaches the end */}
         <ReleaseDocs
-          release={RELEASES[release].release}
+          release={
+            release === 'next'
+              ? `${RELEASES[release].release} · an example of the planned workflow`
+              : RELEASES[release].release
+          }
           specs={RELEASES[release].specs}
           shown={progress === undefined || progress >= 0.86}
         />
@@ -309,7 +313,7 @@ export function TwoWorlds({
   const vertical = useVerticalTrack()
   const zooms = Boolean(inside)
   // With the workflow's three stages on show, the way back to product is named for who proposes: the Brain.
-  const proposing = stages === 3 ? 'Vinaya Brain proposes' : 'Proposing'
+  const proposing = stages === 3 ? 'Planned: Vinaya Brain proposes' : 'Proposing'
   useFitToPin(block, !reduced && !vertical)
   const geo = useTrackGeometry(track, ruler, vertical)
   // The panels' own steps re-render, but only while a panel is alone on screen: their values never change while the

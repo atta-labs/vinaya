@@ -31,14 +31,14 @@ export function ProposalsGrid() {
         title='Proposals'
         line='It proposes. You decide'
       >
-        The Council reads the Log across many runs and proposes changes to the process. A person approves, and the
-        change becomes a new process version.
+        Planned: the Council reads the Log across many runs and proposes changes to the process. A person approves, and
+        the change becomes a new process version. The pictures on this page are an example of the planned workflow.
       </ShowcaseHead>
 
       <ShowcaseHeading
         id='proposals-what'
         title='What changes, and why'
-        line='Each proposal names one change and the finding behind it. Nothing applies itself: a named person approves.'
+        line='Planned, shown as an example: each proposal names one change and the finding behind it. Nothing applies itself: a named person approves.'
       >
         <ShowcasePanel colors={['orange', 'green']} height='h-190 lg:h-160' flip>
           <ShowcasePiece height='lg:h-140'>
@@ -55,7 +55,7 @@ export function ProposalsGrid() {
       <ShowcaseHeading
         id='proposals-change'
         title='A new version, never mid-run'
-        line='A proposal starts from the record, changes the process itself, and lands as a new version runs pick up next.'
+        line='Planned: a proposal starts from the record, changes the process itself, and lands as a new version runs pick up next.'
       >
         <ShowcaseGrid>
           <ShowcaseTile
