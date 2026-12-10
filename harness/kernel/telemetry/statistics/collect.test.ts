@@ -6,6 +6,7 @@ import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S, traceIdFor } f
 import { collectSummaries, type CollectFetch, type CollectServer, listRunIds } from './collect'
 import { groupByWorkflow } from './questions'
 import { createStatisticsStore } from './store'
+import { type RunSummary, SUMMARY_VERSION } from './summary'
 
 const root = mkdtempSync(join(tmpdir(), 'statistics-collect-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -70,6 +71,63 @@ function runSpanDocument(runId: string, writer: string, start = 10, end = 20) {
                 startTimeUnixNano: at(start),
                 endTimeUnixNano: at(end),
                 attributes: [str(A.runId, runId), str(A.runOutcome, 'merged'), ...stamp(writer)]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
+
+/** One seat's agent span under the run span: what a summary built from the sweep's records alone loses. */
+function agentSpanDocument(runId: string, writer: string) {
+  return {
+    resourceSpans: [
+      {
+        resource: { attributes: [] },
+        scopeSpans: [
+          {
+            spans: [
+              {
+                name: `${S.agent} developer`,
+                traceId: traceIdFor(runId),
+                spanId: 'd'.repeat(16),
+                parentSpanId: 'a'.repeat(16),
+                startTimeUnixNano: at(11),
+                endTimeUnixNano: at(15),
+                attributes: [str(A.agentName, 'developer'), ...stamp(writer)]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
+
+/** The sweep's end of a run: its run span written whole, with no started event and no agent span. */
+function sweptSpanDocument(runId: string, writer: string) {
+  return {
+    resourceSpans: [
+      {
+        resource: { attributes: [] },
+        scopeSpans: [
+          {
+            spans: [
+              {
+                name: S.run,
+                traceId: traceIdFor(runId),
+                spanId: 'a'.repeat(16),
+                startTimeUnixNano: at(10),
+                endTimeUnixNano: at(90),
+                attributes: [
+                  str(A.runId, runId),
+                  str(A.runOutcome, 'stopped'),
+                  str(A.actor, 'sweep'),
+                  str(A.reason, 'quiet'),
+                  ...stamp(writer)
+                ]
               }
             ]
           }
@@ -530,5 +588,160 @@ describe('a server that fails', () => {
     const retried = await collectSummaries({ folder, storeDir, server: route.server() })
     expect(retried.server).toEqual({ state: 'read', after: 2 })
     expect(await store.traceIds()).toHaveLength(2)
+  })
+})
+
+describe('a summary is never replaced by part of its run', () => {
+  /** A run the server holds whole: its start, one seat's agent span and its run span. */
+  function wholeOnServer(route: ReturnType<typeof fakeRoute>, runId: string): void {
+    route.add('started', runId, startedDocument(runId, 'w2'))
+    route.add('span', runId, agentSpanDocument(runId, 'w2'))
+    route.add('span', runId, runSpanDocument(runId, 'w2'))
+  }
+
+  test('a finished run whose folder holds only the sweep records keeps its full stored summary', async () => {
+    const { folder, storeDir } = dirs()
+    const route = fakeRoute()
+    wholeOnServer(route, 'run-s')
+    await collectSummaries({ folder, storeDir, server: route.server() })
+    const store = createStatisticsStore(storeDir)
+    const full = await store.get(traceIdFor('run-s'))
+    expect(full?.finished).toBe(true)
+    expect(full?.seats.map((seat) => seat.seat)).toEqual(['developer'])
+
+    // The sweep's end lands in the folder; the print is kept, then a later record of the run arrives beside it.
+    writeFolderFile(folder, 'run-s', 'traces', sweptSpanDocument('run-s', 'sweep'))
+    expect(await collectSummaries({ folder, storeDir })).toMatchObject({ runsRead: 0 })
+    writeFolderFile(folder, 'run-s', 'logs', revertedDocument('run-s', 'sweep'), 1)
+    const local = await collectSummaries({ folder, storeDir })
+    expect(local).toMatchObject({ runsRead: 1, summariesAdded: 0, noRunStart: 0 })
+    expect(await store.get(traceIdFor('run-s'))).toEqual(full)
+
+    // With its print kept, the same part is not opened again, with or without the server.
+    expect(await collectSummaries({ folder, storeDir, server: route.server() })).toMatchObject({ runsRead: 0 })
+    expect(await store.get(traceIdFor('run-s'))).toEqual(full)
+  })
+
+  test('a summary stored without a workflow is not read again from a folder holding only the sweep records', async () => {
+    const { folder, storeDir } = dirs()
+    const route = fakeRoute()
+    wholeOnServer(route, 'run-o')
+    await collectSummaries({ folder, storeDir, server: route.server() })
+    const store = createStatisticsStore(storeDir)
+    const { workflow: _gone, ...old } = (await store.get(traceIdFor('run-o'))) as RunSummary
+    await store.put(old, { replaceFinished: true })
+
+    writeFolderFile(folder, 'run-o', 'traces', sweptSpanDocument('run-o', 'sweep'))
+    expect(await collectSummaries({ folder, storeDir })).toMatchObject({ runsRead: 1, summariesAdded: 0 })
+    expect(await store.get(traceIdFor('run-o'))).toEqual(old)
+  })
+
+  test('an unfinished run the sweep closed in the folder is rebuilt whole from the server, never from the folder', async () => {
+    const { folder, storeDir } = dirs()
+    const route = fakeRoute()
+    route.add('started', 'run-p', startedDocument('run-p', 'w2'))
+    route.add('span', 'run-p', agentSpanDocument('run-p', 'w2'))
+    await collectSummaries({ folder, storeDir, server: route.server() })
+    const store = createStatisticsStore(storeDir)
+    const open = await store.get(traceIdFor('run-p'))
+    expect(open?.finished).toBe(false)
+
+    // The sweep writes the run's end into the local copy alone: without a server, the open summary stays.
+    writeFolderFile(folder, 'run-p', 'traces', sweptSpanDocument('run-p', 'sweep'))
+    expect(await collectSummaries({ folder, storeDir })).toMatchObject({ runsRead: 1, summariesAdded: 0 })
+    expect(await store.get(traceIdFor('run-p'))).toEqual(open)
+
+    // Once the local copy is sent, the server read rebuilds the run whole.
+    route.add('span', 'run-p', sweptSpanDocument('run-p', 'sweep'))
+    const report = await collectSummaries({ folder, storeDir, server: route.server() })
+    expect(report).toMatchObject({ summariesAdded: 0, unfinished: 0 })
+    const closed = await store.get(traceIdFor('run-p'))
+    expect(closed?.finished).toBe(true)
+    expect(closed?.sweptBecause).toBe('quiet')
+    expect(closed?.seats.map((seat) => seat.seat)).toEqual(['developer'])
+  })
+
+  test('a run with no stored summary and no server is still summarized from its folder', async () => {
+    const { folder, storeDir } = dirs()
+    writeFolderFile(folder, 'run-n', 'traces', sweptSpanDocument('run-n', 'sweep'))
+    expect(await collectSummaries({ folder, storeDir })).toMatchObject({ runsRead: 1, summariesAdded: 1 })
+    expect((await createStatisticsStore(storeDir).get(traceIdFor('run-n')))?.finished).toBe(true)
+  })
+})
+
+describe('the summary version', () => {
+  /** Stores the run whole from the server, then rewrites it as a summary built before versions were kept. */
+  async function outdated() {
+    const paths = dirs()
+    const route = fakeRoute()
+    route.add('started', 'run-v', startedDocument('run-v', 'w2'))
+    route.add('span', 'run-v', agentSpanDocument('run-v', 'w2'))
+    route.add('span', 'run-v', runSpanDocument('run-v', 'w2'))
+    await collectSummaries({ ...paths, server: route.server() })
+    const store = createStatisticsStore(paths.storeDir)
+    const current = await store.get(traceIdFor('run-v'))
+    expect(current?.summaryVersion).toBe(SUMMARY_VERSION)
+    // Summarized differently then: no version, and no seats.
+    const { summaryVersion: _none, ...rest } = current as RunSummary
+    const old = { ...rest, seats: [] }
+    await store.put(old, { replaceFinished: true })
+    expect(await store.get(traceIdFor('run-v'))).toEqual(old)
+    return { ...paths, route, store, current, old }
+  }
+
+  test('every stored summary records the version it was built with', async () => {
+    const { folder, storeDir } = dirs()
+    writeFolderFile(folder, 'run-a', 'logs', startedDocument('run-a', 'w1'))
+    await collectSummaries({ folder, storeDir })
+    expect((await createStatisticsStore(storeDir).get(traceIdFor('run-a')))?.summaryVersion).toBe(SUMMARY_VERSION)
+  })
+
+  test('a stored summary of an older version is read again whole from the server and replaced, once', async () => {
+    const { folder, storeDir, route, store, current } = await outdated()
+    route.requests.length = 0
+    const report = await collectSummaries({ folder, storeDir, server: route.server() })
+    expect(report).toMatchObject({ runsRead: 1, summariesAdded: 0, unfinished: 0, noRunStart: 0 })
+    expect(route.requests.filter((request) => request.run === 'run-v').map((request) => request.after)).toEqual([0, 3])
+    expect(await store.get(traceIdFor('run-v'))).toEqual(current)
+
+    route.requests.length = 0
+    expect((await collectSummaries({ folder, storeDir, server: route.server() })).runsRead).toBe(0)
+    expect(route.requests).toEqual([{ after: 3, run: null, authorization: 'Bearer good' }])
+  })
+
+  test('without a server an older summary is not read again for its version', async () => {
+    const { folder, storeDir, store, old } = await outdated()
+    expect((await collectSummaries({ folder, storeDir })).runsRead).toBe(0)
+    expect(await store.get(traceIdFor('run-v'))).toEqual(old)
+  })
+
+  test('with the server refusing, the older summary stays and is read again by a later collect', async () => {
+    const { folder, storeDir, route, store, current, old } = await outdated()
+    const position = await store.position()
+    for (const refuse of ['run reads', 'unreachable', 'credential'] as const) {
+      route.failRunReads(refuse === 'run reads')
+      route.failWith(refuse === 'unreachable' ? 'unreachable' : null)
+      const server =
+        refuse === 'credential' ? { ...route.server(), headers: { authorization: 'Bearer wrong' } } : route.server()
+      const report = await collectSummaries({ folder, storeDir, server })
+      expect(report.server).toMatchObject({ state: 'failed' })
+      expect(await store.get(traceIdFor('run-v'))).toEqual(old)
+      expect(await store.position()).toEqual(position)
+    }
+
+    route.failRunReads(false)
+    route.failWith(null)
+    const report = await collectSummaries({ folder, storeDir, server: route.server() })
+    expect(report).toMatchObject({ runsRead: 1, summariesAdded: 0 })
+    expect(await store.get(traceIdFor('run-v'))).toEqual(current)
+  })
+
+  test('a server holding only part of an older run leaves its summary as stored', async () => {
+    const { folder, storeDir, store, old } = await outdated()
+    const partial = fakeRoute()
+    partial.add('span', 'run-v', sweptSpanDocument('run-v', 'sweep'))
+    const report = await collectSummaries({ folder, storeDir, server: partial.server() })
+    expect(report).toMatchObject({ summariesAdded: 0 })
+    expect(await store.get(traceIdFor('run-v'))).toEqual(old)
   })
 })

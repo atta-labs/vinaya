@@ -41,7 +41,11 @@ export type FolderPrintEntry = { readonly name: string; readonly size: number; r
 export type FolderPrint = readonly FolderPrintEntry[]
 
 export type PutOptions = {
-  /** Replace a finished summary already stored, because its run was read again from changed records. */
+  /**
+   * Replace a finished summary already stored, because its run was read again whole: from changed records, or from the
+   * Log server because the stored summary was built with an older `SUMMARY_VERSION`. Collecting never sets it for a
+   * summary read from part of a run's records.
+   */
   readonly replaceFinished?: boolean
 }
 
@@ -50,7 +54,7 @@ export type StatisticsStore = {
   /**
    * Keeps the summary of a trace: an unfinished one is replaced; a finished one
    * already stored stays unless `replaceFinished` says its run was read again
-   * from changed records.
+   * whole, from changed records or for an older summary version.
    */
   put(summary: RunSummary, options?: PutOptions): Promise<PutResult>
   /** The folder print saved for a trace, or `null` when none was saved. */
