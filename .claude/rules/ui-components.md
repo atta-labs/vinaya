@@ -15,6 +15,8 @@ These rules govern every web app under `apps/vinaya-*` (the portal, `apps/vinaya
 
 Claude Code loads all three whenever it reads or edits a file under `apps/vinaya-*`, `packages/ui` or `packages/cms`. Codex reads them because the app's own `AGENTS.md` points at them. The text is the same for both agents. The `atta-labs/ui-rules` check enforces them in CI on every pull request, whichever agent wrote the change.
 
+Before routine UI work — before a hand-written class, a new component or a design plugin's type choices — read the `ui-use-library` skill (`.agents/skills/ui-use-library/SKILL.md`): its table names the library component and the props that express each routine need (page header, section header, demo window, status, in-place swap, small label, body and heading text).
+
 Adding a component to the library is a workflow of its own: the `ui-new-component` skill (`.agents/skills/ui-new-component/SKILL.md`) walks it step by step.
 
 ## Where components live
