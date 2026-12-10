@@ -134,6 +134,91 @@ describe('createStudioHost', () => {
   })
 })
 
+describe('createStudioHost in team mode', () => {
+  const NAME = 'studio.team.example'
+  const ORIGIN = `https://${NAME}`
+
+  function reply(
+    port: number,
+    path: string,
+    headers: Record<string, string>
+  ): Promise<{ status: number; body: string }> {
+    return new Promise((resolve, reject) => {
+      const req = request({ host: '127.0.0.1', port, path, method: 'GET', headers }, (res) => {
+        let body = ''
+        res.on('data', (d) => (body += d))
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body }))
+      })
+      req.on('error', reject)
+      req.end()
+    })
+  }
+
+  function upgrade(url: string, headers: Record<string, string>): Promise<'open' | number> {
+    return new Promise((resolve) => {
+      const ws = new WebSocket(url, { headers })
+      ws.once('message', () => {
+        ws.close()
+        resolve('open')
+      })
+      ws.once('unexpected-response', (_req, res) => resolve(res.statusCode ?? 0))
+      ws.once('error', () => resolve(0))
+    })
+  }
+
+  test('a route and a page are reached only under the team rules', async () => {
+    const { port } = await start({
+      team: { hostNames: [NAME] },
+      compose: (c) => c.route('/api/now', (_req, res) => void res.end('now'))
+    })
+    expect(await reply(port, '/api/now', { host: NAME, origin: ORIGIN })).toEqual({ status: 200, body: 'now' })
+    expect(await reply(port, '/some/page', { host: NAME })).toEqual({ status: 200, body: 'page:/some/page' })
+    expect((await reply(port, '/api/now', { host: `127.0.0.1:${port}` })).status).toBe(403)
+    expect((await reply(port, '/some/page', { host: NAME, origin: `http://${NAME}` })).status).toBe(403)
+    expect((await reply(port, '/some/page', { host: 'evil.example' })).body).not.toContain('page:')
+  })
+
+  test('the bootstrap route is not served and never reaches Next', async () => {
+    const { port } = await start({ team: { hostNames: [NAME] } })
+    const answer = await reply(port, `${BOOTSTRAP_ROUTE}?token=${createLaunchSecret()}`, { host: NAME })
+    expect(answer.status).toBe(404)
+    expect(answer.body).not.toContain('page:')
+  })
+
+  test('the application upgrade opens only under the team rules', async () => {
+    const { port, seen } = await start({ team: { hostNames: [NAME] } })
+    const url = `ws://127.0.0.1:${port}${LIVE_ROUTE}`
+    expect(await upgrade(url, { host: NAME, origin: ORIGIN })).toBe('open')
+    expect(await upgrade(url, { host: NAME })).toBe(403)
+    expect(await upgrade(url, { host: NAME, origin: 'https://evil.example' })).toBe(403)
+    expect(seen.hmr).toEqual([])
+  })
+
+  test("Next's development reload upgrade is refused with a foreign or missing Origin, and reached with the team's", async () => {
+    const { port, seen } = await start({ team: { hostNames: [NAME] } })
+    const url = `ws://127.0.0.1:${port}/_next/webpack-hmr`
+    expect(await upgrade(url, { host: NAME, origin: 'https://evil.example' })).toBe(403)
+    expect(await upgrade(url, { host: NAME, origin: `http://${NAME}` })).toBe(403)
+    expect(await upgrade(url, { host: NAME })).toBe(403)
+    expect(seen.hmr).toEqual([])
+    await upgrade(url, { host: NAME, origin: ORIGIN })
+    expect(seen.hmr).toEqual(['/_next/webpack-hmr'])
+  })
+
+  test('a host takes the one-time session or team mode, never both', () => {
+    expect(() =>
+      createStudioHost({
+        dir: '.',
+        hostname: '127.0.0.1',
+        port: 0,
+        dev: false,
+        session: { secret: createLaunchSecret() },
+        team: { hostNames: [NAME] }
+      })
+    ).toThrow('not both')
+  })
+})
+
 describe('the terminal endpoint', () => {
   const ROOT = '/Users/someone/repos/widgets'
 

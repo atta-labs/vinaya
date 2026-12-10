@@ -197,4 +197,36 @@ describe('parseLaunchContext', () => {
       expect(() => parseLaunchContext(text)).toThrow()
     }
   })
+
+  test('reads the team document: host names and repositories, no secret', () => {
+    const text = JSON.stringify({
+      mode: 'team',
+      hostNames: ['studio.team.example', 'brain.team.example:8443'],
+      repositories: [{ root: '/r', remote }]
+    })
+    expect(parseLaunchContext(text)).toEqual({
+      mode: 'team',
+      hostNames: ['studio.team.example', 'brain.team.example:8443'],
+      repositories: [{ root: '/r', remote }]
+    })
+  })
+
+  test('refuses a team document with no host name, a malformed one or a secret, naming the fault', () => {
+    const repositories = [{ root: '/r', remote }]
+    const refusal = (value: unknown) => () => parseLaunchContext(JSON.stringify(value))
+    expect(refusal({ mode: 'team', repositories })).toThrow('needs at least one host name')
+    expect(refusal({ mode: 'team', hostNames: [], repositories })).toThrow('needs at least one host name')
+    for (const bad of ['Studio.Team.Example', 'https://studio.team.example', 'studio.team.example:99999', 7]) {
+      expect(refusal({ mode: 'team', hostNames: [bad], repositories })).toThrow(
+        'not a lower-case DNS name with an optional port'
+      )
+    }
+    expect(refusal({ mode: 'team', hostNames: ['studio.team.example'], secret, repositories })).toThrow(
+      'carries a secret'
+    )
+    expect(refusal({ mode: 'team', hostNames: ['studio.team.example'], repositories: [] })).toThrow(
+      'at least one repository'
+    )
+    expect(refusal({ mode: 'teams', hostNames: ['studio.team.example'], repositories })).toThrow('unknown mode')
+  })
 })

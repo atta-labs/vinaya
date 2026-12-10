@@ -166,3 +166,78 @@ export function createSessionGuard(options: SessionGuardOptions): SessionGuard {
     }
   }
 }
+
+/**
+ * A host name team mode answers on: a lower-case DNS name of dot-separated labels (each 1 to 63 letters, digits or
+ * inner hyphens), optionally followed by `:<port>`. Upper case, a scheme, a path, an address in brackets or any other
+ * character is malformed.
+ */
+const LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+const HOST_NAME_PATTERN = new RegExp(`^(${LABEL}(?:\\.${LABEL})*)(?::(\\d{1,5}))?$`)
+
+export function isWellFormedHostName(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  const match = HOST_NAME_PATTERN.exec(value)
+  if (!match || (match[1]?.length ?? 0) > 253) return false
+  const port = match[2]
+  return port === undefined || (Number(port) >= 1 && Number(port) <= 65_535)
+}
+
+export type TeamGuardOptions = {
+  /** The host names, each a lower-case DNS name with an optional port, the team's proxy forwards to this server. */
+  hostNames: readonly string[]
+}
+
+/** The guard of a server a team reaches through its own proxy: it decides a request from its Host and Origin alone. */
+export type TeamGuard = {
+  /** Decides a normal HTTP request. */
+  authorizeHttp(req: IncomingMessage): SessionDecision
+  /** Decides every WebSocket upgrade, the application's and Next's development reload alike. */
+  authorizeUpgrade(req: IncomingMessage): SessionDecision
+}
+
+/**
+ * Studio's team mode. The server still listens only on the loopback address, behind the team's own proxy, which serves
+ * it over HTTPS and holds the login: this guard reads no identity header and trusts no name. There is no secret, no
+ * bootstrap link and no cookie. A request is answered only when its Host, lower-cased, is one of the given host names
+ * and, when it names an Origin, that Origin is exactly `https://` followed by that Host; a `Sec-Fetch-Site:
+ * cross-site` request is refused; a request that changes state, and every WebSocket upgrade, must name that Origin.
+ */
+export function createTeamGuard(options: TeamGuardOptions): TeamGuard {
+  if (options.hostNames.length === 0) throw new Error('team mode needs at least one host name')
+  for (const name of options.hostNames) {
+    if (!isWellFormedHostName(name)) {
+      throw new Error(`the team host name "${name}" is not a lower-case DNS name with an optional port`)
+    }
+  }
+  const names = new Set(options.hostNames)
+
+  function hostAndOrigin(req: IncomingMessage): SessionDecision {
+    const host = req.headers.host?.toLowerCase()
+    if (host === undefined || !names.has(host)) return refuse(403, 'the Host is not one this Studio serves')
+    const origin = req.headers.origin
+    if (origin !== undefined && origin.toLowerCase() !== `https://${host}`) {
+      return refuse(403, 'the Origin is not this Studio')
+    }
+    if (req.headers['sec-fetch-site'] === 'cross-site') return refuse(403, 'the request is cross-site')
+    return { ok: true }
+  }
+
+  return {
+    authorizeHttp(req) {
+      const checked = hostAndOrigin(req)
+      if (!checked.ok) return checked
+      if (!SAFE_METHODS.has(req.method ?? 'GET') && req.headers.origin === undefined) {
+        return refuse(403, 'a state-changing request names no Origin')
+      }
+      return { ok: true }
+    },
+
+    authorizeUpgrade(req) {
+      const checked = hostAndOrigin(req)
+      if (!checked.ok) return checked
+      if (req.headers.origin === undefined) return refuse(403, 'an upgrade names no Origin')
+      return { ok: true }
+    }
+  }
+}

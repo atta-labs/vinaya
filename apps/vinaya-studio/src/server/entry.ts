@@ -1,7 +1,13 @@
 import { createStudioHost, createTerminalRoute, LIVE_ROUTE, TERMINAL_ROUTE } from './host.ts'
 import { createLiveSocket, type LiveSocketEndpoint } from './mission-control/live-socket.ts'
 import { createPictureService, type PictureService } from './mission-control/picture-service.ts'
-import { type LaunchContext, parseLaunchContext, resolveStudioRepositories, statisticsPlaceOf } from './repositories.ts'
+import {
+  type LaunchContext,
+  parseLaunchContext,
+  resolveStudioRepositories,
+  statisticsPlaceOf,
+  type TeamLaunchContext
+} from './repositories.ts'
 import { isWellFormedSecret } from './session.ts'
 import { createStatisticsRoute } from './statistics/route.ts'
 import { DEMO_ROUTES } from '../lib/studio-routes.ts'
@@ -13,7 +19,8 @@ import { STATISTICS_ROUTE } from '@vinaya/statistics'
  * The normal way Studio starts: `entry --dir <next project> [--dev] --context-stdin`, listening on the loopback address
  * named by `HOSTNAME` and the port named by `PORT`. The CLI sets both; Studio never listens anywhere else. The launch
  * context (the one-time secret and the selected repositories) arrives as one JSON document on standard input, never in
- * an argument, an environment variable or a URL, so no process listing or page can read it.
+ * an argument, an environment variable or a URL, so no process listing or page can read it. A context naming team mode
+ * carries the host names the team's proxy forwards instead of a secret; the server still listens only on loopback.
  */
 
 const FORCE_EXIT_MS = 5_000
@@ -28,13 +35,14 @@ function fail(message: string): never {
   process.exit(1)
 }
 
-async function readContext(): Promise<LaunchContext> {
+async function readContext(): Promise<LaunchContext | TeamLaunchContext> {
   if (!process.argv.includes('--context-stdin')) {
     fail('Studio starts from `vinaya studio`, which hands it a one-time launch context.')
   }
   let text = ''
   for await (const chunk of process.stdin) text += String(chunk)
   const context = parseLaunchContext(text)
+  if ('mode' in context) return context
   if (!isWellFormedSecret(context.secret)) throw new Error('the launch context carries a malformed secret')
   return context
 }
@@ -73,7 +81,8 @@ const host = createStudioHost({
   hostname,
   port,
   repositories,
-  session: { secret: context.secret },
+  // The laptop launch's one-time session, or team mode's host names; never both.
+  ...('mode' in context ? { team: { hostNames: context.hostNames } } : { session: { secret: context.secret } }),
   compose: (composition) => {
     pictures = createPictureService({ repositories: composition.repositories, clock: composition.clock })
     // The page's WebSocket reads the one shared service; it never opens a source of its own.
