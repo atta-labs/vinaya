@@ -1,6 +1,6 @@
 'use client'
 
-import { AnimatePresence, motion } from 'motion/react'
+import { FadeSwap } from '@vinaya/ui'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 
@@ -20,20 +20,13 @@ type StickyDocHeaderProps = {
 /** One level of the bar: its text cross-fades when it changes. */
 function Crumb({ text, strong }: { text: string; strong: boolean }) {
   return (
-    <span className='relative min-w-0 shrink'>
-      <AnimatePresence mode='wait' initial={false}>
-        <motion.span
-          key={text}
-          initial={{ opacity: 0, y: 4 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -4 }}
-          transition={{ duration: 0.18, ease: 'easeOut' }}
-          className={`block truncate transition-colors ${strong ? 'font-medium text-foreground' : 'text-muted-foreground'}`}
-        >
-          {text}
-        </motion.span>
-      </AnimatePresence>
-    </span>
+    <FadeSwap swapKey={text} className='min-w-0 shrink grid-cols-[minmax(0,1fr)]'>
+      <span
+        className={`block truncate transition-colors ${strong ? 'font-medium text-foreground' : 'text-muted-foreground'}`}
+      >
+        {text}
+      </span>
+    </FadeSwap>
   )
 }
 
@@ -102,23 +95,16 @@ export function StickyDocHeader({
             /
           </span>
           <Crumb text={active.section ?? 'Overview'} strong={!active.sub} />
-          <AnimatePresence initial={false}>
+          <FadeSwap swapKey={active.sub ? 'sub' : 'none'} className='min-w-0 grid-cols-[minmax(0,1fr)]'>
             {active.sub && (
-              <motion.span
-                key='sub'
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.18, ease: 'easeOut' }}
-                className='flex min-w-0 items-center gap-2'
-              >
+              <span className='flex min-w-0 items-center gap-2'>
                 <span className='text-muted-foreground/40' aria-hidden>
                   /
                 </span>
                 <Crumb text={active.sub} strong />
-              </motion.span>
+              </span>
             )}
-          </AnimatePresence>
+          </FadeSwap>
         </div>
       </div>
     </div>

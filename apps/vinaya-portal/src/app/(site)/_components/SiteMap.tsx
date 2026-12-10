@@ -5,12 +5,12 @@ import type { IconProps } from '@vinaya/ui'
 import { SITE_MENUS, type SiteMenu } from './site-nav'
 
 /**
- * Where each menu sits at desktop width, on a grid of four even columns. The Vinaya harness fills the first rows, its
+ * Where each menu sits at desktop width, on a grid of four even columns. The Vinaya Harness fills the first rows, its
  * blocks four to a row. Vinaya Brain and Docs share the row under it: the Brain over two columns, its blocks side by
  * side, then Docs.
  */
 const PLACE: Record<string, string> = {
-  'Vinaya harness': 'xl:col-span-4 xl:col-start-1',
+  'Vinaya Harness': 'xl:col-span-4 xl:col-start-1',
   'Vinaya Brain': 'xl:col-span-2 xl:col-start-1',
   Docs: 'xl:col-span-1 xl:col-start-3'
 }
@@ -24,7 +24,7 @@ const DOCS_OF: Record<string, string> = {
   'Complex work': '/docs/process/guides/from-a-goal',
   'Medium work': '/docs/process/guides/from-a-tranche',
   'Simple task': '/docs/process/guides/from-one-issue',
-  'Hot issue': '/docs/process/guides/hot-issue',
+  'Vibe issue': '/docs/process/guides/hot-issue',
   Thinking: '/docs/process/thinking',
   Executing: '/docs/process/executing',
   Retrospecting: '/docs/process/retrospecting',
@@ -39,7 +39,7 @@ const DOCS_OF: Record<string, string> = {
   'From your tracker': '/docs/process/tracker',
   'To your forge': '/docs/process/forge',
   'Local or remote': '/docs/start/get-started',
-  'Nothing merges unreviewed': '/docs/process/gates/ring1-pull-request-checks',
+  'Required checks before merge': '/docs/process/gates/ring1-pull-request-checks',
   'Every task stays in scope': '/docs/process/gates/ring1-pull-request-checks',
   'Evidence is always current': '/docs/process/gates/ring1-pull-request-checks',
   'All the checks': '/docs/process/checks',
@@ -48,8 +48,8 @@ const DOCS_OF: Record<string, string> = {
   'Your log server': '/docs/features/log/delivery',
   'Your own checks': '/docs/features/configuration/the-file-and-its-keys',
   'All settings': '/docs/features/configuration',
-  'Plan review loop': '/docs/process/thinking',
-  'Dev review loop': '/docs/process/executing/the-loop',
+  'How planning works': '/docs/process/thinking',
+  'How the loop works': '/docs/process/executing/the-loop',
   'Mission Control': '/docs/features/studio/mission-control',
   Statistics: '/docs/features/studio/dashboard-and-statistics',
   Findings: '/docs/features/studio/findings',

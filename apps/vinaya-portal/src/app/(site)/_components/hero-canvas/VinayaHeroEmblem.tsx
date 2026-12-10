@@ -3,23 +3,12 @@
 import './hero-core.css'
 
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react'
-import { Heading, Text } from '@vinaya/ui'
+import { Heading } from '@vinaya/ui'
 import { useHeroLockupNodes } from '../hero-lockup-context'
 import { HeroArrival } from './HeroArrival'
 import { HeroPortalCopy } from './HeroPortalCopy'
-import { type HeroTimeline, LANDING_TIMELINE } from './hero-timeline'
-import { attachLockupFlip, dockImmediately, resetLockup } from './lockup-flip'
-
-/* Class strings for the letters `hero-scene.js` splits into <i> tags — authored here so
-   Tailwind's @source scan (which only reads .ts/.tsx) actually generates them; a class
-   string literal inside the .js factory compiles to nothing. */
-const LETTER_CLASS = { word: 'inline-block whitespace-nowrap', letter: 'inline-block not-italic' }
-
-/* How far down (rem) the rendered scene sits in the hero, per live feedback that it read
-   too close to the wordmark above it. `hero-scene.js` applies it as a camera view offset,
-   so the harness's framing stays exactly as authored while the canvas still paints fabric
-   edge to edge — including the strip under the transparent top bar. */
-const FRAME_SHIFT_REM = 3
+import { type HeroTimeline, SELF_PLAYING_TIMELINE } from './hero-timeline'
+import { dockImmediately, resetLockup } from './lockup-flip'
 
 /* The scene's chunk (and `three` with it) starts downloading as soon as this module runs on the
    client, not after hydration's effects, so main and the fabric are ready as early as they can be.
@@ -33,17 +22,8 @@ const LOCKUP_FALLBACK_MS = 2500
 /* the longest the intro holds the page still, should the scene never reach the mark */
 const INTRO_LOCK_MAX_MS = 15000
 
-function EmblemInner({
-  landingActions,
-  portal = false,
-  timeline = LANDING_TIMELINE
-}: {
-  landingActions?: ReactNode
-  portal?: boolean
-  timeline?: HeroTimeline
-}) {
-  const isLanding = landingActions !== undefined || portal
-  const skyUnder = portal && timeline.skyUnder
+function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactNode }) {
+  const skyUnder = timeline.skyUnder
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const heroViewportRef = useRef<HTMLDivElement>(null)
@@ -71,9 +51,7 @@ function EmblemInner({
       scene = mountHeroScene({
         canvas: canvasRef.current,
         root: rootRef.current,
-        labelClass: LETTER_CLASS,
-        frameShiftRem: portal ? timeline.frameShiftRem : FRAME_SHIFT_REM,
-        portal,
+        frameShiftRem: timeline.frameShiftRem,
         timeline,
         onFirstFrame: shown
       })
@@ -83,7 +61,7 @@ function EmblemInner({
       window.clearTimeout(fallback)
       scene?.dispose()
     }
-  }, [portal, timeline])
+  }, [timeline])
 
   /* Over a pinned sky (the timeline's `skyUnder`) the scene does not scroll away: it stays pinned while the page moves
      on and fades out in place, onto the sky, which draws the same points from the scene's own camera (sky-link.js),
@@ -141,47 +119,10 @@ function EmblemInner({
     return release
   }, [skyUnder])
 
-  // The hero renders no wordmark of its own — it only writes a `transform` onto the
-  // topbar's real lockup node (the single-lockup rule, stated in `hero-lockup-context.tsx`). `getLockupNodes()` reads a plain
-  // mutable object populated by callback refs during commit, so it's already correct by
-  // the time this effect runs (no re-render/subscription needed).
-  //
-  // Statically imported, unlike `hero-scene.js` above: that dynamic import exists to keep
-  // `three` out of the SSR module graph, a real cost this tiny DOM/math module doesn't
-  // carry. A dynamic import here bought nothing but a load race — the giant, centered
-  // hero-scale transform this effect applies only appears once its network+parse round
-  // trip resolves, so a slow chunk load left the lockup visibly sitting at its tiny
-  // natural topbar position (the "not centered" reports) until it resolved. A static
-  // import runs synchronously on mount instead.
-  //
-  // A LAYOUT effect, not a passive one: `useEffect` runs after the browser has already
-  // painted the committed DOM, so on a client navigation to landing (and on every commit
-  // where nothing else hides it) the lockup got one painted frame at its small, natural
-  // topbar position before this effect moved it — the load flash. `useLayoutEffect` runs
-  // after commit but BEFORE paint, and `attachLockupFlip` writes its first frame
-  // synchronously before returning (see its header comment), so by the time `opacity` is
-  // flipped on, the hero-scale transform is already on the node. That reveal waits for the
-  // scene's first painted frame (`revealLockup`), so the wordmark never shows over an empty
-  // canvas: main, the fabric and the lockup arrive in the same frame. On a hard
-  // reload the SSR'd HTML is painted before any JS runs at all; that window is covered by
-  // `HeroLockup.tsx`'s `[[data-bare=true]_&]:opacity-0` (the SSR'd `data-bare` is `'true'`
-  // on landing), which is lifted only once the transform exists.
-  //
-  // The per-letter cascade (`HeroLockup.tsx`'s `Letters`) is revealed in the SAME
-  // pass: each letter already carries its own CSS `transitionDelay`, so flipping them
-  // all to visible at once is enough to produce the staggered letter-by-letter
-  // reveal — no per-letter timing logic needed on this side.
-  //
-  // Cleanup has to UNDO, not just stop. The lockup nodes live in the persisted
-  // `(site)/layout.tsx` topbar and outlive this component, so cancelling the rAF loop
-  // leaves the last frame's inline `transform`/`opacity`/`marginTop`/`width` on them — a
-  // frozen mid-animation fragment on whichever route was navigated to. `resetLockup`
-  // clears every inline write back to the CSS rest state (see its own comment). It runs
-  // from this layout effect's cleanup, i.e. synchronously inside the commit that unmounts
-  // the hero, before the destination route paints, and before any later commit could
-  // re-mount a hero — so a rapid nav away-and-back can't interleave a stale cleanup with
-  // a fresh attach. The reduced-motion branch writes the same nodes (`dockImmediately`),
-  // so it gets the same cleanup.
+  // The hero renders no wordmark of its own: the lockup sits in the top bar from the start, docked here before paint
+  // (a layout effect) and revealed with the scene's first painted frame, so main, the fabric and the lockup arrive in
+  // the same frame. The lockup nodes live in the persisted `(site)/layout.tsx` topbar and outlive this component, so
+  // the cleanup clears every inline write back to the CSS rest state (`resetLockup`).
   useLayoutEffect(() => {
     const { lockup, word, desc, mark, bar } = getLockupNodes()
     const hero = heroViewportRef.current
@@ -195,48 +136,31 @@ function EmblemInner({
         el.style.transform = 'translateY(0)'
       }
     }
-    const revealWithScene = () => {
-      if (sceneShown.current) reveal()
-      else revealLockup.current = reveal
-    }
-
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    /* the portal test shows no big wordmark: the lockup sits in the top bar from the start */
-    if (reduced || portal) {
-      dockImmediately({ lockup, desc, mark, bar })
-      revealWithScene()
-      return () => {
-        revealLockup.current = null
-        resetLockup({ lockup, word, desc, mark, bar })
-      }
-    }
-    const stop = attachLockupFlip({ hero, lockup, word, desc, mark, bar })
-    revealWithScene()
+    dockImmediately({ lockup, desc, mark, bar })
+    if (sceneShown.current) reveal()
+    else revealLockup.current = reveal
     return () => {
       revealLockup.current = null
-      stop()
       resetLockup({ lockup, word, desc, mark, bar })
     }
-  }, [getLockupNodes, portal])
+  }, [getLockupNodes])
 
   return (
     <div ref={rootRef} className='relative h-full w-full'>
-      {/* the hero's track; on the portal test longer: the scroll also rises to the ring, where Discover dives in (hero-scene.js) */}
-      <div data-hero-track className={portal ? timeline.trackClass : 'relative h-[320vh] w-full'}>
+      <div data-hero-track className={timeline.trackClass}>
         <div
           ref={heroViewportRef}
           data-hero-viewport
           className={`sticky top-0 h-dvh w-full overflow-hidden ${skyUnder ? '' : 'bg-background'}`}
         >
-          {/* Covers the whole viewport box from y = 0, so the fabric runs under the
-              transparent top bar to the very top edge. The image's downward nudge is
-              `FRAME_SHIFT_REM`, applied inside the render, not a translate on this node. */}
+          {/* Covers the whole viewport box from y = 0, so the fabric runs under the transparent top bar to the very
+              top edge. The image's downward nudge is the timeline's `frameShiftRem`, applied inside the render. */}
           <canvas ref={canvasRef} className='absolute inset-0 z-0 block h-full w-full' />
 
           {/* a timeline whose harness stands built from the first frame brings it in with one fade: a veil of the
               page's own background over the middle of the scene, lifted once the scene has painted, so the stars
               round it are there from the start */}
-          {portal && timeline.instantBuild ? (
+          {timeline.instantBuild ? (
             <div
               ref={veilRef}
               data-on='off'
@@ -244,74 +168,32 @@ function EmblemInner({
             />
           ) : null}
 
-          {/* title + sub: hidden at scroll 0, revealed a line at a time */}
-          {isLanding ? (
-            <div
-              data-hero-copy
-              className={`pointer-events-none absolute inset-x-0 top-0 z-2 flex h-[52%] flex-col items-center justify-center gap-2 px-6 text-center ${portal ? 'invisible' : ''}`}
-            >
-              <Heading
-                level={1}
-                weight='normal'
-                variant='headline'
-                family='serif'
-                tone='foreground'
-                className='m-0 text-balance'
+          {copy ?? (
+            <>
+              {/* the heading the scene keeps the shield under (hero-scene.js reads its last line); never shown */}
+              <div
+                data-hero-copy
+                className='pointer-events-none invisible absolute inset-x-0 top-0 z-2 flex h-[52%] flex-col items-center justify-center gap-2 px-6 text-center'
               >
-                <span data-hero-h1a data-text='The development harness' />
-                <br />
-                <span data-hero-h1b data-text='for software teams' />
-              </Heading>
-              {portal ? null : (
-                <Text variant='intro' family='sans' tone='muted' className='m-0 mt-3.5 text-balance'>
-                  <span
-                    data-hero-sub
-                    data-text='One governed loop for your agents to plan, build, review, and improve.'
-                  />
-                </Text>
-              )}
-            </div>
-          ) : (
-            <div className='pointer-events-none absolute inset-x-0 top-0 z-2 flex h-[52%] flex-col items-center justify-center gap-2 px-6 text-center'>
-              <Heading level={1} variant='page' family='sans' tone='foreground' className='m-0 text-balance'>
-                Sustainable software development
-                <br />
-                for the <span className='rounded-lg bg-accent px-3'>AI era</span>.
-              </Heading>
-              <Text variant='lead' tone='muted' className='m-0 text-balance'>
-                A harness for your software engineering process
-              </Text>
-            </div>
+                <Heading
+                  level={1}
+                  weight='normal'
+                  variant='headline'
+                  family='serif'
+                  tone='foreground'
+                  className='m-0 text-balance'
+                >
+                  <span>The development harness</span>
+                  <br />
+                  <span data-hero-h1b>for software teams</span>
+                </Heading>
+              </div>
+              {/* the landing's own words: the name at the bottom left, then a paragraph on scroll */}
+              <HeroPortalCopy timeline={timeline} />
+              {/* the other side: the products, readable, once the dive has crossed the tunnel */}
+              <HeroArrival />
+            </>
           )}
-
-          {/* the portal test's own words: the name at the bottom left, then a paragraph on scroll */}
-          {portal ? <HeroPortalCopy timeline={timeline} /> : null}
-
-          {/* the portal test's other side: the products, readable, once the dive has crossed the tunnel */}
-          {portal ? <HeroArrival /> : null}
-
-          {/* the two ways in, under the harness: they arrive once the line above has finished (hero-scene.js) */}
-          {landingActions !== undefined && !portal ? (
-            <div
-              data-hero-actions
-              className='absolute inset-x-0 bottom-[clamp(3rem,13vh,7.5rem)] z-2 flex justify-center px-4 opacity-0'
-            >
-              {landingActions}
-            </div>
-          ) : null}
-
-          {/* scroll cue, shown only once the build has finished */}
-          <div
-            data-hero-descend
-            className={`pointer-events-none absolute bottom-[clamp(1.5rem,5vh,3rem)] left-1/2 flex -translate-x-1/2 flex-col items-center gap-2.5 opacity-0 transition-opacity duration-600 ease-out ${portal ? 'invisible' : ''}`}
-          >
-            <span className='font-mono text-xs uppercase tracking-widest text-muted-foreground'>Scroll</span>
-            <span className='flex flex-col items-center gap-[0.1667rem]'>
-              <span className='block h-px w-[1.8889rem] bg-foreground' />
-              <span className='block h-px w-[1.2222rem] bg-foreground/55' />
-              <span className='block h-px w-[0.6667rem] bg-foreground/30' />
-            </span>
-          </div>
         </div>
       </div>
     </div>
@@ -327,19 +209,22 @@ function EmblemInner({
 // `SiteContentPad` (`(site)/_components/SiteContentPad.tsx`) skips its `pt-14` on the
 // landing route specifically so this section starts at the true page top, y=0 — the
 // canvas paints under the fixed, transparent TopBarChromeHost.
+//
+// `copy` puts a page's own words over the scene in place of the landing's (HeroPortalCopy); the scene keeps its
+// shield under the copy's element marked `data-hero-h1b`, when it has one.
 export function VinayaHeroEmblem({
-  landingActions,
-  portal,
-  timeline
+  timeline = SELF_PLAYING_TIMELINE,
+  copy
 }: {
-  landingActions?: ReactNode
+  /** The landing still passes this; the hero is always the one scene now. */
   portal?: boolean
-  /* the portal hero's timeline (hero-timeline.ts); the landing's own when not given */
+  /* the hero's timeline (hero-timeline.ts); the landing's when not given */
   timeline?: HeroTimeline
+  copy?: ReactNode
 }) {
   return (
-    <section id='hero' className={portal && timeline?.skyUnder ? 'relative w-full' : 'relative w-full bg-background'}>
-      <EmblemInner landingActions={landingActions} portal={portal} timeline={timeline} />
+    <section id='hero' className={timeline.skyUnder ? 'relative w-full' : 'relative w-full bg-background'}>
+      <EmblemInner timeline={timeline} copy={copy} />
     </section>
   )
 }

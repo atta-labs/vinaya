@@ -113,7 +113,7 @@ describe('custom icon rendering', () => {
     expect(iconForName('Log')).toBe(ELEMENT_ICONS.log)
     expect(iconForName('Self-improvement')).toBe(ELEMENT_ICONS['self-improvement'])
     expect(iconForName('Self-improve')).toBe(ELEMENT_ICONS['self-improvement'])
-    expect(iconForName('The Vinaya harness')).toBe(ELEMENT_ICONS['vinaya-harness'])
+    expect(iconForName('The Vinaya Harness')).toBe(ELEMENT_ICONS['vinaya-harness'])
     expect(iconForName('The Vinaya process')).toBe(ELEMENT_ICONS['vinaya-process'])
     expect(iconForName('Dev Process')).toBe(ELEMENT_ICONS['dev-process'])
     expect(iconForName('Security Reviewer')).toBe(ELEMENT_ICONS['security-reviewer'])

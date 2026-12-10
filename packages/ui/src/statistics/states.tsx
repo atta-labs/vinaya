@@ -79,7 +79,17 @@ function emptyWords(filters: StatisticsFilters | undefined): { title: string; te
 }
 
 /** An empty board: the whole Log, or only what `filters` pick, with one line on how a workflow connects to the Log. */
-export function StatisticsEmpty({ connectHref, filters }: { connectHref: string; filters?: StatisticsFilters }) {
+export function StatisticsEmpty({
+  connectHref,
+  filters,
+  picture = false
+}: {
+  connectHref: string
+  filters?: StatisticsFilters
+  /** Draw the title as plain text, so a picture inside a page adds no heading to its outline. */
+  picture?: boolean
+}) {
+  const Title = picture ? 'p' : 'h2'
   const words = emptyWords(filters)
   return (
     <section
@@ -87,7 +97,7 @@ export function StatisticsEmpty({ connectHref, filters }: { connectHref: string;
       data-slot='statistics-empty'
       className='m-4 flex min-h-64 flex-col items-center justify-center gap-2.5 rounded-lg border border-dashed border-input bg-background p-6 text-center min-[701px]:m-6'
     >
-      <h2 className='m-0 text-base font-semibold text-foreground'>{words.title}</h2>
+      <Title className='m-0 text-base font-semibold text-foreground'>{words.title}</Title>
       <p className='m-0 max-w-80 text-[0.8125rem] leading-normal text-muted-foreground'>{words.text}</p>
       <NextLink
         href={connectHref}

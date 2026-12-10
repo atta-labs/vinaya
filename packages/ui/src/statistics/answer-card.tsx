@@ -21,12 +21,16 @@ export const UNKNOWN_FIGURE = 'Unknown'
 export function StatisticsAnswerCard({
   answer,
   href,
-  onOpen
+  onOpen,
+  picture = false
 }: {
   answer: StatisticsAnswer
   href?: string
   onOpen?: () => void
+  /** Draw the question as plain text, so a picture inside a page adds no heading to its outline. */
+  picture?: boolean
 }) {
+  const Title = picture ? 'p' : 'h2'
   return (
     <article
       aria-label={answer.question}
@@ -36,7 +40,7 @@ export function StatisticsAnswerCard({
     >
       <div className='grid grid-cols-[2.5rem_minmax(0,1fr)] items-baseline pb-3.5'>
         <span className='font-mono text-[0.6875rem] tracking-[0.12em] text-muted-foreground'>{answer.number}</span>
-        <h2 className='m-0 text-base font-semibold leading-snug text-foreground'>{answer.question}</h2>
+        <Title className='m-0 text-base font-semibold leading-snug text-foreground'>{answer.question}</Title>
       </div>
       <div
         className={cn(
@@ -82,12 +86,15 @@ export function StatisticsAnswerCard({
 export function StatisticsAnswerGrid({
   answers,
   answerHref,
-  onOpenAnswer
+  onOpenAnswer,
+  asPicture
 }: {
   answers: readonly StatisticsAnswer[]
   answerHref?: (answer: StatisticsAnswer) => string
   /** Opens an answer in place; when given, it wins over `answerHref`. */
   onOpenAnswer?: (id: StatisticsAnswerId) => void
+  /** Draw the titles as plain text, so a board shown inside a page adds no heading to its outline. */
+  asPicture?: boolean
 }) {
   return (
     // Laid out by the grid's own width, not the window's: a board in a narrow box gets fewer columns.
@@ -99,6 +106,7 @@ export function StatisticsAnswerGrid({
             answer={answer}
             href={answerHref?.(answer)}
             onOpen={onOpenAnswer ? () => onOpenAnswer(answer.id) : undefined}
+            picture={asPicture}
           />
         ))}
       </div>

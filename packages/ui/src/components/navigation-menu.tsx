@@ -151,7 +151,7 @@ function NavigationMenuContent({ className, placement, ...props }: NavigationMen
           alwaysVisible
           gutter={6}
           className={cn(
-            'z-50 overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-lg outline-none',
+            'z-50 overflow-hidden rounded-md border border-border bg-popover text-popover-foreground outline-none',
             'origin-(--popover-transform-origin)',
             className
           )}

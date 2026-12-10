@@ -102,6 +102,7 @@ export {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from './dropdown-menu'
+export { FadeSwap, type FadeSwapProps } from './fade-swap'
 export { Input, type InputProps } from './input'
 export { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './popover'
 export {
@@ -150,6 +151,7 @@ export {
   ShowcaseTile,
   ShowcaseTilePicture
 } from './showcase'
+export { type ShowcasePanelTab, ShowcasePanelTabs } from './showcase-panel-tabs'
 export { type ShowcaseTab, ShowcaseTabs, type ShowcaseTabsLayout } from './showcase-tabs'
 export {
   SidebarContent,

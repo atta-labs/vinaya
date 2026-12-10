@@ -209,10 +209,13 @@ export function ShowcasePanel({
   floor = true,
   flip,
   light: side,
+  head,
   children
 }: {
   colors: [ShowcaseColor, ...ShowcaseColor[]]
   height?: string
+  /** What lies on top of the panel's light, above its pieces (tabs, say); the pieces then take the panel's height under it. */
+  head?: ReactNode
   floor?: boolean
   /** The side the grey light falls on, where nothing covers it; any side when not given. */
   light?: 'left' | 'right'
@@ -229,7 +232,7 @@ export function ShowcasePanel({
         className={cn(
           'relative overflow-hidden',
           SHOWCASE_BACKDROP,
-          height,
+          !head && height,
           // mirrored as a whole, each piece mirrored back, so the pieces swap sides and still read the right way
           flip && 'lg:-scale-x-100 lg:*:data-[slot=showcase-piece]:-scale-x-100'
         )}
@@ -240,7 +243,9 @@ export function ShowcasePanel({
           <div className={cn('absolute inset-0', light.glow)} />
           <div className={cn('absolute inset-0 opacity-20', GRAIN, light.grain)} />
         </ShowcaseDrift>
-        {children}
+        {/* a head lies on the same light, above what the panel holds, which then takes the panel's height */}
+        {head && <div className='relative z-[3]'>{head}</div>}
+        {head ? <div className={cn('relative', height)}>{children}</div> : children}
         {!floor && (
           <div
             aria-hidden
@@ -568,7 +573,7 @@ export function ShowcaseHead({
     <header className={cn('flex flex-col gap-5.5', center && 'items-center text-center')}>
       {mark}
       <div className={cn('flex flex-wrap items-center gap-x-4 gap-y-3', center && 'justify-center')}>
-        <Text as='span' variant='eyebrow' size='xs' weight='bold' className={eyebrowClassName}>
+        <Text as='span' variant='eyebrow' className={eyebrowClassName}>
           {eyebrow}
         </Text>
         {context && (
@@ -610,18 +615,20 @@ export function ShowcaseHead({
 function ShowcaseWords({
   id,
   eyebrow,
+  eyebrowTone = 'accent',
   title,
   children
 }: {
   id: string
   eyebrow?: ReactNode
+  eyebrowTone?: 'accent' | 'muted'
   title: ReactNode
   children?: ReactNode
 }) {
   return (
     <div className='flex flex-col items-center gap-4 text-center lg:gap-6'>
       {eyebrow && (
-        <Text as='span' variant='eyebrow' size='xs' weight='bold' tone='accent'>
+        <Text as='span' variant='eyebrow' tone={eyebrowTone}>
           {eyebrow}
         </Text>
       )}
@@ -641,6 +648,7 @@ function ShowcaseWords({
 export function ShowcaseHeading({
   id,
   eyebrow,
+  eyebrowTone,
   title,
   line,
   className,
@@ -648,6 +656,8 @@ export function ShowcaseHeading({
 }: {
   id: string
   eyebrow?: ReactNode
+  /** `muted` for a step of a sequence; the default is the accent. */
+  eyebrowTone?: 'accent' | 'muted'
   title: ReactNode
   line?: ReactNode
   className?: string
@@ -655,7 +665,7 @@ export function ShowcaseHeading({
 }) {
   return (
     <section aria-labelledby={id} className={cn('flex flex-col gap-10 lg:gap-14', className)}>
-      <ShowcaseWords id={id} eyebrow={eyebrow} title={title}>
+      <ShowcaseWords id={id} eyebrow={eyebrow} eyebrowTone={eyebrowTone} title={title}>
         {line}
       </ShowcaseWords>
       {children}
@@ -691,7 +701,7 @@ export function ShowcaseClose({
         <div className='-mb-4 flex flex-col items-center gap-5'>
           {mark}
           {eyebrow && (
-            <Text as='span' variant='eyebrow' size='xs' weight='bold' className={eyebrowClassName}>
+            <Text as='span' variant='eyebrow' className={eyebrowClassName}>
               {eyebrow}
             </Text>
           )}

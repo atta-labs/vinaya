@@ -79,7 +79,7 @@ export function DocHead({
         </BreadcrumbList>
       </Breadcrumb>
       <div className='flex items-start justify-between gap-4'>
-        <Heading level={1} weight='semibold' size='4xl' family='sans' tone='foreground'>
+        <Heading level={1} variant='docTitle' family='sans' tone='foreground'>
           <PageTitle title={title} href={href} />
         </Heading>
         <CopyPageButton />
@@ -97,9 +97,8 @@ export function DocSection({ title, children }: { title: string; children: React
     <section className='flex flex-col gap-4 py-6'>
       <Heading
         level={2}
-        weight='semibold'
         id={sectionId(title)}
-        size='2xl'
+        variant='docSection'
         family='sans'
         tone='foreground'
         className='scroll-mt-8'
@@ -134,7 +133,7 @@ export function CommandList({ names }: { names: string[] }) {
     <div className='flex flex-col gap-8'>
       {commands.map((command) => (
         <div key={command.name} id={commandSlug(command.name)} className='flex scroll-mt-6 flex-col gap-3'>
-          <Heading level={3} weight='normal' size='lg' family='mono'>
+          <Heading level={3} variant='docSubsection' family='mono'>
             {command.name}
           </Heading>
           <CommandBlock

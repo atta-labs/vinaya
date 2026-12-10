@@ -1,11 +1,11 @@
 'use client'
 
 import { Code, GitPullRequest, Lightbulb, ListChecks, NotebookPen, ShieldCheck } from 'lucide-react'
-import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react'
+import { motion, useIsPresent, useReducedMotion } from 'motion/react'
 import { Fragment, type ReactNode, useEffect, useState } from 'react'
 import { BrandIcon, type Brand } from '@/process/components/BrandIcon'
 import { improveFindings, improveProposals, improveStats, timeSplit } from '@/process/fixtures/lifecycle'
-import { cn, Text } from '@vinaya/ui'
+import { cn, FadeSwap, Text } from '@vinaya/ui'
 import { ELEMENT_ICONS, NamedIcon } from './icons'
 import { BRAIN_PARTS } from './site-pages'
 
@@ -316,7 +316,7 @@ export function StudioScene() {
             <span />
             <span
               className={cn(
-                'grid size-5 place-items-center justify-self-center rounded-full border border-dashed transition-[border-color,color,opacity,box-shadow] duration-300 motion-reduce:transition-none',
+                'grid size-5 place-items-center justify-self-center rounded-full border border-dashed transition-[border-color,color,opacity] duration-300 motion-reduce:transition-none',
                 pr ? 'border-solid border-border text-ring' : 'border-border text-muted-foreground opacity-60',
                 prFresh && FRESH
               )}
@@ -568,7 +568,7 @@ type StepIndex = 0 | 1 | 2
 
 /** The three steps, each with what it says: the Brain page's own three screens. */
 const BRAIN_STEPS = [
-  { name: 'Any workflow', line: 'Plan, code, review: the Vinaya harness, or your own tools.' },
+  { name: 'Any workflow', line: 'Plan, code, review: the Vinaya Harness, or your own tools.' },
   { name: 'Log', line: 'Every plan, review, check and stop, written as it happens.' },
   { name: 'Brain', line: 'Reads the Log into four parts.' }
 ] as const
@@ -755,25 +755,17 @@ function LogStep({ e }: { e: number }) {
           live
         </Text>
       </span>
-      <span className='flex flex-1 flex-col justify-start gap-1 font-mono text-[11px] leading-none'>
-        <AnimatePresence initial={false}>
+      <FadeSwap swapKey={written} className='min-h-0 flex-1 grid-cols-[minmax(0,1fr)] content-start'>
+        <span className='flex flex-col justify-start gap-1 font-mono text-[11px] leading-none'>
           {shown.map((line) => (
-            <motion.span
-              key={line.time}
-              layout='position'
-              initial={{ opacity: 0, y: -6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.25, ease: 'easeOut' }}
-              className='flex gap-2.5 whitespace-nowrap'
-            >
+            <span key={line.time} className='flex gap-2.5 whitespace-nowrap'>
               <span className='text-muted-foreground'>{line.time}</span>
               <span className='text-muted-foreground'>{line.task} ·</span>
               <span className={cn('truncate', line.tone)}>{line.text}</span>
-            </motion.span>
+            </span>
           ))}
-        </AnimatePresence>
-      </span>
+        </span>
+      </FadeSwap>
     </span>
   )
 }
@@ -821,25 +813,16 @@ export function BrainLearnsScene() {
     <span aria-hidden='true' className={SCENE}>
       <StepIndicator step={step} e={e} />
       {/* the three rows' height: each step fills it whole, so the frame matches the other scenes' */}
-      <span className='relative h-40'>
-        <AnimatePresence initial={false}>
-          <motion.span
-            key={`${cycle}-${step}`}
-            initial={{ opacity: 0, x: 12 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: -12 }}
-            transition={{ duration: 0.45, ease: 'easeInOut' }}
-            className='absolute inset-0 flex flex-col gap-2.5'
-          >
-            <Text as='span' size='xs' tone='muted' leading='none' className='truncate'>
-              {BRAIN_STEPS[step].line}
-            </Text>
-            <span className='min-h-0 flex-1'>
-              {step === 0 ? <WorkflowStep e={e} /> : step === 1 ? <LogStep e={e} /> : <BrainStep e={e} />}
-            </span>
-          </motion.span>
-        </AnimatePresence>
-      </span>
+      <FadeSwap swapKey={`${cycle}-${step}`} className='h-40 grid-cols-[minmax(0,1fr)]'>
+        <span className='flex h-full flex-col gap-2.5'>
+          <Text as='span' size='xs' tone='muted' leading='none' className='truncate'>
+            {BRAIN_STEPS[step].line}
+          </Text>
+          <span className='min-h-0 flex-1'>
+            {step === 0 ? <WorkflowStep e={e} /> : step === 1 ? <LogStep e={e} /> : <BrainStep e={e} />}
+          </span>
+        </span>
+      </FadeSwap>
     </span>
   )
 }

@@ -4,7 +4,7 @@ import { Maximize2, Network } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { FLOW_NAMES, FlowOnlyDiagram, WholeProcessDiagram } from '@/process/diagram/ProcessFlows'
 import type { FlowKey } from '@/process/types'
-import { Button, Dialog, DialogContent, DialogTitle } from '@vinaya/ui'
+import { Button, Dialog, DialogContent, DialogTitle, Text } from '@vinaya/ui'
 
 // The docs show the process diagram as a picture, never as the interactive walk: no flow tabs, no stage buttons,
 // nothing to pick. A guide shows its own flow's part only; the whole-process view draws every flow at once. Both
@@ -27,7 +27,11 @@ function DiagramModal({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className='max-h-[88dvh] w-[calc(100vw-2rem)] max-w-4xl gap-0 overflow-hidden p-0'>
         <div className='flex min-h-14 shrink-0 items-center border-b border-border py-3 pr-14 pl-5'>
-          <DialogTitle className='font-mono text-sm font-normal uppercase tracking-widest'>{title}</DialogTitle>
+          <DialogTitle>
+            <Text as='span' variant='eyebrow' tone='muted'>
+              {title}
+            </Text>
+          </DialogTitle>
         </div>
         <div className='min-h-0 flex-1 overflow-y-auto p-5'>{children}</div>
       </DialogContent>
@@ -42,7 +46,9 @@ export function FlowDiagram({ flow }: { flow: FlowKey }) {
   return (
     <figure className='m-0 flex flex-col overflow-hidden rounded-lg border border-border'>
       <figcaption className='flex flex-wrap items-center justify-between gap-3 border-b border-border/50 px-4 py-2.5'>
-        <span className='font-mono text-sm uppercase tracking-widest text-muted-foreground'>{title}</span>
+        <Text as='span' variant='eyebrow' tone='muted'>
+          {title}
+        </Text>
         <Button type='button' variant='outline' size='sm' onClick={() => setOpen(true)}>
           <Maximize2 aria-hidden />
           Expand

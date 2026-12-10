@@ -2,7 +2,7 @@
 
 import { ArrowUpRight } from 'lucide-react'
 import { type RefObject, useEffect, useRef, useState } from 'react'
-import { TerminalCommand, NextLink } from '@vinaya/ui'
+import { TerminalCommand, NextLink, Text } from '@vinaya/ui'
 import { enterProgress } from './pin-math'
 
 // One shared ticker for every measuring hook on the page: a single capture-phase scroll listener
@@ -99,19 +99,10 @@ export function useSeen(ref: RefObject<HTMLElement | null>, threshold = 0.8): bo
   return seen || reduced
 }
 
-/** Below this width the stacked variants kick in (`⇅` instead of `⇄`, Studio's step list collapses). */
-const NARROW_WIDTH = 820
-
 export function useViewportHeight(): number {
   const [height, setHeight] = useState(800)
   useScrollMeasure(null, () => setHeight(window.innerHeight || 800))
   return height
-}
-
-export function useNarrow(): boolean {
-  const [narrow, setNarrow] = useState(false)
-  useScrollMeasure(null, () => setNarrow(window.innerWidth < NARROW_WIDTH))
-  return narrow
 }
 
 // The zero-lock-in pair: a label linking to the command's docs page above a terminal-styled copy box,
@@ -119,12 +110,10 @@ export function useNarrow(): boolean {
 export function LabeledCommandCopy({ href, label, command }: { href: string; label: string; command: string }) {
   return (
     <div className='flex w-full min-w-0 max-w-full flex-col items-center gap-2.5 min-[820px]:w-auto [&>button]:w-full min-[820px]:[&>button]:w-auto'>
-      <NextLink
-        href={href}
-        variant='unstyled'
-        className='inline-flex items-center gap-1.5 font-mono text-base uppercase tracking-wider text-muted-foreground'
-      >
-        {label}
+      <NextLink href={href} variant='unstyled' className='inline-flex items-center gap-1.5'>
+        <Text as='span' variant='eyebrow' tone='muted'>
+          {label}
+        </Text>
         <ArrowUpRight className='size-4 shrink-0' />
       </NextLink>
       <TerminalCommand command={command} />

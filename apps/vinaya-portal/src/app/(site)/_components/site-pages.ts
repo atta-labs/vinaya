@@ -223,7 +223,7 @@ const ITEMS = {
     ]
   },
   thinking: {
-    tag: 'Vinaya harness',
+    tag: 'Vinaya Harness',
     title: 'Thinking',
     line: 'Product work becomes tasks an agent can finish.',
     shows: [
@@ -234,7 +234,7 @@ const ITEMS = {
     ]
   },
   executing: {
-    tag: 'Vinaya harness',
+    tag: 'Vinaya Harness',
     title: 'Executing',
     line: 'Each task runs in a loop until it is ready to merge.',
     shows: [
@@ -245,7 +245,7 @@ const ITEMS = {
     ]
   },
   retrospecting: {
-    tag: 'Vinaya harness',
+    tag: 'Vinaya Harness',
     title: 'Retrospecting',
     line: 'On every merge the work is closed and archived.',
     shows: [
@@ -283,17 +283,17 @@ const ITEMS = {
   },
   hotIssue: {
     tag: 'Ways of work',
-    title: 'Hot issue',
-    line: 'Urgent: a light brief, no Planner, the same gates and the same record.',
+    title: 'Vibe issue',
+    line: 'Pair with an agent and watch the change work live. The issue is written from the finished diff, then reviewed through the same gates.',
     shows: [
       'You and one agent, live, in Claude Code or Codex',
-      'A light brief, no planning step',
+      'The issue is written from the finished diff',
       'The same three rings of checks',
       'The same record in the Log'
     ]
   },
   plan: {
-    tag: 'Vinaya harness',
+    tag: 'Vinaya Harness',
     title: 'Architect and Planner',
     line: 'Plan the work.',
     shows: [
@@ -303,7 +303,7 @@ const ITEMS = {
     ]
   },
   build: {
-    tag: 'Vinaya harness',
+    tag: 'Vinaya Harness',
     title: 'Developer and reviewers',
     line: 'Build it and check it, round after round.',
     shows: [
@@ -313,7 +313,7 @@ const ITEMS = {
     ]
   },
   run: {
-    tag: 'Vinaya harness',
+    tag: 'Vinaya Harness',
     title: 'Operator',
     line: 'Starts, watches and lands the work.',
     shows: [
@@ -323,7 +323,7 @@ const ITEMS = {
     ]
   },
   close: {
-    tag: 'Vinaya harness',
+    tag: 'Vinaya Harness',
     title: 'Archivist',
     line: 'Close it and archive it.',
     shows: [
@@ -333,7 +333,7 @@ const ITEMS = {
     ]
   },
   tools: {
-    tag: 'Vinaya harness',
+    tag: 'Vinaya Harness',
     title: 'The tool catalogue',
     line: 'Everything the agents do for you, tool by tool.',
     shows: [
@@ -393,7 +393,7 @@ const ITEMS = {
     ]
   },
   planReview: {
-    tag: 'Vinaya harness',
+    tag: 'Vinaya Harness',
     title: 'Plan review loop',
     line: 'Draft, review, approve: no task is written before its plan is reviewed.',
     shows: [
@@ -492,7 +492,7 @@ export const DEV_REVIEW_LOOP_HREF = '/harness/dev-review-loop'
 
 /** Vinaya Engine's own page: the runner the harness's loops run on. */
 export const ENGINE_HREF = '/harness/engine'
-/** The Vinaya harness's overview page, which leads to its loops and its Engine. */
+/** The Vinaya Harness's overview page, which leads to its loops and its Engine. */
 export const HARNESS_HREF = '/harness'
 
 /** What each item says, by its key, for the hand-built pages that show it. */

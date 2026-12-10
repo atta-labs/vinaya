@@ -3,7 +3,7 @@ import { ProposalsGrid } from './_components/ProposalsGrid'
 /* Proposals, the Brain's Improve part, on a page of its own: what it will do, one tile per thing. */
 
 export const metadata = {
-  title: 'Proposals — Vinaya Brain',
+  title: 'Proposals · Vinaya Brain',
   description: 'The Council reads the Log across many runs and proposes changes to the process. A person approves.'
 }
 

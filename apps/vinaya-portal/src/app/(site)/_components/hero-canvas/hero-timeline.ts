@@ -51,6 +51,14 @@ export type HeroTimeline = {
   firstScreen: boolean
   /* the title above the finished mark */
   title: boolean
+  /* the timeline stops at the end of the hero's own turn: the harness stays on the fabric, its loop running if it has one, and the
+     energy never rises to the mark */
+  holds: boolean
+  /* the loop, the infinity of currents round the harness on the fabric; without it the harness stands alone */
+  loop: boolean
+  /* the scene stands at the end of the hero's own turn from the first frame: built, turned and still, with no build
+     and no turn to watch */
+  still: boolean
 }
 
 export const LANDING_TIMELINE: HeroTimeline = {
@@ -71,7 +79,10 @@ export const LANDING_TIMELINE: HeroTimeline = {
   logoLift: 0.7,
   nameSub: false,
   firstScreen: false,
-  title: true
+  title: true,
+  holds: false,
+  loop: true,
+  still: false
 }
 
 /* The hero is one screen and nothing waits on the scroll or on the scene: what Vinaya is is readable from the first
@@ -97,5 +108,26 @@ export const SELF_PLAYING_TIMELINE: HeroTimeline = {
   logoLift: 0.15,
   nameSub: false,
   firstScreen: true,
-  title: true
+  title: true,
+  holds: false,
+  loop: true,
+  still: false
+}
+
+/* A product page's hero (the Harness page): the landing's scene as it stands at the end of its turn, from the first
+   frame and with nothing to watch play, the harness alone on the fabric, with no loop round it, under the page's own
+   words. It paints its own background and scrolls away with the page. */
+export const HARNESS_TIMELINE: HeroTimeline = {
+  ...SELF_PLAYING_TIMELINE,
+  riseSeconds: 0,
+  riseAt: 0,
+  autoSeconds: 6,
+  energyEnds: false,
+  skyUnder: false,
+  frameShiftRem: 0,
+  firstScreen: false,
+  title: false,
+  holds: true,
+  loop: false,
+  still: true
 }

@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'bun:test'
-import { type HeroTimeline, LANDING_TIMELINE, SELF_PLAYING_TIMELINE } from './hero-timeline'
+import { HARNESS_TIMELINE, type HeroTimeline, LANDING_TIMELINE, SELF_PLAYING_TIMELINE } from './hero-timeline'
 
 const TIMELINES: [string, HeroTimeline][] = [
   ['LANDING_TIMELINE', LANDING_TIMELINE],
-  ['SELF_PLAYING_TIMELINE', SELF_PLAYING_TIMELINE]
+  ['SELF_PLAYING_TIMELINE', SELF_PLAYING_TIMELINE],
+  ['HARNESS_TIMELINE', HARNESS_TIMELINE]
 ]
 
 describe.each(TIMELINES)('%s', (_name, t) => {

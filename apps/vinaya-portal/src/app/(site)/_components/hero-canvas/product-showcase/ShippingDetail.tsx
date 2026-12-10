@@ -1,8 +1,8 @@
 'use client'
 
-import { ShowcaseElement, cn } from '@vinaya/ui'
+import { cn, FadeSwap, ShowcaseElement, ShowcaseSection } from '@vinaya/ui'
 import { ChevronDown, Undo2 } from 'lucide-react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { motion, useReducedMotion } from 'motion/react'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { iconForName } from '../../icons/registry'
 import { type At, BACK, OK, STATIONS, type Station, StationTile, WHY } from './HarnessShot'
@@ -24,16 +24,22 @@ const AGENTS: readonly Station[] = [
 const REASONS = [
   ...WHY.slice(1),
   {
-    title: 'Closed and archived on every merge.',
-    line: 'The task, then its tranche, closed after merge and kept in the Log.'
+    title: 'Closed and archived after every merge.',
+    line: 'The task is closed and kept in the Log, then its batch of tasks once the last one merges.'
   }
 ]
 
 /** The three stages and the agents each holds, by their place in AGENTS. */
 const STAGES = [
   { n: 1, name: 'Thinking', line: 'The plan is drafted, reviewed and approved.', from: 0, to: 1 },
-  { n: 2, name: 'Executing', line: 'Each task is developed, reviewed and merged.', from: 2, to: 5 },
-  { n: 3, name: 'Retrospecting', line: 'On every merge the work is closed and archived.', from: 6, to: 6 }
+  {
+    n: 2,
+    name: 'Executing',
+    line: 'Each task is built, checked and reviewed until it is ready for you to merge.',
+    from: 2,
+    to: 5
+  },
+  { n: 3, name: 'Retrospecting', line: 'After you merge, the task is closed and archived.', from: 6, to: 6 }
 ] as const
 
 /** The two ways back, each from the agent that sends it to the one it goes back to. */
@@ -55,7 +61,7 @@ export const SHIPPING_FRAMES: readonly Frame[] = [
   { at: [D, W, I, I, I, I, I], card: 1, name: 'plan.md', note: 'version 1, in review' },
   { at: [D, B, I, I, I, I, I], loop: 0, card: 1, name: 'plan.md', note: 'sent back', tone: BACK },
   { at: [W, I, I, I, I, I, I], card: 0, name: 'plan.md', note: 'revising' },
-  { at: [D, W, I, I, I, I, I], card: 1, name: 'plan.md', note: 'version 2, approved by you' },
+  { at: [D, W, I, I, I, I, I], card: 1, name: 'plan.md', note: 'version 2, clean; approved by you' },
   { at: [D, D, W, I, I, I, I], card: 2, name: 'round 1', note: 'writing the code' },
   { at: [D, D, D, W, I, I, I], card: 3, name: 'round 1', note: 'checks running' },
   { at: [D, D, D, D, W, I, I], card: 4, name: 'round 1', note: 'in review' },
@@ -105,7 +111,7 @@ function LoopArc({ loop, taking }: { loop: (typeof LOOPS)[number]; taking: boole
   return (
     <div
       aria-hidden
-      className='absolute -top-9 h-9'
+      className='absolute -top-16 h-16 max-sm:hidden'
       style={{ left: centre(loop.to), width: `${((loop.from - loop.to) / AGENTS.length) * 100}%` }}
     >
       <div
@@ -142,30 +148,27 @@ export function ShippingDetail({ index }: { index: number }) {
   const why = REASONS[frame.card]
   const stage = STAGES.find((each) => frame.card >= each.from && frame.card <= each.to) ?? STAGES[0]
   return (
-    // Only the tiles take room, so the line through them sits exactly where the box was: on the life cycle's own line.
-    // The stage is above it, the names and the card below.
-    <div className='relative w-full'>
+    // One panel, top to bottom: the stage, the agents with the ways back over them and their names under them, then
+    // the card. The life cycle moves its own line onto the agents' row, wherever the panel puts it.
+    <ShowcaseSection
+      colors={['green', 'orange']}
+      className='w-full'
+      contentClassName='relative flex flex-col items-center px-8 pt-10 pb-8 max-sm:px-4 max-sm:pt-6 max-sm:pb-4'
+    >
       {/* the stage the work is in, in the middle */}
-      <AnimatePresence mode='wait' initial={false}>
-        <motion.div
-          key={stage.name}
-          className='absolute inset-x-0 bottom-full mb-24 flex flex-col items-center gap-3 text-center'
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -8 }}
-          transition={{ duration: 0.35, ease: 'easeOut' }}
-        >
-          <span className='inline-flex items-center gap-3 text-3xl font-semibold tracking-tight text-foreground'>
-            <span className='inline-flex size-8 items-center justify-center rounded-full border border-foreground/50 font-mono text-base'>
+      <FadeSwap swapKey={stage.name} className='mb-28 max-sm:mb-6'>
+        <div className='flex flex-col items-center gap-3 text-center max-sm:gap-2'>
+          <span className='inline-flex items-center gap-4 text-5xl font-semibold tracking-tight text-foreground max-sm:gap-3 max-sm:text-3xl'>
+            <span className='inline-flex size-12 items-center justify-center rounded-full border border-foreground/50 font-mono text-2xl max-sm:size-8 max-sm:text-base'>
               {stage.n}
             </span>
             {stage.name}
           </span>
-          <span className='text-base text-muted-foreground'>{stage.line}</span>
-        </motion.div>
-      </AnimatePresence>
-      {/* the agents across the line */}
-      <div className='relative w-full'>
+          <span className='text-xl text-muted-foreground max-sm:text-base'>{stage.line}</span>
+        </div>
+      </FadeSwap>
+      {/* the agents across the line, their names under them */}
+      <div className='relative w-full pb-14 max-sm:pb-0'>
         {AGENTS.slice(1).map((agent, i) => (
           <div
             key={agent.key}
@@ -185,7 +188,7 @@ export function ShippingDetail({ index }: { index: number }) {
           >
             <motion.span
               key={travel.key}
-              className='absolute top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-success shadow-[0_0_12px_3px] shadow-success/60'
+              className='absolute top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-success'
               initial={{ left: '12%', opacity: 0 }}
               animate={{ left: '88%', opacity: [0, 1, 1, 0] }}
               transition={{ duration: TRAVEL_MS / 1000, ease: 'easeInOut', times: [0, 0.15, 0.85, 1] }}
@@ -200,15 +203,18 @@ export function ShippingDetail({ index }: { index: number }) {
             const at = frame.at[i] ?? 'idle'
             const inStage = i >= stage.from && i <= stage.to
             return (
-              <li
-                key={agent.key}
-                className={cn(
-                  'relative flex justify-center px-1 text-center transition-opacity duration-500',
-                  !inStage && 'opacity-45'
-                )}
-              >
-                <StationTile station={agent} at={at} size='lg' />
-                <span className='absolute inset-x-0 top-full mt-2.5 flex flex-col items-center gap-1'>
+              <li key={agent.key} className='relative flex justify-center px-1 text-center'>
+                {/* a phone draws the seven tiles smaller, round the same centre, so they fit across */}
+                <span className='flex max-sm:scale-[0.6]'>
+                  <StationTile station={agent} at={at} size='lg' dim={!inStage} />
+                </span>
+                <span
+                  className={cn(
+                    'absolute inset-x-0 top-full flex flex-col items-center gap-1 transition-opacity duration-500 max-sm:hidden',
+                    'mt-2.5',
+                    !inStage && 'opacity-45'
+                  )}
+                >
                   <span
                     className={cn(
                       'text-[15px] font-semibold leading-tight whitespace-nowrap transition-colors duration-500',
@@ -223,23 +229,30 @@ export function ShippingDetail({ index }: { index: number }) {
             )
           })}
         </ol>
+        {/* a phone has no room for every name under its tile: it names the agent working, under the row */}
+        {AGENTS[frame.card] && (
+          <span className='mt-3 flex flex-col items-center gap-0.5 text-center sm:hidden'>
+            <span className='text-base font-semibold text-foreground'>{AGENTS[frame.card]?.name}</span>
+            <span className='text-sm text-muted-foreground'>{AGENTS[frame.card]?.does}</span>
+          </span>
+        )}
       </div>
       {/* the card on the agent working, under the line */}
       {why && (
-        <div className='absolute inset-x-0 top-full mt-24 h-40'>
+        <div className='relative mt-10 w-full max-sm:mt-6'>
           <span
             aria-hidden
             className={cn(
-              'absolute -top-8 h-8 w-px transition-[left,background-color] duration-700 ease-out',
+              'absolute -top-10 h-10 w-px transition-[left,background-color] duration-700 ease-out max-sm:hidden',
               frame.tone === BACK ? 'bg-destructive' : frame.tone === OK ? 'bg-success' : 'bg-foreground/40'
             )}
             style={{ left: centre(frame.card) }}
           />
           <div
-            className='absolute top-0 w-lg transition-[left] duration-700 ease-out motion-reduce:transition-none'
+            className='absolute top-0 w-lg transition-[left] duration-700 ease-out motion-reduce:transition-none max-sm:w-full'
             style={{ left: `clamp(0px, calc(${centre(frame.card)} - 16rem), calc(100% - 32rem))` }}
           >
-            <ShowcaseElement className='shadow-lg'>
+            <ShowcaseElement>
               <div aria-live='polite' className='flex flex-col gap-2.5 p-6'>
                 <span className={cn('font-mono text-xs', frame.tone ?? 'text-muted-foreground')}>
                   {frame.name}: {frame.note}
@@ -249,8 +262,21 @@ export function ShippingDetail({ index }: { index: number }) {
               </div>
             </ShowcaseElement>
           </div>
+          {/* every card, unseen and stacked, so the room under the line is always the tallest card's: Shipping
+              opened is sized to fit the screen once, not again for each card */}
+          <div aria-hidden='true' className='invisible grid w-lg max-w-full'>
+            {REASONS.map((reason) => (
+              <ShowcaseElement key={reason.title} className='[grid-area:1/1]'>
+                <div className='flex flex-col gap-2.5 p-6'>
+                  <span className='font-mono text-xs'>&nbsp;</span>
+                  <span className='text-xl font-semibold leading-snug text-balance'>{reason.title}</span>
+                  <span className='text-base leading-relaxed'>{reason.line}</span>
+                </div>
+              </ShowcaseElement>
+            ))}
+          </div>
         </div>
       )}
-    </div>
+    </ShowcaseSection>
   )
 }

@@ -311,7 +311,7 @@ export function TaskDrawer({ repository, task, now, open, onClose, finalFocus, l
     >
       <SheetContent
         showCloseButton={false}
-        className='gap-0 overflow-y-auto bg-popover p-0 text-popover-foreground shadow-xl data-[side=right]:w-full data-[side=right]:sm:max-w-150'
+        className='gap-0 overflow-y-auto bg-popover p-0 text-popover-foreground data-[side=right]:w-full data-[side=right]:sm:max-w-150'
         finalFocus={finalFocus}
       >
         <SheetHeader className='gap-2 border-b border-border px-6 pt-4 pb-4'>

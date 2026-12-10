@@ -105,7 +105,7 @@
   height: 8px;
   border-radius: 9999px;
   background: var(--ring);
-  box-shadow: 0 0 12px var(--ring);
+  outline: 2px solid color-mix(in oklch, var(--ring) 35%, transparent);
   opacity: 0;
   transition: opacity 0.2s ease;
 }
@@ -222,17 +222,17 @@
 
 .stage.plan i {
   background: var(--chart-5);
-  box-shadow: 0 0 10px var(--chart-5);
+  outline: 2px solid color-mix(in oklch, var(--chart-5) 35%, transparent);
 }
 
 .stage.code i {
   background: var(--ring);
-  box-shadow: 0 0 10px var(--ring);
+  outline: 2px solid color-mix(in oklch, var(--ring) 35%, transparent);
 }
 
 .stage.review i {
   background: var(--success);
-  box-shadow: 0 0 10px var(--success);
+  outline: 2px solid color-mix(in oklch, var(--success) 35%, transparent);
 }
 
 .lane {
@@ -343,7 +343,7 @@
   border-radius: 9999px;
   border: 1px solid var(--border);
   background: var(--card);
-  box-shadow: 0 0 0 6px var(--background);
+  outline: 6px solid var(--background);
 }
 
 /* an agent's drawing is its own frame: no ring round it, drawn a little larger */
@@ -915,8 +915,7 @@
   transition:
     transform 0.2s ease,
     border-color 0.2s ease,
-    background-color 0.2s ease,
-    box-shadow 0.2s ease;
+    background-color 0.2s ease;
 }
 
 /* pointed at: the tile lifts and takes the accent, its screen comes up whole, and its button fills */
@@ -924,7 +923,6 @@
 .part:focus-visible {
   border-color: var(--ring);
   background: color-mix(in oklch, var(--ring) 6%, var(--card));
-  box-shadow: 0 18px 40px -24px color-mix(in oklch, var(--ring) 60%, transparent);
   transform: translateY(-3px);
 }
 

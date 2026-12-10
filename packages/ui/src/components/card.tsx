@@ -45,11 +45,7 @@ function Card({ variant = 'default', className, ...props }: CardProps & { varian
   return (
     <div
       data-slot='card'
-      className={cn(
-        'rounded-lg border border-border bg-card text-card-foreground shadow-sm',
-        cardVariants[variant],
-        className
-      )}
+      className={cn('rounded-lg border border-border bg-card text-card-foreground', cardVariants[variant], className)}
       {...props}
     />
   )

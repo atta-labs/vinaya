@@ -5,7 +5,8 @@ import { describe, expect, it } from 'bun:test'
 import { parse } from 'yaml'
 import { coreCheckRegistry } from '@harness/workflow/checks/registry.js'
 
-type Route = { producer: 'operation' | 'gate'; commandToken: string }
+// `agent-hook`: the Log SDK's own hook program, recording an agent host's session and tool events into the Log.
+type Route = { producer: 'operation' | 'gate' | 'agent-hook'; commandToken: string }
 type InventoryRow = { id: string; route?: Route; noProducer?: string }
 type Workflow = { jobs?: Record<string, { steps?: Array<{ name?: string; run?: unknown }> }> }
 
@@ -339,6 +340,21 @@ const inventory: InventoryRow[] = [
     id: 'agent-hook:.claude/settings.json:Stop:0:0',
     noProducer: 'records a local transcript pointer only; it performs no governed act'
   },
+  // The Log hook `vinaya init` merges in for each Claude Code event the Log reads: the Log SDK's hook program
+  // records the host's own session and tool events into the Log.
+  ...[
+    'agent-hook:.claude/settings.json:Stop:1:0',
+    'agent-hook:.claude/settings.json:SessionStart:0:0',
+    'agent-hook:.claude/settings.json:SessionEnd:0:0',
+    'agent-hook:.claude/settings.json:SubagentStart:0:0',
+    'agent-hook:.claude/settings.json:SubagentStop:0:0',
+    'agent-hook:.claude/settings.json:PreToolUse:0:0',
+    'agent-hook:.claude/settings.json:PostToolUse:0:0',
+    'agent-hook:.claude/settings.json:PostToolUseFailure:0:0'
+  ].map((id) => ({
+    id,
+    route: { producer: 'agent-hook' as const, commandToken: 'vinaya-log.ts hook claude-code' }
+  })),
   ...checkNames.map((name) => ({
     id: `check:${name}`,
     route: { producer: 'gate' as const, commandToken: name.replace(/^atta-labs\//, '') }

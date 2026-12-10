@@ -16,6 +16,8 @@
       "task run",
       "task status",
       "task switch",
+      "vibe review",
+      "vibe ship",
       "pr rule",
       "new check",
       "new noop-check",
@@ -39,7 +41,9 @@
       "src/commands/task-run.ts",
       "src/commands/task-status.ts",
       "src/commands/task-switch.ts",
-      "src/commands/upgrade.ts"
+      "src/commands/upgrade.ts",
+      "src/commands/vibe-review.ts",
+      "src/commands/vibe-ship.ts"
     ],
     "command-line": [
       "src/index.ts",

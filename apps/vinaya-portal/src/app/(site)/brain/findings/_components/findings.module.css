@@ -1,10 +1,5 @@
-/* The Findings page's few styles Tailwind has no class for: the shadow that lifts a window off its backdrop, amber
+/* The Findings page's few styles Tailwind has no class for: amber
    ink for a dark fill, and the zoom each picture is drawn at. Every colour is a theme variable. */
-
-/* A window, lifted off the backdrop. */
-.win {
-  box-shadow: 0 30px 60px -20px color-mix(in oklch, var(--background) 85%, transparent);
-}
 
 /* Amber ink that still reads on a dark fill. */
 .warnInk {

@@ -4,7 +4,7 @@ import { ArrowRight, Check, Pause, RotateCcw, X } from 'lucide-react'
 import { CodeBlock, ShowcasePiece, cn } from '@vinaya/ui'
 import type { ReactNode } from 'react'
 import { StatisticsBoardPieces } from '@/app/(site)/brain/statistics/_components/StatisticsShowcase'
-import { WIN } from '@/app/(site)/brain/mission-control/_components/shots'
+import { Win } from '@/app/(site)/brain/mission-control/_components/shots'
 import { ProductPanel, VinayaPanel } from '@/app/(site)/vinaya-process/_components/ProcessLanding'
 
 /* The pictures of the four parts after the harness, each a piece behind and a piece in front on its section's panel:
@@ -26,12 +26,12 @@ function Bar({ name, children }: { name: string; children?: ReactNode }) {
 /** A file in a window: its name in the bar, its text under it. */
 function FileWindow({ name, note, children }: { name: string; note?: string; children: string }) {
   return (
-    <div className={cn(WIN, 'h-full')}>
+    <Win className='h-full'>
       <Bar name={name}>{note && <span className='text-muted-foreground'>{note}</span>}</Bar>
       <CodeBlock className='m-0 rounded-none border-0 bg-transparent px-5 py-4 text-[13px] leading-6'>
         {children}
       </CodeBlock>
-    </div>
+    </Win>
   )
 }
 
@@ -177,7 +177,7 @@ export function LogShot() {
   return (
     <>
       <ShowcasePiece height='h-110' at='lg:left-6 lg:top-20 lg:w-[60%]'>
-        <div className={cn(WIN, 'h-full')}>
+        <Win className='h-full'>
           <Bar name='events.jsonl'>
             <span className='inline-flex items-center gap-1.5 text-success'>
               <span aria-hidden className='size-1.5 rounded-full bg-success motion-safe:animate-pulse' />
@@ -192,7 +192,7 @@ export function LogShot() {
                 key={i}
                 className={cn(
                   'grid grid-cols-[4rem_9rem_10.5rem_minmax(0,1fr)] items-baseline gap-3 border-b border-border/60 px-4 py-2',
-                  'story' in row && 'bg-foreground/[0.06] shadow-[inset_2px_0_0_var(--foreground)]'
+                  'story' in row && 'border-l-2 border-l-foreground bg-foreground/[0.06]'
                 )}
               >
                 <span className='text-muted-foreground'>{row.ts}</span>
@@ -206,7 +206,7 @@ export function LogShot() {
               </li>
             ))}
           </ol>
-        </div>
+        </Win>
       </ShowcasePiece>
       <ShowcasePiece front height='h-100' at='lg:right-6 lg:top-6 lg:w-[42%]'>
         <div className='flex flex-col'>
@@ -334,17 +334,17 @@ export function HarnessTileShot({ logoUrl, alone }: { logoUrl: string | null; al
 /** The Engine's tile: a run of the workflow, step by step. */
 export function EngineTileShot() {
   return (
-    <div className={WIN}>
+    <Win>
       <Bar name='a run, step by step' />
       <MarkList rows={RUN} />
-    </div>
+    </Win>
   )
 }
 
 /** The Log's tile: one task's events, delivered live. */
 export function LogTileShot() {
   return (
-    <div className={WIN}>
+    <Win>
       <Bar name='events.jsonl'>
         <span className='inline-flex items-center gap-1.5 text-success'>
           <span aria-hidden className='size-1.5 rounded-full bg-success motion-safe:animate-pulse' />
@@ -362,7 +362,7 @@ export function LogTileShot() {
           </li>
         ))}
       </ol>
-    </div>
+    </Win>
   )
 }
 

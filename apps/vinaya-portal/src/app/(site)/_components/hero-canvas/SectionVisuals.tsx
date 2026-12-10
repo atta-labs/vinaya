@@ -56,18 +56,6 @@ const TURN = 'col-start-1 row-start-1 h-full min-h-0 transition-opacity duration
 const turn = (on: boolean) => (on ? 'opacity-100' : 'pointer-events-none opacity-0')
 const WINDOW_BOX = 'grid aspect-[25/18] w-full grid-rows-1'
 
-// Stay in your agent: four steps, one window each: Claude Code's terminal, its desktop app, Codex's terminal, its
-// desktop app.
-
-// real recordings on a demo repository: the Planner starting in Claude Code's terminal, and in Codex's
-const AGENT_CLAUDE_CAST = '/casts/agent-claude.json'
-const AGENT_CODEX_CAST = '/casts/agent-codex.json'
-
-// real screen recordings of the desktop apps: Claude's, its sidebar and the task typed into its terminal, then the
-// loop's first round six times faster; Codex's, its rail and chat, the same command, then the tests eight times faster.
-// Each shows the whole app window, nothing hidden, and is its agent's desktop step.
-const AGENT_CLAUDE_DESKTOP: Clip = { src: '/clips/desktop-claude-start.mp4', poster: '/clips/desktop-claude-start.jpg' }
-const AGENT_CODEX_DESKTOP: Clip = { src: '/clips/desktop-codex-start.mp4', poster: '/clips/desktop-codex-start.jpg' }
 /** A screen recording, recorded with the app in the dark: it stays dark on either page, like a dark terminal on a light
  * one. */
 type Clip = { src: string; poster: string }
@@ -101,25 +89,6 @@ function ScreenClip({ clip, playing }: { clip: Clip; playing: boolean }) {
         aria-hidden
         className='block size-full rounded-lg border border-border object-cover object-top'
       />
-    </div>
-  )
-}
-
-function AgentWindow({ step }: { step: number }) {
-  return (
-    <div className={WINDOW_BOX}>
-      <div className={cn(TURN, turn(step === 0), 'grid')}>
-        <CastPlayer src={AGENT_CLAUDE_CAST} title='claude — ~/code/notes' active={step === 0} />
-      </div>
-      <div className={cn(TURN, turn(step === 1), 'grid')}>
-        <ScreenClip clip={AGENT_CLAUDE_DESKTOP} playing={step === 1} />
-      </div>
-      <div className={cn(TURN, turn(step === 2), 'grid')}>
-        <CastPlayer src={AGENT_CODEX_CAST} title='codex — ~/code/notes' active={step === 2} />
-      </div>
-      <div className={cn(TURN, turn(step === 3), 'grid')}>
-        <ScreenClip clip={AGENT_CODEX_DESKTOP} playing={step === 3} />
-      </div>
     </div>
   )
 }
@@ -252,7 +221,6 @@ function StartWindow({ step }: { step: number }) {
 
 /** The stage of each section that has one, by the section's id. */
 export const SECTION_STAGES: Record<string, SectionStage> = {
-  agent: { Window: AgentWindow },
   plan: { Window: PlanWindow },
   dispatch: { Window: DispatchWindow },
   record: { Window: RecordWindow },

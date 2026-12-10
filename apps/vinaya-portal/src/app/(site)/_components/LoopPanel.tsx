@@ -4,7 +4,7 @@ import { cn, colorHex, Text } from '@vinaya/ui'
 import { Check, GitMerge, GitPullRequestDraft } from 'lucide-react'
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react'
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react'
-import type { LoopKind } from './loop-page/accent'
+import type { LoopKind } from './loop-page/loop-kind'
 import { INF, lerp, type Pt, rgb, STRANDS, sampleStrand } from './menu-previews'
 
 /* The two review loops, each drawn on its own: the hero's infinity with what goes in on its left and what comes out

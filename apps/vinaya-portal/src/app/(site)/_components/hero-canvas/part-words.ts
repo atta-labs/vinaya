@@ -24,8 +24,8 @@ export const PART_WORDS: Record<
   harness: {
     id: 'part-harness',
     tag: 'Harness',
-    title: 'Vinaya harness',
-    icon: 'Vinaya harness',
+    title: 'Vinaya Harness',
+    icon: 'Vinaya Harness',
     line: 'From product decision to merge. Agents build the change, Vinaya runs the checks and independent review. You merge.',
     short: 'Runs your coding agents from product decision to merge. Vinaya runs the checks; you merge.'
   },

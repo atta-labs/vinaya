@@ -66,7 +66,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/reviewer-turn.ts",
-        "sha256": "dcf2a110e9d2de661e04793617f9472bdfe617489aad65936e3a5705ac024c93"
+        "sha256": "b6eb82a5537167778b805d01ece0929b1a6272601213cada5376133d5abb641e"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/round-assess.ts",
@@ -150,7 +150,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/run-setup.ts",
-        "sha256": "8a1fdc6b329d0a9079c3485a9ea69b502c42d07bdb7eb3006b7655061177f37f"
+        "sha256": "7037895074371c49b37e83dbdd4c880d2b09981df176a9d5f4b14a96ade2f56a"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/run-start.ts",

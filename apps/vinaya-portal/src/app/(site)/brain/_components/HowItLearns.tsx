@@ -17,9 +17,8 @@ import {
   progressBetween
 } from '@vinaya/ui'
 import { NamedIcon } from '../../_components/icons'
-import { LetterText } from '../../_components/hero-canvas/LetterText'
 import { useReducedMotion } from '../../_components/landing/LandingInteractions'
-import { surface } from '../../_components/PageHead'
+import { surface } from '../../_components/section-fill'
 import { BRAIN_PARTS, brainPartHref } from '../../_components/site-pages'
 import { FindingShot } from '../findings/_components/shots'
 import { BoardShot } from '../mission-control/_components/shots'
@@ -34,7 +33,7 @@ import css from './how-it-learns.module.css'
    has its own stretch of the scroll, over which its light fills it and one packet runs its length, so scrolling back
    runs it back. Across a wide screen the track runs sideways and each screen is a 1440 × 810 design the stage zooms to
    the window; below 900 px wide the same three screens slide across a narrower track. Each title and
-   line come in letter by letter when the camera arrives. Under reduced motion nothing is pinned: the three screens
+   line stand still on their screen; only the screen fades as the camera leaves it. Under reduced motion nothing is pinned: the three screens
    stand one under the other, every line drawn. */
 
 /** One step of a loop: the role it plays, and who plays it, by an agent's drawn icon, a tool's brand (in the tool's
@@ -116,7 +115,7 @@ const LOG_LINES = [
 const TONE = { warn: css.warn, bad: css.bad, good: css.good, '': undefined } as const
 
 const SCREENS = [
-  { title: 'Any workflow', line: 'Plan, code, review: the Vinaya harness, or your own tools.' },
+  { title: 'Any workflow', line: 'Plan, code, review: the Vinaya Harness, or your own tools.' },
   { title: 'Vinaya Log', line: 'Every plan, review, check and stop, written as it happens.' },
   { title: 'Vinaya Brain', line: 'Keeps the Log. Every answer says how much data it used and what is unknown.' }
 ] as const
@@ -347,7 +346,7 @@ function BrainCard({ className }: { className?: string }) {
   )
 }
 
-/** One pinned screen across: its glow, its title and line coming in letter by letter, and its body on the line. */
+/** One pinned screen across: its glow, its title and line, and its body on the line. */
 function Screen({ index }: { index: number }) {
   const screen = SCREENS[index]
   if (!screen) return null
@@ -355,12 +354,8 @@ function Screen({ index }: { index: number }) {
     <div data-screen={index} className={cn(css.screen, 'w-1/3')}>
       <span aria-hidden='true' className={cn(css.glow, [css.glow0, css.glow1, css.glow2][index])} />
       <div className={css.head}>
-        <h3 className={css.title}>
-          <LetterText text={screen.title} mode='flicker' />
-        </h3>
-        <p className={css.line}>
-          <LetterText text={screen.line} mode='type' delay={0.4} />
-        </p>
+        <h3 className={css.title}>{screen.title}</h3>
+        <p className={css.line}>{screen.line}</p>
       </div>
       {index === 0 && (
         <div className={cn(css.body, css.flow)}>
@@ -402,12 +397,8 @@ function SideScreen({ index }: { index: number }) {
     <div data-screen={index} className={cn(css.sideScreen, 'w-1/3')}>
       <span aria-hidden='true' className={cn(css.glow, [css.glow0, css.glow1, css.glow2][index])} />
       <div className={css.sideHead}>
-        <h3 className={css.sideTitle}>
-          <LetterText text={screen.title} mode='flicker' />
-        </h3>
-        <p className={css.sideLine}>
-          <LetterText text={screen.line} mode='type' delay={0.4} />
-        </p>
+        <h3 className={css.sideTitle}>{screen.title}</h3>
+        <p className={css.sideLine}>{screen.line}</p>
       </div>
       <div className={css.sideBody}>
         {into ? <Wire draw={into} className={css.sideWire} /> : <span className={css.sideWire} />}
@@ -507,9 +498,7 @@ export function HowItLearns({ shade }: { shade: boolean | number }) {
   useSideFit(sideTrack, !reduced)
 
   // Every frame of scroll, without a React render: the camera (wide or narrow track; only one of the two is on screen),
-  // every wire's light, each screen's fade, and each screen's play trigger. A screen is marked to play when the camera
-  // arrives on it with the section on screen, and unmarked once the camera has left it, so its words play again on its
-  // next arrival.
+  // every wire's light, and each screen's fade.
   const frame = useCallback((p: number) => {
     const section = ref.current
     if (!section) return
@@ -527,13 +516,9 @@ export function HowItLearns({ shade }: { shade: boolean | number }) {
       wire.toggleAttribute('data-live', draw > 0 && draw < 1)
       wire.toggleAttribute('data-on', draw > 0)
     }
-    const box = section.getBoundingClientRect()
-    const inView = box.top < window.innerHeight * 0.6 && box.bottom > window.innerHeight * 0.4
     for (const element of section.querySelectorAll<HTMLElement>('[data-screen]')) {
       const distance = Math.abs(at - Number(element.dataset.screen))
       element.style.opacity = String(1 - Math.min(distance, 1) * 0.6)
-      if (inView && distance < 0.05) element.dataset.play = ''
-      else if (!inView || distance > 0.5) delete element.dataset.play
     }
   }, [])
   usePinnedFrames(ref, frame, !reduced)

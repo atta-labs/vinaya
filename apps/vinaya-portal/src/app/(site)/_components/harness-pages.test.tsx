@@ -24,6 +24,21 @@ describe('the Harness part pages', () => {
     expect(sections[0]!.className).toContain('min-h-[calc(100dvh-3.5rem)]')
   })
 
+  it.each(Object.entries(PAGES))('opens the %s page on a centred head and numbers its steps', (_, Page) => {
+    const doc = dom(<Page />)
+    expect(doc.querySelector('header')!.className).toContain('items-center')
+    const steps = [...doc.querySelectorAll('main section[aria-labelledby]')].map(
+      (s) => s.querySelector('span')!.textContent!
+    )
+    expect(steps.slice(0, 3).map((e) => e.slice(0, 4))).toEqual(['01 ·', '02 ·', '03 ·'])
+  })
+
+  it.each(Object.entries(PAGES))('ends no title on the %s page with a full stop', (_, Page) => {
+    const titles = [...dom(<Page />).querySelectorAll('h1, h2')].map((h) => h.textContent!.trim())
+    expect(titles.length).toBeGreaterThan(4)
+    for (const title of titles) expect(title.endsWith('.')).toBe(false)
+  })
+
   it('gives every part page the same section markup', () => {
     const shape = (Page: () => ReactElement) =>
       [...dom(<Page />).querySelectorAll('main section')].map((s) => s.className)
@@ -34,7 +49,7 @@ describe('the Harness part pages', () => {
 
 describe('the Harness menu', () => {
   it('leads its Run row to the Engine page with a New badge', () => {
-    const harness = SITE_MENUS.find((menu) => menu.name === 'Vinaya harness')!
+    const harness = SITE_MENUS.find((menu) => menu.name === 'Vinaya Harness')!
     const rows = harness.sections.flatMap((section) => section.items ?? [])
     const engine = rows.find((row) => row.href === ENGINE_HREF)!
     expect(engine.eyebrow).toBe('Run')

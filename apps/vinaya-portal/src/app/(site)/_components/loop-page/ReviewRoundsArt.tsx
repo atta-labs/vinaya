@@ -1,8 +1,8 @@
 'use client'
 
-import { cn } from '@vinaya/ui'
+import { FadeSwap, cn } from '@vinaya/ui'
 import { ListChecks } from 'lucide-react'
-import { AnimatePresence, motion } from 'motion/react'
+import { motion } from 'motion/react'
 import { NamedIcon } from '../icons'
 import { ArtCard, ArtFrame, ArtHead, Chip, Label, Meta, Slot, Tick, type Mood, useLoopClock } from './loop-kit'
 
@@ -120,16 +120,9 @@ export function ReviewRoundsArt() {
         <Label className='text-muted-foreground'>reviewer closed</Label>
         <Meta className='text-muted-foreground'>round 2 gets a fresh one</Meta>
       </Slot>
-      <AnimatePresence mode='wait' initial={false}>
+      <FadeSwap swapKey={revising ? 'closed' : round}>
         {!revising && (
-          <ArtCard
-            key={round}
-            initial={{ opacity: 0, x: 24 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: 24 }}
-            transition={{ duration: 0.3 }}
-            className='top-0 left-62 h-76 w-68'
-          >
+          <ArtCard className='top-0 left-62 h-76 w-68'>
             <ArtHead icon={<NamedIcon name='Reviewer' size='sidebar' />} aside={<Meta>round {round} · fresh</Meta>}>
               Reviewer
             </ArtHead>
@@ -155,7 +148,7 @@ export function ReviewRoundsArt() {
             </span>
           </ArtCard>
         )}
-      </AnimatePresence>
+      </FadeSwap>
     </ArtFrame>
   )
 }

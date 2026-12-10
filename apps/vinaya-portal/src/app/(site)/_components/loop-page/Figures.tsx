@@ -1,6 +1,6 @@
 'use client'
 
-import { Text, cn } from '@vinaya/ui'
+import { Text } from '@vinaya/ui'
 import { animate, useInView, useReducedMotion } from 'motion/react'
 import { useEffect, useRef, useState } from 'react'
 
@@ -21,7 +21,7 @@ function Figure({ figure, progress }: { figure: string; progress: number }) {
   )
 }
 
-export function Figures({ stats, accent }: { stats: readonly (readonly [string, string])[]; accent: string }) {
+export function Figures({ stats }: { stats: readonly (readonly [string, string])[] }) {
   const ref = useRef<HTMLDListElement>(null)
   const inView = useInView(ref, { once: true, amount: 0.5 })
   const reduced = useReducedMotion()
@@ -55,11 +55,11 @@ export function Figures({ stats, accent }: { stats: readonly (readonly [string, 
       {stats.map(([figure, label], i) => (
         <div key={label} className='flex w-full flex-col items-center gap-4 text-balance px-4 text-center lg:px-6'>
           <dt className='order-2'>
-            <Text tracking='wider' caps as='span' size='md' tone='muted' weight='medium'>
+            <Text as='span' size='md' tone='muted' weight='medium'>
               {label}
             </Text>
           </dt>
-          <dd className={cn('m-0 tabular-nums', accent)}>
+          <dd className='m-0 tabular-nums text-ring'>
             <Text as='span' variant='stat' weight='medium'>
               <Figure figure={figure} progress={progress[i] ?? 0} />
             </Text>

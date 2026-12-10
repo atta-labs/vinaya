@@ -1,4 +1,4 @@
-/* The three doors into the product, on the landing below the hero (ProductPortals.tsx): Vinaya harness, the Log and
+/* The three doors into the product, on the landing below the hero (ProductPortals.tsx): Vinaya Harness, the Log and
    Vinaya Brain, each a portal built the way the hero's ring is (intelligence.js), in the same space.
 
    The scroll drives it. Energy comes down from above the frame — the visitor is scrolling down — and parts into three
@@ -185,7 +185,8 @@ export function startProductPortals(canvas, { entered = () => 0, onFrame, reduce
       veil: VEIL,
       tunnelVeil: TUNNEL_VEIL,
       tunnelShare: TUNNEL_SHARE,
-      doorAlpha: DOOR
+      doorAlpha: DOOR,
+      outline: true
     })
   )
   for (const p of portals) scene.add(p.ring, p.energy)

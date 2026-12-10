@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowRight, ArrowUpRight, Check, FileText, Repeat } from 'lucide-react'
-import { cn } from '@vinaya/ui'
-import { Fragment, type ReactNode } from 'react'
+import { ChromeFrame, cn } from '@vinaya/ui'
+import { Fragment, type ComponentProps, type ReactNode } from 'react'
 import s from './findings.module.css'
 
 /* The six pictures the Findings page shows, all from one illustrative example: a documentation check that fails late
@@ -9,8 +9,19 @@ import s from './findings.module.css'
    around it scales and cuts it; on a phone each is drawn at full size across the tile, its content reflowed to the
    narrow width. */
 
-/** A window: its border, its card fill and its shadow. */
-const WIN = cn('overflow-hidden rounded-lg border border-border bg-card leading-[normal] text-card-foreground', s.win)
+/** A window: the library's panel frame with a border and rounded corners, standing on its own fill. */
+function Win({ className, ...props }: Omit<ComponentProps<typeof ChromeFrame>, 'variant'>) {
+  return (
+    <ChromeFrame
+      variant='panel'
+      className={cn(
+        'block h-auto w-auto flex-row overflow-hidden rounded-lg border border-border leading-[normal] text-card-foreground',
+        className
+      )}
+      {...props}
+    />
+  )
+}
 
 /** A window's header line: small mono caps over a rule. */
 function WinHead({ children }: { children: ReactNode }) {
@@ -74,7 +85,7 @@ const FACTS: { label: string; value: string; note: string; warn?: boolean }[] = 
 
 export function FindingShot() {
   return (
-    <div className={cn(WIN, s.zoomWide)}>
+    <Win className={s.zoomWide}>
       <WinHead>
         <span>FINDING</span>
         <span className='grow' />
@@ -126,7 +137,7 @@ export function FindingShot() {
           </div>
         </div>
       </div>
-    </div>
+    </Win>
   )
 }
 
@@ -145,7 +156,7 @@ const PHONE_ROWS = 3
 
 export function EvidenceShot() {
   return (
-    <div className={WIN}>
+    <Win>
       <WinHead>
         <FileText aria-hidden className='size-3' />
         <span>EVIDENCE · 8 RUNS</span>
@@ -176,7 +187,7 @@ export function EvidenceShot() {
         <span className='lg:hidden'>+ {8 - PHONE_ROWS} more runs</span>
         <span className='hidden lg:inline'>+ {8 - EVIDENCE.length} more runs</span>
       </div>
-    </div>
+    </Win>
   )
 }
 
@@ -185,14 +196,14 @@ export function EvidenceShot() {
 export function ManyRunsShot() {
   return (
     <div className='flex flex-col gap-4 lg:mt-6'>
-      <div className={cn(WIN, 'flex items-center gap-4 px-4 py-3.5 opacity-70')}>
+      <Win className='flex items-center gap-4 px-4 py-3.5 opacity-70'>
         <RunCell hit className='size-7 shrink-0' />
         <div className='flex flex-col gap-0.5'>
           <span className='text-sm'>One run failed the check</span>
           <span className='font-mono text-xs text-muted-foreground'>an event, not a finding</span>
         </div>
-      </div>
-      <div className={cn(WIN, 'flex flex-col gap-3.5 px-4 py-4')}>
+      </Win>
+      <Win className='flex flex-col gap-3.5 px-4 py-4'>
         <div className='grid grid-cols-8 gap-1.5 lg:grid-cols-6 lg:gap-2'>
           {RUNS.map((hit, i) => (
             <RunCell key={i} hit={hit} className='aspect-square' />
@@ -202,7 +213,7 @@ export function ManyRunsShot() {
           <span className={cn('font-mono text-[22px] font-semibold', s.warnInk)}>8 of 24</span>
           <span className='text-sm text-muted-foreground'>the same check, again and again</span>
         </div>
-      </div>
+      </Win>
     </div>
   )
 }
@@ -220,7 +231,7 @@ const TOP = Math.max(...CATCHES.map((row) => row.n))
 
 export function QuestionsShot() {
   return (
-    <div className={cn(WIN, 'lg:mt-6')}>
+    <Win className='lg:mt-6'>
       <WinHead>
         <span>WHICH CHECK CATCHES MOST?</span>
       </WinHead>
@@ -242,7 +253,7 @@ export function QuestionsShot() {
         <Repeat aria-hidden className={cn('size-3.5 shrink-0', s.warnInk)} />
         <span>Recurs: documentation, late, in 8 runs</span>
       </div>
-    </div>
+    </Win>
   )
 }
 
@@ -250,11 +261,11 @@ export function QuestionsShot() {
 
 function Step({ label, title, note, className }: { label: string; title: string; note: string; className?: string }) {
   return (
-    <div className={cn(WIN, 'flex w-full shrink-0 flex-col gap-2 px-4 py-4 lg:w-[220px]', className)}>
+    <Win className={cn('flex w-full shrink-0 flex-col gap-2 px-4 py-4 lg:w-[220px]', className)}>
       <span className='font-mono text-[11px] tracking-[0.16em] text-muted-foreground'>{label}</span>
       <span className='text-[15px] font-medium leading-snug'>{title}</span>
       <span className='text-[12.5px] leading-[1.4] text-muted-foreground'>{note}</span>
-    </div>
+    </Win>
   )
 }
 
@@ -280,7 +291,7 @@ export function ProposalShot() {
         className='border-ring/50'
       />
       <Arrow />
-      <div className={cn(WIN, 'flex w-full shrink-0 flex-col gap-2 border-success/50 px-4 py-4 lg:w-[220px]')}>
+      <Win className='flex w-full shrink-0 flex-col gap-2 border-success/50 px-4 py-4 lg:w-[220px]'>
         <span className='inline-flex items-center gap-1.5 font-mono text-[11px] tracking-[0.16em] text-success'>
           <Check aria-hidden className='size-3' />
           YOU APPROVE
@@ -289,7 +300,7 @@ export function ProposalShot() {
         <span className='text-[12.5px] leading-[1.4] text-muted-foreground'>
           Runs already in progress keep the version they started with.
         </span>
-      </div>
+      </Win>
     </div>
   )
 }
@@ -308,7 +319,7 @@ const COVERAGE: { key: string; value: string; quiet?: boolean }[] = [
 
 export function CoverageShot() {
   return (
-    <div className={cn(WIN, 'font-mono')}>
+    <Win className='font-mono'>
       <WinHead>
         <span>COVERAGE · ILLUSTRATIVE</span>
       </WinHead>
@@ -323,6 +334,6 @@ export function CoverageShot() {
       <div className='border-t border-border px-4 py-3 font-sans text-[12.5px] text-muted-foreground'>
         What the Log recorded, never that one choice caused another.
       </div>
-    </div>
+    </Win>
   )
 }

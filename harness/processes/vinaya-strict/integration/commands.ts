@@ -31,6 +31,33 @@ export type Command = {
 
 export const COMMANDS: readonly Command[] = [
   {
+    name: 'vibe ship',
+    needs: ['forge'],
+    description:
+      'Turn a finished pair-programming branch into a planned Issue, a frozen brief and an open pull request',
+    flags: [
+      { flag: '--agent <claude|codex>', description: 'Planner vendor that drafts and reviews the Issue' },
+      { flag: '--approve <fingerprint>', description: "The reviewed draft's fingerprint the Principal approves" }
+    ],
+    details: [
+      'Run `vinaya vibe ship --agent <claude|codex>` from a committed branch, in any worktree of the repository, that is ahead of the default branch. It dispatches a Planner on that vendor with the Planner tool server minus `plan_approve` and `plan_publish`. The Planner drafts one single-fix Issue from the branch diff, with the `vinaya/vibe` label and a Surface covering every changed path, and runs the plan review on it. When the review approves the draft, the command prints its fingerprint, the Issue title and body, and the command that continues.',
+      'Run `vinaya vibe ship --approve <fingerprint>` as a configured Principal to record the approval and publish the Issue. The command freezes the brief from a throwaway detached checkout at the remote default branch tip, pushes the branch as `task/issue-<n>`, fills the evidence with `vinaya-pr-report` and opens the pull request with `vinaya-pr create`. It then marks the current session Log run with the Issue and the `vibe` workflow. No checkout of yours is switched, fast-forwarded or required to be clean.',
+      'When a step after publishing fails, the command names the step and the Issue; run `vinaya vibe ship --approve <fingerprint>` again to resume from that step without approving or publishing again. The approving run refuses inside an agent session Vinaya dispatched, so only the Principal runs it.'
+    ],
+    status: 'shipped'
+  },
+  {
+    name: 'vibe review',
+    needs: ['forge'],
+    description: 'Run the code and security reviewers on an open vibe pull request',
+    flags: [{ flag: '--agent <claude|codex>', description: 'Reviewer vendor for both roles' }],
+    details: [
+      'Run `vinaya vibe review <pr> --agent <claude|codex>` on an open pull request with a `task/issue-<n>` head branch and a frozen Issue brief. Both roles judge the same pull request head using the review loop’s staged inputs and reviewer prompts.',
+      'When both reviews approve and `atta-labs/secret-scan` passes on that head, a configured Principal can publish the verdict pair. The command re-reads both comments through the merge gate. Otherwise it reports the findings or the reason it refused publication. Reviewer runs are logged against the Issue under the `vibe` workflow.'
+    ],
+    status: 'shipped'
+  },
+  {
     name: 'help',
     needs: [],
     description: 'Show this help text',
@@ -274,7 +301,7 @@ export const COMMANDS: readonly Command[] = [
       { flag: '--yes', description: 'Skip the confirmation prompt' }
     ],
     details: [
-      'When `claude` is a selected agent vendor, also retrofits the Claude Code `Stop` hook (`.claude/hooks/track-transcript.sh`, `.claude/settings.json`) the same way `init` installs it on a fresh repo — for a repo that ran `init` before this hook existed, closing the gap that left token rows reading `—/—/—` with no operator ever told to re-run `init`. Never overwrites a foreign `.claude/settings.json` (refuse-if-foreign, same as `init`); appends to a foreign Stop-hook script rather than replacing it (managed-block, same discipline as the git hooks).'
+      'When `claude` is a selected agent vendor, also retrofits the Claude Code `Stop` hook (`.claude/hooks/track-transcript.sh`, `.claude/settings.json`) the same way `init` installs it on a fresh repo — for a repo that ran `init` before this hook existed, closing the gap that left token rows reading `—/—/—` with no operator ever told to re-run `init`. Merges that Stop hook and the Vinaya Log hooks into `.claude/settings.json` (and the Log hooks into an existing `.codex/hooks.json`), keeping every other setting and hook and replacing a Log hook of an earlier version rather than adding a second; appends to a foreign Stop-hook script rather than replacing it (managed-block, same discipline as the git hooks).'
     ],
     status: 'shipped'
   },

@@ -68,6 +68,26 @@ const POWER_AFTER = 0.55
 const POWER_IN = 1.6
 const powerOff = () => typeof location !== 'undefined' && new URLSearchParams(location.search).get('brain') === 'off'
 const ease = (x) => x * x * (3 - 2 * x)
+/* and once the brain is lit, the logo becomes the brain alone, as the Brain page shows it: the V opens into the cap's
+   two wings, every point of the mark joining them, the neuron settles between them. The hexagon is gone by then: it fades as the mark forms. The
+   cap is drawn as fine points, as bright as the map is there, its top edge dense and its foot fading out.
+   ?become=off keeps the logo. */
+const BECOME_AFTER = POWER_AFTER
+const BECOME_IN = 2.2
+const becomeOff = () => typeof location !== 'undefined' && new URLSearchParams(location.search).get('become') === 'off'
+/* ?cap=above or ?cap=roof: the logo stays as it is, plain, and the brain comes on top of it instead, above the logo,
+   clear of the V. Only the points that are there with the brain alone build it. */
+/* the logo drawn thin: the same shapes from the same points, each a fine band with a little thickness (the hexagon's
+   band, the V's two edges, the brain's top edge and fissure over a fainter texture). ?thin=off keeps the full bands. */
+const thinOff = () => typeof location !== 'undefined' && new URLSearchParams(location.search).get('thin') === 'off'
+const capAt = () =>
+  typeof location === 'undefined' ? 'roof' : (new URLSearchParams(location.search).get('cap') ?? 'roof')
+/* where the cap's foot (map height 0.3) sits and how it is stretched (across, up). ?cap=roof: the brain is the
+   hexagon's roof, its wings in place of the outline's two top edges, tips on its side corners, peak at its top */
+const CAP_PLACES = {
+  above: { y: 0.96, sx: 0.8, sy: 0.8, roof: 0 },
+  roof: { y: 0.5, sx: 1.15, sy: 1.04, roof: 1 }
+}
 
 const SPARKS = 4
 const RING_VS = `
@@ -76,7 +96,7 @@ const RING_VS = `
   uniform float uTime; uniform float uDpr; uniform float uForm; uniform float uPx; uniform float uMark;
   uniform float uFrom; uniform float uSpin; uniform float uAccent;
   uniform float uPulse; uniform float uPulseOn; uniform vec2 uSparks[${SPARKS}];
-  uniform float uPower;
+  uniform float uPower; uniform float uBecome; uniform float uKeep; uniform float uRoof; uniform float uThin;
   varying float vA; varying float vLit;
   const float PI = 3.14159265;
   float angDist(float a, float b) { return abs(mod(a - b + PI, 2.0 * PI) - PI); }
@@ -91,10 +111,10 @@ const RING_VS = `
     float dth = mod(evenTh + 0.004 * sin(uTime * 0.9 + aSeed * 30.0) - th + PI, 2.0 * PI) - PI;
     th += dth * uMark * 0.7;
     float breathe = 1.0 + 0.03 * sin(uTime * 1.05 + sin(th * 3.0) * 0.6);
-    rad = mix(rad, (1.0 + aTight * 1.4) * breathe, uMark);
+    rad = mix(rad, (1.0 + aTight * 1.4 * (1.0 - 0.8 * uThin)) * breathe, uMark);
     rad *= hexR(th);
     vec3 p = vec3(cos(th) * rad, sin(th) * rad, aZ * (1.0 - 0.6 * uMark));
-    p += 0.01 * vec3(sin(uTime * 0.8 + aSeed * 40.0), cos(uTime * 0.7 + aSeed * 31.0), sin(uTime * 0.6 + aSeed * 17.0));
+    p += 0.01 * (1.0 - 0.85 * uThin * uMark) * vec3(sin(uTime * 0.8 + aSeed * 40.0), cos(uTime * 0.7 + aSeed * 31.0), sin(uTime * 0.6 + aSeed * 17.0));
     /* forming out of the energy, from the corner it arrives at (uFrom: -1 the lowest, 1 the highest) round both ways */
     float fromBottom = angDist(aTheta, uFrom * 0.5 * PI) / PI;
     float delay = fromBottom * 0.7 + aSeed * 0.25;
@@ -108,6 +128,12 @@ const RING_VS = `
     vA = f * (0.25 + 0.55 * core) * (0.7 + 0.3 * sin(uTime * 2.0 + aSeed * 60.0));
     /* as the mark, quieter: as fine as the rest of the hero, not a white block */
     vA = mix(vA, f * (0.3 + 0.12 * sin(uTime * 1.5 + aSeed * 60.0)), uMark);
+    /* no hexagon in the hero: the outline fades as the mark forms, and stays gone */
+    float gone = max(smoothstep(0.35, 0.7, uMark), uBecome) * (1.0 - uKeep);
+    /* as a roof, the outline's two top edges are the brain's: they never form */
+    gone = max(gone, uRoof * smoothstep(0.5, 0.62, p.y));
+    vA *= 1.0 - gone;
+    vLit *= 1.0 - gone;
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     gl_PointSize = uDpr * (1.3 + 0.8 * core) * (1.0 + vLit * 1.2) * clamp(uPx / -mv.z, 0.6, 3.0);
     gl_Position = projectionMatrix * mv;
@@ -136,7 +162,7 @@ const CORE_POINTS = 1100
    from points that leave the wings; the small hexagon becomes a neuron, its points running up as branches into the
    brain, and the core lights in the middle of it. The map (brain-ref.js) gives each cell how white (the cap) and how
    orange (the branches) it is. */
-const BRAIN_EXTRA = 3500
+const BRAIN_EXTRA = 4600
 /* a wing's cross-section at t (0 its upper end, 1 the bottom corner), in the 512 box: its outer and inner edge */
 const wingAt = (side, t) => {
   const mx = (x) => (side > 0 ? x : 512 - x)
@@ -175,6 +201,9 @@ export function brainMap() {
   const raw = new Uint8Array(BRAIN_REF.length / 2)
   for (let b = 0; b < raw.length; b++) raw[b] = Number.parseInt(BRAIN_REF.slice(b * 2, b * 2 + 2), 16)
   const cells = { left: [], right: [], wire: [] }
+  /* the cap's edges, for the mark drawn thin: each column's top cell, each row's innermost one (left half) */
+  const top = new Float32Array(n).fill(-9)
+  const inner = new Float32Array(n).fill(-9)
   for (let j = 0; j < n; j++) {
     for (let i = 0; i < n; i++) {
       const k = (j * n + i) * 2
@@ -196,6 +225,10 @@ export function brainMap() {
           (1 - ease(Math.min(1, Math.max(0, (y - 0.4) / 0.1)))) *
             ease(Math.min(1, Math.max(0, (Math.abs(x) - 0.34) / 0.08)))
         if (clear * side <= 0) continue
+        if (white > 40) {
+          if (y > top[i]) top[i] = y
+          if (x < 0 && x > inner[j]) inner[j] = x
+        }
         const v = (white / 255) * clear * side
         ;(x < 0 ? cells.left : cells.right).push(x, y, v * (0.25 + 0.75 * fade), v ** 0.1 * fade ** 1.6 * side)
       }
@@ -225,7 +258,9 @@ export function brainMap() {
     cell: 2 / n,
     left: pick(cells.left),
     right: pick(cells.right),
-    wire: pick(cells.wire)
+    wire: pick(cells.wire),
+    top,
+    inner
   }
 }
 /* a neuron's body: a soft soma, swelling into a point where each dendrite leaves it, a bright nucleus inside, and
@@ -272,6 +307,8 @@ function markPoints(seed = 23) {
   const part = []
   const seeds = []
   const pw = []
+  /* for the mark drawn thin: a V point's place on one of its wing's two edges (x, y, 1), else nothing (0, 0, 0) */
+  const edge = []
   const map = brainMap()
   const jit = () => (rnd() - 0.5) * map.cell * 0.8
   const brainPlace = (side) => {
@@ -329,6 +366,8 @@ function markPoints(seed = 23) {
       pos.push(x, y, gauss() * 0.01)
       part.push(0)
       seeds.push(rnd())
+      const [ex, ey] = rnd() < 0.5 ? toRing(ax, ay) : toRing(bx, by)
+      edge.push(ex + gauss() * 0.004, ey + gauss() * 0.004, made < WING_POINTS ? 1 : 0)
       /* the V's own points stay where they are (kind 5), but for its upper ends: those leave, the V thinning out to
          its new end, and build the brain (kind 0) or the nerves from the V to it (kind 2); the extra ones go to the
          brain too */
@@ -342,7 +381,7 @@ function markPoints(seed = 23) {
     }
   }
   /* a hexagon's outline, pointy-top, of circumradius r (in the 512 box), a band w wide */
-  const hexagon = (count, r, w, which, place) => {
+  const hexagon = (count, r, w, which, place, edgeOf) => {
     for (let i = 0; i < count; i++) {
       const side = Math.floor(rnd() * 6)
       const a0 = Math.PI / 2 + (side * Math.PI) / 3
@@ -356,19 +395,115 @@ function markPoints(seed = 23) {
       part.push(which)
       seeds.push(rnd())
       pw.push(...place(px, py, i))
+      if (edgeOf) {
+        /* drawn thin: the same corner-to-corner spot on the hexagon's own line */
+        const ex = 256 + r * (Math.cos(a0) * (1 - t) + Math.cos(a1) * t) + gauss() * 0.6
+        const ey = 256 - r * (Math.sin(a0) * (1 - t) + Math.sin(a1) * t) + gauss() * 0.6
+        edge.push(...edgeOf(...toRing(ex, ey), i))
+      } else edge.push(0, 0, 0)
     }
   }
-  hexagon(HEX_POINTS + NERVE_EXTRA, 42, 13, 0, (x, y, i) => [...nervePlace(), i < HEX_POINTS ? 2 : 3])
+  /* the neuron's path, with the brain on top of the logo: one straight stroke up from the small hexagon's top corner
+     (structure), then the map's own wiring through the brain, irregular, to its nodes (energy). Each point: x, y and
+     2 + how far along it is (0 at the hexagon, 1 at a node). The wiring sits where the roof puts the brain. */
+  const roof = CAP_PLACES.roof
+  /* how far the straight stroke climbs: to where the wiring's roots begin */
+  const FORK = 0.12
+  const pathAt = () => {
+    if (rnd() < 0.2) {
+      const u = rnd()
+      return [gauss() * 0.003, 0.18 + FORK * u + gauss() * 0.003, 2 + 0.25 * u]
+    }
+    const [x, y, v] = map.wire(rnd())
+    const t = v > 0.9 ? 1 : Math.min(0.999, Math.hypot(x, y) / 0.62)
+    const jiggle = () => gauss() * (v > 0.9 ? 0.006 : 0.002)
+    const py = roof.y + (y - 0.3) * roof.sy
+    /* the wiring's two roots sit either side of the middle: bend them in so they leave from the stroke's top */
+    const bend = 1 - Math.min(1, Math.max(0, (py - 0.18 - FORK) / 0.1))
+    const px = x * roof.sx
+    return [px - Math.sign(px) * Math.min(Math.abs(px), 0.075) * bend + jiggle(), py + jiggle(), 2 + 0.25 + 0.75 * t]
+  }
+  hexagon(
+    HEX_POINTS + NERVE_EXTRA,
+    42,
+    13,
+    0,
+    (_x, _y, i) => [...nervePlace(), i < HEX_POINTS ? 2 : 3],
+    (x, y, i) => (i < HEX_POINTS ? [x, y, 1] : pathAt())
+  )
   /* the core keeps its hexagon and becomes the neuron's body */
-  hexagon(CORE_POINTS, 24, 18, 1, () => [...neuronPlace(rnd, gauss), 4])
-  return { pos, part, seeds, pw }
+  /* with the brain on top of the logo, the neuron fills the small hexagon: its body in the middle and every dendrite
+     reaching out until it touches the hexagon's line, so the two are joined. Each point: x, y and 5 + how bright, or for a dendrite 7 + which one + 0.9 × how bright. */
+  const SMALL_HEX = 42 / MARK_BOX
+  const hexEdgeAt = (a) =>
+    (SMALL_HEX * Math.cos(Math.PI / 6)) /
+    Math.cos(((((a - Math.PI / 2) % (Math.PI / 3)) + Math.PI / 3) % (Math.PI / 3)) - Math.PI / 6)
+  const heldNeuron = () => {
+    const u = rnd()
+    if (u < 0.12) return [gauss() * 0.008, gauss() * 0.008, 6]
+    if (u < 0.55) {
+      const a = rnd() * Math.PI * 2
+      const r = soma(a) * 0.7 * (rnd() < 0.7 ? 1 + gauss() * 0.04 : Math.sqrt(rnd()))
+      return [Math.cos(a) * r, Math.sin(a) * r, 5.55]
+    }
+    const which = Math.floor(rnd() * DENDRITES.length)
+    const [d] = DENDRITES[which]
+    const t = rnd() ** 1.1
+    const a = d + 0.12 * Math.sin(t * 3 + d * 5) * t
+    const from = soma(d) * 0.7 * 0.8
+    const r = from + (hexEdgeAt(a) - from) * t
+    const w = 0.0022 * (1 - t) + 0.0007
+    return [Math.cos(a) * r + gauss() * w, Math.sin(a) * r + gauss() * w, 7 + which + 0.9 * 0.75 * (1 - 0.5 * t)]
+  }
+  hexagon(
+    CORE_POINTS,
+    24,
+    18,
+    1,
+    () => [...neuronPlace(rnd, gauss), 4],
+    () => heldNeuron()
+  )
+  /* where each point ends once the logo becomes the brain: a place in the cap (x, y, how bright the map is there), on
+     its own side; the neuron's points keep their own place, moved in the shader */
+  const end = []
+  for (let k = 0; k < seeds.length; k++) {
+    const kind = pw[k * 4 + 3]
+    if (kind === 4) end.push(0, 0, 0)
+    else {
+      const [x, y, v] = (pos[k * 3] < 0 ? map.left : map.right)(rnd())
+      /* drawn thin, the brain stays a cloud whose density makes it; a small share of its points firms its edges (value 1): the top edge column by
+         column, the fissure row by row */
+      const n = map.top.length
+      const i = Math.min(n - 1, Math.max(0, Math.floor(((x + 1) / 2) * n)))
+      const j = Math.min(n - 1, Math.max(0, Math.floor(((1 - y) / 2) * n)))
+      const r = rnd()
+      if (kind === 1 && r < 0.08 && map.top[i] > -9) end.push(x, map.top[i] + gauss() * 0.004, 1)
+      else if (kind === 1 && r < 0.12 && map.inner[j] > -9)
+        end.push(map.inner[j] * (x < 0 ? 1 : -1) + gauss() * 0.004, y, 1)
+      else end.push(x + (rnd() - 0.5) * map.cell * 0.9, y + (rnd() - 0.5) * map.cell * 0.9, v * 0.999)
+    }
+  }
+  return { pos, part, seeds, pw, end, edge }
 }
 
 const MARK_VS = `
   attribute float aPart; attribute float aSeed; attribute vec4 aPw;
   uniform float uTime; uniform float uDpr; uniform float uMark; uniform float uPx; uniform float uPower;
+  uniform float uBecome; uniform float uKeep; uniform vec3 uCap; attribute vec3 aEnd;
+  uniform float uThin; attribute vec3 aEdge;
   varying float vA; varying float vPart; varying float vFlow;
   vec2 qb(vec2 a, vec2 c, vec2 b, float t) { return mix(mix(a, c, t), mix(c, b, t), t); }
+  /* the neuron's one signal per beat, as one dot on one route: from the nucleus out along one of the two top dendrites
+     (left or right, picked anew each beat), along the small hexagon's line to its top corner, up the stroke and out
+     along the wiring on that same side. s is how far along the route a point is (0 at the nucleus, 1 at a node). */
+  float beats() { return uTime * 2.2 / 6.2831853 - 0.25; }
+  float routeSide() { return step(0.5, fract(sin(floor(beats()) * 12.9898) * 43758.5453)); }
+  float routeAt(float s) { return exp(-pow((s - fract(beats()) * 1.25) / 0.035, 2.0)); }
+  float tipAngle(float side) {
+    float d = side < 0.5 ? 1.9477874 : 1.1938052;
+    return d + 0.12 * sin(3.0 + d * 5.0);
+  }
+  float hexR(float a) { return 0.1779661 * 0.8660254 / cos(mod(a - 1.5707963, 1.0471976) - 0.5235988); }
   void main() {
     vec3 target = position;
     /* each point leaves the bottom corner, where the energy arrives, and flies to its place. The mark fills from left
@@ -409,8 +544,38 @@ const MARK_VS = `
       place.x += 0.01 * s * sin(uTime * 0.8 + s * 4.0 + sign(place.x) * 1.3);
     }
     target.xy = mix(target.xy, place, pw);
+    /* drawn thin, the V's points sit on its edges */
+    if (uThin > 0.5 && uKeep > 0.5 && aEdge.z > 0.5 && aEdge.z < 1.5) target.xy = aEdge.xy;
     vec3 p = mix(from, target * breath, f);
-    p += 0.011 * vec3(sin(uTime * 0.6 + aSeed * 40.0), cos(uTime * 0.5 + aSeed * 31.0), sin(uTime * 0.4 + aSeed * 17.0));
+    p += 0.011 * (1.0 - 0.85 * uThin) * vec3(sin(uTime * 0.6 + aSeed * 40.0), cos(uTime * 0.5 + aSeed * 31.0), sin(uTime * 0.4 + aSeed * 17.0));
+    /* becoming the brain: each point leaves for its place in the cap, at its own moment; the neuron moves up between
+       the wings; the whole brain centred where the logo was */
+    float b = smoothstep(aSeed * 0.3, aSeed * 0.3 + 0.7, uBecome);
+    /* keeping the logo, only the points there with the brain alone (the extra ones) leave to build it */
+    /* the neuron's path keeps its own place */
+    bool path = uKeep > 0.5 && aEdge.z >= 2.0 && aEdge.z < 4.5;
+    if ((uKeep > 0.5 && !extra) || path) b = 0.0;
+    bool neuronEnd = core || aEnd.z >= 2.0;
+    float endV = core ? aPw.z : aEnd.z - (aEnd.z >= 2.0 ? 2.0 : 0.0);
+    vec2 endP = core ? place * 0.85 + vec2(0.0, 0.42) : aEnd.xy;
+    endP = (endP - vec2(0.0, 0.3)) * uCap.yz + vec2(0.0, uCap.x);
+    vec3 endAt = vec3(endP + 0.005 * vec2(sin(uTime * 0.6 + aSeed * 40.0), cos(uTime * 0.5 + aSeed * 31.0)), 0.0);
+    /* keeping the logo, the brain forms with it: its points fly from the bottom corner straight to the cap */
+    if (uKeep > 0.5 && extra) p = mix(from, endAt, f);
+    else p = mix(p, endAt, b);
+    /* and the core in the middle of the logo is the brain's neuron, as the Brain page draws it */
+    if (uKeep > 0.5 && core) {
+      /* the neuron held in its hexagon: its dendrites sway a little along their middle, their tips staying on the
+         hexagon's line; the body swells with each beat */
+      vec2 q = aEdge.xy;
+      float rq = length(q);
+      float mid = sin(3.14159 * clamp((rq - 0.05) / 0.13, 0.0, 1.0));
+      float sway = 0.06 * mid * sin(uTime * 0.9 + atan(q.y, q.x) * 3.0);
+      q = mat2(cos(sway), sin(sway), -sin(sway), cos(sway)) * q;
+      q *= 1.0 + 0.05 * pow(0.5 + 0.5 * sin(uTime * 2.2), 6.0) * step(rq, 0.06);
+      p = mix(from, vec3(q, 0.0) * breath, f);
+    }
+    if (path) p = mix(from, vec3(aEdge.xy, 0.0) * breath, f);
     float h = (target.y + 1.0) * 0.5;
     float flow = 0.0;
     for (int i = 0; i < 2; i++) {
@@ -436,9 +601,50 @@ const MARK_VS = `
     bool node = nerveP && aPw.z >= 2.0 && aPw.z < 3.0;
     if (nerveP) vA = mix(vA, f * ((node ? 0.6 : 0.3) + 0.55 * signal), pw);
     if (core) vA = mix(vA, f * aPw.z * (1.0 + 0.5 * beat), pw);
-    if (extra) vA *= pw;
+    if (extra) vA *= max(pw, b);
+    /* as the brain: the cap in the ink, as bright as the map; the neuron faint, its nucleus in the fire */
+    vA = mix(vA, neuronEnd ? f * 0.45 * endV : f * (uThin > 0.5 ? (aEnd.z >= 1.0 ? 0.55 : endV * (0.55 + 0.35 * aSeed)) : endV * (0.7 + 0.3 * aSeed) * 0.9), b);
+    vPart = mix(vPart, neuronEnd ? step(0.99, endV) : 0.0, b);
+    if (uKeep > 0.5 && core) {
+      /* in the ink, fine; each beat sends one signal out along one dendrite, picked anew each beat, to the hexagon
+         (then up the path), lit in the fire as it passes; only the nucleus stays in the fire */
+      bool dendrite = aEdge.z >= 7.0;
+      float lit = dendrite ? fract(aEdge.z - 7.0) / 0.9 : aEdge.z - 5.0;
+      float side = routeSide();
+      float sig = 0.0;
+      if (dendrite && abs(floor(aEdge.z - 7.0) - side) < 0.5) {
+        float rt = hexR(tipAngle(side));
+        sig = routeAt(0.2 * clamp((length(aEdge.xy) - 0.03) / (rt - 0.03), 0.0, 1.0));
+      }
+      vA = f * ((0.1 + 0.35 * lit) * (1.0 + 0.3 * beat) + 0.9 * sig);
+      vPart = max(step(0.99, lit) * 0.8, sig);
+      vFlow = 0.6 * sig;
+    }
+    if (path) {
+      /* the route's last part: up the stroke, then out along the wiring on the side the signal came from */
+      float t = aEdge.z - 2.0;
+      bool sameSide = t < 0.25 || (aEdge.x < 0.0) == (routeSide() < 0.5);
+      float pulseOn = sameSide ? routeAt(0.3 + 0.7 * t) : 0.0;
+      vA = f * ((t > 0.999 ? 0.5 : 0.22) + 1.1 * pulseOn);
+      vPart = 1.0;
+      vFlow = pulseOn * 0.8;
+    }
+    /* the small hexagon stays in the ink: the glow climbing the wings does not light it */
+    if (uKeep > 0.5 && nerveP && aEdge.z > 0.5 && aEdge.z < 1.5) {
+      vFlow = 0.0;
+      /* but the route runs along it, from the dendrite's tip to the top corner */
+      float span = tipAngle(routeSide()) - 1.5707963;
+      float along = (atan(aEdge.y, aEdge.x) - 1.5707963) / span;
+      if (along >= 0.0 && along <= 1.0) {
+        float sig = routeAt(0.3 - 0.1 * along);
+        vA += f * 0.9 * sig;
+        vPart = max(vPart, sig);
+        vFlow = 0.6 * sig;
+      }
+    }
+    vFlow *= 1.0 - b;
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
-    gl_PointSize = uDpr * (1.2 + aPart * 0.6 * (1.0 - pw) - (brain ? 0.15 * pw : 0.0) + vFlow * (nerveP ? 0.3 : 1.0) + (node ? 0.7 * pw : 0.0)) * clamp(uPx / -mv.z, 0.6, 3.0);
+    gl_PointSize = uDpr * (1.2 + aPart * 0.6 * (1.0 - pw) * (1.0 - uKeep) - (brain ? 0.15 * pw : 0.0) + vFlow * (nerveP ? 0.3 : 1.0) + (node ? 0.7 * pw : 0.0)) * (1.0 - 0.2 * b) * (1.0 - 0.25 * uThin) * clamp(uPx / -mv.z, 0.6, 3.0);
     gl_Position = projectionMatrix * mv;
   }`
 const MARK_FS = `
@@ -841,7 +1047,8 @@ export function buildIntelligence(
     doorAlpha = 1,
     ribs = 0,
     vista = false,
-    show = 0
+    show = 0,
+    outline = false
   } = {}
 ) {
   const vr = mulberry32(1000 + variant * 7919)
@@ -870,6 +1077,10 @@ export function buildIntelligence(
       uForm: { value: 0 },
       uMark: { value: 0 },
       uPower: { value: 0 },
+      uBecome: { value: 0 },
+      uKeep: { value: 0 },
+      uRoof: { value: 0 },
+      uThin: { value: 0 },
       uFrom: { value: fromTop ? 1 : -1 },
       uSpin: { value: spin },
       uAccent: { value: accent },
@@ -898,12 +1109,18 @@ export function buildIntelligence(
   mg.setAttribute('aPart', new THREE.Float32BufferAttribute(m.part, 1))
   mg.setAttribute('aSeed', new THREE.Float32BufferAttribute(m.seeds, 1))
   mg.setAttribute('aPw', new THREE.Float32BufferAttribute(m.pw, 4))
+  mg.setAttribute('aEnd', new THREE.Float32BufferAttribute(m.end, 3))
+  mg.setAttribute('aEdge', new THREE.Float32BufferAttribute(m.edge, 3))
   const markMat = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
       uDpr: { value: 1 },
       uMark: { value: 0 },
       uPower: { value: 0 },
+      uBecome: { value: 0 },
+      uKeep: { value: 0 },
+      uCap: { value: new THREE.Vector3(-0.255, 1.7, 1.7) },
+      uThin: { value: 0 },
       uPx: { value: 6 },
       uInk: { value: pal.ink.clone() },
       uFire: { value: pal.fire.clone() },
@@ -1099,11 +1316,35 @@ export function buildIntelligence(
       u.uMark.value = mark
       if (mark >= TITLE_AT) titledAt ??= t
       else if (mark < TITLE_AT) titledAt = null
+      const cap = CAP_PLACES[capAt()]
       const power =
-        titledAt === null || powerOff() ? 0 : ease(Math.min(1, Math.max(0, (t - titledAt - POWER_AFTER) / POWER_IN)))
+        titledAt === null || powerOff() || cap
+          ? 0
+          : ease(Math.min(1, Math.max(0, (t - titledAt - POWER_AFTER) / POWER_IN)))
       u.uPower.value = power
       const mu = markMat.uniforms
       mu.uPower.value = power
+      const become = cap
+        ? 1
+        : titledAt === null || powerOff() || becomeOff()
+          ? 0
+          : ease(Math.min(1, Math.max(0, (t - titledAt - BECOME_AFTER) / BECOME_IN)))
+      u.uBecome.value = become
+      mu.uBecome.value = become
+      u.uKeep.value = cap ? 1 : 0
+      u.uThin.value = thinOff() ? 0 : 1
+      mu.uThin.value = thinOff() ? 0 : 1
+      mu.uKeep.value = cap ? 1 : 0
+      if (cap) mu.uCap.value.set(cap.y, cap.sx, cap.sy)
+      else mu.uCap.value.set(-0.255, 1.7, 1.7)
+      u.uRoof.value = cap ? cap.roof : 0
+      /* outline: the ring drawn as the hero's logo draws its hexagon, one thin, even, whole line; no brain on it */
+      if (outline) {
+        u.uMark.value = 1
+        u.uKeep.value = 1
+        u.uRoof.value = 0
+        u.uThin.value = 1
+      }
       mu.uTime.value = t
       mu.uMark.value = mark
       mu.uPx.value = px

@@ -75,15 +75,11 @@ function useForwardScrollToPage(barRef: { current: HTMLElement | null }, pathnam
  * other route compensates with `SiteContentPad`'s `pt-14`, carried on the shell's scroll
  * container itself (see its own doc comment for how that interacts with `sticky`).
  *
- * Registers itself as the `bar` node the landing hero's `attachLockupFlip` writes
+ * Registers itself as the `bar` node the landing hero's `dockImmediately` writes
  * `data-bare` onto — the bare-state flag described in `hero-lockup-context.tsx`. The
- * SSR'd initial value is derived from the route, not hardcoded `'false'`: on landing the
- * cold-open STARTS bare (`lockup-flip.js` computes `bare='true'` at scroll progress 0, via
- * its `docked = p >= TRAVEL_END` condition), and the loop attaches only once the hero's
- * mount effect runs. A hardcoded `'false'` renders a fully chromed, bordered bar with the
- * small resting logo for that gap — a visible flash. Matching the SSR value to the value
- * the loop converges to removes the flash instead of shortening it. No other route has JS
- * that ever un-sets `'false'`, so this is a no-op there.
+ * SSR'd initial value is derived from the route, not hardcoded `'false'`; the hero docks
+ * the lockup and sets `bare='false'` from its mount effect, before its first paint. No
+ * other route has JS that ever changes the flag, so this is a no-op there.
  *
  * The bar's nav and menu button are visible from the first render, over the transparent bare
  * bar. Only the color scheme toggle follows `data-bare` (`TOGGLE_DOCK_CLASS`), so on

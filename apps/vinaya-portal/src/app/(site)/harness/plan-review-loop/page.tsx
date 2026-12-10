@@ -13,7 +13,7 @@ export default function PlanReviewLoopPage() {
       page={{
         kind: 'plan',
         tag: 'Plan review loop',
-        title: ['Draft, review,', 'approve.'],
+        title: ['Draft, review,', 'approve'],
         lead: 'Your doc becomes tasks an agent can finish. Nothing is published until you approve.',
         docs: '/docs/process/thinking',
         stats: [
@@ -32,19 +32,19 @@ export default function PlanReviewLoopPage() {
         blocks: [
           {
             eyebrow: 'Plan',
-            title: 'From your doc to the real code.',
+            title: 'From your doc to the real code',
             line: 'The Planner reads your doc in Linear or Jira, finds every file it touches, and writes tasks with their proof.',
             art: <DocToCodeArt />
           },
           {
             eyebrow: 'Review',
-            title: 'A fresh reviewer, six questions.',
+            title: 'A fresh reviewer, six questions',
             line: 'Read-only, with evidence for every answer. Rules check the rest.',
             art: <ReviewRoundsArt />
           },
           {
             eyebrow: 'Approve',
-            title: 'Nothing is published until you approve.',
+            title: 'Nothing is published until you approve',
             line: 'The exact plan that was reviewed, read back after it is written.',
             art: <ApproveArt />
           }
@@ -54,7 +54,7 @@ export default function PlanReviewLoopPage() {
           href: DEV_REVIEW_LOOP_HREF,
           label: 'Develop, review, merge',
           eyebrow: 'Next · Dev review loop',
-          title: 'Develop, review, merge.',
+          title: 'Develop, review, merge',
           lead: 'One task goes round until it is ready to merge. Or it stops and tells you why.',
           docs: '/docs/process/executing/the-loop'
         }
