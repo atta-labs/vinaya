@@ -75,7 +75,8 @@ function isRemote(value: unknown): value is RemoteIdentity | null {
 
 /**
  * Reads the launcher's startup context; throws a message naming what is wrong. A context naming `mode: 'team'` is team
- * mode and must carry at least one well-formed host name and no secret; any other context is the laptop launch's.
+ * mode and must carry at least one well-formed host name and no secret. Any other `mode` is refused as unknown, so a
+ * mistyped mode never falls back to the laptop launch; a context naming no mode is the laptop launch's.
  */
 export function parseLaunchContext(text: string): LaunchContext | TeamLaunchContext {
   let raw: unknown

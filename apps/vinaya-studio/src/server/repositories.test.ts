@@ -229,4 +229,12 @@ describe('parseLaunchContext', () => {
     )
     expect(refusal({ mode: 'teams', hostNames: ['studio.team.example'], repositories })).toThrow('unknown mode')
   })
+
+  test('a laptop document naming any mode is refused as an unknown mode, never read as a laptop launch', () => {
+    for (const mode of ['laptop', 'x', null, 1]) {
+      expect(() =>
+        parseLaunchContext(JSON.stringify({ mode, secret, repositories: [{ root: '/r', remote }] }))
+      ).toThrow('unknown mode')
+    }
+  })
 })

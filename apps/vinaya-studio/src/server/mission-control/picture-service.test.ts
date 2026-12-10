@@ -514,7 +514,8 @@ describe('the clock and the bounds', () => {
     expect(page).toMatchObject({ leftOut: task.terminalLeftOut, more: true })
     expect(page.lines[0]?.n).toBe(first)
     await b.service.close()
-  })
+    // Writing and reading thousands of real Log records takes seconds on a loaded runner; the default bound is too tight.
+  }, 30_000)
 
   test('a spent identity budget stops reading and declares the picture capacity-limited', async () => {
     const folder = logFolder()
