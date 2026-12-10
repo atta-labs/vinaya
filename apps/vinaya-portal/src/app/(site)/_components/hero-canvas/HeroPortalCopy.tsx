@@ -343,8 +343,11 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
                     <Text size='sm' tone='foreground' className='m-0 mb-3'>
                       {PITCH}
                     </Text>
-                    <TerminalCommand command={INSTALL} size='sm' />
-                    <Text size='sm' tone='muted' className='m-0 mt-3'>
+                    {/* a phone keeps the line and the two links: the command and its sentence would lift the title onto the mark */}
+                    <div className='max-md:hidden'>
+                      <TerminalCommand command={INSTALL} size='sm' />
+                    </div>
+                    <Text size='sm' tone='muted' className='m-0 mt-3 max-md:hidden'>
                       Runs inside Claude Code or Codex, on your own subscription.
                     </Text>
                     <div className='mt-4 flex flex-wrap gap-3 max-md:justify-center'>
