@@ -154,7 +154,7 @@ const IMPORT_SPECIFIER_RE = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\(\s*)['"](
 
 const RAW_ELEMENT_RE = /<(button|a|input|textarea|select|option|dialog|details|summary)(?=[\s>/]|$)/g
 
-const NUMBER = String.raw`[+-]?(?:\d*\.\d+|\d+)`
+const NUMBER = String.raw`[+-]?(?:\d*\.\d+|\d+)(?:[eE][+-]?\d+)?`
 const LENGTH_UNIT =
   'px|cm|mm|q|in|pt|pc|r?em|r?ex|r?ch|r?cap|r?ic|r?lh|(?:[sld])?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max)'
 const LENGTH = `${NUMBER}(?:${LENGTH_UNIT})`
@@ -187,13 +187,18 @@ const BASELINE_RULES = {
   }
 }
 
-const UI_FILE_RE = /\.(tsx|jsx|ts|js|mts|cts|mjs|cjs|css)$/
+const UI_EXTENSIONS = ['tsx', 'jsx', 'ts', 'js', 'mts', 'cts', 'mjs', 'cjs', 'css']
+const UI_FILE_RE = new RegExp(`\\.(?:${UI_EXTENSIONS.join('|')})$`)
 const JSX_FILE_RE = /\.(tsx|jsx)$/
 const WEB_APP_RE = /^apps\/vinaya-[^/]+\//
 
 // The packages every web app shares: the UI library and the CMS client with its
 // theme renderer. Their added lines are scanned like a web app's.
-const UI_PATHS = [':(glob)apps/vinaya-*/**', 'packages/ui/', 'packages/cms/']
+// Git filters these paths before producing forced text patches. A rename to
+// or from a different extension still appears as a deletion or addition.
+const UI_PATHS = ['apps/vinaya-*', 'packages/ui', 'packages/cms'].flatMap((dir) =>
+  UI_EXTENSIONS.map((ext) => `:(glob)${dir}/**/*.${ext}`)
+)
 const SHARED_PACKAGE_RE = /^packages\/(?:ui|cms)\//
 const VARIANT_DIR_RE = /^packages\/ui\/src\/(?:components|styles)\//
 
@@ -294,10 +299,17 @@ function isBaselineScanned(file: string): boolean {
 }
 
 function scanBaselineLine({ file, line, text }: AddedLine): Finding[] {
-  if (isCommentLine(text.trim())) return []
+  let source = text.trimStart()
+  while (source.startsWith('/*')) {
+    const end = source.indexOf('*/', 2)
+    if (end === -1) return []
+    source = source.slice(end + 2).trimStart()
+  }
+  // A CSS universal selector starts with *, just like a doc-comment line.
+  if (!file.endsWith('.css') && isCommentLine(source)) return []
   const out: Finding[] = []
   for (const [rule, { pattern, recovery }] of Object.entries(BASELINE_RULES)) {
-    for (const match of text.matchAll(pattern)) {
+    for (const match of source.matchAll(pattern)) {
       out.push({ file, line, snippet: match[0], rule, ruleFile: THEME_RULES, recovery })
     }
   }

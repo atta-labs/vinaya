@@ -1,6 +1,15 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { BASELINE_FILE, type Baseline, isScanned, parseDiff, scanLine } from './ui-rules'
@@ -346,7 +355,12 @@ describe('arbitrary values and the baseline ratchet', () => {
     )
   }
 
-  test.each([PAGE, 'packages/ui/src/features/example.tsx', 'packages/cms/src/Résumé draft.tsx'])(
+  test.each([
+    PAGE,
+    'packages/ui/src/features/example.tsx',
+    'packages/cms/src/Résumé draft.tsx',
+    'packages/cms/src/Two\nlines.tsx'
+  ])(
     'a committed deletion of %s alone triggers the registered check',
     (file) => {
       installRegisteredCheck()
@@ -391,7 +405,7 @@ describe('arbitrary values and the baseline ratchet', () => {
     ['hover:tracking-[.04em]', 'tracking-tight', 'arbitrary tracking', '<Text tracking=', 1],
     ['leading-[1.25]', 'leading-snug', 'arbitrary leading', '<Text leading=', 1],
     ['rounded-[6px] rounded-tl-[var(--radius)]', 'rounded-md', 'arbitrary radius', 'rounded-md', 2],
-    ['p-[13px] p-[13PX] gap-[0.4rem] -mt-[.5em] space-x-[2px]', 'p-3 gap-2', 'arbitrary spacing', 'gap-2', 5]
+    ['p-[13px] p-[13PX] p-[1e1px] gap-[0.4rem] -mt-[.5em] space-x-[2px]', 'p-3 gap-2', 'arbitrary spacing', 'gap-2', 6]
   ])('flags %s with a concrete recovery prompt', (forbidden, allowed, rule, recovery, count) => {
     start(clean)
     write(PAGE, fixture(forbidden))
@@ -446,19 +460,32 @@ describe('arbitrary values and the baseline ratchet', () => {
     ])
   })
 
-  test('app stylesheets use the new rules while keeping the legacy stylesheet exemption', () => {
-    const stylesheet = 'apps/vinaya-portal/src/ui/styles/site.css'
-    start('.site { color: #fff; }\n', 0, stylesheet)
-    write(stylesheet, '.site { color: #abc; @apply text-[13px] gap-[0.4rem]; }\n')
-    const bad = run()
-    expect(bad.exitCode).toBe(1)
-    expect(findings(bad).filter((finding) => finding.line === 1)).toEqual([
-      expect.objectContaining({ file: stylesheet, message: expect.stringContaining('arbitrary font size') }),
-      expect.objectContaining({ file: stylesheet, message: expect.stringContaining('arbitrary spacing') })
-    ])
-    write(stylesheet, '.site { color: #abc; @apply text-sm gap-2; }\n')
+  test.each(['.site', '/* example text-[42px] */ .site', '*'])(
+    'app stylesheet selector %s is scanned while the legacy stylesheet exemption still applies',
+    (selector) => {
+      const stylesheet = 'apps/vinaya-portal/src/ui/styles/site.css'
+      start('.site { color: #fff; }\n', 0, stylesheet)
+      write(stylesheet, `${selector} { color: #abc; @apply text-[13px] gap-[0.4rem]; }\n`)
+      const bad = run()
+      expect(bad.exitCode).toBe(1)
+      expect(findings(bad).filter((finding) => finding.line === 1)).toEqual([
+        expect.objectContaining({ file: stylesheet, message: expect.stringContaining('arbitrary font size') }),
+        expect.objectContaining({ file: stylesheet, message: expect.stringContaining('arbitrary spacing') })
+      ])
+      expect(findings(bad).filter((finding) => finding.line === undefined)).toHaveLength(2)
+      write(stylesheet, `${selector} { color: #abc; @apply text-sm gap-2; }\n`)
+      expect(run().exitCode).toBe(0)
+    }
+  )
+
+  test('a large portal media addition does not enter the text patch', () => {
+    start(clean)
+    const media = 'apps/vinaya-portal/public/clips/large.mp4'
+    write(media, '')
+    truncateSync(join(root, media), 65 * 1024 * 1024)
+    git('add', media)
     expect(run().exitCode).toBe(0)
-  })
+  }, 20_000)
 
   test('the initial baseline must match the full tracked tree', () => {
     rmSync(join(root, BASELINE_FILE))
