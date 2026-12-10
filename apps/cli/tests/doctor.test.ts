@@ -1591,6 +1591,49 @@ describe('vinaya doctor — the log destination works (Issue #793)', () => {
       expect(finding.message).toContain('digest was not checked: the stats route answered HTTP 401')
     })
 
+    it.each([401, 403])(
+      'warns, naming the variable and what cannot read, when the read is refused with HTTP %i',
+      async (status) => {
+        await runInit(['--yes'], initDeps())
+        const report = await runDoctorJson({
+          ...server,
+          readLogServerDigest: async () => ({ kind: 'read-refused', status, variables: ['VINAYA_LOG_READ_TOKEN'] })
+        })
+        const finding = logFinding(report.findings)
+        expect(finding.severity).toBe('warn')
+        expect(finding.message).toContain('VINAYA_LOG_READ_TOKEN')
+        expect(finding.message).toContain(`HTTP ${status}`)
+        for (const reader of ['Statistics', 'Mission Control', 'start-of-run sweep']) {
+          expect(finding.message).toContain(reader)
+        }
+        expect(finding.message).not.toContain('real-token')
+      }
+    )
+
+    it('warns, naming the variable, when a variable the read credential references is unset', async () => {
+      await runInit(['--yes'], initDeps())
+      const report = await runDoctorJson({
+        ...server,
+        readLogServerDigest: async () => ({ kind: 'read-variable-unset', variables: ['VINAYA_LOG_READ_TOKEN'] })
+      })
+      const finding = logFinding(report.findings)
+      expect(finding.severity).toBe('warn')
+      expect(finding.message).toContain('VINAYA_LOG_READ_TOKEN')
+      expect(finding.message).toContain('not set')
+      expect(finding.message).toContain('Statistics, Mission Control and the start-of-run sweep')
+    })
+
+    it('keeps an ordinary server error as an ok line saying the digest was not checked', async () => {
+      await runInit(['--yes'], initDeps())
+      const report = await runDoctorJson({
+        ...server,
+        readLogServerDigest: async () => ({ kind: 'unread', detail: 'the stats route answered HTTP 500' })
+      })
+      const finding = logFinding(report.findings)
+      expect(finding.severity).toBe('ok')
+      expect(finding.message).toContain('digest was not checked: the stats route answered HTTP 500')
+    })
+
     it('never asks for the digest when the ingest probe failed', async () => {
       await runInit(['--yes'], initDeps())
       let asked = 0
