@@ -256,12 +256,12 @@ export function VersionShot() {
 /* ---------- 5 · The questions the Council starts from ---------- */
 
 const QUESTIONS = [
-  'Does a cheaper model finish?',
-  'Are reviewers strict?',
+  'How often do runs reach green, by model?',
+  'How often do reviewers ask for changes?',
   'What does a unit of work cost?',
   'Where does the time go?',
   'Does the product catch anything?',
-  'Which check catches most?',
+  'Which checks fail most often?',
   'Are checks deterministic?',
   'Which findings recur?',
   'Is the instruction version the problem?',

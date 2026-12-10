@@ -92,7 +92,7 @@ export function FindingsGrid() {
               </ShowcaseTilePicture>
             }
           >
-            Statistics answers which check catches most. A finding names the pattern worth acting on.
+            Statistics answers which checks fail most often. A finding names the pattern worth acting on.
           </ShowcaseTile>
           <ShowcaseTile
             colors={['green']}
