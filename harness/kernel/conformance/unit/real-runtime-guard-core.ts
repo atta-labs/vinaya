@@ -18,6 +18,14 @@
  * loop on this host writes them. A dead pid is not live and stays flagged. So is a
  * launched task holding no lock yet whose run record
  * (`tasks-execution/<task>/control/run/<runId>.json`) names a running process.
+ * A task whose driver ran during the run is exempt the same way, even when it held
+ * no lock or live run record at the run's start or end: its driver log
+ * (`tasks-execution/<task>/output/driver.log`, exactly that depth, a regular file)
+ * has an mtime at or after the cutoff. Decided by that path and mtime alone, never
+ * the log's contents or its ctime, and never by any other file in the task's folder;
+ * a `driver.log` at any other depth does not count. The precise blind spot: a test
+ * that itself writes a task's driver log hides every other write it makes to that
+ * task's folders and Log files.
  *
  * The plan drafts folder (`plan-drafts`, directly under the runtime directory) is exempt whole: a plan tool on the host
  * stores drafts and review states there while tests run, and those files and their staging files are not a test's.
@@ -47,7 +55,7 @@
  * naming a dead pid) wrote its folders during the run, so it stays exempt.
  * Known limits: a task live at start stays exempt for the whole run, even after
  * its loop ends; a loop that both starts and ends inside one run is live at
- * neither read and stays flagged; the instant between a launch claiming a task
+ * neither read and stays flagged unless it wrote its driver log (see above); the instant between a launch claiming a task
  * and writing its run record, about one second, names no running process and
  * stays flagged; and a stale lock whose pid now names an
  * unrelated process, or a lock naming this process's own pid, reads as live.
@@ -319,21 +327,39 @@ function pidRunning(pid: unknown): boolean {
   }
 }
 
-/** Exempt prefixes for every task under `root` whose lock names a running process. */
-export function liveTaskPrefixes(root: string): string[] {
-  let tasks: string[]
+/** The task folders under `root`'s `tasks-execution`; `[]` when it does not exist. */
+function taskFolders(root: string): string[] {
   try {
-    tasks = readdirSync(join(root, 'tasks-execution'))
+    return readdirSync(join(root, 'tasks-execution'))
   } catch {
     return []
   }
-  // A live driver's Log lands in `logs/<owner>-<repo>/<task>.ndjson`, one folder per repository.
-  let logFolders: string[]
+}
+
+/** A driver's Log lands in `logs/<owner>-<repo>/<task>.ndjson`, one folder per repository: those folders. */
+function repositoryLogFolders(root: string): string[] {
   try {
-    logFolders = readdirSync(join(root, 'logs')).filter((name) => !name.endsWith('.ndjson'))
+    return readdirSync(join(root, 'logs')).filter((name) => !name.endsWith('.ndjson'))
   } catch {
-    logFolders = []
+    return []
   }
+}
+
+/** The prefixes a task's running driver writes: its two folders and its Log files. */
+function taskRunPrefixes(task: string, logFolders: string[]): string[] {
+  return [
+    join('tasks-execution', task),
+    join('engine-runs', task),
+    join('logs', `${task}.ndjson`),
+    ...logFolders.map((folder) => join('logs', folder, `${task}.ndjson`))
+  ]
+}
+
+/** Exempt prefixes for every task under `root` whose lock names a running process. */
+export function liveTaskPrefixes(root: string): string[] {
+  const tasks = taskFolders(root)
+  if (tasks.length === 0) return []
+  const logFolders = repositoryLogFolders(root)
   const out: string[] = []
   for (const task of tasks) {
     let live = false
@@ -346,13 +372,38 @@ export function liveTaskPrefixes(root: string): string[] {
     // A launched task holds no lock until its runner starts: its run record names the launched process.
     if (!live) live = runRecordNamesRunningProcess(join(root, 'tasks-execution', task))
     // A live Engine run also writes its checkpoints under `engine-runs/<task>`.
-    if (live)
-      out.push(
-        join('tasks-execution', task),
-        join('engine-runs', task),
-        join('logs', `${task}.ndjson`),
-        ...logFolders.map((folder) => join('logs', folder, `${task}.ndjson`))
-      )
+    if (live) out.push(...taskRunPrefixes(task, logFolders))
+  }
+  return out
+}
+
+/**
+ * A task's driver log, under its folder in `tasks-execution`: the output area, then the file. Literals, not an import,
+ * as the stream names are; the guard's test holds them equal to the driver log's writer.
+ */
+export const DRIVER_LOG_PATH: readonly string[] = ['output', 'driver.log']
+
+/**
+ * Exempt prefixes, the same ones `liveTaskPrefixes` gives a live task, for every task under `root` whose driver log
+ * (`tasks-execution/<task>/output/driver.log`, a regular file) has an mtime at or after `sinceMs`: its driver ran
+ * during the run, even if it held no lock or live run record at either liveness read. Decided by the log's path and
+ * mtime alone — never its contents, its ctime, or any other file in the task's folder.
+ */
+export function driverRanSincePrefixes(root: string, sinceMs: number): string[] {
+  const tasks = taskFolders(root)
+  if (tasks.length === 0) return []
+  let logFolders: string[] | undefined
+  const out: string[] = []
+  for (const task of tasks) {
+    let st: ReturnType<typeof lstatSync>
+    try {
+      st = lstatSync(join(root, 'tasks-execution', task, ...DRIVER_LOG_PATH))
+    } catch {
+      continue
+    }
+    if (!st.isFile() || st.mtimeMs < sinceMs) continue
+    logFolders ??= repositoryLogFolders(root)
+    out.push(...taskRunPrefixes(task, logFolders))
   }
   return out
 }
@@ -401,7 +452,7 @@ export function touchedSince(
     const parts = rel.split(sep)
     for (let i = 1; i < parts.length; i++) launchFolders.add(parts.slice(0, i).join(sep))
   }
-  const exemptAll = [...exempt, ...liveAtStart, ...liveTaskPrefixes(root)]
+  const exemptAll = [...exempt, ...liveAtStart, ...liveTaskPrefixes(root), ...driverRanSincePrefixes(root, sinceMs)]
   const walk = (dir: string): void => {
     let entries: Dirent[]
     try {

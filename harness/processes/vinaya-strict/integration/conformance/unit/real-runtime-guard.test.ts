@@ -20,12 +20,15 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import {
+  DRIVER_LOG_PATH,
+  driverRanSincePrefixes,
   exemptPrefixes,
   FORGE_SYNC_STATE_DIRNAME,
   isAgentHookState,
@@ -543,6 +546,68 @@ describe('real runtime directory guard', () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+
+  it('exempts a task with no lock whose driver log changed during the run, never one whose log is unchanged, absent or at another depth', () => {
+    const root = mkdtempSync(join(tmpdir(), 'real-runtime-guard-'))
+    try {
+      const cutoff = Date.now() - 60_000
+      const before = new Date(cutoff - 3_600_000)
+      const tasks = ['ran', 'quiet', 'none', 'shallow', 'deep']
+      mkdirSync(join(root, 'logs', 'owner-repo'), { recursive: true })
+      for (const task of tasks) {
+        mkdirSync(join(root, 'tasks-execution', task, 'output', 'x'), { recursive: true })
+        mkdirSync(join(root, 'engine-runs', task), { recursive: true })
+      }
+      // ran: its driver wrote its log during the run, holding no lock or run record at either read
+      writeFileSync(join(root, 'tasks-execution', 'ran', ...DRIVER_LOG_PATH), 'line\n')
+      // quiet: its driver log predates the run; touching its metadata moves only the ctime
+      const quietLog = join(root, 'tasks-execution', 'quiet', ...DRIVER_LOG_PATH)
+      writeFileSync(quietLog, 'line\n')
+      utimesSync(quietLog, before, before)
+      chmodSync(quietLog, 0o600)
+      // shallow and deep: a file named like the driver log, at another depth
+      writeFileSync(join(root, 'tasks-execution', 'shallow', 'driver.log'), 'line\n')
+      writeFileSync(join(root, 'tasks-execution', 'deep', 'output', 'x', 'driver.log'), 'line\n')
+      for (const task of tasks) {
+        writeFileSync(join(root, 'tasks-execution', task, 'state'), 'x')
+        writeFileSync(join(root, 'engine-runs', task, 'checkpoints.sqlite'), 'x')
+        writeFileSync(join(root, 'logs', `${task}.ndjson`), 'x')
+        writeFileSync(join(root, 'logs', 'owner-repo', `${task}.ndjson`), 'x')
+      }
+      writeFileSync(join(root, 'stray'), 'x')
+      expect(liveTaskPrefixes(root)).toEqual([])
+      expect(driverRanSincePrefixes(root, cutoff)).toEqual([
+        join('tasks-execution', 'ran'),
+        join('engine-runs', 'ran'),
+        join('logs', 'ran.ndjson'),
+        join('logs', 'owner-repo', 'ran.ndjson')
+      ])
+      const found = touchedSince(root, cutoff, [], [])
+      expect(found.some((p) => p.includes('ran'))).toBe(false)
+      for (const task of ['quiet', 'none', 'shallow', 'deep']) {
+        expect(found).toContain(join('tasks-execution', task, 'state'))
+        expect(found).toContain(join('engine-runs', task, 'checkpoints.sqlite'))
+        expect(found).toContain(join('logs', `${task}.ndjson`))
+        expect(found).toContain(join('logs', 'owner-repo', `${task}.ndjson`))
+      }
+      expect(found).toContain(join('tasks-execution', 'shallow', 'driver.log'))
+      expect(found).toContain(join('tasks-execution', 'deep', 'output', 'x', 'driver.log'))
+      expect(found).not.toContain(join('tasks-execution', 'quiet', ...DRIVER_LOG_PATH))
+      expect(found).toContain('stray')
+      // a driver log last written before the cutoff does not count
+      expect(driverRanSincePrefixes(root, Date.now() + 60_000)).toEqual([])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("holds the driver log's path equal to its writer's", () => {
+    const writer = readFileSync(join(REPO_ROOT, 'harness', 'kernel', 'log', 'client', 'loop-log.ts'), 'utf-8')
+    expect(DRIVER_LOG_PATH).toEqual(['output', 'driver.log'])
+    expect(writer).toContain(
+      `return runPath(root, issue, { area: '${DRIVER_LOG_PATH[0]}', file: '${DRIVER_LOG_PATH[1]}' })`
+    )
   })
 
   // That the Log sink honours these names is proven by the real producer runs below, which find their events in these files.
