@@ -466,14 +466,26 @@ function closeStage(task: TaskPicture, at: number): TaskPicture {
   return sealStageSteps(next, stage, reported)
 }
 
-function addSilence(task: TaskPicture): TaskPicture {
+/** The clock to the second in `timeZone` (the machine's own zone by default), followed by the zone's name. */
+function signText(at: number, timeZone: string = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'): string {
+  const clock = new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+    timeZone
+  }).format(new Date(at))
+  return `${clock} ${timeZone}`
+}
+
+function addSilence(task: TaskPicture, timeZone?: string): TaskPicture {
   const dead = task.state === 'presumed_dead'
   if (!dead && !task.amber) return task
   const at = task.lastSign + (dead ? PRESUMED_DEAD_AFTER_MS : AMBER_AFTER_MS)
   const warning = dead ? 'dead' : 'amber'
   if (task.silenceWarnings?.[warning] === at) return task
   const id = `silence:${task.task}:${dead ? 'presumed-dead' : 'amber'}:${at}`
-  const lastSign = isStageTime(task.lastSign) ? `${new Date(task.lastSign).toISOString().slice(11, 19)} UTC` : 'unknown'
+  const lastSign = isStageTime(task.lastSign) ? signText(task.lastSign, timeZone) : 'unknown'
   const line: FeedLine = {
     id,
     position: null,
@@ -508,7 +520,11 @@ function boundedLoops(loops: Picture['loops'], tasks: readonly { task: number }[
  * event arriving. Returns the new picture and the tasks whose state, warning
  * or lines changed. A `now` earlier than the picture's own changes nothing.
  */
-export function tick(picture: Picture, now: number): { picture: Picture; changed: number[]; removed: number[] } {
+export function tick(
+  picture: Picture,
+  now: number,
+  timeZone?: string
+): { picture: Picture; changed: number[]; removed: number[] } {
   if (!Number.isFinite(now) || (picture.now !== null && now < picture.now)) {
     return { picture, changed: [], removed: [] }
   }
@@ -520,7 +536,7 @@ export function tick(picture: Picture, now: number): { picture: Picture; changed
       removed.push(task.task)
       continue
     }
-    const next = previewStage(addSilence(settle(task, now)), now)
+    const next = previewStage(addSilence(settle(task, now), timeZone), now)
     if (
       next.state !== task.state ||
       next.amber !== task.amber ||

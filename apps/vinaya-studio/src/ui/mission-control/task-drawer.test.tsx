@@ -212,6 +212,21 @@ test('includes reviewer seats recorded before a verdict or policy is available',
   expect(cells[3]).toBe('unknown')
 })
 
+test('reads the story and the rounds in the zone the server served', async () => {
+  await show({
+    timeZone: 'Asia/Bangkok',
+    story: [
+      { id: 'a', at: Date.UTC(2026, 10, 1, 4, 33, 34), kind: 'done', text: 'Done', personNeeded: false, command: null }
+    ],
+    rounds: [round({ startedAt: Date.UTC(2026, 10, 1, 4, 33, 34) })]
+  })
+  const story = await chooseTab('Story')
+  expect(story.textContent).toContain('11:33:34')
+  expect(story.querySelector('[title="11:33:34 Asia/Bangkok"]')).not.toBeNull()
+  const rounds = await chooseTab('Rounds')
+  expect(rounds.querySelector('[title="started 11:33:34 Asia/Bangkok"]')).not.toBeNull()
+})
+
 test('uses the recorded ready time and shows unknown when an ended run lacks it', async () => {
   for (const [readyAt, expected] of [
     [undefined, 'unknown'],

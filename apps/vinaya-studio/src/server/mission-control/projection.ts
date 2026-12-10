@@ -120,6 +120,21 @@ function storyEntry(line: FeedLine): StoryEntryView {
   }
 }
 
+/** The zone of the machine this server runs on, as that machine's own clock settings give it; UTC when it names none. */
+export function machineTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+}
+
+/**
+ * A feed in the order of its recorded times, oldest first. Entries with no recorded time keep the place they arrived
+ * in; the timed entries fill the remaining places in time order, ties kept in arrival order.
+ */
+function inTimeOrder(feed: readonly FeedLine[]): FeedLine[] {
+  const timed = feed.filter((line) => line.at > 0).sort((a, b) => a.at - b.at)
+  let next = 0
+  return feed.map((line) => (line.at > 0 ? (timed[next++] as FeedLine) : line))
+}
+
 function trackerLink(value: string | null | undefined): string | null {
   if (value == null) return null
   const source = classifyDocumentationSource(value)
@@ -128,7 +143,7 @@ function trackerLink(value: string | null | undefined): string | null {
   return url?.username || url?.password ? null : source.url
 }
 
-export function taskView(task: TaskPicture): TaskView {
+export function taskView(task: TaskPicture, timeZone: string = machineTimeZone()): TaskView {
   const tokens: TaskView['tokens'] = {}
   for (const [role, t] of Object.entries(task.tokens)) {
     tokens[role] = { input: t.input, output: t.output, unknownTurns: t.unknownTurns }
@@ -163,7 +178,8 @@ export function taskView(task: TaskPicture): TaskView {
     machine: nullableText(task.machine),
     reviewerRoles: task.reviewerRoles.slice(0, REVIEWER_ROLES_MAX).map(text),
     attentionSince: task.attentionSince !== null && task.attentionSince > 0 ? task.attentionSince : null,
-    story: task.feed.slice(-STORY_PER_TASK_MAX).map(storyEntry),
+    timeZone,
+    story: inTimeOrder(task.feed).slice(-STORY_PER_TASK_MAX).map(storyEntry),
     rounds: task.rounds.map(roundView),
     tokens
   }
@@ -225,12 +241,17 @@ export function coverageView(snapshot: RepositorySnapshot): CoverageView {
 }
 
 /** One repository under its opaque wire id. The local root path never appears. */
-export function repositoryView(id: string, snapshot: RepositorySnapshot): RepositoryView {
+export function repositoryView(
+  id: string,
+  snapshot: RepositorySnapshot,
+  timeZone: string = machineTimeZone()
+): RepositoryView {
   return {
     id,
     remote: snapshot.remote,
     status: statusView(snapshot),
     coverage: coverageView(snapshot),
-    tasks: snapshot.picture.tasks.slice(0, TASKS_PER_REPOSITORY_MAX).map(taskView)
+    timeZone,
+    tasks: snapshot.picture.tasks.slice(0, TASKS_PER_REPOSITORY_MAX).map((task) => taskView(task, timeZone))
   }
 }

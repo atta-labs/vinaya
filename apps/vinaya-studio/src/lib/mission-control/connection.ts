@@ -232,5 +232,12 @@ export function createMissionControlConnection(options: MissionControlConnection
 function fromView(view: RepositoryView): RepositoryState {
   const tasks: Record<number, TaskView> = {}
   for (const task of view.tasks) tasks[task.task] = task
-  return { id: view.id, remote: view.remote, status: view.status, coverage: view.coverage, tasks }
+  return {
+    id: view.id,
+    remote: view.remote,
+    status: view.status,
+    coverage: view.coverage,
+    ...(view.timeZone ? { timeZone: view.timeZone } : {}),
+    tasks
+  }
 }

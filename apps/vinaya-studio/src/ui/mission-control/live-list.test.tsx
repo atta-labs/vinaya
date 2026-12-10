@@ -12,7 +12,15 @@ import type { CoverageView, StatusView, TaskView } from '@/lib/mission-control/p
 import { taskView } from '@/server/mission-control/projection'
 import { StudioHeaderView } from '@/ui/header'
 import { MissionControlProvider } from './connection-provider'
-import { ageText, boardStatus, LiveFeed, LiveList, MissionControlLiveList, MissionControlLiveView } from './live-list'
+import {
+  ageText,
+  boardStatus,
+  LiveFeed,
+  LiveList,
+  MissionControlLiveList,
+  MissionControlLiveView,
+  pulseOf
+} from './live-list'
 import { MotionProvider, useMotion } from './motion'
 
 const NOW = Date.parse('2026-11-01T10:30:00.000Z')
@@ -999,6 +1007,25 @@ describe('the live feed', () => {
     expect(out).toContain('data-feed-part="time">10:28:21<')
     expect(out).toContain('#2')
     expect(out).not.toMatch(/[\u{1F300}-\u{1FAFF}☀-➿]/u)
+  })
+
+  it('a zoned repository with no tasks still names its zone in the feed head and the pulse', () => {
+    const state = stateOf([repo('widgets', [], { timeZone: 'Asia/Bangkok' })], { lastUpdateAt: NOW })
+    expect(html(state)).toContain('data-feed-part="zone">Asia/Bangkok<')
+    expect(pulseOf(state, boardStatus(state)).text).toContain('Asia/Bangkok')
+  })
+
+  it('reads every line in the zone the server served and names it once in the head, with no UTC text', () => {
+    const zoned = (n: number, story: TaskView['story']) => task(n, { timeZone: 'Asia/Bangkok', story })
+    const out = html(
+      stateOf([
+        repo('widgets', [zoned(1, [line(1, { kind: 'starting' }), line(3, { kind: 'done', text: 'Round 1 done' })])])
+      ])
+    )
+    expect(out).toContain('data-feed-part="zone">Asia/Bangkok<')
+    expect(out).toContain('data-feed-part="time">17:28:21<')
+    expect(out).not.toContain('UTC')
+    expect(out).not.toContain('data-feed-part="time">10:28:21<')
   })
 
   it('marks waiting, paused and blocked lines as warnings and a person-needed line as a raised hand', () => {

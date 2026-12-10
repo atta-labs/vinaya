@@ -52,9 +52,30 @@ const MARKS: Record<TerminalMarkName, { Icon: LucideIcon; name: string; ink: str
   round: { Icon: Diamond, name: 'round', ink: 'text-muted-foreground', words: 'text-muted-foreground' }
 }
 
-/** A recorded time as UTC to the second. */
-export function clockText(at: number): string {
-  return at > 0 ? new Date(at).toISOString().slice(11, 19) : 'unknown'
+/** The zone a payload that names none is read in. */
+const FALLBACK_TIME_ZONE = 'UTC'
+
+/** The zone to read times in: the one the server served when the runtime knows it, else the fallback. */
+export function timeZoneOf(timeZone: string | null | undefined): string {
+  if (!timeZone) return FALLBACK_TIME_ZONE
+  try {
+    new Intl.DateTimeFormat('en-GB', { timeZone })
+    return timeZone
+  } catch {
+    return FALLBACK_TIME_ZONE
+  }
+}
+
+/** A recorded time as the clock to the second in the served zone, or "unknown". The one formatter of every clock text. */
+export function clockText(at: number | null | undefined, timeZone?: string | null): string {
+  if (at == null || !Number.isFinite(at) || at <= 0) return 'unknown'
+  return new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+    timeZone: timeZoneOf(timeZone)
+  }).format(new Date(at))
 }
 
 export type TerminalReading = 'loading' | 'open' | 'not-found' | 'failed'
@@ -67,6 +88,8 @@ type TerminalPresentation = {
   picture?: boolean
   /** A new request jumps to the first visible line for this seat and round within the recorded turn bounds. */
   scrollToTurn?: TerminalTurn
+  /** The zone the served times are read in; UTC when the payload named none. */
+  timeZone?: string | null
 }
 
 export type TerminalViewProps = TerminalPresentation & {
@@ -134,7 +157,8 @@ export function TerminalView({
   received = lines.length,
   embedded = false,
   picture = false,
-  scrollToTurn
+  scrollToTurn,
+  timeZone
 }: TerminalViewProps) {
   const [seats, setSeats] = useState<readonly string[]>([])
   const [round, setRound] = useState<number | null>(null)
@@ -304,7 +328,7 @@ export function TerminalView({
             return {
               key: String(line.n),
               attributes: { 'data-terminal-line': String(line.n), 'data-mark': line.mark },
-              time: <span data-cell='time'>{clockText(line.at)}</span>,
+              time: <span data-cell='time'>{clockText(line.at, timeZone)}</span>,
               who: (
                 <>
                   <span data-cell='seat'>{line.seat}</span>
@@ -405,7 +429,8 @@ function LiveTerminal({
   placement = 'page',
   embedded,
   picture,
-  scrollToTurn
+  scrollToTurn,
+  timeZone
 }: TaskTerminalProps) {
   const [{ lines, received }, setHistory] = useState({ lines: [] as TerminalLineView[], received: 0 })
   const [leftOut, setLeftOut] = useState(0)
@@ -460,6 +485,7 @@ function LiveTerminal({
       embedded={embedded}
       picture={picture}
       scrollToTurn={scrollToTurn}
+      timeZone={timeZone}
     />
   )
 }

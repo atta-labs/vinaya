@@ -165,6 +165,15 @@ async function render(task: TaskView = waitingTask, searchParams?: URLSearchPara
   return container
 }
 
+test('shows the facts, waiting card and rounds in the zone the server served', async () => {
+  const root = await render({ ...waitingTask, timeZone: 'Asia/Bangkok' })
+  const facts = root.querySelector('[aria-label="Task facts"]')
+  expect(facts?.textContent).toContain('started 17:00:00 Asia/Bangkok')
+  expect(root.textContent).toContain('SINCE 17:10:00 Asia/Bangkok')
+  expect(root.textContent).toContain('started 17:00:00 Asia/Bangkok · 4m 0s')
+  expect(root.textContent).not.toContain('UTC')
+})
+
 test('shows the breadcrumb, recorded links, task state, facts and waiting instructions', async () => {
   const root = await render()
   const breadcrumb = root.querySelector('nav')
