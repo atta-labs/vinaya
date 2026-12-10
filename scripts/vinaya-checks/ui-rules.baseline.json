@@ -34,19 +34,12 @@
     },
     "apps/vinaya-portal/src/app/(site)/brain/findings/_components/shots.tsx": {
       "arbitrary font size": 21,
-      "arbitrary leading": 3,
+      "arbitrary leading": 2,
       "arbitrary radius": 1,
       "arbitrary tracking": 9
     },
-    "apps/vinaya-portal/src/app/(site)/brain/mission-control/_components/shots.tsx": {
-      "arbitrary font size": 41,
-      "arbitrary leading": 7,
-      "arbitrary spacing": 10,
-      "arbitrary tracking": 14
-    },
     "apps/vinaya-portal/src/app/(site)/brain/proposals/_components/shots.tsx": {
       "arbitrary font size": 21,
-      "arbitrary leading": 1,
       "arbitrary tracking": 6
     },
     "apps/vinaya-portal/src/app/(site)/docs/(guide)/process/checks/ChecksCatalog.tsx": {

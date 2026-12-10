@@ -26,7 +26,7 @@ Use the component and set the look through its props. Tailwind classes at the ca
 | --- | --- | --- | --- |
 | Page header: the page's eyebrow, title, faded second line and intro | `ShowcaseHead` inside `ShowcasePage` | `eyebrow`, `title`, `line` (the intro is its children) | `packages/ui/src/components/showcase.tsx` |
 | Section header: a section's eyebrow, big title and line over what it shows | `ShowcaseHeading` | `eyebrow`, `eyebrowTone`, `title`, `line` | `packages/ui/src/components/showcase.tsx` |
-| Demo window: a window of the app, drawn on a page | `ChromeFrame` | `variant='panel'` | `packages/ui/src/components/chrome-frame.tsx` |
+| Demo window: a window of the app, drawn on a page | `ChromeFrame` | `variant='window'` | `packages/ui/src/components/chrome-frame.tsx` |
 | Demo laid on a framed panel, one piece over another | `ShowcasePanel`, `ShowcasePiece`, `ShowcaseElement` | `colors` on the panel; `front`, `height` on a piece | `packages/ui/src/components/showcase.tsx` |
 | Status badge: a state with its dot | `Badge` | `variant='status'`, `tone` | `packages/ui/src/components/badge.tsx` |
 | Tag or identifier | `Badge` | `variant='label'` or `variant='code'` | `packages/ui/src/components/badge.tsx` |

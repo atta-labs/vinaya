@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowRight, ArrowUpRight, Check, FileText, Repeat } from 'lucide-react'
 import { ChromeFrame, cn } from '@vinaya/ui'
-import { Fragment, type ComponentProps, type ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import s from './findings.module.css'
 
 /* The six pictures the Findings page shows, all from one illustrative example: a documentation check that fails late
@@ -8,20 +8,6 @@ import s from './findings.module.css'
    what its docs describe, never crops of a running app. On a wide screen each is drawn at its own size and the tile
    around it scales and cuts it; on a phone each is drawn at full size across the tile, its content reflowed to the
    narrow width. */
-
-/** A window: the library's panel frame with a border and rounded corners, standing on its own fill. */
-function Win({ className, ...props }: Omit<ComponentProps<typeof ChromeFrame>, 'variant'>) {
-  return (
-    <ChromeFrame
-      variant='panel'
-      className={cn(
-        'block h-auto w-auto flex-row overflow-hidden rounded-lg border border-border leading-[normal] text-card-foreground',
-        className
-      )}
-      {...props}
-    />
-  )
-}
 
 /** A window's header line: small mono caps over a rule. */
 function WinHead({ children }: { children: ReactNode }) {
@@ -85,7 +71,7 @@ const FACTS: { label: string; value: string; note: string; warn?: boolean }[] = 
 
 export function FindingShot() {
   return (
-    <Win className={s.zoomWide}>
+    <ChromeFrame variant='window' className={s.zoomWide}>
       <WinHead>
         <span>FINDING</span>
         <span className='grow' />
@@ -137,7 +123,7 @@ export function FindingShot() {
           </div>
         </div>
       </div>
-    </Win>
+    </ChromeFrame>
   )
 }
 
@@ -156,7 +142,7 @@ const PHONE_ROWS = 3
 
 export function EvidenceShot() {
   return (
-    <Win>
+    <ChromeFrame variant='window'>
       <WinHead>
         <FileText aria-hidden className='size-3' />
         <span>EVIDENCE · 8 RUNS</span>
@@ -187,7 +173,7 @@ export function EvidenceShot() {
         <span className='lg:hidden'>+ {8 - PHONE_ROWS} more runs</span>
         <span className='hidden lg:inline'>+ {8 - EVIDENCE.length} more runs</span>
       </div>
-    </Win>
+    </ChromeFrame>
   )
 }
 
@@ -196,14 +182,14 @@ export function EvidenceShot() {
 export function ManyRunsShot() {
   return (
     <div className='flex flex-col gap-4 lg:mt-6'>
-      <Win className='flex items-center gap-4 px-4 py-3.5 opacity-70'>
+      <ChromeFrame variant='window' className='flex items-center gap-4 px-4 py-3.5 opacity-70'>
         <RunCell hit className='size-7 shrink-0' />
         <div className='flex flex-col gap-0.5'>
           <span className='text-sm'>One run failed the check</span>
           <span className='font-mono text-xs text-muted-foreground'>an event, not a finding</span>
         </div>
-      </Win>
-      <Win className='flex flex-col gap-3.5 px-4 py-4'>
+      </ChromeFrame>
+      <ChromeFrame variant='window' className='flex flex-col gap-3.5 px-4 py-4'>
         <div className='grid grid-cols-8 gap-1.5 lg:grid-cols-6 lg:gap-2'>
           {RUNS.map((hit, i) => (
             <RunCell key={i} hit={hit} className='aspect-square' />
@@ -213,7 +199,7 @@ export function ManyRunsShot() {
           <span className={cn('font-mono text-[22px] font-semibold', s.warnInk)}>8 of 24</span>
           <span className='text-sm text-muted-foreground'>the same check, again and again</span>
         </div>
-      </Win>
+      </ChromeFrame>
     </div>
   )
 }
@@ -231,7 +217,7 @@ const TOP = Math.max(...CATCHES.map((row) => row.n))
 
 export function QuestionsShot() {
   return (
-    <Win className='lg:mt-6'>
+    <ChromeFrame variant='window' className='lg:mt-6'>
       <WinHead>
         <span>WHICH CHECK CATCHES MOST?</span>
       </WinHead>
@@ -253,7 +239,7 @@ export function QuestionsShot() {
         <Repeat aria-hidden className={cn('size-3.5 shrink-0', s.warnInk)} />
         <span>Recurs: documentation, late, in 8 runs</span>
       </div>
-    </Win>
+    </ChromeFrame>
   )
 }
 
@@ -261,11 +247,14 @@ export function QuestionsShot() {
 
 function Step({ label, title, note, className }: { label: string; title: string; note: string; className?: string }) {
   return (
-    <Win className={cn('flex w-full shrink-0 flex-col gap-2 px-4 py-4 lg:w-[220px]', className)}>
+    <ChromeFrame
+      variant='window'
+      className={cn('flex w-full shrink-0 flex-col gap-2 px-4 py-4 lg:w-[220px]', className)}
+    >
       <span className='font-mono text-[11px] tracking-[0.16em] text-muted-foreground'>{label}</span>
       <span className='text-[15px] font-medium leading-snug'>{title}</span>
       <span className='text-[12.5px] leading-[1.4] text-muted-foreground'>{note}</span>
-    </Win>
+    </ChromeFrame>
   )
 }
 
@@ -291,7 +280,10 @@ export function ProposalShot() {
         className='border-ring/50'
       />
       <Arrow />
-      <Win className='flex w-full shrink-0 flex-col gap-2 border-success/50 px-4 py-4 lg:w-[220px]'>
+      <ChromeFrame
+        variant='window'
+        className='flex w-full shrink-0 flex-col gap-2 border-success/50 px-4 py-4 lg:w-[220px]'
+      >
         <span className='inline-flex items-center gap-1.5 font-mono text-[11px] tracking-[0.16em] text-success'>
           <Check aria-hidden className='size-3' />
           YOU APPROVE
@@ -300,7 +292,7 @@ export function ProposalShot() {
         <span className='text-[12.5px] leading-[1.4] text-muted-foreground'>
           Runs already in progress keep the version they started with.
         </span>
-      </Win>
+      </ChromeFrame>
     </div>
   )
 }
@@ -319,7 +311,7 @@ const COVERAGE: { key: string; value: string; quiet?: boolean }[] = [
 
 export function CoverageShot() {
   return (
-    <Win className='font-mono'>
+    <ChromeFrame variant='window' className='font-mono'>
       <WinHead>
         <span>COVERAGE · ILLUSTRATIVE</span>
       </WinHead>
@@ -334,6 +326,6 @@ export function CoverageShot() {
       <div className='border-t border-border px-4 py-3 font-sans text-[12.5px] text-muted-foreground'>
         What the Log recorded, never that one choice caused another.
       </div>
-    </Win>
+    </ChromeFrame>
   )
 }

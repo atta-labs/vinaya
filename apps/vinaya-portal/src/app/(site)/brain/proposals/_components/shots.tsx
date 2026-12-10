@@ -12,27 +12,13 @@ import {
 } from 'lucide-react'
 import { Button, ChromeFrame, cn } from '@vinaya/ui'
 import type { LucideIcon } from 'lucide-react'
-import type { ComponentProps, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import s from './proposals.module.css'
 
 /* The six shots the Proposals page shows: one proposal with its finding and evidence, the four kinds of change, the
    approve control with and without a login, the version a run keeps, the questions the Council starts from, and the
    path from any process through the Log to a proposal. Proposals is not built yet: every shot is a sketch of what the
    docs describe, and every figure in it is illustrative. */
-
-/** A window: the library's panel frame with a border and rounded corners, standing on its own fill. */
-function Win({ className, ...props }: Omit<ComponentProps<typeof ChromeFrame>, 'variant'>) {
-  return (
-    <ChromeFrame
-      variant='panel'
-      className={cn(
-        'block h-auto w-auto flex-row overflow-hidden rounded-lg border border-border leading-[normal] text-card-foreground',
-        className
-      )}
-      {...props}
-    />
-  )
-}
 
 /** A window's top bar: a mono label and whatever sits on its right. */
 function Bar({ label, children }: { label: ReactNode; children?: ReactNode }) {
@@ -66,7 +52,7 @@ const EVIDENCE: [string, string][] = [
 
 export function ProposalShot() {
   return (
-    <Win className={s.zoomWide}>
+    <ChromeFrame variant='window' className={s.zoomWide}>
       <Bar
         label={
           <>
@@ -137,7 +123,7 @@ export function ProposalShot() {
           </div>
         </div>
       </div>
-    </Win>
+    </ChromeFrame>
   )
 }
 
@@ -152,7 +138,7 @@ const KINDS: { icon: LucideIcon; kind: string; what: string }[] = [
 
 export function KindsShot() {
   return (
-    <Win className={cn(s.zoomHalf, 'mt-6')}>
+    <ChromeFrame variant='window' className={cn(s.zoomHalf, 'mt-6')}>
       <Bar label='WHAT A PROPOSAL CAN CHANGE' />
       {KINDS.map(({ icon: Icon, kind, what }) => (
         <div
@@ -168,7 +154,7 @@ export function KindsShot() {
           </span>
         </div>
       ))}
-    </Win>
+    </ChromeFrame>
   )
 }
 
@@ -177,7 +163,7 @@ export function KindsShot() {
 export function ApproveShot() {
   return (
     <div className={cn('mt-6 flex flex-col gap-4', s.zoomHalf)}>
-      <Win>
+      <ChromeFrame variant='window'>
         <Bar label='PLANNED EXAMPLE · SIGNED IN'>
           <span className='inline-flex items-center gap-2 text-xs text-success'>
             <span aria-hidden className='size-[7px] rounded-full bg-success' />a named person
@@ -190,8 +176,8 @@ export function ApproveShot() {
             Approve
           </SketchButton>
         </div>
-      </Win>
-      <Win className='opacity-90'>
+      </ChromeFrame>
+      <ChromeFrame variant='window' className='opacity-90'>
         <Bar label='PLANNED EXAMPLE · NO LOGIN SET UP'>
           <span className='inline-flex items-center gap-2 text-xs text-muted-foreground'>
             <Lock aria-hidden className='size-3' />
@@ -207,7 +193,7 @@ export function ApproveShot() {
             Approve
           </SketchButton>
         </div>
-      </Win>
+      </ChromeFrame>
     </div>
   )
 }
@@ -222,7 +208,7 @@ const RUNS: { name: string; version: string; state: string; pinned: boolean }[] 
 
 export function VersionShot() {
   return (
-    <Win className={cn(s.zoomHalf, 'mt-6')}>
+    <ChromeFrame variant='window' className={cn(s.zoomHalf, 'mt-6')}>
       <Bar label='PROCESS VERSIONS' />
       <div className='flex flex-wrap items-center gap-2 border-b border-border px-4 py-4 font-mono text-[13px] lg:flex-nowrap lg:gap-3 lg:px-5 lg:py-5'>
         <span className='rounded-md border border-border bg-background px-3 py-2 text-muted-foreground'>v7</span>
@@ -263,7 +249,7 @@ export function VersionShot() {
           </span>
         </div>
       ))}
-    </Win>
+    </ChromeFrame>
   )
 }
 
@@ -284,7 +270,7 @@ const QUESTIONS = [
 
 export function QuestionsShot() {
   return (
-    <Win className={cn(s.zoomHalf, 'mt-6')}>
+    <ChromeFrame variant='window' className={cn(s.zoomHalf, 'mt-6')}>
       <Bar label='WHAT THE RECORD ANSWERS' />
       <ol className='grid grid-cols-1 px-4 py-2 lg:px-5'>
         {QUESTIONS.map((question, i) => (
@@ -300,6 +286,6 @@ export function QuestionsShot() {
       <div className='border-t border-border bg-background/40 px-5 py-3 text-[13px] text-muted-foreground'>
         And one more: does stated confidence predict the review outcome?
       </div>
-    </Win>
+    </ChromeFrame>
   )
 }
