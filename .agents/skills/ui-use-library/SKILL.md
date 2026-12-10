@@ -45,7 +45,7 @@ Use the component and set the look through its props. Tailwind classes at the ca
 
 ## What the check refuses
 
-The `atta-labs/ui-rules` check refuses an arbitrary type size, tracking, leading, radius or spacing value written as a class (`text-[…]`, `tracking-[…]`, `leading-[…]`, `rounded-[…]`, a spacing utility with `[…]`). Existing ones are counted in its baseline, `scripts/vinaya-checks/ui-rules.baseline.json`: a file's count may stay or fall, never rise. Each refusal carries a recovery prompt naming the prop to use instead; the table above says which component carries that prop. Lower a count when an edit touches the line; never raise the baseline to let a new class through.
+The `atta-labs/ui-rules` check refuses an arbitrary type size, tracking, leading, radius or spacing value written as a class (`text-[…]`, `tracking-[…]`, `leading-[…]`, `rounded-[…]`, a spacing utility with `[…]`). Existing ones are counted in its baseline, `scripts/vinaya-checks/ui-rules.baseline.json`: a file's count may stay or fall, never rise. Each refusal carries a recovery prompt: for a type size, tracking or leading it names the `Text` or `Heading` prop to use instead, and the table above says which component carries that prop; for a radius or spacing it names a class from the theme's scale. Lower a count when an edit touches the line; never raise the baseline to let a new class through.
 
 ## When to use `ui-new-component` instead
 
