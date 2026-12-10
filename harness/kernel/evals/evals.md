@@ -1000,7 +1000,7 @@ Harbor `vinaya` agent invokes.
 
 ### The converter
 
-`harness/processes/vinaya-strict/evals/harbor-tasks.ts`, run with Bun, reads every development case of the four suites through `developmentCases` and writes one Harbor task folder per case at `<out>/<suite>/<case id>/`, so each suite folder is one Harbor dataset. A case the Vinaya renderer refuses is listed on standard error with its refusal and gets no folder.
+`harness/processes/vinaya-strict/evals/harbor-tasks.ts`, run with Bun, reads every development case of the four suites through `developmentCases` and writes one Harbor task folder per case at `<out>/<suite>/<case id>/`, so each suite folder is one Harbor dataset. A case the Vinaya renderer refuses is listed on standard error with its refusal and gets no folder. Converting every case takes longer than Bun's five-second default test limit on a working machine, so each test that converts them all carries its own limit.
 
 ```text
 bun harness/processes/vinaya-strict/evals/harbor-tasks.ts --out <dir> [--archive <file.tar>] [--adapter claude-code|codex] [--held-out-approval <sha256>]... [--repository-url <url>]
