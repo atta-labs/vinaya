@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowRight, ArrowUpRight, Check, FileText, Repeat } from 'lucide-react'
-import { ChromeFrame, cn } from '@vinaya/ui'
+import { ChromeFrame, Text, cn } from '@vinaya/ui'
 import { Fragment, type ReactNode } from 'react'
 import s from './findings.module.css'
 
@@ -12,9 +12,9 @@ import s from './findings.module.css'
 /** A window's header line: small mono caps over a rule. */
 function WinHead({ children }: { children: ReactNode }) {
   return (
-    <div className='flex items-center gap-2.5 border-b border-border px-4 py-3.5 font-mono text-[11px] tracking-[0.16em] text-muted-foreground'>
+    <ChromeFrame variant='bar' className='gap-2.5 px-4 py-3.5'>
       {children}
-    </div>
+    </ChromeFrame>
   )
 }
 
@@ -52,7 +52,7 @@ function RunCell({ hit, className }: { hit: boolean; className?: string }) {
     <span
       aria-hidden
       className={cn(
-        'rounded-[3px] border',
+        'rounded-sm border',
         hit ? 'border-warning/70 bg-warning/35' : 'border-border bg-secondary',
         className
       )}
@@ -73,48 +73,57 @@ export function FindingShot() {
   return (
     <ChromeFrame variant='window' className={s.zoomWide}>
       <WinHead>
-        <span>FINDING</span>
+        <Text as='span' variant='eyebrow' size='2xs' tone='muted'>
+          FINDING
+        </Text>
         <span className='grow' />
-        <span className='rounded-sm border border-border px-2 py-1 tracking-[0.12em]'>ILLUSTRATIVE</span>
+        <span className='rounded-sm border border-border px-2 py-1'>
+          <Text as='span' variant='eyebrow' size='2xs' tone='muted'>
+            ILLUSTRATIVE
+          </Text>
+        </span>
       </WinHead>
       <div className='flex flex-col gap-5 px-4 pb-5 pt-4 lg:gap-7 lg:px-8 lg:pb-8 lg:pt-7'>
         <div className='flex flex-col items-start gap-3 lg:flex-row lg:gap-4'>
           <div className='flex min-w-0 grow flex-col gap-2'>
-            <span className='text-lg font-semibold leading-snug tracking-[-0.01em] lg:text-[30px] lg:tracking-[-0.02em]'>
+            <Text as='span' variant='title' size='2xl' weight='semibold' leading='snug'>
               The documentation check fails late
-            </span>
-            <span className='text-sm leading-normal text-muted-foreground lg:text-base'>
+            </Text>
+            <Text as='span' size='sm' leading='normal' tone='muted'>
               It passes on the machine, then fails in review. The run goes back for another round.
-            </span>
+            </Text>
           </div>
-          <span
-            className={cn(
-              'inline-flex shrink-0 items-center gap-2 rounded-full border border-warning/50 bg-warning/10 px-3 py-1 font-mono text-xs lg:px-3.5 lg:py-2 lg:text-[13px]',
-              s.warnInk
-            )}
-          >
-            <span aria-hidden className='size-2 rounded-full bg-current' />
-            status · open
+          <span className='inline-flex shrink-0 rounded-full border border-warning/50 bg-warning/10 px-3 py-1 lg:px-3.5 lg:py-2'>
+            <Text as='span' size='xs' family='mono' tone='warning' className='inline-flex items-center gap-2'>
+              <span aria-hidden className='size-2 rounded-full bg-current' />
+              status · open
+            </Text>
           </span>
         </div>
         <div className='grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border lg:grid-cols-4'>
           {FACTS.map((fact) => (
             <div key={fact.label} className='flex flex-col gap-1 bg-card px-3 py-2.5 lg:gap-1.5 lg:px-5 lg:py-4'>
-              <span className='font-mono text-[10px] tracking-[0.1em] text-muted-foreground lg:text-[11px] lg:tracking-[0.16em]'>
+              <Text as='span' variant='eyebrow' size='2xs' tone='muted'>
                 {fact.label}
-              </span>
-              <span className={cn('text-xl font-semibold lg:text-[26px]', fact.warn ? s.warnInk : 'text-foreground')}>
+              </Text>
+              <Text as='span' size='2xl' weight='semibold' tone={fact.warn ? 'warning' : 'foreground'}>
                 {fact.value}
-              </span>
-              <span className='text-xs text-muted-foreground lg:text-[13px]'>{fact.note}</span>
+              </Text>
+              <Text as='span' size='xs' tone='muted'>
+                {fact.note}
+              </Text>
             </div>
           ))}
         </div>
         <div className='flex flex-col gap-3'>
-          <div className='flex items-baseline font-mono text-[11px] tracking-[0.16em] text-muted-foreground'>
-            <span>24 REVIEW RUNS</span>
+          <div className='flex items-baseline'>
+            <Text as='span' variant='eyebrow' size='2xs' tone='muted'>
+              24 REVIEW RUNS
+            </Text>
             <span className='grow' />
-            <span className='hidden lg:inline'>THE LOG RECORDS BEHIND EACH MARKED RUN ARE LINKED</span>
+            <Text as='span' variant='eyebrow' size='2xs' tone='muted' className='hidden lg:inline'>
+              THE LOG RECORDS BEHIND EACH MARKED RUN ARE LINKED
+            </Text>
           </div>
           <div className='grid grid-cols-12 gap-1.5 lg:grid-cols-[repeat(24,minmax(0,1fr))]'>
             {RUNS.map((hit, i) => (
@@ -144,8 +153,10 @@ export function EvidenceShot() {
   return (
     <ChromeFrame variant='window'>
       <WinHead>
-        <FileText aria-hidden className='size-3' />
-        <span>EVIDENCE · 8 RUNS</span>
+        <FileText aria-hidden className='size-3 text-muted-foreground' />
+        <Text as='span' variant='eyebrow' size='2xs' tone='muted'>
+          EVIDENCE · 8 RUNS
+        </Text>
       </WinHead>
       {EVIDENCE.map((row, i) => (
         <div
@@ -155,24 +166,30 @@ export function EvidenceShot() {
             i >= PHONE_ROWS && 'hidden lg:grid'
           )}
         >
-          <span className='font-mono text-[13px] text-foreground'>{row.run}</span>
+          <Text as='span' size='xs' family='mono' tone='foreground'>
+            {row.run}
+          </Text>
           <div className='flex min-w-0 flex-col gap-0.5'>
-            <span className='text-sm lg:truncate'>{row.event}</span>
-            <span className='font-mono text-[11.5px] text-muted-foreground'>
+            <Text as='span' size='sm' className='lg:truncate'>
+              {row.event}
+            </Text>
+            <Text as='span' size='2xs' family='mono' tone='muted'>
               {row.when} · <span className='hidden lg:inline'>then round 2 · </span>
-              <span className={s.warnInk}>+1 round</span>
-            </span>
+              <Text as='span' size='2xs' family='mono' tone='warning'>
+                +1 round
+              </Text>
+            </Text>
           </div>
-          <span className='inline-flex items-center gap-1 font-mono text-xs text-success'>
+          <Text as='span' size='xs' family='mono' tone='success' className='inline-flex items-center gap-1'>
             <span className='hidden lg:inline'>Log</span>
             <ArrowUpRight aria-hidden className='size-3' />
-          </span>
+          </Text>
         </div>
       ))}
-      <div className='px-4 py-3 font-mono text-xs text-muted-foreground'>
+      <Text as='div' size='xs' family='mono' tone='muted' className='px-4 py-3'>
         <span className='lg:hidden'>+ {8 - PHONE_ROWS} more runs</span>
         <span className='hidden lg:inline'>+ {8 - EVIDENCE.length} more runs</span>
-      </div>
+      </Text>
     </ChromeFrame>
   )
 }
@@ -185,8 +202,12 @@ export function ManyRunsShot() {
       <ChromeFrame variant='window' className='flex items-center gap-4 px-4 py-3.5 opacity-70'>
         <RunCell hit className='size-7 shrink-0' />
         <div className='flex flex-col gap-0.5'>
-          <span className='text-sm'>One run failed the check</span>
-          <span className='font-mono text-xs text-muted-foreground'>an event, not a finding</span>
+          <Text as='span' size='sm'>
+            One run failed the check
+          </Text>
+          <Text as='span' size='xs' family='mono' tone='muted'>
+            an event, not a finding
+          </Text>
         </div>
       </ChromeFrame>
       <ChromeFrame variant='window' className='flex flex-col gap-3.5 px-4 py-4'>
@@ -196,8 +217,12 @@ export function ManyRunsShot() {
           ))}
         </div>
         <div className='flex flex-wrap items-baseline gap-x-2 gap-y-1'>
-          <span className={cn('font-mono text-[22px] font-semibold', s.warnInk)}>8 of 24</span>
-          <span className='text-sm text-muted-foreground'>the same check, again and again</span>
+          <Text as='span' size='xl' family='mono' weight='semibold' tone='warning'>
+            8 of 24
+          </Text>
+          <Text as='span' size='sm' tone='muted'>
+            the same check, again and again
+          </Text>
         </div>
       </ChromeFrame>
     </div>
@@ -219,25 +244,33 @@ export function QuestionsShot() {
   return (
     <ChromeFrame variant='window' className='lg:mt-6'>
       <WinHead>
-        <span>WHICH CHECKS FAIL MOST OFTEN?</span>
+        <Text as='span' variant='eyebrow' size='2xs' tone='muted'>
+          WHICH CHECKS FAIL MOST OFTEN?
+        </Text>
       </WinHead>
       <div className='grid grid-cols-[100px_minmax(0,1fr)_20px] items-center gap-x-3 gap-y-2.5 px-4 py-4'>
         {CATCHES.map((row, i) => (
           <Fragment key={row.check}>
-            <span className='font-mono text-[12.5px] text-muted-foreground'>{row.check}</span>
+            <Text as='span' size='xs' family='mono' tone='muted'>
+              {row.check}
+            </Text>
             <span className='h-3 overflow-hidden rounded-full bg-secondary'>
               <span
                 className={cn('block h-full rounded-full', i === 0 ? 'bg-warning' : 'bg-muted-foreground/50')}
                 style={{ width: `${(row.n / TOP) * 100}%` }}
               />
             </span>
-            <span className='text-right font-mono text-[12.5px]'>{row.n}</span>
+            <Text as='span' size='xs' family='mono' className='justify-self-end'>
+              {row.n}
+            </Text>
           </Fragment>
         ))}
       </div>
-      <div className='flex items-center gap-2.5 border-t border-border px-4 py-3 text-sm'>
+      <div className='flex items-center gap-2.5 border-t border-border px-4 py-3'>
         <Repeat aria-hidden className={cn('size-3.5 shrink-0', s.warnInk)} />
-        <span>Recurs: documentation, late, in 8 runs</span>
+        <Text as='span' size='sm'>
+          Recurs: documentation, late, in 8 runs
+        </Text>
       </div>
     </ChromeFrame>
   )
@@ -251,9 +284,15 @@ function Step({ label, title, note, className }: { label: string; title: string;
       variant='window'
       className={cn('flex w-full shrink-0 flex-col gap-2 px-4 py-4 lg:w-[220px]', className)}
     >
-      <span className='font-mono text-[11px] tracking-[0.16em] text-muted-foreground'>{label}</span>
-      <span className='text-[15px] font-medium leading-snug'>{title}</span>
-      <span className='text-[12.5px] leading-[1.4] text-muted-foreground'>{note}</span>
+      <Text as='span' variant='eyebrow' size='2xs' tone='muted'>
+        {label}
+      </Text>
+      <Text as='span' size='sm' weight='medium' leading='snug'>
+        {title}
+      </Text>
+      <Text as='span' size='xs' leading='normal' tone='muted'>
+        {note}
+      </Text>
     </ChromeFrame>
   )
 }
@@ -284,14 +323,16 @@ export function ProposalShot() {
         variant='window'
         className='flex w-full shrink-0 flex-col gap-2 border-success/50 px-4 py-4 lg:w-[220px]'
       >
-        <span className='inline-flex items-center gap-1.5 font-mono text-[11px] tracking-[0.16em] text-success'>
+        <Text as='span' variant='eyebrow' size='2xs' tone='success' className='inline-flex items-center gap-1.5'>
           <Check aria-hidden className='size-3' />
           YOU APPROVE
-        </span>
-        <span className='text-[15px] font-medium leading-snug'>A new process version</span>
-        <span className='text-[12.5px] leading-[1.4] text-muted-foreground'>
+        </Text>
+        <Text as='span' size='sm' weight='medium' leading='snug'>
+          A new process version
+        </Text>
+        <Text as='span' size='xs' leading='normal' tone='muted'>
           Runs already in progress keep the version they started with.
-        </span>
+        </Text>
       </ChromeFrame>
     </div>
   )
@@ -311,20 +352,28 @@ const COVERAGE: { key: string; value: string; quiet?: boolean }[] = [
 
 export function CoverageShot() {
   return (
-    <ChromeFrame variant='window' className='font-mono'>
+    <ChromeFrame variant='window'>
       <WinHead>
-        <span>COVERAGE · ILLUSTRATIVE</span>
+        <Text as='span' variant='eyebrow' size='2xs' tone='muted'>
+          COVERAGE · ILLUSTRATIVE
+        </Text>
       </WinHead>
-      <div className='grid grid-cols-[112px_minmax(0,1fr)] gap-x-3 gap-y-2 px-4 py-4 text-xs lg:grid-cols-[136px_minmax(0,1fr)] lg:gap-x-4 lg:text-[13px]'>
+      <div className='grid grid-cols-[112px_minmax(0,1fr)] gap-x-3 gap-y-2 px-4 py-4 lg:grid-cols-[136px_minmax(0,1fr)] lg:gap-x-4'>
         {COVERAGE.map((row) => (
           <Fragment key={row.key}>
-            <span className='text-muted-foreground'>{row.key}</span>
-            <span className={row.quiet ? s.warnInk : 'text-foreground'}>{row.value}</span>
+            <Text as='span' size='xs' family='mono' tone='muted'>
+              {row.key}
+            </Text>
+            <Text as='span' size='xs' family='mono' tone={row.quiet ? 'warning' : 'foreground'}>
+              {row.value}
+            </Text>
           </Fragment>
         ))}
       </div>
-      <div className='border-t border-border px-4 py-3 font-sans text-[12.5px] text-muted-foreground'>
-        What the Log recorded, never that one choice caused another.
+      <div className='border-t border-border px-4 py-3'>
+        <Text size='xs' family='sans' tone='muted'>
+          What the Log recorded, never that one choice caused another.
+        </Text>
       </div>
     </ChromeFrame>
   )

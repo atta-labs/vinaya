@@ -10,7 +10,7 @@ import {
   UserCheck,
   Users
 } from 'lucide-react'
-import { Button, ChromeFrame, cn } from '@vinaya/ui'
+import { Button, ChromeFrame, Text, cn } from '@vinaya/ui'
 import type { LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import s from './proposals.module.css'
@@ -23,11 +23,13 @@ import s from './proposals.module.css'
 /** A window's top bar: a mono label and whatever sits on its right. */
 function Bar({ label, children }: { label: ReactNode; children?: ReactNode }) {
   return (
-    <div className='flex items-center gap-3 border-b border-border px-4 py-3.5 font-mono lg:px-5'>
-      <span className='min-w-0 text-xs tracking-[0.12em] text-muted-foreground lg:tracking-[0.16em]'>{label}</span>
+    <ChromeFrame variant='bar' className='gap-3 px-4 py-3.5 lg:px-5'>
+      <Text as='span' variant='eyebrow' tone='muted' className='min-w-0'>
+        {label}
+      </Text>
       <span className='grow' />
       {children ? <span className='flex shrink-0'>{children}</span> : null}
-    </div>
+    </ChromeFrame>
   )
 }
 
@@ -61,62 +63,84 @@ export function ProposalShot() {
           </>
         }
       >
-        <span className='inline-flex items-center gap-2 rounded-sm border border-ring/40 bg-ring/10 px-2.5 py-1.5 text-xs text-ring'>
-          <ShieldCheck aria-hidden className='size-3' />
-          Gate
+        <span className='inline-flex rounded-sm border border-ring/40 bg-ring/10 px-2.5 py-1.5'>
+          <Text as='span' size='xs' family='mono' tone='accent' className='inline-flex items-center gap-2'>
+            <ShieldCheck aria-hidden className='size-3' />
+            Gate
+          </Text>
         </span>
       </Bar>
       <div className='grid grid-cols-1 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]'>
         <div className='flex flex-col gap-5 border-b border-border px-4 py-5 lg:border-b-0 lg:border-r lg:px-7 lg:py-6'>
           <div className='flex flex-col gap-2'>
-            <span className='font-mono text-[11px] tracking-[0.16em] text-muted-foreground'>WHAT CHANGES</span>
-            <span className='text-xl font-medium leading-tight lg:text-[26px]'>
+            <Text as='span' variant='eyebrow' size='2xs' tone='muted'>
+              WHAT CHANGES
+            </Text>
+            <Text as='span' variant='title' size='2xl' weight='medium'>
               Run the documentation check before push
-            </span>
+            </Text>
           </div>
-          <div className='grid grid-cols-1 gap-x-4 gap-y-1 rounded-md border border-border bg-background px-4 py-3.5 font-mono text-[13px] lg:grid-cols-[72px_1fr] lg:gap-y-2'>
-            <span className='text-muted-foreground'>now</span>
-            <span className='text-destructive line-through decoration-destructive/50'>
-              documentation check · after push
-            </span>
-            <span className='text-muted-foreground max-lg:mt-2'>proposed</span>
-            <span className='text-success'>documentation check · before push</span>
+          <div className='grid grid-cols-1 gap-x-4 gap-y-1 rounded-md border border-border bg-background px-4 py-3.5 lg:grid-cols-[72px_1fr] lg:gap-y-2'>
+            <Text as='span' size='xs' family='mono' tone='muted'>
+              now
+            </Text>
+            <Text as='span' size='xs' family='mono' tone='destructive'>
+              <del className='decoration-destructive/50'>documentation check · after push</del>
+            </Text>
+            <Text as='span' size='xs' family='mono' tone='muted' className='max-lg:mt-2'>
+              proposed
+            </Text>
+            <Text as='span' size='xs' family='mono' tone='success'>
+              documentation check · before push
+            </Text>
           </div>
           <div className='flex flex-col gap-2 max-lg:hidden'>
-            <span className='font-mono text-[11px] tracking-[0.16em] text-muted-foreground'>WHY</span>
-            <span className='text-[15px] leading-normal'>
+            <Text as='span' variant='eyebrow' size='2xs' tone='muted'>
+              WHY
+            </Text>
+            <Text as='span' size='sm' leading='normal'>
               The documentation check fails late in 8 of 24 review runs, and each late failure costs one extra round.
               Run it before push and the failure shows while the change is still local.
-            </span>
+            </Text>
           </div>
           <div className='flex flex-wrap items-center gap-3 pt-1'>
             <SketchButton>
               <UserCheck aria-hidden className='size-[13px]' />
               Approve
             </SketchButton>
-            <span className='text-[12.5px] text-muted-foreground'>Nothing changes until a person approves.</span>
+            <Text as='span' size='xs' tone='muted'>
+              Nothing changes until a person approves.
+            </Text>
           </div>
         </div>
         <div className='flex flex-col gap-4 bg-background/40 px-4 py-5 lg:px-7 lg:py-6'>
           <div className='flex flex-col gap-2'>
-            <span className='font-mono text-[11px] tracking-[0.16em] text-muted-foreground'>FROM THE FINDING</span>
-            <span className='flex items-start gap-2.5 rounded-md border border-warning/40 bg-warning/8 px-3.5 py-3 text-[14px] leading-snug'>
+            <Text as='span' variant='eyebrow' size='2xs' tone='muted'>
+              FROM THE FINDING
+            </Text>
+            <span className='flex items-start gap-2.5 rounded-md border border-warning/40 bg-warning/8 px-3.5 py-3'>
               <Lightbulb aria-hidden className={cn('mt-0.5 size-4 shrink-0', s.warnInk)} />
-              The same check fails late, round after round
+              <Text as='span' size='sm' leading='snug'>
+                The same check fails late, round after round
+              </Text>
             </span>
           </div>
           <div className='flex flex-col gap-2'>
-            <span className='font-mono text-[11px] tracking-[0.16em] text-muted-foreground'>
+            <Text as='span' variant='eyebrow' size='2xs' tone='muted'>
               EVIDENCE · FROM THE LOG
-            </span>
+            </Text>
             <div className='flex flex-col'>
               {EVIDENCE.map(([label, value]) => (
                 <div
                   key={label}
-                  className='flex items-baseline justify-between gap-4 border-b border-border py-2 text-[13.5px] last:border-b-0'
+                  className='flex items-baseline justify-between gap-4 border-b border-border py-2 last:border-b-0'
                 >
-                  <span className='text-muted-foreground'>{label}</span>
-                  <span className='font-mono'>{value}</span>
+                  <Text as='span' size='sm' tone='muted'>
+                    {label}
+                  </Text>
+                  <Text as='span' size='sm' family='mono'>
+                    {value}
+                  </Text>
                 </div>
               ))}
             </div>
@@ -149,8 +173,12 @@ export function KindsShot() {
             <Icon aria-hidden className='size-4' />
           </span>
           <span className='flex min-w-0 flex-col gap-0.5 lg:contents'>
-            <span className='text-[15px] font-medium lg:text-[16px]'>{kind}</span>
-            <span className='text-[14px] leading-snug text-muted-foreground'>{what}</span>
+            <Text as='span' size='md' weight='medium'>
+              {kind}
+            </Text>
+            <Text as='span' size='sm' leading='snug' tone='muted'>
+              {what}
+            </Text>
           </span>
         </div>
       ))}
@@ -165,12 +193,14 @@ export function ApproveShot() {
     <div className={cn('mt-6 flex flex-col gap-4', s.zoomHalf)}>
       <ChromeFrame variant='window'>
         <Bar label='PLANNED EXAMPLE · SIGNED IN'>
-          <span className='inline-flex items-center gap-2 text-xs text-success'>
+          <Text as='span' size='xs' family='mono' tone='success' className='inline-flex items-center gap-2'>
             <span aria-hidden className='size-[7px] rounded-full bg-success' />a named person
-          </span>
+          </Text>
         </Bar>
         <div className='flex flex-col items-start gap-3 px-4 py-4 lg:flex-row lg:items-center lg:gap-4 lg:px-5'>
-          <span className='min-w-0 grow text-[15px] lg:truncate'>Run the documentation check before push</span>
+          <Text as='span' size='sm' className='min-w-0 grow lg:truncate'>
+            Run the documentation check before push
+          </Text>
           <SketchButton>
             <UserCheck aria-hidden className='size-[13px]' />
             Approve
@@ -179,15 +209,15 @@ export function ApproveShot() {
       </ChromeFrame>
       <ChromeFrame variant='window' className='opacity-90'>
         <Bar label='PLANNED EXAMPLE · NO LOGIN SET UP'>
-          <span className='inline-flex items-center gap-2 text-xs text-muted-foreground'>
+          <Text as='span' size='xs' family='mono' tone='muted' className='inline-flex items-center gap-2'>
             <Lock aria-hidden className='size-3' />
             read-only
-          </span>
+          </Text>
         </Bar>
         <div className='flex flex-col items-start gap-3 px-4 py-4 lg:flex-row lg:items-center lg:gap-4 lg:px-5'>
-          <span className='min-w-0 grow text-[15px] text-muted-foreground lg:truncate'>
+          <Text as='span' size='sm' tone='muted' className='min-w-0 grow lg:truncate'>
             Run the documentation check before push
-          </span>
+          </Text>
           <SketchButton off>
             <Lock aria-hidden className='size-[13px]' />
             Approve
@@ -210,17 +240,29 @@ export function VersionShot() {
   return (
     <ChromeFrame variant='window' className={cn(s.zoomHalf, 'mt-6')}>
       <Bar label='PROCESS VERSIONS' />
-      <div className='flex flex-wrap items-center gap-2 border-b border-border px-4 py-4 font-mono text-[13px] lg:flex-nowrap lg:gap-3 lg:px-5 lg:py-5'>
-        <span className='rounded-md border border-border bg-background px-3 py-2 text-muted-foreground'>v7</span>
+      <div className='flex flex-wrap items-center gap-2 border-b border-border px-4 py-4 lg:flex-nowrap lg:gap-3 lg:px-5 lg:py-5'>
+        <span className='rounded-md border border-border bg-background px-3 py-2'>
+          <Text as='span' size='xs' family='mono' tone='muted'>
+            v7
+          </Text>
+        </span>
         <span aria-hidden className='hidden h-px w-6 bg-input lg:block' />
-        <span className='inline-flex items-center gap-1.5 rounded-full border border-success/40 bg-success/10 px-3 py-1.5 text-xs text-success'>
-          <Check aria-hidden className='size-3' />
-          approved
+        <span className='inline-flex rounded-full border border-success/40 bg-success/10 px-3 py-1.5'>
+          <Text as='span' size='xs' family='mono' tone='success' className='inline-flex items-center gap-1.5'>
+            <Check aria-hidden className='size-3' />
+            approved
+          </Text>
         </span>
         <ArrowRight aria-hidden className='size-3.5 text-muted-foreground' />
-        <span className='rounded-md border border-ring/50 bg-ring/10 px-3 py-2 text-ring'>v8</span>
+        <span className='rounded-md border border-ring/50 bg-ring/10 px-3 py-2'>
+          <Text as='span' size='xs' family='mono' tone='accent'>
+            v8
+          </Text>
+        </span>
         <span className='hidden grow lg:block' />
-        <span className='basis-full text-xs text-muted-foreground lg:basis-auto'>new runs start here</span>
+        <Text as='span' size='xs' family='mono' tone='muted' className='basis-full lg:basis-auto'>
+          new runs start here
+        </Text>
       </div>
       {RUNS.map((run) => (
         <div
@@ -228,24 +270,30 @@ export function VersionShot() {
           className='grid grid-cols-[minmax(0,1fr)_auto_40px] items-center gap-3 border-b border-border px-4 py-3.5 lg:grid-cols-[minmax(0,1fr)_auto_48px] lg:gap-4 lg:px-5 last:border-b-0'
         >
           <span className='flex min-w-0 flex-col gap-0.5'>
-            <span className='truncate text-[15px]'>{run.name}</span>
-            <span className='font-mono text-[11.5px] text-muted-foreground'>{run.state}</span>
+            <Text as='span' size='sm' className='truncate'>
+              {run.name}
+            </Text>
+            <Text as='span' size='2xs' family='mono' tone='muted'>
+              {run.state}
+            </Text>
           </span>
           {run.pinned ? (
-            <span className='inline-flex items-center gap-1.5 font-mono text-[11.5px] text-muted-foreground'>
+            <Text as='span' size='2xs' family='mono' tone='muted' className='inline-flex items-center gap-1.5'>
               <Pin aria-hidden className='size-3' />
               keeps
-            </span>
+            </Text>
           ) : (
             <span />
           )}
           <span
             className={cn(
-              'rounded-sm border px-2 py-1 text-center font-mono text-xs',
-              run.pinned ? 'border-border text-muted-foreground' : 'border-ring/50 text-ring'
+              'flex justify-center rounded-sm border px-2 py-1',
+              run.pinned ? 'border-border' : 'border-ring/50'
             )}
           >
-            {run.version}
+            <Text as='span' size='xs' family='mono' tone={run.pinned ? 'muted' : 'accent'}>
+              {run.version}
+            </Text>
           </span>
         </div>
       ))}
@@ -276,15 +324,21 @@ export function QuestionsShot() {
         {QUESTIONS.map((question, i) => (
           <li
             key={question}
-            className='grid grid-cols-[32px_minmax(0,1fr)] items-baseline gap-2 border-b border-border py-2.5 text-[14px] last:border-b-0'
+            className='grid grid-cols-[32px_minmax(0,1fr)] items-baseline gap-2 border-b border-border py-2.5 last:border-b-0'
           >
-            <span className='font-mono text-xs text-ring'>{String(i + 1).padStart(2, '0')}</span>
-            <span>{question}</span>
+            <Text as='span' size='xs' family='mono' tone='accent'>
+              {String(i + 1).padStart(2, '0')}
+            </Text>
+            <Text as='span' size='sm'>
+              {question}
+            </Text>
           </li>
         ))}
       </ol>
-      <div className='border-t border-border bg-background/40 px-5 py-3 text-[13px] text-muted-foreground'>
-        And one more: does stated confidence predict the review outcome?
+      <div className='border-t border-border bg-background/40 px-5 py-3'>
+        <Text size='xs' tone='muted'>
+          And one more: does stated confidence predict the review outcome?
+        </Text>
       </div>
     </ChromeFrame>
   )
