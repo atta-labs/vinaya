@@ -5,13 +5,16 @@ import {
   existsSync,
   constants as fsConstants,
   mkdirSync,
+  readdirSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs'
-import { basename, dirname, isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 
 import { type DevToolContext, devToolError } from '@harness/kernel/tools/dev-tools-server'
@@ -192,7 +195,8 @@ import {
   scheduledFileNamed,
   type TestGroupStart
 } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
-import { isPlainDirectory } from '@harness/workflow/executing/actions'
+import { isPlainDirectory, type RoundTestBaseRun } from '@harness/workflow/executing/actions'
+import { JUNIT_REPORT_ENV } from '@harness/kernel/gates/ring0-hooks/pre-push/junit-store'
 import {
   agentCommandEnv,
   agentCommandText,
@@ -221,6 +225,7 @@ import {
   MAX_OTHER_FAILURES,
   type ReadyGateResult,
   readyTestPlanCommand,
+  type RoundTestFailure,
   type RoundTestsResult,
   type StagedPullRequest,
   type V2Functions,
@@ -1373,6 +1378,11 @@ async function runRoundTestsLocked(
   // The head can move while the run waits for the lock.
   const drift = await worktreeDrift(input.worktreePath, input.head, input.signal, true)
   if (drift !== null) return done('unavailable', { detail: `refused before any test ran: ${drift.split('\n')[0]}` })
+  // The base ref is read once for the round: the selection is measured against this commit, and a failing file is
+  // run again at this same commit. A ref that cannot be read leaves the selection on the ref, as before, and gives
+  // the base re-run no verdict.
+  const baseRef = `origin/${input.defaultBranch ?? 'main'}`
+  const baseCommit = await resolveRoundBase(input.worktreePath, baseRef, input.signal)
   const { ownedRun, runToken, runTemp, registry } = await openSupervisedRun(input.registryDir)
   try {
     const startedAt = Date.now()
@@ -1386,7 +1396,7 @@ async function runRoundTestsLocked(
       VINAYA_TEST_TMP: join(runTemp, 'fixtures'),
       VINAYA_PROCESS_REGISTRY_DIR: join(runTemp, 'processes'),
       VINAYA_PUSH_MODE: 'ready',
-      VINAYA_PUSH_BASE: `origin/${input.defaultBranch ?? 'main'}`,
+      VINAYA_PUSH_BASE: baseCommit ?? baseRef,
       // The baseline drops a caller's setting, so the round names its own: the N its round-test slot was counted for.
       VINAYA_TEST_CONCURRENCY: String(ctx.fileConcurrency)
     }
@@ -1519,18 +1529,44 @@ async function runRoundTestsLocked(
     })
     const otherFailuresOmitted = Math.max(0, named.length - 1 - MAX_OTHER_FAILURES)
     const firstDirectory = groupDirectoryOf(output, test)
-    const failedResult = done('failed', {
-      ...(otherFailures.length > 0 ? { otherFailures } : {}),
-      ...(otherFailuresOmitted > 0 ? { otherFailuresOmitted } : {}),
-      firstFailure: {
-        test,
-        location: failureLocation(output, input.worktreePath, test),
-        excerpt: extractFailureExcerpt(testFileBlock(output, test) || output, ROUND_TEST_EXCERPT_CHARS),
-        ...(firstDirectory !== undefined ? { directory: firstDirectory } : {})
-      }
+    const firstFailure: RoundTestFailure = {
+      test,
+      location: failureLocation(output, input.worktreePath, test),
+      excerpt: extractFailureExcerpt(testFileBlock(output, test) || output, ROUND_TEST_EXCERPT_CHARS),
+      ...(firstDirectory !== undefined ? { directory: firstDirectory } : {})
+    }
+    // Each failing file runs once more at the base commit, still under this slot, environment and deadline.
+    const atBase = await runFailuresAtBase({
+      worktreePath: input.worktreePath,
+      head: input.head,
+      baseCommit,
+      failures: [firstFailure, ...otherFailures],
+      env,
+      runTemp,
+      runToken,
+      registry,
+      deadlineAt: ctx.deadlineAt,
+      now,
+      log: ctx.log,
+      ...(input.signal ? { signal: input.signal } : {}),
+      ...(input.register ? { register: input.register } : {}),
+      ...(input.startDeadline ? { startDeadline: input.startDeadline } : {})
     })
+    const withBase = (failure: RoundTestFailure): RoundTestFailure => {
+      const run = atBase.get(failure.test)
+      return run === undefined ? failure : { ...failure, atBase: run }
+    }
+    const failedResult = done('failed', {
+      ...(otherFailures.length > 0 ? { otherFailures: otherFailures.map(withBase) } : {}),
+      ...(otherFailuresOmitted > 0 ? { otherFailuresOmitted } : {}),
+      firstFailure: withBase(firstFailure),
+      ...(baseCommit !== null ? { baseCommit } : {})
+    })
+    const preExisting = [failedResult.firstFailure, ...(failedResult.otherFailures ?? [])].filter(
+      (failure) => failure?.atBase?.outcome === 'failed'
+    )
     ctx.log(
-      `round tests failed: ${[failedResult.firstFailure?.location, ...otherFailures.map((other) => other.location)].join(', ')}${otherFailuresOmitted > 0 ? ` and ${otherFailuresOmitted} more` : ''}; ${fileCount} selected test file(s); wall time ${failedResult.wallMs} ms`
+      `round tests failed: ${[failedResult.firstFailure?.location, ...otherFailures.map((other) => other.location)].join(', ')}${otherFailuresOmitted > 0 ? ` and ${otherFailuresOmitted} more` : ''}; ${fileCount} selected test file(s); wall time ${failedResult.wallMs} ms${preExisting.length > 0 && baseCommit !== null ? `; failing at the base ${baseCommit.slice(0, 12)} too (pre-existing): ${preExisting.map((failure) => failure?.test).join(', ')}` : ''}`
     )
     return failedResult
   } finally {
@@ -1540,6 +1576,257 @@ async function runRoundTestsLocked(
       ctx.log(`round tests: storage cleanup failed: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
+}
+
+/** The commit `ref` names in the worktree, or null when it cannot be read: one read, made once for the round. */
+async function resolveRoundBase(worktreePath: string, ref: string, signal?: AbortSignal): Promise<string | null> {
+  const read = await runGit(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], worktreePath, gitEnvOf(), signal)
+  const commit = read.stdout.trim()
+  return read.status === 0 && /^[0-9a-f]{40,64}$/.test(commit) ? commit : null
+}
+
+/** The dependency lockfiles whose difference between the base and the head means the installed dependencies differ. */
+const DEPENDENCY_LOCKFILES = ['bun.lock', 'bun.lockb', 'package-lock.json', 'yarn.lock', 'pnpm-lock.yaml']
+
+/** The folder, inside a `node_modules`, where the test preload links each run folder's JUnit report. */
+const JUNIT_LINK_FOLDER = '.vinaya-junit'
+
+/**
+ * Makes `target` a `node_modules` folder that reuses the task worktree's installed one at `source` without installing
+ * anything: each entry is a link to the installed entry, except a workspace package's link, which points into the
+ * repository's own sources and so is copied as a link into the base worktree's own sources; a scope folder (`@x`)
+ * is mirrored the same way one level down. The JUnit link folder is left out, so the base run's report link never
+ * replaces the task worktree's.
+ */
+function mirrorNodeModules(source: string, target: string, taskRoot: string, baseRoot: string, scoped = false): void {
+  mkdirSync(target, { recursive: true })
+  for (const entry of readdirSync(source, { withFileTypes: true })) {
+    if (entry.name === JUNIT_LINK_FOLDER) continue
+    const from = join(source, entry.name)
+    const to = join(target, entry.name)
+    if (entry.isSymbolicLink()) {
+      const link = readlinkSync(from)
+      const resolved = resolve(dirname(from), link)
+      const inside = relative(taskRoot, resolved)
+      const intoSources =
+        inside !== '' && !inside.startsWith('..') && !isAbsolute(inside) && !inside.split('/').includes('node_modules')
+      if (intoSources) {
+        symlinkSync(isAbsolute(link) ? join(baseRoot, inside) : link, to)
+        continue
+      }
+    } else if (!scoped && entry.isDirectory() && entry.name.startsWith('@')) {
+      mirrorNodeModules(from, to, taskRoot, baseRoot, true)
+      continue
+    }
+    symlinkSync(from, to)
+  }
+}
+
+/** The `bun test` flags a folder's own test script passes its runner group: its time limit, isolation and preload. */
+function testScriptFlags(folder: string): string[] {
+  try {
+    const script = (JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8')) as { scripts?: { test?: unknown } })
+      .scripts?.test
+    if (typeof script !== 'string' || !/^\s*bun\s+test\b/.test(script)) return []
+    const timeout = /--timeout[= ](\d+)/.exec(script)?.[1]
+    const preload = /--preload[= ](\S+)/.exec(script)?.[1]
+    return [
+      ...(timeout ? [`--timeout=${timeout}`] : []),
+      ...(/(?:^|\s)--isolate(?:\s|$)/.test(script) ? ['--isolate'] : []),
+      ...(preload ? ['--preload', preload] : [])
+    ]
+  } catch {
+    return []
+  }
+}
+
+/** A verified red `bun test` run: it exited on its own with a failure status and reported at least one failing test. */
+const reportsFailingTest = (run: SupervisedRun): boolean =>
+  run.interrupted === null &&
+  run.signal === null &&
+  run.status !== null &&
+  run.status !== 0 &&
+  /(?:^|\n)\s*[1-9]\d* fail\b/.test(`${run.stdout}\n${run.stderr}`)
+
+/**
+ * Runs each failing test file of a red round once more at the round's base commit, and returns how each ran there.
+ * The files run with `bun test` from the folder their runner group ran in, one after another, in a detached
+ * worktree of the base commit made under the round's own temporary folder and removed afterwards. The worktree
+ * reuses the task worktree's installed dependencies (`mirrorNodeModules`) and installs none, so a base whose
+ * dependency lockfile differs from the head's gives no verdict. Every run is supervised under the round's own
+ * environment, process registry, cancel and remaining deadline, while the round still holds its slot.
+ *
+ * Only a verified red run is `failed`. A file with no recorded runner folder, a file absent at the base, an
+ * unresolved base ref, a base worktree that could not be set up, a run stopped by the deadline or a cancel, and a run
+ * that ended without reporting a failing test are `none`, with why: each keeps the failure blocking. Never throws.
+ */
+async function runFailuresAtBase(input: {
+  worktreePath: string
+  head: string
+  baseCommit: string | null
+  failures: readonly RoundTestFailure[]
+  env: NodeJS.ProcessEnv
+  runTemp: string
+  runToken: string
+  registry: { dir: string }
+  deadlineAt: number
+  now: () => number
+  log: (line: string) => void
+  signal?: AbortSignal
+  register?: typeof registerProcess
+  startDeadline?: (fire: () => void, ms: number) => () => void
+}): Promise<Map<string, RoundTestBaseRun>> {
+  const verdicts = new Map<string, RoundTestBaseRun>()
+  const none = (detail: string) => ({ outcome: 'none' as const, detail })
+  const everyRemaining = (detail: string) => {
+    for (const failure of input.failures) if (!verdicts.has(failure.test)) verdicts.set(failure.test, none(detail))
+  }
+  if (input.failures.length === 0) return verdicts
+  if (input.baseCommit === null) {
+    everyRemaining('the base ref could not be resolved')
+    return verdicts
+  }
+  const base = input.baseCommit
+  const gitEnv = gitEnvOf()
+  const runnable: RoundTestFailure[] = []
+  for (const failure of input.failures) {
+    const directory = failure.directory
+    if (directory === undefined || !isPlainDirectory(directory))
+      verdicts.set(failure.test, none('no runner folder was recorded for the file'))
+    else if (directory !== '.' && !failure.test.startsWith(`${directory}/`))
+      verdicts.set(failure.test, none('the file is not under its recorded runner folder'))
+    else runnable.push(failure)
+  }
+  if (runnable.length === 0) return verdicts
+  const worktree = join(input.runTemp, 'round-base')
+  let added = false
+  try {
+    const lockfiles = await runGit(
+      ['diff', '--quiet', base, input.head, '--', ...DEPENDENCY_LOCKFILES],
+      input.worktreePath,
+      gitEnv,
+      input.signal
+    )
+    if (lockfiles.status === 1) {
+      everyRemaining('the dependency lockfile differs between the base and the head')
+      return verdicts
+    }
+    if (lockfiles.status !== 0) {
+      everyRemaining('the base and head lockfiles could not be compared')
+      return verdicts
+    }
+    if (input.deadlineAt - input.now() <= 0) {
+      everyRemaining("no time was left before the round's limit")
+      return verdicts
+    }
+    // No hook runs on this checkout: it only reads the base commit's files.
+    const add = await runGit(
+      ['-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '--detach', '--quiet', worktree, base],
+      input.worktreePath,
+      gitEnv,
+      input.signal
+    )
+    added = add.status === 0 || existsSync(worktree)
+    if (add.status !== 0) {
+      everyRemaining(
+        `the base worktree could not be set up: ${(add.stderr.trim().split('\n')[0] ?? '') || 'git refused'}`
+      )
+      return verdicts
+    }
+    const installed = await runGit(
+      ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory'],
+      input.worktreePath,
+      gitEnv,
+      input.signal
+    )
+    if (installed.status !== 0) {
+      everyRemaining("the base worktree could not be set up: the task worktree's installed folders could not be listed")
+      return verdicts
+    }
+    const nodeModules = installed.stdout
+      .split('\n')
+      .map((line) => line.trim().replace(/\/$/, ''))
+      .filter((path) => path === 'node_modules' || path.endsWith('/node_modules'))
+      .filter((path) => path.split('/').indexOf('node_modules') === path.split('/').length - 1)
+    try {
+      for (const folder of nodeModules) {
+        if (!existsSync(dirname(join(worktree, folder)))) continue
+        mirrorNodeModules(join(input.worktreePath, folder), join(worktree, folder), input.worktreePath, worktree)
+      }
+    } catch (error) {
+      everyRemaining(`the base worktree could not be set up: ${error instanceof Error ? error.message : String(error)}`)
+      return verdicts
+    }
+    for (const [index, failure] of runnable.entries()) {
+      const directory = failure.directory ?? '.'
+      if (!existsSync(join(worktree, failure.test))) {
+        verdicts.set(failure.test, none('the file is absent at the base'))
+        continue
+      }
+      const remaining = input.deadlineAt - input.now()
+      if (remaining <= 0) {
+        everyRemaining("no time was left before the round's limit")
+        break
+      }
+      const folder = join(worktree, directory)
+      const file = directory === '.' ? failure.test : failure.test.slice(directory.length + 1)
+      const run = await superviseChild({
+        argv: [process.execPath, 'test', ...testScriptFlags(folder), `./${file}`],
+        cwd: folder,
+        // The round's own environment; the report goes to a file of the round, never into a stored report.
+        env: { ...input.env, [JUNIT_REPORT_ENV]: join(input.runTemp, 'round-base-junit', `${index}.xml`) },
+        label: `round-tests base run ${index + 1}`,
+        runToken: input.runToken,
+        registry: input.registry,
+        ...(input.register ? { register: input.register } : {}),
+        ...(input.signal ? { signal: input.signal } : {}),
+        deadlineMs: Math.max(1, remaining),
+        ...(input.startDeadline ? { startDeadline: input.startDeadline } : {})
+      })
+      if (run.interrupted === 'cancel') {
+        everyRemaining('cancelled')
+        break
+      }
+      if (run.interrupted === 'deadline') {
+        everyRemaining("timed out at the round's limit")
+        break
+      }
+      verdicts.set(
+        failure.test,
+        run.status === 0
+          ? { outcome: 'passed' }
+          : reportsFailingTest(run)
+            ? { outcome: 'failed' }
+            : none(`the base run ended (${run.signal ?? `exit ${run.status}`}) without reporting a failing test`)
+      )
+    }
+    return verdicts
+  } catch (error) {
+    everyRemaining(
+      error instanceof ReadyGateCancelledError
+        ? 'cancelled'
+        : `the base run could not complete: ${error instanceof Error ? error.message : String(error)}`
+    )
+    return verdicts
+  } finally {
+    // A checkout a cancel cut short can leave a folder or a registration behind: both are removed.
+    if (added || existsSync(worktree)) await removeBaseWorktree(input.worktreePath, worktree, input.log)
+  }
+}
+
+/** Removes the base worktree and its registration; its dependency links are unlinked, never followed. */
+async function removeBaseWorktree(worktreePath: string, worktree: string, log: (line: string) => void): Promise<void> {
+  const gitEnv = gitEnvOf()
+  const removed = await runGit(['worktree', 'remove', '--force', worktree], worktreePath, gitEnv)
+  if (removed.status === 0 && !existsSync(worktree)) return
+  try {
+    rmSync(worktree, { recursive: true, force: true })
+  } catch (error) {
+    log(
+      `round tests: the base worktree could not be removed: ${error instanceof Error ? error.message : String(error)}`
+    )
+  }
+  await runGit(['worktree', 'prune'], worktreePath, gitEnv)
 }
 
 function isExecutable(path: string): boolean {

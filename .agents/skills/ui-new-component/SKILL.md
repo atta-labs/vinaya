@@ -14,7 +14,7 @@ This workflow follows the three UI rule files at the repository root. Read all t
 
 ## 1. Confirm the component is missing
 
-Read `packages/ui/src/components/index.ts`, the list of every component the library holds. If the component is there under its shadcn name, use it. If what the page needs is a composite (a banner, a choice card, a rail), compose it in the app from existing components (`Card`, `Button`, `Text`); it is not a library component. Continue only for a real primitive the library lacks.
+First read the `ui-use-library` skill, `.agents/skills/ui-use-library/SKILL.md`: its table names the component and props that already express each routine need, and most needs end there. Then read `packages/ui/src/components/index.ts`, the list of every component the library holds. If the component is there under its shadcn name, use it. If what the page needs is a composite (a banner, a choice card, a rail), compose it in the app from existing components (`Card`, `Button`, `Text`); it is not a library component. Continue only for a real primitive the library lacks.
 
 ## 2. Find its two references
 

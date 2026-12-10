@@ -113,8 +113,8 @@ const HARNESS_MAP: TopBarGroupSection[] = [
   ]),
   mapBlock('Gates', [
     mapRow('Required checks before merge', '/harness#what-you-get'),
-    mapRow('Every task stays in scope', '/harness#what-you-get'),
-    mapRow('Evidence is always current', '/harness#what-you-get'),
+    mapRow('Task scope checks', '/harness#what-you-get'),
+    mapRow('Review evidence checks', '/harness#what-you-get'),
     mapRow('All the checks', '/harness#what-you-get')
   ]),
   mapBlock('Fully configurable', [
