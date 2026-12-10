@@ -2132,6 +2132,81 @@ describe('the round runs its selected tests beside both reviewers', () => {
     expect(observed.spawns.developer).toBe(2)
   })
 
+  describe('a failing file that fails at the base commit too', () => {
+    const BASE = 'b'.repeat(40)
+    const shared = (head: string): RoundTestsResult => ({
+      ...red(head),
+      firstFailure: {
+        ...(red(head).firstFailure as NonNullable<RoundTestsResult['firstFailure']>),
+        atBase: { outcome: 'failed' }
+      },
+      baseCommit: BASE
+    })
+
+    test('a round whose only failing file is pre-existing is assessed as passed, adds no T1 and never repeats', async () => {
+      // Red at the base on every round: were it a finding, the second round would pause as a repeated one.
+      const observed = await runV2('claude', { roundTests: (_call, head) => shared(head) })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(1)
+      const [ended] = observed.rawEvents.filter((event) => event.event === 'round_ended')
+      expect(ended?.outcome).not.toBe('changes_requested')
+      const handoff = observed.steps.find((step) => step.node === 'build-revision-handoff')
+      expect(handoff?.stdout ?? '').not.toContain('T1')
+      const [record] = records(observed, 'run-round-tests')
+      expect(record?.result.outcome).toBe('failed')
+      expect(record?.result.baseCommit).toBe(BASE)
+      expect(record?.result.firstFailure?.atBase).toEqual({ outcome: 'failed' })
+      // The driver log names the pre-existing file and the base commit it was checked at.
+      const line = observed.world.evidenceLogs.find((entry) => entry.startsWith('round tests: failed')) ?? ''
+      expect(line).toContain(`pre-existing, failing at the base ${BASE.slice(0, 12)} too: /repo/a.test.ts`)
+      expect(line).toContain('the round is assessed as passed')
+    })
+
+    test('a mixed round blocks on the new failing file only', async () => {
+      const mixed = (head: string): RoundTestsResult => ({
+        ...shared(head),
+        otherFailures: [
+          {
+            test: 'b.test.ts',
+            location: 'src/b.ts:7',
+            excerpt: 'error: expected b to hold',
+            atBase: { outcome: 'passed' }
+          }
+        ]
+      })
+      const observed = await runV2('claude', {
+        roundTests: (call, head) => (call === 1 ? mixed(head) : shared(head))
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(2)
+      const [first] = observed.rawEvents.filter((event) => event.event === 'round_ended')
+      expect(first?.outcome).toBe('changes_requested')
+      const handoff = observed.steps.find((step) => step.node === 'build-revision-handoff')
+      const findings = JSON.parse(handoff?.stdout ?? '[]') as Array<{ id: string }>
+      const t1 = findings.filter((finding) => finding.id.endsWith('-T1'))
+      expect(t1).toHaveLength(1)
+      // The finding is the new file's; the pre-existing one is named apart as not to fix.
+      expect(JSON.stringify(t1[0])).toContain('src/b.ts:7')
+      const prompt = observed.prompts.developer[1] ?? ''
+      expect(prompt).toContain("The round's selected tests failed on the head both reviewers judged: `b.test.ts`")
+      expect(prompt).toContain('- `/repo/a.test.ts` at `/repo/a.test.ts:12`')
+      expect(prompt).toContain('Do not try to fix them in this task.')
+    })
+
+    test('a failing file whose base run gave no verdict stays a blocking failure', async () => {
+      const unknown = (head: string): RoundTestsResult => ({
+        ...red(head),
+        firstFailure: {
+          ...(red(head).firstFailure as NonNullable<RoundTestsResult['firstFailure']>),
+          atBase: { outcome: 'none', detail: "timed out at the round's limit" }
+        },
+        baseCommit: BASE
+      })
+      const observed = await runV2('claude', { roundTests: (_call, head) => unknown(head) })
+      expect(observed.outcome).toBe('pause:repeat_finding')
+    })
+  })
+
   test('a reviewer retry for the same round and head reuses the earlier result instead of running again', async () => {
     const observed = await runV2('claude', {
       roundTests: (_call, head) => result(head, 'passed'),

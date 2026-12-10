@@ -424,6 +424,57 @@ describe('a round sent back on a failed selected test', () => {
     )
   })
 
+  test('lists the pre-existing failing files apart, as failures on the default branch not to fix', () => {
+    const BASE = 'b'.repeat(40)
+    const results = {
+      'dispatch-reviewers': dispatched,
+      'run-round-tests': mech(
+        0,
+        JSON.stringify({
+          round: 1,
+          head: HEAD,
+          result: {
+            outcome: 'failed',
+            baseCommit: BASE,
+            firstFailure: { ...failure('pkg/old.test.ts', 'pkg'), atBase: { outcome: 'failed' } },
+            otherFailures: [
+              { ...failure('pkg/new.test.ts', 'pkg'), atBase: { outcome: 'passed' } },
+              { ...failure('pkg/unknown.test.ts', 'pkg'), atBase: { outcome: 'none', detail: 'timed out' } }
+            ]
+          }
+        })
+      )
+    }
+    const text = roundTestFailureOf(results) ?? ''
+    // The new and the unverified failures are the finding; the pre-existing one is named apart.
+    expect(text).toContain('judged: `pkg/new.test.ts` at `pkg/new.test.ts:3`')
+    expect(text).toContain('- `pkg/unknown.test.ts` at `pkg/unknown.test.ts:3`')
+    expect(text).toContain(
+      `they also fail on the default branch (checked at ${BASE.slice(0, 12)}): they are pre-existing failures, not part of finding T1, and do not block the round. Do not try to fix them in this task.`
+    )
+    expect(text).toContain('- `pkg/old.test.ts` at `pkg/old.test.ts:3`')
+    // No reproduction command is given for the pre-existing file.
+    expect(text).toContain('`pkg/new.test.ts` from `pkg`: `bun test ./new.test.ts`')
+    expect(text).not.toContain('bun test ./old.test.ts')
+    // A round whose every failing file is pre-existing carries no red round at all.
+    const allShared = {
+      ...results,
+      'run-round-tests': mech(
+        0,
+        JSON.stringify({
+          round: 1,
+          head: HEAD,
+          result: {
+            outcome: 'failed',
+            baseCommit: BASE,
+            firstFailure: { ...failure('pkg/old.test.ts', 'pkg'), atBase: { outcome: 'failed' } }
+          }
+        })
+      )
+    }
+    expect(roundTestFailureOf(allShared)).toBeNull()
+  })
+
   test('a failing file with no recorded directory, or one the directory does not contain, gets no command', () => {
     const none = roundTestFailureOf(failedResults(failure('pkg/a.test.ts'))) ?? ''
     expect(none).not.toContain('bun test ./')
