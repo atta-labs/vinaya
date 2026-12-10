@@ -12,6 +12,7 @@
  */
 import { describe, expect, it } from 'bun:test'
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -35,6 +36,7 @@ import {
   isSanctionedAppend,
   isStatisticsStorePath,
   isTaskLaunchFile,
+  isTaskSweepCtimeOnly,
   liveTaskPrefixes,
   PLAN_DRAFTS_DIRNAME as GUARD_PLAN_DRAFTS_DIRNAME,
   PROCESS_START_MS,
@@ -369,6 +371,39 @@ describe('real runtime directory guard', () => {
       expect(isTaskLaunchFile(join('tasks-execution', 'unscoped', 'control', 'start-request-abc.json.tmp'))).toBe(false)
       expect(isTaskLaunchFile(join('tasks-execution', '2685', 'output', 'x', 'task-start-abc.stderr.log'))).toBe(false)
       expect(isTaskLaunchFile(join('tasks-execution', '2685', 'output', 'task-start-.stderr.log'))).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("ignores a task sweep's ctime-only change inside a task's folder, never a moved mtime or a ctime change elsewhere", async () => {
+    const root = mkdtempSync(join(tmpdir(), 'real-runtime-guard-'))
+    try {
+      const files = [
+        join('engine-runs', '9', 'checkpoint.json'),
+        join('tasks-execution', '9', 'output', 'run.log'),
+        join('tasks-execution', 'swept.json'),
+        join('statistics-old', 'x')
+      ]
+      for (const rel of files) {
+        mkdirSync(join(root, rel, '..'), { recursive: true })
+        writeFileSync(join(root, rel), 'x')
+      }
+      await Bun.sleep(30)
+      const since = Date.now()
+      await Bun.sleep(30)
+      // The sweep unlocks each file: its ctime moves, its mtime stays before the run.
+      for (const rel of files) chmodSync(join(root, rel), 0o600)
+      for (const rel of files) expect(lstatSync(join(root, rel)).mtimeMs).toBeLessThan(since)
+      expect(touchedSince(root, since, []).sort()).toEqual(
+        [join('tasks-execution', 'swept.json'), join('statistics-old', 'x')].sort()
+      )
+      // A file in a task's folder whose mtime moved is still flagged.
+      writeFileSync(join(root, 'engine-runs', '9', 'checkpoint.json'), 'y')
+      expect(touchedSince(root, since, [])).toContain(join('engine-runs', '9', 'checkpoint.json'))
+      expect(isTaskSweepCtimeOnly(join('tasks-execution', '9', 'output', 'run.log'))).toBe(true)
+      expect(isTaskSweepCtimeOnly(join('tasks-execution', 'swept.json'))).toBe(false)
+      expect(isTaskSweepCtimeOnly(join('logs', '9', 'x'))).toBe(false)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

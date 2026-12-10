@@ -7,7 +7,8 @@
  * nothing from `src/`, so it adds no dependent to any module's test selection.
  *
  * Every file whose mtime/ctime, and every directory whose birth time, is at or
- * after this process's own start was written during this run. The controller's
+ * after this process's own start was written during this run (inside a task's
+ * folder, by mtime alone: see the task sweep below). The controller's
  * recomputable test-plan cache is always exempt because it is written before
  * the test command starts. Two further paths are exempt only when `VINAYA_TASK` says a
  * dispatched run is live, because that run legitimately writes them while its
@@ -33,6 +34,12 @@
  * between it and such a file, and holds one. The precise blind spot: a test that itself writes into the statistics
  * store, into a `.forge-sync` folder one repository below `logs`, or one of the two launch files as a regular file is
  * not detected, and neither is a test that creates a launch folder holding one, when nothing else it wrote lies beneath.
+ *
+ * A file inside a task's folder (`engine-runs/<task>/…` or `tasks-execution/<task>/…`, `<task>` one segment) is judged
+ * by its mtime alone, not its ctime: the task sweep unlocks and removes a finished task's folder while tests run, which
+ * moves a file's ctime but never its mtime. A file there whose mtime moved is still flagged, and a file anywhere else
+ * is still judged by mtime or ctime. The precise blind spot: a test that only changes a pre-existing file's metadata
+ * there (its mode, owner or links), or unlinks it, is not detected.
  *
  * Liveness is read twice: once when this module loads, before any test writes,
  * and again at the check; a task live at either is exempt. A loop that is live
@@ -273,6 +280,23 @@ export function isTaskLaunchFile(rel: string): boolean {
   )
 }
 
+/**
+ * Whether `rel` is a file inside a task's folder, `engine-runs/<task>/…` or `tasks-execution/<task>/…`, with `<task>`
+ * exactly one segment, so a change of its ctime alone does not count as a write. The task sweep unlocks and removes a
+ * finished task's folder on the host while any test run is in progress; that moves a file's ctime but never its mtime.
+ * A file there whose mtime moved during the run is still flagged.
+ */
+export function isTaskSweepCtimeOnly(rel: string): boolean {
+  const parts = rel.split(sep)
+  return (
+    parts.length >= 3 &&
+    (parts[0] === 'engine-runs' || parts[0] === 'tasks-execution') &&
+    parts[1] !== '' &&
+    parts[1] !== '.' &&
+    parts[1] !== '..'
+  )
+}
+
 export function exemptPrefixes(env: NodeJS.ProcessEnv): string[] {
   const task = env.VINAYA_TASK
   const controllerCache = join('tasks-execution', 'unscoped', 'output', 'test-run-cache.json')
@@ -442,7 +466,7 @@ export function touchedSince(
       } else if (st.isFile() && isTaskLaunchFile(rel)) {
         // A task launch's early file, not this run's: see `isTaskLaunchFile`. Its folders are judged after the walk.
         noteLaunchFile(rel)
-      } else if (st.mtimeMs >= sinceMs || st.ctimeMs >= sinceMs) touched.push(rel)
+      } else if (st.mtimeMs >= sinceMs || (st.ctimeMs >= sinceMs && !isTaskSweepCtimeOnly(rel))) touched.push(rel)
     }
   }
   walk(root)
