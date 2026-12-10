@@ -123,12 +123,12 @@ A question reads the dataset and selects rows by comparing `kind` and `event` as
 
 | Key | Question |
 | --- | --- |
-| `q1` | Does a cheaper model finish? |
-| `q2` | Are reviewers strict? |
+| `q1` | How often do runs reach green, by model? |
+| `q2` | How often do reviewers ask for changes? |
 | `q3` | What does a unit of work cost? |
 | `q4` | Where does the time go? (develop, review, check, wait; summed and elapsed) |
 | `q5` | Does the product catch anything? |
-| `q6` | Which check catches most? |
+| `q6` | Which checks fail most often? |
 | `q7` | Are checks deterministic? (always unknown, with the reason) |
 | `q8` | Which findings recur? |
 | `q9` | Is the instruction version the problem? |

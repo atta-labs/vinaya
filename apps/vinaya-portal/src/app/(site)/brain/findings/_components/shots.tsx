@@ -233,7 +233,7 @@ export function QuestionsShot() {
   return (
     <Win className='lg:mt-6'>
       <WinHead>
-        <span>WHICH CHECK CATCHES MOST?</span>
+        <span>WHICH CHECKS FAIL MOST OFTEN?</span>
       </WinHead>
       <div className='grid grid-cols-[100px_minmax(0,1fr)_20px] items-center gap-x-3 gap-y-2.5 px-4 py-4'>
         {CATCHES.map((row, i) => (
