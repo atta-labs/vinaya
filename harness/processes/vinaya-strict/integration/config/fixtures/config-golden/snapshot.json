@@ -45,7 +45,12 @@
           "atta-labs/ui-rules": {
             "run": "./scripts/vinaya-checks/ui-rules.ts",
             "scope": "diff",
-            "include": ["apps/vinaya-*/**"],
+            "include": [
+              "apps/vinaya-*/**",
+              "packages/ui/**",
+              "packages/cms/**",
+              "scripts/vinaya-checks/ui-rules.baseline.json"
+            ],
             "env": {
               "BASE_SHA": {
                 "optional": true
@@ -970,7 +975,12 @@
                 "atta-labs/ui-rules": {
                   "run": "./scripts/vinaya-checks/ui-rules.ts",
                   "scope": "diff",
-                  "include": ["apps/vinaya-*/**"],
+                  "include": [
+                    "apps/vinaya-*/**",
+                    "packages/ui/**",
+                    "packages/cms/**",
+                    "scripts/vinaya-checks/ui-rules.baseline.json"
+                  ],
                   "env": {
                     "BASE_SHA": {
                       "optional": true

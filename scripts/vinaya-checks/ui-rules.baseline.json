@@ -1,0 +1,105 @@
+{
+  "baseline": {
+    "apps/vinaya-portal/src/app/(site)/_components/HeroLockup.tsx": {
+      "arbitrary spacing": 1
+    },
+    "apps/vinaya-portal/src/app/(site)/_components/hero-canvas/SkyPage.tsx": {
+      "arbitrary spacing": 1
+    },
+    "apps/vinaya-portal/src/app/(site)/_components/hero-canvas/VinayaPresentation.tsx": {
+      "arbitrary spacing": 1
+    },
+    "apps/vinaya-portal/src/app/(site)/_components/hero-canvas/product-showcase/HarnessShot.tsx": {
+      "arbitrary spacing": 2
+    },
+    "apps/vinaya-portal/src/app/(site)/_components/hero-canvas/product-showcase/PartShots.tsx": {
+      "arbitrary font size": 3
+    },
+    "apps/vinaya-portal/src/app/(site)/_components/hero-canvas/product-showcase/ShippingDetail.tsx": {
+      "arbitrary font size": 1
+    },
+    "apps/vinaya-portal/src/app/(site)/_components/landing/FeatureSections.tsx": {
+      "arbitrary font size": 7,
+      "arbitrary radius": 1,
+      "arbitrary spacing": 7
+    },
+    "apps/vinaya-portal/src/app/(site)/_components/landing/ZeroLockInSection.tsx": {
+      "arbitrary spacing": 1
+    },
+    "apps/vinaya-portal/src/app/(site)/_components/menu-previews.tsx": {
+      "arbitrary font size": 1
+    },
+    "apps/vinaya-portal/src/app/(site)/brain/_components/SyncScene.tsx": {
+      "arbitrary font size": 8
+    },
+    "apps/vinaya-portal/src/app/(site)/brain/findings/_components/shots.tsx": {
+      "arbitrary font size": 21,
+      "arbitrary leading": 3,
+      "arbitrary radius": 1,
+      "arbitrary tracking": 9
+    },
+    "apps/vinaya-portal/src/app/(site)/brain/mission-control/_components/shots.tsx": {
+      "arbitrary font size": 41,
+      "arbitrary leading": 7,
+      "arbitrary spacing": 10,
+      "arbitrary tracking": 14
+    },
+    "apps/vinaya-portal/src/app/(site)/brain/proposals/_components/shots.tsx": {
+      "arbitrary font size": 21,
+      "arbitrary leading": 1,
+      "arbitrary tracking": 6
+    },
+    "apps/vinaya-portal/src/app/(site)/docs/(guide)/process/checks/ChecksCatalog.tsx": {
+      "arbitrary font size": 1
+    },
+    "apps/vinaya-portal/src/app/(site)/docs/_components/MarkdownDoc.tsx": {
+      "arbitrary font size": 1
+    },
+    "apps/vinaya-portal/src/process/components/ChatWindow.tsx": {
+      "arbitrary spacing": 1
+    },
+    "apps/vinaya-portal/src/process/components/Environment.tsx": {
+      "arbitrary spacing": 13
+    },
+    "apps/vinaya-portal/src/process/components/SetupSlide.tsx": {
+      "arbitrary spacing": 18
+    },
+    "apps/vinaya-portal/src/process/components/StepSection.tsx": {
+      "arbitrary spacing": 19
+    },
+    "apps/vinaya-portal/src/process/components/cards.tsx": {
+      "arbitrary spacing": 13
+    },
+    "apps/vinaya-portal/src/process/diagram/DiagramCard.tsx": {
+      "arbitrary font size": 2
+    },
+    "apps/vinaya-portal/src/process/diagram/mocks.tsx": {
+      "arbitrary font size": 8
+    },
+    "packages/ui/src/mission-control/live-list.tsx": {
+      "arbitrary leading": 1
+    },
+    "packages/ui/src/statistics/answer-card.tsx": {
+      "arbitrary font size": 2,
+      "arbitrary tracking": 1
+    },
+    "packages/ui/src/statistics/answer-page.tsx": {
+      "arbitrary font size": 9,
+      "arbitrary tracking": 4
+    },
+    "packages/ui/src/statistics/board.tsx": {
+      "arbitrary font size": 1
+    },
+    "packages/ui/src/statistics/parts.tsx": {
+      "arbitrary font size": 1,
+      "arbitrary tracking": 2
+    },
+    "packages/ui/src/statistics/question-list.tsx": {
+      "arbitrary font size": 3,
+      "arbitrary tracking": 1
+    },
+    "packages/ui/src/statistics/states.tsx": {
+      "arbitrary font size": 3
+    }
+  }
+}

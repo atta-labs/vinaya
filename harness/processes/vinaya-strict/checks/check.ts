@@ -27,22 +27,20 @@ import type { RoleResolutionState } from '@harness/kernel/config/loader/roles/re
 
 // Array-form execFileSync — no shell, so `base` (env-controlled) is passed
 // to git as an inert literal argv element, never shell-interpreted.
-function git(args: string[]): string {
+function git(args: string[]): string | null {
   try {
-    return execFileSync('git', args, { encoding: 'utf8' }).trim()
+    return execFileSync('git', args, { encoding: 'utf8' })
   } catch {
-    return ''
+    return null
   }
 }
 
-function changedFiles(): string[] {
+function changedFiles(): string[] | null {
   const base = process.env.BASE_SHA || 'origin/main'
-  let out = git(['diff', '--name-only', `${base}...HEAD`])
-  if (!out) out = git(['diff', '--name-only', 'main...HEAD'])
-  return out
-    .split('\n')
-    .map((s) => s.trim())
-    .filter(Boolean)
+  // Match repository paths verbatim and include both sides of cross-scope renames.
+  const args = ['diff', '--name-only', '-z', '--no-renames']
+  const out = git([...args, `${base}...HEAD`]) ?? git([...args, 'main...HEAD'])
+  return out === null ? null : out.split('\0').filter(Boolean)
 }
 
 function parseParallel(args: string[]): number | undefined {

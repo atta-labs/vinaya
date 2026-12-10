@@ -384,7 +384,11 @@ export async function probeLogDestinationServer(
  */
 export async function readLogServerDigestReal(url: string): Promise<LogServerDigestRead> {
   const raw = (loadConfig()?.logs || undefined)?.readHeaders
-  if (raw === undefined || logsCredentialMissing(raw, process.env)) return { kind: 'no-read-credential' }
+  if (raw === undefined) return { kind: 'no-read-credential' }
+  const variables = credentialVarNames([{ url, headers: raw }])
+  if (logsCredentialMissing(raw, process.env)) {
+    return { kind: 'read-variable-unset', variables: variables.filter((name) => !process.env[name]) }
+  }
   try {
     const response = await fetch(statsUrlFrom(url), {
       method: 'GET',
@@ -393,6 +397,9 @@ export async function readLogServerDigestReal(url: string): Promise<LogServerDig
     })
     if (response.status < 200 || response.status >= 300) {
       await response.body?.cancel().catch(() => {})
+      if (response.status === 401 || response.status === 403) {
+        return { kind: 'read-refused', status: response.status, variables }
+      }
       return { kind: 'unread', detail: `the stats route answered HTTP ${response.status}` }
     }
     return { kind: 'read', digest: schemaDigestFromStats(await response.json()) }
@@ -1500,6 +1507,8 @@ export type LogServerProbe =
 export type LogServerDigestRead =
   | { kind: 'read'; digest: string | null }
   | { kind: 'unread'; detail: string }
+  | { kind: 'read-refused'; status: number; variables: string[] }
+  | { kind: 'read-variable-unset'; variables: string[] }
   | { kind: 'no-read-credential' }
 
 /**
@@ -1795,6 +1804,20 @@ async function diagnoseLogDestination(deps: DoctorDeps): Promise<Finding[]> {
         'logs',
         `${accepted} Its event-schema digest was not checked: this host holds no read credential ` +
           '(`logs.readHeaders`) for the stats route.'
+      )
+    ])
+  }
+  if (digest.kind === 'read-refused' || digest.kind === 'read-variable-unset') {
+    const names = digest.variables.length > 0 ? digest.variables.join(', ') : '`logs.readHeaders`'
+    const cause =
+      digest.kind === 'read-refused'
+        ? `the log server REFUSED this machine's read credential (HTTP ${digest.status}) — set ${names} to the server's read token`
+        : `\`logs.readHeaders\` references ${names}, which is not set in this environment — set it to the server's read token`
+    return withSource([
+      warn(
+        'logs',
+        `${accepted} But ${cause}. Until then Statistics, Mission Control and the start-of-run sweep cannot read ` +
+          'the Log server, and its event-schema digest was not checked (the value is never shown).'
       )
     ])
   }
