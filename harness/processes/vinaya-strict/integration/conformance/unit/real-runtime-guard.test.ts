@@ -12,6 +12,7 @@
  */
 import { describe, expect, it } from 'bun:test'
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -19,23 +20,34 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import {
+  DRIVER_LOG_PATH,
+  driverRanSincePrefixes,
   exemptPrefixes,
+  FORGE_SYNC_STATE_DIRNAME,
   isAgentHookState,
+  isForgeSyncState,
   isLocalCopyDeliveryState,
   isLogCacheReaderIndex,
   isPlanDraftsPath,
   isSanctionedAppend,
+  isStatisticsStorePath,
+  isTaskLaunchFile,
+  isTaskSweepCtimeOnly,
   liveTaskPrefixes,
   PLAN_DRAFTS_DIRNAME as GUARD_PLAN_DRAFTS_DIRNAME,
   PROCESS_START_MS,
   realRuntimeDir,
   SANCTIONED_APPEND_STREAMS,
+  START_REQUEST_NAME,
+  START_STDERR_LOG_NAME,
+  STATISTICS_STORE_DIRNAME,
   touchedSince
 } from '@harness/kernel/conformance/unit/real-runtime-guard-core'
 import { TEST_TEMP_ROOT_ENV } from '@harness/kernel/conformance/unit/test-temp'
@@ -47,6 +59,7 @@ import {
 } from '@harness/kernel/gates/ring0-hooks/pre-push/junit-store'
 import { CLI_OPERATION_STREAM } from '@harness/kernel/log/client/cli-operation-log'
 import { PLAN_DRAFTS_DIRNAME } from '@harness/kernel/run-paths'
+import { STATISTICS_DIRNAME } from '@harness/kernel/telemetry/statistics/store'
 import { writePlanDraft } from '@harness/workflow/tools/plan-draft/store'
 import { emptyReviewState, writeReviewState } from '@harness/workflow/tools/plan-review/coordinator'
 
@@ -248,6 +261,169 @@ describe('real runtime directory guard', () => {
     expect(GUARD_PLAN_DRAFTS_DIRNAME).toBe(PLAN_DRAFTS_DIRNAME)
   })
 
+  it("ignores a stats run's store, never a sibling whose name only starts the same way", async () => {
+    const root = mkdtempSync(join(tmpdir(), 'real-runtime-guard-'))
+    try {
+      mkdirSync(join(root, 'tasks-execution'), { recursive: true })
+      await Bun.sleep(30)
+      const since = Date.now()
+      await Bun.sleep(30)
+      // The store's folder is born during the run, with a nested folder and files in it.
+      mkdirSync(join(root, STATISTICS_STORE_DIRNAME, 'runs'), { recursive: true })
+      writeFileSync(join(root, STATISTICS_STORE_DIRNAME, 'index.json'), 'x')
+      writeFileSync(join(root, STATISTICS_STORE_DIRNAME, 'runs', 'a.json'), 'x')
+      expect(touchedSince(root, since, [])).toEqual([])
+      mkdirSync(join(root, `${STATISTICS_STORE_DIRNAME}-old`))
+      writeFileSync(join(root, `${STATISTICS_STORE_DIRNAME}-old`, 'x'), 'y')
+      expect(touchedSince(root, since, []).sort()).toEqual(
+        [`${STATISTICS_STORE_DIRNAME}-old`, join(`${STATISTICS_STORE_DIRNAME}-old`, 'x')].sort()
+      )
+      expect(isStatisticsStorePath(join(STATISTICS_STORE_DIRNAME, 'runs', 'a.json'))).toBe(true)
+      expect(isStatisticsStorePath(join('tasks-execution', STATISTICS_STORE_DIRNAME, 'x'))).toBe(false)
+      // A regular file named like the store, directly under the runtime directory, is not the store.
+      rmSync(join(root, STATISTICS_STORE_DIRNAME), { recursive: true, force: true })
+      writeFileSync(join(root, STATISTICS_STORE_DIRNAME), 'y')
+      expect(touchedSince(root, since, [])).toContain(STATISTICS_STORE_DIRNAME)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("holds the statistics store's folder name equal to the statistics store's", () => {
+    expect(STATISTICS_STORE_DIRNAME).toBe(STATISTICS_DIRNAME)
+  })
+
+  it("ignores a forge sync's state one repository below logs, never a .forge-sync folder at another depth", async () => {
+    const root = mkdtempSync(join(tmpdir(), 'real-runtime-guard-'))
+    try {
+      const folder = join(root, 'logs', 'acme-widgets')
+      mkdirSync(join(folder, 'x'), { recursive: true })
+      await Bun.sleep(30)
+      const since = Date.now()
+      await Bun.sleep(30)
+      mkdirSync(join(folder, FORGE_SYNC_STATE_DIRNAME, 'runs'), { recursive: true })
+      writeFileSync(join(folder, FORGE_SYNC_STATE_DIRNAME, 'cursor.json'), 'x')
+      writeFileSync(join(folder, FORGE_SYNC_STATE_DIRNAME, 'runs', 'r.json'), 'x')
+      expect(touchedSince(root, since, [])).toEqual([])
+      // The same name directly under `logs`, or two folders below it, stays judged.
+      mkdirSync(join(root, 'logs', FORGE_SYNC_STATE_DIRNAME))
+      writeFileSync(join(root, 'logs', FORGE_SYNC_STATE_DIRNAME, 'a'), 'y')
+      mkdirSync(join(folder, 'x', FORGE_SYNC_STATE_DIRNAME))
+      writeFileSync(join(folder, 'x', FORGE_SYNC_STATE_DIRNAME, 'b'), 'y')
+      expect(touchedSince(root, since, []).sort()).toEqual(
+        [
+          join('logs', FORGE_SYNC_STATE_DIRNAME),
+          join('logs', FORGE_SYNC_STATE_DIRNAME, 'a'),
+          join('logs', 'acme-widgets', 'x', FORGE_SYNC_STATE_DIRNAME),
+          join('logs', 'acme-widgets', 'x', FORGE_SYNC_STATE_DIRNAME, 'b')
+        ].sort()
+      )
+      expect(isForgeSyncState(join('logs', 'acme-widgets', FORGE_SYNC_STATE_DIRNAME, 'cursor.json'))).toBe(true)
+      expect(isForgeSyncState(join('logs', FORGE_SYNC_STATE_DIRNAME, 'a'))).toBe(false)
+      expect(isForgeSyncState(join('tasks-execution', 'acme-widgets', FORGE_SYNC_STATE_DIRNAME, 'a'))).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("holds the forge-sync state folder's name equal to the forge sync's own declaration", () => {
+    const sync = readFileSync(join(REPO_ROOT, 'packages', 'log-sdk', 'src', 'forge', 'sync.ts'), 'utf-8')
+    expect(sync).toContain(`const STATE_DIR = '${FORGE_SYNC_STATE_DIRNAME}'`)
+  })
+
+  it("ignores a task launch's two early files and the folders born to hold them, never another file beside them", async () => {
+    const root = mkdtempSync(join(tmpdir(), 'real-runtime-guard-'))
+    try {
+      mkdirSync(join(root, 'logs'), { recursive: true })
+      await Bun.sleep(30)
+      const since = Date.now()
+      await Bun.sleep(30)
+      // A launch on a host with no `tasks-execution` yet: every folder on the way is born during the run.
+      const control = join(root, 'tasks-execution', 'unscoped', 'control')
+      const output = join(root, 'tasks-execution', '2685', 'output')
+      mkdirSync(control, { recursive: true })
+      mkdirSync(output, { recursive: true })
+      writeFileSync(join(control, `${START_REQUEST_NAME.prefix}abc123${START_REQUEST_NAME.suffix}`), '{}')
+      writeFileSync(join(output, `${START_STDERR_LOG_NAME.prefix}abc123${START_STDERR_LOG_NAME.suffix}`), '')
+      expect(touchedSince(root, since, [])).toEqual([])
+      // Every other file in those folders, or a launch name at another depth, is judged on its own path.
+      writeFileSync(join(control, 'other.json'), 'y')
+      writeFileSync(join(output, 'stray.log'), 'y')
+      writeFileSync(join(root, 'tasks-execution', '2685', `${START_REQUEST_NAME.prefix}x.json`), 'y')
+      mkdirSync(join(root, 'tasks-execution', '9', 'control'), { recursive: true })
+      writeFileSync(join(root, 'tasks-execution', '9', 'control', `${START_REQUEST_NAME.prefix}x.json`), 'y')
+      writeFileSync(join(control, `${START_STDERR_LOG_NAME.prefix}x${START_STDERR_LOG_NAME.suffix}`), 'y')
+      expect(touchedSince(root, since, []).sort()).toEqual(
+        [
+          join('tasks-execution', 'unscoped', 'control', 'other.json'),
+          join(
+            'tasks-execution',
+            'unscoped',
+            'control',
+            `${START_STDERR_LOG_NAME.prefix}x${START_STDERR_LOG_NAME.suffix}`
+          ),
+          join('tasks-execution', '2685', 'output', 'stray.log'),
+          join('tasks-execution', '2685', `${START_REQUEST_NAME.prefix}x.json`),
+          join('tasks-execution', '9'),
+          join('tasks-execution', '9', 'control'),
+          join('tasks-execution', '9', 'control', `${START_REQUEST_NAME.prefix}x.json`)
+        ].sort()
+      )
+      expect(isTaskLaunchFile(join('tasks-execution', 'unscoped', 'control', 'start-request-abc.json'))).toBe(true)
+      expect(isTaskLaunchFile(join('tasks-execution', '2685', 'output', 'task-start-abc.stderr.log'))).toBe(true)
+      expect(isTaskLaunchFile(join('tasks-execution', 'unscoped', 'control', 'start-request-abc.json.tmp'))).toBe(false)
+      expect(isTaskLaunchFile(join('tasks-execution', '2685', 'output', 'x', 'task-start-abc.stderr.log'))).toBe(false)
+      expect(isTaskLaunchFile(join('tasks-execution', '2685', 'output', 'task-start-.stderr.log'))).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("ignores a task sweep's ctime-only change inside a task's folder, never a moved mtime or a ctime change elsewhere", async () => {
+    const root = mkdtempSync(join(tmpdir(), 'real-runtime-guard-'))
+    try {
+      const files = [
+        join('engine-runs', '9', 'checkpoint.json'),
+        join('tasks-execution', '9', 'output', 'run.log'),
+        join('tasks-execution', 'swept.json'),
+        join('statistics-old', 'x')
+      ]
+      for (const rel of files) {
+        mkdirSync(join(root, rel, '..'), { recursive: true })
+        writeFileSync(join(root, rel), 'x')
+      }
+      await Bun.sleep(30)
+      const since = Date.now()
+      await Bun.sleep(30)
+      // The sweep unlocks each file: its ctime moves, its mtime stays before the run.
+      for (const rel of files) chmodSync(join(root, rel), 0o600)
+      for (const rel of files) expect(lstatSync(join(root, rel)).mtimeMs).toBeLessThan(since)
+      expect(touchedSince(root, since, []).sort()).toEqual(
+        [join('tasks-execution', 'swept.json'), join('statistics-old', 'x')].sort()
+      )
+      // A file in a task's folder whose mtime moved is still flagged.
+      writeFileSync(join(root, 'engine-runs', '9', 'checkpoint.json'), 'y')
+      expect(touchedSince(root, since, [])).toContain(join('engine-runs', '9', 'checkpoint.json'))
+      expect(isTaskSweepCtimeOnly(join('tasks-execution', '9', 'output', 'run.log'))).toBe(true)
+      expect(isTaskSweepCtimeOnly(join('tasks-execution', 'swept.json'))).toBe(false)
+      expect(isTaskSweepCtimeOnly(join('logs', '9', 'x'))).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("holds the launch files' names equal to the task launch's own", () => {
+    const start = readFileSync(
+      join(REPO_ROOT, 'harness', 'processes', 'vinaya-strict', 'loops', 'dev-review', 'run-control', 'start.ts'),
+      'utf-8'
+    )
+    expect(start).toContain(`const START_RECORD_PREFIX = '${START_REQUEST_NAME.prefix}'`)
+    expect(start).toContain(`const START_RECORD_SUFFIX = '${START_REQUEST_NAME.suffix}'`)
+    expect(start).toContain(
+      `file: \`${START_STDERR_LOG_NAME.prefix}\${meta.requestId}${START_STDERR_LOG_NAME.suffix}\``
+    )
+  })
+
   it('does not flag a directory whose only change is an exempt entry added inside it', () => {
     const root = mkdtempSync(join(tmpdir(), 'real-runtime-guard-'))
     try {
@@ -370,6 +546,68 @@ describe('real runtime directory guard', () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+
+  it('exempts a task with no lock whose driver log changed during the run, never one whose log is unchanged, absent or at another depth', () => {
+    const root = mkdtempSync(join(tmpdir(), 'real-runtime-guard-'))
+    try {
+      const cutoff = Date.now() - 60_000
+      const before = new Date(cutoff - 3_600_000)
+      const tasks = ['ran', 'quiet', 'none', 'shallow', 'deep']
+      mkdirSync(join(root, 'logs', 'owner-repo'), { recursive: true })
+      for (const task of tasks) {
+        mkdirSync(join(root, 'tasks-execution', task, 'output', 'x'), { recursive: true })
+        mkdirSync(join(root, 'engine-runs', task), { recursive: true })
+      }
+      // ran: its driver wrote its log during the run, holding no lock or run record at either read
+      writeFileSync(join(root, 'tasks-execution', 'ran', ...DRIVER_LOG_PATH), 'line\n')
+      // quiet: its driver log predates the run; touching its metadata moves only the ctime
+      const quietLog = join(root, 'tasks-execution', 'quiet', ...DRIVER_LOG_PATH)
+      writeFileSync(quietLog, 'line\n')
+      utimesSync(quietLog, before, before)
+      chmodSync(quietLog, 0o600)
+      // shallow and deep: a file named like the driver log, at another depth
+      writeFileSync(join(root, 'tasks-execution', 'shallow', 'driver.log'), 'line\n')
+      writeFileSync(join(root, 'tasks-execution', 'deep', 'output', 'x', 'driver.log'), 'line\n')
+      for (const task of tasks) {
+        writeFileSync(join(root, 'tasks-execution', task, 'state'), 'x')
+        writeFileSync(join(root, 'engine-runs', task, 'checkpoints.sqlite'), 'x')
+        writeFileSync(join(root, 'logs', `${task}.ndjson`), 'x')
+        writeFileSync(join(root, 'logs', 'owner-repo', `${task}.ndjson`), 'x')
+      }
+      writeFileSync(join(root, 'stray'), 'x')
+      expect(liveTaskPrefixes(root)).toEqual([])
+      expect(driverRanSincePrefixes(root, cutoff)).toEqual([
+        join('tasks-execution', 'ran'),
+        join('engine-runs', 'ran'),
+        join('logs', 'ran.ndjson'),
+        join('logs', 'owner-repo', 'ran.ndjson')
+      ])
+      const found = touchedSince(root, cutoff, [], [])
+      expect(found.some((p) => p.includes('ran'))).toBe(false)
+      for (const task of ['quiet', 'none', 'shallow', 'deep']) {
+        expect(found).toContain(join('tasks-execution', task, 'state'))
+        expect(found).toContain(join('engine-runs', task, 'checkpoints.sqlite'))
+        expect(found).toContain(join('logs', `${task}.ndjson`))
+        expect(found).toContain(join('logs', 'owner-repo', `${task}.ndjson`))
+      }
+      expect(found).toContain(join('tasks-execution', 'shallow', 'driver.log'))
+      expect(found).toContain(join('tasks-execution', 'deep', 'output', 'x', 'driver.log'))
+      expect(found).not.toContain(join('tasks-execution', 'quiet', ...DRIVER_LOG_PATH))
+      expect(found).toContain('stray')
+      // a driver log last written before the cutoff does not count
+      expect(driverRanSincePrefixes(root, Date.now() + 60_000)).toEqual([])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("holds the driver log's path equal to its writer's", () => {
+    const writer = readFileSync(join(REPO_ROOT, 'harness', 'kernel', 'log', 'client', 'loop-log.ts'), 'utf-8')
+    expect(DRIVER_LOG_PATH).toEqual(['output', 'driver.log'])
+    expect(writer).toContain(
+      `return runPath(root, issue, { area: '${DRIVER_LOG_PATH[0]}', file: '${DRIVER_LOG_PATH[1]}' })`
+    )
   })
 
   // That the Log sink honours these names is proven by the real producer runs below, which find their events in these files.

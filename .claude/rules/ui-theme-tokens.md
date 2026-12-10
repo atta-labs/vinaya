@@ -69,6 +69,10 @@ Adding a `--color-*` line to `@theme inline` for one of these is not adding a va
 
 A font is never named in code: no font family in a class (`font-['DM_Mono']`), a style or `next/font`. A radius is a `rounded-*` step, never a length (`rounded-[6px]`); `rounded-none` and `rounded-full` are shapes, not theme radii, and stay allowed.
 
+Set type through `Text` or `Heading` props. Use `size` for a size such as `sm`, `tracking` for letter spacing and `leading` for line height. Use `variant='eyebrow'` for the small tracked label. Use the theme spacing scale for padding, margin, gaps and space between children, such as `p-3`, `m-2`, `gap-4` and `space-x-2`.
+
+The UI check flags arbitrary font sizes, tracking, leading, radii and literal spacing lengths such as `p-[13px]` and `gap-[0.4rem]`. Layout utilities such as `grid-cols-[…]` and `w-[calc(…)]` and spacing computed with `var()` or `calc()` are allowed by these patterns. Shared variants in `packages/ui/src/components/` and `packages/ui/src/styles/` may define their own typography and spacing.
+
 ## Who declares variables
 
 Only two places declare CSS variables:
@@ -109,3 +113,5 @@ No other icon library (`react-icons`, Heroicons, Phosphor, Tabler, `@radix-ui/re
 ## Code that already breaks a rule
 
 Some of the portal's code predates these rules. The rules hold for every line written from now on: new code follows them, an edit does not add a violation, and a violation an edit touches is fixed rather than copied.
+
+For the arbitrary-value rules above, `scripts/vinaya-checks/ui-rules.baseline.json` records the existing violation counts by file and rule. A changed file must match those counts. The check also runs for baseline-only edits and verifies that each edited count matches the source and does not increase from the merge base. A line carrying a violation can move within the same file when its text is unchanged and the diff removes a matching occurrence. Clean up any remaining violations before renaming a file. After removing violations or deleting a file, run `bun scripts/vinaya-checks/ui-rules-baseline.ts` from the checkout and commit the lowered counts with the cleanup.

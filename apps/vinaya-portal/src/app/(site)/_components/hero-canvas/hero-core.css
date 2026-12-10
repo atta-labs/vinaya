@@ -125,3 +125,20 @@ body:has([data-portal-bar="hold"]) [data-bare] :is(a[href="/"], button[aria-labe
     animation: none;
   }
 }
+
+/* The landing holds the page at the top while its intro plays (VinayaHeroEmblem.tsx lifts `data-hero-hold` once the
+   energy rises out of main). Server-rendered, so it holds from the first paint, before any script runs. The hold ends
+   on its own after 15 s (the same cap as INTRO_LOCK_MAX_MS) with no script at all: a zero-length animation that
+   starts then sets the scroll back and keeps it, so a page whose scripts never run still scrolls. */
+@keyframes hero-hold-cap {
+  from,
+  to {
+    overflow-y: auto;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-site-scroll]:has([data-hero-hold]) {
+    overflow-y: hidden;
+    animation: hero-hold-cap 1ms 15s forwards;
+  }
+}

@@ -30,7 +30,7 @@ import { ArrowRight, ArrowUpRight, Check, ChevronRight, Hand, Minus, TriangleAle
 import { type RefObject, useMemo } from 'react'
 import type { ReviewerView, StoryEntryView, TaskStateName, TaskView, TokensView } from '@vinaya/mission-control'
 import type { MissionControlLinks } from '@vinaya/mission-control'
-import { TaskTerminal } from './task-terminal'
+import { clockText, TaskTerminal, timeZoneOf } from './task-terminal'
 
 export const PERSON_NEEDED_STATES: readonly TaskStateName[] = ['needs_you', 'presumed_dead', 'stopped_itself']
 
@@ -53,10 +53,10 @@ export function waitText(now: number, since: number | null): string {
   return durationText(elapsed(now, since))
 }
 
-export function updateTimeText(at: number | null): string {
-  if (at === null) return 'unknown'
-  const date = new Date(at)
-  return Number.isNaN(date.getTime()) ? 'unknown' : `${date.toISOString().slice(11, 19)} UTC`
+/** A recorded time as the clock in the served zone, followed by that zone's name; "unknown" when none was recorded. */
+export function updateTimeText(at: number | null, timeZone?: string | null): string {
+  const clock = clockText(at, timeZone)
+  return clock === 'unknown' ? clock : `${clock} ${timeZoneOf(timeZone)}`
 }
 
 const STORY_MARKS = {
@@ -114,13 +114,7 @@ const STORY_INK: Record<FeedMarkName, string> = {
   person: toneClasses.warning
 }
 
-/** The clock time alone, for a list that already says every time is UTC. */
-function clockText(at: number | null): string {
-  const text = updateTimeText(at)
-  return text === 'unknown' ? text : text.slice(0, 8)
-}
-
-function Story({ entries }: { entries: StoryEntryView[] }) {
+function Story({ entries, timeZone }: { entries: StoryEntryView[]; timeZone?: string | null }) {
   if (entries.length === 0) return <Text tone='muted'>No story entries recorded.</Text>
 
   return (
@@ -133,8 +127,8 @@ function Story({ entries }: { entries: StoryEntryView[] }) {
             className='grid grid-cols-[70px_16px_minmax(0,1fr)_auto] items-baseline gap-2.5 border-b border-border py-2'
             data-story-line={entry.id}
           >
-            <span className='text-muted-foreground' title={updateTimeText(entry.at)}>
-              {clockText(entry.at)}
+            <span className='text-muted-foreground' title={updateTimeText(entry.at, timeZone)}>
+              {clockText(entry.at, timeZone)}
             </span>
             <StoryMark mark={mark} />
             <span className={cn('wrap-anywhere', STORY_INK[mark])}>{entry.text}</span>
@@ -216,7 +210,9 @@ function Rounds({ task }: { task: TaskView }) {
         {task.rounds.map((round) => (
           <TableRow key={round.n}>
             <TableHead scope='row'>R{round.n}</TableHead>
-            <TableCell title={`started ${updateTimeText(round.startedAt)}`}>{durationText(round.wallMs)}</TableCell>
+            <TableCell title={`started ${updateTimeText(round.startedAt, task.timeZone)}`}>
+              {durationText(round.wallMs)}
+            </TableCell>
             <TableCell>
               {round.confidence == null ? (
                 <Text as='span' size='xs' tone='muted'>
@@ -399,7 +395,7 @@ export function TaskDrawer({ repository, task, now, open, onClose, finalFocus, l
             {readTerminal ? <TabsTrigger value='terminal'>Terminal</TabsTrigger> : null}
           </TabsList>
           <TabsContent value='story' className='mt-4 flex flex-col gap-4'>
-            <Story entries={task.story} />
+            <Story entries={task.story} timeZone={task.timeZone} />
             <Text as='span' variant='eyebrow' size='xs' tone='muted' className='pt-1.5'>
               Rounds
             </Text>
@@ -414,7 +410,13 @@ export function TaskDrawer({ repository, task, now, open, onClose, finalFocus, l
           </TabsContent>
           {readTerminal ? (
             <TabsContent value='terminal' className='mt-4 flex min-h-96 flex-col'>
-              <TaskTerminal repository={repository} task={task.task} placement='drawer' read={readTerminal} />
+              <TaskTerminal
+                repository={repository}
+                task={task.task}
+                placement='drawer'
+                read={readTerminal}
+                timeZone={task.timeZone}
+              />
             </TabsContent>
           ) : null}
         </Tabs>

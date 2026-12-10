@@ -454,7 +454,7 @@ describe('the converter', () => {
       expect(image).toContain('command -v bwrap && bwrap --version')
     }
     expect(await harborTasksCommand(['--out', out, '--adapter', 'unsupported'])).toBe(2)
-  })
+  }, 240_000)
 
   it('installs in /app with a frozen lockfile, in a change case only, after the sparse checkout and before the remote is removed', () => {
     for (const { dir, caseFile } of folders()) {

@@ -7,7 +7,8 @@
  * nothing from `src/`, so it adds no dependent to any module's test selection.
  *
  * Every file whose mtime/ctime, and every directory whose birth time, is at or
- * after this process's own start was written during this run. The controller's
+ * after this process's own start was written during this run (inside a task's
+ * folder, by mtime alone: see the task sweep below). The controller's
  * recomputable test-plan cache is always exempt because it is written before
  * the test command starts. Two further paths are exempt only when `VINAYA_TASK` says a
  * dispatched run is live, because that run legitimately writes them while its
@@ -17,9 +18,36 @@
  * loop on this host writes them. A dead pid is not live and stays flagged. So is a
  * launched task holding no lock yet whose run record
  * (`tasks-execution/<task>/control/run/<runId>.json`) names a running process.
+ * A task whose driver ran during the run is exempt the same way, even when it held
+ * no lock or live run record at the run's start or end: its driver log
+ * (`tasks-execution/<task>/output/driver.log`, exactly that depth, a regular file)
+ * has an mtime at or after the cutoff. Decided by that path and mtime alone, never
+ * the log's contents or its ctime, and never by any other file in the task's folder;
+ * a `driver.log` at any other depth does not count. The precise blind spot: a test
+ * that itself writes a task's driver log hides every other write it makes to that
+ * task's folders and Log files.
  *
  * The plan drafts folder (`plan-drafts`, directly under the runtime directory) is exempt whole: a plan tool on the host
  * stores drafts and review states there while tests run, and those files and their staging files are not a test's.
+ *
+ * Three more writers on the host are exempt by path, whatever runs. A stats run's store (`statistics`, directly under
+ * the runtime directory, matched as the whole first path segment) is exempt whole and skipped unread; a sibling whose
+ * name only starts the same way (`statistics-old`), or a regular file named `statistics`, is judged like any path. A forge sync's state folder
+ * (`logs/<repository>/.forge-sync`, exactly one repository folder below `logs`) is exempt whole and skipped unread, as
+ * the hook state is; a `.forge-sync` folder at any other depth is judged like any path. A task launch writes two files
+ * before its run record or lock exists, and each is exempt by exact name and depth, never by its folder:
+ * `tasks-execution/unscoped/control/start-request-<id>.json` and
+ * `tasks-execution/<issue>/output/task-start-<id>.stderr.log`. Those folders are still walked, so every other file in
+ * them is judged on its own path; a folder born during the run is not flagged when it is `tasks-execution` or a folder
+ * between it and such a file, and holds one. The precise blind spot: a test that itself writes into the statistics
+ * store, into a `.forge-sync` folder one repository below `logs`, or one of the two launch files as a regular file is
+ * not detected, and neither is a test that creates a launch folder holding one, when nothing else it wrote lies beneath.
+ *
+ * A file inside a task's folder (`engine-runs/<task>/…` or `tasks-execution/<task>/…`, `<task>` one segment) is judged
+ * by its mtime alone, not its ctime: the task sweep unlocks and removes a finished task's folder while tests run, which
+ * moves a file's ctime but never its mtime. A file there whose mtime moved is still flagged, and a file anywhere else
+ * is still judged by mtime or ctime. The precise blind spot: a test that only changes a pre-existing file's metadata
+ * there (its mode, owner or links), or unlinks it, is not detected.
  *
  * Liveness is read twice: once when this module loads, before any test writes,
  * and again at the check; a task live at either is exempt. A loop that is live
@@ -27,7 +55,7 @@
  * naming a dead pid) wrote its folders during the run, so it stays exempt.
  * Known limits: a task live at start stays exempt for the whole run, even after
  * its loop ends; a loop that both starts and ends inside one run is live at
- * neither read and stays flagged; the instant between a launch claiming a task
+ * neither read and stays flagged unless it wrote its driver log (see above); the instant between a launch claiming a task
  * and writing its run record, about one second, names no running process and
  * stays flagged; and a stale lock whose pid now names an
  * unrelated process, or a lock naming this process's own pid, reads as live.
@@ -182,6 +210,101 @@ export function isPlanDraftsPath(rel: string): boolean {
   return rel.split(sep)[0] === PLAN_DRAFTS_DIRNAME
 }
 
+/**
+ * The statistics store's folder, directly under the runtime directory. A literal, not an import, as the plan drafts
+ * folder's is; the guard's test holds it equal to the statistics store's `STATISTICS_DIRNAME`.
+ */
+export const STATISTICS_STORE_DIRNAME = 'statistics'
+
+/**
+ * Whether `rel` is the statistics store's folder, or a folder or file beneath it. A stats run on the host writes its
+ * store there while any test run is in progress, so its time says nothing about this run's tests. The folder is matched
+ * as a whole first path segment: a sibling whose name only starts the same way is judged like any path.
+ */
+export function isStatisticsStorePath(rel: string): boolean {
+  return rel.split(sep)[0] === STATISTICS_STORE_DIRNAME
+}
+
+/**
+ * The forge sync's state folder inside a repository's Log folder. A literal, not an import; the guard's test holds it
+ * equal to the forge sync's own declaration.
+ */
+export const FORGE_SYNC_STATE_DIRNAME = '.forge-sync'
+
+/**
+ * Whether `rel` is a forge sync's state, its folder or a file in it (`logs/<repository>/.forge-sync/…`), with
+ * `<repository>` exactly one segment. A forge sync on the host rewrites that state while any test run is in progress,
+ * so its time says nothing about this run's tests. The walk skips the folder by its path, unread, as it skips the hook
+ * state; a `.forge-sync` folder at any other depth is judged like any path.
+ */
+export function isForgeSyncState(rel: string): boolean {
+  const parts = rel.split(sep)
+  return (
+    parts.length >= 3 &&
+    parts[0] === 'logs' &&
+    parts[1] !== '' &&
+    parts[1] !== '.' &&
+    parts[1] !== '..' &&
+    parts[2] === FORGE_SYNC_STATE_DIRNAME
+  )
+}
+
+/**
+ * The names a task launch gives the two files it writes before the task's run record or lock exists: the start request
+ * (`start-request-<id>.json` in `tasks-execution/unscoped/control`) and the start stderr log
+ * (`task-start-<id>.stderr.log` in `tasks-execution/<issue>/output`). Literals, not an import; the guard's test holds
+ * them equal to the launch's own.
+ */
+export const START_REQUEST_NAME = { prefix: 'start-request-', suffix: '.json' } as const
+export const START_STDERR_LOG_NAME = { prefix: 'task-start-', suffix: '.stderr.log' } as const
+
+/** Whether `name` is `<prefix><id><suffix>` with a non-empty `<id>`. */
+function namedLike(name: string, shape: { prefix: string; suffix: string }): boolean {
+  return (
+    name.length > shape.prefix.length + shape.suffix.length &&
+    name.startsWith(shape.prefix) &&
+    name.endsWith(shape.suffix)
+  )
+}
+
+/**
+ * Whether `rel` is one of a task launch's two early files, matched by exact name and depth:
+ * `tasks-execution/unscoped/control/start-request-<id>.json` or
+ * `tasks-execution/<issue>/output/task-start-<id>.stderr.log`, with `<issue>` exactly one segment. A launch on the host
+ * writes them while any test run is in progress, before its run record names a running process, so their time says
+ * nothing about this run's tests. Every other file in those folders is judged on its own path.
+ */
+export function isTaskLaunchFile(rel: string): boolean {
+  const parts = rel.split(sep)
+  if (parts.length !== 4 || parts[0] !== 'tasks-execution') return false
+  const name = parts[3] as string
+  if (parts[1] === 'unscoped' && parts[2] === 'control' && namedLike(name, START_REQUEST_NAME)) return true
+  return (
+    parts[1] !== '' &&
+    parts[1] !== '.' &&
+    parts[1] !== '..' &&
+    parts[2] === 'output' &&
+    namedLike(name, START_STDERR_LOG_NAME)
+  )
+}
+
+/**
+ * Whether `rel` is a file inside a task's folder, `engine-runs/<task>/…` or `tasks-execution/<task>/…`, with `<task>`
+ * exactly one segment, so a change of its ctime alone does not count as a write. The task sweep unlocks and removes a
+ * finished task's folder on the host while any test run is in progress; that moves a file's ctime but never its mtime.
+ * A file there whose mtime moved during the run is still flagged.
+ */
+export function isTaskSweepCtimeOnly(rel: string): boolean {
+  const parts = rel.split(sep)
+  return (
+    parts.length >= 3 &&
+    (parts[0] === 'engine-runs' || parts[0] === 'tasks-execution') &&
+    parts[1] !== '' &&
+    parts[1] !== '.' &&
+    parts[1] !== '..'
+  )
+}
+
 export function exemptPrefixes(env: NodeJS.ProcessEnv): string[] {
   const task = env.VINAYA_TASK
   const controllerCache = join('tasks-execution', 'unscoped', 'output', 'test-run-cache.json')
@@ -204,21 +327,39 @@ function pidRunning(pid: unknown): boolean {
   }
 }
 
-/** Exempt prefixes for every task under `root` whose lock names a running process. */
-export function liveTaskPrefixes(root: string): string[] {
-  let tasks: string[]
+/** The task folders under `root`'s `tasks-execution`; `[]` when it does not exist. */
+function taskFolders(root: string): string[] {
   try {
-    tasks = readdirSync(join(root, 'tasks-execution'))
+    return readdirSync(join(root, 'tasks-execution'))
   } catch {
     return []
   }
-  // A live driver's Log lands in `logs/<owner>-<repo>/<task>.ndjson`, one folder per repository.
-  let logFolders: string[]
+}
+
+/** A driver's Log lands in `logs/<owner>-<repo>/<task>.ndjson`, one folder per repository: those folders. */
+function repositoryLogFolders(root: string): string[] {
   try {
-    logFolders = readdirSync(join(root, 'logs')).filter((name) => !name.endsWith('.ndjson'))
+    return readdirSync(join(root, 'logs')).filter((name) => !name.endsWith('.ndjson'))
   } catch {
-    logFolders = []
+    return []
   }
+}
+
+/** The prefixes a task's running driver writes: its two folders and its Log files. */
+function taskRunPrefixes(task: string, logFolders: string[]): string[] {
+  return [
+    join('tasks-execution', task),
+    join('engine-runs', task),
+    join('logs', `${task}.ndjson`),
+    ...logFolders.map((folder) => join('logs', folder, `${task}.ndjson`))
+  ]
+}
+
+/** Exempt prefixes for every task under `root` whose lock names a running process. */
+export function liveTaskPrefixes(root: string): string[] {
+  const tasks = taskFolders(root)
+  if (tasks.length === 0) return []
+  const logFolders = repositoryLogFolders(root)
   const out: string[] = []
   for (const task of tasks) {
     let live = false
@@ -231,13 +372,38 @@ export function liveTaskPrefixes(root: string): string[] {
     // A launched task holds no lock until its runner starts: its run record names the launched process.
     if (!live) live = runRecordNamesRunningProcess(join(root, 'tasks-execution', task))
     // A live Engine run also writes its checkpoints under `engine-runs/<task>`.
-    if (live)
-      out.push(
-        join('tasks-execution', task),
-        join('engine-runs', task),
-        join('logs', `${task}.ndjson`),
-        ...logFolders.map((folder) => join('logs', folder, `${task}.ndjson`))
-      )
+    if (live) out.push(...taskRunPrefixes(task, logFolders))
+  }
+  return out
+}
+
+/**
+ * A task's driver log, under its folder in `tasks-execution`: the output area, then the file. Literals, not an import,
+ * as the stream names are; the guard's test holds them equal to the driver log's writer.
+ */
+export const DRIVER_LOG_PATH: readonly string[] = ['output', 'driver.log']
+
+/**
+ * Exempt prefixes, the same ones `liveTaskPrefixes` gives a live task, for every task under `root` whose driver log
+ * (`tasks-execution/<task>/output/driver.log`, a regular file) has an mtime at or after `sinceMs`: its driver ran
+ * during the run, even if it held no lock or live run record at either liveness read. Decided by the log's path and
+ * mtime alone — never its contents, its ctime, or any other file in the task's folder.
+ */
+export function driverRanSincePrefixes(root: string, sinceMs: number): string[] {
+  const tasks = taskFolders(root)
+  if (tasks.length === 0) return []
+  let logFolders: string[] | undefined
+  const out: string[] = []
+  for (const task of tasks) {
+    let st: ReturnType<typeof lstatSync>
+    try {
+      st = lstatSync(join(root, 'tasks-execution', task, ...DRIVER_LOG_PATH))
+    } catch {
+      continue
+    }
+    if (!st.isFile() || st.mtimeMs < sinceMs) continue
+    logFolders ??= repositoryLogFolders(root)
+    out.push(...taskRunPrefixes(task, logFolders))
   }
   return out
 }
@@ -280,7 +446,13 @@ export function touchedSince(
   const touched: string[] = []
   // The repository folders under `logs` that hold the sanctioned append's file.
   const sanctionedFolders = new Set<string>()
-  const exemptAll = [...exempt, ...liveAtStart, ...liveTaskPrefixes(root)]
+  // Every folder from `tasks-execution` down to a task launch's early file found by the walk.
+  const launchFolders = new Set<string>()
+  const noteLaunchFile = (rel: string): void => {
+    const parts = rel.split(sep)
+    for (let i = 1; i < parts.length; i++) launchFolders.add(parts.slice(0, i).join(sep))
+  }
+  const exemptAll = [...exempt, ...liveAtStart, ...liveTaskPrefixes(root), ...driverRanSincePrefixes(root, sinceMs)]
   const walk = (dir: string): void => {
     let entries: Dirent[]
     try {
@@ -296,7 +468,11 @@ export function touchedSince(
       // Decided from the path and the listed type alone, before any stat: a local copy's delivery folder is
       // skipped unread (it can hold tens of thousands of files), and a sanctioned append's regular file is
       // recorded without a stat. A listing that reports no type answers false and falls through to the stat.
-      if (entry.isDirectory() && (isLocalCopyDeliveryState(rel) || isAgentHookState(rel))) continue
+      if (
+        entry.isDirectory() &&
+        (isLocalCopyDeliveryState(rel) || isAgentHookState(rel) || isForgeSyncState(rel) || isStatisticsStorePath(rel))
+      )
+        continue
       if (entry.isFile() && isSanctionedAppend(rel)) {
         sanctionedFolders.add(rel.split(sep)[1] as string)
         continue
@@ -316,7 +492,9 @@ export function touchedSince(
           st.birthtimeMs >= sinceMs &&
           !isLocalCopyDeliveryState(rel) &&
           !isAgentHookState(rel) &&
-          !isPlanDraftsPath(rel)
+          !isPlanDraftsPath(rel) &&
+          !isForgeSyncState(rel) &&
+          !isStatisticsStorePath(rel)
         )
           touched.push(rel)
         walk(full)
@@ -331,13 +509,23 @@ export function touchedSince(
         // An agent session's hook state, not this run's: see `isAgentHookState`.
       } else if (st.isFile() && isPlanDraftsPath(rel)) {
         // A stored draft, review state or staging file, not this run's: see `isPlanDraftsPath`.
-      } else if (st.mtimeMs >= sinceMs || st.ctimeMs >= sinceMs) touched.push(rel)
+      } else if (st.isFile() && rel.includes(sep) && isStatisticsStorePath(rel)) {
+        // A stats run's store, not this run's: see `isStatisticsStorePath`. A file named like the folder, directly
+        // under the runtime directory, is not the store and stays judged.
+      } else if (st.isFile() && isForgeSyncState(rel)) {
+        // A forge sync's state, not this run's: see `isForgeSyncState`.
+      } else if (st.isFile() && isTaskLaunchFile(rel)) {
+        // A task launch's early file, not this run's: see `isTaskLaunchFile`. Its folders are judged after the walk.
+        noteLaunchFile(rel)
+      } else if (st.mtimeMs >= sinceMs || (st.ctimeMs >= sinceMs && !isTaskSweepCtimeOnly(rel))) touched.push(rel)
     }
   }
   walk(root)
   // A parent the sanctioned append created is not a leak of its own; every
   // other path beneath it was judged on its own above.
   return touched.filter((rel) => {
+    // Likewise a folder a task launch created on the way to its early file.
+    if (launchFolders.has(rel)) return false
     if (sanctionedFolders.size === 0) return true
     const parts = rel.split(sep)
     if (parts[0] !== 'logs') return true

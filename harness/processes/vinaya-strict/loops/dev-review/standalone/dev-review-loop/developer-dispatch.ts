@@ -9,9 +9,9 @@
  * path it always had.
  */
 
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { hostname as osHostname, tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import {
   defaultIsPidAlive,
   normalizeOutcome,
@@ -881,19 +881,64 @@ function configValue(key: string): string | null {
 const CONFIG_LOCK_ATTEMPTS = 5
 const CONFIG_LOCK_RETRY_MS = 500
 
-/** Runs a git config write, retrying while another process holds `.git/config`'s lock. */
+/** A config lock last changed longer ago than this is a killed run's leftover, far above any real config write. */
+export const CONFIG_LOCK_STALE_MS = 10 * 60 * 1000
+
+/** Where `retryOnConfigLock` finds the lock file, reads the clock and records a removal. */
+export interface ConfigLockEnv {
+  /** The repository's own config lock file. */
+  lockPath: () => string
+  /** This machine's clock, in milliseconds. */
+  now: () => number
+  /** Records one line in the Log. */
+  log: (line: string) => void
+}
+
+const defaultConfigLockEnv: ConfigLockEnv = {
+  lockPath: () => join(resolve(sh('git', ['rev-parse', '--git-common-dir']).trim()), 'config.lock'),
+  now: () => Date.now(),
+  log: (line) => console.error(`vinaya dev-review-loop: ${line}`)
+}
+
+/**
+ * Runs a git config write, retrying while another process holds the repository config's lock.
+ * When every retry still finds the lock and the lock file was last changed longer ago than
+ * `CONFIG_LOCK_STALE_MS` (its own modification time against this machine's clock), the lock is
+ * a killed run's leftover: it is removed once, one Log line names it and its age, and the write
+ * is made once more. A younger lock is never removed.
+ */
 export function retryOnConfigLock<T>(
   write: () => T,
-  sleep: (ms: number) => void = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+  sleep: (ms: number) => void = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+  env: ConfigLockEnv = defaultConfigLockEnv
 ): T {
   for (let attempt = 1; ; attempt++) {
     try {
       return write()
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      if (attempt >= CONFIG_LOCK_ATTEMPTS || !/could not lock config file/.test(message)) throw error
-      sleep(CONFIG_LOCK_RETRY_MS)
+      if (!/could not lock config file/.test(message)) throw error
+      if (attempt < CONFIG_LOCK_ATTEMPTS) {
+        sleep(CONFIG_LOCK_RETRY_MS)
+        continue
+      }
+      if (!removeStaleConfigLock(env)) throw error
+      return write()
     }
+  }
+}
+
+/** Removes the config lock when it is older than the stale age; true when it was removed. */
+function removeStaleConfigLock(env: ConfigLockEnv): boolean {
+  try {
+    const lockPath = env.lockPath()
+    const ageMs = env.now() - statSync(lockPath).mtimeMs
+    if (ageMs <= CONFIG_LOCK_STALE_MS) return false
+    rmSync(lockPath)
+    env.log(`removed stale git config lock ${lockPath}, last changed ${Math.round(ageMs / 60000)} minutes ago`)
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -927,7 +972,7 @@ export function createTaskWorktreeFromRemote(branch: string): void {
     )
   }
   sh('git', ['worktree', 'add', worktreeDir, branch])
-  sh('git', ['-C', worktreeDir, 'branch', '-u', `origin/${branch}`])
+  retryOnConfigLock(() => sh('git', ['-C', worktreeDir, 'branch', '-u', `origin/${branch}`]))
 }
 
 /** The start found a remote task branch its existing worktree cannot fast-forward to. */

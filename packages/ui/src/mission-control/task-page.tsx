@@ -36,7 +36,7 @@ import { NextLink } from '../lib/next-link'
 import { cn } from '../lib/utils'
 import { seatMark } from './live-list'
 import { PERSON_NEEDED_STATES, updateTimeText } from './task-drawer'
-import { TaskTerminal, type TerminalTurn } from './task-terminal'
+import { clockText, TaskTerminal, type TerminalTurn } from './task-terminal'
 
 export type TaskPageViewProps = {
   repository: string
@@ -155,7 +155,7 @@ function TaskFactsLine({ repository, task, now }: { repository: string; task: Ta
       {task.pr !== null && <RecordedLink href={prHref}>{prHref ? `pull request ${task.pr}` : task.pr}</RecordedLink>}
       <Fact>{task.model ?? 'model unknown'}</Fact>
       <Fact>{task.machine ?? 'machine unknown'}</Fact>
-      <Fact>started {updateTimeText(task.startedAt ?? null)}</Fact>
+      <Fact>started {updateTimeText(task.startedAt ?? null, task.timeZone)}</Fact>
       <Fact>running {durationText(running)}</Fact>
       <Fact>
         round {latestRound} of {task.roundLimit ?? UNKNOWN}
@@ -176,7 +176,7 @@ function WaitingCard({ repository, task, now }: { repository: string; task: Task
       <div className='flex flex-col gap-2'>
         <PageHeading level={2} size='xs' family='mono' tracking='widest' tone={amber ? 'warning' : 'destructive'}>
           WAITING ON YOU · {durationText(elapsed(task.attentionSince, now))} · SINCE{' '}
-          {updateTimeText(task.attentionSince)}
+          {updateTimeText(task.attentionSince, task.timeZone)}
         </PageHeading>
         <Text size='md' leading='normal' tone='foreground' className='wrap-anywhere'>
           {task.reason ?? UNKNOWN}
@@ -227,12 +227,6 @@ function Verdict({ reviewer }: { reviewer: ReviewerView }) {
   )
 }
 
-/** A recorded time as the clock alone; the card's own line already says UTC. */
-function clockOnly(at: number | null): string {
-  const text = updateTimeText(at)
-  return text === UNKNOWN ? text : text.slice(0, 8)
-}
-
 const OUTCOME_TONE: Record<NonNullable<RoundView['outcome']>, TypeTone> = {
   green: 'success',
   changes_requested: 'destructive',
@@ -242,10 +236,12 @@ const OUTCOME_TONE: Record<NonNullable<RoundView['outcome']>, TypeTone> = {
 function RoundCard({
   round,
   runStartedAt,
+  timeZone,
   onChoose
 }: {
   round: RoundView
   runStartedAt: TaskView['startedAt']
+  timeZone: TaskView['timeZone']
   onChoose: (turn: TerminalTurn) => void
 }) {
   return (
@@ -255,7 +251,7 @@ function RoundCard({
           Round {round.n}
         </PageHeading>
         <Text as='span' size='xs' tone='muted' className='truncate'>
-          started {updateTimeText(round.startedAt)} · {durationText(round.wallMs)}
+          started {updateTimeText(round.startedAt, timeZone)} · {durationText(round.wallMs)}
         </Text>
         <span className='flex-1' />
         <Text as='span' size='xs' tone={round.outcome ? OUTCOME_TONE[round.outcome] : 'muted'}>
@@ -293,7 +289,7 @@ function RoundCard({
               </Text>
               {reviewer ? <Verdict reviewer={reviewer} /> : <span />}
               <Text as='span' size='xs' family='mono' tone='muted' className='col-span-2 truncate'>
-                {clockOnly(startedAt ?? null)} → {clockOnly(endedAt ?? null)} ·{' '}
+                {clockText(startedAt ?? null, timeZone)} → {clockText(endedAt ?? null, timeZone)} ·{' '}
                 {durationText(elapsed(startedAt, endedAt))}
               </Text>
               <Text
@@ -329,7 +325,13 @@ function Rounds({ task, onChoose }: { task: TaskView; onChoose: (turn: TerminalT
       {/* One row of rounds that scrolls sideways, as the board's round columns do, however many rounds the run reaches. */}
       <div className='flex gap-3 overflow-x-auto pb-2'>
         {task.rounds.map((round) => (
-          <RoundCard key={round.n} round={round} runStartedAt={task.startedAt} onChoose={onChoose} />
+          <RoundCard
+            key={round.n}
+            round={round}
+            runStartedAt={task.startedAt}
+            timeZone={task.timeZone}
+            onChoose={onChoose}
+          />
         ))}
         {Array.from({ length: unreached }, (_, index) => latest + index + 1).map((n) => (
           <Card
@@ -481,7 +483,10 @@ function Details({ repository, task, now }: { repository: string; task: TaskView
             ['Machine', task.machine ?? UNKNOWN],
             ['Model', task.model ?? UNKNOWN],
             ['Round limit', String(task.roundLimit ?? UNKNOWN)],
-            ['Merged', task.prState === 'merged' ? updateTimeText(task.prStateSince) : 'not yet, per the Log']
+            [
+              'Merged',
+              task.prState === 'merged' ? updateTimeText(task.prStateSince, task.timeZone) : 'not yet, per the Log'
+            ]
           ]}
         />
       </Panel>
@@ -552,6 +557,7 @@ function TaskPageBody({ repository, taskNumber, task, now, read, backHref, pictu
               embedded
               picture={picture}
               scrollToTurn={scrollToTurn}
+              timeZone={task?.timeZone}
             />
           </section>
         </div>

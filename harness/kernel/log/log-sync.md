@@ -205,7 +205,7 @@ An answer is descriptive. It reports what the log recorded and never that one ch
 
 **Human labels** (`HumanLabel`, `questions/labels.ts`) carry a fact the Log never captures on its own: a later reversal, an incident, a human's verdict that a gate's rejection was false. A label states its `kind` (`'false_rejection'`, `'reversal'` or `'incident'`), the unit of work it names and its `provenance` — freeform text naming where it came from. A label is an optional second argument to the question that reads it, never a row the Log stored; with none supplied, every figure that depends on one reads unknown with the reason `'no labels recorded'` (`NO_LABELS_REASON`), never zero. A gate rejection is not, by itself, evidence of a prevented bug, and no recorded escape is not evidence of zero escapes — a label is the only way either judgment enters a question's answer, and it always arrives from outside the Log.
 
-### Question 1 — does a cheaper model finish?
+### Question 1 — how often do runs reach green, by model?
 
 `completionByModel`. For each model, over the units of work it took part in:
 
@@ -215,7 +215,7 @@ An answer is descriptive. It reports what the log recorded and never that one ch
 - **roundsToGreen** — for the green units, how many went green in one round, in two, and so on, ascending;
 - **timeToGreenMs** — the loop's own `time_to_green_ms` of each green unit, ascending, taken from the unit's last `journal_finalized` line. It is unknown, with the reason, when no unit went green or none recorded one; a green unit without one is named in `unknowns`.
 
-### Question 2 — are reviewers strict?
+### Question 2 — how often do reviewers ask for changes?
 
 `reviewerStrictness`. Reads the loop's `verdicts_read` event of each round, never a dispatch's outcome — a dispatch records only that it completed. For each reviewer role the round names:
 
@@ -255,7 +255,7 @@ A category with no complete interval is unknown, with the reason — nothing rec
 
 `catchesAndEscapes(dataset, labels?)`. A **catch** is something the Log recorded directly: a `checkFailures` count (`gate` `checked` lines with `outcome: 'fail'`) plus a `findingsResolved` count (finding ids named in a `findings_compared` line's `resolved` list) — their sum is `catches`. An **escape** is not something the Log can ever record on its own — this task's own boundary is explicit that a gate rejection is not automatically a prevented bug and that no recorded escape is not proof of zero escapes — so `escapes` is unknown, with the reason `'no labels recorded'`, unless a `HumanLabel` of kind `'reversal'` or `'incident'` was supplied; a `'false_rejection'` label names the opposite case and is never counted as an escape. With labels supplied but none naming an escape, `escapes` is a stated zero, not unknown.
 
-### Question 6 — which check catches most?
+### Question 6 — which checks fail most often?
 
 `checkOutcomes(dataset, labels?)`. For each check a `gate` `checked` line names, ascending by name: its **failures** (`outcome: 'fail'` lines), and **correctionTimesMs** — a run of one or more consecutive failures of that same check for the same unit of work is one episode, and its correction time runs from the *first* failure of that episode to the next `pass`, ascending; a later failure inside the same still-open episode never restarts the clock, nor counts as its own separate uncorrected failure. A check with no recorded failure reads `correctionTimesMs` as unknown with that reason; a check whose failures include an episode still open at the end of the data (no later `pass`) reads the episodes that did close as `correctionTimesMs`, and counts every failure of the still-open episode in `unknowns`, rather than folding either case into an empty but known list. By the convention Question 7 states below, a run ordinarily records a passing check only in its `summary` line, not as its own `checked` line — a standalone `checked` `pass` line is the exception this figure can use when one was in fact recorded, not something a check's absence of failures implies. Across the whole dataset, **ran**, **passed** and **skipped** are summed from every `gate` `summary` line's own count — these are a run's own totals, not attributable to one check, since a `summary` line never names which checks passed. **falseRejections** is a `'false_rejection'` label naming a unit this check failed for, counted; unknown with `'no labels recorded'` when no label was supplied at all, a stated zero when labels were supplied but none matches.
 

@@ -92,6 +92,21 @@ describe('the terminal lines', () => {
     )
     expect(html).toContain('12 older lines are not shown.')
     expect(clockText(0)).toBe('unknown')
+    const at = Date.UTC(2026, 10, 1, 4, 33, 34)
+    expect(clockText(at)).toBe('04:33:34')
+    expect(clockText(at, 'Asia/Bangkok')).toBe('11:33:34')
+    expect(clockText(at, 'Not/AZone')).toBe('04:33:34')
+    const zoned = renderToStaticMarkup(
+      createElement(TerminalView, {
+        repository: 'acme/widgets',
+        task: 7,
+        reading: 'open',
+        leftOut: 0,
+        lines: [{ ...line(1), at }],
+        timeZone: 'Asia/Bangkok'
+      })
+    )
+    expect(zoned).toContain('11:33:34')
   })
 
   it('a page with a line out of order, an unbounded text or an unknown mark is refused', () => {

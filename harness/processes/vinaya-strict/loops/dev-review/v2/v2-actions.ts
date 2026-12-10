@@ -87,6 +87,9 @@ import {
   isPlainDirectory,
   isUnnamedTest,
   type RecordedRoundTests,
+  type RoundTestBaseRun,
+  blockingRoundTests,
+  preExistingRoundTests,
   recordedDispatch,
   recordedRoundTests,
   recordOutput,
@@ -141,6 +144,12 @@ export interface RoundTestFailure {
   excerpt: string
   /** The directory the file's Bun runner group ran from, read from the group's start line; absent when unknown. */
   directory?: string
+  /**
+   * The file's run again at the round's base commit after a red round: `failed` only for a verified red run there,
+   * which makes the failure pre-existing; `passed`, or `none` with why no verdict was reached, keeps it blocking.
+   * Absent when the file was not run at the base.
+   */
+  atBase?: RoundTestBaseRun
 }
 
 export interface RoundTestsResult {
@@ -161,6 +170,11 @@ export interface RoundTestsResult {
   detail?: string
   /** What stopped the run's process group before it ended on its own. */
   stoppedBy?: 'cancel' | 'deadline'
+  /**
+   * The commit the round's base ref resolved to, read once for the round: the base its tests were selected against
+   * and the commit its failing files were run again at. Absent when the ref could not be resolved.
+   */
+  baseCommit?: string
 }
 
 /** One explicit Test Plan command the driver ran (or reused a receipt for) at the publication boundary. */
@@ -311,6 +325,17 @@ function recordedDirectory(directory: string | undefined): { directory?: string 
   return clean === directory && isPlainDirectory(clean) ? { directory: clean } : {}
 }
 
+/** A failing file's base run as recorded: only a known outcome, its detail sanitized; nothing when it never ran there. */
+function recordedBaseRun(atBase: RoundTestBaseRun | undefined): { atBase?: RoundTestBaseRun } {
+  if (atBase === undefined || !['failed', 'passed', 'none'].includes(atBase.outcome)) return {}
+  return {
+    atBase: {
+      outcome: atBase.outcome,
+      ...(atBase.detail !== undefined ? { detail: sanitizeForgeText(atBase.detail, 300) } : {})
+    }
+  }
+}
+
 const nowOf = (fns: V2Functions): (() => number) => fns.now ?? (() => Date.now())
 
 /** The round's local checks: `check --all --local`, judging the staged pull-request body where CI will judge the real one. */
@@ -357,8 +382,14 @@ export async function runRoundTestsStep(
     const named = failed
       ? `: first failure ${isUnnamedTest(failed.test) ? '' : `${failed.test} `}at ${failed.location}${errorLine ? `: ${errorLine}` : ''}`
       : ''
+    // A failing file that fails at the base commit too is named apart, with the commit it was checked at.
+    const shared = result.outcome === 'failed' ? preExistingRoundTests(result) : []
+    const preExisting =
+      shared.length > 0 && result.baseCommit !== undefined
+        ? `; pre-existing, failing at the base ${result.baseCommit.slice(0, 12)} too: ${shared.join(', ')}${blockingRoundTests(result).length === 0 && (result.otherFailuresOmitted ?? 0) === 0 ? ' (no failing file is new, so the round is assessed as passed)' : ''}`
+        : ''
     fns.log?.(
-      `round tests: ${result.outcome} for round ${round} at ${head.slice(0, 12)}${named}${result.detail ? `: ${result.detail}` : ''}`
+      `round tests: ${result.outcome} for round ${round} at ${head.slice(0, 12)}${named}${preExisting}${result.detail ? `: ${result.detail}` : ''}`
     )
     return ok(JSON.stringify({ round, head, result } satisfies RecordedRoundTests))
   }
@@ -414,7 +445,8 @@ export async function runRoundTestsStep(
               test: sanitizeForgeText(failure.test, 200),
               location: sanitizeForgeText(failure.location, 200),
               excerpt: sanitizeForgeText(failure.excerpt, MAX_FAILURE_EXCERPT_CHARS),
-              ...recordedDirectory(failure.directory)
+              ...recordedDirectory(failure.directory),
+              ...recordedBaseRun(failure.atBase)
             }
           }
         : {}),
@@ -424,7 +456,8 @@ export async function runRoundTestsStep(
               test: sanitizeForgeText(other.test, 200),
               location: sanitizeForgeText(other.location, 200),
               excerpt: sanitizeForgeText(other.excerpt, MAX_FAILURE_EXCERPT_CHARS),
-              ...recordedDirectory(other.directory)
+              ...recordedDirectory(other.directory),
+              ...recordedBaseRun(other.atBase)
             })),
             ...(ran.otherFailures.length > MAX_OTHER_FAILURES || (ran.otherFailuresOmitted ?? 0) > 0
               ? {
@@ -435,6 +468,9 @@ export async function runRoundTestsStep(
           }
         : {}),
       ...(ran.detail !== undefined ? { detail: sanitizeForgeText(ran.detail, 300) } : {}),
+      ...(ran.baseCommit !== undefined && /^[0-9a-f]{40,64}$/.test(ran.baseCommit)
+        ? { baseCommit: ran.baseCommit }
+        : {}),
       wallMs: ran.wallMs
     },
     head

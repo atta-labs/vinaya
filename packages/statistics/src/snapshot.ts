@@ -36,7 +36,7 @@ const PICTURES: readonly Shown[] = [
       {
         id: 'q1',
         number: 'Q1',
-        question: 'Does a cheaper model finish?',
+        question: 'How often do runs reach green, by model?',
         figure: '53/63',
         figureLabel: 'runs went green',
         figureTone: 'foreground',
@@ -60,7 +60,7 @@ const PICTURES: readonly Shown[] = [
       {
         id: 'q2',
         number: 'Q2',
-        question: 'Are reviewers strict?',
+        question: 'How often do reviewers ask for changes?',
         figure: '13%',
         figureLabel: 'of 216 verdicts asked for changes',
         figureTone: 'foreground',
@@ -154,7 +154,7 @@ const PICTURES: readonly Shown[] = [
       {
         id: 'q6',
         number: 'Q6',
-        question: 'Which check catches most?',
+        question: 'Which checks fail most often?',
         figure: 'pr-premise-reassert',
         figureLabel: '26 of 98 check failures',
         figureTone: 'foreground',
@@ -381,7 +381,7 @@ const PICTURES: readonly Shown[] = [
       {
         id: 'q1',
         number: 'Q1',
-        question: 'Does a cheaper model finish?',
+        question: 'How often do runs reach green, by model?',
         figure: '193/216',
         figureLabel: 'runs went green',
         figureTone: 'foreground',
@@ -402,7 +402,7 @@ const PICTURES: readonly Shown[] = [
       {
         id: 'q2',
         number: 'Q2',
-        question: 'Are reviewers strict?',
+        question: 'How often do reviewers ask for changes?',
         figure: '9%',
         figureLabel: 'of 572 verdicts asked for changes',
         figureTone: 'foreground',
@@ -508,7 +508,7 @@ const PICTURES: readonly Shown[] = [
       {
         id: 'q6',
         number: 'Q6',
-        question: 'Which check catches most?',
+        question: 'Which checks fail most often?',
         figure: 'pr-premise-reassert',
         figureLabel: '63 of 171 check failures',
         figureTone: 'foreground',
@@ -748,7 +748,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
     answer: {
       id: 'q1',
       number: 'Q1',
-      question: 'Does a cheaper model finish?',
+      question: 'How often do runs reach green, by model?',
       figure: '193/216',
       figureLabel: 'runs went green',
       figureTone: 'foreground',
@@ -785,7 +785,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         hint: 'Each reason a figure could not be read, counted once however many runs it touches'
       }
     ],
-    tableLabel: 'Does a cheaper model finish?',
+    tableLabel: 'How often do runs reach green, by model?',
     keyLabel: 'MODEL',
     columns: [
       { label: 'STARTED', kind: 'value' },
@@ -1249,7 +1249,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
     answer: {
       id: 'q2',
       number: 'Q2',
-      question: 'Are reviewers strict?',
+      question: 'How often do reviewers ask for changes?',
       figure: '9%',
       figureLabel: 'of 572 verdicts asked for changes',
       figureTone: 'foreground',
@@ -1295,7 +1295,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         hint: 'Each reason a figure could not be read, counted once however many runs it touches'
       }
     ],
-    tableLabel: 'Are reviewers strict?',
+    tableLabel: 'How often do reviewers ask for changes?',
     keyLabel: 'SEAT',
     columns: [{ label: 'VALUE', kind: 'end' }],
     rows: [
@@ -2030,7 +2030,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
     answer: {
       id: 'q6',
       number: 'Q6',
-      question: 'Which check catches most?',
+      question: 'Which checks fail most often?',
       figure: 'pr-premise-reassert',
       figureLabel: '63 of 171 check failures',
       figureTone: 'foreground',
@@ -2096,7 +2096,7 @@ const DETAILS: Readonly<Partial<Record<StatisticsAnswerId, StatisticsAnswerDetai
         hint: 'Each reason a figure could not be read, counted once however many runs it touches'
       }
     ],
-    tableLabel: 'Which check catches most?',
+    tableLabel: 'Which checks fail most often?',
     keyLabel: 'CHECK',
     columns: [{ label: 'VALUE', kind: 'end' }],
     rows: [

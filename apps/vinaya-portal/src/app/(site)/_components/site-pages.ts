@@ -142,9 +142,9 @@ const ITEMS = {
     line: 'Seven guarantees, held by 37 checks that run on your machine, on the pull request and after merge.',
     shows: [
       'Nothing lands without a pull request',
-      'Every task stays in scope',
+      'Task scope checks',
       'Nothing merges unreviewed',
-      'Evidence is always current',
+      'Review evidence checks',
       'Docs and releases keep up with the code',
       'Every task is written so an agent can finish it',
       'After merge, finished work is closed and drift is reported',
@@ -163,7 +163,7 @@ const ITEMS = {
   },
   inScope: {
     tag: 'What it guarantees',
-    title: 'Every task stays in scope',
+    title: 'Task scope checks',
     line: 'A task may change only the files it was given.',
     shows: [
       'Each task names the files it may touch',
@@ -174,7 +174,7 @@ const ITEMS = {
   },
   evidence: {
     tag: 'What it guarantees',
-    title: 'Evidence is always current',
+    title: 'Review evidence checks',
     line: 'What a pull request claims must be true of the code being merged.',
     shows: [
       'Every pull request says how it was tested',
@@ -388,7 +388,7 @@ const ITEMS = {
     shows: [
       'Patterns across many runs, never one',
       'Each with the runs and events behind it',
-      'Where rounds are lost, which check catches most, which findings recur',
+      'Where rounds are lost, which checks fail most often, which findings recur',
       'A finding becomes a proposal you approve (planned)'
     ]
   },
