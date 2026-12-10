@@ -115,7 +115,7 @@ const LOG_LINES = [
 const TONE = { warn: css.warn, bad: css.bad, good: css.good, '': undefined } as const
 
 const SCREENS = [
-  { title: 'Any workflow', line: 'Plan, code, review: the Vinaya harness, or your own tools.' },
+  { title: 'Any workflow', line: 'Plan, code, review: the Vinaya Harness, or your own tools.' },
   { title: 'Vinaya Log', line: 'Every plan, review, check and stop, written as it happens.' },
   { title: 'Vinaya Brain', line: 'Keeps the Log. Every answer says how much data it used and what is unknown.' }
 ] as const

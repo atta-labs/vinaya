@@ -1,4 +1,4 @@
-/* The Vinaya harness as REAL geometry — extruded solids, not projected drawings.
+/* The Vinaya Harness as REAL geometry — extruded solids, not projected drawings.
    Every dimension is lifted from HarnessStructure.tsx / harness-geometry.ts, which are
    authored at size = 380 (c = 190). Here c = 1.90 m, so k = 0.01 m and every source
    literal keeps its exact ratio:

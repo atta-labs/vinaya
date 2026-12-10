@@ -176,7 +176,7 @@ const NAME_ALIASES: Record<string, Element> = {
 }
 
 /**
- * The icon of the product, agent or subject a name names ("Log", "Security Reviewer", "The Vinaya harness",
+ * The icon of the product, agent or subject a name names ("Log", "Security Reviewer", "The Vinaya Harness",
  * "Using it"), or none for a name with no drawing. Every heading, card, table cell and menu item that shows
  * a name finds its icon here.
  */

@@ -2,7 +2,7 @@
 
 import { AuraGlow } from '../AuraGlow'
 import { type RefObject, useEffect, useRef, useState } from 'react'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight } from 'lucide-react'
 import { type MotionValue, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react'
 import {
   Button,
@@ -58,7 +58,7 @@ const INSTALL = 'npx @attalabs/vinaya quickstart'
 const SECTIONS: Section[] = [
   {
     id: 'plan',
-    product: 'Vinaya harness',
+    product: 'Vinaya Harness',
     title: 'Plan big',
     line: 'The Planner turns a complex feature into a reviewed plan of tasks.',
     points: [
@@ -78,7 +78,7 @@ const SECTIONS: Section[] = [
   },
   {
     id: 'dispatch',
-    product: 'Vinaya harness',
+    product: 'Vinaya Harness',
     title: 'Run independent tasks in parallel',
     line: 'Tasks run side by side, each in its own loop: build, check and review, round after round, until its pull request is ready for you to merge.',
     points: [
@@ -256,7 +256,8 @@ function PresentationSection({ section, index }: { section: Section; index: numb
         ) : null}
         <Text size='sm' className='m-0'>
           <NextLink href={section.more.href} variant='link'>
-            {section.more.label} →
+            {section.more.label}
+            <ArrowUpRight aria-hidden className='ml-1 inline size-3.5 align-text-bottom' />
           </NextLink>
         </Text>
       </ShowcaseHeading>
@@ -315,7 +316,8 @@ function ShowcaseStory({
   const more = (
     <Text size='sm' className='m-0'>
       <NextLink href={section.more.href} variant='link'>
-        {section.more.label} →
+        {section.more.label}
+        <ArrowUpRight aria-hidden className='ml-1 inline size-3.5 align-text-bottom' />
       </NextLink>
     </Text>
   )

@@ -19,7 +19,7 @@ import {
 
 /**
  * The site's one navigation, shared by every top bar: the site's own, the docs
- * shell's and the Vinaya process app's. Two menus say what Vinaya is (the Vinaya harness, which runs the agents, and
+ * shell's and the Vinaya process app's. Two menus say what Vinaya is (the Vinaya Harness, which runs the agents, and
  * Vinaya Brain, which learns from every run over the Log), then the docs; Studio, the app, is a link of its own. The bar
  * marks the active one.
  *
@@ -80,7 +80,7 @@ const mapBlock = (title: string, items: TopBarGroupItem[]): TopBarGroupSection =
   items
 })
 
-/** Everything inside the Vinaya harness, grouped as its sections are: the footer lists it all. */
+/** Everything inside the Vinaya Harness, grouped as its sections are: the footer lists it all. */
 const HARNESS_MAP: TopBarGroupSection[] = [
   mapBlock('Ways of work', [
     mapRow('Complex work', '/harness#ways-of-work'),
@@ -162,14 +162,14 @@ const HARNESS_STEPS: TopBarGroupItem[] = [
 ]
 
 const HARNESS: SiteMenu = {
-  name: 'Vinaya harness',
+  name: 'Vinaya Harness',
   sections: [
     {
       title: 'Vinaya Harness',
       description: 'Runs the work',
       layout: 'preview',
       overview: {
-        ...row('Overview', HARNESS_HREF, 'How it runs the work, and its four parts', 'Vinaya harness'),
+        ...row('Overview', HARNESS_HREF, 'How it runs the work, and its four parts', 'Vinaya Harness'),
         exact: true,
         preview: {
           title: 'Your agents, run under one harness',
