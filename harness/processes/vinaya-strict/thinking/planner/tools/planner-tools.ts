@@ -380,6 +380,12 @@ const DRAFT_JSON_SCHEMA = {
     schemaVersion: { const: 1 },
     tranche: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9-]*$' },
     revision: { type: 'string', pattern: '^[0-9a-f]{40}$', description: 'A commit of the default branch.' },
+    head: {
+      type: 'string',
+      pattern: '^[0-9a-f]{40}$',
+      description:
+        'Optional. The head commit of the finished branch the draft was written from; the plan review reads the change from the revision to it.'
+    },
     reviewQuestionVersion: str,
     tasks: {
       type: 'array',
