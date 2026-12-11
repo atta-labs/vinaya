@@ -5,10 +5,12 @@ import { NextLink, type ShowcaseColor, ShowcaseHeading, ShowcasePanel, cn } from
 import { PART_WORDS, type PartKey } from './part-words'
 import { WRAP } from '../../vinaya-process/_components/process-styles'
 import type { ReactNode } from 'react'
-import { BrainShot, LogShot } from './product-showcase/PartShots'
+import { BrainShot, EngineShot, LogShot, SdkShot } from './product-showcase/PartShots'
+import { ENGINE_HREF } from '../site-pages'
 
 /* The parts on the landing after the harness (whose part is its Life cycle), one showcase section to a part, in the
-   order one task's story runs: the Log that records it and the Brain that reads the record (ProductStory). Each
+   order one task's story runs: the Log that records it and the Brain that reads the record, then the two ways to bring
+   a workflow of your own, the Engine that runs it and the Log SDK that records it (ProductStory). Each
    section names the part, says what it does (part-words.ts), shows it working on a panel, and a part with a page of
    its own links to it under its line. */
 
@@ -32,7 +34,8 @@ interface Part {
   picture: ReactNode
 }
 
-/** The record and what reads it, after the harness: the story of one task, run, recorded, read. */
+/** The record and what reads it, after the harness: the story of one task, run, recorded, read; then your own
+ * workflow, run by the Engine or recorded through the Log SDK. */
 const STORY: readonly Part[] = [
   {
     key: 'log',
@@ -47,6 +50,20 @@ const STORY: readonly Part[] = [
     colors: ['purple'],
     action: <More href='/brain'>See the Brain</More>,
     picture: <BrainShot />
+  },
+  {
+    key: 'engine',
+    height: 'h-152 lg:h-[528px]',
+    colors: ['purple', 'orange'],
+    action: <More href={ENGINE_HREF}>See the Engine</More>,
+    picture: <EngineShot />
+  },
+  {
+    key: 'sdk',
+    height: 'h-152 lg:h-[528px]',
+    colors: ['green', 'purple'],
+    action: <More href='/docs/features/log/sdk'>Read about the Log SDK</More>,
+    picture: <SdkShot />
   }
 ]
 
@@ -77,7 +94,8 @@ function PartSection({ part }: { part: Part }) {
   )
 }
 
-/** The Log and the Brain, right after the harness: one task run, then its record, then what the record tells you. */
+/** The Log and the Brain, right after the harness: one task run, then its record, then what the record tells you;
+ * then the Engine and the Log SDK, for a workflow of your own. */
 export function ProductStory() {
   return (
     <>

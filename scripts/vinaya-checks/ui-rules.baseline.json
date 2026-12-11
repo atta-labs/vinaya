@@ -13,7 +13,7 @@
       "arbitrary spacing": 2
     },
     "apps/vinaya-portal/src/app/(site)/_components/hero-canvas/product-showcase/PartShots.tsx": {
-      "arbitrary font size": 3
+      "arbitrary font size": 2
     },
     "apps/vinaya-portal/src/app/(site)/_components/hero-canvas/product-showcase/ShippingDetail.tsx": {
       "arbitrary font size": 1

@@ -7,14 +7,12 @@ import { LogFeedPeek, MissionControlPeek } from '../../brain/mission-control/_co
 import { HarnessWorkflowTile } from './product-showcase/HarnessWorkflowTile'
 import { EngineCompileTile, SdkAgentTile } from './product-showcase/TileStories'
 import { NamedIcon } from '../icons'
-import { ENGINE_HREF } from '../site-pages'
 import { PART_WORDS, type PartKey } from './part-words'
 
 /* What Vinaya is, said once between the hero and the parts: one statement in the middle of the screen (the
    showcase's section heading), and under it the five parts in brief, each tile a link to its section. The parts
    follow it on the page: the harness, as its Life cycle (TwoWorlds in ProcessLanding.tsx), the Log and the Brain
-   (ProductStory, ProductFamily.tsx). The Engine and the Log SDK have no section here: their tiles link to their own
-   pages. */
+   (ProductStory, ProductFamily.tsx). then the Engine and the Log SDK. */
 
 const STATEMENT = 'Vinaya sees how your agents work, and makes them better'
 
@@ -41,9 +39,17 @@ const parts = (
     size: 'sm'
   },
   { key: 'log', picture: <LogFeedPeek />, colors: ['green'], size: 'sm' },
-  { key: 'brain', picture: <MissionControlPeek />, colors: ['purple'], size: 'sm' },
-  { key: 'engine', picture: <EngineCompileTile />, colors: ['purple', 'orange'], size: 'md', href: ENGINE_HREF },
-  { key: 'sdk', picture: <SdkAgentTile />, colors: ['green', 'purple'], size: 'md', href: '/docs/features/log/sdk' }
+  {
+    key: 'brain',
+    picture: <MissionControlPeek />,
+    colors: ['purple'],
+    size: 'sm',
+    // two to a row (between md and xl) five tiles leave one alone: there the Brain goes last, across the whole row,
+    // so Mission Control's board has room
+    className: 'md:max-xl:order-last md:max-xl:col-span-6'
+  },
+  { key: 'engine', picture: <EngineCompileTile />, colors: ['purple', 'orange'], size: 'md' },
+  { key: 'sdk', picture: <SdkAgentTile />, colors: ['green', 'purple'], size: 'md' }
 ]
 
 export function VinayaIntro({ logoUrl }: { logoUrl: string | null }) {

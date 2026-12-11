@@ -110,7 +110,7 @@ export function StatisticsBoardPieces({ opened: first = null }: { opened?: Stati
         </Window>
       </ShowcasePiece>
       {detail ? (
-        <ShowcasePiece front at='lg:right-[3%] lg:top-[150px] lg:w-[58%]' height='lg:h-[540px]'>
+        <ShowcasePiece front at='lg:-right-10 lg:top-[150px] lg:w-[60%]' height='lg:h-[540px]'>
           <Window className='h-full'>
             <div className='h-full overflow-y-auto lg:[zoom:0.85]'>
               <StatisticsAnswerPage
