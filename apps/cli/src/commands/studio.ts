@@ -534,6 +534,8 @@ export type ServiceDeps = {
   moduleUrl?: string
   /** The version to pin; read from the installed package when absent. */
   version?: string
+  /** Finds an executable by name; a test hands in a fixed path. */
+  findNpx?: (name: string, path: string | undefined) => string | null
   /** Runs `systemctl` or `launchctl`; a test hands in a recorder. */
   run?: (command: string, args: string[]) => { status: number | null; stderr?: string }
   repositories?: (cwd: string, paths: string[]) => { repositories: LaunchRepository[] } | { error: string }
@@ -651,6 +653,16 @@ function readHeaderVariables(roots: string[]): string[] {
   return [...names]
 }
 
+/** The absolute path of the first `name` found along `path`, or null. */
+function findOnPath(name: string, path: string | undefined): string | null {
+  for (const dir of (path ?? '').split(':')) {
+    if (!dir.startsWith('/')) continue
+    const candidate = join(dir, name)
+    if (existsSync(candidate)) return candidate
+  }
+  return null
+}
+
 const SERVICE_VALUE_FLAGS = ['--host-name', '--port', '--repo']
 
 /**
@@ -747,8 +759,15 @@ export function runStudioService(cwd: string, args: string[], deps: ServiceDeps 
     return 2
   }
 
+  // systemd resolves a bare command only in its own system folders, never through the unit's PATH, so the unit names
+  // the absolute path of the `npx` that is on this command's PATH.
+  const npx = (deps.findNpx ?? findOnPath)('npx', env.PATH)
+  if (!npx) {
+    error('studio service could not find `npx` on PATH: install Node.js for this user first, then run it again.')
+    return 2
+  }
   const command = [
-    'npx',
+    npx,
     '--yes',
     `@attalabs/vinaya@${version}`,
     'studio',
@@ -788,7 +807,10 @@ export function runStudioService(cwd: string, args: string[], deps: ServiceDeps 
   }
 
   log(`Studio service installed: ${paths.unitFile}`)
-  log(`Put the read credential in ${paths.envFile} as NAME=value lines; this command never writes a value there.`)
+  log(
+    `Put the read credential in ${paths.envFile} as NAME=value lines; this command never writes a value there. ` +
+      'Keep each value plain (letters, digits and - _ . : / + =, no spaces, quotes, $ or backticks): systemd and the macOS agent read the file by different rules.'
+  )
   const names = readHeaderVariables(selected.repositories.map((r) => r.root))
   log(
     names.length > 0

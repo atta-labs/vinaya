@@ -642,6 +642,7 @@ describe('studio service', () => {
       uid: 501,
       moduleUrl: fakeInstall(true).moduleUrl,
       version: '1.2.3',
+      findNpx: () => '/opt/node/bin/npx',
       repositories: repos,
       run: (command, args) => {
         calls.push(`${command} ${args.join(' ')}`)
@@ -667,7 +668,7 @@ describe('studio service', () => {
     expect(code).toBe(0)
     const unit = readFileSync(join(home, '.config', 'systemd', 'user', 'vinaya-studio.service'), 'utf-8')
     expect(unit).toContain(
-      'ExecStart="npx" "--yes" "@attalabs/vinaya@1.2.3" "studio" "--serve" "--host-name" "brain.team.example" "--port" "4000" "--repo" "/work/repo"'
+      'ExecStart="/opt/node/bin/npx" "--yes" "@attalabs/vinaya@1.2.3" "studio" "--serve" "--host-name" "brain.team.example" "--port" "4000" "--repo" "/work/repo"'
     )
     expect(unit).toContain(`WorkingDirectory=${cwd}`)
     expect(unit).toContain(`EnvironmentFile=${envFile(home)}`)
@@ -693,6 +694,23 @@ describe('studio service', () => {
     const unit = readFileSync(join(home, '.config', 'systemd', 'user', 'vinaya-studio.service'), 'utf-8')
     expect(unit).not.toContain('Bearer')
     expect(readFileSync(envFile(home), 'utf-8')).toBe('')
+  })
+
+  test('install pins the version read from the installed package when none is injected', () => {
+    const install = fakeInstall(true)
+    writeFileSync(join(install.root, 'package.json'), '{"name":"@attalabs/vinaya","version":"9.8.7"}')
+    const { home, deps } = setup('linux', { moduleUrl: install.moduleUrl, version: undefined })
+    expect(runStudioService(scratch(), ['install', '--host-name', 'a.example'], deps)).toBe(0)
+    const unit = readFileSync(join(home, '.config', 'systemd', 'user', 'vinaya-studio.service'), 'utf-8')
+    expect(unit).toContain('"@attalabs/vinaya@9.8.7"')
+  })
+
+  test('install with no npx on PATH exits 2 and writes nothing', () => {
+    const { home, calls, errors, deps } = setup('linux', { findNpx: () => null })
+    expect(runStudioService(scratch(), ['install', '--host-name', 'a.example'], deps)).toBe(2)
+    expect(errors.join('\n')).toContain('npx')
+    expect(calls).toEqual([])
+    expect(existsSync(join(home, '.config'))).toBe(false)
   })
 
   test('install keeps an environment file that already holds values', () => {
