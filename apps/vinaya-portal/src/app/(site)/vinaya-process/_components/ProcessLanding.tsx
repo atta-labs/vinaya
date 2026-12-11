@@ -11,6 +11,7 @@ import { AuraGlow } from '../../_components/AuraGlow'
 import { DriftingMotes } from './DriftingMotes'
 import { type CrossingHandle, EnergyCrossing } from './EnergyCrossing'
 import { type ProcessStep, ProcessSteps } from './ProcessSteps'
+import { ShippingStages } from './ShippingStages'
 import { WRAP } from './process-styles'
 import { useFitToPin, usePinnedFrames } from './use-pinned-progress'
 
@@ -131,6 +132,8 @@ const VINAYA_STAGES = [
 // enough for its label and line.
 const PANEL_W = 'w-72 shrink-0 sm:w-96 lg:w-112'
 const GAP_W = 'w-44 shrink-0 lg:w-56'
+// Shipping with its agents' flow beside its stages: wider, for the two side by side
+const WIDE_PANEL_W = 'w-72 shrink-0 sm:w-[40rem] lg:w-[58rem]'
 
 /** The product panel, outside Vinaya, in the ring; its steps light as `progress` runs. */
 export function ProductPanel({ release, progress }: { release: keyof typeof RELEASES; progress?: number }) {
@@ -164,38 +167,65 @@ export function VinayaPanel({
   lit,
   progress,
   logoUrl,
-  stages
+  stages,
+  flow = false
 }: {
   lit: boolean
   progress?: number
   logoUrl: string | null
   stages: number
+  /** the stages behind and, in front, the stage under way: its agents and what it does (ShippingStages.tsx) */
+  flow?: boolean
 }) {
   return (
     // its name centred over it, the card only as tall as its steps, both centred on the track: the card never
     // stretches to the product panels beside it
     <div className='flex flex-1 flex-col justify-center gap-3'>
-      <Heading
-        level={3}
-        weight='medium'
-        variant='subtitle'
-        tone={lit ? 'foreground' : 'muted'}
-        className='flex items-center justify-center gap-2.5 transition-colors duration-300 motion-reduce:transition-none'
-      >
-        <Logo dark={logoUrl ?? undefined} alt='Vinaya' size='h-5' />
-        Shipping
-      </Heading>
-      <div
-        className={cn(
-          'flex flex-col rounded-xl border bg-card p-5 transition-colors duration-300 motion-reduce:transition-none',
-          lit ? 'border-foreground/30' : 'border-border'
-        )}
-      >
-        <ProcessSteps
-          steps={VINAYA_STAGES.slice(0, stages).map((stage, index) => ({ ...stage, circle: 'tone', mark: index + 1 }))}
+      {/* the landing's two cards carry their own words: no name over them */}
+      {!flow && (
+        <Heading
+          level={3}
+          weight='medium'
+          variant='subtitle'
+          tone={lit ? 'foreground' : 'muted'}
+          className='flex items-center justify-center gap-2.5 transition-colors duration-300 motion-reduce:transition-none'
+        >
+          <Logo dark={logoUrl ?? undefined} alt='Vinaya' size='h-5' />
+          Shipping
+        </Heading>
+      )}
+      {flow ? (
+        <ShippingStages
           progress={progress}
+          release={RELEASES.first}
+          steps={
+            <ProcessSteps
+              steps={VINAYA_STAGES.slice(0, stages).map((stage, index) => ({
+                ...stage,
+                circle: 'tone',
+                mark: index + 1
+              }))}
+              progress={progress}
+            />
+          }
         />
-      </div>
+      ) : (
+        <div
+          className={cn(
+            'flex flex-col rounded-xl border bg-card p-5 transition-colors duration-300 motion-reduce:transition-none',
+            lit ? 'border-foreground/30' : 'border-border'
+          )}
+        >
+          <ProcessSteps
+            steps={VINAYA_STAGES.slice(0, stages).map((stage, index) => ({
+              ...stage,
+              circle: 'tone',
+              mark: index + 1
+            }))}
+            progress={progress}
+          />
+        </div>
+      )}
     </div>
   )
 }
@@ -434,7 +464,7 @@ export function TwoWorlds({
         <div className={cn(WRAP, 'flex max-w-2xl flex-col pt-12 pb-21 sm:pb-37')}>
           <ProductPanel release='first' />
           {join('Starting')}
-          <VinayaPanel lit logoUrl={logoUrl} stages={stages} />
+          <VinayaPanel lit logoUrl={logoUrl} stages={stages} flow={!inside} />
           {join(proposing)}
           <ProductPanel release='next' />
         </div>
@@ -465,9 +495,10 @@ export function TwoWorlds({
       {/* down a phone the words scroll away like any text, and the pinned screen is the animation alone */}
       {vertical && intro}
       <div className={cn('relative', zooms ? 'h-[900vh]' : 'h-[450vh]')}>
-        {/* One pinned screen in two rows: the section's words, then the room left under them, where the track is
-            centred and, when the room is short, drawn smaller to fit. The two never share space. */}
-        <div className='sticky top-0 isolate flex h-[calc(100dvh-3.5rem)] flex-col overflow-hidden'>
+        {/* One pinned screen in two rows, pinned under the site's header (3.5rem): the section's words, then the room
+            left under them, where the track is centred and, when the room is short, drawn smaller to fit. The two never
+            share space. */}
+        <div className='sticky top-14 isolate flex h-[calc(100dvh-3.5rem)] flex-col overflow-hidden'>
           {/* the air behind the whole scene: a strip three screens long that the camera crosses, one screen to a panel,
               each with an aura in the landing page's section colours and places (AuraGlow.tsx), and a few motes */}
           <div aria-hidden='true' className='pointer-events-none absolute inset-0 -z-10'>
@@ -513,8 +544,14 @@ export function TwoWorlds({
                   vertical={vertical}
                   className={vertical ? undefined : GAP_W}
                 />
-                <div data-panel='' className={cn(!vertical && PANEL_W, 'flex flex-col')}>
-                  <VinayaPanel lit={panels.vinayaLit} progress={panels.vinaya} logoUrl={logoUrl} stages={stages} />
+                <div data-panel='' className={cn(!vertical && (inside ? PANEL_W : WIDE_PANEL_W), 'flex flex-col')}>
+                  <VinayaPanel
+                    lit={panels.vinayaLit}
+                    progress={panels.vinaya}
+                    logoUrl={logoUrl}
+                    stages={stages}
+                    flow={!inside}
+                  />
                 </div>
                 <EnergyCrossing
                   ref={proposingLine}
