@@ -1121,7 +1121,7 @@ This check runs only where a head-change wait already ran before it (a CI-red re
 
 ### Finding identities are the controller's
 
-`assessRound`'s `reappearance` exit compares finding ids between rounds. A ReviewResult carries no finding id: the controller assigns each accepted finding its id in the result's own order (`F1`, `F2`, …, handed to the Developer as `R<round>-CR-<n>`/`R<round>-SEC-<n>`) and its description fingerprint (`findingFingerprint`), which is what the repeat-finding stop compares across two separate dispatches. A reviewer is never sent back to cite ids, so no review is ever resent for them.
+`assessRound`'s findings comparison and its `reappearance` exit match findings between rounds by reviewer role, file and description fingerprint, never by id: a finding that went away and came back is recurring, and one repeated in two consecutive rounds is only open. A ReviewResult carries no finding id: the controller assigns each accepted finding its id in the result's own order (`F1`, `F2`, …, handed to the Developer as `R<round>-CR-<n>`/`R<round>-SEC-<n>`) and its description fingerprint (`findingFingerprint`), which is what the repeat-finding stop compares across two separate dispatches. A reviewer is never sent back to cite ids, so no review is ever resent for them.
 
 ### Objectives changed mid-round
 
