@@ -445,9 +445,12 @@ export type PendingRound = {
   stats: RoundStats
   confidenceAskCount: number
   confidence: Confidence | null
-  /** The id → state map of every prior round combined, for the reappearance check. */
+  /** The id → state map carried from the previous round; the findings comparison reads `LoopState.findingMemory` instead. */
   priorIds: Map<string, string | null>
 }
+
+/** The finding keys carried between reviewed rounds: the previous round's, and all earlier rounds' (sorted). */
+export type FindingMemory = { previous: string[]; seen: string[] }
 
 export type LoopState = {
   config: LoopConfig
@@ -465,6 +468,14 @@ export type LoopState = {
    * not two iterations of the driver's loop.
    */
   lastBlockingFindings: string[]
+  /**
+   * The finding keys (`<role>:<file>:<fingerprint>`, every finding blocking or
+   * not) the findings comparison matches this round against: the previous
+   * reviewed round's, and every earlier reviewed round's. Optional — a state
+   * written before this field existed has none, and a missing memory reads
+   * every finding as new.
+   */
+  findingMemory?: FindingMemory
   /**
    * The previous attempt's mechanical failure — its normalised `signature`
    * (what two attempts are matched on) and the `message` as reported (what
