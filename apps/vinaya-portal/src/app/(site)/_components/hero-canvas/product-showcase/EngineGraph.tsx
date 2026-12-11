@@ -22,7 +22,7 @@ const ROWS: readonly (readonly Step[])[] = [
     { id: 'security-review', kind: 'agent', what: 'security-reviewer' }
   ],
   [{ id: 'assess-round', kind: 'mechanical', what: 'verdicts · changes go back' }],
-  [{ id: 'open-pull-request', kind: 'mechanical', what: 'ready for you to merge' }]
+  [{ id: 'open-pull-request', kind: 'mechanical', what: 'CI and mergeability still pending' }]
 ]
 
 /** The ways back, each from a deciding row up to the Developer's. */
@@ -44,8 +44,8 @@ const RUN: readonly { at: number; saved: number; back?: 0 | 1; note: string }[] 
   { at: 2, saved: 2, note: 'both reviewers running' },
   { at: 3, saved: 3, note: 'both approve' },
   { at: 4, saved: 4, note: 'opening the pull request' },
-  { at: -1, saved: 5, note: 'every step saved · ready to merge' },
-  { at: -1, saved: 5, note: 'every step saved · ready to merge' }
+  { at: -1, saved: 5, note: 'selected steps saved · awaiting CI' },
+  { at: -1, saved: 5, note: 'selected steps saved · awaiting CI' }
 ]
 
 /** A row's pitch down the panel (a 2.5rem tile and the 1rem between rows), and the first row's centre. */
