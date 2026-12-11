@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { agentEnvAllowlist } from '@harness/kernel/adapters/agents/launch-env'
@@ -14,6 +14,7 @@ import {
   type RoundSession,
   planReviewFlow,
   planReviewPrompt,
+  planReviewerSeatDirFor,
   roundEnvAllowlist,
   runPlanReviewRound
 } from './launch'
@@ -431,6 +432,26 @@ describe('the staged copy', () => {
     expect(grants).toContain('write_files: deny')
     expect(grants).toContain('run_commands: deny')
     expect(grants).toContain('network: []')
+  })
+
+  test("a built package root reads the seat from the package's process folder", () => {
+    const root = mkdtempSync(join(tmpdir(), 'plan-review-built-'))
+    try {
+      const seat = join(root, 'dist/vinaya-strict/thinking/plan-reviewer')
+      mkdirSync(seat, { recursive: true })
+      writeFileSync(join(seat, 'doctrine.md'), 'd')
+      writeFileSync(join(seat, 'grants.yaml'), 'g')
+      expect(planReviewerSeatDirFor(root, false)).toBe(seat)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test("a checkout reads the seat from its own process folder, holding the seat's files", () => {
+    const seat = planReviewerSeatDirFor(join(tmpdir(), 'no-such-package-root'), true)
+    expect(seat).toBe(PLAN_REVIEWER_SEAT_DIR)
+    expect(existsSync(join(seat, 'doctrine.md'))).toBe(true)
+    expect(existsSync(join(seat, 'grants.yaml'))).toBe(true)
   })
 })
 
