@@ -94,6 +94,8 @@ export async function waitForGreenGate(
   ciConclusion: 'green' | 'red' | 'pending'
   /** O3: the mechanical check-runs that actually failed, named by check name AND run — never the review gate's own, never a superseded run (`fetchFailingCheckRuns` is already deduped to the newest per name) — empty unless `ciConclusion === 'red'`. */
   failingChecks: string[]
+  /** The same checks by check name alone, in the same order, read from the failing runs: what the Log records, so one check failing in different runs is one check. */
+  failingCheckNames: string[]
   failingRuns: FailingCheckRun[]
   failureLogs: FailedCheckLog[]
 }> {
@@ -115,6 +117,7 @@ export async function waitForGreenGate(
     stats: computeStats(c, head, roundStartMs),
     ciConclusion: conclusion,
     failingChecks: failingRuns.map(describeFailingCheckRun),
+    failingCheckNames: failingRuns.map((run) => run.name),
     failingRuns,
     failureLogs: readFailedCheckLogs(
       failingRuns.filter((run) => run.detail === undefined),

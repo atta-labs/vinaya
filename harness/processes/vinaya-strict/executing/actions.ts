@@ -2216,6 +2216,8 @@ export interface RecordedForgeCi {
   /** `unpushed`: the worktree head is not on the remote, so no CI was read and the Developer publishes it first. */
   conclusion: 'green' | 'red' | 'pending' | 'skipped' | 'unpushed'
   failingChecks: string[]
+  /** The same checks by name alone, in the same order; empty when the record predates the names. */
+  failingCheckNames?: string[]
   /** The heads whose failed jobs were rerun, each once. */
   rerunHeads: string[]
   /** The workflow runs this read reran, empty when it reran none. */
@@ -2235,6 +2237,7 @@ export function recordedForgeCi(results: Results): RecordedForgeCi | null {
           head: parsed.head ?? null,
           conclusion: parsed.conclusion,
           failingChecks: parsed.failingChecks ?? [],
+          failingCheckNames: parsed.failingCheckNames ?? [],
           rerunHeads: parsed.rerunHeads ?? [],
           rerunRunIds: parsed.rerunRunIds ?? [],
           ...(typeof parsed.parentRedPause === 'string' ? { parentRedPause: parsed.parentRedPause } : {})
@@ -2344,15 +2347,16 @@ export async function readForgeCi(
       break
     }
   }
-  const failingChecks =
-    conclusion === 'red'
-      ? (task.bound?.fetchFailingCheckRuns ?? fetchFailingCheckRuns)(head).map(describeFailingCheckRun)
-      : []
+  const failingRuns = conclusion === 'red' ? (task.bound?.fetchFailingCheckRuns ?? fetchFailingCheckRuns)(head) : []
+  const failingChecks = failingRuns.map(describeFailingCheckRun)
+  // The names alone, read from the runs: the Log counts a check by name, the prompt and send-back keep the detail.
+  const failingCheckNames = failingRuns.map((r) => r.name)
   return ok(
     JSON.stringify({
       head,
       conclusion,
       failingChecks,
+      failingCheckNames,
       rerunHeads: rerunRunIds.length > 0 && !rerunHeads.includes(head) ? [...rerunHeads, head] : rerunHeads,
       rerunRunIds,
       ...(parentRedPause === undefined ? {} : { parentRedPause })

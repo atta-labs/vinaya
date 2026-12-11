@@ -329,13 +329,17 @@ export function writeRunLifecycleEvent(
       }
       const endTime = Date.now()
       const waitMs = Math.max(0, numberOf(e.wait_ms) ?? 0)
+      // The event names each failing CI check by its check name alone, so one check failing in two runs is one check.
+      const failing = [...new Set(listOf(e.failing_checks))]
       log.checks.ci({
         result: conclusion,
-        failing: listOf(e.failing_checks),
+        failing,
         waitMs,
         startTime: endTime - waitMs,
         endTime
       })
+      // Each failing CI check is also one not-passed event, as a local check's failure is; only a red read has any.
+      if (conclusion === 'red') for (const name of failing) log.checks.notPassed({ name, result: 'fail' })
       break
     }
     case 'verdicts_read': {

@@ -192,6 +192,26 @@ describe('Question 6', () => {
     expect(answer.falseRejections).toEqual({ known: false, reason: 'no labels recorded' })
   })
 
+  test('two runs failing the same CI check count as one check with two failures, listed as where ci apart from a local check', () => {
+    const ciRun = (id: string) =>
+      run(id, {
+        failedNames: known(['Build, lint & typecheck']),
+        ciFailedNames: ['Build, lint & typecheck'],
+        notPassed: [notPassed('Build, lint & typecheck', 'fail')]
+      })
+    const answer = checkOutcomes([
+      ciRun('r1'),
+      ciRun('r2'),
+      run('r3', { failedNames: known(['lint']), notPassed: [notPassed('lint', 'fail')] })
+    ])
+    const ci = answer.checks.filter((c) => c.check === 'Build, lint & typecheck')
+    expect(ci).toHaveLength(1)
+    expect(ci[0]).toMatchObject({ failures: known(2), where: ['ci'], runIds: ['r1', 'r2'] })
+    expect(answer.checks.find((c) => c.check === 'lint')).toMatchObject({ failures: known(1), where: ['local'] })
+    // A CI failure is never a review verdict: Question 2 reads none of it.
+    expect(strictnessBySeat([ciRun('r1')]).seats).toEqual([])
+  })
+
   test('a total no run recorded is unknown, and a name only a span gave has unknown failures', () => {
     const answer = checkOutcomes([run('r1', { failedNames: known(['lint']) })])
     expect(answer.ran.value.known).toBe(false)

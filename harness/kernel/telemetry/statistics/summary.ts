@@ -94,7 +94,7 @@ export type NotPassed = {
  * read differently: collecting reads every stored summary of an older version again, whole, from the Log server.
  * A summary stored before versions were kept has none and counts as older than every version.
  */
-export const SUMMARY_VERSION = 3
+export const SUMMARY_VERSION = 4
 
 /** The version a stored summary was built with: none recorded reads as zero, older than every version. */
 export const summaryVersionOf = (summary: RunSummary): number =>
@@ -140,6 +140,8 @@ export type RunSummary = {
   }>
   readonly failedNames: Figure<readonly string[]>
   readonly notPassed: readonly NotPassed[]
+  /** The failed names the run's `ci` check spans carry, distinct; absent reads as none. A name here is a CI check, never a local one. */
+  readonly ciFailedNames?: readonly string[]
   readonly checkTimeMs: Figure<Readonly<Record<string, TimeTotal>>>
   readonly phaseTimeMs: Figure<Readonly<Record<string, TimeTotal>>>
   /** The process the run start names (`vinaya.process.name`): the process for a Vinaya run, the host for a hook run. */
@@ -763,6 +765,11 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
             ])
           ),
     notPassed,
+    ciFailedNames: distinct(
+      checkSpans
+        .filter((r) => str(r.attributes, A.checkWhere) === 'ci')
+        .flatMap((r) => strings(r.attributes, A.failedNames) ?? [])
+    ),
     checkTimeMs:
       checkSpans.length === 0
         ? unknown('no check span recorded')

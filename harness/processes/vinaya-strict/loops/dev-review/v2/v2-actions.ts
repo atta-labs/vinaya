@@ -1225,6 +1225,7 @@ async function readCiStep(
     head: string | null
     conclusion: 'green' | 'red' | 'pending' | 'skipped' | 'unpushed'
     failingChecks: string[]
+    failingCheckNames?: string[]
   }
   const head = ci.head ?? worktreeHeadOf(task) ?? ''
   if (ci.conclusion === 'unpushed')
@@ -1240,7 +1241,7 @@ async function readCiStep(
       pr: open.number,
       head,
       conclusion: ci.conclusion,
-      failingChecks: ci.failingChecks,
+      failingChecks: ci.failingCheckNames ?? [],
       waitMs
     })
   ]
@@ -1398,6 +1399,7 @@ async function readRequiredCiStep(
         )
       }
       const failingChecks = code.map(describeFailure)
+      const failingCheckNames = code.map((failure) => failure.job)
       return sendBackAfterApproval(
         task,
         results,
@@ -1407,13 +1409,14 @@ async function readRequiredCiStep(
           ...base,
           conclusion: 'red',
           failingChecks,
+          failingCheckNames,
           failures: strict.failures,
           events: [
             ciResultReadEvent(loop, {
               pr,
               head: owed.head,
               conclusion: 'red',
-              failingChecks,
+              failingChecks: failingCheckNames,
               waitMs: Math.max(0, now() - started)
             })
           ]
@@ -1427,10 +1430,9 @@ async function readRequiredCiStep(
       )
     if (generic === 'red') {
       // Another required mechanical check failed: the ordinary CI send-back, with its failing checks.
-      const failingChecks =
-        safeRead(() =>
-          (task.bound?.fetchFailingCheckRuns ?? fetchFailingCheckRuns)(owed.head).map(describeFailingCheckRun)
-        ) ?? []
+      const failingRuns = safeRead(() => (task.bound?.fetchFailingCheckRuns ?? fetchFailingCheckRuns)(owed.head)) ?? []
+      const failingChecks = failingRuns.map(describeFailingCheckRun)
+      const failingCheckNames = failingRuns.map((run) => run.name)
       return sendBackAfterApproval(
         task,
         results,
@@ -1440,12 +1442,13 @@ async function readRequiredCiStep(
           ...base,
           conclusion: 'red',
           failingChecks,
+          failingCheckNames,
           events: [
             ciResultReadEvent(loop, {
               pr,
               head: owed.head,
               conclusion: 'red',
-              failingChecks,
+              failingChecks: failingCheckNames,
               waitMs: Math.max(0, now() - started)
             })
           ]

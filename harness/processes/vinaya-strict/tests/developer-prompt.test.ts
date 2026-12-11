@@ -290,6 +290,28 @@ describe("the Engine Developer's prompt after a forge gate sent it back", () => 
     expect(prompt).not.toContain('The checks (`vinaya-check --all`) are red')
     expect(prompt).not.toContain('# Frozen brief')
   })
+
+  test('a red CI read that also records check names still lists each failing check with its job, step and link', () => {
+    const detailed = 'Build, lint & typecheck (job 77, step "Lint", https://example.test/jobs/77)'
+    const results = {
+      develop: mech(0),
+      'run-mechanical-gates': mech(0),
+      'read-forge-ci': mech(
+        0,
+        JSON.stringify({
+          head: 'h1',
+          conclusion: 'red',
+          failingChecks: [detailed],
+          failingCheckNames: ['Build, lint & typecheck'],
+          rerunHeads: [],
+          rerunRunIds: []
+        })
+      ),
+      'assess-gate': sentBack({ kind: 'gate-red', headBefore: 'h1' })
+    }
+    const prompt = developerPrompt('x', FACTS, results, { resumeSessionId: SESSION })
+    expect(prompt).toContain(`Failing check-run(s): ${detailed}.`)
+  })
 })
 
 describe('a conflict re-entry in a fresh run generation', () => {

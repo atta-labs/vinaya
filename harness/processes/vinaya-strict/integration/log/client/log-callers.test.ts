@@ -3,6 +3,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
+import { writeRunLifecycleEvent } from '../../../loops/dev-review/standalone/dev-review-loop/driver-lifecycle'
+import { attributeOf, createRunLifecycleWorld, eventNameOf } from '../../../tests/run-lifecycle-world'
 
 /**
  * The sink's callers, checked against the real source tree — a passing
@@ -1477,5 +1479,51 @@ describe('log-callers — each family is emitted only from its owning files', ()
   it('reads only the outermost family of an event: a family named inside its payload is not a second emission', () => {
     const source = "export function f(log: (e: unknown) => void) { log({ kind: 'gate', payload: { kind: 'effect' } }) }"
     expect(emissionsOf('apps/cli/src/lib/x.ts', source, declaredFamilies).map((e) => e.family)).toEqual(['gate'])
+  })
+})
+
+describe('a red required-CI read in the Log', () => {
+  const where = { runId: 'run-ci', repository: 'atta-labs/vinaya' }
+  const read = (conclusion: string, failing: string[]) =>
+    ({
+      kind: 'dev_review_loop',
+      payload: {},
+      loop_id: 'loop-ci',
+      event: 'ci_result_read',
+      round: 1,
+      pr: 7,
+      head: 'abc',
+      conclusion,
+      failing_checks: failing,
+      wait_ms: 10
+    }) as never
+
+  it('writes a CI span naming each check by its check name and one not-passed event per check with result fail', async () => {
+    const world = createRunLifecycleWorld()
+    const recorder = world.process()
+    writeRunLifecycleEvent(read('red', ['Build, lint & typecheck', 'Test (cli 1)']), where, {
+      recorder,
+      runtimeDir: () => world.runtimeDir
+    })
+    await recorder.drain()
+    const ci = world.spans().find((s) => s.name === 'vinaya.checks ci')
+    const named = ci.attributes
+      .find((a: { key: string }) => a.key === 'vinaya.checks.failed_names')
+      ?.value.arrayValue.values.map((v: { stringValue: string }) => v.stringValue)
+    expect(named).toEqual(['Build, lint & typecheck', 'Test (cli 1)'])
+    const notPassed = world.events().filter((e) => eventNameOf(e) === 'vinaya.checks.not_passed')
+    expect(notPassed.map((e) => attributeOf(e, 'vinaya.checks.name'))).toEqual([
+      'Build, lint & typecheck',
+      'Test (cli 1)'
+    ])
+    expect(notPassed.map((e) => attributeOf(e, 'vinaya.result'))).toEqual(['fail', 'fail'])
+  })
+
+  it('writes no not-passed event for a read that is not red', async () => {
+    const world = createRunLifecycleWorld()
+    const recorder = world.process()
+    writeRunLifecycleEvent(read('green', []), where, { recorder, runtimeDir: () => world.runtimeDir })
+    await recorder.drain()
+    expect(world.events().filter((e) => eventNameOf(e) === 'vinaya.checks.not_passed')).toEqual([])
   })
 })
