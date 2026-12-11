@@ -97,7 +97,9 @@ export function EngineGraph() {
   return (
     <ChromeFrame variant='window' className='h-full'>
       <div className='flex items-center gap-2.5 border-b border-border px-4 py-3 font-mono text-xs'>
-        <Text as='span' size='xs' tone='muted'>Illustrative flow · selected steps</Text>
+        <Text as='span' size='xs' tone='muted'>
+          Illustrative flow · selected steps
+        </Text>
         <span className='grow' />
         <span
           className={cn('transition-colors duration-500', frame.back === undefined ? 'text-ring' : 'text-destructive')}
