@@ -2,6 +2,7 @@
 
 import { cn, Text } from '@vinaya/ui'
 import { BrandIcon } from '@/process/components/BrandIcon'
+import { toneBg } from '@/process/tone'
 import { Check, ChevronDown, FileText, GitMerge, GitPullRequest, Undo2 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { iconForName } from '../../_components/icons/registry'
@@ -63,7 +64,8 @@ function place(progress: number | undefined) {
   return { stage, t: Math.min(Math.max((progress - from) / (to - from), 0), 1) }
 }
 
-const COL = 7 // rem, one agent's column in the flow
+// one agent's column in the flow, narrower on a phone, where four agents share a phone's width
+const COL = 'w-[4.75rem] sm:w-28'
 
 /** The stage's agents in a row on a line, the run's moment on them, its way back as a dashed arc over them. */
 function Flow({ stage, t }: { stage: number; t: number }) {
@@ -72,12 +74,15 @@ function Flow({ stage, t }: { stage: number; t: number }) {
   return (
     // one height for every stage, so the card never moves; a stage with no way back centres its agents in it
     <div className='flex h-36 flex-col items-center justify-center'>
-      <div className={cn('relative', loop && 'pt-12')} style={{ width: `${agents.length * COL}rem` }}>
+      <div className={cn('relative w-max', loop && 'pt-12')}>
         {loop && (
           <div
             aria-hidden
             className='absolute top-4 h-8'
-            style={{ left: `${(loop.to + 0.5) * COL}rem`, width: `${(loop.from - loop.to) * COL}rem` }}
+            style={{
+              left: `${((loop.to + 0.5) / agents.length) * 100}%`,
+              width: `${((loop.from - loop.to) / agents.length) * 100}%`
+            }}
           >
             <div
               className={cn(
@@ -104,12 +109,16 @@ function Flow({ stage, t }: { stage: number; t: number }) {
           </div>
         )}
         {/* the line the work runs along, through the tiles */}
-        <div aria-hidden className='absolute right-[3.5rem] bottom-[2.75rem] left-[3.5rem] h-px bg-border' />
+        <div
+          aria-hidden
+          className='absolute bottom-[4rem] h-px bg-border sm:bottom-[2.75rem]'
+          style={{ left: `${50 / agents.length}%`, right: `${50 / agents.length}%` }}
+        />
         <div className='relative flex items-end'>
           {agents.map((agent, i) => (
-            <div key={agent.key} className='flex shrink-0 flex-col items-center gap-2' style={{ width: `${COL}rem` }}>
+            <div key={agent.key} className={cn('flex shrink-0 flex-col items-center gap-2', COL)}>
               <StationTile station={agent} at={moment.at[i] ?? 'idle'} size='sm' />
-              <Text size='xs' tone='muted' className='font-mono whitespace-nowrap'>
+              <Text size='xs' tone='muted' className='h-8 text-center font-mono sm:h-auto sm:whitespace-nowrap'>
                 {agent.name}
               </Text>
             </div>
@@ -146,25 +155,28 @@ function Box({
   name,
   icon,
   wide = false,
+  className,
   children
 }: {
   name: string
   icon?: ReactNode
   wide?: boolean
+  className?: string
   children: ReactNode
 }) {
   return (
     <div
       className={cn(
         wide ? 'flex-[3]' : 'flex-[2]',
-        'flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-background/60'
+        'flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-background/60',
+        className
       )}
     >
       <div className='flex items-center gap-2 border-b border-border px-3 py-1.5 font-mono text-xs text-muted-foreground'>
         {icon}
         {name}
       </div>
-      <div className='flex flex-col gap-1 p-3 font-mono text-xs'>{children}</div>
+      <div className='flex flex-col gap-0.5 p-3 font-mono text-xs leading-4 sm:gap-1 sm:leading-normal'>{children}</div>
     </div>
   )
 }
@@ -209,7 +221,7 @@ function Tasks({
           >
             {TASK_FOR[spec] ?? spec}
           </span>
-          <span className='shrink-0 text-muted-foreground'>{spec}</span>
+          <span className='shrink-0 text-muted-foreground max-sm:hidden'>{spec}</span>
         </span>
       ))}
       {retro && (
@@ -225,10 +237,12 @@ function Tasks({
 /** The first task's pull request on GitHub, as far as the run has gone (`t`): its checks, then its two reviews, then
  * merged, by you. */
 function PullRequest({ title, t }: { title: string; t: number }) {
+  // round 1 sent back, round 2 through: as many rows as the task list, so the box is full in every stage
   const rows = [
-    { text: 'checks passed', at: 0.2 },
-    { text: 'code review approved', at: 0.55 },
-    { text: 'security review approved', at: 0.6 }
+    { text: 'round 1 · changes requested', at: 0.3, back: true },
+    { text: 'round 2 · checks passed', at: 0.6, back: false },
+    { text: 'code review approved', at: 0.7, back: false },
+    { text: 'security review approved', at: 0.75, back: false }
   ]
   const merged = t >= 0.85
   const Icon = merged ? GitMerge : GitPullRequest
@@ -254,7 +268,11 @@ function PullRequest({ title, t }: { title: string; t: number }) {
             t >= row.at ? 'opacity-100' : 'opacity-30'
           )}
         >
-          <Check aria-hidden className='size-3.5 shrink-0 text-success' />
+          {row.back ? (
+            <Undo2 aria-hidden className='size-3.5 shrink-0 text-destructive' />
+          ) : (
+            <Check aria-hidden className='size-3.5 shrink-0 text-success' />
+          )}
           <span className='text-muted-foreground'>{row.text}</span>
         </span>
       ))}
@@ -267,7 +285,8 @@ function PullRequest({ title, t }: { title: string; t: number }) {
 
 function Terminal({ lines }: { lines: readonly string[] }) {
   return (
-    <Box name='terminal'>
+    // a phone has room for one box under the agents: the log gives way to what the stage leaves
+    <Box name='terminal' className='max-sm:hidden'>
       {lines.map((line) => (
         <span key={line} className='text-muted-foreground'>
           <span className='text-success'>›</span> {line}
@@ -279,10 +298,13 @@ function Terminal({ lines }: { lines: readonly string[] }) {
 
 export function ShippingStages({
   steps,
+  names,
   progress,
   release
 }: {
   steps: ReactNode
+  /** the stages' names and lines: on a phone the card behind shows only the one under way */
+  names: readonly { title: string; line: string }[]
   progress?: number
   /** the release the product card hands over: its spec docs become the tasks */
   release: Release
@@ -294,8 +316,28 @@ export function ShippingStages({
   return (
     <div className='relative flex flex-1 flex-col gap-4 sm:block'>
       {/* behind: the stages, centred on the height */}
-      <div className='rounded-xl border border-border bg-card p-5 sm:absolute sm:top-1/2 sm:left-0 sm:w-80 sm:-translate-y-1/2'>
-        {steps}
+      <div className='rounded-xl border border-border bg-card p-4 sm:absolute sm:p-5 sm:top-1/2 sm:left-0 sm:w-80 sm:-translate-y-1/2'>
+        <div className='max-sm:hidden'>{steps}</div>
+        {/* a phone has room for one: the stage under way, its number, name and line */}
+        <div className='flex items-start gap-3 sm:hidden'>
+          <span
+            className={cn(
+              'flex size-8 shrink-0 items-center justify-center rounded-full font-mono text-sm text-background',
+              toneBg.log
+            )}
+          >
+            {stage + 1}
+          </span>
+          <div className='flex min-w-0 flex-col gap-0.5'>
+            <Text size='md' weight='medium'>
+              {names[stage]?.title}
+            </Text>
+            {/* always two lines tall, so the card keeps one height from stage to stage */}
+            <Text size='sm' tone='muted' className='line-clamp-2 min-h-10'>
+              {names[stage]?.line}
+            </Text>
+          </div>
+        </div>
       </div>
       {/* in front: the stage under way, the full height: its words, its agents, then what it leaves and its log */}
       <div className='relative z-10 flex flex-col justify-center gap-5 rounded-xl border border-foreground/30 bg-card p-5 shadow-2xl sm:ml-64 sm:h-full'>
@@ -303,7 +345,7 @@ export function ShippingStages({
           {SAYS[stage]}
         </Text>
         <Flow stage={stage} t={t} />
-        <div className='flex h-48 gap-3'>
+        <div className='flex h-[11.25rem] gap-3 max-sm:flex-col sm:h-48'>
           {/* the run's log first, then what it leaves */}
           <Terminal lines={lines} />
           {stage === 0 && <Tasks release={release} shown={Math.round(t * n)} closed={0} />}

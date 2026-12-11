@@ -198,6 +198,7 @@ export function VinayaPanel({
         <ShippingStages
           progress={progress}
           release={RELEASES.first}
+          names={VINAYA_STAGES.slice(0, stages)}
           steps={
             <ProcessSteps
               steps={VINAYA_STAGES.slice(0, stages).map((stage, index) => ({
@@ -343,6 +344,7 @@ export function TwoWorlds({
   const vertical = useVerticalTrack()
   const zooms = Boolean(inside)
   // With the workflow's three stages on show, the way back to product is named for who proposes: the Brain.
+  // The landing's lines carry no words: its cards say what happens.
   const proposing = stages === 3 ? 'Planned: Vinaya Brain proposes' : 'Proposing'
   useFitToPin(block, !reduced && !vertical)
   const geo = useTrackGeometry(track, ruler, vertical)
@@ -463,9 +465,9 @@ export function TwoWorlds({
         {intro}
         <div className={cn(WRAP, 'flex max-w-2xl flex-col pt-12 pb-21 sm:pb-37')}>
           <ProductPanel release='first' />
-          {join('Starting')}
+          {join(inside ? 'Starting' : '')}
           <VinayaPanel lit logoUrl={logoUrl} stages={stages} flow={!inside} />
-          {join(proposing)}
+          {join(inside ? proposing : '')}
           <ProductPanel release='next' />
         </div>
       </section>
@@ -537,7 +539,7 @@ export function TwoWorlds({
                 </div>
                 <EnergyCrossing
                   ref={startingLine}
-                  label='Starting'
+                  label={inside ? 'Starting' : ''}
                   length={startingGap.length}
                   wall={startingGap.wall}
                   into
@@ -555,7 +557,7 @@ export function TwoWorlds({
                 </div>
                 <EnergyCrossing
                   ref={proposingLine}
-                  label={proposing}
+                  label={inside ? proposing : ''}
                   length={proposingGap.length}
                   wall={proposingGap.wall}
                   into={false}
