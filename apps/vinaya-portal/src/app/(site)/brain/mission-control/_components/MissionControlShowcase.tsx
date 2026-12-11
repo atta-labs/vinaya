@@ -13,6 +13,9 @@ import {
   ShowcaseSplit
 } from '@vinaya/ui'
 import { type ReactNode, useEffect, useMemo, useRef } from 'react'
+import s from './mission-control.module.css'
+import { FlowLink } from '@/app/(site)/_components/hero-canvas/product-showcase/FlowLink'
+import { StatisticsPeek } from '../../statistics/_components/StatisticsShowcase'
 
 /* Mission Control, alive: the real app's parts from `@vinaya/ui`, fed by the mock engine from `@vinaya/mission-control`,
    laid out as a picture on one big panel: one part behind running off the edge, one in front, both cut to their
@@ -63,14 +66,14 @@ function Board() {
   const { state, now, links } = useMockMissionControl()
   return (
     // five board rows are all the mock has, so the panel is only as tall as they need
-    <ShowcasePanel colors={['purple']} height='h-114 lg:h-145'>
-      <Part live place={{ height: 'lg:h-150' }}>
+    <ShowcasePanel colors={['purple']} height='h-114 md:h-145'>
+      <Part live place={{ height: 'md:h-150' }}>
         <LiveList state={state} now={now} links={links} />
       </Part>
       <Part
         live
         place={{
-          height: 'lg:h-140',
+          height: 'md:h-140',
           front: true,
           tall: true
         }}
@@ -125,9 +128,9 @@ function Task() {
   const task = state.repositories.mock?.tasks[PAGE_TASK]
   const read = useMemo(() => mockTerminal(MOCK_REPOSITORY, PAGE_TASK), [])
   return (
-    <ShowcasePanel colors={['green', 'purple']} height='h-114 lg:h-175'>
+    <ShowcasePanel colors={['green', 'purple']} height='h-114 md:h-175'>
       {/* A piece of the task page, big: its head and its rounds. */}
-      <Part place={{ height: 'lg:h-150' }}>
+      <Part place={{ height: 'md:h-150' }}>
         <div className='[&_[role=complementary]]:hidden [&_div:has(>[role=complementary])]:grid-cols-1'>
           <TaskPageView
             picture
@@ -144,7 +147,7 @@ function Task() {
       <Part
         live
         place={{
-          height: 'lg:h-130',
+          height: 'md:h-130',
           front: true,
           tall: true
         }}
@@ -192,6 +195,88 @@ function Window({ children }: { children: ReactNode }) {
   return (
     <div className='flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-card text-card-foreground'>
       <div className='flex min-h-0 flex-1 flex-col'>{children}</div>
+    </div>
+  )
+}
+
+/** A peek at Mission Control for a small tile: the live board alone at its desktop width, running on the mock engine,
+ * cut at the tile's edges so only its top left shows. Under the pointer on the tile (its `group`), the board scrolls
+ * down to show more of its rows, and back up when the pointer leaves. A picture: nothing in it takes focus or a
+ * click. */
+/** Where the Brain card spans a whole row, Statistics shows beside Mission Control's board. */
+export function MissionControlPeek() {
+  return (
+    <MotionProvider>
+      <PeekBoard />
+    </MotionProvider>
+  )
+}
+
+function PeekBoard() {
+  const { state, now, links } = useMockMissionControl()
+  return (
+    <div inert className='flex h-full gap-4 overflow-hidden'>
+      <div className='min-w-0 flex-1 overflow-hidden'>
+        <div className='transition-transform duration-[1800ms] ease-in-out group-hover:-translate-y-56 motion-reduce:transition-none'>
+          <div className={s.zoomPeek}>
+            <Window>
+              <LiveList state={state} now={now} links={links} />
+            </Window>
+          </div>
+        </div>
+      </div>
+      {/* where the card spans a whole row (two columns to the grid), a Statistics answer beside the board */}
+      <div className='hidden w-72 shrink-0 overflow-hidden md:max-xl:block'>
+        <div className={s.zoomStat}>
+          <StatisticsPeek answer='q4' />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** A peek at the Log for a small tile: the live feed, every task's events arriving at the top, as Mission Control
+ * draws it. Under the pointer the picture scrolls down past the feed to what reads it: lines run from the Log to
+ * Mission Control's board and to a Statistics answer. A picture: nothing in it takes focus or a click. */
+export function LogFeedPeek() {
+  return (
+    <MotionProvider>
+      <PeekFeed />
+    </MotionProvider>
+  )
+}
+
+function PeekFeed() {
+  const { state, now, links } = useMockMissionControl()
+  return (
+    <div inert className='h-full overflow-hidden'>
+      <div className='flex flex-col transition-transform duration-[1800ms] ease-in-out group-hover:-translate-y-[10.5rem] motion-reduce:transition-none'>
+        <div className='h-52 overflow-hidden'>
+          <div className={s.zoomFeed}>
+            <Window>
+              <LiveFeed state={state} />
+            </Window>
+          </div>
+        </div>
+        <div className='grid grid-cols-2 gap-3'>
+          <FlowLink vertical label='Mission Control' />
+          <FlowLink vertical label='Statistics' />
+        </div>
+        <div className='grid grid-cols-2 gap-3'>
+          <div className='h-40 overflow-hidden'>
+            <div className={s.zoomPeek}>
+              <Window>
+                <LiveList state={state} now={now} links={links} />
+              </Window>
+            </div>
+          </div>
+          <div className='h-40 overflow-hidden'>
+            <div className={s.zoomStat}>
+              <StatisticsPeek answer='q4' />
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   )
 }

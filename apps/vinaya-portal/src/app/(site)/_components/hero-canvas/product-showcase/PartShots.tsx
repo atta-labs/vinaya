@@ -1,10 +1,11 @@
 'use client'
 
-import { ArrowRight, Check, Pause, RotateCcw, X } from 'lucide-react'
+import { ArrowRight, Check } from 'lucide-react'
 import { ChromeFrame, CodeBlock, ShowcasePiece, cn } from '@vinaya/ui'
 import type { ReactNode } from 'react'
 import { StatisticsBoardPieces } from '@/app/(site)/brain/statistics/_components/StatisticsShowcase'
-import { ProductPanel, VinayaPanel } from '@/app/(site)/vinaya-process/_components/ProcessLanding'
+import { EngineEditor } from './EngineEditor'
+import { EngineGraph } from './EngineGraph'
 
 /* The pictures of the four parts after the harness, each a piece behind and a piece in front on its section's panel:
    the Engine's flow and a run of it, the Log's events as they are written and one of them opened, the Log SDK's calls
@@ -23,13 +24,19 @@ function Bar({ name, children }: { name: string; children?: ReactNode }) {
 }
 
 /** A file in a window: its name in the bar, its text under it. */
+/** A file's lines: cut at the window's foot on a wide screen, scrolling on a phone. */
+const PHONE_SCROLL = 'min-h-0 flex-1 overflow-hidden max-md:overflow-auto'
+
 function FileWindow({ name, note, children }: { name: string; note?: string; children: string }) {
   return (
-    <ChromeFrame variant='window' className='h-full'>
+    <ChromeFrame variant='window' className='flex h-full flex-col'>
       <Bar name={name}>{note && <span className='text-muted-foreground'>{note}</span>}</Bar>
-      <CodeBlock className='m-0 rounded-none border-0 bg-transparent px-5 py-4 text-[13px] leading-6'>
-        {children}
-      </CodeBlock>
+      {/* on a phone the file scrolls, to read all of it */}
+      <div className={PHONE_SCROLL}>
+        <CodeBlock className='m-0 rounded-none border-0 bg-transparent px-5 py-4 text-sm leading-6'>
+          {children}
+        </CodeBlock>
+      </div>
     </ChromeFrame>
   )
 }
@@ -53,52 +60,18 @@ function MarkList({ rows }: { rows: readonly { mark: ReactNode; tone: string; te
 
 /* ---------- Engine ---------- */
 
-const FLOW = `steps:
-  - id: plan
-    type: agent
-    role: planner
-  - id: work
-    type: agent
-    role: worker
-  - id: gate
-    type: mechanical
-    action: record-gate
-    decision:
-      examine: gate  # true: a check failed
-      if_true: work
-      if_false: review
-      max_revisions: 2
-  - id: review
-    type: agent
-    role: reviewer`
-
 const ICON = 'size-4'
 
-const RUN = [
-  { mark: <Check className={ICON} />, tone: 'text-success', text: 'plan', note: 'checkpoint saved' },
-  { mark: <Check className={ICON} />, tone: 'text-success', text: 'work', note: 'Claude Code' },
-  { mark: <X className={ICON} />, tone: 'text-destructive', text: 'gate', note: 'a check failed' },
-  { mark: <RotateCcw className={ICON} />, tone: 'text-ring', text: 'work', note: 'revision 1 of 2' },
-  { mark: <Check className={ICON} />, tone: 'text-success', text: 'gate', note: 'checks pass' },
-  { mark: <Pause className={ICON} />, tone: 'text-warning', text: 'review', note: 'halted' }
-] as const
-
+/** The Engine: Vinaya's own flow and its agents' grant files behind, in an editor's tabs (EngineEditor.tsx); in front
+ * the graph the flow compiles to, running (EngineGraph.tsx). */
 export function EngineShot() {
   return (
     <>
-      <ShowcasePiece height='h-110' at='lg:left-6 lg:top-6 lg:w-[60%]'>
-        <FileWindow name='review-loop.flow.yaml' note='your workflow'>
-          {FLOW}
-        </FileWindow>
+      <ShowcasePiece height='h-64' at='md:left-0 md:top-14 md:w-[72%]'>
+        <EngineEditor />
       </ShowcasePiece>
-      <ShowcasePiece front height='h-90' at='lg:right-6 lg:top-[152px] lg:w-[42%]'>
-        <div className='flex flex-col'>
-          <Bar name='a run, step by step' />
-          <MarkList rows={RUN} />
-          <p className='m-0 border-t border-border px-4 py-3 text-sm text-muted-foreground'>
-            Halted at review. It resumes from the last checkpoint.
-          </p>
-        </div>
+      <ShowcasePiece front height='h-115' at='md:right-[5%] md:top-[44%] md:w-[46%]'>
+        <EngineGraph />
       </ShowcasePiece>
     </>
   )
@@ -175,43 +148,49 @@ const ONE_EVENT = `{
 export function LogShot() {
   return (
     <>
-      <ShowcasePiece height='h-110' at='lg:left-6 lg:top-20 lg:w-[60%]'>
-        <ChromeFrame variant='window' className='h-full'>
+      <ShowcasePiece height='h-64' at='md:left-0 md:top-14 md:w-[72%]'>
+        <ChromeFrame variant='window' className='flex h-full flex-col'>
           <Bar name='events.jsonl'>
             <span className='text-muted-foreground'>Example run</span>
           </Bar>
-          <ol className='flex flex-col font-mono text-xs'>
-            {EVENTS.map((row, i) => (
-              // the four rows that tell the task's story to a teammate are lit, and say it in words where the event's
-              // family would stand: a check failed, the checks passed, reviewers asked for changes, ready to merge
-              <li
-                key={i}
-                className={cn(
-                  'grid grid-cols-[4rem_9rem_10.5rem_minmax(0,1fr)] items-baseline gap-3 border-b border-border/60 px-4 py-2',
-                  'story' in row && 'border-l-2 border-l-foreground bg-foreground/[0.06]'
-                )}
-              >
-                <span className='text-muted-foreground'>{row.ts}</span>
-                <span className='truncate text-foreground'>{row.event}</span>
-                <span className={cn('truncate', 'tone' in row ? row.tone : 'text-muted-foreground')}>{row.detail}</span>
-                {'story' in row ? (
-                  <span className='truncate font-sans text-[13px] font-medium text-foreground'>{row.story}</span>
-                ) : (
-                  <span className='truncate text-muted-foreground/70'>{row.kind}</span>
-                )}
-              </li>
-            ))}
-          </ol>
+          <div className={PHONE_SCROLL}>
+            <ol className='flex flex-col font-mono text-xs'>
+              {EVENTS.map((row, i) => (
+                // the four rows that tell the task's story to a teammate are lit, and say it in words where the event's
+                // family would stand: a check failed, the checks passed, reviewers asked for changes, ready to merge
+                <li
+                  key={i}
+                  className={cn(
+                    'grid grid-cols-[4rem_9rem_10.5rem_minmax(0,1fr)] items-baseline gap-3 border-b border-border/60 px-4 py-2',
+                    'story' in row && 'border-l-2 border-l-foreground bg-foreground/[0.06]'
+                  )}
+                >
+                  <span className='text-muted-foreground'>{row.ts}</span>
+                  <span className='truncate text-foreground'>{row.event}</span>
+                  <span className={cn('truncate', 'tone' in row ? row.tone : 'text-muted-foreground')}>
+                    {row.detail}
+                  </span>
+                  {'story' in row ? (
+                    <span className='truncate font-sans text-xs font-medium text-foreground'>{row.story}</span>
+                  ) : (
+                    <span className='truncate text-muted-foreground/70'>{row.kind}</span>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </div>
         </ChromeFrame>
       </ShowcasePiece>
-      <ShowcasePiece front height='h-100' at='lg:right-6 lg:top-6 lg:w-[42%]'>
-        <div className='flex flex-col'>
+      <ShowcasePiece front height='h-100' at='md:right-[5%] md:top-[44%] md:w-[42%]'>
+        <div className='flex h-full flex-col'>
           <Bar name='one event, as written'>
             <span className='text-muted-foreground'>secrets redacted</span>
           </Bar>
-          <CodeBlock className='m-0 rounded-none border-0 bg-transparent px-5 py-4 text-xs leading-5'>
-            {ONE_EVENT}
-          </CodeBlock>
+          <div className={PHONE_SCROLL}>
+            <CodeBlock className='m-0 rounded-none border-0 bg-transparent px-5 py-4 text-xs leading-5'>
+              {ONE_EVENT}
+            </CodeBlock>
+          </div>
         </div>
       </ShowcasePiece>
     </>
@@ -254,12 +233,12 @@ const RECORDS = [
 export function SdkShot() {
   return (
     <>
-      <ShowcasePiece height='h-110' at='lg:left-6 lg:top-6 lg:w-[60%]'>
+      <ShowcasePiece height='h-64' at='md:left-0 md:top-14 md:w-[72%]'>
         <FileWindow name='deploy.ts' note='Node.js 22.13+'>
           {CALLS}
         </FileWindow>
       </ShowcasePiece>
-      <ShowcasePiece front height='h-90' at='lg:right-6 lg:top-[210px] lg:w-[42%]'>
+      <ShowcasePiece front height='h-90' at='md:right-[5%] md:top-[44%] md:w-[42%]'>
         <div className='flex flex-col'>
           <Bar name='what the run records' />
           <MarkList rows={RECORDS} />
@@ -281,85 +260,11 @@ export function SdkShot() {
 /** Statistics' board with one answer opened over it, as the Statistics page shows them. */
 export function BrainShot() {
   // opened on where the time goes: a question the demo's own Log answers in full
-  return <StatisticsBoardPieces opened='q4' />
-}
-
-/* ---------- the tiles' pictures ---------- */
-
-/* One window each, for the parts' tiles on the landing's bento grid: the Engine's run, the Log's events as they are
-   written, the Log SDK's calls. The same windows the parts' own sections show, cut by the tile's foot. */
-
-/** One step between two panels of the harness's tile: an arrow with the handover written over it. */
-function Handover({ label }: { label: string }) {
   return (
-    <div
-      data-around=''
-      aria-hidden
-      className='hidden w-20 shrink-0 flex-col sm:flex items-center justify-center gap-1.5 text-muted-foreground lg:w-28'
-    >
-      <span className='text-center font-mono text-[0.6875rem] leading-tight'>{label}</span>
-      <span className='flex w-full items-center'>
-        <span className='h-px flex-1 bg-border' />
-        <ArrowRight className='-ml-1 size-3.5' />
-      </span>
-    </div>
+    <StatisticsBoardPieces
+      opened='q4'
+      scroll={false}
+      at={{ board: 'md:left-0 md:top-14 md:w-[72%]', answer: 'md:right-[5%] md:top-[44%] md:w-[46%]' }}
+    />
   )
-}
-
-/** The harness's tile: its Life cycle at rest, from the section it opens. Product decides, Vinaya ships in three
- * stages, the Brain proposes the next release; the same panels the section plays, every step already lit. A phone, or
- * `alone` (a small tile), shows Shipping alone. */
-export function HarnessTileShot({ logoUrl, alone }: { logoUrl: string | null; alone?: boolean }) {
-  return (
-    <div className={cn('flex h-full items-stretch justify-center px-6 pt-2', alone && '*:data-around:hidden!')}>
-      <div data-around='' className='hidden w-full max-w-sm sm:flex'>
-        <ProductPanel release='first' />
-      </div>
-      <Handover label='Starting' />
-      <div className={cn('flex w-full max-w-sm max-sm:[&>div]:justify-start', alone && '[&>div]:justify-start')}>
-        <VinayaPanel lit logoUrl={logoUrl} stages={3} />
-      </div>
-      <Handover label='Planned: Vinaya Brain proposes' />
-      <div data-around='' className='hidden w-full max-w-sm lg:flex'>
-        <ProductPanel release='next' />
-      </div>
-    </div>
-  )
-}
-
-/** The Engine's tile: a run of the workflow, step by step. */
-export function EngineTileShot() {
-  return (
-    <ChromeFrame variant='window'>
-      <Bar name='a run, step by step' />
-      <MarkList rows={RUN} />
-    </ChromeFrame>
-  )
-}
-
-/** The Log's tile: one task's events, as an example run. */
-export function LogTileShot() {
-  return (
-    <ChromeFrame variant='window'>
-      <Bar name='events.jsonl'>
-        <span className='text-muted-foreground'>Example run</span>
-      </Bar>
-      <ol className='flex flex-col font-mono text-xs'>
-        {EVENTS.map((row, i) => (
-          <li
-            key={i}
-            className='grid grid-cols-[4rem_minmax(0,1fr)] items-baseline gap-3 border-b border-border/60 px-4 py-2'
-          >
-            <span className='text-muted-foreground'>{row.ts}</span>
-            <span className={cn('truncate', 'tone' in row ? row.tone : 'text-foreground')}>{row.event}</span>
-          </li>
-        ))}
-      </ol>
-    </ChromeFrame>
-  )
-}
-
-/** The Log SDK's tile: the few calls that write a run of your own workflow to the Log. */
-export function SdkTileShot() {
-  return <FileWindow name='deploy.ts'>{CALLS}</FileWindow>
 }

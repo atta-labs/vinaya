@@ -41,11 +41,11 @@ export function FindingsGrid() {
         title='One finding, the whole pattern'
         line='What keeps happening, how often, what it costs, and the runs and Log events behind it, so you can check the claim yourself.'
       >
-        <ShowcasePanel colors={['amber', 'purple']} height='h-190 lg:h-160'>
-          <ShowcasePiece height='lg:h-140'>
+        <ShowcasePanel colors={['amber', 'purple']} height='h-190 md:h-160'>
+          <ShowcasePiece height='md:h-140'>
             <FindingShot />
           </ShowcasePiece>
-          <ShowcasePiece front height='lg:h-110'>
+          <ShowcasePiece front height='md:h-110'>
             <div className='h-full overflow-hidden [&>*]:mt-0'>
               <EvidenceShot />
             </div>

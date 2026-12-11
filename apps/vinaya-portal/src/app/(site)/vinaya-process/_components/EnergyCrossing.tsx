@@ -237,7 +237,7 @@ function Pipe({
   )
 }
 
-/** The wall: the hero's fabric in its own canvas, the full height of the screen, centred on the line. */
+/** The hero's fabric, centred on the connecting line. */
 function Wall({
   handle,
   vertical,
@@ -267,25 +267,6 @@ function Wall({
       scene.current = null
     }
   }, [reduced, vertical, into])
-  // The wall stands taller than the room it is shown in, which cuts it off under the section's words. So the wall
-  // itself fades out just above that cut, and nothing else in the room fades: the first box up that clips the wall
-  // below its own top is the room, and the fade ends where the room starts.
-  useEffect(() => {
-    const el = canvas.current
-    if (!el) return
-    const fit = () => {
-      const top = el.getBoundingClientRect().top
-      let room: HTMLElement | null = el.parentElement
-      while (room && !(getComputedStyle(room).overflow !== 'visible' && room.getBoundingClientRect().top > top + 1))
-        room = room.parentElement
-      const cut = room ? room.getBoundingClientRect().top - top : 0
-      el.style.maskImage = cut > 0 ? `linear-gradient(to bottom, transparent ${cut}px, currentColor ${cut + 96}px)` : ''
-    }
-    fit()
-    const watch = new ResizeObserver(fit)
-    watch.observe(document.documentElement)
-    return () => watch.disconnect()
-  }, [])
   useImperativeHandle(handle, () => ({ shock: () => scene.current?.shock() }))
   // The energy pierces the wall at its middle, which stands on the seam between two screens. Only the part of the wall
   // past the seam, on Vinaya's side, is drawn: a box half the wall's size, from the seam inward, clips it. So the wall
@@ -304,13 +285,12 @@ function Wall({
         <canvas ref={canvas} className='block size-full' />
       </div>
     )
-  // Across, only the wall past the seam, on Vinaya's side, is drawn. The clip reaches a little (1.5rem) back over the
-  // seam and fades in across it, so the wall's starting edge is soft rather than a hard line.
+  // Size the upright fabric to the track so both ends of the fade stay inside the pinned scene.
   return (
     <div
       aria-hidden='true'
       className={cn(
-        'pointer-events-none absolute top-1/2 -z-10 h-screen w-[calc(12rem+1.5rem)] -translate-y-1/2 overflow-hidden',
+        'pointer-events-none absolute inset-y-0 -z-10 w-[calc(12rem+1.5rem)] overflow-hidden',
         into ? '-ml-6 mask-l-from-78% mask-r-from-70%' : 'ml-6 -translate-x-full mask-r-from-78% mask-l-from-70%'
       )}
       style={{ opacity: shown, left: `${at * 100}%` }}
@@ -318,7 +298,7 @@ function Wall({
       <div
         ref={host}
         data-hero-viewport=''
-        className={cn('absolute inset-y-0 w-96 mask-y-from-70%', into ? '-left-42' : 'left-0')}
+        className={cn('absolute inset-y-0 w-96 mask-y-from-65% mask-y-to-100%', into ? '-left-42' : 'left-0')}
       >
         {/* the way out is the way-in wall flipped left to right about the seam */}
         <canvas ref={canvas} className={cn('block size-full', !into && '-scale-x-100')} />
@@ -328,11 +308,10 @@ function Wall({
 }
 
 /**
- * A crossing: the pipe and the wall, and the label beside the beam (shown as the tip reaches it). `into` is true for the way into Vinaya, false for the way out.
+ * A crossing: the pipe and the wall. `into` is true for the way into Vinaya, false for the way out.
  */
 export function EnergyCrossing({
   ref,
-  label,
   length,
   into,
   vertical = false,
@@ -341,7 +320,6 @@ export function EnergyCrossing({
   className
 }: {
   ref?: Ref<CrossingHandle>
-  label: string
   /** The gap's length along the track: its width, or its height when `vertical`. */
   length?: number
   into: boolean
@@ -353,17 +331,13 @@ export function EnergyCrossing({
   fabric?: number
   className?: string
 }) {
-  // The label sits on the beam, inside Vinaya's domain: past the wall on the way in, before it on the way out.
-  const labelAt = into ? (wall + 1) / 2 : wall / 2
   const pipe = useRef<CrossingHandle>(null)
   const wallScene = useRef<{ shock: () => void }>(null)
-  const labelRef = useRef<HTMLSpanElement>(null)
   // The shock wave goes off once each time the tip crosses the wall going forward.
   const crossed = useRef(false)
   useImperativeHandle(ref, () => ({
     setDraw(draw) {
       pipe.current?.setDraw(draw)
-      if (labelRef.current) labelRef.current.style.opacity = draw >= labelAt ? '1' : '0'
       const now = draw >= wall
       if (now && !crossed.current) wallScene.current?.shock()
       crossed.current = now
@@ -378,35 +352,16 @@ export function EnergyCrossing({
       >
         <Wall handle={wallScene} vertical into={into} at={wall} shown={fabric} />
         <Pipe handle={pipe} into={into} vertical at={wall} />
-        <span
-          ref={labelRef}
-          data-crossing-label=''
-          className='absolute left-1/2 ml-4 -translate-y-1/2 whitespace-nowrap text-lg leading-none text-foreground opacity-0 transition-opacity duration-300'
-          style={{ top: `${labelAt * 100}%` }}
-        >
-          {label}
-        </span>
       </div>
     )
   return (
     <div
       aria-hidden='true'
-      className={cn('flex flex-col gap-3', className)}
+      className={cn('relative flex items-center self-stretch', className)}
       style={length ? { width: length } : undefined}
     >
-      <span className='invisible font-mono text-base uppercase leading-snug'>·</span>
-      <div className='relative flex flex-1 items-center'>
-        <Wall handle={wallScene} vertical={false} into={into} at={wall} shown={fabric} />
-        <Pipe handle={pipe} into={into} vertical={false} at={wall} />
-        <span
-          ref={labelRef}
-          data-crossing-label=''
-          className='absolute bottom-1/2 mb-3 -translate-x-1/2 whitespace-nowrap text-lg leading-none text-foreground opacity-0 transition-opacity duration-300'
-          style={{ left: `${labelAt * 100}%` }}
-        >
-          {label}
-        </span>
-      </div>
+      <Wall handle={wallScene} vertical={false} into={into} at={wall} shown={fabric} />
+      <Pipe handle={pipe} into={into} vertical={false} at={wall} />
     </div>
   )
 }

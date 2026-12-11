@@ -89,16 +89,26 @@ export function StatisticsBoardPanel() {
 
 /** The board's parts for any showcase panel, this page's and the landing's Brain section alike: the board behind, and the
  * answer a card opens in front of it; `opened` names the answer open to begin with. */
-export function StatisticsBoardPieces({ opened: first = null }: { opened?: StatisticsAnswerId | null }) {
+export function StatisticsBoardPieces({
+  opened: first = null,
+  at = { board: 'md:left-[5%] md:top-12 md:w-[90%]', answer: 'md:-right-10 md:top-[150px] md:w-[60%]' },
+  scroll = true
+}: {
+  opened?: StatisticsAnswerId | null
+  /** Where the board and the opened answer sit on a wide screen (ShowcasePiece's `at`). */
+  at?: { board: string; answer: string }
+  /** Whether each piece scrolls its own content; when not, each shows its top, cut at its foot. */
+  scroll?: boolean
+}) {
   const [filters, setFilters] = useState<StatisticsFilters>(DEFAULT_STATISTICS_FILTERS)
   const [opened, setOpened] = useState<StatisticsAnswerId | null>(first)
   const picture = useMemo(() => snapshotStatisticsPicture(filters), [filters])
   const detail = opened ? snapshotStatisticsDetail(opened) : null
   return (
     <>
-      <ShowcasePiece at='lg:left-[5%] lg:top-12 lg:w-[90%]' height='lg:h-[640px]' className='max-lg:h-[720px]'>
+      <ShowcasePiece at={at.board} height='md:h-[640px]' className='max-md:h-[720px]'>
         <Window className='h-full'>
-          <div className='h-full overflow-y-auto lg:[zoom:0.85]'>
+          <div className={cn('h-full lg:[zoom:0.85]', scroll ? 'overflow-y-auto' : 'overflow-hidden')}>
             <StatisticsBoard
               picture={picture}
               links={LINKS}
@@ -110,9 +120,9 @@ export function StatisticsBoardPieces({ opened: first = null }: { opened?: Stati
         </Window>
       </ShowcasePiece>
       {detail ? (
-        <ShowcasePiece front at='lg:right-[3%] lg:top-[150px] lg:w-[58%]' height='lg:h-[540px]'>
+        <ShowcasePiece front at={at.answer} height='md:h-[540px]'>
           <Window className='h-full'>
-            <div className='h-full overflow-y-auto lg:[zoom:0.85]'>
+            <div className={cn('h-full lg:[zoom:0.85]', scroll ? 'overflow-y-auto' : 'overflow-hidden')}>
               <StatisticsAnswerPage
                 picture
                 key={detail.answer.id}

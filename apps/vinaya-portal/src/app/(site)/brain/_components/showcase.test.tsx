@@ -69,19 +69,19 @@ describe('ShowcasePanel', () => {
         <p>piece</p>
       </ShowcasePanel>
     )
-    expect(flipped).toContain('lg:-scale-x-100')
+    expect(flipped).toContain('md:-scale-x-100')
   })
 })
 
 describe('ShowcasePiece', () => {
   it('lays a piece in front over the one behind, in its own frame', () => {
     const back = renderToStaticMarkup(
-      <ShowcasePiece height='lg:h-150'>
+      <ShowcasePiece height='md:h-150'>
         <p>behind</p>
       </ShowcasePiece>
     )
     const front = renderToStaticMarkup(
-      <ShowcasePiece front height='lg:h-130'>
+      <ShowcasePiece front height='md:h-130'>
         <p>in front</p>
       </ShowcasePiece>
     )
@@ -92,17 +92,17 @@ describe('ShowcasePiece', () => {
 
   it('runs a tall piece in front down the panel’s whole height', () => {
     const tall = renderToStaticMarkup(
-      <ShowcasePiece front tall height='lg:h-130'>
+      <ShowcasePiece front tall height='md:h-130'>
         <p>drawer</p>
       </ShowcasePiece>
     )
-    expect(tall).toContain('lg:-top-2')
+    expect(tall).toContain('md:-top-2')
     expect(tall).toContain('drawer')
   })
 
   it('makes a picture inert', () => {
     const html = renderToStaticMarkup(
-      <ShowcasePiece height='lg:h-150' inert>
+      <ShowcasePiece height='md:h-150' inert>
         <Button>open</Button>
       </ShowcasePiece>
     )

@@ -1,0 +1,164 @@
+'use client'
+
+import { ChromeFrame, Text, cn } from '@vinaya/ui'
+import { Bot, Cog, Save } from 'lucide-react'
+import { useReducedMotion } from 'motion/react'
+import { useEffect, useState } from 'react'
+
+/* The graph Vinaya's own developer review flow (engine-files.ts) compiles to, its main steps drawn down the panel
+   and running. An agent step is a Claude Code or Codex process with its own grant file; a mechanical step runs code,
+   and a deciding one sends the run back to the Developer or on. Each step is saved as it ends, so a halted run picks
+   up from the last saved step. The run here goes back twice: once for red checks, once for changes requested. */
+
+type Kind = 'agent' | 'mechanical'
+type Step = { id: string; kind: Kind; what: string }
+
+/** The rows down the panel; the reviewers share a row, as they run side by side. */
+const ROWS: readonly (readonly Step[])[] = [
+  [{ id: 'develop', kind: 'agent', what: 'developer/grants.yaml' }],
+  [{ id: 'run-mechanical-gates', kind: 'mechanical', what: 'local checks · red goes back' }],
+  [
+    { id: 'code-review', kind: 'agent', what: 'code-reviewer' },
+    { id: 'security-review', kind: 'agent', what: 'security-reviewer' }
+  ],
+  [{ id: 'assess-round', kind: 'mechanical', what: 'verdicts · changes go back' }],
+  [{ id: 'open-pull-request', kind: 'mechanical', what: 'CI and mergeability still pending' }]
+]
+
+/** The ways back, each from a deciding row up to the Developer's. */
+const BACK = [
+  { from: 1, words: 'checks red' },
+  { from: 3, words: 'changes requested' }
+] as const
+
+/** The run, one beat to a frame: the row running, the rows saved, and the way back taken, if any. */
+const RUN: readonly { at: number; saved: number; back?: 0 | 1; note: string }[] = [
+  { at: 0, saved: 0, note: 'develop running' },
+  { at: 1, saved: 1, note: 'local checks running' },
+  { at: 0, saved: 0, back: 0, note: 'checks red · back to develop' },
+  { at: 1, saved: 1, note: 'local checks running' },
+  { at: 2, saved: 2, note: 'both reviewers running' },
+  { at: 3, saved: 3, note: 'assessing the verdicts' },
+  { at: 0, saved: 0, back: 1, note: 'changes requested · back to develop' },
+  { at: 1, saved: 1, note: 'local checks running' },
+  { at: 2, saved: 2, note: 'both reviewers running' },
+  { at: 3, saved: 3, note: 'both approve' },
+  { at: 4, saved: 4, note: 'opening the pull request' },
+  { at: -1, saved: 5, note: 'selected steps saved · awaiting CI' },
+  { at: -1, saved: 5, note: 'selected steps saved · awaiting CI' }
+]
+
+/** A row's pitch down the panel (a 2.5rem tile and the 1rem between rows), and the first row's centre. */
+const PITCH = 3.5
+const FIRST = 1.25 + 1.25
+
+function Node({ step, running, saved }: { step: Step; running: boolean; saved: boolean }) {
+  return (
+    <span className='flex min-w-0 items-center gap-3'>
+      <span
+        className={cn(
+          'inline-flex size-10 shrink-0 items-center justify-center border transition-colors duration-500',
+          step.kind === 'mechanical' ? 'rotate-45 scale-[0.82] rounded-md' : 'rounded-xl',
+          running
+            ? 'border-ring bg-ring/15 text-ring'
+            : saved
+              ? 'border-success/50 text-success'
+              : 'border-border text-muted-foreground'
+        )}
+      >
+        <span className={cn(step.kind === 'mechanical' && '-rotate-45', running && 'motion-safe:animate-pulse')}>
+          {step.kind === 'agent' ? (
+            <Bot aria-hidden className='size-5' strokeWidth={1.75} />
+          ) : (
+            <Cog aria-hidden className='size-5' strokeWidth={1.75} />
+          )}
+        </span>
+      </span>
+      <span className='flex min-w-0 flex-col'>
+        <span className='truncate font-mono text-sm text-foreground'>{step.id}</span>
+        <span className='truncate font-mono text-xs text-muted-foreground'>
+          {step.kind} · {step.what}
+        </span>
+      </span>
+    </span>
+  )
+}
+
+export function EngineGraph() {
+  const reduced = useReducedMotion()
+  const [tick, setTick] = useState(reduced ? RUN.length - 1 : 0)
+  useEffect(() => {
+    if (reduced) return
+    const timer = setInterval(() => setTick((t) => (t + 1) % RUN.length), 1300)
+    return () => clearInterval(timer)
+  }, [reduced])
+  const frame = RUN[tick] ?? RUN[0]
+  if (!frame) return null
+  return (
+    <ChromeFrame variant='window' className='h-full overflow-y-auto'>
+      <div className='flex items-center gap-2.5 border-b border-border px-4 py-3 font-mono text-xs'>
+        <Text as='span' size='xs' tone='muted'>
+          Illustrative flow · selected steps
+        </Text>
+        <span className='grow' />
+        <span
+          className={cn('transition-colors duration-500', frame.back === undefined ? 'text-ring' : 'text-destructive')}
+        >
+          {frame.note}
+        </span>
+      </div>
+      <div className='relative py-5 pr-6 pl-24'>
+        {/* the ways back, nested down the left: each a dashed arc from its deciding row up to develop */}
+        {BACK.map((way, i) => (
+          <span
+            key={way.words}
+            aria-hidden
+            className={cn(
+              'absolute rounded-l-xl border-y border-l border-dashed transition-colors duration-500',
+              frame.back === i ? 'border-destructive' : 'border-border'
+            )}
+            style={{
+              top: `${FIRST}rem`,
+              height: `${way.from * PITCH}rem`,
+              left: `${4.5 - i * 1.5}rem`,
+              width: `${1.5 + i * 1.5}rem`
+            }}
+          />
+        ))}
+        <ol className='m-0 flex list-none flex-col gap-4 p-0'>
+          {ROWS.map((row, i) => {
+            const running = frame.at === i
+            const saved = i < frame.saved && !running
+            return (
+              <li key={row[0]?.id} className='relative flex items-center gap-6'>
+                {i < ROWS.length - 1 && (
+                  <span
+                    aria-hidden
+                    className={cn(
+                      'absolute top-full left-5 h-4 w-px transition-colors duration-500',
+                      saved ? 'bg-success/60' : 'bg-border'
+                    )}
+                  />
+                )}
+                {row.map((step) => (
+                  <Node key={step.id} step={step} running={running} saved={saved} />
+                ))}
+                <Save
+                  aria-hidden
+                  className={cn(
+                    'ml-auto size-4 shrink-0 transition-opacity duration-500',
+                    saved ? 'text-success opacity-100' : 'opacity-0'
+                  )}
+                  strokeWidth={1.75}
+                />
+              </li>
+            )
+          })}
+        </ol>
+      </div>
+      <Text as='p' size='sm' tone='muted' className='m-0 border-t border-border px-4 py-3'>
+        Halted? Resume from the saved checkpoint. Review loops can revisit earlier steps.
+      </Text>
+    </ChromeFrame>
+  )
+}

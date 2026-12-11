@@ -111,7 +111,7 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
     })
     const scroller = hero.closest<HTMLElement>('[data-site-scroll]')
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || (scroller && scroller.scrollTop > 0)) {
-      release()
+      hero.removeAttribute('data-hero-hold')
       return
     }
     watch.observe(hero, { attributes: true, attributeFilter: ['data-hero-energy'] })

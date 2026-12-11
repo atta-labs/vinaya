@@ -32,9 +32,14 @@ import { isLandingRoute } from './landing-route'
  */
 export function SiteContentPad({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? ''
-  const noBarPad = isLandingRoute(pathname) || usesDocsShell(pathname)
+  const overlayHeader = isLandingRoute(pathname)
+  const noBarPad = overlayHeader || usesDocsShell(pathname)
   return (
-    <div data-site-scroll='' className={noBarPad ? 'h-dvh overflow-y-auto' : 'h-dvh overflow-y-auto pt-14'}>
+    <div
+      data-site-scroll=''
+      data-overlay-header={overlayHeader ? '' : undefined}
+      className={`group/site-scroll h-dvh overflow-y-auto${noBarPad ? '' : ' pt-14'}`}
+    >
       {children}
     </div>
   )

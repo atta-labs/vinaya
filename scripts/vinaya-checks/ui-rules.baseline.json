@@ -12,12 +12,6 @@
     "apps/vinaya-portal/src/app/(site)/_components/hero-canvas/product-showcase/HarnessShot.tsx": {
       "arbitrary spacing": 2
     },
-    "apps/vinaya-portal/src/app/(site)/_components/hero-canvas/product-showcase/PartShots.tsx": {
-      "arbitrary font size": 3
-    },
-    "apps/vinaya-portal/src/app/(site)/_components/hero-canvas/product-showcase/ShippingDetail.tsx": {
-      "arbitrary font size": 1
-    },
     "apps/vinaya-portal/src/app/(site)/_components/landing/FeatureSections.tsx": {
       "arbitrary font size": 7,
       "arbitrary radius": 1,
