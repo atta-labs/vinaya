@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, type OtelRecord, SPAN_NAMES as S } from '@attalabs/vinaya-log-sdk'
-import { summarizeRun } from './summary'
+import { SUMMARY_VERSION, summarizeRun } from './summary'
 
 const TRACE = 'a'.repeat(32)
 const SEC = 1_000_000_000n
@@ -246,6 +246,35 @@ describe('summarizeRun: the run', () => {
     expect(summary?.rounds).toEqual({ known: true, value: 2 })
     expect(summary?.totalMs).toEqual({ known: true, value: 300_000 })
     expect(summary?.timeToGreenMs).toEqual({ known: true, value: 250_000 })
+  })
+
+  test('a run whose recorded count is 4 and whose records name rounds 1 and 2 reads 2 rounds', () => {
+    // Recorded before the fix: the runner counted every round ending, and a ready push sent round 2 back twice.
+    const records = [
+      ...baseRun({ [A.runRounds]: 4 }),
+      event(E.roundStarted, 110, { [A.roundNumber]: 1 }, 'started', 'round-1'),
+      span(S.round, 110, 140, { [A.roundNumber]: 1 }, null, 'round-1'),
+      event(E.roundStarted, 150, { [A.roundNumber]: 2 }, 'started', 'round-2'),
+      span(S.round, 150, 380, { [A.roundNumber]: 2 }, null, 'round-2'),
+      event(E.checkRead, 370, { [A.round]: 2 }),
+      event(E.exited, 400, {})
+    ]
+    expect(summarizeRun(records)?.rounds).toEqual({ known: true, value: 2 })
+    const carried = [...records, { ...event(E.exited, 200, {}), writerId: 'first' }]
+    expect(summarizeRun(carried)?.rounds).toEqual({ known: true, value: 2 })
+  })
+
+  test('the highest round number any record names counts, not only the round spans', () => {
+    const records = [
+      ...baseRun({ [A.runRounds]: 1 }),
+      span(S.round, 110, 140, { [A.roundNumber]: 1 }, null, 'round-1'),
+      event(E.checkRead, 200, { [A.round]: 2 })
+    ]
+    expect(summarizeRun(records)?.rounds).toEqual({ known: true, value: 2 })
+  })
+
+  test('the summary version is raised past the version that read the recorded round count', () => {
+    expect(SUMMARY_VERSION).toBeGreaterThan(1)
   })
 
   test('a total time missing from the run span is derived from its own start and end', () => {
