@@ -458,7 +458,11 @@ export type LoopState = {
   pending: PendingRound | null
   /** The one extra developer turn the confidence rule (§2) grants after a below-50 round — spent once, ever. */
   extraTurnUsed: boolean
-  /** The most recent round's combined id → state map, carried forward for the next round's comparison. */
+  /**
+   * Retained for loop states and callers that still carry it; no decision and no
+   * findings comparison reads it any more — `findingMemory` does. It is carried
+   * forward unchanged.
+   */
   lastIds: Map<string, string | null>
   /**
    * The previous REVIEWED round's blocking-and-open finding keys

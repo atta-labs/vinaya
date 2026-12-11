@@ -174,7 +174,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/tools/dev-review-policy/assess-round.ts",
-        "sha256": "a1799de1bfc84eeaf649bfe1c108f0782f42fe8f0b73d08ea24f9211b526c5fb"
+        "sha256": "e876b5a01b5680a22a37387b3137c0c664f1eb3c1ae3651b4be5cf1bb66feccd"
       },
       {
         "path": "harness/processes/vinaya-strict/tools/dev-review-policy/fakes.ts",
@@ -190,7 +190,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/tools/dev-review-policy/types.ts",
-        "sha256": "1c3e25bd445ddd668ae1957f7eb081a1524e15099d99fe8784f17a749312d201"
+        "sha256": "db64e46e4a02130da2d4819eb5e51595c31a7db14c5e6340c4828ca9db1fe334"
       }
     ]
   },
