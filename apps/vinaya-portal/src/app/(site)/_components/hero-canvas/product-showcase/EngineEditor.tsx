@@ -85,7 +85,7 @@ export function EngineEditor() {
         className='flex h-full flex-col'
       >
         {/* the tabs, one to a file, the open one lit like an editor's */}
-        <TabsList aria-label='Engine files' className='shrink-0 overflow-hidden border-border'>
+        <TabsList aria-label='Engine files' className='shrink-0 overflow-x-auto border-border'>
           {ENGINE_FILES.map((file) => (
             <TabsTrigger
               key={file.key}

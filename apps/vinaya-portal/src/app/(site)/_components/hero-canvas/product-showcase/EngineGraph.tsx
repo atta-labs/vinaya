@@ -1,6 +1,6 @@
 'use client'
 
-import { ChromeFrame, cn } from '@vinaya/ui'
+import { ChromeFrame, Text, cn } from '@vinaya/ui'
 import { Bot, Cog, Save } from 'lucide-react'
 import { useReducedMotion } from 'motion/react'
 import { useEffect, useState } from 'react'
@@ -97,7 +97,7 @@ export function EngineGraph() {
   return (
     <ChromeFrame variant='window' className='h-full'>
       <div className='flex items-center gap-2.5 border-b border-border px-4 py-3 font-mono text-xs'>
-        <span className='text-muted-foreground'>compiled to a LangGraph graph</span>
+        <Text as='span' size='xs' tone='muted'>Illustrative flow · selected steps</Text>
         <span className='grow' />
         <span
           className={cn('transition-colors duration-500', frame.back === undefined ? 'text-ring' : 'text-destructive')}
@@ -154,9 +154,9 @@ export function EngineGraph() {
           })}
         </ol>
       </div>
-      <p className='m-0 border-t border-border px-4 py-3 text-sm text-muted-foreground'>
-        Halted? It resumes from the last saved step. A finished step never runs again.
-      </p>
+      <Text as='p' size='sm' tone='muted' className='m-0 border-t border-border px-4 py-3'>
+        Halted? Resume from the saved checkpoint. Review loops can revisit earlier steps.
+      </Text>
     </ChromeFrame>
   )
 }
