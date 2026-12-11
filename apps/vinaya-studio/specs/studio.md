@@ -7,6 +7,19 @@ Studio is a local web app for watching a repository's tasks. You open it with `b
 - **Only on the loopback address.** Studio listens only on the loopback address of the machine it runs on. Launched on your laptop, nothing outside the machine can reach it. In team mode it runs on a server and the team reaches it only through the team's own proxy on that server, which serves it over HTTPS and holds the login.
 - **Only the Log.** Studio reads only the repository's Log, as OpenTelemetry records: from the log server's records route, or from the run copies in a local Log folder. It never reads the forge. Anything the Log does not say, Studio does not know, and it shows that as unknown.
 
+## Running it on a team server
+
+Team mode keeps Studio running on one server that a team reaches in a browser. Three steps, done once on the server:
+
+1. **Run the service.** From an installed `@attalabs/vinaya` (never a checkout), in the folder to serve from, run `vinaya studio service install --host-name <name> [--port <n>] [--repo <path>]...`. On Linux it writes a systemd user unit; on macOS a launchd agent. Either runs `npx --yes @attalabs/vinaya@<the version that ran the command> studio --serve` with the same flags, from that folder, restarts it when it fails, and starts it at login. The version is pinned, so a restart never upgrades by surprise. The command prints the `loginctl enable-linger` line a Linux server needs to start the unit at boot without a login; run it yourself. `vinaya studio service remove` stops and removes the unit or agent and leaves the environment file.
+2. **Put the read credential in the environment file.** The service reads its environment from `~/.config/vinaya/studio-service.env` (under `$XDG_CONFIG_HOME` when set), which `install` creates empty and readable by its owner only and never writes a value into. The command names the variables the repository's `logs.readHeaders` refers to; add each as a `NAME=value` line, then restart the service. The unit and the agent hold no value.
+3. **Put Cloudflare in front.** Studio answers only the host names it was given, on the loopback address, so the tunnel is the only way in:
+   - Create a Cloudflare Tunnel whose public hostname is `<name>` and whose service is `http://127.0.0.1:<port>`, Studio's loopback address and port (3008 unless `--port` was given). In the tunnel's origin settings set `httpHostHeader` to `<name>`, so Studio sees the host name it serves.
+   - Create an Access application for `<name>` with one policy that allows only the named emails.
+   - In the tunnel's origin settings turn `access` on: set `required` to true, with the Access application's `audTag` and your team name. The tunnel then validates the Access token on every request and refuses one without a valid login. Do not rely on an identity header being present: a header can be sent by anyone who reaches the origin, and only the validated token proves a login.
+
+A browser without the Access login is refused at the tunnel; one with it sees Mission Control and Statistics.
+
 ## Screens
 
 The header on every page starts with Vinaya Brain's mark, with no words beside it, which leads to Mission Control and is named "Vinaya Brain" to assistive technology; then the repository filter, then four screens as tabs, in this order, with the current one filled; at its right end sit the pause-motion switch, the live dot and the colour-scheme switch. The dot shows no words: its standing and the time of the last update are its hover title and what assistive technology reads. Below 1024px the header keeps one row — the mark, the repository filter, the live dot, the colour-scheme switch and a menu button — and the menu opens a sheet from the right holding the four screens and the pause-motion switch; every screen lays itself out for that width rather than spilling past it. Every screen fills the whole window, edge to edge, under its header:

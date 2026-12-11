@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -21,6 +30,8 @@ import {
   remoteIdentity,
   resolveLaunchRepositories,
   resolveStudioTarget,
+  runStudioService,
+  type ServiceDeps,
   type StudioDeps,
   STUDIO_HOST,
   studioEnv
@@ -612,5 +623,138 @@ describe('studio bundle packing', () => {
 
   test('the server folder is two folders below the bundle root, derived from the app path', () => {
     expect(studioServerDir('/b')).toBe(join('/b', 'apps', 'vinaya-studio'))
+  })
+})
+
+describe('studio service', () => {
+  const repos = () => ({ repositories: [{ root: '/work/repo', remote: { owner: 'acme', repo: 'widgets' } }] })
+
+  function setup(platform: NodeJS.Platform, extra: Partial<ServiceDeps> = {}) {
+    const home = scratch()
+    const calls: string[] = []
+    const out: string[] = []
+    const errors: string[] = []
+    const deps: ServiceDeps = {
+      platform,
+      home,
+      env: { PATH: '/opt/node/bin:/usr/bin' },
+      user: 'brain',
+      uid: 501,
+      moduleUrl: fakeInstall(true).moduleUrl,
+      version: '1.2.3',
+      repositories: repos,
+      run: (command, args) => {
+        calls.push(`${command} ${args.join(' ')}`)
+        return { status: 0 }
+      },
+      log: (line) => out.push(line),
+      error: (line) => errors.push(line),
+      ...extra
+    }
+    return { home, calls, out, errors, deps }
+  }
+
+  const envFile = (home: string) => join(home, '.config', 'vinaya', 'studio-service.env')
+
+  test('linux install writes a unit pinned to the exact version, an empty owner-only environment file, and starts it', () => {
+    const { home, calls, out, deps } = setup('linux')
+    const cwd = scratch()
+    const code = runStudioService(
+      cwd,
+      ['install', '--host-name', 'brain.team.example', '--port', '4000', '--repo', '/work/repo'],
+      deps
+    )
+    expect(code).toBe(0)
+    const unit = readFileSync(join(home, '.config', 'systemd', 'user', 'vinaya-studio.service'), 'utf-8')
+    expect(unit).toContain(
+      'ExecStart="npx" "--yes" "@attalabs/vinaya@1.2.3" "studio" "--serve" "--host-name" "brain.team.example" "--port" "4000" "--repo" "/work/repo"'
+    )
+    expect(unit).toContain(`WorkingDirectory=${cwd}`)
+    expect(unit).toContain(`EnvironmentFile=${envFile(home)}`)
+    expect(unit).toContain('Restart=on-failure')
+    expect(readFileSync(envFile(home), 'utf-8')).toBe('')
+    expect(statSync(envFile(home)).mode & 0o777).toBe(0o600)
+    expect(calls).toEqual(['systemctl --user daemon-reload', 'systemctl --user enable --now vinaya-studio.service'])
+    expect(out.join('\n')).toContain('sudo loginctl enable-linger brain')
+  })
+
+  test('install names the variables logs.readHeaders needs and never writes a value', () => {
+    const { home, out, deps } = setup('linux')
+    const root = scratch()
+    writeFileSync(
+      join(root, 'vinaya.config.json'),
+      JSON.stringify({
+        logs: { url: 'https://log.example', readHeaders: { Authorization: 'Bearer ${LOG_READ_TOKEN}' } }
+      })
+    )
+    deps.repositories = () => ({ repositories: [{ root, remote: { owner: 'acme', repo: 'widgets' } }] })
+    expect(runStudioService(root, ['install', '--host-name', 'brain.team.example'], deps)).toBe(0)
+    expect(out.join('\n')).toContain('LOG_READ_TOKEN')
+    const unit = readFileSync(join(home, '.config', 'systemd', 'user', 'vinaya-studio.service'), 'utf-8')
+    expect(unit).not.toContain('Bearer')
+    expect(readFileSync(envFile(home), 'utf-8')).toBe('')
+  })
+
+  test('install keeps an environment file that already holds values', () => {
+    const { home, deps } = setup('linux')
+    mkdirSync(join(home, '.config', 'vinaya'), { recursive: true })
+    writeFileSync(envFile(home), 'LOG_READ_TOKEN=abc\n')
+    expect(runStudioService(scratch(), ['install', '--host-name', 'a.example'], deps)).toBe(0)
+    expect(readFileSync(envFile(home), 'utf-8')).toBe('LOG_READ_TOKEN=abc\n')
+  })
+
+  test('darwin install writes a launchd agent whose program is /bin/sh reading the environment file, and loads it', () => {
+    const { home, calls, deps } = setup('darwin')
+    expect(runStudioService(scratch(), ['install', '--host-name', 'brain.team.example'], deps)).toBe(0)
+    const plist = join(home, 'Library', 'LaunchAgents', 'com.attalabs.vinaya-studio.plist')
+    const text = readFileSync(plist, 'utf-8')
+    expect(text).toContain('<string>/bin/sh</string>')
+    expect(text).toContain(`<string>${envFile(home)}</string>`)
+    expect(text).toContain('<string>@attalabs/vinaya@1.2.3</string>')
+    expect(text).toContain('<key>KeepAlive</key><true/>')
+    expect(text).not.toContain('TOKEN')
+    expect(statSync(envFile(home)).mode & 0o777).toBe(0o600)
+    expect(calls).toEqual([
+      'launchctl bootout gui/501/com.attalabs.vinaya-studio',
+      `launchctl bootstrap gui/501 ${plist}`
+    ])
+  })
+
+  test('remove stops and deletes what install wrote and keeps the environment file', () => {
+    for (const platform of ['linux', 'darwin'] as const) {
+      const { home, calls, deps } = setup(platform)
+      runStudioService(scratch(), ['install', '--host-name', 'a.example'], deps)
+      calls.length = 0
+      expect(runStudioService(scratch(), ['remove'], deps)).toBe(0)
+      const unit =
+        platform === 'linux'
+          ? join(home, '.config', 'systemd', 'user', 'vinaya-studio.service')
+          : join(home, 'Library', 'LaunchAgents', 'com.attalabs.vinaya-studio.plist')
+      expect(existsSync(unit)).toBe(false)
+      expect(existsSync(envFile(home))).toBe(true)
+      expect(calls[0]).toMatch(platform === 'linux' ? /disable --now/ : /bootout/)
+    }
+  })
+
+  test('install from a checkout, on win32, with no host name or a bad flag exits 2 and writes nothing', () => {
+    const checkout = scratch()
+    mkdirSync(join(checkout, 'apps', 'vinaya-studio'), { recursive: true })
+    writeFileSync(join(checkout, 'apps', 'vinaya-studio', 'package.json'), '{"name":"@vinaya/studio"}')
+    const cases: Array<[string, NodeJS.Platform, string[], string | undefined]> = [
+      ['checkout', 'linux', ['install', '--host-name', 'a.example'], checkout],
+      ['win32', 'win32', ['install', '--host-name', 'a.example'], undefined],
+      ['no host name', 'linux', ['install'], undefined],
+      ['bad host name', 'linux', ['install', '--host-name', 'Bad_Name'], undefined],
+      ['bad port', 'linux', ['install', '--host-name', 'a.example', '--port', 'x'], undefined],
+      ['unknown flag', 'linux', ['install', '--host-name', 'a.example', '--force'], undefined]
+    ]
+    for (const [name, platform, args, cwd] of cases) {
+      const { home, calls, errors, deps } = setup(platform)
+      expect(runStudioService(cwd ?? scratch(), args, deps), name).toBe(2)
+      expect(errors.length, name).toBeGreaterThan(0)
+      expect(calls, name).toEqual([])
+      expect(existsSync(join(home, '.config')), name).toBe(false)
+      expect(existsSync(join(home, 'Library')), name).toBe(false)
+    }
   })
 })

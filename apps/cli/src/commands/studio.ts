@@ -1,7 +1,8 @@
 import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import net from 'node:net'
+import { homedir, userInfo } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import {
   prepareShippedStudio,
@@ -521,6 +522,290 @@ export async function runStudio(cwd: string, args: string[], deps: StudioDeps = 
   }
 }
 
+const SERVICE_NAME = 'vinaya-studio'
+const LAUNCHD_LABEL = 'com.attalabs.vinaya-studio'
+
+export type ServiceDeps = {
+  platform?: NodeJS.Platform
+  home?: string
+  env?: NodeJS.ProcessEnv
+  user?: string
+  uid?: number
+  moduleUrl?: string
+  /** The version to pin; read from the installed package when absent. */
+  version?: string
+  /** Runs `systemctl` or `launchctl`; a test hands in a recorder. */
+  run?: (command: string, args: string[]) => { status: number | null; stderr?: string }
+  repositories?: (cwd: string, paths: string[]) => { repositories: LaunchRepository[] } | { error: string }
+  log?: (line: string) => void
+  error?: (line: string) => void
+}
+
+type ServicePaths = { envFile: string; unitFile: string; logFile: string }
+
+function servicePaths(home: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform): ServicePaths {
+  const config = env.XDG_CONFIG_HOME?.startsWith('/') ? env.XDG_CONFIG_HOME : join(home, '.config')
+  return {
+    envFile: join(config, 'vinaya', 'studio-service.env'),
+    unitFile:
+      platform === 'darwin'
+        ? join(home, 'Library', 'LaunchAgents', `${LAUNCHD_LABEL}.plist`)
+        : join(config, 'systemd', 'user', `${SERVICE_NAME}.service`),
+    logFile: join(home, 'Library', 'Logs', `${SERVICE_NAME}.log`)
+  }
+}
+
+/** One word of a systemd command line: double-quoted, with backslash, quote, `%` and `$` escaped. */
+function systemdWord(word: string): string {
+  const escaped = word
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/%/g, '%%')
+    .replace(/\$/g, () => '$$')
+  return `"${escaped}"`
+}
+
+function xmlText(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+/** The unit's text. It holds no credential: the environment file is read when the unit starts. */
+export function renderSystemdUnit(p: {
+  command: string[]
+  cwd: string
+  envFile: string
+  path: string | undefined
+}): string {
+  return [
+    '[Unit]',
+    'Description=Vinaya Studio in team mode',
+    'After=network-online.target',
+    '',
+    '[Service]',
+    `WorkingDirectory=${p.cwd.replace(/%/g, '%%')}`,
+    `EnvironmentFile=${p.envFile.replace(/%/g, '%%')}`,
+    ...(p.path ? [`Environment=${systemdWord(`PATH=${p.path}`)}`] : []),
+    `ExecStart=${p.command.map(systemdWord).join(' ')}`,
+    'Restart=on-failure',
+    'RestartSec=5',
+    '',
+    '[Install]',
+    'WantedBy=default.target',
+    ''
+  ].join('\n')
+}
+
+/**
+ * The launchd agent's text. Its program is `/bin/sh`, which reads the environment file into its own environment and
+ * then runs the command, so the agent holds no value.
+ */
+export function renderLaunchdAgent(p: {
+  command: string[]
+  cwd: string
+  envFile: string
+  logFile: string
+  path: string | undefined
+}): string {
+  const script = 'set -a; . "$1"; set +a; shift; exec "$@"'
+  const program = ['/bin/sh', '-c', script, SERVICE_NAME, p.envFile, ...p.command]
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+    '<plist version="1.0">',
+    '<dict>',
+    `  <key>Label</key><string>${LAUNCHD_LABEL}</string>`,
+    '  <key>ProgramArguments</key>',
+    '  <array>',
+    ...program.map((word) => `    <string>${xmlText(word)}</string>`),
+    '  </array>',
+    `  <key>WorkingDirectory</key><string>${xmlText(p.cwd)}</string>`,
+    ...(p.path
+      ? [`  <key>EnvironmentVariables</key><dict><key>PATH</key><string>${xmlText(p.path)}</string></dict>`]
+      : []),
+    '  <key>RunAtLoad</key><true/>',
+    '  <key>KeepAlive</key><true/>',
+    `  <key>StandardOutPath</key><string>${xmlText(p.logFile)}</string>`,
+    `  <key>StandardErrorPath</key><string>${xmlText(p.logFile)}</string>`,
+    '</dict>',
+    '</plist>',
+    ''
+  ].join('\n')
+}
+
+/** The variable names every `${NAME}` in the repositories' `logs.readHeaders` refers to. */
+function readHeaderVariables(roots: string[]): string[] {
+  const names = new Set<string>()
+  for (const root of roots) {
+    try {
+      const config = JSON.parse(readFileSync(join(root, 'vinaya.config.json'), 'utf-8')) as {
+        logs?: { readHeaders?: Record<string, unknown> }
+      }
+      for (const value of Object.values(config.logs?.readHeaders ?? {})) {
+        if (typeof value !== 'string') continue
+        for (const m of value.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g)) names.add(m[1] as string)
+      }
+    } catch {
+      // no readable configuration: nothing to name
+    }
+  }
+  return [...names]
+}
+
+const SERVICE_VALUE_FLAGS = ['--host-name', '--port', '--repo']
+
+/**
+ * `vinaya studio service install|remove`. Every refusal exits 2 before anything is written. The unit pins the exact
+ * version of the package running this command, so a restart never upgrades by surprise.
+ */
+export function runStudioService(cwd: string, args: string[], deps: ServiceDeps = {}): number {
+  const log = deps.log ?? ((line: string) => console.log(line))
+  const error = deps.error ?? ((line: string) => console.error(line))
+  const platform = deps.platform ?? process.platform
+  const env = deps.env ?? process.env
+  const run =
+    deps.run ??
+    ((command: string, runArgs: string[]) => {
+      const r = spawnSync(command, runArgs, { encoding: 'utf-8' })
+      return { status: r.status, stderr: r.stderr }
+    })
+  const [action, ...rest] = args
+  if (action !== 'install' && action !== 'remove') {
+    error('Usage: vinaya studio service install --host-name <name> [--port <n>] [--repo <path>]... | remove')
+    return 2
+  }
+  if (platform !== 'linux' && platform !== 'darwin') {
+    error(`studio service runs on Linux (systemd) and macOS (launchd), not ${platform}.`)
+    return 2
+  }
+  const paths = servicePaths(deps.home ?? homedir(), env, platform)
+  const domain = `gui/${deps.uid ?? process.getuid?.() ?? 0}`
+
+  if (action === 'remove') {
+    if (rest.length > 0) {
+      error('studio service remove takes no arguments.')
+      return 2
+    }
+    if (platform === 'linux') {
+      run('systemctl', ['--user', 'disable', '--now', `${SERVICE_NAME}.service`])
+      rmSync(paths.unitFile, { force: true })
+      run('systemctl', ['--user', 'daemon-reload'])
+    } else {
+      run('launchctl', ['bootout', `${domain}/${LAUNCHD_LABEL}`])
+      rmSync(paths.unitFile, { force: true })
+    }
+    log(`Removed the Studio service. ${paths.envFile} is left in place.`)
+    return 0
+  }
+
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i] as string
+    if (SERVICE_VALUE_FLAGS.includes(arg)) i++
+    else if (!SERVICE_VALUE_FLAGS.some((flag) => arg.startsWith(`${flag}=`))) {
+      error(`studio service install does not take "${arg}".`)
+      return 2
+    }
+  }
+  const team = parseServeFlags(['--serve', ...rest])
+  if ('error' in team) {
+    error(team.error)
+    return 2
+  }
+  const flag = parsePortFlag(rest)
+  if ('error' in flag) {
+    error(flag.error)
+    return 2
+  }
+  const repoFlags = parseRepoFlags(rest)
+  if ('error' in repoFlags) {
+    error(repoFlags.error)
+    return 2
+  }
+  const selected = (deps.repositories ?? resolveLaunchRepositories)(cwd, repoFlags.paths)
+  if ('error' in selected) {
+    error(selected.error)
+    return 2
+  }
+  const target = resolveStudioTarget(cwd, deps.moduleUrl)
+  if (target.kind !== 'shipped') {
+    error(
+      'studio service installs only from an installed `@attalabs/vinaya`: a checkout has no published version to pin. ' +
+        'Install the package on the server and run it from there.'
+    )
+    return 2
+  }
+  let version = deps.version
+  if (!version) {
+    try {
+      const manifest = join(dirname(target.bundleRoot), 'package.json')
+      version = (JSON.parse(readFileSync(manifest, 'utf-8')) as { version?: string }).version
+    } catch {
+      version = undefined
+    }
+  }
+  if (!version) {
+    error('studio service could not read the version of this package, so it cannot pin one.')
+    return 2
+  }
+
+  const command = [
+    'npx',
+    '--yes',
+    `@attalabs/vinaya@${version}`,
+    'studio',
+    '--serve',
+    ...team.hostNames.flatMap((name) => ['--host-name', name]),
+    ...(flag.port === null ? [] : ['--port', String(flag.port)]),
+    ...repoFlags.paths.flatMap((path) => ['--repo', resolve(cwd, path)])
+  ]
+  mkdirSync(dirname(paths.envFile), { recursive: true, mode: 0o700 })
+  if (!existsSync(paths.envFile)) {
+    writeFileSync(paths.envFile, '', { mode: 0o600 })
+    chmodSync(paths.envFile, 0o600)
+  }
+  mkdirSync(dirname(paths.unitFile), { recursive: true })
+  const failed = (what: string, r: { status: number | null; stderr?: string }): number => {
+    error(`${what} failed${r.stderr ? `: ${r.stderr.trim()}` : '.'}`)
+    return 1
+  }
+  if (platform === 'linux') {
+    writeFileSync(paths.unitFile, renderSystemdUnit({ command, cwd, envFile: paths.envFile, path: env.PATH }))
+    for (const step of [
+      ['--user', 'daemon-reload'],
+      ['--user', 'enable', '--now', `${SERVICE_NAME}.service`]
+    ]) {
+      const r = run('systemctl', step)
+      if (r.status !== 0) return failed(`systemctl ${step.join(' ')}`, r)
+    }
+  } else {
+    mkdirSync(dirname(paths.logFile), { recursive: true })
+    writeFileSync(
+      paths.unitFile,
+      renderLaunchdAgent({ command, cwd, envFile: paths.envFile, logFile: paths.logFile, path: env.PATH })
+    )
+    run('launchctl', ['bootout', `${domain}/${LAUNCHD_LABEL}`])
+    const r = run('launchctl', ['bootstrap', domain, paths.unitFile])
+    if (r.status !== 0) return failed('launchctl bootstrap', r)
+  }
+
+  log(`Studio service installed: ${paths.unitFile}`)
+  log(`Put the read credential in ${paths.envFile} as NAME=value lines; this command never writes a value there.`)
+  const names = readHeaderVariables(selected.repositories.map((r) => r.root))
+  log(
+    names.length > 0
+      ? `The repository's logs.readHeaders needs these variables in that file: ${names.join(', ')}`
+      : "No variable names found: the repository's logs.readHeaders names the variables that file needs."
+  )
+  if (platform === 'linux') {
+    log('To start it at boot without a login, run once:')
+    log(`  sudo loginctl enable-linger ${deps.user ?? userInfo().username}`)
+  }
+  return 0
+}
+
 export async function studioCommand(args: string[]): Promise<void> {
+  if (args[0] === 'service') {
+    process.exitCode = runStudioService(process.cwd(), args.slice(1))
+    return
+  }
   process.exitCode = await runStudio(process.cwd(), args)
 }
