@@ -561,25 +561,88 @@ describe('assessRound — Part 3 (O2): the exits', () => {
     expect(decisions).toHaveLength(10)
   })
 
-  it('an id resolved in round n reported again in round n+1 → pause(reappearance), id in findings_compared.recurring', () => {
+  it('a finding in round 1, gone in round 2 and back in round 3 → pause(reappearance), key in findings_compared.recurring', () => {
+    const finding = (id: string, fingerprint: string) => ({
+      id,
+      severity: 'major' as const,
+      state: null,
+      location: 'src/a.ts:10',
+      fingerprint
+    })
     const { events, decisions } = runScenario(freshState(), [
       fakeGate(1, true),
-      fakeVerdicts(1, [
-        blockingVerdict('reviewer', [{ id: 'F1', severity: 'major', state: 'resolved' }]),
-        cleanVerdict('security')
-      ]),
+      fakeVerdicts(1, [blockingVerdict('reviewer', [finding('F1', 'alpha')]), cleanVerdict('security')]),
       fakeGate(2, true, { confidence: { value: 80 } }),
-      fakeVerdicts(2, [
-        blockingVerdict('reviewer', [{ id: 'F1', severity: 'major', state: 'reproduced' }]),
-        cleanVerdict('security')
-      ])
+      fakeVerdicts(2, [blockingVerdict('reviewer', [finding('F1', 'beta')]), cleanVerdict('security')]),
+      fakeGate(3, true, { confidence: { value: 80 } }),
+      fakeVerdicts(3, [blockingVerdict('reviewer', [finding('F1', 'alpha')]), cleanVerdict('security')])
     ])
 
     expect(decisions.at(-1)).toEqual({ type: 'pause', reason: 'reappearance' })
-    const fc = events.find((e) => e.event === 'findings_compared' && 'round' in e && e.round === 2)
-    expect(fc).toMatchObject({ recurring: ['F1'] })
-    const stop = events.find((e) => e.event === 'stop_condition_met' && 'round' in e && e.round === 2)
+    const fc = events.find((e) => e.event === 'findings_compared' && 'round' in e && e.round === 3)
+    expect(fc).toMatchObject({ recurring: ['reviewer:src/a.ts:alpha'], resolved: ['reviewer:src/a.ts:beta'] })
+    const stop = events.find((e) => e.event === 'stop_condition_met' && 'round' in e && e.round === 3)
     expect(stop).toMatchObject({ condition: 'reappearance' })
+  })
+
+  it('a reviewer that renumbers from F1 each round: the fixed finding is resolved and the fresh one new', () => {
+    const finding = (fingerprint: string) => ({
+      id: 'F1',
+      severity: 'major' as const,
+      state: null,
+      location: 'src/a.ts:3',
+      fingerprint
+    })
+    const { events, decisions } = runScenario(freshState(), [
+      fakeGate(1, true),
+      fakeVerdicts(1, [blockingVerdict('reviewer', [finding('alpha')]), cleanVerdict('security')]),
+      fakeGate(2, true, { confidence: { value: 80 } }),
+      fakeVerdicts(2, [blockingVerdict('reviewer', [finding('beta')]), cleanVerdict('security')])
+    ])
+
+    expect(decisions.at(-1)).toEqual({ type: 'dispatch_developer' })
+    const round1 = events.find((e) => e.event === 'findings_compared' && 'round' in e && e.round === 1)
+    expect(round1).toMatchObject({ new: ['reviewer:src/a.ts:alpha'], resolved: [], recurring: [] })
+    const round2 = events.find((e) => e.event === 'findings_compared' && 'round' in e && e.round === 2)
+    expect(round2).toMatchObject({
+      open: ['reviewer:src/a.ts:beta'],
+      resolved: ['reviewer:src/a.ts:alpha'],
+      new: ['reviewer:src/a.ts:beta'],
+      recurring: []
+    })
+  })
+
+  it('a non-blocking finding repeated in rounds 1 and 2 is open, never recurring, and does not pause', () => {
+    const finding = {
+      id: 'F1',
+      severity: 'minor' as const,
+      state: null,
+      location: 'src/a.ts:3',
+      fingerprint: 'alpha',
+      policyTreatment: 'non_blocking' as const
+    }
+    const { events, decisions } = runScenario(freshState(), [
+      fakeGate(1, true),
+      fakeVerdicts(1, [blockingVerdict('reviewer', [finding]), cleanVerdict('security')]),
+      fakeGate(2, true, { confidence: { value: 80 } }),
+      fakeVerdicts(2, [blockingVerdict('reviewer', [finding]), cleanVerdict('security')])
+    ])
+
+    expect(decisions.at(-1)).toEqual({ type: 'dispatch_developer' })
+    const round2 = events.find((e) => e.event === 'findings_compared' && 'round' in e && e.round === 2)
+    expect(round2).toMatchObject({ open: ['reviewer:src/a.ts:alpha'], resolved: [], new: [], recurring: [] })
+  })
+
+  it('a state with no carried keys reads every finding as new', () => {
+    const { events } = runScenario({ ...freshState(), findingMemory: undefined }, [
+      fakeGate(1, true),
+      fakeVerdicts(1, [
+        blockingVerdict('reviewer', [{ id: 'F1', severity: 'major', state: null, fingerprint: 'alpha' }]),
+        cleanVerdict('security')
+      ])
+    ])
+    const fc = events.find((e) => e.event === 'findings_compared')
+    expect(fc).toMatchObject({ open: ['reviewer::alpha'], new: ['reviewer::alpha'], resolved: [], recurring: [] })
   })
 
   it('two consecutive rounds resolving no id now continue to a developer dispatch (no_progress stop removed)', () => {

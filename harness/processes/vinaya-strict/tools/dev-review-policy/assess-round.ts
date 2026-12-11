@@ -18,8 +18,10 @@
  *   below-50; 50 or over dispatches reviewers.
  * - A `verdicts` observation with any `NOT MET` objective is
  *   `changes_requested` regardless of findings.
- * - The three exits are decided here and nowhere else: an id previously
- *   `resolved` reported again (`stop_condition_met` `condition: 'reappearance'`),
+ * - The three exits are decided here and nowhere else: a finding that went
+ *   away and came back — matched by reviewer role, file and fingerprint, absent
+ *   from the previous reviewed round yet seen in an earlier one
+ *   (`stop_condition_met` `condition: 'reappearance'`),
  *   a confidence collapse per the rule above (`condition: 'confidence'`), and
  *   a round that reaches the cap without going green (`condition: 'max_rounds'`;
  *   the default cap is 3, so rounds 1–3 run and the loop pauses after round
@@ -68,7 +70,6 @@
 
 import { CODE_TOKEN_PATTERN, type Role } from '@attalabs/harness/log/schema'
 import { VINAYA_LOG_ROLE_NAMES } from '../../integration/log/log-roles'
-import { groupRounds, type Round, type VerdictComment } from '../task-contract/review-status'
 import { isActiveBudgetPhase, taskPhaseLabel } from '../task-phase-history'
 import {
   SEVERITY_COLUMNS,
@@ -76,6 +77,7 @@ import {
   type Decision,
   type DeferredFindingRow,
   type DevReviewLoopEventInput,
+  type FindingMemory,
   type LoopState,
   type NotReviewedReason,
   type Observations,
@@ -384,38 +386,57 @@ function withRoundStats(state: LoopState, stats: RoundStats): Pick<LoopState, 't
   }
 }
 
-/** Merges every verdict's findings into one round's id → state map, reusing `groupRounds`'s exact merge rule. */
-function mergeFindings(verdicts: VerdictObservation[]): Map<string, string | null> {
-  const comments: VerdictComment[] = verdicts.map((v) => ({
-    judgedHead: 'this-round',
-    objectivesVersion: null,
-    ids: new Map(v.findings.map((f) => [f.id, f.state] as const))
-  }))
-  const rounds: Round[] = groupRounds(comments)
-  return rounds[0]?.ids ?? new Map()
-}
-
-function computeFindingsCompared(
-  round: number,
-  priorIds: Map<string, string | null>,
-  currentIds: Map<string, string | null>
-): FindingsCompared {
-  const open: string[] = []
-  const resolved: string[] = []
-  const newIds: string[] = []
-  const recurring: string[] = []
-  for (const [id, state] of currentIds) {
-    if (state === 'resolved') resolved.push(id)
-    else open.push(id)
-    if (!priorIds.has(id)) newIds.push(id)
-    else if (priorIds.get(id) === 'resolved' && state === 'reproduced') recurring.push(id)
-  }
-  return { round, open, resolved, new: newIds, recurring }
-}
-
 /** A finding location's file: the `:line` (and `:col`) suffix dropped, since lines shift between rounds. */
 function locationFile(location: string | undefined): string {
   return (location ?? '').trim().replace(/:\d+(?::\d+)?$/, '')
+}
+
+/**
+ * The key one finding is matched by across rounds: `<role>:<file>:<fingerprint>`,
+ * the identity the repeat-finding stop uses, never the positional id every
+ * reviewer numbers from F1 again each round. A finding with no fingerprint
+ * falls back to its id.
+ */
+function findingKey(role: VerdictObservation['role'], f: VerdictObservation['findings'][number]): string {
+  return `${role}:${locationFile(f.location)}:${f.fingerprint ?? f.id}`
+}
+
+/** Every finding of a round, blocking or not, as sorted, de-duplicated keys. */
+function allFindingKeys(verdicts: VerdictObservation[]): string[] {
+  const keys = new Set<string>()
+  for (const v of verdicts) for (const f of v.findings) keys.add(findingKey(v.role, f))
+  return [...keys].sort()
+}
+
+/**
+ * Compares this round's findings with the earlier reviewed rounds' by key.
+ * `memory.previous` holds the previous reviewed round's keys, `memory.seen`
+ * every earlier reviewed round's. Every finding of this round is open; a
+ * previous-round key absent now is resolved; a key never seen before is new;
+ * a key seen in an earlier round but absent from the previous one is
+ * recurring. A finding repeated in consecutive rounds is open only. Without
+ * carried keys every finding reads as new.
+ */
+function computeFindingsCompared(
+  round: number,
+  memory: FindingMemory | undefined,
+  current: string[]
+): FindingsCompared {
+  const previous = new Set(memory?.previous ?? [])
+  const seen = new Set(memory?.seen ?? [])
+  const now = new Set(current)
+  return {
+    round,
+    open: current,
+    resolved: [...previous].filter((key) => !now.has(key)).sort(),
+    new: current.filter((key) => !seen.has(key)),
+    recurring: current.filter((key) => seen.has(key) && !previous.has(key))
+  }
+}
+
+/** The finding keys carried to the next reviewed round: this round's, and every reviewed round's so far. */
+function nextFindingMemory(memory: FindingMemory | undefined, current: string[]): FindingMemory {
+  return { previous: current, seen: [...new Set([...(memory?.seen ?? []), ...current])].sort() }
 }
 
 /**
@@ -440,7 +461,7 @@ function blockingOpenKeys(verdicts: VerdictObservation[]): string[] {
     for (const f of v.findings) {
       if (f.policyTreatment !== 'blocking') continue
       if (f.state === 'resolved') continue
-      keys.add(`${v.role}:${locationFile(f.location)}:${f.fingerprint ?? f.id}`)
+      keys.add(findingKey(v.role, f))
     }
   }
   return [...keys].sort()
@@ -519,15 +540,6 @@ export function normalizeFailureSignature(message: string): string {
   let out = message.toLowerCase()
   for (const { pattern, replacement } of VOLATILE_TOKENS) out = out.replace(pattern, replacement)
   return out.replace(/\s+/g, ' ').trim()
-}
-
-function mergedIds(
-  priorIds: Map<string, string | null>,
-  currentIds: Map<string, string | null>
-): Map<string, string | null> {
-  const merged = new Map(priorIds)
-  for (const [id, state] of currentIds) merged.set(id, state)
-  return merged
 }
 
 function assessGate(
@@ -686,11 +698,12 @@ function assessVerdicts(
   // The record says what the reviewers returned; every decision below reads `obs.verdicts`.
   const events: DevReviewLoopEventInput[] = [verdictsReadEvent(state, obs.round, obs.returned ?? obs.verdicts)]
 
-  const currentIds = mergeFindings(obs.verdicts)
-  const fc = computeFindingsCompared(obs.round, pending.priorIds, currentIds)
+  const currentKeys = allFindingKeys(obs.verdicts)
+  const fc = computeFindingsCompared(obs.round, state.findingMemory, currentKeys)
   events.push(findingsComparedEvent(state, fc))
 
-  const carriedIds = mergedIds(pending.priorIds, currentIds)
+  const findingMemory = nextFindingMemory(state.findingMemory, currentKeys)
+  const carriedIds = pending.priorIds
   // This round's blocking-and-open finding keys, compared against the
   // PREVIOUS reviewed round's before any exit below can consume them, and
   // carried into every state this function returns — a round the loop pauses
@@ -711,6 +724,7 @@ function assessVerdicts(
       pending: null,
       lastIds: carriedIds,
       lastBlockingFindings: currentBlocking,
+      findingMemory,
       ...withRoundStats(state, pending.stats)
     }
     events.push(journalFinalizedEvent(preFinalize, pending.stats.head, 'stopped'))
@@ -731,6 +745,7 @@ function assessVerdicts(
       pending: null,
       lastIds: carriedIds,
       lastBlockingFindings: currentBlocking,
+      findingMemory,
       ...withRoundStats(state, pending.stats)
     }
     events.push(journalFinalizedEvent(preFinalize, pending.stats.head, 'merged_ready'))
@@ -748,6 +763,7 @@ function assessVerdicts(
       pending: null,
       lastIds: carriedIds,
       lastBlockingFindings: currentBlocking,
+      findingMemory,
       ...withRoundStats(state, pending.stats)
     }
     events.push(journalFinalizedEvent(preFinalize, pending.stats.head, 'stopped'))
@@ -765,6 +781,7 @@ function assessVerdicts(
       pending: null,
       lastIds: carriedIds,
       lastBlockingFindings: currentBlocking,
+      findingMemory,
       ...withRoundStats(state, pending.stats)
     }
     events.push(journalFinalizedEvent(preFinalize, pending.stats.head, 'stopped'))
@@ -792,6 +809,7 @@ function assessVerdicts(
       pending: null,
       lastIds: carriedIds,
       lastBlockingFindings: currentBlocking,
+      findingMemory,
       ...withRoundStats(state, pending.stats)
     }
     events.push(journalFinalizedEvent(preFinalize, pending.stats.head, 'stopped'))
@@ -811,6 +829,7 @@ function assessVerdicts(
     pending: null,
     lastIds: carriedIds,
     lastBlockingFindings: currentBlocking,
+    findingMemory,
     ...withRoundStats(state, pending.stats)
   }
   return { decision: { type: 'dispatch_developer' }, state: newState, events }
