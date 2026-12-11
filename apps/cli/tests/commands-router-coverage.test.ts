@@ -94,8 +94,15 @@ describe('COMMANDS -> needs declaration', () => {
 
   it("the studio row lists its team-mode flags and says team mode sits behind the team's own proxy", () => {
     const studio = COMMANDS.find((c) => c.name === 'studio')
-    expect(studio?.flags?.map((f) => f.flag)).toEqual(['--port <n>', '--serve', '--host-name <name>'])
+    expect(studio?.flags?.map((f) => f.flag)).toEqual([
+      '--port <n>',
+      '--serve',
+      '--host-name <name>',
+      'service install | service remove'
+    ])
     expect(studio?.details?.join('\n')).toContain("behind the team's own proxy")
+    expect(studio?.details?.join('\n')).toContain('studio service install')
+    expect(COMMANDS.some((c) => c.name.startsWith('studio service'))).toBe(false)
   })
 
   it('declares the reference examples the Test plan gate depends on', () => {

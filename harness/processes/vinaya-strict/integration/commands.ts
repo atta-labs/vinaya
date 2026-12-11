@@ -332,7 +332,8 @@ export const COMMANDS: readonly Command[] = [
     details: [
       "Inside a checkout of this repository it runs the Studio app from its source for development; from an installed CLI it runs the standalone Studio that `prepack` built from this repository's source and shipped in the package. When neither is present it refuses, saying the package is missing Studio.",
       "Studio listens on the loopback address only, whatever `HOSTNAME` the caller sets. It uses port 3008, or 3108 when 3008 is taken; an explicit `--port` is used exactly or refused. Once the port answers, the command opens your browser on Studio's address, and prints that address once when the browser cannot be opened.",
-      "With `--serve` and one or more `--host-name <name>`, it starts Studio's server in team mode instead, meant to sit behind the team's own proxy, which serves it over HTTPS and holds the login: still on the loopback address, answering only those host names, on port 3008 or exactly `--port`, refused rather than moved when that port is taken. Team mode makes no one-time link, opens no browser, and prints one line naming the address it listens on and the host names it serves. It runs only from an installed package's production bundle; from a checkout of this repository it exits `2`. `--serve` with no `--host-name`, `--host-name` without `--serve`, or a host name that is not a lower-case DNS name with an optional port exits `2` naming the fault."
+      "With `--serve` and one or more `--host-name <name>`, it starts Studio's server in team mode instead, meant to sit behind the team's own proxy, which serves it over HTTPS and holds the login: still on the loopback address, answering only those host names, on port 3008 or exactly `--port`, refused rather than moved when that port is taken. Team mode makes no one-time link, opens no browser, and prints one line naming the address it listens on and the host names it serves. It runs only from an installed package's production bundle; from a checkout of this repository it exits `2`. `--serve` with no `--host-name`, `--host-name` without `--serve`, or a host name that is not a lower-case DNS name with an optional port exits `2` naming the fault.",
+      "`studio service install --host-name <name> [--port <n>] [--repo <path>]...` keeps team mode running across reboots: on Linux it writes a systemd user unit, on macOS a launchd agent, that runs `npx --yes @attalabs/vinaya@<the exact version running the command> studio --serve` with the same flags from the folder it was run in, restarts it on failure, and reads its environment from `studio-service.env` under the user's config folder. The file is created empty with owner-only permissions when missing, and no value is ever written to it, the unit or the agent (the macOS agent runs `/bin/sh` to read the file, then the command). It then enables and starts the unit or loads the agent, and prints the variable names the repository's `logs.readHeaders` needs in that file and, on Linux, the `loginctl enable-linger` line for starting at boot. From a checkout of this repository, on another platform, or with arguments `--serve` refuses it exits `2` naming the fault and writes nothing. `studio service remove` stops and removes what install wrote and leaves the environment file."
     ],
     flags: [
       { flag: '--port <n>', description: 'Use exactly this port, or refuse when it is taken' },
@@ -342,7 +343,13 @@ export const COMMANDS: readonly Command[] = [
       },
       {
         flag: '--host-name <name>',
-        description: "A host name the team's proxy forwards to Studio in team mode; repeatable, needs --serve"
+        description:
+          "A host name the team's proxy forwards to Studio in team mode; repeatable, needs --serve, and is the one required flag of `service install`"
+      },
+      {
+        flag: 'service install | service remove',
+        description:
+          'Keep team-mode Studio running across reboots as a systemd user unit (Linux) or launchd agent (macOS), taking the same --host-name, --port and --repo; remove stops and removes it and keeps its environment file'
       }
     ],
     status: 'shipped'
