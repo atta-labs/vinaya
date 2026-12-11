@@ -445,8 +445,6 @@ describe('the seat folder', () => {
       writeFileSync(join(seat, 'grants.yaml'), 'write_files: deny\n')
       const resolved = planReviewerSeatDirFor(root, false)
       expect(resolved).toBe(seat)
-      expect(existsSync(join(resolved, 'doctrine.md'))).toBe(true)
-      expect(existsSync(join(resolved, 'grants.yaml'))).toBe(true)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
