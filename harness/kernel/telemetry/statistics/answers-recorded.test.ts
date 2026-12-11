@@ -204,6 +204,35 @@ describe('Question 3', () => {
       reason: '1 of 1 runs record no complete output tokens'
     })
   })
+
+  test('a seat with known turns and one cut-off turn has known tokens and states one cut-off turn', () => {
+    const answer = usageByUnitAndSeat([
+      run('r1', { seats: [seat('s1', { usageLimitedSpans: 1, unknownCostSpans: 1, cost: known(0.5) })] }),
+      run('r2')
+    ])
+    const s1 = answer.units[0]?.seats[0]
+    expect(s1?.inputTokens).toEqual(known(20))
+    expect(s1?.outputTokens).toEqual(known(40))
+    expect(s1?.cacheReadTokens).toEqual(known(10))
+    expect(s1?.usageLimitedSpans).toBe(1)
+    // The cost rule is unchanged: the cut-off turn reported no cost, so the cost stays unknown.
+    expect(s1?.cost.known).toBe(false)
+    expect(answer.coverage.unknowns.map((u) => u.figure)).not.toContain('unit task-1 seat s1.input tokens')
+  })
+
+  test('a seat with one turn missing usage for another reason stays unknown, beside its cut-off turns', () => {
+    const answer = usageByUnitAndSeat([
+      run('r1', { seats: [seat('s1', { usageLimitedSpans: 2, unknownUsageSpans: 1 })] })
+    ])
+    const s1 = answer.units[0]?.seats[0]
+    expect(s1?.inputTokens).toEqual({ known: false, reason: '1 of 1 runs record no complete input tokens' })
+    expect(s1?.usageLimitedSpans).toBe(2)
+  })
+
+  test('a seat summary with no cut-off count reads none', () => {
+    const answer = usageByUnitAndSeat([run('r1')])
+    expect(answer.units[0]?.seats[0]?.usageLimitedSpans).toBe(0)
+  })
 })
 
 describe('Question 4', () => {

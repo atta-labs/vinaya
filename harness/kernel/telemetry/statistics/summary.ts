@@ -36,8 +36,16 @@ export type SeatSummary = {
   readonly cost: Figure<number>
   /** The cost kinds recorded (`exact`, `estimated`), distinct. */
   readonly costKinds: readonly string[]
-  /** Agent spans whose usage was unknown, and agent spans whose cost was unknown. */
+  /**
+   * Agent spans whose usage was unknown for any reason but a usage limit, and agent spans whose cost was unknown.
+   */
   readonly unknownUsageSpans: number
+  /**
+   * Agent spans cut off by the coding agent's usage limit (`error.type` `usage_limit`) that reported no usage: their
+   * tokens were never reported, so they are counted here and not in `unknownUsageSpans`. A summary built before the
+   * count was kept has none, read as zero.
+   */
+  readonly usageLimitedSpans?: number
   readonly unknownCostSpans: number
   /** Each distinct reason a usage or a cost was unknown. */
   readonly unknownReasons: readonly string[]
@@ -86,7 +94,7 @@ export type NotPassed = {
  * read differently: collecting reads every stored summary of an older version again, whole, from the Log server.
  * A summary stored before versions were kept has none and counts as older than every version.
  */
-export const SUMMARY_VERSION = 2
+export const SUMMARY_VERSION = 3
 
 /** The version a stored summary was built with: none recorded reads as zero, older than every version. */
 export const summaryVersionOf = (summary: RunSummary): number =>
@@ -279,6 +287,9 @@ function seatModels(attrs: Attrs): Map<string, string> {
   return out
 }
 
+/** The `error.type` an agent span records when the coding agent stopped on its usage limit. */
+export const USAGE_LIMIT_ERROR = 'usage_limit'
+
 function summarizeSeats(
   records: readonly OtelRecord[],
   runAttrs: Attrs
@@ -310,6 +321,7 @@ function summarizeSeats(
     const kinds: string[] = []
     const reasons: string[] = []
     let unknownUsage = 0
+    let usageLimited = 0
     let unknownCost = 0
     // What the agent reported, else what it was asked to run, else the run start.
     // A value equal to a coding agent this run's agent spans record is a vendor, not a model.
@@ -345,8 +357,12 @@ function summarizeSeats(
       const cost = read(A.usageCost).value
       const usageReason = text(A.usageUnknownReason)
       if (input === null && output === null && cache === null) {
-        unknownUsage += 1
-        reasons.push(usageReason ?? 'no usage recorded')
+        // A turn the coding agent's usage limit cut off reported no tokens: counted apart, never as zero.
+        if (str(span.attributes, A.errorType) === USAGE_LIMIT_ERROR) usageLimited += 1
+        else {
+          unknownUsage += 1
+          reasons.push(usageReason ?? 'no usage recorded')
+        }
       } else {
         if (input !== null) tokens.input.push(input)
         if (output !== null) tokens.output.push(output)
@@ -362,7 +378,11 @@ function summarizeSeats(
       }
     }
     const reasonNone = (what: string): string =>
-      mine.length === 0 ? 'no agent span for the seat' : `no ${what} recorded`
+      mine.length === 0
+        ? 'no agent span for the seat'
+        : usageLimited > 0 && what !== 'cost'
+          ? `no ${what} recorded; ${usageLimited} agent span(s) cut off by a usage limit never reported theirs`
+          : `no ${what} recorded`
     const total = (values: number[], what: string): Figure<number> =>
       values.length === 0 ? unknown(reasonNone(what)) : known(values.reduce((a, b) => a + b, 0))
     all.push(...intervals)
@@ -381,6 +401,7 @@ function summarizeSeats(
       cost: total(tokens.cost, 'cost'),
       costKinds: distinct(kinds),
       unknownUsageSpans: unknownUsage,
+      usageLimitedSpans: usageLimited,
       unknownCostSpans: unknownCost,
       unknownReasons: distinct(reasons)
     })
