@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { agentEnvAllowlist } from '@harness/kernel/adapters/agents/launch-env'
@@ -8,6 +8,7 @@ import { type PlanDraft, draftFingerprint, parsePlanDraft } from '../plan-draft/
 import {
   PLAN_REVIEWER_SEAT_DIR,
   PLAN_REVIEW_AGENTS,
+  planReviewerSeatDirFor,
   type PlanReviewAgent,
   type RoundFacts,
   type RoundLauncher,
@@ -431,6 +432,30 @@ describe('the staged copy', () => {
     expect(grants).toContain('write_files: deny')
     expect(grants).toContain('run_commands: deny')
     expect(grants).toContain('network: []')
+  })
+})
+
+describe('the seat folder', () => {
+  test('a built layout resolves the seat to the plan-reviewer folder under the package process folder', () => {
+    const root = mkdtempSync(join(tmpdir(), 'plan-review-built-root-'))
+    try {
+      const seat = join(root, 'dist', 'vinaya-strict', 'thinking', 'plan-reviewer')
+      mkdirSync(seat, { recursive: true })
+      writeFileSync(join(seat, 'doctrine.md'), '# doctrine\n')
+      writeFileSync(join(seat, 'grants.yaml'), 'write_files: deny\n')
+      const resolved = planReviewerSeatDirFor(root, false)
+      expect(resolved).toBe(seat)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test("a checkout resolves the seat to its own process folder's plan-reviewer folder", () => {
+    expect(
+      PLAN_REVIEWER_SEAT_DIR.endsWith(join('harness', 'processes', 'vinaya-strict', 'thinking', 'plan-reviewer'))
+    ).toBe(true)
+    expect(existsSync(join(PLAN_REVIEWER_SEAT_DIR, 'doctrine.md'))).toBe(true)
+    expect(planReviewerSeatDirFor()).toBe(PLAN_REVIEWER_SEAT_DIR)
   })
 })
 

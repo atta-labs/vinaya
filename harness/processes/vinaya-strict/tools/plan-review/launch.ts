@@ -37,6 +37,7 @@ import {
   readClaudeTurnOutput,
   readCodexTurnOutput
 } from '../../loops/dev-review/standalone/dev-review-loop/turn-result'
+import { processFolderFor } from '../programs'
 import { type PlanDraft, draftFingerprint } from '../plan-draft/draft'
 import {
   MIN_PASSAGE_LENGTH,
@@ -55,8 +56,15 @@ export const PLAN_REVIEWER_ROLE = 'plan-reviewer'
 export const PLAN_REVIEW_AGENTS = ['claude-code', 'codex'] as const
 export type PlanReviewAgent = (typeof PLAN_REVIEW_AGENTS)[number]
 
-/** The seat's own folder: its doctrine, grants and output schema. */
-export const PLAN_REVIEWER_SEAT_DIR = join(import.meta.dirname, '../../thinking/plan-reviewer')
+/**
+ * The seat's own folder under the process folder `processFolderFor` names: its doctrine, grants and output schema.
+ * A checkout reads its own process folder; a built install reads the one its package ships.
+ */
+export function planReviewerSeatDirFor(packageRoot?: string, fromSource?: boolean): string {
+  return join(processFolderFor(packageRoot, fromSource), 'thinking', 'plan-reviewer')
+}
+
+export const PLAN_REVIEWER_SEAT_DIR = planReviewerSeatDirFor()
 
 const ROUND_STEP_ID = 'review'
 /**
