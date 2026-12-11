@@ -8,13 +8,13 @@ import { type PlanDraft, draftFingerprint, parsePlanDraft } from '../plan-draft/
 import {
   PLAN_REVIEWER_SEAT_DIR,
   PLAN_REVIEW_AGENTS,
+  planReviewerSeatDirFor,
   type PlanReviewAgent,
   type RoundFacts,
   type RoundLauncher,
   type RoundSession,
   planReviewFlow,
   planReviewPrompt,
-  planReviewerSeatDirFor,
   roundEnvAllowlist,
   runPlanReviewRound
 } from './launch'
@@ -433,25 +433,31 @@ describe('the staged copy', () => {
     expect(grants).toContain('run_commands: deny')
     expect(grants).toContain('network: []')
   })
+})
 
-  test("a built package root reads the seat from the package's process folder", () => {
-    const root = mkdtempSync(join(tmpdir(), 'plan-review-built-'))
+describe('the seat folder', () => {
+  test('a built layout resolves the seat to the plan-reviewer folder under the package process folder', () => {
+    const root = mkdtempSync(join(tmpdir(), 'plan-review-built-root-'))
     try {
-      const seat = join(root, 'dist/vinaya-strict/thinking/plan-reviewer')
+      const seat = join(root, 'dist', 'vinaya-strict', 'thinking', 'plan-reviewer')
       mkdirSync(seat, { recursive: true })
-      writeFileSync(join(seat, 'doctrine.md'), 'd')
-      writeFileSync(join(seat, 'grants.yaml'), 'g')
-      expect(planReviewerSeatDirFor(root, false)).toBe(seat)
+      writeFileSync(join(seat, 'doctrine.md'), '# doctrine\n')
+      writeFileSync(join(seat, 'grants.yaml'), 'write_files: deny\n')
+      const resolved = planReviewerSeatDirFor(root, false)
+      expect(resolved).toBe(seat)
+      expect(existsSync(join(resolved, 'doctrine.md'))).toBe(true)
+      expect(existsSync(join(resolved, 'grants.yaml'))).toBe(true)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
   })
 
-  test("a checkout reads the seat from its own process folder, holding the seat's files", () => {
-    const seat = planReviewerSeatDirFor(join(tmpdir(), 'no-such-package-root'), true)
-    expect(seat).toBe(PLAN_REVIEWER_SEAT_DIR)
-    expect(existsSync(join(seat, 'doctrine.md'))).toBe(true)
-    expect(existsSync(join(seat, 'grants.yaml'))).toBe(true)
+  test("a checkout resolves the seat to its own process folder's plan-reviewer folder", () => {
+    expect(
+      PLAN_REVIEWER_SEAT_DIR.endsWith(join('harness', 'processes', 'vinaya-strict', 'thinking', 'plan-reviewer'))
+    ).toBe(true)
+    expect(existsSync(join(PLAN_REVIEWER_SEAT_DIR, 'doctrine.md'))).toBe(true)
+    expect(planReviewerSeatDirFor()).toBe(PLAN_REVIEWER_SEAT_DIR)
   })
 })
 
