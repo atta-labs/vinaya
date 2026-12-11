@@ -7,6 +7,21 @@
     width: 1200px;
     zoom: 0.9;
   }
+  /* the landing's small Brain tile: the board at its desktop width, drawn smaller and cut at the tile's right */
+  .zoomPeek {
+    width: 1200px;
+    zoom: 0.72;
+  }
+  /* the landing's Log tile: the live feed at a panel's width, drawn smaller */
+  .zoomFeed {
+    width: 560px;
+    zoom: 0.72;
+  }
+  /* the Log tile's Statistics answer, at the width the board draws it, smaller */
+  .zoomStat {
+    width: 300px;
+    zoom: 0.6;
+  }
   .zoomTerminal {
     width: 760px;
     zoom: 0.86;

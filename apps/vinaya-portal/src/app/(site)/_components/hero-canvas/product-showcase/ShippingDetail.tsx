@@ -15,7 +15,7 @@ import { type At, BACK, OK, STATIONS, type Station, StationTile, WHY } from './H
    (`index`): the life cycle's scroll plays it. */
 
 /** The agents of Shipping, in order: the harness's stations after the product definition, then the Archivist. */
-const AGENTS: readonly Station[] = [
+export const AGENTS: readonly Station[] = [
   ...STATIONS.slice(1),
   { key: 'archivist', name: 'Archivist', does: 'closes and archives', icons: [iconForName('Archivist')] }
 ]

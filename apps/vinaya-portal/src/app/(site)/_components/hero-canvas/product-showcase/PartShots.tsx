@@ -2,8 +2,10 @@
 
 import { ArrowRight, Check, Pause, RotateCcw, X } from 'lucide-react'
 import { ChromeFrame, CodeBlock, ShowcasePiece, cn } from '@vinaya/ui'
-import type { ReactNode } from 'react'
+import { useReducedMotion } from 'motion/react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { StatisticsBoardPieces } from '@/app/(site)/brain/statistics/_components/StatisticsShowcase'
+import { TileReveal } from './TileReveal'
 import { ProductPanel, VinayaPanel } from '@/app/(site)/vinaya-process/_components/ProcessLanding'
 
 /* The pictures of the four parts after the harness, each a piece behind and a piece in front on its section's panel:
@@ -327,39 +329,67 @@ export function HarnessTileShot({ logoUrl, alone }: { logoUrl: string | null; al
   )
 }
 
-/** The Engine's tile: a run of the workflow, step by step. */
+/** The Engine's tile: the workflow file, and beside it, out of the tile, what running it does. Under the pointer the
+ * file slides away and the run slides in. */
 export function EngineTileShot() {
   return (
-    <ChromeFrame variant='window'>
-      <Bar name='a run, step by step' />
-      <MarkList rows={RUN} />
-    </ChromeFrame>
+    <TileReveal reveal='group-hover:-translate-x-1/2' className='flex w-[200%] gap-6'>
+      <div className='w-1/2 shrink-0'>
+        <FileWindow name='review-loop.flow.yaml' note='your workflow'>
+          {FLOW}
+        </FileWindow>
+      </div>
+      <div className='w-1/2 shrink-0'>
+        <ChromeFrame variant='window'>
+          <Bar name='vinaya engine run review-loop.flow.yaml' />
+          <MarkList rows={RUN} />
+        </ChromeFrame>
+      </div>
+    </TileReveal>
   )
 }
 
-/** The Log's tile: one task's events, as an example run. */
+/** The Log's tile: a terminal following the Log, one task's events arriving one by one, the newest at the bottom.
+ * The lines run past the tile's right edge; under the pointer they slide left to show what each event says. */
 export function LogTileShot() {
+  const still = useReducedMotion()
+  const [count, setCount] = useState(still ? EVENTS.length : 3)
+  useEffect(() => {
+    if (still) return
+    const timer = setInterval(() => setCount((n) => (n >= EVENTS.length + 3 ? 3 : n + 1)), 1100)
+    return () => clearInterval(timer)
+  }, [still])
+  const shown = EVENTS.slice(0, Math.min(count, EVENTS.length))
   return (
-    <ChromeFrame variant='window'>
-      <Bar name='events.jsonl'>
-        <span className='text-muted-foreground'>Example run</span>
+    <ChromeFrame variant='window' className='h-full'>
+      <Bar name='vinaya log tail'>
+        <span className='inline-flex items-center gap-1.5 text-success'>
+          <span aria-hidden className='size-1.5 rounded-full bg-success motion-safe:animate-pulse' />
+          live
+        </span>
       </Bar>
-      <ol className='flex flex-col font-mono text-xs'>
-        {EVENTS.map((row, i) => (
-          <li
-            key={i}
-            className='grid grid-cols-[4rem_minmax(0,1fr)] items-baseline gap-3 border-b border-border/60 px-4 py-2'
-          >
-            <span className='text-muted-foreground'>{row.ts}</span>
-            <span className={cn('truncate', 'tone' in row ? row.tone : 'text-foreground')}>{row.event}</span>
-          </li>
-        ))}
-      </ol>
+      <TileReveal reveal='group-hover:-translate-x-40'>
+        <ol className='flex h-22 w-max flex-col justify-end overflow-hidden px-4 py-2 font-mono text-xs leading-5'>
+          {shown.map((row, i) => (
+            <li key={i} className='flex gap-3 whitespace-nowrap'>
+              <span className='text-muted-foreground'>{row.ts}</span>
+              <span className='text-muted-foreground'>{row.kind}</span>
+              <span className={'tone' in row ? row.tone : 'text-foreground'}>{row.event}</span>
+              <span className='text-muted-foreground'>{row.detail}</span>
+            </li>
+          ))}
+        </ol>
+      </TileReveal>
     </ChromeFrame>
   )
 }
 
-/** The Log SDK's tile: the few calls that write a run of your own workflow to the Log. */
+/** The Log SDK's tile: the few calls that write a run of your own workflow to the Log, the file scrolling down to its
+ * end under the pointer. */
 export function SdkTileShot() {
-  return <FileWindow name='deploy.ts'>{CALLS}</FileWindow>
+  return (
+    <TileReveal reveal='group-hover:-translate-y-80'>
+      <FileWindow name='deploy.ts'>{CALLS}</FileWindow>
+    </TileReveal>
+  )
 }

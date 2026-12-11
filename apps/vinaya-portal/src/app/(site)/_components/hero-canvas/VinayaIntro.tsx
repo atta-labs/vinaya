@@ -3,8 +3,9 @@
 import { ArrowUpRight } from 'lucide-react'
 import { type ShowcaseColor, ShowcaseGrid, ShowcaseHeading, ShowcaseTile, ShowcaseTilePicture } from '@vinaya/ui'
 import type { ReactNode } from 'react'
-import { StatisticsPeek } from '../../brain/statistics/_components/StatisticsShowcase'
-import { EngineTileShot, HarnessTileShot, LogTileShot, SdkTileShot } from './product-showcase/PartShots'
+import { LogFeedPeek, MissionControlPeek } from '../../brain/mission-control/_components/MissionControlShowcase'
+import { HarnessWorkflowTile } from './product-showcase/HarnessWorkflowTile'
+import { EngineCompileTile, SdkAgentTile } from './product-showcase/TileStories'
 import { NamedIcon } from '../icons'
 import { ENGINE_HREF } from '../site-pages'
 import { PART_WORDS, type PartKey } from './part-words'
@@ -34,15 +35,15 @@ const parts = (
 }[] => [
   {
     key: 'harness',
-    picture: <HarnessTileShot logoUrl={logoUrl} alone />,
+    picture: <HarnessWorkflowTile />,
     colors: ['orange'],
     // the task's story in one row, harness, Log and Brain; the two ways to bring your own workflow under it
     size: 'sm'
   },
-  { key: 'log', picture: <LogTileShot />, colors: ['green'], size: 'sm' },
-  { key: 'brain', picture: <StatisticsPeek answer='q4' />, colors: ['purple'], size: 'sm' },
-  { key: 'engine', picture: <EngineTileShot />, colors: ['purple', 'orange'], size: 'md', href: ENGINE_HREF },
-  { key: 'sdk', picture: <SdkTileShot />, colors: ['green', 'purple'], size: 'md', href: '/docs/features/log/sdk' }
+  { key: 'log', picture: <LogFeedPeek />, colors: ['green'], size: 'sm' },
+  { key: 'brain', picture: <MissionControlPeek />, colors: ['purple'], size: 'sm' },
+  { key: 'engine', picture: <EngineCompileTile />, colors: ['purple', 'orange'], size: 'md', href: ENGINE_HREF },
+  { key: 'sdk', picture: <SdkAgentTile />, colors: ['green', 'purple'], size: 'md', href: '/docs/features/log/sdk' }
 ]
 
 export function VinayaIntro({ logoUrl }: { logoUrl: string | null }) {
