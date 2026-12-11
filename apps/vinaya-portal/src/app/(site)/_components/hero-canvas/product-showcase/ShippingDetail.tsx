@@ -1,6 +1,6 @@
 'use client'
 
-import { clamp01, cn, ShowcaseElement, ShowcaseSection } from '@vinaya/ui'
+import { clamp01, cn, ShowcaseElement, ShowcaseSection, Text } from '@vinaya/ui'
 import { ChevronDown, Undo2 } from 'lucide-react'
 import { iconForName } from '../../icons/registry'
 import { type At, BACK, OK, STATIONS, type Station, StationTile, WHY } from './HarnessShot'
@@ -164,6 +164,7 @@ export function ShippingDetail({ progress = 0 }: { progress?: number }) {
               <li
                 key={agent.key}
                 aria-current={i === frame.card ? 'step' : undefined}
+                aria-label={agent.name}
                 className='relative flex justify-center px-1 text-center'
               >
                 <span className='flex max-sm:scale-[0.6]'>
@@ -205,6 +206,18 @@ export function ShippingDetail({ progress = 0 }: { progress?: number }) {
           ))}
         </div>
       </div>
+      <ol
+        aria-label='All Harness stations'
+        className='mt-3 grid w-full list-none grid-cols-2 gap-2 p-0 sm:hidden motion-safe:hidden'
+      >
+        {AGENTS.map((agent) => (
+          <li key={agent.key}>
+            <Text as='span' size='xs' weight='medium'>
+              {agent.name}
+            </Text>
+          </li>
+        ))}
+      </ol>
       {/* The detail cards share one aligned grid cell. Its tallest entry sets the height for the entire sequence. */}
       <div aria-live='polite' className='mt-6 grid w-full max-w-2xl max-sm:mt-5'>
         {SHIPPING_STEPS.map((entry) => {

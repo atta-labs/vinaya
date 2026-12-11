@@ -95,7 +95,7 @@ export function EngineGraph() {
   const frame = RUN[tick] ?? RUN[0]
   if (!frame) return null
   return (
-    <ChromeFrame variant='window' className='h-full'>
+    <ChromeFrame variant='window' className='h-full overflow-y-auto'>
       <div className='flex items-center gap-2.5 border-b border-border px-4 py-3 font-mono text-xs'>
         <Text as='span' size='xs' tone='muted'>
           Illustrative flow · selected steps

@@ -14,7 +14,7 @@ import {
 } from '@vinaya/ui'
 import { type ReactNode, useEffect, useMemo, useRef } from 'react'
 import s from './mission-control.module.css'
-import { FlowLink } from '../../../_components/hero-canvas/product-showcase/FlowLink'
+import { FlowLink } from '@/app/(site)/_components/hero-canvas/product-showcase/FlowLink'
 import { StatisticsPeek } from '../../statistics/_components/StatisticsShowcase'
 
 /* Mission Control, alive: the real app's parts from `@vinaya/ui`, fed by the mock engine from `@vinaya/mission-control`,
