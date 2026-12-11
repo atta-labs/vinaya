@@ -1,11 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRunControl, type RoleBinaryConfig, type SpawnFn, type SpawnedProcessLike } from '@attalabs/vinaya-engine'
-import { emptyCheckpoint } from '@langchain/langgraph'
+import { emptyCheckpoint, MemorySaver } from '@langchain/langgraph'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
+import { encodeExecutionRound, readExecutionRound } from './checkpoint-round'
 import { resumeProcessRun, startProcessRun, type ProcessRunOptions } from './run-process'
 import {
   CHECKPOINT_FORMAT_VERSION,
@@ -209,6 +210,138 @@ describe('sqlite checkpointer', () => {
     const reopened = new SqliteCheckpointer({ path: file, revision: 'r' })
     await expect(reopened.getTuple(config)).rejects.toBeInstanceOf(CheckpointCorruptError)
     reopened.close()
+  })
+
+  test('a file the earlier bun:sqlite saver wrote reads back its checkpoints, provenance and execution round', async () => {
+    // The earlier saver opened its file with `bun:sqlite`, in WAL mode, with this schema; this file is written the
+    // same way, its state serialized by LangGraph's own serializer, so only the reading saver is new.
+    const file = join(scratch(), 'checkpoints.sqlite')
+    const serde = new MemorySaver().serde
+    const earlier = new Database(file, { create: true })
+    earlier.exec('PRAGMA journal_mode = WAL')
+    earlier.exec(`
+      CREATE TABLE checkpoints (thread_id TEXT NOT NULL, checkpoint_ns TEXT NOT NULL, checkpoint_id TEXT NOT NULL,
+        parent_id TEXT, type TEXT NOT NULL, checkpoint BLOB NOT NULL, metadata BLOB NOT NULL, revision TEXT NOT NULL,
+        model TEXT NOT NULL, format_version INTEGER, runtime_version TEXT, agent TEXT, flow TEXT, effort TEXT,
+        PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id));
+      CREATE TABLE writes (thread_id TEXT NOT NULL, checkpoint_ns TEXT NOT NULL, checkpoint_id TEXT NOT NULL,
+        task_id TEXT NOT NULL, idx INTEGER NOT NULL, channel TEXT NOT NULL, type TEXT NOT NULL, value BLOB NOT NULL,
+        PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id, task_id, idx));
+    `)
+    const mechanical = (stderr: string) => ({
+      kind: 'mechanical',
+      action: 'a',
+      command: 'c',
+      exitCode: 0,
+      stdout: '',
+      stderr,
+      durationMs: 0
+    })
+    const insertCheckpoint = earlier.query('INSERT INTO checkpoints VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    const checkpointRow = (id: string, parent: string | null, step: number, results: Record<string, unknown>) => {
+      const [type, checkpoint] = serde.dumpsTyped({ ...emptyCheckpoint(), id, channel_values: { results } })
+      const [, metadata] = serde.dumpsTyped({ source: 'loop', step, writes: {}, parents: {} })
+      insertCheckpoint.run(
+        't1',
+        '',
+        id,
+        parent,
+        type,
+        checkpoint,
+        metadata,
+        `rev-${step}`,
+        'model-a',
+        CHECKPOINT_FORMAT_VERSION,
+        ENGINE_RUNTIME_VERSION,
+        'claude',
+        'flow-a',
+        'high'
+      )
+    }
+    const first = '00000000-0000-0000-0000-000000000001'
+    const second = '00000000-0000-0000-0000-000000000002'
+    checkpointRow(first, null, 0, { prepare: mechanical(encodeExecutionRound({ round: 1, advancedBy: 'prepare' })) })
+    checkpointRow(second, first, 1, { prepare: mechanical(encodeExecutionRound({ round: 1, advancedBy: 'prepare' })) })
+    const [writeType, writeValue] = serde.dumpsTyped({
+      advance: mechanical(encodeExecutionRound({ round: 2, advancedBy: 'advance' }))
+    })
+    earlier
+      .query('INSERT INTO writes VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run('t1', '', second, 'task-1', 0, 'results', writeType, writeValue)
+    earlier.close()
+
+    const saver = new SqliteCheckpointer({ path: file, revision: 'rev-new' })
+    const recorded = { model: 'model-a', ...CURRENT }
+    expect(saver.provenanceOf('t1', first)).toEqual({ revision: 'rev-0', ...recorded })
+    expect(saver.latestProvenance('t1')).toEqual({ revision: 'rev-1', ...recorded })
+    expect(saver.latestAgent('t1')).toBe('claude')
+    expect(saver.latestEffort('t1')).toBe('high')
+    const latest = await saver.getTuple({ configurable: { thread_id: 't1', checkpoint_ns: '' } })
+    expect(latest?.checkpoint.id).toBe(second)
+    expect(latest?.parentConfig?.configurable?.checkpoint_id).toBe(first)
+    expect(latest?.metadata?.step).toBe(1)
+    expect(latest?.pendingWrites?.map(([task, channel]) => [task, channel])).toEqual([['task-1', 'results']])
+    const listed: string[] = []
+    for await (const tuple of saver.list({ configurable: { thread_id: 't1' } })) listed.push(tuple.checkpoint.id)
+    expect(listed).toEqual([second, first])
+    const effective = await saver.effectiveResults('t1')
+    expect(effective?.checkpointId).toBe(second)
+    expect(readExecutionRound({ results: effective?.results as never })).toEqual({ round: 2, advancedBy: 'advance' })
+    saver.close()
+  })
+
+  test('a closed file opens read-only, a saver that only reads leaves its bytes, and one that writes uses WAL', async () => {
+    const file = join(scratch(), 'checkpoints.sqlite')
+    const config = { configurable: { thread_id: 't1', checkpoint_ns: '' } }
+    const metadata = { source: 'loop' as const, step: 0, writes: {}, parents: {} }
+    const saver = new SqliteCheckpointer({ path: file, revision: 'r' })
+    await saver.put(config, { ...emptyCheckpoint(), id: 'c1' }, metadata)
+    saver.close()
+    const reader = new Database(file, { readonly: true })
+    expect(reader.query('SELECT revision FROM checkpoints').all()).toEqual([{ revision: 'r' }])
+    reader.close()
+
+    const bytes = readFileSync(file)
+    const readOnly = new SqliteCheckpointer({ path: file, revision: 'r' })
+    expect((await readOnly.getTuple(config))?.checkpoint.id).toBe('c1')
+    readOnly.close()
+    expect(readFileSync(file).equals(bytes)).toBe(true)
+
+    const writer = new SqliteCheckpointer({ path: file, revision: 'r' })
+    await writer.put(config, { ...emptyCheckpoint(), id: 'c2' }, metadata)
+    const probe = new Database(file)
+    expect(probe.query('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' })
+    probe.close()
+    writer.close()
+  })
+
+  test("a step's writes are stored together or not at all, and the saver writes on after a failed batch", async () => {
+    const file = join(scratch(), 'checkpoints.sqlite')
+    const saver = new SqliteCheckpointer({ path: file, revision: 'r' })
+    const written = await saver.put(
+      { configurable: { thread_id: 't1', checkpoint_ns: '' } },
+      { ...emptyCheckpoint(), id: 'c1' },
+      { source: 'loop', step: 0, writes: {}, parents: {} }
+    )
+    const unserializable = {
+      get value(): never {
+        throw new Error('cannot serialize')
+      }
+    }
+    await expect(
+      saver.putWrites(
+        written,
+        [
+          ['results', { a: 1 }],
+          ['results', unserializable]
+        ],
+        'task-1'
+      )
+    ).rejects.toThrow('cannot serialize')
+    expect((await saver.getTuple(written))?.pendingWrites).toEqual([])
+    await saver.putWrites(written, [['results', { b: 2 }]], 'task-2')
+    expect((await saver.effectiveResults('t1'))?.results).toEqual({ b: 2 })
+    saver.close()
   })
 
   test('only an unrecorded or other format, or a runtime outside the caret range, refuses; a moved revision never does', () => {

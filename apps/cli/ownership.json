@@ -78,6 +78,7 @@
       "tests/commands-router-coverage.test.ts",
       "tests/commands/",
       "tests/conformance/packed-push-progress.test.ts",
+      "tests/conformance/packed-task-tools-node.test.ts",
       "tests/demo.test.ts",
       "tests/doctor.test.ts",
       "tests/doctrine.test.ts",
