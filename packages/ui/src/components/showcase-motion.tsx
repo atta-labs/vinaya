@@ -25,9 +25,11 @@ export function ShowcaseDrift({
     <motion.div
       aria-hidden
       className={cn('pointer-events-none absolute -inset-[15%]', className)}
-      animate={still ? undefined : { x: ['0%', '6%', '-4%'], y: ['0%', '4%', '7%'], scale: [1, 1.08, 0.96] }}
+      // the layer reaches 15% past the panel on every side: it moves less than that and only ever grows, so its edge
+      // never shows inside the panel
+      animate={still ? undefined : { x: ['0%', '6%', '-5%'], y: ['0%', '5%', '-4%'], scale: [1.04, 1.12, 1.06] }}
       transition={{
-        duration: 30 + (seed % 12),
+        duration: 26 + (seed % 8),
         ease: 'easeInOut',
         repeat: Number.POSITIVE_INFINITY,
         repeatType: 'reverse'

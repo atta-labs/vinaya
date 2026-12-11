@@ -66,14 +66,14 @@ function Board() {
   const { state, now, links } = useMockMissionControl()
   return (
     // five board rows are all the mock has, so the panel is only as tall as they need
-    <ShowcasePanel colors={['purple']} height='h-114 lg:h-145'>
-      <Part live place={{ height: 'lg:h-150' }}>
+    <ShowcasePanel colors={['purple']} height='h-114 md:h-145'>
+      <Part live place={{ height: 'md:h-150' }}>
         <LiveList state={state} now={now} links={links} />
       </Part>
       <Part
         live
         place={{
-          height: 'lg:h-140',
+          height: 'md:h-140',
           front: true,
           tall: true
         }}
@@ -128,9 +128,9 @@ function Task() {
   const task = state.repositories.mock?.tasks[PAGE_TASK]
   const read = useMemo(() => mockTerminal(MOCK_REPOSITORY, PAGE_TASK), [])
   return (
-    <ShowcasePanel colors={['green', 'purple']} height='h-114 lg:h-175'>
+    <ShowcasePanel colors={['green', 'purple']} height='h-114 md:h-175'>
       {/* A piece of the task page, big: its head and its rounds. */}
-      <Part place={{ height: 'lg:h-150' }}>
+      <Part place={{ height: 'md:h-150' }}>
         <div className='[&_[role=complementary]]:hidden [&_div:has(>[role=complementary])]:grid-cols-1'>
           <TaskPageView
             picture
@@ -147,7 +147,7 @@ function Task() {
       <Part
         live
         place={{
-          height: 'lg:h-130',
+          height: 'md:h-130',
           front: true,
           tall: true
         }}

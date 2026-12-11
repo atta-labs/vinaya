@@ -44,7 +44,7 @@ function Page({ file }: { file: EngineFile }) {
       <div className='truncate px-4 pt-2.5 pb-1.5 font-mono text-xs text-muted-foreground'>
         {file.path.split('/').join(' › ')}
       </div>
-      <pre className='m-0 overflow-hidden px-0 py-1 font-mono text-xs leading-5'>
+      <pre className='m-0 overflow-hidden px-0 py-1 font-mono text-xs leading-5 max-md:overflow-visible'>
         {lines.map((line, i) => (
           <div key={`${file.key}-${from + i}`} className='flex'>
             <span className='w-12 shrink-0 pr-4 text-right text-muted-foreground/50 select-none'>{from + i + 1}</span>
@@ -102,7 +102,7 @@ export function EngineEditor() {
           ))}
         </TabsList>
         {ENGINE_FILES.map((file) => (
-          <TabsContent key={file.key} value={file.key} className='mt-0 min-h-0 overflow-hidden'>
+          <TabsContent key={file.key} value={file.key} className='mt-0 min-h-0 overflow-hidden max-md:overflow-auto'>
             <Page file={file} />
           </TabsContent>
         ))}

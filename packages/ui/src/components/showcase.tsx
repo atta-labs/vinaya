@@ -205,7 +205,7 @@ const PANEL_LIGHTS: readonly [PanelLight, ...PanelLight[]] = [
  */
 export function ShowcasePanel({
   colors,
-  height = 'h-190 lg:h-175',
+  height = 'h-190 md:h-175',
   floor = true,
   flip,
   light: side,
@@ -217,15 +217,16 @@ export function ShowcasePanel({
   /** What lies on top of the panel's light, above its pieces (tabs, say); the pieces then take the panel's height under it. */
   head?: ReactNode
   floor?: boolean
-  /** The side the grey light falls on, where nothing covers it; any side when not given. */
-  light?: 'left' | 'right'
+  /** The side the grey light falls on, where nothing covers it, or the top corner it falls from; any side when not given. */
+  light?: 'left' | 'right' | 'top-left' | 'top-right'
   /** On a wide screen, lay the pieces out mirrored: what the page places on the right sits on the left. */
   flip?: boolean
   children: ReactNode
 }) {
   const seed = seedOf(useId())
+  const corner = side === 'top-left' ? PANEL_LIGHTS[0] : side === 'top-right' ? PANEL_LIGHTS[1] : undefined
   const lights = side ? PANEL_LIGHTS.filter((each) => each.side === side) : PANEL_LIGHTS
-  const light = lights[seed % lights.length] ?? PANEL_LIGHTS[0]
+  const light = corner ?? lights[seed % lights.length] ?? PANEL_LIGHTS[0]
   return (
     <ShowcaseSection colors={colors}>
       <div
@@ -234,7 +235,7 @@ export function ShowcasePanel({
           SHOWCASE_BACKDROP,
           !head && height,
           // mirrored as a whole, each piece mirrored back, so the pieces swap sides and still read the right way
-          flip && 'lg:-scale-x-100 lg:*:data-[slot=showcase-piece]:-scale-x-100'
+          flip && 'md:-scale-x-100 md:*:data-[slot=showcase-piece]:-scale-x-100'
         )}
       >
         {/* a grey light, grained, fading out across the panel: each panel's falls from its own place, reaches its
@@ -260,16 +261,16 @@ export function ShowcasePanel({
 /** Where the two pieces of a panel sit on a wide screen unless `at` says otherwise: the bigger one behind, wide and
  * high on the left; the smaller one in front, low on the right and running off its edge; the two barely overlapping. */
 const PIECE_PLACE = {
-  back: 'lg:left-[3%] lg:top-[12%] lg:w-[74%]',
-  front: 'lg:-right-[2%] lg:top-[42%] lg:w-[32%]',
+  back: 'md:left-[3%] md:top-[12%] md:w-[74%]',
+  front: 'md:-right-[2%] md:top-[42%] md:w-[32%]',
   /** a `tall` piece in front: the panel's whole height, running off its top and its floor */
-  tall: 'lg:-right-[2%] lg:-top-2 lg:w-[38%]'
+  tall: 'md:-right-[2%] md:-top-2 md:w-[38%]'
 } as const
 
 /**
  * One piece on a ShowcasePanel. The piece behind fills the top of the panel on a phone; a `front` piece is laid over
  * its lower half, in a ShowcaseElement so it reads as on top. On a wide screen the bigger piece behind sits wide and
- * high on the left and the smaller piece in front low on the right, barely overlapping (`at`, lg: position and width, places one elsewhere),
+ * high on the left and the smaller piece in front low on the right, barely overlapping (`at`, md: position and width, places one elsewhere),
  * and every piece runs down into the panel's floor. `height` sizes each on a phone. `fade` fades the piece out at its
  * foot (a front piece inside its border, which stays). `tall` runs a piece in front down the panel's whole height; on a phone
  * it is a drawer that slides in from the right as the panel is scrolled into view.
@@ -298,18 +299,19 @@ export function ShowcasePiece({
       inert={inert}
       data-slot='showcase-piece'
       className={cn(
-        'absolute lg:inset-x-auto',
+        'absolute md:inset-x-auto',
         // on a phone a `tall` piece is a drawer over the piece behind, sliding in from the right as the panel is
         // scrolled into view; any other piece in front is laid over the lower half of the one behind
         front
           ? tall
-            ? 'top-3 right-0 z-[2] h-110 w-[85%] sm:w-[70%] md:w-[58%]'
-            : 'inset-x-6 top-82.5 z-[2] h-115'
-          : 'inset-x-3 top-3 h-110',
+            ? 'top-3 right-0 z-[2] h-110 w-[85%] sm:w-[70%]'
+            : 'inset-x-0 top-72 z-[2] h-115'
+          : // on a phone the piece behind sits flush on the left, as on a wide screen, leaving the top right to the light
+            'left-0 top-16 h-110 w-[72%]',
         at ?? PIECE_PLACE[front ? (tall ? 'tall' : 'front') : 'back'],
         height,
         // on a wide screen every piece runs down into the panel's floor, its foot cut there
-        'lg:-bottom-2 lg:h-auto',
+        'md:-bottom-2 md:h-auto',
         className
       )}
     >

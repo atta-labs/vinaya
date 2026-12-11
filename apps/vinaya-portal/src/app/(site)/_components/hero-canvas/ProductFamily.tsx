@@ -30,6 +30,8 @@ interface Part {
   colors: [ShowcaseColor, ...ShowcaseColor[]]
   /** The panel's height: as tall as what it shows, so the whole section fits one screen. */
   height: string
+  /** The top corner the panel's grey light falls from: the one its pieces leave empty. */
+  light?: 'top-left' | 'top-right'
   action?: ReactNode
   picture: ReactNode
 }
@@ -39,29 +41,33 @@ interface Part {
 const STORY: readonly Part[] = [
   {
     key: 'log',
-    height: 'h-152 lg:h-[528px]',
+    height: 'h-152 md:h-[528px]',
     colors: ['green'],
+    light: 'top-right',
     action: <More href='/docs/features/log'>Read about the Log</More>,
     picture: <LogShot />
   },
   {
     key: 'brain',
-    height: 'h-152 lg:h-[528px]',
+    height: 'h-152 md:h-[528px]',
     colors: ['purple'],
+    light: 'top-right',
     action: <More href='/brain'>See the Brain</More>,
     picture: <BrainShot />
   },
   {
     key: 'engine',
-    height: 'h-152 lg:h-[528px]',
+    height: 'h-152 md:h-[528px]',
     colors: ['purple', 'orange'],
+    light: 'top-right',
     action: <More href={ENGINE_HREF}>See the Engine</More>,
     picture: <EngineShot />
   },
   {
     key: 'sdk',
-    height: 'h-152 lg:h-[528px]',
+    height: 'h-152 md:h-[528px]',
     colors: ['green', 'purple'],
+    light: 'top-right',
     action: <More href='/docs/features/log/sdk'>Read about the Log SDK</More>,
     picture: <SdkShot />
   }
@@ -86,7 +92,7 @@ function PartSection({ part }: { part: Part }) {
           )
         }
       >
-        <ShowcasePanel colors={part.colors} height={part.height}>
+        <ShowcasePanel colors={part.colors} height={part.height} light={part.light}>
           {part.picture}
         </ShowcasePanel>
       </ShowcaseHeading>

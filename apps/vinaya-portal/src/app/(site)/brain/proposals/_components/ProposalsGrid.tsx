@@ -40,11 +40,11 @@ export function ProposalsGrid() {
         title='What changes, and why'
         line='Planned, shown as an example: each proposal names one change and the finding behind it. Nothing applies itself: a named person approves.'
       >
-        <ShowcasePanel colors={['orange', 'green']} height='h-190 lg:h-160' flip>
-          <ShowcasePiece height='lg:h-140'>
+        <ShowcasePanel colors={['orange', 'green']} height='h-190 md:h-160' flip>
+          <ShowcasePiece height='md:h-140'>
             <ProposalShot />
           </ShowcasePiece>
-          <ShowcasePiece front height='lg:h-100'>
+          <ShowcasePiece front height='md:h-100'>
             <div className='h-full overflow-hidden [&>*]:mt-0'>
               <ApproveShot />
             </div>
