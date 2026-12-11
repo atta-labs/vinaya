@@ -29,6 +29,7 @@ export default async function HomePage() {
         <TwoWorlds
           id={PART_WORDS.harness.id}
           stages={3}
+          fadeToSky
           logoUrl={logoUrl}
           words={{ title: PART_WORDS.harness.title, line: PART_WORDS.harness.line }}
         />

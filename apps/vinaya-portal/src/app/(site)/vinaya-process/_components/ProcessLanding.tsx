@@ -1,7 +1,7 @@
 'use client'
 
 import { surface } from '../../_components/section-fill'
-import { ArrowDown, ArrowRight, ArrowUpRight, CircleCheck, Lightbulb } from 'lucide-react'
+import { ArrowDown, ArrowUpRight, FileText } from 'lucide-react'
 import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import { BrandIcon } from '@/process/components/BrandIcon'
 import type { Tone } from '@/process/types'
@@ -10,7 +10,7 @@ import { useReducedMotion } from '../../_components/landing/LandingInteractions'
 import { AuraGlow } from '../../_components/AuraGlow'
 import { DriftingMotes } from './DriftingMotes'
 import { type CrossingHandle, EnergyCrossing } from './EnergyCrossing'
-import { type ProcessStep, ProcessSteps } from './ProcessSteps'
+import { ProcessSteps } from './ProcessSteps'
 import { ShippingStages } from './ShippingStages'
 import { WRAP } from './process-styles'
 import { useFitToPin, usePinnedFrames } from './use-pinned-progress'
@@ -39,72 +39,35 @@ const RELEASES = {
   }
 } as const
 
-/** The product side's two steps, on Shipping's rhythm: Deciding ends in a success chip (the scope is closed, or the
- * proposal accepted); Defining hands over the release, drawn under the steps at the panel's full width. */
-function productSteps({ chip }: (typeof RELEASES)[keyof typeof RELEASES]): readonly ProcessStep[] {
-  return [
-    {
-      title: 'Deciding',
-      circle: 'dash',
-      mark: <Lightbulb className='size-3.5' strokeWidth={1.75} />,
-      chip: (
-        <Text
-          as='span'
-          size='xs'
-          leading='none'
-          className='inline-flex h-7 items-center gap-1.5 rounded-md border border-success/40 px-2 text-success'
-        >
-          <CircleCheck className='size-3.5 shrink-0' strokeWidth={1.75} aria-hidden />
-          {chip}
+type SpecName = (typeof RELEASES)[keyof typeof RELEASES]['specs'][number]
+
+const SPEC_SUMMARIES: Record<SpecName, string> = {
+  Ledger: 'Record each confirmed charge.',
+  Refunds: 'Refund the full original charge.',
+  'Mobile pay': 'Support Apple Pay and Google Pay.',
+  'Charge once': 'Retries must never charge twice.',
+  'Fraud checks': 'Hold risky payments for review.',
+  'Web checkout': 'Keep checkout on one page.',
+  'Partial refunds': 'Refund part of a charge.',
+  'Ledger exports': 'Export ledger entries as CSV.',
+  'Mobile pay retries': 'Resume a failed wallet payment.',
+  'Refund webhooks': 'Notify merchants when a refund clears.',
+  'Fraud rules': 'Set review thresholds by market.'
+}
+
+function SpecSheet({ name }: { name: SpecName }) {
+  return (
+    <li className='min-w-0 rounded-md border border-border bg-background p-2.5 sm:p-3'>
+      <div className='flex items-start gap-2'>
+        <FileText aria-hidden className='mt-0.5 size-4 shrink-0 text-ring' strokeWidth={1.5} />
+        <Text as='span' size='sm' weight='semibold' tone='foreground' leading='tight'>
+          {name}
         </Text>
-      )
-    },
-    {
-      title: 'Defining',
-      circle: 'dash',
-      mark: <ArrowRight className='size-3.5' strokeWidth={1.75} />
-    }
-  ]
-}
-
-/** One spec, drawn as a small card: its name and a few ruled lines of text under it. */
-function SpecSheet({ name }: { name: string }) {
-  return (
-    <span className='relative flex min-w-0 flex-col gap-1.5 rounded-md border border-ring/25 bg-ring/5 p-2.5'>
-      <Text as='span' variant='eyebrow' tone='accent' leading='none'>
-        Spec
-      </Text>
-      <Text as='span' size='xs' weight='medium' tone='foreground' leading='tight' className='line-clamp-2'>
-        {name}
-      </Text>
-      {/* the ruled lines; dropped on a phone, where the panel must fit the screen */}
-      <span aria-hidden='true' className='hidden flex-col gap-1 pt-0.5 sm:flex'>
-        <span className='h-px w-full bg-foreground/15' />
-        <span className='h-px w-4/5 bg-foreground/15' />
-        <span className='h-px w-3/5 bg-foreground/15' />
-      </span>
-    </span>
-  )
-}
-
-/** The release's spec docs, the panel's full width: two to a row on a phone, three where the panel is wider. */
-function ReleaseDocs({ release, specs, shown }: { release: string; specs: readonly string[]; shown: boolean }) {
-  return (
-    <div
-      className={cn(
-        'flex flex-col gap-3 transition duration-400 motion-reduce:transition-none',
-        shown ? 'translate-y-0 opacity-100' : 'translate-y-2 opacity-0'
-      )}
-    >
-      <Text as='span' variant='eyebrow' tone='accent'>
-        {release}
-      </Text>
-      <div className='grid grid-cols-2 gap-2 sm:grid-cols-3'>
-        {specs.map((spec) => (
-          <SpecSheet key={spec} name={spec} />
-        ))}
       </div>
-    </div>
+      <Text as='p' size='xs' tone='muted' className='mt-2'>
+        {SPEC_SUMMARIES[name]}
+      </Text>
+    </li>
   )
 }
 
@@ -135,28 +98,42 @@ const GAP_W = 'w-44 shrink-0 lg:w-56'
 // Shipping with its agents' flow beside its stages: wider, for the two side by side
 const WIDE_PANEL_W = 'w-72 shrink-0 sm:w-[40rem] lg:w-[58rem]'
 
-/** The product panel, outside Vinaya, in the ring; its steps light as `progress` runs. */
 export function ProductPanel({ release, progress }: { release: keyof typeof RELEASES; progress?: number }) {
+  const definition = RELEASES[release]
+  const shown = progress === undefined || progress >= 0.86
   return (
-    <div className='flex flex-1 flex-col gap-3'>
-      <div className='flex flex-1 flex-col gap-4 rounded-xl border border-dashed border-ring/40 bg-card p-5'>
-        <Heading level={3} weight='medium' variant='subtitle' tone='accent' className='flex items-center gap-2.5'>
+    <div className='flex flex-1 flex-col gap-4 rounded-xl border border-border bg-card p-4 sm:p-5'>
+      <div className='flex items-center justify-between gap-4 border-b border-border pb-3'>
+        <Heading level={3} weight='medium' variant='subtitle'>
           Product
-          <BrandIcon brand='linear' className='size-4' />
-          <BrandIcon brand='jira' className='size-4' />
         </Heading>
-        <ProcessSteps steps={productSteps(RELEASES[release])} progress={progress} />
-        {/* lit with Defining, the last step: ProcessSteps lights it as its fill reaches the end */}
-        <ReleaseDocs
-          release={
-            release === 'next'
-              ? `${RELEASES[release].release} · an example of the planned workflow`
-              : RELEASES[release].release
-          }
-          specs={RELEASES[release].specs}
-          shown={progress === undefined || progress >= 0.86}
-        />
+        <span role='img' aria-label='Linear and Jira' className='flex items-center gap-2.5 text-ring'>
+          <BrandIcon brand='linear' className='size-5' />
+          <BrandIcon brand='jira' className='size-5' />
+        </span>
       </div>
+      <div className='flex flex-col gap-1'>
+        <Text as='span' variant='eyebrow' tone='accent'>
+          Definition
+        </Text>
+        <Heading level={4} variant='subtitle' weight='semibold'>
+          {definition.release}
+        </Heading>
+        <Text as='p' size='xs' tone={release === 'next' ? 'muted' : 'success'} className='m-0 mt-1'>
+          {definition.chip}
+        </Text>
+      </div>
+      <ul
+        aria-label='Specification documents'
+        className={cn(
+          'm-0 grid list-none grid-cols-2 gap-2 p-0 transition duration-400 motion-reduce:transition-none',
+          shown ? 'translate-y-0 opacity-100' : 'translate-y-2 opacity-0'
+        )}
+      >
+        {definition.specs.map((spec) => (
+          <SpecSheet key={spec} name={spec} />
+        ))}
+      </ul>
     </div>
   )
 }
@@ -313,6 +290,7 @@ export function TwoWorlds({
   id,
   docs,
   shade = false,
+  fadeToSky = false,
   inside,
   words
 }: {
@@ -326,6 +304,8 @@ export function TwoWorlds({
   words?: { title: string; line?: string }
   /** The section's fill (`surface` in section-fill.ts): the page's own background unless a page picks another. */
   shade?: boolean | number
+  /** Fade the backdrop at the bottom where the next section shares the landing's sky. */
+  fadeToSky?: boolean
   /** The docs page its head links to, at the end of its line. */
   docs?: string
 }) {
@@ -453,6 +433,12 @@ export function TwoWorlds({
     </div>
   )
 
+  const bottomFade = 'mask-b-from-[calc(100%-10rem)] mask-b-to-100%'
+  const sectionFill = fadeToSky ? 'relative isolate' : surface(shade)
+  const backdrop = fadeToSky && (
+    <div aria-hidden='true' className={cn('pointer-events-none absolute inset-0 -z-10', surface(shade), bottomFade)} />
+  )
+
   if (reduced) {
     const join = (label: string) => (
       <div aria-hidden='true' className='flex items-center gap-3 py-3 text-lg'>
@@ -461,7 +447,8 @@ export function TwoWorlds({
       </div>
     )
     return (
-      <section id={id} className={cn('scroll-mt-14', surface(shade))}>
+      <section id={id} className={cn('scroll-mt-14', sectionFill)}>
+        {backdrop}
         {intro}
         <div className={cn(WRAP, 'flex max-w-2xl flex-col pt-12 pb-21 sm:pb-37')}>
           <ProductPanel release='first' />
@@ -493,7 +480,8 @@ export function TwoWorlds({
   const proposingGap = seam(l1, l2)
 
   return (
-    <section ref={ref} id={id} className={cn('relative scroll-mt-14', surface(shade))}>
+    <section ref={ref} id={id} className={cn('relative scroll-mt-14', sectionFill)}>
+      {backdrop}
       {/* down a phone the words scroll away like any text, and the pinned screen is the animation alone */}
       {vertical && intro}
       <div className={cn('relative', zooms ? 'h-[900vh]' : 'h-[450vh]')}>
@@ -503,7 +491,7 @@ export function TwoWorlds({
         <div className='sticky top-14 isolate flex h-[calc(100dvh-3.5rem)] flex-col overflow-hidden'>
           {/* the air behind the whole scene: a strip three screens long that the camera crosses, one screen to a panel,
               each with an aura in the landing page's section colours and places (AuraGlow.tsx), and a few motes */}
-          <div aria-hidden='true' className='pointer-events-none absolute inset-0 -z-10'>
+          <div aria-hidden='true' className={cn('pointer-events-none absolute inset-0 -z-10', fadeToSky && bottomFade)}>
             <div
               ref={glow}
               className={cn('absolute top-0 left-0 flex', vertical ? 'h-[300%] w-full flex-col' : 'h-full w-[300%]')}
@@ -515,7 +503,7 @@ export function TwoWorlds({
               ))}
             </div>
           </div>
-          <DriftingMotes />
+          <DriftingMotes className={fadeToSky ? bottomFade : undefined} />
           {!vertical && (
             <div ref={lead} className='shrink-0 overflow-hidden'>
               {intro}
