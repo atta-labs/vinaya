@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRunControl, type RoleBinaryConfig, type SpawnFn, type SpawnedProcessLike } from '@attalabs/vinaya-engine'
@@ -290,20 +290,29 @@ describe('sqlite checkpointer', () => {
     saver.close()
   })
 
-  test('a closed file opens read-only, and the next saver writes it in WAL mode again', async () => {
+  test('a closed file opens read-only, a saver that only reads leaves its bytes, and one that writes uses WAL', async () => {
     const file = join(scratch(), 'checkpoints.sqlite')
     const config = { configurable: { thread_id: 't1', checkpoint_ns: '' } }
+    const metadata = { source: 'loop' as const, step: 0, writes: {}, parents: {} }
     const saver = new SqliteCheckpointer({ path: file, revision: 'r' })
-    await saver.put(config, { ...emptyCheckpoint(), id: 'c1' }, { source: 'loop', step: 0, writes: {}, parents: {} })
+    await saver.put(config, { ...emptyCheckpoint(), id: 'c1' }, metadata)
     saver.close()
     const reader = new Database(file, { readonly: true })
     expect(reader.query('SELECT revision FROM checkpoints').all()).toEqual([{ revision: 'r' }])
     reader.close()
-    const reopened = new SqliteCheckpointer({ path: file, revision: 'r' })
+
+    const bytes = readFileSync(file)
+    const readOnly = new SqliteCheckpointer({ path: file, revision: 'r' })
+    expect((await readOnly.getTuple(config))?.checkpoint.id).toBe('c1')
+    readOnly.close()
+    expect(readFileSync(file).equals(bytes)).toBe(true)
+
+    const writer = new SqliteCheckpointer({ path: file, revision: 'r' })
+    await writer.put(config, { ...emptyCheckpoint(), id: 'c2' }, metadata)
     const probe = new Database(file)
     expect(probe.query('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' })
     probe.close()
-    reopened.close()
+    writer.close()
   })
 
   test("a step's writes are stored together or not at all, and the saver writes on after a failed batch", async () => {

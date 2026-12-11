@@ -247,6 +247,8 @@ export class SqliteCheckpointer extends BaseCheckpointSaver {
   private readonly flow: string | null
   private readonly onCommit: ((commit: CheckpointCommit) => void) | undefined
   private commitFailure: CheckpointCommitFollowUpError | null = null
+  /** Whether this saver has written to the file, and so turned WAL on for it. */
+  private wrote = false
 
   /** Opens or creates the file; throws `CheckpointCorruptError` when it is not a checkpoint file this saver can read. */
   constructor(options: SqliteCheckpointerOptions) {
@@ -275,7 +277,6 @@ export class SqliteCheckpointer extends BaseCheckpointSaver {
   }
 
   private createTables(): void {
-    this.db.exec('PRAGMA journal_mode = WAL')
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS checkpoints (
         thread_id TEXT NOT NULL,
@@ -319,15 +320,24 @@ export class SqliteCheckpointer extends BaseCheckpointSaver {
 
   /** Closes the file; the saver is unusable afterwards. */
   close(): void {
-    // A clean close leaves the file in rollback-journal mode, so a read-only reader opens it after the WAL side files
-    // are gone: `node:sqlite` removes them on the last close, and a read-only connection cannot recreate them. The next
-    // saver turns WAL back on when it opens the file. Another connection still holding the file keeps WAL and its files.
-    try {
-      this.db.exec('PRAGMA journal_mode = DELETE')
-    } catch {
-      // Another connection holds the file: it keeps WAL, and its side files stay while that connection is open.
+    // A saver that wrote leaves the file in rollback-journal mode, so a read-only reader opens it once the WAL side
+    // files are gone: `node:sqlite` removes them on the last close, and a read-only connection cannot recreate them.
+    // A saver that only read leaves the file's bytes and journal mode as it found them.
+    if (this.wrote) {
+      try {
+        this.db.exec('PRAGMA journal_mode = DELETE')
+      } catch {
+        // Another connection holds the file: it keeps WAL, and its side files stay while that connection is open.
+      }
     }
     this.db.close()
+  }
+
+  /** Turns WAL on before this saver's first write, so readers are not blocked while a run writes. */
+  private beginWriting(): void {
+    if (this.wrote) return
+    this.db.exec('PRAGMA journal_mode = WAL')
+    this.wrote = true
   }
 
   /** The first row a prepared statement returns, as `Row`; undefined when it returns none. */
@@ -576,6 +586,7 @@ export class SqliteCheckpointer extends BaseCheckpointSaver {
     delete prepared.pending_sends
     const [type, serialized] = this.serde.dumpsTyped(prepared)
     const [, serializedMetadata] = this.serde.dumpsTyped(metadata)
+    this.beginWriting()
     this.db
       .prepare(
         `INSERT OR REPLACE INTO checkpoints
@@ -618,6 +629,7 @@ export class SqliteCheckpointer extends BaseCheckpointSaver {
     if (checkpointId === undefined)
       throw new Error('Failed to put writes: the config has no "checkpoint_id" in its "configurable" property')
     const ns = (config.configurable?.checkpoint_ns as string | undefined) ?? ''
+    this.beginWriting()
     // A regular write already stored for its slot is kept; a special write replaces its own.
     const insert = this.db.prepare(
       `INSERT OR IGNORE INTO writes
@@ -640,7 +652,11 @@ export class SqliteCheckpointer extends BaseCheckpointSaver {
       })
       this.db.exec('COMMIT')
     } catch (error) {
-      this.db.exec('ROLLBACK')
+      try {
+        this.db.exec('ROLLBACK')
+      } catch {
+        // SQLite already rolled the transaction back itself (a full disk, an I/O error): the write's own error stands.
+      }
       throw error
     }
     const results: Record<string, unknown> = {}
