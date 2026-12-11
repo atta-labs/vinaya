@@ -302,6 +302,20 @@ describe('CI red with failed jobs on the head', () => {
     expect(prompt).toContain('Failure lines of `test-shard-2` (run 502): the job log could not be read.')
     expect(prompt).not.toContain('(run 503)')
   })
+
+  test('the CI event names each failing check by its name alone while the send-back keeps the run detail', async () => {
+    const observed = await runV2('claude', {
+      ci: ['red', 'green'],
+      failingRuns: [
+        { name: 'test-shard-1', id: 501 },
+        { name: 'test-shard-2', id: 502 }
+      ]
+    })
+    const red = observed.rawEvents.find((e) => e.event === 'ci_result_read' && e.conclusion === 'red')
+    expect(red?.failing_checks).toEqual(['test-shard-1', 'test-shard-2'])
+    const prompt = observed.prompts.developer[1] ?? ''
+    expect(prompt).toContain('test-shard-1 (run 501)')
+  })
 })
 
 describe('the ready push tests exactly the approved commit', () => {
