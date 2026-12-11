@@ -200,10 +200,15 @@ export type SeatCost = {
   readonly runIds: readonly string[]
   /** Models the seat's runs named, as recorded, distinct. */
   readonly models: readonly string[]
-  /** Known only when every run's seat counted every agent span's usage. */
+  /**
+   * Known only when every run's seat counted every agent span's usage, but for agent spans a usage limit cut off:
+   * those never reported their tokens, are left out of the sum and are counted in `usageLimitedSpans` beside it.
+   */
   readonly inputTokens: Figure<number>
   readonly outputTokens: Figure<number>
   readonly cacheReadTokens: Figure<number>
+  /** Agent spans over the seat's runs cut off by a usage limit, whose tokens were never reported (never read as zero). */
+  readonly usageLimitedSpans: number
   /** Known only where every agent span of every run reported a cost. */
   readonly cost: Figure<number>
   readonly costKinds: readonly string[]
@@ -288,6 +293,7 @@ export function usageByUnitAndSeat(summaries: readonly RunSummary[]): UsageAnswe
         inputTokens: tokens((s) => s.inputTokens, 'input tokens'),
         outputTokens: tokens((s) => s.outputTokens, 'output tokens'),
         cacheReadTokens: tokens((s) => s.cacheReadTokens, 'cache-read tokens'),
+        usageLimitedSpans: items.reduce((sum, i) => sum + (i.seat.usageLimitedSpans ?? 0), 0),
         cost,
         costKinds: sortedKeys(new Set(items.flatMap((i) => i.seat.costKinds))),
         unknownCostSpans: items.reduce((sum, i) => sum + i.seat.unknownCostSpans, 0),

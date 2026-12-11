@@ -277,6 +277,10 @@ describe('summarizeRun: the run', () => {
     expect(SUMMARY_VERSION).toBeGreaterThan(1)
   })
 
+  test('the summary version is raised past the version that counted cut-off turns as missing usage', () => {
+    expect(SUMMARY_VERSION).toBeGreaterThan(2)
+  })
+
   test('a total time missing from the run span is derived from its own start and end', () => {
     const [start, run] = baseRun() as [OtelRecord, OtelRecord]
     const { [A.runTotalMs]: _drop, ...attrs } = run.attributes
@@ -380,6 +384,44 @@ describe('summarizeRun: seats', () => {
     expect(b?.inputTokens).toEqual({ known: true, value: 3 })
     expect(b?.cacheReadTokens.known).toBe(false)
     expect(b?.cost.known).toBe(false)
+  })
+
+  test('an agent span with error type usage_limit and no usage counts as cut off, not as missing usage', () => {
+    const reason = 'codex emitted no parseable `turn.completed` event carrying a usage pair'
+    const records = [
+      ...baseRun(),
+      agent('seat-a', 110, 120, { [A.usageInputTokens]: 4, [A.usageOutputTokens]: 2, [A.usageCost]: 0.1 }),
+      agent('seat-a', 120, 130, { [A.errorType]: 'usage_limit', [A.usageUnknownReason]: reason }),
+      // A Claude turn cut off the same way counts too: the error decides, never the coding agent.
+      agent('seat-a', 130, 140, { [A.errorType]: 'usage_limit', [A.codingAgent]: 'claude' }),
+      // Any other missing usage, even a crash, still counts as unknown usage.
+      agent('seat-b', 110, 120, { [A.errorType]: 'crash' }),
+      // A cut-off turn that did report usage is counted like any other.
+      agent('seat-b', 120, 130, { [A.errorType]: 'usage_limit', [A.usageInputTokens]: 3, [A.usageOutputTokens]: 1 })
+    ]
+    const summary = summarizeRun(records)
+    const a = summary?.seats.find((s) => s.seat === 'seat-a')
+    expect(a?.usageLimitedSpans).toBe(2)
+    expect(a?.unknownUsageSpans).toBe(0)
+    expect(a?.inputTokens).toEqual({ known: true, value: 4 })
+    expect(a?.outputTokens).toEqual({ known: true, value: 2 })
+    // The cost rule is unchanged: a cut-off turn with no cost leaves the cost incomplete.
+    expect(a?.unknownCostSpans).toBe(2)
+    const b = summary?.seats.find((s) => s.seat === 'seat-b')
+    expect(b?.usageLimitedSpans).toBe(0)
+    expect(b?.unknownUsageSpans).toBe(1)
+    expect(b?.inputTokens).toEqual({ known: true, value: 3 })
+  })
+
+  test('a seat whose only turns were cut off reads its tokens unknown, saying they were never reported', () => {
+    const records = [...baseRun(), agent('seat-a', 110, 120, { [A.errorType]: 'usage_limit' })]
+    const a = summarizeRun(records)?.seats.find((s) => s.seat === 'seat-a')
+    expect(a?.usageLimitedSpans).toBe(1)
+    expect(a?.unknownUsageSpans).toBe(0)
+    expect(a?.inputTokens).toEqual({
+      known: false,
+      reason: 'no input tokens recorded; 1 agent span(s) cut off by a usage limit never reported theirs'
+    })
   })
 
   test('a seat the run named with no agent span reads unknown, and a usage event fills a span another writer started', () => {
