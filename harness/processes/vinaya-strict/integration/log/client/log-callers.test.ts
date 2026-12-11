@@ -1479,3 +1479,69 @@ describe('log-callers — each family is emitted only from its owning files', ()
     expect(emissionsOf('apps/cli/src/lib/x.ts', source, declaredFamilies).map((e) => e.family)).toEqual(['gate'])
   })
 })
+
+describe('a red required-CI read in the Log', () => {
+  const where = { runId: 'run-ci', repository: 'atta-labs/vinaya' }
+  // Loaded by a path built at run time, so this file's import graph stays free of the loop and its test world: the
+  // test selector keys on that graph, and a static import here would pull this file into unrelated pushes.
+  const load = async () => {
+    const base = join(REPO_ROOT, 'harness/processes/vinaya-strict')
+    const lifecycle = await import(join(base, 'loops/dev-review/standalone/dev-review-loop/driver-lifecycle.ts'))
+    const world = await import(join(base, 'tests/run-lifecycle-world.ts'))
+    return {
+      writeRunLifecycleEvent: lifecycle.writeRunLifecycleEvent as (...args: unknown[]) => boolean,
+      attributeOf: world.attributeOf as (record: unknown, key: string) => unknown,
+      createRunLifecycleWorld: world.createRunLifecycleWorld as () => {
+        process: () => { drain: () => Promise<unknown> }
+        runtimeDir: string
+        spans: () => any[]
+        events: () => any[]
+      },
+      eventNameOf: world.eventNameOf as (event: unknown) => string
+    }
+  }
+  const read = (conclusion: string, failing: string[]) =>
+    ({
+      kind: 'dev_review_loop',
+      payload: {},
+      loop_id: 'loop-ci',
+      event: 'ci_result_read',
+      round: 1,
+      pr: 7,
+      head: 'abc',
+      conclusion,
+      failing_checks: failing,
+      wait_ms: 10
+    }) as never
+
+  it('writes a CI span naming each check by its check name and one not-passed event per check with result fail', async () => {
+    const { writeRunLifecycleEvent, attributeOf, createRunLifecycleWorld, eventNameOf } = await load()
+    const world = createRunLifecycleWorld()
+    const recorder = world.process()
+    writeRunLifecycleEvent(read('red', ['Build, lint & typecheck', 'Test (cli 1)']), where, {
+      recorder,
+      runtimeDir: () => world.runtimeDir
+    })
+    await recorder.drain()
+    const ci = world.spans().find((s) => s.name === 'vinaya.checks ci')
+    const named = ci.attributes
+      .find((a: { key: string }) => a.key === 'vinaya.checks.failed_names')
+      ?.value.arrayValue.values.map((v: { stringValue: string }) => v.stringValue)
+    expect(named).toEqual(['Build, lint & typecheck', 'Test (cli 1)'])
+    const notPassed = world.events().filter((e) => eventNameOf(e) === 'vinaya.checks.not_passed')
+    expect(notPassed.map((e) => attributeOf(e, 'vinaya.checks.name'))).toEqual([
+      'Build, lint & typecheck',
+      'Test (cli 1)'
+    ])
+    expect(notPassed.map((e) => attributeOf(e, 'vinaya.result'))).toEqual(['fail', 'fail'])
+  })
+
+  it('writes no not-passed event for a read that is not red', async () => {
+    const { writeRunLifecycleEvent, createRunLifecycleWorld, eventNameOf } = await load()
+    const world = createRunLifecycleWorld()
+    const recorder = world.process()
+    writeRunLifecycleEvent(read('green', []), where, { recorder, runtimeDir: () => world.runtimeDir })
+    await recorder.drain()
+    expect(world.events().filter((e) => eventNameOf(e) === 'vinaya.checks.not_passed')).toEqual([])
+  })
+})

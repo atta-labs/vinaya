@@ -185,14 +185,24 @@ export type CheckFailures = {
   readonly byResult: readonly { readonly result: string; readonly count: number }[]
   /** The check versions the events recorded, distinct. */
   readonly versions: readonly string[]
+  /** `ci` for a check a run's `ci` span named as failed, `local` for any other; sorted, distinct. A CI check is never listed as local. */
+  readonly where: readonly ('ci' | 'local')[]
   readonly runIds: readonly string[]
 }
 
 function failuresByCheck(used: readonly UsedRun[], unknowns: UnknownFigure[]): CheckFailures[] {
   const events = new Map<string, { results: Map<string, number>; versions: Set<string>; runs: Set<string> }>()
   const namedOnly = new Map<string, Set<string>>()
+  const wheres = new Map<string, Set<'ci' | 'local'>>()
+  const place = (run: UsedRun['run'], name: string): void => {
+    wheres.set(
+      name,
+      (wheres.get(name) ?? new Set<'ci' | 'local'>()).add((run.ciFailedNames ?? []).includes(name) ? 'ci' : 'local')
+    )
+  }
   for (const { run, key } of used) {
     for (const event of run.notPassed) {
+      place(run, event.name)
       const entry = events.get(event.name) ?? { results: new Map(), versions: new Set(), runs: new Set() }
       entry.results.set(event.result, (entry.results.get(event.result) ?? 0) + 1)
       if (event.version !== null) entry.versions.add(event.version)
@@ -201,6 +211,7 @@ function failuresByCheck(used: readonly UsedRun[], unknowns: UnknownFigure[]): C
     }
     if (run.failedNames.known)
       for (const name of run.failedNames.value) {
+        place(run, name)
         if (run.notPassed.some((n) => n.name === name)) continue
         namedOnly.set(name, (namedOnly.get(name) ?? new Set()).add(key))
       }
@@ -216,6 +227,7 @@ function failuresByCheck(used: readonly UsedRun[], unknowns: UnknownFigure[]): C
         failures: unknown(reason),
         byResult: [],
         versions: [],
+        where: sortedKeys(wheres.get(check) ?? new Set()) as ('ci' | 'local')[],
         runIds: sortedKeys(named as Set<string>)
       }
     }
@@ -227,6 +239,7 @@ function failuresByCheck(used: readonly UsedRun[], unknowns: UnknownFigure[]): C
         count: entry.results.get(result) as number
       })),
       versions: sortedKeys(entry.versions),
+      where: sortedKeys(wheres.get(check) ?? new Set()) as ('ci' | 'local')[],
       runIds: sortedKeys(new Set([...entry.runs, ...(named ?? [])]))
     }
   })
