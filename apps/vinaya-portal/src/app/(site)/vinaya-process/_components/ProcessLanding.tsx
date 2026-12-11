@@ -375,8 +375,8 @@ export function TwoWorlds({
       {/* down a phone the words scroll away like any text, and the pinned screen is the animation alone */}
       {vertical && intro}
       <div className='relative h-[450vh]'>
-        {/* The site scroll container starts below the header. */}
-        <div className='sticky top-0 isolate flex h-[calc(100dvh-3.5rem)] flex-col overflow-hidden'>
+        {/* An overlaid header has no space reserved in the scroll container. */}
+        <div className='sticky top-0 isolate flex h-[calc(100dvh-3.5rem)] flex-col overflow-hidden group-data-[overlay-header]/site-scroll:top-14'>
           {/* the air behind the whole scene: a strip three screens long that the camera crosses, one screen to a panel,
               each with an aura in the landing page's section colours and places (AuraGlow.tsx), and a few motes */}
           <div aria-hidden='true' className={cn('pointer-events-none absolute inset-0 -z-10', fadeToSky && bottomFade)}>
