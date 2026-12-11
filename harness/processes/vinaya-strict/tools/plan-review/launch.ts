@@ -56,7 +56,7 @@ export const PLAN_REVIEW_AGENTS = ['claude-code', 'codex'] as const
 export type PlanReviewAgent = (typeof PLAN_REVIEW_AGENTS)[number]
 
 /** The seat's own folder: its doctrine, grants and output schema. */
-export const PLAN_REVIEWER_SEAT_DIR = join(import.meta.dir, '../../thinking/plan-reviewer')
+export const PLAN_REVIEWER_SEAT_DIR = join(import.meta.dirname, '../../thinking/plan-reviewer')
 
 const ROUND_STEP_ID = 'review'
 /**
