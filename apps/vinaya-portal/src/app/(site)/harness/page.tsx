@@ -1,5 +1,4 @@
 import { ShowcasePage } from '@vinaya/ui'
-import { getPortalCms } from '@/lib/portal-cms'
 import { VinayaSections } from '@/app/(site)/_components/hero-canvas/VinayaPresentation'
 import { HarnessHero } from './_components/HarnessHero'
 import { HarnessLifeCycle } from './_components/HarnessLifeCycle'
@@ -15,13 +14,11 @@ export const metadata = {
    work on the same path, the planning and the build and review loop on real screens (VinayaSections), the gates
    nothing merges without, who does what with the decisions a person keeps, and the install. The anchors the site's
    menu opens (three-stages, ways-of-work, agents, what-you-get) stay on the sections that tell them. */
-export default async function HarnessPage() {
-  const { branding } = await getPortalCms()
-  const logoUrl = branding?.logoSolidDark?.url ?? branding?.logoSolidLight?.url ?? null
+export default function HarnessPage() {
   return (
     <main className='bg-background text-foreground'>
       <HarnessHero />
-      <HarnessLifeCycle logoUrl={logoUrl} />
+      <HarnessLifeCycle />
       <VinayaSections only={['plan', 'dispatch']} />
       <ShowcasePage className='pt-24 lg:pt-40'>
         <Gates />

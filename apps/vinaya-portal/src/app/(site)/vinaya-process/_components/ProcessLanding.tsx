@@ -5,7 +5,7 @@ import { ArrowDown, ArrowUpRight, FileText } from 'lucide-react'
 import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import { BrandIcon } from '@/process/components/BrandIcon'
 import type { Tone } from '@/process/types'
-import { easeInOutQuad, progressBetween, cn, Heading, Logo, NextLink, ShowcaseHeading, Text } from '@vinaya/ui'
+import { easeInOutQuad, progressBetween, cn, Heading, NextLink, ShowcaseHeading, Text } from '@vinaya/ui'
 import { useReducedMotion } from '../../_components/landing/LandingInteractions'
 import { AuraGlow } from '../../_components/AuraGlow'
 import { DriftingMotes } from './DriftingMotes'
@@ -138,73 +138,20 @@ export function ProductPanel({ release, progress }: { release: keyof typeof RELE
   )
 }
 
-/** Vinaya's panel, headed by the Vinaya logo: dimmed until reached, then its frame turns ink and its four steps light
- * one by one. */
-export function VinayaPanel({
-  lit,
-  progress,
-  logoUrl,
-  stages,
-  flow = false
-}: {
-  lit: boolean
-  progress?: number
-  logoUrl: string | null
-  stages: number
-  /** the stages behind and, in front, the stage under way: its agents and what it does (ShippingStages.tsx) */
-  flow?: boolean
-}) {
+function LandingWorkflow({ progress, stages }: { progress?: number; stages: number }) {
+  const names = VINAYA_STAGES.slice(0, stages)
   return (
-    // its name centred over it, the card only as tall as its steps, both centred on the track: the card never
-    // stretches to the product panels beside it
-    <div className='flex flex-1 flex-col justify-center gap-3'>
-      {/* the landing's two cards carry their own words: no name over them */}
-      {!flow && (
-        <Heading
-          level={3}
-          weight='medium'
-          variant='subtitle'
-          tone={lit ? 'foreground' : 'muted'}
-          className='flex items-center justify-center gap-2.5 transition-colors duration-300 motion-reduce:transition-none'
-        >
-          <Logo dark={logoUrl ?? undefined} alt='Vinaya' size='h-5' />
-          Shipping
-        </Heading>
-      )}
-      {flow ? (
-        <ShippingStages
+    <ShippingStages
+      progress={progress}
+      release={RELEASES.first}
+      names={names}
+      steps={
+        <ProcessSteps
+          steps={names.map((stage, index) => ({ ...stage, circle: 'tone', mark: index + 1 }))}
           progress={progress}
-          release={RELEASES.first}
-          names={VINAYA_STAGES.slice(0, stages)}
-          steps={
-            <ProcessSteps
-              steps={VINAYA_STAGES.slice(0, stages).map((stage, index) => ({
-                ...stage,
-                circle: 'tone',
-                mark: index + 1
-              }))}
-              progress={progress}
-            />
-          }
         />
-      ) : (
-        <div
-          className={cn(
-            'flex flex-col rounded-xl border bg-card p-5 transition-colors duration-300 motion-reduce:transition-none',
-            lit ? 'border-foreground/30' : 'border-border'
-          )}
-        >
-          <ProcessSteps
-            steps={VINAYA_STAGES.slice(0, stages).map((stage, index) => ({
-              ...stage,
-              circle: 'tone',
-              mark: index + 1
-            }))}
-            progress={progress}
-          />
-        </div>
-      )}
-    </div>
+      }
+    />
   )
 }
 
@@ -285,21 +232,18 @@ function useTrackGeometry(
 /** Product on one side, Vinaya on the other, and the line that crosses between them. `stages` is how many of
  * Vinaya's stages its panel lists: all four here, the workflow's three where the page counts learning as the Brain's. */
 export function TwoWorlds({
-  logoUrl,
   stages = VINAYA_STAGES.length,
   id,
   docs,
   shade = false,
   fadeToSky = false,
-  inside,
+  renderMiddle,
   words
 }: {
-  logoUrl: string | null
   stages?: number
   id?: string
-  /** What Shipping holds, opened: with it, the camera goes into the Vinaya box once its first stage lights, plays
-   * `frames` frames of `draw` across the screen, and comes back out. Across only; a phone keeps the plain track. */
-  inside?: { frames: number; draw: (frame: number) => ReactNode }
+  /** Renders the middle panel with normalized scroll progress, or undefined for the static layout. */
+  renderMiddle?: (progress?: number) => ReactNode
   /** The section's own words, in place of the Life cycle's: a page that shows it under another name. */
   words?: { title: string; line?: string }
   /** The section's fill (`surface` in section-fill.ts): the page's own background unless a page picks another. */
@@ -317,61 +261,16 @@ export function TwoWorlds({
   const startingLine = useRef<CrossingHandle>(null)
   const proposingLine = useRef<CrossingHandle>(null)
   const glow = useRef<HTMLDivElement>(null)
-  const opened = useRef<HTMLDivElement>(null)
-  const lead = useRef<HTMLDivElement>(null)
-  // the tallest Shipping opened has been, for the screen height it was measured in
-  const reach = useRef({ tall: 0, view: 0 })
   const vertical = useVerticalTrack()
-  const zooms = Boolean(inside)
-  // With the workflow's three stages on show, the way back to product is named for who proposes: the Brain.
-  // The landing's lines carry no words: its cards say what happens.
-  const proposing = stages === 3 ? 'Planned: Vinaya Brain proposes' : 'Proposing'
   useFitToPin(block, !reduced && !vertical)
   const geo = useTrackGeometry(track, ruler, vertical)
   // The panels' own steps re-render, but only while a panel is alone on screen: their values never change while the
   // camera moves between panels.
-  const [panels, setPanels] = useState({ first: 0, vinayaLit: false, vinaya: 0, next: 0 })
-  const [insideFrame, setInsideFrame] = useState(-1)
+  const [panels, setPanels] = useState({ first: 0, vinaya: 0, next: 0 })
 
   // Every frame of scroll, without a React render: the camera (the track's position), the two lines' energy and labels.
   const frame = useCallback(
-    (scroll: number) => {
-      // With Shipping opened, the scroll has a stretch of its own in the middle: the life cycle runs to Vinaya's first
-      // stage, holds there while the camera goes in, the agents run and the camera comes out, then runs on.
-      const { p, zoom, through } = zooms ? openTimeline(scroll) : { p: scroll, zoom: 0, through: 0 }
-      // Only the Shipping box goes in: it grows and gives way to Shipping opened, while everything around it (the
-      // fabric walls, the lines, the glow) stays exactly as the life cycle draws it.
-      if (zooms) {
-        // The camera goes into the Shipping box: it grows and gives way to Shipping opened, which grows in out of it,
-        // while everything around it (the fabric walls, the lines, the glow) stays as the life cycle draws it. Nothing
-        // moves up or down: the section's head only fades where it stands, and comes back on the way out
-        const box = track.current?.querySelectorAll<HTMLElement>(':scope > [data-panel]')[1]
-        if (box) {
-          box.style.opacity = String(1 - Math.min(1, zoom * 2))
-          box.style.transform = zoom > 0 ? `scale(${1 + zoom * 0.5})` : ''
-        }
-        if (lead.current) lead.current.style.opacity = zoom > 0 ? String(1 - Math.min(1, zoom / 0.3)) : ''
-        // the lines' words step aside while Shipping is open
-        track.current?.toggleAttribute('data-opened', zoom > 0.25)
-        if (opened.current) {
-          opened.current.style.opacity = String(Math.max(0, (zoom - 0.3) / 0.7))
-          // drawn smaller when the screen is shorter than what it holds. Both heights are layout heights, which the
-          // scale transform never changes, so the fit never feeds back into itself. It is sized for the tallest card it
-          // has held, so it stays one size instead of growing and shrinking with every card; a new screen size starts again
-          const room = opened.current.offsetHeight
-          const shown = opened.current.firstElementChild?.firstElementChild
-          const tall = shown instanceof HTMLElement ? shown.offsetHeight : 0
-          const most = reach.current.view === room ? reach.current.tall : 0
-          reach.current = { tall: Math.max(most, tall), view: room }
-          const fit = reach.current.tall > 0 ? Math.max(0.5, Math.min(1, (room - 32) / reach.current.tall)) : 1
-          opened.current.style.transform = `scale(${(0.6 + 0.4 * zoom) * fit})`
-          opened.current.style.visibility = zoom > 0.001 ? 'visible' : 'hidden'
-        }
-      }
-      if (inside) {
-        const at = zoom > 0 ? Math.min(inside.frames - 1, Math.floor(through * inside.frames)) : -1
-        setInsideFrame((previous) => (previous === at ? previous : at))
-      }
+    (p: number) => {
       const starting = easeInOutQuad(progressBetween(p, 0.12, 0.3))
       const proposing = easeInOutQuad(progressBetween(p, 0.62, 0.8))
       // The camera: centred on a panel while it plays, and between panels moving with the line's tip, which runs from
@@ -389,20 +288,16 @@ export function TwoWorlds({
       proposingLine.current?.setDraw(proposing)
       const next = {
         first: progressBetween(p, 0, 0.1),
-        vinayaLit: starting >= 1,
         vinaya: progressBetween(p, 0.3, 0.58),
         next: progressBetween(p, 0.8, 0.95)
       }
       setPanels((previous) =>
-        previous.first === next.first &&
-        previous.vinayaLit === next.vinayaLit &&
-        previous.vinaya === next.vinaya &&
-        previous.next === next.next
+        previous.first === next.first && previous.vinaya === next.vinaya && previous.next === next.next
           ? previous
           : next
       )
     },
-    [geo, vertical, zooms, inside]
+    [geo, vertical]
   )
   usePinnedFrames(ref, frame, !reduced)
 
@@ -413,7 +308,7 @@ export function TwoWorlds({
     words?.line ??
     `Your team decides what to build, and Vinaya takes it to merge in ${stages === 3 ? 'three' : 'four'} stages, each one written to the Log.`
   const intro = (
-    <div className={cn(WRAP, 'pt-8')}>
+    <div className={cn(WRAP, 'pt-6')}>
       <ShowcaseHeading
         id={`${id ?? 'life-cycle'}-title`}
         title={words?.title ?? 'Life cycle'}
@@ -440,21 +335,16 @@ export function TwoWorlds({
   )
 
   if (reduced) {
-    const join = (label: string) => (
-      <div aria-hidden='true' className='flex items-center gap-3 py-3 text-lg'>
-        <ArrowDown className='size-5' strokeWidth={1.75} />
-        {label}
-      </div>
-    )
+    const arrow = <ArrowDown aria-hidden className='my-3 size-5 self-center' strokeWidth={1.75} />
     return (
       <section id={id} className={cn('scroll-mt-14', sectionFill)}>
         {backdrop}
         {intro}
         <div className={cn(WRAP, 'flex max-w-2xl flex-col pt-12 pb-21 sm:pb-37')}>
           <ProductPanel release='first' />
-          {join(inside ? 'Starting' : '')}
-          <VinayaPanel lit logoUrl={logoUrl} stages={stages} flow={!inside} />
-          {join(inside ? proposing : '')}
+          {arrow}
+          {renderMiddle ? renderMiddle() : <LandingWorkflow stages={stages} />}
+          {arrow}
           <ProductPanel release='next' />
         </div>
       </section>
@@ -484,11 +374,9 @@ export function TwoWorlds({
       {backdrop}
       {/* down a phone the words scroll away like any text, and the pinned screen is the animation alone */}
       {vertical && intro}
-      <div className={cn('relative', zooms ? 'h-[900vh]' : 'h-[450vh]')}>
-        {/* One pinned screen in two rows, pinned under the site's header (3.5rem): the section's words, then the room
-            left under them, where the track is centred and, when the room is short, drawn smaller to fit. The two never
-            share space. */}
-        <div className='sticky top-14 isolate flex h-[calc(100dvh-3.5rem)] flex-col overflow-hidden'>
+      <div className='relative h-[450vh]'>
+        {/* The site scroll container starts below the header. */}
+        <div className='sticky top-0 isolate flex h-[calc(100dvh-3.5rem)] flex-col overflow-hidden'>
           {/* the air behind the whole scene: a strip three screens long that the camera crosses, one screen to a panel,
               each with an aura in the landing page's section colours and places (AuraGlow.tsx), and a few motes */}
           <div aria-hidden='true' className={cn('pointer-events-none absolute inset-0 -z-10', fadeToSky && bottomFade)}>
@@ -504,11 +392,7 @@ export function TwoWorlds({
             </div>
           </div>
           <DriftingMotes className={fadeToSky ? bottomFade : undefined} />
-          {!vertical && (
-            <div ref={lead} className='shrink-0 overflow-hidden'>
-              {intro}
-            </div>
-          )}
+          {!vertical && <div className='shrink-0'>{intro}</div>}
           <div className='relative flex min-h-0 flex-1 items-center overflow-hidden'>
             <div aria-hidden='true' className={cn(WRAP, 'pointer-events-none absolute inset-x-0 top-0')}>
               <div ref={ruler} />
@@ -516,36 +400,34 @@ export function TwoWorlds({
             <div ref={block} className={vertical ? 'absolute inset-x-0 top-0' : 'w-full'}>
               <div
                 ref={track}
-                className={
-                  vertical
-                    ? cn(WRAP, 'relative flex flex-col')
-                    : 'relative flex w-max items-stretch data-opened:[&_[data-crossing-label]]:invisible'
-                }
+                className={vertical ? cn(WRAP, 'relative flex flex-col') : 'relative flex w-max items-center'}
               >
                 <div data-panel='' className={cn(!vertical && PANEL_W, 'flex flex-col')}>
                   <ProductPanel release='first' progress={panels.first} />
                 </div>
                 <EnergyCrossing
                   ref={startingLine}
-                  label={inside ? 'Starting' : ''}
                   length={startingGap.length}
                   wall={startingGap.wall}
                   into
                   vertical={vertical}
                   className={vertical ? undefined : GAP_W}
                 />
-                <div data-panel='' className={cn(!vertical && (inside ? PANEL_W : WIDE_PANEL_W), 'flex flex-col')}>
-                  <VinayaPanel
-                    lit={panels.vinayaLit}
-                    progress={panels.vinaya}
-                    logoUrl={logoUrl}
-                    stages={stages}
-                    flow={!inside}
-                  />
+                <div
+                  data-panel=''
+                  className={cn(
+                    'flex flex-col',
+                    !vertical && (renderMiddle ? 'w-[calc(100vw-4rem)] max-w-5xl shrink-0' : WIDE_PANEL_W)
+                  )}
+                >
+                  {renderMiddle ? (
+                    renderMiddle(panels.vinaya)
+                  ) : (
+                    <LandingWorkflow progress={panels.vinaya} stages={stages} />
+                  )}
                 </div>
                 <EnergyCrossing
                   ref={proposingLine}
-                  label={inside ? proposing : ''}
                   length={proposingGap.length}
                   wall={proposingGap.wall}
                   into={false}
@@ -558,39 +440,10 @@ export function TwoWorlds({
               </div>
             </div>
           </div>
-          {/* Shipping, opened: it grows out of the Shipping box as the camera goes in, centred on the pinned screen */}
-          {zooms && inside && (
-            <div
-              ref={opened}
-              aria-hidden={insideFrame < 0}
-              className='invisible absolute inset-0 flex origin-center items-center opacity-0'
-            >
-              <div className={cn(WRAP, 'flex w-full justify-center')}>
-                {insideFrame >= 0 && inside.draw(insideFrame)}
-              </div>
-            </div>
-          )}
         </div>
       </div>
     </section>
   )
-}
-
-/** The scroll of a life cycle with Shipping opened, mapped onto the plain one (`p`), the camera's way in and out
- * (`zoom`, 0 outside to 1 inside) and how far through Shipping's frames it is (`through`). */
-function openTimeline(scroll: number): { p: number; zoom: number; through: number } {
-  // The section is twice the plain one's height: the plain life cycle at its own pace (half the scroll in all), with
-  // the other half, Shipping opened, put in where Vinaya's first stage is lit.
-  const HOLD_AT = 0.37
-  const before = HOLD_AT / 2
-  const after = before + 0.5
-  const ease = 0.06
-  if (scroll < before) return { p: scroll * 2, zoom: 0, through: 0 }
-  if (scroll >= after) return { p: HOLD_AT + (scroll - after) * 2, zoom: 0, through: 1 }
-  const into = scroll - before
-  if (into < ease) return { p: HOLD_AT, zoom: easeInOutQuad(into / ease), through: 0 }
-  if (into > 0.5 - ease) return { p: HOLD_AT, zoom: easeInOutQuad((0.5 - into) / ease), through: 1 }
-  return { p: HOLD_AT, zoom: 1, through: (into - ease) / (0.5 - ease * 2) }
 }
 
 /** The Life cycle's glows, one to a panel: the landing page's first three section colours, in its order. */

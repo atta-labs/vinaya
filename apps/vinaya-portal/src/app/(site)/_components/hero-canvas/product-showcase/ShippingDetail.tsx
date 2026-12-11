@@ -1,18 +1,12 @@
 'use client'
 
-import { cn, FadeSwap, ShowcaseElement, ShowcaseSection } from '@vinaya/ui'
+import { clamp01, cn, ShowcaseElement, ShowcaseSection } from '@vinaya/ui'
 import { ChevronDown, Undo2 } from 'lucide-react'
-import { motion, useReducedMotion } from 'motion/react'
-import { useLayoutEffect, useRef, useState } from 'react'
 import { iconForName } from '../../icons/registry'
 import { type At, BACK, OK, STATIONS, type Station, StationTile, WHY } from './HarnessShot'
 
-/* Shipping, up close: the life cycle's Vinaya box opened across the screen. The stage the work is in (Thinking,
-   Executing, Retrospecting) stands in the middle above the line; the agents run across the line, the work handed
-   from one to the next. A spark carries the work forward along the line, once per hand-off, and the next agent
-   lights when it arrives; a way back is the dashed arc over the agents it joins, never the line. Under the line a
-   card follows the agent working: what it works on, and why that step is built the way it is. The frame is given
-   (`index`): the life cycle's scroll plays it. */
+/* The Harness Life cycle diagram shows one station per scroll step. The dashed review paths are reference
+   marks, and the active station's detail is always visible. */
 
 /** The agents of Shipping, in order: the harness's stations after the product definition, then the Archivist. */
 export const AGENTS: readonly Station[] = [
@@ -74,65 +68,26 @@ export const SHIPPING_FRAMES: readonly Frame[] = [
   { at: [D, D, D, D, D, D, D], card: 6, name: 'task', note: 'closed and archived', tone: OK }
 ]
 
-/** How long the spark takes to carry the work to the next agent before it lights. */
-const TRAVEL_MS = 600
+/** Keep the first visit to each station for the scroll diagram. */
+const SHIPPING_STEPS = SHIPPING_FRAMES.filter(
+  (frame, index, frames) => frames.findIndex((visit) => visit.card === frame.card) === index
+)
 
-/** An agent's centre across the line, as a share of its width. */
 const centre = (at: number) => `${((at + 0.5) / AGENTS.length) * 100}%`
 
-/** The frame to draw and the hand-off under way: a forward move of one agent plays the spark first, the agent left
- * shown done and the next not lit yet; going back, starting again and reduced motion draw the frame at once. */
-function useHandOff(index: number) {
-  const still = useReducedMotion()
-  const last = useRef(index)
-  const [travel, setTravel] = useState<{ from: number; key: number } | null>(null)
-  useLayoutEffect(() => {
-    const before = SHIPPING_FRAMES[last.current]
-    const now = SHIPPING_FRAMES[index]
-    last.current = index
-    if (still || !before || !now || now.loop !== undefined || now.card !== before.card + 1) return
-    setTravel({ from: before.card, key: index })
-    const done = setTimeout(() => setTravel(null), TRAVEL_MS)
-    return () => {
-      clearTimeout(done)
-      setTravel(null)
-    }
-  }, [index, still])
-  const now = SHIPPING_FRAMES[index]
-  const before = SHIPPING_FRAMES[index - 1]
-  if (!travel || travel.key !== index || !now || !before) return { frame: now, travel: null }
-  const at = before.at.map((state, i) => (i === travel.from ? (now.at[i] ?? state) : state))
-  return { frame: { ...before, at }, travel }
-}
-
-/** A way back, over the agents it joins: a dashed arc from the one that sends it to the one it returns to, its head
- * pointing down into that one, its words over it; lit while it is being taken. */
-function LoopArc({ loop, taking }: { loop: (typeof LOOPS)[number]; taking: boolean }) {
+function LoopArc({ loop }: { loop: (typeof LOOPS)[number] }) {
   return (
     <div
       aria-hidden
       className='absolute -top-16 h-16 max-sm:hidden'
       style={{ left: centre(loop.to), width: `${((loop.from - loop.to) / AGENTS.length) * 100}%` }}
     >
-      <div
-        className={cn(
-          'absolute inset-0 rounded-t-2xl border-x border-t border-dashed transition-colors duration-500',
-          taking ? 'border-ring' : 'border-input'
-        )}
-      />
+      <div className='absolute inset-0 rounded-t-2xl border-x border-t border-dashed border-input' />
       <ChevronDown
-        className={cn(
-          'absolute bottom-0 left-0 size-3.5 -translate-x-1/2 translate-y-1/2 transition-colors duration-500',
-          taking ? 'text-ring' : 'text-input'
-        )}
+        className='absolute bottom-0 left-0 size-3.5 -translate-x-1/2 translate-y-1/2 text-input'
         strokeWidth={2.25}
       />
-      <span
-        className={cn(
-          'absolute -top-6 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap font-mono text-xs transition-colors duration-500',
-          taking ? 'text-ring' : 'text-muted-foreground'
-        )}
-      >
+      <span className='absolute -top-6 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap font-mono text-xs text-muted-foreground'>
         <Undo2 className='size-3.5' strokeWidth={1.75} />
         {loop.words}
       </span>
@@ -140,35 +95,45 @@ function LoopArc({ loop, taking }: { loop: (typeof LOOPS)[number]; taking: boole
   )
 }
 
-/** Shipping, opened: the stage in the middle, the agents across the line, the ways back over it, and the card on the
- * agent working under it. */
-export function ShippingDetail({ index }: { index: number }) {
-  const { frame, travel } = useHandOff(Math.min(Math.max(index, 0), SHIPPING_FRAMES.length - 1))
+export function ShippingDetail({ progress = 0 }: { progress?: number }) {
+  const position = clamp01(progress) * SHIPPING_STEPS.length
+  const index = Math.min(SHIPPING_STEPS.length - 1, Math.floor(position))
+  const frame = SHIPPING_STEPS[index]
   if (!frame) return null
-  const why = REASONS[frame.card]
   const stage = STAGES.find((each) => frame.card >= each.from && frame.card <= each.to) ?? STAGES[0]
+  const travel = clamp01((position - index - 0.55) / 0.45)
+  const onWire = index < SHIPPING_STEPS.length - 1 && travel > 0 && travel < 1
   return (
     // One panel, top to bottom: the stage, the agents with the ways back over them and their names under them, then
     // the card. The life cycle moves its own line onto the agents' row, wherever the panel puts it.
     <ShowcaseSection
       colors={['green', 'orange']}
       className='w-full'
-      contentClassName='relative flex flex-col items-center px-8 pt-10 pb-8 max-sm:px-4 max-sm:pt-6 max-sm:pb-4'
+      contentClassName='relative flex flex-col items-center px-6 pt-6 pb-5 max-sm:px-4 max-sm:pt-4'
     >
-      {/* the stage the work is in, in the middle */}
-      <FadeSwap swapKey={stage.name} className='mb-28 max-sm:mb-6'>
-        <div className='flex flex-col items-center gap-3 text-center max-sm:gap-2'>
-          <span className='inline-flex items-center gap-4 text-5xl font-semibold tracking-tight text-foreground max-sm:gap-3 max-sm:text-3xl'>
-            <span className='inline-flex size-12 items-center justify-center rounded-full border border-foreground/50 font-mono text-2xl max-sm:size-8 max-sm:text-base'>
-              {stage.n}
+      {/* Every stage measures the same header slot, including on narrow screens. */}
+      <div className='mb-24 grid w-full max-sm:mb-6'>
+        {STAGES.map((entry) => (
+          <div
+            key={entry.n}
+            aria-hidden={entry !== stage}
+            className={cn(
+              'col-start-1 row-start-1 flex flex-col items-center gap-3 text-center transition-opacity duration-200 motion-reduce:transition-none max-sm:gap-2',
+              entry !== stage && 'opacity-0'
+            )}
+          >
+            <span className='inline-flex items-center gap-3 text-4xl font-semibold tracking-tight text-foreground max-sm:text-3xl'>
+              <span className='inline-flex size-12 items-center justify-center rounded-full border border-foreground/50 font-mono text-xl max-sm:size-8 max-sm:text-base'>
+                {entry.n}
+              </span>
+              {entry.name}
             </span>
-            {stage.name}
-          </span>
-          <span className='text-xl text-muted-foreground max-sm:text-base'>{stage.line}</span>
-        </div>
-      </FadeSwap>
+            <span className='text-lg text-muted-foreground max-sm:text-base'>{entry.line}</span>
+          </div>
+        ))}
+      </div>
       {/* the agents across the line, their names under them */}
-      <div className='relative w-full pb-14 max-sm:pb-0'>
+      <div className='relative w-full pb-12 max-sm:pb-0'>
         {AGENTS.slice(1).map((agent, i) => (
           <div
             key={agent.key}
@@ -180,44 +145,39 @@ export function ShippingDetail({ index }: { index: number }) {
             style={{ left: centre(i), width: `${100 / AGENTS.length}%` }}
           />
         ))}
-        {travel && (
-          <div
+        {onWire && (
+          <span
             aria-hidden
-            className='absolute top-8 h-px'
-            style={{ left: centre(travel.from), width: `${100 / AGENTS.length}%` }}
-          >
-            <motion.span
-              key={travel.key}
-              className='absolute top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-success'
-              initial={{ left: '12%', opacity: 0 }}
-              animate={{ left: '88%', opacity: [0, 1, 1, 0] }}
-              transition={{ duration: TRAVEL_MS / 1000, ease: 'easeInOut', times: [0, 0.15, 0.85, 1] }}
-            />
-          </div>
+            data-handoff-particle=''
+            className='pointer-events-none absolute top-8 size-2 -translate-1/2 rounded-full bg-ring motion-reduce:hidden'
+            style={{ left: centre(index + travel), opacity: Math.min(1, travel * 6, (1 - travel) * 6) }}
+          />
         )}
-        {LOOPS.map((loop, i) => (
-          <LoopArc key={loop.words} loop={loop} taking={frame.loop === i} />
+        {LOOPS.map((loop) => (
+          <LoopArc key={loop.words} loop={loop} />
         ))}
         <ol className='relative m-0 grid list-none grid-cols-7 p-0'>
           {AGENTS.map((agent, i) => {
             const at = frame.at[i] ?? 'idle'
             const inStage = i >= stage.from && i <= stage.to
             return (
-              <li key={agent.key} className='relative flex justify-center px-1 text-center'>
-                {/* a phone draws the seven tiles smaller, round the same centre, so they fit across */}
+              <li
+                key={agent.key}
+                aria-current={i === frame.card ? 'step' : undefined}
+                className='relative flex justify-center px-1 text-center'
+              >
                 <span className='flex max-sm:scale-[0.6]'>
                   <StationTile station={agent} at={at} size='lg' dim={!inStage} />
                 </span>
                 <span
                   className={cn(
-                    'absolute inset-x-0 top-full flex flex-col items-center gap-1 transition-opacity duration-500 max-sm:hidden',
-                    'mt-2.5',
+                    'absolute inset-x-0 top-full mt-2.5 flex flex-col items-center gap-1 transition-opacity duration-500 max-sm:hidden',
                     !inStage && 'opacity-45'
                   )}
                 >
                   <span
                     className={cn(
-                      'text-[15px] font-semibold leading-tight whitespace-nowrap transition-colors duration-500',
+                      'text-sm font-semibold leading-tight whitespace-nowrap transition-colors duration-500',
                       at === 'idle' ? 'text-muted-foreground' : 'text-foreground'
                     )}
                   >
@@ -229,54 +189,46 @@ export function ShippingDetail({ index }: { index: number }) {
             )
           })}
         </ol>
-        {/* a phone has no room for every name under its tile: it names the agent working, under the row */}
-        {AGENTS[frame.card] && (
-          <span className='mt-3 flex flex-col items-center gap-0.5 text-center sm:hidden'>
-            <span className='text-base font-semibold text-foreground'>{AGENTS[frame.card]?.name}</span>
-            <span className='text-sm text-muted-foreground'>{AGENTS[frame.card]?.does}</span>
-          </span>
-        )}
+        <div className='mt-3 grid sm:hidden'>
+          {AGENTS.map((agent, i) => (
+            <span
+              key={agent.key}
+              aria-hidden={i !== frame.card}
+              className={cn(
+                'col-start-1 row-start-1 flex flex-col items-center gap-0.5 text-center',
+                i !== frame.card && 'invisible'
+              )}
+            >
+              <span className='text-base font-semibold text-foreground'>{agent.name}</span>
+              <span className='text-sm text-muted-foreground'>{agent.does}</span>
+            </span>
+          ))}
+        </div>
       </div>
-      {/* the card on the agent working, under the line */}
-      {why && (
-        <div className='relative mt-10 w-full max-sm:mt-6'>
-          <span
-            aria-hidden
-            className={cn(
-              'absolute -top-10 h-10 w-px transition-[left,background-color] duration-700 ease-out max-sm:hidden',
-              frame.tone === BACK ? 'bg-destructive' : frame.tone === OK ? 'bg-success' : 'bg-foreground/40'
-            )}
-            style={{ left: centre(frame.card) }}
-          />
-          <div
-            className='absolute top-0 w-lg transition-[left] duration-700 ease-out motion-reduce:transition-none max-sm:w-full'
-            style={{ left: `clamp(0px, calc(${centre(frame.card)} - 16rem), calc(100% - 32rem))` }}
-          >
-            <ShowcaseElement>
-              <div aria-live='polite' className='flex flex-col gap-2.5 p-6'>
-                <span className={cn('font-mono text-xs', frame.tone ?? 'text-muted-foreground')}>
-                  {frame.name}: {frame.note}
+      {/* The detail cards share one aligned grid cell. Its tallest entry sets the height for the entire sequence. */}
+      <div aria-live='polite' className='mt-6 grid w-full max-w-2xl max-sm:mt-5'>
+        {SHIPPING_STEPS.map((entry) => {
+          const reason = REASONS[entry.card]
+          if (!reason) return null
+          return (
+            <ShowcaseElement
+              key={entry.card}
+              className={cn(
+                'col-start-1 row-start-1 transition-opacity duration-200 motion-reduce:transition-none',
+                entry !== frame && 'opacity-0'
+              )}
+            >
+              <div aria-hidden={entry !== frame} className='flex flex-col gap-2 p-4 sm:p-5'>
+                <span className={cn('font-mono text-xs', entry.tone ?? 'text-muted-foreground')}>
+                  {entry.name}: {entry.note}
                 </span>
-                <span className='text-xl font-semibold leading-snug text-foreground text-balance'>{why.title}</span>
-                <span className='text-base leading-relaxed text-muted-foreground'>{why.line}</span>
+                <span className='text-xl font-semibold leading-snug text-foreground'>{reason.title}</span>
+                <span className='text-base leading-normal text-muted-foreground'>{reason.line}</span>
               </div>
             </ShowcaseElement>
-          </div>
-          {/* every card, unseen and stacked, so the room under the line is always the tallest card's: Shipping
-              opened is sized to fit the screen once, not again for each card */}
-          <div aria-hidden='true' className='invisible grid w-lg max-w-full'>
-            {REASONS.map((reason) => (
-              <ShowcaseElement key={reason.title} className='[grid-area:1/1]'>
-                <div className='flex flex-col gap-2.5 p-6'>
-                  <span className='font-mono text-xs'>&nbsp;</span>
-                  <span className='text-xl font-semibold leading-snug text-balance'>{reason.title}</span>
-                  <span className='text-base leading-relaxed'>{reason.line}</span>
-                </div>
-              </ShowcaseElement>
-            ))}
-          </div>
-        </div>
-      )}
+          )
+        })}
+      </div>
     </ShowcaseSection>
   )
 }
