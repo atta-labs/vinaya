@@ -203,6 +203,7 @@ function Window({ children }: { children: ReactNode }) {
  * cut at the tile's edges so only its top left shows. Under the pointer on the tile (its `group`), the board scrolls
  * down to show more of its rows, and back up when the pointer leaves. A picture: nothing in it takes focus or a
  * click. */
+/** Where the Brain card spans a whole row, Statistics shows beside Mission Control's board. */
 export function MissionControlPeek() {
   return (
     <MotionProvider>
@@ -214,12 +215,20 @@ export function MissionControlPeek() {
 function PeekBoard() {
   const { state, now, links } = useMockMissionControl()
   return (
-    <div inert className='h-full overflow-hidden'>
-      <div className='transition-transform duration-[1800ms] ease-in-out group-hover:-translate-y-56 motion-reduce:transition-none'>
-        <div className={s.zoomPeek}>
-          <Window>
-            <LiveList state={state} now={now} links={links} />
-          </Window>
+    <div inert className='flex h-full gap-4 overflow-hidden'>
+      <div className='min-w-0 flex-1 overflow-hidden'>
+        <div className='transition-transform duration-[1800ms] ease-in-out group-hover:-translate-y-56 motion-reduce:transition-none'>
+          <div className={s.zoomPeek}>
+            <Window>
+              <LiveList state={state} now={now} links={links} />
+            </Window>
+          </div>
+        </div>
+      </div>
+      {/* where the card spans a whole row (two columns to the grid), a Statistics answer beside the board */}
+      <div className='hidden w-72 shrink-0 overflow-hidden md:max-xl:block'>
+        <div className={s.zoomStat}>
+          <StatisticsPeek answer='q4' />
         </div>
       </div>
     </div>
