@@ -1,6 +1,6 @@
-import { Database } from 'bun:sqlite'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import enginePackage from '@attalabs/vinaya-engine/package.json' with { type: 'json' }
 import type { RunnableConfig } from '@langchain/core/runnables'
 import {
@@ -17,7 +17,8 @@ import {
 // checkout that wrote it, the model the run was started with, the checkpoint
 // format version and the Engine runtime version. A file or a row this saver
 // cannot read is reported as `CheckpointCorruptError`, never as an ordinary
-// failure.
+// failure. The file is opened with `node:sqlite`, which Node and Bun both ship, so
+// the saver runs under either runtime; it never writes to standard output.
 
 /** The layout of a checkpoint row and its serialized state; raised when either changes in a way an older reader cannot read. */
 export const CHECKPOINT_FORMAT_VERSION = 1
@@ -235,7 +236,7 @@ const provenanceOfRow = (row: ProvenanceRow): CheckpointProvenance => ({
 })
 
 export class SqliteCheckpointer extends BaseCheckpointSaver {
-  private readonly db: Database
+  private readonly db: DatabaseSync
   private readonly path: string
   private readonly revision: string
   private readonly model: string
@@ -261,7 +262,7 @@ export class SqliteCheckpointer extends BaseCheckpointSaver {
     this.flow = options.flow ?? null
     this.onCommit = options.onCommit
     try {
-      this.db = new Database(options.path, { create: true })
+      this.db = new DatabaseSync(options.path)
     } catch (error) {
       throw new CheckpointCorruptError(options.path, error)
     }
@@ -307,10 +308,7 @@ export class SqliteCheckpointer extends BaseCheckpointSaver {
     `)
     // A file written before the versions were recorded gains their columns; its own rows record neither.
     const columns = new Set(
-      this.db
-        .query<{ name: string }, []>('PRAGMA table_info(checkpoints)')
-        .all()
-        .map((column) => column.name)
+      this.allRows<{ name: string }>('PRAGMA table_info(checkpoints)').map((column) => column.name)
     )
     if (!columns.has('format_version')) this.db.exec('ALTER TABLE checkpoints ADD COLUMN format_version INTEGER')
     if (!columns.has('runtime_version')) this.db.exec('ALTER TABLE checkpoints ADD COLUMN runtime_version TEXT')
@@ -321,18 +319,36 @@ export class SqliteCheckpointer extends BaseCheckpointSaver {
 
   /** Closes the file; the saver is unusable afterwards. */
   close(): void {
+    // A clean close leaves the file in rollback-journal mode, so a read-only reader opens it after the WAL side files
+    // are gone: `node:sqlite` removes them on the last close, and a read-only connection cannot recreate them. The next
+    // saver turns WAL back on when it opens the file. Another connection still holding the file keeps WAL and its files.
+    try {
+      this.db.exec('PRAGMA journal_mode = DELETE')
+    } catch {
+      // Another connection holds the file: it keeps WAL, and its side files stay while that connection is open.
+    }
     this.db.close()
+  }
+
+  /** The first row a prepared statement returns, as `Row`; undefined when it returns none. */
+  private oneRow<Row>(sql: string, ...params: SQLInputValue[]): Row | undefined {
+    return this.db.prepare(sql).get(...params) as Row | undefined
+  }
+
+  /** Every row a prepared statement returns, as `Row`. */
+  private allRows<Row>(sql: string, ...params: SQLInputValue[]): Row[] {
+    return this.db.prepare(sql).all(...params) as Row[]
   }
 
   /** The revision, model and versions of the thread's latest checkpoint, or undefined when it has none. */
   latestProvenance(threadId: string, checkpointNs = ''): CheckpointProvenance | undefined {
     const row = this.read(() =>
-      this.db
-        .query<ProvenanceRow, [string, string]>(
-          `SELECT ${PROVENANCE_COLUMNS} FROM checkpoints WHERE thread_id = ? AND checkpoint_ns = ?
-           ORDER BY checkpoint_id DESC LIMIT 1`
-        )
-        .get(threadId, checkpointNs)
+      this.oneRow<ProvenanceRow>(
+        `SELECT ${PROVENANCE_COLUMNS} FROM checkpoints WHERE thread_id = ? AND checkpoint_ns = ?
+           ORDER BY checkpoint_id DESC LIMIT 1`,
+        threadId,
+        checkpointNs
+      )
     )
     return row ? provenanceOfRow(row) : undefined
   }
@@ -340,11 +356,12 @@ export class SqliteCheckpointer extends BaseCheckpointSaver {
   /** The revision, model and versions recorded on one checkpoint. */
   provenanceOf(threadId: string, checkpointId: string, checkpointNs = ''): CheckpointProvenance | undefined {
     const row = this.read(() =>
-      this.db
-        .query<ProvenanceRow, [string, string, string]>(
-          `SELECT ${PROVENANCE_COLUMNS} FROM checkpoints WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ?`
-        )
-        .get(threadId, checkpointNs, checkpointId)
+      this.oneRow<ProvenanceRow>(
+        `SELECT ${PROVENANCE_COLUMNS} FROM checkpoints WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ?`,
+        threadId,
+        checkpointNs,
+        checkpointId
+      )
     )
     return row ? provenanceOfRow(row) : undefined
   }
@@ -352,12 +369,12 @@ export class SqliteCheckpointer extends BaseCheckpointSaver {
   /** The agent recorded on the thread's latest checkpoint: null when unrecorded, undefined when it has no checkpoint. */
   latestAgent(threadId: string, checkpointNs = ''): string | null | undefined {
     const row = this.read(() =>
-      this.db
-        .query<{ agent: string | null }, [string, string]>(
-          `SELECT agent FROM checkpoints WHERE thread_id = ? AND checkpoint_ns = ?
-           ORDER BY checkpoint_id DESC LIMIT 1`
-        )
-        .get(threadId, checkpointNs)
+      this.oneRow<{ agent: string | null }>(
+        `SELECT agent FROM checkpoints WHERE thread_id = ? AND checkpoint_ns = ?
+           ORDER BY checkpoint_id DESC LIMIT 1`,
+        threadId,
+        checkpointNs
+      )
     )
     return row ? row.agent : undefined
   }
@@ -365,12 +382,12 @@ export class SqliteCheckpointer extends BaseCheckpointSaver {
   /** The effort recorded on the thread's latest checkpoint: null when unrecorded, undefined when it has no checkpoint. */
   latestEffort(threadId: string, checkpointNs = ''): string | null | undefined {
     const row = this.read(() =>
-      this.db
-        .query<{ effort: string | null }, [string, string]>(
-          `SELECT effort FROM checkpoints WHERE thread_id = ? AND checkpoint_ns = ?
-           ORDER BY checkpoint_id DESC LIMIT 1`
-        )
-        .get(threadId, checkpointNs)
+      this.oneRow<{ effort: string | null }>(
+        `SELECT effort FROM checkpoints WHERE thread_id = ? AND checkpoint_ns = ?
+           ORDER BY checkpoint_id DESC LIMIT 1`,
+        threadId,
+        checkpointNs
+      )
     )
     return row ? row.effort : undefined
   }
@@ -424,12 +441,13 @@ export class SqliteCheckpointer extends BaseCheckpointSaver {
 
   private writesOf(threadId: string, ns: string, checkpointId: string): WriteRow[] {
     return this.read(() =>
-      this.db
-        .query<WriteRow, [string, string, string]>(
-          `SELECT task_id, channel, type, value FROM writes
-           WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ? ORDER BY task_id, idx`
-        )
-        .all(threadId, ns, checkpointId)
+      this.allRows<WriteRow>(
+        `SELECT task_id, channel, type, value FROM writes
+           WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ? ORDER BY task_id, idx`,
+        threadId,
+        ns,
+        checkpointId
+      )
     )
   }
 
@@ -483,17 +501,18 @@ export class SqliteCheckpointer extends BaseCheckpointSaver {
     const checkpointId = (config.configurable?.checkpoint_id ?? config.configurable?.thread_ts) as string | undefined
     const row = this.read(() =>
       checkpointId
-        ? this.db
-            .query<CheckpointRow, [string, string, string]>(
-              'SELECT * FROM checkpoints WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ?'
-            )
-            .get(threadId, ns, checkpointId)
-        : this.db
-            .query<CheckpointRow, [string, string]>(
-              `SELECT * FROM checkpoints WHERE thread_id = ? AND checkpoint_ns = ?
-               ORDER BY checkpoint_id DESC LIMIT 1`
-            )
-            .get(threadId, ns)
+        ? this.oneRow<CheckpointRow>(
+            'SELECT * FROM checkpoints WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ?',
+            threadId,
+            ns,
+            checkpointId
+          )
+        : this.oneRow<CheckpointRow>(
+            `SELECT * FROM checkpoints WHERE thread_id = ? AND checkpoint_ns = ?
+               ORDER BY checkpoint_id DESC LIMIT 1`,
+            threadId,
+            ns
+          )
     )
     return row ? this.tupleOf(row) : undefined
   }
@@ -525,12 +544,11 @@ export class SqliteCheckpointer extends BaseCheckpointSaver {
       params.push(before)
     }
     const rows = this.read(() =>
-      this.db
-        .query<CheckpointRow, string[]>(
-          `SELECT * FROM checkpoints ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''}
-           ORDER BY checkpoint_id DESC`
-        )
-        .all(...params)
+      this.allRows<CheckpointRow>(
+        `SELECT * FROM checkpoints ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''}
+           ORDER BY checkpoint_id DESC`,
+        ...params
+      )
     )
     let remaining = options?.limit
     for (const row of rows) {
@@ -559,7 +577,7 @@ export class SqliteCheckpointer extends BaseCheckpointSaver {
     const [type, serialized] = this.serde.dumpsTyped(prepared)
     const [, serializedMetadata] = this.serde.dumpsTyped(metadata)
     this.db
-      .query(
+      .prepare(
         `INSERT OR REPLACE INTO checkpoints
          (thread_id, checkpoint_ns, checkpoint_id, parent_id, type, checkpoint, metadata, revision, model,
           format_version, runtime_version, agent, flow, effort)
@@ -601,24 +619,30 @@ export class SqliteCheckpointer extends BaseCheckpointSaver {
       throw new Error('Failed to put writes: the config has no "checkpoint_id" in its "configurable" property')
     const ns = (config.configurable?.checkpoint_ns as string | undefined) ?? ''
     // A regular write already stored for its slot is kept; a special write replaces its own.
-    const insert = this.db.query(
+    const insert = this.db.prepare(
       `INSERT OR IGNORE INTO writes
        (thread_id, checkpoint_ns, checkpoint_id, task_id, idx, channel, type, value)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    const replace = this.db.query(
+    const replace = this.db.prepare(
       `INSERT OR REPLACE INTO writes
        (thread_id, checkpoint_ns, checkpoint_id, task_id, idx, channel, type, value)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    this.db.transaction(() => {
+    // One step's writes are stored together or not at all.
+    this.db.exec('BEGIN')
+    try {
       writes.forEach(([channel, value], index) => {
         const [type, serialized] = this.serde.dumpsTyped(value)
         const special = SPECIAL_WRITE_SLOTS[channel]
         const statement = special === undefined ? insert : replace
         statement.run(threadId, ns, checkpointId, taskId, special ?? index, channel, type, serialized)
       })
-    })()
+      this.db.exec('COMMIT')
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
     const results: Record<string, unknown> = {}
     for (const [channel, value] of writes) {
       if (channel === RESULTS_CHANNEL && value !== null && typeof value === 'object') Object.assign(results, value)

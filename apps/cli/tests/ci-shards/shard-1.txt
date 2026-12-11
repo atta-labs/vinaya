@@ -6,3 +6,4 @@ tests/new-check.test.ts
 tests/new-role.test.ts
 tests/tracked-hooks.test.ts
 tests/upgrade.test.ts
+tests/conformance/packed-task-tools-node.test.ts
