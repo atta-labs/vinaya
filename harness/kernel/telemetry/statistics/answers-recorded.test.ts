@@ -8,7 +8,8 @@ import {
   usageByUnitAndSeat
 } from './answers-recorded'
 import { STATISTICS_QUESTIONS } from './questions'
-import { known, type RoundSummary, type RunSummary, type SeatSummary, unknown } from './summary'
+import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, type OtelRecord, SPAN_NAMES as S } from '@attalabs/vinaya-log-sdk'
+import { known, type RoundSummary, type RunSummary, type SeatSummary, summarizeRun, unknown } from './summary'
 
 const U = <T = never>(reason = 'not recorded') => unknown<T>(reason)
 
@@ -227,6 +228,58 @@ describe('Question 3', () => {
     const s1 = answer.units[0]?.seats[0]
     expect(s1?.inputTokens).toEqual({ known: false, reason: '1 of 1 runs record no complete input tokens' })
     expect(s1?.usageLimitedSpans).toBe(2)
+  })
+
+  test('from the records: one cut-off turn no longer makes the task tokens unknown; a crashed turn still does', () => {
+    const T = 'b'.repeat(32)
+    let n = 0
+    const rec = (
+      kind: OtelRecord['kind'],
+      name: string,
+      start: number,
+      end: number,
+      attributes: OtelRecord['attributes']
+    ) =>
+      ({
+        kind,
+        traceId: T,
+        spanId: (++n).toString(16).padStart(16, '0'),
+        parentSpanId: null,
+        name,
+        startTime: kind === 'span' ? `${start}000000000` : null,
+        time: `${end}000000000`,
+        attributes,
+        resource: {},
+        seq: null,
+        writerId: null,
+        eventId: null,
+        provenance: 'governed',
+        source: 'test'
+      }) as OtelRecord
+    const runRecords = (third: OtelRecord['attributes']) => [
+      rec('started', E.runStarted, 100, 100, { [A.runId]: 'r-e2e', [A.workRef]: 'task-e2e' }),
+      rec('span', S.run, 100, 400, { [A.runId]: 'r-e2e', [A.workRef]: 'task-e2e', [A.runOutcome]: 'ready' }),
+      rec('span', `${S.agent} dev`, 110, 120, {
+        [A.agentName]: 'dev',
+        [A.usageInputTokens]: 7,
+        [A.usageOutputTokens]: 3
+      }),
+      rec('span', `${S.agent} dev`, 120, 130, {
+        [A.agentName]: 'dev',
+        [A.usageInputTokens]: 5,
+        [A.usageOutputTokens]: 1
+      }),
+      rec('span', `${S.agent} dev`, 130, 140, { [A.agentName]: 'dev', ...third })
+    ]
+    const cutOff = summarizeRun(runRecords({ [A.errorType]: 'usage_limit' })) as RunSummary
+    const dev = usageByUnitAndSeat([cutOff]).units[0]?.seats[0]
+    expect(dev?.inputTokens).toEqual(known(12))
+    expect(dev?.outputTokens).toEqual(known(4))
+    expect(dev?.usageLimitedSpans).toBe(1)
+    const crashed = summarizeRun(runRecords({ [A.errorType]: 'crash' })) as RunSummary
+    const devCrashed = usageByUnitAndSeat([crashed]).units[0]?.seats[0]
+    expect(devCrashed?.inputTokens).toEqual({ known: false, reason: '1 of 1 runs record no complete input tokens' })
+    expect(devCrashed?.usageLimitedSpans).toBe(0)
   })
 
   test('a seat summary with no cut-off count reads none', () => {
