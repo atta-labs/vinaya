@@ -1545,7 +1545,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
   // A corrected result stands for the turn it corrected: that turn's own pull request and push are judged next.
 
   // No pull request after the turn: resumed once with the push-and-open instructions, then an infrastructure pause.
-  const pr = requiredRead(() => (task.bound?.findOpenPrForBranch ?? findOpenPrForBranchStrict)(task.branch))
+  const pr = requiredRead(() => (task.bound?.findOpenPrForBranch ?? findOpenPrForBranch)(task.branch))
   // Version 2 opens no pull request before approval: the Developer's staged one stands for it.
   const staged = task.flow === 'v2' ? safeRead(task.stagedPullRequest) : null
   if (pr === null && staged === null) {
@@ -2711,7 +2711,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
       // Version 2's rounds are local while no pull request is open: the Log holds them, and no marker is posted.
       const markerTarget =
         task.flow !== 'v2' ||
-        requiredRead(() => (task.bound?.findOpenPrForBranch ?? findOpenPrForBranchStrict)(task.branch)) !== null
+        requiredRead(() => (task.bound?.findOpenPrForBranch ?? findOpenPrForBranch)(task.branch)) !== null
       if (inputs !== null && markerTarget) postRoundMarker(task, context.results, round, inputs)
       return ok(JSON.stringify({ round, attempt: retry ? previous.attempt + 1 : 1, inputs }))
     }

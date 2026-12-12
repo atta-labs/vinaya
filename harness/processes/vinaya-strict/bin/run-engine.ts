@@ -301,7 +301,7 @@ import {
   fetchNewestIssueRulingOrdinal,
   fetchRulings,
   fetchNewestRulingOrdinal,
-  type findOpenPrForBranch,
+  findOpenPrForBranch,
   findOpenPrForBranchStrict,
   resolveDeveloperDoctrineText,
   describeObjectivesEdit,
@@ -4564,7 +4564,7 @@ export function withTurnSchema(
 export function heldPullRequestConflictsLive(task: TaskInput | undefined): () => Promise<boolean> {
   return async () => {
     if (!task) return false
-    const pr = (task.bound?.findOpenPrForBranch ?? findOpenPrForBranchStrict)(task.branch)
+    const pr = (task.bound?.findOpenPrForBranch ?? findOpenPrForBranch)(task.branch)
     if (pr === null) return false
     const state = await pollMergeableState(pr.number, {
       ...gatePollOf(task),
