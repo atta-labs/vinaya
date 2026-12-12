@@ -183,7 +183,7 @@ When an automation layer dispatches, it passes the model through; the dispatch a
 
 ## Writing a vibe Issue — from a finished diff
 
-A vibe Issue is written after the work, from a finished pair-programming diff the Principal watched working live. It is a single-fix Issue: it takes the single-fix form of the Issue rationale template and carries no tranche label. It carries the `vinaya/vibe` label, which says the Issue was derived from a finished diff and is judged against it.
+A vibe Issue is written after the work, from a finished pair-programming diff the Principal watched working live. It is a single-fix Issue: it takes the single-fix form of the Issue rationale template and carries no tranche label. It carries the `vinaya/vibe` label, which says the Issue was derived from a finished diff and is a short record of that finished change, for the Log and the forge. It is not a contract a Developer works from, so no plan review judges it: the whole-draft check (`plan_draft_check`) at the draft's fingerprint, then the pull request's own checks and code review, gate it. A draft counts as a vibe draft when it is marked `singleIssue`, names a `head` and carries the `vinaya/vibe` label together; `plan_approve` and `plan_publish` accept it once `plan_draft_check` passed at its current fingerprint, with no review round, and post no review record on its Issue.
 
 What it holds, each taken from the diff, never invented ahead of it:
 
@@ -192,7 +192,7 @@ What it holds, each taken from the diff, never invented ahead of it:
 - **The Test plan** holds commands that pass on the diff. Run each against the diff before writing it; a command the diff would not pass does not belong.
 - **No `[principal]` item** for what the Principal already saw working live. A Principal-checked line stays only for something the Principal did not see.
 
-The draft names the finished branch's head commit as its `head`, next to its `revision`. The revision stays a commit of the default branch, because publication and the brief freeze check premises against it; the plan review reads the change from the revision to the head. `plan_draft_check` reports a head the checkout does not hold, and `vinaya vibe ship --approve` refuses a draft whose head is not the one the ship record pins.
+The draft names the finished branch's head commit as its `head`, next to its `revision`. The revision stays a commit of the default branch, because publication and the brief freeze check premises against it; the head marks the draft as a vibe draft and names the change it records. `plan_draft_check` reports a head the checkout does not hold, and `vinaya vibe ship --approve` refuses a draft whose head is not the one the ship record pins.
 
 The rest of the Issue follows the single-fix form unchanged: the header block, Documentation, Premises, Parts, Stop conditions and Check decisions, under the same gates as any Issue.
 

@@ -31,6 +31,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { ensureRunDir, runPath } from '@harness/kernel/run-paths'
+import { label } from '../task-contract/forge/labels'
 import type { DraftCheckReport } from '../plan-draft/check'
 import { type DraftTask, draftFingerprint, type PlanDraft, resolveDraftEdges } from '../plan-draft/draft'
 import {
@@ -47,6 +48,7 @@ import { z } from 'zod/v4'
 
 export const REVIEW_STATE_SCHEMA_VERSION = 1
 const STATE_FILE = 'review.json'
+const CHECK_FILE = 'draft-check.json'
 
 export const DECISION_CHOICES = ['allow_one_more', 'stop'] as const
 export type DecisionChoice = (typeof DECISION_CHOICES)[number]
@@ -106,8 +108,8 @@ const DecisionSchema = z
 const ApprovalSchema = z
   .object({
     fingerprint: z.string().min(1),
-    /** The rounds spent when the approval was recorded. */
-    afterRounds: z.number().int().min(1)
+    /** The rounds spent when the approval was recorded; none for a vibe draft, which no round judges. */
+    afterRounds: z.number().int().min(0)
   })
   .strict()
 
@@ -167,6 +169,46 @@ export function writeReviewState(runtimeDir: string, state: ReviewState): void {
   const staging = `${file}.${process.pid}.tmp`
   writeFileSync(staging, `${JSON.stringify(state, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
   renameSync(staging, file)
+}
+
+// --- the whole-draft check, a vibe draft's only gate ---------------------------------
+
+/**
+ * A vibe draft: the single-Issue marker, a named head and the `vinaya/vibe`
+ * label together. It records a finished change, so no review round judges it;
+ * the whole-draft check at its fingerprint stands in for the round.
+ */
+export function isVibeDraft(draft: PlanDraft): boolean {
+  return (
+    draft.singleIssue === true &&
+    draft.head !== undefined &&
+    draft.tasks.length === 1 &&
+    (draft.tasks[0]?.labels ?? []).includes(label('vibe'))
+  )
+}
+
+/** The file holding the fingerprint of `tranche`'s draft that last passed the whole-draft check. */
+export function draftCheckPath(runtimeDir: string, tranche: string): string {
+  return runPath(runtimeDir, { plan: tranche }, { area: 'task', file: CHECK_FILE })
+}
+
+/** Records that the draft of `tranche` passed the whole-draft check at `fingerprint`, replacing an earlier record. */
+export function recordDraftCheck(runtimeDir: string, tranche: string, fingerprint: string): void {
+  const file = draftCheckPath(runtimeDir, tranche)
+  ensureRunDir(runPath(runtimeDir, { plan: tranche }, { area: 'task' }), runtimeDir)
+  const staging = `${file}.${process.pid}.tmp`
+  writeFileSync(staging, `${JSON.stringify({ fingerprint }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
+  renameSync(staging, file)
+}
+
+/** The fingerprint that last passed the whole-draft check, or `null` when none was recorded or the file is unreadable. */
+export function readDraftCheck(runtimeDir: string, tranche: string): string | null {
+  try {
+    const parsed = JSON.parse(readFileSync(draftCheckPath(runtimeDir, tranche), 'utf8')) as { fingerprint?: unknown }
+    return typeof parsed.fingerprint === 'string' ? parsed.fingerprint : null
+  } catch {
+    return null
+  }
 }
 
 // --- the rules over state ---------------------------------------------------------
@@ -243,6 +285,10 @@ export type ReviewStatus = {
   roundLimit: number
   /** `true` only when the latest round judged this exact fingerprint and approved it. */
   approved: boolean
+  /** The draft is a vibe draft: the whole-draft check gates it, never a review round. */
+  vibe: boolean
+  /** A vibe draft passed the whole-draft check at this exact fingerprint; always `false` for any other draft. */
+  vibeChecked: boolean
   /** The Principal approved this exact fingerprint. It counts for publication only together with `approved`. */
   principalApproved: boolean
   /** The Principal approved an earlier fingerprint only: that approval does not apply to this draft. */
@@ -263,8 +309,15 @@ export type ReviewStatus = {
   decisions: ReviewDecision[]
 }
 
-export function reviewStatus(draft: PlanDraft, state: ReviewState, roundLimit: number): ReviewStatus {
+export function reviewStatus(
+  draft: PlanDraft,
+  state: ReviewState,
+  roundLimit: number,
+  /** The fingerprint that last passed the whole-draft check, when one did. */
+  checkedFingerprint: string | null = null
+): ReviewStatus {
   const fingerprint = draftFingerprint(draft)
+  const vibe = isVibeDraft(draft)
   const last = state.rounds[state.rounds.length - 1]
   const approved = last !== undefined && last.fingerprint === fingerprint && last.verdict === 'approved'
   const principalApproved = state.approvals.some((a) => a.fingerprint === fingerprint)
@@ -283,6 +336,8 @@ export function reviewStatus(draft: PlanDraft, state: ReviewState, roundLimit: n
     roundsAllowed,
     roundLimit,
     approved,
+    vibe,
+    vibeChecked: vibe && checkedFingerprint === fingerprint,
     principalApproved,
     principalApprovalStale: !principalApproved && state.approvals.length > 0,
     stale: last !== undefined && last.fingerprint !== fingerprint,
@@ -561,7 +616,15 @@ export function planReviewStatus(
 ): StatusOutcome {
   const draft = deps.readDraft(tranche)
   if (draft === null) return { ok: false, findings: [NO_DRAFT] }
-  return { ok: true, status: reviewStatus(draft, readReviewState(deps.runtimeDir, tranche), deps.roundLimit) }
+  return {
+    ok: true,
+    status: reviewStatus(
+      draft,
+      readReviewState(deps.runtimeDir, tranche),
+      deps.roundLimit,
+      readDraftCheck(deps.runtimeDir, tranche)
+    )
+  }
 }
 
 // --- the Principal's decision ------------------------------------------------------------
@@ -618,7 +681,8 @@ export type ApproveOutcome =
 /**
  * Records that the Principal approved one fingerprint — not who gave it; no
  * caller is checked. Refused unless the fingerprint is the stored draft's and
- * the latest review round approved it. Recording it again changes nothing.
+ * the latest review round approved it — or, for a vibe draft, which no round
+ * judges, the whole-draft check passed at it. Recording it again changes nothing.
  */
 export function approvePlanReview(
   deps: Pick<CoordinatorDeps, 'runtimeDir' | 'readDraft' | 'roundLimit'>,
@@ -638,8 +702,15 @@ export function approvePlanReview(
     )
   }
   const state = readReviewState(deps.runtimeDir, input.tranche)
-  const status = reviewStatus(draft, state, deps.roundLimit)
-  if (!status.approved) {
+  const checked = readDraftCheck(deps.runtimeDir, input.tranche)
+  const status = reviewStatus(draft, state, deps.roundLimit, checked)
+  if (status.vibe && !status.vibeChecked) {
+    return refused(
+      `the vibe draft was not checked as a whole at ${fingerprint}, so there is nothing for the Principal to approve`,
+      'Run `plan_draft_check` on the current draft until it reports no blocking finding, then approve the current fingerprint.'
+    )
+  }
+  if (!status.approved && !status.vibeChecked) {
     return refused(
       `the latest review round did not approve ${fingerprint}, so there is nothing for the Principal to approve`,
       'Review the draft with `plan_review_start` until `plan_review_status` reports its current fingerprint approved.'
@@ -650,5 +721,5 @@ export function approvePlanReview(
   const approval: PrincipalApproval = { fingerprint, afterRounds: status.roundsSpent }
   const next = { ...state, approvals: [...state.approvals, approval] }
   writeReviewState(deps.runtimeDir, next)
-  return { ok: true, status: reviewStatus(draft, next, deps.roundLimit), approval }
+  return { ok: true, status: reviewStatus(draft, next, deps.roundLimit, checked), approval }
 }
