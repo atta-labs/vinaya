@@ -11,10 +11,10 @@ import type { ActionRegistry } from '@harness/kernel/loops/runtimes/engine/run-p
 import { defaultRebaseOntoDefaultTip, publishingInstructionLine } from '../loops/dev-review/standalone/dev-review-loop'
 import {
   CI_PARENT_WAIT_MAX_MS,
-  CI_PARENT_WAIT_POLL_MS
+  CI_PARENT_WAIT_POLL_MS,
+  ENGINE_FORGE_RETRY_MAX_ATTEMPTS
 } from '../loops/dev-review/standalone/dev-review-loop/stop-decision'
 import { renderConflictPrompt } from '../loops/dev-review/standalone/dev-review-loop/gate-reading'
-import { ENGINE_FORGE_RETRY_MAX_ATTEMPTS } from '../loops/dev-review/standalone/dev-review-loop/stop-decision'
 import { pauseMarker, readPauseState } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/standalone/dev-review-loop/reviewer-isolation'
 import { turnResultInstruction } from '../loops/dev-review/standalone/dev-review-loop/turn-result'

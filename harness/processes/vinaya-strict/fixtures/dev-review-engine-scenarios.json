@@ -34,7 +34,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/gate-reading.ts",
-        "sha256": "c1a1b1631ca3dc880fdaa18db62a782aa923fd7877e73c836aaf980d9cda34b6"
+        "sha256": "30e99e45ca6077c6041454070c36970f062801590f574f162d91a237a1920866"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/journal-history.ts",
