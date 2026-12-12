@@ -62,6 +62,44 @@ export function StatisticsPeriodMenu({
   )
 }
 
+/** The value the project menu gives to "All projects": a project may carry any name, so it stands apart from them. */
+const ALL_PROJECTS = '\u0000all'
+
+/** The project choice: a menu of the projects the period's runs name, with "All projects" the default. */
+export function StatisticsProjectMenu({
+  project,
+  projects,
+  onChange
+}: {
+  project: string | null
+  projects: readonly string[]
+  onChange?: (project: string | null) => void
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant='subtle' size='sm' className='font-mono' data-statistics-control='project'>
+          {project ?? 'All projects'}
+          <ChevronDown aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent aria-label='Project'>
+        <DropdownMenuRadioGroup
+          value={project ?? ALL_PROJECTS}
+          onValueChange={(value) => onChange?.(value === ALL_PROJECTS ? null : value)}
+        >
+          <DropdownMenuRadioItem value={ALL_PROJECTS}>All projects</DropdownMenuRadioItem>
+          {projects.map((name) => (
+            <DropdownMenuRadioItem key={name} value={name}>
+              {name}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 /**
  * The process choice: one chip per process with its run count when known, the chosen one filled; there is no "all"
  * chip, because processes are never mixed. Stays on one line and scrolls sideways.
@@ -122,12 +160,15 @@ export function StatisticsCoverageLine({ coverage }: { coverage: StatisticsCover
 export function StatisticsFilterRow({
   filters,
   processRuns,
+  projects,
   processChips = true,
   coverage,
   onFiltersChange
 }: {
   filters: StatisticsFilters
   processRuns?: StatisticsProcessRuns | null
+  /** The projects the period's runs name; the project menu is drawn only when there are some. */
+  projects?: readonly string[]
   /** Whether the row offers the process chips; a page whose header picks the process leaves them out. */
   processChips?: boolean
   coverage: StatisticsCoverage | null
@@ -140,6 +181,16 @@ export function StatisticsFilterRow({
       className='flex flex-wrap items-center gap-x-5 gap-y-3 border-b border-border px-4 py-4 font-mono min-[640px]:px-6'
     >
       <StatisticsPeriodMenu period={filters.period} onChange={(period) => onFiltersChange?.({ ...filters, period })} />
+      {projects && projects.length > 0 ? (
+        <StatisticsProjectMenu
+          project={filters.project ?? null}
+          projects={projects}
+          onChange={(project) => {
+            const { project: _dropped, ...rest } = filters
+            onFiltersChange?.(project === null ? rest : { ...rest, project })
+          }}
+        />
+      ) : null}
       {processChips ? (
         <StatisticsProcessChips filters={filters} processRuns={processRuns} onFiltersChange={onFiltersChange} />
       ) : null}
@@ -178,6 +229,7 @@ export function StatisticsBoard({
       <StatisticsFilterRow
         filters={picture.filters}
         processRuns={picture.kind === 'reading' ? null : picture.processRuns}
+        projects={picture.kind === 'reading' ? undefined : picture.projects}
         processChips={processChips}
         coverage={coverage}
         onFiltersChange={onFiltersChange}

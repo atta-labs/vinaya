@@ -319,6 +319,17 @@ describe('the local copy', () => {
     expect(await createStatisticsStore(storeDir).traceIds()).toEqual([])
   })
 
+  test('a run with no run start is read again only when its files change', async () => {
+    const { folder, storeDir } = dirs()
+    writeFolderFile(folder, 'run-n', 'logs', noiseDocument('run-n', 'w1'))
+    writeFolderFile(folder, 'cmd-1', 'logs', commandDocument('cmd-1', 'w1'))
+    expect(await collectSummaries({ folder, storeDir })).toMatchObject({ runsRead: 1, noRunStart: 1 })
+    expect(await collectSummaries({ folder, storeDir })).toMatchObject({ runsRead: 0, noRunStart: 0 })
+    writeFolderFile(folder, 'run-n', 'logs', noiseDocument('run-n', 'w1'), 1)
+    expect(await collectSummaries({ folder, storeDir })).toMatchObject({ runsRead: 1, noRunStart: 1 })
+    expect(await collectSummaries({ folder, storeDir })).toMatchObject({ runsRead: 0, noRunStart: 0 })
+  })
+
   test('a finished run is read again when records arrive after its run span ended, then kept', async () => {
     const { folder, storeDir } = dirs()
     writeFolderFile(folder, 'run-r', 'logs', startedDocument('run-r', 'w1'))

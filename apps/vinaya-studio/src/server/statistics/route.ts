@@ -31,6 +31,7 @@ export function createStatisticsRoute(service: StatisticsService | null, now: ()
     const query = new URL(req.url ?? '/', 'http://studio.invalid').searchParams
     const named = filtersFromParams({ repository: query.get('repository'), period: query.get('period') })
     const process = query.get('process')
+    const project = query.get('project')
     const answer = query.get('answer')
     if (answer !== null && !isStatisticsAnswerId(answer)) {
       answerJson(res, 404, { error: 'no such answer' })
@@ -49,9 +50,10 @@ export function createStatisticsRoute(service: StatisticsService | null, now: ()
     const filters = {
       ...named,
       repository,
-      process: chosenWorkflow(isStatisticsProcess(process) ? process : null)
+      process: chosenWorkflow(isStatisticsProcess(process) ? process : null),
+      ...(project ? { project } : {})
     }
-    const sources = { repositoryOf: read.repositoryOf, sources: read.sources }
+    const sources = { repositoryOf: read.repositoryOf, registry: read.registry, sources: read.sources }
     const reply: StatisticsReply =
       answer === null
         ? { kind: 'picture', picture: presentStatisticsPicture(read.summaries, filters, at, sources) }

@@ -54,6 +54,8 @@ type Presented = {
 export type StatisticsReadSources = {
   /** The repository a run was read from, `owner/repo`, by run key; `null` when it has no remote. */
   readonly repositoryOf: (key: string) => string | null
+  /** The repository's project registry rows, to name a run's project from its folder; none reads no row. */
+  readonly registry?: readonly ProjectRegistryRow[]
   readonly sources: readonly { readonly name: string; readonly reached: boolean; readonly detail: string }[]
 }
 
@@ -73,17 +75,109 @@ export function processOfRun(run: RunSummary): StatisticsProcess | null {
   return run.processVersion.known ? 'vinaya-strict' : null
 }
 
-/** The runs `filters` keeps: started inside the period, and of the chosen process. */
-export function filterRuns(summaries: readonly RunSummary[], filters: StatisticsFilters, nowMs: number): RunSummary[] {
-  const span = STATISTICS_PERIOD_SPAN_MS[filters.period]
-  return summaries.filter((run) => {
-    if (span !== null) {
-      if (!run.startedAt.known) return false
-      const started = Date.parse(run.startedAt.value)
-      if (!Number.isFinite(started) || started < nowMs - span) return false
+/** One row of the repository's project registry (`.vinaya/projects.md`): a project and the path it covers. */
+export type ProjectRegistryRow = { readonly project: string; readonly path: string }
+
+/** The segments of a registry or folder path: `.` and empty parts are no segment, so the root has none. */
+const segmentsOf = (path: string): string[] =>
+  path
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter((s) => s !== '' && s !== '.')
+
+/**
+ * The rows of a registry file's table: the `Project` and `Path` columns, the path's backticks removed. Read here for
+ * its shape alone; the kernel never imports the process's own parser.
+ */
+export function parseProjectRegistry(markdown: string): ProjectRegistryRow[] {
+  const rows: ProjectRegistryRow[] = []
+  let columns: { project: number; path: number } | null = null
+  for (const line of markdown.split('\n')) {
+    if (!line.trim().startsWith('|')) {
+      columns = null
+      continue
     }
-    return processOfRun(run) === filters.process
+    const cells = line
+      .trim()
+      .replace(/^\|/, '')
+      .replace(/\|$/, '')
+      .split('|')
+      .map((c) => c.trim())
+    if (columns === null) {
+      const project = cells.findIndex((c) => c.toLowerCase() === 'project')
+      const path = cells.findIndex((c) => c.toLowerCase() === 'path')
+      if (project >= 0 && path >= 0) columns = { project, path }
+      continue
+    }
+    const name = cells[columns.project]
+    const path = cells[columns.path]?.replace(/`/g, '').trim()
+    if (!name || !path || /^[-: ]+$/.test(name)) continue
+    rows.push({ project: name, path })
+  }
+  return rows
+}
+
+/**
+ * The project a run belongs to: its recorded project names when it has any, else the registry row whose path is the
+ * longest whole-segment prefix of its recorded folder (a `.` row covers every folder), else unknown with the reason.
+ */
+export function projectsOfRun(run: RunSummary, registry: readonly ProjectRegistryRow[]): Figure<readonly string[]> {
+  const recorded = (run as Partial<RunSummary>).projects
+  if (recorded?.known && recorded.value.length > 0) return recorded
+  const folder = (run as Partial<RunSummary>).folder
+  if (!folder?.known)
+    return { known: false, reason: recorded?.known === false ? recorded.reason : 'no project recorded' }
+  const parts = segmentsOf(folder.value)
+  let best: { project: string; length: number } | null = null
+  for (const row of registry) {
+    const prefix = segmentsOf(row.path)
+    if (prefix.length > parts.length || !prefix.every((s, i) => s === parts[i])) continue
+    if (best === null || prefix.length > best.length) best = { project: row.project, length: prefix.length }
+  }
+  return best === null
+    ? { known: false, reason: 'the recorded folder is under no registered project' }
+    : { known: true, value: [best.project] }
+}
+
+/** Whether the run started inside the period. */
+function inPeriod(run: RunSummary, period: StatisticsFilters['period'], nowMs: number): boolean {
+  const span = STATISTICS_PERIOD_SPAN_MS[period]
+  if (span === null) return true
+  if (!run.startedAt.known) return false
+  const started = Date.parse(run.startedAt.value)
+  return Number.isFinite(started) && started >= nowMs - span
+}
+
+/** The runs `filters` keeps: started inside the period, of the chosen process, and of the chosen project when one is. */
+export function filterRuns(
+  summaries: readonly RunSummary[],
+  filters: StatisticsFilters,
+  nowMs: number,
+  registry: readonly ProjectRegistryRow[] = []
+): RunSummary[] {
+  return summaries.filter((run) => {
+    if (!inPeriod(run, filters.period, nowMs)) return false
+    if (processOfRun(run) !== filters.process) return false
+    if (!filters.project) return true
+    const projects = projectsOfRun(run, registry)
+    return projects.known && projects.value.includes(filters.project)
   })
+}
+
+/** The projects the runs of the period name, distinct and sorted; a run with an unknown project adds none. */
+export function projectsInPeriod(
+  summaries: readonly RunSummary[],
+  period: StatisticsFilters['period'],
+  nowMs: number,
+  registry: readonly ProjectRegistryRow[]
+): string[] {
+  const names = new Set<string>()
+  for (const run of summaries) {
+    if (!inPeriod(run, period, nowMs)) continue
+    const projects = projectsOfRun(run, registry)
+    if (projects.known) for (const name of projects.value) names.add(name)
+  }
+  return [...names].sort()
 }
 
 /** How many runs of each process start inside the period: what the process chips count beside each name. */
@@ -821,12 +915,14 @@ export function presentStatisticsPicture(
   nowMs: number,
   read: StatisticsReadSources
 ): StatisticsPicture {
-  const kept = filterRuns(summaries, filters, nowMs)
+  const registry = read.registry ?? []
+  const kept = filterRuns(summaries, filters, nowMs, registry)
   const processRuns = processRunsOf(summaries, filters.period, nowMs)
+  const projects = projectsInPeriod(summaries, filters.period, nowMs, registry)
   const gap = gapOf(read)
   const { answers, presented } = presentAll(kept)
   const coverage = answers.q1.coverage
-  if (coverage.runsUsed === 0) return { kind: 'empty', filters, processRuns, gap }
+  if (coverage.runsUsed === 0) return { kind: 'empty', filters, processRuns, projects, gap }
   const processes = new Set(kept.map((r) => processOfRun(r) ?? 'unnamed')).size
   const unknownReasons = presented.reduce((s, p) => s + p.unknownCount, 0)
   const escapes = answers.q5.escapes.known
@@ -845,6 +941,7 @@ export function presentStatisticsPicture(
     kind: 'answers',
     filters,
     processRuns,
+    projects,
     coverage: {
       read: coverage.runsRead,
       used: coverage.runsUsed,
@@ -908,7 +1005,7 @@ export function presentStatisticsDetail(
   nowMs: number,
   read: StatisticsReadSources
 ): StatisticsAnswerDetail | null {
-  const kept = filterRuns(summaries, filters, nowMs)
+  const kept = filterRuns(summaries, filters, nowMs, read.registry ?? [])
   const { answers, presented } = presentAll(kept)
   const coverage = answers.q1.coverage
   if (coverage.runsUsed === 0) return null

@@ -94,7 +94,7 @@ export type NotPassed = {
  * read differently: collecting reads every stored summary of an older version again, whole, from the Log server.
  * A summary stored before versions were kept has none and counts as older than every version.
  */
-export const SUMMARY_VERSION = 4
+export const SUMMARY_VERSION = 5
 
 /** The version a stored summary was built with: none recorded reads as zero, older than every version. */
 export const summaryVersionOf = (summary: RunSummary): number =>
@@ -155,6 +155,10 @@ export type RunSummary = {
    * none; the questions group it under `unrecorded`.
    */
   readonly workflow?: string
+  /** The project names the run's records carry (`vinaya.work.projects`); unknown when they carry none. */
+  readonly projects?: Figure<readonly string[]>
+  /** The folder the run's session ran in, relative to the repository root (`vinaya.work.folder`); unknown when none is recorded. */
+  readonly folder?: Figure<string>
   readonly pullRequestNumber: Figure<number>
   readonly pullRequestState: Figure<'open' | 'merged' | 'closed'>
   /** Revert and incident events recorded for the run; zero means none were recorded. */
@@ -710,6 +714,14 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
     return 'session'
   }
 
+  const projectsOf = (): Figure<readonly string[]> => {
+    const names = distinct([
+      ...(strings(spanAttrs, A.workProjects) ?? []),
+      ...(strings(startAttrs, A.workProjects) ?? [])
+    ]).filter((n) => n !== '')
+    return names.length > 0 ? known(names) : unknown('no project recorded')
+  }
+
   const prEvents = records.filter((r) => isEvent(r, E.changeMerged) || isEvent(r, E.changeClosed)).sort(byTime)
   const lastEnd = prEvents.at(-1)
   const opened = records.some((r) => isEvent(r, E.changeOpened))
@@ -783,6 +795,8 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
     flowVersion: figureOf(resourceOf(A.flowVersion), 'no flow version recorded'),
     processDigest: figureOf(resourceOf(A.processDigest), 'no process digest recorded'),
     workflow: workflowOf(),
+    projects: projectsOf(),
+    folder: figureOf(own(A.workFolder), 'no folder recorded'),
     pullRequestNumber: pullRequestNumber(records),
     pullRequestState:
       lastEnd !== undefined

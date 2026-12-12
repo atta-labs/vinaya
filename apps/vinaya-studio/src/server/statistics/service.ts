@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { type CollectReport, collectSummaries } from '@harness/kernel/telemetry/statistics/collect.ts'
 import { createStatisticsStore } from '@harness/kernel/telemetry/statistics/store.ts'
 import type { RunSummary } from '@harness/kernel/telemetry/statistics/summary.ts'
@@ -8,7 +10,7 @@ import {
   type StatisticsPlace,
   type StudioRepository
 } from '../repositories.ts'
-import type { StatisticsReadSources } from './present.ts'
+import { type ProjectRegistryRow, parseProjectRegistry, type StatisticsReadSources } from './present.ts'
 
 /**
  * Reads each repository's runs for the Statistics screens: its local copy and, when it names one, its Log server, into
@@ -24,6 +26,8 @@ export type StatisticsRead = {
   readonly summaries: readonly RunSummary[]
   /** Each summary's repository, `owner/repo`, by run key. */
   readonly repositoryOf: (key: string) => string | null
+  /** The project registry rows of the repositories read, from each checkout's `.vinaya/projects.md`. */
+  readonly registry: readonly ProjectRegistryRow[]
   readonly sources: StatisticsReadSources['sources']
 }
 
@@ -44,7 +48,21 @@ export type StatisticsServiceDeps = {
   collect?: typeof collectSummaries
 }
 
-type RepositoryRead = { summaries: RunSummary[]; sources: StatisticsReadSources['sources']; id: string | null }
+type RepositoryRead = {
+  summaries: RunSummary[]
+  sources: StatisticsReadSources['sources']
+  id: string | null
+  registry: ProjectRegistryRow[]
+}
+
+/** The checkout's project registry; a repository with no such file has no rows. */
+async function registryOf(root: string): Promise<ProjectRegistryRow[]> {
+  try {
+    return parseProjectRegistry(await readFile(join(root, '.vinaya', 'projects.md'), 'utf8'))
+  } catch {
+    return []
+  }
+}
 
 const keyOf = (run: RunSummary): string => (run.runId.known ? run.runId.value : run.traceId)
 
@@ -68,9 +86,11 @@ export function createStatisticsService(deps: StatisticsServiceDeps): Statistics
     const id = repositoryWireId(repository)
     const name = id ?? repository.root
     const place = deps.placeOf(repository)
+    const registry = await registryOf(repository.root)
     if (place === null) {
       return {
         id,
+        registry,
         summaries: [],
         sources: [{ name, reached: false, detail: 'not read · its configuration is unreadable or turns the Log off' }]
       }
@@ -101,6 +121,7 @@ export function createStatisticsService(deps: StatisticsServiceDeps): Statistics
       const message = error instanceof Error ? error.message.split('\n')[0] : 'the store could not be written'
       return {
         id,
+        registry,
         summaries: await stored(place.storeDir),
         sources: [{ name, reached: false, detail: `not collected · ${message}` }]
       }
@@ -109,7 +130,7 @@ export function createStatisticsService(deps: StatisticsServiceDeps): Statistics
     const sources = sourceWords(report, summaries.length, name)
     if (credential !== null)
       sources.push({ name: `${name} · Log server`, reached: false, detail: `not read · ${credential}` })
-    return { id, summaries, sources }
+    return { id, registry, summaries, sources }
   }
 
   async function stored(storeDir: string): Promise<RunSummary[]> {
@@ -146,6 +167,7 @@ export function createStatisticsService(deps: StatisticsServiceDeps): Statistics
       return {
         summaries: reads.flatMap((r) => r.summaries),
         repositoryOf: (key) => owner.get(key) ?? null,
+        registry: reads.flatMap((r) => r.registry),
         sources: reads.flatMap((r) => r.sources)
       }
     }

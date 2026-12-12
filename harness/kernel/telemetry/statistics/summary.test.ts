@@ -281,6 +281,28 @@ describe('summarizeRun: the run', () => {
     expect(SUMMARY_VERSION).toBeGreaterThan(2)
   })
 
+  test('a run whose records carry project names reads them back', () => {
+    const summary = summarizeRun(baseRun({ [A.workProjects]: ['cli', 'ui'], [A.workFolder]: 'apps/cli' }))
+    expect(summary?.projects).toEqual({ known: true, value: ['cli', 'ui'] })
+    expect(summary?.folder).toEqual({ known: true, value: 'apps/cli' })
+  })
+
+  test('a run with only a folder reads the folder and no project', () => {
+    const summary = summarizeRun(baseRun({ [A.workFolder]: '.' }))
+    expect(summary?.folder).toEqual({ known: true, value: '.' })
+    expect(summary?.projects?.known).toBe(false)
+  })
+
+  test('a run with neither reads both unknown with a reason', () => {
+    const summary = summarizeRun(baseRun())
+    expect(summary?.projects).toEqual({ known: false, reason: 'no project recorded' })
+    expect(summary?.folder).toEqual({ known: false, reason: 'no folder recorded' })
+  })
+
+  test('the summary version is raised past the version that carried no project or folder', () => {
+    expect(SUMMARY_VERSION).toBeGreaterThan(4)
+  })
+
   test('a total time missing from the run span is derived from its own start and end', () => {
     const [start, run] = baseRun() as [OtelRecord, OtelRecord]
     const { [A.runTotalMs]: _drop, ...attrs } = run.attributes
