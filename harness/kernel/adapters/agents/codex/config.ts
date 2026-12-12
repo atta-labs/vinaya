@@ -105,15 +105,20 @@ export function generateCodexConfig(grants: RoleGrants, paths: GeneratorPaths): 
     '[features.network_proxy.domains]',
     ...domainLines,
     '',
-    '[mcp_servers.vinaya_dev_tools]',
-    'enabled = true',
-    'required = true',
-    `command = ${quote(paths.mcpCommand ?? 'vinaya-dev-bridge')}`,
-    'args = []',
-    `tool_timeout_sec = ${Math.max(DEV_TOOLS_TOOL_TIMEOUT_SEC, paths.devToolsTimeoutSec ?? 0)}`,
-    `enabled_tools = ${JSON.stringify(mcpTools)}`,
-    'default_tools_approval_mode = "approve"',
-    '',
+    // A role granted none of the driver-run tools has no server to reach: its required server would fail the launch.
+    ...(mcpTools.length === 0
+      ? []
+      : [
+          '[mcp_servers.vinaya_dev_tools]',
+          'enabled = true',
+          'required = true',
+          `command = ${quote(paths.mcpCommand ?? 'vinaya-dev-bridge')}`,
+          'args = []',
+          `tool_timeout_sec = ${Math.max(DEV_TOOLS_TOOL_TIMEOUT_SEC, paths.devToolsTimeoutSec ?? 0)}`,
+          `enabled_tools = ${JSON.stringify(mcpTools)}`,
+          'default_tools_approval_mode = "approve"',
+          ''
+        ]),
     '[[hooks.PreToolUse]]',
     'matcher = "^(Bash|apply_patch|update_plan|view_image|web_fetch|spawn_agent|send_input|resume_agent|wait_agent|close_agent)$"',
     '',
