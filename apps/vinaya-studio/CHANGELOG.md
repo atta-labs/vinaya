@@ -1,5 +1,13 @@
 # @vinaya/studio
 
+## 0.0.3
+
+### Patch Changes
+
+- Updated dependencies [88d40a4]
+  - @attalabs/vinaya-log-sdk@0.49.0
+  - @vinaya/ui@0.0.3
+
 ## 0.0.2
 
 ### Patch Changes

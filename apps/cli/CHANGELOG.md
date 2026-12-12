@@ -1,5 +1,19 @@
 # @attalabs/vinaya
 
+## 0.49.0
+
+### Minor Changes
+
+- cdc7696: A plan's review approval now holds through edits that change nothing the plan review judges. Each review round records a hash of the parts it judges — each task's labels, Objectives, Premises, Surface, Test plan, Stop conditions, `Depends-on` and `Conflicts-with` edges, and its Boundary's pinned files and `Out:` clause, plus the draft's task numbers, agreed scope, revision, head and question version — so an edit to a title, rationale prose, Parts, Check decisions or a `## Documentation` section keeps `plan_review_status` reporting the draft approved, with every task still approved and no new round. An edit to a judged part still needs a new round, and a round stored before this change carries its approval only to its exact fingerprint. The Principal's approval stays bound to the exact fingerprint, so `plan_publish` still waits for `plan_approve` on the edited draft. A published task's review record carries the same hash for the task and each related task, so a prose edit to a published task no longer makes its record stale; a record posted before this change is judged as before.
+- 3644526: The Plan reviewer's short version, which its round prompt carries, now holds two judging rules after the six questions, which stay at version 1. An objective about how something looks or moves is proven by a `[principal]` Test plan item, so a missing check the Developer can run for it is at most a note, while an objective about behaviour still needs a check the Developer can run that would fail without its outcome. A test file that imports a pinned file and stays outside the Surface is read before the reviewer accepts that it stays unchanged, and one that asserts behaviour the task changes is a blocking finding under Facts, naming the test. `task_issue_surface` marks each `disclaimed` importer that is a test file with "a test: open it before declaring it unchanged"; a disclaimed importer that is not a test reads as before, and the mark never refuses an Issue write.
+- 6addf94: `vinaya vibe ship` no longer runs a plan review. A vibe Issue is a short record of a change that is already finished, so the Planner now stops as soon as the draft passes the whole-draft check, and `--approve` records the Principal's approval and publishes it without reading a review verdict. `plan_approve` and `plan_publish` accept a vibe draft — a single-Issue draft that names a head and carries the `vinaya/vibe` label — once `plan_draft_check` passed at its current fingerprint, and post no review record on its Issue; every other draft still needs an approving review round. The pull request's own checks and code review gate the change.
+
+### Patch Changes
+
+- 79138a4: Fix(harness): A role granted no driver-run tools launches with no `vinaya_dev_tools` server. The Codex and Claude Code launch configs register the driver-run tool server only for a role granted at least one of its tools, so a Codex Plan review round no longer fails on a required server it cannot connect to. Roles with grants keep their registration unchanged.
+- Updated dependencies [88d40a4]
+  - @attalabs/vinaya-log-sdk@0.49.0
+
 ## 0.48.0
 
 ### Minor Changes
