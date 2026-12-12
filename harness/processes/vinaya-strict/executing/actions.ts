@@ -2475,16 +2475,19 @@ export async function readForgeCi(
         for (const runId of (task.bound?.fetchFailedCheckWorkflowRunIds ?? fetchFailedCheckWorkflowRunIds)(head)) {
           if (rerunsSpent(ledgerOut, head) >= MAX_EXTERNAL_RERUNS_PER_HEAD) break
           const attemptBefore = ledgerOut.filter((intent) => intent.runId === runId).length + 1
-          try {
-            rerun(runId)
-          } catch {
-            // A run the forge refused to rerun keeps its failure and spends nothing; the others still rerun.
-            continue
-          }
-          rerunRunIds.push(runId)
+          // The intent is recorded before the request and kept when the request throws: a throw after the forge applied
+          // the rerun (a lost acknowledgement) is indistinguishable from a refusal, so it counts as spent and the cap
+          // can never be exceeded by a retry. The record is checkpointed with this step.
           ledgerOut = mergeRerunLedgers(ledgerOut, [
             { head, check: headFailing.join(', ') || 'unnamed', runId, attemptBefore, source: 'generic', evidence }
           ])
+          try {
+            rerun(runId)
+          } catch {
+            // Unconfirmed: spent, not waited on as a rerun; the other failed runs still get their turn within the cap.
+            continue
+          }
+          rerunRunIds.push(runId)
         }
         if (rerunRunIds.length > 0) conclusion = await wait()
       }

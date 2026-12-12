@@ -57,6 +57,8 @@ interface Forge {
   parentFailing?: string[][]
   /** The parent head's overall CI conclusions read in turn (the last repeats); absent, the parent is green. */
   parentConclusion?: Conclusion[]
+  /** Runs whose rerun request throws after the forge applied it: a lost acknowledgement. */
+  lostAckRunIds?: number[]
   /** A failure the forge's CI read throws on every call, in place of a conclusion. */
   ciFailure?: () => Error | null
 }
@@ -286,6 +288,7 @@ async function run(
     rerunFailedWorkflowJobs: (runId) => {
       observed.reruns.push(runId)
       reran = true
+      if (forge.lostAckRunIds?.includes(runId)) throw new Error('connection reset after the rerun was applied')
     },
     fetchMergeableState: () => {
       observed.mergeableReads += 1
@@ -611,6 +614,22 @@ for (const agent of AGENTS) {
       // The parent does not fail the check: the one rerun is spent, the second red goes back to the Developer.
       expect(code.reruns).toEqual([41])
       expect(code.spawns.developer).toBe(2)
+    })
+
+    test('a rerun whose acknowledgement was lost counts as spent, so no third request follows', async () => {
+      const observed = await run(agent, {
+        ci: ['red'],
+        mergeable: ['MERGEABLE'],
+        conflictFiles: [],
+        prBody: `Closes #${TASK}`,
+        failedRunIds: [41, 42, 43],
+        rerunTurnsGreen: true,
+        lostAckRunIds: [41],
+        parentFailing: [['unit'], []]
+      })
+      expect(observed.reruns).toEqual([41, 42])
+      const record = JSON.parse(stepsNamed(observed, 'read-forge-ci')[0]!.stdout)
+      expect(record.rerunLedger.map((intent: { runId: number }) => intent.runId)).toEqual([41, 42])
     })
 
     test('a parent that names no failing check but is still pending is not green: the wait goes on', async () => {
