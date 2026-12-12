@@ -970,10 +970,11 @@ describe('dispatchRole — timeout ceiling', () => {
     const result = dispatchWithCeilingOnReady({ home, cwd, binDir }, readyFile)
     expect(result.timedOut).toBe(true)
 
-    // The one span ends with the timeout and carries every figure the stream gave, the cache read included.
+    // The one span ends with the timeout and carries every figure the stream gave, the cache read included. Input is
+    // every input token as OpenTelemetry defines it: the uncached input plus the cache read.
     const [turn] = agentTurnsOf(localCopyFolderOf(home))
     expect(turn?.errorType).toBe('timeout')
-    expect(turn?.usage).toEqual({ input: 184327, output: 22190, cacheRead: 500, costUnknownReason: 'not_reported' })
+    expect(turn?.usage).toEqual({ input: 184827, output: 22190, cacheRead: 500, costUnknownReason: 'not_reported' })
   })
 })
 
@@ -1002,7 +1003,8 @@ describe('dispatchRole — transcript usage fallback', () => {
     expect(r.status).toBe(0)
     const turns = agentTurnsOf(localCopyFolderOf(home))
     expect(turns).toHaveLength(1)
-    expect(turns[0]?.usage).toEqual({ input: 101, output: 22, cacheRead: 77, costUnknownReason: 'not_reported' })
+    // Input is the uncached input plus the cache creation and the cache read (101 + 33 + 44); the cache read is alone.
+    expect(turns[0]?.usage).toEqual({ input: 178, output: 22, cacheRead: 44, costUnknownReason: 'not_reported' })
   })
 
   it('a killed dispatch still records the usage its transcript holds so far', () => {
@@ -1020,7 +1022,8 @@ describe('dispatchRole — transcript usage fallback', () => {
     expect(result.timedOut).toBe(true)
     const [turn] = agentTurnsOf(localCopyFolderOf(home))
     expect(turn?.errorType).toBe('timeout')
-    expect(turn?.usage).toEqual({ input: 7, output: 8, cacheRead: 19, costUnknownReason: 'not_reported' })
+    // Input is the uncached input plus the cache creation and the cache read (7 + 9 + 10); the cache read is alone.
+    expect(turn?.usage).toEqual({ input: 26, output: 8, cacheRead: 10, costUnknownReason: 'not_reported' })
   })
 
   it('with neither a stream usage line nor a transcript the units are unknown and the reason names both', () => {
@@ -1076,8 +1079,8 @@ describe("dispatchRole — a dispatched role's usage event survives the PR-body 
 
     const turns = agentTurnsOf(localCopyFolderOf(home))
     expect(turns).toHaveLength(1)
-    // The cache read is its own figure: the creation tokens are not part of it.
-    expect(turns[0]?.usage).toEqual({ input: 91442, output: 7318, cacheRead: 60, costUnknownReason: 'not_reported' })
+    // The cache read is its own figure: the creation tokens are not part of it. Input counts both cache figures.
+    expect(turns[0]?.usage).toEqual({ input: 91542, output: 7318, cacheRead: 60, costUnknownReason: 'not_reported' })
     // The turn itself is a clean one, so no failure path supplied these numbers.
     expect(turns[0]?.errorType).toBeUndefined()
     expect(turns[0]?.outcome).toBe('done')
@@ -1109,7 +1112,7 @@ describe("dispatchRole — a dispatched role's usage event survives the PR-body 
   it('a fresh Claude turn whose result line reports a cost records it as an estimate beside its tokens', () => {
     const turn = turnOfStream('claude', CLAUDE_RESULT_WITH_COST)
     expect(turn?.usage).toEqual({
-      input: 91442,
+      input: 91502,
       output: 7318,
       cacheRead: 60,
       cost: 0.0731,
@@ -1120,7 +1123,7 @@ describe("dispatchRole — a dispatched role's usage event survives the PR-body 
   it('a resumed Claude turn records its tokens and cumulative_on_resume, never the accumulated cost', () => {
     const turn = turnOfStream('claude', CLAUDE_RESULT_WITH_COST, ['--resume', '44444444-4444-4444-4444-444444444444'])
     expect(turn?.usage).toEqual({
-      input: 91442,
+      input: 91502,
       output: 7318,
       cacheRead: 60,
       costUnknownReason: 'cumulative_on_resume'

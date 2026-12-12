@@ -33,6 +33,7 @@ import { resolveNewestFrozenBrief } from '@harness/workflow/tools/task-contract/
 import type { ReviewPolicy } from '@harness/workflow/tools/task-contract/review-policy'
 import { extractShortVersion } from '@harness/workflow/tools/docs/published-prose'
 import { hasLabel } from '@harness/workflow/tools/task-contract/forge/labels'
+import { projectsFromBody } from '@harness/workflow/tools/task-contract/forge/list-tasks'
 import { type GateStep, resolveGateStep } from '@harness/workflow/checks/registry.js'
 import { resolveDoctrineRoot } from '@harness/workflow/tools/doctrine/resolve-doctrine.js'
 import { doctrineSource } from '@harness/workflow/tools/doctrine/doctrine-map.js'
@@ -485,8 +486,8 @@ const TRANCHE_LABEL_PREFIX = 'vinaya/tranche:'
 
 /**
  * What the run records about its task as it was when the run started, from one Issue read: the title, the tracker
- * `github`, the Issue's address, its tranche slug, its milestone's title and the paths its `## Documentation`
- * section lists. A read that fails, or a field it lacks, leaves that field out; it never refuses the start.
+ * `github`, the Issue's address, its tranche slug, its milestone's title, the paths its `## Documentation`
+ * section lists and the project names its `**Project:**` field lists. A read that fails, or a field it lacks, leaves that field out; it never refuses the start.
  */
 export function issueStartOrNone(
   issueNumber: number,
@@ -520,6 +521,8 @@ export function issueStartWithLabels(
         const sources = documentation.value.sources.map((s) => documentationSourcePath(s.source))
         if (sources.length > 0) out.sources = sources
       }
+      const projects = projectsFromBody(issue.body)
+      if (projects.length > 0) out.projects = projects
     }
     const labels = Array.isArray(issue.labels) ? issue.labels.map((l) => l.name) : undefined
     return { start: out, ...(labels === undefined ? {} : { labels }) }

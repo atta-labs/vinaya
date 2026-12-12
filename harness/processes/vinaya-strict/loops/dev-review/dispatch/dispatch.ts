@@ -2644,10 +2644,24 @@ const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/
  * unknown with a reason, never zero.
  */
 export function readClaudeTranscriptUsage(sessionId: string | null, configDir: string): UsageObservation {
-  const unknown = (why: string): UsageObservation => ({
-    units: NO_USAGE_UNITS,
-    unknownReason: `session transcript fallback: ${why}`,
-    costUsd: null
+  return readClaudeTranscript(sessionId, configDir).observation
+}
+
+/**
+ * `readClaudeTranscriptUsage`'s observation, with the transcript's cache read and cache creation apart beside it —
+ * `null` whenever the observation is unknown — so the fallback carries the cache read alone, as the stream does.
+ */
+function readClaudeTranscript(
+  sessionId: string | null,
+  configDir: string
+): { observation: UsageObservation; cacheUsage: { read: number; creation: number } | null } {
+  const unknown = (why: string): { observation: UsageObservation; cacheUsage: null } => ({
+    observation: {
+      units: NO_USAGE_UNITS,
+      unknownReason: `session transcript fallback: ${why}`,
+      costUsd: null
+    },
+    cacheUsage: null
   })
   if (sessionId === null)
     return unknown('the dispatch never learned a session identifier, so no transcript could be located')
@@ -2685,13 +2699,16 @@ export function readClaudeTranscriptUsage(sessionId: string | null, configDir: s
     if (summary.messageCount === 0) return unknown('the transcript held no assistant message with usage')
     const c = summary.components
     return {
-      units: {
-        input: c.inputTokens,
-        output: c.outputTokens,
-        cache: c.cacheCreationInputTokens + c.cacheReadInputTokens
+      observation: {
+        units: {
+          input: c.inputTokens,
+          output: c.outputTokens,
+          cache: c.cacheCreationInputTokens + c.cacheReadInputTokens
+        },
+        unknownReason: null,
+        costUsd: null
       },
-      unknownReason: null,
-      costUsd: null
+      cacheUsage: { read: c.cacheReadInputTokens, creation: c.cacheCreationInputTokens }
     }
   }
   return unknown(`no transcript for session ${sessionId} under ${projectsDir}`)
@@ -2707,16 +2724,25 @@ export function resolveClaudeUsageUnits(
   streamUnits: UsageObservation,
   sessionId: string | null,
   configDir: string
-): { observation: UsageObservation; source: 'stream' | typeof CLAUDE_TRANSCRIPT_USAGE_SOURCE } {
+): {
+  observation: UsageObservation
+  source: 'stream' | typeof CLAUDE_TRANSCRIPT_USAGE_SOURCE
+  /** The transcript's cache read and cache creation apart, present only when the transcript gave the figures. */
+  cacheUsage?: { read: number; creation: number }
+} {
   if (streamUnits.unknownReason === null) return { observation: streamUnits, source: 'stream' }
-  const fromTranscript = readClaudeTranscriptUsage(sessionId, configDir)
-  if (fromTranscript.unknownReason === null) {
-    return { observation: fromTranscript, source: CLAUDE_TRANSCRIPT_USAGE_SOURCE }
+  const fromTranscript = readClaudeTranscript(sessionId, configDir)
+  if (fromTranscript.observation.unknownReason === null) {
+    return {
+      observation: fromTranscript.observation,
+      source: CLAUDE_TRANSCRIPT_USAGE_SOURCE,
+      ...(fromTranscript.cacheUsage === null ? {} : { cacheUsage: fromTranscript.cacheUsage })
+    }
   }
   return {
     observation: {
       units: NO_USAGE_UNITS,
-      unknownReason: `${streamUnits.unknownReason}; ${fromTranscript.unknownReason}`,
+      unknownReason: `${streamUnits.unknownReason}; ${fromTranscript.observation.unknownReason}`,
       costUsd: null
     },
     source: 'stream'
@@ -4039,9 +4065,12 @@ export function costUnknownReasonOf(agent: AgentVendor, resumed: boolean): strin
 
 /**
  * Writes one launch's usage on its agent turn: the figures the vendor's own stream gave, the cache read as its own
- * figure, and the reason when nothing was observed — never a zero for an unread unit. A fresh Claude turn whose stream
- * reported a cost records it as an estimate; any other observed turn records why its cost is unknown, never a zero.
- * A turn whose usage was not observed records neither.
+ * figure, and the reason when nothing was observed — never a zero for an unread unit. Input is written as OpenTelemetry
+ * defines `gen_ai.usage.input_tokens`, every input token including the cached ones: Claude reports its uncached input
+ * apart from the cache read and the cache creation, so a Claude launch's input is the three added together; Codex's
+ * input already includes its cached input, so a Codex launch's figures are written as reported. A fresh Claude turn
+ * whose stream reported a cost records it as an estimate; any other observed turn records why its cost is unknown,
+ * never a zero. A turn whose usage was not observed records neither.
  */
 export function recordUsage(
   turn: Pick<AgentTurn, 'usage'>,
@@ -4052,10 +4081,15 @@ export function recordUsage(
   const { units, unknownReason, costUsd } = observation
   const observed = unknownReason === null
   const costAmount = observed && launch.agent === 'claude' && !launch.resumed ? costUsd : null
+  const claude = launch.agent === 'claude'
+  // A Claude observation's `cache` is creation plus read, so the cache read alone comes only from the split.
+  const cacheRead = claude ? (cacheUsage?.read ?? null) : (cacheUsage?.read ?? units.cache)
+  const claudeCached = cacheUsage == null ? units.cache : cacheUsage.read + cacheUsage.creation
+  const inputTokens = claude && units.input !== null ? units.input + (claudeCached ?? 0) : units.input
   turn.usage({
-    inputTokens: units.input,
+    inputTokens,
     outputTokens: units.output,
-    cacheReadInputTokens: cacheUsage?.read ?? units.cache,
+    cacheReadInputTokens: cacheRead,
     ...(unknownReason === null ? {} : { unknownReason }),
     ...(costAmount === null ? {} : { cost: { amount: costAmount, kind: 'estimated' as const } }),
     ...(observed && costAmount === null ? { costUnknownReason: costUnknownReasonOf(launch.agent, launch.resumed) } : {})
@@ -4095,7 +4129,11 @@ export function readDispatchUsage(
       : { observation: streamUnits, source: 'stream' as const }
   return {
     usage: vendor.parseUsage(stdout.tail),
-    cacheUsage: vendor.parseCacheUsage(stdout.tail),
+    // The transcript fallback gives its own cache split; the stream's is read from the same line as its usage.
+    cacheUsage:
+      'cacheUsage' in resolved && resolved.cacheUsage !== undefined
+        ? resolved.cacheUsage
+        : vendor.parseCacheUsage(stdout.tail),
     units: resolved.observation,
     source: resolved.source === 'stream' ? agent : resolved.source,
     model: vendor.parseModel(head)

@@ -42,6 +42,10 @@ export type Work = {
   milestone?: string | undefined
   /** The document paths the task was planned from. */
   sources?: string[] | undefined
+  /** The project names the task names. */
+  projects?: string[] | undefined
+  /** The folder the session ran in, relative to the repository root: `.` at the root. */
+  folder?: string | undefined
 }
 
 /** The versions of what the run was given; each is carried on every record once it is named. */
@@ -168,6 +172,8 @@ function contextStamps(core: WriterCore): Attrs {
     [ATTRIBUTE_NAMES.workGroup]: work.group,
     [ATTRIBUTE_NAMES.workMilestone]: work.milestone,
     [ATTRIBUTE_NAMES.workSources]: work.sources,
+    [ATTRIBUTE_NAMES.workProjects]: work.projects,
+    [ATTRIBUTE_NAMES.workFolder]: work.folder,
     [ATTRIBUTE_NAMES.workflowName]: core.workflow,
     [ATTRIBUTE_NAMES.round]: moment.round,
     [ATTRIBUTE_NAMES.seat]: moment.seat,

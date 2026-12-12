@@ -80,7 +80,7 @@ function requestTokens(value: unknown): { input: number; output: number; cached:
   return { input, output, cached }
 }
 
-type Location = { repoRoot: string; repository?: string }
+type Location = { repoRoot: string; repository?: string; folder?: string }
 
 export async function recordCodexHook(input: string, location: () => Location): Promise<HookOutcome> {
   const hook = object(JSON.parse(input))

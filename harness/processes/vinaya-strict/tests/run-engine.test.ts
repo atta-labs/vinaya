@@ -1,7 +1,14 @@
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
-import { agentTurnsOf, processLocalCopyFolder } from './lib/dispatch/dispatch-fixtures'
+import {
+  agentTurnsOf,
+  plantTranscript,
+  processLocalCopyFolder,
+  SESSION_ID,
+  transcriptLine
+} from './lib/dispatch/dispatch-fixtures'
+import { readDispatchUsage, recordUsage } from '../loops/dev-review/dispatch/dispatch'
 import { PAUSE_REASON_PROFILE } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import { usageLimitPauseDetail } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { newestStage, PAUSED_STAGE_ACTOR, parseDriverLogLine, STAGES } from '../tools/follow-view'
@@ -1188,7 +1195,10 @@ describe('agent-step failures and the live task context', () => {
           url: `https://github.com/acme/repo/issues/${n}`,
           labels: n === 9 ? [{ name: 'vinaya/tranche:studio-v1' }] : [],
           milestone: n === 9 ? { title: 'Studio' } : null,
-          body: n === 9 ? '## Documentation\n\n- `docs/a.md` — governs: x\n- `docs/b.md` — governs: y\n' : ''
+          body:
+            n === 9
+              ? '**Project:** log-sdk, vinaya\n\n## Documentation\n\n- `docs/a.md` — governs: x\n- `docs/b.md` — governs: y\n'
+              : ''
         }
       },
       forge: testForge()
@@ -1200,9 +1210,11 @@ describe('agent-step failures and the live task context', () => {
       url: 'https://github.com/acme/repo/issues/9',
       group: 'studio-v1',
       milestone: 'Studio',
-      sources: ['docs/a.md', 'docs/b.md']
+      sources: ['docs/a.md', 'docs/b.md'],
+      // The `**Project:**` names the same Issue read gave.
+      projects: ['log-sdk', 'vinaya']
     })
-    // An Issue with no tranche label, no milestone and no Documentation lines records none of those.
+    // An Issue with no tranche label, no milestone, no Documentation lines and no project records none of those.
     expect((await input(10)).loopState.config.taskStart).toEqual({
       tracker: 'github',
       url: 'https://github.com/acme/repo/issues/10'
@@ -2690,5 +2702,54 @@ describe('the run effort on the Engine runner', () => {
     expect(commands).toHaveLength(1)
     expect(commands[0]).toContain('--effort high')
     expect(commands[0]).toContain('--runner vinaya-engine')
+  })
+})
+
+describe('recordUsage writes input tokens as OpenTelemetry defines them', () => {
+  type Written = Record<string, unknown>
+  const record = (agent: 'claude' | 'codex', tail: string, configDir: string, sessionId: string | null = null) => {
+    const reading = readDispatchUsage(agent, { tail, head: tail, sessionId }, configDir)
+    let written: Written | undefined
+    recordUsage(
+      {
+        usage: (usage: Written) => {
+          written = usage
+        }
+      } as never,
+      reading.cacheUsage,
+      reading.units,
+      { agent, resumed: false }
+    )
+    return { written, source: reading.source }
+  }
+
+  test('a Claude stream turn writes input with both cache counts and the cache read alone', () => {
+    const configDir = fixtureDir('record-usage-stream-')
+    const line = JSON.stringify({
+      type: 'result',
+      usage: { input_tokens: 10, output_tokens: 4, cache_creation_input_tokens: 30, cache_read_input_tokens: 200 }
+    })
+    const { written, source } = record('claude', line, configDir)
+    expect(source).toBe('claude')
+    expect(written).toMatchObject({ inputTokens: 240, outputTokens: 4, cacheReadInputTokens: 200 })
+  })
+
+  test('a Claude transcript-fallback turn writes input with both cache counts and the cache read alone', () => {
+    const configDir = fixtureDir('record-usage-transcript-')
+    plantTranscript(configDir, SESSION_ID, [transcriptLine('m1', 10, 5, 7, 100), transcriptLine('m2', 1, 2, 3, 40)])
+    const { written, source } = record('claude', JSON.stringify({ type: 'system' }), configDir, SESSION_ID)
+    expect(source).toBe('claude-transcript')
+    // 11 uncached, 10 cache creation and 140 cache read.
+    expect(written).toMatchObject({ inputTokens: 161, outputTokens: 7, cacheReadInputTokens: 140 })
+  })
+
+  test('a Codex turn is written as Codex reports it: its input already counts its cached input', () => {
+    const configDir = fixtureDir('record-usage-codex-')
+    const line = JSON.stringify({
+      type: 'turn.completed',
+      usage: { input_tokens: 500, cached_input_tokens: 300, output_tokens: 20 }
+    })
+    const { written } = record('codex', line, configDir)
+    expect(written).toMatchObject({ inputTokens: 500, outputTokens: 20, cacheReadInputTokens: 300 })
   })
 })

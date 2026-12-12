@@ -141,7 +141,7 @@ const events = new Set([
   'PermissionDenied'
 ])
 
-type Location = { repoRoot: string; repository?: string }
+type Location = { repoRoot: string; repository?: string; folder?: string }
 
 /** What a hook leaves for the caller: the run whose turn ended on a recorded branch, for the forge sync. */
 export type HookOutcome = { turnEnded: string } | undefined

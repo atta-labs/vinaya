@@ -7,13 +7,16 @@ import { openRegularFile } from './files.js'
 
 const MAX_LINE_BYTES = 512 * 1024
 const MAX_CHECKPOINT_MESSAGES = 4096
+// Claude reports its uncached input apart from the cache read and the cache creation; each is summed as reported,
+// and the usage handed back adds the three into input as OpenTelemetry defines `gen_ai.usage.input_tokens`.
 const counters = [
   ['input_tokens', 'inputTokens'],
   ['output_tokens', 'outputTokens'],
-  ['cache_read_input_tokens', 'cacheReadInputTokens']
+  ['cache_read_input_tokens', 'cacheReadInputTokens'],
+  ['cache_creation_input_tokens', 'cacheCreationInputTokens']
 ] as const
 
-type Tokens = Pick<UsageRecorded, (typeof counters)[number][1]>
+type Tokens = { [K in (typeof counters)[number][1]]?: number }
 
 /** `model` is the model the last assistant message read so far names, kept across incremental reads. */
 export type TranscriptProgress = Tokens & { file: string; offset: number; seen: string[]; model?: string }
@@ -41,6 +44,18 @@ function transcriptEntry(line: Buffer): Record<string, unknown> | undefined {
   } catch {
     return undefined
   }
+}
+
+/**
+ * Every input token as OpenTelemetry defines `gen_ai.usage.input_tokens`: the uncached input, the cache read and the
+ * cache creation added together. Absent when the transcript reported none of the three.
+ */
+function inputWithCache(tokens: Tokens): number | undefined {
+  const parts = [tokens.inputTokens, tokens.cacheReadInputTokens, tokens.cacheCreationInputTokens]
+  if (parts.every((part) => part === undefined)) return undefined
+  const total = parts.reduce<number>((sum, part) => sum + (part ?? 0), 0)
+  if (!Number.isSafeInteger(total)) throw new Error('transcript token total overflow')
+  return total
 }
 
 export async function transcriptUsage(
@@ -139,10 +154,11 @@ export async function transcriptUsage(
         throw error
       }
     }
-    const { inputTokens, outputTokens, cacheReadInputTokens } = progress
+    const { outputTokens, cacheReadInputTokens } = progress
+    const inputTokens = inputWithCache(progress)
     const nextOffset = progress.offset
     checkpoint()
-    const usage =
+    const usage: UsageRecorded =
       seen.size === 0
         ? { unknownReason: 'no_assistant_usage' }
         : { inputTokens, outputTokens, cacheReadInputTokens, costUnknownReason: 'not_reported' }

@@ -289,6 +289,9 @@ const USAGE_OUTPUT = {
   ]
 } as const
 const ROLE_TOKENS = { developer: [101, 11], 'code-reviewer': [202, 22], 'security-reviewer': [303, 33] } as const
+// The cached input the span adds to a launch's input, as OpenTelemetry counts input: Claude reports its cache read and
+// cache creation apart from its input, so both are added; Codex's input already counts its cached input.
+const SPAN_CACHED_INPUT = { claude: 5 + 1, codex: 0 } as const
 const RECORDED_ROLE = { developer: 'developer', 'code-reviewer': 'reviewer', 'security-reviewer': 'security' } as const
 
 describe.each(ENGINE_RUNNERS)('%s records token usage', (runner) => {
@@ -317,7 +320,12 @@ describe.each(ENGINE_RUNNERS)('%s records token usage', (runner) => {
         const seat = launchRole === 'security-reviewer' ? 'security' : launchRole
         const ofSeat = turns.filter((turn) => turn.seat === seat)
         expect(ofSeat.length).toBeGreaterThan(0)
-        for (const turn of ofSeat) expect(turn.usage).toMatchObject({ input, output, cacheRead: expect.any(Number) })
+        for (const turn of ofSeat)
+          expect(turn.usage).toMatchObject({
+            input: input + SPAN_CACHED_INPUT[agent],
+            output,
+            cacheRead: agent === 'claude' ? 5 : 6
+          })
       }
       expect(run.events.filter((event) => ['dispatch', 'role_attempt', 'usage'].includes(String(event.kind)))).toEqual(
         []

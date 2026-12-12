@@ -113,6 +113,10 @@ export const ATTRIBUTE_NAMES = {
   workGroup: 'vinaya.work.group',
   workMilestone: 'vinaya.work.milestone',
   workSources: 'vinaya.work.sources',
+  /** The project names the task names, as its tracker lists them. */
+  workProjects: 'vinaya.work.projects',
+  /** The folder the session ran in, relative to the repository root: `.` at the root. */
+  workFolder: 'vinaya.work.folder',
   /** The workflow a run belongs to: `superpowers`, `gsd`, or the name a session run was marked with. */
   workflowName: 'vinaya.workflow.name',
   round: 'vinaya.round',

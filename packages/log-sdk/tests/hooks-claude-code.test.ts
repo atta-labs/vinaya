@@ -53,14 +53,19 @@ function harness() {
   }
 }
 
-function assistant(id: string, input: number, output: number, cache: number, model?: string) {
+function assistant(id: string, input: number, output: number, cache: number, model?: string, creation?: number) {
   return JSON.stringify({
     type: 'assistant',
     message: {
       id,
       ...(model === undefined ? {} : { model }),
       content: 'private transcript reply',
-      usage: { input_tokens: input, output_tokens: output, cache_read_input_tokens: cache }
+      usage: {
+        input_tokens: input,
+        output_tokens: output,
+        cache_read_input_tokens: cache,
+        ...(creation === undefined ? {} : { cache_creation_input_tokens: creation })
+      }
     }
   })
 }
@@ -75,7 +80,7 @@ test('replays a Claude Code session with nested steps and an independent token t
     [
       first,
       first,
-      assistant('second', 7, 8, 12, 'claude-main'),
+      assistant('second', 7, 8, 12, 'claude-main', 5),
       assistant('made-up', 0, 0, 0, '<synthetic>'),
       '{"truncated":'
     ].join('\n')
@@ -153,16 +158,20 @@ test('replays a Claude Code session with nested steps and an independent token t
     expect(main?.attributes[A.requestModel]).toBe('claude-main')
     expect(sub?.attributes[A.requestModel]).toBe('claude-sub')
     expect(missing?.attributes).not.toHaveProperty(A.requestModel)
+    // Input is every input token as OpenTelemetry defines it: uncached input, cache read and cache creation added
+    // together (10 + 7, 4 + 12, 5); the cache read is the cache read alone.
     expect(main?.attributes).toMatchObject({
-      [A.usageInputTokens]: 17,
+      [A.usageInputTokens]: 38,
       [A.usageOutputTokens]: 13,
       [A.usageCacheReadInputTokens]: 16
     })
     expect(sub?.attributes).toMatchObject({
-      [A.usageInputTokens]: 2,
+      [A.usageInputTokens]: 8,
       [A.usageOutputTokens]: 3,
       [A.usageCacheReadInputTokens]: 6
     })
+    // A session run at the repository root carries `.` as its folder on every record.
+    expect(records.every((record) => record.attributes[A.workFolder] === '.')).toBe(true)
     expect(missing?.attributes[A.usageUnknownReason]).toBe('unreadable_transcript')
     for (const key of [A.usageInputTokens, A.usageOutputTokens, A.usageCacheReadInputTokens]) {
       expect(missing?.attributes).not.toHaveProperty(key)
@@ -295,10 +304,10 @@ test('resumes the same trace and records only new main transcript usage', async 
     const roots = spans.filter((r) => r.name === 'invoke_workflow claude-code')
     expect(roots).toHaveLength(1)
     const agents = spans.filter((r) => r.name === 'invoke_agent main')
-    expect(agents.map((r) => r.attributes[A.usageInputTokens]).sort()).toEqual([1, 4])
+    expect(agents.map((r) => r.attributes[A.usageInputTokens]).sort((a, b) => Number(a) - Number(b))).toEqual([4, 10])
     expect(new Set(agents.map((r) => r.parentSpanId))).toEqual(new Set([roots[0]?.spanId ?? null]))
     const step = spans.find((r) => r.attributes[A.toolCallId] === notebook.tool_use_id)
-    expect(step?.parentSpanId).toBe(agents.find((r) => r.attributes[A.usageInputTokens] === 4)?.spanId)
+    expect(step?.parentSpanId).toBe(agents.find((r) => r.attributes[A.usageInputTokens] === 10)?.spanId)
     expect(step?.attributes).toMatchObject({ [A.stepLinesAdded]: 2, [A.errorType]: 'tool_failed' })
     expect(step?.attributes[A.stepTarget]).toBeUndefined()
     expect(JSON.stringify(records)).not.toContain('privateSensitiveValue')
@@ -409,7 +418,7 @@ test('checkpoints a large transcript and finishes simultaneous subagents indepen
     expect(gaps).toEqual([])
     const agents = records.filter((r) => r.kind === 'span' && r.name.startsWith('invoke_agent '))
     expect(agents.map((r) => r.attributes[A.usageInputTokens]).sort((a, b) => Number(a) - Number(b))).toEqual([
-      2, 3, 14
+      4, 6, 32
     ])
   } finally {
     log.clean()
@@ -666,6 +675,33 @@ test('a turn that ends with no git branch records none', async () => {
     await log.call('Stop')
     await log.call('SessionEnd')
     expect((await log.read()).records.some((r) => r.name === E.changeSaved)).toBe(false)
+  } finally {
+    log.clean()
+  }
+})
+
+test('a session run in a subfolder carries that folder, relative to the repository root, on every record', async () => {
+  const log = harness()
+  try {
+    expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: log.cwd }).exitCode).toBe(0)
+    const folder = join(log.cwd, 'packages', 'app')
+    mkdirSync(folder, { recursive: true })
+    const transcript = join(log.cwd, 'main.jsonl')
+    writeFileSync(transcript, `${assistant('only', 3, 2, 7, 'claude-main', 11)}\n`)
+    const env = { CLAUDE_PROJECT_DIR: folder }
+    await log.call('SessionStart', { transcript_path: transcript }, undefined, env)
+    await log.call('Stop', { transcript_path: transcript }, undefined, env)
+    await log.call('SessionEnd', { transcript_path: transcript }, undefined, env)
+    const { records, gaps } = await log.read()
+    expect(gaps).toEqual([])
+    expect(records.length).toBeGreaterThan(0)
+    expect(new Set(records.map((record) => record.attributes[A.workFolder]))).toEqual(new Set(['packages/app']))
+    const main = records.find((r) => r.kind === 'span' && r.name === 'invoke_agent main')
+    expect(main?.attributes).toMatchObject({
+      [A.usageInputTokens]: 21,
+      [A.usageOutputTokens]: 2,
+      [A.usageCacheReadInputTokens]: 7
+    })
   } finally {
     log.clean()
   }
