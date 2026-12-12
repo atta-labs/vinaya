@@ -27,6 +27,7 @@ import { PLAN_REVIEW_QUESTION_VERSION } from '@harness/workflow/tools/plan-revie
 import {
   describeRecordChange,
   type IssueText,
+  issueJudgedPartsHash,
   issueTextHash,
   issueTextHashOutsideDocumentation,
   judgePlanReviewRecord,
@@ -1590,12 +1591,14 @@ function postPlanReviewRecords(
           fingerprint,
           questionVersion: draft.reviewQuestionVersion,
           taskHash: issueTextHash(own),
+          taskJudged: issueJudgedPartsHash(own),
           related: related.map((r) => {
             const text = relatedTexts.get(r) as IssueText
             return {
               issue: r,
               hash: issueTextHash(text),
-              outsideDocumentation: issueTextHashOutsideDocumentation(text)
+              outsideDocumentation: issueTextHashOutsideDocumentation(text),
+              judged: issueJudgedPartsHash(text)
             }
           })
         })

@@ -3,6 +3,7 @@ import { COMMENT_MARKER_PREFIX } from '../legacy-markers'
 import {
   bodyOutsideDocumentation,
   type IssueText,
+  issueJudgedPartsHash,
   issueTextHash,
   issueTextHashOutsideDocumentation,
   judgePlanReviewRecord,
@@ -240,6 +241,130 @@ describe('judgePlanReviewRecord', () => {
       expect(bodyOutsideDocumentation(b)).toContain('## Documentation')
       expect(bodyOutsideDocumentation(b)).toContain('## Test plan')
       expect(bodyOutsideDocumentation('no sections')).toBe('no sections')
+    })
+  })
+
+  describe('an edit outside the parts the plan review judges', () => {
+    const fence = '```'
+    const body = (n: number, over: Partial<Record<string, string>> = {}) =>
+      [
+        '## Objectives',
+        '',
+        over.objective ?? `O1. A reader sees task ${n} on the page.`,
+        '',
+        '## Surface',
+        '',
+        'in: src',
+        'out: docs',
+        '',
+        '## Test plan',
+        '',
+        fence,
+        over.testPlan ?? `bun test src/t${n}.test.ts → it renders (O1)`,
+        fence,
+        '',
+        '## Stop conditions',
+        '',
+        '- The page cannot render.',
+        '',
+        '## Rationale',
+        '',
+        `**Boundary** — ${over.prose ?? `Change page ${n}.`} Pinned files: \`src/t${n}.ts\`. Out: the guide.`,
+        '',
+        `**Dependency rationale** — ${over.edges ?? '`Depends-on: —` `Conflicts-with: —`'}`,
+        '',
+        `**Parts** — ${over.parts ?? 'Part 1 (O1): write it.'}`
+      ].join('\n')
+    const issuesWith = (over: Record<number, Partial<IssueText>> = {}) =>
+      live({
+        11: { body: body(11, { edges: '`Depends-on: #12` `Conflicts-with: —`' }) },
+        12: { body: body(12) },
+        ...over
+      })
+    /** Task 11's record as publication now posts it. */
+    const judgedRecord = (issues: Map<number, IssueText>): PlanReviewRecord => ({
+      fingerprint: `sha256:${'a'.repeat(64)}`,
+      questionVersion: QUESTIONS,
+      taskHash: issueTextHash(issues.get(11) as IssueText),
+      taskJudged: issueJudgedPartsHash(issues.get(11) as IssueText),
+      related: [
+        {
+          issue: 12,
+          hash: issueTextHash(issues.get(12) as IssueText),
+          outsideDocumentation: issueTextHashOutsideDocumentation(issues.get(12) as IssueText),
+          judged: issueJudgedPartsHash(issues.get(12) as IssueText)
+        }
+      ]
+    })
+    const legacyRecord = (issues: Map<number, IssueText>): PlanReviewRecord => {
+      const { taskJudged: _t, ...rest } = judgedRecord(issues)
+      return { ...rest, related: rest.related.map(({ judged: _j, ...r }) => r) }
+    }
+
+    it('leaves the record current after a prose, Parts or title edit of the task or a related task', () => {
+      const before = issuesWith()
+      const record = posted(judgedRecord(before))
+      const edits: Array<Record<number, Partial<IssueText>>> = [
+        { 11: { body: body(11, { edges: '`Depends-on: #12` `Conflicts-with: —`', prose: 'Change page 11 now.' }) } },
+        { 11: { ...before.get(11), title: '[demo] 11 — Task eleven' } },
+        { 12: { body: body(12, { parts: 'Part 1 (O1): write it carefully.' }) } },
+        { 12: { ...before.get(12), title: '[demo] 12 — Task twelve' } }
+      ]
+      for (const over of edits) {
+        expect(judge(11, [record], issuesWith(over))).toEqual({ state: 'current' })
+      }
+    })
+
+    it('stales the record on a judged-part edit of the task or a related task', () => {
+      const before = issuesWith()
+      const record = posted(judgedRecord(before))
+      expect(
+        judge(
+          11,
+          [record],
+          issuesWith({
+            11: { body: body(11, { edges: '`Depends-on: #12` `Conflicts-with: —`', objective: 'O1. Something else.' }) }
+          })
+        )
+      ).toEqual({ state: 'stale', changed: [{ kind: 'task' }] })
+      expect(judge(11, [record], issuesWith({ 11: { body: body(11) } }))).toEqual({
+        state: 'stale',
+        changed: [{ kind: 'task' }]
+      })
+      for (const change of [
+        { body: body(12, { testPlan: 'bun test src/t12.test.ts → it renders and loads (O1)' }) },
+        { body: body(12, { edges: '`Depends-on: —` `Conflicts-with: #13`' }) },
+        { labels: [] }
+      ]) {
+        expect(judge(11, [record], issuesWith({ 12: change }))).toEqual({
+          state: 'stale',
+          changed: [{ kind: 'related', issue: 12 }]
+        })
+      }
+    })
+
+    it('judges a record posted without the judged-parts hashes as before', () => {
+      const before = issuesWith()
+      const prose = issuesWith({
+        11: { body: body(11, { edges: '`Depends-on: #12` `Conflicts-with: —`', prose: 'Change page 11 now.' }) },
+        12: { body: body(12, { parts: 'Part 1 (O1): write it carefully.' }) }
+      })
+      expect(judge(11, [posted(legacyRecord(before))], before)).toEqual({ state: 'current' })
+      expect(judge(11, [posted(legacyRecord(before))], prose)).toEqual({
+        state: 'stale',
+        changed: [{ kind: 'task' }, { kind: 'related', issue: 12 }]
+      })
+    })
+
+    it('reads the judged-parts lines back, and a record without them reads as it did', () => {
+      const issues = issuesWith()
+      const rendered = `${PLAN_REVIEW_RECORD_MARKER}\n${renderPlanReviewRecord(judgedRecord(issues))}\n`
+      expect(rendered).toContain('Task judged parts: sha256:')
+      expect(rendered).toContain('Related judged parts: #12 sha256:')
+      expect(parsePlanReviewRecord(rendered)).toEqual(judgedRecord(issues))
+      const without = `${PLAN_REVIEW_RECORD_MARKER}\n${renderPlanReviewRecord(legacyRecord(issues))}\n`
+      expect(without).not.toContain('judged parts')
+      expect(parsePlanReviewRecord(without)).toEqual(legacyRecord(issues))
     })
   })
 

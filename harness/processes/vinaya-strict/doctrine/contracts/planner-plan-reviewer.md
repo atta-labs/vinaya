@@ -45,7 +45,7 @@ This seam sits between a plan held whole as a draft and the seat that judges it.
 | **The captured revision** — a full commit id of the code the plan was written against | Written into the draft by `plan_draft_submit` | The revision the reviewer reads. Every code location it cites is read at this revision. |
 | **The draft's head** — optional, a full commit id of the finished branch a vibe draft was written from | Written into the draft by `plan_draft_submit`, and part of its fingerprint | A round that is started on a draft with a head gives the reviewer the change from the captured revision to this head in its prompt, as the text of `git diff <revision>...<head>`, derived when the round starts and never stored in the draft; the reviewer's copy of the code stays at the captured revision. A draft with no head gets no diff. A draft that names a head, is marked `singleIssue` and carries the `vinaya/vibe` label is a vibe draft: no review round is required for it, and `plan_approve` and `plan_publish` accept it once `plan_draft_check` passed at its current fingerprint. |
 | **The question version** — the version of the fixed questions the round is asked under | Set on the draft | The version the reviewer answers under, copied back exactly. |
-| **The fingerprint** — one value covering all of the above | Returned by `plan_draft_submit` | The identity of the review. A changed draft has a new fingerprint, and an earlier approval no longer applies. |
+| **The fingerprint** — one value covering all of the above | Returned by `plan_draft_submit` | The identity of the review. A changed draft has a new fingerprint. The reviewer's earlier approval still applies when every part the review judges is unchanged — each task's labels, Objectives, Premises, Surface, Test plan, Stop conditions, `Depends-on` and `Conflicts-with` edges, and its Boundary's pinned files and `Out:` clause, plus the draft's task numbers, agreed scope, captured revision, head and question version — and no longer applies when one of them changed. The Principal's approval applies only to the exact fingerprint. |
 | **For a later round: the scope of the round** — the tasks whose text changed with their dependency and conflict relatives, and the identity of each finding still open | Derived by the coordinator from the stored review state | Answers the questions only for those tasks, and confirms each open finding as resolved or still open, with evidence. |
 
 A draft is reviewed only after `plan_draft_check` passes it as a whole at its current fingerprint. A draft that fails the check is a defect in the plan, and a round spent on it is a round wasted against the limit.
@@ -67,7 +67,7 @@ The answer is one structured value, delivered as the seat's final output; the se
 | **Findings** | Each names its question, its task (none for the plan-wide question), its evidence, and what would resolve it, and is either blocking or a note. A finding outside the questions is rejected. |
 | **Confirmations** | Exactly one for each finding the round asked about, each resolved or still open, each with evidence. |
 
-The verdict is never a field. The harness derives it from the validated findings: an answer with an open blocking finding is not approved, and an approval holds only for the fingerprint it was derived for.
+The verdict is never a field. The harness derives it from the validated findings: an answer with an open blocking finding is not approved, and an approval holds for the fingerprint it was derived for and for a later draft whose judged parts are the same. A round stored before rounds recorded those parts holds only for its exact fingerprint.
 
 ---
 
@@ -75,7 +75,7 @@ The verdict is never a field. The harness derives it from the validated findings
 
 - Hand over a draft that the whole-plan check passed, at its current fingerprint.
 - Write the agreed scope into the draft before the first round, exactly as agreed with the Principal in the chat.
-- Never edit what the reviewer receives mid-round: a changed draft is a new fingerprint and a new round.
+- Never edit what the reviewer receives mid-round: a draft changed while a round runs gets no stored result. After a round, a changed draft is a new fingerprint, and it needs a new round when a part the review judges changed.
 - Fix a finding by changing the draft, never by arguing with the reviewer or restating the plan to it.
 - Take a finding that turns on a product decision to the Principal.
 

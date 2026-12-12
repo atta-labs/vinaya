@@ -372,6 +372,8 @@ describe("the Principal's approval", () => {
     approvePlanReview(h.deps(), input(draftFingerprint(makeDraft())))
     writePlanDraft(runtimeDir, makeDraft({ task1: rationale('`Depends-on: —` `Conflicts-with: —` revised') }))
     const status = statusOf(h)
+    // A prose edit carries the review's approval, never the Principal's.
+    expect(status.approved).toBe(true)
     expect(status.principalApproved).toBe(false)
     expect(status.principalApprovalStale).toBe(true)
   })
@@ -393,7 +395,10 @@ describe('a changed draft', () => {
     const h = harness()
     await h.start()
     expect(statusOf(h).approved).toBe(true)
-    writePlanDraft(runtimeDir, makeDraft({ task1: rationale('`Depends-on: —` `Conflicts-with: —` revised') }))
+    writePlanDraft(
+      runtimeDir,
+      makeDraft({ task1: `${rationale('`Depends-on: —` `Conflicts-with: —`')}\n\n## Stop conditions\n\n- revised` })
+    )
     const status = statusOf(h)
     expect(status.approved).toBe(false)
     expect(status.stale).toBe(true)
@@ -476,7 +481,9 @@ describe('a later round', () => {
       const scope = laterRoundScope(corrected, readReviewState(runtimeDir, 'demo-v1'))
       expect(scope.tasks).toEqual([1])
       expect(scope.changed).toEqual([1])
-      expect(statusOf(h).approvedTasks).toEqual([2, 3])
+      // The section is no part the review judges, so the approval carries without a round; a round run anyway judges that task alone.
+      expect(statusOf(h).approved).toBe(true)
+      expect(statusOf(h).approvedTasks).toEqual([1, 2, 3])
 
       h.answer({ tasks: [1] })
       const outcome = await h.start()
@@ -722,6 +729,170 @@ describe('the round limit', () => {
     expect(outcome.ok).toBe(false)
     if (!outcome.ok) expect(outcome.reason).toBe('stopped')
     expect(decidePlanReview(h.deps(), { tranche: 'demo-v1', fingerprint, choice: 'allow_one_more' }).ok).toBe(false)
+  })
+})
+
+describe('an edit after an approving round', () => {
+  const fence = '```'
+  /** A task body with every section the review judges, each part replaceable. */
+  const fullBody = (over: Partial<Record<string, string>> = {}): string =>
+    [
+      '## Objectives',
+      '',
+      over.objectives ?? 'O1. A reader sees the first part on the page.',
+      '',
+      '## Premises',
+      '',
+      over.premises ?? '- `a.ts` contains `one`',
+      '',
+      '## Surface',
+      '',
+      over.surface ?? 'in: src',
+      'out: docs',
+      '',
+      '## Test plan',
+      '',
+      fence,
+      over.testPlan ?? 'bun test src/a.test.ts → the page renders (O1)',
+      fence,
+      '',
+      '## Stop conditions',
+      '',
+      over.stop ?? '- The page cannot render.',
+      '',
+      '## Documentation',
+      '',
+      over.documentation ?? '- `a.ts` — what the page reads (O1)',
+      '',
+      '## Rationale',
+      '',
+      `**Boundary** — ${over.prose ?? 'Change the page.'} Pinned files: \`${over.pinned ?? 'src/a.ts'}\`. Out: ${over.out ?? 'the `docs/b.md` guide'}.`,
+      '',
+      `**Dependency rationale** — ${over.edges ?? '`Depends-on: —` `Conflicts-with: —`'}`,
+      '',
+      `**Parts** — ${over.parts ?? 'Part 1 (O1): write it.'}`
+    ].join('\n')
+
+  const fullDraft = (task1: Partial<Record<string, string>> = {}): PlanDraft => {
+    const d = makeDraft()
+    d.tasks[0] = { ...d.tasks[0]!, body: fullBody(task1) }
+    d.tasks[1] = { ...d.tasks[1]!, body: fullBody({ edges: '`Depends-on: 1` `Conflicts-with: —`' }) }
+    d.tasks[2] = { ...d.tasks[2]!, body: fullBody() }
+    return d
+  }
+
+  const approvedAt = async (draft: PlanDraft) => {
+    writePlanDraft(runtimeDir, draft)
+    const h = harness()
+    await h.start()
+    expect(statusOf(h).approved).toBe(true)
+    return h
+  }
+
+  test('outside the judged parts keeps the draft approved with every task, and the Principal approves the new fingerprint', async () => {
+    const h = await approvedAt(fullDraft())
+    const edited = fullDraft({
+      prose: 'Change the page, as the reader asked.',
+      parts: 'Part 1 (O1): write the page.',
+      documentation: '- `a.ts` — what the page reads and shows (O1)'
+    })
+    edited.tasks[2] = { ...edited.tasks[2]!, title: 'Third, renamed' }
+    writePlanDraft(runtimeDir, edited)
+    const status = statusOf(h)
+    expect(status.fingerprint).not.toBe(draftFingerprint(fullDraft()))
+    expect(status.approved).toBe(true)
+    expect(status.stale).toBe(false)
+    expect(status.approvedTasks).toEqual([1, 2, 3])
+    expect(status.roundsSpent).toBe(1)
+    expect(status.principalApproved).toBe(false)
+    const approval = approvePlanReview(h.deps(), { tranche: 'demo-v1', fingerprint: status.fingerprint })
+    expect(approval.ok).toBe(true)
+    expect(statusOf(h).principalApproved).toBe(true)
+  })
+
+  test('an objective whose spacing an editor changed is no change to the judged parts', async () => {
+    const h = await approvedAt(fullDraft())
+    writePlanDraft(runtimeDir, fullDraft({ objectives: 'O1.   A reader sees the first   part on the page.  ' }))
+    expect(statusOf(h).approved).toBe(true)
+  })
+
+  const judgedEdits: Array<[string, (d: PlanDraft) => PlanDraft]> = [
+    ['an objective', () => fullDraft({ objectives: 'O1. A reader sees the whole page.' })],
+    ['a premise', () => fullDraft({ premises: '- `a.ts` contains `two`' })],
+    ['the Surface', () => fullDraft({ surface: 'in: src, lib' })],
+    ['a Test plan line', () => fullDraft({ testPlan: 'bun test  src/a.test.ts → the page renders (O1)' })],
+    ['a stop condition', () => fullDraft({ stop: '- The page cannot load.' })],
+    ['an edge', () => fullDraft({ edges: '`Depends-on: —` `Conflicts-with: 3`' })],
+    ['a pinned file', () => fullDraft({ pinned: 'src/b.ts' })],
+    ["the Boundary's Out: clause", () => fullDraft({ out: 'the `docs/c.md` guide' })],
+    [
+      'a label',
+      (d) => {
+        d.tasks[0] = { ...d.tasks[0]!, labels: ['vinaya/type:feat'] }
+        return d
+      }
+    ],
+    [
+      'the scope',
+      (d) => ({
+        ...d,
+        scope: d.scope.map((s, i) => (i === 0 ? { ...s, item: 'A reader sees the first part first' } : s))
+      })
+    ],
+    ['the revision', (d) => ({ ...d, revision: 'f'.repeat(40) })],
+    ['the head', (d) => ({ ...d, head: 'e'.repeat(40) })],
+    ['the question version', (d) => ({ ...d, reviewQuestionVersion: `${d.reviewQuestionVersion}-next` })],
+    [
+      'a task number',
+      (d) => ({
+        ...d,
+        tasks: d.tasks.map((t) => (t.number === 3 ? { ...t, number: 4 } : t)),
+        scope: d.scope.map((s) =>
+          s.disposition.kind === 'delivered' && s.disposition.task === 3
+            ? { ...s, disposition: { kind: 'delivered' as const, task: 4 } }
+            : s
+        )
+      })
+    ]
+  ]
+
+  for (const [part, edit] of judgedEdits) {
+    test(`to ${part} leaves the draft unapproved until a new round`, async () => {
+      const h = await approvedAt(fullDraft())
+      writePlanDraft(runtimeDir, edit(fullDraft()))
+      const status = statusOf(h)
+      expect(status.approved).toBe(false)
+      expect(status.stale).toBe(true)
+      const refused = approvePlanReview(h.deps(), { tranche: 'demo-v1', fingerprint: status.fingerprint })
+      expect(refused.ok).toBe(false)
+    })
+  }
+
+  test('an edit to one task keeps the approval of every task whose judged parts are unchanged', async () => {
+    const h = await approvedAt(fullDraft())
+    const edited = fullDraft({ objectives: 'O1. A reader sees the whole page.' })
+    edited.tasks[2] = { ...edited.tasks[2]!, body: fullBody({ prose: 'Change the third page.' }) }
+    writePlanDraft(runtimeDir, edited)
+    expect(statusOf(h).approvedTasks).toEqual([2, 3])
+  })
+
+  test('a round stored before rounds carried the judged parts carries no approval to a changed fingerprint', async () => {
+    const h = await approvedAt(fullDraft())
+    const file = reviewStatePath(runtimeDir, 'demo-v1')
+    const stored = JSON.parse(readFileSync(file, 'utf8'))
+    for (const r of stored.rounds) {
+      delete r.judgedHash
+      delete r.judgedTaskHashes
+    }
+    writeFileSync(file, JSON.stringify(stored))
+    writePlanDraft(runtimeDir, fullDraft({ prose: 'Change the page, as the reader asked.' }))
+    const status = statusOf(h)
+    expect(status.approved).toBe(false)
+    expect(status.stale).toBe(true)
+    expect(status.approvedTasks).toEqual([2, 3])
+    // The same legacy round still approves its exact fingerprint.
+    writePlanDraft(runtimeDir, fullDraft())
+    expect(statusOf(h).approved).toBe(true)
   })
 })
 
