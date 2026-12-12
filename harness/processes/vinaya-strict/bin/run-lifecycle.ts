@@ -99,10 +99,9 @@ import {
 import {
   isUsageLimitPauseDetail,
   isGitHubRateLimitError,
-  MAX_AUTOMATIC_RATE_LIMIT_RESUMES,
+  engineUsageLimitWaitMs,
   MAX_INFRASTRUCTURE_RETRIES,
-  usageLimitResetFromDetail,
-  usageLimitWaitMs
+  usageLimitResetFromDetail
 } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { crossRunnerRefusal } from '../loops/dev-review/run-control/task-run-engine'
 import type { HeldCleanVerdict } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
@@ -518,11 +517,6 @@ export interface RulingWatch {
   now?: () => number
 }
 
-/** What one runner has spent of the resumes it makes without a ruling, across its legs. */
-export interface AutomaticResumes {
-  usageLimit: number
-}
-
 export type WatchResult =
   /** A newer ruling arrived and this watch claimed its resolution: the run continues. */
   | { kind: 'ruled'; escalationId: string }
@@ -570,18 +564,18 @@ const authenticatedFromOrdinal = (held: PauseState, task: number, ordinal: numbe
  * on the next poll; it never ends the watch. A claim whose call failed after recording its resolution is still the
  * watch's own: a resume resolution holding the author and source the watch passed to it ends the watch as ruled.
  *
- * A pause for an agent's usage limit whose reset is within the standalone loop's bound is the one exception that
- * needs no ruling: the watch sleeps to the recorded reset, then claims the resolution as the runner's own, at most
- * `MAX_AUTOMATIC_RATE_LIMIT_RESUMES` times per runner. Past that bound, or with no reset recorded, it waits for a
- * ruling like any other pause.
+ * A pause for an agent's usage limit that records a reset is the one exception that needs no ruling: the watch
+ * sleeps to the recorded reset however far away it is and however often the limit recurs, then claims the resolution
+ * as the runner's own (`driver-self`, which advances no ruling ordinal) — unless a cancel or another resolution was
+ * recorded, or the pull request was merged or closed, meanwhile. With no valid reset recorded it waits for a ruling
+ * like any other pause.
  */
 export async function watchForRuling(
   root: string,
   task: number,
   watch: RulingWatch,
   stop: AbortSignal,
-  narrate: (line: string) => void = () => {},
-  automatic: AutomaticResumes = { usageLimit: 0 }
+  narrate: (line: string) => void = () => {}
 ): Promise<WatchResult> {
   const { deps } = watch
   const held = deps.readPauseState(root, task)
@@ -595,43 +589,108 @@ export async function watchForRuling(
       return fallback
     }
   }
-  const waitMs = isUsageLimitPauseDetail(held.detail)
-    ? usageLimitWaitMs(usageLimitResetFromDetail(held.detail), (watch.now ?? Date.now)())
+  const isUsageLimit = isUsageLimitPauseDetail(held.detail)
+  const waitMs = isUsageLimit
+    ? engineUsageLimitWaitMs(usageLimitResetFromDetail(held.detail), (watch.now ?? Date.now)())
     : null
-  if (waitMs !== null && automatic.usageLimit < MAX_AUTOMATIC_RATE_LIMIT_RESUMES) {
-    narrate(`the agent's usage limit resets within its bound; waiting ${waitMs} ms for the reset, then resuming`)
-    // The wait is slept in slices, so a cancel written during it ends the wait within one slice.
+  if (isUsageLimit && waitMs === null)
+    narrate('the usage limit pause records no valid reset time; it stays until a ruling or a cancel')
+  if (waitMs !== null) {
+    narrate(`the agent's usage limit resets in ${waitMs} ms; waiting for the reset, then resuming`)
+    const escalationPr = escalationPrOf(held)
+    const authority = {
+      authenticatedBy: 'driver-self',
+      authenticatedFrom: `${escalationPr ?? `issue-${task}`}-usage-limit-reset`
+    }
+    // A resolution read that fails is no evidence that none is held: it never lets the watch claim.
+    const readResolutionNow = (): { read: true; record: ResolutionRecord | null } | { read: false } => {
+      try {
+        return { read: true, record: deps.readResolution(task, escalationId) }
+      } catch (error) {
+        narrate(
+          `the pause's resolution could not be read: ${error instanceof Error ? error.message : String(error)}; trying again`
+        )
+        return { read: false }
+      }
+    }
+    const pullRequestNow = (): number | null =>
+      tolerate(() => deps.readPauseState(root, task)?.prNumber ?? held.prNumber, held.prNumber)
+    // The pull request's state, or null when it could not be read: an unread state never lets the watch claim.
+    const prStateNow = (): PrOpenState | null => {
+      const pr = pullRequestNow()
+      if (pr === null) return 'OPEN'
+      try {
+        return deps.fetchPrState(pr)
+      } catch (error) {
+        narrate(`a forge read failed: ${error instanceof Error ? error.message : String(error)}; trying again`)
+        return null
+      }
+    }
+    const endedOf = (state: PrOpenState | null): WatchResult | null => {
+      if (state !== 'MERGED' && state !== 'CLOSED') return null
+      const pr = pullRequestNow()
+      return pr === null ? null : { kind: 'ended', state: state === 'MERGED' ? 'merged' : 'closed', pr }
+    }
+    // The wait is slept in slices, so a cancel written during it ends the wait within one slice, and the pull
+    // request is read now and then so a merge or close ends it too.
+    let sincePrRead = 0
     for (let remaining = waitMs; remaining > 0; ) {
       const slice = Math.min(remaining, USAGE_LIMIT_WAIT_SLICE_MS)
       await watch.sleep(slice, stop)
       if (stop.aborted) return { kind: 'stopped' }
       remaining -= slice
-      const sliced = tolerate(() => deps.readResolution(task, escalationId), null)
-      if (sliced?.decision === 'cancel') return { kind: 'cancelled' }
-      if (sliced !== null) return { kind: 'consumed' }
+      sincePrRead += slice
+      const sliced = readResolutionNow()
+      if (sliced.read && sliced.record?.decision === 'cancel') return { kind: 'cancelled' }
+      if (sliced.read && sliced.record !== null) return { kind: 'consumed' }
+      if (sincePrRead >= RULING_FORGE_WAIT_CEILING_MS) {
+        sincePrRead = 0
+        const ended = endedOf(prStateNow())
+        if (ended !== null) return ended
+      }
     }
-    if (stop.aborted) return { kind: 'stopped' }
-    const resolution = tolerate(() => deps.readResolution(task, escalationId), null)
-    if (resolution?.decision === 'cancel') return { kind: 'cancelled' }
-    if (resolution !== null) return { kind: 'consumed' }
-    automatic.usageLimit += 1
-    const pr = escalationPrOf(held)
-    try {
-      deps.resolveEscalation(
-        task,
-        escalationId,
-        pr,
-        'resume',
-        'driver-self',
-        `${pr ?? `issue-${task}`}-usage-limit-reset`
-      )
-    } catch (error) {
-      if (error instanceof ReplayedResolutionError) return { kind: 'consumed' }
-      if (error instanceof WrongTargetResolutionError) return { kind: 'refused', message: error.message }
-      // A resume that asks no Principal for anything has nothing to authenticate when the record is missing.
-      if (!(error instanceof StaleEscalationError)) throw error
+    // The claim: only for a pause still held, on an open pull request, with no resolution recorded. A claim whose
+    // call failed may still have recorded the driver's own resolution, so each retry reads it first.
+    while (!stop.aborted) {
+      const current = readResolutionNow()
+      if (current.read) {
+        const record = current.record
+        if (record?.decision === 'cancel') return { kind: 'cancelled' }
+        if (
+          record?.decision === 'resume' &&
+          record.authenticatedBy === authority.authenticatedBy &&
+          record.authenticatedFrom === authority.authenticatedFrom
+        )
+          return { kind: 'recovered', escalationId }
+        if (record !== null) return { kind: 'consumed' }
+        const state = prStateNow()
+        const ended = endedOf(state)
+        if (ended !== null) return ended
+        if (state === 'OPEN') {
+          try {
+            deps.resolveEscalation(
+              task,
+              escalationId,
+              escalationPr,
+              'resume',
+              authority.authenticatedBy,
+              authority.authenticatedFrom
+            )
+            return { kind: 'recovered', escalationId }
+          } catch (error) {
+            if (error instanceof ReplayedResolutionError) return { kind: 'consumed' }
+            if (error instanceof WrongTargetResolutionError) return { kind: 'refused', message: error.message }
+            // A resume that asks no Principal for anything has nothing to authenticate when the record is missing.
+            if (error instanceof StaleEscalationError) return { kind: 'recovered', escalationId }
+            narrate(
+              `claiming the resolution failed: ${error instanceof Error ? error.message : String(error)}; reading it again`
+            )
+          }
+        }
+      }
+      await watch.sleep(watch.pollMs, stop)
     }
-    return { kind: 'recovered', escalationId }
+    return { kind: 'stopped' }
   }
   // A ruling "newer than the pause" is measured from the ordinal the escalation was raised under.
   let baseline: number | null = tolerate(
