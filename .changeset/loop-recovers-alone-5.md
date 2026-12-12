@@ -1,0 +1,5 @@
+---
+"@attalabs/vinaya": patch
+---
+
+On the Engine (flow v2), a head whose CI fails outside the task change now gets at most two reruns of its failed jobs in all, counted once per head across the strict required-CI read and the generic CI read. The count is kept as rerun intents in the checkpoint, each named by its head, workflow run and the attempt it was asked from, and the forge's own run attempt is read back, so a restart, a process replacement or a lost acknowledgement never spends a third request. The strict read reruns only a failure its controller evidence classifies as a CI setup or provider failure; a task code failure goes back to the Developer, and an unclassified failure or a spent cap pauses for the Principal naming the head, run, check and attempts. A rerun's result is read only once the forge shows a later attempt, so the old attempt's failure is never taken for it, and the run succeeds only when the required check reports success for the same head. The standalone loop is unchanged.

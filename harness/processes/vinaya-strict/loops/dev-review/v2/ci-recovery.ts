@@ -76,7 +76,7 @@ export interface ClassifiedFailure {
 export type RequiredCiRead =
   | { state: 'green'; identity: RequiredCiIdentity }
   | { state: 'pending'; detail: string }
-  | { state: 'red'; runId: number; runUrl: string | null; failures: ClassifiedFailure[] }
+  | { state: 'red'; runId: number; runAttempt?: number; runUrl: string | null; failures: ClassifiedFailure[] }
   | { state: 'stalled'; bound: 'queue' | 'execution'; job: string; jobId: number; url: string | null; detail: string }
   | { state: 'unreadable'; detail: string }
 
@@ -233,7 +233,13 @@ export function judgeRequiredCi(input: {
   const upstream = failedJobs.filter((job) => job.name !== input.check)
   const toClassify = upstream.length > 0 ? upstream : failedJobs
   if (toClassify.length > 0)
-    return { state: 'red', runId: run.id, runUrl: run.html_url, failures: toClassify.map(input.classify) }
+    return {
+      state: 'red',
+      runId: run.id,
+      runAttempt: attempt,
+      runUrl: run.html_url,
+      failures: toClassify.map(input.classify)
+    }
   const required = jobs.find((job) => job.name === input.check)
   if (required?.status === 'completed' && required.conclusion === 'success' && run.status === 'completed')
     return {
@@ -259,6 +265,7 @@ export function judgeRequiredCi(input: {
     return {
       state: 'red',
       runId: run.id,
+      runAttempt: attempt,
       runUrl: run.html_url,
       failures: [
         {

@@ -56,7 +56,8 @@ import {
   fetchConflictingFiles,
   fetchMergeableState,
   parseMergeTreeConflictFiles,
-  pollMergeableState
+  pollMergeableState,
+  rerunFailedWorkflowJobs
 } from '../standalone/dev-review-loop/gate-reading'
 import { findOpenPrForBranch } from '../standalone/dev-review-loop/developer-dispatch'
 import {
@@ -70,8 +71,14 @@ import {
   EXIT_CONFLICT_REENTRY,
   EXIT_NO_OPEN_PR,
   EXIT_OPEN_PR,
+  externalRerunCapDetail,
   FORWARD,
   gatePollOf,
+  MAX_EXTERNAL_RERUNS_PER_HEAD,
+  mergeRerunLedgers,
+  recordedRerunLedger,
+  type RerunLedger,
+  rerunsSpent,
   heldVerdictBodies,
   isApprovalCarried,
   isSentBack,
@@ -1316,7 +1323,15 @@ async function readRequiredCiStep(
   const started = now()
   const head = worktreeHeadOf(task)
   const remote = requiredRead(task.remoteHead)
-  const base = { head: owed.head, requiredCi: owed }
+  // The head's rerun requests, shared with the generic CI read and checkpointed with every record this step writes.
+  let ledger: RerunLedger = recordedRerunLedger(results)
+  // The intents this execution has asked for, so a checkpointed one is the only kind asked again.
+  const askedHere = new Set<string>()
+  const base: { head: string; requiredCi: typeof owed; rerunLedger: RerunLedger } = {
+    head: owed.head,
+    requiredCi: owed,
+    rerunLedger: ledger
+  }
   if (head !== owed.head || remote !== owed.head)
     return sendBackAfterApproval(
       task,
@@ -1397,8 +1412,73 @@ async function readRequiredCiStep(
         { unreadable: strict.detail }
       )
     const generic = requiredRead(() => readGeneric(owed.head)) ?? 'pending'
+    // A failing read of the run attempt a rerun was requested from is that attempt's old failure, never the rerun's
+    // result: the rerun is read only once the forge shows a later attempt. A request whose acknowledgement was lost
+    // leaves the attempt unchanged, so the same intent (same head, run and attempt) is asked again, never a new one.
+    const redAttempt = strict.state === 'red' ? (strict.runAttempt ?? 1) : 0
+    const awaiting =
+      strict.state === 'red'
+        ? ledger.find(
+            (intent) => intent.head === owed.head && intent.runId === strict.runId && intent.attemptBefore >= redAttempt
+          )
+        : undefined
+    if (strict.state === 'red' && awaiting !== undefined) {
+      // An intent this execution did not make came from the checkpoint: the forge never showed its rerun, so the
+      // acknowledgement (or the request) was lost, and the same intent is asked once more in this execution.
+      const key = `${awaiting.head}#${awaiting.runId}#${awaiting.attemptBefore}`
+      if (!askedHere.has(key)) {
+        askedHere.add(key)
+        try {
+          ;(task.bound?.rerunFailedWorkflowJobs ?? rerunFailedWorkflowJobs)(awaiting.runId)
+        } catch {
+          // Refused while the run is still being rerun or finishing: the rerun is in flight.
+        }
+      }
+      last = `the rerun of run ${strict.runId} asked from attempt ${awaiting.attemptBefore} is not visible yet; attempt ${redAttempt}'s failure is not its result`
+      if (attempt < poll.gatePollMaxAttempts) await poll.sleep(poll.gatePollIntervalMs)
+      continue
+    }
     if (strict.state === 'red') {
       const code = strict.failures.filter((failure) => failure.kind === 'code')
+      const external = code.length === 0 && strict.failures.every((failure) => failure.kind === 'infrastructure')
+      if (external) {
+        // Controller evidence ties this failure to the runner or provider (the setup step or allowlisted diagnostic
+        // that classified it), not to the task change: its failed jobs rerun, at most twice per head in all.
+        const spent = rerunsSpent(ledger, owed.head, { runId: strict.runId, runAttempt: redAttempt })
+        const evidence = strict.failures
+          .map((failure) => `${failure.job}: ${failure.diagnostic ?? failure.kind}`)
+          .join('; ')
+        if (spent >= MAX_EXTERNAL_RERUNS_PER_HEAD)
+          return pause(
+            `${externalRerunCapDetail(owed.head, [owed.check], spent, ledger, { runId: strict.runId, runUrl: strict.runUrl, check: owed.check })} Failing: ${strict.failures.map(describeFailure).join('; ')}.`,
+            { failures: strict.failures, runId: strict.runId, rerunAttempts: spent }
+          )
+        let requested = true
+        try {
+          ;(task.bound?.rerunFailedWorkflowJobs ?? rerunFailedWorkflowJobs)(strict.runId)
+        } catch (err) {
+          // Refused (the run is still finishing, or the forge said no): nothing was requested, so nothing is spent.
+          requested = false
+          last = `the forge refused to rerun run ${strict.runId} of ${owed.check} on ${owed.head}: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}`
+        }
+        if (requested) {
+          askedHere.add(`${owed.head}#${strict.runId}#${redAttempt}`)
+          ledger = mergeRerunLedgers(ledger, [
+            {
+              head: owed.head,
+              check: owed.check,
+              runId: strict.runId,
+              attemptBefore: redAttempt,
+              source: 'strict',
+              evidence
+            }
+          ])
+          base.rerunLedger = ledger
+          last = `rerun ${spent + 1} of ${MAX_EXTERNAL_RERUNS_PER_HEAD} asked for run ${strict.runId} from attempt ${redAttempt}`
+        }
+        if (attempt < poll.gatePollMaxAttempts) await poll.sleep(poll.gatePollIntervalMs)
+        continue
+      }
       if (code.length === 0) {
         const named = strict.failures.map(describeFailure).join('; ')
         return pause(
@@ -2040,7 +2120,7 @@ export const V2_ACTION_BINDINGS: Readonly<Record<string, V2Binding>> = {
   'vinaya.v2-open-pull-request': { adapts: [], build: (task) => (context) => openPullRequestStep(task, context) },
   'vinaya.v2-classify-pr-opened': { adapts: [], build: () => classifyPullRequestOpened },
   'vinaya.v2-read-ci-once': {
-    adapts: [readForgeCi, fetchCiConclusion, fetchFailingCheckRuns],
+    adapts: [readForgeCi, fetchCiConclusion, fetchFailingCheckRuns, rerunFailedWorkflowJobs],
     build: (task) => (context) => readCiOnce(task, context)
   },
   'vinaya.v2-classify-ci-result': { adapts: [], build: () => classifyCiResult }
