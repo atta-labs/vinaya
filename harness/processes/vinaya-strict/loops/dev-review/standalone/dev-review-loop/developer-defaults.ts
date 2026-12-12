@@ -262,9 +262,9 @@ export function pushBranchClassified(
     // tests, and a stopped driver must not leave that run behind.
     const leaseArgs = lease === undefined ? [] : [`--force-with-lease=refs/heads/${branch}:${lease}`]
     const pushArgs = engine
-      ? ['--no-follow-tags', ...leaseArgs, '--', engine.remoteUrl, `${engine.sha}:refs/heads/${branch}`]
-      : ['origin', `HEAD:refs/heads/${branch}`, ...leaseArgs]
-    const pushed = guardedSpawnSync('git', ['-C', worktreePath, 'push', ...pushArgs], {
+      ? ['push', '--no-follow-tags', ...leaseArgs, '--', engine.remoteUrl, `${engine.sha}:refs/heads/${branch}`]
+      : ['push', 'origin', `HEAD:refs/heads/${branch}`, ...leaseArgs]
+    const pushed = guardedSpawnSync('git', ['-C', worktreePath, ...pushArgs], {
       env: { ...process.env, GIT_TRACE2_EVENT: tracePath },
       maxBuffer: PUSH_OUTPUT_MAX_BUFFER,
       stdio: ['ignore', 'pipe', 'pipe']
