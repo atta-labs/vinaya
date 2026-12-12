@@ -21,6 +21,7 @@ import {
   laterRoundScope,
   planReviewStatus,
   readReviewState,
+  recordDraftCheck,
   taskHash,
   writeReviewState
 } from '@harness/workflow/tools/plan-review/coordinator'
@@ -1167,6 +1168,87 @@ describe('publishApprovedTasks', () => {
     expect(out.ok).toBe(false)
     expect(written).toEqual([])
     cleanup()
+  })
+
+  describe('a vibe draft', () => {
+    const vibe = (over: Partial<PlanDraft> = {}): PlanDraft => ({
+      schemaVersion: 1,
+      tranche: TRANCHE,
+      revision: REVISION,
+      reviewQuestionVersion: 'q1',
+      tasks: [
+        { number: 1, issue: null, title: 'Fix one thing', body: rationale('`Depends-on: —`'), labels: ['vinaya/vibe'] }
+      ],
+      scope: [{ item: 'Alpha', disposition: { kind: 'delivered', task: 1 } }],
+      singleIssue: true,
+      head: 'b'.repeat(40),
+      ...over
+    })
+    /** A stored vibe draft with no review round, the Principal's approval, and a whole-draft check pass when `checked`. */
+    const setupVibe = (stored: PlanDraft, checked: boolean) => {
+      dir = mkdtempSync(join(tmpdir(), 'plan-publish-'))
+      writePlanDraft(dir, stored)
+      writeReviewState(dir, {
+        ...emptyReviewState(TRANCHE),
+        approvals: [{ fingerprint: draftFingerprint(stored), afterRounds: 0 }]
+      })
+      if (checked) recordDraftCheck(dir, TRANCHE, draftFingerprint(stored))
+      return { runtimeDir: dir, readDraft: (t: string) => readPlanDraft(dir, t), roundLimit: 2 }
+    }
+
+    it('is published with no review round once checked and approved, and posts no review record', async () => {
+      const deps = setupVibe(vibe(), true)
+      const { forge, written } = recordingForge()
+      const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+      expect(out.ok).toBe(true)
+      expect(written).toHaveLength(1)
+      expect(forge.posted).toEqual([])
+      expect(readReviewState(dir, TRANCHE).rounds).toEqual([])
+      cleanup()
+    })
+
+    it('publishes nothing when the whole-draft check did not pass at its current fingerprint', async () => {
+      const deps = setupVibe(vibe(), false)
+      const { forge, written } = recordingForge()
+      const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+      expect(out.ok).toBe(false)
+      if (!out.ok) expect(out.findings[0]?.message).toContain('not checked as a whole')
+      expect(written).toEqual([])
+      cleanup()
+    })
+
+    it('is no vibe draft without a head: a round is required again', async () => {
+      const { head: _head, ...noHead } = vibe()
+      const deps = setupVibe(noHead, true)
+      const { forge, written } = recordingForge()
+      const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+      expect(out.ok).toBe(false)
+      if (!out.ok) expect(out.findings[0]?.message).toContain('is not approved')
+      expect(written).toEqual([])
+      cleanup()
+    })
+
+    it('is no vibe draft without the label: a round is required again', async () => {
+      const stored = vibe()
+      const unlabeled = { ...stored, tasks: [{ ...(stored.tasks[0] as PlanDraft['tasks'][number]), labels: ['b'] }] }
+      const deps = setupVibe(unlabeled, true)
+      const { forge, written } = recordingForge()
+      const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+      expect(out.ok).toBe(false)
+      expect(written).toEqual([])
+      cleanup()
+    })
+
+    it('still needs the Principal approval', async () => {
+      const deps = setupVibe(vibe(), true)
+      writeReviewState(dir, emptyReviewState(TRANCHE))
+      const { forge, written } = recordingForge()
+      const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+      expect(out.ok).toBe(false)
+      if (!out.ok) expect(out.findings[0]?.message).toContain('Principal has not approved')
+      expect(written).toEqual([])
+      cleanup()
+    })
   })
 
   describe('a single-Issue draft', () => {

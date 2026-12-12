@@ -19,6 +19,7 @@ import {
   laterRoundScope,
   planReviewStatus,
   readReviewState,
+  recordDraftCheck,
   resolveReviewerAgent,
   reviewStatePath,
   startPlanReview
@@ -275,6 +276,57 @@ describe('stored state', () => {
     await h.start()
     writeFileSync(reviewStatePath(runtimeDir, 'demo-v1'), '{"rounds": "gone"}')
     expect(() => readReviewState(runtimeDir, 'demo-v1')).toThrow()
+  })
+})
+
+describe("the Principal's approval of a vibe draft", () => {
+  const vibeDraft = (over: Partial<PlanDraft> = {}): PlanDraft => {
+    const base = makeDraft()
+    return {
+      ...base,
+      tasks: [{ ...(base.tasks[0] as PlanDraft['tasks'][number]), labels: ['vinaya/vibe'] }],
+      scope: [{ item: 'A reader sees the first part', disposition: { kind: 'delivered', task: 1 } }],
+      singleIssue: true,
+      head: revision,
+      ...over
+    }
+  }
+  const input = (draft: PlanDraft) => ({ tranche: 'demo-v1', fingerprint: draftFingerprint(draft) })
+
+  test('is recorded with no round once the whole-draft check passed at the current fingerprint', () => {
+    const draft = vibeDraft()
+    writePlanDraft(runtimeDir, draft)
+    recordDraftCheck(runtimeDir, 'demo-v1', draftFingerprint(draft))
+    const outcome = approvePlanReview(harness().deps(), input(draft))
+    expect(outcome.ok).toBe(true)
+    const state = readReviewState(runtimeDir, 'demo-v1')
+    expect(state.rounds).toEqual([])
+    expect(state.approvals).toEqual([{ fingerprint: draftFingerprint(draft), afterRounds: 0 }])
+    expect(statusOf(harness()).principalApproved).toBe(true)
+  })
+
+  test('is refused when the check passed at an earlier fingerprint only', () => {
+    const draft = vibeDraft()
+    writePlanDraft(runtimeDir, draft)
+    recordDraftCheck(runtimeDir, 'demo-v1', 'sha256:earlier')
+    const outcome = approvePlanReview(harness().deps(), input(draft))
+    expect(outcome.ok).toBe(false)
+    if (!outcome.ok) expect(outcome.findings[0]?.message).toContain('not checked as a whole')
+    expect(readReviewState(runtimeDir, 'demo-v1').approvals).toEqual([])
+  })
+
+  test('a draft without a head, the label or the single-Issue marker still needs an approving round', () => {
+    const labeled = vibeDraft()
+    const { head: _head, ...noHead } = labeled
+    const { singleIssue: _marker, ...noMarker } = labeled
+    const noLabel = { ...labeled, tasks: [{ ...(labeled.tasks[0] as PlanDraft['tasks'][number]), labels: [] }] }
+    for (const draft of [noHead, noMarker, noLabel] as PlanDraft[]) {
+      writePlanDraft(runtimeDir, draft)
+      recordDraftCheck(runtimeDir, 'demo-v1', draftFingerprint(draft))
+      const outcome = approvePlanReview(harness().deps(), input(draft))
+      expect(outcome.ok).toBe(false)
+      if (!outcome.ok) expect(outcome.findings[0]?.message).toContain('did not approve')
+    }
   })
 })
 
