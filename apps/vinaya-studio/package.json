@@ -6,7 +6,7 @@
     "dev": "next dev --hostname 127.0.0.1 --port 3008",
     "build": "next build",
     "start": "next start --hostname 127.0.0.1 --port 3008",
-    "typecheck": "next typegen && tsc --noEmit",
+    "typecheck": "rm -rf .next/types .next/dev/types && next typegen && tsc --noEmit",
     "test": "bun test"
   },
   "dependencies": {
