@@ -27,6 +27,7 @@ import { Database } from 'bun:sqlite'
 import { execFileSync, spawn } from 'node:child_process'
 import {
   existsSync,
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -83,8 +84,13 @@ import {
 import { heldVerdictPath, writeHeldVerdict } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
 import {
   ciRedReentryBoundDetail,
-  MAX_AUTOMATIC_CONFLICT_REENTRIES
+  fetchCiConclusion,
+  fetchFailedCheckWorkflowRunIds,
+  fetchFailingCheckRuns,
+  MAX_AUTOMATIC_CONFLICT_REENTRIES,
+  RemoteBranchAbsentError
 } from '../loops/dev-review/standalone/dev-review-loop/gate-reading'
+import { findOpenPrForBranch } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
 import { readPauseState } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
@@ -123,6 +129,8 @@ import {
   ROLE_HOST_BRIDGES,
   retryForgeRead,
   retryingForge,
+  remoteHeadOf,
+  liveForge,
   type EngineForge,
   liveDeveloperFacts,
   liveRecovery,
@@ -2319,24 +2327,26 @@ describe('the Engine runner retries a forge connection failure on the newest-rul
     'fetchIssueRulingsAfterBrief',
     'fetchRulings',
     'prBody',
-    'fetchLoopHistory'
+    'fetchLoopHistory',
+    'findOpenPrForBranch',
+    'fetchCiConclusion',
+    'fetchSettledCiConclusion',
+    'resolveHead',
+    'resolveParentBranch',
+    'pullRequestView',
+    'fetchFailingCheckRuns',
+    'fetchFailedCheckWorkflowRunIds',
+    'fetchMergeableState'
   ] as const
+  // Every write, and the reads no round fact rests on, stay outside the retry budget: a write needs effect
+  // reconciliation, never a blind second call.
   const NOT_RETRIED = [
     'publishRound',
     'postMarkedComment',
     'createTaskWorktree',
     'rerunFailedWorkflowJobs',
     'refreshPrEvidence',
-    'fetchCiConclusion',
-    'fetchSettledCiConclusion',
-    'fetchMergeableState',
-    'findOpenPrForBranch',
-    'fetchFailingCheckRuns',
-    'fetchFailedCheckWorkflowRunIds',
-    'fetchConflictingFiles',
-    'resolveParentBranch',
-    'resolveHead',
-    'pullRequestView'
+    'fetchConflictingFiles'
   ] as const
 
   test.each(RETRIED_READS)('the wrapped forge retries %s once after a connection failure', (name) => {
@@ -2369,6 +2379,105 @@ describe('the Engine runner retries a forge connection failure on the newest-rul
     )
     expect(() => (forge[name] as (...args: unknown[]) => unknown)(1)).toThrow('HTTP 500')
     expect(waits).toEqual([])
+  })
+
+  test.each(RETRIED_READS)('the wrapped forge stops %s naming the read and the spent bound', (name) => {
+    const waits: number[] = []
+    let calls = 0
+    const forge = retryingForge(
+      testForge({
+        [name]: () => {
+          calls += 1
+          throw connectionFailure()
+        }
+      } as Partial<EngineForge>),
+      (ms) => waits.push(ms)
+    )
+    let thrown: unknown
+    try {
+      ;(forge[name] as (...args: unknown[]) => unknown)(1)
+    } catch (err) {
+      thrown = err
+    }
+    const message = (thrown as Error).message
+    expect(message).toContain(`forge read ${name} failed after ${ENGINE_FORGE_RETRY_MAX_ATTEMPTS} retries`)
+    expect(message).toContain(`bound of ${ENGINE_FORGE_RETRY_MAX_ATTEMPTS} attempts is spent`)
+    expect(message).toContain('connect ETIMEDOUT')
+    expect(calls).toBe(ENGINE_FORGE_RETRY_MAX_ATTEMPTS + 1)
+    expect(waits).toHaveLength(ENGINE_FORGE_RETRY_MAX_ATTEMPTS)
+  })
+
+  test.each(RETRIED_READS)('the wrapped forge stops an unauthorized %s at once, naming the read', (name) => {
+    const waits: number[] = []
+    const forge = retryingForge(
+      testForge({
+        [name]: () => {
+          throw new Error('HTTP 401: Bad credentials')
+        }
+      } as Partial<EngineForge>),
+      (ms) => waits.push(ms)
+    )
+    expect(() => (forge[name] as (...args: unknown[]) => unknown)(1)).toThrow(
+      `forge read ${name} failed at once, with no retry`
+    )
+    expect(() => (forge[name] as (...args: unknown[]) => unknown)(1)).toThrow('HTTP 401: Bad credentials')
+    expect(waits).toEqual([])
+  })
+
+  test('a branch the forge confirms absent reaches the caller as null, a failed read throws', () => {
+    const waits: number[] = []
+    const absent = retryingForge(
+      testForge({
+        resolveHead: () => {
+          throw new RemoteBranchAbsentError('resolveHead: branch `b` has no head on `origin`')
+        }
+      }),
+      (ms) => waits.push(ms)
+    )
+    expect(remoteHeadOf(absent, 'b')).toBeNull()
+    const unreadable = retryingForge(
+      testForge({
+        resolveHead: () => {
+          throw connectionFailure()
+        }
+      }),
+      (ms) => waits.push(ms)
+    )
+    expect(() => remoteHeadOf(unreadable, 'b')).toThrow('forge read resolveHead failed after')
+    const refused = retryingForge(
+      testForge({
+        resolveHead: () => {
+          throw new Error('HTTP 403')
+        }
+      }),
+      () => {}
+    )
+    expect(() => remoteHeadOf(refused, 'b')).toThrow('HTTP 403')
+  })
+
+  test('the live forge reads strictly: a failed gh call throws and never reads as pending, empty or none open', () => {
+    const bin = mkdtempSync(join(tmpdir(), 'fake-gh-'))
+    const gh = join(bin, 'gh')
+    writeFileSync(gh, '#!/bin/sh\necho "HTTP 401: Bad credentials" >&2\nexit 1\n')
+    chmodSync(gh, 0o755)
+    const path = process.env.PATH
+    process.env.PATH = `${bin}:${path ?? ''}`
+    try {
+      expect(() => liveForge.fetchCiConclusion('a'.repeat(40))).toThrow()
+      expect(() => liveForge.fetchSettledCiConclusion('a'.repeat(40))).toThrow()
+      expect(() => liveForge.fetchFailingCheckRuns('a'.repeat(40))).toThrow()
+      expect(() => liveForge.fetchFailedCheckWorkflowRunIds('a'.repeat(40))).toThrow()
+      expect(() => liveForge.findOpenPrForBranch('task/x')).toThrow()
+      // The standalone loop's own readers still answer as they always did on the same failure.
+      expect(fetchCiConclusion('a'.repeat(40))).toBe('pending')
+      expect(fetchFailingCheckRuns('a'.repeat(40))).toEqual([])
+      expect(fetchFailedCheckWorkflowRunIds('a'.repeat(40))).toEqual([])
+      expect(findOpenPrForBranch('task/x')).toBeNull()
+    } finally {
+      if (path === undefined) delete process.env.PATH
+      else process.env.PATH = path
+      rmSync(bin, { recursive: true, force: true })
+    }
   })
 
   test('the wrapped forge calls each excluded read exactly once on a connection failure, with no wait', () => {

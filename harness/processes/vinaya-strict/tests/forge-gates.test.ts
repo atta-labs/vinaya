@@ -11,7 +11,8 @@ import type { ActionRegistry } from '@harness/kernel/loops/runtimes/engine/run-p
 import { defaultRebaseOntoDefaultTip, publishingInstructionLine } from '../loops/dev-review/standalone/dev-review-loop'
 import {
   CI_PARENT_WAIT_MAX_MS,
-  CI_PARENT_WAIT_POLL_MS
+  CI_PARENT_WAIT_POLL_MS,
+  ENGINE_FORGE_RETRY_MAX_ATTEMPTS
 } from '../loops/dev-review/standalone/dev-review-loop/stop-decision'
 import { renderConflictPrompt } from '../loops/dev-review/standalone/dev-review-loop/gate-reading'
 import { pauseMarker, readPauseState } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
@@ -56,6 +57,8 @@ interface Forge {
   parentFailing?: string[][]
   /** The parent head's overall CI conclusions read in turn (the last repeats); absent, the parent is green. */
   parentConclusion?: Conclusion[]
+  /** A failure the forge's CI read throws on every call, in place of a conclusion. */
+  ciFailure?: () => Error | null
 }
 
 interface World {
@@ -80,6 +83,9 @@ interface Observed {
   /** Every Evidence write attempt and every CI read, in the order the round made them. */
   events: string[]
   evidenceAttempts: number
+  /** Every wait the forge read retry slept. */
+  retryWaits: number[]
+  pauseDetail: string | undefined
 }
 
 const turn = (addressed: string[] = []) => ({
@@ -248,7 +254,9 @@ async function run(
     published: 0,
     steps: [],
     events: [],
-    evidenceAttempts: 0
+    evidenceAttempts: 0,
+    retryWaits: [],
+    pauseDetail: undefined
   }
   const next = <T>(queue: T[]): T => (queue.length > 1 ? (queue.shift() as T) : (queue[0] as T))
   let reran = false
@@ -269,6 +277,8 @@ async function run(
     fetchCiConclusion: (head) => {
       observed.ciReads.push(head)
       observed.events.push('ci-read')
+      const ciFailure = forge.ciFailure?.() ?? null
+      if (ciFailure !== null) throw ciFailure
       return reran && forge.rerunTurnsGreen ? 'green' : next(forge.ci)
     },
     fetchFailingCheckRuns: () => [{ name: 'unit', id: 9, startedAt: null }],
@@ -309,6 +319,7 @@ async function run(
     fetchTitle: () => 'A test task',
     policy: () => DEFAULT_REVIEW_POLICY,
     forge: engineForge,
+    forgeRetrySleep: (ms) => observed.retryWaits.push(ms),
     repository: 'attalabs/forge-gates'
   })
   task.checkProgram = gateCli
@@ -403,6 +414,7 @@ async function run(
   const trace = JSON.parse(readFileSync(result.tracePath, 'utf8')) as { outcome: string }
   observed.outcome = trace.outcome
   observed.pauseReason = readPauseState(runtimeDir, TASK)?.reason ?? null
+  observed.pauseDetail = readPauseState(runtimeDir, TASK)?.detail
   return observed
 }
 
@@ -441,6 +453,68 @@ for (const agent of AGENTS) {
       expect(observed.ciReads.slice(0, 3)).toEqual([observed.ciReads[0]!, observed.ciReads[0]!, observed.ciReads[0]!])
       expect(observed.sleeps).toBe(2)
       expect(observed.spawns.developer).toBe(1)
+    })
+
+    test('a CI read that fails on a connection, then recovers, is retried and the round goes on', async () => {
+      let failures = 1
+      const observed = await run(agent, {
+        ci: ['green'],
+        mergeable: ['MERGEABLE'],
+        conflictFiles: [],
+        prBody: `Closes #${TASK}`,
+        failedRunIds: [],
+        rerunTurnsGreen: false,
+        ciFailure: () => {
+          if (failures === 0) return null
+          failures -= 1
+          return Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT', hostname: 'api.github.com' })
+        }
+      })
+      expect(observed.retryWaits).toEqual([15_000])
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(1)
+    })
+
+    test('a CI read whose retry bound is spent pauses as infrastructure, never as red CI sent to the Developer', async () => {
+      const observed = await run(agent, {
+        ci: ['green'],
+        mergeable: ['MERGEABLE'],
+        conflictFiles: [],
+        prBody: `Closes #${TASK}`,
+        failedRunIds: [],
+        rerunTurnsGreen: false,
+        ciFailure: () =>
+          Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT', hostname: 'api.github.com' })
+      })
+      expect(observed.retryWaits).toEqual([15_000, 30_000, 60_000, 60_000, 60_000, 60_000])
+      expect(observed.ciReads).toHaveLength(ENGINE_FORGE_RETRY_MAX_ATTEMPTS + 1)
+      expect(observed.outcome).toBe('paused')
+      expect(observed.pauseReason).toBe('infrastructure')
+      // No red verdict, no rerun and no second Developer turn came out of a read that never answered.
+      expect(observed.reruns).toEqual([])
+      expect(observed.spawns).toEqual({ developer: 1, 'code-reviewer': 0, 'security-reviewer': 0 })
+      expect(stepsNamed(observed, 'assess-gate')).toEqual([])
+      expect(observed.pauseDetail).toContain(
+        `forge read fetchCiConclusion failed after ${ENGINE_FORGE_RETRY_MAX_ATTEMPTS} retries`
+      )
+    })
+
+    test('an unauthorized CI read pauses as infrastructure at once, with no retry and no red verdict', async () => {
+      const observed = await run(agent, {
+        ci: ['green'],
+        mergeable: ['MERGEABLE'],
+        conflictFiles: [],
+        prBody: `Closes #${TASK}`,
+        failedRunIds: [],
+        rerunTurnsGreen: false,
+        ciFailure: () => new Error('HTTP 401: Bad credentials')
+      })
+      expect(observed.retryWaits).toEqual([])
+      expect(observed.ciReads).toHaveLength(1)
+      expect(observed.outcome).toBe('paused')
+      expect(observed.pauseReason).toBe('infrastructure')
+      expect(observed.spawns).toEqual({ developer: 1, 'code-reviewer': 0, 'security-reviewer': 0 })
+      expect(observed.pauseDetail).toContain('forge read fetchCiConclusion failed at once')
     })
 
     test('a red CI read is a gate observation that sends the Developer back with the failing checks', async () => {

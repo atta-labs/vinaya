@@ -108,6 +108,7 @@ import {
   MAX_AUTOMATIC_CONFLICT_REENTRIES,
   readWorktreeHead,
   parentBranchOncePerRun,
+  RemoteBranchAbsentError,
   rerunFailedWorkflowJobs,
   resolveHead,
   resolveParentBranch
@@ -301,6 +302,7 @@ import {
   fetchRulings,
   fetchNewestRulingOrdinal,
   findOpenPrForBranch,
+  findOpenPrForBranchStrict,
   resolveDeveloperDoctrineText,
   describeObjectivesEdit,
   resolveIssueObjectives,
@@ -3119,21 +3121,37 @@ export function blockingSleep(ms: number): void {
  * after the decided wait until the decided bound is spent; then the last error is thrown, which the runner pauses on
  * as before. Any other error is thrown at once.
  */
-export function retryForgeRead<T>(read: () => T, sleep: (ms: number) => void = blockingSleep): T {
+export function retryForgeRead<T>(read: () => T, sleep: (ms: number) => void = blockingSleep, name?: string): T {
   let attempts = 0
   for (;;) {
     try {
       return read()
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
       const stop = decideStop({
         kind: 'driver_error',
         runner: 'engine',
         errorClass: classifyDriverError(err),
-        message: err instanceof Error ? err.message : String(err),
+        message,
         round: 0,
         attempts
       })
-      if (stop.type !== 'retry') throw err
+      if (stop.type !== 'retry') {
+        // A branch the forge confirmed absent is an answer, not a failed read: it reaches the caller as it is.
+        if (name === undefined || err instanceof RemoteBranchAbsentError) throw err
+        // The stop names the read that failed and, for a connection failure, the bound it spent; the forge's own
+        // message stays inside, so the stop classifies exactly as the bare error did.
+        const spent =
+          attempts > 0
+            ? `after ${attempts} retries (the bound of ${ENGINE_FORGE_RETRY_MAX_ATTEMPTS} attempts is spent)`
+            : 'at once, with no retry (the forge refused it, not a connection failure)'
+        throw new Error(
+          `forge read ${name} failed ${spent}, so its answer is unknown — never read as a result: ${message}`,
+          {
+            cause: err
+          }
+        )
+      }
       sleep(stop.waitMs)
       attempts = stop.bound.kind === 'attempts' ? stop.bound.used : attempts + 1
     }
@@ -3148,27 +3166,64 @@ export function retryForgeRead<T>(read: () => T, sleep: (ms: number) => void = b
 export function retryingForge(forge: EngineForge, sleep?: (ms: number) => void): EngineForge {
   return {
     ...forge,
-    fetchNewestRulingOrdinal: (prNumber) => retryForgeRead(() => forge.fetchNewestRulingOrdinal(prNumber), sleep),
-    fetchNewestIssueRulingOrdinal: (issue) => retryForgeRead(() => forge.fetchNewestIssueRulingOrdinal(issue), sleep),
-    fetchFrozenBrief: (...args) => retryForgeRead(() => forge.fetchFrozenBrief(...args), sleep),
-    resolveIssueObjectives: (...args) => retryForgeRead(() => forge.resolveIssueObjectives(...args), sleep),
-    fetchSourceRevision: (...args) => retryForgeRead(() => forge.fetchSourceRevision(...args), sleep),
-    fetchIssueRulingsAfterBrief: (...args) => retryForgeRead(() => forge.fetchIssueRulingsAfterBrief(...args), sleep),
-    fetchRulings: (...args) => retryForgeRead(() => forge.fetchRulings(...args), sleep),
-    prBody: (...args) => retryForgeRead(() => forge.prBody(...args), sleep),
-    fetchLoopHistory: (...args) => retryForgeRead(() => forge.fetchLoopHistory(...args), sleep)
+    fetchNewestRulingOrdinal: (prNumber) =>
+      retryForgeRead(() => forge.fetchNewestRulingOrdinal(prNumber), sleep, 'fetchNewestRulingOrdinal'),
+    fetchNewestIssueRulingOrdinal: (issue) =>
+      retryForgeRead(() => forge.fetchNewestIssueRulingOrdinal(issue), sleep, 'fetchNewestIssueRulingOrdinal'),
+    fetchFrozenBrief: (...args) => retryForgeRead(() => forge.fetchFrozenBrief(...args), sleep, 'fetchFrozenBrief'),
+    resolveIssueObjectives: (...args) =>
+      retryForgeRead(() => forge.resolveIssueObjectives(...args), sleep, 'resolveIssueObjectives'),
+    fetchSourceRevision: (...args) =>
+      retryForgeRead(() => forge.fetchSourceRevision(...args), sleep, 'fetchSourceRevision'),
+    fetchIssueRulingsAfterBrief: (...args) =>
+      retryForgeRead(() => forge.fetchIssueRulingsAfterBrief(...args), sleep, 'fetchIssueRulingsAfterBrief'),
+    fetchRulings: (...args) => retryForgeRead(() => forge.fetchRulings(...args), sleep, 'fetchRulings'),
+    prBody: (...args) => retryForgeRead(() => forge.prBody(...args), sleep, 'prBody'),
+    fetchLoopHistory: (...args) => retryForgeRead(() => forge.fetchLoopHistory(...args), sleep, 'fetchLoopHistory'),
+    // The round's remaining reads. This wrapper is their one budget owner: a caller that polls one of them reads it
+    // through here once per poll and never retries a connection failure itself, so bounds never multiply.
+    findOpenPrForBranch: (...args) =>
+      retryForgeRead(() => forge.findOpenPrForBranch(...args), sleep, 'findOpenPrForBranch'),
+    fetchCiConclusion: (...args) => retryForgeRead(() => forge.fetchCiConclusion(...args), sleep, 'fetchCiConclusion'),
+    fetchSettledCiConclusion: (...args) =>
+      retryForgeRead(() => forge.fetchSettledCiConclusion(...args), sleep, 'fetchSettledCiConclusion'),
+    resolveHead: (...args) => retryForgeRead(() => forge.resolveHead(...args), sleep, 'resolveHead'),
+    resolveParentBranch: (...args) =>
+      retryForgeRead(() => forge.resolveParentBranch(...args), sleep, 'resolveParentBranch'),
+    pullRequestView: (...args) => retryForgeRead(() => forge.pullRequestView(...args), sleep, 'pullRequestView'),
+    fetchFailingCheckRuns: (...args) =>
+      retryForgeRead(() => forge.fetchFailingCheckRuns(...args), sleep, 'fetchFailingCheckRuns'),
+    fetchFailedCheckWorkflowRunIds: (...args) =>
+      retryForgeRead(() => forge.fetchFailedCheckWorkflowRunIds(...args), sleep, 'fetchFailedCheckWorkflowRunIds'),
+    fetchMergeableState: (...args) =>
+      retryForgeRead(() => forge.fetchMergeableState(...args), sleep, 'fetchMergeableState')
+  }
+}
+
+/**
+ * The branch's head on the remote: `null` only when the forge answered that the branch has no head there. A read that
+ * failed — its retry bound spent, or refused — throws, so an unknown head is never taken for an absent branch.
+ */
+export function remoteHeadOf(forge: Pick<EngineForge, 'resolveHead'>, branch: string): string | null {
+  try {
+    return forge.resolveHead(branch)
+  } catch (err) {
+    if (err instanceof RemoteBranchAbsentError) return null
+    throw err
   }
 }
 
 export const liveForge: EngineForge = {
-  findOpenPrForBranch,
+  // The Engine reads the forge strictly: a failed call throws to the retry wrapper and the stop, and never reads as
+  // no pull request, a pending CI, an empty failing list or an absent run.
+  findOpenPrForBranch: findOpenPrForBranchStrict,
   fetchFrozenBrief,
   resolveIssueObjectives,
   fetchNewestRulingOrdinal,
   fetchNewestIssueRulingOrdinal,
   fetchSourceRevision,
-  fetchCiConclusion,
-  fetchSettledCiConclusion,
+  fetchCiConclusion: (head) => fetchCiConclusion(head, { strict: true }),
+  fetchSettledCiConclusion: (head) => fetchSettledCiConclusion(head, { strict: true }),
   fetchIssueRulingsAfterBrief,
   fetchRulings,
   fetchLoopHistory,
@@ -3180,8 +3235,8 @@ export const liveForge: EngineForge = {
   createTaskWorktree,
   pullRequestView: ghPullRequestView,
   publishRound,
-  fetchFailingCheckRuns,
-  fetchFailedCheckWorkflowRunIds,
+  fetchFailingCheckRuns: (head) => fetchFailingCheckRuns(head, { strict: true }),
+  fetchFailedCheckWorkflowRunIds: (head) => fetchFailedCheckWorkflowRunIds(head, { strict: true }),
   rerunFailedWorkflowJobs,
   fetchMergeableState,
   fetchConflictingFiles,
@@ -3667,7 +3722,7 @@ export async function liveTaskInput(
       clearGitReadMemo('round start')
       return verdicts
     },
-    remoteHead: () => forge.resolveHead(branch),
+    remoteHead: () => remoteHeadOf(forge, branch),
     readUnpushedWork: () => readUnpushedWorkDetail(worktreePath),
     publish: ({ manifest, ...at }) => ({
       task: args.task,
@@ -3764,13 +3819,7 @@ export function liveDeveloperFacts(input: {
         task,
         branch,
         worktree: worktreePath,
-        remoteHead: (() => {
-          try {
-            return forge.resolveHead(branch)
-          } catch {
-            return null
-          }
-        })()
+        remoteHead: remoteHeadOf(forge, branch)
       },
       heldReview: heldReviewOf(runtimeDir, task, round - 1)
     }
@@ -3910,7 +3959,9 @@ async function runLive(
   let focusedChecks: () => void = () => {}
   if (loaded.flowKey === 'v2') {
     const store = stagedPullRequestStore(runDirectory(runtimeDir, args.task))
-    const findOpenPullRequest = () => findOpenPrForBranch(taskInput.branch)
+    // Read through the retrying forge the task's bound functions carry, and strictly: a failed read throws.
+    const findOpenPullRequest = () =>
+      (taskInput.bound?.findOpenPrForBranch ?? findOpenPrForBranchStrict)(taskInput.branch)
     taskInput.flow = 'v2'
     taskInput.stagedPullRequest = store.read
     // The ready-tests policy (local tests, or deferral to required CI) is the default branch's own opt-in, read on
@@ -3930,6 +3981,8 @@ async function runLive(
         store,
         findOpenPullRequest,
         remoteHead: () => taskInput.remoteHead?.() ?? null,
+        // The strict required-CI read takes the same bound and the same wait the rest of the round's reads take.
+        retryRead: (read, name) => retryForgeRead(read, undefined, name),
         // The ready push's test-run limit comes from the review policy, read the way the round cap is.
         readyPushDeadlineMs: () =>
           (taskInput.reviewPolicy?.().readyPushTimeoutMinutes ?? DEFAULT_READY_PUSH_TIMEOUT_MINUTES) * 60_000,
@@ -4061,7 +4114,14 @@ async function runLive(
         // Only version 2's reconcile step sends a red head back to the Developer; the pull request's head is its task
         // branch's head on the remote.
         ...(loaded.flowKey === 'v2'
-          ? { fetchHeadCiConclusion: () => fetchSettledCiConclusion(resolveHead(taskInput.branch)) }
+          ? {
+              // Both reads go through the retrying forge the task's bound functions carry, and strictly.
+              fetchHeadCiConclusion: () => {
+                const head = taskInput.remoteHead?.() ?? null
+                if (head === null) throw new Error(`branch ${taskInput.branch} has no head on the remote`)
+                return (taskInput.bound?.fetchSettledCiConclusion ?? liveForge.fetchSettledCiConclusion)(head)
+              }
+            }
           : {}),
         pollMs: rulingPollMs(),
         sleep: abortableSleep

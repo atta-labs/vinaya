@@ -154,8 +154,8 @@ describe.each(ENGINE_RUNNERS)('%s', (runner) => {
     expect(ran.next).not.toBe('develop')
   })
 
-  test('a remote-read failure stays a read failure', async () => {
-    // The remote head cannot be read: nothing is claimed unpushed, and the head is read as today.
+  test('a remote-read failure stays a read failure, never a verdict', async () => {
+    // The remote head cannot be read: the failure surfaces as it is, with no CI read made and no verdict taken.
     const unreadable = ciTask(
       {
         local: LOCAL,
@@ -165,18 +165,14 @@ describe.each(ENGINE_RUNNERS)('%s', (runner) => {
       },
       () => 'green'
     )
-    const ran = await flow(unreadable.task)
-    expect(unreadable.reads).toEqual([LOCAL])
-    expect(ran.ci.conclusion).toBe('green')
-    expect(ran.next).not.toBe('develop')
-    // A CI read that never resolves keeps its own handling: red once the poll budget is spent, never `unpushed`.
+    await expect(flow(unreadable.task)).rejects.toThrow('the forge is unreachable')
+    expect(unreadable.reads).toEqual([])
+    // A CI read that failed surfaces as that failure: never red, never sent to the Developer.
     const failing = ciTask({ local: LOCAL, remote: () => LOCAL }, () => {
       throw new Error('the checks API failed')
     })
-    const red = await flow(failing.task)
+    await expect(flow(failing.task)).rejects.toThrow('the checks API failed')
     expect(failing.reads).toHaveLength(1)
-    expect(red.ci.conclusion).toBe('red')
-    expect(red.next).toBe('develop')
   })
 })
 

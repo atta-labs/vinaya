@@ -2069,6 +2069,11 @@ export function liveV2Functions(input: {
   store: ReturnType<typeof stagedPullRequestStore>
   findOpenPullRequest: () => { number: number } | null
   remoteHead: () => string | null
+  /**
+   * The Engine's one bounded owner of a forge read's retry. The strict required-CI read runs each of its own reads
+   * through it and retries nothing itself, so its bound never multiplies with another.
+   */
+  retryRead?: <T>(read: () => T, name: string) => T
   /** The Developer's own `open_pull_request` (version 1's), which opens through the forge behind its body checks. */
   openWithDeveloperTool: (title: string, body: string) => ReturnType<DevToolContext['openPullRequest']>
   /** Writes the open pull request's Evidence block for the head the ready push passed. */
@@ -2173,7 +2178,8 @@ export function liveV2Functions(input: {
         progress
       })
     },
-    readRequiredCi: (request, observe) => readRequiredCiLive(request, observe),
+    readRequiredCi: (request, observe) =>
+      readRequiredCiLive(request, observe, input.retryRead ? { retry: input.retryRead } : {}),
     ...(progress ? { progressLine: progressLineWriter(progress) } : {}),
     ...(input.log ? { log: input.log } : {}),
     ...(input.writeEvidence ? { writeEvidence: input.writeEvidence } : {})

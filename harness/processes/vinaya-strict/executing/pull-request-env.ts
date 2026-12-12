@@ -29,7 +29,12 @@ export function pullRequestCheckEnv(
     const pr = read(branch)
     if (pr.state !== 'OPEN') return worktreeCheckEnv({ branch, prNumber: null, body: null })
     return worktreeCheckEnv({ branch, prNumber: pr.number, body: pr.body, head: pr.headRefOid })
-  } catch {
+  } catch (err) {
+    // The Engine's retrying read names a read that failed (bound spent, or refused): its answer is unknown, so it
+    // stops the round and is never taken for an absent pull request. The forge's own "no pull requests found" answer
+    // still reads as none, and so does any failure of the unwrapped read the standalone loop makes.
+    const message = err instanceof Error ? err.message : String(err)
+    if (message.startsWith('forge read pullRequestView failed') && !/no pull requests? found/i.test(message)) throw err
     return worktreeCheckEnv({ branch, prNumber: null, body: null })
   }
 }

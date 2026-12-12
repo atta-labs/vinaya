@@ -6,7 +6,13 @@ import { parse } from 'yaml'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { decodeLoopState, type latestRecord, recordOutput } from '@harness/workflow/executing/actions'
-import { V2_APPROVED_REPAIR_ALLOWANCE, exhaustedPause, withPolicyCeilings } from '@harness/workflow/bin/run-engine'
+import {
+  V2_APPROVED_REPAIR_ALLOWANCE,
+  exhaustedPause,
+  retryForgeRead,
+  withPolicyCeilings
+} from '@harness/workflow/bin/run-engine'
+import { readRequiredCiLive } from './ci-recovery'
 import { writeRunLifecycleEvent } from '../standalone/dev-review-loop/driver-lifecycle'
 import { attributeOf, createRunLifecycleWorld, eventNameOf } from '@harness/workflow/tests/run-lifecycle-world'
 import { heldVerdictPath } from '../standalone/dev-review-loop/reviewer-dispatch'
@@ -1732,6 +1738,25 @@ describe('ready tests deferred to required CI', () => {
     expect(records(observed, 'read-ci-once')[0]?.stalled).toBe('queue')
   })
 
+  test('a required-CI read that could not be read pauses as infrastructure naming the read, with no send-back and no rerun', async () => {
+    const detail =
+      'the workflow runs could not be read: forge read the workflow runs list failed after 6 retries (the bound of 6 attempts is spent), so its answer is unknown — never read as a result: connect ETIMEDOUT'
+    const observed = await runV2('claude', {
+      readyTests: READY_CI,
+      stagedBody: PLAN_BODY,
+      requiredCi: [{ state: 'unreadable', detail }]
+    })
+    expect(observed.outcome).toBe('pause:infrastructure')
+    expect(observed.spawns.developer).toBe(1)
+    // The pause is the first read's: an unreadable answer is neither polled on as pending nor read as red.
+    expect(observed.world.requiredCiReads).toHaveLength(1)
+    const [ci] = records(observed, 'read-ci-once')
+    expect(ci?.decision?.detail).toContain('could not be read')
+    expect(ci?.decision?.detail).toContain('forge read the workflow runs list failed after 6 retries')
+    expect(ci?.conclusion).toBe('pending')
+    expect(ci?.sendBack ?? null).toBeNull()
+  })
+
   test('another required check failing is still sent back even when the test check passed', async () => {
     const observed = await runV2('claude', { readyTests: READY_CI, stagedBody: PLAN_BODY, ci: ['red', 'green'] })
     expect(observed.outcome).toBe('completed')
@@ -2305,5 +2330,85 @@ describe('the round runs its selected tests beside both reviewers', () => {
     expect(observed.outcome.startsWith('pause:')).toBe(true)
     expect(observed.outcome).not.toBe('pause:repeat_finding')
     expect(observed.spawns.developer).toBe(1)
+  })
+})
+
+// The strict required-CI read makes two forge reads, each named and each retried by the one owner of the bound.
+describe('the strict required-CI read retries each named read within the one bound', () => {
+  const HEAD = 'a'.repeat(40)
+  const REQUEST = {
+    head: HEAD,
+    workflow: '.github/workflows/ci.yml',
+    check: 'Vinaya CI',
+    now: Date.parse('2026-12-12')
+  }
+  const RUN = JSON.stringify({
+    id: 5,
+    path: '.github/workflows/ci.yml',
+    head_sha: HEAD,
+    run_attempt: 1,
+    status: 'in_progress',
+    conclusion: null,
+    html_url: null,
+    created_at: '2026-12-12T00:00:00Z',
+    run_started_at: '2026-12-12T00:00:01Z'
+  })
+  const connection = () =>
+    Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT', hostname: 'api.github.com' })
+
+  test('a connection failure on either read is retried after the fixed wait, then the read answers', () => {
+    const waits: number[] = []
+    let runsCalls = 0
+    let jobsCalls = 0
+    const read = readRequiredCiLive(REQUEST, undefined, {
+      retry: (fn, name) => retryForgeRead(fn, (ms) => waits.push(ms), name),
+      gh: (args) => {
+        if (args[1]?.includes('/jobs')) {
+          jobsCalls += 1
+          if (jobsCalls === 1) throw connection()
+          return ''
+        }
+        runsCalls += 1
+        if (runsCalls === 1) throw connection()
+        return RUN
+      }
+    })
+    expect(runsCalls).toBe(2)
+    expect(jobsCalls).toBe(2)
+    expect(waits).toEqual([15_000, 15_000])
+    expect(read.state).not.toBe('unreadable')
+  })
+
+  test('a runs read whose bound is spent is unreadable and names the read and the bound, never pending or red', () => {
+    const waits: number[] = []
+    const read = readRequiredCiLive(REQUEST, undefined, {
+      retry: (fn, name) => retryForgeRead(fn, (ms) => waits.push(ms), name),
+      gh: () => {
+        throw connection()
+      }
+    })
+    expect(read.state).toBe('unreadable')
+    if (read.state !== 'unreadable') return
+    expect(read.detail).toContain('forge read the workflow runs list failed after 6 retries')
+    expect(waits).toHaveLength(6)
+  })
+
+  test('a jobs read refused as unauthorized is unreadable at once and names its read; the runs read is not repeated', () => {
+    const waits: number[] = []
+    let runsCalls = 0
+    const read = readRequiredCiLive(REQUEST, undefined, {
+      retry: (fn, name) => retryForgeRead(fn, (ms) => waits.push(ms), name),
+      gh: (args) => {
+        if (args[1]?.includes('/jobs')) throw new Error('HTTP 401: Bad credentials')
+        runsCalls += 1
+        return RUN
+      }
+    })
+    expect(runsCalls).toBe(1)
+    expect(waits).toEqual([])
+    expect(read.state).toBe('unreadable')
+    if (read.state !== 'unreadable') return
+    expect(read.detail).toContain('forge read the run attempt jobs list failed at once')
+    expect(read.detail).toContain('HTTP 401')
   })
 })

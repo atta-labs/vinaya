@@ -129,6 +129,8 @@ export function parentBranchOncePerRun(read: () => string = resolveParentBranch)
  * on a genuine resolution failure — a caller with nothing to fall back to
  * should not be handed an empty string.
  */
+export class RemoteBranchAbsentError extends Error {}
+
 export function resolveHead(branch: string): string {
   let out: string
   try {
@@ -139,8 +141,20 @@ export function resolveHead(branch: string): string {
     )
   }
   const sha = out.split(/\s+/)[0] ?? ''
-  if (!sha) throw new Error(`resolveHead: branch \`${branch}\` has no head on \`origin\` (empty ls-remote output).`)
+  if (!sha)
+    throw new RemoteBranchAbsentError(
+      `resolveHead: branch \`${branch}\` has no head on \`origin\` (empty ls-remote output).`
+    )
   return sha
+}
+
+/**
+ * How a forge read treats a failed call. By default a failed read answers as the standalone loop always has (not
+ * resolved yet, an empty list, none open); `strict` throws the failure instead, so the Engine's bounded read retry
+ * sees it and an unreadable fact is never taken for an answer.
+ */
+export interface ForgeReadOpts {
+  strict?: boolean
 }
 
 /** One check run for a head, as the REST check-runs list reports it. */
@@ -171,7 +185,7 @@ export type RestCheckRun = {
  * both callers below as `'pending'` (a transient hiccup reads the same as
  * "not resolved yet", never as red).
  */
-function fetchMechanicalCheckRuns(headSha: string): RestCheckRun[] | null {
+function fetchMechanicalCheckRuns(headSha: string, opts: ForgeReadOpts = {}): RestCheckRun[] | null {
   let out: string
   try {
     out = sh('gh', [
@@ -181,7 +195,8 @@ function fetchMechanicalCheckRuns(headSha: string): RestCheckRun[] | null {
       '--jq',
       '.check_runs[] | {id, name, status, conclusion, started_at, check_suite_id: .check_suite.id}'
     ])
-  } catch {
+  } catch (err) {
+    if (opts.strict) throw err
     return null
   }
   const runs: RestCheckRun[] = out
@@ -292,7 +307,7 @@ export function failedWorkflowRuns(runs: readonly RestWorkflowRun[]): RestWorkfl
  * by head commit). `null` on a genuine fetch failure, read by every caller as
  * not-resolved-yet — a failed read of the runs never reads as green or red.
  */
-export function fetchWorkflowRuns(headSha: string): RestWorkflowRun[] | null {
+export function fetchWorkflowRuns(headSha: string, opts: ForgeReadOpts = {}): RestWorkflowRun[] | null {
   let out: string
   try {
     out = sh('gh', [
@@ -306,7 +321,8 @@ export function fetchWorkflowRuns(headSha: string): RestWorkflowRun[] | null {
       .split('\n')
       .filter((l) => l.trim().length > 0)
       .map((l) => JSON.parse(l) as RestWorkflowRun)
-  } catch {
+  } catch (err) {
+    if (opts.strict) throw err
     return null
   }
 }
@@ -393,9 +409,12 @@ export function withoutAdvisoryWorkflows<C extends RestCheckRun>(
 }
 
 /** The head's newest mechanical check runs and workflow runs with the advisory workflows' own dropped; null when either read fails. */
-function fetchGatedRuns(headSha: string): { checkRuns: RestCheckRun[]; workflowRuns: RestWorkflowRun[] } | null {
-  const latest = fetchMechanicalCheckRuns(headSha)
-  const workflowRuns = fetchWorkflowRuns(headSha)
+function fetchGatedRuns(
+  headSha: string,
+  opts: ForgeReadOpts = {}
+): { checkRuns: RestCheckRun[]; workflowRuns: RestWorkflowRun[] } | null {
+  const latest = fetchMechanicalCheckRuns(headSha, opts)
+  const workflowRuns = fetchWorkflowRuns(headSha, opts)
   if (latest === null || workflowRuns === null) return null
   return withoutAdvisoryWorkflows(latest, workflowRuns, readAdvisoryWorkflows())
 }
@@ -439,8 +458,8 @@ export function judgeCiConclusion(
  * at all yet — the driver is expected to poll this, not treat one `'pending'`
  * read as final.
  */
-export function fetchCiConclusion(headSha: string): 'green' | 'red' | 'pending' {
-  const runs = fetchGatedRuns(headSha)
+export function fetchCiConclusion(headSha: string, opts: ForgeReadOpts = {}): 'green' | 'red' | 'pending' {
+  const runs = fetchGatedRuns(headSha, opts)
   if (runs === null) return 'pending'
   return judgeCiConclusion(runs.checkRuns, runs.workflowRuns, { earlyRed: true })
 }
@@ -451,8 +470,8 @@ export function fetchCiConclusion(headSha: string): 'green' | 'red' | 'pending' 
  * and one failed. The published watch reads this one, so a body edit's re-run
  * of an `edited`-event workflow is never reacted to before it finishes.
  */
-export function fetchSettledCiConclusion(headSha: string): 'green' | 'red' | 'pending' {
-  const runs = fetchGatedRuns(headSha)
+export function fetchSettledCiConclusion(headSha: string, opts: ForgeReadOpts = {}): 'green' | 'red' | 'pending' {
+  const runs = fetchGatedRuns(headSha, opts)
   if (runs === null) return 'pending'
   return judgeCiConclusion(runs.checkRuns, runs.workflowRuns, { earlyRed: false })
 }
@@ -461,7 +480,7 @@ export function fetchSettledCiConclusion(headSha: string): 'green' | 'red' | 'pe
 export type FailingCheckRun = { name: string; id: number; startedAt: string | null; detail?: string }
 
 /** The jobs of one workflow run, `null` when the read fails. */
-function fetchWorkflowRunJobConclusions(runId: number): (string | null)[] | null {
+function fetchWorkflowRunJobConclusions(runId: number, opts: ForgeReadOpts = {}): (string | null)[] | null {
   try {
     const out = sh('gh', [
       'api',
@@ -475,7 +494,8 @@ function fetchWorkflowRunJobConclusions(runId: number): (string | null)[] | null
       .map((l) => l.trim())
       .filter((l) => l.length > 0)
       .map((l) => (l === 'null' ? null : l))
-  } catch {
+  } catch (err) {
+    if (opts.strict) throw err
     return null
   }
 }
@@ -493,10 +513,10 @@ function fetchWorkflowRunJobConclusions(runId: number): (string | null)[] | null
  * failed yet (a still-`pending` run names nothing — there is nothing to fix
  * until it resolves).
  */
-export function fetchFailingCheckRuns(headSha: string): FailingCheckRun[] {
-  const checkRuns = fetchMechanicalCheckRuns(headSha)
+export function fetchFailingCheckRuns(headSha: string, opts: ForgeReadOpts = {}): FailingCheckRun[] {
+  const checkRuns = fetchMechanicalCheckRuns(headSha, opts)
   if (checkRuns === null) return []
-  const workflowRuns = fetchWorkflowRuns(headSha)
+  const workflowRuns = fetchWorkflowRuns(headSha, opts)
   const advisory = readAdvisoryWorkflows()
   // Without the workflow runs an advisory check cannot be told apart: only then is the check-run list read unfiltered.
   const latest =
@@ -510,7 +530,7 @@ export function fetchFailingCheckRuns(headSha: string): FailingCheckRun[] {
     withoutAdvisoryWorkflows(latest, workflowRuns, advisory).workflowRuns
   ).map((r): FailingCheckRun => {
     const name = r.name ?? `workflow ${r.workflow_id ?? r.id}`
-    const jobs = fetchWorkflowRunJobConclusions(r.id)
+    const jobs = fetchWorkflowRunJobConclusions(r.id, opts)
     const hasFailingJob = jobs?.some((c) => c !== null && FAILED_WORKFLOW_CONCLUSIONS.includes(c)) ?? true
     const detail = `workflow ${name} run ${r.id} ended ${r.conclusion}${
       hasFailingJob ? '' : ' with no failing job — its jobs were not all created'
@@ -528,8 +548,8 @@ export function fetchFailingCheckRuns(headSha: string): FailingCheckRun[] {
  * first-seen order; empty when nothing failed, a read fails, or a failed check
  * run belongs to no workflow run (a check posted by an app, not Actions).
  */
-export function fetchFailedCheckWorkflowRunIds(headSha: string): number[] {
-  const latest = fetchMechanicalCheckRuns(headSha)
+export function fetchFailedCheckWorkflowRunIds(headSha: string, opts: ForgeReadOpts = {}): number[] {
+  const latest = fetchMechanicalCheckRuns(headSha, opts)
   if (latest === null) return []
   const suites = new Set<number>()
   for (const run of latest) {
@@ -547,7 +567,8 @@ export function fetchFailedCheckWorkflowRunIds(headSha: string): number[] {
         '--jq',
         '.workflow_runs[].id'
       ])
-    } catch {
+    } catch (err) {
+      if (opts.strict) throw err
       continue
     }
     for (const line of out.split('\n')) {
