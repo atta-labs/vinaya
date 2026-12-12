@@ -42,6 +42,7 @@ import { readIssueComments } from '@harness/kernel/adapters/code-host/github/for
 import { DEFAULT_READY_PUSH_TIMEOUT_MINUTES, DEFAULT_REVIEW_POLICY } from '../tools/task-contract/review-policy'
 import {
   createRunControl,
+  readRunOutcome,
   type RunControl,
   type RunOutcome,
   type SpawnedProcessLike,
@@ -4211,6 +4212,26 @@ export function targetRepoRoot(cwd: string = process.cwd()): string {
   return sh('git', ['rev-parse', '--show-toplevel'], cwd).trim()
 }
 
+/** Whether the task's newest checkpoint records a completed run; an unreadable checkpoint reads as not completed. */
+export async function checkpointCompleted(runtimeDir: string, task: number): Promise<boolean> {
+  const file = checkpointPath(runDirectory(runtimeDir, task))
+  if (!existsSync(file)) return false
+  let saver: SqliteCheckpointer
+  try {
+    saver = new SqliteCheckpointer({ path: file, revision: 'unknown' })
+  } catch {
+    return false
+  }
+  try {
+    const identity = runIdentityOfTask(task, currentRunGeneration(saver, task))
+    return (await readRunOutcome(saver, identity))?.reason === 'completed'
+  } catch {
+    return false
+  } finally {
+    saver.close()
+  }
+}
+
 /** Set on the environment of an Engine child the supervisor started: the child runs the task itself, supervising nothing. */
 export const ENGINE_CHILD_ENV = 'VINAYA_ENGINE_SUPERVISED_CHILD'
 /** Set on a child that continues a run from a ruling: its first Developer turn carries the rulings, as a resumed run's does. */
@@ -4297,7 +4318,10 @@ export async function superviseLive(
       fenceChild: (pid) => {
         // Whatever the dead child left running in its group ends with it, and the lock it held is released, so the
         // next child takes the one driver lock rather than finding it held.
+        // A probe first: a group with no member left is never signalled, so a pid the system has since reused for an
+        // unrelated group is not killed on an empty group's behalf.
         try {
+          process.kill(-pid, 0)
           process.kill(-pid, 'SIGKILL')
         } catch {
           // The group is already gone.
@@ -4305,6 +4329,7 @@ export async function superviseLive(
         const lock = readDriverLock(runtimeDir, args.task)
         if (lock !== null && (lock.pid === pid || !isDriverPidAlive(lock.pid))) clearDriverLock(runtimeDir, args.task)
       },
+      completed: () => checkpointCompleted(runtimeDir, args.task),
       cancelled: () => {
         if (signalled !== null) return true
         const held = readPauseState(runtimeDir, args.task)

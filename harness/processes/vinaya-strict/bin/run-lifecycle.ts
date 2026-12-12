@@ -1440,6 +1440,8 @@ export interface SuperviseDeps {
   fenceChild: (pid: number) => void
   /** True once a cancel or a shutdown signal was received. */
   cancelled: () => boolean
+  /** True when the task already completed, so a child lost afterwards has nothing left to continue; absent, never. */
+  completed?: () => boolean | Promise<boolean>
   /** Reports a line to the run's own output. */
   narrate: (line: string) => void
   /** Reports a stop the Principal must read; best effort. */
@@ -1501,6 +1503,8 @@ export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseRes
         exit.signal !== null ? `the child was killed by ${exit.signal}` : `the child exited with code ${exit.code}`
     }
     if (deps.cancelled()) return stop('cancelled', 130)
+    if (deps.completed !== undefined && (await deps.completed()))
+      return stop('finished', 0, 'the task already completed; the lost child is not restarted')
     const foreign = deps.liveDriver(deadPid)
     if (foreign !== null)
       return stop(

@@ -19,7 +19,7 @@ import {
   readExecutionRound
 } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
 import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
-import { liveResumeDeps, restoreExecutionRound, watchForRuling } from '../../bin/run-lifecycle'
+import { liveResumeDeps, restoreExecutionRound, superviseEngine, watchForRuling } from '../../bin/run-lifecycle'
 import {
   checkpointFile,
   createWorld,
@@ -54,6 +54,39 @@ describe.each(ENGINE_RUNNERS)('%s', (runner) => {
       expect(first.result.exitCode).toBe(2)
       const second = await leg(runner, world)
       expect(second.result.exitCode).toBe(0)
+      await expectCleanRun(world)
+    })
+
+  for (const round of [2, 3] as const)
+    test(`a child lost in round ${round} is restarted by the supervisor and continues the same checkpoint with one reconciled effect`, async () => {
+      const world = createWorld()
+      const children: Array<ReturnType<typeof leg>> = []
+      let budget = 0
+      const result = await superviseEngine({
+        spawnChild: () => {
+          const first = children.length === 0
+          const run = leg(runner, world, first ? { round, at: 'push-before-acknowledgement' } : undefined)
+          children.push(run)
+          return {
+            pid: 7000 + children.length,
+            // The lost child is reported as killed; the fresh one reports its own exit.
+            exited: run.then((done) =>
+              first ? { code: null, signal: 'SIGKILL' } : { code: done.result.exitCode, signal: null }
+            )
+          }
+        },
+        readBudget: () => budget,
+        recordRestart: () => ++budget,
+        liveDriver: () => null,
+        fenceChild: () => clearDriverLock(world.runtimeDir, TASK),
+        cancelled: () => false,
+        narrate: () => {},
+        reportStop: () => {},
+        recordRecovery: () => {}
+      })
+      expect(result).toEqual({ outcome: 'finished', exitCode: 0, restarts: 1 })
+      expect(children).toHaveLength(2)
+      // Round restored from the checkpoint, every head on the remote once, every effect acknowledged.
       await expectCleanRun(world)
     })
 
