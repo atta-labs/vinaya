@@ -6,9 +6,11 @@
  * 1. `--agent <claude|codex>` refuses an unfit branch, then dispatches a
  *    Planner on that vendor with the Planner's tool server minus its approval
  *    and publish tools. The Planner drafts one single-fix Issue from the
- *    branch's diff against the default branch and runs the plan review on it.
- *    When the review approved the draft, the command stops and prints the
- *    draft's fingerprint, the Issue's title and body, and the command that
+ *    branch's diff against the default branch. No plan review judges it: a vibe
+ *    Issue records a finished change, and the whole-draft check, then the pull
+ *    request's own checks and code review, gate it. When the draft passes the
+ *    whole-draft check with no blocking finding, the command stops and prints
+ *    the draft's fingerprint, the Issue's title and body, and the command that
  *    continues.
  * 2. `--approve <fingerprint>`, run by a forge identity on the Principal
  *    allowlist, records the approval and publishes the Issue through the real
@@ -278,7 +280,6 @@ function recordPath(deps: VibeShipDeps, draft: string): string {
 
 type DraftTask = { title: string; body: string; labels: string[] }
 type StoredDraft = { singleIssue?: boolean; head?: string; tasks: DraftTask[] }
-type ReviewState = { approved: boolean; openFindings?: { id: string; question: number }[] }
 
 /** Calls one planner tool and refuses with `what` and the tool's own refusal when it refuses. */
 async function callPlanner(seat: PlannerSeatClient, tool: string, args: Record<string, unknown>, what: string) {
@@ -315,14 +316,18 @@ async function checkDraft(seat: PlannerSeatClient, draftName: string, changed: r
     problems.push('the Issue carries a Principal-only Test plan item')
   }
   if (problems.length > 0) refuse(`The drafted Issue is not a vibe Issue for this branch: ${problems.join('; ')}.`)
-  const status = await callPlanner(
+  // The whole-draft check, run at the stored draft's fingerprint, is the draft's only gate: it also records
+  // the pass the planner tools read before they approve and publish a vibe draft.
+  const whole = await callPlanner(
     seat,
-    'plan_review_status',
+    'plan_draft_check',
     { tranche: draftName },
-    "The draft's review status could not be read"
+    `The drafted Issue \`${draftName}\` has a blocking finding in its whole-draft check`
   )
-  const review = status.status as ReviewState
-  return { task, fingerprint, review, head: draft.head }
+  if (String(whole.fingerprint) !== fingerprint) {
+    refuse(`The draft was checked at ${String(whole.fingerprint)}, its stored fingerprint is ${fingerprint}.`)
+  }
+  return { task, fingerprint, head: draft.head }
 }
 
 function plannerPrompt(deps: VibeShipDeps, fit: Fit, draft: string, changed: readonly string[], diff: string): string {
@@ -332,8 +337,8 @@ function plannerPrompt(deps: VibeShipDeps, fit: Fit, draft: string, changed: rea
     `Write one vibe Issue for the finished branch \`${fit.branch}\`, from its diff against the default branch \`${fit.defaultBranch}\` below.`,
     `- Submit it with \`plan_draft_submit\` as a one-task draft marked \`singleIssue: true\`, stored under the name \`${draft}\`, with revision \`${fit.remoteSha}\` and head \`${fit.head}\` (the \`head\` field of the draft, the branch's head commit).`,
     `- Give the Issue the \`${label('vibe')}\` label. Its Surface \`in:\` globs cover every changed path listed below, and its Test plan holds no \`[principal]\` item.`,
-    '- Run `plan_draft_check` until it reports no blocking finding, then run the plan review with `plan_review_start`, answering findings and reviewing again until `plan_review_status` reports the current fingerprint approved.',
-    '- You hold no approval or publish tool: the Principal approves and publishes by running the command again. Stop once the review approved the draft, or when it cannot.',
+    '- Run `plan_draft_check` until it reports no blocking finding, then stop: a vibe Issue is a record of the finished change, and nothing reviews its plan.',
+    '- You hold no approval or publish tool: the Principal approves and publishes by running the command again.',
     '',
     'Changed paths:',
     ...changed.map((path) => `- ${path}`),
@@ -375,11 +380,7 @@ async function draftAndReview(deps: VibeShipDeps, agent: 'claude' | 'codex'): Pr
   } finally {
     seat.close()
   }
-  const { task, fingerprint, review } = checked
-  if (!review.approved) {
-    const open = (review.openFindings ?? []).map((f) => `- open finding ${f.id}, review question ${f.question}`)
-    refuse([`The plan review has not approved the draft \`${draft}\` at ${fingerprint}.`, ...open].join('\n'))
-  }
+  const { task, fingerprint } = checked
   const record: ShipRecord = {
     draft,
     branch: fit.branch,
@@ -393,7 +394,7 @@ async function draftAndReview(deps: VibeShipDeps, agent: 'claude' | 'codex'): Pr
   return {
     kind: 'stopped',
     message: [
-      `The plan review approved the draft \`${draft}\`. Fingerprint: ${fingerprint}`,
+      `The draft \`${draft}\` passed the whole-draft check. Fingerprint: ${fingerprint}`,
       '',
       `Title: ${task.title}`,
       `Labels: ${task.labels.join(', ')}`,
@@ -454,7 +455,7 @@ export function vibePullRequestBody(input: { issue: number; brief: string; issue
     '',
     '## Decisions',
     '',
-    '- Written after the work: the branch was finished in a pair-programming session the Principal watched, and its Issue was drafted from the finished diff, reviewed and approved before this pull request opened.',
+    '- Written after the work: the branch was finished in a pair-programming session the Principal watched, and its Issue was drafted from the finished diff, checked as a whole and approved by the Principal before this pull request opened.',
     '',
     '## Test plan',
     '',
@@ -505,9 +506,7 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
   const draft = vibeDraftName(fit.branch)
   const path = recordPath(deps, draft)
   if (!existsSync(path))
-    refuse(
-      `No reviewed draft is recorded for \`${fit.branch}\`: run \`vinaya vibe ship --agent <claude|codex>\` first.`
-    )
+    refuse(`No checked draft is recorded for \`${fit.branch}\`: run \`vinaya vibe ship --agent <claude|codex>\` first.`)
   const record = JSON.parse(readFileSync(path, 'utf8')) as ShipRecord
   if (record.head !== fit.head) {
     refuse(`The branch moved since its Issue was drafted (${record.head} then, ${fit.head} now): draft it again.`)
@@ -530,7 +529,6 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
     if (fingerprint !== checked.fingerprint) {
       refuse(`The fingerprint ${fingerprint} is not the stored draft's (${checked.fingerprint}).`)
     }
-    if (!checked.review.approved) refuse(`The plan review has not approved the draft \`${draft}\` at ${fingerprint}.`)
     if (record.issue === undefined) {
       await callPlanner(seat, 'plan_approve', { tranche: draft, fingerprint }, 'The approval was refused')
       const published = await callPlanner(seat, 'plan_publish', { tranche: draft }, 'Publishing the Issue was refused')
