@@ -2776,10 +2776,11 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       narrate('the run is halted; watching for a newer ruling or a cancel')
       const heldReason = readPauseState(options.runtimeDir, args.task)?.reason
       const watched = await watchForRuling(options.runtimeDir, args.task, lifecycle.watch, stopWatching.signal, narrate)
-      // A review input that moved is continued by the driver on the inputs as they read now: the next leg replaces the
+      // A pause raised by a moved review input is continued on the inputs as they read now, whether the driver
+      // recovered it or a Principal ruled on it once the automatic budget was spent: the next leg replaces the
       // superseded reviewer snapshot instead of keeping it, as an ordinary crash resume does.
       inputRecovered =
-        watched.kind === 'recovered' &&
+        (watched.kind === 'recovered' || watched.kind === 'ruled') &&
         lifecycle.watch.inputRecovery === true &&
         isInputChangePause(heldReason ?? 'infrastructure')
       if (watched.kind === 'ruled') {

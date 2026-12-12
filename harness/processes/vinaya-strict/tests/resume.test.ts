@@ -350,57 +350,70 @@ for (const agent of AGENTS) {
       expect(readDriverLock(first.runtimeDir, TASK)).toBeNull()
     })
 
-    test('a review input that moved resumes as the driver’s own with a replaced snapshot and no new ruling ordinal', async () => {
+    // A pause raised after the round's dispatch was recorded: the discard of that round's held verdicts shows whether
+    // the leg replaced the dispatched snapshot (an input recovery) or kept it (an ordinary crash resume).
+    const resumeAfterDispatch = async (pause: (first: ReturnType<typeof stubRun>) => void, ruled = false) => {
       const { forge, deps } = fakeForge()
-      let moved = false
+      let paused = false
+      const discarded: Array<[string, number, number]> = []
+      const watch = {
+        ...watching(deps, (poll) => {
+          if (ruled && poll === 1) forge.post()
+        }),
+        inputRecovery: true
+      }
       const first = stubRun({
         agent,
-        watch: { ...watching(deps), inputRecovery: true },
+        watch,
         actions: {
-          'harness.run-gates': () => {
-            if (moved) return { exitCode: 0 }
-            moved = true
-            first.options.taskInput.handoff?.pause({
-              reason: 'objectives_changed',
-              detail: 'objectives moved from a to b'
-            })
+          'vinaya.dispatch-reviewers': () => ({
+            exitCode: 0,
+            stdout: JSON.stringify({ round: 1, attempt: 1, inputs: null })
+          }),
+          'vinaya.validate-reviewer-outputs': () => {
+            if (paused) return { exitCode: 0 }
+            paused = true
+            pause(first)
             return { exitCode: 0 }
           }
         }
       })
+      first.options.taskInput.bound = {
+        discardHeldVerdicts: (root: string, task: number, round: number) => void discarded.push([root, task, round])
+      }
       const result = await runEngine(first.options)
       expect(result.exitCode).toBe(0)
-      // One claim, the driver's own: no Principal ruling was read, so the ruling ordinal never moved.
-      expect(forge.claims).toEqual([
+      return { forge, discarded, first }
+    }
+
+    test('a review input that moved resumes as the driver’s own, replaces the dispatched snapshot and moves no ruling ordinal', async () => {
+      const run = await resumeAfterDispatch((first) =>
+        first.options.taskInput.handoff?.pause({ reason: 'objectives_changed', detail: 'objectives moved from a to b' })
+      )
+      expect(run.forge.claims).toEqual([
         { expectedPr: null, decision: 'resume', by: 'driver-self', from: `issue-${TASK}-input-change` }
       ])
-      expect(forge.ordinal).toBe(0)
-      const log = first.driverLog()
-      expect(log).toContain('resuming the run from its checkpoint')
-      expect(first.handoff.calls.filter((call) => call.startsWith('pause-state:'))).toEqual([
-        'pause-state:objectives_changed'
-      ])
+      expect(run.forge.ordinal).toBe(0)
+      expect(run.discarded).toEqual([[run.first.runtimeDir, TASK, 1]])
+      expect(run.first.driverLog()).toContain('resuming the run from its checkpoint')
     })
 
-    test('an ordinary crash resume keeps the dispatched snapshot and replaces nothing', async () => {
-      const { forge, deps } = fakeForge()
-      let failed = false
-      const first = stubRun({
-        agent,
-        watch: { ...watching(deps), inputRecovery: true },
-        actions: {
-          'harness.run-gates': () => {
-            if (failed) return { exitCode: 0 }
-            failed = true
-            throw new Error('the gate runner broke')
-          }
-        }
+    test('a ruling on an input-change pause also replaces the dispatched snapshot', async () => {
+      const run = await resumeAfterDispatch(
+        (first) => first.options.taskInput.handoff?.pause({ reason: 'brief_superseded', detail: 'the brief moved' }),
+        true
+      )
+      expect(run.discarded).toEqual([[run.first.runtimeDir, TASK, 1]])
+    })
+
+    test('an ordinary crash resume keeps the dispatched snapshot and discards no verdicts', async () => {
+      const run = await resumeAfterDispatch(() => {
+        throw new Error('the validator broke')
       })
-      const result = await runEngine(first.options)
-      expect(result.exitCode).toBe(0)
-      expect(forge.claims).toEqual([
+      expect(run.forge.claims).toEqual([
         { expectedPr: null, decision: 'resume', by: 'driver-self', from: `issue-${TASK}-infrastructure-retry` }
       ])
+      expect(run.discarded).toEqual([])
     })
 
     test('a poll that finds no ruling resumes nothing, and the watch ends when it is stopped', async () => {
