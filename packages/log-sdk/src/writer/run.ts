@@ -84,11 +84,12 @@ export type Resume = {
 
 /** The run is the root `invoke_workflow {process}` span. */
 export function started(core: WriterCore, options: StartRun = {}): SpanParent {
-  for (const key of ['ref', 'title', 'change', 'commit', 'tracker', 'url', 'group', 'milestone'] as const) {
+  for (const key of ['ref', 'title', 'change', 'commit', 'tracker', 'url', 'group', 'milestone', 'folder'] as const) {
     const value = options.work?.[key]
     if (value !== undefined) core.work[key] = value
   }
   if (options.work?.sources !== undefined) core.work.sources = options.work.sources
+  if (options.work?.projects !== undefined) core.work.projects = options.work.projects
   for (const key of ['brief', 'objectives', 'ruling', 'policy'] as const) {
     const value = options.inputs?.[key]
     if (value !== undefined) core.inputs[key] = value

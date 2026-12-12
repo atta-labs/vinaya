@@ -370,7 +370,8 @@ export type Journal = { rounds: RoundRecord[] }
 
 /**
  * The task as its tracker named it when the run started: the tracker's name, the task's address, its group, its
- * milestone and the document paths it was planned from. Each is absent when the start read gave none.
+ * milestone, the document paths it was planned from and the project names its `**Project:**` field lists. Each is
+ * absent when the start read gave none.
  */
 export type TaskStartFacts = {
   tracker?: string
@@ -378,6 +379,7 @@ export type TaskStartFacts = {
   group?: string
   milestone?: string
   sources?: string[]
+  projects?: string[]
 }
 
 /** The start facts a loop config carries, with nothing absent or empty, ready to spread into `loop_started`. */
@@ -389,6 +391,7 @@ export function taskStartFields(config: { taskStart?: TaskStartFacts | undefined
     if (typeof value === 'string' && value.length > 0) out[key] = value
   }
   if (Array.isArray(start.sources) && start.sources.length > 0) out.sources = [...start.sources]
+  if (Array.isArray(start.projects) && start.projects.length > 0) out.projects = [...start.projects]
   return out
 }
 

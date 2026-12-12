@@ -43,7 +43,7 @@ describe('the standalone start records the task as it was when the run started',
           url: 'https://github.com/acme/repo/issues/7',
           labels: [{ name: 'vinaya/tranche:studio-v1' }],
           milestone: { title: 'Studio' },
-          body: '## Documentation\n\n- `docs/a.md` — governs: x\n- `docs/b.md` — governs: y\n'
+          body: '**Project:** log-sdk, vinaya\n\n## Documentation\n\n- `docs/a.md` — governs: x\n- `docs/b.md` — governs: y\n'
         }
       }
     })
@@ -54,7 +54,8 @@ describe('the standalone start records the task as it was when the run started',
       url: 'https://github.com/acme/repo/issues/7',
       group: 'studio-v1',
       milestone: 'Studio',
-      sources: ['docs/a.md', 'docs/b.md']
+      sources: ['docs/a.md', 'docs/b.md'],
+      projects: ['log-sdk', 'vinaya']
     })
   })
 
@@ -73,7 +74,7 @@ describe('the standalone start records the task as it was when the run started',
     })
     const started = loopStarted(world.runEvents)
     expect(started).toBeDefined()
-    for (const key of ['title', 'tracker', 'url', 'group', 'milestone', 'sources']) {
+    for (const key of ['title', 'tracker', 'url', 'group', 'milestone', 'sources', 'projects']) {
       expect(started && key in started).toBe(false)
     }
     expect(titleReads).toBe(0)

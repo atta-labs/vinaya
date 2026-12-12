@@ -191,6 +191,10 @@ export function writeRunLifecycleEvent(
         const sources = e.sources.filter((s): s is string => typeof s === 'string')
         if (sources.length > 0) work.sources = sources
       }
+      if (Array.isArray(e.projects)) {
+        const projects = e.projects.filter((p): p is string => typeof p === 'string' && p.length > 0)
+        if (projects.length > 0) work.projects = projects
+      }
       const name = process.env.VINAYA_PROCESS_ID
       const version = process.env.VINAYA_PROCESS_VERSION
       log.run.started({

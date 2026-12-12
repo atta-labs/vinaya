@@ -170,7 +170,9 @@ describe('resolveClaudeUsageUnits', () => {
     plantTranscript(configDir, SESSION_ID, [transcriptLine('m1', 10, 5, 1, 2)])
     expect(resolveClaudeUsageUnits(streamUnknown, SESSION_ID, configDir)).toEqual({
       observation: { units: { input: 10, output: 5, cache: 3 }, unknownReason: null, costUsd: null },
-      source: 'claude-transcript'
+      source: 'claude-transcript',
+      // The transcript's cache read and cache creation apart, so the fallback carries the cache read alone.
+      cacheUsage: { read: 2, creation: 1 }
     })
   })
 

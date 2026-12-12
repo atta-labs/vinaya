@@ -101,6 +101,7 @@ const progressState = z
     inputTokens: count.optional(),
     outputTokens: count.optional(),
     cacheReadInputTokens: count.optional(),
+    cacheCreationInputTokens: count.optional(),
     model: z.string().max(120).optional()
   })
   .strict()
@@ -154,7 +155,8 @@ type State = z.infer<typeof sessionState>
 export type SessionMark = NonNullable<State['mark']>
 type Agent = z.infer<typeof agentState>
 export type StepDetails = z.infer<typeof stepDetails>
-type Location = { repoRoot: string; repository?: string }
+/** `folder` is the folder the session ran in, relative to the repository root: `.` at the root. */
+type Location = { repoRoot: string; repository?: string; folder?: string }
 type HookHost = { name: string; provider: string }
 
 export function hookRunId(host: string, sessionId: string): string {
@@ -405,14 +407,17 @@ export async function withHookSession(
     if (shard !== undefined && current !== undefined) state.agents[index] = current
     let failed = false
     const taskHandles: LogHandle[] = []
+    // Every run this hook writes carries the folder its session ran in on every record.
+    const { folder, ...where } = location
+    const inFolder = folder === undefined ? {} : { folder }
     // A plan task is a run of its own, so its records go through a handle of its own.
     const openLog = (taskRunId: string, work: Work, workflow: string): LogHandle => {
       const opened = connectHookWriter(
         {
-          ...location,
+          ...where,
           runId: taskRunId,
           processName: host.name,
-          work,
+          work: { ...work, ...inFolder },
           workflow,
           onError: () => {
             failed = true
@@ -427,10 +432,11 @@ export async function withHookSession(
     const mark = state.mark
     const handle = connectHookWriter(
       {
-        ...location,
+        ...where,
         runId,
         processName: host.name,
-        ...(mark === undefined ? {} : { work: { ref: mark.workRef }, workflow: mark.workflow }),
+        work: { ...inFolder, ...(mark === undefined ? {} : { ref: mark.workRef }) },
+        ...(mark === undefined ? {} : { workflow: mark.workflow }),
         onError: () => {
           failed = true
         }

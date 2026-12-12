@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '../src/contract/catalogue.js'
@@ -16,9 +16,9 @@ function harness() {
   const entry = fileURLToPath(new URL('../src/bin/vinaya-log.ts', import.meta.url))
   return {
     ...log,
-    send: async (event: string, fields: Record<string, unknown> = {}) => {
+    send: async (event: string, fields: Record<string, unknown> = {}, cwd = log.cwd) => {
       const child = Bun.spawn([process.execPath, entry, 'hook', 'codex'], {
-        cwd: log.cwd,
+        cwd,
         env: { ...process.env, VINAYA_REPO: '', VINAYA_LOG_FORGE_SYNC: 'off' },
         stdin: Buffer.from(JSON.stringify({ hook_event_name: event, session_id: sessionId, ...fields })),
         stdout: 'pipe',
@@ -128,6 +128,8 @@ test('replays a Codex session with nested agents, a follow-up and tokens summed 
       [A.usageCacheReadInputTokens]: 1,
       [A.usageOutputTokens]: 3
     })
+    // A session run at the repository root carries `.` as its folder on every record.
+    expect(records.every((record) => record.attributes[A.workFolder] === '.')).toBe(true)
     // A failed request reports no usage and is not counted; a completed one without usage leaves it unknown.
     expect(blind?.attributes).toMatchObject({ [A.usageInputTokens]: 5, [A.usageOutputTokens]: 5 })
     expect(blind?.attributes).not.toHaveProperty(A.usageUnknownReason)
@@ -340,3 +342,28 @@ test('each Codex turn end records the branch and commit once the session has com
     log.clean()
   }
 }, 120_000)
+
+test('a Codex session run in a subfolder carries that folder on every record, its token figures as Codex reports them', async () => {
+  const log = harness()
+  try {
+    expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: log.cwd }).exitCode).toBe(0)
+    const folder = join(log.cwd, 'apps', 'web')
+    mkdirSync(folder, { recursive: true })
+    await log.send('SessionStart', {}, folder)
+    await log.send('PostModelRequest', usage(40, 30, 6), folder)
+    await log.send('Stop', {}, folder)
+    const { records, gaps } = await log.read()
+    expect(gaps).toEqual([])
+    expect(records.length).toBeGreaterThan(0)
+    expect(new Set(records.map((record) => record.attributes[A.workFolder]))).toEqual(new Set(['apps/web']))
+    const main = records.find((r) => r.kind === 'span' && r.name === 'invoke_agent main')
+    // Codex's input already counts its cached input, so nothing is added to it.
+    expect(main?.attributes).toMatchObject({
+      [A.usageInputTokens]: 40,
+      [A.usageCacheReadInputTokens]: 30,
+      [A.usageOutputTokens]: 6
+    })
+  } finally {
+    log.clean()
+  }
+})

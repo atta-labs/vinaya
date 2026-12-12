@@ -2,7 +2,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
-import { isAbsolute } from 'node:path'
+import { isAbsolute, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkCustomEvent } from '../contract/custom.js'
 import { isSyncRunId, syncForge } from '../forge/sync.js'
@@ -25,13 +25,37 @@ function git(cwd: string, bounded: boolean, ...args: string[]): string | undefin
   return result.status === 0 ? result.stdout.trim() : undefined
 }
 
+/**
+ * The folder `cwd` is, relative to the repository root, with `/` between its parts: `.` at the root. Absent when the
+ * folder is not inside the root or cannot be resolved.
+ */
+function folderIn(repoRoot: string, cwd: string): string | undefined {
+  let root: string
+  let here: string
+  try {
+    root = realpathSync(repoRoot)
+    here = realpathSync(cwd)
+  } catch {
+    return undefined
+  }
+  const path = relative(root, here)
+  if (path === '') return '.'
+  if (path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path)) return undefined
+  return path.split(sep).join('/')
+}
+
 function locationFrom(cwd: string, bounded = false) {
   const repoRoot = git(cwd, bounded, 'rev-parse', '--show-toplevel') ?? cwd
   const url = process.env.VINAYA_REPO
     ? undefined
     : git(cwd, bounded, 'remote', 'get-url', 'origin')?.replace(/\.git$/, '')
   const repository = process.env.VINAYA_REPO || url?.match(/(?:\/\/[^/]+\/|^[^/]+:)([^/]+\/[^/]+)$/)?.[1]
-  return { repoRoot, ...(repository === undefined ? {} : { repository }) }
+  const folder = folderIn(repoRoot, cwd)
+  return {
+    repoRoot,
+    ...(repository === undefined ? {} : { repository }),
+    ...(folder === undefined ? {} : { folder })
+  }
 }
 
 async function stdin(limit = Number.POSITIVE_INFINITY): Promise<string> {
@@ -138,7 +162,7 @@ async function mark(argv: string[]): Promise<number> {
 export async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'hook') {
     try {
-      let where: { repoRoot: string; repository?: string } | undefined
+      let where: { repoRoot: string; repository?: string; folder?: string } | undefined
       const located = (dir: string) => {
         where = locationFrom(dir, true)
         return where

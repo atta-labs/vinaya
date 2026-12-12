@@ -705,7 +705,8 @@ describe('the run start names its task as it was when the run started', () => {
       url: 'https://github.com/acme/repo/issues/7',
       group: 'studio-v1',
       milestone: 'Studio',
-      sources: ['docs/a.md', 'docs/b.md']
+      sources: ['docs/a.md', 'docs/b.md'],
+      projects: ['log-sdk', 'vinaya']
     })
     expect(attributeOf(started, 'vinaya.work.tracker')).toBe('github')
     expect(attributeOf(started, 'vinaya.work.url')).toBe('https://github.com/acme/repo/issues/7')
@@ -715,11 +716,15 @@ describe('the run start names its task as it was when the run started', () => {
       started as { attributes?: { key: string; value: { arrayValue?: { values: { stringValue: string }[] } } }[] }
     ).attributes?.find((a) => a.key === 'vinaya.work.sources')
     expect(sources?.value.arrayValue?.values.map((v) => v.stringValue)).toEqual(['docs/a.md', 'docs/b.md'])
+    const projects = (
+      started as { attributes?: { key: string; value: { arrayValue?: { values: { stringValue: string }[] } } }[] }
+    ).attributes?.find((a) => a.key === 'vinaya.work.projects')
+    expect(projects?.value.arrayValue?.values.map((v) => v.stringValue)).toEqual(['log-sdk', 'vinaya'])
   })
 
   it('records none when the event names none', async () => {
     const started = await runSpan({})
-    for (const key of ['tracker', 'url', 'group', 'milestone', 'sources']) {
+    for (const key of ['tracker', 'url', 'group', 'milestone', 'sources', 'projects']) {
       expect(attributeOf(started, `vinaya.work.${key}`)).toBeUndefined()
     }
   })
@@ -730,7 +735,7 @@ describe('the run start names its task as it was when the run started', () => {
       url: 'https://github.com/acme/repo/issues/7',
       labels: [{ name: 'bug' }, { name: 'vinaya/tranche:studio-v1' }],
       milestone: { title: 'Studio' },
-      body: '## Documentation\n\n- `docs/a.md#top` — governs: x\n- `docs/b.md` — governs: y\n'
+      body: '**Project:** log-sdk, vinaya\n\n## Documentation\n\n- `docs/a.md#top` — governs: x\n- `docs/b.md` — governs: y\n'
     }))
     expect(full).toEqual({
       title: 'A task',
@@ -738,7 +743,8 @@ describe('the run start names its task as it was when the run started', () => {
       url: 'https://github.com/acme/repo/issues/7',
       group: 'studio-v1',
       milestone: 'Studio',
-      sources: ['docs/a.md', 'docs/b.md']
+      sources: ['docs/a.md', 'docs/b.md'],
+      projects: ['log-sdk', 'vinaya']
     })
     expect(
       issueStartOrNone(8, () => ({
