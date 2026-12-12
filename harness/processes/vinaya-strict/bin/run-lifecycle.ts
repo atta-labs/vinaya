@@ -1,8 +1,9 @@
 import { nextRoundNumber, type ReconstructedJournal } from '../tools/dev-review-policy/journal-reconstruction'
 import type { LoopState } from '../tools/dev-review-policy/types'
 import { spawn } from 'node:child_process'
-import { accessSync, constants, existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { delimiter, join, resolve as resolvePath } from 'node:path'
+import { accessSync, constants, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { delimiter, dirname, join, resolve as resolvePath } from 'node:path'
+import { ensureRunDir, runPath } from '@harness/kernel/run-paths'
 import type { Writable } from 'node:stream'
 import { hostname } from 'node:os'
 import {
@@ -448,7 +449,7 @@ export interface ResumeDeps {
   /** The live driver holding the task's lock, or null. */
   liveDriver: (root: string, task: number) => LockHolder | null
   /** The infrastructure retries the control store holds for the task; `null` when it cannot be read. */
-  infrastructureRetries: (task: number) => number | null
+  infrastructureRetries: (task: number, root?: string) => number | null
   /** Why the Engine may not continue the task's pause — another runner recorded it — or null when it may; absent, none. */
   crossRunnerRefusal?: (root: string, task: number) => string | null
 }
@@ -474,13 +475,18 @@ export const liveResumeDeps: ResumeDeps = {
     const lock = readDriverLock(root, task)
     return lock && isDriverPidAlive(lock.pid) ? lock : null
   },
-  infrastructureRetries: (task) => {
+  infrastructureRetries: (task, root) => {
     const recovered = recoverLoopState(task)
-    return recovered.status === 'ok'
-      ? recovered.value.budgets.infrastructureRetries
-      : recovered.status === 'corrupt'
-        ? null
-        : 0
+    const loop =
+      recovered.status === 'ok'
+        ? recovered.value.budgets.infrastructureRetries
+        : recovered.status === 'corrupt'
+          ? null
+          : 0
+    if (loop === null) return null
+    // The supervisor's own restarts spend the same budget; an unreadable record is an unreadable budget.
+    const restarts = root === undefined ? 0 : readEngineRestarts(root, task)
+    return restarts === null ? null : Math.max(loop, restarts)
   }
 }
 
@@ -692,6 +698,90 @@ export async function watchForRuling(
     }
     return { kind: 'stopped' }
   }
+  // An infrastructure or stale-driver pause needs no ruling while the task's durable budget holds: the watch resumes
+  // it as the driver's own. A spent budget reports itself and falls through to the ruling the pause asks for; a
+  // budget that cannot be read is a refusal, never a guess.
+  if (isAutomaticRecoveryPause(held.reason) && !isUsageLimit) {
+    const spent = Math.max(
+      deps.infrastructureRetries(task, root) ?? Number.POSITIVE_INFINITY,
+      held.infrastructureRetries ?? 0
+    )
+    if (!Number.isFinite(spent))
+      return {
+        kind: 'refused',
+        message: `task ${task}'s infrastructure retry budget cannot be read, so the pause is not resumed automatically; a Principal ruling continues it`
+      }
+    if (spent >= MAX_INFRASTRUCTURE_RETRIES) {
+      narrate(
+        `the task's ${MAX_INFRASTRUCTURE_RETRIES} automatic infrastructure retries are spent (${spent} of ${MAX_INFRASTRUCTURE_RETRIES}); the pause now waits for a Principal ruling`
+      )
+    } else {
+      const escalationPr = escalationPrOf(held)
+      const authority = {
+        authenticatedBy: 'driver-self',
+        authenticatedFrom: `${escalationPr ?? `issue-${task}`}-infrastructure-retry`
+      }
+      narrate(
+        `automatic retry ${spent} of ${MAX_INFRASTRUCTURE_RETRIES}: resuming the ${held.reason} pause with no ruling`
+      )
+      // One wait before the retry, so a cancel or a merge during it is read before anything is claimed.
+      await watch.sleep(watch.pollMs, stop)
+      while (!stop.aborted) {
+        let record: ResolutionRecord | null
+        try {
+          record = deps.readResolution(task, escalationId)
+        } catch (error) {
+          narrate(
+            `the pause's resolution could not be read: ${error instanceof Error ? error.message : String(error)}; trying again`
+          )
+          await watch.sleep(watch.pollMs, stop)
+          continue
+        }
+        if (record?.decision === 'cancel') return { kind: 'cancelled' }
+        if (
+          record?.decision === 'resume' &&
+          record.authenticatedBy === authority.authenticatedBy &&
+          record.authenticatedFrom === authority.authenticatedFrom
+        )
+          return { kind: 'recovered', escalationId }
+        if (record !== null) return { kind: 'consumed' }
+        // The pull request must be read as open: a merged or closed one ends the watch, an unread one claims nothing.
+        const pr = tolerate(() => deps.readPauseState(root, task)?.prNumber ?? held.prNumber, held.prNumber)
+        if (pr !== null) {
+          let state: PrOpenState
+          try {
+            state = deps.fetchPrState(pr)
+          } catch (error) {
+            narrate(`a forge read failed: ${error instanceof Error ? error.message : String(error)}; trying again`)
+            await watch.sleep(watch.pollMs, stop)
+            continue
+          }
+          if (state === 'MERGED' || state === 'CLOSED')
+            return { kind: 'ended', state: state === 'MERGED' ? 'merged' : 'closed', pr }
+        }
+        try {
+          deps.resolveEscalation(
+            task,
+            escalationId,
+            escalationPr,
+            'resume',
+            authority.authenticatedBy,
+            authority.authenticatedFrom
+          )
+          return { kind: 'recovered', escalationId }
+        } catch (error) {
+          if (error instanceof ReplayedResolutionError) return { kind: 'consumed' }
+          if (error instanceof WrongTargetResolutionError) return { kind: 'refused', message: error.message }
+          if (error instanceof StaleEscalationError) return { kind: 'recovered', escalationId }
+          narrate(
+            `claiming the resolution failed: ${error instanceof Error ? error.message : String(error)}; reading it again`
+          )
+          await watch.sleep(watch.pollMs, stop)
+        }
+      }
+      return { kind: 'stopped' }
+    }
+  }
   // A ruling "newer than the pause" is measured from the ordinal the escalation was raised under.
   let baseline: number | null = tolerate(
     () => deps.readEscalationRecord(task, escalationId)?.rulingOrdinal ?? null,
@@ -836,7 +926,7 @@ export function claimResume(root: string, request: ResumeRequest, deps: ResumeDe
   const escalationPr = escalationPrOf(held)
   const escalationId = escalationIdOf(held)
   const retriesSoFar = Math.max(
-    deps.infrastructureRetries(task) ?? Number.POSITIVE_INFINITY,
+    deps.infrastructureRetries(task, root) ?? Number.POSITIVE_INFINITY,
     held.infrastructureRetries ?? 0
   )
   const hostRepair = isHostRepairPause(held.reason)
@@ -1265,5 +1355,193 @@ export function onShutdownSignals(onSignal: (signal: 'SIGINT' | 'SIGTERM') => vo
   })
   return () => {
     for (const [signal, handler] of handlers) process.off(signal, handler)
+  }
+}
+
+// --- the supervisor: restarting a crashed Engine child ----------------------------
+
+const engineRestartsPath = (root: string, task: number): string =>
+  runPath(root, task, { area: 'control', file: 'engine-restarts.json' })
+
+/**
+ * The restarts the supervisor has spent on the task, from its durable record: 0 when none was ever written, `null`
+ * when the record exists and cannot be read — an unreadable budget is never read as an empty one.
+ */
+export function readEngineRestarts(root: string, task: number): number | null {
+  const path = engineRestartsPath(root, task)
+  if (!existsSync(path)) return 0
+  try {
+    const parsed = JSON.parse(readFileSync(path, 'utf8')) as { restarts?: unknown }
+    return typeof parsed.restarts === 'number' && Number.isInteger(parsed.restarts) && parsed.restarts >= 0
+      ? parsed.restarts
+      : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Spends one restart durably, before the child it pays for is launched, and returns the count. The count is never
+ * lower than what the pause record already spent, so a restart and a pause draw on one budget. Throws when the
+ * record cannot be read or written.
+ */
+export function recordEngineRestart(root: string, task: number, paused = 0): number {
+  const held = readEngineRestarts(root, task)
+  if (held === null) throw new Error(`task ${task}'s engine restart record cannot be read`)
+  const next = Math.max(held, paused) + 1
+  const path = engineRestartsPath(root, task)
+  ensureRunDir(dirname(path), root)
+  const staged = `${path}.${process.pid}.tmp`
+  writeFileSync(staged, JSON.stringify({ restarts: next }), 'utf8')
+  renameSync(staged, path)
+  return next
+}
+
+/** How a supervised child ended: its exit code, or the signal that ended it. */
+export interface ChildExit {
+  code: number | null
+  signal: string | null
+}
+
+export interface SupervisedChild {
+  pid: number
+  exited: Promise<ChildExit>
+}
+
+export type SuperviseOutcome =
+  /** The child ended on its own terms (completed, paused, or failed with a record): no restart. */
+  | 'finished'
+  /** The Principal's cancel or the supervisor's own shutdown signal ended recovery. */
+  | 'cancelled'
+  /** The task's automatic retries are spent. */
+  | 'spent'
+  /** The retry budget could not be read or written. */
+  | 'budget_unreadable'
+  /** A live driver other than the dead child holds the task's lock. */
+  | 'foreign_driver'
+
+export interface SuperviseResult {
+  outcome: SuperviseOutcome
+  exitCode: number
+  /** The restarts this supervisor started. */
+  restarts: number
+}
+
+export interface SuperviseDeps {
+  /** Launches one fresh child with the run's own arguments; may throw. */
+  spawnChild: () => SupervisedChild
+  /** The retries the task has spent (pauses and restarts alike); `null` when unreadable. */
+  readBudget: () => number | null
+  /** Spends one restart durably and returns the new count; throws when it cannot. */
+  recordRestart: () => number
+  /** The live driver holding the task's lock, or null. */
+  liveDriver: (deadChildPid: number | null) => LockHolder | null
+  /** Ends whatever the dead child left running and releases the lock it held. */
+  fenceChild: (pid: number) => void
+  /** True once a cancel or a shutdown signal was received. */
+  cancelled: () => boolean
+  /** True when the task already completed, so a child lost afterwards has nothing left to continue; absent, never. */
+  completed?: () => boolean | Promise<boolean>
+  /** Reports a line to the run's own output. */
+  narrate: (line: string) => void
+  /** Reports a stop the Principal must read; best effort. */
+  reportStop: (outcome: SuperviseOutcome, detail: string) => void
+  /** Writes one driver-attributed record of an automatic restart; best effort. */
+  recordRecovery: (detail: { attempt: number; cause: string }) => void
+  /** The cap; absent, `MAX_INFRASTRUCTURE_RETRIES`. */
+  max?: number
+}
+
+/** A child that was killed, or exited with a code the runner never returns, did not end on its own terms. */
+export const childCrashed = (exit: ChildExit): boolean =>
+  exit.signal !== null || (exit.code !== 0 && exit.code !== 1 && exit.code !== 2)
+
+/**
+ * Keeps one Engine child alive for the task. A child that ends on its own terms ends supervision; one that crashed
+ * is fenced, its driver lock released, and one fresh child is started from the same checkpoint — each restart spent
+ * from the task's durable budget before it is launched, a failed launch included. Cancellation, an unreadable budget,
+ * another live driver and a spent cap each end it with a report.
+ */
+export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseResult> {
+  const max = deps.max ?? MAX_INFRASTRUCTURE_RETRIES
+  let restarts = 0
+  let cause = ''
+  const launch = (): SupervisedChild | null => {
+    try {
+      return deps.spawnChild()
+    } catch (error) {
+      cause = `the launch failed: ${error instanceof Error ? error.message : String(error)}`
+      deps.narrate(cause)
+      return null
+    }
+  }
+  const stop = (outcome: SuperviseOutcome, exitCode: number, detail?: string): SuperviseResult => {
+    if (detail !== undefined) {
+      deps.narrate(detail)
+      try {
+        deps.reportStop(outcome, detail)
+      } catch {
+        // The report is best effort; the stop stands.
+      }
+    }
+    return { outcome, exitCode, restarts }
+  }
+  let child = launch()
+  for (;;) {
+    let deadPid: number | null = null
+    if (child !== null) {
+      const exit = await child.exited
+      deadPid = child.pid
+      child = null
+      try {
+        deps.fenceChild(deadPid)
+      } catch (error) {
+        deps.narrate(`fencing child ${deadPid} failed: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      if (!childCrashed(exit)) return { outcome: 'finished', exitCode: exit.code ?? 1, restarts }
+      cause =
+        exit.signal !== null ? `the child was killed by ${exit.signal}` : `the child exited with code ${exit.code}`
+    }
+    if (deps.cancelled()) return stop('cancelled', 130)
+    if (deps.completed !== undefined && (await deps.completed()))
+      return stop('finished', 0, 'the task already completed; the lost child is not restarted')
+    const foreign = deps.liveDriver(deadPid)
+    if (foreign !== null)
+      return stop(
+        'foreign_driver',
+        1,
+        `another driver (pid ${foreign.pid}) holds the task; the dead child is not restarted`
+      )
+    const spent = deps.readBudget()
+    if (spent === null)
+      return stop(
+        'budget_unreadable',
+        1,
+        'the task’s infrastructure retry budget cannot be read; the crashed child is not restarted'
+      )
+    if (spent >= max)
+      return stop(
+        'spent',
+        1,
+        `the task’s ${max} automatic infrastructure retries are spent (${spent} of ${max}); ${cause}; a Principal decides how to continue`
+      )
+    let attempt: number
+    try {
+      attempt = deps.recordRestart()
+    } catch (error) {
+      return stop(
+        'budget_unreadable',
+        1,
+        `the restart could not be recorded durably (${error instanceof Error ? error.message : String(error)}); the crashed child is not restarted`
+      )
+    }
+    restarts += 1
+    deps.narrate(`restarting from the last checkpoint (retry ${attempt} of ${max}): ${cause}`)
+    try {
+      deps.recordRecovery({ attempt, cause })
+    } catch {
+      // The record is best effort; it never blocks a restart.
+    }
+    child = launch()
   }
 }

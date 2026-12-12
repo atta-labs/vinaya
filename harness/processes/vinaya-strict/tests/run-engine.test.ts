@@ -28,6 +28,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -87,7 +88,13 @@ import {
 import { readPauseState } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
-import { currentRunGeneration, resumeEffort, runIdentityOfTask } from '../bin/run-lifecycle'
+import {
+  currentRunGeneration,
+  readEngineRestarts,
+  resumeEffort,
+  runIdentityOfTask,
+  superviseEngine
+} from '../bin/run-lifecycle'
 import { createHandoff } from '../executing/handoff'
 import type { DeveloperPromptFacts } from '../executing/developer-prompt'
 import {
@@ -121,7 +128,9 @@ import {
   liveRecovery,
   runDirectory,
   type EngineArgs,
-  withLoadedFlow
+  withLoadedFlow,
+  childArgv,
+  superviseLive
 } from '../bin/run-engine'
 import { stagedPullRequestStore } from '../loops/dev-review/v2/flow-v2-live'
 import { ENGINE_FORGE_RETRY_MAX_ATTEMPTS } from '../loops/dev-review/standalone/dev-review-loop/stop-decision'
@@ -2751,5 +2760,109 @@ describe('recordUsage writes input tokens as OpenTelemetry defines them', () => 
     })
     const { written } = record('codex', line, configDir)
     expect(written).toMatchObject({ inputTokens: 500, outputTokens: 20, cacheReadInputTokens: 300 })
+  })
+})
+
+describe('a lost Engine child is replaced by one fresh execution of the same task', () => {
+  const original: EngineArgs = {
+    task: 2741,
+    agent: 'codex',
+    dryRun: false,
+    model: 'gpt-test',
+    effort: 'high',
+    flow: 'v2'
+  }
+
+  test('the replacement child takes the original task, flow, agent, model and effort', async () => {
+    const launched: string[][] = []
+    const exits = [
+      { code: null, signal: 'SIGKILL' },
+      { code: 0, signal: null }
+    ]
+    let budget = 0
+    const result = await superviseEngine({
+      spawnChild: () => {
+        launched.push(childArgv(original))
+        return { pid: 500 + launched.length, exited: Promise.resolve(exits.shift()!) }
+      },
+      readBudget: () => budget,
+      recordRestart: () => ++budget,
+      liveDriver: () => null,
+      fenceChild: () => {},
+      cancelled: () => false,
+      narrate: () => {},
+      reportStop: () => {},
+      recordRecovery: () => {}
+    })
+    expect(result).toEqual({ outcome: 'finished', exitCode: 0, restarts: 1 })
+    expect(launched).toHaveLength(2)
+    expect(launched[1]).toEqual(launched[0]!)
+    expect(launched[1]).toEqual([
+      '--task',
+      '2741',
+      '--agent',
+      'codex',
+      '--model',
+      'gpt-test',
+      '--effort',
+      'high',
+      '--flow',
+      'v2'
+    ])
+    // The child's own arguments parse back to the same run.
+    expect(parseArgs(launched[1]!)).toEqual(original)
+  })
+
+  test('superviseLive starts a real detached child, replaces it once after it is killed, and passes the arguments on', async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'supervise-live-')))
+    const script = join(dir, 'child.ts')
+    const marker = join(dir, 'ran-once')
+    const argsFile = join(dir, 'args.json')
+    writeFileSync(
+      script,
+      [
+        "import { appendFileSync, existsSync, writeFileSync } from 'node:fs'",
+        `appendFileSync(${JSON.stringify(argsFile)}, JSON.stringify({ argv: process.argv.slice(2), child: process.env.VINAYA_ENGINE_SUPERVISED_CHILD }) + '\\n')`,
+        `if (!existsSync(${JSON.stringify(marker)})) {`,
+        `  writeFileSync(${JSON.stringify(marker)}, '1')`,
+        "  process.kill(process.pid, 'SIGKILL')",
+        '}',
+        'process.exit(0)'
+      ].join('\n')
+    )
+    const code = await superviseLive({ ...original, task: 98_741 }, dir, { scriptPath: script })
+    expect(code).toBe(0)
+    const runs = readFileSync(argsFile, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    expect(runs).toHaveLength(2)
+    expect(runs[1]).toEqual(runs[0])
+    expect(runs[1].child).toBe('1')
+    expect(runs[1].argv).toEqual(childArgv({ ...original, task: 98_741 }))
+    // The restart was spent durably, in the task's own record.
+    expect(readEngineRestarts(dir, 98_741)).toBe(1)
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  test('a lost child of a task that already completed is not restarted', async () => {
+    let spawned = 0
+    const result = await superviseEngine({
+      spawnChild: () => {
+        spawned += 1
+        return { pid: 900, exited: Promise.resolve({ code: null, signal: 'SIGKILL' }) }
+      },
+      readBudget: () => 0,
+      recordRestart: () => 1,
+      liveDriver: () => null,
+      fenceChild: () => {},
+      cancelled: () => false,
+      completed: () => true,
+      narrate: () => {},
+      reportStop: () => {},
+      recordRecovery: () => {}
+    })
+    expect(result).toMatchObject({ outcome: 'finished', restarts: 0 })
+    expect(spawned).toBe(1)
   })
 })

@@ -1,0 +1,5 @@
+---
+"@attalabs/vinaya": patch
+---
+
+On the Engine (flow v2), infrastructure and stale-driver stops are retried automatically within one durable budget of five per task, and a crashed Engine child is restarted by its surviving supervisor from the last readable checkpoint. A clean infrastructure pause and a stale-driver stop each spend one retry; a pause with budget left resumes with no ruling, claimed as `driver-self` so the Log attributes it to the driver. Each restart is spent durably before the fresh child is launched, a failed launch included; the dead child's process group is ended and its driver lock released, so one driver holds the task. The fresh child runs the same task, flow, agent, model and effort, restores the execution round and reconciles effects by identity, on Claude Code and Codex. A spent cap, an unreadable budget, a cancel, a finished child, another live driver or a checkpoint from another agent ends recovery with a report in the driver log and on standard error. The standalone loop keeps its own count and bounds.

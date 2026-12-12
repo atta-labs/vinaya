@@ -19,7 +19,7 @@ import {
   readExecutionRound
 } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
 import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
-import { restoreExecutionRound } from '../../bin/run-lifecycle'
+import { liveResumeDeps, restoreExecutionRound, superviseEngine, watchForRuling } from '../../bin/run-lifecycle'
 import {
   checkpointFile,
   createWorld,
@@ -54,6 +54,39 @@ describe.each(ENGINE_RUNNERS)('%s', (runner) => {
       expect(first.result.exitCode).toBe(2)
       const second = await leg(runner, world)
       expect(second.result.exitCode).toBe(0)
+      await expectCleanRun(world)
+    })
+
+  for (const round of [2, 3] as const)
+    test(`a child lost in round ${round} is restarted by the supervisor and continues the same checkpoint with one reconciled effect`, async () => {
+      const world = createWorld()
+      const children: Array<ReturnType<typeof leg>> = []
+      let budget = 0
+      const result = await superviseEngine({
+        spawnChild: () => {
+          const first = children.length === 0
+          const run = leg(runner, world, first ? { round, at: 'push-before-acknowledgement' } : undefined)
+          children.push(run)
+          return {
+            pid: 7000 + children.length,
+            // The lost child is reported as killed; the fresh one reports its own exit.
+            exited: run.then((done) =>
+              first ? { code: null, signal: 'SIGKILL' } : { code: done.result.exitCode, signal: null }
+            )
+          }
+        },
+        readBudget: () => budget,
+        recordRestart: () => ++budget,
+        liveDriver: () => null,
+        fenceChild: () => clearDriverLock(world.runtimeDir, TASK),
+        cancelled: () => false,
+        narrate: () => {},
+        reportStop: () => {},
+        recordRecovery: () => {}
+      })
+      expect(result).toEqual({ outcome: 'finished', exitCode: 0, restarts: 1 })
+      expect(children).toHaveLength(2)
+      // Round restored from the checkpoint, every head on the remote once, every effect acknowledged.
       await expectCleanRun(world)
     })
 
@@ -332,4 +365,52 @@ describe.each(ENGINE_RUNNERS)('%s records token usage', (runner) => {
       )
     })
   }
+})
+
+describe.each(['claude', 'codex'] as const)('%s automatic recovery attribution', (agent) => {
+  test('an infrastructure pause held in round 3 resumes as driver-self, once, in the same round', async () => {
+    const claims: Array<{ by: string; from: string }> = []
+    const held = {
+      task: TASK,
+      round: 3,
+      head: 'abc',
+      branch: `task/issue-${TASK}`,
+      prNumber: 81,
+      reason: 'infrastructure' as const,
+      pausedAt: '2026-01-01T00:00:00.000Z',
+      agent,
+      escalationId: 'esc-round-3',
+      detail: 'the child was lost',
+      infrastructureRetries: 2
+    }
+    const deps = {
+      ...liveResumeDeps,
+      readPauseState: () => held,
+      readEscalationRecord: () => ({ rulingOrdinal: 0 }) as never,
+      readResolution: () => null,
+      infrastructureRetries: () => 2,
+      resolveEscalation: (
+        _task: number,
+        _id: string,
+        _pr: number | null,
+        _decision: string,
+        by: string,
+        from: string
+      ) => {
+        claims.push({ by, from })
+        return {} as never
+      },
+      fetchPrState: () => 'OPEN' as const
+    }
+    const dir = mkdtempSync(join(tmpdir(), 'attribution-'))
+    scratch.push(dir)
+    const result = await watchForRuling(
+      dir,
+      TASK,
+      { deps: deps as never, pollMs: 1, sleep: async () => {} },
+      new AbortController().signal
+    )
+    expect(result).toEqual({ kind: 'recovered', escalationId: 'esc-round-3' })
+    expect(claims).toEqual([{ by: 'driver-self', from: '81-infrastructure-retry' }])
+  })
 })
