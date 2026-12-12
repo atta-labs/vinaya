@@ -46,6 +46,7 @@ import {
   approvePlanReview,
   decidePlanReview,
   planReviewStatus,
+  recordDraftCheck,
   resolveReviewerAgent,
   type ReviewStatus,
   type StartOutcome,
@@ -1397,7 +1398,12 @@ export async function checkStoredPlanDraft(
 ): Promise<DraftCheckOutcome> {
   const stored = readStoredPlanDraft(tranche, runtimeDir)
   if (!stored.ok) return stored
-  return { ok: true, report: await checkDraft(stored.draft) }
+  const report = await checkDraft(stored.draft)
+  // A clean check of the draft as stored is what gates a vibe draft, which no review round judges.
+  if (!report.blocking && report.fingerprint === stored.fingerprint) {
+    recordDraftCheck(runtimeDir, tranche, stored.fingerprint)
+  }
+  return { ok: true, report }
 }
 
 /** The exact Issue and brief of each task of the tranche's stored draft (one task when `task` is given). Writes nothing. */
@@ -1610,7 +1616,10 @@ function postPlanReviewRecords(
  * write gate `task_issue_create` runs, with the draft's tasks given to the brief
  * render so a bare task number in an edge resolves. Nothing is written unless
  * the stored draft's current fingerprint is approved by the review and by the
- * Principal, and every named task is an approved task. A task that already has
+ * Principal, and every named task is an approved task. A vibe draft has no
+ * review: its one task is publishable once the whole-draft check passed at the
+ * current fingerprint and the Principal approved it, and no review record is
+ * posted on its Issue. A task that already has
  * an Issue number is reported, never written again. Before a write, the open
  * Issues carrying the tranche's label are searched for one whose title names
  * the task: an equal one is recorded as the task's Issue, a differing one stops
@@ -1646,7 +1655,15 @@ export async function publishApprovedTasks(
   const reviewed = readStoredPlanReviewStatus(input.tranche, deps)
   if (!reviewed.ok) return stop(reviewed.findings.map((f) => f.message).join('; '), 'Submit the draft first.')
   const { status } = reviewed
-  if (!status.approved) {
+  // A vibe draft records a finished change: the whole-draft check at its fingerprint stands in for the review round.
+  const vibe = status.vibe && status.vibeChecked
+  if (status.vibe && !status.vibeChecked) {
+    return stop(
+      `the vibe draft of "${input.tranche}" was not checked as a whole at ${status.fingerprint}, so nothing was written`,
+      'Run `plan_draft_check` on the current draft until it reports no blocking finding, then publish.'
+    )
+  }
+  if (!status.approved && !vibe) {
     return stop(
       `the draft of "${input.tranche}" at ${status.fingerprint} is not approved, so nothing was written`,
       'Review the draft with `plan_review_start` until `plan_review_status` reports its current fingerprint approved.'
@@ -1658,7 +1675,7 @@ export async function publishApprovedTasks(
       'Show the Principal the approved plan; once they approve this fingerprint, record it with `plan_approve`.'
     )
   }
-  const approved = new Set(status.approvedTasks)
+  const approved = new Set(vibe ? stored.draft.tasks.map((t) => t.number) : status.approvedTasks)
   const named = [...new Set(input.tasks ?? [...approved])].sort((a, b) => a - b)
   const notApproved = named.filter((n) => !approved.has(n))
   if (notApproved.length > 0) {
@@ -1843,8 +1860,11 @@ export async function publishApprovedTasks(
     writePlanDraft(runtimeDir, draft)
     published.push({ task: number, issue: issueNumber, url: written.url, alreadyPublished: false })
   }
-  const recordFindings = postPlanReviewRecords(draft, approved, status.fingerprint, forge, warnings)
-  if (recordFindings !== null) return stopAt(recordFindings)
+  // No round judged a vibe draft, so there is no review to record on its Issue.
+  if (!vibe) {
+    const recordFindings = postPlanReviewRecords(draft, approved, status.fingerprint, forge, warnings)
+    if (recordFindings !== null) return stopAt(recordFindings)
+  }
   return { ok: true, tasks: published, warnings }
 }
 

@@ -75,6 +75,8 @@ type World = {
   marks: string[][]
   deps: VibeShipDeps
   drafts: Map<string, { draft: PlanDraft; approved: boolean }>
+  /** Every planner tool the command called, in order. */
+  toolsCalled: string[]
 }
 
 /**
@@ -112,6 +114,7 @@ function world(opts: { actor?: string; markFails?: boolean } = {}): World {
   const programCwds: Record<string, string> = {}
   const marks: string[][] = []
   const drafts = new Map<string, { draft: PlanDraft; approved: boolean }>()
+  const toolsCalled: string[] = []
   const draftOf = (name: string): PlanDraft =>
     ({
       schemaVersion: 1,
@@ -138,8 +141,11 @@ function world(opts: { actor?: string; markFails?: boolean } = {}): World {
             ? { ok: true, result: { draft: stored.draft, fingerprint: FINGERPRINT } }
             : { ok: false, message: 'none' }
         }
-        if (tool === 'plan_review_status') {
-          return { ok: true, result: { status: { approved: stored?.approved ?? false, openFindings: [] } } }
+        toolsCalled.push(tool)
+        if (tool === 'plan_draft_check') {
+          return stored?.approved
+            ? { ok: true, result: { fingerprint: FINGERPRINT, warnings: [] } }
+            : { ok: false, message: 'task 1: a blocking finding' }
         }
         if (tool === 'plan_approve') {
           calls.push(`approve ${name} ${String(args.fingerprint)}`)
@@ -190,7 +196,7 @@ function world(opts: { actor?: string; markFails?: boolean } = {}): World {
     },
     out: () => {}
   }
-  return { remote, main, work, runtime, calls, programCwds, marks, deps, drafts }
+  return { remote, main, work, runtime, calls, programCwds, marks, deps, drafts, toolsCalled }
 }
 
 describe('vibe ship refuses an unfit branch, writing nothing', () => {
@@ -332,14 +338,44 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
     expect(w.calls.filter((c) => !c.startsWith('dispatch'))).toEqual([])
   })
 
-  it('a draft the review did not approve publishes nothing', async () => {
+  it('a draft whose whole-draft check has a blocking finding publishes nothing', async () => {
     const w = world()
     await runVibeShip({ agent: 'claude' }, w.deps)
     const stored = w.drafts.get(vibeDraftName('feature/shine'))
     if (stored) stored.approved = false
     const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
     expect(result.kind).toBe('refused')
+    expect(result.message).toContain('whole-draft check')
     expect(w.calls.filter((c) => !c.startsWith('dispatch'))).toEqual([])
+  })
+
+  it('--agent stops on a draft with a blocking whole-draft check, writing no ship record', async () => {
+    const w = world()
+    const dispatch = w.deps.dispatch
+    w.deps.dispatch = async (role, agent, prompt, opts) => {
+      const handle = await dispatch(role, agent, prompt, opts)
+      const stored = w.drafts.get(vibeDraftName('feature/shine'))
+      if (stored) stored.approved = false
+      return handle
+    }
+    const result = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(result.kind).toBe('refused')
+    expect(existsSync(w.runtime)).toBe(false)
+  })
+
+  it('reads no review verdict in either invocation, and the Planner prompt names no plan review tool', async () => {
+    const w = world()
+    const prompts: string[] = []
+    const dispatch = w.deps.dispatch
+    w.deps.dispatch = (role, agent, prompt, opts) => {
+      prompts.push(prompt)
+      return dispatch(role, agent, prompt, opts)
+    }
+    expect((await runVibeShip({ agent: 'claude' }, w.deps)).kind).toBe('stopped')
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).kind).toBe('opened')
+    expect(w.toolsCalled.filter((t) => t.startsWith('plan_review'))).toEqual([])
+    expect(prompts[0]).not.toContain('plan_review')
+    expect(prompts[0]).not.toContain('plan review')
   })
 
   it('the approving run ships the recorded head with uncommitted tracked changes left in place', async () => {
