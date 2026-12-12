@@ -688,7 +688,7 @@
             "ALL_ATTRIBUTE_NAMES": ["const ALL_ATTRIBUTE_NAMES: readonly string[]"],
             "ALL_EVENT_NAMES": ["const ALL_EVENT_NAMES: readonly string[]"],
             "ALL_SPAN_NAMES": ["const ALL_SPAN_NAMES: readonly string[]"],
-            "ATTRIBUTE_NAMES": ["sha256:c82800b1be9b6ef7c4f4e9802d32b4a501321b39402d7762efd2a03b1923b4a3"],
+            "ATTRIBUTE_NAMES": ["sha256:7d4cb6c23a04a972febc5129016a5c457c7ff540770b063db6358c69943b3b6e"],
             "ActionVerified": [
               "type ActionVerified = { action: string; target: string; result: 'success' | 'failure' | 'uncertain'; errorType?: string; };"
             ],
@@ -789,7 +789,7 @@
             "CustomFieldValue": ["type CustomFieldValue = string | number | boolean;"],
             "DEFAULT_KEEP_DAYS": ["const DEFAULT_KEEP_DAYS = 90"],
             "DevReviewLoopEvent": ["type DevReviewLoopEvent = z.infer<typeof DevReviewLoopEventSchema>;"],
-            "DevReviewLoopEventSchema": ["sha256:bd1ccb73988661c657ca21d23fff5e1d1c4be4ce32bb3132f4a189ad29a91908"],
+            "DevReviewLoopEventSchema": ["sha256:5b5e6421109e0c19cf62db56ab6790321a1a08450370ada0318bfae968567c0e"],
             "DispatchEvent": ["type DispatchEvent = z.infer<typeof DispatchEventSchema>;"],
             "DispatchEventSchema": ["sha256:2cd9a6fb0f2c7744cc9d1b73c0b359af9947f7428424dd94cafe3d7461b10939"],
             "DispatchOutcome": ["type DispatchOutcome = z.infer<typeof DispatchOutcomeSchema>;"],
@@ -884,7 +884,7 @@
               "type LocalCopyReport = { sent: number; setAside: Array<{ file: string; offset: number; reason: string; }>; failures: Array<{ file?: string; offset?: number; reason: string; }>; };"
             ],
             "LogEvent": ["type LogEvent = z.infer<typeof LogEventSchema>;"],
-            "LogEventSchema": ["sha256:0f66e379555087e9e14f1df0db93955cf8dc749d0be0490bc937e17d7cf7e01a"],
+            "LogEventSchema": ["sha256:2993e7549ff54279c9fc86c49a957d8943f0c0bdd4599c017c867481927fb5af"],
             "LogHandle": ["sha256:5f60cad627e095804194ce4184f0ce50f1e00d7101a047c732fb8093150c0274"],
             "LogStore": [
               "interface LogStore { /** Idempotently append records (raw ndjson strings or event objects). Redacts at this write (sink) boundary. */ append(records: readonly (string | object)[]): AppendOutcome; /** Read one page from `cursor` (validation + provenance + unknown-version preservation + transport-boundary redaction). */ readPage(cursor: number | null, limit: number): ReadPage; /** Remove exactly the named identities. Returns how many were present and removed. */ acknowledge(identities: readonly RecordIdentity[]): number; /** How many records are currently held. */ size(): number; }"
@@ -1046,7 +1046,7 @@
             ],
             "UsageUnits": ["type UsageUnits = z.infer<typeof UsageUnitsSchema>;"],
             "Work": [
-              "type Work = { ref?: string | undefined; title?: string | undefined; change?: string | undefined; commit?: string | undefined; /** The tracker's name, such as `github`. */ tracker?: string | undefined; /** The task's address in its tracker. */ url?: string | undefined; /** The batch the task belongs to. */ group?: string | undefined; /** The larger goal the task serves. */ milestone?: string | undefined; /** The document paths the task was planned from. */ sources?: string[] | undefined; };"
+              "type Work = { ref?: string | undefined; title?: string | undefined; change?: string | undefined; commit?: string | undefined; /** The tracker's name, such as `github`. */ tracker?: string | undefined; /** The task's address in its tracker. */ url?: string | undefined; /** The batch the task belongs to. */ group?: string | undefined; /** The larger goal the task serves. */ milestone?: string | undefined; /** The document paths the task was planned from. */ sources?: string[] | undefined; /** The project names the task names. */ projects?: string[] | undefined; /** The folder the session ran in, relative to the repository root: `.` at the root. */ folder?: string | undefined; };"
             ],
             "WorkSchema": [
               "const WorkSchema: z.ZodObject<{ ref: z.ZodNullable<z.ZodString>; repo: z.ZodNullable<z.ZodString>; change: z.ZodNullable<z.ZodString>; revision: z.ZodNullable<z.ZodString>; }, \"strict\", z.ZodTypeAny, { repo: string | null; ref: string | null; change: string | null; revision: string | null; }, { repo: string | null; ref: string | null; change: string | null; revision: string | null; }>"
@@ -1172,7 +1172,7 @@
             "ALL_ATTRIBUTE_NAMES": ["const ALL_ATTRIBUTE_NAMES: readonly string[]"],
             "ALL_EVENT_NAMES": ["const ALL_EVENT_NAMES: readonly string[]"],
             "ALL_SPAN_NAMES": ["const ALL_SPAN_NAMES: readonly string[]"],
-            "ATTRIBUTE_NAMES": ["sha256:c82800b1be9b6ef7c4f4e9802d32b4a501321b39402d7762efd2a03b1923b4a3"],
+            "ATTRIBUTE_NAMES": ["sha256:7d4cb6c23a04a972febc5129016a5c457c7ff540770b063db6358c69943b3b6e"],
             "AttributeName": ["type AttributeName = (typeof ATTRIBUTE_NAMES)[keyof typeof ATTRIBUTE_NAMES];"],
             "EARLIER_EVENT_PREFIX": ["const EARLIER_EVENT_PREFIX = \"vinaya.earlier.\""],
             "EARLIER_WRITER_PREFIX": ["const EARLIER_WRITER_PREFIX = \"earlier:\""],
@@ -1392,7 +1392,7 @@
             "CustomFieldType": ["type CustomFieldType = 'text' | 'number' | 'boolean' | string[];"],
             "CustomFieldValue": ["type CustomFieldValue = string | number | boolean;"],
             "DevReviewLoopEvent": ["type DevReviewLoopEvent = z.infer<typeof DevReviewLoopEventSchema>;"],
-            "DevReviewLoopEventSchema": ["sha256:bd1ccb73988661c657ca21d23fff5e1d1c4be4ce32bb3132f4a189ad29a91908"],
+            "DevReviewLoopEventSchema": ["sha256:5b5e6421109e0c19cf62db56ab6790321a1a08450370ada0318bfae968567c0e"],
             "DispatchEvent": ["type DispatchEvent = z.infer<typeof DispatchEventSchema>;"],
             "DispatchEventSchema": ["sha256:2cd9a6fb0f2c7744cc9d1b73c0b359af9947f7428424dd94cafe3d7461b10939"],
             "DispatchOutcome": ["type DispatchOutcome = z.infer<typeof DispatchOutcomeSchema>;"],
@@ -1443,7 +1443,7 @@
               "const LineageSchema: z.ZodObject<{ run: z.ZodNullable<z.ZodString>; attempt: z.ZodNullable<z.ZodNumber>; parent: z.ZodNullable<z.ZodString>; }, \"strict\", z.ZodTypeAny, { run: string | null; attempt: number | null; parent: string | null; }, { run: string | null; attempt: number | null; parent: string | null; }>"
             ],
             "LogEvent": ["type LogEvent = z.infer<typeof LogEventSchema>;"],
-            "LogEventSchema": ["sha256:0f66e379555087e9e14f1df0db93955cf8dc749d0be0490bc937e17d7cf7e01a"],
+            "LogEventSchema": ["sha256:2993e7549ff54279c9fc86c49a957d8943f0c0bdd4599c017c867481927fb5af"],
             "LogStore": [
               "interface LogStore { /** Idempotently append records (raw ndjson strings or event objects). Redacts at this write (sink) boundary. */ append(records: readonly (string | object)[]): AppendOutcome; /** Read one page from `cursor` (validation + provenance + unknown-version preservation + transport-boundary redaction). */ readPage(cursor: number | null, limit: number): ReadPage; /** Remove exactly the named identities. Returns how many were present and removed. */ acknowledge(identities: readonly RecordIdentity[]): number; /** How many records are currently held. */ size(): number; }"
             ],
