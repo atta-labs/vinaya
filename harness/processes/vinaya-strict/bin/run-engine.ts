@@ -285,13 +285,16 @@ import {
   attributeDriverToolCalls,
   createLivePublicationState,
   createLiveDeveloperContext,
+  type EnginePublication,
   type LiveDeveloperContextLoopDeps,
   type LivePublicationScope,
   type LivePublicationState,
   installDependenciesOwedAfterMerge,
   mergeMovedDefaultBranchReport,
+  pendingPushOperation,
   resolvePublicationBase
 } from '../loops/dev-review/actions/live-developer-context'
+import { pushBranchClassified } from '../loops/dev-review/standalone/dev-review-loop/developer-defaults'
 import {
   checkTaskDispatchReadiness,
   createTaskWorktree,
@@ -2960,6 +2963,7 @@ function refusal<T>(check: string, output: string): DevToolResult<T> {
  */
 export function engineLiveDevToolsContext(input: {
   repairPlan?: DevToolContext['repairPlan']
+  enginePublication?: EnginePublication
   branch: string
   worktreePath: string
   task: number
@@ -2979,6 +2983,8 @@ export function engineLiveDevToolsContext(input: {
   /** Closes this turn's launch record, completed, with the Developer's vendor session bound. */
   completeTurn: (resumeId: string | null) => void
   state: LivePublicationState
+  /** Settles a landed push left started before a checkpoint or Developer restart. */
+  settlePublication: (head: string) => Promise<void>
   /** The protected paths written since the turn began that no driver tool call wrote. */
   changedProtectedPaths: () => string[]
 } {
@@ -2996,6 +3002,26 @@ export function engineLiveDevToolsContext(input: {
     state
   }
   let attribution: TurnWriteAttribution
+  const helpers = { ownChangesRangeBase, defaultGitWorktreeUntrackedPaths, worktreeCheckEnv }
+  const settlePublication = async (head: string): Promise<void> => {
+    const enginePublication = input.enginePublication
+    if (!enginePublication || !pendingPushOperation(input.runtimeDir, input.task, input.branch, head)) return
+    if (enginePublication.readHead() !== head) return
+    const recoveryState = createLivePublicationState()
+    recoveryState.turnPreHead = head
+    const recoveryScope = { ...scope, state: recoveryState }
+    await resolvePublicationBase(recoveryScope, head)
+    const recovery = createLiveDeveloperContext({
+      ...recoveryScope,
+      enginePublication,
+      reconcileOnly: true,
+      agent: input.agent,
+      round: input.round,
+      helpers
+    })
+    const result = await recovery.publishChanges('Fix(engine): Settle interrupted publication')
+    if (!result.ok) throw new Error(`could not settle the interrupted publication of ${head}: ${result.error.output}`)
+  }
   const buildTurnContext = (): DevToolContext => {
     attribution = startTurnWriteAttribution(
       createWorkerBoundary(vinayaWorkerBoundaryPolicies()).protectedPathsForTurn({
@@ -3010,9 +3036,10 @@ export function engineLiveDevToolsContext(input: {
     return attributeDriverToolCalls(
       createLiveDeveloperContext({
         ...scope,
+        ...(input.enginePublication ? { enginePublication: input.enginePublication } : {}),
         agent: input.agent,
         round: input.round,
-        helpers: { ownChangesRangeBase, defaultGitWorktreeUntrackedPaths, worktreeCheckEnv }
+        helpers
       }),
       attribution.driverToolCall
     )
@@ -3039,6 +3066,8 @@ export function engineLiveDevToolsContext(input: {
       task: input.task,
       round: input.round()
     })
+    const head = input.enginePublication ? deps.readWorktreeHead(input.worktreePath) : null
+    if (head !== null) await settlePublication(head)
     // The default branch is merged in before the head is read, so the base check sees the merge as the turn's
     // starting point; a conflicting merge is aborted and its files lead the turn's prompt.
     const merge = mergeMovedDefaultBranchReport(scope)
@@ -3067,7 +3096,14 @@ export function engineLiveDevToolsContext(input: {
     runChecks: () => servingDeveloperToolCall(() => turn.runChecks()),
     fetchDocumentation: (request) => servingDeveloperToolCall(() => turn.fetchDocumentation(request))
   }
-  return { context, beginTurn, completeTurn, state, changedProtectedPaths: () => attribution.changedPaths() }
+  return {
+    context,
+    beginTurn,
+    completeTurn,
+    state,
+    settlePublication,
+    changedProtectedPaths: () => attribution.changedPaths()
+  }
 }
 
 /** The dev-tools bridge program under `repoRoot`: the shim runs it directly. */
@@ -3211,6 +3247,23 @@ export function remoteHeadOf(forge: Pick<EngineForge, 'resolveHead'>, branch: st
     if (err instanceof RemoteBranchAbsentError) return null
     throw err
   }
+}
+
+/** Read one full ref from the controller's URL, outside the worker's Git configuration. */
+export function readPublicationRef(remoteUrl: string, branch: string): string {
+  const ref = `refs/heads/${branch}`
+  const result = execFileSync('git', ['ls-remote', '--refs', '--', remoteUrl, ref], {
+    cwd: tmpdir(),
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    encoding: 'utf8',
+    timeout: 30_000,
+    stdio: ['ignore', 'pipe', 'pipe']
+  }).trim()
+  if (result === '') throw new RemoteBranchAbsentError(`${ref} is absent from the controller repository`)
+  const [head, reportedRef, ...extra] = result.split(/\s+/)
+  if (!head || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head) || reportedRef !== ref || extra.length !== 0)
+    throw new Error(`invalid remote response for ${ref} on the controller repository`)
+  return head
 }
 
 export const liveForge: EngineForge = {
@@ -3742,6 +3795,8 @@ export const developerSourceStoreDir = (runtimeDir: string, task: number): strin
 export function liveDeveloperFacts(input: {
   /** A complete forge replacing the live one; absent means the live forge. */
   forge?: EngineForge
+  /** Flow v2's controller-bound ref also supplies the ahead count after URL-based pushes. */
+  exactPublicationRef?: boolean
   /** Replaces the wait between retries of a forge connection failure, so a test never sleeps. */
   forgeRetrySleep?: (ms: number) => void
   policy?: typeof reviewPolicyForLoop
@@ -3782,6 +3837,7 @@ export function liveDeveloperFacts(input: {
     if (prepared.unavailable.length > 0) throw new RequiredSourcesUnavailable(prepared.unavailable)
     for (const receipt of injectedDeliveryReceipts(prepared.manifest, new Date().toISOString()))
       appendSourceDeliveryReceipt(sourceReceiptsPath(storeDir), receipt)
+    const remoteHead = remoteHeadOf(forge, branch)
     return {
       brief,
       objectives: forge.resolveIssueObjectives(task),
@@ -3812,14 +3868,14 @@ export function liveDeveloperFacts(input: {
           return []
         }
       })(),
-      keptWork: readUnpublishedWork(worktreePath),
+      keptWork: readUnpublishedWork(worktreePath, input.exactPublicationRef ? remoteHead : undefined),
       lastPushRefusal: input.lastPushRefusal?.() ?? null,
       rulingsOwed: input.takeRulingsOwed?.() ?? false,
       resume: {
         task,
         branch,
         worktree: worktreePath,
-        remoteHead: remoteHeadOf(forge, branch)
+        remoteHead
       },
       heldReview: heldReviewOf(runtimeDir, task, round - 1)
     }
@@ -3827,8 +3883,20 @@ export function liveDeveloperFacts(input: {
 }
 
 /** The worktree's unpublished work, read with the standalone loop's own reader; null when the worktree is gone. */
-export function readUnpublishedWork(worktreePath: string): UnpushedWork | null {
-  return existsSync(worktreePath) ? readUnpushedWorkDetail(worktreePath) : null
+export function readUnpublishedWork(worktreePath: string, remoteHead?: string | null): UnpushedWork | null {
+  if (!existsSync(worktreePath)) return null
+  const local = readUnpushedWorkDetail(worktreePath)
+  if (remoteHead === undefined) return local
+  // A push to a URL does not advance origin's tracking ref. When the controller
+  // has proved the remote head, count against it directly.
+  try {
+    return {
+      ...local,
+      aheadCount: Number(sh('git', ['rev-list', '--count', `${remoteHead ?? 'origin/main'}..HEAD`], worktreePath))
+    }
+  } catch {
+    return local
+  }
 }
 
 /** A round's held review verdicts, rendered as the loop hands them on: the reviewer's, then the security reviewer's. */
@@ -3927,8 +3995,20 @@ async function runLive(
   const loopId = randomUUID()
   process.env.VINAYA_RUN = loopId
   const repo = liveRepo()
+  const publicationUrl = loaded.flowKey === 'v2' && repo ? `https://github.com/${repo.owner}/${repo.repo}.git` : null
+  const publicationForge: EngineForge | undefined =
+    loaded.flowKey === 'v2'
+      ? {
+          ...liveForge,
+          resolveHead: (branch) => {
+            if (!publicationUrl) throw new Error('the Engine has no authenticated repository URL for publication')
+            return readPublicationRef(publicationUrl, branch)
+          }
+        }
+      : undefined
   const taskInput = await liveTaskInput(args, repoRoot, runtimeDir, loopId, {
     checkProgram: programFile('check'),
+    ...(publicationForge ? { forge: publicationForge } : {}),
     ...(repo
       ? {
           repository: `${repo.owner}/${repo.repo}`,
@@ -3944,6 +4024,22 @@ async function runLive(
     runtimeDir,
     agent: args.agent,
     repo,
+    ...(publicationForge
+      ? {
+          enginePublication: {
+            remoteUrl: publicationUrl,
+            readHead: () => taskInput.remoteHead?.() ?? null,
+            push: (input, tracePath, lease) => {
+              if (!publicationUrl) throw new Error('the Engine has no authenticated repository URL for publication')
+              pushBranchClassified(input.worktreePath, input.branch, lease, {
+                remoteUrl: publicationUrl,
+                sha: input.sha,
+                tracePath
+              })
+            }
+          }
+        }
+      : {}),
     round: taskInput.reviewRound
   })
   // A turn whose last publication a driver tool refused has no push coming: the stall names the refusal.
@@ -3964,13 +4060,15 @@ async function runLive(
       (taskInput.bound?.findOpenPrForBranch ?? findOpenPrForBranchStrict)(taskInput.branch)
     taskInput.flow = 'v2'
     taskInput.stagedPullRequest = store.read
+    taskInput.readUnpushedWork = () =>
+      readUnpublishedWork(taskInput.worktreePath, taskInput.remoteHead?.() ?? null) ?? { dirtyFiles: [], aheadCount: 0 }
     // The ready-tests policy (local tests, or deferral to required CI) is the default branch's own opt-in, read on
     // each push for the ready push and the driver-owned repair pushes alike; nothing else decides it.
     const readyTestsPolicy = () => readTrustedReadyTestsPolicy()
     // The required check a ready or repair publication owes, from the same trusted read and independent of where its
     // tests run: a locally tested head owes it exactly as a deferred one does.
     const requiredCiPolicy = () => readTrustedRequiredCiPolicy()
-    const readyRemoteUrl = repo ? `https://github.com/${repo.owner}/${repo.repo}.git` : null
+    const readyRemoteUrl = publicationUrl
     taskInput.v2 = {
       ...liveV2Functions({
         runId: loopId,
@@ -3981,6 +4079,8 @@ async function runLive(
         store,
         findOpenPullRequest,
         remoteHead: () => taskInput.remoteHead?.() ?? null,
+        verifyReadyHead: () => taskInput.remoteHead?.() ?? null,
+        settlePublication: liveContext.settlePublication,
         // The strict required-CI read takes the same bound and the same wait the rest of the round's reads take.
         retryRead: (read, name) => retryForgeRead(read, undefined, name),
         // The ready push's test-run limit comes from the review policy, read the way the round cap is.
@@ -4067,6 +4167,7 @@ async function runLive(
     })
   }
   const baseFacts = liveDeveloperFacts({
+    ...(publicationForge ? { forge: publicationForge, exactPublicationRef: true } : {}),
     takeRulingsOwed: () => {
       const owed = rulings.owed
       rulings.owed = false

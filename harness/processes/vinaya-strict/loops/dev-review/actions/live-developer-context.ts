@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { taskControlDir } from '@harness/kernel/isolation/worker-boundary.js'
 import {
   beyondSurfacePaths,
@@ -9,7 +10,7 @@ import {
   withBeyondSurfaceBlock
 } from '@harness/workflow/tools/task-contract/issue-validation'
 import { carryLiveRecord } from '@harness/workflow/tools/task-contract/live-record'
-import { defaultControlStoreDeps } from '@harness/kernel/connectors/checkpoint/control-store/index'
+import { defaultControlStoreDeps, readEffect } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { createBroker, type InvocationContext, scopeTarget } from '@harness/kernel/tools/host/broker.js'
 import { normalizeTouchedPath } from '@harness/kernel/tools/host/touched-path.js'
 import { type AgentVendor, readLaunchRecord } from '../dispatch/dispatch.js'
@@ -17,7 +18,11 @@ import {
   vinayaBrokerPolicies,
   vinayaProtectedPathPolicy
 } from '@harness/workflow/integration/policies/vinaya-policies.js'
-import { controlStoreRoot } from '@harness/kernel/effects/effects.js'
+import {
+  controlStoreRoot,
+  EffectRetryRefusedError,
+  type EffectReconcileResult
+} from '@harness/kernel/effects/effects.js'
 import { appendDriverLine, appendRoleLine } from '@harness/kernel/log/client/loop-log.js'
 import { addedDiffLines, findCredentialPatterns } from '@harness/kernel/isolation/worker-boundary.js'
 import {
@@ -32,6 +37,7 @@ import { sourceReceiptsPath, sourceStoreDir, readRequiredSourceManifest } from '
 import { devToolError, type DevToolContext } from '@harness/kernel/tools/dev-tools-server.js'
 import { createDeveloperDevToolContext, type DeveloperDevToolDeps } from './developer-dev-tools-context.js'
 import { createFetchDocumentationTool } from '@harness/kernel/tools/fetch-documentation.js'
+import { tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 
 /** What a turn's publication carries from one tool call to the next; the loop and the Engine each own one. */
 export type LivePublicationState = {
@@ -103,6 +109,15 @@ export type PushBranch = (worktreePath: string, branch: string, lease?: string) 
 
 type PushTaskBranchInput = Parameters<LoopDeps['pushTaskBranch']>[0]
 type PushTaskBranchWithLeaseInput = Parameters<LoopDeps['pushTaskBranchWithLease']>[0]
+type PushOperation = 'branch-push' | 'branch-lease-push'
+type PushFailure = { ok: false; refusal: string; hook: boolean; lease: boolean; uncertain?: boolean }
+
+/** Engine-only transport and authority. Both callbacks name the controller's repository. */
+export type EnginePublication = {
+  remoteUrl: string | null
+  readHead: () => string | null
+  push: (input: PushTaskBranchInput, tracePath: string, lease?: string) => void
+}
 
 /** What the publication helpers read: the task, its branch and worktree, and the state one turn carries. */
 export type LivePublicationScope = {
@@ -118,6 +133,9 @@ export type LivePublicationScope = {
 }
 
 export type LiveDeveloperContextParams = LivePublicationScope & {
+  enginePublication?: EnginePublication
+  /** Controller recovery of a landed effect. This call cannot start or retry a push. */
+  reconcileOnly?: boolean
   agent: AgentVendor
   /** The review round a publication is recorded under, read at each call. */
   round: () => number
@@ -159,6 +177,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
     }
   }
   const safeRemoteHead = (): string | null => {
+    if (params.enginePublication) return params.enginePublication.readHead()
     try {
       return d.resolveHead(branch)
     } catch {
@@ -184,9 +203,9 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
   const publicationChangedPaths = (range: { base: string | null; extraPaths: string[] }): string[] => [
     ...new Set([...(range.base ? d.gitWorktreeChangedPaths(worktree, range.base) : []), ...range.extraPaths])
   ]
-  const worktreeChangedPaths = (): string[] => {
+  const worktreeChangedPaths = (remoteHead: string | null): string[] => {
     const unpushed = d.readUnpushedWorkDetail(worktree)
-    const range = publicationRange(safeRemoteHead())
+    const range = publicationRange(remoteHead)
     const diffPaths = publicationChangedPaths(range)
     const extraDirtyPaths = range.base ? helpers.defaultGitWorktreeUntrackedPaths(worktree) : unpushed.dirtyFiles
     return [...new Set([...diffPaths, ...extraDirtyPaths])]
@@ -285,7 +304,20 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
   // A refused push: the pre-push hook's own text goes back to the
   // Developer; any other refusal (a Broker refusal, a git failure) is
   // raised, as it always was.
-  const pushRefused = (push: { refusal: string; hook: boolean }) => {
+  const pushRefused = (push: { refusal: string; hook: boolean; lease?: boolean }) => {
+    if (params.enginePublication && push.lease) {
+      return {
+        ok: false as const,
+        error: devToolError(
+          'policy_refusal',
+          'same_attempt',
+          'not_committed',
+          'task-branch-push',
+          push.refusal,
+          'Resolve the remote branch divergence before publishing again.'
+        )
+      }
+    }
     if (!push.hook) throw new Error(`task branch push failed outside the pre-push hook: ${push.refusal}`)
     state.lastPushRefusal = push.refusal
     return {
@@ -335,18 +367,24 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         state.publicationExpectedBase = base
         state.publicationFastForwardBase = base
       }
+      const remoteHead = safeRemoteHead()
+      const checkingPending =
+        params.enginePublication &&
+        worktreeHead !== null &&
+        worktreeHead === remoteHead &&
+        pendingPushOperation(root, task, branch, worktreeHead)
       return {
         worktreeBranch: d.readWorktreeBranch(worktree),
         expectedBranch: branch,
         worktreeHead,
         recordedHead,
-        remoteHead: safeRemoteHead(),
+        remoteHead,
         driverUnpushedCommit,
         defaultBranchTip,
         parentMerge,
         base,
         expectedBase,
-        changedPaths: worktreeChangedPaths(),
+        changedPaths: worktreeChangedPaths(checkingPending ? null : remoteHead),
         surface: d.resolveTaskSurface ? d.resolveTaskSurface(task) : null
       }
     },
@@ -366,8 +404,38 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         }
       }
       const remoteHeadBefore = safeRemoteHead()
-      if (d.readUnpushedWorkDetail(worktree).dirtyFiles.length > 0) d.buildVendoredCliIfMissing(worktree)
-      const scanBase = publicationRange(remoteHeadBefore).base
+      const engine = params.enginePublication
+      const headBefore = d.readWorktreeHead(worktree)
+      const unpushed = d.readUnpushedWorkDetail(worktree)
+      let pending = engine && headBefore !== null ? pendingPushOperation(root, task, branch, headBefore) : null
+      if (
+        pending &&
+        engine &&
+        headBefore !== null &&
+        headBefore !== remoteHeadBefore &&
+        unpushed.dirtyFiles.length > 0
+      ) {
+        const proof = pushTraceProof(publicationTracePath(root, task, engine, pending, branch, headBefore))
+        // A known refusal permits a Developer to commit the fix as a new intent.
+        if (proof === 'refused' || proof === 'rejected') pending = null
+      }
+      if (params.reconcileOnly && (pending === null || headBefore !== remoteHeadBefore))
+        return {
+          ok: false,
+          error: devToolError(
+            'conflict',
+            'same_attempt',
+            'uncertain',
+            'branch-push-reconciliation',
+            `could not settle the effect for ${headBefore ?? 'an unreadable head'} with the task ref at ${remoteHeadBefore ?? 'no head'}`,
+            'Read the task branch on the controller repository before continuing.'
+          )
+        }
+      // A landed push can already be at HEAD on re-entry. Use the task base for the gates
+      // when settling its pending effect, so a match cannot make the checked range empty.
+      const rangeHead = pending && headBefore === remoteHeadBefore ? null : remoteHeadBefore
+      if (unpushed.dirtyFiles.length > 0) d.buildVendoredCliIfMissing(worktree)
+      const scanBase = publicationRange(rangeHead).base
       if (scanBase === null) {
         return {
           ok: false,
@@ -409,10 +477,10 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
           )
         }
       }
-      const unpushed = d.readUnpushedWorkDetail(worktree)
       // A merge of the default branch resolved to the branch's own content
       // leaves no dirty file but still needs its merge commit.
-      const committing = unpushed.dirtyFiles.length > 0 || mergeInProgress(worktree)
+      const settling = pending !== null
+      const committing = !settling && (unpushed.dirtyFiles.length > 0 || mergeInProgress(worktree))
       if (committing) {
         const committed = d.commitWorktree(worktree, header)
         if (!committed.ok) {
@@ -430,7 +498,10 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         }
       }
       const localHead = d.readWorktreeHead(worktree)
-      if (localHead !== null && localHead !== remoteHeadBefore) {
+      if (settling && localHead !== headBefore)
+        throw new Error('the local head moved during publication reconciliation')
+      let intendedHead = localHead
+      if (localHead !== null && (localHead !== remoteHeadBefore || settling)) {
         // A commit made by this tool remains valid work if the push hook
         // refuses. Remember it so the next call can retry that same head.
         if (committing) {
@@ -439,7 +510,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
           driverUnpushedCommitBase = await readPublicationBase(scope, localHead)
         }
         const surface = d.resolveTaskSurface ? d.resolveTaskSurface(task) : null
-        let changedPaths = publicationChangedPaths(publicationRange(remoteHeadBefore))
+        let changedPaths = publicationChangedPaths(publicationRange(rangeHead))
         // Measured against the default branch's tip as the remote reports
         // it: a path equal to that tip is no task change, and a blocking
         // protected path only the default branch moved is drift the driver
@@ -465,7 +536,26 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
           repo,
           worktreePath: worktree
         }
-        if (tip !== null && blocking.length > 0 && blocking.every((path) => mainDrift.has(path))) {
+        const governedPush = (input: PushTaskBranchInput, operation: PushOperation, lease?: string) => {
+          if (!engine) throw new Error('Engine publication transport is missing')
+          return pushTaskBranchThroughBroker(input, null, operation, lease, {
+            publication: engine,
+            runtimeRoot: root,
+            recoveryOnly:
+              params.reconcileOnly === true ||
+              (settling && (localHead === remoteHeadBefore || operation === 'branch-lease-push'))
+          })
+        }
+        if (engine && pending) {
+          const push = governedPush(pushInput, pending)
+          if (!push.ok) return pushRefused(push)
+        } else if (tip !== null && blocking.length > 0 && blocking.every((path) => mainDrift.has(path))) {
+          if (engine && remoteHeadBefore !== null && !d.gitIsAncestor(remoteHeadBefore, localHead))
+            return mainDriftConflict(
+              tip,
+              [],
+              `the remote branch's ${remoteHeadBefore} is not an ancestor of ${localHead}`
+            )
           const rebased = d.rebaseOntoDefaultTip(worktree, tip, defaultRemoteUrl)
           if (!rebased.ok) return mainDriftConflict(tip, rebased.conflictFiles, rebased.reason)
           const rebasedInput = {
@@ -473,14 +563,24 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
             sha: rebased.head,
             touchedPaths: d.gitWorktreeChangedPaths(worktree, tip)
           }
-          const push =
-            remoteHeadBefore === null
+          const push = engine
+            ? governedPush(
+                rebasedInput,
+                remoteHeadBefore === null ? 'branch-push' : 'branch-lease-push',
+                remoteHeadBefore ?? undefined
+              )
+            : remoteHeadBefore === null
               ? { ...d.pushTaskBranch(rebasedInput), lease: false }
               : d.pushTaskBranchWithLease({
                   ...rebasedInput,
                   expectedRemoteHead: remoteHeadBefore
                 })
           if (!push.ok) {
+            if ('uncertain' in push && push.uncertain) {
+              state.turnPreHead = rebased.head
+              state.publicationExpectedBase = tip
+              return pushRefused(push)
+            }
             // Nothing landed: the branch goes back to the head the
             // Developer published from, so the recorded head and base
             // still describe it and the next publication starts over.
@@ -506,6 +606,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
           // base there, as the fast-forward rule does, so the next
           // publication check compares against them.
           state.turnPreHead = rebased.head
+          intendedHead = rebased.head
           state.publicationExpectedBase = tip
           state.publicationFastForwardBase = tip
           appendDriverLine(
@@ -514,7 +615,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
             'done'
           )
         } else {
-          const push = d.pushTaskBranch(pushInput)
+          const push = engine ? governedPush(pushInput, 'branch-push') : d.pushTaskBranch(pushInput)
           if (!push.ok) return pushRefused(push)
         }
         state.lastPushRefusal = null
@@ -522,7 +623,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       driverUnpushedCommit = null
       driverUnpushedCommitBase = null
       state.publicationFastForwardBase = null
-      const pushedHead = d.readWorktreeHead(worktree) ?? localHead ?? ''
+      const pushedHead = (engine ? intendedHead : (d.readWorktreeHead(worktree) ?? localHead)) ?? ''
       // A successful commit+push advances the worktree head. Move the
       // recorded pre-turn head forward to it so a SECOND (and third)
       // `publish_changes` in the same turn sees an unmoved head
@@ -942,6 +1043,77 @@ export class PushHookRefusal extends Error {
   }
 }
 
+export function pendingPushOperation(root: string, task: number, branch: string, sha: string): PushOperation | null {
+  const store = defaultControlStoreDeps(() => tasksExecutionRoot(root))
+  for (const operation of ['branch-lease-push', 'branch-push'] as const) {
+    const record = readEffect(store, task, `${operation}-${sha}`)
+    if (
+      record.status === 'corrupt' ||
+      (record.status === 'ok' &&
+        record.value.target === scopeTarget(task, `refs/heads/${branch}`) &&
+        record.value.status !== 'verified')
+    )
+      return operation
+  }
+  return null
+}
+
+function publicationTracePath(
+  root: string,
+  task: number,
+  publication: EnginePublication,
+  operation: PushOperation,
+  branch: string,
+  sha: string
+): string {
+  const id = createHash('sha256')
+    .update(JSON.stringify([publication.remoteUrl, branch, operation, sha]))
+    .digest('hex')
+  return join(taskControlDir(root, task), 'push-traces', `${id}.jsonl`)
+}
+
+/** Git's own hook exit in the root push session. Nested Git commands prove nothing about this push. */
+function pushTraceProof(path: string): 'passed' | 'refused' | 'rejected' | null {
+  let trace: string
+  try {
+    trace = readFileSync(path, 'utf8')
+  } catch {
+    return null
+  }
+  let session: string | undefined
+  let hook: number | undefined
+  let proof: 'passed' | 'refused' | null = null
+  for (const line of trace.split('\n')) {
+    try {
+      const event = JSON.parse(line) as {
+        event?: string
+        sid?: string
+        child_class?: string
+        hook_name?: string
+        child_id?: number
+        code?: number
+      }
+      if (event.event === 'vinaya_push_rejected') return 'rejected'
+      if (event.event === 'vinaya_hook_refused') return 'refused'
+      session ??= event.sid
+      if (event.sid !== session) continue
+      if (event.event === 'child_start' && event.child_class === 'hook' && event.hook_name === 'pre-push')
+        hook = event.child_id
+      if (
+        event.event === 'child_exit' &&
+        hook !== undefined &&
+        event.child_id === hook &&
+        typeof event.code === 'number'
+      )
+        proof = event.code === 0 ? 'passed' : 'refused'
+      if (event.event === 'exit' && event.code === 0) proof = 'passed'
+    } catch {
+      // A partial trace line carries no proof.
+    }
+  }
+  return proof
+}
+
 /**
  * O3/O4: pushes the task branch through the Broker's governed `branch-push`
  * operation. The invocation context is authenticated from the Developer's own
@@ -986,10 +1158,11 @@ export function defaultPushTaskBranchWithLease(
  */
 function pushTaskBranchThroughBroker(
   input: PushTaskBranchInput,
-  pushBranch: PushBranch,
-  operation: 'branch-push' | 'branch-lease-push',
-  lease?: string
-): { ok: true } | { ok: false; refusal: string; hook: boolean; lease: boolean } {
+  pushBranch: PushBranch | null,
+  operation: PushOperation,
+  lease?: string,
+  engine?: { publication: EnginePublication; runtimeRoot: string; recoveryOnly: boolean }
+): { ok: true } | PushFailure {
   const runId = developerRunIdFor(input.agent, input.repo, input.task)
   if (runId === null) {
     return {
@@ -1015,20 +1188,82 @@ function pushTaskBranchThroughBroker(
       lease: false
     }
   }
+  const store = defaultControlStoreDeps(engine ? () => tasksExecutionRoot(engine.runtimeRoot) : controlStoreRoot)
+  const key = `${operation}-${input.sha}`
+  const target = scopeTarget(input.task, `refs/heads/${input.branch}`)
+  const tracePath =
+    engine &&
+    publicationTracePath(engine.runtimeRoot, input.task, engine.publication, operation, input.branch, input.sha)
+  const reconcileEngine = (recovering: boolean): EffectReconcileResult => {
+    if (!engine || !tracePath) throw new Error('Engine publication trace path is missing')
+    const ref = `refs/heads/${input.branch}`
+    let head: string | null
+    try {
+      head = engine.publication.readHead()
+    } catch (error) {
+      return { outcome: 'ambiguous', reason: `could not read ${ref} on the controller repository: ${String(error)}` }
+    }
+    const proof = pushTraceProof(tracePath)
+    if (head === input.sha && proof === 'passed') return { outcome: 'confirmed', url: input.sha }
+    // A proven hook refusal made no remote write. Only a normal fast-forward push
+    // can retry it, and only while the remote does not already hold the intended SHA.
+    if (recovering && operation === 'branch-push' && !engine.recoveryOnly && proof === 'refused' && head !== input.sha)
+      return { outcome: 'absent' }
+    return {
+      outcome: 'ambiguous',
+      reason:
+        head === input.sha
+          ? `${ref} holds ${input.sha}, but the original push has no successful hook or exit proof`
+          : `${ref} ${head === null ? 'is absent' : `holds ${head}`}; expected ${input.sha}`
+    }
+  }
+  let transportUncertain = false
   try {
-    broker.requestEffect(defaultControlStoreDeps(controlStoreRoot), context, {
+    const existing = engine ? readEffect(store, input.task, key) : null
+    if (engine && existing?.status === 'ok' && existing.value.status === 'verified') {
+      const observed = reconcileEngine(false)
+      if (observed.outcome !== 'confirmed') {
+        transportUncertain = true
+        throw new Error(
+          observed.outcome === 'ambiguous' ? observed.reason : 'verified push head could not be confirmed'
+        )
+      }
+    }
+    const result = broker.requestEffect(store, context, {
       operation,
-      target: scopeTarget(input.task, `refs/heads/${input.branch}`),
+      target,
       inputVersion: input.round,
       touchedPaths: input.touchedPaths,
       surfaceCoversPath: (path) => input.surface?.in.some((glob) => globCoversPath(glob, path)) ?? false,
-      key: `${operation}-${input.sha}`,
+      key,
       payload: input.sha,
       poster: () => {
-        pushBranch(input.worktreePath, input.branch, lease)
+        if (engine && tracePath) {
+          if (engine.recoveryOnly) throw new Error(`no matching interrupted effect to settle for ${input.sha}`)
+          mkdirSync(dirname(tracePath), { recursive: true, mode: 0o700 })
+          rmSync(tracePath, { force: true })
+          try {
+            engine.publication.push(input, tracePath, lease)
+          } catch (error) {
+            if (error instanceof PushHookRefusal || error instanceof LeasePushRejected) {
+              const event = error instanceof LeasePushRejected ? 'vinaya_push_rejected' : 'vinaya_hook_refused'
+              appendFileSync(tracePath, `\n${JSON.stringify({ event })}\n`, { mode: 0o600 })
+              throw error
+            }
+            transportUncertain = true
+            const observed = reconcileEngine(false)
+            if (observed.outcome === 'confirmed') return observed.url
+            throw new Error(
+              `${String(error)}; ${observed.outcome === 'ambiguous' ? observed.reason : 'push not confirmed'}`
+            )
+          }
+        } else {
+          pushBranch!(input.worktreePath, input.branch, lease)
+        }
         return input.sha
       },
       reconcile: () => {
+        if (engine) return reconcileEngine(true)
         let head: string | null
         try {
           head = resolveHead(input.branch)
@@ -1038,6 +1273,7 @@ function pushTaskBranchThroughBroker(
         return head === input.sha ? { outcome: 'confirmed', url: input.sha } : { outcome: 'absent' }
       }
     })
+    if (engine && result !== input.sha) throw new Error(`push effect returned unexpected head ${result}`)
     return { ok: true }
   } catch (err) {
     // A pre-push hook refusal surfaces as the poster's push throwing with the
@@ -1054,7 +1290,8 @@ function pushTaskBranchThroughBroker(
       ok: false,
       refusal: message.trim() || 'the push was refused with no captured output',
       hook: err instanceof PushHookRefusal,
-      lease: err instanceof LeasePushRejected
+      lease: err instanceof LeasePushRejected,
+      ...(engine && (transportUncertain || err instanceof EffectRetryRefusedError) ? { uncertain: true } : {})
     }
   }
 }

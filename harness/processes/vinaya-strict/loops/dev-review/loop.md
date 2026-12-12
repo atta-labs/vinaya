@@ -1269,6 +1269,30 @@ The pre-existing poll/resume machinery remains the safety net for a genuinely id
 
 ## Publication
 
+Engine flow `v2` reconciles an interrupted branch push through the controller's
+repository URL and the exact `refs/heads/<task-branch>`. A match confirms the
+original commit only when the Git trace for that publication proves a successful
+pre-push hook or a successful push exit. The driver keeps that trace in the
+task's protected control directory, keyed by repository, branch, operation and
+commit. The Broker completes the original effect and returns its commit to
+either Claude Code or Codex. The driver settles a landed effect before a
+restarted Developer turn can merge a moved default branch or before the ready
+hook runs. A Developer publication can also settle the same effect. A missing or
+different ref, an unreadable repository, or missing push proof leaves visible
+uncertainty and keeps the local commit. The reconciliation makes one ref read
+under the Engine's existing bounded connection retry. An explicit hook or lease
+refusal retains its own result.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:export function readPublicationRef(remoteUrl: string, branch: string): string { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/actions/live-developer-context.ts contains:if (head === input.sha && proof === 'passed') return { outcome: 'confirmed', url: input.sha } -->
+
+The ready push runs the approved head's ready hook and explicit Test Plan first
+and then confirms that the controller's task ref still holds that head. The
+opening step checks that ref again against the approved head, including after
+a checkpoint restart. A ref match establishes where the commit landed. Hook
+results, native test evidence and the required CI obligation come from their
+own gates.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/v2/v2-actions.ts contains:if (gate.passed && fns.verifyReadyHead) { -->
+
 At `publish`, `publishRound` (`harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.ts`) posts, through this repo's `gh pr comment` forge-write mechanics, in order: the round's held reviewer verdict, the held security verdict, then one publication comment from `renderPublishedMarker` (`harness/processes/vinaya-strict/tools/dev-review-policy/render-summary.ts`) built from the loop's own round records: a single hidden HTML comment line, `<!-- vinaya:loop:published head=<sha> confidence=1:-,2:80 -->`, that says the loop published, names the published head, and carries each round's confidence (a percentage, `absent` for a round asked with no readable statement, `-` for a round never asked). **No round table is posted** — each round's findings, outcome and confidence are recorded only in the Vinaya Log, so the pull request carries no second, weaker copy that rebuilt rounds could only show as unknown. The marker is read, from principal-authored comments only, by the "already published?" decision (`isPublishedSummaryComment`, `journal-history.ts`) and by `task_status`'s confidence column (`parseSummaryConfidenceRows`); `task_pr_read` no longer returns it. The round marker comment ("Reviewers," above) is a separate, earlier post — at dispatch time, not publication — and is not one of these three. Each verdict post is re-read straight back off the PR and re-parsed through `extractCodeReviewVerdict`/`extractSecurityReviewVerdict` — the SAME extractors the merge gate itself calls, which now read each finding's id and re-review state beside its severity and location — and refused (thrown) if it does not resolve cleanly to the round's judged head. It is then re-evaluated against `policy`, through the SAME `consequentialFindings` filter the gate applies: a posted comment whose `VERDICT:` line reads APPROVE/PASS but whose own FINDINGS block carries a CONSEQUENTIAL (not `resolved`) finding at or above the threshold is refused, never published — a reviewer's own clean-looking verdict never overrides the evaluator, and, symmetrically, a finding the reviewer marked `resolved` no longer refuses a round the gate itself would pass. A finding at or above the threshold in any other state still refuses publication. The publication comment is checked BEFORE it is posted: both extractors run over the full text, deferred-findings link included, and a comment that resolves as a real verdict through either one is refused rather than posted (`renderPublishedMarker`'s own contract is no `VERDICT:`/`Judged head:`/`Objectives version:`/`Ruling ordinal:` line; this is re-verified live rather than trusted).
 
 

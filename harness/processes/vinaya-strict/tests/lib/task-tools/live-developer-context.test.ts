@@ -1,8 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { defaultControlStoreDeps, readEffect } from '@harness/kernel/connectors/checkpoint/control-store/index'
+import { tasksExecutionRoot } from '@harness/kernel/run-paths'
+import { readPublicationRef, readUnpublishedWork, remoteHeadOf } from '@harness/workflow/bin/run-engine'
+import { pushBranchClassified } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-defaults'
 import { failedCheckLogsOnHead } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop'
 import {
   attributeDriverToolCalls,
@@ -10,6 +14,8 @@ import {
   createLiveDeveloperContext,
   createLivePublicationState,
   defaultPushTaskBranch,
+  LeasePushRejected,
+  PushHookRefusal,
   type LiveDeveloperContextParams,
   mergeInProgress,
   publishDeveloperTurn,
@@ -23,6 +29,8 @@ import {
   makeWorld,
   OUTSIDE,
   OWN,
+  passedPushHookTrace,
+  withPublicationLaunch,
   WORKFLOW,
   type World
 } from '../../live-developer-context-world'
@@ -62,6 +70,135 @@ function paramsFor(
 }
 
 const PR_BODY = '## Report\n\nbody'
+
+describe('Engine publication transport reconciliation', () => {
+  test('the real governed push and its ref read ignore a repointed worktree origin', async () => {
+    await withPublicationLaunch(runtimeRoot, 'claude', async () => {
+      const worktree = join(runtimeRoot, 'worktree')
+      const remoteUrl = join(runtimeRoot, 'selected.git')
+      const unrelated = join(runtimeRoot, 'other.git')
+      mkdirSync(worktree)
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: worktree, encoding: 'utf8' }).trim()
+      git('init', '-q', '-b', BRANCH)
+      git('init', '-q', '--bare', remoteUrl)
+      git('init', '-q', '--bare', unrelated)
+      git('remote', 'add', 'origin', unrelated)
+      git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'test')
+      const head = git('rev-parse', 'HEAD')
+      const read = (url: string) => remoteHeadOf({ resolveHead: (branch) => readPublicationRef(url, branch) }, BRANCH)
+      const world = makeWorld({ head, remote: null, dirty: [] })
+      const params = paramsFor(world)
+      params.state.turnPreHead = head
+      const hookMarker = join(runtimeRoot, 'hook-ran')
+      writeFileSync(join(worktree, '.git', 'hooks', 'pre-push'), `#!/bin/sh\ntouch "${hookMarker}"\n`, { mode: 0o700 })
+      let pushes = 0
+      const context = createLiveDeveloperContext({
+        ...params,
+        worktree,
+        enginePublication: {
+          remoteUrl,
+          readHead: () => read(remoteUrl),
+          push: (input, tracePath, lease) => {
+            pushes++
+            pushBranchClassified(worktree, input.branch, lease, { remoteUrl, sha: input.sha, tracePath })
+            throw new Error('transport lost the acknowledgement')
+          }
+        }
+      })
+      expect(await context.publishChanges(HEADER)).toMatchObject({ ok: true, result: { pushedHead: head } })
+      expect(await Bun.file(hookMarker).exists()).toBe(true)
+      expect(read(remoteUrl)).toBe(head)
+      expect(read(unrelated)).toBeNull()
+      expect(readUnpublishedWork(worktree, read(remoteUrl))).toEqual({ aheadCount: 0, dirtyFiles: [] })
+      expect(pushes).toBe(1)
+    })
+  })
+
+  for (const agent of ['claude', 'codex'] as const) {
+    test(`${agent} returns the original effect head after transport loses the acknowledgement`, async () => {
+      await withPublicationLaunch(runtimeRoot, agent, async () => {
+        const world = makeWorld()
+        const params = paramsFor(world)
+        params.state.turnPreHead = world.head
+        let pushes = 0
+        const context = createLiveDeveloperContext({
+          ...params,
+          agent,
+          enginePublication: {
+            remoteUrl: 'https://github.com/controller/repo.git',
+            readHead: () => world.remote,
+            push: (input, trace) => {
+              pushes++
+              expect(input.branch).toBe(BRANCH)
+              writeFileSync(trace, passedPushHookTrace())
+              world.remote = input.sha
+              throw new Error('connection reset after writing the ref')
+            }
+          }
+        })
+        expect(await context.publishChanges(HEADER)).toMatchObject({ ok: true, result: { pushedHead: 'commit-1' } })
+        expect(await context.publishChanges(HEADER)).toMatchObject({ ok: true, result: { pushedHead: 'commit-1' } })
+        expect(world.commits).toEqual([HEADER])
+        expect(pushes).toBe(1)
+        const store = defaultControlStoreDeps(() => tasksExecutionRoot(runtimeRoot))
+        expect(readEffect(store, 8, 'branch-push-commit-1')).toMatchObject({
+          status: 'ok',
+          value: { status: 'verified', inputVersion: 1, url: 'commit-1' }
+        })
+      })
+    })
+  }
+
+  for (const kind of ['different', 'absent', 'unreadable', 'hook', 'lease'] as const) {
+    test(`preserves the commit and reports the ${kind} outcome`, async () => {
+      await withPublicationLaunch(runtimeRoot, 'codex', async () => {
+        const world = makeWorld()
+        const params = paramsFor(world)
+        params.state.turnPreHead = world.head
+        let attempted = false
+        let postReads = 0
+        const context = createLiveDeveloperContext({
+          ...params,
+          agent: 'codex',
+          enginePublication: {
+            remoteUrl: 'https://github.com/controller/repo.git',
+            readHead: () => {
+              if (attempted) postReads++
+              if (attempted && kind === 'unreadable') throw new Error('read failed')
+              return world.remote
+            },
+            push: (input, trace) => {
+              attempted = true
+              if (kind === 'hook' || kind === 'lease') {
+                world.remote = input.sha
+                throw kind === 'hook' ? new PushHookRefusal('failed hook') : new LeasePushRejected('stale lease')
+              }
+              writeFileSync(trace, passedPushHookTrace())
+              world.remote = kind === 'absent' ? null : 'unrelated'
+              throw new Error('connection reset')
+            }
+          }
+        })
+        const result = await context.publishChanges(HEADER)
+        expect(result.ok).toBe(false)
+        if (result.ok) throw new Error('unexpected success')
+        expect(result.error.output).toContain(
+          {
+            different: 'holds unrelated',
+            absent: 'is absent',
+            unreadable: 'could not read',
+            hook: 'failed hook',
+            lease: 'stale lease'
+          }[kind]
+        )
+        expect(result.error.effectState).toBe(kind === 'hook' || kind === 'lease' ? 'not_committed' : 'uncertain')
+        expect(postReads).toBe(kind === 'hook' || kind === 'lease' ? 0 : 1)
+        expect(world.head).toBe('commit-1')
+        expect(world.commits).toEqual([HEADER])
+      })
+    })
+  }
+})
 
 describe('publication preconditions on the shared live context', () => {
   test('a worktree on another branch is refused before any commit or push', async () => {

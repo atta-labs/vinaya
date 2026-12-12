@@ -249,22 +249,26 @@ export function boundedPushOutput(output: string, mode: 'failing' | 'tail'): str
  * and a push git refused because the remote branch moved off `lease` throws
  * `LeasePushRejected` — a refusal, never retried.
  */
-export function pushBranchClassified(worktreePath: string, branch: string, lease?: string): void {
-  const traceDir = mkdtempSync(join(tmpdir(), 'vinaya-push-trace-'))
-  const tracePath = join(traceDir, 'trace.jsonl')
+export function pushBranchClassified(
+  worktreePath: string,
+  branch: string,
+  lease?: string,
+  engine?: { remoteUrl: string; sha: string; tracePath: string }
+): void {
+  const traceDir = engine ? null : mkdtempSync(join(tmpdir(), 'vinaya-push-trace-'))
+  const tracePath = engine?.tracePath ?? join(traceDir!, 'trace.jsonl')
   try {
     // Through the process guard (`guardedSpawnSync`): the push runs the pre-push hook and its
     // tests, and a stopped driver must not leave that run behind.
     const leaseArgs = lease === undefined ? [] : [`--force-with-lease=refs/heads/${branch}:${lease}`]
-    const pushed = guardedSpawnSync(
-      'git',
-      ['-C', worktreePath, 'push', 'origin', `HEAD:refs/heads/${branch}`, ...leaseArgs],
-      {
-        env: { ...process.env, GIT_TRACE2_EVENT: tracePath },
-        maxBuffer: PUSH_OUTPUT_MAX_BUFFER,
-        stdio: ['ignore', 'pipe', 'pipe']
-      }
-    )
+    const pushArgs = engine
+      ? ['--no-follow-tags', ...leaseArgs, '--', engine.remoteUrl, `${engine.sha}:refs/heads/${branch}`]
+      : ['origin', `HEAD:refs/heads/${branch}`, ...leaseArgs]
+    const pushed = guardedSpawnSync('git', ['-C', worktreePath, 'push', ...pushArgs], {
+      env: { ...process.env, GIT_TRACE2_EVENT: tracePath },
+      maxBuffer: PUSH_OUTPUT_MAX_BUFFER,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
     if (pushed.error || pushed.status !== 0) {
       throw Object.assign(pushed.error ?? new Error(`git push exited ${pushed.status}`), {
         stdout: pushed.stdout,
@@ -282,7 +286,10 @@ export function pushBranchClassified(worktreePath: string, branch: string, lease
     if (traceHasRefusingHook(trace, new Set(['pre-push']))) {
       throw new PushHookRefusal(boundedPushOutput(output, 'failing'))
     }
-    if (lease !== undefined && LEASE_REJECTED.test(output)) {
+    if (
+      ((lease !== undefined || engine) && LEASE_REJECTED.test(output)) ||
+      (engine && output.includes('[remote rejected]'))
+    ) {
       throw new LeasePushRejected(boundedPushOutput(output, 'tail'))
     }
     const exit =
@@ -292,7 +299,7 @@ export function pushBranchClassified(worktreePath: string, branch: string, lease
   } finally {
     // The push moved the remote-tracking ref, and its pre-push hook may have run anything.
     clearGitReadMemo('git push')
-    rmSync(traceDir, { recursive: true, force: true })
+    if (traceDir !== null) rmSync(traceDir, { recursive: true, force: true })
   }
 }
 
