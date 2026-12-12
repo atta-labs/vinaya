@@ -17,14 +17,25 @@ import { installVinayaConfigProvider } from '@harness/workflow/integration/confi
 installVinayaConfigProvider()
 
 const SLEEPER = join(import.meta.dir, '../../../../../../kernel/gates/checks/fixtures/sleeper.ts')
+const READY_AND_HANG = join(import.meta.dir, 'ready-and-hang.ts')
 
 // An entry point, as `vinaya check` is: the runner's gate lines go through the default sink.
 installVinayaLogSinkFactory()
 
 const pidFile = process.argv[2]
+// The cancellation-log tests need readiness alone; the launch tests still
+// request the sleeper's process identity so they can prove it is gone.
+const readyFile = pidFile === '--ready-file' ? process.argv[3] : undefined
 
 await runChecks(
-  [{ name: 'hang', run: SLEEPER, args: ['60000', ...(pidFile === undefined ? [] : [pidFile])], scope: 'full' }],
+  [
+    {
+      name: 'hang',
+      run: readyFile === undefined ? SLEEPER : READY_AND_HANG,
+      args: readyFile === undefined ? ['60000', ...(pidFile === undefined ? [] : [pidFile])] : [readyFile],
+      scope: 'full'
+    }
+  ],
   {
     parallel: 1,
     diffOnly: false,
