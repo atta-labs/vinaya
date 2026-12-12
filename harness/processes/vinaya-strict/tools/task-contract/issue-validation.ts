@@ -2398,11 +2398,11 @@ export function checkFileCollisions(
  * a path Boundary names under `In:` is a legitimate touch-claim (exactly
  * what `checkRationaleSurfaceCoverage`'s O4 already grades against
  * `## Surface`'s `in:` list), never an exclusion, and must never trip this
- * rule.
+ * rule. Exported so the plan review's judged-parts hash reads the same clause.
  */
 const BOUNDARY_OUT_RE = /\bOut\s*:\s*([\s\S]*)$/im
 
-function boundaryOutText(body: string): string {
+export function boundaryOutText(body: string): string {
   const boundary = rationaleFieldText(PATH_TEXT(body), 'Boundary')
   const m = BOUNDARY_OUT_RE.exec(boundary)
   return m ? (m[1] as string) : ''

@@ -10,15 +10,18 @@
  * What is stored survives a revision, a resubmission and a new chat, because it
  * lives in a file keyed by the tranche, never in a session:
  *
- * - the rounds spent, each with the fingerprint it judged, its validated
- *   answer and its verdict. The count of rounds is the length of that list; a
- *   changed fingerprint makes an earlier approval stale, it never resets the
- *   count.
+ * - the rounds spent, each with the fingerprint it judged, the hash of the
+ *   parts it judged, its validated answer and its verdict. The count of rounds
+ *   is the length of that list. A round's approval holds for its exact
+ *   fingerprint and for any edit that leaves the judged parts unchanged
+ *   (`draftJudgedHash`); a change to a judged part makes it stale. Neither
+ *   resets the count.
  * - every finding the reviewer made, `open` until a later round's valid
  *   confirmation with evidence resolves it, or a `note`, which never blocks.
  * - the Principal's decisions at the round limit, each for one fingerprint.
- * - the Principal's approvals, each for one fingerprint; publication needs the
- *   reviewer's approval and the Principal's for the same current fingerprint.
+ * - the Principal's approvals, each for one exact fingerprint; publication
+ *   needs the reviewer's approval to hold for the current draft and the
+ *   Principal's approval of its current fingerprint.
  *
  * A later round judges only what is left to judge: each finding still open, the
  * tasks whose text changed since the last round, and the tasks related to those
@@ -42,7 +45,7 @@ import {
   type RoundLauncher,
   runPlanReviewRound
 } from './launch'
-import { bodyOutsideDocumentation } from './record'
+import { bodyOutsideDocumentation, issueJudgedPartsHash } from './record'
 import { type PlanReview, PlanReviewSchema, type PlanReviewScope, type PlanVerdict } from './result'
 import { z } from 'zod/v4'
 
@@ -92,7 +95,15 @@ const RoundSchema = z
      * section, by task number. Absent in a round stored before rounds carried
      * it: a later round then brings in the related tasks of every changed task.
      */
-    taskHashesOutsideDocumentation: z.record(z.string(), z.string()).optional()
+    taskHashesOutsideDocumentation: z.record(z.string(), z.string()).optional(),
+    /**
+     * The hash of the parts of the whole draft the review judges
+     * (`draftJudgedHash`). Absent in a round stored before rounds carried it:
+     * such a round's approval then holds only for its exact fingerprint.
+     */
+    judgedHash: z.string().min(1).optional(),
+    /** The hash of the parts of each task the review judges (`taskJudgedHash`), by task number; absent like `judgedHash`. */
+    judgedTaskHashes: z.record(z.string(), z.string()).optional()
   })
   .strict()
 
@@ -228,11 +239,80 @@ export function taskHashOutsideDocumentation(task: DraftTask): string {
   return taskHash({ ...task, body: bodyOutsideDocumentation(task.body) })
 }
 
+/** The hash of the parts of a task the review judges, read from its labels and body as `judgedParts` reads a published Issue. */
+export function taskJudgedHash(task: DraftTask): string {
+  return issueJudgedPartsHash({ title: task.title, body: task.body, labels: task.labels })
+}
+
+/**
+ * The hash of the parts of a whole draft the review judges: each task's
+ * judged parts by task number, the agreed scope, the revision, the head, the
+ * review question version, the tranche and the single-Issue marker. An edit
+ * that leaves it unchanged — to a task's title, rationale prose, Parts, Check
+ * decisions or `## Documentation` section — gives the draft a new fingerprint
+ * but nothing new for the review to judge.
+ */
+export function draftJudgedHash(draft: PlanDraft): string {
+  const text = JSON.stringify({
+    schemaVersion: draft.schemaVersion,
+    tranche: draft.tranche,
+    revision: draft.revision,
+    head: draft.head ?? null,
+    reviewQuestionVersion: draft.reviewQuestionVersion,
+    singleIssue: draft.singleIssue === true,
+    tasks: [...draft.tasks].sort((a, b) => a.number - b.number).map((t) => [t.number, taskJudgedHash(t)]),
+    scope: [...draft.scope]
+      .sort((a, b) => (a.item < b.item ? -1 : a.item > b.item ? 1 : 0))
+      .map((s) => ({
+        item: s.item.replace(/\r\n?/g, '\n'),
+        disposition:
+          s.disposition.kind === 'delivered'
+            ? { kind: 'delivered', task: s.disposition.task }
+            : { kind: 'left-out', reason: s.disposition.reason.replace(/\r\n?/g, '\n') }
+      }))
+  })
+  return `sha256:${createHash('sha256').update(text, 'utf8').digest('hex')}`
+}
+
 const hashesOf = (draft: PlanDraft): Record<string, string> =>
   Object.fromEntries(draft.tasks.map((t) => [String(t.number), taskHash(t)]))
 
 const hashesOutsideDocumentationOf = (draft: PlanDraft): Record<string, string> =>
   Object.fromEntries(draft.tasks.map((t) => [String(t.number), taskHashOutsideDocumentation(t)]))
+
+const judgedHashesOf = (draft: PlanDraft): Record<string, string> =>
+  Object.fromEntries(draft.tasks.map((t) => [String(t.number), taskJudgedHash(t)]))
+
+/**
+ * Whether a round's verdict applies to `draft`: the round judged its exact
+ * fingerprint, or it stored the hash of the judged parts and that still
+ * matches. A round stored before rounds carried that hash applies only to its
+ * exact fingerprint.
+ */
+function roundApplies(round: RoundRecord, draft: PlanDraft, fingerprint: string): boolean {
+  return (
+    round.fingerprint === fingerprint || (round.judgedHash !== undefined && round.judgedHash === draftJudgedHash(draft))
+  )
+}
+
+/**
+ * The tasks of `round`'s approval that still hold: the task's text is
+ * unchanged, or the round stored the hash of its judged parts and that still
+ * matches.
+ */
+function heldApprovals(round: RoundRecord | undefined, draft: PlanDraft): Set<number> {
+  if (round === undefined) return new Set()
+  const now = hashesOf(draft)
+  const judged = round.judgedTaskHashes ?? {}
+  const nowJudged = round.judgedTaskHashes === undefined ? {} : judgedHashesOf(draft)
+  return new Set(
+    round.approvedTasks.filter((n) => {
+      const key = String(n)
+      const recorded = judged[key]
+      return round.taskHashes[key] === now[key] || (recorded !== undefined && recorded === nowJudged[key])
+    })
+  )
+}
 
 /**
  * What a round after the first judges: the tasks whose text changed since the
@@ -283,7 +363,7 @@ export type ReviewStatus = {
   /** The rounds allowed for this fingerprint: the limit, plus one for each allowance the Principal gave it. */
   roundsAllowed: number
   roundLimit: number
-  /** `true` only when the latest round judged this exact fingerprint and approved it. */
+  /** `true` only when the latest round approved this exact fingerprint, or a draft whose judged parts this draft still has. */
   approved: boolean
   /** The draft is a vibe draft: the whole-draft check gates it, never a review round. */
   vibe: boolean
@@ -293,10 +373,10 @@ export type ReviewStatus = {
   principalApproved: boolean
   /** The Principal approved an earlier fingerprint only: that approval does not apply to this draft. */
   principalApprovalStale: boolean
-  /** Rounds exist, but the latest one judged a different fingerprint: its verdict does not apply to this draft. */
+  /** Rounds exist, but the latest one judged a different fingerprint and different judged parts: its verdict does not apply to this draft. */
   stale: boolean
   lastVerdict: PlanVerdict | null
-  /** Tasks approved in the latest round whose text is unchanged since. */
+  /** Tasks approved in the latest round whose text, or whose judged parts, are unchanged since. */
   approvedTasks: number[]
   openFindings: StoredFinding[]
   notes: StoredFinding[]
@@ -319,7 +399,8 @@ export function reviewStatus(
   const fingerprint = draftFingerprint(draft)
   const vibe = isVibeDraft(draft)
   const last = state.rounds[state.rounds.length - 1]
-  const approved = last !== undefined && last.fingerprint === fingerprint && last.verdict === 'approved'
+  const applies = last !== undefined && roundApplies(last, draft, fingerprint)
+  const approved = applies && last?.verdict === 'approved'
   const principalApproved = state.approvals.some((a) => a.fingerprint === fingerprint)
   const stopped = state.decisions.some((d) => d.fingerprint === fingerprint && d.choice === 'stop')
   const allows = state.decisions.filter((d) => d.fingerprint === fingerprint && d.choice === 'allow_one_more')
@@ -328,7 +409,7 @@ export function reviewStatus(
   const newestAllow = allows[allows.length - 1]
   const roundsAllowed = newestAllow === undefined ? roundLimit : Math.max(roundLimit, newestAllow.afterRounds + 1)
   const roundsSpent = state.rounds.length
-  const now = hashesOf(draft)
+  const held = heldApprovals(last, draft)
   return {
     tranche: draft.tranche,
     fingerprint,
@@ -340,9 +421,9 @@ export function reviewStatus(
     vibeChecked: vibe && checkedFingerprint === fingerprint,
     principalApproved,
     principalApprovalStale: !principalApproved && state.approvals.length > 0,
-    stale: last !== undefined && last.fingerprint !== fingerprint,
+    stale: last !== undefined && !applies,
     lastVerdict: last?.verdict ?? null,
-    approvedTasks: (last?.approvedTasks ?? []).filter((n) => last?.taskHashes[String(n)] === now[String(n)]),
+    approvedTasks: (last?.approvedTasks ?? []).filter((n) => held.has(n)),
     openFindings: state.findings.filter((f) => f.state === 'open'),
     notes: state.findings.filter((f) => f.state === 'note'),
     resolvedFindings: state.findings.filter((f) => f.state === 'resolved'),
@@ -388,7 +469,7 @@ export function applyRound(
   // A task is judged afresh when it is in scope, or when a finding about it was just confirmed resolved.
   const judged = new Set(scope === null ? draft.tasks.map((t) => t.number) : scope.tasks)
   for (const f of findings) if (f.resolvedInRound === round && f.task !== null) judged.add(f.task)
-  const carried = new Set((last?.approvedTasks ?? []).filter((n) => last?.taskHashes[String(n)] === hashes[String(n)]))
+  const carried = heldApprovals(last, draft)
   const approvedTasks = draft.tasks
     .map((t) => t.number)
     .filter((n) => (judged.has(n) || carried.has(n)) && !open.some((f) => f.task === n))
@@ -401,7 +482,9 @@ export function applyRound(
     verdict: open.length === 0 ? 'approved' : 'not_approved',
     approvedTasks,
     taskHashes: hashes,
-    taskHashesOutsideDocumentation: hashesOutsideDocumentationOf(draft)
+    taskHashesOutsideDocumentation: hashesOutsideDocumentationOf(draft),
+    judgedHash: draftJudgedHash(draft),
+    judgedTaskHashes: judgedHashesOf(draft)
   }
   return { state: { ...state, rounds: [...state.rounds, record], findings }, record }
 }

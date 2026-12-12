@@ -1,0 +1,5 @@
+---
+"@attalabs/vinaya": minor
+---
+
+A plan's review approval now holds through edits that change nothing the plan review judges. Each review round records a hash of the parts it judges — each task's labels, Objectives, Premises, Surface, Test plan, Stop conditions, `Depends-on` and `Conflicts-with` edges, and its Boundary's pinned files and `Out:` clause, plus the draft's task numbers, agreed scope, revision, head and question version — so an edit to a title, rationale prose, Parts, Check decisions or a `## Documentation` section keeps `plan_review_status` reporting the draft approved, with every task still approved and no new round. An edit to a judged part still needs a new round, and a round stored before this change carries its approval only to its exact fingerprint. The Principal's approval stays bound to the exact fingerprint, so `plan_publish` still waits for `plan_approve` on the edited draft. A published task's review record carries the same hash for the task and each related task, so a prose edit to a published task no longer makes its record stale; a record posted before this change is judged as before.
