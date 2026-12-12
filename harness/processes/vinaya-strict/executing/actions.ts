@@ -856,6 +856,13 @@ function judgeTurn(
   return failures.length > 0 ? { ok: false, failures } : { ok: true, result }
 }
 
+/**
+ * A fact a round decides on (a remote head, the open pull request, a CI conclusion, a mergeability, a failing-check
+ * list). Null only when the task has no such reader; a read that failed throws, so the round stops on it as an
+ * infrastructure stop and never takes the unknown for an absent branch, an absent pull request or a verdict.
+ */
+export const requiredRead = <T>(read: (() => T) | undefined): T | null => (read === undefined ? null : read())
+
 export const safeRead = <T>(read: (() => T) | undefined): T | null => {
   if (read === undefined) return null
   try {
@@ -1538,7 +1545,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
   // A corrected result stands for the turn it corrected: that turn's own pull request and push are judged next.
 
   // No pull request after the turn: resumed once with the push-and-open instructions, then an infrastructure pause.
-  const pr = safeRead(() => (task.bound?.findOpenPrForBranch ?? findOpenPrForBranch)(task.branch))
+  const pr = requiredRead(() => (task.bound?.findOpenPrForBranch ?? findOpenPrForBranchStrict)(task.branch))
   // Version 2 opens no pull request before approval: the Developer's staged one stands for it.
   const staged = task.flow === 'v2' ? safeRead(task.stagedPullRequest) : null
   if (pr === null && staged === null) {
@@ -1560,7 +1567,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
   )
     return out(FORWARD, { counters })
   const headBefore = original.headBefore
-  const remote = safeRead(task.remoteHead)
+  const remote = requiredRead(task.remoteHead)
   if (remote !== null && remote !== headBefore) return out(FORWARD, { counters: NO_COUNTERS })
   const readUnpushed = () => (task.readUnpushedWork ?? (() => readUnpushedWorkDetail(task.worktreePath)))()
   if (original.kind === 'unpushed') {
@@ -1658,7 +1665,7 @@ function assessGate(task: TaskInput, context: ActionContext): { exitCode: number
     roundWallMs(task, results, gate.kind === 'mechanical' ? gate.durationMs : 0)
   )
   const events: DevReviewLoopEventInput[] = []
-  const headNow = () => safeRead(task.remoteHead) ?? stats.head
+  const headNow = () => requiredRead(task.remoteHead) ?? stats.head
   const out = (
     exitCode: number,
     decision: { type: string; reason?: string; detail?: string },
@@ -1715,7 +1722,7 @@ function assessGate(task: TaskInput, context: ActionContext): { exitCode: number
     return out(
       BACK,
       { type: 'dispatch_developer', reason: 'unpushed' },
-      { counters, sendBack: { kind: 'unpushed', headBefore: safeRead(task.remoteHead) } }
+      { counters, sendBack: { kind: 'unpushed', headBefore: requiredRead(task.remoteHead) } }
     )
 
   // A head red only because the parent stayed red for the whole fixed wait is no task failure: the Principal decides.
@@ -2058,14 +2065,14 @@ export interface UnpushedHead {
  */
 export function unpushedHeadOf(task: TaskInput): UnpushedHead | null {
   const head = worktreeHeadOf(task)
-  const remoteHead = safeRead(task.remoteHead)
+  const remoteHead = requiredRead(task.remoteHead)
   if (head === null || remoteHead === null || head === remoteHead) return null
   return { head, remoteHead }
 }
 
 /** The head the forge gates judge: the worktree's, else the branch's on the remote. */
 function judgedHeadOf(task: TaskInput): string {
-  const head = worktreeHeadOf(task) ?? safeRead(task.remoteHead)
+  const head = worktreeHeadOf(task) ?? requiredRead(task.remoteHead)
   if (head === null) throw new Error(`the forge gates could not read the head of ${task.worktreePath}`)
   return head
 }
@@ -2109,7 +2116,7 @@ async function checkMergeability(
   // Mergeable: the stall check the Developer's turn left is the gate's to read next.
   if (mergeable !== 'CONFLICTING') return out(FORWARD, { type: 'mergeable' }, { mergeable })
   const files = (task.bound?.fetchConflictingFiles ?? fetchConflictingFiles)('main', task.branch)
-  const head = safeRead(task.remoteHead) ?? judgedHeadOf(task)
+  const head = requiredRead(task.remoteHead) ?? judgedHeadOf(task)
   const sendBack: SendBack = { kind: 'conflict', headBefore: head, files }
   const stall = counters.stallCheck
   if (stall === null || previous?.answered !== 'conflict')
@@ -2175,7 +2182,7 @@ async function checkPublishMergeability(
       : undefined
   ;(task.bound?.discardHeldVerdicts ?? discardHeldVerdicts)(task.runtimeDir, task.issueNumber, task.reviewRound())
   const previous = latestRecord(results)
-  const head = safeRead(task.remoteHead) ?? judgedHeadOf(task)
+  const head = requiredRead(task.remoteHead) ?? judgedHeadOf(task)
   // Version 2 proves the repair against the default branch's tip fetched here, before any reviewer sees it.
   const mainTip = task.v2?.readMainTip ? safeRead(task.v2.readMainTip) : undefined
   return {
@@ -2280,17 +2287,30 @@ export async function readForgeCi(
   const head = judgedHeadOf(task)
   const readCi = task.bound?.fetchCiConclusion ?? fetchCiConclusion
   const poll = gatePollOf(task)
-  const wait = () =>
-    pollUntil(
+  const wait = () => {
+    // A read that failed (its retry bound spent, or refused) is an infrastructure stop that surfaces as it is; only a
+    // poll budget spent on answered `pending` reads reads as red, as it always has.
+    let readFailure: unknown
+    return pollUntil(
       () => {
-        const conclusion = readCi(head)
+        let conclusion: ReturnType<typeof readCi>
+        try {
+          conclusion = readCi(head)
+        } catch (err) {
+          readFailure = err
+          throw err
+        }
         return conclusion === 'pending' ? null : conclusion
       },
       poll.gatePollMaxAttempts,
       poll.gatePollIntervalMs,
       poll.sleep,
       `the CI read never resolved off 'pending' for head ${head} within the poll budget`
-    ).catch(() => 'red' as const)
+    ).catch((err) => {
+      if (readFailure !== undefined) throw readFailure
+      return 'red' as const
+    })
+  }
   let conclusion = await wait()
   const rerunRunIds: number[] = []
   let parentRedPause: string | undefined
@@ -2299,17 +2319,14 @@ export async function readForgeCi(
     // decides on is read here from the forge: the head's failing checks, the parent's, the heads already rerun.
     const readHeadFailing = () => (task.bound?.fetchFailingCheckRuns ?? fetchFailingCheckRuns)(head).map((r) => r.name)
     const readParent = (): { failing: string[] | null; conclusion: 'green' | 'red' | 'pending' | null } => {
-      try {
-        const parentHead = (task.bound?.resolveParentHead ?? (() => resolveHead(resolveParentBranch())))()
-        // A parent head equal to the task's own head holds no separate parent to compare with.
-        if (parentHead === head) return { failing: null, conclusion: null }
-        return {
-          failing: (task.bound?.fetchParentFailingCheckRuns ?? fetchFailingCheckRuns)(parentHead).map((r) => r.name),
-          conclusion: (task.bound?.fetchParentCiConclusion ?? fetchCiConclusion)(parentHead)
-        }
-      } catch {
-        // A parent that cannot be read never decides a wait.
-        return { failing: null, conclusion: null }
+      // A parent that cannot be read (its retry bound spent, or refused) is an infrastructure stop that surfaces as it
+      // is: no parent fact is invented, so a red head is never sent back as the Developer's for want of one.
+      const parentHead = (task.bound?.resolveParentHead ?? (() => resolveHead(resolveParentBranch())))()
+      // A parent head equal to the task's own head holds no separate parent to compare with.
+      if (parentHead === head) return { failing: null, conclusion: null }
+      return {
+        failing: (task.bound?.fetchParentFailingCheckRuns ?? fetchFailingCheckRuns)(parentHead).map((r) => r.name),
+        conclusion: (task.bound?.fetchParentCiConclusion ?? fetchCiConclusion)(parentHead)
       }
     }
     const headFailing = readHeadFailing()
@@ -2694,7 +2711,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
       // Version 2's rounds are local while no pull request is open: the Log holds them, and no marker is posted.
       const markerTarget =
         task.flow !== 'v2' ||
-        safeRead(() => (task.bound?.findOpenPrForBranch ?? findOpenPrForBranch)(task.branch)) !== null
+        requiredRead(() => (task.bound?.findOpenPrForBranch ?? findOpenPrForBranchStrict)(task.branch)) !== null
       if (inputs !== null && markerTarget) postRoundMarker(task, context.results, round, inputs)
       return ok(JSON.stringify({ round, attempt: retry ? previous.attempt + 1 : 1, inputs }))
     }

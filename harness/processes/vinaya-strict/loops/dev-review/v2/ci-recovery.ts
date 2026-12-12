@@ -431,19 +431,30 @@ export function readRequiredCiLive(
     now: number
   },
   observe?: (view: RequiredCiView) => void,
-  forge: { gh?: (args: string[]) => string; readLog?: typeof readStepLog } = {}
+  forge: {
+    gh?: (args: string[]) => string
+    readLog?: typeof readStepLog
+    /**
+     * The one owner of the read retry: runs one named read, retrying a connection failure within the Engine's bound and
+     * throwing the failure, naming the read and the bound it spent, once that is gone. Absent, a read is made once.
+     */
+    retry?: <T>(read: () => T, name: string) => T
+  } = {}
 ): RequiredCiRead {
+  const retried = <T>(name: string, read: () => T): T => (forge.retry ? forge.retry(read, name) : read())
   let runs: CiWorkflowRun[]
   try {
-    runs = ghLines<CiWorkflowRun>(
-      [
-        'api',
-        `repos/{owner}/{repo}/actions/runs?head_sha=${request.head}&per_page=100`,
-        '--paginate',
-        '--jq',
-        '.workflow_runs[] | {id, path, head_sha, run_attempt, status, conclusion, html_url, created_at, run_started_at}'
-      ],
-      forge.gh
+    runs = retried('the workflow runs list', () =>
+      ghLines<CiWorkflowRun>(
+        [
+          'api',
+          `repos/{owner}/{repo}/actions/runs?head_sha=${request.head}&per_page=100`,
+          '--paginate',
+          '--jq',
+          '.workflow_runs[] | {id, path, head_sha, run_attempt, status, conclusion, html_url, created_at, run_started_at}'
+        ],
+        forge.gh
+      )
     )
   } catch (error) {
     return {
@@ -453,20 +464,24 @@ export function readRequiredCiLive(
   }
   const run = latestWorkflowRun(runs, request.workflow, request.head)
   let jobs: CiJob[] | null = null
+  let jobsFailure: string | null = null
   if (run !== null) {
     try {
-      jobs = ghLines<CiJob>(
-        [
-          'api',
-          `repos/{owner}/{repo}/actions/runs/${run.id}/attempts/${run.run_attempt ?? 1}/jobs?per_page=100`,
-          '--paginate',
-          '--jq',
-          '.jobs[] | {id, run_id, run_attempt, head_sha, name, status, conclusion, created_at, started_at, completed_at, html_url, runner_id, steps: [.steps[]? | {name, number, status, conclusion}]}'
-        ],
-        forge.gh
+      jobs = retried('the run attempt jobs list', () =>
+        ghLines<CiJob>(
+          [
+            'api',
+            `repos/{owner}/{repo}/actions/runs/${run.id}/attempts/${run.run_attempt ?? 1}/jobs?per_page=100`,
+            '--paginate',
+            '--jq',
+            '.jobs[] | {id, run_id, run_attempt, head_sha, name, status, conclusion, created_at, started_at, completed_at, html_url, runner_id, steps: [.steps[]? | {name, number, status, conclusion}]}'
+          ],
+          forge.gh
+        )
       )
-    } catch {
+    } catch (error) {
       jobs = null
+      jobsFailure = error instanceof Error ? error.message : String(error)
     }
   }
   if (observe) {
@@ -476,12 +491,16 @@ export function readRequiredCiLive(
       // Progress never changes the read it narrates.
     }
   }
-  return judgeRequiredCi({
+  const judged = judgeRequiredCi({
     ...request,
     run,
     jobs,
     classify: (job) => classifyFailedJobLive(job, forge.readLog ?? readStepLog)
   })
+  // An unreadable verdict says which read failed and what it spent, never only that the jobs were unavailable.
+  return judged.state === 'unreadable' && jobsFailure !== null
+    ? { state: 'unreadable', detail: `${judged.detail}: ${jobsFailure}` }
+    : judged
 }
 
 /**

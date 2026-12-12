@@ -94,6 +94,7 @@ import {
   recordedRoundTests,
   recordOutput,
   safeRead,
+  requiredRead,
   type SendBack,
   startReviewRound,
   type TaskInput,
@@ -483,7 +484,7 @@ export async function runRoundTestsStep(
  */
 export function checkPremiseStaged(task: TaskInput): { exitCode: number; stdout: string } {
   const fns = v2Of(task)
-  const open = safeRead(fns.findOpenPullRequest)
+  const open = requiredRead(fns.findOpenPullRequest)
   const staged = safeRead(fns.stagedPullRequest)
   if (open === null && staged === null) return ok(JSON.stringify({ premise: 'dormant' }))
   const result = checkPremiseAtHead(open?.number ?? 0, (pr) =>
@@ -513,7 +514,7 @@ function sendBackAfterApproval(
 ): { exitCode: number; stdout: string } {
   ;(task.bound?.discardHeldVerdicts ?? discardHeldVerdicts)(task.runtimeDir, task.issueNumber, task.reviewRound())
   const previous = latestRecord(results)
-  const headBefore = safeRead(task.remoteHead) ?? worktreeHeadOf(task)
+  const headBefore = requiredRead(task.remoteHead) ?? worktreeHeadOf(task)
   return startReviewRound(task, {
     exitCode: BACK,
     stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
@@ -689,7 +690,7 @@ export async function readyPush(
   const { results } = context
   const fns = v2Of(task)
   const head = approvedHead(task, results, 'ready-push')
-  const remote = safeRead(task.remoteHead)
+  const remote = requiredRead(task.remoteHead)
   const loop = loopOf(task, results)
   const drift = worktreeDriftFrom(task, head)
   if (drift !== null) {
@@ -971,7 +972,7 @@ export async function openPullRequestStep(
       })
     }
   }
-  const open = safeRead(fns.findOpenPullRequest)
+  const open = requiredRead(fns.findOpenPullRequest)
   if (open !== null) {
     fns.endStoragePushes()
     return forward(open.number, false, [])
@@ -1146,7 +1147,7 @@ export async function readCiOnce(
 ): Promise<{ exitCode: number; stdout: string; refused?: true }> {
   const { results } = context
   const fns = v2Of(task)
-  const open = safeRead(fns.findOpenPullRequest)
+  const open = requiredRead(fns.findOpenPullRequest)
   if (open === null) throw new Error(`read-ci-once found no open pull request for branch ${task.branch}`)
   // The Evidence is written first, for the pull request and head the opening step recorded. A write that fails for
   // good pauses the run here as a refusal, which leaves this step unrecorded so the resume runs it again; a recorded
@@ -1314,7 +1315,7 @@ async function readRequiredCiStep(
   const now = nowOf(fns)
   const started = now()
   const head = worktreeHeadOf(task)
-  const remote = safeRead(task.remoteHead)
+  const remote = requiredRead(task.remoteHead)
   const base = { head: owed.head, requiredCi: owed }
   if (head !== owed.head || remote !== owed.head)
     return sendBackAfterApproval(
@@ -1358,7 +1359,7 @@ async function readRequiredCiStep(
   // verdicts go. Only CONFLICTING sends back; UNKNOWN and MERGEABLE leave the wait as it was.
   const readMergeable = task.bound?.fetchMergeableState ?? fetchMergeableState
   const conflictSendBack = (): { exitCode: number; stdout: string } | null => {
-    const mergeable = safeRead(() => readMergeable(pr))
+    const mergeable = requiredRead(() => readMergeable(pr))
     if (mergeable !== 'CONFLICTING') return null
     const files = (task.bound?.fetchConflictingFiles ?? fetchConflictingFiles)('main', task.branch)
     const baseline = heldVerdictBodies(results) ?? safeRead(() => fns.readPostedVerdicts?.(pr) ?? null)
@@ -1388,7 +1389,14 @@ async function readRequiredCiStep(
   for (let attempt = 1; attempt <= poll.gatePollMaxAttempts; attempt++) {
     const strict = fns.readRequiredCi!({ ...owed, now: wallNow() }, progress?.observe)
     progress?.result(strict)
-    const generic = safeRead(() => readGeneric(owed.head)) ?? 'pending'
+    // A required-CI read that failed after its bound is not the tests passing, not failing and not pending: it is an
+    // infrastructure stop that names the read and the bound it spent (the retry owner's own message).
+    if (strict.state === 'unreadable')
+      return pause(
+        `the required CI on ${owed.head} could not be read: ${strict.detail}. No Developer turn was sent and nothing was rerun; once the forge answers, resume — only a successful run on this head completes the task.`,
+        { unreadable: strict.detail }
+      )
+    const generic = requiredRead(() => readGeneric(owed.head)) ?? 'pending'
     if (strict.state === 'red') {
       const code = strict.failures.filter((failure) => failure.kind === 'code')
       if (code.length === 0) {
@@ -1430,7 +1438,8 @@ async function readRequiredCiStep(
       )
     if (generic === 'red') {
       // Another required mechanical check failed: the ordinary CI send-back, with its failing checks.
-      const failingRuns = safeRead(() => (task.bound?.fetchFailingCheckRuns ?? fetchFailingCheckRuns)(owed.head)) ?? []
+      const failingRuns =
+        requiredRead(() => (task.bound?.fetchFailingCheckRuns ?? fetchFailingCheckRuns)(owed.head)) ?? []
       const failingChecks = failingRuns.map(describeFailingCheckRun)
       const failingCheckNames = failingRuns.map((run) => run.name)
       return sendBackAfterApproval(
@@ -1615,7 +1624,7 @@ export async function reconcileExternalState(
   const baseline = safeRead(() => fns.readPostedVerdicts?.(open.number) ?? null)
   const sendBack: SendBack = {
     kind: 'conflict',
-    headBefore: safeRead(task.remoteHead) ?? worktreeHeadOf(task),
+    headBefore: requiredRead(task.remoteHead) ?? worktreeHeadOf(task),
     files,
     mainTip,
     baseline
@@ -1645,14 +1654,15 @@ function reconcileCiRed(
   context: ActionContext,
   open: { number: number }
 ): { exitCode: number; stdout: string } | null {
-  const head = safeRead(task.remoteHead)
+  const head = requiredRead(task.remoteHead)
   if (head === null) return null
-  const conclusion = safeRead(() => (task.bound?.fetchSettledCiConclusion ?? fetchSettledCiConclusion)(head))
+  const conclusion = requiredRead(() => (task.bound?.fetchSettledCiConclusion ?? fetchSettledCiConclusion)(head))
   if (conclusion !== 'red') return null
   const fns = v2Of(task)
   const failingChecks =
-    safeRead(() => (task.bound?.fetchFailingCheckRuns ?? fetchFailingCheckRuns)(head).map(describeFailingCheckRun)) ??
-    []
+    requiredRead(() =>
+      (task.bound?.fetchFailingCheckRuns ?? fetchFailingCheckRuns)(head).map(describeFailingCheckRun)
+    ) ?? []
   const { results } = context
   const sendBack: SendBack = {
     kind: 'ci-red',
@@ -1845,7 +1855,7 @@ export async function proveConflictRepair(
   const counters = previous?.counters ?? NO_COUNTERS
   const round = task.reviewRound()
   const head = worktreeHeadOf(task)
-  const remote = safeRead(task.remoteHead)
+  const remote = requiredRead(task.remoteHead)
   const freshTip = safeRead(fns.readMainTip)
   let failure = conflictRepairFailure({
     worktreePath: task.worktreePath,
@@ -1858,7 +1868,7 @@ export async function proveConflictRepair(
   let mergeable: string | null = null
   if (failure === null) {
     // A conflict is only ever owed on an open pull request, so a lookup that finds none failed: never proven.
-    const open = safeRead(fns.findOpenPullRequest)
+    const open = requiredRead(fns.findOpenPullRequest)
     if (open === null)
       failure = {
         code: 'pr-unreadable',
