@@ -25,9 +25,10 @@ import { join } from 'node:path'
  * --frozen-lockfile`, `bun run build`, `bun run changeset:publish`, `git
  * push origin --tags`. That last push is a REAL push — its stdin reaches
  * the repo's own generated pre-push hook exactly as any other `git push`
- * would, which is what populates `VINAYA_PUSH_REFS` and lets
- * `main-branch-refusal` see this is a tag-only push. Nothing here sets that
- * env var itself, and nothing passes `--no-verify`.
+ * would, which populates `VINAYA_PUSH_REFS`. A tag-only push of commits
+ * the remote default branch already reaches stops before the Vinaya checks,
+ * typecheck and tests. Nothing here sets that env var itself, and nothing
+ * passes `--no-verify`.
  *
  * `--dry-run` runs the preconditions only and prints the plan; it never
  * calls `runStreamed`.

@@ -1664,7 +1664,8 @@ ${adopterReadyTests()}`
   //    remote-base diff) — never git's own pre-push stdin, so running it
   //    before the doctrine gate's `VINAYA_PUSH_REFS="$(cat)"` below leaves
   //    that read untouched.
-  // 2. The doctrine gate (unchanged).
+  // 2. Capture and export the refs, then stop qualifying tag-only pushes
+  //    before the doctrine gate. Every other push runs the gate.
   // 3. O6: `turbo typecheck --affected` (unchanged mechanism) plus the new
   //    file-level test selector (`vinaya-select-tests`,
   //    `lib/pre-push-select-tests.ts`) — resolved through the REAL import
@@ -1711,16 +1712,22 @@ fi
 # default branch) or default (every other push, unchanged).
 VINAYA_PUSH_MODE="$(${libBinInvocation(selfHost, 'harness/kernel/gates/ring0-hooks/pre-push/pre-push-mode.ts', 'vinaya-push-mode')})" || exit 1
 export VINAYA_PUSH_MODE
-${doctrineGate}
-if [ "$VINAYA_PUSH_MODE" = "storage" ]; then
-  echo "vinaya pre-push: storage push — cheap checks only, no tests (no pull request is open)"
-  exit 0
-fi
+# Vinaya pre-push gate. Runs branch/dispatch checks before the push leaves.
+# Forward git's own pre-push stdin (one "<local ref> <local sha> <remote
+# ref> <remote sha>" line per ref being pushed) so main-branch-refusal can
+# tell a tag-only push apart from one that also carries a branch ref.
+VINAYA_PUSH_REFS="$(cat)"
+export VINAYA_PUSH_REFS
 # A tag-only push of commits the remote default branch already reaches adds no
-# code and passed CI there: the checks above were its whole gate. Reads
+# code and passed CI there: stop before the checks. Reads
 # VINAYA_PUSH_REFS, never stdin again.
 if [ "$(${libBinInvocation(selfHost, 'harness/kernel/gates/ring0-hooks/pre-push/tag-only-push.ts', 'vinaya-tag-only-push')})" = "tags" ]; then
-  echo "vinaya pre-push: tag-only push of already-pushed commits — checks only, no typecheck, no tests"
+  echo "vinaya pre-push: tag-only push of already-pushed commits — no checks, no typecheck, no tests"
+  exit 0
+fi
+${hookRun(selfHost, 'check --all --local')}
+if [ "$VINAYA_PUSH_MODE" = "storage" ]; then
+  echo "vinaya pre-push: storage push — cheap checks only, no tests (no pull request is open)"
   exit 0
 fi
 # Ring 0 (O6): typecheck, then only the test files the real import graph
