@@ -181,13 +181,15 @@ describe('the developer before and after the capability contract', () => {
   })
 
   for (const role of VINAYA_LAUNCHED_ROLES)
-    test(`Codex ${role} requires its dev-tools server at startup`, () => {
+    test(`Codex ${role} requires its dev-tools server at startup only when granted driver-run tools`, () => {
       // A launched role's folder sits under the Executing or the Thinking folder.
       const folder = [processRoot, thinkingRoot].map((root) => join(root, role)).find((dir) => existsSync(dir))
       const roleGrants = loadRoleGrants(join(folder as string, 'grants.yaml'))
       const generated = generateCodexConfig(roleGrants, paths)
       const settings = Bun.TOML.parse(generated.files['config.toml'] as string)
-      expect(settings).toHaveProperty('mcp_servers.vinaya_dev_tools.required', true)
+      if (Object.values(roleGrants.tools.mcp).flat().length === 0)
+        expect(settings).not.toHaveProperty('mcp_servers.vinaya_dev_tools')
+      else expect(settings).toHaveProperty('mcp_servers.vinaya_dev_tools.required', true)
     })
 
   test.skipIf(process.env.VINAYA_CODEX_STARTUP_PROOF !== '1')(

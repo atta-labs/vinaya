@@ -1081,9 +1081,10 @@ describe('the case repository built from a local mirror', () => {
           settings.endsWith(`generated/${kind === 'change' ? 'developer' : 'code-reviewer'}/role-settings.json`)
         ).toBe(true)
         // The generated MCP settings reach the trial's own tool host through the bridge script, and nothing else.
+        // The review case grants no document read, so its reviewer is granted no driver-run tool and names no server.
         const mcp = JSON.parse(launch.settings) as { mcpServers: Record<string, { command: string }> }
-        expect(Object.keys(mcp.mcpServers)).toEqual([ENGINE_DEV_TOOLS_SERVER])
-        expect(launch.bridge).toContain("'--socket'")
+        expect(Object.keys(mcp.mcpServers)).toEqual(kind === 'change' ? [ENGINE_DEV_TOOLS_SERVER] : [])
+        if (kind === 'change') expect(launch.bridge).toContain("'--socket'")
         expect(trial.hosts).toEqual([kind === 'change' ? 'developer' : 'code-reviewer'])
         // No forge credential and no API key reaches the role; Claude logs in from the subscription token.
         expect(Object.keys(launch.env).some((key) => /GH_TOKEN|GITHUB_TOKEN|API_KEY/.test(key))).toBe(false)
@@ -1269,7 +1270,7 @@ function stubAgent(
       prompt: '',
       settings,
       mcpCommand,
-      bridge: readFileSync(mcpCommand, 'utf8'),
+      bridge: mcpCommand === '' ? '' : readFileSync(mcpCommand, 'utf8'),
       codexLogin: codexAuth !== null && existsSync(codexAuth) ? readFileSync(codexAuth, 'utf8') : null
     }
     launches.push(launch)

@@ -27,10 +27,12 @@ const roleFolder = (role: string): string =>
   ) as string
 
 describe.each(ENGINE_RUNNERS)('%s', (runner) => {
-  // A Codex role whose dev-tools bridge cannot start must fail its own start, not run without publish or checks.
+  // A Codex role granted driver-run tools must fail its own start when its dev-tools bridge cannot start, not run without publish or checks.
+  // A role granted none has no such server to require.
   for (const role of VINAYA_LAUNCHED_ROLES)
-    test(`a Codex ${role} launch requires its dev-tools server`, () => {
-      const generated = generateCodexConfig(loadRoleGrants(join(roleFolder(role), 'grants.yaml')), {
+    test(`a Codex ${role} launch requires its dev-tools server only when granted driver-run tools`, () => {
+      const grants = loadRoleGrants(join(roleFolder(role), 'grants.yaml'))
+      const generated = generateCodexConfig(grants, {
         generatedDir: `/gen/${role}`,
         outputSchemaPath: `/schema/${role}.json`,
         outputSchema: JSON.parse(readFileSync(join(roleFolder(role), 'output.schema.json'), 'utf8')),
@@ -38,7 +40,9 @@ describe.each(ENGINE_RUNNERS)('%s', (runner) => {
         variables: { WORKTREE: '/wt', SCRATCH: '/scratch', BUN_INSTALL_CACHE: '/bun', GIT_COMMON_DIR: '/git' }
       })
       const settings = Bun.TOML.parse(generated.files['config.toml'] as string)
-      expect(settings).toHaveProperty('mcp_servers.vinaya_dev_tools.required', true)
+      if (Object.values(grants.tools.mcp).flat().length === 0)
+        expect(settings).not.toHaveProperty('mcp_servers.vinaya_dev_tools')
+      else expect(settings).toHaveProperty('mcp_servers.vinaya_dev_tools.required', true)
     })
 
   test('a Developer launch that ended before binding its session dispatches fresh', async () => {
