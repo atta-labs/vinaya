@@ -801,6 +801,27 @@ for (const agent of AGENTS) {
     })
   })
 
+  describe(`a ruling that moved while the reviewers ran (${agent})`, () => {
+    test('discards both verdicts and pauses ruling_posted, so the driver can continue on the new ruling', async () => {
+      const observed = await run(agent, {
+        reviewer: (role, attempt, world, prompt) =>
+          role === 'security-reviewer' && attempt === 1
+            ? {
+                output: review(role, prompt, world, false),
+                act: () => {
+                  world.rulingOrdinal += 1
+                }
+              }
+            : 'approve'
+      })
+      expect(observed.outcome).toBe('pause:ruling_posted')
+      for (const role of ['reviewer', 'security'] as const)
+        expect(existsSync(heldVerdictPath(observed.world.runtimeDir, TASK, 1, role))).toBe(false)
+      expect(observed.events).not.toContain('dev_review_loop/verdicts_read')
+      expect(observed.markers).toEqual([pauseMarker('ruling_posted')])
+    })
+  })
+
   describe(`committed but unpushed work is resumed once, then no_push (${agent})`, () => {
     test('the first turn is resumed with the commit-and-push instructions, the second pauses no_push', async () => {
       const observed = await run(agent, {

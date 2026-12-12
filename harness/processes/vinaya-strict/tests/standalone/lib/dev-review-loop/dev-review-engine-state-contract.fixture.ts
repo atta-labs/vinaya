@@ -423,9 +423,9 @@ export const ENGINE_TRANSITIONS: EngineTransition[] = [
     from: 'raise_human_handoff',
     to: 'reconcile_external_state',
     trigger:
-      'an authenticated, non-stale resume decision is received, or an infrastructure or stale_driver pause resumes unattended while the task’s durable budget of five holds',
+      'an authenticated, non-stale resume decision is received, or an infrastructure or stale_driver pause resumes unattended while the task’s durable budget of five holds, or, on Engine flow v2, a pause for a moved review input resumes with fresh reviewers within that budget',
     guard:
-      '(resumeDecision.authenticated && !resumeDecision.stale) || (autoRecoveryPause && infraRetryCount < MAX_INFRASTRUCTURE_RETRIES)',
+      '(resumeDecision.authenticated && !resumeDecision.stale) || ((autoRecoveryPause || inputChangePause) && infraRetryCount < MAX_INFRASTRUCTURE_RETRIES)',
     ruling: 'AMB-11'
   },
   {
@@ -469,7 +469,7 @@ export const TERMINAL_OUTCOMES: TerminalOutcome[] = [
     persistence:
       'Control.pauseOrTerminalReason records the handoff reason class; the escalation record (stable identity, required decision, attempted recovery, allowed actions) is durably written before this outcome is entered.',
     resumption:
-      'Resume accepts typed external input and revalidates authority and freshness first — a stale ruling, a changed patch, or a superseded objective set refuses to resume the old checkpoint silently. An infrastructure or stale_driver pause is the one case that resumes unattended, within the task’s one durable retry budget of five, spent before each attempt; on Engine flow v2 a crashed child is restarted from its last readable checkpoint under the same budget, and a spent, unreadable or incompatible state stops for the Principal (AMB-11).'
+      'Resume accepts typed external input and revalidates authority and freshness first — a stale ruling, a changed patch, or a superseded objective set refuses to resume the old checkpoint silently. An infrastructure or stale_driver pause is the one case that resumes unattended, within the task’s one durable retry budget of five, spent before each attempt; on Engine flow v2 a crashed child is restarted from its last readable checkpoint under the same budget, and, on flow v2, a pause for a moved review input (objectives, ruling, brief or policy) resumes the same way, claimed as driver-self with no Principal ruling and no new ruling ordinal, replacing the superseded reviewer snapshot with two fresh reviewers; a spent, unreadable or incompatible state stops for the Principal (AMB-11).'
   },
   {
     id: 'failed',

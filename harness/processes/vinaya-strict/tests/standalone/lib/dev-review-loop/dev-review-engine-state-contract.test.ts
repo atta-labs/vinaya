@@ -145,13 +145,25 @@ describe('target state model (O1): states, transitions, terminal outcomes', () =
     const resume = ENGINE_TRANSITIONS.find((t) => t.id === 'T30')!
     expect(resume.from).toBe('raise_human_handoff')
     expect(resume.to).toBe('reconcile_external_state')
-    expect(resume.guard).toContain('autoRecoveryPause && infraRetryCount < MAX_INFRASTRUCTURE_RETRIES')
+    expect(resume.guard).toContain(
+      '(autoRecoveryPause || inputChangePause) && infraRetryCount < MAX_INFRASTRUCTURE_RETRIES'
+    )
     // The same bound stops the other paths that retry infrastructure: none resumes once the budget is spent.
     const exhausted = ENGINE_TRANSITIONS.filter((t) => /infraRetryCount >= MAX_INFRASTRUCTURE_RETRIES/.test(t.guard))
     expect(exhausted.length).toBeGreaterThan(0)
     for (const t of exhausted) expect(t.to).toBe('raise_human_handoff')
     const paused = TERMINAL_OUTCOMES.find((o) => o.id === 'paused')!
     expect(paused.resumption).toContain('durable retry budget of five')
+  })
+
+  it('a pause for a moved review input resumes under the same bound, as the driver, with fresh reviewers', () => {
+    const resume = ENGINE_TRANSITIONS.find((t) => t.id === 'T30')!
+    expect(resume.guard).toContain('inputChangePause')
+    expect(resume.trigger).toContain('moved review input')
+    expect(resume.guard).toContain('infraRetryCount < MAX_INFRASTRUCTURE_RETRIES')
+    const paused = TERMINAL_OUTCOMES.find((o) => o.id === 'paused')!
+    expect(paused.resumption).toContain('driver-self with no Principal ruling and no new ruling ordinal')
+    expect(paused.resumption).toContain('two fresh reviewers')
   })
 
   it('transition ids are unique', () => {

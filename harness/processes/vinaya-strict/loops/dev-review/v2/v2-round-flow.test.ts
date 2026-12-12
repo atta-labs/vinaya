@@ -782,6 +782,32 @@ test("a paused round's duration leaves out the time the run was halted", async (
   expect(ended.at(-1)?.wall_ms).toBe(2913000)
 })
 
+test('objectives that moved while the reviewers ran are continued with two fresh reviewers on one new manifest, publishing once', async () => {
+  const observed = await runV2('claude', {
+    reviewer: (role, attempt, world, prompt) =>
+      role === 'security-reviewer' && attempt === 1
+        ? {
+            output: review(role, prompt, world, false),
+            act: () => world.objectives.push({ id: 'O2', text: 'Also do this.' })
+          }
+        : 'approve',
+    continueAfterPause: { beforeResume: () => {} }
+  })
+  expect(observed.driverLegs).toBe(2)
+  expect(observed.outcome).toBe('completed')
+  // Both reviewers ran again: the first dispatch's verdicts were discarded, never held.
+  expect(observed.spawns['code-reviewer']).toBe(2)
+  expect(observed.spawns['security-reviewer']).toBe(2)
+  const dispatches = records(observed, 'dispatch-reviewers')
+  expect(dispatches).toHaveLength(2)
+  const [before, after] = dispatches
+  expect(after?.inputs.manifest.objectivesVersion).not.toBe(before?.inputs.manifest.objectivesVersion)
+  // The held and published verdicts are bound to the second manifest alone, and each effect lands once.
+  expect(observed.published).toHaveLength(1)
+  expect(observed.published[0]?.manifest).toEqual(after?.inputs.manifest)
+  expect(observed.published[0]?.manifest).not.toEqual(before?.inputs.manifest)
+})
+
 for (const ci of [['green'], ['red', 'green']] as Array<Array<'green' | 'red'>>) {
   test(`verdicts precede each approved head's CI read without a final duplicate (${ci.join(',')})`, async () => {
     const readHeads: string[] = []

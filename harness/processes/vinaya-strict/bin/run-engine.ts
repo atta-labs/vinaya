@@ -88,7 +88,13 @@ import {
 } from '@harness/kernel/log/client/translate'
 import { createVinayaLogProducers, handoffHaltReason, STEP_FAILED } from '../executing/log-events'
 import { registeredSeatNames } from '../executing/seat-names'
-import { createHandoff, liveHandoffDeps, type Handoff, type HandoffDeps } from '../executing/handoff'
+import {
+  createHandoff,
+  isInputChangePause,
+  liveHandoffDeps,
+  type Handoff,
+  type HandoffDeps
+} from '../executing/handoff'
 import {
   ciRedReentryBoundDetail,
   conflictReentryBoundDetail,
@@ -312,6 +318,7 @@ import { fetchLoopHistory } from '../loops/dev-review/standalone/dev-review-loop
 import {
   buildVerdictFromReview,
   controlStoreRootFor,
+  discardHeldVerdicts,
   heldVerdictPath,
   latestHeldCleanVerdict,
   persistManifestRecord
@@ -1636,6 +1643,8 @@ export interface EngineRunOptions {
   beginDeveloperTurn?: () => Promise<void | { conflictFiles: string[] | null }>
   /** Called when a newer ruling resumes the halted run, so the next Developer turn carries the rulings' text. */
   onRulingResume?: () => void
+  /** Called when the driver continues a pause raised by a moved review input, so the round's tests run again on the new inputs. */
+  onInputRecovery?: () => void
   /** Handed the call that writes the focused-checks stage line, for the ready push to make when its explicit Test Plan run starts. */
   registerFocusedChecks?: (notify: () => void) => void
   /**
@@ -2056,7 +2065,9 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         halt: (reason) => {
           pausedFor = reason
           control.halt(handoffHaltReason(reason))
-        }
+        },
+        // Version 2 continues a moved review input by itself, and each such pause spends one automatic recovery.
+        ...(options.process.flowKey === 'v2' ? { inputRecovery: true } : {})
       },
       options.loopId,
       options.handoffDeps
@@ -2392,6 +2403,8 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     // Set when a ruling or a usage-limit reset moved the run from the watch to its next leg: who resumed it, and the
     // round its pause was raised in, read before the leg seeds its round counter.
     let legResume: { by: 'principal' | 'driver'; round: number | undefined } | null = null
+    // Set when the driver continued a pause raised by a moved review input: the leg takes the inputs as they read now.
+    let inputRecovered = false
     const runLeg = async (): Promise<void> => {
       outcome = null
       error = undefined
@@ -2483,7 +2496,22 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       const resumed = choice.kind === 'resume' ? await readEffectiveResumedStateFrom(saver, identity.threadId) : null
       // A resumed round's reviewers launch against the inputs its dispatch recorded before the pause; no action takes
       // them again, so they are kept here for the launch turns.
-      if (resumed !== null) keepDispatchedInputs(resumed.results)
+      // An ordinary resume keeps that snapshot. A recovery from a moved review input replaces it: the superseded
+      // snapshot is dropped with both verdicts of its round, and the round's dispatch takes the inputs as they read now.
+      const recoveredInputs = inputRecovered
+      inputRecovered = false
+      if (resumed !== null && !recoveredInputs) keepDispatchedInputs(resumed.results)
+      if (recoveredInputs) {
+        roundReviewInputs.clear()
+        const dispatched = resumed === null ? null : recordedDispatch(resumed.results)
+        if (dispatched !== null) {
+          const discard = options.taskInput?.bound?.discardHeldVerdicts ?? discardHeldVerdicts
+          discard(options.runtimeDir, args.task, dispatched.round)
+        }
+        narrate(
+          'a review input moved: the superseded reviewer snapshot and both verdicts are discarded; two fresh reviewers are dispatched on the inputs as they read now (driver-self)'
+        )
+      }
       if (resumed !== null && options.taskInput?.developerContext)
         options.taskInput.developerContext = {
           ...options.taskInput.developerContext,
@@ -2746,7 +2774,14 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         break
       options.onRunHalted?.()
       narrate('the run is halted; watching for a newer ruling or a cancel')
+      const heldReason = readPauseState(options.runtimeDir, args.task)?.reason
       const watched = await watchForRuling(options.runtimeDir, args.task, lifecycle.watch, stopWatching.signal, narrate)
+      // A review input that moved is continued by the driver on the inputs as they read now: the next leg replaces the
+      // superseded reviewer snapshot instead of keeping it, as an ordinary crash resume does.
+      inputRecovered =
+        watched.kind === 'recovered' &&
+        lifecycle.watch.inputRecovery === true &&
+        isInputChangePause(heldReason ?? 'infrastructure')
       if (watched.kind === 'ruled') {
         narrate(`a newer ruling resumed escalation ${watched.escalationId}`)
         // The Principal's ruling is what moved the run: one line in the Principal's own name.
@@ -2759,6 +2794,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         narrate(
           `the pause recovered by itself (driver-self): escalation ${watched.escalationId} resumes with no ruling`
         )
+        if (inputRecovered) options.onInputRecovery?.()
       } else if (watched.kind === 'cancelled') {
         // The Operator's cancel consumed the resolution and fenced the effects; the run only ends.
         cancelledByWatch = true
@@ -4012,7 +4048,12 @@ async function runLive(
         store: defaultControlStoreDeps(() => controlStoreRootFor(runtimeDir)),
         repository: repo ? `${repo.owner}/${repo.repo}` : 'unknown'
       },
-      watch: { deps: liveResumeDeps, pollMs: rulingPollMs(), sleep: abortableSleep },
+      watch: {
+        deps: liveResumeDeps,
+        pollMs: rulingPollMs(),
+        sleep: abortableSleep,
+        ...(loaded.flowKey === 'v2' ? { inputRecovery: true } : {})
+      },
       publishedWatch: {
         fetchPrState,
         fetchMergeableState,
@@ -4028,6 +4069,9 @@ async function runLive(
     devToolsContext,
     onRulingResume: () => {
       rulings.owed = true
+      roundTestsRerun.owed = true
+    },
+    onInputRecovery: () => {
       roundTestsRerun.owed = true
     },
     registerFocusedChecks: (notify) => {

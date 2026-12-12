@@ -350,6 +350,59 @@ for (const agent of AGENTS) {
       expect(readDriverLock(first.runtimeDir, TASK)).toBeNull()
     })
 
+    test('a review input that moved resumes as the driver’s own with a replaced snapshot and no new ruling ordinal', async () => {
+      const { forge, deps } = fakeForge()
+      let moved = false
+      const first = stubRun({
+        agent,
+        watch: { ...watching(deps), inputRecovery: true },
+        actions: {
+          'harness.run-gates': () => {
+            if (moved) return { exitCode: 0 }
+            moved = true
+            first.options.taskInput.handoff?.pause({
+              reason: 'objectives_changed',
+              detail: 'objectives moved from a to b'
+            })
+            return { exitCode: 0 }
+          }
+        }
+      })
+      const result = await runEngine(first.options)
+      expect(result.exitCode).toBe(0)
+      // One claim, the driver's own: no Principal ruling was read, so the ruling ordinal never moved.
+      expect(forge.claims).toEqual([
+        { expectedPr: null, decision: 'resume', by: 'driver-self', from: `issue-${TASK}-input-change` }
+      ])
+      expect(forge.ordinal).toBe(0)
+      const log = first.driverLog()
+      expect(log).toContain('resuming the run from its checkpoint')
+      expect(first.handoff.calls.filter((call) => call.startsWith('pause-state:'))).toEqual([
+        'pause-state:objectives_changed'
+      ])
+    })
+
+    test('an ordinary crash resume keeps the dispatched snapshot and replaces nothing', async () => {
+      const { forge, deps } = fakeForge()
+      let failed = false
+      const first = stubRun({
+        agent,
+        watch: { ...watching(deps), inputRecovery: true },
+        actions: {
+          'harness.run-gates': () => {
+            if (failed) return { exitCode: 0 }
+            failed = true
+            throw new Error('the gate runner broke')
+          }
+        }
+      })
+      const result = await runEngine(first.options)
+      expect(result.exitCode).toBe(0)
+      expect(forge.claims).toEqual([
+        { expectedPr: null, decision: 'resume', by: 'driver-self', from: `issue-${TASK}-infrastructure-retry` }
+      ])
+    })
+
     test('a poll that finds no ruling resumes nothing, and the watch ends when it is stopped', async () => {
       const { forge, deps } = fakeForge()
       const stop = new AbortController()
