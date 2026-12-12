@@ -330,7 +330,9 @@ describe('selectAffectedTestFiles replayed against the two recorded 2026-09-19 i
       const alwaysRun = loadConfig()?.prePush?.alwaysRun ?? []
       const { selected } = selectOnRealRepo(changed, { alwaysRun })
       expect(selected).toContain(LOG_CALLERS_TEST)
-    }, 30_000)
+      // This first real-repository selection builds the cold compiler graph;
+      // use the same budget as the other repository-wide selection cases.
+    }, 120_000)
 
     it(`${label} — with no alwaysRun at all, the scan rule now selects it; the IMPORT graph alone still cannot`, () => {
       // `log-callers.test.ts` walks the repository from disk, so no import edge
