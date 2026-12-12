@@ -52,6 +52,8 @@ function setup(options: {
   pr?: number | null
   versions?: () => never
   runtimeDir?: string
+  /** The restarts the supervisor has already spent on the task. */
+  restarts?: number
 }) {
   const runtimeDir = options.runtimeDir ?? fixtureDir('handoff-run-')
   const control = createRunControl()
@@ -61,6 +63,7 @@ function setup(options: {
   const inner = recorded.deps
   const deps = {
     ...inner,
+    ...(options.restarts === undefined ? {} : { readRestarts: () => options.restarts as number }),
     postPauseComment: (...args: Parameters<typeof inner.postPauseComment>) => {
       onDisk.push(readPauseState(runtimeDir, TASK) !== null)
       return inner.postPauseComment(...args)
@@ -368,6 +371,28 @@ for (const agent of ['claude', 'codex'] as const) {
       expect(result.retryBudgetSpent).toBe(true)
       expect(sixth.control.halted).toBe(true)
       expect(pauseGrantsBareResume(readPauseState(sixth.runtimeDir, TASK)!)).toBe(false)
+    })
+
+    test('a clean infrastructure pause and a stale-driver stop each spend one retry, once', () => {
+      const clean = setup({ agent })
+      const result = clean.handoff.pause({ reason: 'infrastructure', detail: 'the child exited' })
+      expect(result.infrastructureRetries).toBe(1)
+      // A repeated call on the same leg writes nothing and spends nothing more.
+      expect(clean.handoff.pause({ reason: 'infrastructure', detail: 'the child exited' })).toMatchObject({
+        infrastructureRetries: 1,
+        repeated: true
+      })
+      const stale = setup({ agent })
+      expect(stale.handoff.pause({ reason: 'stale_driver', detail: 'git pull failed' }).infrastructureRetries).toBe(1)
+      const decision = setup({ agent })
+      expect(decision.handoff.pause({ reason: 'escalation', detail: 'needs a call' }).infrastructureRetries).toBe(0)
+    })
+
+    test('the supervisor’s restarts and the pauses draw on one budget', () => {
+      const run = setup({ agent, restarts: 4 })
+      const result = run.handoff.pause({ reason: 'infrastructure', detail: 'd' })
+      expect(result.infrastructureRetries).toBe(5)
+      expect(result.retryBudgetSpent).toBe(true)
     })
 
     test('a refused sign-in spends no retry', () => {

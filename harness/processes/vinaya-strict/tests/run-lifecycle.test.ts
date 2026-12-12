@@ -46,6 +46,8 @@ import {
   writeHeldVerdict
 } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
+import { runPath } from '@harness/kernel/run-paths'
+import { MAX_INFRASTRUCTURE_RETRIES } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { parseReviewResult } from '../executing/code-reviewer/review-result'
 import { manifestDigest } from '../executing/code-reviewer/review-result'
 import {
@@ -58,8 +60,14 @@ import {
 } from '../executing/actions'
 import {
   chooseStart,
+  childCrashed,
   createChildReaper,
   liveStartTime,
+  readEngineRestarts,
+  recordEngineRestart,
+  superviseEngine,
+  type LockHolder,
+  type SuperviseDeps,
   lockExitOf,
   recoverRun,
   revisionMovedLine,
@@ -2095,5 +2103,206 @@ describe("the run start's seat models", () => {
 
   test('the developer seat records the model it was given', async () => {
     expect(await seatModelsFor({ model: 'claude-sonnet-5-5' })).toEqual({ developer: 'claude-sonnet-5-5' })
+  })
+})
+
+describe('the ruling watch resumes infrastructure and stale-driver pauses within one durable budget', () => {
+  const AUTO_TASK = 61
+  const AUTO_PR = 610
+  const ESCALATION = 'esc-auto'
+
+  const held = (reason: 'infrastructure' | 'stale_driver' | 'escalation', spent: number): PauseState => ({
+    task: AUTO_TASK,
+    round: 2,
+    head: 'abc',
+    branch: `task/issue-${AUTO_TASK}`,
+    prNumber: AUTO_PR,
+    reason,
+    pausedAt: '2026-01-01T00:00:00.000Z',
+    agent: 'codex',
+    escalationId: ESCALATION,
+    detail: 'a hiccup',
+    infrastructureRetries: spent
+  })
+
+  async function watchAuto(pause: PauseState, budget: number | null) {
+    const claims: Array<{ decision: string; by: string; from: string }> = []
+    const narrated: string[] = []
+    const deps: ResumeDeps = {
+      ...liveResumeDeps,
+      readPauseState: () => pause,
+      readEscalationRecord: () => ({ rulingOrdinal: 0 }) as EscalationRecord,
+      readResolution: () => null,
+      infrastructureRetries: () => budget,
+      resolveEscalation: (_task, _id, _pr, decision, by, from) => {
+        claims.push({ decision, by, from })
+        return { escalation: {} as EscalationRecord, resolution: {} as ResolutionRecord, epoch: 1 }
+      },
+      fetchPrState: () => 'OPEN',
+      fetchNewestRulingOrdinal: () => 0,
+      fetchNewestIssueRulingOrdinal: () => 0
+    }
+    const stop = new AbortController()
+    let polls = 0
+    const watch: RulingWatch = {
+      deps,
+      pollMs: 1,
+      sleep: async () => {
+        if (++polls > 3) stop.abort()
+      }
+    }
+    const result = await watchForRuling(fixtureDir('auto-wait-'), AUTO_TASK, watch, stop.signal, (line) =>
+      narrated.push(line)
+    )
+    return { result, claims, narrated }
+  }
+
+  for (const reason of ['infrastructure', 'stale_driver'] as const)
+    test(`a ${reason} pause with budget left resumes as the driver's own, through the fourth spent retry`, async () => {
+      for (let spent = 1; spent < MAX_INFRASTRUCTURE_RETRIES; spent++) {
+        const run = await watchAuto(held(reason, spent), spent)
+        expect(run.result).toEqual({ kind: 'recovered', escalationId: ESCALATION })
+        expect(run.claims).toEqual([{ decision: 'resume', by: 'driver-self', from: `${AUTO_PR}-infrastructure-retry` }])
+      }
+    })
+
+  test('the fifth spent retry claims nothing, reports the spent cap and waits for a ruling', async () => {
+    const run = await watchAuto(held('infrastructure', MAX_INFRASTRUCTURE_RETRIES), MAX_INFRASTRUCTURE_RETRIES)
+    expect(run.result).toEqual({ kind: 'stopped' })
+    expect(run.claims).toEqual([])
+    expect(run.narrated.some((line) => line.includes('retries are spent'))).toBe(true)
+  })
+
+  test('the pause record alone can spend the cap when the control store reads lower', async () => {
+    const run = await watchAuto(held('stale_driver', MAX_INFRASTRUCTURE_RETRIES), 0)
+    expect(run.claims).toEqual([])
+  })
+
+  test('an unreadable budget is a refusal and claims nothing', async () => {
+    const run = await watchAuto(held('infrastructure', 0), null)
+    expect(run.result.kind).toBe('refused')
+    expect(run.claims).toEqual([])
+  })
+
+  test('a pause that asks for a decision is never resumed by the watch', async () => {
+    const run = await watchAuto(held('escalation', 0), 0)
+    expect(run.claims).toEqual([])
+  })
+})
+
+describe('the supervisor restarts a crashed Engine child from its checkpoint', () => {
+  const fake = (options: {
+    exits: Array<{ code: number | null; signal: string | null } | 'launch-fails'>
+    budget?: number | null
+    cancelled?: () => boolean
+    foreign?: LockHolder | null
+    recordFails?: boolean
+  }) => {
+    const calls: string[] = []
+    let budget = options.budget ?? 0
+    let next = 0
+    const exits = [...options.exits]
+    const deps: SuperviseDeps = {
+      spawnChild: () => {
+        const exit = exits.shift()
+        calls.push('spawn')
+        if (exit === undefined) throw new Error('no more children')
+        if (exit === 'launch-fails') throw new Error('spawn EAGAIN')
+        const pid = 1000 + next++
+        return { pid, exited: Promise.resolve(exit) }
+      },
+      readBudget: () => (options.budget === null ? null : budget),
+      recordRestart: () => {
+        calls.push('record')
+        if (options.recordFails) throw new Error('disk full')
+        budget += 1
+        return budget
+      },
+      liveDriver: () => options.foreign ?? null,
+      fenceChild: (pid) => calls.push(`fence:${pid}`),
+      cancelled: options.cancelled ?? (() => false),
+      narrate: (line) => calls.push(`say:${line}`),
+      reportStop: (outcome) => calls.push(`report:${outcome}`),
+      recordRecovery: ({ attempt }) => calls.push(`recovery:${attempt}`)
+    }
+    return { deps, calls, budget: () => budget }
+  }
+
+  test('a killed child is fenced, the restart is spent before the launch, and the fresh child finishes', async () => {
+    const run = fake({
+      exits: [
+        { code: null, signal: 'SIGKILL' },
+        { code: 0, signal: null }
+      ]
+    })
+    const result = await superviseEngine(run.deps)
+    expect(result).toEqual({ outcome: 'finished', exitCode: 0, restarts: 1 })
+    const order = run.calls.filter((call) => !call.startsWith('say:'))
+    expect(order).toEqual(['spawn', 'fence:1000', 'record', 'recovery:1', 'spawn', 'fence:1001'])
+  })
+
+  test('a child that ends on its own terms is never replaced', async () => {
+    for (const code of [0, 1, 2]) {
+      const run = fake({ exits: [{ code, signal: null }] })
+      expect(await superviseEngine(run.deps)).toEqual({ outcome: 'finished', exitCode: code, restarts: 0 })
+      expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(1)
+    }
+  })
+
+  test('five crashes spend the budget and the next one reports the spent cap', async () => {
+    const crash = { code: null, signal: 'SIGSEGV' }
+    const run = fake({ exits: Array(8).fill(crash) })
+    const result = await superviseEngine(run.deps)
+    expect(result).toMatchObject({ outcome: 'spent', exitCode: 1, restarts: MAX_INFRASTRUCTURE_RETRIES })
+    expect(run.budget()).toBe(MAX_INFRASTRUCTURE_RETRIES)
+    expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(MAX_INFRASTRUCTURE_RETRIES + 1)
+    expect(run.calls).toContain('report:spent')
+  })
+
+  test('a restart counts once even when its launch fails, and the failure uses the same budget', async () => {
+    const run = fake({ exits: [{ code: 137, signal: null }, 'launch-fails', { code: 0, signal: null }] })
+    const result = await superviseEngine(run.deps)
+    expect(result).toEqual({ outcome: 'finished', exitCode: 0, restarts: 2 })
+    expect(run.budget()).toBe(2)
+  })
+
+  test('a cancel ends recovery with no restart', async () => {
+    const run = fake({ exits: [{ code: null, signal: 'SIGTERM' }], cancelled: () => true })
+    expect(await superviseEngine(run.deps)).toMatchObject({ outcome: 'cancelled', restarts: 0 })
+    expect(run.calls).not.toContain('record')
+  })
+
+  test('an unreadable budget refuses to restart', async () => {
+    const run = fake({ exits: [{ code: null, signal: 'SIGKILL' }], budget: null })
+    expect(await superviseEngine(run.deps)).toMatchObject({ outcome: 'budget_unreadable', restarts: 0 })
+    expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(1)
+  })
+
+  test('a restart that cannot be recorded durably is never launched', async () => {
+    const run = fake({ exits: [{ code: null, signal: 'SIGKILL' }], recordFails: true })
+    expect(await superviseEngine(run.deps)).toMatchObject({ outcome: 'budget_unreadable' })
+    expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(1)
+  })
+
+  test('another live driver on the task is never raced', async () => {
+    const run = fake({
+      exits: [{ code: null, signal: 'SIGKILL' }],
+      foreign: { pid: 4242, startedAt: '2026-01-01T00:00:00.000Z' }
+    })
+    expect(await superviseEngine(run.deps)).toMatchObject({ outcome: 'foreign_driver' })
+    expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(1)
+  })
+
+  test('the restart record is durable, shared with the pause count, and an unreadable one is refused', () => {
+    const root = fixtureDir('restart-record-')
+    expect(readEngineRestarts(root, 71)).toBe(0)
+    expect(recordEngineRestart(root, 71)).toBe(1)
+    expect(recordEngineRestart(root, 71, 3)).toBe(4)
+    expect(readEngineRestarts(root, 71)).toBe(4)
+    writeFileSync(runPath(root, 71, { area: 'control', file: 'engine-restarts.json' }), '{not json')
+    expect(readEngineRestarts(root, 71)).toBeNull()
+    expect(() => recordEngineRestart(root, 71)).toThrow()
+    expect(childCrashed({ code: null, signal: 'SIGKILL' })).toBe(true)
+    expect(childCrashed({ code: 2, signal: null })).toBe(false)
   })
 })

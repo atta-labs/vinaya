@@ -27,6 +27,7 @@ import {
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import { ACTION_BINDINGS, classifyGateResult, dispatchReviewers, type TaskInput } from '../executing/actions'
 import {
+  crossAgentResumeRefusal,
   parseResumeArgs,
   recordedRunFlow,
   recordRunFlow,
@@ -316,7 +317,7 @@ for (const agent of AGENTS) {
       expect(first.spawns).toEqual(['develop', 'code-review', 'security-review'])
     })
 
-    test('a ruling posted to the forge resumes the run once, from its checkpoint', async () => {
+    test('an interrupted leg resumes once as the driver’s own, from its checkpoint, keeping its task identity', async () => {
       const { forge, deps } = fakeForge()
       let failed = false
       const watch = watching(deps, (poll) => {
@@ -338,8 +339,11 @@ for (const agent of AGENTS) {
       const result = await runEngine(first.options)
       expect(result.exitCode).toBe(0)
       expect(first.handoff.calls.filter((call) => call.startsWith('comment:'))).toHaveLength(1)
-      // One claim, as a resume of the pause, authenticated by the ruling's author; the Developer did not run again.
-      expect(forge.claims).toEqual([{ expectedPr: null, decision: 'resume', by: 'principal', from: `issue-${TASK}-1` }])
+      // The gate runner's failure is an infrastructure pause with budget left: one claim, as the driver's own resume
+      // that needs no ruling; the Developer did not run again.
+      expect(forge.claims).toEqual([
+        { expectedPr: null, decision: 'resume', by: 'driver-self', from: `issue-${TASK}-infrastructure-retry` }
+      ])
       expect(first.spawns).toEqual(['develop', 'code-review', 'security-review'])
       expect(first.actionRuns['prepare-run']).toBe(1)
       expect(first.driverLog()).toContain('resuming the run from its checkpoint')
@@ -564,6 +568,37 @@ describe('--resume <pr>', () => {
     const claim = run.claim()
     expect(claim).toMatchObject({ task: TASK, agent: 'claude', escalationId: 'esc-1', attached: false })
     expect(run.forge.claims).toEqual([{ expectedPr: PR, decision: 'resume', by: 'principal', from: `${PR}-1` }])
+  })
+
+  test('an infrastructure pause under the budget resumes as the driver’s own, and an unreadable budget never does', () => {
+    const run = claimFor('claude')
+    writePauseState(run.runtimeDir, heldPause({ reason: 'infrastructure', infrastructureRetries: 2 }))
+    const within = claimResume(
+      run.runtimeDir,
+      { pr: PR, agent: 'claude' },
+      { ...run.deps, infrastructureRetries: () => 2 }
+    )
+    expect(within).toMatchObject({ task: TASK, agent: 'claude' })
+    expect(run.forge.claims).toEqual([
+      { expectedPr: PR, decision: 'resume', by: 'driver-self', from: `${PR}-infrastructure-retry` }
+    ])
+    const unreadable = claimFor('claude')
+    writePauseState(unreadable.runtimeDir, heldPause({ reason: 'infrastructure', infrastructureRetries: 0 }))
+    expect(() =>
+      claimResume(
+        unreadable.runtimeDir,
+        { pr: PR, agent: 'claude' },
+        { ...unreadable.deps, infrastructureRetries: () => null }
+      )
+    ).toThrow('no Principal ruling comment')
+    expect(unreadable.forge.claims).toEqual([])
+  })
+
+  test('a checkpoint that started on another agent is incompatible and is refused, not continued', () => {
+    const refusal = crossAgentResumeRefusal({ agent: 'codex' } as never, TASK, 'claude', '/run/checkpoint.sqlite')
+    expect(refusal).toContain('started on codex')
+    expect(crossAgentResumeRefusal(null, TASK, 'claude', '/run/checkpoint.sqlite')).toContain('records no agent')
+    expect(crossAgentResumeRefusal({ agent: 'claude' } as never, TASK, 'claude', '/run/checkpoint.sqlite')).toBeNull()
   })
 
   test('refuses a pull request body with no Closes line', () => {

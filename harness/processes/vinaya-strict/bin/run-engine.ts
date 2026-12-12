@@ -11,7 +11,7 @@ import { installProcess } from '@harness/kernel/dev-process-socket/contract/inst
 import { vinayaProcessIntegration } from '../integration/process/process-integration'
 import { Database } from 'bun:sqlite'
 import type { RoleName } from '@harness/kernel/adapters/agents/manifest'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn as spawnProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -62,6 +62,7 @@ import {
 import {
   DispatchUsageLimit,
   isUsageLimitPauseDetail,
+  MAX_INFRASTRUCTURE_RETRIES,
   usageLimitPauseDetail
 } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import {
@@ -178,6 +179,10 @@ import {
   liveResumeDeps,
   lockExitOf,
   onShutdownSignals,
+  readEngineRestarts,
+  recordEngineRestart,
+  superviseEngine,
+  type SupervisedChild,
   realLaunchDeps,
   reapAbandonedGroups,
   recoverRun,
@@ -211,7 +216,10 @@ import {
 } from '../loops/dev-review/standalone/dev-review-loop/driver-lifecycle'
 import {
   clearDriverLock,
+  escalationIdFor,
   isDriverPidAlive,
+  readDriverLock,
+  readResolutionRecord,
   PAUSE_REASON_PROFILE,
   readPauseState
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
@@ -2050,7 +2058,9 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         }
       },
       options.loopId,
-      options.handoffDeps ? { ...options.handoffDeps, log: handoffLog } : liveHandoffDeps(handoffLog)
+      options.handoffDeps
+        ? { ...options.handoffDeps, log: handoffLog }
+        : { ...liveHandoffDeps(handoffLog), readRestarts: readEngineRestarts }
     )
   // A resumed leg hands its own pauses off afresh: one handoff answers for one leg.
   let handoff = makeHandoff()
@@ -2745,7 +2755,9 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         )
         options.onRulingResume?.()
       } else if (watched.kind === 'recovered') {
-        narrate(`the usage limit reset: escalation ${watched.escalationId} resumes with no ruling`)
+        narrate(
+          `the pause recovered by itself (driver-self): escalation ${watched.escalationId} resumes with no ruling`
+        )
       } else if (watched.kind === 'cancelled') {
         // The Operator's cancel consumed the resolution and fenced the effects; the run only ends.
         cancelledByWatch = true
@@ -4199,6 +4211,127 @@ export function targetRepoRoot(cwd: string = process.cwd()): string {
   return sh('git', ['rev-parse', '--show-toplevel'], cwd).trim()
 }
 
+/** Set on the environment of an Engine child the supervisor started: the child runs the task itself, supervising nothing. */
+export const ENGINE_CHILD_ENV = 'VINAYA_ENGINE_SUPERVISED_CHILD'
+/** Set on a child that continues a run from a ruling: its first Developer turn carries the rulings, as a resumed run's does. */
+export const ENGINE_RULINGS_OWED_ENV = 'VINAYA_ENGINE_RULINGS_OWED'
+
+/** The arguments a fresh Engine child takes to run the same task with the same agent, model, effort and flow. */
+export function childArgv(args: EngineArgs): string[] {
+  return [
+    '--task',
+    String(args.task),
+    '--agent',
+    args.agent,
+    ...(args.model ? ['--model', args.model] : []),
+    ...(args.effort ? ['--effort', args.effort] : []),
+    ...(args.flow ? ['--flow', args.flow] : [])
+  ]
+}
+
+/**
+ * Supervises the Engine for one flow v2 task: the run executes in a child process, in a group of its own, and a
+ * child that crashes is replaced by a fresh one that continues from the checkpoint the first left. The recovery
+ * boundary is this surviving process; losing it, its process group or the host is outside what it recovers.
+ */
+export async function superviseLive(
+  args: EngineArgs,
+  runtimeDir: string,
+  opts: { rulingsOwed?: boolean; scriptPath?: string } = {}
+): Promise<number> {
+  const logPath = loopLogPathFor(null, args.task, runtimeDir)
+  const say = (words: string, mark: 'done' | 'failed' = 'done'): void => {
+    try {
+      appendDriverLine(logPath, words, mark)
+    } catch {
+      // Narration is never a reason to fail the run.
+    }
+  }
+  let signalled: 'SIGINT' | 'SIGTERM' | null = null
+  let current: number | null = null
+  const stopSignals = onShutdownSignals((signal) => {
+    signalled = signal
+    if (current !== null) {
+      try {
+        process.kill(-current, signal)
+      } catch {
+        // The child is already gone.
+      }
+    }
+  })
+  let first = true
+  const paused = (): number => readPauseState(runtimeDir, args.task)?.infrastructureRetries ?? 0
+  try {
+    const result = await superviseEngine({
+      spawnChild: (): SupervisedChild => {
+        const owed = first && opts.rulingsOwed === true
+        first = false
+        const child = spawnProcess(process.execPath, [opts.scriptPath ?? process.argv[1] ?? '', ...childArgv(args)], {
+          detached: true,
+          stdio: 'inherit',
+          env: {
+            ...process.env,
+            [ENGINE_CHILD_ENV]: '1',
+            ...(owed ? { [ENGINE_RULINGS_OWED_ENV]: '1' } : {})
+          }
+        })
+        if (child.pid === undefined) throw new Error('the child process did not start')
+        current = child.pid
+        return {
+          pid: child.pid,
+          exited: new Promise((resolve) => {
+            child.once('error', () => resolve({ code: null, signal: 'SIGKILL' }))
+            child.once('exit', (code, signal) => resolve({ code, signal }))
+          })
+        }
+      },
+      readBudget: () => {
+        const spent = liveResumeDeps.infrastructureRetries(args.task, runtimeDir)
+        return spent === null ? null : Math.max(spent, paused())
+      },
+      recordRestart: () => recordEngineRestart(runtimeDir, args.task, paused()),
+      liveDriver: (dead) => {
+        const lock = readDriverLock(runtimeDir, args.task)
+        return lock !== null && lock.pid !== dead && isDriverPidAlive(lock.pid) ? lock : null
+      },
+      fenceChild: (pid) => {
+        // Whatever the dead child left running in its group ends with it, and the lock it held is released, so the
+        // next child takes the one driver lock rather than finding it held.
+        try {
+          process.kill(-pid, 'SIGKILL')
+        } catch {
+          // The group is already gone.
+        }
+        const lock = readDriverLock(runtimeDir, args.task)
+        if (lock !== null && (lock.pid === pid || !isDriverPidAlive(lock.pid))) clearDriverLock(runtimeDir, args.task)
+      },
+      cancelled: () => {
+        if (signalled !== null) return true
+        const held = readPauseState(runtimeDir, args.task)
+        if (held === null) return false
+        try {
+          return (
+            readResolutionRecord(args.task, held.escalationId ?? escalationIdFor(held.task, held.round, held.head))
+              ?.decision === 'cancel'
+          )
+        } catch {
+          return false
+        }
+      },
+      narrate: (line) => say(line),
+      reportStop: (outcome, detail) => {
+        say(detail, 'failed')
+        process.stderr.write(`run-engine: ${outcome}: ${detail}\n`)
+      },
+      recordRecovery: ({ attempt, cause }) =>
+        say(`Automatic recovery ${attempt} of ${MAX_INFRASTRUCTURE_RETRIES} (driver-self): ${cause}`)
+    })
+    return signalled !== null ? SIGNAL_EXIT_CODE[signalled] : result.exitCode
+  } finally {
+    stopSignals()
+  }
+}
+
 export async function main(argv: readonly string[]): Promise<number> {
   // This process hosts the CLI's code without being the CLI: commands it runs as the CLI start the install's entry.
   // The install's entry: this checkout's source entry, or the package's `dist/index.js` when this runner is built.
@@ -4217,6 +4350,8 @@ export async function main(argv: readonly string[]): Promise<number> {
         outcome: null,
         exitCode: await (async () => {
           const continued = withLoadedFlow(resolved, processFolder)
+          if (continued.loaded.flowKey === 'v2' && process.env[ENGINE_CHILD_ENV] !== '1')
+            return superviseLive(continued.args, runtimeDir, { rulingsOwed: true })
           return runLive(continued.args, continued.loaded, repoRoot, runtimeDir, { rulingsOwed: true })
         })(),
         tracePath: ''
@@ -4245,7 +4380,15 @@ export async function main(argv: readonly string[]): Promise<number> {
     return 0
   }
   if (args.shadow !== undefined) return runShadowLive({ ...args, shadow: args.shadow }, loaded, repoRoot, runtimeDir)
-  return runLive(args, loaded, repoRoot, runtimeDir)
+  const isChild = process.env[ENGINE_CHILD_ENV] === '1'
+  if (loaded.flowKey === 'v2' && !isChild) return superviseLive(args, runtimeDir)
+  return runLive(
+    args,
+    loaded,
+    repoRoot,
+    runtimeDir,
+    isChild && process.env[ENGINE_RULINGS_OWED_ENV] === '1' ? { rulingsOwed: true } : {}
+  )
 }
 
 if (import.meta.main) {

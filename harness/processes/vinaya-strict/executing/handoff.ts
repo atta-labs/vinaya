@@ -66,6 +66,8 @@ export interface HandoffDeps {
   log: (event: DevReviewLoopEventInput) => void
   /** Reports a line to the run's own output; absent, standard error. */
   report?: (line: string) => void
+  /** The restarts the supervisor has spent on the task; absent, none. */
+  readRestarts?: (runtimeDir: string, task: number) => number | null
   /** Waits between attempts; absent, a blocking sleep. */
   sleepSync?: (ms: number) => void
 }
@@ -146,11 +148,18 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
       const head = run.head()
       const pr = run.prNumber()
       // The budget a prior pause already spent is read back, so it carries across runs.
-      const prior = deps.readPauseState(run.runtimeDir, run.task)?.infrastructureRetries ?? 0
-      const infrastructureRetries =
-        request.reason === 'infrastructure' && request.error !== undefined && spendsInfrastructureRetry(request.error)
-          ? prior + 1
-          : prior
+      // The supervisor's restarts draw on the same budget, so the larger of the two counts is the one carried on.
+      const prior = Math.max(
+        deps.readPauseState(run.runtimeDir, run.task)?.infrastructureRetries ?? 0,
+        deps.readRestarts?.(run.runtimeDir, run.task) ?? 0
+      )
+      // A clean infrastructure pause and a stale-driver stop each spend one retry; an infrastructure pause that
+      // carries an error spends one only when the error is a kind the budget bounds.
+      const spends =
+        request.reason === 'stale_driver' ||
+        (request.reason === 'infrastructure' &&
+          (request.error === undefined || spendsInfrastructureRetry(request.error)))
+      const infrastructureRetries = spends ? prior + 1 : prior
       let escalation: EscalationRecord | null = null
       let rulingOrdinal: number | undefined
       // The records come first, escalation then pause, before anything is posted. A ruling resolves only an

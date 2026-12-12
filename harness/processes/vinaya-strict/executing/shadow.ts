@@ -68,6 +68,7 @@ export const HANDOFF_DEP_CLASSES = {
   writeEscalationRecord: 'run-local',
   writePauseState: 'run-local',
   readPauseState: 'read',
+  readRestarts: 'read',
   postPauseComment: 'effect',
   postIssuePauseComment: 'effect',
   bindPauseToPullRequest: 'run-local',

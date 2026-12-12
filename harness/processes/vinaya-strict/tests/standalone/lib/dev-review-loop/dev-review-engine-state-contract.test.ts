@@ -141,6 +141,19 @@ describe('target state model (O1): states, transitions, terminal outcomes', () =
     expect(bad).toEqual([])
   })
 
+  it('the unattended resume out of a handoff is bounded by the one durable retry budget, and an exhausted budget stops', () => {
+    const resume = ENGINE_TRANSITIONS.find((t) => t.id === 'T30')!
+    expect(resume.from).toBe('raise_human_handoff')
+    expect(resume.to).toBe('reconcile_external_state')
+    expect(resume.guard).toContain('autoRecoveryPause && infraRetryCount < MAX_INFRASTRUCTURE_RETRIES')
+    // The same bound stops the other paths that retry infrastructure: none resumes once the budget is spent.
+    const exhausted = ENGINE_TRANSITIONS.filter((t) => /infraRetryCount >= MAX_INFRASTRUCTURE_RETRIES/.test(t.guard))
+    expect(exhausted.length).toBeGreaterThan(0)
+    for (const t of exhausted) expect(t.to).toBe('raise_human_handoff')
+    const paused = TERMINAL_OUTCOMES.find((o) => o.id === 'paused')!
+    expect(paused.resumption).toContain('durable retry budget of five')
+  })
+
   it('transition ids are unique', () => {
     expect(new Set(ENGINE_TRANSITIONS.map((t) => t.id)).size).toBe(ENGINE_TRANSITIONS.length)
   })

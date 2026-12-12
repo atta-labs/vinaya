@@ -19,7 +19,7 @@ import {
   readExecutionRound
 } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
 import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
-import { restoreExecutionRound } from '../../bin/run-lifecycle'
+import { liveResumeDeps, restoreExecutionRound, watchForRuling } from '../../bin/run-lifecycle'
 import {
   checkpointFile,
   createWorld,
@@ -332,4 +332,52 @@ describe.each(ENGINE_RUNNERS)('%s records token usage', (runner) => {
       )
     })
   }
+})
+
+describe.each(['claude', 'codex'] as const)('%s automatic recovery attribution', (agent) => {
+  test('an infrastructure pause held in round 3 resumes as driver-self, once, in the same round', async () => {
+    const claims: Array<{ by: string; from: string }> = []
+    const held = {
+      task: TASK,
+      round: 3,
+      head: 'abc',
+      branch: `task/issue-${TASK}`,
+      prNumber: 81,
+      reason: 'infrastructure' as const,
+      pausedAt: '2026-01-01T00:00:00.000Z',
+      agent,
+      escalationId: 'esc-round-3',
+      detail: 'the child was lost',
+      infrastructureRetries: 2
+    }
+    const deps = {
+      ...liveResumeDeps,
+      readPauseState: () => held,
+      readEscalationRecord: () => ({ rulingOrdinal: 0 }) as never,
+      readResolution: () => null,
+      infrastructureRetries: () => 2,
+      resolveEscalation: (
+        _task: number,
+        _id: string,
+        _pr: number | null,
+        _decision: string,
+        by: string,
+        from: string
+      ) => {
+        claims.push({ by, from })
+        return {} as never
+      },
+      fetchPrState: () => 'OPEN' as const
+    }
+    const dir = mkdtempSync(join(tmpdir(), 'attribution-'))
+    scratch.push(dir)
+    const result = await watchForRuling(
+      dir,
+      TASK,
+      { deps: deps as never, pollMs: 1, sleep: async () => {} },
+      new AbortController().signal
+    )
+    expect(result).toEqual({ kind: 'recovered', escalationId: 'esc-round-3' })
+    expect(claims).toEqual([{ by: 'driver-self', from: '81-infrastructure-retry' }])
+  })
 })
