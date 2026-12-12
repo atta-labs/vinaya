@@ -135,3 +135,41 @@ for (const [role, contract] of [['read-only role', READ_ONLY]] as const) {
     })
   })
 }
+
+// The driver-run tool server is registered only for a role granted at least one of its tools: a role granted none
+// has no server to reach, and on Codex its required server would fail the launch. Decided from the grants alone.
+describe('driver-run tool server registration follows the role grants', () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'dev-tools-grants-'))
+  const paths = {
+    generatedDir: workspace,
+    outputSchemaPath: join(workspace, 'output.schema.json'),
+    outputSchema: {},
+    variables: { WORKTREE: workspace }
+  }
+  const generate = (contract: RoleContract) => {
+    const grants = resolveRoleGrants(contract)
+    return { claude: generateClaudeSettings(grants, paths), codex: generateCodexConfig(grants, paths) }
+  }
+  const ungranted = generate({ ...READ_ONLY, role: 'plan-reviewer', mcp_tools: {} })
+  const granted = generate(READ_ONLY)
+
+  test('a role granted no driver-run tools gets no vinaya_dev_tools server on Codex', () => {
+    const toml = ungranted.codex.files['config.toml'] as string
+    expect(toml).not.toContain('vinaya_dev_tools')
+    expect(toml).not.toContain('required = true')
+  })
+
+  test('a role granted no driver-run tools gets an empty server map on Claude Code', () => {
+    const mcp = JSON.parse(ungranted.claude.files['role-mcp.json'] as string)
+    expect(mcp).toEqual({ mcpServers: {} })
+  })
+
+  test('a role granted driver-run tools keeps its vinaya_dev_tools server on both vendors', () => {
+    const toml = granted.codex.files['config.toml'] as string
+    expect(toml).toContain('[mcp_servers.vinaya_dev_tools]')
+    expect(toml).toContain('required = true')
+    expect(toml).toContain('enabled_tools = ["read_source"]')
+    const mcp = JSON.parse(granted.claude.files['role-mcp.json'] as string)
+    expect(Object.keys(mcp.mcpServers)).toEqual(['vinaya_dev_tools'])
+  })
+})

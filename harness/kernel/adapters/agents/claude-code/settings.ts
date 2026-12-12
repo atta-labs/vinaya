@@ -140,15 +140,19 @@ export function generateClaudeSettings(grants: RoleGrants, paths: GeneratorPaths
       ]
     }
   }
+  // A role granted none of the driver-run tools registers no server: a server it is granted nothing from has nothing to offer.
   const mcp = {
-    mcpServers: {
-      vinaya_dev_tools: {
-        type: 'stdio',
-        command: paths.mcpCommand ?? 'vinaya-dev-bridge',
-        args: [],
-        timeout: Math.max(DEV_TOOLS_TOOL_TIMEOUT_SEC, paths.devToolsTimeoutSec ?? 0) * 1000
-      }
-    }
+    mcpServers:
+      Object.values(grants.tools.mcp).flat().length === 0
+        ? {}
+        : {
+            vinaya_dev_tools: {
+              type: 'stdio',
+              command: paths.mcpCommand ?? 'vinaya-dev-bridge',
+              args: [],
+              timeout: Math.max(DEV_TOOLS_TOOL_TIMEOUT_SEC, paths.devToolsTimeoutSec ?? 0) * 1000
+            }
+          }
   }
   const launch = [
     'claude',
