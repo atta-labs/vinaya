@@ -1796,17 +1796,16 @@ describe('the ruling watch waits out an agent usage limit', () => {
     return { result, claims, sleeps, narrated, rulingReads: () => rulingReads, scene }
   }
 
+  // The watch keeps no count; the repeat across one run is proved in the fault-injection suite.
   for (const agent of ['claude', 'codex'] as const)
-    test(`${agent}: a reset seven hours out is waited out and resumed by the driver, on every repeat`, async () => {
-      for (let repeat = 1; repeat <= 3; repeat++) {
-        const run = await watchUsage(await detailOf(agent, NOW + SEVEN_HOURS))
-        expect(run.result).toEqual({ kind: 'recovered', escalationId: ESCALATION })
-        expect(run.claims).toEqual([{ decision: 'resume', by: 'driver-self', from: `${WAIT_PR}-usage-limit-reset` }])
-        // The wait ran to the reset plus its slack, in slices, and read no ruling.
-        expect(run.sleeps.reduce((total, slept) => total + slept, 0)).toBe(SEVEN_HOURS + 5_000)
-        expect(Math.max(...run.sleeps)).toBeLessThanOrEqual(USAGE_LIMIT_WAIT_SLICE_MS)
-        expect(run.rulingReads()).toBe(0)
-      }
+    test(`${agent}: a reset seven hours out is waited out and resumed by the driver`, async () => {
+      const run = await watchUsage(await detailOf(agent, NOW + SEVEN_HOURS))
+      expect(run.result).toEqual({ kind: 'recovered', escalationId: ESCALATION })
+      expect(run.claims).toEqual([{ decision: 'resume', by: 'driver-self', from: `${WAIT_PR}-usage-limit-reset` }])
+      // The wait ran to the reset plus its slack, in slices, and read no ruling.
+      expect(run.sleeps.reduce((total, slept) => total + slept, 0)).toBe(SEVEN_HOURS + 5_000)
+      expect(Math.max(...run.sleeps)).toBeLessThanOrEqual(USAGE_LIMIT_WAIT_SLICE_MS)
+      expect(run.rulingReads()).toBe(0)
     })
 
   test('a reset in the past resumes after the slack alone', async () => {

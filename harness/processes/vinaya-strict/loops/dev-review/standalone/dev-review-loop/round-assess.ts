@@ -990,15 +990,14 @@ export function usageLimitPauseDetail(limit: UsageLimit, nowMs: number, options:
     limit.resetAtMs === null
       ? 'no reset time was given'
       : `resets ${localResetText(limit.resetAtMs)}, at ${new Date(limit.resetAtMs).toISOString()}`
-  // The Engine waits out any given reset; only a missing one leaves the pause for a ruling or a cancel.
-  const within =
-    options.engine === true || (limit.resetAtMs !== null && limit.resetAtMs - nowMs <= MAX_USAGE_LIMIT_AUTO_WAIT_MS)
-  const automatic =
-    limit.resetAtMs !== null && within
-      ? 'the watching driver resumes by itself after the reset'
-      : options.engine === true
-        ? 'no reset time was given, so the driver does not resume by itself'
-        : 'the reset is not within six hours, so the driver does not resume by itself'
+  // The Engine waits out any given reset, however far; only a missing one leaves the pause for a ruling or a cancel.
+  const waitsOut =
+    limit.resetAtMs !== null && (options.engine === true || limit.resetAtMs - nowMs <= MAX_USAGE_LIMIT_AUTO_WAIT_MS)
+  const noResume =
+    limit.resetAtMs === null && options.engine === true
+      ? 'no reset time was given, so the driver does not resume by itself'
+      : 'the reset is not within six hours, so the driver does not resume by itself'
+  const automatic = waitsOut ? 'the watching driver resumes by itself after the reset' : noResume
   return `${USAGE_LIMIT_PAUSE_PREFIX} ${limit.agent}'s usage limit was reached; ${reset}; ${automatic}. Vendor message: ${limit.message}`
 }
 
