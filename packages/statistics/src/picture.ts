@@ -112,6 +112,8 @@ export type StatisticsPicture =
       readonly filters: StatisticsFilters
       /** Runs of each process in the repository and period: the chips' counts; `null` when nothing was read. */
       readonly processRuns: StatisticsProcessRuns | null
+      /** The projects of the repository's runs in the period, for the project menu; absent or empty draws no menu. */
+      readonly projects?: readonly string[]
       readonly gap: StatisticsGap | null
     }
   | {
@@ -119,6 +121,8 @@ export type StatisticsPicture =
       readonly filters: StatisticsFilters
       /** Runs of each process in the repository and period: the chips' counts. */
       readonly processRuns: StatisticsProcessRuns
+      /** The projects of the repository's runs in the period, for the project menu; absent or empty draws no menu. */
+      readonly projects?: readonly string[]
       readonly coverage: StatisticsCoverage
       /** The strip of every answer at a glance. */
       readonly counts: readonly StatisticsCount[]

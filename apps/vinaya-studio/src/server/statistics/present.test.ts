@@ -11,7 +11,9 @@ import {
   durationWords,
   filterRuns,
   median,
+  parseProjectRegistry,
   presentStatisticsDetail,
+  projectsOfRun,
   presentRun,
   presentStatisticsPicture,
   processOfRun,
@@ -134,6 +136,54 @@ describe('the filters', () => {
     const runs = [run('v'), run('h', { processName: known('claude-code'), processVersion: U() })]
     expect(filterRuns(runs, { ...ALL, process: 'vinaya-strict' }, NOW)).toHaveLength(1)
     expect(filterRuns(runs, { ...ALL, process: 'gsd' }, NOW)).toHaveLength(0)
+  })
+})
+
+describe('the project filter', () => {
+  const REGISTRY = parseProjectRegistry(
+    [
+      '| Project | Path | Specs |',
+      '|---|---|---|',
+      '| cli | `apps/cli` | x |',
+      '| vinaya | `.` | x |',
+      '| studio | `apps/vinaya-studio` | x |'
+    ].join('\n')
+  )
+  const folderOf = (value: string) => ({ folder: known(value) })
+
+  test('a run with a recorded name counts under that project', () => {
+    const named = run('named', { projects: known(['ui']), ...folderOf('apps/cli') })
+    expect(projectsOfRun(named, REGISTRY)).toEqual(known(['ui']))
+    expect(filterRuns([named], { ...ALL, project: 'ui' }, NOW, REGISTRY)).toHaveLength(1)
+    expect(filterRuns([named], { ...ALL, project: 'cli' }, NOW, REGISTRY)).toHaveLength(0)
+  })
+
+  test('a folder counts under the row whose path is its longest whole-segment prefix', () => {
+    expect(projectsOfRun(run('a', folderOf('apps/cli/src')), REGISTRY)).toEqual(known(['cli']))
+    expect(projectsOfRun(run('b', folderOf('apps/vinaya-studio')), REGISTRY)).toEqual(known(['studio']))
+    expect(projectsOfRun(run('c', folderOf('packages/x')), REGISTRY)).toEqual(known(['vinaya']))
+    expect(projectsOfRun(run('d', folderOf('.')), REGISTRY)).toEqual(known(['vinaya']))
+  })
+
+  test('apps/cli-tools does not match apps/cli', () => {
+    expect(projectsOfRun(run('e', folderOf('apps/cli-tools')), REGISTRY)).toEqual(known(['vinaya']))
+    const rows = REGISTRY.filter((row) => row.project !== 'vinaya')
+    expect(projectsOfRun(run('e', folderOf('apps/cli-tools')), rows).known).toBe(false)
+  })
+
+  test('All projects keeps runs whose project is unknown', () => {
+    const unknownProject = run('u')
+    expect(projectsOfRun(unknownProject, REGISTRY).known).toBe(false)
+    expect(filterRuns([unknownProject], ALL, NOW, REGISTRY)).toHaveLength(1)
+    expect(filterRuns([unknownProject], { ...ALL, project: 'cli' }, NOW, REGISTRY)).toHaveLength(0)
+  })
+
+  test('the picture lists the projects of the period and keeps the choice', () => {
+    const runs = [run('a', folderOf('apps/cli')), run('b', { projects: known(['ui']) }), run('c')]
+    const picture = presentStatisticsPicture(runs, { ...ALL, project: 'cli' }, NOW, { ...READ, registry: REGISTRY })
+    if (picture.kind === 'reading') throw new Error('expected answers')
+    expect(picture.projects).toEqual(['cli', 'ui'])
+    expect(picture.filters.project).toBe('cli')
   })
 })
 

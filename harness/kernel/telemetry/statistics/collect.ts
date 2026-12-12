@@ -294,7 +294,7 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
       await store.saveFolderPrint(traceId, print)
       continue
     }
-    // A print is saved only for a run stored finished, or a run id that held only command records.
+    // A print is saved only for a run stored finished, a run with no run start, or a run id that held only command records.
     if (before !== null && (stored === null || stored.finished)) {
       if (samePrint(before, print) && !lacksWorkflow) continue
       // Files the folder's cleaning removed: the summary read from them whole stays, though new files arrived.
@@ -314,7 +314,10 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
       // server read below rebuilds the run whole when a server is given.
       await keep(summary, stored, holdsRunStart(records))
     }
-    if ((await store.get(traceId))?.finished === true) await store.saveFolderPrint(traceId, print)
+    // A run whose records hold no run start and that has no stored summary keeps its print too, so it is read
+    // again only when its files change.
+    if ((await store.get(traceId))?.finished === true || (summary === null && stored === null))
+      await store.saveFolderPrint(traceId, print)
   }
 
   let server: ServerOutcome = { state: 'not-asked' }

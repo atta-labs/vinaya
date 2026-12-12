@@ -36,6 +36,8 @@ export type StatisticsFilters = {
   readonly repository: string | null
   readonly period: StatisticsPeriod
   readonly process: StatisticsProcess
+  /** The one project whose runs are counted; absent or `null` is "All projects", which keeps every run. */
+  readonly project?: string | null
 }
 
 export const DEFAULT_STATISTICS_FILTERS: StatisticsFilters = {
@@ -50,6 +52,7 @@ export type StatisticsProcessRuns = Readonly<Record<StatisticsProcess, number>>
 /** The page-address search parameters that keep the board's own filters. */
 export const STATISTICS_PERIOD_PARAM = 'period'
 export const STATISTICS_PROCESS_PARAM = 'process'
+export const STATISTICS_PROJECT_PARAM = 'project'
 
 function isPeriod(value: string | null | undefined): value is StatisticsPeriod {
   return value !== null && value !== undefined && (STATISTICS_PERIODS as readonly string[]).includes(value)
@@ -69,11 +72,13 @@ export function filtersFromParams(params: {
   repository?: string | null
   period?: string | null
   process?: string | null
+  project?: string | null
 }): StatisticsFilters {
   return {
     repository: params.repository ? params.repository : null,
     period: isPeriod(params.period) ? params.period : DEFAULT_STATISTICS_FILTERS.period,
-    process: isProcess(params.process) ? params.process : DEFAULT_STATISTICS_FILTERS.process
+    process: isProcess(params.process) ? params.process : DEFAULT_STATISTICS_FILTERS.process,
+    ...(params.project ? { project: params.project } : {})
   }
 }
 
@@ -83,5 +88,6 @@ export function paramsFromFilters(filters: StatisticsFilters): Record<string, st
   if (filters.repository) params.repository = filters.repository
   if (filters.period !== DEFAULT_STATISTICS_FILTERS.period) params[STATISTICS_PERIOD_PARAM] = filters.period
   if (filters.process !== DEFAULT_STATISTICS_FILTERS.process) params[STATISTICS_PROCESS_PARAM] = filters.process
+  if (filters.project) params[STATISTICS_PROJECT_PARAM] = filters.project
   return params
 }

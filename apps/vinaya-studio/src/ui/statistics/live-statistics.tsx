@@ -47,7 +47,7 @@ function useFilters(): { filters: StatisticsFilters; named: Record<string, strin
   const params = useSearchParams()
   return useMemo(() => {
     const named: Record<string, string> = {}
-    for (const key of ['repository', 'period', 'process']) {
+    for (const key of ['repository', 'period', 'process', 'project']) {
       const value = params.get(key)
       if (value) named[key] = value
     }
