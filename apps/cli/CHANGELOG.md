@@ -1,5 +1,13 @@
 # @attalabs/vinaya
 
+## 0.49.1
+
+### Patch Changes
+
+- 5945dfa: On the Engine, a run paused for an agent's usage limit waits out a recorded reset and resumes by itself on every repeat, however far away the reset is, with no count of automatic resumes, on Claude Code and Codex. The wait is slept in slices of at most 30 seconds, so a cancel ends it within one slice, and a merged or closed pull request ends it with no resume claimed. The resume is claimed once, as `driver-self`, only after the pull request is read as open and the pause's resolution is read as absent; a read that fails never lets the claim through, and a claim that failed after recording its resolution is read back rather than made again. A pause that records no valid reset stays until a ruling or a cancel. The claim advances no ruling ordinal. The standalone loop keeps its two-resume count and six-hour bound.
+- 9e328e8: On the Engine (flow v2), infrastructure and stale-driver stops are retried automatically within one durable budget of five per task, and a crashed Engine child is restarted by its surviving supervisor from the last readable checkpoint. A clean infrastructure pause and a stale-driver stop each spend one retry; a pause with budget left resumes with no ruling, claimed as `driver-self` so the Log attributes it to the driver. Each restart is spent durably before the fresh child is launched, a failed launch included; the dead child's process group is ended and its driver lock released, so one driver holds the task. The fresh child runs the same task, flow, agent, model and effort, restores the execution round and reconciles effects by identity, on Claude Code and Codex. A spent cap, an unreadable budget, a cancel, a finished child, another live driver or a checkpoint from another agent ends recovery with a report in the driver log and on standard error. The standalone loop keeps its own count and bounds.
+- @attalabs/vinaya-log-sdk@0.49.1
+
 ## 0.49.0
 
 ### Minor Changes
