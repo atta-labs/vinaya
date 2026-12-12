@@ -145,6 +145,20 @@ describe('mid-run deterministic plan repair', () => {
     expect(f.writes()).toBe(1)
   })
 
+  test('a repair that would change Surface is refused by the publication guard and leaves the recorded inputs alone', async () => {
+    const f = fixture()
+    f.deps.render = async (body) => render(body).replace('**Surface in:** `src`', '**Surface in:** `src`, `other`')
+    const before = briefHash(f.state().brief)
+    const result = await repairDeveloperPlan(f.deps)
+    expect(result.ok).toBe(false)
+    if (result.ok) throw new Error('expected refusal')
+    expect(result.error.retryDisposition).toBe('human_decision')
+    expect(result.error.output).toContain('objectives or Surface')
+    expect(f.writes()).toBe(0)
+    expect(f.records).toEqual([])
+    expect(briefHash(f.state().brief)).toBe(before)
+  })
+
   test('an unrepairable finding needs a ruling and publishes nothing', async () => {
     const f = fixture()
     f.deps.renames = () => []

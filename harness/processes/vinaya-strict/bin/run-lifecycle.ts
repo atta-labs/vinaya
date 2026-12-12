@@ -108,6 +108,7 @@ import { crossRunnerRefusal } from '../loops/dev-review/run-control/task-run-eng
 import type { HeldCleanVerdict } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
 import type { ParsedLaunch } from '../loops/dev-review/dispatch/dispatch'
 import type { LegExit } from '../executing/log-events'
+import { isInputChangePause } from '../executing/handoff'
 import { gitToplevel } from '../tools/doctrine/resolve-doctrine'
 import { briefCliInvocation } from '../tools/own-version'
 import { detectVendoredVinaya } from '../tools/self-host'
@@ -521,6 +522,11 @@ export interface RulingWatch {
   sleep: (ms: number, stop: AbortSignal) => Promise<void>
   /** The clock a usage-limit reset is measured against; absent, the system clock. */
   now?: () => number
+  /**
+   * Set for the Engine's version 2 flow: a pause raised because a review input moved (objectives, ruling, brief or
+   * policy) is continued by the watch as the driver's own, with no ruling, within the task's automatic recovery budget.
+   */
+  inputRecovery?: boolean
 }
 
 export type WatchResult =
@@ -701,7 +707,8 @@ export async function watchForRuling(
   // An infrastructure or stale-driver pause needs no ruling while the task's durable budget holds: the watch resumes
   // it as the driver's own. A spent budget reports itself and falls through to the ruling the pause asks for; a
   // budget that cannot be read is a refusal, never a guess.
-  if (isAutomaticRecoveryPause(held.reason) && !isUsageLimit) {
+  const inputChange = watch.inputRecovery === true && isInputChangePause(held.reason)
+  if ((isAutomaticRecoveryPause(held.reason) || inputChange) && !isUsageLimit) {
     const spent = Math.max(
       deps.infrastructureRetries(task, root) ?? Number.POSITIVE_INFINITY,
       held.infrastructureRetries ?? 0
@@ -719,10 +726,12 @@ export async function watchForRuling(
       const escalationPr = escalationPrOf(held)
       const authority = {
         authenticatedBy: 'driver-self',
-        authenticatedFrom: `${escalationPr ?? `issue-${task}`}-infrastructure-retry`
+        authenticatedFrom: `${escalationPr ?? `issue-${task}`}-${inputChange ? 'input-change' : 'infrastructure-retry'}`
       }
       narrate(
-        `automatic retry ${spent} of ${MAX_INFRASTRUCTURE_RETRIES}: resuming the ${held.reason} pause with no ruling`
+        inputChange
+          ? `automatic input recovery ${spent} of ${MAX_INFRASTRUCTURE_RETRIES}: the ${held.reason} pause resumes with no ruling, on the inputs as they read now`
+          : `automatic retry ${spent} of ${MAX_INFRASTRUCTURE_RETRIES}: resuming the ${held.reason} pause with no ruling`
       )
       // One wait before the retry, so a cancel or a merge during it is read before anything is claimed.
       await watch.sleep(watch.pollMs, stop)

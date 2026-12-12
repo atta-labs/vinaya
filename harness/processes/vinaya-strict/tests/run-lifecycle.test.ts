@@ -2125,7 +2125,7 @@ describe('the ruling watch resumes infrastructure and stale-driver pauses within
     infrastructureRetries: spent
   })
 
-  async function watchAuto(pause: PauseState, budget: number | null) {
+  async function watchAuto(pause: PauseState, budget: number | null, inputRecovery = false) {
     const claims: Array<{ decision: string; by: string; from: string }> = []
     const narrated: string[] = []
     const deps: ResumeDeps = {
@@ -2149,7 +2149,8 @@ describe('the ruling watch resumes infrastructure and stale-driver pauses within
       pollMs: 1,
       sleep: async () => {
         if (++polls > 3) stop.abort()
-      }
+      },
+      ...(inputRecovery ? { inputRecovery: true } : {})
     }
     const result = await watchForRuling(fixtureDir('auto-wait-'), AUTO_TASK, watch, stop.signal, (line) =>
       narrated.push(line)
@@ -2187,6 +2188,31 @@ describe('the ruling watch resumes infrastructure and stale-driver pauses within
   test('a pause that asks for a decision is never resumed by the watch', async () => {
     const run = await watchAuto(held('escalation', 0), 0)
     expect(run.claims).toEqual([])
+  })
+
+  const inputPauses = ['objectives_changed', 'brief_superseded', 'ruling_posted', 'policy_changed'] as const
+  for (const reason of inputPauses) {
+    test(`a ${reason} pause resumes once as driver-self in flow v2, with no ruling and no author or act check`, async () => {
+      const run = await watchAuto({ ...held('escalation', 1), reason }, 1, true)
+      expect(run.result).toEqual({ kind: 'recovered', escalationId: ESCALATION })
+      expect(run.claims).toEqual([{ decision: 'resume', by: 'driver-self', from: `${AUTO_PR}-input-change` }])
+      expect(run.narrated.some((line) => line.includes('automatic input recovery'))).toBe(true)
+    })
+
+    test(`a ${reason} pause outside flow v2 still waits for a ruling`, async () => {
+      const run = await watchAuto({ ...held('escalation', 1), reason }, 1)
+      expect(run.claims).toEqual([])
+    })
+  }
+
+  test('input recovery shares the task cap: the fifth spent recovery waits for a ruling', async () => {
+    const run = await watchAuto(
+      { ...held('escalation', MAX_INFRASTRUCTURE_RETRIES), reason: 'objectives_changed' },
+      MAX_INFRASTRUCTURE_RETRIES,
+      true
+    )
+    expect(run.claims).toEqual([])
+    expect(run.narrated.some((line) => line.includes('retries are spent'))).toBe(true)
   })
 })
 

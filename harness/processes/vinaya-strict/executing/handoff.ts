@@ -31,6 +31,19 @@ export interface InputVersions {
   policyDigest: string
 }
 
+/**
+ * A pause raised because a review input moved while the reviewers ran: the objectives, the newest ruling, the frozen
+ * brief or the review policy. The Engine's version 2 flow continues these by itself, on the inputs as they read now.
+ */
+export function isInputChangePause(reason: PauseReason): boolean {
+  return (
+    reason === 'objectives_changed' ||
+    reason === 'ruling_posted' ||
+    reason === 'brief_superseded' ||
+    reason === 'policy_changed'
+  )
+}
+
 /** What the handoff needs to know about the run it pauses. */
 export interface HandoffRun {
   task: number
@@ -52,6 +65,8 @@ export interface HandoffRun {
   versions: () => InputVersions
   /** Halts the run through its run control. */
   halt: (reason: string) => void
+  /** True when the run continues a moved review input by itself, so such a pause spends one automatic recovery. */
+  inputRecovery?: boolean
 }
 
 /** The functions the handoff calls; a run that must not reach the forge replaces them. */
@@ -157,6 +172,7 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
       // carries an error spends one only when the error is a kind the budget bounds.
       const spends =
         request.reason === 'stale_driver' ||
+        (run.inputRecovery === true && isInputChangePause(request.reason)) ||
         (request.reason === 'infrastructure' &&
           (request.error === undefined || spendsInfrastructureRetry(request.error)))
       const infrastructureRetries = spends ? prior + 1 : prior

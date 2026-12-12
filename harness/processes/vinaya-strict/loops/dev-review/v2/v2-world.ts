@@ -183,6 +183,8 @@ export interface World {
   /** The branch head on the fake remote. */
   remote: string
   rulingOrdinal: number
+  /** Appended to the frozen brief the forge returns; a test changes it to supersede the brief mid-round. */
+  briefNote: string
   objectives: Array<{ id: string; text: string }>
   /** The Developer opens the pull request on its first turn: none is open before it. */
   prOpen: boolean
@@ -402,6 +404,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     runtimeDir,
     remote: git('rev-parse', 'HEAD'),
     rulingOrdinal: 0,
+    briefNote: '',
     objectives: [{ id: 'O1', text: 'Do the thing.' }],
     prOpen: false,
     staged: null,
@@ -552,7 +555,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     checkTaskDispatchReadiness: () => ({ ready: true, output: 'ready' }),
     createTaskWorktree: () => worktree,
     findOpenPrForBranch: () => (world.prOpen ? { number: PR, branch: BRANCH } : null),
-    fetchFrozenBrief: () => brief,
+    fetchFrozenBrief: () => brief + world.briefNote,
     resolveIssueObjectives: () => ({
       objectives: world.objectives,
       text: world.objectives.map((o) => `${o.id}. ${o.text}`).join('\n'),
