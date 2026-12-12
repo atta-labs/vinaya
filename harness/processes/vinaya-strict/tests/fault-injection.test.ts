@@ -15,10 +15,9 @@ import {
   ReplayedResolutionError
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import {
+  engineUsageLimitWaitMs,
   isUsageLimitPauseDetail,
-  MAX_AUTOMATIC_RATE_LIMIT_RESUMES,
-  usageLimitResetFromDetail,
-  usageLimitWaitMs
+  usageLimitResetFromDetail
 } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import { BRANCH, fakeDeps, makeWorld, OUTSIDE, OWN } from './live-developer-context-world'
@@ -480,7 +479,7 @@ for (const vendor of VENDORS)
         expect(isUsageLimitPauseDetail(details[0])).toBe(true)
         // One bounded wait, to the reset the vendor named, slept in slices of at most the slice bound, and no ruling
         // read or asked for.
-        const waitMs = usageLimitWaitMs(usageLimitResetFromDetail(details[0]), now) as number
+        const waitMs = engineUsageLimitWaitMs(usageLimitResetFromDetail(details[0]), now) as number
         expect(state.sleeps.reduce((total, slept) => total + slept, 0)).toBe(waitMs)
         expect(Math.max(...state.sleeps)).toBeLessThanOrEqual(USAGE_LIMIT_WAIT_SLICE_MS)
         expect(waitMs).toBeGreaterThan(0)
@@ -494,24 +493,55 @@ for (const vendor of VENDORS)
       })
     }, 60_000)
 
-    test(`${ROWS.usageLimit} — the automatic resumes are bounded: past them the pause waits for a person`, async () => {
+    test(`${ROWS.usageLimit} — a usage limit that recurs past the second reset, seven hours out, is still waited out and resumed with no ruling`, async () => {
       await holds(ROWS.usageLimit, async () => {
-        const { watch, state } = fakeWatch((ms, s) => {
-          // The first poll for a ruling: the pause is cancelled, which ends the watch.
-          if (ms === 7) s.resolution = { decision: 'cancel' } as ResolutionRecord
+        const RESUMES = 3
+        const SEVEN_HOURS = 7 * 60 * 60 * 1000
+        const { watch, state } = fakeWatch((_ms, s) => {
+          // The pause after the last resume is cancelled on its first slice, which ends the run.
+          if (s.claims.length >= RESUMES) s.resolution = { decision: 'cancel' } as ResolutionRecord
         })
         const now = Date.now()
         const run = await replay({
           vendor,
-          launch: (step) => (step === 'develop' ? usageLimited(vendor, now) : undefined),
+          launch: (step) => (step === 'develop' ? usageLimited(vendor, now + SEVEN_HOURS) : undefined),
           lifecycle: { watch: { ...watch, now: () => now }, now: () => new Date(now), handleSignals: false }
         })
-        expect(state.claims).toHaveLength(MAX_AUTOMATIC_RATE_LIMIT_RESUMES)
-        expect(state.claims.every((claim) => claim.by === 'driver-self')).toBe(true)
-        expect(run.ledger.launches.develop).toBe(MAX_AUTOMATIC_RATE_LIMIT_RESUMES + 1)
-        expect(state.sleeps.filter((slept) => slept === 7)).toEqual([7])
+        expect(state.claims).toHaveLength(RESUMES)
+        expect(state.claims.every((claim) => claim.by === 'driver-self' && claim.decision === 'resume')).toBe(true)
+        expect(run.ledger.launches.develop).toBe(RESUMES + 1)
+        // No ruling was read or asked for, so the ruling ordinal never moved.
+        expect(state.rulingReads).toBe(0)
+        expect(state.ordinal).toBe(0)
         expect(run.trace.outcome).toBe('cancelled')
         expect(run.ledger.comments).toEqual([])
+      })
+    }, 120_000)
+
+    test(`${ROWS.usageLimit} — a resolution acknowledgement lost after the claim stored it does not claim a second time`, async () => {
+      await holds(ROWS.usageLimit, async () => {
+        const { watch, state } = fakeWatch()
+        const stored: ResolutionRecord[] = []
+        const resolve = watch.deps.resolveEscalation
+        watch.deps.readResolution = () => stored[0] ?? state.resolution
+        watch.deps.resolveEscalation = (task, escalationId, pr, decision, by, from) => {
+          // The claim records the resolution and then the acknowledgement is lost, once.
+          resolve(task, escalationId, pr, decision, by, from)
+          stored.push({ decision, authenticatedBy: by, authenticatedFrom: from } as ResolutionRecord)
+          if (stored.length === 1) throw new Error('the acknowledgement was lost')
+          return { escalation: {} as EscalationRecord, resolution: stored[0]!, epoch: 1 }
+        }
+        const now = Date.now()
+        const run = await replay({
+          vendor,
+          launch: (step, attempt) => (step === 'develop' && attempt === 1 ? usageLimited(vendor, now) : undefined),
+          lifecycle: { watch: { ...watch, now: () => now }, now: () => new Date(now), handleSignals: false }
+        })
+        expect(run.trace.outcome).toBe('completed')
+        expect(state.claims).toHaveLength(1)
+        expect(state.rulingReads).toBe(0)
+        expect(state.ordinal).toBe(0)
+        expect(run.ledger.launches.develop).toBe(2)
       })
     }, 60_000)
 

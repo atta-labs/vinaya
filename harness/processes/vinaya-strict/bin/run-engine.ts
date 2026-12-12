@@ -170,7 +170,6 @@ import { createVinayaLogSink } from '../integration/log/log-sink-factory'
 import { setEngineLogIdentity } from './engine-log-identity'
 import {
   abortableSleep,
-  type AutomaticResumes,
   checkpointRefusalDetail,
   chooseStart,
   claimResume,
@@ -2322,7 +2321,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       narrate(`${limit.agent}'s usage limit was reached; pausing for the reset`)
       handoff.pause({
         reason: 'infrastructure',
-        detail: usageLimitPauseDetail(limit, now),
+        detail: usageLimitPauseDetail(limit, now, { engine: true }),
         error: new DispatchUsageLimit(limit, 'an agent step')
       })
       return { reason: 'paused', haltReason: handoffHaltReason('infrastructure') }
@@ -2352,7 +2351,6 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         startedAt
       )
     }
-    const automaticResumes: AutomaticResumes = { usageLimit: 0 }
     // This runner's automatic conflict re-entries of the published pull request.
     let conflictReentries = 0
     // The run compiles its own Flow, ceilings from the review policy; an unreadable policy leaves the checked-in one,
@@ -2737,14 +2735,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         break
       options.onRunHalted?.()
       narrate('the run is halted; watching for a newer ruling or a cancel')
-      const watched = await watchForRuling(
-        options.runtimeDir,
-        args.task,
-        lifecycle.watch,
-        stopWatching.signal,
-        narrate,
-        automaticResumes
-      )
+      const watched = await watchForRuling(options.runtimeDir, args.task, lifecycle.watch, stopWatching.signal, narrate)
       if (watched.kind === 'ruled') {
         narrate(`a newer ruling resumed escalation ${watched.escalationId}`)
         // The Principal's ruling is what moved the run: one line in the Principal's own name.

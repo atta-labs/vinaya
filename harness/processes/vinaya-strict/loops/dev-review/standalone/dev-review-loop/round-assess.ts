@@ -985,15 +985,20 @@ function localResetText(resetAtMs: number): string {
  * watcher reads back), the vendor's full message, and whether the watching
  * driver resumes by itself — only when the reset is at most six hours away.
  */
-export function usageLimitPauseDetail(limit: UsageLimit, nowMs: number): string {
+export function usageLimitPauseDetail(limit: UsageLimit, nowMs: number, options: { engine?: boolean } = {}): string {
   const reset =
     limit.resetAtMs === null
       ? 'no reset time was given'
       : `resets ${localResetText(limit.resetAtMs)}, at ${new Date(limit.resetAtMs).toISOString()}`
+  // The Engine waits out any given reset; only a missing one leaves the pause for a ruling or a cancel.
+  const within =
+    options.engine === true || (limit.resetAtMs !== null && limit.resetAtMs - nowMs <= MAX_USAGE_LIMIT_AUTO_WAIT_MS)
   const automatic =
-    limit.resetAtMs !== null && limit.resetAtMs - nowMs <= MAX_USAGE_LIMIT_AUTO_WAIT_MS
+    limit.resetAtMs !== null && within
       ? 'the watching driver resumes by itself after the reset'
-      : 'the reset is not within six hours, so the driver does not resume by itself'
+      : options.engine === true
+        ? 'no reset time was given, so the driver does not resume by itself'
+        : 'the reset is not within six hours, so the driver does not resume by itself'
   return `${USAGE_LIMIT_PAUSE_PREFIX} ${limit.agent}'s usage limit was reached; ${reset}; ${automatic}. Vendor message: ${limit.message}`
 }
 
@@ -1021,6 +1026,15 @@ export function usageLimitWaitMs(resetAtMs: number | null, nowMs: number): numbe
   const until = resetAtMs - nowMs
   if (until > MAX_USAGE_LIMIT_AUTO_WAIT_MS) return null
   return Math.max(0, until) + RATE_LIMIT_RESET_SLACK_MS
+}
+
+/**
+ * How long the Engine waits before resuming a usage-limit pause: until the reset plus the same slack, however far
+ * away the reset is. `null` only when the reset is missing, so the pause stays for a ruling or a cancel.
+ */
+export function engineUsageLimitWaitMs(resetAtMs: number | null, nowMs: number): number | null {
+  if (resetAtMs === null) return null
+  return Math.max(0, resetAtMs - nowMs) + RATE_LIMIT_RESET_SLACK_MS
 }
 
 /**

@@ -67,6 +67,7 @@ import {
   runIdentityOfTask,
   takeDriverLock,
   liveResumeDeps,
+  USAGE_LIMIT_WAIT_SLICE_MS,
   watchForRuling,
   watchPublishedPullRequest,
   type RecoveryDeps,
@@ -1680,6 +1681,216 @@ describe('the ruling watch knows the resolution its own claim recorded', () => {
       }
     )
     expect(result).toEqual({ kind: 'cancelled' })
+  })
+})
+
+// --- the usage-limit wait: any known reset, no resume count ----------------------------
+
+describe('the ruling watch waits out an agent usage limit', () => {
+  const WAIT_TASK = 43
+  const WAIT_PR = 430
+  const ESCALATION = 'esc-usage'
+  const SEVEN_HOURS = 7 * 60 * 60 * 1000
+  const NOW = Date.parse('2026-12-12T00:00:00.000Z')
+
+  const heldWith = (detail: string): PauseState => ({
+    task: WAIT_TASK,
+    round: 1,
+    head: 'abc',
+    branch: `task/issue-${WAIT_TASK}`,
+    prNumber: WAIT_PR,
+    reason: 'infrastructure',
+    pausedAt: '2026-01-01T00:00:00.000Z',
+    agent: 'claude',
+    escalationId: ESCALATION,
+    detail
+  })
+
+  const detailOf = async (agent: 'claude' | 'codex', resetAtMs: number | null): Promise<string> => {
+    const { usageLimitPauseDetail } = await import('../loops/dev-review/standalone/dev-review-loop/round-assess')
+    return usageLimitPauseDetail({ agent, resetAtMs, message: 'limit' } as never, NOW, { engine: true })
+  }
+
+  interface Scene {
+    resolution: ResolutionRecord | null
+    prState: Array<'OPEN' | 'MERGED' | 'CLOSED' | Error>
+    resolutionReadFails: number
+    claimFailsAfterStoring: number
+    onSleep: (scene: Scene, slept: number) => void
+  }
+
+  async function watchUsage(detail: string, change: Partial<Scene> = {}, abortAfterPolls = 20) {
+    const scene: Scene = {
+      resolution: null,
+      prState: ['OPEN'],
+      resolutionReadFails: 0,
+      claimFailsAfterStoring: 0,
+      onSleep: () => {},
+      ...change
+    }
+    const claims: Array<{ decision: string; by: string; from: string }> = []
+    const sleeps: number[] = []
+    const narrated: string[] = []
+    let rulingReads = 0
+    let clock = NOW
+    let prReads = 0
+    const deps: ResumeDeps = {
+      ...liveResumeDeps,
+      readPauseState: () => heldWith(detail),
+      readEscalationRecord: () => ({ rulingOrdinal: 0 }) as EscalationRecord,
+      readResolution: () => {
+        if (scene.resolutionReadFails > 0) {
+          scene.resolutionReadFails -= 1
+          throw new Error('the control store could not be read')
+        }
+        return scene.resolution
+      },
+      resolveEscalation: (_task, escalationId, _pr, decision, by, from) => {
+        claims.push({ decision, by, from })
+        scene.resolution = {
+          version: 1,
+          kind: 'resolution',
+          task: WAIT_TASK,
+          escalationId,
+          decision,
+          authenticatedBy: by,
+          authenticatedFrom: from,
+          consumedAt: '2026-01-01T00:00:00.000Z'
+        } as ResolutionRecord
+        if (scene.claimFailsAfterStoring > 0) {
+          scene.claimFailsAfterStoring -= 1
+          throw new Error('the acknowledgement was lost')
+        }
+        return { escalation: {} as EscalationRecord, resolution: scene.resolution, epoch: 1 }
+      },
+      fetchPrState: () => {
+        const next = scene.prState[Math.min(prReads++, scene.prState.length - 1)]!
+        if (next instanceof Error) throw next
+        return next
+      },
+      fetchNewestRulingOrdinal: () => {
+        rulingReads += 1
+        return 0
+      },
+      fetchNewestIssueRulingOrdinal: () => {
+        rulingReads += 1
+        return 0
+      }
+    }
+    const stop = new AbortController()
+    let polls = 0
+    const watch: RulingWatch = {
+      deps,
+      pollMs: 1,
+      now: () => clock,
+      sleep: async (ms) => {
+        sleeps.push(ms)
+        clock += ms
+        scene.onSleep(scene, ms)
+        if (ms === 1 && ++polls > abortAfterPolls) stop.abort()
+      }
+    }
+    const result = await watchForRuling(fixtureDir('usage-wait-'), WAIT_TASK, watch, stop.signal, (line) =>
+      narrated.push(line)
+    )
+    return { result, claims, sleeps, narrated, rulingReads: () => rulingReads, scene }
+  }
+
+  for (const agent of ['claude', 'codex'] as const)
+    test(`${agent}: a reset seven hours out is waited out and resumed by the driver, on every repeat`, async () => {
+      for (let repeat = 1; repeat <= 3; repeat++) {
+        const run = await watchUsage(await detailOf(agent, NOW + SEVEN_HOURS))
+        expect(run.result).toEqual({ kind: 'recovered', escalationId: ESCALATION })
+        expect(run.claims).toEqual([{ decision: 'resume', by: 'driver-self', from: `${WAIT_PR}-usage-limit-reset` }])
+        // The wait ran to the reset plus its slack, in slices, and read no ruling.
+        expect(run.sleeps.reduce((total, slept) => total + slept, 0)).toBe(SEVEN_HOURS + 5_000)
+        expect(Math.max(...run.sleeps)).toBeLessThanOrEqual(USAGE_LIMIT_WAIT_SLICE_MS)
+        expect(run.rulingReads()).toBe(0)
+      }
+    })
+
+  test('a reset in the past resumes after the slack alone', async () => {
+    const run = await watchUsage(await detailOf('claude', NOW - 60_000))
+    expect(run.result.kind).toBe('recovered')
+    expect(run.sleeps.reduce((total, slept) => total + slept, 0)).toBe(5_000)
+  })
+
+  test('a pause with no reset claims nothing and waits for a ruling or a cancel', async () => {
+    const run = await watchUsage(await detailOf('codex', null))
+    expect(run.result).toEqual({ kind: 'stopped' })
+    expect(run.claims).toEqual([])
+    expect(run.narrated.some((line) => line.includes('no valid reset time'))).toBe(true)
+    // The ruling watch reads the forge for a newer ruling, as for any other pause.
+    expect(run.rulingReads()).toBeGreaterThan(0)
+  })
+
+  test('a reset the detail records as no date claims nothing', async () => {
+    const detail = (await detailOf('claude', NOW + 1000)).replace(/, at \d{4}-[^;]+;/, ', at not-a-date;')
+    const run = await watchUsage(detail)
+    expect(run.result).toEqual({ kind: 'stopped' })
+    expect(run.claims).toEqual([])
+  })
+
+  test('a cancel written during the wait ends it within one slice and claims nothing', async () => {
+    const run = await watchUsage(await detailOf('claude', NOW + SEVEN_HOURS), {
+      onSleep: (scene) => {
+        scene.resolution = { decision: 'cancel' } as ResolutionRecord
+      }
+    })
+    expect(run.result).toEqual({ kind: 'cancelled' })
+    expect(run.sleeps).toEqual([USAGE_LIMIT_WAIT_SLICE_MS])
+    expect(run.claims).toEqual([])
+  })
+
+  test('a merged pull request ends the wait with no claim', async () => {
+    const run = await watchUsage(await detailOf('claude', NOW + SEVEN_HOURS), { prState: ['OPEN', 'MERGED'] })
+    expect(run.result).toEqual({ kind: 'ended', state: 'merged', pr: WAIT_PR })
+    expect(run.claims).toEqual([])
+    expect(run.sleeps.reduce((total, slept) => total + slept, 0)).toBeLessThan(SEVEN_HOURS)
+  })
+
+  test('a pull request closed just before the claim is seen at the claim, which is then not taken', async () => {
+    const run = await watchUsage(await detailOf('claude', NOW + 1000), { prState: ['CLOSED'] })
+    expect(run.result).toEqual({ kind: 'ended', state: 'closed', pr: WAIT_PR })
+    expect(run.claims).toEqual([])
+  })
+
+  test('a pull request state that cannot be read never lets the claim through', async () => {
+    const run = await watchUsage(await detailOf('claude', NOW + 1000), {
+      prState: [new Error('the forge is down'), new Error('the forge is down'), 'OPEN']
+    })
+    expect(run.result.kind).toBe('recovered')
+    expect(run.claims).toHaveLength(1)
+    expect(run.narrated.filter((line) => line.startsWith('a forge read failed'))).toHaveLength(2)
+  })
+
+  test('a resolution that cannot be read never lets the claim through', async () => {
+    const run = await watchUsage(await detailOf('claude', NOW + 1000), { resolutionReadFails: 5 })
+    expect(run.result.kind).toBe('recovered')
+    expect(run.claims).toHaveLength(1)
+    // Every failed read came before the one claim.
+    expect(run.narrated.filter((line) => line.includes('could not be read')).length).toBeGreaterThan(0)
+  })
+
+  test('a claim that stored its resolution and then failed is read back, not claimed again', async () => {
+    const run = await watchUsage(await detailOf('claude', NOW + 1000), { claimFailsAfterStoring: 1 })
+    expect(run.result).toEqual({ kind: 'recovered', escalationId: ESCALATION })
+    expect(run.claims).toHaveLength(1)
+    expect(run.narrated.some((line) => line.startsWith('claiming the resolution failed'))).toBe(true)
+  })
+
+  test('a resolution another claimant recorded before the claim ends the wait as consumed', async () => {
+    const run = await watchUsage(await detailOf('claude', NOW + 1000), {
+      onSleep: (scene) => {
+        scene.resolution = {
+          decision: 'resume',
+          authenticatedBy: 'principal-1',
+          authenticatedFrom: '430-1'
+        } as ResolutionRecord
+      }
+    })
+    expect(run.result).toEqual({ kind: 'consumed' })
+    expect(run.claims).toEqual([])
   })
 })
 
