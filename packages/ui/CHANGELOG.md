@@ -1,5 +1,11 @@
 # @vinaya/ui
 
+## 0.0.4
+
+### Patch Changes
+
+- @attalabs/harness@0.0.9
+
 ## 0.0.3
 
 ### Patch Changes
