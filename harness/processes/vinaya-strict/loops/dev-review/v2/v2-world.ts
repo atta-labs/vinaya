@@ -146,6 +146,10 @@ export interface Scenario {
   explicit?: (attempt: number, commands: readonly string[]) => ExplicitCommandsResult
   /** The strict required-CI reads, in turn; the last repeats. Default green. */
   requiredCi?: Array<RequiredCiRead | ((head: string) => RequiredCiRead)>
+  /** What a rerun request of failed jobs does, given its run id and request number; default it is accepted. */
+  rerun?: (runId: number, request: number) => void
+  /** The required-CI poll budget; default 2. */
+  ciPolls?: number
   /** The read-only loop-baseline guard; default it holds. */
   baseline?: (attempt: number) => { ok: true } | { ok: false; reason: string }
 }
@@ -224,6 +228,8 @@ export interface World {
   explicitRuns: Array<{ head: string; commands: readonly string[] }>
   /** The heads each strict required-CI read was made for. */
   requiredCiReads: string[]
+  /** The run ids each rerun request of failed jobs named, in order. */
+  reruns: number[]
   /** Loop-baseline guard reads made. */
   baselineChecks: number
   /** The default branch's names the fake forge answered, in turn; the live read never runs. */
@@ -413,6 +419,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     readyDeferrals: [],
     explicitRuns: [],
     requiredCiReads: [],
+    reruns: [],
     baselineChecks: 0,
     parentBranchReads: [],
     evidenceWrites: [],
@@ -580,6 +587,10 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
       return read
     },
     fetchConflictingFiles: () => conflictingFromGit(),
+    rerunFailedWorkflowJobs: (runId) => {
+      world.reruns.push(runId)
+      scenario.rerun?.(runId, world.reruns.length)
+    },
     fetchFailingCheckRuns: () => (scenario.failingRuns ?? []).map((run) => ({ ...run, startedAt: null })),
     fetchIssueRulingsAfterBrief: () => [],
     fetchRulings: () => [],
@@ -626,7 +637,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     }
     if (scenario.clock) fresh.clock = scenario.clock
     // A mergeability the forge never resolves spends its poll budget at once.
-    fresh.gatePoll = { gatePollMaxAttempts: 2, gatePollIntervalMs: 0, sleep: async () => {} }
+    fresh.gatePoll = { gatePollMaxAttempts: scenario.ciPolls ?? 2, gatePollIntervalMs: 0, sleep: async () => {} }
     // Version 2: the staged pull request, the ready push (selecting with the pre-push hook's own re-run rule) and
     // the opening, all fake; the local checks run the stand-in check command through the real step.
     fresh.flow = 'v2'

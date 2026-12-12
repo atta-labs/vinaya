@@ -1687,35 +1687,100 @@ describe('ready tests deferred to required CI', () => {
     expect(reads[1]?.requiredCiIdentity).toMatchObject({ runId: 9, runAttempt: 2 })
   })
 
-  test('a recognized setup failure pauses for the Operator with the job, URL and diagnostic, and no Developer turn', async () => {
+  const setupRed = (runAttempt: number) => ({
+    state: 'red' as const,
+    runId: 1,
+    runAttempt,
+    runUrl: 'https://github.com/o/r/actions/runs/1',
+    failures: [
+      {
+        job: 'Sandbox conformance (Linux)',
+        jobId: 12,
+        url: 'https://github.com/o/r/actions/runs/1/job/12',
+        step: 'Install the Linux sandbox tools',
+        kind: 'infrastructure' as const,
+        diagnostic: 'the setup step "Install the Linux sandbox tools" failed'
+      }
+    ]
+  })
+  const greenAfterRerun = (head: string) => ({
+    state: 'green' as const,
+    identity: {
+      head,
+      workflow: READY_CI.workflow,
+      check: READY_CI.check,
+      runId: 1,
+      runAttempt: 2,
+      checkRunId: 99,
+      url: null
+    }
+  })
+
+  test('a recognized setup failure is rerun once, its old attempt is never the result, and only the rerun attempt green completes', async () => {
     const observed = await runV2('claude', {
+      readyTests: READY_CI,
+      stagedBody: PLAN_BODY,
+      ciPolls: 6,
+      // The second read still shows attempt 1's failure: the forge has not shown the rerun yet.
+      requiredCi: [setupRed(1), setupRed(1), pendingRead, greenAfterRerun]
+    })
+    expect(observed.outcome).toBe('completed')
+    expect(observed.spawns.developer).toBe(1)
+    expect(observed.world.reruns).toEqual([1])
+    const reads = records(observed, 'read-ci-once')
+    expect(reads.map((r) => r.conclusion)).toEqual(['green'])
+    expect(reads[0]?.rerunLedger).toMatchObject([{ runId: 1, attemptBefore: 1, source: 'strict' }])
+  })
+
+  test('two reruns of one head are all it gets: a third failure pauses naming the head, check, run and attempts', async () => {
+    const observed = await runV2('claude', {
+      readyTests: READY_CI,
+      stagedBody: PLAN_BODY,
+      ciPolls: 8,
+      requiredCi: [setupRed(1), pendingRead, setupRed(2), pendingRead, setupRed(3)]
+    })
+    expect(observed.outcome).toBe('pause:infrastructure')
+    expect(observed.spawns.developer).toBe(1)
+    expect(observed.world.reruns).toEqual([1, 1])
+    const [ci] = records(observed, 'read-ci-once')
+    const detail = ci?.decision?.detail ?? ''
+    expect(detail).toContain('after 2 of 2 allowed rerun(s)')
+    expect(detail).toContain('Vinaya CI')
+    expect(detail).toContain('https://github.com/o/r/actions/runs/1')
+    expect(detail).toContain('from attempt 1')
+    expect(detail).toContain('from attempt 2')
+    expect(detail).toContain(observed.world.requiredCiReads[0] as string)
+  })
+
+  test('a refused rerun spends nothing, and an unclassified failure pauses for the Principal without a rerun', async () => {
+    const refused = await runV2('claude', {
+      readyTests: READY_CI,
+      stagedBody: PLAN_BODY,
+      ciPolls: 3,
+      rerun: () => {
+        throw new Error('HTTP 403: run is still in progress')
+      },
+      requiredCi: [setupRed(1)]
+    })
+    expect(refused.outcome).toBe('pause:infrastructure')
+    const [refusedCi] = records(refused, 'read-ci-once')
+    expect(refusedCi?.rerunLedger).toEqual([])
+    const unknown = await runV2('claude', {
       readyTests: READY_CI,
       stagedBody: PLAN_BODY,
       requiredCi: [
         {
           state: 'red',
           runId: 1,
-          runUrl: 'https://github.com/o/r/actions/runs/1',
-          failures: [
-            {
-              job: 'Sandbox conformance (Linux)',
-              jobId: 12,
-              url: 'https://github.com/o/r/actions/runs/1/job/12',
-              step: 'Install the Linux sandbox tools',
-              kind: 'infrastructure',
-              diagnostic: 'the setup step "Install the Linux sandbox tools" failed'
-            }
-          ]
+          runAttempt: 1,
+          runUrl: null,
+          failures: [{ job: 'Vinaya CI', jobId: 5, url: null, step: null, kind: 'unknown', diagnostic: 'cancelled' }]
         }
       ]
     })
-    expect(observed.outcome).toBe('pause:infrastructure')
-    expect(observed.spawns.developer).toBe(1)
-    const [ci] = records(observed, 'read-ci-once')
-    expect(ci?.decision?.detail).toContain('Sandbox conformance (Linux)')
-    expect(ci?.decision?.detail).toContain('https://github.com/o/r/actions/runs/1/job/12')
-    expect(ci?.decision?.detail).toContain('Install the Linux sandbox tools')
-    expect(ci?.decision?.detail).toContain('nothing was rerun')
+    expect(unknown.outcome).toBe('pause:infrastructure')
+    expect(unknown.world.reruns).toEqual([])
+    expect(unknown.spawns.developer).toBe(1)
   })
 
   test('a queue that expired pauses distinctly from a code failure', async () => {

@@ -462,6 +462,90 @@ export interface RoundCounters {
 
 export const NO_COUNTERS: RoundCounters = { unpushedResumeAttempted: false, gateStalledStreak: 0, stallCheck: null }
 
+/** The most failed-job reruns one head gets in all, across the strict required CI and the generic CI read. */
+export const MAX_EXTERNAL_RERUNS_PER_HEAD = 2
+
+/**
+ * One rerun request of failed jobs, identified by the head, the workflow run and the attempt it was requested from.
+ * The identity is stable: a request retried after a lost acknowledgement names the same run attempt, so it is the
+ * same intent and never a new one.
+ */
+export interface RerunIntent {
+  head: string
+  /** The check whose failure the controller's evidence classified as outside the task change. */
+  check: string
+  runId: number
+  /** The run attempt that failed; the rerun is confirmed once the forge shows a later one. */
+  attemptBefore: number
+  /** Which read asked: the strict required-CI read or the generic CI read. */
+  source: 'strict' | 'generic'
+  /** What classified the failure as external: a diagnostic, or the default branch's own red. */
+  evidence: string
+}
+
+/** The intents recorded so far, across every head. */
+export type RerunLedger = RerunIntent[]
+
+const sameIntent = (a: RerunIntent, b: RerunIntent): boolean =>
+  a.head === b.head && a.runId === b.runId && a.attemptBefore === b.attemptBefore
+
+/** The ledgers merged, an intent named in more than one counted once. */
+export function mergeRerunLedgers(...ledgers: readonly RerunLedger[]): RerunLedger {
+  const merged: RerunLedger = []
+  for (const ledger of ledgers)
+    for (const intent of ledger) if (!merged.some((known) => sameIntent(known, intent))) merged.push(intent)
+  return merged
+}
+
+/**
+ * The reruns `head` has spent. Where the run is known the remote's own attempt counter is authoritative: a run at
+ * attempt N has been rerun N-1 times whatever the checkpoint kept, so a request whose record was lost still counts.
+ */
+export function rerunsSpent(
+  ledger: RerunLedger,
+  head: string,
+  observed?: { runId: number; runAttempt: number }
+): number {
+  const forHead = ledger.filter((intent) => intent.head === head)
+  if (observed === undefined) return forHead.length
+  const others = forHead.filter((intent) => intent.runId !== observed.runId).length
+  const own = forHead.length - others
+  return others + Math.max(own, Math.max(0, observed.runAttempt - 1))
+}
+
+/** The heads that have spent at least `atLeast` reruns. */
+export function headsWithReruns(ledger: RerunLedger, atLeast: number): string[] {
+  const heads = [...new Set(ledger.map((intent) => intent.head))]
+  return heads.filter((head) => rerunsSpent(ledger, head) >= atLeast)
+}
+
+const parseLedger = (value: unknown): RerunLedger =>
+  Array.isArray(value)
+    ? value.filter(
+        (v): v is RerunIntent =>
+          v !== null &&
+          typeof v === 'object' &&
+          typeof (v as RerunIntent).head === 'string' &&
+          typeof (v as RerunIntent).runId === 'number' &&
+          typeof (v as RerunIntent).attemptBefore === 'number'
+      )
+    : []
+
+/** The checkpointed rerun ledger: every deciding step's record and the generic CI record, merged. */
+export function recordedRerunLedger(results: Results): RerunLedger {
+  const found: RerunLedger[] = []
+  for (const step of [...STATE_STEPS, 'read-forge-ci']) {
+    const stdout = stdoutOf(results[step])
+    if (stdout === null || stdout.trim() === '') continue
+    try {
+      found.push(parseLedger((JSON.parse(stdout) as { rerunLedger?: unknown }).rerunLedger))
+    } catch {
+      // An unreadable record carries no ledger.
+    }
+  }
+  return mergeRerunLedgers(...found)
+}
+
 /** One deciding step's record, as read back from its result. */
 export interface LoopRecord {
   /** Consecutive ready-push failures, carried only by version 2 records. */
@@ -577,6 +661,7 @@ export function recordOutput(
   const failures = latest?.paused ? 0 : latest?.readyPushFailures
   return JSON.stringify({
     ...(failures === undefined ? {} : { readyPushFailures: failures }),
+    rerunLedger: recordedRerunLedger(results),
     ...fields,
     seq: nextSeq(results),
     state: JSON.parse(encodeLoopState(state)),
@@ -2225,8 +2310,10 @@ export interface RecordedForgeCi {
   failingChecks: string[]
   /** The same checks by name alone, in the same order; empty when the record predates the names. */
   failingCheckNames?: string[]
-  /** The heads whose failed jobs were rerun, each once. */
+  /** The heads whose failed jobs were rerun at least once (derived from the ledger). */
   rerunHeads: string[]
+  /** Every rerun request per head, shared with the strict required-CI read; the cap counts it, not the heads. */
+  rerunLedger?: RerunLedger
   /** The workflow runs this read reran, empty when it reran none. */
   rerunRunIds: number[]
   /** Set when the head stayed red only because the parent did for the whole fixed wait: the assessment pauses with it. */
@@ -2246,6 +2333,7 @@ export function recordedForgeCi(results: Results): RecordedForgeCi | null {
           failingChecks: parsed.failingChecks ?? [],
           failingCheckNames: parsed.failingCheckNames ?? [],
           rerunHeads: parsed.rerunHeads ?? [],
+          rerunLedger: parseLedger((parsed as { rerunLedger?: unknown }).rerunLedger),
           rerunRunIds: parsed.rerunRunIds ?? [],
           ...(typeof parsed.parentRedPause === 'string' ? { parentRedPause: parsed.parentRedPause } : {})
         }
@@ -2268,10 +2356,23 @@ export async function readForgeCi(
 ): Promise<{ exitCode: number; stdout: string }> {
   const { results } = context
   const prior = recordedForgeCi(results)
-  const rerunHeads = prior?.rerunHeads ?? []
+  // One count per head across the strict required-CI read and this one, kept in the checkpointed ledger. A record
+  // that predates the ledger names its reran heads, each as one spent request.
+  const ledger = mergeRerunLedgers(recordedRerunLedger(results), prior?.rerunLedger ?? [])
+  const legacyHeads = prior?.rerunHeads ?? []
+  const rerunHeads = [...new Set([...legacyHeads, ...headsWithReruns(ledger, 1)])]
   const gate = results['run-mechanical-gates']
   if (gate !== undefined && gate.exitCode !== 0)
-    return ok(JSON.stringify({ head: null, conclusion: 'skipped', failingChecks: [], rerunHeads, rerunRunIds: [] }))
+    return ok(
+      JSON.stringify({
+        head: null,
+        conclusion: 'skipped',
+        failingChecks: [],
+        rerunHeads,
+        rerunLedger: ledger,
+        rerunRunIds: []
+      })
+    )
   const unpushed = unpushedHeadOf(task)
   if (unpushed !== null)
     return ok(
@@ -2281,6 +2382,7 @@ export async function readForgeCi(
         conclusion: 'unpushed',
         failingChecks: [],
         rerunHeads,
+        rerunLedger: ledger,
         rerunRunIds: []
       })
     )
@@ -2313,6 +2415,7 @@ export async function readForgeCi(
   }
   let conclusion = await wait()
   const rerunRunIds: number[] = []
+  let ledgerOut: RerunLedger = ledger
   let parentRedPause: string | undefined
   if (conclusion === 'red') {
     // The first red read of a head goes through the one decision function before any send-back. Every fact it
@@ -2331,8 +2434,15 @@ export async function readForgeCi(
     }
     const headFailing = readHeadFailing()
     let parentWaitedMs = 0
+    let sharedEvidence: string | null = null
     for (;;) {
       const parent = readParent()
+      if (
+        parent.failing !== null &&
+        headFailing.length > 0 &&
+        headFailing.every((name) => parent.failing?.includes(name))
+      )
+        sharedEvidence = "the default branch's own head fails " + headFailing.join(', ')
       const decision = decideStop({
         kind: 'ci_red',
         runner: 'engine',
@@ -2350,14 +2460,31 @@ export async function readForgeCi(
       }
       if (decision.type === 'pause') parentRedPause = decision.detail
       if (decision.type === 'rerun') {
+        const spent = Math.max(rerunsSpent(ledgerOut, head), legacyHeads.includes(head) ? 1 : 0)
+        if (spent >= MAX_EXTERNAL_RERUNS_PER_HEAD) {
+          // The head's reruns are spent and it is red outside the task change: nothing is rerun and no Developer
+          // turn is spent on it; the Principal sees the head, the checks and the attempts.
+          parentRedPause = externalRerunCapDetail(head, headFailing, spent, ledgerOut)
+          break
+        }
         const rerun = task.bound?.rerunFailedWorkflowJobs ?? rerunFailedWorkflowJobs
+        const evidence =
+          sharedEvidence !== null
+            ? sharedEvidence + (parentWaitedMs > 0 ? ', and it turned green after the wait' : '')
+            : 'no check failing on the head also fails on the default branch: the failed jobs rerun on a first red read'
         for (const runId of (task.bound?.fetchFailedCheckWorkflowRunIds ?? fetchFailedCheckWorkflowRunIds)(head)) {
+          if (rerunsSpent(ledgerOut, head) >= MAX_EXTERNAL_RERUNS_PER_HEAD) break
+          const attemptBefore = ledgerOut.filter((intent) => intent.runId === runId).length + 1
           try {
             rerun(runId)
-            rerunRunIds.push(runId)
           } catch {
-            // A run the forge refused to rerun keeps its failure; the others still rerun.
+            // A run the forge refused to rerun keeps its failure and spends nothing; the others still rerun.
+            continue
           }
+          rerunRunIds.push(runId)
+          ledgerOut = mergeRerunLedgers(ledgerOut, [
+            { head, check: headFailing.join(', ') || 'unnamed', runId, attemptBefore, source: 'generic', evidence }
+          ])
         }
         if (rerunRunIds.length > 0) conclusion = await wait()
       }
@@ -2375,9 +2502,50 @@ export async function readForgeCi(
       failingChecks,
       failingCheckNames,
       rerunHeads: rerunRunIds.length > 0 && !rerunHeads.includes(head) ? [...rerunHeads, head] : rerunHeads,
+      rerunLedger: ledgerOut,
       rerunRunIds,
       ...(parentRedPause === undefined ? {} : { parentRedPause })
     })
+  )
+}
+
+/** The Principal stop a head red outside the task change makes once its reruns are spent: head, checks, runs, attempts. */
+export function externalRerunCapDetail(
+  head: string,
+  checks: readonly string[],
+  spent: number,
+  ledger: RerunLedger,
+  run?: { runId: number; runUrl: string | null; check: string }
+): string {
+  const asked = ledger
+    .filter((intent) => intent.head === head)
+    .map(
+      (intent) =>
+        'run ' +
+        intent.runId +
+        ' from attempt ' +
+        intent.attemptBefore +
+        ' (' +
+        intent.source +
+        ': ' +
+        intent.evidence +
+        ')'
+    )
+  const where = run
+    ? 'check ' + run.check + ', run ' + (run.runUrl ?? run.runId)
+    : 'checks ' + (checks.length > 0 ? checks.join(', ') : '(unnamed)')
+  return (
+    'the head ' +
+    head +
+    ' is still red outside the task change after ' +
+    spent +
+    ' of ' +
+    MAX_EXTERNAL_RERUNS_PER_HEAD +
+    ' allowed rerun(s) of its failed jobs: ' +
+    where +
+    '; requests made: ' +
+    (asked.length > 0 ? asked.join('; ') : 'none recorded') +
+    '. No Developer turn was sent and nothing more is rerun — the Principal decides.'
   )
 }
 

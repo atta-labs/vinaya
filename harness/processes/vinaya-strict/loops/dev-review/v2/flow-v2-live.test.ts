@@ -1,5 +1,5 @@
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -62,6 +62,73 @@ import { checkPinnedFileImportersCovered } from '@harness/workflow/tools/task-co
 import { CHECK_SCHEMA_VERSION } from '@harness/kernel/gates/checks/contract'
 import { liveTaskInput, liveForge, type EngineForge } from '@harness/workflow/bin/run-engine'
 import { stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
+import { records, runV2, setUpWorld, tearDownWorld } from './v2-world'
+
+describe('external-CI reruns across a restart', () => {
+  beforeAll(setUpWorld)
+  afterAll(tearDownWorld)
+  const REQUIRED = { workflow: '.github/workflows/ci.yml', check: 'Vinaya CI' }
+  const setupRed = (runAttempt: number) => ({
+    state: 'red' as const,
+    runId: 1,
+    runAttempt,
+    runUrl: 'https://github.com/o/r/actions/runs/1',
+    failures: [
+      {
+        job: 'Sandbox conformance (Linux)',
+        jobId: 12,
+        url: null,
+        step: 'Install the Linux sandbox tools',
+        kind: 'infrastructure' as const,
+        diagnostic: 'the setup step "Install the Linux sandbox tools" failed'
+      }
+    ]
+  })
+  const pending = { state: 'pending' as const, detail: 'run 1 is queued' }
+
+  const intents = (observed: Awaited<ReturnType<typeof runV2>>) => {
+    const reads = records(observed, 'read-ci-once')
+    const last = reads[reads.length - 1]
+    return {
+      last,
+      asked: (last?.rerunLedger as Array<{ head: string; runId: number; attemptBefore: number }> | undefined) ?? []
+    }
+  }
+
+  test('restart and lost acknowledgements preserve attempt identity and do not issue a third request', async () => {
+    const observed = await runV2('claude', {
+      readyTests: { mode: 'ci', ...REQUIRED },
+      stagedBody: 'Closes #7\n',
+      ciPolls: 8,
+      // Attempt 1 fails and its rerun is asked; the forge keeps showing attempt 1's failure (the acknowledgement or
+      // the new attempt is not visible yet), which is never the rerun's result; attempt 2 fails and is the second
+      // request; attempt 3 fails with both spent.
+      requiredCi: [setupRed(1), setupRed(1), setupRed(1), setupRed(2), pending, setupRed(3)]
+    })
+    expect(observed.outcome).toBe('pause:infrastructure')
+    const { last, asked } = intents(observed)
+    expect(asked.map((intent) => [intent.runId, intent.attemptBefore])).toEqual([
+      [1, 1],
+      [1, 2]
+    ])
+    expect(observed.world.reruns).toEqual([1, 1])
+    expect(String(last?.decision?.detail)).toContain('after 2 of 2 allowed rerun(s)')
+  })
+
+  test('a pause and resume keeps the count of the head it was asked on, and a new head has its own two', async () => {
+    const observed = await runV2('claude', {
+      readyTests: { mode: 'ci', ...REQUIRED },
+      stagedBody: 'Closes #7\n',
+      ciPolls: 2,
+      continueAfterPause: { beforeResume: () => {} },
+      requiredCi: [setupRed(1), pending, setupRed(1), pending]
+    })
+    const heads = new Set(intents(observed).asked.map((intent) => intent.head))
+    // The resumed leg published a new head, which has spent none of the first head's reruns.
+    expect(heads.size).toBe(2)
+    expect(observed.world.reruns).toEqual([1, 1])
+  })
+})
 
 describe('mid-run deterministic plan repair', () => {
   const body =

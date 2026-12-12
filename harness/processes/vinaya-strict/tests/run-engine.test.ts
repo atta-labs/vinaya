@@ -39,7 +39,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { createRunControl, type SpawnedProcessLike } from '@attalabs/vinaya-engine'
+import { createRunControl, type SpawnedProcessLike, type StepNodeResult } from '@attalabs/vinaya-engine'
 import { failedCheckLogsOnHead } from '../loops/dev-review/standalone/dev-review-loop'
 import { gitObjectReader, prepareSources } from '@harness/kernel/tools/source-provider'
 import {
@@ -66,7 +66,16 @@ import {
 } from './live-developer-context-world'
 import { developerPrompt } from '../executing/developer-prompt'
 import { type DeveloperTurnResult, validateDeveloperTurnResult } from '../executing/developer/developer-turn-result'
-import { AGENT_EXIT_EVENT, createRoleLaunchers } from '../executing/actions'
+import {
+  AGENT_EXIT_EVENT,
+  createRoleLaunchers,
+  MAX_EXTERNAL_RERUNS_PER_HEAD,
+  recordedRerunLedger,
+  recordOutput,
+  rerunsSpent,
+  type RerunIntent
+} from '../executing/actions'
+import { initialLoopState } from '../tools/dev-review-policy/types'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import type { ActionRegistry } from '@harness/kernel/loops/runtimes/engine/run-process'
 import type { NodeLifecycle } from '@harness/kernel/log/client/translate'
@@ -2973,5 +2982,50 @@ describe('a lost Engine child is replaced by one fresh execution of the same tas
     })
     expect(result).toMatchObject({ outcome: 'finished', restarts: 0 })
     expect(spawned).toBe(1)
+  })
+})
+
+describe('the shared per-head rerun count survives re-execution', () => {
+  const state = initialLoopState({
+    loopId: 'rerun',
+    task: 9,
+    reviewers: ['reviewer'],
+    models: {},
+    maxRounds: 3,
+    maxTaskMinutes: 0
+  })
+  const intent = (over: Partial<RerunIntent>): RerunIntent => ({
+    head: 'h1',
+    check: 'Vinaya CI',
+    runId: 7,
+    attemptBefore: 1,
+    source: 'strict',
+    evidence: 'the setup step failed',
+    ...over
+  })
+  // A checkpointed result is its stdout text: re-execution reads nothing else back.
+  const checkpointed = (stdout: string) => ({ exitCode: 0, stdout }) as unknown as StepNodeResult
+
+  test('the Engine checkpoint preserves the shared per-head rerun count after re-execution', () => {
+    const strict = recordOutput({}, state, { rerunLedger: [intent({})] })
+    // The next deciding step's record, written by another step that knows nothing of the rerun, keeps the ledger.
+    const afterAssess = recordOutput({ 'read-ci-once': checkpointed(strict) }, state, {})
+    // The process is replaced: only the stdout of the surviving steps is read back, and the CI step's record is gone.
+    const replayed = { 'assess-gate': checkpointed(afterAssess) }
+    expect(recordedRerunLedger(replayed)).toEqual([intent({})])
+    // The generic read's own record adds its request; the same intent seen twice counts once.
+    const generic = JSON.stringify({
+      rerunLedger: [intent({}), intent({ runId: 8, source: 'generic', attemptBefore: 1 })]
+    })
+    const both = recordedRerunLedger({ ...replayed, 'read-forge-ci': checkpointed(generic) })
+    expect(both).toHaveLength(2)
+    expect(rerunsSpent(both, 'h1')).toBe(MAX_EXTERNAL_RERUNS_PER_HEAD)
+    expect(rerunsSpent(both, 'h2')).toBe(0)
+  })
+
+  test('the forge run attempt counts a request whose record was lost', () => {
+    expect(rerunsSpent([], 'h1', { runId: 7, runAttempt: 3 })).toBe(2)
+    expect(rerunsSpent([intent({})], 'h1', { runId: 7, runAttempt: 1 })).toBe(1)
+    expect(rerunsSpent([intent({ runId: 8 })], 'h1', { runId: 7, runAttempt: 2 })).toBe(2)
   })
 })
