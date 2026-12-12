@@ -657,7 +657,8 @@ const UNIT_TESTS_ONLY_SENTINEL_RE = /(?:\*\*)?Test plan(?:\*\*)?\s*:\s*(?:\*\*)?
 const TURBO_TEST_RE = /\bbunx\s+turbo\s+test\b/i
 const BUN_TEST_RE = /\bbun\s+test\b/i
 const VITEST_RUN_RE = /\bvitest\s+run\b/i
-const TEST_FILE_ARG_RE = /[^\s'"]+\.(?:test|spec)\.[jt]sx?\b/i
+/** A path read as a test file — the repository's `*.test.*` and `*.spec.*` reading, shared with the disclaimed-test mark in `task_issue_surface`'s report. */
+export const TEST_FILE_ARG_RE = /[^\s'"]+\.(?:test|spec)\.[jt]sx?\b/i
 
 /** Same length, quoted regions blanked — so an index found in the result still points at the real character in the original string. */
 export function maskQuoted(s: string): string {

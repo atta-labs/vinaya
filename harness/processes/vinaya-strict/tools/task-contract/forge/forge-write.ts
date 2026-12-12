@@ -89,7 +89,8 @@ import {
   objectivesEditCommentRefusal,
   parseIssueSurface,
   type ProjectPath,
-  type TaskFileFacts
+  type TaskFileFacts,
+  TEST_FILE_ARG_RE
 } from '../issue-validation'
 import { checkKnownIssueSections } from '../issue-sections'
 import { checkTestPlanProof } from '../test-plan-proof'
@@ -1757,9 +1758,18 @@ export function readSurfaceForcedSet(
 }
 
 /**
+ * The mark a disclaimed importer carries when it is a test file: a test kept
+ * outside the Surface may assert the very behaviour the task changes, so the
+ * Planner opens it, and the Plan reviewer reads it, before accepting that it
+ * stays unchanged. The mark never refuses a write.
+ */
+export const DISCLAIMED_TEST_NOTE = ' — a test: open it before declaring it unchanged'
+
+/**
  * The plain-text `task_issue_surface` report: every pinned file with each importer
  * and its decision, then the shard list and the loop map when a pinned file
- * is new. Each undecided line names the `in:` glob that would reach it.
+ * is new. Each undecided line names the `in:` glob that would reach it, and a
+ * disclaimed importer that is a test file carries `DISCLAIMED_TEST_NOTE`.
  */
 export function renderSurfaceForcedSet(set: SurfaceForcedSet): string {
   const lines: string[] = []
@@ -1768,7 +1778,10 @@ export function renderSurfaceForcedSet(set: SurfaceForcedSet): string {
     lines.push(`${file} — ${importers.length === 0 ? 'no tracked importer' : `${importers.length} importer(s)`}`)
     for (const d of importers) {
       if (d.state === 'reached') lines.push(`  reached     ${d.importer} (in: ${d.by})`)
-      else if (d.state === 'disclaimed') lines.push(`  disclaimed  ${d.importer} (Boundary Out: ${d.by})`)
+      else if (d.state === 'disclaimed')
+        lines.push(
+          `  disclaimed  ${d.importer} (Boundary Out: ${d.by})${TEST_FILE_ARG_RE.test(d.importer) ? DISCLAIMED_TEST_NOTE : ''}`
+        )
       else lines.push(`  uncovered   ${d.importer} (add ${d.fix} to in:, or name it in the Boundary's Out: clause)`)
     }
   }

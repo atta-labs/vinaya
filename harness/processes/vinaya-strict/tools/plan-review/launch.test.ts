@@ -189,6 +189,31 @@ describe('one review round', () => {
     expect(prompt).toContain(`revision: ${revision}`)
   })
 
+  test('the prompt carries the look-and-feel proof rule and the disclaimed test importer rule, and still names version 1 of the questions', () => {
+    const prompt = planReviewPrompt(makeDraft())
+    expect(prompt).toContain('this is version 1 of the questions')
+    expect(prompt).toContain(
+      '2. **Proof.** Can the Developer run or observe every verification and stop condition, and would each verification fail if its outcome were missing?'
+    )
+    expect(prompt).toContain(
+      'An objective about how something looks or moves is proven by a `[principal]` Test plan item'
+    )
+    expect(prompt).toContain('is at most a note, never a blocking finding')
+    expect(prompt).toContain(
+      'An objective about behaviour still needs a check the Developer can run that would fail if its outcome were missing.'
+    )
+    expect(prompt).toContain(
+      'A test file that imports a pinned file and stays outside the Surface is read before you accept that it stays unchanged.'
+    )
+    expect(prompt).toContain(
+      'When it asserts behaviour the task changes, that is a blocking finding under Facts, naming the test.'
+    )
+    // The rules sit after the six questions, never between them.
+    expect(prompt.indexOf('6. **Coverage**')).toBeLessThan(
+      prompt.indexOf('Two rules shape how you judge proof and facts')
+    )
+  })
+
   test('a draft that names a head puts the diff from the revision to it in the prompt; one without does not', async () => {
     writeFileSync(join(repo, 'a.ts'), 'one\ntwo\nthree\nfour-from-head\n')
     git('add', '.')
