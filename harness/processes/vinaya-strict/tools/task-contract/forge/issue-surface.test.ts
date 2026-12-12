@@ -123,6 +123,23 @@ describe('issue surface — the report and the gate agree on every importer', ()
     ).toBe(true)
   })
 
+  it('marks a disclaimed test importer as a test to open, while a disclaimed source importer reads as before', () => {
+    const disclaimed = body(
+      'packages/core/src',
+      'every caller under `apps/cli/src/commands` and the inventory test `apps/cli/tests/lib/gate.test.ts`'
+    )
+    expect(checkPinnedFileImportersCovered(disclaimed, readPinnedFileImporters(disclaimed, fixture)).status).toBe(
+      'pass'
+    )
+    const text = renderSurfaceForcedSet(readSurfaceForcedSet(disclaimed, fixture, tracked()) as never)
+    const lines = text.split('\n')
+    expect(lines).toContain(
+      '  disclaimed  apps/cli/tests/lib/gate.test.ts (Boundary Out: apps/cli/tests/lib/gate.test.ts) — a test: open it before declaring it unchanged'
+    )
+    expect(lines).toContain('  disclaimed  apps/cli/src/commands/issue.ts (Boundary Out: apps/cli/src/commands)')
+    expect(text).toContain('Every forced file is reached or disclaimed.')
+  })
+
   it('reports the CI shard list when a pinned test file is new', () => {
     const set = readSurfaceForcedSet(
       body('packages/core/src, apps/cli/tests/lib', 'nothing', '`apps/cli/tests/lib/fresh.test.ts`'),
