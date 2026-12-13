@@ -28,7 +28,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { isAbsolute, join, resolve, sep } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import {
@@ -195,12 +195,22 @@ import {
   checkpointRefusalDetail,
   chooseStart,
   claimResume,
+  cleanEngineRevision,
   createChildReaper,
+  currentEngineSource,
+  prepareDetachedEngineSource,
+  type DetachedEngineSource,
   currentRunGeneration,
+  ENGINE_REPLACE_EXIT,
+  type EngineContinuation,
+  type EngineReentry,
   liveResumeDeps,
   lockExitOf,
   onShutdownSignals,
   readEngineRestarts,
+  readEngineContinuation,
+  readEngineReentry,
+  resetEngineReentries,
   recordEngineRestart,
   superviseEngine,
   type SupervisedChild,
@@ -208,6 +218,7 @@ import {
   reapAbandonedGroups,
   recoverRun,
   releaseDriverLock,
+  releaseEngineReservation,
   restoreExecutionRound,
   restoreExecutionRoundBeforeDispatch,
   type ExecutionRoundRestore,
@@ -223,6 +234,8 @@ import {
   watchForRuling,
   watchPublishedPullRequest,
   withUsageLimitWatch,
+  writeEngineContinuation,
+  writeEngineReentry,
   type PublishedWatch,
   type RecoveryDeps,
   type ResumeDeps,
@@ -612,7 +625,7 @@ export interface ResumeEngineInput {
   runtimeDir: string
   deps?: ResumeDeps
   /** Runs the claimed task on the Engine; the checkpoint it finds is the one the halted run left. */
-  run: (args: EngineArgs) => Promise<EngineRunResult>
+  run: (args: EngineArgs, by: 'principal' | 'driver') => Promise<EngineRunResult>
 }
 
 /**
@@ -629,14 +642,17 @@ export async function resumeEngine(input: ResumeEngineInput): Promise<EngineRunR
   const model = resumeModel(input.args.model, recordedCheckpointModel(input.runtimeDir, claim.task))
   const effort = resumeEffort(input.args.effort, recordedCheckpointEffort(input.runtimeDir, claim.task))
   const flow = continuationFlow(input.runtimeDir, claim.task, input.args.flow)
-  return input.run({
-    task: claim.task,
-    agent: claim.agent,
-    dryRun: false,
-    ...(model ? { model } : {}),
-    effort,
-    ...(flow ? { flow } : {})
-  })
+  return input.run(
+    {
+      task: claim.task,
+      agent: claim.agent,
+      dryRun: false,
+      ...(model ? { model } : {}),
+      effort,
+      ...(flow ? { flow } : {})
+    },
+    claim.by
+  )
 }
 
 /** Where a run records the flow it chose: `<run directory>/flow.json`, the run's provenance of which flow it runs. */
@@ -1740,6 +1756,13 @@ export interface EngineLifecycleOptions {
   handleSignals?: boolean
   /** After a halt that left a pause, waits for a newer ruling or a cancel and continues the run on a ruling; absent ends the runner at the halt. */
   watch?: RulingWatch
+  /** Source and lock supplied by the self-hosted v2 supervisor. */
+  source?: {
+    token: string
+    supervisor: number
+    check: () => string
+    resumeBy?: EngineContinuation['by']
+  }
   /**
    * After a run that completed, watches its pull request until it is merged or closed, and starts a fresh run on a
    * conflict with the default branch; absent ends the runner at completion.
@@ -1792,6 +1815,11 @@ export interface EngineRunResult {
   exitCode: number
   tracePath: string
 }
+
+const reentryReason = (reason: EngineReentry['reason']): string =>
+  reason === 'conflicting'
+    ? 'fell into conflict with the default branch'
+    : 'read red CI on its head once every run completed'
 
 /**
  * Runs the task on the Engine, its Log events naming the task, the `loop`
@@ -1937,7 +1965,8 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     pid: lifecycle.pid ?? process.pid,
     now: lifecycle.now ?? (() => new Date()),
     isPidAlive: lifecycle.isPidAlive ?? isDriverPidAlive,
-    token: randomUUID(),
+    token: lifecycle.source?.token ?? randomUUID(),
+    ...(lifecycle.source ? { supervisor: lifecycle.source.supervisor } : {}),
     narrate
   })
   if (!lock.acquired) {
@@ -2130,6 +2159,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
   let outcome: RunOutcome | null = null
   let legOutcome: LegOutcome | null = null
   let error: string | undefined
+  let sourceExit: number | undefined
   try {
     const storeDir = developerSourceStoreDir(options.runtimeDir, args.task)
     const requiredSourceTexts = (): string[] =>
@@ -2393,6 +2423,22 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     }
     // This runner's automatic conflict re-entries of the published pull request.
     let conflictReentries = 0
+    const reenterPublished = (reentry: Omit<EngineReentry, 'checkpointId'>): void => {
+      if (reentry.reason === 'conflicting')
+        log(
+          conflictReentryEvent({
+            loopId: options.loopId,
+            task: args.task,
+            prNumber: reentry.pr,
+            attempt: reentry.attempt,
+            bound: MAX_AUTOMATIC_CONFLICT_REENTRIES
+          })
+        )
+      identity = runIdentityOfTask(args.task, ++generation)
+      narrate(
+        `PR #${reentry.pr} ${reentryReason(reentry.reason)} after it was published: starting a fresh run (${identity.runId}) to send it back to the Developer (re-entry ${reentry.attempt} of ${MAX_AUTOMATIC_CONFLICT_REENTRIES})`
+      )
+    }
     // The run compiles its own Flow, ceilings from the review policy; an unreadable policy leaves the checked-in one,
     // and the prepare-run step pauses on that policy before any decision is reached.
     const runProcess = (): LoadedProcess => {
@@ -2423,6 +2469,52 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     let legResume: { by: 'principal' | 'driver'; round: number | undefined } | null = null
     // Set when the driver continued a pause raised by a moved review input: the leg takes the inputs as they read now.
     let inputRecovered = false
+    const needsSourceHandoff = async (decision: (checkpointId: string) => void): Promise<boolean> => {
+      if (!lifecycle.source) return false
+      try {
+        const resumed = await readEffectiveResumedStateFrom(saver, identity.threadId)
+        if (!resumed) throw new Error('the leg has no readable checkpoint for its continuation')
+        decision(resumed.checkpointId)
+        const current = lifecycle.source.check()
+        if (current === revision) return false
+        narrate(
+          `driver-self: loop source changed from ${revision} to ${current}; handing the checkpoint to the supervisor`
+        )
+        sourceExit = ENGINE_REPLACE_EXIT
+      } catch (thrown) {
+        error = `Engine source refresh failed: ${thrown instanceof Error ? thrown.message : String(thrown)}`
+        narrate(error)
+        out(error)
+        sourceExit = 2
+      }
+      return true
+    }
+    if (lifecycle.source && refusedFile === null) {
+      if (
+        lifecycle.source.resumeBy === 'principal' &&
+        readPauseState(options.runtimeDir, args.task)?.reason === 'repeat_failure'
+      )
+        resetEngineReentries(options.runtimeDir, args.task)
+      const pending = readEngineContinuation(options.runtimeDir, args.task)
+      const reentry = readEngineReentry(options.runtimeDir, args.task)
+      const resumed =
+        pending === null && reentry === null ? null : await readEffectiveResumedStateFrom(saver, identity.threadId)
+      // A later checkpoint proves an accepted re-entry already started, but the
+      // attempt still counts until a Principal authorizes a new run at the cap.
+      conflictReentries = reentry?.attempt ?? 0
+      if (reentry && resumed?.checkpointId === reentry.checkpointId) {
+        reenterPublished(reentry)
+      } else if (pending !== null && resumed?.checkpointId === pending.checkpointId) {
+        legResume = { by: pending.by, round: pending.round }
+        inputRecovered = pending.refreshInputs
+        if (pending.by === 'principal') options.onRulingResume?.()
+        else if (inputRecovered) options.onInputRecovery?.()
+        if (pending.exhausted) identity = runIdentityOfTask(args.task, ++generation)
+      } else if (lifecycle.source.resumeBy) {
+        legResume = { by: lifecycle.source.resumeBy, round: readPauseState(options.runtimeDir, args.task)?.round }
+      }
+      narrate(`Engine child ${process.pid} loaded source revision ${revision}`)
+    }
     const runLeg = async (): Promise<void> => {
       outcome = null
       error = undefined
@@ -2731,10 +2823,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           narrate(read === 'stopped' ? 'the watch was stopped; ending' : `PR #${published} was ${read}; ending`)
           break
         }
-        const happened =
-          read === 'conflicting'
-            ? 'fell into conflict with the default branch'
-            : 'read red CI on its head once every run completed'
+        const happened = reentryReason(read)
         // A red head and a conflict share one re-entry bound.
         if (conflictReentries >= MAX_AUTOMATIC_CONFLICT_REENTRIES) {
           // The bound is spent: a person decides, through the ordinary pause and its comment.
@@ -2753,25 +2842,24 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           legOutcome = { reason: 'paused', haltReason: handoffHaltReason('repeat_failure') }
           break
         }
-        conflictReentries += 1
-        if (read === 'conflicting')
-          log(
-            conflictReentryEvent({
-              loopId: options.loopId,
-              task: args.task,
-              prNumber: published,
-              attempt: conflictReentries,
-              bound: MAX_AUTOMATIC_CONFLICT_REENTRIES
+        const reentry: Omit<EngineReentry, 'checkpointId'> = {
+          attempt: ++conflictReentries,
+          pr: published,
+          reason: read
+        }
+        if (
+          await needsSourceHandoff((checkpointId) =>
+            writeEngineReentry(options.runtimeDir, args.task, {
+              ...reentry,
+              checkpointId
             })
           )
+        )
+          break
         // A completed checkpoint has nothing left to run: the re-entry is a fresh run of the next generation, which
         // attaches to the open pull request, and whose reconcile step sends the Developer back with the conflicting
         // files or the failing checks.
-        generation += 1
-        identity = runIdentityOfTask(args.task, generation)
-        narrate(
-          `PR #${published} ${happened} after it was published: starting a fresh run (${identity.runId}) to send it back to the Developer (re-entry ${conflictReentries} of ${MAX_AUTOMATIC_CONFLICT_REENTRIES})`
-        )
+        reenterPublished(reentry)
         control = createRunControl()
         reapOnHalt()
         handoff = makeHandoff()
@@ -2831,6 +2919,13 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         by: watched.kind === 'ruled' ? 'principal' : 'driver',
         round: options.taskInput?.reviewRound?.()
       }
+      const continuation = { ...legResume, refreshInputs: inputRecovered, exhausted }
+      if (
+        await needsSourceHandoff((checkpointId) =>
+          writeEngineContinuation(options.runtimeDir, args.task, { ...continuation, checkpointId })
+        )
+      )
+        break
       // An exhausted checkpoint would exhaust again at once: the ruling continues as a fresh run of the next
       // generation, which attaches to the open pull request with a fresh revision budget.
       if (exhausted) {
@@ -2870,7 +2965,10 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     for (const event of deferredHandoffEvents) log(event)
     deferredHandoffEvents.length = 0
     let lockOutcome: ReturnType<typeof releaseDriverLock> | 'cleared'
-    if (cancelledByWatch) {
+    if (lifecycle.source) {
+      if (cancelledByWatch) legOutcome = { reason: 'cancelled' } as unknown as LegOutcome
+      lockOutcome = 'kept'
+    } else if (cancelledByWatch) {
       legOutcome = { reason: 'cancelled' } as unknown as LegOutcome
       clearDriverLock(options.runtimeDir, args.task)
       lockOutcome = 'cleared'
@@ -2900,7 +2998,9 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
   const reason = (legOutcome as LegOutcome | null)?.reason ?? finalOutcome?.reason ?? 'failed'
   writeTrace(reason, results, error)
   const exitCode =
-    signalled !== null ? SIGNAL_EXIT_CODE[signalled] : reason === 'completed' ? 0 : reason === 'paused' ? 2 : 1
+    signalled !== null
+      ? SIGNAL_EXIT_CODE[signalled]
+      : (sourceExit ?? (reason === 'completed' ? 0 : reason === 'paused' ? 2 : 1))
   return { outcome: finalOutcome, exitCode, tracePath }
 }
 
@@ -3978,7 +4078,7 @@ function liveRepo(cwd?: string): { owner: string; repo: string } | null {
 }
 
 function publicationOrigin(cwd?: string): string {
-  return sh('git', ['config', '--local', '--get', 'remote.origin.url'], cwd)
+  return sh('git', ['config', '--local', '--no-includes', '--get', 'remote.origin.url'], cwd)
 }
 
 export function publicationTransport(origin: string): 'https' | 'ssh' {
@@ -4078,20 +4178,21 @@ function readPublicationAuthority(runtimeDir: string, task: number): { repositor
   return { repository: value.repository, origin: value.origin as string }
 }
 
-export function continuedPublicationOrigin(repoRoot: string, runtimeDir: string, task: number): string {
-  const stored = readPublicationAuthority(runtimeDir, task)
-  if (!stored) return publicationOrigin(repoRoot)
-  if (stored.origin) return stored.origin
-  // Earlier bindings recorded the repository alone. Preserve its identity even
-  // when the checkout can no longer supply its original transport.
+function publicationOriginFor(repoRoot: string, authority: { repository: string; origin?: string }): string {
   try {
     const current = publicationOrigin(repoRoot)
     const repo = publicationRepository(current)
-    if (repo && `${repo.owner}/${repo.repo}`.toLowerCase() === stored.repository) return current
+    if (repo && `${repo.owner}/${repo.repo}`.toLowerCase() === authority.repository) return current
   } catch {
-    // Legacy bindings used the canonical HTTPS URL.
+    // A previously bound transport can still serve a checkout with no origin.
   }
-  return `https://github.com/${stored.repository}.git`
+  if (authority.origin) return authority.origin
+  throw new Error(`no publication origin is configured for the bound repository ${authority.repository}`)
+}
+
+export function continuedPublicationOrigin(repoRoot: string, runtimeDir: string, task: number): string {
+  const authority = readPublicationAuthority(runtimeDir, task)
+  return authority ? publicationOriginFor(repoRoot, authority) : publicationOrigin(repoRoot)
 }
 
 /** Extra installed checks come from the controller checkout or an explicit controller path. */
@@ -4123,15 +4224,7 @@ export function publicationHookExtras(repoRoot: string, supplied?: string): stri
   return extras.replace(/^#![^\n]*\n/, '').trim() ? extras : null
 }
 
-/** Bind repository identity across executions and rebuild the transport from the current controller. */
-export async function bindPublicationGit(
-  repoRoot: string,
-  runtimeDir: string,
-  task: number,
-  origin: string,
-  controller: NodeJS.ProcessEnv = process.env,
-  renderHook = governedPrePushHook
-) {
+function bindPublicationAuthority(runtimeDir: string, task: number, origin: string): string {
   const repo = publicationRepository(origin)
   if (!repo) throw new Error('publication needs a GitHub repository URL')
   const repository = `${repo.owner}/${repo.repo}`.toLowerCase()
@@ -4156,6 +4249,36 @@ export async function bindPublicationGit(
     if (record?.repository !== repository)
       throw new Error('publication repository differs from the controller authority bound to this task')
   }
+  return control
+}
+
+/** The source distribution has its own repository identity. A controller may supply its dispatch repository. */
+export function selfHostedSourceOrigin(
+  runtimeDir: string,
+  task: number,
+  repository = process.env.VINAYA_REPO ?? 'atta-labs/vinaya',
+  repoRoot = process.cwd()
+): string {
+  if (!/^[\w-]+\/[\w.-]+$/.test(repository))
+    throw new Error('Engine source refresh failed: invalid controller repository')
+  const authority = readPublicationAuthority(runtimeDir, task)
+  if (authority && authority.repository !== repository.toLowerCase())
+    throw new Error('Engine source refresh failed: the publication binding differs from the controller repository')
+  const origin = publicationOriginFor(repoRoot, authority ?? { repository: repository.toLowerCase() })
+  bindPublicationAuthority(runtimeDir, task, origin)
+  return origin
+}
+
+/** Bind repository identity across executions and rebuild the transport from the current controller. */
+export async function bindPublicationGit(
+  repoRoot: string,
+  runtimeDir: string,
+  task: number,
+  origin: string,
+  controller: NodeJS.ProcessEnv = process.env,
+  renderHook = governedPrePushHook
+) {
+  const control = bindPublicationAuthority(runtimeDir, task, origin)
   const transport = mkdtempSync(join(control, 'publication-git-'))
   const env = publicationGitEnv(repoRoot, publicationTransport(origin), controller)
   execFileSync('git', ['init', '--bare', '--quiet', '--template=', transport], { env, cwd: transport, stdio: 'ignore' })
@@ -4314,7 +4437,12 @@ async function runLive(
   loaded: LoadedProcess,
   repoRoot: string,
   runtimeDir: string,
-  opts: { rulingsOwed?: boolean } = {}
+  opts: {
+    rulingsOwed?: boolean
+    revision?: string
+    source?: EngineLifecycleOptions['source']
+    publicationOrigin?: string
+  } = {}
 ): Promise<number> {
   if (loaded.flowKey === 'v2') {
     publicationRuntime(repoRoot, homedir(), runtimeDir)
@@ -4335,7 +4463,10 @@ async function runLive(
   process.env.VINAYA_RUN_ID = sink.runId
   const loopId = randomUUID()
   process.env.VINAYA_RUN = loopId
-  const origin = loaded.flowKey === 'v2' ? continuedPublicationOrigin(repoRoot, runtimeDir, args.task) : null
+  const origin =
+    loaded.flowKey === 'v2'
+      ? (opts.publicationOrigin ?? continuedPublicationOrigin(repoRoot, runtimeDir, args.task))
+      : null
   const repo = origin ? publicationRepository(origin) : liveRepo(repoRoot)
   const repository = repo ? `${repo.owner}/${repo.repo}` : null
   if (loaded.flowKey === 'v2' && !repository)
@@ -4544,11 +4675,13 @@ async function runLive(
     loopId,
     taskInput,
     sink,
+    ...(opts.revision ? { revision: opts.revision } : {}),
     startHost: startDevToolsHost,
     developerFacts: async () => ({ ...(await baseFacts()), flow: loaded.flowKey }),
     allowUnixSockets: linuxUnixSocketFilterOptIn(),
     sweepTasks: liveSweepTasks,
     lifecycle: {
+      ...(opts.source ? { source: opts.source } : {}),
       dispatchConfig: loadConfig()?.dispatch,
       recovery: liveRecovery({ args, runtimeDir, taskInput }),
       // The same control store the push's effect records are written to.
@@ -4795,6 +4928,88 @@ export async function checkpointCompleted(runtimeDir: string, task: number): Pro
 export const ENGINE_CHILD_ENV = 'VINAYA_ENGINE_SUPERVISED_CHILD'
 /** Set on a child that continues a run from a ruling: its first Developer turn carries the rulings, as a resumed run's does. */
 export const ENGINE_RULINGS_OWED_ENV = 'VINAYA_ENGINE_RULINGS_OWED'
+const ENGINE_SOURCE_REVISION_ENV = 'VINAYA_ENGINE_SOURCE_REVISION'
+const ENGINE_SOURCE_LOCK_ENV = 'VINAYA_ENGINE_SOURCE_LOCK'
+const ENGINE_SOURCE_SUPERVISOR_ENV = 'VINAYA_ENGINE_SOURCE_SUPERVISOR'
+const ENGINE_TARGET_ROOT_ENV = 'VINAYA_ENGINE_TARGET_ROOT'
+const ENGINE_SOURCE_ORIGIN_ENV = 'VINAYA_ENGINE_SOURCE_ORIGIN'
+const ENGINE_DRIVER_RESUME_ENV = 'VINAYA_ENGINE_DRIVER_RESUME'
+
+/** Register the child before any live setup can write shared task state. */
+export async function withReservedEngineChild<T>(
+  runtimeDir: string,
+  task: number,
+  supervisor: number,
+  token: string,
+  run: () => Promise<T>
+): Promise<T> {
+  takeDriverLock(runtimeDir, task, {
+    pid: process.pid,
+    supervisor,
+    token,
+    now: () => new Date(),
+    isPidAlive: isDriverPidAlive,
+    narrate: () => {}
+  })
+  const watchParent = setInterval(() => {
+    if (process.ppid !== supervisor || !isDriverPidAlive(supervisor)) process.kill(process.pid, 'SIGTERM')
+  }, 1000)
+  watchParent.unref()
+  try {
+    return await run()
+  } finally {
+    clearInterval(watchParent)
+  }
+}
+
+/** Only the process's own source entry in the target repository participates in source replacement. */
+function selfHostedEngineRoot(repoRoot: string): string | undefined {
+  const sourceRoot = resolve(import.meta.dir, '../../../..')
+  if (import.meta.path !== programSourceIn(sourceRoot, 'run-engine')) return undefined
+  const gitDir = (root: string): string => sh('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], root)
+  return realpathSync(gitDir(sourceRoot)) === realpathSync(gitDir(repoRoot)) ? sourceRoot : undefined
+}
+
+function engineSourceTransport(origin: string): NodeJS.ProcessEnv {
+  const configRoot = mkdtempSync(join(tmpdir(), 'engine-source-auth-'))
+  try {
+    return publicationGitEnv(configRoot, publicationTransport(origin), process.env)
+  } finally {
+    rmSync(configRoot, { recursive: true, force: true })
+  }
+}
+
+/** Connect a manual resume to its checkpoint before the first refresh or spawn can fail. */
+async function recordExplicitContinuation(
+  root: string,
+  task: number,
+  by: EngineContinuation['by'] | undefined
+): Promise<boolean> {
+  const file = checkpointPath(runDirectory(root, task))
+  const held = by === undefined ? null : readPauseState(root, task)
+  if (by === 'principal' && held?.reason === 'repeat_failure') resetEngineReentries(root, task)
+  const pending = readEngineContinuation(root, task)
+  const reentry = readEngineReentry(root, task)
+  if (!existsSync(file) || (by === undefined && pending === null && reentry === null)) return false
+  const saver = new SqliteCheckpointer({ path: file, revision: 'unknown' })
+  try {
+    const identity = runIdentityOfTask(task, currentRunGeneration(saver, task))
+    const resumed = await readEffectiveResumedStateFrom(saver, identity.threadId)
+    if (resumed === null) return false
+    if (pending?.checkpointId === resumed.checkpointId || reentry?.checkpointId === resumed.checkpointId) return true
+    if (by === undefined) return false
+    writeEngineContinuation(root, task, {
+      checkpointId: resumed.checkpointId,
+      by,
+      round: held?.round,
+      refreshInputs: held !== null && isInputChangePause(held.reason),
+      exhausted: (await readRunOutcome(saver, identity))?.reason === 'exhausted'
+    })
+    return true
+  } finally {
+    saver.close()
+  }
+}
 
 /** The arguments a fresh Engine child takes to run the same task with the same agent, model, effort and flow. */
 export function childArgv(args: EngineArgs): string[] {
@@ -4817,7 +5032,12 @@ export function childArgv(args: EngineArgs): string[] {
 export async function superviseLive(
   args: EngineArgs,
   runtimeDir: string,
-  opts: { rulingsOwed?: boolean; scriptPath?: string } = {}
+  opts: {
+    rulingsOwed?: boolean
+    resumeBy?: EngineContinuation['by']
+    scriptPath?: string
+    source?: { root: string; origin: string; targetRoot?: string; transportEnv?: NodeJS.ProcessEnv }
+  } = {}
 ): Promise<number> {
   const logPath = loopLogPathFor(null, args.task, runtimeDir)
   const say = (words: string, mark: 'done' | 'failed' = 'done'): void => {
@@ -4840,28 +5060,109 @@ export async function superviseLive(
     }
   })
   let first = true
+  let revision: string | undefined
+  let detached = null as DetachedEngineSource | null
+  const source = opts.source
+  const initialScript = opts.scriptPath ?? process.argv[1] ?? ''
+  const token = randomUUID()
+  const reservation = { pid: process.pid, token, startedAt: new Date().toISOString() }
+  const reserve = (): void => {
+    const held = readDriverLock(runtimeDir, args.task)
+    if (held?.pid === reservation.pid && held.token === token) return
+    if (!first) throw new Error('the supervisor no longer owns the Engine driver reservation')
+    const lock = takeDriverLock(runtimeDir, args.task, {
+      ...reservation,
+      isPidAlive: isDriverPidAlive,
+      now: () => new Date(),
+      narrate: say
+    })
+    if (!lock.acquired) throw new Error(lock.message)
+  }
   const paused = (): number => readPauseState(runtimeDir, args.task)?.infrastructureRetries ?? 0
   try {
     const result = await superviseEngine({
+      ...(source
+        ? {
+            prepareChild: async (replacing: boolean): Promise<boolean> => {
+              reserve()
+              const pending = await recordExplicitContinuation(runtimeDir, args.task, first ? opts.resumeBy : undefined)
+              const loaded = revision ?? cleanEngineRevision(source.root)
+              const continuing =
+                replacing ||
+                !first ||
+                opts.resumeBy !== undefined ||
+                existsSync(checkpointPath(runDirectory(runtimeDir, args.task))) ||
+                readPauseState(runtimeDir, args.task) !== null
+              const replacement = continuing
+                ? prepareDetachedEngineSource(
+                    taskControlDir(runtimeDir, args.task),
+                    source.origin,
+                    loaded,
+                    source.transportEnv
+                  )
+                : null
+              if (replacement) {
+                try {
+                  // Resolve dependencies from the verified checkout, including workspace links into that checkout.
+                  if (existsSync(join(replacement.root, 'bun.lock')))
+                    execFileSync(process.execPath, ['install', '--frozen-lockfile', '--ignore-scripts'], {
+                      cwd: replacement.root,
+                      stdio: 'pipe',
+                      timeout: 180_000
+                    })
+                } catch {
+                  replacement.dispose()
+                  throw new Error('could not install the detached Engine source dependencies')
+                }
+                detached?.dispose()
+                detached = replacement
+                say(`replacing the Engine child on source revision ${replacement.revision}`)
+              }
+              revision = detached?.revision ?? loaded
+              return pending || revision !== loaded
+            }
+          }
+        : {}),
       spawnChild: (): SupervisedChild => {
-        const owed = first && opts.rulingsOwed === true
+        const by = first ? (opts.resumeBy ?? (opts.rulingsOwed ? 'principal' : undefined)) : undefined
         first = false
-        const child = spawnProcess(process.execPath, [opts.scriptPath ?? process.argv[1] ?? '', ...childArgv(args)], {
+        const script =
+          detached && source ? join(detached.root, relative(source.root, resolve(initialScript))) : initialScript
+        const sourceConfig = detached
+          ? (
+              [
+                ['--tsconfig-override', join(detached.root, 'tsconfig.json')],
+                ['--config', join(detached.root, 'bunfig.toml')]
+              ] as const
+            )
+              .filter(([, path]) => existsSync(path))
+              .map(([flag, path]) => `${flag}=${path}`)
+          : []
+        const child = spawnProcess(process.execPath, [...sourceConfig, script, ...childArgv(args)], {
           detached: true,
           stdio: 'inherit',
           env: {
             ...process.env,
             [RUNTIME_DIR_ENV_KEY]: runtimeDir,
             [ENGINE_CHILD_ENV]: '1',
-            ...(owed ? { [ENGINE_RULINGS_OWED_ENV]: '1' } : {})
+            [ENGINE_RULINGS_OWED_ENV]: by === 'principal' ? '1' : '',
+            [ENGINE_DRIVER_RESUME_ENV]: by === 'driver' ? '1' : '',
+            [ENGINE_SOURCE_REVISION_ENV]: revision ?? '',
+            [ENGINE_SOURCE_LOCK_ENV]: source ? token : '',
+            [ENGINE_SOURCE_SUPERVISOR_ENV]: source ? String(reservation.pid) : '',
+            [ENGINE_TARGET_ROOT_ENV]: source?.targetRoot ?? '',
+            [ENGINE_SOURCE_ORIGIN_ENV]: source?.origin ?? ''
           }
         })
-        if (child.pid === undefined) throw new Error('the child process did not start')
+        if (child.pid === undefined) {
+          child.once('error', () => {})
+          throw new Error('the child process did not start')
+        }
         current = child.pid
         return {
           pid: child.pid,
           exited: new Promise((resolve) => {
-            child.once('error', () => resolve({ code: null, signal: 'SIGKILL' }))
+            child.once('error', (error) => resolve({ code: null, signal: 'SIGKILL', launchError: error.message }))
             child.once('exit', (code, signal) => resolve({ code, signal }))
           })
         }
@@ -4873,11 +5174,11 @@ export async function superviseLive(
       recordRestart: () => recordEngineRestart(runtimeDir, args.task, paused()),
       liveDriver: (dead) => {
         const lock = readDriverLock(runtimeDir, args.task)
-        return lock !== null && lock.pid !== dead && isDriverPidAlive(lock.pid) ? lock : null
+        return lock !== null && lock.pid !== dead && lock.token !== token && isDriverPidAlive(lock.pid) ? lock : null
       },
       fenceChild: (pid) => {
-        // Whatever the dead child left running in its group ends with it, and the lock it held is released, so the
-        // next child takes the one driver lock rather than finding it held.
+        // Whatever the dead child left running in its group ends with it. The
+        // source supervisor still owns the same reservation for the next child.
         // A probe first: a group with no member left is never signalled, so a pid the system has since reused for an
         // unrelated group is not killed on an empty group's behalf.
         try {
@@ -4886,10 +5187,15 @@ export async function superviseLive(
         } catch {
           // The group is already gone.
         }
-        const lock = readDriverLock(runtimeDir, args.task)
-        if (lock !== null && (lock.pid === pid || !isDriverPidAlive(lock.pid))) clearDriverLock(runtimeDir, args.task)
+        current = null
+        const lock = source ? null : readDriverLock(runtimeDir, args.task)
+        if (lock !== null && (lock.pid === pid || !isDriverPidAlive(lock.pid))) {
+          clearDriverLock(runtimeDir, args.task)
+        }
       },
-      completed: () => checkpointCompleted(runtimeDir, args.task),
+      completed: async () =>
+        (await checkpointCompleted(runtimeDir, args.task)) &&
+        !(source && (await recordExplicitContinuation(runtimeDir, args.task, undefined))),
       cancelled: () => {
         if (signalled !== null) return true
         const held = readPauseState(runtimeDir, args.task)
@@ -4914,6 +5220,11 @@ export async function superviseLive(
     return signalled !== null ? SIGNAL_EXIT_CODE[signalled] : result.exitCode
   } finally {
     stopSignals()
+    try {
+      detached?.dispose()
+    } finally {
+      if (source) releaseEngineReservation(runtimeDir, args.task, reservation.pid, token)
+    }
   }
 }
 
@@ -4921,22 +5232,36 @@ export async function main(argv: readonly string[]): Promise<number> {
   // This process hosts the CLI's code without being the CLI: commands it runs as the CLI start the install's entry.
   // The install's entry: this checkout's source entry, or the package's `dist/index.js` when this runner is built.
   process.env[CLI_ENTRY_ENV] = cliEntryFor()
-  const repoRoot = targetRepoRoot()
+  const isChild = process.env[ENGINE_CHILD_ENV] === '1'
+  const reservedChild = isChild && Boolean(process.env[ENGINE_SOURCE_LOCK_ENV])
+  const target = reservedChild ? process.env[ENGINE_TARGET_ROOT_ENV] : undefined
+  if (reservedChild && (!target || !isAbsolute(target))) throw new Error('the Engine child has no controller checkout')
+  const repoRoot = target ?? targetRepoRoot()
   // The run's flow is chosen by `--flow` (or, on a resume, recorded by the run it continues); none takes the default.
   // The process folder is this checkout's, or the copy an installed package carries under `dist/vinaya-strict`.
   const processFolder = processFolderFor()
+  const sourceRoot = reservedChild ? resolve(import.meta.dir, '../../../..') : selfHostedEngineRoot(repoRoot)
+  const sourceFor = (runtimeDir: string, task: number) => {
+    if (sourceRoot === undefined) return undefined
+    const origin = selfHostedSourceOrigin(runtimeDir, task, undefined, sourceRoot)
+    return { root: sourceRoot, origin, targetRoot: repoRoot, transportEnv: engineSourceTransport(origin) }
+  }
   if (argv.includes('--resume')) {
     const args = parseResumeArgs(argv)
     const runtimeDir = await liveRuntimeDir(repoRoot, args.flow)
     const result = await resumeEngine({
       args,
       runtimeDir,
-      run: async (resolved) => ({
+      run: async (resolved, by) => ({
         outcome: null,
         exitCode: await (async () => {
           const continued = withLoadedFlow(resolved, processFolder)
           if (continued.loaded.flowKey === 'v2' && process.env[ENGINE_CHILD_ENV] !== '1')
-            return superviseLive(continued.args, runtimeDir, { rulingsOwed: true })
+            return superviseLive(continued.args, runtimeDir, {
+              rulingsOwed: by === 'principal',
+              resumeBy: by,
+              source: sourceFor(runtimeDir, continued.args.task)
+            })
           return runLive(continued.args, continued.loaded, repoRoot, runtimeDir, { rulingsOwed: true })
         })(),
         tracePath: ''
@@ -4966,8 +5291,40 @@ export async function main(argv: readonly string[]): Promise<number> {
     return 0
   }
   if (args.shadow !== undefined) return runShadowLive({ ...args, shadow: args.shadow }, loaded, repoRoot, runtimeDir)
-  const isChild = process.env[ENGINE_CHILD_ENV] === '1'
-  if (loaded.flowKey === 'v2' && !isChild) return superviseLive(args, runtimeDir)
+  if (loaded.flowKey === 'v2' && !isChild)
+    return superviseLive(args, runtimeDir, { source: sourceFor(runtimeDir, args.task) })
+  if (isChild && loaded.flowKey === 'v2' && sourceRoot !== undefined) {
+    const token = process.env[ENGINE_SOURCE_LOCK_ENV]
+    const supervisor = Number(process.env[ENGINE_SOURCE_SUPERVISOR_ENV])
+    if (!token || !Number.isSafeInteger(supervisor) || supervisor !== process.ppid)
+      throw new Error('Engine source refresh failed: the child has no live supervisor reservation')
+    const revision = cleanEngineRevision(sourceRoot)
+    if (revision !== process.env[ENGINE_SOURCE_REVISION_ENV])
+      throw new Error('Engine source refresh failed: the child did not load the revision prepared by its supervisor')
+    const by =
+      process.env[ENGINE_RULINGS_OWED_ENV] === '1'
+        ? 'principal'
+        : process.env[ENGINE_DRIVER_RESUME_ENV] === '1'
+          ? 'driver'
+          : undefined
+    return withReservedEngineChild(runtimeDir, args.task, supervisor, token, async () => {
+      const origin = process.env[ENGINE_SOURCE_ORIGIN_ENV]
+      if (!origin || !publicationRepository(origin))
+        throw new Error('Engine source refresh failed: the child has no controller source')
+      const transportEnv = engineSourceTransport(origin)
+      return await runLive(args, loaded, repoRoot, runtimeDir, {
+        revision,
+        publicationOrigin: origin,
+        rulingsOwed: by === 'principal',
+        source: {
+          token,
+          supervisor,
+          check: () => currentEngineSource(origin, transportEnv),
+          ...(by === undefined ? {} : { resumeBy: by })
+        }
+      })
+    })
+  }
   return runLive(
     args,
     loaded,

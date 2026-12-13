@@ -21,6 +21,7 @@ import {
   ReplayedResolutionError,
   resolveEscalation,
   writeEscalationRecord,
+  writeDriverLock,
   writePauseState,
   type PauseState
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
@@ -42,6 +43,8 @@ import {
 } from '../bin/run-engine'
 import {
   claimResume,
+  readEngineContinuation,
+  readEngineRestarts,
   liveResumeDeps,
   resumeModel,
   rulingPollMs,
@@ -350,6 +353,73 @@ for (const agent of AGENTS) {
       expect(readDriverLock(first.runtimeDir, TASK)).toBeNull()
     })
 
+    for (const by of ['driver', 'principal'] as const) {
+      test(`a failed source refresh keeps the ${by} decision and resumes the interrupted checkpoint`, async () => {
+        const { forge, deps } = fakeForge()
+        const watch = watching(deps, () => {
+          if (by === 'principal' && forge.ordinal === 0) forge.post()
+        })
+        const first = stubRun({
+          agent,
+          watch,
+          actions: {
+            'harness.run-gates': () => {
+              if (by === 'driver') throw new Error('the gate runner broke')
+              first.options.taskInput.handoff?.pause({ reason: 'missing_source', detail: 'source unavailable' })
+              return { exitCode: 0 }
+            }
+          }
+        })
+        const supervisor = 5000
+        const token = 'source-test'
+        const reserve = () =>
+          writeDriverLock(first.runtimeDir, TASK, {
+            pid: supervisor,
+            token,
+            startedAt: new Date().toISOString()
+          })
+        const isPidAlive = (pid: number) => pid === supervisor
+        reserve()
+        first.options.lifecycle = {
+          ...first.options.lifecycle,
+          isPidAlive,
+          source: {
+            token,
+            supervisor,
+            check: () => {
+              throw new Error('fast-forward refused')
+            }
+          }
+        }
+        expect((await runEngine(first.options)).exitCode).toBe(2)
+        const pending = readEngineContinuation(first.runtimeDir, TASK)
+        expect(pending).toMatchObject({ by, checkpointId: expect.any(String) })
+        expect(first.spawns).toEqual(['develop'])
+        expect(forge.claims).toHaveLength(1)
+        expect(readEngineRestarts(first.runtimeDir, TASK)).toBe(0)
+
+        reserve()
+        const second = stubRun({ agent, revision: 'rev-b' }, first.runtimeDir)
+        let ruling = false
+        second.options.onRulingResume = () => {
+          ruling = true
+        }
+        second.options.lifecycle = {
+          ...second.options.lifecycle,
+          isPidAlive,
+          source: { token, supervisor, check: () => 'rev-b' }
+        }
+        expect((await runEngine(second.options)).exitCode).toBe(0)
+        expect(second.spawns).toEqual(['code-review', 'security-review'])
+        expect(second.actionRuns['prepare-run']).toBeUndefined()
+        expect(second.driverLog()).toContain('resuming at the next step on revision rev-b')
+        expect(forge.claims).toHaveLength(1)
+        expect(ruling).toBe(by === 'principal')
+        expect(readEngineRestarts(first.runtimeDir, TASK)).toBe(0)
+        expect(readEngineContinuation(first.runtimeDir, TASK)).toEqual(pending)
+      })
+    }
+
     // A pause raised after the round's dispatch was recorded: the discard of that round's held verdicts shows whether
     // the leg replaced the dispatched snapshot (an input recovery) or kept it (an ordinary crash resume).
     const resumeAfterDispatch = async (pause: (first: ReturnType<typeof stubRun>) => void, ruled = false) => {
@@ -632,7 +702,13 @@ describe('--resume <pr>', () => {
   test('takes the task from the pull request’s Closes line, and claims the ruling once', () => {
     const run = claimFor('claude', ({ forge }) => forge.post())
     const claim = run.claim()
-    expect(claim).toMatchObject({ task: TASK, agent: 'claude', escalationId: 'esc-1', attached: false })
+    expect(claim).toMatchObject({
+      task: TASK,
+      agent: 'claude',
+      escalationId: 'esc-1',
+      attached: false,
+      by: 'principal'
+    })
     expect(run.forge.claims).toEqual([{ expectedPr: PR, decision: 'resume', by: 'principal', from: `${PR}-1` }])
   })
 
@@ -644,7 +720,7 @@ describe('--resume <pr>', () => {
       { pr: PR, agent: 'claude' },
       { ...run.deps, infrastructureRetries: () => 2 }
     )
-    expect(within).toMatchObject({ task: TASK, agent: 'claude' })
+    expect(within).toMatchObject({ task: TASK, agent: 'claude', by: 'driver' })
     expect(run.forge.claims).toEqual([
       { expectedPr: PR, decision: 'resume', by: 'driver-self', from: `${PR}-infrastructure-retry` }
     ])

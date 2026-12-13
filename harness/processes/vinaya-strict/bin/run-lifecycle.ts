@@ -1,11 +1,24 @@
 import { nextRoundNumber, type ReconstructedJournal } from '../tools/dev-review-policy/journal-reconstruction'
 import type { LoopState } from '../tools/dev-review-policy/types'
-import { spawn } from 'node:child_process'
-import { accessSync, constants, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawn } from 'node:child_process'
+import { Database } from 'bun:sqlite'
+import {
+  accessSync,
+  constants,
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { delimiter, dirname, join, resolve as resolvePath } from 'node:path'
-import { ensureRunDir, runPath } from '@harness/kernel/run-paths'
+import { DRIVER_LOCK_FILENAME, ensureRunDir, runPath } from '@harness/kernel/run-paths'
 import type { Writable } from 'node:stream'
-import { hostname } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import {
   type ControlStoreDeps,
   type EffectRecord,
@@ -133,8 +146,36 @@ export interface LockDeps {
   now: () => Date
   isPidAlive: (pid: number) => boolean
   token: string
+  supervisor?: number
   /** Narrates a takeover to the per-task driver log. */
   narrate: (line: string) => void
+}
+
+type EngineDriverLock = LockHolder & { token?: string; childPid?: number; childStart?: string | null }
+
+function liveReservedChild(lock: EngineDriverLock, isPidAlive: LockDeps['isPidAlive']): number | null {
+  if (lock.childPid === undefined || !isPidAlive(lock.childPid)) return null
+  const currentStart = liveStartTime(lock.childPid)
+  return lock.childStart && currentStart && lock.childStart !== currentStart ? null : lock.childPid
+}
+
+function withEngineLockTransaction<T>(root: string, task: number, operation: () => T): T {
+  const path = runPath(root, task, { area: 'control', file: 'engine-lock.sqlite' })
+  ensureRunDir(dirname(path), root)
+  const database = new Database(path)
+  try {
+    database.exec('PRAGMA busy_timeout = 5000')
+    return database.transaction(operation).immediate()
+  } finally {
+    database.close()
+  }
+}
+
+export function releaseEngineReservation(root: string, task: number, pid: number, token: string): void {
+  withEngineLockTransaction(root, task, () => {
+    const held = readDriverLock(root, task)
+    if (held?.pid === pid && held.token === token) clearDriverLock(root, task)
+  })
 }
 
 const refusal = (task: number, holder: LockHolder): string =>
@@ -145,27 +186,51 @@ const refusal = (task: number, holder: LockHolder): string =>
  * (and names itself), a dead one is taken over, and the claim itself is an exclusive create.
  */
 export function takeDriverLock(root: string, task: number, deps: LockDeps): LockResult {
-  const existing = readDriverLock(root, task)
-  if (existing && deps.isPidAlive(existing.pid)) {
-    return { acquired: false, holder: existing, message: refusal(task, existing) }
-  }
-  if (existing) {
-    deps.narrate(
-      `task ${task}'s driver lock names pid ${existing.pid} (started ${existing.startedAt}), which is no longer alive — taking over`
-    )
-    clearDriverLock(root, task)
-  }
-  const claim = { pid: deps.pid, startedAt: deps.now().toISOString(), token: deps.token }
-  if (!acquireDriverLockAtomic(root, task, claim)) {
-    // Lost a genuine race for a lock nobody held a moment ago: a live, different holder wins; anything
-    // else is a vanishingly narrow residual this single retry closes.
-    const raced = readDriverLock(root, task)
-    if (raced && raced.pid !== deps.pid && deps.isPidAlive(raced.pid)) {
-      return { acquired: false, holder: raced, message: refusal(task, raced) }
+  return withEngineLockTransaction(root, task, () => {
+    const existing: EngineDriverLock | null = readDriverLock(root, task)
+    const claim = { pid: deps.pid, startedAt: deps.now().toISOString(), token: deps.token }
+    if (deps.supervisor !== undefined) {
+      if (existing?.pid !== deps.supervisor || existing.token !== deps.token || !deps.isPidAlive(deps.supervisor))
+        throw new Error('the Engine child cannot prove ownership of its supervisor’s driver lock')
+      const child = liveReservedChild(existing, deps.isPidAlive)
+      if (child !== null && child !== deps.pid)
+        throw new Error('the supervisor reservation already has a live Engine child')
+      const path = runPath(root, task, { area: 'task', file: DRIVER_LOCK_FILENAME })
+      const staged = `${path}.${deps.pid}.tmp`
+      writeFileSync(
+        staged,
+        JSON.stringify({
+          ...existing,
+          childPid: deps.pid,
+          childStart: liveStartTime(deps.pid)
+        }),
+        { mode: 0o600 }
+      )
+      renameSync(staged, path)
+      return { acquired: true, token: deps.token }
     }
-    writeDriverLock(root, task, claim)
-  }
-  return { acquired: true, token: deps.token }
+    if (existing && deps.isPidAlive(existing.pid)) {
+      return { acquired: false, holder: existing, message: refusal(task, existing) }
+    }
+    const child = existing === null ? null : liveReservedChild(existing, deps.isPidAlive)
+    if (existing !== null && child !== null) {
+      const holder = { pid: child, startedAt: existing.startedAt }
+      return { acquired: false, holder, message: refusal(task, holder) }
+    }
+    if (existing) {
+      deps.narrate(
+        `task ${task}'s driver lock names pid ${existing.pid} (started ${existing.startedAt}), which is no longer alive — taking over`
+      )
+      clearDriverLock(root, task)
+    }
+    if (!acquireDriverLockAtomic(root, task, claim)) {
+      const raced = readDriverLock(root, task)
+      if (raced && raced.pid !== deps.pid && deps.isPidAlive(raced.pid))
+        return { acquired: false, holder: raced, message: refusal(task, raced) }
+      writeDriverLock(root, task, claim)
+    }
+    return { acquired: true, token: deps.token }
+  })
 }
 
 /** Clears the lock unless the one shared rule keeps it for this kind of exit. */
@@ -887,6 +952,7 @@ export interface ResumeRequest {
 export interface ResumeClaim {
   task: number
   agent: AgentName
+  by: 'principal' | 'driver'
   held: PauseState
   escalationId: string
   /** True when the resolution had already been consumed by an earlier run: this resume attaches rather than claims. */
@@ -934,6 +1000,17 @@ export function claimResume(root: string, request: ResumeRequest, deps: ResumeDe
 
   const escalationPr = escalationPrOf(held)
   const escalationId = escalationIdOf(held)
+  const resolved = deps.readResolution(task, escalationId)
+  if (resolved?.decision === 'cancel') return refuse('the pause was cancelled.')
+  if (resolved?.decision === 'resume')
+    return {
+      task,
+      agent,
+      held,
+      escalationId,
+      attached: true,
+      by: resolved.authenticatedBy === 'driver-self' ? 'driver' : 'principal'
+    }
   const retriesSoFar = Math.max(
     deps.infrastructureRetries(task, root) ?? Number.POSITIVE_INFINITY,
     held.infrastructureRetries ?? 0
@@ -965,18 +1042,25 @@ export function claimResume(root: string, request: ResumeRequest, deps: ResumeDe
     : authenticatedFromOrdinal(held, task, rulingOrdinalOf(deps, held, task))
   try {
     deps.resolveEscalation(task, escalationId, escalationPr, 'resume', authenticatedBy, authenticatedFrom)
-    return { task, agent, held, escalationId, attached: false }
+    return { task, agent, held, escalationId, attached: false, by: bare ? 'driver' : 'principal' }
   } catch (error) {
     if (error instanceof WrongTargetResolutionError) return refuse(error.message)
     if (error instanceof StaleEscalationError) {
       // A bare resume asks no Principal for anything, so a missing record leaves nothing to authenticate.
       if (!bare) return refuse(`${error.message}. ${missingEscalationNextStep(held, false)}`)
-      return { task, agent, held, escalationId, attached: true }
+      return { task, agent, held, escalationId, attached: true, by: 'driver' }
     }
     if (error instanceof ReplayedResolutionError) {
       // The run that consumed the resolution may itself have ended before the pause was settled: this attaches to it.
       if (error.existing?.decision !== 'resume') return refuse(error.message)
-      return { task, agent, held, escalationId, attached: true }
+      return {
+        task,
+        agent,
+        held,
+        escalationId,
+        attached: true,
+        by: error.existing.authenticatedBy === 'driver-self' ? 'driver' : 'principal'
+      }
     }
     throw error
   }
@@ -1369,6 +1453,233 @@ export function onShutdownSignals(onSignal: (signal: 'SIGINT' | 'SIGTERM') => vo
 
 // --- the supervisor: restarting a crashed Engine child ----------------------------
 
+const gitRevision = (value: string): string => {
+  if (!/^[a-f0-9]{40}$/.test(value)) throw new Error('the Engine source revision could not be read')
+  return value
+}
+
+function sourceBaseEnvironment(): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')))
+}
+
+function engineGit(root: string, transportEnv: NodeJS.ProcessEnv, ...args: string[]): string {
+  return execFileSync(
+    'git',
+    ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'http.followRedirects=false', ...args],
+    {
+      cwd: root,
+      env: {
+        ...transportEnv,
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_TERMINAL_PROMPT: '0',
+        GIT_NO_REPLACE_OBJECTS: '1',
+        GIT_OPTIONAL_LOCKS: '0'
+      },
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 120_000
+    }
+  ).trim()
+}
+
+/** Inspect loaded source without consulting the driver's repository config or refreshing its index. */
+export function cleanEngineRevision(root: string): string {
+  const metadata = join(root, '.git')
+  if (!lstatSync(metadata).isDirectory()) throw new Error('the Engine source requires its own Git checkout')
+  const scratch = mkdtempSync(join(tmpdir(), 'engine-source-read-'))
+  try {
+    const env = sourceBaseEnvironment()
+    engineGit(scratch, env, 'init', '--bare', '--template=', '--quiet', '.')
+    rmdirSync(join(scratch, 'refs', 'heads'))
+    symlinkSync(join(metadata, 'refs', 'heads'), join(scratch, 'refs', 'heads'), 'dir')
+    symlinkSync(join(metadata, 'packed-refs'), join(scratch, 'packed-refs'))
+    const head = readFileSync(join(metadata, 'HEAD'), 'utf8')
+    writeFileSync(join(scratch, 'HEAD'), head)
+    const git = (...args: string[]) =>
+      engineGit(
+        scratch,
+        {
+          ...env,
+          GIT_OBJECT_DIRECTORY: join(metadata, 'objects'),
+          GIT_INDEX_FILE: join(metadata, 'index')
+        },
+        `--git-dir=${scratch}`,
+        `--work-tree=${root}`,
+        ...args
+      )
+    if (git('status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=all') !== '')
+      throw new Error('the Engine source checkout is dirty')
+    if (
+      git('ls-files', '-v', '-z')
+        .split('\0')
+        .some((entry) => /^[a-zS] /.test(entry))
+    )
+      throw new Error('the Engine source checkout index hides tracked files')
+    const revision = gitRevision(git('rev-parse', '--verify', 'HEAD^{commit}'))
+    if (readFileSync(join(metadata, 'HEAD'), 'utf8') !== head)
+      throw new Error('the Engine source checkout changed branches during the source read')
+    return revision
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+function advertisedEngineDefault(root: string, origin: string, env: NodeJS.ProcessEnv) {
+  const advertised = engineGit(root, env, 'ls-remote', '--symref', '--', origin, 'HEAD')
+  const branch = /^ref: (refs\/heads\/[^\s]+)\tHEAD$/m.exec(advertised)?.[1]
+  const revision = /^([a-f0-9]{40})\tHEAD$/m.exec(advertised)?.[1]
+  if (!branch || branch.startsWith('refs/heads/task/') || !revision)
+    throw new Error('the trusted default branch or its revision could not be resolved')
+  return { branch, revision }
+}
+
+/** Read the remote without entering the driver checkout or touching its Git configuration. */
+export function currentEngineSource(origin: string, transportEnv = sourceBaseEnvironment()): string {
+  const scratch = mkdtempSync(join(tmpdir(), 'engine-source-tip-'))
+  try {
+    engineGit(scratch, transportEnv, 'init', '--bare', '--quiet', '--template=', '.')
+    return advertisedEngineDefault(scratch, origin, transportEnv).revision
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+export interface DetachedEngineSource {
+  root: string
+  revision: string
+  dispose: () => void
+}
+
+/** Fetch and materialize the advertised commit in a private checkout with an independent object store. */
+export function prepareDetachedEngineSource(
+  control: string,
+  origin: string,
+  loaded: string,
+  transportEnv = sourceBaseEnvironment()
+): DetachedEngineSource | null {
+  gitRevision(loaded)
+  const root = mkdtempSync(join(control, 'engine-source-'))
+  const dispose = () => rmSync(root, { recursive: true, force: true })
+  try {
+    engineGit(root, transportEnv, 'init', '--quiet', '--template=', '.')
+    const { branch, revision } = advertisedEngineDefault(root, origin, transportEnv)
+    if (revision === loaded) {
+      dispose()
+      return null
+    }
+    const fetched = 'refs/vinaya-engine/default'
+    engineGit(
+      root,
+      transportEnv,
+      '-c',
+      'fetch.fsckObjects=true',
+      'fetch',
+      '--depth=1',
+      '--no-tags',
+      '--no-write-fetch-head',
+      '--no-recurse-submodules',
+      '--',
+      origin,
+      `${branch}:${fetched}`
+    )
+    const current = advertisedEngineDefault(root, origin, transportEnv)
+    if (
+      engineGit(root, transportEnv, 'rev-parse', '--verify', `${fetched}^{commit}`) !== revision ||
+      current.branch !== branch ||
+      current.revision !== revision
+    )
+      throw new Error('the trusted default branch changed during the source read')
+    engineGit(root, transportEnv, 'checkout', '--detach', '--quiet', revision)
+    if (cleanEngineRevision(root) !== revision)
+      throw new Error('the detached Engine source did not reach the trusted revision')
+    return { root, revision, dispose }
+  } catch (error) {
+    dispose()
+    throw error
+  }
+}
+
+export const ENGINE_REPLACE_EXIT = 75
+
+/** The watch decision that belongs to one checkpoint, including a recovery with no escalation record. */
+export interface EngineContinuation {
+  checkpointId: string
+  by: 'principal' | 'driver'
+  round: number | undefined
+  refreshInputs: boolean
+  exhausted: boolean
+}
+
+const engineContinuationPath = (root: string, task: number): string =>
+  runPath(root, task, { area: 'control', file: 'engine-continuation.json' })
+
+function writeEngineDecision(root: string, path: string, decision: unknown): void {
+  ensureRunDir(dirname(path), root)
+  const staged = `${path}.${process.pid}.tmp`
+  writeFileSync(staged, JSON.stringify(decision), { mode: 0o600 })
+  renameSync(staged, path)
+}
+
+export function writeEngineContinuation(root: string, task: number, continuation: EngineContinuation): void {
+  writeEngineDecision(root, engineContinuationPath(root, task), continuation)
+}
+
+export function readEngineContinuation(root: string, task: number): EngineContinuation | null {
+  try {
+    const record = JSON.parse(readFileSync(engineContinuationPath(root, task), 'utf8')) as EngineContinuation
+    if (
+      typeof record?.checkpointId !== 'string' ||
+      (record.by !== 'driver' && record.by !== 'principal') ||
+      typeof record.refreshInputs !== 'boolean' ||
+      typeof record.exhausted !== 'boolean' ||
+      (record.round !== undefined && (!Number.isInteger(record.round) || record.round < 0))
+    )
+      throw new Error('invalid Engine continuation record')
+    return record
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+}
+
+export interface EngineReentry {
+  checkpointId: string
+  attempt: number
+  pr: number
+  reason: 'conflicting' | 'red'
+}
+
+const engineReentryPath = (root: string, task: number): string =>
+  runPath(root, task, { area: 'control', file: 'engine-reentry.json' })
+
+export function writeEngineReentry(root: string, task: number, reentry: EngineReentry): void {
+  writeEngineDecision(root, engineReentryPath(root, task), reentry)
+}
+
+export function resetEngineReentries(root: string, task: number): void {
+  rmSync(engineReentryPath(root, task), { force: true })
+}
+
+export function readEngineReentry(root: string, task: number): EngineReentry | null {
+  try {
+    const record = JSON.parse(readFileSync(engineReentryPath(root, task), 'utf8')) as EngineReentry
+    if (
+      typeof record?.checkpointId !== 'string' ||
+      !Number.isSafeInteger(record.attempt) ||
+      record.attempt < 1 ||
+      !Number.isSafeInteger(record.pr) ||
+      record.pr < 1 ||
+      (record.reason !== 'conflicting' && record.reason !== 'red')
+    )
+      throw new Error('invalid Engine re-entry record')
+    return record
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+}
+
 const engineRestartsPath = (root: string, task: number): string =>
   runPath(root, task, { area: 'control', file: 'engine-restarts.json' })
 
@@ -1410,6 +1721,7 @@ export function recordEngineRestart(root: string, task: number, paused = 0): num
 export interface ChildExit {
   code: number | null
   signal: string | null
+  launchError?: string
 }
 
 export interface SupervisedChild {
@@ -1428,6 +1740,7 @@ export type SuperviseOutcome =
   | 'budget_unreadable'
   /** A live driver other than the dead child holds the task's lock. */
   | 'foreign_driver'
+  | 'refresh_failed'
 
 export interface SuperviseResult {
   outcome: SuperviseOutcome
@@ -1439,6 +1752,8 @@ export interface SuperviseResult {
 export interface SuperviseDeps {
   /** Launches one fresh child with the run's own arguments; may throw. */
   spawnChild: () => SupervisedChild
+  /** Checks the trusted source and prepares a fresh child before a continuation can run. */
+  prepareChild?: (replacing: boolean) => boolean | Promise<boolean>
   /** The retries the task has spent (pauses and restarts alike); `null` when unreadable. */
   readBudget: () => number | null
   /** Spends one restart durably and returns the new count; throws when it cannot. */
@@ -1475,6 +1790,7 @@ export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseRes
   const max = deps.max ?? MAX_INFRASTRUCTURE_RETRIES
   let restarts = 0
   let cause = ''
+  let replacing = false
   const launch = (): SupervisedChild | null => {
     try {
       return deps.spawnChild()
@@ -1495,8 +1811,24 @@ export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseRes
     }
     return { outcome, exitCode, restarts }
   }
+  const prepare = async (): Promise<SuperviseResult | null> => {
+    try {
+      if (deps.prepareChild) replacing = (await deps.prepareChild(replacing)) || replacing
+      return null
+    } catch (error) {
+      return stop(
+        'refresh_failed',
+        2,
+        `Engine source refresh failed: ${error instanceof Error ? error.message : String(error)}`
+      )
+    }
+  }
+  const initialRefusal = await prepare()
+  if (initialRefusal !== null) return initialRefusal
+  if (replacing && deps.cancelled()) return stop('cancelled', 130)
   let child = launch()
   for (;;) {
+    if (replacing && child === null) return stop('refresh_failed', 2, cause)
     let deadPid: number | null = null
     if (child !== null) {
       const exit = await child.exited
@@ -1505,8 +1837,22 @@ export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseRes
       try {
         deps.fenceChild(deadPid)
       } catch (error) {
-        deps.narrate(`fencing child ${deadPid} failed: ${error instanceof Error ? error.message : String(error)}`)
+        const message = `fencing child ${deadPid} failed: ${error instanceof Error ? error.message : String(error)}`
+        // Only the self-hosted source path stops here; a crash restart elsewhere narrates and goes on.
+        if (deps.prepareChild) return stop('refresh_failed', 2, message)
+        deps.narrate(message)
       }
+      if (replacing && exit.launchError !== undefined) return stop('refresh_failed', 2, exit.launchError)
+      if (deps.prepareChild && exit.signal === null && exit.code === ENGINE_REPLACE_EXIT) {
+        if (deps.cancelled()) return stop('cancelled', 130)
+        replacing = true
+        const refusal = await prepare()
+        if (refusal !== null) return refusal
+        if (deps.cancelled()) return stop('cancelled', 130)
+        child = launch()
+        continue
+      }
+      replacing = false
       if (!childCrashed(exit)) return { outcome: 'finished', exitCode: exit.code ?? 1, restarts }
       cause =
         exit.signal !== null ? `the child was killed by ${exit.signal}` : `the child exited with code ${exit.code}`
@@ -1551,6 +1897,9 @@ export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseRes
     } catch {
       // The record is best effort; it never blocks a restart.
     }
+    const refusal = await prepare()
+    if (refusal !== null) return refusal
+    if (deps.cancelled()) return stop('cancelled', 130)
     child = launch()
   }
 }
