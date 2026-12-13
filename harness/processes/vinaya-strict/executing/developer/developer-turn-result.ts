@@ -11,6 +11,11 @@
  *  - `blocked` — `summary`, a typed `blocker`, optional `sourceUses`;
  *  - `needs_ruling` — `summary`, a typed `rulingRequest`, optional `sourceUses`.
  *
+ * `completed` also reports `assumptions`, a bounded list of what the turn took
+ * as true without proof. Engine flow v2 requires it (an empty list says "none");
+ * a result recorded before the field existed decodes with it absent, and an
+ * absent list is never read as an attested empty one.
+ *
  * Confidence exists only on `completed`. `sourceUses` is required on
  * `completed` when the brief names required sources, and is optional
  * diagnostic context on the other two.
@@ -47,7 +52,12 @@ export const BLOCKER_KINDS = [
   'tooling_unavailable'
 ] as const
 
+/** The most assumptions one completed turn reports, and the longest one. */
+export const ASSUMPTIONS_MAX_COUNT = 8
+export const ASSUMPTION_MAX_LENGTH = 400
+
 const schemaVersion = z.literal(DEVELOPER_TURN_RESULT_SCHEMA_VERSION)
+const assumptionList = z.array(z.string().min(1).max(ASSUMPTION_MAX_LENGTH)).max(ASSUMPTIONS_MAX_COUNT)
 const summary = z.string().min(1)
 
 const SourceUseSchema = z
@@ -66,7 +76,10 @@ const ReportedCheckSchema = z
   })
   .strict()
 
-export type DeveloperTurnSchemaContext = Pick<DeveloperTurnContext, 'knownFindingIds' | 'requiredSources'>
+export type DeveloperTurnSchemaContext = Pick<
+  DeveloperTurnContext,
+  'knownFindingIds' | 'requiredSources' | 'requireAssumptions'
+>
 
 /**
  * Builds the provider schema from the same handoff and Documentation manifest
@@ -98,7 +111,9 @@ function developerTurnResultSchema(context: DeveloperTurnSchemaContext) {
       confidenceExplanation: z.string().min(1).max(CONFIDENCE_REASON_MAX_LENGTH),
       addressedFindingIds,
       sourceUses,
-      reportedChecks: z.array(ReportedCheckSchema).nullable()
+      reportedChecks: z.array(ReportedCheckSchema).nullable(),
+      // Required, possibly empty, only where the turn's context asks for it (Engine flow v2).
+      ...(context.requireAssumptions === true ? { assumptions: assumptionList } : {})
     })
     .strict()
 
@@ -148,7 +163,9 @@ export const DeveloperTurnResultSchema = z.discriminatedUnion('status', [
       confidenceExplanation: z.string().min(1).max(CONFIDENCE_REASON_MAX_LENGTH),
       addressedFindingIds: z.array(z.string().min(1)),
       sourceUses: z.array(SourceUseSchema).nullable(),
-      reportedChecks: z.array(ReportedCheckSchema).nullable()
+      reportedChecks: z.array(ReportedCheckSchema).nullable(),
+      /** Absent on a result recorded before the field existed: a legacy result, never an attested empty list. */
+      assumptions: assumptionList.optional()
     })
     .strict(),
   z
@@ -196,6 +213,8 @@ export type DeveloperTurnContext = {
   readonly requiredSources: readonly string[]
   /** The decisions a ruling request may ask the Principal for. */
   readonly permissibleDecisions: readonly string[]
+  /** Engine flow v2: a `completed` turn must report `assumptions`, an explicit empty list when it made none. */
+  readonly requireAssumptions?: boolean
 }
 
 export type TurnResultValidation =
@@ -238,6 +257,8 @@ export function semanticErrors(result: DeveloperTurnResult, context: DeveloperTu
     if (result.confidenceExplanation.length > CONFIDENCE_REASON_MAX_LENGTH) {
       errors.push(`confidenceExplanation: longer than ${CONFIDENCE_REASON_MAX_LENGTH} characters`)
     }
+    if (context.requireAssumptions === true && result.assumptions === undefined)
+      errors.push('assumptions: required — report every assumption this turn made, or an empty list when it made none')
     const reportedUses = result.sourceUses ?? []
     if (context.requiredSources.length === 0) {
       if (result.sourceUses === null || reportedUses.length > 0)

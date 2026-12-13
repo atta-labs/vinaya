@@ -241,6 +241,8 @@ export interface Observed {
   world: World
   spawns: Record<Role, number>
   prompts: Record<Role, string[]>
+  /** The Developer's output schema each launch was handed, as the vendor CLI received it. */
+  developerSchemas: Array<Record<string, unknown>>
   launchDirectories: Record<Role, string[]>
   sessionIds: Record<Role, string[]>
   /** Every Log event the run wrote, as `<kind>/<event>`. */
@@ -255,7 +257,7 @@ export interface Observed {
   driverLegs: number
 }
 
-export const confident = (confidence: number | undefined, addressed: string[] = []) => ({
+export const confident = (confidence: number | undefined, addressed: string[] = [], assumptions: string[] = []) => ({
   turnResult: {
     schemaVersion: 1,
     status: 'completed',
@@ -264,7 +266,8 @@ export const confident = (confidence: number | undefined, addressed: string[] = 
     confidenceExplanation: 'Stub result.',
     addressedFindingIds: addressed,
     sourceUses: [],
-    reportedChecks: null
+    reportedChecks: null,
+    assumptions
   }
 })
 
@@ -852,6 +855,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
   }
   const spawns: Record<Role, number> = { developer: 0, 'code-reviewer': 0, 'security-reviewer': 0 }
   const prompts: Record<Role, string[]> = { developer: [], 'code-reviewer': [], 'security-reviewer': [] }
+  const developerSchemas: Array<Record<string, unknown>> = []
   const launchDirectories: Record<Role, string[]> = { developer: [], 'code-reviewer': [], 'security-reviewer': [] }
   const sessionIds: Record<Role, string[]> = { developer: [], 'code-reviewer': [], 'security-reviewer': [] }
   const rawEvents: Array<Record<string, unknown>> = []
@@ -906,6 +910,14 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     developerFacts: async () => facts(),
     spawnFn: (_command, args, options) => {
       const role = roleOf(agent, args, options?.env)
+      if (role === 'developer') {
+        const inline = args.indexOf('--json-schema')
+        developerSchemas.push(
+          JSON.parse(
+            inline === -1 ? readFileSync(args[args.indexOf('--output-schema') + 1]!, 'utf8') : args[inline + 1]!
+          )
+        )
+      }
       spawns[role] += 1
       const attempt = spawns[role]
       if (role === 'developer' && attempt === scenario.loseDeveloperToolsAt)
@@ -971,6 +983,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     world,
     spawns,
     prompts,
+    developerSchemas,
     launchDirectories,
     sessionIds,
     rawEvents,

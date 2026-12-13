@@ -93,6 +93,8 @@ interface World {
 
 interface Observed {
   findingSchemas: Array<{ items: { enum?: string[] }; maxItems: number }>
+  /** Whether each launch schema's completed shape names `assumptions`: flow v1 launches name none. */
+  assumptionFields: boolean[]
   trace: RunTrace
   world: World
   spawns: Record<Role, number>
@@ -381,6 +383,7 @@ async function run(agent: Agent, scenario: Scenario = {}): Promise<Observed> {
   const sessionIds: Record<Role, string[]> = { developer: [], 'code-reviewer': [], 'security-reviewer': [] }
   const rawEvents: Array<Record<string, unknown>> = []
   const findingSchemas: Observed['findingSchemas'] = []
+  const assumptionFields: boolean[] = []
   const facts = (): DeveloperPromptFacts => ({
     brief,
     objectives: { objectives: world.objectives, version: objectivesVersion(world.objectives) },
@@ -419,6 +422,7 @@ async function run(agent: Agent, scenario: Scenario = {}): Promise<Observed> {
           inline === -1 ? readFileSync(args[args.indexOf('--output-schema') + 1]!, 'utf8') : args[inline + 1]!
         )
         findingSchemas.push(schema.properties.turnResult.anyOf[0].properties.addressedFindingIds)
+        assumptionFields.push('assumptions' in schema.properties.turnResult.anyOf[0].properties)
       }
       spawns[role] += 1
       const attempt = spawns[role]
@@ -448,6 +452,7 @@ async function run(agent: Agent, scenario: Scenario = {}): Promise<Observed> {
   const gateRuns = existsSync(join(root, 'gate-runs')) ? Number(readFileSync(join(root, 'gate-runs'), 'utf8')) : 0
   return {
     findingSchemas,
+    assumptionFields,
     trace,
     world,
     spawns,
@@ -556,6 +561,8 @@ for (const agent of AGENTS) {
       ['R3-CR-1']
     ])
     expect(observed.findingSchemas.map((schema) => schema.maxItems)).toEqual([0, 1, 1, 1])
+    // Flow v1 keeps its contract: results without assumptions are accepted, and no launch asks for the field.
+    expect(observed.assumptionFields).toEqual([false, false, false, false])
   })
 
   test(`a gate send-back clears findings and validation rejects an earlier ID (${agent})`, async () => {

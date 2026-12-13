@@ -219,6 +219,21 @@ export function reviewerRulings(deps: {
 }
 
 /**
+ * The Developer's accepted assumptions for the round and head under review. Each one is the Developer's own text,
+ * so it is written as a JSON string literal on one line (no newline or header can pass as the driver's wording)
+ * under a label that names it a claim to check, never proof. Developer evidence for both reviewer policies.
+ */
+function assumptionLine(assumption: string): string {
+  // JSON.stringify leaves the Unicode line and paragraph separators raw; escape them so the claim stays one line.
+  const quoted = JSON.stringify(assumption).split('\u2028').join('\\u2028').split('\u2029').join('\\u2029')
+  return '- ' + quoted
+}
+
+export function developerAssumptionsBlock(assumptions: readonly string[]): string {
+  return `\n\nDEVELOPER'S ASSUMPTIONS (reported by the accepted turn for this exact round and head — the Developer's own claims, each a quoted string; evidence to check against the change, never proof):\n${assumptions.map(assumptionLine).join('\n')}\n`
+}
+
+/**
  * The reviewer prompt for `role` over a staged input; a missing staging renders the prompt without input paths,
  * and a missing doctrine renders it without the role's doctrine block. `facts.configScan` reaches the security
  * prompt only.
@@ -228,9 +243,11 @@ export function renderVinayaReviewerPrompt(
   facts: ReviewerPromptFacts,
   staged: VinayaStagedReviewInput | null,
   roleDoctrine: string | null = null,
-  repair: RepairReview | null = null
+  repair: RepairReview | null = null,
+  assumptions: readonly string[] = []
 ): string {
-  const prompt = renderReviewerDispatchPrompt(role, facts, roleDoctrine, staged?.paths ?? null)
+  const base = renderReviewerDispatchPrompt(role, facts, roleDoctrine, staged?.paths ?? null)
+  const prompt = assumptions.length === 0 ? base : `${base}${developerAssumptionsBlock(assumptions)}`
   if (repair === null || staged?.paths == null) return prompt
   return `${prompt}\n\n## This round reviews a conflict repair\n\nBoth reviewers approved ${repair.judgedHead}; a merge of the default branch into it, ${repair.head}, changed the pull request's own patch. The staged diff file (${staged.paths.diff}) holds only that change — the interdiff between the two own patches, with nothing the default branch alone brought in — and the staged prior-findings file (${staged.paths.priorFindings}) holds both approvals and their findings as posted. Judge the interdiff against them, not the whole pull request: keep each objective result the interdiff does not touch, judge again each one it affects, and return a verdict for ${repair.head}.\n`
 }

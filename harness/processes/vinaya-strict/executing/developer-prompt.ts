@@ -86,6 +86,14 @@ export const FLOW_V2_NOTE =
   'This run uses review locally, push once: publish every commit with `publish_changes` — while no pull request is open each push is a storage push (cheap checks only, no tests, no CI), so publish often. Call `open_pull_request` once with the full PR-report body: in this flow it saves the body, and the driver opens the pull request itself after both reviewers approve and the ready push passes. Do not wait for CI: the reviewers judge your local commit each round. You may run one plain focused test invocation per distinct set of code and test inputs: a single `bun test` (or the repository’s equivalent) naming the explicit test files that cover the behavior you changed — never a whole directory or package suite, and never again on unchanged inputs; after you change code or tests, one more focused run is allowed. The brief’s mandatory commands and live checks still apply. Write no test receipts and do not call `pr report --write` or `refresh_evidence`: the driver owns publication verification — the ready push, the approved Test Plan commands on the published head, and the Evidence block once the pull request opens — and your own focused run counts as neither a receipt nor a required CI result. ' +
   TEST_RUN_RULE_V2
 
+/**
+ * Version 2's assumptions instruction: a `completed` turn result carries `assumptions`, every point the turn took as
+ * true without proof, an empty list when it made none. Both reviewers read the accepted list as the Developer's own
+ * claims for the exact round and head they judge.
+ */
+export const ASSUMPTIONS_NOTE_V2 =
+  'Assumptions: a completed turn result must carry `assumptions` — a list of at most 8 short statements (each under 400 characters) of what you took as true without proof while doing this work, such as a reading of an ambiguous objective or a behavior you did not run. Report an empty list when you made none. Both reviewers read the list as your own claims, to check against the change.'
+
 const TOOL_CATALOG = [
   'fetch_documentation',
   'run_checks',
@@ -528,6 +536,7 @@ export function developerPrompt(
       keptWorkNote(facts.keptWork),
       pushRefusalPrompt(facts),
       turnResultInstruction(facts.round),
+      facts.flow === 'v2' ? ASSUMPTIONS_NOTE_V2 : null,
       renderContextPacket(retained),
       facts.brief
     ])
@@ -550,7 +559,8 @@ export function developerPrompt(
     ...(answerPromptText(kind, facts, results) === null
       ? [pushRefusalPrompt(facts), revisionPromptText(kind, facts, results)]
       : [answerPromptText(kind, facts, results)]),
-    turnResultInstruction(facts.round)
+    turnResultInstruction(facts.round),
+    facts.flow === 'v2' ? ASSUMPTIONS_NOTE_V2 : null
   ])
 }
 
