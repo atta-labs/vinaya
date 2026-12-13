@@ -54,6 +54,8 @@ export const PROGRAMS: ReadonlyMap<string, Program> = new Map([
     'dist/lib/pre-push-record-tests.js'
   ),
   program('push-mode', `${K}/gates/ring0-hooks/pre-push/pre-push-mode.ts`, 'dist/lib/pre-push-mode.js'),
+  program('tag-only-push', `${K}/gates/ring0-hooks/pre-push/tag-only-push.ts`, 'dist/lib/tag-only-push.js'),
+  program('ready-policy', `${P}/tools/pre-push-ready-policy.ts`, 'dist/lib/pre-push-ready-policy.js'),
   program('push-progress', `${P}/integration/pre-push-progress-dir.ts`, 'dist/lib/pre-push-progress-dir.js'),
   program('push-progress-observer', `${P}/integration/push-progress-observer.ts`, 'dist/lib/push-progress-observer.js'),
   // The agent sandbox's tool bridge and the ring-2 audit.

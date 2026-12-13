@@ -4,7 +4,8 @@ import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/u
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { buildInitOps } from './artifacts.js'
+import { buildInitOps, governedPrePushHook } from './artifacts.js'
+import { programFile } from '../tools/programs.js'
 
 // The self-hosted pre-push hook stops before the Vinaya checks on a tag-only push of already-pushed commits; the
 // adopter hook does not carry that step.
@@ -40,6 +41,13 @@ describe('the generated pre-push hook and a tag-only push', () => {
     expect(storage).toBeGreaterThan(checks)
     expect(typecheck).toBeGreaterThan(storage)
     expect(body).toContain('tag-only push of already-pushed commits — no checks, no typecheck, no tests')
+  })
+
+  test('the governed self-hosted hook runs every step, the tag-only one included, from a built program', () => {
+    const hook = governedPrePushHook({ dir: 'apps/cli', bin: 'apps/cli/dist/index.js' })
+    expect(hook).not.toMatch(/\bbun harness\//)
+    expect(hook).toContain(programFile('tag-only-push'))
+    expect(hook).toContain(programFile('ready-policy'))
   })
 
   test('the adopter hook does not', () => {
