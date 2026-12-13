@@ -6,13 +6,13 @@
 
 ## Context
 
-An earlier record required a named, maintained evaluation for every component before it moved to Atta Engine, with both backends running the same suites. Satisfying it meant running a baseline of the current developer-review loop first, and building the evaluation program around that baseline. That work delayed the migration itself and tied the new backend's evaluation to measurements of a driver that is being retired.
+An earlier record required a named, maintained evaluation for every component before it moved to Vinaya Engine, with both backends running the same suites. Satisfying it meant running a baseline of the current developer-review loop first, and building the evaluation program around that baseline. That work delayed the migration itself and tied the new backend's evaluation to measurements of a driver that is being retired.
 
 On 2026-10-21 the Principal decided to change the order.
 
 ## Decision
 
-We will migrate the developer-review loop to Atta Engine first, without a baseline run of the current loop. The migrated loop is evaluated on the Engine after migration, against the maintained evaluations written for it there.
+We will migrate the developer-review loop to Vinaya Engine first, without a baseline run of the current loop. The migrated loop is evaluated on the Engine after migration, against the maintained evaluations written for it there.
 
 ## Considered options
 

@@ -5,7 +5,7 @@ Status: draft
 Scope: the standalone developer-review loop as it ships today
 (`harness/processes/vinaya-strict/loops/dev-review/loop.md`), frozen as the behavioral oracle for the
 The Engine productionization described in the Linear "Tech spec —
-Developer-review on Atta Engine", revision 17, section 16. That design keeps the
+Developer-review on Vinaya Engine", revision 17, section 16. That design keeps the
 standalone path as oracle, fallback and regression source, but does not
 treat it as the ideal design: every valid guarantee must be preserved,
 and every demonstrated weakness must be replaced on purpose. This file

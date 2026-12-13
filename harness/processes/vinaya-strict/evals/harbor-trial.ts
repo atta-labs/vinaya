@@ -6,7 +6,7 @@
  * kind's live path in container mode, in the case repository at `/app`, on
  * the requested backend: a `change` case's Developer with the driver-run tool
  * host and its fake forge and a `review` case's reviewer, each through
- * `dispatchRole` on `standalone` or as the role's one-step Flow on the Atta
+ * `dispatchRole` on `standalone` or as the role's one-step Flow on the Vinaya
  * Engine runtime on `engine`, and an `answer` case's read-only turn. It writes
  * the agent part of the Vinaya trial record, naming its backend, the run's
  * usage and the role's agent stream to Harbor's agent log directory; the

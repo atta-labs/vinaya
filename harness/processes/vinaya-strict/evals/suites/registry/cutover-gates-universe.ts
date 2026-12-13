@@ -14,7 +14,7 @@ export const CUTOVER_GATES_HEADING = '12. Cutover gate coverage'
 
 /** The Engine specification section that defines the seventeen gates. */
 export const ENGINE_SPEC = {
-  document: 'Tech spec — Developer-review on Atta Engine',
+  document: 'Tech spec — Developer-review on Vinaya Engine',
   revision: 17,
   section: '16.18',
   /** The repository file that states the revision; the specification itself is the Linear document above. */
