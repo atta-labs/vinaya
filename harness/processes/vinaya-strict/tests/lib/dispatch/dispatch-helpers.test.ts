@@ -566,6 +566,20 @@ describe('detectUsageLimit (pure) — an agent usage limit is read from the vend
     expect(limit?.resetAtMs).toBe(new Date(2026, 9, 9, 9, 30).getTime())
   })
 
+  it('Codex: a clock time at most a minute past stays that instant; beyond it is tomorrow, including across midnight', () => {
+    const at = (h: number, m: number, sec: number, day = 8) => new Date(2026, 9, day, h, m, sec).getTime()
+    const msg = (t: string) => `try again at ${t}.`
+    expect(parseCodexUsageLimitReset(msg('5:55 PM'), at(17, 55, 30))).toBe(at(17, 55, 0))
+    expect(parseCodexUsageLimitReset(msg('5:55 PM'), at(17, 56, 0))).toBe(at(17, 55, 0))
+    expect(parseCodexUsageLimitReset(msg('5:55 PM'), at(17, 56, 1))).toBe(at(17, 55, 0, 9))
+    expect(parseCodexUsageLimitReset(msg('5:55 PM'), at(17, 55, 0))).toBe(at(17, 55, 0))
+    expect(parseCodexUsageLimitReset(msg('12:00 AM'), at(0, 0, 20, 9))).toBe(at(0, 0, 0, 9))
+    expect(parseCodexUsageLimitReset(msg('11:59 PM'), at(0, 0, 0, 9))).toBe(at(23, 59, 0, 8))
+    expect(parseCodexUsageLimitReset(msg('11:59 PM'), at(0, 0, 10, 9))).toBe(at(23, 59, 0, 9))
+    expect(parseCodexUsageLimitReset(msg('5:56 PM'), at(17, 55, 30))).toBe(at(17, 56, 0))
+    expect(parseCodexUsageLimitReset('You hit your usage limit.', at(17, 55, 30))).toBeNull()
+  })
+
   it('Codex: an explicit date and time is read exactly', () => {
     const message = CODEX_MESSAGE.replace('5:55 PM', 'Oct 20th, 2026 6:25 PM')
     expect(detectUsageLimit('codex', codexStream(message), 1, NOW)?.resetAtMs).toBe(
