@@ -3986,7 +3986,45 @@ export function publicationTransport(origin: string): 'https' | 'ssh' {
   return origin.toLowerCase().startsWith('https://') ? 'https' : 'ssh'
 }
 
-/** Read authentication from the controller's user and system Git configuration, outside the checkout. */
+/** The scopes Git resolves from the checkout itself or the command line; never trusted for authentication. */
+const CHECKOUT_GIT_SCOPES = new Set(['local', 'worktree', 'command'])
+
+/**
+ * The controller's authentication entries (`key\nvalue`) from every configuration scope Git itself
+ * resolves except the checkout's own. Reading by named scope (`--system`, `--global`) misses the
+ * installation's built-in file — Apple's Git sets its keychain helper there, and Git reports that
+ * file's scope as `unknown` — so a Mac controller lost its GitHub login for the publication push.
+ */
+export function controllerGitAuthEntries(repoRoot: string, env: NodeJS.ProcessEnv, authPattern: string): string[] {
+  let output: string
+  try {
+    output = execFileSync('git', ['config', '--show-scope', '--null', '--includes', '--get-regexp', authPattern], {
+      cwd: repoRoot,
+      env,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+  } catch (error) {
+    const failure = error as { status?: number; stderr?: string }
+    if (failure.status === 1 || /No such file or directory/i.test(failure.stderr ?? '')) return []
+    throw new Error('could not read controller Git authentication settings')
+  }
+  return controllerAuthEntriesFromScoped(output)
+}
+
+/** Parses `git config --show-scope --null` output (`scope\0key\nvalue\0`…), dropping the checkout's own scopes. */
+export function controllerAuthEntriesFromScoped(output: string): string[] {
+  const fields = output.split('\0')
+  const entries: string[] = []
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const scope = fields[i] ?? ''
+    const entry = fields[i + 1] ?? ''
+    if (entry && !CHECKOUT_GIT_SCOPES.has(scope)) entries.push(entry)
+  }
+  return entries
+}
+
+/** Read authentication from the controller's own Git configuration, never the checkout's. */
 function publicationGitEnv(
   repoRoot: string,
   protocol: 'https' | 'ssh',
@@ -4005,24 +4043,7 @@ function publicationGitEnv(
   for (const name of Object.keys(env)) if (name.startsWith('GIT_') && !trusted.has(name)) delete env[name]
   const authPattern =
     '^(credential\\.(helper|username|usehttppath|[^ ]+\\.(helper|username|usehttppath))|http\\.(extraheader|[^ ]+\\.extraheader)|core\\.sshcommand)$'
-  const settings = ['--system', '--global']
-    .map((scope) => {
-      if (scope === '--system' && env.GIT_CONFIG_NOSYSTEM === '1') return ''
-      try {
-        return execFileSync('git', ['config', scope, '--null', '--includes', '--get-regexp', authPattern], {
-          cwd: repoRoot,
-          env,
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'pipe']
-        })
-      } catch (error) {
-        const failure = error as { status?: number; stderr?: string }
-        if (failure.status === 1 || /No such file or directory/i.test(failure.stderr ?? '')) return ''
-        throw new Error('could not read controller Git authentication settings')
-      }
-    })
-    .join('')
-  const entries = settings.split('\0').filter(Boolean)
+  const entries = controllerGitAuthEntries(repoRoot, env, authPattern)
   Object.assign(env, {
     GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_CONFIG_NOSYSTEM: '1',

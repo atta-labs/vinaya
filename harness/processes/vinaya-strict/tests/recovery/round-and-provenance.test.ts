@@ -136,6 +136,86 @@ test('a fresh publication context settles the started effect at its original rou
   }
 })
 
+test('a push that failed before its pre-push hook started is pushed again after a restart, never refused', async () => {
+  const runtimeRoot = mkdtempSync(join(tmpdir(), 'publication-unstarted-'))
+  try {
+    await withPublicationLaunch(runtimeRoot, 'claude', async () => {
+      const world = makeWorld()
+      const base = world.remote
+      let pushes = 0
+      let loginMissing = true
+      const transport: EnginePublication = {
+        remoteUrl: 'https://github.com/controller/repo.git',
+        readHead: () => world.remote,
+        push: (input, trace) => {
+          pushes++
+          if (loginMissing) {
+            // The shape of a push with no GitHub login: the transport fails and the root exits 128
+            // before the pre-push hook ever starts, so nothing reached the remote.
+            writeFileSync(
+              trace,
+              [
+                { event: 'start', sid: 'root' },
+                { event: 'child_start', sid: 'root', child_class: 'remote-https', child_id: 0 },
+                { event: 'child_exit', sid: 'root', child_id: 0, code: 128 },
+                { event: 'exit', sid: 'root', code: 128 }
+              ]
+                .map((event) => JSON.stringify(event))
+                .join('\n')
+            )
+            throw new Error("fatal: could not read Username for 'https://github.com': terminal prompts disabled")
+          }
+          writeFileSync(trace, passedPushHookTrace())
+          world.remote = input.sha
+        }
+      }
+      const publish = (round: number) => {
+        const state = createLivePublicationState(BASE)
+        state.turnPreHead = world.head
+        return createLiveDeveloperContext({
+          d: fakeDeps(world),
+          task: 8,
+          branch: BRANCH,
+          repo: null,
+          worktree: '/worktree',
+          runtimeRoot,
+          loopLogPath: join(runtimeRoot, 'driver.log'),
+          state,
+          agent: 'claude',
+          round: () => round,
+          enginePublication: transport,
+          helpers: {
+            ownChangesRangeBase: (_worktree, base) => base,
+            defaultGitWorktreeUntrackedPaths: () => [],
+            worktreeCheckEnv: () => ({})
+          }
+        }).publishChanges('Fix(engine): Publish after a failed login')
+      }
+      expect((await publish(1)).ok).toBe(false)
+      expect(world.remote).toBe(base)
+      loginMissing = false
+      const resumed = engineLiveDevToolsContext({
+        deps: fakeDeps(world),
+        task: 8,
+        branch: BRANCH,
+        repo: null,
+        worktreePath: '/worktree',
+        runtimeDir: runtimeRoot,
+        agent: 'claude',
+        round: () => 1,
+        enginePublication: transport
+      })
+      // Before this was proven, settlement refused: "the controller's task ref holds <base>".
+      await resumed.settlePublication(world.head)
+      expect(await publish(1)).toMatchObject({ ok: true })
+      expect(world.remote).toBe(world.head)
+      expect(pushes).toBe(2)
+    })
+  } finally {
+    rmSync(runtimeRoot, { recursive: true, force: true })
+  }
+})
+
 describe.each(ENGINE_RUNNERS)('%s', (runner) => {
   test('an uninterrupted run publishes round 3 with every round ended once', async () => {
     const world = createWorld()
