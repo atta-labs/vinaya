@@ -195,7 +195,15 @@ import {
   scheduledFileNamed,
   type TestGroupStart
 } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
-import { isPlainDirectory, type RoundTestBaseRun } from '@harness/workflow/executing/actions'
+import {
+  classifyRoundTestFailure,
+  isPlainDirectory,
+  ROUND_TEST_FILE_BUDGET_MS,
+  ROUND_TEST_HEAD_ATTEMPTS,
+  type RoundTestAttempt,
+  type RoundTestBaseRun,
+  type RoundTestHeadRuns
+} from '@harness/workflow/executing/actions'
 import { JUNIT_REPORT_ENV } from '@harness/kernel/gates/ring0-hooks/pre-push/junit-store'
 import {
   agentCommandEnv,
@@ -1545,6 +1553,7 @@ async function runRoundTestsLocked(
         test: other,
         location: failureLocation(output, input.worktreePath, other),
         excerpt,
+        names: failedCaseNames(testFileBlock(output, other)),
         ...(directory !== undefined ? { directory } : {})
       }
     })
@@ -1554,10 +1563,11 @@ async function runRoundTestsLocked(
       test,
       location: failureLocation(output, input.worktreePath, test),
       excerpt: extractFailureExcerpt(testFileBlock(output, test) || output, ROUND_TEST_EXCERPT_CHARS),
+      names: failedCaseNames(testFileBlock(output, test)),
       ...(firstDirectory !== undefined ? { directory: firstDirectory } : {})
     }
-    // Each failing file runs once more at the base commit, still under this slot, environment and deadline.
-    const atBase = await runFailuresAtBase({
+    // Each unchanged failing file reruns at the exact head and at the base commit, still under this slot, environment and deadline.
+    const reruns = await rerunFailures({
       worktreePath: input.worktreePath,
       head: input.head,
       baseCommit,
@@ -1574,8 +1584,8 @@ async function runRoundTestsLocked(
       ...(input.startDeadline ? { startDeadline: input.startDeadline } : {})
     })
     const withBase = (failure: RoundTestFailure): RoundTestFailure => {
-      const run = atBase.get(failure.test)
-      return run === undefined ? failure : { ...failure, atBase: run }
+      const run = reruns.get(failure.test)
+      return run === undefined ? failure : { ...failure, ...run }
     }
     const failedResult = done('failed', {
       ...(otherFailures.length > 0 ? { otherFailures: otherFailures.map(withBase) } : {}),
@@ -1583,11 +1593,18 @@ async function runRoundTestsLocked(
       firstFailure: withBase(firstFailure),
       ...(baseCommit !== null ? { baseCommit } : {})
     })
-    const preExisting = [failedResult.firstFailure, ...(failedResult.otherFailures ?? [])].filter(
-      (failure) => failure?.atBase?.outcome === 'failed'
+    const classified = [failedResult.firstFailure, ...(failedResult.otherFailures ?? [])].flatMap((failure) =>
+      failure === undefined || baseCommit === null
+        ? []
+        : [{ test: failure.test, ...classifyRoundTestFailure(failure, baseCommit) }]
     )
+    const classifiedLine = (classification: 'flaky' | 'pre-existing', label: string) => {
+      const files = classified.filter((entry) => entry.classification === classification)
+      return files.length > 0 ? `; ${label}: ${files.map((entry) => entry.test).join(', ')}` : ''
+    }
+    const baseLabel = baseCommit === null ? '' : baseCommit.slice(0, 12)
     ctx.log(
-      `round tests failed: ${[failedResult.firstFailure?.location, ...otherFailures.map((other) => other.location)].join(', ')}${otherFailuresOmitted > 0 ? ` and ${otherFailuresOmitted} more` : ''}; ${fileCount} selected test file(s); wall time ${failedResult.wallMs} ms${preExisting.length > 0 && baseCommit !== null ? `; failing at the base ${baseCommit.slice(0, 12)} too (pre-existing): ${preExisting.map((failure) => failure?.test).join(', ')}` : ''}`
+      `round tests failed: ${[failedResult.firstFailure?.location, ...otherFailures.map((other) => other.location)].join(', ')}${otherFailuresOmitted > 0 ? ` and ${otherFailuresOmitted} more` : ''}; ${fileCount} selected test file(s); wall time ${failedResult.wallMs} ms${classifiedLine('pre-existing', `failing at the base ${baseLabel} too (pre-existing)`)}${classifiedLine('flaky', `flaky, passing ${ROUND_TEST_HEAD_ATTEMPTS} isolated head attempts and the base ${baseLabel} run`)}`
     )
     return failedResult
   } finally {
@@ -1669,19 +1686,57 @@ const reportsFailingTest = (run: SupervisedRun): boolean =>
   run.status !== 0 &&
   /(?:^|\n)\s*[1-9]\d* fail\b/.test(`${run.stdout}\n${run.stderr}`)
 
+/** The `bun test` flags every rerun of a failing file carries: the folder's own test script flags, always isolated. */
+function rerunFlags(folder: string): string[] {
+  const flags = testScriptFlags(folder)
+  return flags.includes('--isolate') ? flags : ['--isolate', ...flags]
+}
+
+/** The test cases a `bun test` output reports failing: its `(fail) <name> [<time>]` lines, each name once. */
+export function failedCaseNames(output: string): string[] {
+  const names = new Set<string>()
+  for (const line of output.split('\n')) {
+    const match = /^\(fail\) (.+?)(?: \[[\d.]+m?s\])?\s*$/.exec(line)
+    if (match?.[1] !== undefined) names.add(match[1])
+  }
+  return [...names]
+}
+
+/** What the reruns of one failing file observed: its isolated head attempts, its base run, and whether the task changed it. */
+interface RoundTestReruns {
+  atHead?: RoundTestHeadRuns
+  atBase?: RoundTestBaseRun
+  changed?: boolean
+}
+
+/** One supervised rerun's outcome as an attempt: green, a verified red run with its cases, or no attributable result. */
+function attemptOf(run: SupervisedRun, what: string): RoundTestAttempt {
+  if (run.status === 0 && run.interrupted === null && run.signal === null) return { outcome: 'passed' }
+  if (reportsFailingTest(run))
+    return { outcome: 'failed', failedNames: failedCaseNames(`${run.stdout}\n${run.stderr}`) }
+  return {
+    outcome: 'none',
+    detail: `the ${what} ended (${run.signal ?? `exit ${run.status}`}) without reporting a failing test`
+  }
+}
+
 /**
- * Runs each failing test file of a red round once more at the round's base commit, and returns how each ran there.
- * The files run with `bun test` from the folder their runner group ran in, one after another, in a detached
- * worktree of the base commit made under the round's own temporary folder and removed afterwards. The worktree
- * reuses the task worktree's installed dependencies (`mirrorNodeModules`) and installs none, so a base whose
- * dependency lockfile differs from the head's gives no verdict. Every run is supervised under the round's own
- * environment, process registry, cancel and remaining deadline, while the round still holds its slot.
+ * Reruns each failing test file of a red round, and returns what each rerun observed. A file the task changed or
+ * added is only marked `changed`: it blocks and is never rerun. Every other file first gets up to
+ * {@link ROUND_TEST_HEAD_ATTEMPTS} isolated attempts at the exact head, in the task worktree and the folder its runner
+ * group ran in, stopping at its first failure or when its {@link ROUND_TEST_FILE_BUDGET_MS} budget (or the round's
+ * deadline, when earlier) runs out; then one isolated run at the round's base commit, with its own budget of the same
+ * size. The base run is made in a detached worktree of the base commit under the round's own temporary folder, removed
+ * afterwards, that reuses the task worktree's installed dependencies (`mirrorNodeModules`) and installs none, so a
+ * base whose dependency lockfile differs from the head's gives no verdict. Every run is supervised under the round's
+ * own environment, process registry, cancel and remaining deadline, while the round still holds its slot.
  *
- * Only a verified red run is `failed`. A file with no recorded runner folder, a file absent at the base, an
- * unresolved base ref, a base worktree that could not be set up, a run stopped by the deadline or a cancel, and a run
- * that ended without reporting a failing test are `none`, with why: each keeps the failure blocking. Never throws.
+ * Only a verified red run is `failed`; each such run carries the test cases it reported failing. A file with no
+ * recorded runner folder, a file absent at the base, an unresolved base ref, an unreadable change set, a base
+ * worktree that could not be set up, a run stopped by the deadline or a cancel, and a run that ended without
+ * reporting a failing test are `none`, with why: each keeps the failure blocking. Never throws.
  */
-async function runFailuresAtBase(input: {
+async function rerunFailures(input: {
   worktreePath: string
   head: string
   baseCommit: string | null
@@ -1696,11 +1751,20 @@ async function runFailuresAtBase(input: {
   signal?: AbortSignal
   register?: typeof registerProcess
   startDeadline?: (fire: () => void, ms: number) => () => void
-}): Promise<Map<string, RoundTestBaseRun>> {
-  const verdicts = new Map<string, RoundTestBaseRun>()
+}): Promise<Map<string, RoundTestReruns>> {
+  const verdicts = new Map<string, RoundTestReruns>()
   const none = (detail: string) => ({ outcome: 'none' as const, detail })
+  const rerunsOf = (test: string): RoundTestReruns => {
+    const found = verdicts.get(test) ?? {}
+    verdicts.set(test, found)
+    return found
+  }
+  /** Gives every file with no base verdict yet the same reason for having none. */
   const everyRemaining = (detail: string) => {
-    for (const failure of input.failures) if (!verdicts.has(failure.test)) verdicts.set(failure.test, none(detail))
+    for (const failure of input.failures) {
+      const reruns = rerunsOf(failure.test)
+      if (reruns.atBase === undefined && reruns.changed !== true) reruns.atBase = none(detail)
+    }
   }
   if (input.failures.length === 0) return verdicts
   if (input.baseCommit === null) {
@@ -1713,15 +1777,71 @@ async function runFailuresAtBase(input: {
   for (const failure of input.failures) {
     const directory = failure.directory
     if (directory === undefined || !isPlainDirectory(directory))
-      verdicts.set(failure.test, none('no runner folder was recorded for the file'))
+      rerunsOf(failure.test).atBase = none('no runner folder was recorded for the file')
     else if (directory !== '.' && !failure.test.startsWith(`${directory}/`))
-      verdicts.set(failure.test, none('the file is not under its recorded runner folder'))
+      rerunsOf(failure.test).atBase = none('the file is not under its recorded runner folder')
     else runnable.push(failure)
   }
   if (runnable.length === 0) return verdicts
   const worktree = join(input.runTemp, 'round-base')
   let added = false
   try {
+    // The task's own change set, read from the same repository and exact commits the round selected tests from.
+    const changedRead = await runGit(
+      ['diff', '--name-only', '--no-renames', '-z', base, input.head],
+      input.worktreePath,
+      gitEnv,
+      input.signal
+    )
+    if (changedRead.status !== 0) {
+      everyRemaining('the files the task changed could not be read')
+      return verdicts
+    }
+    const changedPaths = new Set(changedRead.stdout.split('\0').filter((path) => path !== ''))
+    for (const failure of runnable) if (changedPaths.has(failure.test)) rerunsOf(failure.test).changed = true
+    const unchanged = runnable.filter((failure) => rerunsOf(failure.test).changed !== true)
+    if (unchanged.length === 0) return verdicts
+    // Up to five isolated attempts per file at the exact head, in the task worktree and the file's runner folder.
+    for (const [index, failure] of unchanged.entries()) {
+      const directory = failure.directory ?? '.'
+      const folder = join(input.worktreePath, directory)
+      const file = directory === '.' ? failure.test : failure.test.slice(directory.length + 1)
+      const fileDeadline = Math.min(input.deadlineAt, input.now() + ROUND_TEST_FILE_BUDGET_MS)
+      const attempts: RoundTestAttempt[] = []
+      let detail: string | undefined
+      for (let attempt = 1; attempt <= ROUND_TEST_HEAD_ATTEMPTS; attempt++) {
+        const remaining = fileDeadline - input.now()
+        if (remaining <= 0) {
+          detail = 'no time was left for further attempts'
+          break
+        }
+        const run = await superviseChild({
+          argv: [process.execPath, 'test', ...rerunFlags(folder), `./${file}`],
+          cwd: folder,
+          env: { ...input.env, [JUNIT_REPORT_ENV]: join(input.runTemp, 'round-head-junit', `${index}-${attempt}.xml`) },
+          label: `round-tests head attempt ${attempt} of file ${index + 1}`,
+          runToken: input.runToken,
+          registry: input.registry,
+          ...(input.register ? { register: input.register } : {}),
+          ...(input.signal ? { signal: input.signal } : {}),
+          deadlineMs: Math.max(1, remaining),
+          ...(input.startDeadline ? { startDeadline: input.startDeadline } : {})
+        })
+        if (run.interrupted === 'cancel') {
+          everyRemaining('cancelled')
+          rerunsOf(failure.test).atHead = { attempts, detail: 'cancelled' }
+          return verdicts
+        }
+        if (run.interrupted === 'deadline') {
+          detail = "timed out at the file's time limit"
+          break
+        }
+        const result = attemptOf(run, 'head attempt')
+        attempts.push(result)
+        if (result.outcome !== 'passed') break
+      }
+      rerunsOf(failure.test).atHead = { attempts, ...(detail !== undefined ? { detail } : {}) }
+    }
     const lockfiles = await runGit(
       ['diff', '--quiet', base, input.head, '--', ...DEPENDENCY_LOCKFILES],
       input.worktreePath,
@@ -1778,13 +1898,13 @@ async function runFailuresAtBase(input: {
       everyRemaining(`the base worktree could not be set up: ${error instanceof Error ? error.message : String(error)}`)
       return verdicts
     }
-    for (const [index, failure] of runnable.entries()) {
+    for (const [index, failure] of unchanged.entries()) {
       const directory = failure.directory ?? '.'
       if (!existsSync(join(worktree, failure.test))) {
-        verdicts.set(failure.test, none('the file is absent at the base'))
+        rerunsOf(failure.test).atBase = none('the file is absent at the base')
         continue
       }
-      const remaining = input.deadlineAt - input.now()
+      const remaining = Math.min(input.deadlineAt - input.now(), ROUND_TEST_FILE_BUDGET_MS)
       if (remaining <= 0) {
         everyRemaining("no time was left before the round's limit")
         break
@@ -1792,7 +1912,7 @@ async function runFailuresAtBase(input: {
       const folder = join(worktree, directory)
       const file = directory === '.' ? failure.test : failure.test.slice(directory.length + 1)
       const run = await superviseChild({
-        argv: [process.execPath, 'test', ...testScriptFlags(folder), `./${file}`],
+        argv: [process.execPath, 'test', ...rerunFlags(folder), `./${file}`],
         cwd: folder,
         // The round's own environment; the report goes to a file of the round, never into a stored report.
         env: { ...input.env, [JUNIT_REPORT_ENV]: join(input.runTemp, 'round-base-junit', `${index}.xml`) },
@@ -1812,14 +1932,7 @@ async function runFailuresAtBase(input: {
         everyRemaining("timed out at the round's limit")
         break
       }
-      verdicts.set(
-        failure.test,
-        run.status === 0
-          ? { outcome: 'passed' }
-          : reportsFailingTest(run)
-            ? { outcome: 'failed' }
-            : none(`the base run ended (${run.signal ?? `exit ${run.status}`}) without reporting a failing test`)
-      )
+      rerunsOf(failure.test).atBase = attemptOf(run, 'base run')
     }
     return verdicts
   } catch (error) {
