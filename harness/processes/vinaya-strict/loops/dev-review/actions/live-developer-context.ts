@@ -1089,7 +1089,6 @@ function publicationTracePath(
   return join(taskControlDir(root, task), 'push-traces', `${id}.jsonl`)
 }
 
-/** Git's own hook exit in the root push session. Nested Git commands prove nothing about this push. */
 /**
  * What the push trace proves about the remote write:
  * - `passed` / `refused`: the pre-push hook ran and exited 0 / non-zero;
