@@ -1121,6 +1121,56 @@ describe('renderBrief — a single-fix Issue with no Dependency rationale', () =
   })
 })
 
+describe('renderBrief — a light vibe record', () => {
+  const BOUNDARY_ONLY = '**Boundary** — One function and its test. Pinned files: `packages/core/src/fixture.ts`.'
+  const lightFacts = (overrides: Partial<BriefFacts> = {}): BriefFacts =>
+    baseFacts({
+      trancheSlug: null,
+      rationale: parseRationaleFields(`## Planner's rationale\n\n${BOUNDARY_ONLY}\n`),
+      parts: [],
+      testPlan: { kind: 'commands', lines: [], principal: [], live: [] },
+      stopConditions: [],
+      documentation: { kind: 'sources', sources: [] },
+      cutovers: NO_GATE_CUTOVERS,
+      ...overrides
+    })
+
+  it('renders its Objectives and Surface with fixed wording for the sections its body does not carry, and passes the brief checks', () => {
+    const result = renderBrief(lightFacts({ light: true }), TEMPLATE)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.brief).toContain('A fixture objective for the renderer.')
+    expect(result.brief).toContain('**Surface in:** `packages/core/src`')
+    expect(result.brief).toContain('Part 1 (O1)')
+    expect(result.brief).toContain('Test Plan: unit-tests-only')
+    expect(result.brief).toContain('If the change needs a path outside Surface in, stop and name the path.')
+    const { errors } = checkBriefSections(result.brief, readTierFromPrBody, {
+      requireClosesN: true,
+      consumersOf: () => []
+    })
+    expect(errors).toEqual([])
+  })
+
+  it('keeps a section the body does carry as written', () => {
+    const result = renderBrief(
+      lightFacts({ light: true, stopConditions: ['Stop when the fixture needs a second file.'] }),
+      TEMPLATE
+    )
+    expect(result.ok && result.brief).toContain('Stop when the fixture needs a second file.')
+  })
+
+  it('still refuses the same facts without the light flag, naming Parts, Test plan, Stop conditions and the rationale fields', () => {
+    const result = renderBrief(lightFacts(), TEMPLATE)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    const missing = result.missing.join('\n')
+    expect(missing).toContain('Parts (')
+    expect(missing).toContain('Test plan (')
+    expect(missing).toContain('Stop conditions (')
+    expect(missing).toContain('Traps to avoid')
+  })
+})
+
 // The real fixture Issue, run
 // through the four parsers exactly as `apps/cli/src/commands/brief.ts`
 // does, must render with zero bracketed placeholders and pass every check

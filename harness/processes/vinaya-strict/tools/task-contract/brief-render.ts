@@ -322,6 +322,14 @@ export type BriefFacts = {
    * `gateCutovers`, O1).
    */
   cutovers: GateCutovers
+  /**
+   * The Issue is a light vibe record (`isVibeSingleIssue`, chosen by the caller
+   * from the label set alone). The render then supplies fixed vibe wording for the
+   * Parts, Test plan, Stop conditions and rationale fields the record does not
+   * carry, and does not ask for Documentation. Absent for every other Issue, which
+   * renders exactly as before.
+   */
+  light?: boolean
   dispatchReady: boolean
   dispatchBlockers: string[]
   surfaceFiles: SurfaceFileFact[]
@@ -974,7 +982,46 @@ function atOrAboveCutover(issue: number, cutover: number | null): boolean {
   return cutover === null || issue >= cutover
 }
 
-export function renderBrief(facts: BriefFacts, template: string): RenderResult {
+/** The Part a light vibe record renders in place of Parts it does not carry: one Part citing every objective. */
+const LIGHT_PART_TEXT = 'Make the change the objectives state, inside the Surface, and nothing beyond them.'
+const LIGHT_STOP_CONDITIONS = [
+  'If the change needs a path outside Surface in, stop and name the path.',
+  'If the objectives contradict the code in a way you cannot resolve, stop and report what blocks you.'
+]
+const LIGHT_TRAPS =
+  '**Traps to avoid** — Judge the work against the objectives above; add no behavior they do not state.'
+const LIGHT_AGENT_CLASS = '**Suggested agent-class** — a light vibe record names none; the dispatch default applies.'
+const LIGHT_STOP_AND_ESCALATE =
+  '**Stop-and-escalate** — If the change needs a path outside Surface in, stop and name the path.'
+
+/**
+ * The facts of a light vibe record, with fixed wording for each section its body does not carry. A section the
+ * body does carry is kept as written; only an absent one takes the fixed wording.
+ */
+function withLightWording(facts: BriefFacts): BriefFacts {
+  const objectiveIds = facts.objectives.map((o) => Number(o.id.replace(/\D/g, ''))).filter((n) => Number.isInteger(n))
+  return {
+    ...facts,
+    parts: facts.parts.length > 0 ? facts.parts : [{ n: 1, objectiveIds, text: LIGHT_PART_TEXT }],
+    testPlan:
+      facts.testPlan.kind === 'commands' &&
+      facts.testPlan.lines.length === 0 &&
+      facts.testPlan.principal.length === 0 &&
+      facts.testPlan.live.length === 0
+        ? { kind: 'unit-tests-only' }
+        : facts.testPlan,
+    stopConditions: facts.stopConditions.length > 0 ? facts.stopConditions : LIGHT_STOP_CONDITIONS,
+    rationale: {
+      ...facts.rationale,
+      trapsToAvoid: facts.rationale.trapsToAvoid ?? LIGHT_TRAPS,
+      suggestedAgentClass: facts.rationale.suggestedAgentClass ?? LIGHT_AGENT_CLASS,
+      stopAndEscalate: facts.rationale.stopAndEscalate ?? LIGHT_STOP_AND_ESCALATE
+    }
+  }
+}
+
+export function renderBrief(input: BriefFacts, template: string): RenderResult {
+  const facts = input.light === true ? withLightWording(input) : input
   const missing: string[] = []
 
   if (facts.projects.length === 0) missing.push('Project (task has no Project(s) declared)')
@@ -1002,6 +1049,7 @@ export function renderBrief(facts: BriefFacts, template: string): RenderResult {
   // `{ kind: 'sources', sources: [] }` is the absent-section sentinel;
   // `{ kind: 'none' }` is a real, valid opt-out and never reaches this branch.
   if (
+    facts.light !== true &&
     facts.documentation.kind === 'sources' &&
     facts.documentation.sources.length === 0 &&
     atOrAboveCutover(facts.issue, facts.cutovers.documentationSinceIssue)

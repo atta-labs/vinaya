@@ -183,18 +183,21 @@ When an automation layer dispatches, it passes the model through; the dispatch a
 
 ## Writing a vibe Issue — from a finished diff
 
-A vibe Issue is written after the work, from a finished pair-programming diff the Principal watched working live. It is a single-fix Issue: it takes the single-fix form of the Issue rationale template and carries no tranche label. It carries the `vinaya/vibe` label, which says the Issue was derived from a finished diff and is a short record of that finished change, for the Log and the forge. It is not a contract a Developer works from, so no plan review judges it: the whole-draft check (`plan_draft_check`) at the draft's fingerprint, then the pull request's own checks and code review, gate it. A draft counts as a vibe draft when it is marked `singleIssue`, names a `head` and carries the `vinaya/vibe` label together; `plan_approve` and `plan_publish` accept it once `plan_draft_check` passed at its current fingerprint, with no review round, and post no review record on its Issue.
+A vibe Issue is written after the work, from a finished pair-programming diff the Principal watched working live. It is a single Issue with no tranche label, and it carries the `vinaya/vibe` label, which says the Issue was derived from a finished diff and is a light record of that finished change, for the Log and the forge. No plan review judges it: the whole-draft check (`plan_draft_check`) at the draft's fingerprint, then the pull request's own checks and code review, gate it. A draft counts as a vibe draft when it is marked `singleIssue`, names a `head` and carries the `vinaya/vibe` label together; `plan_approve` and `plan_publish` accept it once `plan_draft_check` passed at its current fingerprint, with no review round.
+
+The light record is chosen by the label set alone: the `vinaya/vibe` label with no tranche label. An Issue with a tranche label, or without the vibe label, meets every gate and renders exactly as a planned Issue does, whatever its body holds.
 
 What it holds, each taken from the diff, never invented ahead of it:
 
-- **Surface and pinned files** are the files the diff touches. The Surface `in:` globs cover each touched file, and the Boundary's `Pinned files:` names them; a file the diff touches that the Surface does not cover is a defect in the Issue.
-- **Objectives** state what the diff does, as outcomes, one per behavior the diff changes. An objective the diff does not do is a defect, and so is a behavior the diff changes that no objective states.
-- **The Test plan** holds commands that pass on the diff. Run each against the diff before writing it; a command the diff would not pass does not belong.
-- **No `[principal]` item** for what the Principal already saw working live. A Principal-checked line stays only for something the Principal did not see.
+- **A title and a Project line**, in the header block.
+- **Objectives**, one to three, stating what the diff does as outcomes, one per behavior the diff changes. An objective the diff does not do is a defect, and so is a behavior the diff changes that no objective states.
+- **Surface and pinned files**: the Surface `in:` globs cover each file the diff touches, and the Boundary, a free-text field, names them after `Pinned files:`; a file the diff touches that the Surface does not cover is a defect in the Issue. The Boundary is the one rationale field the record carries.
+
+The Issue write gate skips, for the light record, the pinned-file importer coverage, the covering-check decisions, the blast-radius acknowledgement, the file-collision refusal, the Documentation and docs-read requirements, the grammar and coverage of Test plan, Parts and Stop conditions, and every rationale field except the Boundary. The draft check, publication, the validate tool and the brief freeze all take this subset from the one entry of the gate. The brief freeze renders its brief from the record's Objectives and Surface, with fixed vibe wording for the Parts, Test plan, Stop conditions and rationale fields the body does not carry; the code and security reviewers judge the branch diff against those objectives under the unchanged review contract.
 
 The draft names the finished branch's head commit as its `head`, next to its `revision`. The revision stays a commit of the default branch, because publication and the brief freeze check premises against it; the head marks the draft as a vibe draft and names the change it records. `plan_draft_check` reports a head the checkout does not hold, and `vinaya vibe ship --approve` refuses a draft whose head is not the one the ship record pins.
 
-The rest of the Issue follows the single-fix form unchanged: the header block, Documentation, Premises, Parts, Stop conditions and Check decisions, under the same gates as any Issue.
+`plan_publish` of a vibe draft that passed the whole-draft check posts a review record on the published Issue, naming the fingerprint that check passed at, so the first brief freezes with no hand-posted record. An edit to the Issue's judged parts after publication makes that record stale, and the first brief then refuses until the record is posted again.
 
 ---
 
