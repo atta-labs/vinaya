@@ -34,7 +34,7 @@ import {
   type RunTrace
 } from '../bin/run-engine'
 import { claimResume, liveResumeDeps, type ResumeDeps } from '../bin/run-lifecycle'
-import { createActions, readinessCauseOf } from '../executing/actions'
+import { createActions, readinessCauseOf, repairFindingRecorded } from '../executing/actions'
 import {
   isInBriefQuestionRejection,
   routeBlocker,
@@ -623,8 +623,25 @@ for (const agent of AGENTS) {
     })
 
     test('a not-ready readiness report supports only the kind it shows', () => {
-      expect(readinessCauseOf('dispatch-readiness: NOT READY\nmerge conflict with main')).toBe('conflict_open')
+      expect(readinessCauseOf('dispatch-readiness: NOT READY\nconflicts-with: #12 open')).toBe('conflict_open')
+      expect(readinessCauseOf('dispatch-readiness: NOT READY\nnote: no conflict found, worktree dirty')).toBe(
+        'preflight_failed'
+      )
       expect(readinessCauseOf('dispatch-readiness: NOT READY\nworktree dirty')).toBe('preflight_failed')
+    })
+
+    test('a repair finding counts only for its own round, and only as a human_decision refusal', () => {
+      const finding = {
+        id: 'f',
+        kind: 'tool_refusal' as const,
+        tool: 'repair_plan',
+        disposition: 'human_decision',
+        round: 2
+      }
+      expect(repairFindingRecorded([finding], 2)).toBe(true)
+      expect(repairFindingRecorded([finding], 3)).toBe(false)
+      expect(repairFindingRecorded([{ ...finding, disposition: 'never' }], 2)).toBe(false)
+      expect(repairFindingRecorded([{ ...finding, kind: 'tool_success' as const }], 2)).toBe(false)
     })
 
     test('an unsupported blocker failure carries the mark the refusal ledger charges on', () => {

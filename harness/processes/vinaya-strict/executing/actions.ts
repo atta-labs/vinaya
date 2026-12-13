@@ -384,10 +384,18 @@ function observeBlocker(task: TaskInput, results: Results, kind: string, detail:
   }
 }
 
+/** Whether `repair_plan` returned a finding for a human decision during this review round. */
+export function repairFindingRecorded(receipts: readonly RefusalReceipt[], round: number): boolean {
+  return receipts.some(
+    (r) =>
+      r.kind === 'tool_refusal' && r.tool === 'repair_plan' && r.disposition === 'human_decision' && r.round === round
+  )
+}
+
 /** Which claimed blocker kind a not-ready dispatch readiness report supports; the report is the controller's own read. */
 export function readinessCauseOf(output: string): 'dependency_unmerged' | 'conflict_open' | 'preflight_failed' {
   if (readinessWaitsForDependency(output)) return 'dependency_unmerged'
-  return /conflict/i.test(output) ? 'conflict_open' : 'preflight_failed'
+  return /^[\w-]*conflict[\w-]*:/im.test(output) ? 'conflict_open' : 'preflight_failed'
 }
 
 /** What only the moment of publication knows. */
@@ -1011,9 +1019,7 @@ function judgeTurn(
       observeBlocker(task, results, result.blocker.kind, result.blocker.detail),
       {
         capped: tallyRefusals(receipts).capped,
-        repairTried: receipts.some(
-          (r) => r.kind === 'tool_refusal' && r.tool === 'repair_plan' && r.disposition === 'human_decision'
-        )
+        repairTried: repairFindingRecorded(receipts, round)
       }
     )
     if (route.route === 'refuse') failures.push(route.failure)

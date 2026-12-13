@@ -326,6 +326,8 @@ export type RefusalReceipt = {
   check?: string
   /** The refusal's retry disposition when the tool named one (`human_decision` is a finding only the Principal can rule on). */
   disposition?: string
+  /** The review round the Developer was in when the outcome was observed. */
+  round?: number
 }
 
 export const CONSECUTIVE_REFUSAL_LIMIT = 3
