@@ -50,6 +50,9 @@ function deps(overrides: Partial<SwitchTaskDeps> = {}): SwitchTaskDeps {
   }
 }
 
+/** Deps whose checkpoint records a run that already completed: nothing in it can be continued, so a switch sets it aside. */
+const ended = { readCheckpointEnd: async () => 'completed' as const }
+
 describe('switchTask', () => {
   it('refuses with a live driver, naming its pid and changing nothing', async () => {
     seedCheckpoint(7)
@@ -67,6 +70,7 @@ describe('switchTask', () => {
     const result = await switchTask(
       { task: 7, agent: 'claude' },
       deps({
+        ...ended,
         liveDriverPid: () => (alive ? 4242 : null),
         holdsPause: () => true,
         stopDriver: (pid) => {
@@ -146,7 +150,7 @@ describe('switchTask', () => {
 
   it('moves all three checkpoint files aside when the task has no published work', async () => {
     seedCheckpoint(7)
-    const result = await switchTask({ task: 7, agent: 'claude', model: 'opus' }, deps())
+    const result = await switchTask({ task: 7, agent: 'claude', model: 'opus' }, deps(ended))
     expect(result.kind).toBe('switched')
     if (result.kind !== 'switched') return
     expect(result.publishedWork).toBe(false)
@@ -159,7 +163,7 @@ describe('switchTask', () => {
 
   it('keeps going on the same branch when work is published, moving the checkpoint the same way', async () => {
     seedCheckpoint(7)
-    const result = await switchTask({ task: 7, agent: 'claude' }, deps({ hasPublishedWork: () => true }))
+    const result = await switchTask({ task: 7, agent: 'claude' }, deps({ ...ended, hasPublishedWork: () => true }))
     expect(result.kind).toBe('switched')
     if (result.kind !== 'switched') return
     expect(result.publishedWork).toBe(true)
@@ -169,7 +173,7 @@ describe('switchTask', () => {
 
   it('writes one driver-log line with the from and to agent, model and the folder', async () => {
     seedCheckpoint(7)
-    const result = await switchTask({ task: 7, agent: 'claude', model: 'opus' }, deps())
+    const result = await switchTask({ task: 7, agent: 'claude', model: 'opus' }, deps(ended))
     expect(lines).toHaveLength(1)
     expect(lines[0]).toContain('from codex (gpt-5.5) to claude (opus)')
     expect(lines[0]).toContain(result.kind === 'switched' ? (result.folder as string) : 'unreachable')
@@ -177,10 +181,95 @@ describe('switchTask', () => {
 
   it('moves the files of a second switch into its own folder, never over the first', async () => {
     seedCheckpoint(7)
-    await switchTask({ task: 7, agent: 'claude' }, deps())
+    await switchTask({ task: 7, agent: 'claude' }, deps(ended))
     seedCheckpoint(7)
-    await switchTask({ task: 7, agent: 'codex' }, deps())
+    await switchTask({ task: 7, agent: 'codex' }, deps(ended))
     expect(readdirSync(runDir(7)).filter((name) => name.startsWith('switched-'))).toHaveLength(2)
+  })
+
+  for (const [from, to] of [
+    ['codex', 'claude'],
+    ['claude', 'codex']
+  ] as const) {
+    it(`keeps a resumable ${from} checkpoint in place, rewrites the held pause and starts the run on ${to}`, async () => {
+      seedCheckpoint(7)
+      const started: unknown[] = []
+      const rewritten: unknown[] = []
+      const result = await switchTask(
+        { task: 7, agent: to, model: 'named' },
+        deps({
+          readCheckpointRecord: async () => ({ agent: from, model: 'old-model' }),
+          rewritePauseAgent: (...args) => {
+            rewritten.push(args)
+            return true
+          },
+          startBackground: async (...args) => {
+            started.push(args)
+            return 'acknowledged'
+          }
+        })
+      )
+      expect(result.kind).toBe('switched')
+      if (result.kind !== 'switched') return
+      expect(result.folder).toBeNull()
+      expect(result.moved).toEqual([])
+      for (const name of CHECKPOINT_FILES) expect(existsSync(join(runDir(7), name))).toBe(true)
+      expect(readdirSync(runDir(7)).filter((name) => name.startsWith('switched-'))).toEqual([])
+      expect(rewritten).toEqual([[7, to, 'named']])
+      expect(started).toEqual([[{ issue: 7 }, to, 'named']])
+      expect(lines[0]).toContain(`from ${from} (old-model) to ${to} (named)`)
+      expect(lines[0]).toContain('kept in place')
+      expect(result.message).toContain('checkpoint stays in place')
+    })
+  }
+
+  for (const [name, over] of [
+    ['cancelled', { pauseCancelled: () => true }],
+    ['completed', { readCheckpointEnd: async () => 'completed' as const }],
+    ['exhausted', { readCheckpointEnd: async () => 'exhausted' as const }],
+    ['agentless', { readCheckpointRecord: async () => ({ agent: null, model: 'gpt-5.5' }) }],
+    ['unreadable', { readCheckpointRecord: async () => null }]
+  ] as const) {
+    it(`sets a ${name} checkpoint aside, all three files together, and still starts the run`, async () => {
+      seedCheckpoint(7)
+      const started: unknown[] = []
+      const result = await switchTask(
+        { task: 7, agent: 'claude' },
+        deps({
+          ...over,
+          startBackground: async (...args) => {
+            started.push(args)
+            return 'acknowledged'
+          }
+        })
+      )
+      expect(result.kind).toBe('switched')
+      if (result.kind !== 'switched') return
+      expect(result.moved).toEqual([...CHECKPOINT_FILES])
+      for (const file of CHECKPOINT_FILES) {
+        expect(existsSync(join(runDir(7), file))).toBe(false)
+        expect(existsSync(join(result.folder as string, file))).toBe(true)
+      }
+      expect(started).toHaveLength(1)
+    })
+  }
+
+  it('still refuses a live driver working a turn, keeping the checkpoint and the pause', async () => {
+    seedCheckpoint(7)
+    const rewritten: unknown[] = []
+    const result = await switchTask(
+      { task: 7, agent: 'claude' },
+      deps({
+        liveDriverPid: () => 4242,
+        rewritePauseAgent: (...args) => {
+          rewritten.push(args)
+          return true
+        }
+      })
+    )
+    expect(result.kind).toBe('refused')
+    for (const name of CHECKPOINT_FILES) expect(existsSync(join(runDir(7), name))).toBe(true)
+    expect(rewritten).toEqual([])
   })
 
   it('changes nothing on the standalone runner and says it switches by itself', async () => {
@@ -342,6 +431,7 @@ describe('the address a switch restarts a task in', () => {
     const result = await switchTask(
       { task: 7, address: tranche, agent: 'claude' },
       deps({
+        ...ended,
         startBackground: async () => {
           throw new Error('spawn failed')
         }

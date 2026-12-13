@@ -1,10 +1,11 @@
 /**
- * `vinaya task switch`: changes the agent or model the next `task run` of a task uses, by setting the task's Engine
- * checkpoint aside. The Engine continues a run only on the agent its checkpoint started with, so a checkpoint kept
- * in place refuses another agent; one set aside leaves the next run to start from the task's branch and pull
- * request, which are never touched. The checkpoint is moved, never deleted: its three sqlite files go together into
- * a timestamped folder of the task's run directory. The standalone runner already continues a task on a new agent by
- * itself, so there the switch changes nothing on disk.
+ * `vinaya task switch`: changes the agent or model the next `task run` of a task uses. A checkpoint the Engine can
+ * continue stays in place: the run resumes it on the new agent with its round, findings and effects, leaving only the
+ * old vendor's Developer session behind. A checkpoint that is cancelled, completed, exhausted or records no agent
+ * cannot be continued, so it is set aside, and the next run starts from the task's branch and pull request, which are
+ * never touched. The checkpoint is moved, never deleted: its three sqlite files go together into a timestamped folder
+ * of the task's run directory. The standalone runner already continues a task on a new agent by itself, so there the
+ * switch changes nothing on disk.
  */
 
 import { execFileSync } from 'node:child_process'
@@ -21,9 +22,11 @@ import {
   findOpenPrForBranch
 } from '../standalone/dev-review-loop/developer-dispatch.js'
 import {
+  escalationIdFor,
   isDriverPidAlive,
   readDriverLock,
   readPauseState,
+  readResolutionRecord,
   writePauseState
 } from '../standalone/dev-review-loop/pause-resume.js'
 import { runtimeDir as thisRepoRuntimeDir } from '../standalone/dev-review-loop/reviewer-dispatch.js'
@@ -70,6 +73,13 @@ export type SwitchTaskDeps = {
   liveDriverPid: (task: number) => number | null
   /** The agent and model the newest checkpoint of the task recorded; null when the file cannot be read. */
   readCheckpointRecord: (checkpointFile: string) => Promise<CheckpointRecord | null>
+  /**
+   * How the checkpoint's run ended, when it did: `completed` or `exhausted`; null while the run can be continued, or
+   * when the file cannot be read. Absent, no checkpoint reads as ended.
+   */
+  readCheckpointEnd?: (checkpointFile: string, task: number) => Promise<'completed' | 'exhausted' | null>
+  /** Whether the task's held pause was resolved as a cancel, which ends the run its checkpoint belongs to. Absent, none is. */
+  pauseCancelled?: (task: number) => boolean
   /** Whether the task's branch carries commits beyond main or has a pull request. */
   hasPublishedWork: (task: number) => boolean
   /**
@@ -165,12 +175,20 @@ export async function switchTask(input: SwitchTaskInput, deps: SwitchTaskDeps): 
     }
   }
   const runDir = engineRunDirectory(task, deps.runtimeDir)
-  const present = CHECKPOINT_FILES.filter((name) => existsSync(join(runDir, name)))
   const database = join(runDir, CHECKPOINT_FILES[0])
   const record = existsSync(database) ? await deps.readCheckpointRecord(database) : null
   const publishedWork = deps.hasPublishedWork(task)
+  // The Engine continues a checkpoint on either agent, so one it can still continue stays where it is. One it cannot
+  // is set aside: a cancelled, completed or exhausted run has nothing to continue, and a checkpoint with no recorded
+  // agent (or one that cannot be read) is refused by the run.
+  const runEnded = existsSync(database)
+    ? ((await deps.readCheckpointEnd?.(database, task)) ?? null) !== null || deps.pauseCancelled?.(task) === true
+    : false
+  const resumable = existsSync(database) && record !== null && record.agent !== null && !runEnded
+  // Listed after the reads: opening a database to read it can remove its write-ahead siblings.
+  const present = CHECKPOINT_FILES.filter((name) => existsSync(join(runDir, name)))
   let folder: string | null = null
-  if (present.length > 0) {
+  if (present.length > 0 && !resumable) {
     folder = freshFolder(runDir, deps.now())
     mkdirSync(folder, { recursive: true })
     // The database file goes last: a switch cut short leaves it in place, so the next run still refuses rather than
@@ -183,13 +201,20 @@ export async function switchTask(input: SwitchTaskInput, deps: SwitchTaskDeps): 
   const toModel = input.model ?? 'vendor default'
   deps.logLine(
     task,
-    `Switched task ${task} from ${fromAgent} (${fromModel}) to ${agent} (${toModel}); old checkpoint ${folder ?? 'none, the task had no checkpoint'}`
+    `Switched task ${task} from ${fromAgent} (${fromModel}) to ${agent} (${toModel}); old checkpoint ${
+      resumable ? 'kept in place, continued on the new agent' : (folder ?? 'none, the task had no checkpoint')
+    }`
   )
-  const where =
-    folder === null ? 'The task had no checkpoint to set aside.' : `The old checkpoint is kept in ${folder}.`
-  const work = publishedWork
-    ? 'Its branch and pull request are untouched; the next run continues them from the next round.'
-    : 'It has no published work; the next run starts fresh.'
+  const where = resumable
+    ? `Its checkpoint stays in place: the run continues it on ${agent}, with its round and findings, in a fresh ${agent} Developer session.`
+    : folder === null
+      ? 'The task had no checkpoint to set aside.'
+      : `The old checkpoint is kept in ${folder}.`
+  const work = resumable
+    ? 'Its branch and pull request are untouched.'
+    : publishedWork
+      ? 'Its branch and pull request are untouched; the next run continues them from the next round.'
+      : 'It has no published work; the next run starts fresh.'
   let acknowledgement: string
   try {
     acknowledgement = await deps.startBackground(address, agent, input.model, heldEffort)
@@ -205,7 +230,7 @@ export async function switchTask(input: SwitchTaskInput, deps: SwitchTaskDeps): 
     message: `vinaya task switch: task ${task} now continues on ${agent} (${toModel}). ${where} ${work} Started: ${run} --background\n${acknowledgement}`,
     publishedWork,
     folder,
-    moved: present
+    moved: resumable ? [] : present
   }
 }
 
@@ -234,6 +259,25 @@ export async function readCheckpointRecordFromFile(file: string): Promise<Checkp
   }
 }
 
+/** How the newest run generation's checkpoint ended, `completed` or `exhausted`; null while it can be continued or cannot be read. */
+export async function readCheckpointEndFromFile(file: string, task: number): Promise<'completed' | 'exhausted' | null> {
+  try {
+    // Loaded here: only a switch that finds a checkpoint needs the Engine.
+    const { SqliteCheckpointer } = await import('@harness/kernel/loops/runtimes/engine/sqlite-checkpointer.js')
+    const { readRunOutcome } = await import('@attalabs/vinaya-engine')
+    const { currentRunGeneration, runIdentityOfTask } = await import('@harness/workflow/bin/run-lifecycle.js')
+    const saver = new SqliteCheckpointer({ path: file, revision: 'unknown' })
+    try {
+      const reason = (await readRunOutcome(saver, runIdentityOfTask(task, currentRunGeneration(saver, task))))?.reason
+      return reason === 'completed' || reason === 'exhausted' ? reason : null
+    } finally {
+      saver.close()
+    }
+  } catch {
+    return null
+  }
+}
+
 /** Whether the task's branch has a pull request or commits beyond main, read from the forge and the local git. */
 export function realHasPublishedWork(
   task: number,
@@ -256,6 +300,19 @@ export function liveSwitchDeps(runtimeDir: string, published: SwitchTaskDeps['ha
       return lock !== null && isDriverPidAlive(lock.pid) ? lock.pid : null
     },
     readCheckpointRecord: readCheckpointRecordFromFile,
+    readCheckpointEnd: readCheckpointEndFromFile,
+    pauseCancelled: (task) => {
+      const held = readPauseState(runtimeDir, task)
+      if (held === null) return false
+      try {
+        return (
+          readResolutionRecord(task, held.escalationId ?? escalationIdFor(held.task, held.round, held.head))
+            ?.decision === 'cancel'
+        )
+      } catch {
+        return false
+      }
+    },
     hasPublishedWork: published,
     rewritePauseAgent: (task, agent, model) => {
       const held = readPauseState(runtimeDir, task)

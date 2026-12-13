@@ -28,12 +28,13 @@ import {
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import { ACTION_BINDINGS, classifyGateResult, dispatchReviewers, type TaskInput } from '../executing/actions'
 import {
-  crossAgentResumeRefusal,
+  crossAgentResumePlan,
   parseResumeArgs,
   recordedRunFlow,
   recordRunFlow,
   resumeFlow,
   freshRunFlow,
+  recordedCheckpointAgent,
   recordedCheckpointModel,
   resumeEngine,
   runEngine,
@@ -736,12 +737,57 @@ describe('--resume <pr>', () => {
     expect(unreadable.forge.claims).toEqual([])
   })
 
-  test('a checkpoint that started on another agent is incompatible and is refused, not continued', () => {
-    const refusal = crossAgentResumeRefusal({ agent: 'codex' } as never, TASK, 'claude', '/run/checkpoint.sqlite')
-    expect(refusal).toContain('started on codex')
-    expect(crossAgentResumeRefusal(null, TASK, 'claude', '/run/checkpoint.sqlite')).toContain('records no agent')
-    expect(crossAgentResumeRefusal({ agent: 'claude' } as never, TASK, 'claude', '/run/checkpoint.sqlite')).toBeNull()
+  test('a checkpoint that started on another agent continues on this one, and one with no agent is refused', () => {
+    const file = '/run/checkpoint.sqlite'
+    expect(crossAgentResumePlan({ agent: 'codex' } as never, TASK, 'claude', file)).toEqual({
+      kind: 'switch',
+      from: 'codex'
+    })
+    expect(crossAgentResumePlan({ agent: 'claude' } as never, TASK, 'codex', file)).toEqual({
+      kind: 'switch',
+      from: 'claude'
+    })
+    expect(crossAgentResumePlan({ agent: 'claude' } as never, TASK, 'claude', file)).toEqual({ kind: 'same' })
+    const refusal = crossAgentResumePlan(null, TASK, 'claude', file)
+    expect(refusal.kind === 'refused' ? refusal.message : '').toContain('records no agent')
   })
+
+  for (const [from, to] of [
+    ['claude', 'codex'],
+    ['codex', 'claude']
+  ] as const) {
+    test(`a ${from} checkpoint resumed on ${to} drops the recorded model and keeps the recorded effort`, async () => {
+      const control = createRunControl()
+      const first = stubRun({
+        agent: from,
+        control,
+        args: { model: 'model-recorded', effort: 'high' },
+        actions: { 'harness.run-gates': () => haltThen(control, 'stop') }
+      })
+      await runEngine(first.options)
+      expect(recordedCheckpointAgent(first.runtimeDir, TASK)).toBe(from)
+      expect(recordedCheckpointModel(first.runtimeDir, TASK)).toBe('model-recorded')
+      const seen: Array<{ model: string | undefined; effort: string | undefined }> = []
+      for (const [explicit, expected] of [
+        [undefined, undefined],
+        ['model-named', 'model-named']
+      ] as const) {
+        writePauseState(first.runtimeDir, heldPause({ agent: to, escalationId: `esc-${expected}` }))
+        const { forge, deps } = fakeForge()
+        forge.post()
+        await resumeEngine({
+          args: { resume: PR, agent: to, ...(explicit ? { model: explicit } : {}) },
+          runtimeDir: first.runtimeDir,
+          deps,
+          run: async (args) => {
+            seen.push({ model: args.model, effort: args.effort })
+            return { outcome: null, exitCode: 0, tracePath: '' }
+          }
+        })
+        expect(seen.at(-1)).toEqual({ model: expected, effort: 'high' })
+      }
+    })
+  }
 
   test('refuses a pull request body with no Closes line', () => {
     const run = claimFor('claude', ({ forge }) => (forge.body = 'no reference'))
