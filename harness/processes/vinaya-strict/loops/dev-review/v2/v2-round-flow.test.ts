@@ -3365,6 +3365,24 @@ for (const agent of AGENTS) {
       expect(observed.spawns['security-reviewer']).toBe(1)
     })
 
+    test('a newest posted verdict that names no head blocks the carry: both reviewers judge in full', async () => {
+      let unreadable: { reviewer: string; security: string } | null = null
+      const observed = await runV2(agent, {
+        attachAtRound: 1,
+        setUp: (world) => {
+          world.commit(true)
+          const clean = world.approvalsOfHead()
+          unreadable = {
+            reviewer: clean.reviewer.replace(/Judged head: .*/, 'Judged head: unknown'),
+            security: clean.security
+          }
+        },
+        postedVerdicts: () => unreadable
+      })
+      expect(observed.spawns['code-reviewer']).toBe(1)
+      expect(observed.spawns['security-reviewer']).toBe(1)
+    })
+
     test('no posted approvals at all: both reviewers judge the head in full', async () => {
       const observed = await runV2(agent, { attachAtRound: 1, setUp: (world) => void world.commit(true) })
       expect(carries(observed)).toEqual([])

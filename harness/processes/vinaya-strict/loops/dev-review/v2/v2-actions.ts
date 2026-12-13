@@ -2315,6 +2315,10 @@ export function approvalCarryFor(
  * newest authenticated verdict of each seat. A newer blocking or unreadable verdict is read as the newest, so an
  * older clean pair never stands behind it. Null when nothing is held or posted.
  */
+function isHeadCovered(echoed: string, head: string): boolean {
+  return head.toLowerCase().startsWith(echoed.toLowerCase())
+}
+
 function newestApprovedPair(task: TaskInput, results: Results): PostedVerdictBodies | null {
   const recorded = latestRecord(results)?.sendBack
   const sendBack = recorded?.kind === 'correction' ? recorded.corrects : recorded
@@ -2351,7 +2355,9 @@ function reenterWithApprovals(task: TaskInput, results: Results): { exitCode: nu
   const blockedByPosted = (body: string | null, extract: typeof extractCodeReviewVerdict, clear: string): boolean => {
     if (body === null) return false
     const verdict = extract([body])
-    return verdict.headSha === head && verdict.value !== clear
+    // A posted verdict that names no head cannot be read as clean, so it blocks like a negative one.
+    if (verdict.headSha === null) return true
+    return isHeadCovered(verdict.headSha, head) && verdict.value !== clear
   }
   if (
     blockedByPosted(posted?.reviewer ?? null, extractCodeReviewVerdict, 'APPROVE') ||
