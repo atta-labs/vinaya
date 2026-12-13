@@ -1048,7 +1048,7 @@ function judgeTurn(
       failures.push(
         'addressedFindingIds: required — name the finding ids from this handoff that this turn addressed, or contest one in contestedFindings'
       )
-    failures.push(...contestEvidenceFailures(task, contests, head))
+    failures.push(...contestEvidenceFailures(task, contests, head, recordedHandedFindings(results)))
     const counted = new Set(
       countedSourceIds(
         readSourceDeliveryReceipts(sourceReceiptsPath(sourceStoreDir(task.runtimeDir, task.issueNumber)))
@@ -1209,9 +1209,15 @@ export interface AcceptedContests {
 function contestEvidenceFailures(
   task: TaskInput,
   contests: readonly { findingId: string; file: string; line: number }[],
-  head: string | null
+  head: string | null,
+  handed: Record<string, HandedFinding>
 ): string[] {
   if (contests.length === 0) return []
+  const unrecorded = contests.filter((contest) => handed[contest.findingId] === undefined)
+  if (unrecorded.length > 0)
+    return [
+      `contestedFindings: no recorded finding for ${unrecorded.map((c) => JSON.stringify(c.findingId)).join(', ')} in the round's assessment, so no contest is accepted`
+    ]
   const read = task.readCandidateFile
   if (head === null || read === undefined)
     return ['contestedFindings: the cited code cannot be read at the judged commit, so no contest is accepted']
