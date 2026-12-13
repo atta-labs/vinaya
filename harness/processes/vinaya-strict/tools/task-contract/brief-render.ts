@@ -1020,8 +1020,11 @@ function withLightWording(facts: BriefFacts): BriefFacts {
   }
 }
 
-export function renderBrief(input: BriefFacts, template: string): RenderResult {
-  const facts = input.light === true ? withLightWording(input) : input
+export function renderBrief(facts: BriefFacts, template: string): RenderResult {
+  return renderFacts(facts.light === true ? withLightWording(facts) : facts, template)
+}
+
+function renderFacts(facts: BriefFacts, template: string): RenderResult {
   const missing: string[] = []
 
   if (facts.projects.length === 0) missing.push('Project (task has no Project(s) declared)')
