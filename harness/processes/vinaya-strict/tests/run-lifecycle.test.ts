@@ -2257,6 +2257,7 @@ describe('the self-hosted Engine source checkout', () => {
     expect(files).toContain('.vinaya/hooks/pre-push')
     expect(files).not.toContain('harness/kernel/conformance/unit/real-runtime-guard-core.ts')
     expect(files).not.toContain('harness/processes/vinaya-strict/integration/log/client/local-copy-fixture.ts')
+    expect(files).not.toContain('apps/cli/src/commands/studio.ts')
   })
 
   test('uses the remote default branch and moves the driver only when its source differs', () => {
@@ -2270,12 +2271,20 @@ describe('the self-hosted Engine source checkout', () => {
     const file = 'harness/processes/vinaya-strict/bin/run-engine.ts'
     mkdirSync(dirname(join(source, file)), { recursive: true })
     const dependency = join(dirname(file), 'runtime-library.ts')
+    const studio = 'apps/cli/src/commands/studio.ts'
+    mkdirSync(dirname(join(source, studio)), { recursive: true })
+    writeFileSync(join(source, studio), 'export const command = 1')
     writeFileSync(join(source, file), "import './runtime-library'")
     writeFileSync(join(source, dependency), 'export const runtime = 1')
     git(source, 'add', '.')
     commit(source)
     git(checkout, 'clone', source, '.')
     const loaded = cleanEngineRevision(checkout)
+    writeFileSync(join(source, studio), 'export const command = 2')
+    git(source, 'add', studio)
+    commit(source)
+    expect(currentEngineSource(checkout, source, loaded, true)).toBe(loaded)
+    expect(cleanEngineRevision(checkout)).toBe(loaded)
     writeFileSync(join(source, 'README.md'), 'unrelated')
     for (const path of [
       'harness/kernel/CHANGELOG.md',

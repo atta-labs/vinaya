@@ -4176,20 +4176,21 @@ function readPublicationAuthority(runtimeDir: string, task: number): { repositor
   return { repository: value.repository, origin: value.origin as string }
 }
 
-export function continuedPublicationOrigin(repoRoot: string, runtimeDir: string, task: number): string {
-  const stored = readPublicationAuthority(runtimeDir, task)
-  if (!stored) return publicationOrigin(repoRoot)
-  if (stored.origin) return stored.origin
-  // Earlier bindings recorded the repository alone. Preserve its identity even
-  // when the checkout can no longer supply its original transport.
+function publicationOriginFor(repoRoot: string, authority: { repository: string; origin?: string }): string {
   try {
     const current = publicationOrigin(repoRoot)
     const repo = publicationRepository(current)
-    if (repo && `${repo.owner}/${repo.repo}`.toLowerCase() === stored.repository) return current
+    if (repo && `${repo.owner}/${repo.repo}`.toLowerCase() === authority.repository) return current
   } catch {
-    // Legacy bindings used the canonical HTTPS URL.
+    // A previously bound transport can still serve a checkout with no origin.
   }
-  return `https://github.com/${stored.repository}.git`
+  if (authority.origin) return authority.origin
+  throw new Error(`no publication origin is configured for the bound repository ${authority.repository}`)
+}
+
+export function continuedPublicationOrigin(repoRoot: string, runtimeDir: string, task: number): string {
+  const authority = readPublicationAuthority(runtimeDir, task)
+  return authority ? publicationOriginFor(repoRoot, authority) : publicationOrigin(repoRoot)
 }
 
 /** Extra installed checks come from the controller checkout or an explicit controller path. */
@@ -4254,17 +4255,14 @@ export function selfHostedSourceOrigin(
   runtimeDir: string,
   task: number,
   repository = process.env.VINAYA_REPO ?? 'atta-labs/vinaya',
-  repoRoot?: string
+  repoRoot = process.cwd()
 ): string {
   if (!/^[\w-]+\/[\w.-]+$/.test(repository))
     throw new Error('Engine source refresh failed: invalid controller repository')
   const authority = readPublicationAuthority(runtimeDir, task)
   if (authority && authority.repository !== repository.toLowerCase())
     throw new Error('Engine source refresh failed: the publication binding differs from the controller repository')
-  const origin =
-    authority && repoRoot !== undefined
-      ? continuedPublicationOrigin(repoRoot, runtimeDir, task)
-      : (authority?.origin ?? `https://github.com/${repository}.git`)
+  const origin = publicationOriginFor(repoRoot, authority ?? { repository: repository.toLowerCase() })
   bindPublicationAuthority(runtimeDir, task, origin)
   return origin
 }
@@ -4922,7 +4920,35 @@ export const ENGINE_CHILD_ENV = 'VINAYA_ENGINE_SUPERVISED_CHILD'
 export const ENGINE_RULINGS_OWED_ENV = 'VINAYA_ENGINE_RULINGS_OWED'
 const ENGINE_SOURCE_REVISION_ENV = 'VINAYA_ENGINE_SOURCE_REVISION'
 const ENGINE_SOURCE_LOCK_ENV = 'VINAYA_ENGINE_SOURCE_LOCK'
+const ENGINE_SOURCE_SUPERVISOR_ENV = 'VINAYA_ENGINE_SOURCE_SUPERVISOR'
 const ENGINE_DRIVER_RESUME_ENV = 'VINAYA_ENGINE_DRIVER_RESUME'
+
+/** Register the child before any live setup can write shared task state. */
+export async function withReservedEngineChild<T>(
+  runtimeDir: string,
+  task: number,
+  supervisor: number,
+  token: string,
+  run: () => Promise<T>
+): Promise<T> {
+  takeDriverLock(runtimeDir, task, {
+    pid: process.pid,
+    supervisor,
+    token,
+    now: () => new Date(),
+    isPidAlive: isDriverPidAlive,
+    narrate: () => {}
+  })
+  const watchParent = setInterval(() => {
+    if (process.ppid !== supervisor || !isDriverPidAlive(supervisor)) process.kill(process.pid, 'SIGTERM')
+  }, 1000)
+  watchParent.unref()
+  try {
+    return await run()
+  } finally {
+    clearInterval(watchParent)
+  }
+}
 
 /** Only the process's own source entry in the target repository participates in source replacement. */
 function selfHostedEngineRoot(repoRoot: string): string | undefined {
@@ -5065,7 +5091,8 @@ export async function superviseLive(
             [ENGINE_RULINGS_OWED_ENV]: by === 'principal' ? '1' : '',
             [ENGINE_DRIVER_RESUME_ENV]: by === 'driver' ? '1' : '',
             [ENGINE_SOURCE_REVISION_ENV]: revision ?? '',
-            [ENGINE_SOURCE_LOCK_ENV]: source ? token : ''
+            [ENGINE_SOURCE_LOCK_ENV]: source ? token : '',
+            [ENGINE_SOURCE_SUPERVISOR_ENV]: source ? String(reservation.pid) : ''
           }
         })
         if (child.pid === undefined) {
@@ -5209,11 +5236,13 @@ export async function main(argv: readonly string[]): Promise<number> {
   const isChild = process.env[ENGINE_CHILD_ENV] === '1'
   if (loaded.flowKey === 'v2' && !isChild)
     return superviseLive(args, runtimeDir, { source: sourceFor(runtimeDir, args.task) })
-  const source = isChild && loaded.flowKey === 'v2' ? sourceFor(runtimeDir, args.task) : undefined
-  if (source) {
-    const revision = cleanEngineRevision(source.root)
+  if (isChild && loaded.flowKey === 'v2' && sourceRoot !== undefined) {
     const token = process.env[ENGINE_SOURCE_LOCK_ENV]
-    if (revision !== process.env[ENGINE_SOURCE_REVISION_ENV] || !token)
+    const supervisor = Number(process.env[ENGINE_SOURCE_SUPERVISOR_ENV])
+    if (!token || !Number.isSafeInteger(supervisor) || supervisor !== process.ppid)
+      throw new Error('Engine source refresh failed: the child has no live supervisor reservation')
+    const revision = cleanEngineRevision(sourceRoot)
+    if (revision !== process.env[ENGINE_SOURCE_REVISION_ENV])
       throw new Error('Engine source refresh failed: the child did not load the revision prepared by its supervisor')
     const by =
       process.env[ENGINE_RULINGS_OWED_ENV] === '1'
@@ -5221,12 +5250,9 @@ export async function main(argv: readonly string[]): Promise<number> {
         : process.env[ENGINE_DRIVER_RESUME_ENV] === '1'
           ? 'driver'
           : undefined
-    const supervisor = process.ppid
-    const watchParent = setInterval(() => {
-      if (process.ppid !== supervisor || !isDriverPidAlive(supervisor)) process.kill(process.pid, 'SIGTERM')
-    }, 1000)
-    watchParent.unref()
-    try {
+    return withReservedEngineChild(runtimeDir, args.task, supervisor, token, async () => {
+      const source = sourceFor(runtimeDir, args.task)
+      if (!source) throw new Error('Engine source refresh failed: the child has no controller source')
       return await runLive(args, loaded, repoRoot, runtimeDir, {
         revision,
         rulingsOwed: by === 'principal',
@@ -5237,9 +5263,7 @@ export async function main(argv: readonly string[]): Promise<number> {
           ...(by === undefined ? {} : { resumeBy: by })
         }
       })
-    } finally {
-      clearInterval(watchParent)
-    }
+    })
   }
   return runLive(
     args,

@@ -1469,7 +1469,6 @@ const ENGINE_RUNTIME_FILES = [
 /** Follow runtime imports from the Engine and the programs it starts. */
 export function engineSourceFiles(root: string, tracked: ReadonlySet<string>): string[] {
   const entries = [
-    'apps/cli/src/index.ts',
     'scripts/test-suites/local-run.ts',
     ...[
       'run-engine',

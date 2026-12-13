@@ -154,34 +154,72 @@ import {
   withLoadedFlow,
   childArgv,
   superviseLive,
-  selfHostedSourceOrigin
+  selfHostedSourceOrigin,
+  withReservedEngineChild
 } from '../bin/run-engine'
 
 test('self-hosted source admission binds legacy checkpoints to their controller repository', () => {
   const runtime = fixtureDir('legacy-source-origin-')
+  const checkout = fixtureDir('legacy-source-checkout-')
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: checkout, stdio: 'pipe' })
+  git('init')
+  git('remote', 'add', 'origin', 'git@github.com:other/vinaya.git')
   const mirrors = join(taskControlDir(runtime, 7), 'execution-round')
   mkdirSync(mirrors, { recursive: true })
   writeFileSync(join(mirrors, 'legacy.json'), JSON.stringify({ repository: 'atta-labs/vinaya' }))
-  expect(() => selfHostedSourceOrigin(runtime, 7, 'other/vinaya')).toThrow('checkpoint repository')
-  expect(selfHostedSourceOrigin(runtime, 7, 'atta-labs/vinaya')).toBe('https://github.com/atta-labs/vinaya.git')
-  expect(() => selfHostedSourceOrigin(runtime, 7, 'other/vinaya')).toThrow('controller repository')
+  expect(() => selfHostedSourceOrigin(runtime, 7, 'other/vinaya', checkout)).toThrow('checkpoint repository')
+  git('remote', 'set-url', 'origin', 'git@github.com:atta-labs/vinaya.git')
+  expect(selfHostedSourceOrigin(runtime, 7, 'atta-labs/vinaya', checkout)).toBe('git@github.com:atta-labs/vinaya.git')
+  expect(() => selfHostedSourceOrigin(runtime, 7, 'other/vinaya', checkout)).toThrow('controller repository')
 })
 
-test('a repository-only source binding keeps SSH for the bound repository', () => {
-  const runtime = fixtureDir('legacy-source-ssh-')
-  const checkout = fixtureDir('legacy-source-checkout-')
-  const control = taskControlDir(runtime, 7)
-  mkdirSync(control, { recursive: true })
-  writeFileSync(join(control, 'publication-authority.json'), JSON.stringify({ repository: 'atta-labs/vinaya' }))
-  const git = (...args: string[]) => execFileSync('git', args, { cwd: checkout, stdio: 'pipe' })
-  git('init')
-  const ssh = 'git@github.com:atta-labs/vinaya.git'
-  git('remote', 'add', 'origin', ssh)
-  expect(selfHostedSourceOrigin(runtime, 7, 'atta-labs/vinaya', checkout)).toBe(ssh)
-  git('remote', 'set-url', 'origin', 'git@github.com:other/vinaya.git')
-  expect(selfHostedSourceOrigin(runtime, 7, 'atta-labs/vinaya', checkout)).toBe(
-    'https://github.com/atta-labs/vinaya.git'
-  )
+test('source admission uses the configured transport for all binding formats', () => {
+  const repository = 'atta-labs/vinaya'
+  const origins = ['git@github.com:atta-labs/vinaya.git', 'https://github.com/atta-labs/vinaya.git']
+  for (const [index, origin] of origins.entries()) {
+    for (const format of ['absent', 'repository-only', 'recorded-origin'] as const) {
+      const runtime = fixtureDir('source-transport-')
+      const checkout = fixtureDir('source-checkout-')
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: checkout, stdio: 'pipe' })
+      git('init')
+      git('remote', 'add', 'origin', origin)
+      const control = taskControlDir(runtime, 7)
+      const path = join(control, 'publication-authority.json')
+      if (format !== 'absent') {
+        mkdirSync(control, { recursive: true })
+        writeFileSync(
+          path,
+          JSON.stringify({ repository, ...(format === 'recorded-origin' ? { origin: origins[1 - index] } : {}) })
+        )
+      }
+      expect(selfHostedSourceOrigin(runtime, 7, repository, checkout)).toBe(origin)
+      if (format === 'absent') expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ repository, origin })
+      if (format === 'repository-only') {
+        git('remote', 'set-url', 'origin', 'git@github.com:other/vinaya.git')
+        expect(() => selfHostedSourceOrigin(runtime, 7, repository, checkout)).toThrow('no publication origin')
+        expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ repository })
+      }
+    }
+  }
+})
+
+test('a supervisor that dies before its child registers cannot leave live setup running', async () => {
+  const runtime = fixtureDir('child-reservation-')
+  const marker = join(runtime, 'publication-marker')
+  writeFileSync(marker, 'held')
+  const supervisor = spawn(process.execPath, ['-e', 'await Bun.sleep(30_000)'], { stdio: 'ignore' })
+  const exited = new Promise<void>((resolveExit) => supervisor.once('exit', () => resolveExit()))
+  const pid = supervisor.pid!
+  writeDriverLock(runtime, 7, { pid, token: 'startup', startedAt: new Date().toISOString() })
+  supervisor.kill('SIGKILL')
+  await exited
+  await expect(
+    withReservedEngineChild(runtime, 7, pid, 'startup', async () => {
+      rmSync(marker)
+    })
+  ).rejects.toThrow('cannot prove ownership')
+  expect(readFileSync(marker, 'utf8')).toBe('held')
+  expect(readDriverLock(runtime, 7)).toMatchObject({ pid, token: 'startup' })
 })
 import { stagedPullRequestStore } from '../loops/dev-review/v2/flow-v2-live'
 import { ENGINE_FORGE_RETRY_MAX_ATTEMPTS } from '../loops/dev-review/standalone/dev-review-loop/stop-decision'
