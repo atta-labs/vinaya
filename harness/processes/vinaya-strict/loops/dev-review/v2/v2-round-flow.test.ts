@@ -29,6 +29,7 @@ import {
   withPolicyCeilings
 } from '@harness/workflow/bin/run-engine'
 import { readRequiredCiLive } from './ci-recovery'
+import { newestApprovedPair } from './v2-actions'
 import { writeRunLifecycleEvent } from '../standalone/dev-review-loop/driver-lifecycle'
 import { attributeOf, createRunLifecycleWorld, eventNameOf } from '@harness/workflow/tests/run-lifecycle-world'
 import { heldVerdictPath } from '../standalone/dev-review-loop/reviewer-dispatch'
@@ -3307,6 +3308,115 @@ describe('the strict required-CI read retries each named read within the one bou
     expect(read.detail).toContain('HTTP 401')
   })
 })
+
+// The newest approved pair, read by the real function from real records: a send-back by a review or a live check is
+// the newest blocking judgment and no baseline stands behind it; a send-back after an approval keeps its pair.
+describe('the newest approved pair', () => {
+  const pair = { reviewer: 'VERDICT: APPROVE\n\nJudged head: a', security: 'VERDICT: PASS\n\nJudged head: a' }
+  const recovered = { reviewer: 'VERDICT: APPROVE\n\nJudged head: r', security: 'VERDICT: PASS\n\nJudged head: r' }
+  const resultsWith = (sendBack: Record<string, unknown> | null) => {
+    const state = initialLoopState({ loopId: 'l', task: TASK, reviewers: [], models: {}, maxRounds: 5 } as never)
+    return {
+      'validate-developer-output': {
+        exitCode: 0,
+        stdout: recordOutput({}, state, { sendBack: sendBack as never })
+      }
+    } as never
+  }
+  const task = { recoveredVerdicts: recovered } as unknown as TaskInput
+
+  for (const kind of ['review', 'live-red']) {
+    test(`after a ${kind} send-back nothing carries, even when the send-back holds a baseline`, () => {
+      expect(newestApprovedPair(task, resultsWith({ kind, baseline: pair }))).toBeNull()
+    })
+  }
+
+  for (const kind of ['ready-refused', 'unpushed', 'ci-red']) {
+    test(`after a ${kind} send-back the kept pair is the one read, ahead of a recovered one`, () => {
+      expect(newestApprovedPair(task, resultsWith({ kind, baseline: pair }))).toEqual(pair)
+    })
+  }
+
+  test('with no send-back and no held pair, the pair a restart recovered from the held files is read back', () => {
+    expect(newestApprovedPair(task, resultsWith(null))).toEqual(recovered)
+  })
+})
+
+for (const agent of AGENTS) {
+  describe(`unchanged and changed candidates after a refused ready push (${agent})`, () => {
+    const refusedOnce = { failingTests: (attempt: number) => (attempt === 1 ? ['/repo/b.test.ts'] : []) }
+
+    test('a Developer turn that leaves the head as it was runs no second review', async () => {
+      const observed = await runV2(agent, {
+        ...refusedOnce,
+        developer: (attempt) => (attempt === 2 ? { output: confident(90) } : undefined)
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(2)
+      expect(observed.spawns['code-reviewer']).toBe(1)
+      expect(observed.spawns['security-reviewer']).toBe(1)
+      expect(observed.world.readyRuns).toHaveLength(2)
+      expect(records(observed, 'prove-conflict-repair').some((r) => r.carry?.kind === 'carry')).toBe(true)
+    })
+
+    test('a restart after the refusal still reads the kept pair back: no second review', async () => {
+      const observed = await runV2(agent, {
+        ...refusedOnce,
+        developer: (attempt) => (attempt === 2 ? { output: confident(90) } : undefined),
+        restartAfter: { step: 'ready-push', beforeResume: () => {} }
+      })
+      expect(observed.driverLegs).toBe(2)
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns['code-reviewer']).toBe(1)
+      expect(observed.spawns['security-reviewer']).toBe(1)
+    })
+
+    test('a changed head gets a fresh full review by both reviewers', async () => {
+      const observed = await runV2(agent, refusedOnce)
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns['code-reviewer']).toBe(2)
+      expect(observed.spawns['security-reviewer']).toBe(2)
+    })
+
+    test('red CI on an unchanged head keeps the approved pair: no new review, no push', async () => {
+      const observed = await runV2(agent, {
+        ci: ['red', 'green'],
+        failingRuns: [{ name: 'test-shard-1', id: 501 }],
+        developer: (attempt) => (attempt === 2 ? { output: confident(90) } : undefined)
+      })
+      expect(observed.outcome).toBe('pause:infrastructure')
+      expect(observed.spawns['code-reviewer']).toBe(1)
+      expect(observed.spawns['security-reviewer']).toBe(1)
+    })
+  })
+
+  describe(`watch re-entry on a published head (${agent})`, () => {
+    test('red CI re-entered with the approvals on the head, answered by an unchanged head: no review, no push', async () => {
+      const observed = await runV2(
+        agent,
+        attachedWithApprovals(
+          {},
+          {
+            settledCi: 'red',
+            failingRuns: [{ name: 'test-shard-1', id: 501 }],
+            developer: () => ({ output: confident(90) })
+          }
+        )
+      )
+      expect(observed.outcome).toBe('pause:infrastructure')
+      expect(observed.spawns['code-reviewer']).toBe(0)
+      expect(observed.spawns['security-reviewer']).toBe(0)
+      expect(observed.published).toEqual([])
+    })
+
+    test('a carried head is published once: the pull request is not reopened and the Evidence names the exact head', async () => {
+      const observed = await runV2(agent, attachedWithApprovals())
+      expect(observed.outcome).toBe('completed')
+      expect(observed.world.prsOpened).toBe(0)
+      expect(observed.world.evidenceWrites).toEqual([{ pr: PR, head: observed.world.remote }])
+    })
+  })
+}
 
 // A published pull request re-entered by a fresh run with its posted approvals already on the head: the approvals
 // are decided once against the candidate before any check or reviewer, and carry only when every review input binds.

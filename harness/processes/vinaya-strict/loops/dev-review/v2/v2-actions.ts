@@ -2319,7 +2319,7 @@ function isHeadCovered(echoed: string, head: string): boolean {
   return head.toLowerCase().startsWith(echoed.toLowerCase())
 }
 
-function newestApprovedPair(task: TaskInput, results: Results): PostedVerdictBodies | null {
+export function newestApprovedPair(task: TaskInput, results: Results): PostedVerdictBodies | null {
   const recorded = latestRecord(results)?.sendBack
   const sendBack = recorded?.kind === 'correction' ? recorded.corrects : recorded
   // The newest judgment sent the Developer back: no older clean pair, kept, held or posted, stands behind it.
