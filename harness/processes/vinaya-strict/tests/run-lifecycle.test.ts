@@ -7,7 +7,7 @@ import { recordedHandoff } from './handoff-fakes'
 import { handoffHaltReason } from '../executing/log-events'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { testForge } from './round-fakes'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { buildReviewInputManifest, type ReviewInputManifest } from '../tools/task-contract/review-input-manifest'
@@ -64,6 +64,7 @@ import {
   cleanEngineRevision,
   createChildReaper,
   currentEngineSource,
+  engineSourceFiles,
   ENGINE_REPLACE_EXIT,
   liveStartTime,
   readEngineRestarts,
@@ -2246,6 +2247,18 @@ describe('the ruling watch resumes infrastructure and stale-driver pauses within
 })
 
 describe('the self-hosted Engine source checkout', () => {
+  test('the runtime graph retains Engine dependencies and leaves out test-only modules', () => {
+    const tracked = new Set(
+      execFileSync('git', ['ls-files', '-z'], { cwd: repoRoot, encoding: 'utf8', stdio: 'pipe' }).split('\0')
+    )
+    const files = engineSourceFiles(repoRoot, tracked)
+    expect(files).toContain('harness/kernel/conformance/unit/test-temp.ts')
+    expect(files).toContain('packages/vinaya-engine/src/index.ts')
+    expect(files).toContain('.vinaya/hooks/pre-push')
+    expect(files).not.toContain('harness/kernel/conformance/unit/real-runtime-guard-core.ts')
+    expect(files).not.toContain('harness/processes/vinaya-strict/integration/log/client/local-copy-fixture.ts')
+  })
+
   test('uses the remote default branch and moves the driver only when its source differs', () => {
     const source = fixtureDir('engine-source-')
     const checkout = fixtureDir('engine-checkout-')
@@ -2256,7 +2269,9 @@ describe('the self-hosted Engine source checkout', () => {
     git(source, 'init', '-b', 'stable')
     const file = 'harness/processes/vinaya-strict/bin/run-engine.ts'
     mkdirSync(dirname(join(source, file)), { recursive: true })
-    writeFileSync(join(source, file), 'first')
+    const dependency = join(dirname(file), 'runtime-library.ts')
+    writeFileSync(join(source, file), "import './runtime-library'")
+    writeFileSync(join(source, dependency), 'export const runtime = 1')
     git(source, 'add', '.')
     commit(source)
     git(checkout, 'clone', source, '.')
@@ -2277,6 +2292,8 @@ describe('the self-hosted Engine source checkout', () => {
     expect(cleanEngineRevision(checkout)).toBe(loaded)
     for (const path of [
       'harness/kernel/conformance/unit/test-env-preload.ts',
+      'harness/kernel/conformance/unit/real-runtime-guard-core.ts',
+      'harness/processes/vinaya-strict/integration/log/client/local-copy-fixture.ts',
       'packages/vinaya-engine/src/executor/executor-variants.fixture.ts',
       'harness/processes/vinaya-strict/tools/test-support/mock-gh.ts',
       'harness/processes/vinaya-strict/loops/dev-review/v2/v2-world.ts'
@@ -2288,6 +2305,11 @@ describe('the self-hosted Engine source checkout', () => {
     commit(source)
     expect(currentEngineSource(checkout, source, loaded, true)).toBe(loaded)
     expect(cleanEngineRevision(checkout)).toBe(loaded)
+    writeFileSync(join(source, dependency), 'export const runtime = 2')
+    git(source, 'add', '.')
+    commit(source)
+    expect(currentEngineSource(checkout, source, loaded)).toBe(cleanEngineRevision(source))
+    writeFileSync(join(source, dependency), 'export const runtime = 1')
     const hook = '.vinaya/hooks/pre-push'
     mkdirSync(dirname(join(source, hook)), { recursive: true })
     writeFileSync(join(source, hook), '#!/bin/sh\nexit 0\n')
@@ -2313,6 +2335,14 @@ describe('the self-hosted Engine source checkout', () => {
     git(checkout, 'switch', 'stable')
     git(checkout, 'config', 'core.fsmonitor', 'false')
     git(checkout, 'config', 'merge.ff', 'false')
+    git(checkout, 'fetch', source, 'stable')
+    const mergeHead = join(checkout, '.git', 'MERGE_HEAD')
+    writeFileSync(mergeHead, `${current}\n`)
+    expect(git(checkout, 'status', '--porcelain')).toBe('')
+    expect(() => currentEngineSource(checkout, source, loaded, true)).toThrow('in-progress Git operation (MERGE_HEAD)')
+    expect(git(checkout, 'rev-parse', 'HEAD')).toBe(loaded)
+    expect(readFileSync(mergeHead, 'utf8').trim()).toBe(current)
+    rmSync(mergeHead)
     expect(currentEngineSource(checkout, source, loaded, true)).toBe(current)
     expect(git(checkout, 'rev-parse', 'HEAD')).toBe(current)
     expect(readFileSync(join(checkout, file), 'utf8')).toBe('second')

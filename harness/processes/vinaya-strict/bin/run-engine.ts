@@ -208,6 +208,7 @@ import {
   readEngineRestarts,
   readEngineContinuation,
   readEngineReentry,
+  resetEngineReentries,
   recordEngineRestart,
   superviseEngine,
   type SupervisedChild,
@@ -2487,21 +2488,19 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       return true
     }
     if (lifecycle.source && refusedFile === null) {
+      if (
+        lifecycle.source.resumeBy === 'principal' &&
+        readPauseState(options.runtimeDir, args.task)?.reason === 'repeat_failure'
+      )
+        resetEngineReentries(options.runtimeDir, args.task)
       const pending = readEngineContinuation(options.runtimeDir, args.task)
       const reentry = readEngineReentry(options.runtimeDir, args.task)
       const resumed =
         pending === null && reentry === null ? null : await readEffectiveResumedStateFrom(saver, identity.threadId)
-      const pendingReentry =
-        reentry !== null &&
-        resumed?.checkpointId === reentry.checkpointId &&
-        !(
-          lifecycle.source.resumeBy === 'principal' &&
-          readPauseState(options.runtimeDir, args.task)?.reason === 'repeat_failure'
-        )
-      if (reentry && (pendingReentry || reentry.supervisorToken === lifecycle.source.token))
-        conflictReentries = reentry.attempt
-      if (pendingReentry) {
-        writeEngineReentry(options.runtimeDir, args.task, { ...reentry, supervisorToken: lifecycle.source.token })
+      // A later checkpoint proves an accepted re-entry already started, but the
+      // attempt still counts until a Principal authorizes a new run at the cap.
+      conflictReentries = reentry?.attempt ?? 0
+      if (reentry && resumed?.checkpointId === reentry.checkpointId) {
         reenterPublished(reentry)
       } else if (pending !== null && resumed?.checkpointId === pending.checkpointId) {
         legResume = { by: pending.by, round: pending.round }
@@ -2850,8 +2849,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           await needsSourceHandoff((checkpointId) =>
             writeEngineReentry(options.runtimeDir, args.task, {
               ...reentry,
-              checkpointId,
-              supervisorToken: lifecycle.source?.token
+              checkpointId
             })
           )
         )
@@ -4941,6 +4939,8 @@ async function recordExplicitContinuation(
   by: EngineContinuation['by'] | undefined
 ): Promise<boolean> {
   const file = checkpointPath(runDirectory(root, task))
+  const held = by === undefined ? null : readPauseState(root, task)
+  if (by === 'principal' && held?.reason === 'repeat_failure') resetEngineReentries(root, task)
   const pending = readEngineContinuation(root, task)
   const reentry = readEngineReentry(root, task)
   if (!existsSync(file) || (by === undefined && pending === null && reentry === null)) return false
@@ -4951,7 +4951,6 @@ async function recordExplicitContinuation(
     if (resumed === null) return false
     if (pending?.checkpointId === resumed.checkpointId || reentry?.checkpointId === resumed.checkpointId) return true
     if (by === undefined) return false
-    const held = readPauseState(root, task)
     writeEngineContinuation(root, task, {
       checkpointId: resumed.checkpointId,
       by,

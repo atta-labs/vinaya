@@ -15,7 +15,8 @@ import {
   symlinkSync,
   writeFileSync
 } from 'node:fs'
-import { delimiter, dirname, join, resolve as resolvePath } from 'node:path'
+import { delimiter, dirname, extname, join, relative, resolve as resolvePath } from 'node:path'
+import { programSourceIn } from '../tools/programs'
 import { DRIVER_LOCK_FILENAME, ensureRunDir, runPath } from '@harness/kernel/run-paths'
 import type { Writable } from 'node:stream'
 import { hostname, tmpdir } from 'node:os'
@@ -1451,44 +1452,73 @@ export function onShutdownSignals(onSignal: (signal: 'SIGINT' | 'SIGTERM') => vo
 
 // --- the supervisor: restarting a crashed Engine child ----------------------------
 
-// The source checkout supplies the process, its flows and agents, the kernel, and the workspace Engine.
-const ENGINE_SOURCE_PATHS = [
-  ...[
-    'harness/processes/vinaya-strict',
-    'harness/kernel',
-    'packages/vinaya-engine',
-    'packages/log-sdk',
-    'packages/test-selection',
-    'apps/cli/src'
-  ].flatMap((root) =>
-    ['ts', 'tsx', 'js', 'mjs', 'cjs', 'json', 'yaml', 'yml', 'sh', 'toml'].map(
-      (extension) => `:(glob)${root}/**/*.${extension}`
-    )
-  ),
-  ':(glob)harness/processes/vinaya-strict/executing/*/doctrine.md',
-  ':(glob)harness/processes/vinaya-strict/thinking/*-prompt.md',
-  ':(glob)harness/processes/vinaya-strict/loops/**/*-prompt.md',
+const ENGINE_PROCESS = 'harness/processes/vinaya-strict'
+const ENGINE_RUNTIME_FILES = [
   'tsconfig.json',
   'package.json',
   '.vinaya/hooks/pre-push',
-  ':(exclude,glob)**/*.test.*',
-  ':(exclude,glob)**/*.fixture.*',
-  ':(exclude,glob)**/test-support/**',
-  ':(exclude,glob)**/tests/**',
-  ':(exclude,glob)**/evals/**',
-  ':(exclude,glob)**/fixtures/**',
-  ':(exclude,glob)**/retrospecting/**',
-  ':(exclude)harness/kernel/conformance/unit/test-temp-fixture.ts',
-  ':(exclude)harness/kernel/conformance/unit/test-env-preload.ts',
-  ':(exclude)harness/kernel/conformance/unit/process-fixture.ts',
-  ':(exclude)harness/kernel/isolation/isolation-probe.ts',
-  ':(exclude)harness/kernel/isolation/dispatch/fake-sandbox-probe.ts',
-  ':(exclude)harness/processes/vinaya-strict/integration/log/client/local-copy-fixture.ts',
-  ':(exclude)harness/processes/vinaya-strict/loops/dev-review/v2/v2-world.ts',
-  ':(exclude)harness/processes/vinaya-strict/tools/dev-review-policy/fakes.ts',
-  ':(exclude)harness/processes/vinaya-strict/tools/plan-review/review-fixtures.ts',
-  ':(exclude,glob)harness/processes/vinaya-strict/integration/conformance/**'
+  `${ENGINE_PROCESS}/process.yaml`,
+  `${ENGINE_PROCESS}/executing/dev-review.flow.yaml`,
+  `${ENGINE_PROCESS}/loops/dev-review/v2/dev-review-v2.flow.yaml`,
+  `${ENGINE_PROCESS}/thinking/reviewer-prompt.md`,
+  ...['developer', 'code-reviewer', 'security-reviewer'].flatMap((role) =>
+    ['doctrine.md', 'grants.yaml', 'output.schema.json'].map((asset) => `${ENGINE_PROCESS}/executing/${role}/${asset}`)
+  )
 ]
+
+/** Follow runtime imports from the Engine and the programs it starts. */
+export function engineSourceFiles(root: string, tracked: ReadonlySet<string>): string[] {
+  const entries = [
+    'apps/cli/src/index.ts',
+    'scripts/test-suites/local-run.ts',
+    ...[
+      'run-engine',
+      'check',
+      'dev-bridge',
+      'supervised-command',
+      'pr-report',
+      'review-post',
+      'tag-only-push',
+      'push-mode',
+      'push-progress',
+      'ready-policy',
+      'select-tests',
+      'cache-test-run',
+      'changed-files',
+      'record-tests'
+    ].map((name) => relative(root, programSourceIn(root, name)))
+  ]
+  const pending = entries.filter((file) => tracked.has(file))
+  const files = new Set([...ENGINE_RUNTIME_FILES, ...entries])
+  const scanners = {
+    ts: new Bun.Transpiler({ loader: 'ts' }),
+    tsx: new Bun.Transpiler({ loader: 'tsx' }),
+    js: new Bun.Transpiler({ loader: 'js' }),
+    jsx: new Bun.Transpiler({ loader: 'jsx' })
+  }
+  for (const file of pending) {
+    const suffix = extname(file).slice(1)
+    const loader = suffix === 'mts' || suffix === 'cts' ? 'ts' : suffix === 'mjs' || suffix === 'cjs' ? 'js' : suffix
+    if (!Object.hasOwn(scanners, loader)) continue
+    const absolute = join(root, file)
+    const source = readFileSync(absolute, 'utf8').replace(/^#![^\r\n]*/, '')
+    for (const edge of scanners[loader as keyof typeof scanners].scanImports(source)) {
+      if (edge.path.startsWith('node:') || edge.path.startsWith('bun:')) continue
+      let target: string
+      try {
+        target = relative(root, Bun.resolveSync(edge.path, dirname(absolute)))
+      } catch {
+        if (edge.path.startsWith('.') || edge.path.startsWith('@harness/'))
+          throw new Error(`the Engine source import ${edge.path} from ${file} cannot be resolved`)
+        continue
+      }
+      if (!tracked.has(target) || files.has(target)) continue
+      files.add(target)
+      pending.push(target)
+    }
+  }
+  return [...files].sort()
+}
 
 const gitRevision = (value: string): string => {
   if (!/^[a-f0-9]{40}$/.test(value)) throw new Error('the Engine source revision could not be read')
@@ -1511,6 +1541,20 @@ function withEngineSourceGit<T>(
 ): T {
   const metadata = join(root, '.git')
   if (!lstatSync(metadata).isDirectory()) throw new Error('the Engine source requires the primary driver checkout')
+  const assertIdle = (): void => {
+    const active = [
+      'MERGE_HEAD',
+      'CHERRY_PICK_HEAD',
+      'REVERT_HEAD',
+      'REBASE_HEAD',
+      'rebase-apply',
+      'rebase-merge',
+      'sequencer',
+      'BISECT_START'
+    ].find((entry) => existsSync(join(metadata, entry)))
+    if (active) throw new Error(`the Engine source checkout has an in-progress Git operation (${active})`)
+  }
+  assertIdle()
   const scratch = mkdtempSync(join(tmpdir(), 'engine-source-git-'))
   try {
     const env: NodeJS.ProcessEnv = {
@@ -1538,6 +1582,7 @@ function withEngineSourceGit<T>(
     writeFileSync(join(scratch, 'HEAD'), head)
     const objects = { ...env, GIT_OBJECT_DIRECTORY: join(isolated ? transportDir : metadata, 'objects') }
     const local: SourceGit = (...args) => {
+      assertIdle()
       if (actualHead() !== head) throw new Error('the Engine source checkout changed branches during the source check')
       return git(scratch, { ...objects, GIT_INDEX_FILE: join(metadata, 'index') }, [
         `--git-dir=${scratch}`,
@@ -1641,10 +1686,12 @@ export function currentEngineSource(
       const localBranch = git('symbolic-ref', '--quiet', 'HEAD')
       if (localBranch !== branch) throw new Error(`the Engine source checkout must be on ${branch}`)
       const compared = refresh ? checkout : loaded
-      const changed = git('diff', '--name-only', compared, revision, '--', ...ENGINE_SOURCE_PATHS) !== ''
       if (cleanSourceHead(git) !== checkout)
         throw new Error('the Engine source checkout changed during the source check')
       verifyTree(checkout)
+      const tracked = new Set(git('ls-files', '-z').split('\0').filter(Boolean))
+      const runtimePaths = engineSourceFiles(root, tracked).map((file) => `:(literal)${file}`)
+      const changed = git('diff', '--name-only', compared, revision, '--', ...runtimePaths) !== ''
       if (!changed) return compared
       if (!refresh) return revision
       importObjects(fetched)
@@ -1702,7 +1749,6 @@ export function readEngineContinuation(root: string, task: number): EngineContin
 }
 
 export interface EngineReentry {
-  supervisorToken?: string
   checkpointId: string
   attempt: number
   pr: number
@@ -1716,12 +1762,15 @@ export function writeEngineReentry(root: string, task: number, reentry: EngineRe
   writeEngineDecision(root, engineReentryPath(root, task), reentry)
 }
 
+export function resetEngineReentries(root: string, task: number): void {
+  rmSync(engineReentryPath(root, task), { force: true })
+}
+
 export function readEngineReentry(root: string, task: number): EngineReentry | null {
   try {
     const record = JSON.parse(readFileSync(engineReentryPath(root, task), 'utf8')) as EngineReentry
     if (
       typeof record?.checkpointId !== 'string' ||
-      (record.supervisorToken !== undefined && typeof record.supervisorToken !== 'string') ||
       !Number.isSafeInteger(record.attempt) ||
       record.attempt < 1 ||
       !Number.isSafeInteger(record.pr) ||

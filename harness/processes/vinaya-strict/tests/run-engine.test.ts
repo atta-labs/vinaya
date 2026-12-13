@@ -1066,6 +1066,41 @@ describe('a published pull request that falls into conflict with the default bra
     expect(spawned(authorized.calls, 'develop')).toBe(1)
     expect(readEngineReentry(first.runtimeDir, 7)?.attempt).toBe(1)
   })
+
+  test('a failed refresh after a completed re-entry does not replenish the allowance for the next supervisor', async () => {
+    const first = publishedRun([
+      { state: 'OPEN', mergeable: 'CONFLICTING' },
+      { state: 'CLOSED', mergeable: 'MERGEABLE' }
+    ])
+    const supervisor = 5000
+    const runWithSource = (run: ReturnType<typeof publishedRun>, token: string) => {
+      writeDriverLock(run.runtimeDir, 7, { pid: supervisor, token, startedAt: new Date().toISOString() })
+      run.options.revision = 'current'
+      run.options.lifecycle = {
+        ...run.options.lifecycle,
+        isPidAlive: (pid) => pid === supervisor,
+        source: { token, supervisor, check: () => 'current' }
+      }
+      return runEngine(run.options)
+    }
+    expect((await runWithSource(first, 'first-supervisor')).exitCode).toBe(0)
+    expect(first.generation()).toBe(2)
+    const accepted = readEngineReentry(first.runtimeDir, 7)
+    expect(accepted?.attempt).toBe(1)
+
+    const source = fixtureDir('failed-source-refresh-')
+    expect(
+      await superviseLive({ ...first.options.args, flow: 'v2' }, first.runtimeDir, {
+        source: { root: source, origin: source }
+      })
+    ).toBe(2)
+    expect(readEngineReentry(first.runtimeDir, 7)).toEqual(accepted)
+
+    const retried = publishedRun([{ state: 'OPEN', mergeable: 'CONFLICTING' }], first.runtimeDir)
+    expect((await runWithSource(retried, 'retry-supervisor')).exitCode).toBe(2)
+    expect(retried.generation()).toBe(MAX_AUTOMATIC_CONFLICT_REENTRIES + 1)
+    expect(spawned(retried.calls, 'develop')).toBe(MAX_AUTOMATIC_CONFLICT_REENTRIES - 1)
+  })
 })
 
 describe("the Developer's prompt", () => {
