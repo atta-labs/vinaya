@@ -58,18 +58,23 @@ export function isRulingKind(value: string): value is RulingKind {
 export type ParsedRulingMarker = { ref: number; ordinal: number; kind: RulingKind | 'untyped' | 'malformed' }
 
 const RULING_MARKER_LINE: RegExp = new RegExp(
-  `^<!-- ${COMMENT_MARKER_PREFIX_PATTERN}:principal:ruling:(\\d+)-(\\d+)(?: kind=([A-Za-z0-9-]*))? -->$`
+  `^<!-- ${COMMENT_MARKER_PREFIX_PATTERN}:principal:ruling:(\\d+)-(\\d+)([^>]*?) -->$`
 )
+const KIND_SUFFIX = /^ kind=([A-Za-z0-9-]+)$/
 
-/** Parses one ruling marker line; `null` when the line is not a ruling marker. */
+/**
+ * Parses one ruling marker line; `null` when the line is not a ruling marker. Any text between the ordinal and the
+ * closing of the comment other than one ` kind=<kind>` makes the marker malformed, which reads as scope.
+ */
 export function parseRulingMarker(line: string): ParsedRulingMarker | null {
   const m = RULING_MARKER_LINE.exec(line.trim())
   if (!m) return null
   const ref = Number.parseInt(m[1] as string, 10)
   const ordinal = Number.parseInt(m[2] as string, 10)
-  const raw = m[3]
-  const kind = raw === undefined ? 'untyped' : isRulingKind(raw) ? raw : 'malformed'
-  return { ref, ordinal, kind }
+  const suffix = m[3] ?? ''
+  if (suffix === '') return { ref, ordinal, kind: 'untyped' }
+  const raw = KIND_SUFFIX.exec(suffix)?.[1]
+  return { ref, ordinal, kind: raw !== undefined && isRulingKind(raw) ? raw : 'malformed' }
 }
 
 /** True when a ruling of this kind moves approval scope: a scope kind, a legacy untyped ruling or a malformed one. */

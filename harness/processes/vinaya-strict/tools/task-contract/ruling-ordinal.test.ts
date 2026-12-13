@@ -119,6 +119,10 @@ describe('typed rulings — kind in the marker, scope as the approval input', ()
     expect(isScopeRulingKind('untyped')).toBe(true)
     expect(isScopeRulingKind('malformed')).toBe(true)
     expect(parseRulingMarker('<!-- vinaya:principal:ruling:501 -->')).toBeNull()
+    for (const suffix of [' kind=a b', ' extra', ' kind=', ' kind=waive extra'])
+      expect(parseRulingMarker(`<!-- ${COMMENT_MARKER_PREFIX.current}:principal:ruling:501-1${suffix} -->`)?.kind).toBe(
+        'malformed'
+      )
   })
 
   it('only widen-surface, change-objectives and waive are scope kinds', () => {

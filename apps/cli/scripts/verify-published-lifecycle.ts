@@ -552,6 +552,9 @@ export const EXEMPTIONS: Record<string, string> = {
   'pr rule':
     '`pr rule` posts a ruling comment on a real pull request — a FORGE WRITE. Its logic is proven in ' +
     'tests/commands/pr-rule.test.ts.',
+  'task rule':
+    '`task rule` posts a ruling comment on a real task Issue — a FORGE WRITE. Its logic is proven in ' +
+    'tests/commands/pr-rule.test.ts.',
   'vinaya-pr-snapshot':
     '`pr snapshot` reads a real pull request and its task Issue over the FORGE REST API (network destination ' +
     'api.github.com) with a forge credential — a FORGE READ with no offline path.',

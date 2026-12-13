@@ -14,7 +14,7 @@ import {
 } from '@harness/workflow/tools/task-contract/forge/forge-write'
 import { isRulingKind, RULING_KINDS, type RulingKind } from '@harness/workflow/tools/task-contract/ruling-ordinal'
 
-/** Where a Principal ruling is posted: a pull request, or the task Issue before any pull request exists. */
+/** Where a ruling is posted: a pull request, or the task Issue before any pull request exists. */
 type RulingTarget = 'pr' | 'issue'
 
 const KIND_LIST = RULING_KINDS.join('|')
@@ -40,7 +40,7 @@ const NO_CODE_REVIEW_CANDIDATE = 'no code-reviewer verdict comment found on this
 const NO_SECURITY_CANDIDATE = 'no security-review verdict comment found on this PR'
 
 /** Any line that opens a ruling marker comment, in any spelling: the command writes the marker, the file never does. */
-const AUTHORED_MARKER_LINE = /<!--[^>]*principal:ruling/i
+const AUTHORED_MARKER_LINE = /<!--[^>]*:ruling:/i
 
 function refuseIfCastsAVerdict(body: string, filePath: string, target: RulingTarget): void {
   const firstLine = body.split('\n', 1)[0] ?? ''
@@ -161,7 +161,7 @@ function postRuling(target: RulingTarget, args: string[]): void {
     ])
   }
   // Bare digits only: `ref` is spliced verbatim into the marker's HTML
-  // comment (`<!-- vinaya:principal:ruling:<ref>-<k> kind=<kind> -->`) and into
+  // comment (`<!-- vinaya:…:ruling:<ref>-<k> kind=<kind> -->`) and into
   // `gh`'s own argv — a URL or crafted ref could otherwise terminate the
   // comment early or forge a differently-shaped marker (a MEDIUM
   // security-review finding).

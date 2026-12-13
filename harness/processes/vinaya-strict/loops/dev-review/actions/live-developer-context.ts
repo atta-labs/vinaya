@@ -214,6 +214,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
   const publicationChangedPaths = (range: { base: string | null; extraPaths: string[] }): string[] => [
     ...new Set([...(range.base ? d.gitWorktreeChangedPaths(worktree, range.base) : []), ...range.extraPaths])
   ]
+  const committedPaths = (remoteHead: string | null): string[] => publicationChangedPaths(publicationRange(remoteHead))
   const worktreeChangedPaths = (remoteHead: string | null): string[] => {
     const unpushed = d.readUnpushedWorkDetail(worktree)
     const range = publicationRange(remoteHead)
@@ -262,8 +263,22 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         `the task's Surface could not be read, so the next change cannot be compared with it (continuing ruling ${continuation.rulingId}, kind ${continuation.kind})`,
         'Stop and report the failed Surface read; no change publishes until it can be read.'
       )
+    // A path the default branch itself moved is no task change: it is exempt, as the push classification exempts it.
+    let exempt = new Set<string>()
+    const tip = d.readDefaultBranchTip(defaultRemoteUrl)
+    const committedHead = d.readWorktreeHead(worktree)
+    if (tip !== null && committedHead !== null) {
+      const classified = d.classifyAgainstDefaultTip(
+        worktree,
+        committedHead,
+        tip,
+        committedPaths(rangeHead),
+        defaultRemoteUrl
+      )
+      if (classified !== null) exempt = new Set([...classified.sameAsTip, ...classified.mainDrift])
+    }
     const outside = worktreeChangedPaths(rangeHead).filter(
-      (path) => !surface.in.some((glob) => globCoversPath(glob, normalizeTouchedPath(path)))
+      (path) => !exempt.has(path) && !surface.in.some((glob) => globCoversPath(glob, normalizeTouchedPath(path)))
     )
     if (outside.length === 0) return null
     return refuse(
