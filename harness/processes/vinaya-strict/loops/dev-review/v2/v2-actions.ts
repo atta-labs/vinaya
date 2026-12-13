@@ -2314,9 +2314,9 @@ export function approvalCarryFor(
 function newestApprovedPair(task: TaskInput, results: Results): PostedVerdictBodies | null {
   const recorded = latestRecord(results)?.sendBack
   const sendBack = recorded?.kind === 'correction' ? recorded.corrects : recorded
-  if (sendBack?.baseline) return sendBack.baseline
-  // The newest judgment sent the Developer back: no older clean pair, held or posted, stands behind it.
+  // The newest judgment sent the Developer back: no older clean pair, kept, held or posted, stands behind it.
   if (sendBack?.kind === 'review' || sendBack?.kind === 'live-red') return null
+  if (sendBack?.baseline) return sendBack.baseline
   const held = heldVerdictBodies(results)
   if (held !== null) return held
   if (task.recoveredVerdicts) return task.recoveredVerdicts
@@ -2343,6 +2343,9 @@ function reenterWithApprovals(task: TaskInput, results: Results): { exitCode: nu
     fns.log?.(`No approval carries to ${head}: ${why}; both reviewers judge it in full.`)
     return none
   }
+  // The local checks and the security scan are skipped only because the pair was cast after them: a same-head pair
+  // judged this commit after its own scan, and an equivalent own patch is the patch that was scanned then. The ready
+  // push and the pull request's required CI still run on this exact head.
   // Approvals cover a published, clean candidate only: drift from the carried head was never judged by anyone.
   if (worktreeDriftFrom(task, head) !== null) return none
   const previous = latestRecord(results)

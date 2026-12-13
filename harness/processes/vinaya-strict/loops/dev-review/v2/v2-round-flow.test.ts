@@ -3344,6 +3344,24 @@ for (const agent of AGENTS) {
       expect(observed.spawns['security-reviewer']).toBe(1)
     })
 
+    test('a newer blocking verdict of one seat stands behind no older clean pair: both reviewers judge in full', async () => {
+      let blocking: { reviewer: string; security: string } | null = null
+      const observed = await runV2(agent, {
+        attachAtRound: 1,
+        setUp: (world) => {
+          world.commit(true)
+          const clean = world.approvalsOfHead()
+          blocking = {
+            reviewer: clean.reviewer.replace('VERDICT: APPROVE', 'VERDICT: REQUEST CHANGES'),
+            security: clean.security
+          }
+        },
+        postedVerdicts: () => blocking
+      })
+      expect(observed.spawns['code-reviewer']).toBe(1)
+      expect(observed.spawns['security-reviewer']).toBe(1)
+    })
+
     test('no posted approvals at all: both reviewers judge the head in full', async () => {
       const observed = await runV2(agent, { attachAtRound: 1, setUp: (world) => void world.commit(true) })
       expect(carries(observed)).toEqual([])
