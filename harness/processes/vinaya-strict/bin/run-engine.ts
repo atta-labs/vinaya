@@ -9,7 +9,7 @@ import type { PauseReason } from '../tools/dev-review-policy/types'
 import { loopStartedEvent } from '../tools/dev-review-policy/assess-round'
 import { installProcess } from '@harness/kernel/dev-process-socket/contract/install-process'
 import { vinayaProcessIntegration } from '../integration/process/process-integration'
-import { governedPrePushHook } from '../integration/artifacts'
+import { governedPrePushHook, TRACKED_HOOK_DIR } from '../integration/artifacts'
 import { detectVendoredVinaya } from '../tools/self-host'
 import { Database } from 'bun:sqlite'
 import type { RoleName } from '@harness/kernel/adapters/agents/manifest'
@@ -28,7 +28,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, resolve, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import {
@@ -283,7 +283,7 @@ import {
   type DispatchUsageReading,
   type UsageLimit
 } from '../loops/dev-review/dispatch/dispatch'
-import { loadConfig } from '../integration/config/compose'
+import { loadConfig, loadTrustAnchorConfigOrThrow } from '../integration/config/compose'
 import { crossRunnerRefusal, recordTaskRunner } from '../loops/dev-review/run-control/task-run-engine'
 import {
   createDispatchCapabilityTable,
@@ -3988,7 +3988,7 @@ export function publicationTransport(origin: string): 'https' | 'ssh' {
 
 /** Read authentication from the controller's user and system Git configuration, outside the checkout. */
 function publicationGitEnv(
-  gitDir: string,
+  repoRoot: string,
   protocol: 'https' | 'ssh',
   controller: NodeJS.ProcessEnv
 ): NodeJS.ProcessEnv {
@@ -4005,22 +4005,23 @@ function publicationGitEnv(
   for (const name of Object.keys(env)) if (name.startsWith('GIT_') && !trusted.has(name)) delete env[name]
   const authPattern =
     '^(credential\\.(helper|username|usehttppath|[^ ]+\\.(helper|username|usehttppath))|http\\.(extraheader|[^ ]+\\.extraheader)|core\\.sshcommand)$'
-  let settings = ''
-  try {
-    settings = execFileSync(
-      'git',
-      [`--git-dir=${gitDir}`, 'config', '--null', '--includes', '--get-regexp', authPattern],
-      {
-        cwd: gitDir,
-        env,
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe']
+  const settings = ['--system', '--global']
+    .map((scope) => {
+      if (scope === '--system' && env.GIT_CONFIG_NOSYSTEM === '1') return ''
+      try {
+        return execFileSync('git', ['config', scope, '--null', '--includes', '--get-regexp', authPattern], {
+          cwd: repoRoot,
+          env,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe']
+        })
+      } catch (error) {
+        const failure = error as { status?: number; stderr?: string }
+        if (failure.status === 1 || /No such file or directory/i.test(failure.stderr ?? '')) return ''
+        throw new Error('could not read controller Git authentication settings')
       }
-    )
-  } catch (error) {
-    if ((error as { status?: number }).status !== 1)
-      throw new Error('could not read controller Git authentication settings')
-  }
+    })
+    .join('')
   const entries = settings.split('\0').filter(Boolean)
   Object.assign(env, {
     GIT_CONFIG_GLOBAL: '/dev/null',
@@ -4037,6 +4038,70 @@ function publicationGitEnv(
   return env
 }
 
+function readPublicationAuthority(runtimeDir: string, task: number): { repository: string; origin?: string } | null {
+  const path = join(taskControlDir(runtimeDir, task), 'publication-authority.json')
+  let text: string
+  try {
+    text = readFileSync(path, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+  const value = JSON.parse(text) as { repository?: unknown; origin?: unknown }
+  if (typeof value?.repository !== 'string' || !/^[\w-]+\/[\w.-]+$/.test(value.repository))
+    throw new Error('invalid controller publication repository binding')
+  if (value.origin === undefined) return { repository: value.repository }
+  const repo = typeof value.origin === 'string' ? publicationRepository(value.origin) : null
+  if (!repo || `${repo.owner}/${repo.repo}`.toLowerCase() !== value.repository)
+    throw new Error('invalid controller publication transport binding')
+  return { repository: value.repository, origin: value.origin as string }
+}
+
+export function continuedPublicationOrigin(repoRoot: string, runtimeDir: string, task: number): string {
+  const stored = readPublicationAuthority(runtimeDir, task)
+  if (!stored) return publicationOrigin(repoRoot)
+  if (stored.origin) return stored.origin
+  // Earlier bindings recorded the repository alone. Preserve its identity even
+  // when the checkout can no longer supply its original transport.
+  try {
+    const current = publicationOrigin(repoRoot)
+    const repo = publicationRepository(current)
+    if (repo && `${repo.owner}/${repo.repo}`.toLowerCase() === stored.repository) return current
+  } catch {
+    // Legacy bindings used the canonical HTTPS URL.
+  }
+  return `https://github.com/${stored.repository}.git`
+}
+
+/** Extra installed checks come from the controller checkout or an explicit controller path. */
+export function publicationHookExtras(repoRoot: string, supplied?: string): string | null {
+  const root = realpathSync(repoRoot)
+  if (supplied !== undefined && !isAbsolute(supplied))
+    throw new Error('the controller pre-push hook must have an absolute path')
+  const installed = supplied ?? join(root, TRACKED_HOOK_DIR, 'pre-push')
+  if (supplied === undefined && !existsSync(installed)) return null
+  const path = realpathSync(installed)
+  if (path.startsWith(`${join(root, '.git')}${sep}`) || path.startsWith(`${join(root, '.worktrees')}${sep}`))
+    throw new Error('the controller pre-push hook is in worker-writable checkout metadata')
+  if (supplied === undefined && path !== installed)
+    throw new Error('the tracked controller pre-push hook must be a regular checkout file')
+  const script = readFileSync(path, 'utf8')
+  const start = '# >>> vinaya:managed:pre-push >>>'
+  const end = '# <<< vinaya:managed:pre-push <<<'
+  const first = script.indexOf(start)
+  const last = script.indexOf(end)
+  if (first < 0 && last < 0) return script
+  if (
+    first < 0 ||
+    last < first ||
+    script.indexOf(start, first + start.length) >= 0 ||
+    script.indexOf(end, last + end.length) >= 0
+  )
+    throw new Error('the controller pre-push hook has invalid managed block markers')
+  const extras = script.slice(0, first) + script.slice(last + end.length)
+  return extras.replace(/^#![^\n]*\n/, '').trim() ? extras : null
+}
+
 /** Bind repository identity across executions and rebuild the transport from the current controller. */
 export async function bindPublicationGit(
   repoRoot: string,
@@ -4051,7 +4116,7 @@ export async function bindPublicationGit(
   const repository = `${repo.owner}/${repo.repo}`.toLowerCase()
   const control = taskControlDir(runtimeDir, task)
   const path = join(control, 'publication-authority.json')
-  const binding = JSON.stringify({ repository })
+  const binding = JSON.stringify({ repository, origin })
   mkdirSync(control, { recursive: true, mode: 0o700 })
   // A resumed task created before this binding may already have a protected repository identity.
   const mirrors = join(control, 'execution-round')
@@ -4066,17 +4131,33 @@ export async function bindPublicationGit(
     writeFileSync(path, binding, { flag: 'wx', mode: 0o600 })
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-    const record = JSON.parse(readFileSync(path, 'utf8')) as { repository?: string }
-    if (record.repository !== repository)
+    const record = readPublicationAuthority(runtimeDir, task)
+    if (record?.repository !== repository)
       throw new Error('publication repository differs from the controller authority bound to this task')
   }
   const transport = mkdtempSync(join(control, 'publication-git-'))
-  const env = publicationGitEnv(transport, publicationTransport(origin), controller)
+  const env = publicationGitEnv(repoRoot, publicationTransport(origin), controller)
   execFileSync('git', ['init', '--bare', '--quiet', '--template=', transport], { env, cwd: transport, stdio: 'ignore' })
   const hooks = join(transport, 'hooks')
   mkdirSync(hooks, { mode: 0o700 })
   const hookPath = join(hooks, 'governed-pre-push')
-  writeFileSync(hookPath, renderHook(detectVendoredVinaya(repoRoot)), { mode: 0o700 })
+  const managedPath = join(hooks, 'managed-pre-push')
+  const extrasPath = join(hooks, 'installed-pre-push')
+  const extras = publicationHookExtras(repoRoot, controller.VINAYA_CONTROLLER_PRE_PUSH)
+  writeFileSync(managedPath, renderHook(detectVendoredVinaya(repoRoot)), { mode: 0o700 })
+  if (extras !== null) writeFileSync(extrasPath, extras, { mode: 0o700 })
+  writeFileSync(
+    hookPath,
+    [
+      '#!/bin/sh',
+      'records=$(cat) || exit 1',
+      'hooks=$(dirname "$0")',
+      ...(extras === null ? [] : ['printf "%s\\n" "$records" | sh "$hooks/installed-pre-push" "$@" || exit $?']),
+      'printf "%s\\n" "$records" | sh "$hooks/managed-pre-push" "$@"',
+      ''
+    ].join('\n'),
+    { mode: 0o700 }
+  )
   writeFileSync(
     join(hooks, 'pre-push'),
     [
@@ -4091,7 +4172,7 @@ export async function bindPublicationGit(
     ].join('\n'),
     { mode: 0o700 }
   )
-  return { gitDir: transport, env, hookPath }
+  return { gitDir: transport, env, hookPath, managedPath }
 }
 
 /** The controller-home locator is keyed by its checkout path, independent of Git origin. */
@@ -4121,8 +4202,21 @@ export function publicationRuntime(repoRoot: string, home: string, runtimeDir?: 
   return value.runtimeDir
 }
 
-async function liveRuntimeDir(repoRoot: string): Promise<string> {
-  const bound = publicationRuntime(repoRoot, homedir())
+export function continuedPublicationRuntime(
+  repoRoot: string,
+  home: string,
+  flow?: string,
+  task?: number
+): string | null {
+  if (flow !== undefined && flow !== 'v2') return null
+  const candidate = publicationRuntime(repoRoot, home)
+  return candidate && (flow === 'v2' || task === undefined || recordedRunFlow(candidate, task) === 'v2')
+    ? candidate
+    : null
+}
+
+async function liveRuntimeDir(repoRoot: string, flow?: string, task?: number): Promise<string> {
+  const bound = continuedPublicationRuntime(repoRoot, homedir(), flow, task)
   const fromEnv = process.env[RUNTIME_DIR_ENV_KEY]
   if (bound && fromEnv && resolve(fromEnv) !== bound)
     throw new Error('the requested runtime differs from the controller publication runtime for this checkout')
@@ -4130,6 +4224,22 @@ async function liveRuntimeDir(repoRoot: string): Promise<string> {
   if (fromEnv) return fromEnv
   const repo = liveRepo()
   return repo ? runtimeDirForRepoAsync(repo) : join(homedir(), '.vinaya', 'runtime')
+}
+
+/** Ready policies must describe the same repository whose ref the controller verifies. */
+export function publicationReadyPolicies(
+  repository: string,
+  fetch: (repository: string) => string = (slug) =>
+    execFileSync('gh', ['api', `repos/${slug}/contents/vinaya.config.json`, '--jq', '.content'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+) {
+  const load = () => loadTrustAnchorConfigOrThrow(() => fetch(repository))
+  return {
+    readyTestsPolicy: () => readTrustedReadyTestsPolicy(load),
+    requiredCiPolicy: () => readTrustedRequiredCiPolicy(load)
+  }
 }
 
 /** What a re-run of the live task reads: the forge, the prior launch record and the held verdicts on disk. */
@@ -4202,7 +4312,7 @@ async function runLive(
   process.env.VINAYA_RUN_ID = sink.runId
   const loopId = randomUUID()
   process.env.VINAYA_RUN = loopId
-  const origin = loaded.flowKey === 'v2' ? publicationOrigin(repoRoot) : null
+  const origin = loaded.flowKey === 'v2' ? continuedPublicationOrigin(repoRoot, runtimeDir, args.task) : null
   const repo = origin ? publicationRepository(origin) : liveRepo(repoRoot)
   const repository = repo ? `${repo.owner}/${repo.repo}` : null
   if (loaded.flowKey === 'v2' && !repository)
@@ -4283,10 +4393,10 @@ async function runLive(
       readUnpublishedWork(taskInput.worktreePath, taskInput.remoteHead?.() ?? null) ?? { dirtyFiles: [], aheadCount: 0 }
     // The ready-tests policy (local tests, or deferral to required CI) is the default branch's own opt-in, read on
     // each push for the ready push and the driver-owned repair pushes alike; nothing else decides it.
-    const readyTestsPolicy = () => readTrustedReadyTestsPolicy()
     // The required check a ready or repair publication owes, from the same trusted read and independent of where its
     // tests run: a locally tested head owes it exactly as a deferred one does.
-    const requiredCiPolicy = () => readTrustedRequiredCiPolicy()
+    if (!repository) throw new Error('ready publication needs the controller repository identity')
+    const { readyTestsPolicy, requiredCiPolicy } = publicationReadyPolicies(repository)
     const readyRemoteUrl = publicationUrl
     taskInput.v2 = {
       ...liveV2Functions({
@@ -4792,9 +4902,9 @@ export async function main(argv: readonly string[]): Promise<number> {
   // The run's flow is chosen by `--flow` (or, on a resume, recorded by the run it continues); none takes the default.
   // The process folder is this checkout's, or the copy an installed package carries under `dist/vinaya-strict`.
   const processFolder = processFolderFor()
-  const runtimeDir = await liveRuntimeDir(repoRoot)
   if (argv.includes('--resume')) {
     const args = parseResumeArgs(argv)
+    const runtimeDir = await liveRuntimeDir(repoRoot, args.flow)
     const result = await resumeEngine({
       args,
       runtimeDir,
@@ -4812,6 +4922,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     return result.exitCode
   }
   const named = parseArgs(argv)
+  const runtimeDir = await liveRuntimeDir(repoRoot, named.flow, named.task)
   // --task also continues an existing checkpoint, which keeps its effort unless `--effort` names another.
   const parsed: EngineArgs = {
     ...named,

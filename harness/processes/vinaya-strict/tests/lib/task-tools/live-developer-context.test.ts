@@ -1,16 +1,20 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { defaultControlStoreDeps, readEffect } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { tasksExecutionRoot } from '@harness/kernel/run-paths'
 import {
   bindPublicationGit,
+  continuedPublicationOrigin,
+  continuedPublicationRuntime,
+  publicationReadyPolicies,
   publicationRepository,
   publicationRuntime,
   readPublicationRef,
   readUnpublishedWork,
+  recordRunFlow,
   remoteHeadOf
 } from '@harness/workflow/bin/run-engine'
 import { pushBranchClassified } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-defaults'
@@ -96,15 +100,17 @@ describe('Engine publication transport reconciliation', () => {
     git('config', '--local', 'core.hooksPath', '.git/hooks')
     writeFileSync(join(checkout, '.git', 'hooks', 'pre-push'), '#!/bin/sh\nexit 0\n', { mode: 0o700 })
     const config = join(runtimeRoot, 'controller.gitconfig')
+    const conditional = join(runtimeRoot, 'checkout.gitconfig')
     const controller = { ...process.env, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: '1' }
-    writeFileSync(config, '[http "https://github.com/owner/service.api.git"]\nextraHeader = Example: fixture\n')
+    writeFileSync(config, `[includeIf "gitdir:${realpathSync(checkout)}/.git"]\npath = "${conditional}"\n`)
+    writeFileSync(conditional, '[http "https://github.com/owner/service.api.git"]\nextraHeader = Example: fixture\n')
     const https = 'https://github.com/owner/service.api.git'
     const bound = await bindPublicationGit(checkout, runtimeRoot, 8, https, controller)
     expect(Object.values(bound.env)).toContain('Example: fixture')
     expect(Object.values(bound.env)).not.toContain('untrusted-fixture-helper')
-    expect(readFileSync(bound.hookPath, 'utf8')).toContain('check --all --local')
+    expect(readFileSync(bound.managedPath, 'utf8')).toContain('check --all --local')
     expect(bound.env.GIT_ALLOW_PROTOCOL).toBe('https')
-    writeFileSync(config, '[http]\nextraHeader = Example: rotated\n[core]\nsshCommand = ssh -o BatchMode=yes\n')
+    writeFileSync(conditional, '[http]\nextraHeader = Example: rotated\n[core]\nsshCommand = ssh -o BatchMode=yes\n')
     const rotated = await bindPublicationGit(
       checkout,
       runtimeRoot,
@@ -114,7 +120,7 @@ describe('Engine publication transport reconciliation', () => {
       () => '#!/bin/sh\n# updated\n'
     )
     expect(Object.values(rotated.env)).toContain('Example: rotated')
-    expect(readFileSync(rotated.hookPath, 'utf8')).toContain('# updated')
+    expect(readFileSync(rotated.managedPath, 'utf8')).toContain('# updated')
     const ssh = await bindPublicationGit(checkout, runtimeRoot, 8, 'git@github.com:owner/service.api.git', controller)
     expect(ssh.env.GIT_ALLOW_PROTOCOL).toBe('ssh')
     expect(Object.values(ssh.env)).toContain('ssh -o BatchMode=yes')
@@ -123,17 +129,71 @@ describe('Engine publication transport reconciliation', () => {
     ).rejects.toThrow('differs')
   })
 
-  test('finds a continued checkout runtime after the shared origin changes', () => {
+  test('continues the original transport after an origin change and scopes runtime lookup to v2', async () => {
     const checkout = join(runtimeRoot, 'controller')
     const runtime = join(runtimeRoot, 'selected-runtime')
     mkdirSync(checkout)
     const git = (...args: string[]) => execFileSync('git', args, { cwd: checkout })
     git('init', '-q')
-    git('remote', 'add', 'origin', 'https://github.com/owner/selected.git')
+    const selected = 'git@github.com:owner/selected.git'
+    git('remote', 'add', 'origin', selected)
     expect(publicationRuntime(checkout, runtimeRoot, runtime)).toBe(runtime)
+    recordRunFlow(runtime, 8, 'v2')
+    recordRunFlow(runtime, 9, 'v1')
+    await bindPublicationGit(checkout, runtime, 8, selected)
     git('remote', 'set-url', 'origin', 'https://github.com/owner/unrelated.git')
-    expect(publicationRuntime(checkout, runtimeRoot)).toBe(runtime)
+    expect(continuedPublicationRuntime(checkout, runtimeRoot, undefined, 8)).toBe(runtime)
+    expect(continuedPublicationRuntime(checkout, runtimeRoot, 'v1', 8)).toBeNull()
+    expect(continuedPublicationRuntime(checkout, runtimeRoot, undefined, 9)).toBeNull()
+    expect(continuedPublicationOrigin(checkout, runtime, 8)).toBe(selected)
     expect(() => publicationRuntime(checkout, runtimeRoot, join(runtimeRoot, 'unrelated-runtime'))).toThrow('differs')
+  })
+
+  test('both ready policy reads use the bound repository', () => {
+    const reads: string[] = []
+    const required = { workflow: '.github/workflows/ci.yml', check: 'Vinaya CI' }
+    const policies = publicationReadyPolicies('owner/selected', (repository) => {
+      reads.push(repository)
+      return Buffer.from(JSON.stringify({ prePush: { readyTests: { mode: 'ci', ...required } } })).toString('base64')
+    })
+    expect(policies.readyTestsPolicy()).toEqual({ mode: 'ci', ...required })
+    expect(policies.requiredCiPolicy()).toEqual(required)
+    expect(reads).toEqual(['owner/selected', 'owner/selected'])
+  })
+
+  test('the shared storage and ready hook respects extra checks in the controller installation', async () => {
+    const checkout = join(runtimeRoot, 'controller')
+    mkdirSync(join(checkout, '.vinaya', 'hooks'), { recursive: true })
+    execFileSync('git', ['init', '-q'], { cwd: checkout })
+    writeFileSync(
+      join(checkout, '.vinaya', 'hooks', 'pre-push'),
+      [
+        '#!/bin/sh',
+        'echo installed-refusal',
+        'exit 7',
+        '# >>> vinaya:managed:pre-push >>>',
+        'echo old-managed',
+        '# <<< vinaya:managed:pre-push <<<'
+      ].join('\n')
+    )
+    const bound = await bindPublicationGit(
+      checkout,
+      runtimeRoot,
+      8,
+      'https://github.com/owner/service.git',
+      process.env,
+      () => '#!/bin/sh\necho new-managed\n'
+    )
+    for (const mode of ['storage', 'ready']) {
+      const run = spawnSync('sh', [bound.hookPath, 'origin', 'https://github.com/owner/service.git'], {
+        cwd: checkout,
+        env: { ...process.env, VINAYA_PUSH_MODE: mode },
+        input: 'fixture ref\n',
+        encoding: 'utf8'
+      })
+      expect(run.status).toBe(7)
+      expect(run.stdout.trim()).toBe('installed-refusal')
+    }
   })
 
   test('the real governed push and its ref read ignore a repointed worktree origin', async () => {
