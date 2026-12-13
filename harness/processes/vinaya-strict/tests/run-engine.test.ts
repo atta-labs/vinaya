@@ -101,11 +101,16 @@ import {
   RemoteBranchAbsentError
 } from '../loops/dev-review/standalone/dev-review-loop/gate-reading'
 import { findOpenPrForBranch } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
-import { readPauseState } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
+import {
+  readDriverLock,
+  readPauseState,
+  writeDriverLock
+} from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
 import {
   currentRunGeneration,
+  readEngineReentry,
   readEngineRestarts,
   resumeEffort,
   runIdentityOfTask,
@@ -315,7 +320,7 @@ const AGENT_LINES: Record<string, string[]> = {
   'security-reviewer': [review('security-reviewer')]
 }
 
-function stubRun(scenario: { failAt?: string; haltAt?: string; hostFails?: boolean } = {}): {
+function stubRun(scenario: { failAt?: string; haltAt?: string; hostFails?: boolean; runtimeDir?: string } = {}): {
   options: EngineRunOptions
   emitted: unknown[]
   calls: string[]
@@ -327,7 +332,7 @@ function stubRun(scenario: { failAt?: string; haltAt?: string; hostFails?: boole
   const emitted: unknown[] = []
   const observed: NodeLifecycle[] = []
   const control = createRunControl()
-  const runtimeDir = fixtureDir('engine-run-')
+  const runtimeDir = scenario.runtimeDir ?? fixtureDir('engine-run-')
   const actions: ActionRegistry = Object.fromEntries(
     [
       'vinaya.prepare-run',
@@ -788,9 +793,9 @@ describe('a published pull request that falls into conflict with the default bra
     ci?: 'green' | 'red' | 'pending'
   }
   /** A stub run whose first run opens PR #70; each later run attaches to it, and its first mergeability read is the conflict the re-entry answers. */
-  function publishedRun(reads: Read[]) {
-    const run = stubRun()
-    let reconciles = 0
+  function publishedRun(reads: Read[], runtimeDir?: string) {
+    const run = stubRun({ runtimeDir })
+    let reconciles = runtimeDir === undefined ? 0 : 1
     let conflictToAnswer = false
     const base = run.options.actions!
     run.options.actions = {
@@ -982,6 +987,38 @@ describe('a published pull request that falls into conflict with the default bra
     expect(driverLog).toContain(
       `PR #70 read red CI on its head once every run completed again, and its ${MAX_AUTOMATIC_CONFLICT_REENTRIES} automatic re-entries are spent; pausing for a person`
     )
+  })
+
+  test('a replacement carries the accepted red re-entry and its spent allowance into the next child', async () => {
+    const first = publishedRun([
+      { state: 'OPEN', mergeable: 'CONFLICTING' },
+      { state: 'OPEN', mergeable: 'MERGEABLE', ci: 'red' }
+    ])
+    const supervisor = 5000
+    const token = 'reentry-supervisor'
+    writeDriverLock(first.runtimeDir, 7, { pid: supervisor, token, startedAt: new Date().toISOString() })
+    const setSource = (run: ReturnType<typeof publishedRun>, revision: string, check: () => string) => {
+      run.options.revision = revision
+      run.options.lifecycle = {
+        ...run.options.lifecycle,
+        isPidAlive: (pid) => pid === supervisor,
+        source: { token, supervisor, check }
+      }
+    }
+    let sourceReads = 0
+    setSource(first, 'old', () => (++sourceReads === 1 ? 'old' : 'new'))
+    expect((await runEngine(first.options)).exitCode).toBe(ENGINE_REPLACE_EXIT)
+    expect(first.generation()).toBe(2)
+    expect(readEngineReentry(first.runtimeDir, 7)).toMatchObject({ attempt: 2, pr: 70, reason: 'red' })
+    expect(readDriverLock(first.runtimeDir, 7)).toMatchObject({ pid: supervisor, token })
+
+    const second = publishedRun([{ state: 'OPEN', mergeable: 'CONFLICTING' }], first.runtimeDir)
+    setSource(second, 'new', () => 'new')
+    const result = await runEngine(second.options)
+    expect(result.exitCode).toBe(2)
+    expect(second.generation()).toBe(MAX_AUTOMATIC_CONFLICT_REENTRIES + 1)
+    expect(spawned(second.calls, 'develop')).toBe(MAX_AUTOMATIC_CONFLICT_REENTRIES - 1)
+    expect(readTrace(result.tracePath).pauseReason).toBe('repeat_failure')
   })
 })
 
@@ -2971,6 +3008,7 @@ describe('a lost Engine child is replaced by one fresh execution of the same tas
       const dir = fixtureDir('replacement-runtime-')
       const observations = join(dir, 'observations')
       const checkpoint = join(dir, 'checkpoint')
+      const args = { ...original, agent, task: 98_742 }
       const file = 'harness/processes/vinaya-strict/bin/run-engine.ts'
       const git = (cwd: string, ...args: string[]) =>
         execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim()
@@ -2981,9 +3019,17 @@ describe('a lost Engine child is replaced by one fresh execution of the same tas
       const observe = [
         "import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'",
         "import { execFileSync } from 'node:child_process'",
+        `import { takeDriverLock } from ${JSON.stringify(resolve(import.meta.dir, '../bin/run-lifecycle.ts'))}`,
         `const revision = execFileSync('git', ['-C', ${JSON.stringify(checkout)}, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()`,
         'if (revision !== process.env.VINAYA_ENGINE_SOURCE_REVISION) process.exit(1)',
-        `const observe = (round: string) => appendFileSync(${JSON.stringify(observations)}, JSON.stringify({ pid: process.pid, revision, argv: process.argv.slice(2), round }) + '\\n')`
+        "const token = process.env.VINAYA_ENGINE_SOURCE_LOCK ?? ''",
+        'const supervisor = process.ppid',
+        'const deps = { pid: process.pid, now: () => new Date(), isPidAlive: (pid: number) => pid === supervisor, narrate: () => {} }',
+        `const check = (extra: { token: string; supervisor?: number }) => takeDriverLock(${JSON.stringify(dir)}, ${args.task}, { ...deps, ...extra })`,
+        'if (!check({ token, supervisor }).acquired) process.exit(1)',
+        'const contender = check({ token: "independent start" })',
+        'if (contender.acquired) process.exit(1)',
+        `const observe = (round: string) => appendFileSync(${JSON.stringify(observations)}, JSON.stringify({ pid: process.pid, owner: contender.holder.pid, revision, argv: process.argv.slice(2), round }) + '\\n')`
       ].join('\n')
       git(remote, 'init', '-b', 'stable')
       mkdirSync(join(remote, 'harness/processes/vinaya-strict/bin'), { recursive: true })
@@ -2997,7 +3043,6 @@ describe('a lost Engine child is replaced by one fresh execution of the same tas
       writeFileSync(join(remote, file), `${observe}\nobserve(readFileSync(${JSON.stringify(checkpoint)}, 'utf8'))\n`)
       commit()
       const current = git(remote, 'rev-parse', 'HEAD')
-      const args = { ...original, agent, task: 98_742 }
       expect(
         await superviseLive(args, dir, { scriptPath: join(checkout, file), source: { root: checkout, origin: remote } })
       ).toBe(0)
@@ -3008,6 +3053,9 @@ describe('a lost Engine child is replaced by one fresh execution of the same tas
       expect(first).toMatchObject({ revision: old, argv: childArgv(args), round: '4' })
       expect(second).toMatchObject({ revision: current, argv: childArgv(args), round: '4' })
       expect(second.pid).not.toBe(first.pid)
+      expect(first.owner).toBe(process.pid)
+      expect(second.owner).toBe(first.owner)
+      expect(readDriverLock(dir, args.task)).toBeNull()
       expect(readEngineRestarts(dir, args.task)).toBe(0)
     })
   }

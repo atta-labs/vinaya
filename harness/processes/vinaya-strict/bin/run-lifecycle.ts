@@ -1,11 +1,23 @@
 import { nextRoundNumber, type ReconstructedJournal } from '../tools/dev-review-policy/journal-reconstruction'
 import type { LoopState } from '../tools/dev-review-policy/types'
 import { execFileSync, spawn } from 'node:child_process'
-import { accessSync, constants, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import {
+  accessSync,
+  constants,
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { delimiter, dirname, join, resolve as resolvePath } from 'node:path'
-import { DRIVER_LOCK_FILENAME, ensureRunDir, runPath } from '@harness/kernel/run-paths'
+import { ensureRunDir, runPath } from '@harness/kernel/run-paths'
 import type { Writable } from 'node:stream'
-import { hostname } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import {
   type ControlStoreDeps,
   type EffectRecord,
@@ -87,7 +99,6 @@ import {
   resolveEscalation,
   StaleEscalationError,
   WrongTargetResolutionError,
-  writeDriverLock,
   type PauseState
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import {
@@ -141,13 +152,6 @@ export interface LockDeps {
 const refusal = (task: number, holder: LockHolder): string =>
   `refuses to start for task ${task} — a driver is already running (pid ${holder.pid}, started ${holder.startedAt})`
 
-export function transferEngineLock(root: string, task: number, claim: LockHolder & { token: string }): void {
-  const path = runPath(root, task, { area: 'task', file: DRIVER_LOCK_FILENAME })
-  const staged = `${path}.${process.pid}.tmp`
-  writeFileSync(staged, JSON.stringify(claim), { mode: 0o600 })
-  renameSync(staged, path)
-}
-
 /**
  * Takes the task's driver lock for this runner, as the standalone loop does: a live holder refuses the start
  * (and names itself), a dead one is taken over, and the claim itself is an exclusive create.
@@ -158,7 +162,8 @@ export function takeDriverLock(root: string, task: number, deps: LockDeps): Lock
   if (deps.supervisor !== undefined) {
     if (existing?.pid !== deps.supervisor || existing.token !== deps.token || !deps.isPidAlive(deps.supervisor))
       throw new Error('the Engine child cannot prove ownership of its supervisor’s driver lock')
-    transferEngineLock(root, task, claim)
+    // The child uses the reservation without changing the owner. Every other
+    // launcher still sees the live supervisor while the child is between legs.
     return { acquired: true, token: deps.token }
   }
   if (existing && deps.isPidAlive(existing.pid)) {
@@ -171,13 +176,9 @@ export function takeDriverLock(root: string, task: number, deps: LockDeps): Lock
     clearDriverLock(root, task)
   }
   if (!acquireDriverLockAtomic(root, task, claim)) {
-    // Lost a genuine race for a lock nobody held a moment ago: a live, different holder wins; anything
-    // else is a vanishingly narrow residual this single retry closes.
     const raced = readDriverLock(root, task)
-    if (raced && raced.pid !== deps.pid && deps.isPidAlive(raced.pid)) {
-      return { acquired: false, holder: raced, message: refusal(task, raced) }
-    }
-    writeDriverLock(root, task, claim)
+    if (raced) return { acquired: false, holder: raced, message: refusal(task, raced) }
+    throw new Error(`task ${task}'s driver lock changed during acquisition; retry the start`)
   }
   return { acquired: true, token: deps.token }
 }
@@ -1404,18 +1405,28 @@ export function onShutdownSignals(onSignal: (signal: 'SIGINT' | 'SIGTERM') => vo
 
 // The source checkout supplies the process, its flows and agents, the kernel, and the workspace Engine.
 const ENGINE_SOURCE_PATHS = [
-  'harness/processes/vinaya-strict',
-  'harness/kernel',
-  'packages/vinaya-engine',
-  'packages/log-sdk',
-  'packages/test-selection',
-  'apps/cli/src',
+  ...[
+    'harness/processes/vinaya-strict',
+    'harness/kernel',
+    'packages/vinaya-engine',
+    'packages/log-sdk',
+    'packages/test-selection',
+    'apps/cli/src'
+  ].flatMap((root) =>
+    ['ts', 'tsx', 'js', 'mjs', 'cjs', 'json', 'yaml', 'yml', 'sh', 'toml'].map(
+      (extension) => `:(glob)${root}/**/*.${extension}`
+    )
+  ),
+  ':(glob)harness/processes/vinaya-strict/executing/*/doctrine.md',
+  ':(glob)harness/processes/vinaya-strict/thinking/*-prompt.md',
+  ':(glob)harness/processes/vinaya-strict/loops/**/*-prompt.md',
   'tsconfig.json',
   'package.json',
   ':(exclude,glob)**/*.test.ts',
   ':(exclude,glob)**/tests/**',
   ':(exclude,glob)**/evals/**',
-  ':(exclude)harness/processes/vinaya-strict/loops/dev-review/loop.md'
+  ':(exclude,glob)**/fixtures/**',
+  ':(exclude,glob)**/retrospecting/**'
 ]
 
 const gitRevision = (value: string): string => {
@@ -1423,48 +1434,123 @@ const gitRevision = (value: string): string => {
   return value
 }
 
-function sourceGit(root: string, ...args: string[]): string {
-  return execFileSync('git', args, {
-    cwd: root,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: 30_000
-  }).trim()
+type SourceGit = (...args: string[]) => string
+
+/** Open only the checkout's objects, branch refs and index through controller-owned Git metadata. */
+function withEngineSourceGit<T>(
+  root: string,
+  transportEnv: NodeJS.ProcessEnv,
+  operation: (local: SourceGit, transport: SourceGit) => T
+): T {
+  const metadata = join(root, '.git')
+  if (!lstatSync(metadata).isDirectory()) throw new Error('the Engine source requires the primary driver checkout')
+  const scratch = mkdtempSync(join(tmpdir(), 'engine-source-git-'))
+  try {
+    const env: NodeJS.ProcessEnv = {
+      ...transportEnv,
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_TERMINAL_PROMPT: '0',
+      GIT_NO_REPLACE_OBJECTS: '1'
+    }
+    const git = (cwd: string, gitEnv: NodeJS.ProcessEnv, args: string[]): string =>
+      execFileSync(
+        'git',
+        ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'http.followRedirects=false', ...args],
+        { cwd, env: gitEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000 }
+      ).trim()
+
+    git(scratch, env, ['init', '--bare', '--template=', '--quiet', '.'])
+    rmdirSync(join(scratch, 'refs', 'heads'))
+    symlinkSync(join(metadata, 'refs', 'heads'), join(scratch, 'refs', 'heads'), 'dir')
+    symlinkSync(join(metadata, 'packed-refs'), join(scratch, 'packed-refs'))
+    const actualHead = (): string => readFileSync(join(metadata, 'HEAD'), 'utf8')
+    const head = actualHead()
+    writeFileSync(join(scratch, 'HEAD'), head)
+    const objects = { ...env, GIT_OBJECT_DIRECTORY: join(metadata, 'objects') }
+    const local: SourceGit = (...args) => {
+      if (actualHead() !== head) throw new Error('the Engine source checkout changed branches during the source check')
+      return git(scratch, { ...objects, GIT_INDEX_FILE: join(metadata, 'index') }, [
+        `--git-dir=${scratch}`,
+        `--work-tree=${root}`,
+        ...args
+      ])
+    }
+    const transport: SourceGit = (...args) => git(scratch, objects, [`--git-dir=${scratch}`, ...args])
+    return operation(local, transport)
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+function cleanSourceHead(git: SourceGit): string {
+  if (git('status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=all') !== '')
+    throw new Error('the Engine source checkout is dirty')
+  if (
+    git('ls-files', '-v', '-z')
+      .split('\0')
+      .some((entry) => /^[a-zS] /.test(entry))
+  )
+    throw new Error('the Engine source checkout index hides tracked files')
+  return gitRevision(git('rev-parse', '--verify', 'HEAD^{commit}'))
+}
+
+function sourceBaseEnvironment(): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')))
 }
 
 export function cleanEngineRevision(root: string): string {
-  if (sourceGit(root, 'status', '--porcelain=v1', '--untracked-files=all') !== '')
-    throw new Error('the Engine source checkout is dirty')
-  return gitRevision(sourceGit(root, 'rev-parse', '--verify', 'HEAD^{commit}'))
+  return withEngineSourceGit(root, sourceBaseEnvironment(), cleanSourceHead)
 }
 
 /** Checks source equality separately from moving the driver checkout. Only the supervisor moves it. */
-export function currentEngineSource(root: string, origin: string, loaded: string, refresh = false): string {
-  const checkout = cleanEngineRevision(root)
+export function currentEngineSource(
+  root: string,
+  origin: string,
+  loaded: string,
+  refresh = false,
+  transportEnv = sourceBaseEnvironment()
+): string {
   gitRevision(loaded)
-  const advertised = sourceGit(root, 'ls-remote', '--symref', '--', origin, 'HEAD')
-  const branch = /^ref: (refs\/heads\/[^\s]+)\tHEAD$/m.exec(advertised)?.[1]
-  const revision = /^([a-f0-9]{40})\tHEAD$/m.exec(advertised)?.[1]
-  if (branch === undefined || branch.startsWith('refs/heads/task/') || revision === undefined)
-    throw new Error('the trusted default branch or its revision could not be resolved')
-  // Verify the fetched object against the advertisement. A concurrent ref move can be retried from the pause.
-  sourceGit(root, 'fetch', '--no-tags', '--no-write-fetch-head', '--', origin, branch)
-  if (sourceGit(root, 'ls-remote', '--symref', '--', origin, 'HEAD') !== advertised)
-    throw new Error('the trusted default branch changed during the source read')
-  sourceGit(root, 'merge-base', '--is-ancestor', loaded, revision)
-  sourceGit(root, 'merge-base', '--is-ancestor', checkout, revision)
-  const localBranch = sourceGit(root, 'symbolic-ref', '--quiet', 'HEAD')
-  if (localBranch !== branch) throw new Error(`the Engine source checkout must be on ${branch}`)
-  const compared = refresh ? checkout : loaded
-  const changed = sourceGit(root, 'diff', '--name-only', compared, revision, '--', ...ENGINE_SOURCE_PATHS) !== ''
-  if (cleanEngineRevision(root) !== checkout || sourceGit(root, 'symbolic-ref', '--quiet', 'HEAD') !== branch)
-    throw new Error('the Engine source checkout changed during the source check')
-  if (!changed) return compared
-  if (!refresh) return revision
-  sourceGit(root, 'merge', '--ff-only', revision)
-  if (cleanEngineRevision(root) !== revision)
-    throw new Error('the Engine source checkout did not reach the trusted revision')
-  return revision
+  return withEngineSourceGit(root, transportEnv, (git, transport) => {
+    const checkout = cleanSourceHead(git)
+    const advertised = transport('ls-remote', '--symref', '--', origin, 'HEAD')
+    const branch = /^ref: (refs\/heads\/[^\s]+)\tHEAD$/m.exec(advertised)?.[1]
+    const revision = /^([a-f0-9]{40})\tHEAD$/m.exec(advertised)?.[1]
+    if (branch === undefined || branch.startsWith('refs/heads/task/') || revision === undefined)
+      throw new Error('the trusted default branch or its revision could not be resolved')
+    // Verify the fetched object against the advertisement. A concurrent ref move can be retried from the pause.
+    const fetched = 'refs/vinaya-engine/default'
+    transport(
+      '-c',
+      'fetch.fsckObjects=true',
+      'fetch',
+      '--no-tags',
+      '--no-write-fetch-head',
+      '--no-recurse-submodules',
+      '--',
+      origin,
+      `${branch}:${fetched}`
+    )
+    if (
+      transport('rev-parse', '--verify', fetched) !== revision ||
+      transport('ls-remote', '--symref', '--', origin, 'HEAD') !== advertised
+    )
+      throw new Error('the trusted default branch changed during the source read')
+    git('merge-base', '--is-ancestor', loaded, revision)
+    git('merge-base', '--is-ancestor', checkout, revision)
+    const localBranch = git('symbolic-ref', '--quiet', 'HEAD')
+    if (localBranch !== branch) throw new Error(`the Engine source checkout must be on ${branch}`)
+    const compared = refresh ? checkout : loaded
+    const changed = git('diff', '--name-only', compared, revision, '--', ...ENGINE_SOURCE_PATHS) !== ''
+    if (cleanSourceHead(git) !== checkout) throw new Error('the Engine source checkout changed during the source check')
+    if (!changed) return compared
+    if (!refresh) return revision
+    git('merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', revision)
+    if (cleanSourceHead(git) !== revision)
+      throw new Error('the Engine source checkout did not reach the trusted revision')
+    return revision
+  })
 }
 
 export const ENGINE_REPLACE_EXIT = 75
@@ -1481,12 +1567,15 @@ export interface EngineContinuation {
 const engineContinuationPath = (root: string, task: number): string =>
   runPath(root, task, { area: 'control', file: 'engine-continuation.json' })
 
-export function writeEngineContinuation(root: string, task: number, continuation: EngineContinuation): void {
-  const path = engineContinuationPath(root, task)
+function writeEngineDecision(root: string, path: string, decision: unknown): void {
   ensureRunDir(dirname(path), root)
   const staged = `${path}.${process.pid}.tmp`
-  writeFileSync(staged, JSON.stringify(continuation), { mode: 0o600 })
+  writeFileSync(staged, JSON.stringify(decision), { mode: 0o600 })
   renameSync(staged, path)
+}
+
+export function writeEngineContinuation(root: string, task: number, continuation: EngineContinuation): void {
+  writeEngineDecision(root, engineContinuationPath(root, task), continuation)
 }
 
 export function readEngineContinuation(root: string, task: number): EngineContinuation | null {
@@ -1500,6 +1589,39 @@ export function readEngineContinuation(root: string, task: number): EngineContin
       (record.round !== undefined && (!Number.isInteger(record.round) || record.round < 0))
     )
       throw new Error('invalid Engine continuation record')
+    return record
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+}
+
+export interface EngineReentry {
+  checkpointId: string
+  attempt: number
+  pr: number
+  reason: 'conflicting' | 'red'
+}
+
+const engineReentryPath = (root: string, task: number): string =>
+  runPath(root, task, { area: 'control', file: 'engine-reentry.json' })
+
+export function writeEngineReentry(root: string, task: number, reentry: EngineReentry): void {
+  writeEngineDecision(root, engineReentryPath(root, task), reentry)
+}
+
+export function readEngineReentry(root: string, task: number): EngineReentry | null {
+  try {
+    const record = JSON.parse(readFileSync(engineReentryPath(root, task), 'utf8')) as EngineReentry
+    if (
+      typeof record?.checkpointId !== 'string' ||
+      !Number.isSafeInteger(record.attempt) ||
+      record.attempt < 1 ||
+      !Number.isSafeInteger(record.pr) ||
+      record.pr < 1 ||
+      (record.reason !== 'conflicting' && record.reason !== 'red')
+    )
+      throw new Error('invalid Engine re-entry record')
     return record
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
