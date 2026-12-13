@@ -141,6 +141,16 @@ describe('isProseLocation (#543 O5)', () => {
     expect(isProseLocation('harness/processes/vinaya-strict/executing/developer/doctrine.md:12')).toBe(true)
   })
 
+  test('an extensionless repository path containing "comment" keeps its blocking severity; a body or comment location is still capped', () => {
+    expect(isProseLocation('tools/review/comment')).toBe(false)
+    expect(isProseLocation('PR body:12')).toBe(true)
+    const at = (location: string) =>
+      classifyFinding({ severity: 'MAJOR', location }, CODE_REVIEW_SEVERITY_ORDER, 'MAJOR').outcome
+    expect(at('tools/review/comment')).toBe('blocking')
+    expect(at('PR body')).toBe('non_blocking')
+    expect(at('a PR comment')).toBe('non_blocking')
+  })
+
   test('never matches a source or test file', () => {
     expect(isProseLocation('src/foo.ts:12')).toBe(false)
     expect(isProseLocation('apps/cli/tests/foo.test.ts:1')).toBe(false)

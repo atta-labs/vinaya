@@ -142,7 +142,36 @@ export function isProseLocation(location: string): boolean {
 /** The PR body or a PR/review comment — the prose locations that are not repository files, unlike a role file. */
 function isBodyOrCommentLocation(location: string): boolean {
   if (FILE_SHAPED_LOCATION.test(location)) return false
+  // A path separator makes the location a repository path, however its last
+  // segment is spelled: an extensionless `.../comment` is a file, not a comment.
+  if (location.includes('/')) return false
   return PROSE_LOCATION_PATTERNS.some((pattern) => pattern.test(location))
+}
+
+/** One whitespace-separated token that is a repository file path: a directory separator, or a bare file name with a known extension, optionally with `:line`. */
+const REPOSITORY_PATH_TOKEN =
+  /^[\w@.~-]*(?:\/[\w@.~+-]+)+(?::\d+)?$|^[\w@~-][\w@.~-]*\.(?:tsx?|jsx?|mjs|cjs|json|md|ya?ml|sh|toml|css|html|sql|txt)(?::\d+)?$/
+
+/**
+ * `true` when `evidence` cites a repository file path other than a role file
+ * (a role file stays prose, so it never counts). Wrapping quotes, brackets
+ * and trailing sentence punctuation are stripped from each token first. It
+ * keeps a `NOT MET` objective that names a real file from being reclassified
+ * as prose just because the same evidence also mentions the PR body or a
+ * comment.
+ */
+export function evidenceNamesRepositoryPath(evidence: string): boolean {
+  return evidence
+    .split(/\s+/)
+    .map((token) => token.replace(/^[("'`[]+/, '').replace(/[)"'`\],;.]+$/, ''))
+    .some((token) => token.length > 0 && REPOSITORY_PATH_TOKEN.test(token) && !ROLE_FILE_LOCATION.test(token))
+}
+
+/** `true` when objective `evidence` names only prose (a PR body section, a comment or a role file) and no other repository file path anywhere. */
+export function isProseOnlyEvidence(evidence: string): boolean {
+  if (evidenceNamesRepositoryPath(evidence)) return false
+  if (ROLE_FILE_LOCATION.test(evidence)) return true
+  return PROSE_LOCATION_PATTERNS.some((pattern) => pattern.test(evidence))
 }
 
 /**
