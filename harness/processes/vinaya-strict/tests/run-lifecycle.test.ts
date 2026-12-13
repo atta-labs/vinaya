@@ -2296,6 +2296,7 @@ describe('the supervisor restarts a crashed Engine child from its checkpoint', (
     cancelled?: () => boolean
     foreign?: LockHolder | null
     recordFails?: boolean
+    held?: () => boolean
   }) => {
     const calls: string[] = []
     let budget = options.budget ?? 0
@@ -2320,6 +2321,7 @@ describe('the supervisor restarts a crashed Engine child from its checkpoint', (
       liveDriver: () => options.foreign ?? null,
       fenceChild: (pid) => calls.push(`fence:${pid}`),
       cancelled: options.cancelled ?? (() => false),
+      ...(options.held ? { heldPause: options.held } : {}),
       narrate: (line) => calls.push(`say:${line}`),
       reportStop: (outcome) => calls.push(`report:${outcome}`),
       recordRecovery: ({ attempt }) => calls.push(`recovery:${attempt}`)
@@ -2338,6 +2340,50 @@ describe('the supervisor restarts a crashed Engine child from its checkpoint', (
     expect(result).toEqual({ outcome: 'finished', exitCode: 0, restarts: 1 })
     const order = run.calls.filter((call) => !call.startsWith('say:'))
     expect(order).toEqual(['spawn', 'fence:1000', 'record', 'recovery:1', 'spawn', 'fence:1001'])
+  })
+
+  test('a SIGTERM that stops a child holding a pause ends supervision with no launch, charge or claim', async () => {
+    for (const exit of [
+      { code: null, signal: 'SIGTERM' },
+      { code: 143, signal: null }
+    ]) {
+      const run = fake({ exits: [exit], held: () => true })
+      expect(await superviseEngine(run.deps)).toEqual({ outcome: 'cancelled', exitCode: 143, restarts: 0 })
+      expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(1)
+      expect(run.calls).not.toContain('record')
+      expect(run.budget()).toBe(0)
+    }
+  })
+
+  test('a SIGKILL of a child holding a pause is still a crash: one restart is spent', async () => {
+    const run = fake({
+      exits: [
+        { code: null, signal: 'SIGKILL' },
+        { code: 2, signal: null }
+      ],
+      held: () => true
+    })
+    expect(await superviseEngine(run.deps)).toEqual({ outcome: 'finished', exitCode: 2, restarts: 1 })
+    expect(run.budget()).toBe(1)
+  })
+
+  test('a SIGTERM with no held pause, or with an unreadable pause check, is a crash that spends one restart', async () => {
+    for (const held of [
+      () => false,
+      () => {
+        throw new Error('unreadable')
+      }
+    ]) {
+      const run = fake({
+        exits: [
+          { code: null, signal: 'SIGTERM' },
+          { code: 0, signal: null }
+        ],
+        held
+      })
+      expect(await superviseEngine(run.deps)).toEqual({ outcome: 'finished', exitCode: 0, restarts: 1 })
+      expect(run.budget()).toBe(1)
+    }
   })
 
   test('a child that ends on its own terms is never replaced', async () => {

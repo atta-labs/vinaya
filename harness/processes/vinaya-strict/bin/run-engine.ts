@@ -255,6 +255,7 @@ import {
   readDriverLock,
   readResolutionRecord,
   PAUSE_REASON_PROFILE,
+  pauseStatePath,
   readPauseState
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import { formatAgentLine } from '@harness/kernel/adapters/agents/agent-line'
@@ -1827,6 +1828,27 @@ const reentryReason = (reason: EngineReentry['reason']): string =>
  * host and, once found, the pull request, as the standalone driver's do; the
  * caller's own values are restored afterwards.
  */
+/**
+ * Whether the task still holds a pause: a readable pause record whose escalation has no resolution, or a cancel. The
+ * record stays on disk after a ruling continues the run, so a consumed non-cancel resolution means the pause was
+ * already continued and a replacement child runs the checkpoint instead. A resolution that cannot be read counts as
+ * still held, the safe side: no turn starts.
+ */
+export function pauseStillHeld(
+  runtimeDir: string,
+  task: number,
+  readResolution: (task: number, escalationId: string) => { decision: string } | null = readResolutionRecord
+): boolean {
+  const held = readPauseState(runtimeDir, task)
+  if (held === null) return false
+  try {
+    const resolved = readResolution(task, held.escalationId ?? escalationIdFor(held.task, held.round, held.head))
+    return resolved === null || resolved.decision === 'cancel'
+  } catch {
+    return true
+  }
+}
+
 export async function runEngine(options: EngineRunOptions): Promise<EngineRunResult> {
   const saved = { task: process.env.VINAYA_TASK, host: process.env.VINAYA_HOST, pr: process.env.VINAYA_PR }
   process.env.VINAYA_TASK = String(options.args.task)
@@ -2516,6 +2538,9 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       }
       narrate(`Engine child ${process.pid} loaded source revision ${revision}`)
     }
+    // A supervised child that no ruling, reset or explicit resume continues answers, once, to a pause its
+    // predecessor held: it returns to that pause before any checkpoint step runs.
+    let heldPauseChecked = false
     const runLeg = async (): Promise<void> => {
       outcome = null
       error = undefined
@@ -2526,6 +2551,45 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         refuseCheckpoint(refusedFile)
         translator.endLeg(legOutcome as LegOutcome)
         return
+      }
+      if (!heldPauseChecked) {
+        heldPauseChecked = true
+        if (lifecycle.source && legResume === null) {
+          const raw = readPauseState(options.runtimeDir, args.task)
+          const held =
+            raw !== null && !pauseStillHeld(options.runtimeDir, args.task, lifecycle.watch?.deps.readResolution)
+              ? null
+              : raw
+          const unreadable = raw === null && existsSync(pauseStatePath(options.runtimeDir, args.task))
+          const mismatch =
+            held === null
+              ? null
+              : held.task !== args.task
+                ? `it records task ${held.task}`
+                : held.agent !== undefined && held.agent !== args.agent
+                  ? `it records agent ${held.agent}, not ${args.agent}`
+                  : null
+          if (unreadable || mismatch !== null) {
+            const refusal = `not resuming: the task's held pause record ${
+              unreadable ? 'cannot be read' : `does not match this run (${mismatch})`
+            }; no turn is started and the record is left as it is`
+            narrate(refusal)
+            error = refusal
+            legOutcome = { reason: 'failed' }
+            translator.endLeg(legOutcome)
+            return
+          }
+          if (held !== null) {
+            narrate(
+              `the task holds its ${held.reason} pause (escalation ${held.escalationId ?? escalationIdFor(held.task, held.round, held.head)}); the run returns to it before any step runs`
+            )
+            pausedFor = held.reason
+            narrateStage({ round: held.round, stage: stageOfPause(held.reason, held.detail), reason: held.reason })
+            legOutcome = { reason: 'paused', haltReason: handoffHaltReason(held.reason) }
+            translator.endLeg(legOutcome)
+            return
+          }
+        }
       }
       let choice = await chooseStart(saver, identity)
       if (choice.kind === 'refused') {
@@ -5216,6 +5280,7 @@ export async function superviseLive(
       completed: async () =>
         (await checkpointCompleted(runtimeDir, args.task)) &&
         !(source && (await recordExplicitContinuation(runtimeDir, args.task, undefined))),
+      heldPause: () => pauseStillHeld(runtimeDir, args.task),
       cancelled: () => {
         if (signalled !== null) return true
         const held = readPauseState(runtimeDir, args.task)
