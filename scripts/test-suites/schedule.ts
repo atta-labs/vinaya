@@ -79,6 +79,8 @@ import {
   type TestTempRun
 } from '../../harness/kernel/conformance/unit/test-temp.js'
 import { ROUND_TEST_FILE_CONCURRENCY } from '../../harness/processes/vinaya-strict/loops/dev-review/v2/round-test-lock.js'
+import type { RoundTestAttempt } from '../../harness/processes/vinaya-strict/executing/actions.js'
+import { type CiFileRuling, type RuleEnvironment, type RerunFile, ruleFailingFiles } from './file-rule.js'
 import { passEntriesOfRun } from './repository-selection.js'
 import { type InventoryView, readTestInventory, type TestIdentity } from './inventory-check.js'
 
@@ -1154,6 +1156,98 @@ export async function runGroups(
   return { failedRunners, problems, executions, failedTests, outcomes, passedOnRetry }
 }
 
+/** The test cases a Bun JUnit report says failed: each `<testcase>` holding a `<failure>` or `<error>`, by name, sorted. */
+export function bunJunitFailedCases(xml: string): string[] {
+  const names = new Set<string>()
+  for (const found of xml.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)) {
+    if (found[2] === undefined || !/<(?:failure|error)\b/.test(found[2])) continue
+    const name = /\bname="([^"]*)"/.exec(found[1] ?? '')?.[1]
+    if (name !== undefined) names.add(xmlText(name))
+  }
+  return [...names].sort()
+}
+
+/** What the file-level rule made of a required run's failures. */
+export type ScheduledRuling =
+  | { applies: false; reason: string }
+  | { applies: true; rulings: CiFileRuling[]; blocking: string[] }
+
+/**
+ * Applies the file-level test rule to the failures of one `runGroups` result. It applies only when the runners
+ * executed exactly their scheduled files (no problem) and every failed runner is a trusted Bun runner that named the
+ * failing files: a crash, a missing or untrusted report, an unnamed failure or a non-Bun runner stays red without
+ * a rerun. `reports` holds each group's last JUnit report by group id. The default `rerun` runs the file's own
+ * group again, alone, through {@link runGroups}; a group that failed first and passed on its own retry counts as
+ * failed, never as the green attempt.
+ */
+export async function ruleScheduledFailures(input: {
+  repoRoot: string
+  groups: readonly NativeGroup[]
+  result: RunResult
+  reports: ReadonlyMap<string, string>
+  head: string
+  base: string
+  rerun?: RerunFile
+  env?: RuleEnvironment
+}): Promise<ScheduledRuling> {
+  const { result } = input
+  if (result.failedRunners.length === 0) return { applies: false, reason: 'no runner failed' }
+  if (result.problems.length > 0)
+    return { applies: false, reason: 'the runners did not execute exactly the scheduled files' }
+  const failures = []
+  for (const id of result.failedRunners) {
+    const group = input.groups.find((candidate) => candidate.id === id)
+    const named = result.failedTests[id]
+    const outcome = result.outcomes?.find((candidate) => candidate.group === id)
+    if (group === undefined || group.runner !== 'bun' || named === undefined || named === 'all' || !outcome?.trusted)
+      return { applies: false, reason: `the runner ${id} did not name its failing files in a trusted report` }
+    const xml = input.reports.get(id)
+    if (xml === undefined) return { applies: false, reason: `the runner ${id} left no readable report` }
+    for (const test of named) failures.push({ group, test, names: bunJunitFailedCases(xml) })
+  }
+  const { classifyRoundTestFailure, ROUND_TEST_HEAD_ATTEMPTS } = await import(
+    '../../harness/processes/vinaya-strict/executing/actions.js'
+  )
+  const rerun: RerunFile =
+    input.rerun ??
+    (async (root, group, test): Promise<RoundTestAttempt> => {
+      let report: string | undefined
+      const run = await runGroups(root, [group], {
+        groupTimeLimitMs: GROUP_TIME_LIMIT_MS,
+        concurrency: 1,
+        log: () => {},
+        onReport: (_group, xml) => {
+          report = xml
+        }
+      })
+      const outcome = run.outcomes?.[0]
+      if (run.problems.length > 0)
+        return { outcome: 'none', detail: 'the rerun did not execute exactly the scheduled file' }
+      if (run.failedRunners.length === 0 && (run.passedOnRetry ?? []).length === 0 && outcome?.trusted === true)
+        return { outcome: 'passed' }
+      if ((run.passedOnRetry ?? []).length > 0) return { outcome: 'failed', failedNames: [] }
+      const failed = run.failedTests[group.id]
+      if (outcome?.trusted === true && Array.isArray(failed) && failed.includes(test))
+        return { outcome: 'failed', failedNames: report === undefined ? [] : bunJunitFailedCases(report) }
+      return { outcome: 'none', detail: 'the rerun ended without a trusted report naming the failing file' }
+    })
+  const rulings = await ruleFailingFiles({
+    repoRoot: input.repoRoot,
+    head: input.head,
+    base: input.base,
+    failures,
+    rerun,
+    classify: classifyRoundTestFailure,
+    headAttempts: ROUND_TEST_HEAD_ATTEMPTS,
+    ...(input.env ? { env: input.env } : {})
+  })
+  return {
+    applies: true,
+    rulings,
+    blocking: rulings.filter((ruling) => ruling.classification === 'blocking').map((ruling) => ruling.test)
+  }
+}
+
 // ── Command line ───────────────────────────────────────────────────────────
 
 function argValue(argv: readonly string[], flag: string): string | undefined {
@@ -1248,10 +1342,14 @@ async function main(argv: readonly string[]): Promise<number> {
   ])
   // Each Bun group's report, kept as the pass entries a later run of the same pull request reuses.
   const reports: { cwd: string; xml: string }[] = []
+  const reportOf = new Map<string, string>()
   const result = await runGroups(repoRoot, groups, {
     groupTimeLimitMs: GROUP_TIME_LIMIT_MS,
     concurrency,
-    onReport: (group, xml) => reports.push({ cwd: group.cwd, xml })
+    onReport: (group, xml) => {
+      reports.push({ cwd: group.cwd, xml })
+      reportOf.set(group.id, xml)
+    }
   })
   const passesFile = argValue(argv, '--pass-entries')
   if (passesFile) {
@@ -1281,6 +1379,24 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   if (result.problems.length > 0)
     summary([`The runners did not execute exactly the scheduled files: ${result.problems.length} problem(s).`])
+  // The file-level test rule: only a run the workflow's trusted control gave the pull request's base commit.
+  const ruleBase = argValue(argv, '--file-rule-base')
+  if (ruleBase && result.failedRunners.length > 0) {
+    const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).stdout.trim()
+    const approved = argValue(argv, '--approved-head')
+    const ruled = await ruleScheduledFailures({ repoRoot, groups, result, reports: reportOf, head, base: ruleBase })
+    if (!ruled.applies) {
+      const line = `The file-level test rule does not apply: ${ruled.reason}; the failure stands.`
+      process.stderr.write(`vinaya schedule: ${line}\n`)
+      summary([line])
+      return 1
+    }
+    const lines = ruled.rulings.map((ruling) => `- ${ruling.test}: ${ruling.classification} (${ruling.reason})`)
+    const header = `File-level test rule at tested ${head.slice(0, 12)}${approved ? ` (pull request head ${approved.slice(0, 12)})` : ''}, base ${ruleBase.slice(0, 12)}:`
+    process.stderr.write(`vinaya schedule: ${header}\n${lines.join('\n')}\n`)
+    summary([header, ...lines])
+    return ruled.blocking.length > 0 ? 1 : 0
+  }
   return result.failedRunners.length > 0 || result.problems.length > 0 ? 1 : 0
 }
 

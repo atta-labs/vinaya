@@ -51,6 +51,7 @@ import {
   FILE_LEVEL_TESTS_PATH,
   FILES_PER_RUNNER,
   GH_GUARD_SOURCE,
+  bunJunitFailedCases,
   GROUP_TIME_LIMIT_MS,
   type GroupOutcome,
   groupOutcomeOf,
@@ -58,6 +59,7 @@ import {
   outsideCallTests,
   type RunnerStart,
   readShardLists,
+  ruleScheduledFailures,
   runGroups,
   runnerCommand,
   runTestTempRoot,
@@ -1469,5 +1471,128 @@ describe('the outside-call list', () => {
   test('is read by the scheduler as the set of files that run with the real gh', () => {
     expect([...outsideCallTests(REPO_ROOT)].sort()).toEqual(Object.keys(list).sort())
     expect(outsideCallTests(join(tmpdir(), 'no-such-repository')).size).toBe(0)
+  })
+})
+
+describe('the file-level test rule for a required run', () => {
+  const HEAD = 'a'.repeat(40)
+  const BASE = 'b'.repeat(40)
+  const FILE = 'pkg/a.test.ts'
+  const fileGroup = (test: string): NativeGroup =>
+    ({ id: `bun:${test}`, runner: 'bun', cwd: '.', tests: [test] }) as unknown as NativeGroup
+  const outcomeOf = (t: string, trusted = true) =>
+    ({
+      group: `bun:${t}`,
+      executed: [t],
+      failed: [t],
+      unreported: [],
+      trusted,
+      confirmed: [],
+      obligations: [t]
+    }) as GroupOutcome
+  const failedRun = (trusted = true) => ({
+    failedRunners: [`bun:${FILE}`],
+    problems: [] as unknown[],
+    executions: [],
+    failedTests: { [`bun:${FILE}`]: [FILE] } as Record<string, string[] | 'all'>,
+    outcomes: [outcomeOf(FILE, trusted)]
+  })
+  const xml = (name: string) =>
+    `<testsuites failures="1"><testsuite file="a.test.ts" failures="1"><testcase name="${name}"><failure type="x"/></testcase></testsuite></testsuites>`
+  type Verdict = 'passed' | 'failed' | 'none'
+  const run = async (options: {
+    changed?: string[]
+    rerun: (onHead: boolean) => Verdict
+    revParse?: number
+    lock?: number
+    result?: ReturnType<typeof failedRun>
+    head?: string
+  }) => {
+    const calls: string[] = []
+    const ruled = await ruleScheduledFailures({
+      repoRoot: REPO_ROOT,
+      groups: [fileGroup(FILE)],
+      result: (options.result ?? failedRun()) as never,
+      reports: new Map([[`bun:${FILE}`, xml('case one')]]),
+      head: options.head ?? HEAD,
+      base: BASE,
+      env: {
+        git: (args) => {
+          if (args[0] === 'rev-parse') {
+            const ref = String(args.at(-1)).replace('^{commit}', '')
+            if (options.revParse !== undefined && ref === BASE) return { status: options.revParse, stdout: '' }
+            return { status: 0, stdout: ref === 'HEAD' ? HEAD : ref }
+          }
+          if (args[0] === 'diff' && args.includes('-z'))
+            return { status: 0, stdout: (options.changed ?? []).join('\0') }
+          if (args[0] === 'diff' && args.includes('--quiet')) return { status: options.lock ?? 0, stdout: '' }
+          return { status: 0, stdout: '' }
+        },
+        install: () => true,
+        exists: () => true
+      },
+      rerun: async (root) => {
+        const onHead = root === REPO_ROOT
+        calls.push(onHead ? 'head' : 'base')
+        const verdict = options.rerun(onHead)
+        return verdict === 'failed'
+          ? { outcome: 'failed', failedNames: ['case one'] }
+          : verdict === 'none'
+            ? { outcome: 'none', detail: 'no verdict' }
+            : { outcome: 'passed' }
+      }
+    })
+    return { ruled, calls }
+  }
+  const blocking = (ruled: Awaited<ReturnType<typeof run>>['ruled']) => (ruled.applies ? ruled.blocking : null)
+
+  test('reads the failing cases of a Bun report by name', () => {
+    expect(bunJunitFailedCases(xml('case one'))).toEqual(['case one'])
+    expect(bunJunitFailedCases('<testsuites><testcase name="ok"/></testsuites>')).toEqual([])
+  })
+
+  test('a file green on five head attempts and at the base is flaky and does not block', async () => {
+    const { ruled, calls } = await run({ rerun: () => 'passed' })
+    expect(blocking(ruled)).toEqual([])
+    expect(ruled.applies && ruled.rulings[0]?.classification).toBe('flaky')
+    expect(calls.filter((c) => c === 'head')).toHaveLength(5)
+    expect(calls.filter((c) => c === 'base')).toHaveLength(1)
+  })
+
+  test('a file the change modified or added blocks and is never rerun', async () => {
+    const { ruled, calls } = await run({ changed: [FILE], rerun: () => 'passed' })
+    expect(blocking(ruled)).toEqual([FILE])
+    expect(calls).toEqual([])
+  })
+
+  test('a failure that reproduces at the head blocks', async () => {
+    const { ruled } = await run({ rerun: (onHead) => (onHead ? 'failed' : 'passed') })
+    expect(blocking(ruled)).toEqual([FILE])
+  })
+
+  test('a failure with the same cases at the base is pre-existing and does not block', async () => {
+    const { ruled } = await run({ rerun: () => 'failed' })
+    expect(blocking(ruled)).toEqual([])
+    expect(ruled.applies && ruled.rulings[0]?.classification).toBe('pre-existing')
+  })
+
+  test('missing evidence keeps the file blocking: no base commit, a differing lockfile, no verdict', async () => {
+    expect(blocking((await run({ rerun: () => 'passed', revParse: 1 })).ruled)).toEqual([FILE])
+    expect(blocking((await run({ rerun: () => 'passed', lock: 1 })).ruled)).toEqual([FILE])
+    expect(blocking((await run({ rerun: (onHead) => (onHead ? 'passed' : 'none') })).ruled)).toEqual([FILE])
+  })
+
+  test('does not apply to a runner problem, an untrusted runner or an unnamed failure', async () => {
+    const problem = { ...failedRun(), problems: [{ code: 'missing' }] }
+    expect((await run({ rerun: () => 'passed', result: problem })).ruled.applies).toBe(false)
+    expect((await run({ rerun: () => 'passed', result: failedRun(false) })).ruled.applies).toBe(false)
+    const unnamed = { ...failedRun(), failedTests: { [`bun:${FILE}`]: 'all' as const } }
+    expect((await run({ rerun: () => 'passed', result: unnamed })).ruled.applies).toBe(false)
+  })
+
+  test('a head other than the checkout keeps the file blocking with no rerun', async () => {
+    const { ruled, calls } = await run({ rerun: () => 'passed', head: 'c'.repeat(40) })
+    expect(blocking(ruled)).toEqual([FILE])
+    expect(calls).toEqual([])
   })
 })

@@ -143,6 +143,29 @@ export interface ReadyGateResult {
   localTests?: 'none' | 'deferred'
   /** The required check a deferred push owes (set with `localTests: 'deferred'`). */
   requiredCi?: { workflow: string; check: string; runId?: string }
+  /** Absolute paths of the selected files no runner reported executed: no evidence about them, so a failure stays blocking. */
+  unreported?: string[]
+}
+
+/** The ruling the file-level test rule gives one failing file of a refused ready push, with the reruns behind it. */
+export interface ReadyFailureFile {
+  test: string
+  classification: 'blocking' | 'flaky' | 'pre-existing'
+  reason: string
+  /** The test cases the push reported failing in the file. */
+  names?: string[]
+  /** Whether the task's change adds or modifies the file: such a failure always blocks. */
+  changed?: boolean
+  atHead?: RoundTestHeadRuns
+  atBase?: RoundTestBaseRun
+}
+
+/** What the file-level test rule ruled for a refused ready push: the exact head and base it ruled at, and every file. */
+export interface ReadyFailureRuling {
+  head: string
+  /** The recorded selection base the files were rerun against; null when none resolved (every file then blocks). */
+  baseCommit: string | null
+  files: ReadyFailureFile[]
 }
 
 /** What one round-test run reported: the head it judged, how it ended, and the first failing test when it failed. */
@@ -230,6 +253,17 @@ export interface V2Functions {
     signal?: AbortSignal
     deferTests?: boolean
   }) => Promise<ReadyGateResult> | ReadyGateResult
+  /**
+   * Applies the file-level test rule to the failing files of a refused ready push: reruns each unchanged file at the
+   * exact approved head and at the recorded selection base, and rules it with the round classifier. A file it cannot
+   * rule blocks. Absent: every failing file blocks, as before.
+   */
+  classifyReadyFailures?: (input: {
+    head: string
+    gate: ReadyGateResult
+    signal?: AbortSignal
+    deadlineAt: number
+  }) => Promise<ReadyFailureRuling> | ReadyFailureRuling
   /** Fresh read of the controller repository's task ref after the approved gates finish. */
   verifyReadyHead?: () => string | null
   /** Runs the repository's selected tests on `head` as a supervised job, one at a time on a host; never throws. */
@@ -837,11 +871,15 @@ export async function readyPush(
   }
   const now = nowOf(fns)
   const started = now()
-  const gate = await fns.runReadyGate({
+  const rawGate = await fns.runReadyGate({
     head,
     ...(context.signal ? { signal: context.signal } : {}),
     ...(deferTests ? { deferTests: true } : {})
   })
+  // A refused push whose failing files all rule flaky or pre-existing is no send-back: the file-level test rule.
+  const ruled = await ruleReadyFailures(fns, rawGate, head, started, context.signal)
+  const gate = ruled.gate
+  const failureRuling = ruled.ruling
   const wallMs = gate.wallMs > 0 ? gate.wallMs : Math.max(0, now() - started)
   const deferred = gate.passed && gate.localTests === 'deferred' && gate.requiredCi !== undefined
   // Every other passed push — a selected suite, the declared test runner, or no local tests at all: the hook ran
@@ -948,6 +986,7 @@ export async function readyPush(
         head,
         selection: gate.selection,
         ...(gate.localTests ? { localTests: gate.localTests } : {}),
+        ...(failureRuling ? { failureRuling: recordedFailureRuling(failureRuling) } : {}),
         // The CI obligation the head carries, deferred or locally tested, bound to it here so a restarted run cannot
         // forget it. `localTests` alone says whether the selected tests were deferred.
         ...(owed ? { requiredCi: { ...owed, head } } : {}),
@@ -1007,16 +1046,114 @@ export async function readyPush(
     task,
     results,
     'ready-refused',
-    `both reviewers approved ${head}, but the ready push refused it: the selected tests failed.\n\n${failingTestLines(gate)}\n\nThe ready push runs the selected test files on the approved head through the repository's pre-push hook in ready mode. Run the named failing files before publishing your fix; when the files are unknown, run the full selection.`,
+    `both reviewers approved ${head}, but the ready push refused it: the selected tests failed.\n\n${failingTestLines(gate)}${failureRulingLines(failureRuling)}\n\nThe ready push runs the selected test files on the approved head through the repository's pre-push hook in ready mode. Run the named failing files before publishing your fix; when the files are unknown, run the full selection.`,
     {
       readyPushFailures: failures,
       outcome: 'refused',
       head,
       selection: gate.selection,
       failed: gate.failed,
+      ...(failureRuling ? { failureRuling: recordedFailureRuling(failureRuling) } : {}),
       events
     }
   )
+}
+
+/** A ruling as recorded: every file's class, reason and reruns, bounded and sanitized, with the head and base it ruled at. */
+function recordedFailureRuling(ruling: ReadyFailureRuling): ReadyFailureRuling {
+  return {
+    head: ruling.head,
+    baseCommit: ruling.baseCommit,
+    files: ruling.files.map((file) => ({
+      test: sanitizeForgeText(file.test, 300),
+      classification: file.classification,
+      reason: sanitizeForgeText(file.reason, 300),
+      ...(file.names !== undefined ? { names: recordedCaseNames(file.names) } : {}),
+      ...(file.changed === true ? { changed: true } : {}),
+      ...(file.atHead !== undefined
+        ? {
+            atHead: {
+              attempts: file.atHead.attempts
+                .slice(0, ROUND_TEST_HEAD_ATTEMPTS)
+                .flatMap((attempt) => recordedAttempt(attempt) ?? []),
+              ...(file.atHead.detail !== undefined ? { detail: sanitizeForgeText(file.atHead.detail, 300) } : {})
+            }
+          }
+        : {}),
+      ...recordedBaseRun(file.atBase)
+    }))
+  }
+}
+
+/** What the file-level rule found, appended to a send-back so the Developer sees which files block and why. */
+function failureRulingLines(ruling: ReadyFailureRuling | null): string {
+  if (ruling === null || ruling.files.length === 0) return ''
+  const base = ruling.baseCommit ? ` against base ${ruling.baseCommit.slice(0, 12)}` : ''
+  const lines = ruling.files.map(
+    (file) =>
+      `- ${file.test}: ${file.classification} (${file.reason})${file.names?.length ? `; failing cases: ${file.names.join(', ')}` : ''}`
+  )
+  return `\n\nThe file-level test rule, at ${ruling.head.slice(0, 12)}${base}; only the blocking files need a fix:\n${lines.join('\n')}`
+}
+
+/** A failing file as the selection names it: repository-relative, found among the plan's own tests. */
+function plannedTestOf(file: string, gate: ReadyGateResult): string | null {
+  const tests = gate.selection?.native?.groups.flatMap((group) => group.tests) ?? []
+  return tests.find((test) => file === test || file.endsWith(`/${test}`)) ?? null
+}
+
+/**
+ * Applies the file-level test rule to a refused ready push. Only a push the hook refused for its tests alone is ruled:
+ * a fresh record naming failing files with none of its selected files left unreported, never a deadline stop. A ruling
+ * whose every failing file is flaky or pre-existing, made at the exact approved head, turns the gate into a passed one;
+ * every other ruling is kept as evidence for the send-back. No classifier, or one that throws, leaves the gate as it was.
+ */
+async function ruleReadyFailures(
+  fns: V2Functions,
+  gate: ReadyGateResult,
+  head: string,
+  started: number,
+  signal: AbortSignal | undefined
+): Promise<{ gate: ReadyGateResult; ruling: ReadyFailureRuling | null }> {
+  if (
+    gate.passed ||
+    gate.timedOut ||
+    gate.failed === 'all' ||
+    gate.failed.length === 0 ||
+    (gate.unreported ?? []).length > 0 ||
+    gate.selection?.native === undefined ||
+    !fns.classifyReadyFailures
+  )
+    return { gate, ruling: null }
+  let ruling: ReadyFailureRuling
+  try {
+    const deadlineMs = fns.readyDeadlineMs?.() ?? DEFAULT_READY_PUSH_TIMEOUT_MINUTES * 60_000
+    ruling = await fns.classifyReadyFailures({
+      head,
+      gate,
+      deadlineAt: started + deadlineMs,
+      ...(signal ? { signal } : {})
+    })
+  } catch (error) {
+    fns.log?.(
+      `ready push: the file-level test rule could not rule: ${error instanceof Error ? error.message : String(error)}`
+    )
+    return { gate, ruling: null }
+  }
+  // Every failing file the push named must be ruled at this exact head; one left out keeps the push refused.
+  const ruledTests = new Map(ruling.files.map((file) => [file.test, file]))
+  const covered =
+    ruling.head === head &&
+    ruling.files.length > 0 &&
+    gate.failed.every((file) => {
+      const test = plannedTestOf(file, gate)
+      return test !== null && ruledTests.has(test)
+    })
+  if (!covered || ruling.files.some((file) => file.classification === 'blocking')) return { gate, ruling }
+  fns.log?.(
+    `ready push: every failing file ruled non-blocking at ${head.slice(0, 12)}: ${ruling.files.map((file) => `${file.test} ${file.classification}`).join(', ')}`
+  )
+  return { gate: { ...gate, passed: true, failed: [] }, ruling }
 }
 
 /** Records how the ready push routed; the decision on this step reads that step's own exit result. */

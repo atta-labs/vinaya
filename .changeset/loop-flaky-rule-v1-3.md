@@ -1,0 +1,5 @@
+---
+"@attalabs/vinaya": patch
+---
+
+The Engine's ready push and the required pull-request CI of a task branch rule a failing native test file with the same classifier as a red round. When the ready push fails for its tests alone, each unchanged failing file runs up to five isolated attempts at the exact approved head and once at the recorded selection base; a file that passes all of them is flaky and one that fails at the base on the same test cases is pre-existing, and neither sends Claude Code or Codex back to develop. A changed or added file, a reproducible failure, an unreported file, a ruling made at another head and any missing evidence keep the push refused, and the ruling is recorded with its head and base. In CI, `scripts/test-suites/schedule.ts` applies the same rule through `--file-rule-base`, which the workflow gives only to a pull request from a `task/` branch of this repository; ordinary runs keep their contract, and the current-head required CI and every non-test gate still decide the task.
