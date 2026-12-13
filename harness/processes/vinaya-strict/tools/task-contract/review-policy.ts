@@ -144,13 +144,14 @@ function isBodyOrCommentLocation(location: string): boolean {
   if (FILE_SHAPED_LOCATION.test(location)) return false
   // A path separator makes the location a repository path, however its last
   // segment is spelled: an extensionless `.../comment` is a file, not a comment.
-  if (location.includes('/')) return false
+  // A reference with spaces (`PR body: Test Plan/Evidence`) is still prose.
+  if (location.includes('/') && !/\s/.test(location.trim())) return false
   return PROSE_LOCATION_PATTERNS.some((pattern) => pattern.test(location))
 }
 
 /** One whitespace-separated token that is a repository file path: a directory separator, or a bare file name with a known extension, optionally with `:line`. */
 const REPOSITORY_PATH_TOKEN =
-  /^[\w@.~-]*(?:\/[\w@.~+-]+)+(?::\d+)?$|^[\w@~-][\w@.~-]*\.(?:tsx?|jsx?|mjs|cjs|json|md|ya?ml|sh|toml|css|html|sql|txt)(?::\d+)?$/
+  /^[\w@.~-]*(?:\/[\w@.~+-]+){2,}(?::\d+)?$|^[\w@.~-]+\/[\w@~+-]+\.[\w]{1,10}(?::\d+)?$|^[\w@~-][\w@.~-]*\.(?:tsx?|jsx?|mjs|cjs|json|md|ya?ml|sh|toml|css|html|sql|txt)(?::\d+)?$/
 
 /**
  * `true` when `evidence` cites a repository file path other than a role file

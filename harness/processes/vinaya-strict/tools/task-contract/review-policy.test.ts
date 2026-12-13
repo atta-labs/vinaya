@@ -14,6 +14,7 @@ import {
   isConsequentialFinding,
   isKnownSeverity,
   isProseLocation,
+  isProseOnlyEvidence,
   type ReviewPolicy,
   SECURITY_SEVERITY_ORDER,
   securityBlockingSeverities
@@ -144,6 +145,10 @@ describe('isProseLocation (#543 O5)', () => {
   test('an extensionless repository path containing "comment" keeps its blocking severity; a body or comment location is still capped', () => {
     expect(isProseLocation('tools/review/comment')).toBe(false)
     expect(isProseLocation('PR body:12')).toBe(true)
+    expect(isProseLocation('PR body: Test Plan/Evidence')).toBe(true)
+    expect(isProseLocation('PR comment (round 1/2)')).toBe(true)
+    expect(isProseOnlyEvidence('PR body and/or comment, see body/comment and 1/2')).toBe(true)
+    expect(isProseOnlyEvidence('PR body mentions tools/review/comment')).toBe(false)
     const at = (location: string) =>
       classifyFinding({ severity: 'MAJOR', location }, CODE_REVIEW_SEVERITY_ORDER, 'MAJOR').outcome
     expect(at('tools/review/comment')).toBe('blocking')
