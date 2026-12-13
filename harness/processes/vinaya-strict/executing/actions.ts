@@ -1,4 +1,4 @@
-import { assessRound, recordDeveloperAttempt } from '../tools/dev-review-policy/assess-round'
+import { assessRound, findingKey, recordDeveloperAttempt } from '../tools/dev-review-policy/assess-round'
 import type {
   Confidence,
   DevReviewLoopEventInput,
@@ -287,6 +287,11 @@ export interface TaskInput {
   remoteHead?: () => string | null
   /** The task worktree's unpushed work (`readUnpushedWorkDetail`); the worktree itself is read when absent. */
   readUnpushedWork?: () => UnpushedWork
+  /**
+   * The text of `file` at the commit `head`, or null when the commit holds no such file: the controller's own read of
+   * a contest's cited code, never the Developer's word. Absent, no contest can be verified and none is accepted.
+   */
+  readCandidateFile?: (head: string, file: string) => string | null
   /** The refusal the Developer's last publication in this turn met, or null when none is pending. */
   publicationRefusal?: () => string | null
   /** Replacements for the forge and filesystem functions the actions call, for a run that must not reach them. */
@@ -1003,12 +1008,14 @@ function judgeTurn(
   results: Results,
   round: number,
   knownFindingIds: readonly string[],
-  answersFindings: boolean
+  answersFindings: boolean,
+  head: string | null
 ): Judged {
   const validation = validateDeveloperTurnResult(agentOutput(results, 'develop'), {
     knownFindingIds,
     requiredSources: task.developerContext.requiredSources,
     requireAssumptions: task.developerContext.requireAssumptions,
+    allowContests: task.developerContext.allowContests,
     permissibleDecisions: PERMISSIBLE_RULING_DECISIONS
   })
   if (!validation.ok) return { ok: false, failures: validation.errors }
@@ -1031,8 +1038,17 @@ function judgeTurn(
   if (result.status === 'completed') {
     if (round === 1 && result.addressedFindingIds.length > 0)
       failures.push('addressedFindingIds: must be empty in round 1 — no review has handed over findings yet')
-    if (answersFindings && knownFindingIds.length > 0 && result.addressedFindingIds.length === 0)
-      failures.push('addressedFindingIds: required — name the finding ids from this handoff that this turn addressed')
+    const contests = result.contestedFindings ?? []
+    if (
+      answersFindings &&
+      knownFindingIds.length > 0 &&
+      result.addressedFindingIds.length === 0 &&
+      contests.length === 0
+    )
+      failures.push(
+        'addressedFindingIds: required — name the finding ids from this handoff that this turn addressed, or contest one in contestedFindings'
+      )
+    failures.push(...contestEvidenceFailures(task, contests, head, recordedHandedFindings(results)))
     const counted = new Set(
       countedSourceIds(
         readSourceDeliveryReceipts(sourceReceiptsPath(sourceStoreDir(task.runtimeDir, task.issueNumber)))
@@ -1118,6 +1134,124 @@ export function acceptedAssumptionsFor(results: Results, round: number, head: st
     if (record === undefined || record.round !== round || record.head !== head) return []
     if (!Array.isArray(record.assumptions) || !record.assumptions.every((a) => typeof a === 'string')) return []
     return record.assumptions
+  } catch {
+    return []
+  }
+}
+
+// --- contested findings --------------------------------------------------------
+
+/** One finding a review round handed the Developer, as that round's reviewer stated it. */
+export interface HandedFinding {
+  /** The controller's finding key (`<role>:<file>:<fingerprint>`): the identity budgets and contests are matched on. */
+  key: string
+  /** The reviewing seat that raised it; the fresh review of that same seat judges a contest of it. */
+  role: VerdictObservation['role']
+  severity: string
+  location: string
+  description: string
+}
+
+/**
+ * The findings a review round hands the Developer, by the handoff id each one is named under (`R<round>-CR-<n>`,
+ * `R<round>-SEC-<n>`). The ids come from the handoff's own numbering, never a second scheme: each finding is run
+ * through `handoffFindings` alone, so a deferred finding, which the handoff omits, is omitted here too.
+ */
+export function handedFindings(round: number, verdicts: readonly VerdictObservation[]): Record<string, HandedFinding> {
+  const handed: Record<string, HandedFinding> = {}
+  for (const verdict of verdicts)
+    for (const finding of verdict.findings) {
+      const [entry] = handoffFindings(round, { ...verdict, findings: [finding] })
+      if (entry === undefined) continue
+      handed[entry.id] = {
+        key: findingKey(verdict.role, finding),
+        role: verdict.role,
+        severity: finding.severity,
+        location: finding.location ?? '',
+        description: finding.description ?? ''
+      }
+    }
+  return handed
+}
+
+/** The findings the newest assessed round handed over, read from that assessment's own record; none when it recorded none. */
+function recordedHandedFindings(results: Results): Record<string, HandedFinding> {
+  const stdout = stdoutOf(results['assess-round'])
+  if (!stdout) return {}
+  try {
+    const parsed = JSON.parse(stdout) as { handedFindings?: unknown }
+    return parsed.handedFindings !== null && typeof parsed.handedFindings === 'object'
+      ? (parsed.handedFindings as Record<string, HandedFinding>)
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+/** A contest the controller accepted: the finding as its reviewer stated it, and the cited code's file and line. */
+export interface AcceptedContest extends HandedFinding {
+  findingId: string
+  file: string
+  line: number
+}
+
+/** The contests an accepted completed turn reported, bound to the round and the head the turn left. */
+export interface AcceptedContests {
+  round: number
+  head: string
+  contests: AcceptedContest[]
+}
+
+/**
+ * What the controller itself reads about a turn's contests: each cited file exists at the judged commit and each
+ * cited line lies within it. The turn's own word proves neither.
+ */
+function contestEvidenceFailures(
+  task: TaskInput,
+  contests: readonly { findingId: string; file: string; line: number }[],
+  head: string | null,
+  handed: Record<string, HandedFinding>
+): string[] {
+  if (contests.length === 0) return []
+  const unrecorded = contests.filter((contest) => handed[contest.findingId] === undefined)
+  if (unrecorded.length > 0)
+    return [
+      `contestedFindings: no recorded finding for ${unrecorded.map((c) => JSON.stringify(c.findingId)).join(', ')} in the round's assessment, so no contest is accepted`
+    ]
+  const read = task.readCandidateFile
+  if (head === null || read === undefined)
+    return ['contestedFindings: the cited code cannot be read at the judged commit, so no contest is accepted']
+  const failures: string[] = []
+  for (const contest of contests) {
+    const text = safeRead(() => read(head, contest.file))
+    if (text === null) {
+      failures.push(`contestedFindings: ${contest.file} does not exist at the judged commit ${head}`)
+      continue
+    }
+    const lines = text.endsWith('\n') ? text.split('\n').length - 1 : text.split('\n').length
+    if (contest.line > lines)
+      failures.push(`contestedFindings: ${contest.file}:${contest.line} is past the end of the file (${lines} lines)`)
+  }
+  return failures
+}
+
+/** The contests the reviewers of `round` at `head` receive: those the newest Developer validation accepted for exactly that round and head. */
+export function acceptedContestsFor(results: Results, round: number, head: string): readonly AcceptedContest[] {
+  const stdout = stdoutOf(results['validate-developer-output'])
+  if (!stdout) return []
+  try {
+    const record = (JSON.parse(stdout) as { acceptedContests?: Partial<AcceptedContests> }).acceptedContests
+    if (record === undefined || record.round !== round || record.head !== head) return []
+    if (!Array.isArray(record.contests)) return []
+    return record.contests.filter(
+      (c): c is AcceptedContest =>
+        c !== null &&
+        typeof c === 'object' &&
+        typeof c.key === 'string' &&
+        typeof c.findingId === 'string' &&
+        typeof c.file === 'string' &&
+        typeof c.line === 'number'
+    )
   } catch {
     return []
   }
@@ -1793,6 +1927,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
   const events: DevReviewLoopEventInput[] = []
   // The newest accepted completed turn's assumptions, bound to the round and the head the turn left.
   let acceptedTurn: AcceptedAssumptions | null = null
+  let acceptedContestsRecord: AcceptedContests | null = null
   const out = (
     exitCode: number,
     fields: { counters?: RoundCounters; sendBack?: SendBack | null; decision?: { type: string; reason?: string } }
@@ -1804,7 +1939,8 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
       answered: original?.kind ?? null,
       events,
       decision: fields.decision ?? { type: exitCode === FORWARD ? 'accepted' : 'dispatch_developer' },
-      ...(exitCode === FORWARD && acceptedTurn !== null ? { acceptedAssumptions: acceptedTurn } : {})
+      ...(exitCode === FORWARD && acceptedTurn !== null ? { acceptedAssumptions: acceptedTurn } : {}),
+      ...(exitCode === FORWARD && acceptedContestsRecord !== null ? { acceptedContests: acceptedContestsRecord } : {})
     })
   })
   /** A decided pause: logged as the standalone loop logs one, made durable, and routed to where its resume continues. */
@@ -1840,7 +1976,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
   const answersFindings = correcting ? answered.answersFindings === true : answered?.kind === 'review'
   const knownFindingIds = correcting ? (answered.knownFindingIds ?? []) : answersFindings ? handedOverIds(results) : []
   const head = worktreeHeadOf(task)
-  let judged = judgeTurn(task, results, round, knownFindingIds, answersFindings)
+  let judged = judgeTurn(task, results, round, knownFindingIds, answersFindings, head)
   if (judged.ok && correcting && answered.head !== undefined && head !== answered.head)
     judged = {
       ok: false,
@@ -1898,6 +2034,18 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
   if (spent !== null) return spent
   if (judged.result.status === 'completed' && judged.result.assumptions !== undefined && head !== null)
     acceptedTurn = { round, head, assumptions: [...judged.result.assumptions] }
+  // A contest is kept with the finding as its reviewer stated it and the head the cited lines were read at.
+  if (judged.result.status === 'completed' && head !== null && (judged.result.contestedFindings ?? []).length > 0) {
+    const handed = recordedHandedFindings(results)
+    acceptedContestsRecord = {
+      round,
+      head,
+      contests: (judged.result.contestedFindings ?? []).flatMap((c) => {
+        const finding = handed[c.findingId]
+        return finding === undefined ? [] : [{ ...finding, findingId: c.findingId, file: c.file, line: c.line }]
+      })
+    }
+  }
   // A finished Developer attempt: the same failure read again after it is a second attempt's.
   state = recordDeveloperAttempt(state)
   if (judged.recover === true && judged.result.status === 'blocked')
@@ -2356,7 +2504,12 @@ function assessVerdictsAction(task: TaskInput, context: ActionContext): { exitCo
   const round = task.reviewRound()
   const verdicts = recordedVerdicts(results)
   const returned = returnedVerdicts(results)
-  const assessment = assessRound(state0, { kind: 'verdicts', round, verdicts, returned }, task.clock)
+  // The contests the Developer's accepted turn reported for exactly the candidate these reviewers judged. A contest
+  // decides nothing here: the assessment reads the fresh verdicts, and a finding still blocking is an upheld contest.
+  const reviewedHead = state0.pending?.stats.head
+  const contested =
+    reviewedHead === undefined ? [] : acceptedContestsFor(results, round, reviewedHead).map((contest) => contest.key)
+  const assessment = assessRound(state0, { kind: 'verdicts', round, verdicts, returned, contested }, task.clock)
   const { decision, state } = assessment
   // The findings set aside rather than let block, round by round, for the publish step to track.
   const deferredFindings = [
@@ -2367,6 +2520,8 @@ function assessVerdictsAction(task: TaskInput, context: ActionContext): { exitCo
     decision,
     events: assessment.events,
     deferredFindings,
+    // The findings this round hands the Developer, so a contest of one can be tied to its seat and finding.
+    handedFindings: handedFindings(round, verdicts),
     sendBack: decision.type === 'publish' ? null : { kind: 'review' }
   })
   if (decision.type === 'pause') {

@@ -77,7 +77,10 @@ import {
   type Decision,
   type DeferredFindingRow,
   type DevReviewLoopEventInput,
+  emptyFindingLedger,
+  type FindingLedger,
   type FindingMemory,
+  type RoundReport,
   type LoopState,
   type NotReviewedReason,
   type Observations,
@@ -397,7 +400,7 @@ function locationFile(location: string | undefined): string {
  * reviewer numbers from F1 again each round. A finding with no fingerprint
  * falls back to its id.
  */
-function findingKey(role: VerdictObservation['role'], f: VerdictObservation['findings'][number]): string {
+export function findingKey(role: VerdictObservation['role'], f: VerdictObservation['findings'][number]): string {
   return `${role}:${locationFile(f.location)}:${f.fingerprint ?? f.id}`
 }
 
@@ -622,7 +625,21 @@ function assessGate(
   const priorAskCount = isNewRound ? 0 : (state.pending?.confidenceAskCount ?? 0)
   const confidence = obs.confidence ?? 'absent'
 
+  // Engine flow v2 reports a missing or low confidence (the gate-result event above carries it, and the round's
+  // record keeps it) and reviews anyway: the missing one is asked for once more first, and neither ever pauses.
+  const reviewsRegardless = state.config.reviewedBudgets !== undefined
+
   if (confidence === 'absent') {
+    if (priorAskCount >= 1 && reviewsRegardless) {
+      const pending: PendingRound = {
+        round: obs.round,
+        stats: obs.stats,
+        confidenceAskCount: priorAskCount,
+        confidence: null,
+        priorIds: state.lastIds
+      }
+      return { decision: { type: 'dispatch_reviewers' }, state: { ...state, ...clearedFailure, pending }, events }
+    }
     if (priorAskCount >= 1) {
       events.push(stopConditionMetEvent(state, obs.round, 'confidence'))
       events.push(pausedEvent(state, obs.round, 'principal_item', 'confidence'))
@@ -648,7 +665,7 @@ function assessGate(
     return { decision: { type: 'ask_confidence' }, state: { ...state, ...clearedFailure, pending }, events }
   }
 
-  if (confidence.value < 50) {
+  if (confidence.value < 50 && !reviewsRegardless) {
     if (state.extraTurnUsed) {
       events.push(stopConditionMetEvent(state, obs.round, 'confidence'))
       events.push(pausedEvent(state, obs.round, 'principal_item', 'confidence'))
@@ -687,9 +704,78 @@ function assessGate(
   return { decision: { type: 'dispatch_reviewers' }, state: { ...state, ...clearedFailure, pending }, events }
 }
 
+/**
+ * What one reviewed round does to the reviewed budgets (Engine flow v2). Pure over the previous round's open
+ * blocking keys, this round's, the contests the Developer's accepted turn reported, and the candidate heads:
+ *
+ * - An attempt is spent on a key open in the previous reviewed round when a new candidate head was reviewed and
+ *   the key was not contested. A contest spends none, a turn that left the head as it was spends none (nothing
+ *   was fixed), and a key already upheld once is no longer a contest: contesting it again spends an attempt, so a
+ *   repeated contest cannot delay the stop.
+ * - A contest the fresh reviewer still raises is upheld; one it no longer raises ended with the finding.
+ * - Progress is the number of unique open blocking keys against the previous reviewed round's. The first reviewed
+ *   count is the baseline, and a reworded finding (a new key for the same flaw) changes no count.
+ */
+function settleBudgets(
+  state: LoopState,
+  round: number,
+  head: string,
+  currentBlocking: string[],
+  contested: readonly string[]
+): { ledger: FindingLedger; upheldNow: string[]; exhausted: string[]; stalledOut: boolean } {
+  const before = state.findingLedger ?? emptyFindingLedger()
+  const budgets = state.config.reviewedBudgets
+  const previous = state.lastBlockingFindings
+  const moved = before.lastHead !== null && before.lastHead !== head
+  const standing = contested.filter((key) => previous.includes(key) && !before.upheld.includes(key))
+  const attempts: Record<string, number> = {}
+  for (const key of currentBlocking) {
+    if (!previous.includes(key)) continue
+    attempts[key] = (before.attempts[key] ?? 0) + (moved && !standing.includes(key) ? 1 : 0)
+  }
+  const upheldNow = standing.filter((key) => currentBlocking.includes(key))
+  const count = currentBlocking.length
+  const baseline = before.blockingCounts.at(-1)
+  const stalled = baseline !== undefined && baseline > 0 && count >= baseline ? before.stalled + 1 : 0
+  const report: RoundReport = { round, head, blocking: currentBlocking, upheld: upheldNow, attempts }
+  const ledger: FindingLedger = {
+    attempts,
+    upheld: [...new Set([...before.upheld, ...upheldNow])].sort(),
+    lastHead: head,
+    blockingCounts: [...before.blockingCounts, count],
+    stalled,
+    contestRoundUsed: before.contestRoundUsed,
+    reports: [...before.reports, report]
+  }
+  return {
+    ledger,
+    upheldNow,
+    exhausted: currentBlocking.filter(
+      (key) => (attempts[key] ?? 0) >= (budgets?.fixAttempts ?? Number.POSITIVE_INFINITY)
+    ),
+    stalledOut: budgets !== undefined && stalled >= budgets.stalledComparisons
+  }
+}
+
+/** Every reviewed round's assessment, one line each: what stayed open, what was upheld, what was spent on it. */
+export function renderRoundReports(reports: readonly RoundReport[]): string {
+  return reports
+    .map((report) => {
+      const open =
+        report.blocking.length === 0
+          ? 'no blocking finding open'
+          : `${report.blocking.length} blocking open: ${report.blocking
+              .map((key) => `${key} (fix attempts ${report.attempts[key] ?? 0})`)
+              .join(', ')}`
+      const upheld = report.upheld.length === 0 ? '' : `; contest upheld: ${report.upheld.join(', ')}`
+      return `round ${report.round} (${report.head.slice(0, 12) || 'no head'}): ${open}${upheld}`
+    })
+    .join(' | ')
+}
+
 function assessVerdicts(
   state: LoopState,
-  obs: { round: number; verdicts: VerdictObservation[]; returned?: VerdictObservation[] }
+  obs: { round: number; verdicts: VerdictObservation[]; returned?: VerdictObservation[]; contested?: string[] }
 ): { decision: Decision; state: LoopState; events: DevReviewLoopEventInput[] } {
   const pending = state.pending
   if (pending === null || pending.round !== obs.round) {
@@ -711,6 +797,19 @@ function assessVerdicts(
   const currentBlocking = blockingOpenKeys(obs.verdicts)
   const repeatedBlocking = currentBlocking.filter((key) => state.lastBlockingFindings.includes(key))
   const confidence = pending.confidence
+  // Engine flow v2 spends reviewed budgets (fix attempts per finding, comparisons without progress); any other
+  // run keeps the shared two-consecutive-rounds repeat stop.
+  const budgets = state.config.reviewedBudgets
+  const settled =
+    budgets === undefined
+      ? null
+      : settleBudgets(state, obs.round, pending.stats.head, currentBlocking, obs.contested ?? [])
+  const carried: Pick<LoopState, 'lastIds' | 'lastBlockingFindings' | 'findingMemory' | 'findingLedger'> = {
+    lastIds: carriedIds,
+    lastBlockingFindings: currentBlocking,
+    findingMemory,
+    ...(settled === null ? {} : { findingLedger: settled.ledger })
+  }
 
   const hasEscalate = obs.verdicts.some((v) => v.verdict === 'ESCALATE')
   if (hasEscalate) {
@@ -722,9 +821,7 @@ function assessVerdicts(
       ...state,
       rounds: [...state.rounds, record],
       pending: null,
-      lastIds: carriedIds,
-      lastBlockingFindings: currentBlocking,
-      findingMemory,
+      ...carried,
       ...withRoundStats(state, pending.stats)
     }
     events.push(journalFinalizedEvent(preFinalize, pending.stats.head, 'stopped'))
@@ -743,9 +840,7 @@ function assessVerdicts(
       ...state,
       rounds: [...state.rounds, record],
       pending: null,
-      lastIds: carriedIds,
-      lastBlockingFindings: currentBlocking,
-      findingMemory,
+      ...carried,
       ...withRoundStats(state, pending.stats)
     }
     events.push(journalFinalizedEvent(preFinalize, pending.stats.head, 'merged_ready'))
@@ -761,63 +856,62 @@ function assessVerdicts(
       ...state,
       rounds: [...state.rounds, record],
       pending: null,
-      lastIds: carriedIds,
-      lastBlockingFindings: currentBlocking,
-      findingMemory,
+      ...carried,
       ...withRoundStats(state, pending.stats)
     }
     events.push(journalFinalizedEvent(preFinalize, pending.stats.head, 'stopped'))
     return { decision: { type: 'pause', reason: 'reappearance' }, state: preFinalize, events }
   }
 
-  if (repeatedBlocking.length > 0) {
-    events.push(stopConditionMetEvent(state, obs.round, 'repeat_finding'))
-    events.push(pausedEvent(state, obs.round, 'principal_item', 'repeat_finding'))
+  /** The round's own stop: its events, its journal close, and the pause naming what stopped it. */
+  const stopHere = (
+    condition: 'repeat_finding' | 'no_progress' | 'max_rounds',
+    detail: string
+  ): { decision: Decision; state: LoopState; events: DevReviewLoopEventInput[] } => {
+    events.push(stopConditionMetEvent(state, obs.round, condition))
+    events.push(pausedEvent(state, obs.round, 'principal_item', condition))
     events.push(roundEndedEvent(state, obs.round, pending.stats, 'changes_requested'))
     const record = buildRoundRecord(obs.round, obs.verdicts, confidence, 'stopped')
     const preFinalize: LoopState = {
       ...state,
       rounds: [...state.rounds, record],
       pending: null,
-      lastIds: carriedIds,
-      lastBlockingFindings: currentBlocking,
-      findingMemory,
+      ...carried,
       ...withRoundStats(state, pending.stats)
     }
     events.push(journalFinalizedEvent(preFinalize, pending.stats.head, 'stopped'))
+    return { decision: { type: 'pause', reason: condition, detail }, state: preFinalize, events }
+  }
+  /** The reviewed rounds' own assessment reports, shown beside the stop that ended them. */
+  const reports = settled === null ? '' : ` — round reports: ${renderRoundReports(settled.ledger.reports)}`
+
+  if (settled === null ? repeatedBlocking.length > 0 : settled.exhausted.length > 0) {
     // The pause names the finding(s), so a Principal reading it never has to
     // diff two rounds' reports to learn what the developer could not close.
-    return {
-      decision: {
-        type: 'pause',
-        reason: 'repeat_finding',
-        detail: `open after two consecutive rounds: ${repeatedBlocking.join(', ')}`
-      },
-      state: preFinalize,
-      events
-    }
+    return stopHere(
+      'repeat_finding',
+      settled === null
+        ? `open after two consecutive rounds: ${repeatedBlocking.join(', ')}`
+        : `open after ${budgets?.fixAttempts} fix attempts: ${settled.exhausted.join(', ')}${reports}`
+    )
   }
 
+  if (settled?.stalledOut === true && budgets !== undefined) {
+    return stopHere(
+      'no_progress',
+      `${settled.ledger.stalled} consecutive reviewed comparisons without a decrease in open blocking findings (${settled.ledger.blockingCounts.join(' → ')})${reports}`
+    )
+  }
+
+  // A contest a fresh reviewer upheld earns its fix round once, even when the round cap was this round's.
+  const contestRound = settled !== null && settled.upheldNow.length > 0 && !settled.ledger.contestRoundUsed
+  const graceSpent = settled?.ledger.contestRoundUsed === true ? 1 : 0
   if (obs.round >= state.config.maxRounds) {
-    events.push(stopConditionMetEvent(state, obs.round, 'max_rounds'))
-    events.push(pausedEvent(state, obs.round, 'principal_item', 'max_rounds'))
-    events.push(roundEndedEvent(state, obs.round, pending.stats, 'changes_requested'))
-    const record = buildRoundRecord(obs.round, obs.verdicts, confidence, 'stopped')
-    const preFinalize: LoopState = {
-      ...state,
-      rounds: [...state.rounds, record],
-      pending: null,
-      lastIds: carriedIds,
-      lastBlockingFindings: currentBlocking,
-      findingMemory,
-      ...withRoundStats(state, pending.stats)
-    }
-    events.push(journalFinalizedEvent(preFinalize, pending.stats.head, 'stopped'))
-    // The pause names the configured cap, not a bare "max_rounds".
-    return {
-      decision: { type: 'pause', reason: 'max_rounds', detail: `max rounds: ${state.config.maxRounds}` },
-      state: preFinalize,
-      events
+    if (contestRound && settled !== null) {
+      carried.findingLedger = { ...settled.ledger, contestRoundUsed: true }
+    } else if (obs.round >= state.config.maxRounds + graceSpent) {
+      // The pause names the configured cap, not a bare "max_rounds".
+      return stopHere('max_rounds', `max rounds: ${state.config.maxRounds}${reports}`)
     }
   }
 
@@ -827,9 +921,7 @@ function assessVerdicts(
     ...state,
     rounds: [...state.rounds, record],
     pending: null,
-    lastIds: carriedIds,
-    lastBlockingFindings: currentBlocking,
-    findingMemory,
+    ...carried,
     ...withRoundStats(state, pending.stats)
   }
   return { decision: { type: 'dispatch_developer' }, state: newState, events }

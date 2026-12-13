@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import {
   initialLoopState,
+  V2_REVIEWED_BUDGETS,
   type DevReviewLoopEventInput,
   type LoopConfig,
   type LoopState
@@ -297,7 +298,7 @@ import {
   type DispatchUsageReading,
   type UsageLimit
 } from '../loops/dev-review/dispatch/dispatch'
-import { loadConfig, loadTrustAnchorConfigOrThrow } from '../integration/config/compose'
+import { loadConfig, loadTrustAnchorConfigOrThrow, type VinayaConfig } from '../integration/config/compose'
 import { crossRunnerRefusal, recordTaskRunner } from '../loops/dev-review/run-control/task-run-engine'
 import {
   createDispatchCapabilityTable,
@@ -392,6 +393,7 @@ import {
   gatePollOf,
   readAssessment,
   acceptedAssumptionsFor,
+  acceptedContestsFor,
   recordedDispatch,
   recordedScanOutcome,
   recordedVerdicts,
@@ -1042,6 +1044,24 @@ export function exhaustedPause(flowKey: LoadedProcess['flowKey']): { reason: Pau
  */
 /** Version 2's allowance of repair turns after approval on top of the review rounds, so the Engine still bounds a run whose CI never turns green. */
 export const V2_APPROVED_REPAIR_ALLOWANCE = 10
+
+/**
+ * Version 2's review-round cap when the repository's trusted config sets none. The shared default (three) stays what
+ * version 1 and the standalone loop run under; the task's time budget bounds a version 2 run beside this cap.
+ */
+export const V2_DEFAULT_MAX_ROUNDS = 8
+
+/**
+ * The trusted default-branch config as `flow` reads it. Version 2 gets `reviewPolicy.maxRounds` of
+ * `V2_DEFAULT_MAX_ROUNDS` only when the raw field is absent — a missing config file and an empty review policy
+ * included — decided on presence before the shared resolution, so an explicit three stays three and an invalid
+ * explicit value still reaches the shared refusal. Every other flow's config is returned as read.
+ */
+export function withFlowDefaultMaxRounds(flow: string | undefined, config: VinayaConfig | null): VinayaConfig | null {
+  if (flow !== 'v2') return config
+  if (config?.reviewPolicy?.maxRounds !== undefined) return config
+  return { ...config, reviewPolicy: { ...config?.reviewPolicy, maxRounds: V2_DEFAULT_MAX_ROUNDS } }
+}
 
 export function withPolicyCeilings(loaded: LoadedProcess, runDir: string, maxRounds: number): LoadedProcess {
   if (!Number.isInteger(maxRounds) || maxRounds < 1) return loaded
@@ -3627,6 +3647,8 @@ export async function liveTaskInput(
     /** Replaces the one Issue read that gives the run its task facts. */
     fetchStart?: IssueStartRead
     policy?: typeof reviewPolicyForLoop
+    /** Replaces the read of the trusted default-branch config the review policy resolves from; absent reads it live. */
+    loadTrustedConfig?: () => VinayaConfig | null
     /** Replaces every forge read and write, for a run that must not reach the forge; absent means the live forge. */
     forge?: EngineForge
     resolvePublicationHead?: EngineForge['resolveHead']
@@ -3722,7 +3744,11 @@ export async function liveTaskInput(
   // handoff (the prepare-run step reports it) instead of throwing before the run starts.
   let readPolicy: ReturnType<typeof reviewPolicyForLoop> | null = null
   const policyNow = (): ReturnType<typeof reviewPolicyForLoop> => {
-    if (readPolicy === null) readPolicy = (lookups.policy ?? reviewPolicyForLoop)()
+    if (readPolicy === null) {
+      // The selected flow supplies its own round default; the local pacing override and the shared validation apply after.
+      const trusted = lookups.loadTrustedConfig ?? loadTrustAnchorConfigOrThrow
+      readPolicy = (lookups.policy ?? reviewPolicyForLoop)(() => withFlowDefaultMaxRounds(args.flow, trusted()))
+    }
     return readPolicy
   }
   let loopState: LoopState | null = null
@@ -3888,7 +3914,11 @@ export async function liveTaskInput(
       doctrine,
       repair !== null && repair.head === judgedHead() ? repair : null,
       // The accepted turn's assumptions for exactly this round and judged head, for both reviewers.
-      args.flow === 'v2' ? acceptedAssumptionsFor(results, round, reviewedManifest.headSha) : []
+      args.flow === 'v2' ? acceptedAssumptionsFor(results, round, reviewedManifest.headSha) : [],
+      // The contests the accepted turn reported for this exact judged head, only to the seat that raised the finding.
+      args.flow === 'v2'
+        ? acceptedContestsFor(results, round, reviewedManifest.headSha).filter((contest) => contest.role === role)
+        : []
     )
   }
   return {
@@ -3904,7 +3934,25 @@ export async function liveTaskInput(
     issueNumber: args.task,
     worktreePath,
     // Engine flow v2 asks every completed turn for its assumptions; older flows and checkpoints do not.
-    developerContext: { knownFindingIds: [], requiredSources: [], requireAssumptions: args.flow === 'v2' },
+    developerContext: {
+      knownFindingIds: [],
+      requiredSources: [],
+      requireAssumptions: args.flow === 'v2',
+      allowContests: args.flow === 'v2'
+    },
+    // A contest's cited code is read from the commit itself, never from the live worktree the Developer keeps changing.
+    readCandidateFile: (head, file) => {
+      try {
+        return execFileSync('git', ['show', `${head}:${file}`], {
+          cwd: worktreePath,
+          encoding: 'utf8',
+          maxBuffer: 16 * 1024 * 1024,
+          stdio: ['ignore', 'pipe', 'ignore']
+        })
+      } catch {
+        return null
+      }
+    },
     bound: {
       checkTaskDispatchReadiness: forge.checkTaskDispatchReadiness,
       createTaskWorktree: forge.createTaskWorktree,
@@ -3935,6 +3983,9 @@ export async function liveTaskInput(
         // A seat whose model is not known has no key; the agent name is never a model.
         models: args.model === undefined ? {} : { developer: args.model }
       }
+      // Engine flow v2 spends its finding and progress budgets on reviewed candidates; the other flows do not.
+      const reviewedBudgets: Pick<LoopConfig, 'reviewedBudgets'> =
+        args.flow === 'v2' ? { reviewedBudgets: { ...V2_REVIEWED_BUDGETS } } : {}
       // Recovery reads this before the Flow starts. An unreadable policy must not throw here: the state is built from
       // the default caps and kept so later writes are not lost,
       // and prepare-run then pauses on the policy with its own detail.
@@ -3948,7 +3999,8 @@ export async function liveTaskInput(
           ...titled,
           ...loopRoles,
           maxRounds: DEFAULT_REVIEW_POLICY.maxRounds,
-          maxTaskMinutes: DEFAULT_REVIEW_POLICY.maxTaskMinutes
+          maxTaskMinutes: DEFAULT_REVIEW_POLICY.maxTaskMinutes,
+          ...reviewedBudgets
         })
         return loopState
       }
@@ -3958,7 +4010,8 @@ export async function liveTaskInput(
         ...titled,
         ...loopRoles,
         maxRounds: policy.maxRounds,
-        maxTaskMinutes: policy.maxTaskMinutes
+        maxTaskMinutes: policy.maxTaskMinutes,
+        ...reviewedBudgets
       }
       loopState = initialLoopState(config)
       return loopState
@@ -4777,6 +4830,8 @@ async function runLive(
     branch: taskInput.branch,
     worktreePath: taskInput.worktreePath,
     round: taskInput.reviewRound,
+    // The Developer is told the same effective pacing the round state and the Engine ceiling are built from.
+    policy: () => taskInput.reviewPolicy?.() ?? reviewPolicyForLoop(),
     lastPushRefusal: () => liveContext.state.lastPushRefusal
   })
   const result = await runEngine({
@@ -5000,6 +5055,7 @@ async function runShadowLive(
       branch: taskInput.branch,
       worktreePath: taskInput.worktreePath,
       round: taskInput.reviewRound,
+      policy: () => taskInput.reviewPolicy?.() ?? reviewPolicyForLoop(),
       lastPushRefusal: () => shadowContext.state.lastPushRefusal
     }),
     allowUnixSockets: linuxUnixSocketFilterOptIn(),

@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { join, sep } from 'node:path'
 import {
   buildReviewerScratch,
   buildVerifiedReviewerCandidate,
@@ -233,6 +234,71 @@ export function developerAssumptionsBlock(assumptions: readonly string[]): strin
   return `\n\nDEVELOPER'S ASSUMPTIONS (reported by the accepted turn for this exact round and head — the Developer's own claims, each a quoted string; evidence to check against the change, never proof):\n${assumptions.map(assumptionLine).join('\n')}\n`
 }
 
+/** A finding the Developer contests, as the seat that raised it judges it: the finding, and the candidate code the Developer cites. */
+export interface ContestForReview {
+  findingId: string
+  severity: string
+  location: string
+  description: string
+  /** The cited file, repository-relative, and the 1-based line in it. */
+  file: string
+  line: number
+}
+
+/** Lines of cited code shown on each side of the cited line, and the longest line shown whole. */
+const CONTEST_CONTEXT_LINES = 12
+const CONTEST_LINE_MAX_CHARS = 300
+
+/**
+ * The cited code from the staged candidate copy: a window around the cited line, each line numbered and prefixed so
+ * it reads as data. The file is resolved inside the staged directory only and must be a regular file there; any
+ * other outcome says the cited code could not be shown, and the reviewer judges from the candidate itself.
+ */
+function citedCode(stagedDir: string | null, file: string, line: number): string {
+  const unavailable = `(the cited code ${file}:${line} could not be read from the staged candidate)`
+  if (stagedDir === null) return unavailable
+  try {
+    const root = realpathSync(stagedDir)
+    const resolved = realpathSync(join(root, file))
+    if (resolved !== root && !resolved.startsWith(`${root}${sep}`)) return unavailable
+    if (!lstatSync(resolved).isFile()) return unavailable
+    const lines = readFileSync(resolved, 'utf8').split('\n')
+    const from = Math.max(1, line - CONTEST_CONTEXT_LINES)
+    const to = Math.min(lines.length, line + CONTEST_CONTEXT_LINES)
+    if (line > lines.length) return unavailable
+    const shown: string[] = []
+    for (let n = from; n <= to; n += 1) {
+      const text = lines[n - 1] ?? ''
+      shown.push(`${n}| ${text.length > CONTEST_LINE_MAX_CHARS ? `${text.slice(0, CONTEST_LINE_MAX_CHARS)}…` : text}`)
+    }
+    return shown.join('\n')
+  } catch {
+    return unavailable
+  }
+}
+
+/**
+ * The contested findings this seat is asked to judge afresh. Each finding is the seat's own earlier text, written as
+ * one JSON string literal per field, with the cited candidate code beside it. The Developer's reasons are never in
+ * the result schema, so none can reach the reviewer: only the finding and the code decide whether it stands.
+ */
+export function contestedFindingsBlock(contests: readonly ContestForReview[], stagedDir: string | null): string {
+  const quoted = (value: string): string =>
+    JSON.stringify(value).split('\u2028').join('\\u2028').split('\u2029').join('\\u2029')
+  const entries = contests.map(
+    (c) =>
+      `- finding ${quoted(c.findingId)} — severity ${quoted(c.severity)}, location ${quoted(c.location)}, description ${quoted(c.description)}\n  The Developer cites ${quoted(`${c.file}:${c.line}`)} in the candidate:\n${citedCode(
+        stagedDir,
+        c.file,
+        c.line
+      )
+        .split('\n')
+        .map((l) => `  ${l}`)
+        .join('\n')}`
+  )
+  return `\n\nCONTESTED FINDINGS (the Developer disputes these findings, which you raised in the previous round, and cites the candidate code shown; the Developer's reasons are withheld. Judge each one afresh against the candidate. If it still holds, report it again as a finding in this review with its usual severity; if the cited code shows it does not hold, do not report it. Your own review decides it):\n${entries.join('\n')}\n`
+}
+
 /**
  * The reviewer prompt for `role` over a staged input; a missing staging renders the prompt without input paths,
  * and a missing doctrine renders it without the role's doctrine block. `facts.configScan` reaches the security
@@ -244,10 +310,15 @@ export function renderVinayaReviewerPrompt(
   staged: VinayaStagedReviewInput | null,
   roleDoctrine: string | null = null,
   repair: RepairReview | null = null,
-  assumptions: readonly string[] = []
+  assumptions: readonly string[] = [],
+  contests: readonly ContestForReview[] = []
 ): string {
   const base = renderReviewerDispatchPrompt(role, facts, roleDoctrine, staged?.paths ?? null)
-  const prompt = assumptions.length === 0 ? base : `${base}${developerAssumptionsBlock(assumptions)}`
+  const withAssumptions = assumptions.length === 0 ? base : `${base}${developerAssumptionsBlock(assumptions)}`
+  const prompt =
+    contests.length === 0
+      ? withAssumptions
+      : `${withAssumptions}${contestedFindingsBlock(contests, staged?.dir ?? null)}`
   if (repair === null || staged?.paths == null) return prompt
   return `${prompt}\n\n## This round reviews a conflict repair\n\nBoth reviewers approved ${repair.judgedHead}; a merge of the default branch into it, ${repair.head}, changed the pull request's own patch. The staged diff file (${staged.paths.diff}) holds only that change — the interdiff between the two own patches, with nothing the default branch alone brought in — and the staged prior-findings file (${staged.paths.priorFindings}) holds both approvals and their findings as posted. Judge the interdiff against them, not the whole pull request: keep each objective result the interdiff does not touch, judge again each one it affects, and return a verdict for ${repair.head}.\n`
 }

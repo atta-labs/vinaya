@@ -94,6 +94,13 @@ export const FLOW_V2_NOTE =
 export const ASSUMPTIONS_NOTE_V2 =
   'Assumptions: a completed turn result must carry `assumptions` — a list of at most 8 short statements (each under 400 characters) of what you took as true without proof while doing this work, such as a reading of an ambiguous objective or a behavior you did not run. Report an empty list when you made none. Both reviewers read the list as your own claims, to check against the change.'
 
+/**
+ * Version 2's contest instruction. A result carries `contestedFindings` with an id, a file and a line per entry and no
+ * prose: the fresh reviewer for the finding receives the finding and the cited code, never the Developer's reasons.
+ */
+export const CONTESTS_NOTE_V2 =
+  'Contests: a completed turn result must carry `contestedFindings`, an empty list when you contest nothing. When a handed-over finding is wrong, report it there instead of addressing it: one entry per finding with its `findingId` from the handoff and the exact `file` and 1-based `line` of the candidate code that shows it does not hold, with no reasoning. The fresh reviewer for that finding receives the finding and that code, not your explanation, and decides whether it stands. A contest spends none of your two fix attempts per finding; a finding the reviewer still raises must then be fixed, and a finding is never both contested and listed in `addressedFindingIds`.'
+
 const TOOL_CATALOG = [
   'fetch_documentation',
   'run_checks',
@@ -537,6 +544,7 @@ export function developerPrompt(
       pushRefusalPrompt(facts),
       turnResultInstruction(facts.round),
       facts.flow === 'v2' ? ASSUMPTIONS_NOTE_V2 : null,
+      facts.flow === 'v2' ? CONTESTS_NOTE_V2 : null,
       renderContextPacket(retained),
       facts.brief
     ])
@@ -560,7 +568,8 @@ export function developerPrompt(
       ? [pushRefusalPrompt(facts), revisionPromptText(kind, facts, results)]
       : [answerPromptText(kind, facts, results)]),
     turnResultInstruction(facts.round),
-    facts.flow === 'v2' ? ASSUMPTIONS_NOTE_V2 : null
+    facts.flow === 'v2' ? ASSUMPTIONS_NOTE_V2 : null,
+    facts.flow === 'v2' ? CONTESTS_NOTE_V2 : null
   ])
 }
 

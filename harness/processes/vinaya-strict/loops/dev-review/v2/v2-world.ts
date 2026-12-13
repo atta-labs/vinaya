@@ -257,7 +257,12 @@ export interface Observed {
   driverLegs: number
 }
 
-export const confident = (confidence: number | undefined, addressed: string[] = [], assumptions: string[] = []) => ({
+export const confident = (
+  confidence: number | undefined,
+  addressed: string[] = [],
+  assumptions: string[] = [],
+  contested: Array<{ findingId: string; file: string; line: number }> = []
+) => ({
   turnResult: {
     schemaVersion: 1,
     status: 'completed',
@@ -267,7 +272,8 @@ export const confident = (confidence: number | undefined, addressed: string[] = 
     addressedFindingIds: addressed,
     sourceUses: [],
     reportedChecks: null,
-    assumptions
+    assumptions,
+    contestedFindings: contested
   }
 })
 

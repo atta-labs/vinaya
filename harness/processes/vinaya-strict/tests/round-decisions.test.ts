@@ -101,6 +101,8 @@ interface Observed {
   findingSchemas: Array<{ items: { enum?: string[] }; maxItems: number }>
   /** Whether each launch schema's completed shape names `assumptions`: flow v1 launches name none. */
   assumptionFields: boolean[]
+  /** Whether each launch schema's completed shape names `contestedFindings`: flow v1 launches name none. */
+  contestFields: boolean[]
   trace: RunTrace
   world: World
   spawns: Record<Role, number>
@@ -390,6 +392,7 @@ async function run(agent: Agent, scenario: Scenario = {}): Promise<Observed> {
   const rawEvents: Array<Record<string, unknown>> = []
   const findingSchemas: Observed['findingSchemas'] = []
   const assumptionFields: boolean[] = []
+  const contestFields: boolean[] = []
   const facts = (): DeveloperPromptFacts => ({
     brief,
     objectives: { objectives: world.objectives, version: objectivesVersion(world.objectives) },
@@ -429,6 +432,7 @@ async function run(agent: Agent, scenario: Scenario = {}): Promise<Observed> {
         )
         findingSchemas.push(schema.properties.turnResult.anyOf[0].properties.addressedFindingIds)
         assumptionFields.push('assumptions' in schema.properties.turnResult.anyOf[0].properties)
+        contestFields.push('contestedFindings' in schema.properties.turnResult.anyOf[0].properties)
       }
       spawns[role] += 1
       const attempt = spawns[role]
@@ -459,6 +463,7 @@ async function run(agent: Agent, scenario: Scenario = {}): Promise<Observed> {
   return {
     findingSchemas,
     assumptionFields,
+    contestFields,
     trace,
     world,
     spawns,
@@ -569,6 +574,71 @@ for (const agent of AGENTS) {
     expect(observed.findingSchemas.map((schema) => schema.maxItems)).toEqual([0, 1, 1, 1])
     // Flow v1 keeps its contract: results without assumptions are accepted, and no launch asks for the field.
     expect(observed.assumptionFields).toEqual([false, false, false, false])
+    // The same for contests: flow v1 launches name no contest field and the loop spends no reviewed budget.
+    expect(observed.contestFields).toEqual([false, false, false, false])
+    const state = records(observed, 'assess-round')[0]?.state as { config: { reviewedBudgets?: unknown } }
+    expect(state.config.reviewedBudgets).toBeUndefined()
+  })
+
+  describe(`contested findings: the shared result contract (${agent})`, () => {
+    const contest = { findingId: 'R1-CR-1', file: 'sample.ts', line: 1 }
+    const completed = (extra: Record<string, unknown>) => ({
+      turnResult: {
+        schemaVersion: 1,
+        status: 'completed',
+        summary: 's',
+        confidence: 90,
+        confidenceExplanation: 'e',
+        addressedFindingIds: [],
+        sourceUses: [],
+        reportedChecks: null,
+        assumptions: [],
+        ...extra
+      }
+    })
+    const context = {
+      knownFindingIds: ['R1-CR-1', 'R1-CR-2'],
+      requiredSources: [],
+      permissibleDecisions: [],
+      allowContests: true
+    }
+
+    test('a contest of a handed-over finding by id, file and line is accepted where the flow allows it', () => {
+      expect(validateDeveloperTurnResult(completed({ contestedFindings: [contest] }), context).ok).toBe(true)
+      expect(validateDeveloperTurnResult(completed({ contestedFindings: [] }), context).ok).toBe(true)
+      // A result with no field reads as no contest.
+      expect(validateDeveloperTurnResult(completed({}), context).ok).toBe(true)
+    })
+
+    test('an unknown id, a repeated id, an addressed id, a prose field and an outside path are each refused', () => {
+      const refused = (value: unknown, ctx = context) => {
+        const result = validateDeveloperTurnResult(value, ctx)
+        return result.ok ? '' : result.errors.join(' | ')
+      }
+      expect(refused(completed({ contestedFindings: [{ ...contest, findingId: 'R2-CR-1' }] }))).toContain(
+        'unknown finding id'
+      )
+      expect(refused(completed({ contestedFindings: [contest, contest] }))).toContain('contested twice')
+      expect(refused(completed({ addressedFindingIds: ['R1-CR-1'], contestedFindings: [contest] }))).toContain(
+        'also listed as addressed'
+      )
+      expect(refused(completed({ contestedFindings: [{ ...contest, reason: 'my justification' }] }))).toContain(
+        'reason'
+      )
+      for (const file of ['../x.ts', '/etc/passwd', 'a//b.ts', './a.ts', 'a\\b.ts'])
+        expect(refused(completed({ contestedFindings: [{ ...contest, file }] }))).toContain('repository-relative')
+      expect(refused(completed({ contestedFindings: [{ ...contest, line: 0 }] }))).not.toBe('')
+      expect(refused(completed({ contestedFindings: [{ ...contest, line: 1.5 }] }))).not.toBe('')
+    })
+
+    test('a flow that takes no contest refuses one', () => {
+      const result = validateDeveloperTurnResult(completed({ contestedFindings: [contest] }), {
+        ...context,
+        allowContests: false
+      })
+      expect(result.ok).toBe(false)
+      if (!result.ok) expect(result.errors.join(' ')).toContain('takes no contest')
+    })
   })
 
   test(`a gate send-back clears findings and validation rejects an earlier ID (${agent})`, async () => {
