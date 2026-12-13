@@ -830,7 +830,7 @@ export interface StepOneContainer {
   recordPath: string
   /**
    * The backend a `change` or `review` case's role step runs on: `standalone`
-   * (`dispatchRole`) when absent, or `engine`, a one-step Flow on the Atta
+   * (`dispatchRole`) when absent, or `engine`, a one-step Flow on the Vinaya
    * Engine runtime (`runEngineRoleStep`). Only a container trial takes the
    * Engine backend; `runStepOne` refuses it on the host.
    */

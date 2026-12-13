@@ -6,13 +6,13 @@
 
 ## Context
 
-The developer-review loop is moving from its own driver onto Atta Engine. The loop is made of many parts: ports, nodes, roles, tools, gates, transitions, effects, adapters, isolation boundaries and product guarantees. Each behaves in ways that tests written alongside a change do not fully cover, and agent behaviour varies from run to run. A part that compiles and passes its own tests on the new backend can still behave worse on real tasks.
+The developer-review loop is moving from its own driver onto Vinaya Engine. The loop is made of many parts: ports, nodes, roles, tools, gates, transitions, effects, adapters, isolation boundaries and product guarantees. Each behaves in ways that tests written alongside a change do not fully cover, and agent behaviour varies from run to run. A part that compiles and passes its own tests on the new backend can still behave worse on real tasks.
 
 The Engine's own principle is that implemented means demonstrated against a maintained evaluation corpus.
 
 ## Decision
 
-We will move no component to Atta Engine without a named, maintained evaluation. Every component that migrates has a recorded evaluation with its required fields before it moves, both backends run the same suites, and a component moves only when its migration gate's evidence is met. The migration happens module by module, never all at once.
+We will move no component to Vinaya Engine without a named, maintained evaluation. Every component that migrates has a recorded evaluation with its required fields before it moves, both backends run the same suites, and a component moves only when its migration gate's evidence is met. The migration happens module by module, never all at once.
 
 ## Considered options
 

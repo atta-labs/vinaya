@@ -6,7 +6,7 @@
 
 ## Context
 
-The developer-review loop is moving onto Atta Engine. What runs it splits into two kinds of code: generic machinery that any process needs (a process contract and loader, tools, adapters for agents, the code host, the tracker and the log destination, gates, isolation, effects, the log, telemetry, the studio, configuration, evaluations and a command line), and the content that makes one process what it is (its roles, its Flows, its gates, its extensions and its evaluations). Vinaya is the first process; others are meant to follow on the same harness.
+The developer-review loop is moving onto Vinaya Engine. What runs it splits into two kinds of code: generic machinery that any process needs (a process contract and loader, tools, adapters for agents, the code host, the tracker and the log destination, gates, isolation, effects, the log, telemetry, the studio, configuration, evaluations and a command line), and the content that makes one process what it is (its roles, its Flows, its gates, its extensions and its evaluations). Vinaya is the first process; others are meant to follow on the same harness.
 
 Today's code lives in `apps/` and `packages/`, where the two kinds are mixed. A process that imports harness internals and a harness that imports a process look the same to a reader, so the dependency direction cannot be seen or checked from the folder tree.
 
