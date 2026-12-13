@@ -220,6 +220,8 @@ export interface V2Functions {
     signal?: AbortSignal
     deferTests?: boolean
   }) => Promise<ReadyGateResult> | ReadyGateResult
+  /** Fresh read of the controller repository's task ref after the approved gates finish. */
+  verifyReadyHead?: () => string | null
   /** Runs the repository's selected tests on `head` as a supervised job, one at a time on a host; never throws. */
   runRoundTests?: (input: { head: string; signal?: AbortSignal }) => Promise<RoundTestsResult> | RoundTestsResult
   /**
@@ -517,11 +519,12 @@ function sendBackAfterApproval(
   results: Results,
   kind: 'ready-refused' | 'ci-red' | 'unpushed',
   detail: string,
-  extra: Record<string, unknown>
+  extra: Record<string, unknown>,
+  observedRemote?: { head: string | null }
 ): { exitCode: number; stdout: string } {
   ;(task.bound?.discardHeldVerdicts ?? discardHeldVerdicts)(task.runtimeDir, task.issueNumber, task.reviewRound())
   const previous = latestRecord(results)
-  const headBefore = requiredRead(task.remoteHead) ?? worktreeHeadOf(task)
+  const headBefore = (observedRemote ? observedRemote.head : requiredRead(task.remoteHead)) ?? worktreeHeadOf(task)
   return startReviewRound(task, {
     exitCode: BACK,
     stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
@@ -715,7 +718,8 @@ export async function readyPush(
       results,
       'ready-refused',
       `the approved head ${head} is not on the remote (the task branch is at ${remote ?? 'nothing'}): publish it with publish_changes, then finish your turn.`,
-      { outcome: 'refused', head, events: [] }
+      { outcome: 'refused', head, events: [] },
+      { head: remote }
     )
   }
   // The ready-tests policy, read from the default branch for this head and recorded with it, so a restart keeps it.
@@ -825,6 +829,33 @@ export async function readyPush(
     }
   }
   if (explicit !== null && explicit.outcome !== 'passed') return explicitCommandsRefused(task, results, head, explicit)
+  if (gate.passed && fns.verifyReadyHead) {
+    let observed: string | null
+    try {
+      observed = fns.verifyReadyHead()
+    } catch (error) {
+      const detail = `the ready checks ran for ${head}, but the controller repository's task branch could not be read: ${String(error)}`
+      pauseThrough(task, 'ready-push', { reason: 'infrastructure', detail })
+      return {
+        exitCode: BACK,
+        stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
+          decision: { type: 'pause', reason: 'infrastructure', detail },
+          outcome: 'publication-unreadable',
+          head,
+          events: []
+        })
+      }
+    }
+    if (observed !== head)
+      return sendBackAfterApproval(
+        task,
+        results,
+        'ready-refused',
+        `the approved head ${head} finished the ready checks, but the controller repository's task branch now holds ${observed ?? 'no head'}. Resolve the branch divergence before publishing.`,
+        { outcome: 'refused', head, events: [] },
+        { head: observed }
+      )
+  }
   const selected = gate.selection?.selected.length ?? 0
   const failedCount = gate.failed === 'all' ? Math.max(selected, 1) : gate.failed.length
   const events = [
@@ -954,6 +985,19 @@ export async function openPullRequestStep(
   const head = worktreeHeadOf(task) ?? ''
   const loop = loopOf(task, results)
   const previous = latestRecord(results)
+  if (fns.verifyReadyHead) {
+    const approved = approvedHead(task, results, 'open-pull-request')
+    const remote = fns.verifyReadyHead()
+    if (head !== approved || remote !== approved)
+      return sendBackAfterApproval(
+        task,
+        results,
+        'ready-refused',
+        `ready checks covered ${approved}, but before opening the pull request the worktree is at ${head || 'no head'} and the controller repository's task branch is at ${remote ?? 'no head'}.`,
+        { outcome: 'refused', head: approved, events: [] },
+        { head: remote }
+      )
+  }
   const forward = async (pr: number, opened: boolean, events: unknown[]) => {
     // Publish the held verdicts before evidence edits or CI reads can observe a verdict-less pull request.
     await createActions(task)['harness.publish']!({

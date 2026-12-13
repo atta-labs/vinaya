@@ -60,7 +60,13 @@ import { changedReviewInputs } from '@harness/workflow/executing/actions'
 import { briefHash, type ReviewInputManifest } from '@harness/workflow/tools/task-contract/review-input-manifest'
 import { checkPinnedFileImportersCovered } from '@harness/workflow/tools/task-contract/issue-validation'
 import { CHECK_SCHEMA_VERSION } from '@harness/kernel/gates/checks/contract'
-import { liveTaskInput, liveForge, type EngineForge } from '@harness/workflow/bin/run-engine'
+import {
+  liveTaskInput,
+  liveForge,
+  readPublicationRef,
+  remoteHeadOf,
+  type EngineForge
+} from '@harness/workflow/bin/run-engine'
 import { stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import { records, runV2, setUpWorld, tearDownWorld } from './v2-world'
 
@@ -620,6 +626,53 @@ describe('runReadyGateLive', () => {
     const result = await runReadyGateLive({ worktreePath: dir, branch: 'task/issue-1', head, remoteHead: head })
     expect(result.passed).toBe(false)
     expect(result.failed).toBe('all')
+  })
+
+  test('a confirmed remote head still needs the native ready-test result', async () => {
+    const dir = repo()
+    mkdirSync(join(dir, 'scripts', 'test-suites'), { recursive: true })
+    writeFileSync(join(dir, 'scripts', 'test-suites', 'local-run.ts'), '')
+    execFileSync('git', ['add', '.'], { cwd: dir })
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'Require native proof'], {
+      cwd: dir
+    })
+    const head = headOf(dir)
+    const url = 'https://github.com/controller/repo.git'
+    const functions = liveV2Functions({
+      worktreePath: dir,
+      branch: 'task/issue-1',
+      store: stagedPullRequestStore(join(dir, '.git', 'run')),
+      findOpenPullRequest: () => null,
+      remoteHead: () => head,
+      verifyReadyHead: () => head,
+      remoteUrl: url,
+      openWithDeveloperTool: async () => {
+        throw new Error('unexpected open')
+      }
+    })
+    expect(await functions.runReadyGate({ head })).toMatchObject({ passed: false, failed: 'all' })
+    const evidence = readFileSync(join(dir, '.git', 'run', 'ready-gate-result.json'), 'utf8')
+    expect(evidence).toContain('no pre-push hook to prove the native ready tests')
+  })
+
+  test('reads only the named repository and distinguishes an absent task ref from an unreadable repository', () => {
+    const controller = repo()
+    const unrelated = repo()
+    const head = headOf(controller)
+    const branch = 'task/issue-1'
+    execFileSync('git', ['update-ref', `refs/heads/${branch}`, head], { cwd: controller })
+    const suffix = `refs/heads/other/refs/heads/${branch}`
+    execFileSync('git', ['update-ref', suffix, head], { cwd: controller })
+    execFileSync('git', ['branch', '-m', 'unrelated'], { cwd: unrelated })
+    execFileSync('git', ['remote', 'add', 'origin', unrelated], { cwd: controller })
+    const read = (path: string, name = branch) =>
+      remoteHeadOf({ resolveHead: (ref) => readPublicationRef(path, ref) }, name)
+    expect(read(controller)).toBe(head)
+    execFileSync('git', ['update-ref', '-d', `refs/heads/${branch}`], { cwd: controller })
+    expect(read(controller)).toBeNull()
+    expect(read(unrelated)).toBeNull()
+    expect(read(controller, 'task/issue')).toBeNull()
+    expect(() => read(join(controller, 'missing'))).toThrow()
   })
 
   for (const recorded of ['fresh', 'stale', 'missing', 'passed'] as const) {

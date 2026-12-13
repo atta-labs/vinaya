@@ -17,7 +17,13 @@ import { writeRunLifecycleEvent } from '../standalone/dev-review-loop/driver-lif
 import { attributeOf, createRunLifecycleWorld, eventNameOf } from '@harness/workflow/tests/run-lifecycle-world'
 import { heldVerdictPath } from '../standalone/dev-review-loop/reviewer-dispatch'
 import { publicationEffectKey } from '../standalone/dev-review-loop/publication'
-import { conflictRepairFailure, readyTestPlanCommand, type RoundTestsResult } from './v2-actions'
+import {
+  conflictRepairFailure,
+  openPullRequestStep,
+  readyPush,
+  readyTestPlanCommand,
+  type RoundTestsResult
+} from './v2-actions'
 import { observeGitReads, setGitReadMemoEnabled, type GitReadEvent } from './git-read-memo'
 import {
   ALL_TESTS,
@@ -325,6 +331,71 @@ describe('CI red with failed jobs on the head', () => {
 })
 
 describe('the ready push tests exactly the approved commit', () => {
+  test('remote confirmation keeps the required CI obligation and refuses a head moved during the ready gate', async () => {
+    const observed = await runV2('codex')
+    const assess = observed.steps.find((step) => step.node === 'assess-round')!
+    const requiredCi = { workflow: '.github/workflows/ci.yml', check: 'Vinaya CI' }
+    const head = observed.world.remote
+    const context: Parameters<typeof readyPush>[1] = {
+      nodeId: 'ready-push',
+      action: 'vinaya.v2-ready-push',
+      results: {
+        'assess-round': {
+          kind: 'mechanical',
+          nodeId: assess.node,
+          action: 'harness.assess-round',
+          command: 'harness.assess-round',
+          exitCode: assess.exitCode,
+          stdout: assess.stdout,
+          stderr: '',
+          durationMs: 0
+        }
+      }
+    }
+    let remote = head
+    const unexpected = (): never => {
+      throw new Error('unexpected action while checking the ready ref')
+    }
+    const task: Parameters<typeof readyPush>[0] = {
+      issueNumber: TASK,
+      flow: 'v2',
+      branch: 'task/test/1',
+      runtimeDir: observed.world.runtimeDir,
+      worktreePath: observed.world.worktree,
+      checkProgram: 'vinaya-check',
+      developerContext: { knownFindingIds: [], requiredSources: [] },
+      verdicts: unexpected,
+      publish: unexpected,
+      buildVerdict: unexpected,
+      loopState: decodeLoopState(JSON.stringify(JSON.parse(assess.stdout).state)),
+      reviewRound: () => 1,
+      remoteHead: () => remote,
+      readUnpushedWork: () => ({ dirtyFiles: [], aheadCount: 0 }),
+      bound: { discardHeldVerdicts: () => {} },
+      v2: {
+        stagedPullRequest: unexpected,
+        findOpenPullRequest: unexpected,
+        openPullRequest: unexpected,
+        endStoragePushes: unexpected,
+        requiredCiPolicy: () => requiredCi,
+        runReadyGate: () => ({ passed: true, output: '', selection: null, failed: [], wallMs: 1 }),
+        verifyReadyHead: () => remote
+      }
+    }
+    const ready = JSON.parse((await readyPush(task, context)).stdout)
+    expect(ready).toMatchObject({ outcome: 'passed', head, requiredCi: { ...requiredCi, head } })
+    task.v2!.runReadyGate = () => {
+      remote = 'different'
+      return { passed: true, output: '', selection: null, failed: [], wallMs: 1 }
+    }
+    const moved = JSON.parse((await readyPush(task, context)).stdout)
+    expect(moved).toMatchObject({ outcome: 'refused', sendBack: { kind: 'ready-refused' } })
+    expect(moved.sendBack.detail).toContain('now holds different')
+    expect(moved.requiredCi).toBeUndefined()
+    const opening = JSON.parse((await openPullRequestStep(task, context)).stdout)
+    expect(opening.sendBack.detail).toContain('before opening the pull request')
+  })
+
   test('a head moved after approval is refused without running the tests, and goes back through review', async () => {
     let moved = false
     const observed = await runV2('claude', {

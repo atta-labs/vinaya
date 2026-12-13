@@ -1,4 +1,7 @@
 import { defaultControlStoreDeps } from '@harness/kernel/connectors/checkpoint/control-store/index'
+import { recordRunnerDeveloperLaunch } from '../loops/dev-review/dispatch/dispatch'
+import { resetRuntimeDirCache, RUNTIME_DIR_ENV_KEY } from '@harness/kernel/run-paths'
+import type { AgentVendor } from '../loops/dev-review/dispatch/dispatch'
 import type { IssueSurface } from '../tools/task-contract/issue-validation'
 import { ProtectedPathError, scopeTarget } from '@harness/kernel/tools/host/broker'
 import { authenticateWorkerInvocation, requestEffect } from '../integration/tools/host/broker/vinaya-broker'
@@ -11,6 +14,36 @@ export const OWN = 'apps/cli/src/own.ts'
 export const OUTSIDE = 'docs/outside.md'
 export const WORKFLOW = '.github/workflows/ci.yml'
 export const SURFACE: IssueSurface = { in: ['apps/cli/**'], out: [] }
+
+/** Use the production Broker and launch lookup against the test's private run directory. */
+export async function withPublicationLaunch(
+  runtimeRoot: string,
+  agent: AgentVendor,
+  run: () => Promise<void>
+): Promise<void> {
+  const previous = process.env[RUNTIME_DIR_ENV_KEY]
+  process.env[RUNTIME_DIR_ENV_KEY] = runtimeRoot
+  resetRuntimeDirCache()
+  try {
+    recordRunnerDeveloperLaunch({ agent, repo: null, task: 8, round: 1 })
+    await run()
+  } finally {
+    if (previous === undefined) delete process.env[RUNTIME_DIR_ENV_KEY]
+    else process.env[RUNTIME_DIR_ENV_KEY] = previous
+    resetRuntimeDirCache()
+  }
+}
+
+export function passedPushHookTrace(): string {
+  return [
+    { sid: 'push', event: 'child_start', child_class: 'hook', hook_name: 'pre-push', child_id: 1 },
+    { sid: 'push/nested', event: 'child_exit', child_id: 1, code: 1 },
+    { sid: 'push', event: 'child_exit', child_id: 1, code: 0 },
+    { sid: 'push', event: 'exit', code: 1 }
+  ]
+    .map((event) => JSON.stringify(event))
+    .join('\n')
+}
 
 export type PushInput = Parameters<LiveDeveloperContextLoopDeps['pushTaskBranch']>[0]
 export type PushResult = ReturnType<LiveDeveloperContextLoopDeps['pushTaskBranch']>

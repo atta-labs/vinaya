@@ -1,4 +1,4 @@
-import { continuationFlow, recordRunFlow, runFlowPath } from '../../bin/run-engine'
+import { continuationFlow, engineLiveDevToolsContext, recordRunFlow, runFlowPath } from '../../bin/run-engine'
 import { describe, expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -7,6 +7,8 @@ import { join } from 'node:path'
 import { agentTurnsOf, processLocalCopyFolder } from '../lib/dispatch/dispatch-fixtures'
 import {
   type EffectRecord,
+  defaultControlStoreDeps,
+  readEffect,
   readExecutionRoundMirror,
   writeExecutionRoundMirror
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
@@ -31,6 +33,108 @@ import {
   threadOf
 } from './engine-recovery-world'
 import { ENGINE_RUNNERS } from './runners'
+import {
+  createLiveDeveloperContext,
+  createLivePublicationState,
+  type EnginePublication
+} from '../../loops/dev-review/actions/live-developer-context'
+import {
+  BASE,
+  BRANCH,
+  fakeDeps,
+  makeWorld,
+  passedPushHookTrace,
+  withPublicationLaunch
+} from '../live-developer-context-world'
+
+test('a fresh publication context settles the started effect at its original round after the remote returns', async () => {
+  const runtimeRoot = mkdtempSync(join(tmpdir(), 'publication-resume-'))
+  try {
+    await withPublicationLaunch(runtimeRoot, 'claude', async () => {
+      const world = makeWorld()
+      let unavailable = false
+      let readsUntilFailure = 0
+      let pushes = 0
+      const transport: EnginePublication = {
+        remoteUrl: 'https://github.com/controller/repo.git',
+        readHead: () => {
+          if (unavailable || (readsUntilFailure > 0 && --readsUntilFailure === 0)) throw new Error('remote unavailable')
+          return world.remote
+        },
+        push: (input, trace) => {
+          pushes++
+          writeFileSync(trace, passedPushHookTrace())
+          world.remote = input.sha
+          unavailable = true
+          throw new Error('push acknowledgement lost')
+        }
+      }
+      const invoke = (round: number) => {
+        const state = createLivePublicationState(BASE)
+        state.turnPreHead = world.head
+        return createLiveDeveloperContext({
+          d: fakeDeps(world),
+          task: 8,
+          branch: BRANCH,
+          repo: null,
+          worktree: '/worktree',
+          runtimeRoot,
+          loopLogPath: join(runtimeRoot, 'driver.log'),
+          state,
+          agent: 'claude',
+          round: () => round,
+          enginePublication: transport,
+          helpers: {
+            ownChangesRangeBase: (_worktree, base) => base,
+            defaultGitWorktreeUntrackedPaths: () => [],
+            worktreeCheckEnv: () => ({})
+          }
+        }).publishChanges('Fix(engine): Resume publication')
+      }
+      const store = defaultControlStoreDeps(() => controlStoreRootFor(runtimeRoot))
+      expect(await invoke(1)).toMatchObject({ ok: false, error: { effectState: 'uncertain' } })
+      expect(readEffect(store, 8, 'branch-push-commit-1')).toMatchObject({
+        status: 'ok',
+        value: { inputVersion: 1, status: 'started' }
+      })
+      unavailable = false
+      const landed = world.remote
+      world.remote = 'different'
+      const resumed = engineLiveDevToolsContext({
+        deps: fakeDeps(world),
+        task: 8,
+        branch: BRANCH,
+        repo: null,
+        worktreePath: '/worktree',
+        runtimeDir: runtimeRoot,
+        agent: 'claude',
+        round: () => 2,
+        enginePublication: transport
+      })
+      await expect(resumed.settlePublication(world.head)).rejects.toThrow('holds different')
+      world.remote = null
+      await expect(resumed.settlePublication(world.head)).rejects.toThrow('is absent')
+      world.remote = landed
+      // Preconditions can read the landed SHA, then the replay callback loses connectivity.
+      readsUntilFailure = 4
+      await expect(resumed.settlePublication(world.head)).rejects.toThrow('remote unavailable')
+      expect(readEffect(store, 8, 'branch-push-commit-1')).toMatchObject({
+        status: 'ok',
+        value: { inputVersion: 1, status: 'started' }
+      })
+      await resumed.settlePublication(world.head)
+      expect(await invoke(3)).toMatchObject({ ok: true, result: { pushedHead: 'commit-1' } })
+      expect(readEffect(store, 8, 'branch-push-commit-1')).toMatchObject({
+        status: 'ok',
+        value: { inputVersion: 1, status: 'verified', url: 'commit-1' }
+      })
+      expect(pushes).toBe(1)
+      expect(world.commits).toHaveLength(1)
+    })
+  } finally {
+    rmSync(runtimeRoot, { recursive: true, force: true })
+  }
+})
 
 describe.each(ENGINE_RUNNERS)('%s', (runner) => {
   test('an uninterrupted run publishes round 3 with every round ended once', async () => {

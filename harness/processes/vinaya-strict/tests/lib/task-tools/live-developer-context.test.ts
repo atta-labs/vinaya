@@ -1,8 +1,25 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { defaultControlStoreDeps, readEffect } from '@harness/kernel/connectors/checkpoint/control-store/index'
+import { tasksExecutionRoot } from '@harness/kernel/run-paths'
+import {
+  bindPublicationGit,
+  continuedPublicationOrigin,
+  continuedPublicationRuntime,
+  publicationReadyPolicies,
+  publicationHookExtras,
+  publicationRepository,
+  publicationRuntime,
+  readPublicationRef,
+  readUnpublishedWork,
+  recordRunFlow,
+  remoteHeadOf
+} from '@harness/workflow/bin/run-engine'
+import { stripVinayaEnv } from '../dispatch/dispatch-fixtures'
+import { pushBranchClassified } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-defaults'
 import { failedCheckLogsOnHead } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop'
 import {
   attributeDriverToolCalls,
@@ -10,6 +27,8 @@ import {
   createLiveDeveloperContext,
   createLivePublicationState,
   defaultPushTaskBranch,
+  LeasePushRejected,
+  PushHookRefusal,
   type LiveDeveloperContextParams,
   mergeInProgress,
   publishDeveloperTurn,
@@ -23,6 +42,8 @@ import {
   makeWorld,
   OUTSIDE,
   OWN,
+  passedPushHookTrace,
+  withPublicationLaunch,
   WORKFLOW,
   type World
 } from '../../live-developer-context-world'
@@ -62,6 +83,309 @@ function paramsFor(
 }
 
 const PR_BODY = '## Report\n\nbody'
+
+describe('Engine publication transport reconciliation', () => {
+  test('binds the complete repository name and captured authentication across restarts', async () => {
+    expect(publicationRepository('git@github.com:owner/service.api.git')).toEqual({
+      owner: 'owner',
+      repo: 'service.api'
+    })
+    expect(publicationRepository('https://github.com/owner/service.api.git')).toEqual({
+      owner: 'owner',
+      repo: 'service.api'
+    })
+    const checkout = join(runtimeRoot, 'controller')
+    mkdirSync(checkout)
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: checkout, encoding: 'utf8' })
+    git('init', '-q')
+    git('config', '--local', 'credential.helper', 'untrusted-fixture-helper')
+    git('config', '--local', 'core.hooksPath', '.git/hooks')
+    writeFileSync(join(checkout, '.git', 'hooks', 'pre-push'), '#!/bin/sh\nexit 0\n', { mode: 0o700 })
+    const config = join(runtimeRoot, 'controller.gitconfig')
+    const conditional = join(runtimeRoot, 'checkout.gitconfig')
+    const controller = { ...process.env, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: '1' }
+    writeFileSync(config, `[includeIf "gitdir:${realpathSync(checkout)}/.git"]\npath = "${conditional}"\n`)
+    writeFileSync(conditional, '[http "https://github.com/owner/service.api.git"]\nextraHeader = Example: fixture\n')
+    const https = 'https://github.com/owner/service.api.git'
+    const bound = await bindPublicationGit(checkout, runtimeRoot, 8, https, controller)
+    expect(Object.values(bound.env)).toContain('Example: fixture')
+    expect(Object.values(bound.env)).not.toContain('untrusted-fixture-helper')
+    expect(readFileSync(bound.managedPath, 'utf8')).toContain('check --all --local')
+    expect(bound.env.GIT_ALLOW_PROTOCOL).toBe('https')
+    writeFileSync(conditional, '[http]\nextraHeader = Example: rotated\n[core]\nsshCommand = ssh -o BatchMode=yes\n')
+    const rotated = await bindPublicationGit(
+      checkout,
+      runtimeRoot,
+      8,
+      https,
+      controller,
+      () => '#!/bin/sh\n# updated\n'
+    )
+    expect(Object.values(rotated.env)).toContain('Example: rotated')
+    expect(readFileSync(rotated.managedPath, 'utf8')).toContain('# updated')
+    const ssh = await bindPublicationGit(checkout, runtimeRoot, 8, 'git@github.com:owner/service.api.git', controller)
+    expect(ssh.env.GIT_ALLOW_PROTOCOL).toBe('ssh')
+    expect(Object.values(ssh.env)).toContain('ssh -o BatchMode=yes')
+    await expect(
+      bindPublicationGit(checkout, runtimeRoot, 8, 'https://github.com/owner/service.git', controller)
+    ).rejects.toThrow('differs')
+  })
+
+  test('continues the original transport after an origin change and scopes runtime lookup to v2', async () => {
+    const checkout = join(runtimeRoot, 'controller')
+    const runtime = join(runtimeRoot, 'selected-runtime')
+    mkdirSync(checkout)
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: checkout })
+    git('init', '-q')
+    const selected = 'git@github.com:owner/selected.git'
+    git('remote', 'add', 'origin', selected)
+    expect(publicationRuntime(checkout, runtimeRoot, runtime)).toBe(runtime)
+    recordRunFlow(runtime, 8, 'v2')
+    recordRunFlow(runtime, 9, 'v1')
+    await bindPublicationGit(checkout, runtime, 8, selected)
+    git('remote', 'set-url', 'origin', 'https://github.com/owner/unrelated.git')
+    expect(continuedPublicationRuntime(checkout, runtimeRoot, undefined, 8)).toBe(runtime)
+    expect(continuedPublicationRuntime(checkout, runtimeRoot, 'v1', 8)).toBeNull()
+    expect(continuedPublicationRuntime(checkout, runtimeRoot, undefined, 9)).toBeNull()
+    expect(continuedPublicationOrigin(checkout, runtime, 8)).toBe(selected)
+    expect(() => publicationRuntime(checkout, runtimeRoot, join(runtimeRoot, 'unrelated-runtime'))).toThrow('differs')
+  })
+
+  test('both ready policy reads use the bound repository', () => {
+    const reads: string[] = []
+    const required = { workflow: '.github/workflows/ci.yml', check: 'Vinaya CI' }
+    const policies = publicationReadyPolicies('owner/selected', (repository) => {
+      reads.push(repository)
+      return Buffer.from(JSON.stringify({ prePush: { readyTests: { mode: 'ci', ...required } } })).toString('base64')
+    })
+    expect(policies.readyTestsPolicy()).toEqual({ mode: 'ci', ...required })
+    expect(policies.requiredCiPolicy()).toEqual(required)
+    expect(reads).toEqual(['owner/selected', 'owner/selected'])
+  })
+
+  test('the shared storage and ready hook respects extra checks in the controller installation', async () => {
+    const checkout = join(runtimeRoot, 'controller')
+    mkdirSync(join(checkout, '.vinaya', 'hooks'), { recursive: true })
+    execFileSync('git', ['init', '-q'], { cwd: checkout })
+    writeFileSync(
+      join(checkout, '.vinaya', 'hooks', 'pre-push'),
+      [
+        '#!/bin/sh',
+        'echo installed-refusal',
+        'exit 7',
+        '# >>> vinaya:managed:pre-push >>>',
+        'echo old-managed',
+        '# <<< vinaya:managed:pre-push <<<'
+      ].join('\n')
+    )
+    const bound = await bindPublicationGit(
+      checkout,
+      runtimeRoot,
+      8,
+      'https://github.com/owner/service.git',
+      process.env,
+      () => '#!/bin/sh\necho new-managed\n'
+    )
+    for (const mode of ['storage', 'ready']) {
+      const run = spawnSync('sh', [bound.hookPath, 'origin', 'https://github.com/owner/service.git'], {
+        cwd: checkout,
+        env: { ...stripVinayaEnv(process.env), VINAYA_PUSH_MODE: mode },
+        input: 'fixture ref\n',
+        encoding: 'utf8',
+        timeout: 30_000,
+        killSignal: 'SIGKILL'
+      })
+      expect(run.status).toBe(7)
+      expect(run.stdout.trim()).toBe('installed-refusal')
+    }
+  })
+
+  test('controller hook extras refuse relative, worker-writable, symlinked and malformed sources', () => {
+    const checkout = join(runtimeRoot, 'controller')
+    mkdirSync(join(checkout, '.vinaya', 'hooks'), { recursive: true })
+    mkdirSync(join(checkout, '.worktrees'), { recursive: true })
+    execFileSync('git', ['init', '-q'], { cwd: checkout })
+    const tracked = join(checkout, '.vinaya', 'hooks', 'pre-push')
+    const write = (path: string, text: string) => writeFileSync(path, text, { mode: 0o700 })
+    expect(() => publicationHookExtras(checkout, 'relative/pre-push')).toThrow('absolute path')
+    const inGit = join(checkout, '.git', 'hooks', 'extra')
+    write(inGit, '#!/bin/sh\nexit 0\n')
+    expect(() => publicationHookExtras(checkout, inGit)).toThrow('worker-writable')
+    const inWorktree = join(checkout, '.worktrees', 'extra')
+    write(inWorktree, '#!/bin/sh\nexit 0\n')
+    expect(() => publicationHookExtras(checkout, inWorktree)).toThrow('worker-writable')
+    const real = join(runtimeRoot, 'real-hook')
+    write(real, '#!/bin/sh\nexit 0\n')
+    symlinkSync(real, tracked)
+    expect(() => publicationHookExtras(checkout)).toThrow('regular checkout file')
+    rmSync(tracked)
+    const start = '# >>> vinaya:managed:pre-push >>>'
+    const end = '# <<< vinaya:managed:pre-push <<<'
+    for (const body of [`${end}\n${start}\n`, `${start}\n${end}\n${start}\n${end}\n`, `${start}\n`]) {
+      write(tracked, `#!/bin/sh\necho extra\n${body}`)
+      expect(() => publicationHookExtras(checkout)).toThrow('invalid managed block markers')
+    }
+  })
+
+  test('the real governed push and its ref read ignore a repointed worktree origin', async () => {
+    await withPublicationLaunch(runtimeRoot, 'claude', async () => {
+      const worktree = join(runtimeRoot, 'worktree')
+      const remoteUrl = join(runtimeRoot, 'selected.git')
+      const unrelated = join(runtimeRoot, 'other.git')
+      mkdirSync(worktree)
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: worktree, encoding: 'utf8' }).trim()
+      git('init', '-q', '-b', BRANCH)
+      git('init', '-q', '--bare', remoteUrl)
+      git('init', '-q', '--bare', unrelated)
+      git('remote', 'add', 'origin', unrelated)
+      git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'test')
+      const head = git('rev-parse', 'HEAD')
+      const world = makeWorld({ head, remote: null, dirty: [] })
+      const params = paramsFor(world)
+      params.state.turnPreHead = head
+      const hookMarker = join(runtimeRoot, 'hook-ran')
+      const bound = await bindPublicationGit(
+        worktree,
+        runtimeRoot,
+        8,
+        'https://github.com/owner/service.api.git',
+        process.env,
+        () => `#!/bin/sh\ntouch "${hookMarker}"\n`
+      )
+      git('config', '--local', `url.${unrelated}.insteadOf`, remoteUrl)
+      git('config', '--local', 'core.hooksPath', join(runtimeRoot, 'missing-hooks'))
+      const env = {
+        ...bound.env,
+        GIT_ALLOW_PROTOCOL: 'file',
+        GIT_OBJECT_DIRECTORY: git('rev-parse', '--path-format=absolute', '--git-path', 'objects'),
+        VINAYA_PUBLICATION_WORKTREE: worktree,
+        VINAYA_PUBLICATION_HOOK: bound.hookPath
+      }
+      const read = (url: string) =>
+        remoteHeadOf(
+          { resolveHead: (branch) => readPublicationRef(url, branch, { gitDir: bound.gitDir, env }) },
+          BRANCH
+        )
+      let pushes = 0
+      const context = createLiveDeveloperContext({
+        ...params,
+        worktree,
+        enginePublication: {
+          remoteUrl,
+          readHead: () => read(remoteUrl),
+          push: (input, tracePath, lease) => {
+            pushes++
+            pushBranchClassified(worktree, input.branch, lease, {
+              remoteUrl,
+              sha: input.sha,
+              tracePath,
+              gitDir: bound.gitDir,
+              env
+            })
+            throw new Error('transport lost the acknowledgement')
+          }
+        }
+      })
+      expect(await context.publishChanges(HEADER)).toMatchObject({ ok: true, result: { pushedHead: head } })
+      expect(await Bun.file(hookMarker).exists()).toBe(true)
+      expect(read(remoteUrl)).toBe(head)
+      expect(read(unrelated)).toBeNull()
+      expect(readUnpublishedWork(worktree, read(remoteUrl))).toEqual({ aheadCount: 0, dirtyFiles: [] })
+      expect(pushes).toBe(1)
+    })
+  })
+
+  for (const agent of ['claude', 'codex'] as const) {
+    test(`${agent} returns the original effect head after transport loses the acknowledgement`, async () => {
+      await withPublicationLaunch(runtimeRoot, agent, async () => {
+        const world = makeWorld()
+        const params = paramsFor(world)
+        params.state.turnPreHead = world.head
+        let pushes = 0
+        const context = createLiveDeveloperContext({
+          ...params,
+          agent,
+          enginePublication: {
+            remoteUrl: 'https://github.com/controller/repo.git',
+            readHead: () => world.remote,
+            push: (input, trace) => {
+              pushes++
+              expect(input.branch).toBe(BRANCH)
+              writeFileSync(trace, passedPushHookTrace())
+              world.remote = input.sha
+              throw new Error('connection reset after writing the ref')
+            }
+          }
+        })
+        expect(await context.publishChanges(HEADER)).toMatchObject({ ok: true, result: { pushedHead: 'commit-1' } })
+        expect(await context.publishChanges(HEADER)).toMatchObject({ ok: true, result: { pushedHead: 'commit-1' } })
+        expect(world.commits).toEqual([HEADER])
+        expect(pushes).toBe(1)
+        const store = defaultControlStoreDeps(() => tasksExecutionRoot(runtimeRoot))
+        expect(readEffect(store, 8, 'branch-push-commit-1')).toMatchObject({
+          status: 'ok',
+          value: { status: 'verified', inputVersion: 1, url: 'commit-1' }
+        })
+      })
+    })
+  }
+
+  for (const kind of ['different', 'absent', 'unreadable', 'hook', 'lease', 'missing-hook'] as const) {
+    test(`preserves the commit and reports the ${kind} outcome`, async () => {
+      await withPublicationLaunch(runtimeRoot, 'codex', async () => {
+        const world = makeWorld()
+        const params = paramsFor(world)
+        params.state.turnPreHead = world.head
+        let attempted = false
+        let postReads = 0
+        const context = createLiveDeveloperContext({
+          ...params,
+          agent: 'codex',
+          enginePublication: {
+            remoteUrl: 'https://github.com/controller/repo.git',
+            readHead: () => {
+              if (attempted) postReads++
+              if (attempted && kind === 'unreadable') throw new Error('read failed')
+              return world.remote
+            },
+            push: (input, trace) => {
+              attempted = true
+              if (kind === 'hook' || kind === 'lease') {
+                world.remote = input.sha
+                throw kind === 'hook' ? new PushHookRefusal('failed hook') : new LeasePushRejected('stale lease')
+              }
+              if (kind === 'missing-hook') {
+                world.remote = input.sha
+                writeFileSync(trace, JSON.stringify({ sid: 'push', event: 'exit', code: 0 }))
+                return
+              }
+              writeFileSync(trace, passedPushHookTrace())
+              world.remote = kind === 'absent' ? null : 'unrelated'
+              throw new Error('connection reset')
+            }
+          }
+        })
+        const result = await context.publishChanges(HEADER)
+        expect(result.ok).toBe(false)
+        if (result.ok) throw new Error('unexpected success')
+        expect(result.error.output).toContain(
+          {
+            different: 'holds unrelated',
+            absent: 'is absent',
+            unreadable: 'could not read',
+            hook: 'failed hook',
+            lease: 'stale lease',
+            'missing-hook': 'has no successful hook proof'
+          }[kind]
+        )
+        expect(result.error.effectState).toBe(kind === 'hook' || kind === 'lease' ? 'not_committed' : 'uncertain')
+        expect(postReads).toBe(kind === 'hook' || kind === 'lease' ? 0 : 1)
+        expect(world.head).toBe('commit-1')
+        expect(world.commits).toEqual([HEADER])
+      })
+    })
+  }
+})
 
 describe('publication preconditions on the shared live context', () => {
   test('a worktree on another branch is refused before any commit or push', async () => {

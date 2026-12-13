@@ -1006,6 +1006,9 @@ export async function runReadyGateLive(input: {
   branch: string
   head: string
   remoteHead: string | null
+  /** The controller's repository URL for the governed hook invocation. */
+  publicationUrl?: string
+  publicationHook?: string
   defaultBranch?: string
   now?: () => number
   signal?: AbortSignal
@@ -1032,8 +1035,17 @@ export async function runReadyGateLive(input: {
     log(`ready push failed: all; refused before the hook ran: ${drift.split('\n')[0]}`)
     return { passed: false, output: `ready push refused: ${drift}`, selection: null, failed: 'all', wallMs: 0 }
   }
-  const hook = await prePushHookPath(input.worktreePath, input.signal)
+  const hook = input.publicationHook ?? (await prePushHookPath(input.worktreePath, input.signal))
+  const hasNativeRunner = existsSync(join(input.worktreePath, REPOSITORY_LOCAL_RUN))
   if (hook === null) {
+    if (input.publicationUrl && hasNativeRunner)
+      return {
+        passed: false,
+        output: 'no pre-push hook to prove the native ready tests',
+        selection: null,
+        failed: 'all',
+        wallMs: 0
+      }
     log(`ready push: ${NO_LOCAL_TESTS_MARKER} (the repository has no pre-push hook)`)
     return {
       passed: true,
@@ -1050,7 +1062,8 @@ export async function runReadyGateLive(input: {
   const started = now()
   // Wall-clock start, compared with the time the hook stamps on its last-push record.
   const startedAt = Date.now()
-  const runId = input.runId ?? 'ready-push'
+  const runId = input.publicationUrl ? runToken : (input.runId ?? 'ready-push')
+  const previousRecord = input.publicationUrl ? readLastPushResult(input.worktreePath) : null
   const baseline: NodeJS.ProcessEnv = {}
   for (const key of ['PATH', 'LANG', 'HOME', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'BUN_INSTALL_CACHE_DIR']) {
     if (process.env[key] !== undefined) baseline[key] = process.env[key]
@@ -1073,7 +1086,7 @@ export async function runReadyGateLive(input: {
     // The hook's progress is tailed by the observer under its own registry token: stopping it never stops the hook.
     const run = await withProgress(input.progress, input.worktreePath, () =>
       superviseChild({
-        argv: ['sh', hook, 'origin', 'origin'],
+        argv: ['sh', hook, 'origin', input.publicationUrl ?? 'origin'],
         cwd: input.worktreePath,
         env,
         stdin: `${ref} ${input.head} ${ref} ${input.remoteHead ?? '0000000000000000000000000000000000000000'}\n`,
@@ -1126,17 +1139,25 @@ export async function runReadyGateLive(input: {
     }
     const record = readLastPushResult(input.worktreePath)
     const forHead = record !== null && record.head === input.head
-    const recordedThisRun = forHead && Date.parse(record.recordedAt) >= startedAt - 1000
+    const recordedThisRun =
+      forHead &&
+      Date.parse(record.recordedAt) >= startedAt - 1000 &&
+      (!input.publicationUrl ||
+        (record.mode === 'ready' && record.branch === input.branch && record.recordedAt !== previousRecord?.recordedAt))
     // A repository that commits its native local-run adapter passes only on the structured result that run recorded
     // for this head: a complete native run that passed. An exit status, a log line or a progress file grants nothing.
     const nativeUnproven =
       hookPassed &&
-      existsSync(join(input.worktreePath, REPOSITORY_LOCAL_RUN)) &&
+      hasNativeRunner &&
       !(recordedThisRun && record.outcome === 'passed' && record.selection?.native && record.native?.completed === true)
     const passed = hookPassed && !nativeUnproven
     if (nativeUnproven)
       log('ready push: the hook exited zero, but no complete native test result was recorded for this head')
-    const fresh = forHead && (run.status === 0 || record.outcome === 'failed') && !nativeUnproven
+    const fresh =
+      (input.publicationUrl ? recordedThisRun : forHead) &&
+      record !== null &&
+      (run.status === 0 || record.outcome === 'failed') &&
+      !nativeUnproven
     const failed = passed ? [] : fresh ? record.failed : 'all'
     if (!passed)
       log(
@@ -2069,6 +2090,9 @@ export function liveV2Functions(input: {
   store: ReturnType<typeof stagedPullRequestStore>
   findOpenPullRequest: () => { number: number } | null
   remoteHead: () => string | null
+  verifyReadyHead?: () => string | null
+  publicationHook?: string
+  settlePublication?: (head: string) => Promise<void>
   /**
    * The Engine's one bounded owner of a forge read's retry. The strict required-CI read runs each of its own reads
    * through it and retries nothing itself, so its bound never multiplies with another.
@@ -2105,11 +2129,14 @@ export function liveV2Functions(input: {
     input.progress !== undefined ? input.progress : input.store.runDir ? progressContextOf(input.store.runDir) : null
   return {
     runReadyGate: async ({ head, signal, deferTests }) => {
+      await input.settlePublication?.(head)
       const gate = await runReadyGateLive({
         worktreePath: input.worktreePath,
         branch: input.branch,
         head,
         remoteHead: input.remoteHead(),
+        ...(input.verifyReadyHead && input.remoteUrl ? { publicationUrl: input.remoteUrl } : {}),
+        ...(input.publicationHook ? { publicationHook: input.publicationHook } : {}),
         ...(signal ? { signal } : {}),
         ...(input.readyPushDeadlineMs ? { deadlineMs: input.readyPushDeadlineMs() } : {}),
         ...(input.startDeadline ? { startDeadline: input.startDeadline } : {}),
@@ -2125,6 +2152,7 @@ export function liveV2Functions(input: {
       renameSync(temporary, path)
       return gate
     },
+    ...(input.verifyReadyHead ? { verifyReadyHead: input.verifyReadyHead } : {}),
     runRoundTests: ({ head, signal }) =>
       runRoundTestsLive({
         worktreePath: input.worktreePath,
