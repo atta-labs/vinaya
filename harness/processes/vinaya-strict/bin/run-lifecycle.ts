@@ -1764,6 +1764,8 @@ export interface SuperviseDeps {
   fenceChild: (pid: number) => void
   /** True once a cancel or a shutdown signal was received. */
   cancelled: () => boolean
+  /** True while the task holds a pause that waits for a ruling; absent or throwing, never. */
+  heldPause?: () => boolean
   /** True when the task already completed, so a child lost afterwards has nothing left to continue; absent, never. */
   completed?: () => boolean | Promise<boolean>
   /** Reports a line to the run's own output. */
@@ -1853,6 +1855,23 @@ export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseRes
         continue
       }
       replacing = false
+      // A SIGTERM that ends a child holding a pause stops that child; it is not a crash. Nothing is charged or
+      // launched, no resolution is claimed, and the pause stays for a later continuation. A kill or any other
+      // code is still a crash.
+      if (exit.code === SIGNAL_EXIT_CODE.SIGTERM || exit.signal === 'SIGTERM') {
+        let held = false
+        try {
+          held = deps.heldPause?.() === true
+        } catch {
+          held = false
+        }
+        if (held)
+          return stop(
+            'cancelled',
+            SIGNAL_EXIT_CODE.SIGTERM,
+            'the child holding the pause was stopped by SIGTERM; the pause is kept and the child is not restarted'
+          )
+      }
       if (!childCrashed(exit)) return { outcome: 'finished', exitCode: exit.code ?? 1, restarts }
       cause =
         exit.signal !== null ? `the child was killed by ${exit.signal}` : `the child exited with code ${exit.code}`

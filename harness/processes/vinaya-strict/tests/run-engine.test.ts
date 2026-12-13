@@ -102,9 +102,11 @@ import {
 } from '../loops/dev-review/standalone/dev-review-loop/gate-reading'
 import { findOpenPrForBranch } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
 import {
+  pauseStatePath,
   readDriverLock,
   readPauseState,
-  writeDriverLock
+  writeDriverLock,
+  writePauseState
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
@@ -113,8 +115,10 @@ import {
   readEngineReentry,
   readEngineRestarts,
   resumeEffort,
+  liveResumeDeps,
   runIdentityOfTask,
-  superviseEngine
+  superviseEngine,
+  type ResumeDeps
 } from '../bin/run-lifecycle'
 import { createHandoff } from '../executing/handoff'
 import type { DeveloperPromptFacts } from '../executing/developer-prompt'
@@ -1138,6 +1142,176 @@ describe('a published pull request that falls into conflict with the default bra
     expect((await runWithSource(retried, 'retry-supervisor')).exitCode).toBe(2)
     expect(retried.generation()).toBe(MAX_AUTOMATIC_CONFLICT_REENTRIES + 1)
     expect(spawned(retried.calls, 'develop')).toBe(MAX_AUTOMATIC_CONFLICT_REENTRIES - 1)
+  })
+})
+
+describe('a replacement child returns to the pause its predecessor held', () => {
+  const supervisor = 5000
+  type Watch = NonNullable<NonNullable<EngineRunOptions['lifecycle']>['watch']>
+
+  /** A first run that pauses on a thrown gate, leaving a checkpoint and a pause record; the pause is then made a Principal's. */
+  async function heldWorld(agent: 'claude' | 'codex') {
+    const first = stubRun({ failAt: 'run-mechanical-gates' })
+    first.options.args = { task: 7, agent, dryRun: false }
+    expect((await runEngine(first.options)).exitCode).toBe(2)
+    const recorded = readPauseState(first.runtimeDir, 7)
+    if (recorded === null) throw new Error('the first run left no pause')
+    writePauseState(first.runtimeDir, {
+      ...recorded,
+      round: 2,
+      head: 'abc',
+      branch: 'task/issue-7',
+      prNumber: 410,
+      reason: 'escalation',
+      agent,
+      escalationId: 'esc-held'
+    })
+    return first
+  }
+
+  function replacement(runtimeDir: string, agent: 'claude' | 'codex', watch?: Watch) {
+    const token = `replacement-${agent}`
+    writeDriverLock(runtimeDir, 7, { pid: supervisor, token, startedAt: new Date().toISOString() })
+    const run = stubRun({ runtimeDir })
+    run.options.args = { task: 7, agent, dryRun: false }
+    run.options.revision = 'current'
+    run.options.heldPullRequestConflicts = async () => false
+    run.options.lifecycle = {
+      handleSignals: false,
+      isPidAlive: (pid) => pid === supervisor,
+      source: { token, supervisor, check: () => 'current' },
+      ...(watch ? { watch } : {})
+    }
+    return run
+  }
+
+  const spawns = (calls: string[]) => calls.filter((call) => call.startsWith('spawn:'))
+  // A stub login keeps the real Codex launcher from copying an operator's credential into these runs.
+  const savedCodexHome = process.env.CODEX_HOME
+  beforeAll(() => {
+    const home = fixtureDir('held-codex-home-')
+    writeFileSync(join(home, 'auth.json'), '{}\n')
+    process.env.CODEX_HOME = home
+  })
+  afterAll(() => {
+    if (savedCodexHome === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = savedCodexHome
+  })
+
+  for (const agent of ['claude', 'codex'] as const) {
+    test(`a killed held child's replacement returns to the exact pause and starts no turn before a ruling on ${agent}`, async () => {
+      const first = await heldWorld(agent)
+      const path = pauseStatePath(first.runtimeDir, 7)
+      const before = readFileSync(path, 'utf8')
+      let ordinal = 0
+      const claims: string[] = []
+      let spawnsBeforeClaim = -1
+      let resolution: unknown = null
+      const run = replacement(first.runtimeDir, agent)
+      const deps: ResumeDeps = {
+        ...liveResumeDeps,
+        readEscalationRecord: () => ({ rulingOrdinal: 0 }) as never,
+        readResolution: () => resolution as never,
+        resolveEscalation: (_task, escalationId, _pr, decision, by, from) => {
+          spawnsBeforeClaim = spawns(run.calls).length
+          claims.push(escalationId)
+          resolution = {
+            version: 1,
+            kind: 'resolution',
+            task: 7,
+            escalationId,
+            decision,
+            authenticatedBy: by,
+            authenticatedFrom: from,
+            consumedAt: '2026-01-01T00:00:00.000Z'
+          }
+          return { escalation: {} as never, resolution: resolution as never, epoch: 1 }
+        },
+        fetchPrState: () => 'OPEN',
+        fetchNewestRulingOrdinal: () => ordinal,
+        fetchNewestRulingAuthor: () => 'principal-1'
+      }
+      let polls = 0
+      run.options.lifecycle = {
+        ...run.options.lifecycle,
+        watch: {
+          deps,
+          pollMs: 1,
+          now: () => 0,
+          sleep: async () => {
+            polls += 1
+            // Held: no turn runs while no ruling has arrived, and the record is the one the pause wrote.
+            expect(spawns(run.calls)).toEqual([])
+            expect(readFileSync(path, 'utf8')).toBe(before)
+            if (polls === 2) ordinal = 1
+          }
+        }
+      }
+      const result = await runEngine(run.options)
+      expect(result.exitCode).toBe(0)
+      expect(polls).toBeGreaterThanOrEqual(2)
+      expect(claims).toEqual(['esc-held'])
+      expect(spawnsBeforeClaim).toBe(0)
+      const log = readFileSync(loopLogPathFor(null, 7, first.runtimeDir), 'utf8')
+      expect(log).toContain('the task holds its escalation pause (escalation esc-held)')
+      expect(log).toContain('a newer ruling resumed escalation esc-held')
+    })
+  }
+
+  test('a cancel recorded against the held pause ends the replacement with no turn and no claim', async () => {
+    const first = await heldWorld('claude')
+    let claims = 0
+    const run = replacement(first.runtimeDir, 'claude', {
+      deps: {
+        ...liveResumeDeps,
+        readEscalationRecord: () => ({ rulingOrdinal: 0 }) as never,
+        readResolution: () =>
+          ({
+            version: 1,
+            kind: 'resolution',
+            task: 7,
+            escalationId: 'esc-held',
+            decision: 'cancel',
+            authenticatedBy: 'operator',
+            authenticatedFrom: 'cancel',
+            consumedAt: '2026-01-01T00:00:00.000Z'
+          }) as never,
+        resolveEscalation: () => {
+          claims += 1
+          throw new Error('a cancel is never claimed again')
+        },
+        fetchPrState: () => 'OPEN',
+        fetchNewestRulingOrdinal: () => 0,
+        fetchNewestRulingAuthor: () => 'principal-1'
+      },
+      pollMs: 1,
+      now: () => 0,
+      sleep: async () => {}
+    })
+    await runEngine(run.options)
+    expect(claims).toBe(0)
+    expect(spawns(run.calls)).toEqual([])
+    expect(readPauseState(first.runtimeDir, 7)?.escalationId).toBe('esc-held')
+  })
+
+  test('an unreadable or mismatched pause record is refused with no turn and is left untouched', async () => {
+    const first = await heldWorld('claude')
+    const path = pauseStatePath(first.runtimeDir, 7)
+    const recorded = readPauseState(first.runtimeDir, 7)!
+    const cases: Array<[string, string]> = [
+      ['{ torn', 'cannot be read'],
+      [JSON.stringify({ ...recorded, agent: 'codex' }), 'it records agent codex, not claude'],
+      [JSON.stringify({ ...recorded, task: 8 }), 'it records task 8']
+    ]
+    for (const [content, expected] of cases) {
+      writeFileSync(path, content)
+      const run = replacement(first.runtimeDir, 'claude')
+      const result = await runEngine(run.options)
+      expect(result.exitCode).toBe(1)
+      expect(spawns(run.calls)).toEqual([])
+      expect(readFileSync(path, 'utf8')).toBe(content)
+      expect(readFileSync(loopLogPathFor(null, 7, first.runtimeDir), 'utf8')).toContain(expected)
+    }
   })
 })
 
