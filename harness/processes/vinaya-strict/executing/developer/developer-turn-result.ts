@@ -289,7 +289,7 @@ export function semanticErrors(result: DeveloperTurnResult, context: DeveloperTu
     const permissible = new Set(context.permissibleDecisions)
     if (!result.rulingRequest.decisions.some((d) => permissible.has(d))) {
       errors.push('rulingRequest.decisions: names no permissible decision')
-    } else if (!result.rulingRequest.decisions.some((d) => (SCOPE_DECISIONS as readonly string[]).includes(d))) {
+    } else if (!result.rulingRequest.decisions.some((d) => permissible.has(d) && !NON_SCOPE_DECISIONS.includes(d))) {
       // A question the brief already answers: no scope decision is open, so the Developer decides it.
       errors.push(IN_BRIEF_QUESTION_FAILURE)
     }
@@ -303,6 +303,9 @@ export function semanticErrors(result: DeveloperTurnResult, context: DeveloperTu
 
 /** The ruling decisions that change what the task may touch or do: the only ones a Developer question may ask for. */
 export const SCOPE_DECISIONS = ['amend_brief', 'widen_surface', 'supersede_task'] as const
+
+/** The permitted decisions that settle no scope: proceeding as briefed, or stopping, leaves nothing for a ruling to widen. */
+const NON_SCOPE_DECISIONS: readonly string[] = ['proceed_as_briefed', 'stop_task']
 
 /** The typed refusal an in-brief question gets, as the correction instruction the Developer reads. */
 export const IN_BRIEF_QUESTION_FAILURE =
@@ -321,6 +324,8 @@ export type RefusalReceipt = {
   kind: 'tool_success' | 'tool_refusal' | 'question_refusal'
   tool?: string
   check?: string
+  /** The refusal's retry disposition when the tool named one (`human_decision` is a finding only the Principal can rule on). */
+  disposition?: string
 }
 
 export const CONSECUTIVE_REFUSAL_LIMIT = 3
@@ -356,6 +361,9 @@ export function tallyRefusals(receipts: readonly RefusalReceipt[]): RefusalTally
 /** What the controller itself observed about a claimed blocker; never the Developer's own words. */
 export type BlockerObservation = 'confirmed' | 'unsupported' | 'unknown'
 
+/** The words that mark a blocker failure as an unsupported claim, not a malformed result. */
+export const UNSUPPORTED_BLOCKER_MARK = "is not supported by the controller's own observation"
+
 export type BlockerRoute = { route: 'pause' } | { route: 'refuse'; failure: string }
 
 /**
@@ -370,7 +378,7 @@ export function routeBlocker(
 ): BlockerRoute {
   const unsupported = (why: string): BlockerRoute => ({
     route: 'refuse',
-    failure: `blocker.kind: ${kind} is not supported by the controller's own observation — ${why}`
+    failure: `blocker.kind: ${kind} ${UNSUPPORTED_BLOCKER_MARK} — ${why}`
   })
   switch (kind) {
     case 'destructive_unauthorized':

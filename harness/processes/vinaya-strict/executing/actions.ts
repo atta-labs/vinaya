@@ -177,6 +177,7 @@ import {
   isInBriefQuestionRejection,
   routeBlocker,
   tallyRefusals,
+  UNSUPPORTED_BLOCKER_MARK,
   validateDeveloperTurnResult,
   type BlockerObservation,
   type DeveloperTurnResult,
@@ -370,7 +371,8 @@ function observeBlocker(task: TaskInput, results: Results, kind: string, detail:
   if (kind !== 'dependency_unmerged' && kind !== 'conflict_open' && kind !== 'preflight_failed') return 'unknown'
   try {
     const readiness = (task.bound?.checkTaskDispatchReadiness ?? checkTaskDispatchReadiness)(task.branch)
-    if (!readiness.ready) return readinessFailedOnForgeRead(readiness.output) ? 'unknown' : 'confirmed'
+    if (readinessFailedOnForgeRead(readiness.output)) return 'unknown'
+    if (!readiness.ready) return readinessCauseOf(readiness.output) === kind ? 'confirmed' : 'unsupported'
     if (kind !== 'preflight_failed') return 'unsupported'
     const branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
       cwd: task.worktreePath,
@@ -380,6 +382,12 @@ function observeBlocker(task: TaskInput, results: Results, kind: string, detail:
   } catch {
     return 'unknown'
   }
+}
+
+/** Which claimed blocker kind a not-ready dispatch readiness report supports; the report is the controller's own read. */
+export function readinessCauseOf(output: string): 'dependency_unmerged' | 'conflict_open' | 'preflight_failed' {
+  if (readinessWaitsForDependency(output)) return 'dependency_unmerged'
+  return /conflict/i.test(output) ? 'conflict_open' : 'preflight_failed'
 }
 
 /** What only the moment of publication knows. */
@@ -1003,7 +1011,9 @@ function judgeTurn(
       observeBlocker(task, results, result.blocker.kind, result.blocker.detail),
       {
         capped: tallyRefusals(receipts).capped,
-        repairTried: receipts.some((r) => r.kind === 'tool_refusal' && r.tool === 'repair_plan')
+        repairTried: receipts.some(
+          (r) => r.kind === 'tool_refusal' && r.tool === 'repair_plan' && r.disposition === 'human_decision'
+        )
       }
     )
     if (route.route === 'refuse') failures.push(route.failure)
@@ -1850,7 +1860,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
       .slice(0, 16)}`
     if (isInBriefQuestionRejection(judged.failures))
       appendRefusalReceipt(ledger, { id: refusedId, kind: 'question_refusal', check: 'in-brief-question' })
-    else if (judged.failures.some((f) => f.startsWith('blocker.kind:')))
+    else if (judged.failures.some((f) => f.startsWith('blocker.kind:') && f.includes(UNSUPPORTED_BLOCKER_MARK)))
       appendRefusalReceipt(ledger, { id: refusedId, kind: 'tool_refusal', check: 'controller-unsupported-blocker' })
     const capped = refusalCap()
     if (capped !== null) return capped

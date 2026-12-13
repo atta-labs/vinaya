@@ -2227,7 +2227,9 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
                       id: observation.callId,
                       kind: observation.outcome.ok ? 'tool_success' : 'tool_refusal',
                       tool: observation.tool,
-                      ...(observation.outcome.ok ? {} : { check: observation.outcome.check })
+                      ...(observation.outcome.ok
+                        ? {}
+                        : { check: observation.outcome.check, disposition: observation.outcome.retryDisposition })
                     })
                   } catch (err) {
                     narrate(

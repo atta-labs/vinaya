@@ -34,10 +34,11 @@ import {
   type RunTrace
 } from '../bin/run-engine'
 import { claimResume, liveResumeDeps, type ResumeDeps } from '../bin/run-lifecycle'
-import { createActions } from '../executing/actions'
+import { createActions, readinessCauseOf } from '../executing/actions'
 import {
   isInBriefQuestionRejection,
   routeBlocker,
+  UNSUPPORTED_BLOCKER_MARK,
   validateDeveloperTurnResult
 } from '../executing/developer/developer-turn-result'
 import type { DeveloperPromptFacts } from '../executing/developer-prompt'
@@ -619,6 +620,17 @@ for (const agent of AGENTS) {
         expect(refused.errors.join(' ')).toContain('record the choice as an assumption')
       }
       expect(validateDeveloperTurnResult(ruling(['proceed_as_briefed', 'widen_surface']), context).ok).toBe(true)
+    })
+
+    test('a not-ready readiness report supports only the kind it shows', () => {
+      expect(readinessCauseOf('dispatch-readiness: NOT READY\nmerge conflict with main')).toBe('conflict_open')
+      expect(readinessCauseOf('dispatch-readiness: NOT READY\nworktree dirty')).toBe('preflight_failed')
+    })
+
+    test('an unsupported blocker failure carries the mark the refusal ledger charges on', () => {
+      const route = routeBlocker('conflict_open', 'unsupported', { capped: false, repairTried: false })
+      expect(route.route === 'refuse' && route.failure.includes(UNSUPPORTED_BLOCKER_MARK)).toBe(true)
+      expect(routeBlocker('premise_stale', 'unknown', { capped: false, repairTried: true }).route).toBe('pause')
     })
 
     test('each blocker kind routes on the controller observation, never the claim', () => {
