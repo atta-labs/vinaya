@@ -563,8 +563,11 @@ export type SurfaceScopeResult =
 export function checkSurfaceScope(
   changedFiles: readonly string[],
   surface: Pick<IssueSurface, 'in' | 'out'>,
-  recorded: readonly string[]
+  recorded: readonly string[],
+  /** Paths a verified controller-generated commit accounts for entirely (`verifyGeneratedOutputs`); they get no exemption otherwise. */
+  generated: ReadonlySet<string> = new Set()
 ): SurfaceScopeResult {
+  if (generated.size > 0) changedFiles = changedFiles.filter((path) => !generated.has(path))
   for (const path of changedFiles) {
     if (!isProtectedAdminPath(path)) continue
     const normalized = normalizeTouchedPath(path)

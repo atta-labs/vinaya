@@ -17,6 +17,7 @@ import { type GateCutovers, NO_GATE_CUTOVERS } from '../../tools/task-contract/g
 import { DEFAULT_RELEASE_ACTOR } from '../../tools/review-gate'
 import { normalizeSpecPath } from '../../tools/reader-resolvable-prose'
 import { DOCTRINE_TREE } from '../../tools/doctrine/doctrine-map'
+import { isExactGeneratedOutputPath } from '../../tools/task-contract/generated-output'
 import {
   fetchFailureReason,
   GIT_IDENTITY_TIMEOUT_MS,
@@ -231,6 +232,14 @@ export function parseTokensCollectDeclaration(value: string): TokensCollectDecla
   if (!isSafeRepoRelPath(script)) return null
   return { interpreter, script }
 }
+
+/** One exact repository-relative file path a built-in generator may write: no glob, traversal, absolute or backslash form. */
+const GeneratedOutputPathSchema = z
+  .string()
+  .refine(
+    isExactGeneratedOutputPath,
+    'an exact repository-relative file path with no glob, `..`, absolute or backslash form'
+  )
 
 /** Vinaya's top-level keys, each the schema the composed configuration places under it. */
 export const VINAYA_CONFIG_FRAGMENT = {
@@ -653,6 +662,17 @@ export const VINAYA_CONFIG_FRAGMENT = {
   decisionRecords: z
     .object({
       path: RepoRelativePathSchema
+    })
+    .strict()
+    .optional(),
+  // The exact repository-relative paths a review-loop run's controller may
+  // commit as the output of a built-in deterministic generator, keyed by the
+  // generator's identity. A closed list: no glob, no alias, no command. Read
+  // from the default branch only, so a pull request that edits it earns no
+  // exemption until it has merged.
+  generatedOutputs: z
+    .object({
+      'loop-scenario-baseline': z.array(GeneratedOutputPathSchema).min(1).optional()
     })
     .strict()
     .optional()

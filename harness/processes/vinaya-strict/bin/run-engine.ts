@@ -313,6 +313,8 @@ import {
   attributeDriverToolCalls,
   createLivePublicationState,
   createLiveDeveloperContext,
+  createGeneratedOutputControl,
+  type GeneratedOutputControl,
   type EnginePublication,
   type NonScopeContinuation,
   type LiveDeveloperContextLoopDeps,
@@ -415,6 +417,8 @@ import {
 import { createV2Actions, V2_ACTION_BINDINGS, V2_DECISIONS } from '../loops/dev-review/v2/v2-actions'
 import { runCli } from '@harness/kernel/gates/checks/run-checks'
 import { checkReadyBaseline } from '../loops/dev-review/v2/ready-baseline'
+import { CORPUS_REL } from '../integration/conformance/unit/refresh-loop-baseline'
+import { trustedlyGenerated } from '../tools/task-contract/generated-output'
 import { readTrustedReadyTestsPolicy, readTrustedRequiredCiPolicy } from '../tools/pre-push-ready-policy'
 import {
   endReadyDeferral,
@@ -3292,6 +3296,8 @@ export function engineLiveDevToolsContext(input: {
   recordLaunch?: typeof recordRunnerDeveloperLaunch
   /** Closes the turn's Developer launch record; the real one unless a test supplies its own. */
   completeLaunch?: typeof completeRunnerDeveloperLaunch
+  /** The controller's generated-output control; the real one over the default branch's own configuration unless a test supplies its own. */
+  generatedOutputs?: GeneratedOutputControl
 }): {
   context: DevToolContext
   beginTurn: () => Promise<{ conflictFiles: string[] | null }>
@@ -3317,6 +3323,16 @@ export function engineLiveDevToolsContext(input: {
     state
   }
   let attribution: TurnWriteAttribution
+  const generatedOutputs =
+    input.generatedOutputs ??
+    (input.enginePublication
+      ? createGeneratedOutputControl({
+          worktree: input.worktreePath,
+          runtimeRoot: input.runtimeDir,
+          task: input.task,
+          trustedRefs: () => ['origin/main', 'main']
+        })
+      : undefined)
   const helpers = { ownChangesRangeBase, defaultGitWorktreeUntrackedPaths, worktreeCheckEnv }
   const settlePublication = async (head: string): Promise<void> => {
     const enginePublication = input.enginePublication
@@ -3337,6 +3353,7 @@ export function engineLiveDevToolsContext(input: {
     const recovery = createLiveDeveloperContext({
       ...recoveryScope,
       enginePublication,
+      ...(generatedOutputs ? { generatedOutputs } : {}),
       reconcileOnly: true,
       agent: input.agent,
       round: input.round,
@@ -3360,6 +3377,7 @@ export function engineLiveDevToolsContext(input: {
       createLiveDeveloperContext({
         ...scope,
         ...(input.enginePublication ? { enginePublication: input.enginePublication } : {}),
+        ...(generatedOutputs ? { generatedOutputs } : {}),
         readContinuation: input.readContinuation ?? (() => readNonScopeContinuation(input.runtimeDir, input.task)),
         agent: input.agent,
         round: input.round,
@@ -4886,7 +4904,12 @@ async function runLive(
       worktreePath: taskInput.worktreePath,
       runId: loopId,
       readyTestsPolicy,
-      checkBaseline: () => checkReadyBaseline(taskInput.worktreePath),
+      // The default branch's own list names the scenario corpus as controller-generated output: the
+      // controller regenerates its digests in a separate commit, so a stale one is no Developer task.
+      checkBaseline: () =>
+        trustedlyGenerated(taskInput.worktreePath, ['origin/main', 'main'], CORPUS_REL)
+          ? { ok: true as const }
+          : checkReadyBaseline(taskInput.worktreePath),
       // A deferred repair push runs the approved explicit commands within the ready push's own limit.
       readyPushDeadlineMs: () =>
         (taskInput.reviewPolicy?.().readyPushTimeoutMinutes ?? DEFAULT_READY_PUSH_TIMEOUT_MINUTES) * 60_000,

@@ -1,7 +1,22 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { CORPUS_REL } from '../integration/conformance/unit/refresh-loop-baseline'
+import {
+  type GeneratedOutputEvidence,
+  type GeneratorImpl,
+  parseGeneratedOutputs,
+  produceGeneratedCommit,
+  verifyBranchGeneratedOutputs
+} from '../tools/task-contract/generated-output'
+import {
+  FIXTURE_CORPUS_TEXT,
+  FIXTURE_LOOP_FILE,
+  type GeneratedOutputRepo,
+  makeGeneratedOutputRepo,
+  replaceWithSymlink
+} from '../tools/task-contract/generated-output-fixture'
 import { checkSurfaceScope, renderBeyondSurfaceBlock } from '../tools/task-contract/issue-validation'
 import { describe, expect, it } from 'bun:test'
 
@@ -400,6 +415,203 @@ describe('surface-scope check-bin — every OTHER resolution failure now REFUSES
       expect(error.message).toContain('fixture-tranche')
     } finally {
       rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('surface-scope — controller-generated output', () => {
+  const surface = { in: ['loop'], out: ['packages'] }
+  const open = (): GeneratedOutputRepo => makeGeneratedOutputRepo()
+  const generate = (repo: GeneratedOutputRepo, evidence: GeneratedOutputEvidence[] = []) =>
+    produceGeneratedCommit({
+      worktree: repo.root,
+      commit: repo.git('rev-parse', 'HEAD').trim(),
+      config: { 'loop-scenario-baseline': [CORPUS_REL] },
+      recordEvidence: (e) => evidence.push(e)
+    })
+  const exempt = (repo: GeneratedOutputRepo, evidence?: GeneratedOutputEvidence[]) =>
+    verifyBranchGeneratedOutputs({ cwd: repo.root, baseRef: 'origin/main', ...(evidence ? { evidence } : {}) })
+
+  it('accepts a reproducible controller commit that the ordinary rules would refuse', () => {
+    const repo = open()
+    try {
+      repo.write(FIXTURE_LOOP_FILE, 'export const a = 2\n')
+      repo.commit('Feat(engine): change the loop')
+      const evidence: GeneratedOutputEvidence[] = []
+      const made = generate(repo, evidence)
+      expect(made).toMatchObject({ ok: true, committed: { generator: 'loop-scenario-baseline', paths: [CORPUS_REL] } })
+      expect(repo.git('log', '-1', '--format=%B')).toContain('Vinaya-Generated-Output: loop-scenario-baseline')
+      expect(checkSurfaceScope([CORPUS_REL], surface, []).ok).toBe(false)
+      const verified = exempt(repo, evidence)
+      expect([...verified.exempt]).toEqual([CORPUS_REL])
+      expect(checkSurfaceScope([CORPUS_REL, FIXTURE_LOOP_FILE], surface, [], verified.exempt).ok).toBe(true)
+      // A second run finds the output current and makes no second commit.
+      const before = repo.git('rev-parse', 'HEAD')
+      expect(generate(repo)).toEqual({ ok: true, committed: null })
+      expect(repo.git('rev-parse', 'HEAD')).toBe(before)
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  it('gives a trailer on a hand edit no exemption', () => {
+    const repo = open()
+    try {
+      repo.write(CORPUS_REL, `${FIXTURE_CORPUS_TEXT}\n`)
+      repo.commit('Chore(engine): hand edit\n\nVinaya-Generated-Output: loop-scenario-baseline')
+      const verified = exempt(repo)
+      expect(verified.exempt.size).toBe(0)
+      expect(verified.refusals[0]?.reason).toContain('differ')
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  it('refuses a mixed commit that also changes an unregistered path', () => {
+    const repo = open()
+    try {
+      repo.write(FIXTURE_LOOP_FILE, 'export const a = 3\n')
+      const head = repo.commit('Feat(engine): change')
+      expect(generate(repo).ok).toBe(true)
+      repo.git('reset', '-q', '--soft', head)
+      repo.write('other.txt', 'y\n')
+      repo.commit('Chore(engine): mixed\n\nVinaya-Generated-Output: loop-scenario-baseline')
+      const verified = exempt(repo)
+      expect(verified.exempt.size).toBe(0)
+      expect(verified.refusals.map((r) => r.reason).join()).toContain('other.txt')
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  it('gives an output modified after generation no exemption', () => {
+    const repo = open()
+    try {
+      repo.write(FIXTURE_LOOP_FILE, 'export const a = 4\n')
+      repo.commit('Feat(engine): change')
+      const evidence: GeneratedOutputEvidence[] = []
+      generate(repo, evidence)
+      repo.write(CORPUS_REL, `${repo.git('show', `HEAD:${CORPUS_REL}`)} `)
+      repo.commit('Fix(engine): touch after')
+      const verified = exempt(repo, evidence)
+      expect(verified.exempt.size).toBe(0)
+      expect(verified.refusals[0]?.reason).toContain('after the generated commit')
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  it('gives an output a Developer changed before generation no exemption', () => {
+    const repo = open()
+    try {
+      repo.write(CORPUS_REL, FIXTURE_CORPUS_TEXT.replace('"baseline"', '"baseline_"'))
+      repo.write(FIXTURE_LOOP_FILE, 'export const a = 5\n')
+      repo.commit('Feat(engine): hand edit the corpus')
+      const evidence: GeneratedOutputEvidence[] = []
+      expect(generate(repo, evidence).ok).toBe(true)
+      const verified = exempt(repo, evidence)
+      expect(verified.exempt.size).toBe(0)
+      expect(verified.refusals[0]?.reason).toContain('before the generated commit')
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  it('gives no exemption when the branch itself adds the allowlist, or the controller recorded nothing', () => {
+    const untrusted = makeGeneratedOutputRepo(null)
+    try {
+      untrusted.write(
+        'vinaya.config.json',
+        `${JSON.stringify({ generatedOutputs: { 'loop-scenario-baseline': [CORPUS_REL] } })}\n`
+      )
+      untrusted.write(FIXTURE_LOOP_FILE, 'export const a = 6\n')
+      untrusted.commit('Feat(engine): policy change')
+      generate(untrusted)
+      expect(exempt(untrusted).exempt.size).toBe(0)
+    } finally {
+      untrusted.cleanup()
+    }
+    const repo = open()
+    try {
+      repo.write(FIXTURE_LOOP_FILE, 'export const a = 7\n')
+      repo.commit('Feat(engine): change')
+      generate(repo)
+      const verified = exempt(repo, [])
+      expect(verified.exempt.size).toBe(0)
+      expect(verified.refusals[0]?.reason).toContain('recorded no generated output')
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  it('refuses a non-regular output and a config that lists a glob, an alias or an unknown generator', () => {
+    const repo = open()
+    try {
+      repo.write(FIXTURE_LOOP_FILE, 'export const a = 8\n')
+      repo.commit('Feat(engine): change')
+      generate(repo)
+      repo.git('reset', '-q', '--soft', 'HEAD~1')
+      replaceWithSymlink(repo, CORPUS_REL, 'vinaya.config.json')
+      repo.commit('Chore(engine): link\n\nVinaya-Generated-Output: loop-scenario-baseline')
+      expect(exempt(repo).exempt.size).toBe(0)
+    } finally {
+      repo.cleanup()
+    }
+    for (const bad of [
+      { 'loop-scenario-baseline': ['harness/**'] },
+      { 'loop-scenario-baseline': ['../x'] },
+      { 'loop-scenario-baseline': ['other.json'] },
+      { 'shell-command': ['x'] }
+    ])
+      expect(parseGeneratedOutputs(bad).ok).toBe(false)
+  })
+
+  it('stops, keeping the work, when the generator differs between runs, strays or fails', () => {
+    const repo = open()
+    try {
+      repo.write(FIXTURE_LOOP_FILE, 'export const a = 9\n')
+      const head = repo.commit('Feat(engine): change')
+      const run = (impl: GeneratorImpl) =>
+        produceGeneratedCommit({
+          worktree: repo.root,
+          commit: head,
+          config: { 'loop-scenario-baseline': [CORPUS_REL] },
+          impl,
+          recordEvidence: () => {}
+        })
+      let n = 0
+      expect(run(() => new Map([[CORPUS_REL, Buffer.from(`run ${n++}`)]]))).toMatchObject({
+        ok: false,
+        reason: expect.stringContaining('different paths or bytes')
+      })
+      expect(run(() => new Map([['elsewhere.txt', Buffer.from('x')]]))).toMatchObject({
+        ok: false,
+        reason: expect.stringContaining('outside its outputs')
+      })
+      expect(
+        run(() => {
+          throw new Error('boom')
+        })
+      ).toMatchObject({ ok: false, reason: 'boom' })
+      expect(repo.git('rev-parse', 'HEAD').trim()).toBe(head)
+      expect(repo.git('status', '--porcelain').trim()).toBe('')
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  it('preserves uncommitted work at an output path instead of overwriting it', () => {
+    const repo = open()
+    try {
+      repo.write(FIXTURE_LOOP_FILE, 'export const a = 10\n')
+      const head = repo.commit('Feat(engine): change')
+      repo.write(CORPUS_REL, 'developer scratch\n')
+      const made = generate(repo)
+      expect(made).toMatchObject({ ok: false, reason: expect.stringContaining('preserved') })
+      expect(repo.git('rev-parse', 'HEAD').trim()).toBe(head)
+      expect(readFileSync(join(repo.root, CORPUS_REL), 'utf8')).toBe('developer scratch\n')
+    } finally {
+      repo.cleanup()
     }
   })
 })

@@ -61,6 +61,7 @@ import {
   parseIssueSurface,
   recordedBeyondSurfacePaths
 } from '../../tools/task-contract/issue-validation'
+import { verifyBranchGeneratedOutputs } from '../../tools/task-contract/generated-output'
 import { parseTaskBranchIdentity } from '../../tools/task-contract/task-branch-identity'
 import { createForgeSource } from '../../tools/sources/forge-adapter.js'
 import { exitOnIncompleteForgeSnapshot, snapshotIssue } from '@harness/kernel/adapters/code-host/github/forge-snapshot'
@@ -236,7 +237,11 @@ async function checkAgainstIssue(issue: number): Promise<void> {
   const differing = pathsDifferingFromBase(diffBase)
   if (differing !== null) files = files.filter((file) => differing.has(file))
 
-  const result = checkSurfaceScope(files, surface.value, recordedBeyondSurfacePaths(resolvePrBody()))
+  // Controller-generated output: the default branch's own list, a rerun of the
+  // built-in generator over each generated commit's parent, and a path no other
+  // commit touched. Anything else gets the ordinary judgment below.
+  const generated = verifyBranchGeneratedOutputs({ cwd: process.cwd(), baseRef: diffBase }).exempt
+  const result = checkSurfaceScope(files, surface.value, recordedBeyondSurfacePaths(resolvePrBody()), generated)
   if (!result.ok) {
     const v = result.violation
     if (v.reason === 'protected') {

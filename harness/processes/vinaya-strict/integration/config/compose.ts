@@ -131,7 +131,8 @@ export const CONFIG_KEY_ORDER = [
   'runtimeDir',
   'runner',
   'logs',
-  'decisionRecords'
+  'decisionRecords',
+  'generatedOutputs'
 ] as const
 
 const VinayaConfigObjectSchema = z.object(
