@@ -167,7 +167,9 @@ try {
     }
     case 'task': {
       const [subcommand, ...rest] = args
-      if (subcommand === 'run') {
+      if (subcommand === 'rule') {
+        ;(await import('./commands/pr-rule.js')).issueRuleCommand(rest)
+      } else if (subcommand === 'run') {
         await (await import('./commands/task-run.js')).taskRunCommand(rest)
       } else if (subcommand === 'switch') {
         await (await import('./commands/task-switch.js')).taskSwitchCommand(rest)
@@ -176,7 +178,9 @@ try {
       } else if (subcommand === '--help' || subcommand === '-h') {
         printGroupHelp('task')
       } else {
-        console.error(`Unknown 'task' subcommand: ${subcommand ?? '(none)'} (expected 'run', 'switch', or 'status')`)
+        console.error(
+          `Unknown 'task' subcommand: ${subcommand ?? '(none)'} (expected 'rule', 'run', 'switch', or 'status')`
+        )
         process.exit(2)
       }
       break

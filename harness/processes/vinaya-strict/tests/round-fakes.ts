@@ -115,6 +115,7 @@ const FORGE_FUNCTIONS: { readonly [K in keyof EngineForge]-?: true } = {
   fetchFrozenBrief: true,
   resolveIssueObjectives: true,
   fetchNewestRulingOrdinal: true,
+  fetchNewestScopeRulingOrdinal: true,
   fetchNewestIssueRulingOrdinal: true,
   fetchSourceRevision: true,
   fetchCiConclusion: true,

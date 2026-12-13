@@ -119,7 +119,7 @@ import {
   resolveObjectivesSource
 } from '@harness/workflow/tools/task-contract/objectives'
 import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label'
-import { newestPrincipalRulingOrdinal } from '@harness/workflow/tools/task-contract/ruling-ordinal'
+import { newestScopeRulingOrdinal } from '@harness/workflow/tools/task-contract/ruling-ordinal'
 import { resolveNewestFrozenBrief } from '@harness/workflow/tools/task-contract/brief-validation'
 import type { ReviewGateComment } from '@harness/workflow/tools/review-gate'
 import { extractIssue } from '@harness/kernel/adapters/code-host/github/extract-issue'
@@ -1601,7 +1601,7 @@ function resolveRulingOrdinalForPr(pr: string): number {
       'Confirm `gh auth status` passes, then re-run.'
     )
   }
-  return newestPrincipalRulingOrdinal(comments, principalsOrRefuse())
+  return newestScopeRulingOrdinal(comments, principalsOrRefuse(), Number(pr))
 }
 
 /**

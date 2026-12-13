@@ -125,7 +125,7 @@ import {
   PRINCIPAL_RULING_MARKER,
   markerSpellings
 } from '../../legacy-markers'
-import { principalRulingMarker } from '../ruling-ordinal'
+import { principalRulingMarker, type RulingKind } from '../ruling-ordinal'
 import { DEFERRAL_REASON_TEXT, type DeferralReason } from '../review-policy'
 import {
   deriveBuiltinCrossCuttingDefaults,
@@ -3622,9 +3622,9 @@ export function countMarkerComments(bodies: string[], prefix: string | readonly 
  * number and none is reused. `bodies` are the pull request's comment bodies,
  * read on the forge at post time.
  */
-export function nextRulingMarker(prRef: string, bodies: string[]): string {
+export function nextRulingMarker(prRef: string, bodies: string[], kind?: RulingKind): string {
   const prefixes = markerSpellings(PRINCIPAL_RULING_MARKER).map((m) => `<!-- ${m}:${prRef}-`)
-  return principalRulingMarker(Number(prRef), countMarkerComments(bodies, prefixes) + 1)
+  return principalRulingMarker(Number(prRef), countMarkerComments(bodies, prefixes) + 1, kind)
 }
 
 /** The opening of an objectives-version marker, in every spelling, the current one first — the writer posts the first; `k` counts them all. */

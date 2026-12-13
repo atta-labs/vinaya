@@ -169,6 +169,7 @@ export type ReviewInputManifest = {
   baseSha: string | null
   briefHash: string | null
   objectivesVersion: string | null
+  /** The ordinal of the newest SCOPE ruling (`newestScopeRulingOrdinal`): an operational ruling never moves it. */
   rulingOrdinal: number
   /** `null` explicitly means this round did not follow a ruling-resolved pause. */
   pauseBoundRuling?: PauseBoundRuling | null
@@ -377,6 +378,18 @@ export function isBoundToPolicy(echoed: { policyDigest: string | null }, current
   return echoed.policyDigest === currentDigest
 }
 
+/**
+ * True when two pause-bound ruling slots differ only as provenance: the scope ruling ordinal already binds (the
+ * caller checks), so a run that a LATER operational ruling resumed keeps the approval, and the slot it consumed is
+ * recorded for audit. Never true for the SAME ruling identity carrying a different digest — an edited ruling
+ * comment stays a mismatch — and never a substitute for the scope ordinal, which a scope ruling always moves.
+ */
+function pauseBindingIsProvenance(echoed: PauseBoundRuling | null, current: PauseBoundRuling | null): boolean {
+  if (current === null) return false
+  if (echoed === null) return true
+  return echoed.rulingId !== current.rulingId
+}
+
 export type ManifestBindingResult = {
   /** `true` iff every field below binds. */
   bound: boolean
@@ -449,7 +462,8 @@ export function compareManifest(
   const pauseBoundRuling = legacyCurrent
     ? true
     : Object.hasOwn(echoed, 'pauseBoundRuling') &&
-      JSON.stringify(echoed.pauseBoundRuling) === JSON.stringify(current.pauseBoundRuling)
+      (JSON.stringify(echoed.pauseBoundRuling) === JSON.stringify(current.pauseBoundRuling) ||
+        (rulingOrdinal && pauseBindingIsProvenance(echoed.pauseBoundRuling ?? null, current.pauseBoundRuling ?? null)))
   const policyDigestBound = isBoundToPolicy(echoed, current.policyDigest)
   return {
     bound:

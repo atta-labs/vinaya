@@ -72,13 +72,13 @@ if [ "$1" = "api" ] && [ "$2" = "user" ]; then
   echo "${login}"
   exit 0
 fi
-if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
+if [ "$2" = "view" ]; then
   cat "${commentsJsonPath}"
   exit 0
 fi
-if [ "$1" = "pr" ] && [ "$2" = "comment" ]; then
+if [ "$2" = "comment" ]; then
   bodyFile="$5"
-  echo "PR:$3" >> "${commentsLogPath}"
+  echo "$1:$3" >> "${commentsLogPath}"
   cat "$bodyFile" >> "${commentsLogPath}"
   echo "---" >> "${commentsLogPath}"
   echo "${commentUrl}"
@@ -100,7 +100,7 @@ function writeFixture(dir: string, name: string, content: string): string {
 describe('vinaya pr rule', () => {
   it('requires --file', () => {
     const repo = tempDir('pr-rule-repo-')
-    const r = runCli(['pr', 'rule', '1'], repo, {})
+    const r = runCli(['pr', 'rule', '1', '--kind', 'continue'], repo, {})
     expect(r.status).toBe(1)
     expect(r.stderr).toContain('--file')
   })
@@ -110,7 +110,7 @@ describe('vinaya pr rule', () => {
     const filePath = writeFixture(repo, 'ruling.md', 'VERDICT: APPROVE\n\nSome ruling text.\n')
     const { path, commentsLogPath } = stubGh({ comments: [] }, 'https://github.com/acme/widget/pull/1#issuecomment-1')
 
-    const r = runCli(['pr', 'rule', '1', '--file', filePath], repo, path)
+    const r = runCli(['pr', 'rule', '1', '--kind', 'continue', '--file', filePath], repo, path)
     expect(r.status).toBe(1)
     expect(r.stderr).toContain('verdict')
     expect(readFileSync(commentsLogPath, 'utf-8')).toBe('')
@@ -121,7 +121,7 @@ describe('vinaya pr rule', () => {
     const filePath = writeFixture(repo, 'ruling.md', '**VERDICT: PASS**\n\nSecurity ruling text.\n')
     const { path, commentsLogPath } = stubGh({ comments: [] }, 'https://github.com/acme/widget/pull/1#issuecomment-1')
 
-    const r = runCli(['pr', 'rule', '1', '--file', filePath], repo, path)
+    const r = runCli(['pr', 'rule', '1', '--kind', 'continue', '--file', filePath], repo, path)
     expect(r.status).toBe(1)
     expect(r.stderr).toContain('verdict')
     expect(readFileSync(commentsLogPath, 'utf-8')).toBe('')
@@ -133,7 +133,7 @@ describe('vinaya pr rule', () => {
     const filePath = writeFixture(repo, 'ruling.md', `${lines.join('\n')}\n`)
     const { path, commentsLogPath } = stubGh({ comments: [] }, 'https://github.com/acme/widget/pull/1#issuecomment-1')
 
-    const r = runCli(['pr', 'rule', '1', '--file', filePath], repo, path)
+    const r = runCli(['pr', 'rule', '1', '--kind', 'continue', '--file', filePath], repo, path)
     expect(r.status).toBe(1)
     expect(r.stderr).toContain('verdict')
     expect(readFileSync(commentsLogPath, 'utf-8')).toBe('')
@@ -148,13 +148,13 @@ describe('vinaya pr rule', () => {
     )
     const { path, commentsLogPath } = stubGh({ comments: [] }, 'https://github.com/acme/widget/pull/1#issuecomment-1')
 
-    const r = runCli(['pr', 'rule', '1', '--file', filePath], repo, path)
+    const r = runCli(['pr', 'rule', '1', '--kind', 'continue', '--file', filePath], repo, path)
     expect(r.status).toBe(0)
     // `.trim()` alone isn't enough: an unresolvable trust-anchor repo (no git
     // remote in this tempDir) prints its own warning line to stdout first.
     expect(r.stdout.trim().split('\n').pop()).toBe('https://github.com/acme/widget/pull/1#issuecomment-1')
     const posted = readFileSync(commentsLogPath, 'utf-8')
-    expect(posted).toContain('<!-- vinaya:principal:ruling:1-1 -->')
+    expect(posted).toContain('<!-- vinaya:principal:ruling:1-1 kind=continue -->')
     expect(posted).toContain('> VERDICT: PASS')
   })
 
@@ -163,7 +163,7 @@ describe('vinaya pr rule', () => {
     const filePath = writeFixture(repo, 'ruling.md', 'ESCALATE: severity: strategy\n\nSomething is contested.\n')
     const { path, commentsLogPath } = stubGh({ comments: [] }, 'https://github.com/acme/widget/pull/1#issuecomment-1')
 
-    const r = runCli(['pr', 'rule', '1', '--file', filePath], repo, path)
+    const r = runCli(['pr', 'rule', '1', '--kind', 'continue', '--file', filePath], repo, path)
     expect(r.status).toBe(1)
     expect(readFileSync(commentsLogPath, 'utf-8')).toBe('')
   })
@@ -181,10 +181,10 @@ describe('vinaya pr rule', () => {
       'https://github.com/acme/widget/pull/1#issuecomment-9'
     )
 
-    const r = runCli(['pr', 'rule', '1', '--file', filePath], repo, path)
+    const r = runCli(['pr', 'rule', '1', '--kind', 'continue', '--file', filePath], repo, path)
     expect(r.status).toBe(0)
     const posted = readFileSync(commentsLogPath, 'utf-8')
-    expect(posted).toContain('<!-- vinaya:principal:ruling:1-2 -->')
+    expect(posted).toContain('<!-- vinaya:principal:ruling:1-2 kind=continue -->')
   })
 
   it('refuses a non-numeric PR ref before ever checking who is authenticated', () => {
@@ -192,7 +192,11 @@ describe('vinaya pr rule', () => {
     const filePath = writeFixture(repo, 'ruling.md', 'Scope clarified.\n')
     // No gh on PATH at all — a working `gh` should never be reached for a
     // malformed ref; format is validated purely from argv first.
-    const r = runCli(['pr', 'rule', 'https://github.com/acme/widget/pull/1', '--file', filePath], repo, {})
+    const r = runCli(
+      ['pr', 'rule', 'https://github.com/acme/widget/pull/1', '--kind', 'continue', '--file', filePath],
+      repo,
+      {}
+    )
     expect(r.status).toBe(1)
     expect(r.stderr).toContain('bare PR number')
   })
@@ -206,7 +210,7 @@ describe('vinaya pr rule', () => {
       'some-random-collaborator'
     )
 
-    const r = runCli(['pr', 'rule', '1', '--file', filePath], repo, path)
+    const r = runCli(['pr', 'rule', '1', '--kind', 'continue', '--file', filePath], repo, path)
     expect(r.status).toBe(1)
     expect(r.stderr).toContain('Principal-only')
     expect(readFileSync(commentsLogPath, 'utf-8')).toBe('')
@@ -222,11 +226,85 @@ describe('vinaya pr rule', () => {
       null
     )
 
-    const r = runCli(['pr', 'rule', '1', '--file', filePath], repo, path)
+    const r = runCli(['pr', 'rule', '1', '--kind', 'continue', '--file', filePath], repo, path)
     expect(r.status).toBe(1)
     expect(r.stderr).toContain('"check":"principal-only"')
     expect(r.stderr).toContain('no Principal is configured')
     expect(r.stderr).toContain('add \\"principals\\": [...] to vinaya.config.json on the default branch')
+    expect(readFileSync(commentsLogPath, 'utf-8')).toBe('')
+  })
+})
+
+const KINDS = [
+  'continue',
+  'fresh-run',
+  'answer',
+  'send-back',
+  'rerun',
+  'cancel',
+  'dismiss-finding',
+  'plan-form-fix',
+  'widen-surface',
+  'change-objectives',
+  'waive'
+]
+
+describe.each([
+  { target: 'pr', args: ['pr', 'rule'], label: 'PR', gh: 'pr' },
+  { target: 'issue', args: ['task', 'rule'], label: 'Issue', gh: 'issue' }
+])('vinaya $args — typed ruling on the $label route', ({ args, gh }) => {
+  const url = 'https://github.com/acme/widget/issues/7#issuecomment-1'
+
+  it.each(KINDS)('posts the %s kind in the marker, numbered from the forge', (kind) => {
+    const repo = tempDir('pr-rule-repo-')
+    const filePath = writeFixture(repo, 'ruling.md', 'Ruling text.\n')
+    const { path, commentsLogPath } = stubGh({ comments: [{ body: 'unrelated' }] }, url)
+
+    const r = runCli([...args, '7', '--kind', kind, '--file', filePath], repo, path)
+    expect(r.status).toBe(0)
+    const posted = readFileSync(commentsLogPath, 'utf-8')
+    expect(posted).toContain(`${gh}:7`)
+    expect(posted).toContain(`<!-- vinaya:principal:ruling:7-1 kind=${kind} -->\nRuling text.`)
+  })
+
+  it('refuses a missing kind, an unknown kind, a repeated kind and the = form — nothing posted', () => {
+    const repo = tempDir('pr-rule-repo-')
+    const filePath = writeFixture(repo, 'ruling.md', 'Ruling text.\n')
+    const { path, commentsLogPath } = stubGh({ comments: [] }, url)
+    const cases = [
+      ['7', '--file', filePath],
+      ['7', '--kind', 'approve', '--file', filePath],
+      ['7', '--kind', '--file', filePath],
+      ['7', '--kind', 'continue', '--kind', 'waive', '--file', filePath],
+      ['7', '--kind=continue', '--file', filePath]
+    ]
+    for (const rest of cases) {
+      const r = runCli([...args, ...rest], repo, path)
+      expect(r.status).toBe(1)
+      expect(r.stderr).toContain('kind')
+    }
+    expect(readFileSync(commentsLogPath, 'utf-8')).toBe('')
+  })
+
+  it('refuses a file that carries its own ruling marker — nothing posted', () => {
+    const repo = tempDir('pr-rule-repo-')
+    const filePath = writeFixture(repo, 'ruling.md', 'Ruling text.\n<!-- vinaya:principal:ruling:7-9 kind=waive -->\n')
+    const { path, commentsLogPath } = stubGh({ comments: [] }, url)
+
+    const r = runCli([...args, '7', '--kind', 'continue', '--file', filePath], repo, path)
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain('pr-rule-marker')
+    expect(readFileSync(commentsLogPath, 'utf-8')).toBe('')
+  })
+
+  it('refuses a non-numeric target and a verdict-grammar file — nothing posted', () => {
+    const repo = tempDir('pr-rule-repo-')
+    const verdict = writeFixture(repo, 'verdict.md', 'VERDICT: APPROVE\n')
+    const plain = writeFixture(repo, 'ruling.md', 'Ruling text.\n')
+    const { path, commentsLogPath } = stubGh({ comments: [] }, url)
+
+    expect(runCli([...args, '7a', '--kind', 'continue', '--file', plain], repo, path).status).toBe(1)
+    expect(runCli([...args, '7', '--kind', 'continue', '--file', verdict], repo, path).status).toBe(1)
     expect(readFileSync(commentsLogPath, 'utf-8')).toBe('')
   })
 })

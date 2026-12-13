@@ -36,7 +36,7 @@
 
 import { execSync } from 'node:child_process'
 import { join } from 'node:path'
-import { newestPrincipalRulingOrdinal } from '../../tools/task-contract/ruling-ordinal'
+import { newestScopeRulingOrdinal } from '../../tools/task-contract/ruling-ordinal'
 import { WAIVER_LABEL_REVIEW } from '../../tools/task-contract/waiver-label'
 import { checkReviewGate } from '../../tools/review-gate'
 import { readConfigPrincipals } from '../../tools/task-contract/principals-config'
@@ -102,9 +102,10 @@ export function main(prNumber: number): void {
     // module and the configured Principal list is resolved above. A
     // hardcoded `0` here would fail both directions, reading a stale
     // pre-ruling verdict as bound and a correctly re-cast one as not.
-    rulingOrdinal: newestPrincipalRulingOrdinal(
+    rulingOrdinal: newestScopeRulingOrdinal(
       pr.comments.map((c) => ({ body: c.body, author: c.author?.login ?? null })),
-      principals.principals
+      principals.principals,
+      prNumber
     )
   })
 

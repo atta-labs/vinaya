@@ -15,6 +15,7 @@ import {
   publicationHookExtras,
   publicationRepository,
   publicationRuntime,
+  readNonScopeContinuation,
   readPublicationRef,
   readUnpublishedWork,
   recordRunFlow,
@@ -626,6 +627,67 @@ describe('publication preconditions on the shared live context', () => {
     expect(body).not.toContain(OWN)
   })
 
+  describe('the Principal scope boundary after a non-scope ruling continued the run', () => {
+    const continued = { rulingId: '7-2', kind: 'continue' }
+    const publish = async (
+      world: World,
+      readContinuation: () => { rulingId: string; kind: string } | null,
+      deps = fakeDeps(world)
+    ) => {
+      const state = createLivePublicationState(BASE)
+      state.turnPreHead = world.head
+      return createLiveDeveloperContext({ ...paramsFor(world, state, deps), readContinuation }).publishChanges(HEADER)
+    }
+
+    test('an out-of-Surface path stops before the commit and the push, naming the path and the ruling', async () => {
+      const world = makeWorld({ changed: [OWN, OUTSIDE] })
+      const result = await publish(world, () => continued)
+      expect(result.ok).toBe(false)
+      if (!result.ok) {
+        expect(result.error.check).toBe('scope-boundary')
+        expect(result.error.output).toContain(OUTSIDE)
+        expect(result.error.output).toContain('7-2')
+        expect(result.error.output).toContain('continue')
+        expect(result.error.output).not.toContain(OWN)
+      }
+      expect(world.commits).toEqual([])
+      expect(world.pushes).toEqual([])
+    })
+
+    test('in-Surface work still publishes', async () => {
+      const world = makeWorld({ changed: [OWN] })
+      const result = await publish(world, () => continued)
+      expect(result.ok).toBe(true)
+      expect(world.pushes).toHaveLength(1)
+    })
+
+    test('a run continued by a scope ruling (no guard) publishes the same out-of-Surface path', async () => {
+      const world = makeWorld({ changed: [OWN, OUTSIDE] })
+      const result = await publish(world, () => null)
+      expect(result.ok).toBe(true)
+      expect(world.pushes).toHaveLength(1)
+    })
+
+    test('a continuing ruling that cannot be read stops before publication', async () => {
+      const world = makeWorld({ changed: [OWN] })
+      const result = await publish(world, () => {
+        throw new Error('forge unreadable')
+      })
+      expect(result.ok).toBe(false)
+      if (!result.ok) expect(result.error.output).toContain('forge unreadable')
+      expect(world.commits).toEqual([])
+      expect(world.pushes).toEqual([])
+    })
+
+    test('a Surface that cannot be read stops before publication', async () => {
+      const world = makeWorld({ changed: [OWN] })
+      const result = await publish(world, () => continued, { ...fakeDeps(world), resolveTaskSurface: () => null })
+      expect(result.ok).toBe(false)
+      if (!result.ok) expect(result.error.output).toContain('Surface could not be read')
+      expect(world.pushes).toEqual([])
+    })
+  })
+
   test('a push that moves the branch rewrites the open pull request body with the beyond-Surface record', async () => {
     const world = makeWorld({ changed: [OWN, OUTSIDE], pr: { number: 7 }, prBody: PR_BODY })
     const state = createLivePublicationState(BASE)
@@ -967,5 +1029,52 @@ describe('mergeInProgress', () => {
     expect(mergeInProgress(dir)).toBe(false)
     expect(git('rev-list', '--parents', '-n', '1', 'HEAD').trim().split(' ')).toHaveLength(3)
     rmSync(dir, { recursive: true, force: true })
+  })
+})
+
+describe('the ruling that continued a halted run', () => {
+  const pause = { task: 8, round: 1, head: 'h', escalationId: 'esc-1' }
+  const resolution = (over: Record<string, unknown> = {}) => ({
+    escalationId: 'esc-1',
+    decision: 'resume',
+    authenticatedBy: 'daniboomerang',
+    authenticatedFrom: '7-2',
+    ...over
+  })
+  const read = (
+    resolved: Record<string, unknown> | null,
+    kind: ReturnType<typeof fakeKind> = 'continue',
+    held: unknown = pause
+  ) =>
+    readNonScopeContinuation('/runtime', 8, {
+      readPause: (() => held) as never,
+      readResolution: (() => resolved) as never,
+      readRulingKind: (() => kind) as never
+    })
+  const fakeKind = (): string | null => null
+
+  test('a non-scope ruling is reported with its identity and kind', () => {
+    expect(read(resolution())).toEqual({ rulingId: '7-2', kind: 'continue' })
+    expect(read(resolution({ authenticatedFrom: 'issue-8-1' }), 'answer')).toEqual({
+      rulingId: 'issue-8-1',
+      kind: 'answer'
+    })
+  })
+
+  test('a scope ruling, a legacy untyped one and an unknown kind lift the guard', () => {
+    for (const kind of ['widen-surface', 'change-objectives', 'waive', 'untyped', 'malformed'])
+      expect(read(resolution(), kind)).toBeNull()
+  })
+
+  test('no pause, no resolution, a cancel, a self-recovery and a non-ruling identity continue by no ruling', () => {
+    expect(read(resolution(), 'continue', null)).toBeNull()
+    expect(read(null)).toBeNull()
+    expect(read(resolution({ decision: 'cancel' }))).toBeNull()
+    expect(read(resolution({ authenticatedBy: 'driver-self' }))).toBeNull()
+    expect(read(resolution({ authenticatedFrom: '7-usage-limit-reset' }))).toBeNull()
+  })
+
+  test('a ruling that is missing or ambiguous is refused rather than read as scope or operational', () => {
+    expect(() => read(resolution(), null)).toThrow('no single principal ruling comment')
   })
 })

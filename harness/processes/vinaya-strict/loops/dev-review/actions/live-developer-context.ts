@@ -134,8 +134,16 @@ export type LivePublicationScope = {
   state: LivePublicationState
 }
 
+/** The authenticated non-scope ruling that continued a halted run: its identity and kind. */
+export type NonScopeContinuation = { rulingId: string; kind: string }
+
 export type LiveDeveloperContextParams = LivePublicationScope & {
   enginePublication?: EnginePublication
+  /**
+   * Reads the ruling that continued the run, from trusted controller state: `null` when the run was not continued by
+   * a ruling or the ruling moves scope, the ruling otherwise; throws when it cannot be read. Absent means no guard.
+   */
+  readContinuation?: () => NonScopeContinuation | null
   /** Controller recovery of a landed effect. This call cannot start or retry a push. */
   reconcileOnly?: boolean
   agent: AgentVendor
@@ -226,6 +234,42 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
     const dirty = d.readUnpushedWorkDetail(worktree).dirtyFiles
     const changed = [...new Set([...paths, ...dirty])]
     return changed.length > 0 ? changed : null
+  }
+  // The Principal scope boundary check: `null` when the run was not continued by a non-scope ruling, or when every
+  // changed path lies inside the frozen Surface; otherwise the refusal naming the first path outside it and the ruling.
+  // A continuation or Surface that cannot be read refuses too — the guard never passes on a failed read.
+  const scopeBoundaryRefusal = (
+    readContinuation: () => NonScopeContinuation | null,
+    rangeHead: string | null
+  ): { ok: false; error: ReturnType<typeof devToolError> } | null => {
+    const refuse = (output: string, fix: string) => ({
+      ok: false as const,
+      error: devToolError('policy_refusal', 'same_attempt', 'not_started', 'scope-boundary', output, fix)
+    })
+    let continuation: NonScopeContinuation | null
+    try {
+      continuation = readContinuation()
+    } catch (err) {
+      return refuse(
+        `the ruling that continued this run could not be read: ${err instanceof Error ? err.message : String(err)}`,
+        'Stop and report the failed read; no change publishes until the continuing ruling can be read.'
+      )
+    }
+    if (continuation === null) return null
+    const surface = d.resolveTaskSurface ? d.resolveTaskSurface(task) : null
+    if (surface === null)
+      return refuse(
+        `the task's Surface could not be read, so the next change cannot be compared with it (continuing ruling ${continuation.rulingId}, kind ${continuation.kind})`,
+        'Stop and report the failed Surface read; no change publishes until it can be read.'
+      )
+    const outside = worktreeChangedPaths(rangeHead).filter(
+      (path) => !surface.in.some((glob) => globCoversPath(glob, normalizeTouchedPath(path)))
+    )
+    if (outside.length === 0) return null
+    return refuse(
+      `${outside.map((path) => `\`${path}\``).join(', ')} lie outside the task's Surface, and the ruling that continued this run (${continuation.rulingId}, kind ${continuation.kind}) does not widen it.`,
+      'Stop before publishing these paths: keep the change inside the Surface, or report that the Principal must rule widen-surface for them. A continue, answer or other non-scope ruling never authorizes an out-of-Surface edit.'
+    )
   }
   let driverUnpushedCommit: { sha: string; parent: string | null } | null = null
   // The base of `driverUnpushedCommit` — a merge commit the driver made
@@ -479,6 +523,13 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
             'Remove the credential-shaped addition before publishing.'
           )
         }
+      }
+      // The Principal scope boundary: after a non-scope ruling continued the run, the next change may not reach
+      // outside the frozen task Surface. Checked before the commit, over every path the push would carry — dirty
+      // files and commits already made locally alike.
+      if (pending === null && params.readContinuation !== undefined) {
+        const refusal = scopeBoundaryRefusal(params.readContinuation, rangeHead)
+        if (refusal !== null) return refusal
       }
       // A merge of the default branch resolved to the branch's own content
       // leaves no dirty file but still needs its merge commit.

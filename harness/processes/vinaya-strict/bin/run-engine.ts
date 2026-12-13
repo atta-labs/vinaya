@@ -39,6 +39,7 @@ import {
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
 
 import { buildReviewInputManifest, type ReviewInputManifest } from '../tools/task-contract/review-input-manifest'
+import { isScopeRulingKind, parseRulingIdentity } from '../tools/task-contract/ruling-ordinal'
 import {
   assembleAndRenderBrief,
   assembleAndRenderBriefForIssue,
@@ -313,6 +314,7 @@ import {
   createLivePublicationState,
   createLiveDeveloperContext,
   type EnginePublication,
+  type NonScopeContinuation,
   type LiveDeveloperContextLoopDeps,
   type LivePublicationScope,
   type LivePublicationState,
@@ -331,6 +333,8 @@ import {
   fetchNewestIssueRulingOrdinal,
   fetchRulings,
   fetchNewestRulingOrdinal,
+  fetchNewestScopeRulingOrdinal,
+  fetchRulingKind,
   findOpenPrForBranch,
   findOpenPrForBranchStrict,
   resolveDeveloperDoctrineText,
@@ -3231,6 +3235,35 @@ function refusal<T>(check: string, output: string): DevToolResult<T> {
 }
 
 /**
+ * The ruling that continued this task's halted run, when it is a non-scope one: read from the controller's own pause
+ * record, the resolution the pause consumed and the ruling comment that resolution authenticates from — never from
+ * anything the Developer wrote. `null` when no ruling continued the run (no pause, a cancel, a driver self-recovery,
+ * an identity naming no ruling) or the ruling moves scope; throws when the ruling it names cannot be read as one.
+ */
+export function readNonScopeContinuation(
+  runtimeDir: string,
+  task: number,
+  reads: {
+    readPause: typeof readPauseState
+    readResolution: typeof readResolutionRecord
+    readRulingKind: typeof fetchRulingKind
+  } = { readPause: readPauseState, readResolution: readResolutionRecord, readRulingKind: fetchRulingKind }
+): NonScopeContinuation | null {
+  const held = reads.readPause(runtimeDir, task)
+  if (held === null) return null
+  const resolution = reads.readResolution(task, held.escalationId ?? escalationIdFor(held.task, held.round, held.head))
+  if (resolution === null || resolution.decision !== 'resume' || resolution.authenticatedBy === 'driver-self')
+    return null
+  if (parseRulingIdentity(resolution.authenticatedFrom) === null) return null
+  const kind = reads.readRulingKind(resolution.authenticatedFrom)
+  if (kind === null)
+    throw new Error(
+      `resolution ${resolution.escalationId} authenticates from ruling ${resolution.authenticatedFrom}, but no single principal ruling comment carries that identity`
+    )
+  return isScopeRulingKind(kind) ? null : { rulingId: resolution.authenticatedFrom, kind }
+}
+
+/**
  * The Developer's live dev-tool context for this Engine run: the module the standalone loop builds its own
  * from, bound to this run's task, worktree and publication state. `beginTurn` records the head and base a
  * Developer turn starts from and builds that turn's context, as the standalone loop does at each dispatch.
@@ -3247,6 +3280,8 @@ export function engineLiveDevToolsContext(input: {
   round: () => number
   /** The loop operations the context reads; the real ones unless a test supplies its own. */
   deps?: LiveDeveloperContextLoopDeps
+  /** Reads the non-scope ruling that continued the run; the real pause, resolution and forge reads unless a test supplies its own. */
+  readContinuation?: () => NonScopeContinuation | null
   /** Writes the turn's Developer launch record; the real writer unless a test supplies its own. */
   recordLaunch?: typeof recordRunnerDeveloperLaunch
   /** Closes the turn's Developer launch record; the real one unless a test supplies its own. */
@@ -3319,6 +3354,7 @@ export function engineLiveDevToolsContext(input: {
       createLiveDeveloperContext({
         ...scope,
         ...(input.enginePublication ? { enginePublication: input.enginePublication } : {}),
+        readContinuation: input.readContinuation ?? (() => readNonScopeContinuation(input.runtimeDir, input.task)),
         agent: input.agent,
         round: input.round,
         helpers
@@ -3397,6 +3433,8 @@ export interface EngineForge {
   fetchFrozenBrief: typeof fetchFrozenBrief
   resolveIssueObjectives: typeof resolveIssueObjectives
   fetchNewestRulingOrdinal: typeof fetchNewestRulingOrdinal
+  /** The newest ruling that moves approval scope: the ruling input a review binds to. Absent only in a test double that posts no operational ruling, which then binds to the newest ruling. */
+  fetchNewestScopeRulingOrdinal?: typeof fetchNewestScopeRulingOrdinal
   fetchNewestIssueRulingOrdinal: typeof fetchNewestIssueRulingOrdinal
   fetchSourceRevision: typeof fetchSourceRevision
   fetchCiConclusion: typeof fetchCiConclusion
@@ -3490,6 +3528,16 @@ export function retryingForge(
     ...forge,
     fetchNewestRulingOrdinal: (prNumber) =>
       retryForgeRead(() => forge.fetchNewestRulingOrdinal(prNumber), sleep, 'fetchNewestRulingOrdinal'),
+    ...(forge.fetchNewestScopeRulingOrdinal === undefined
+      ? {}
+      : {
+          fetchNewestScopeRulingOrdinal: (prNumber: number) =>
+            retryForgeRead(
+              () => (forge.fetchNewestScopeRulingOrdinal as typeof fetchNewestScopeRulingOrdinal)(prNumber),
+              sleep,
+              'fetchNewestScopeRulingOrdinal'
+            )
+        }),
     fetchNewestIssueRulingOrdinal: (issue) =>
       retryForgeRead(() => forge.fetchNewestIssueRulingOrdinal(issue), sleep, 'fetchNewestIssueRulingOrdinal'),
     fetchFrozenBrief: (...args) => retryForgeRead(() => forge.fetchFrozenBrief(...args), sleep, 'fetchFrozenBrief'),
@@ -3572,6 +3620,7 @@ export const liveForge: EngineForge = {
   fetchFrozenBrief,
   resolveIssueObjectives,
   fetchNewestRulingOrdinal,
+  fetchNewestScopeRulingOrdinal,
   fetchNewestIssueRulingOrdinal,
   fetchSourceRevision,
   fetchCiConclusion: (head) => fetchCiConclusion(head, { strict: true }),
@@ -3835,7 +3884,9 @@ export async function liveTaskInput(
       baseSha,
       briefContent: forge.fetchFrozenBrief(args.task),
       objectivesVersion: forge.resolveIssueObjectives(args.task).version,
-      rulingOrdinal: pr ? forge.fetchNewestRulingOrdinal(pr.number) : 0,
+      // The ruling input a review binds to is the newest SCOPE ruling: an operational ruling resumes the run
+      // without voiding an approval (the event signal is `fetchNewestRulingOrdinal`, read where a pause resumes).
+      rulingOrdinal: pr ? (forge.fetchNewestScopeRulingOrdinal ?? forge.fetchNewestRulingOrdinal)(pr.number) : 0,
       policy: policyNow()
     })
   }

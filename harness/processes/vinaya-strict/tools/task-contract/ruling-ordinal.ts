@@ -1,44 +1,95 @@
 /**
- * The newest principal-authored ruling ordinal on a pull request.
- * One implementation, shared by
- * every caller that needs it — `apps/cli/src/lib/dev-review-loop.ts` (the
- * loop's own `fetchRulings`, which this duplicates the marker regex for,
- * predates this package's involvement and stays local; this is the
- * NEW shared logic `check-review-gate.ts` and `review-post.ts` both need
- * and had no prior copy of), so the marker's parsing never drifts between
- * the gate and the hand-cast command the way `verdict-extraction.ts`'s own
- * module comment warns a duplicated pattern eventually would.
+ * The principal-authored ruling markers on a pull request or Issue, and the
+ * ordinals read from them. One implementation, shared by every caller that
+ * needs it — the loop's own `fetchRulings`, `check-review-gate.ts` and
+ * `review-post.ts` — so the marker's parsing never drifts between the gate and
+ * the hand-cast command the way `verdict-extraction.ts`'s own module comment
+ * warns a duplicated pattern eventually would.
  *
- * Pure — no `fs`, no `fetch`. Every caller resolves the PR's comments via
- * `gh` itself and passes them in.
+ * Two ordinals are read here and must never be confused:
+ *
+ *  - the NEWEST ruling ordinal (`newestPrincipalRulingOrdinal`) is an event
+ *    signal: a ruling was posted, so a paused run may continue. It is
+ *    independent of any approval identity.
+ *  - the SCOPE ruling ordinal (`newestScopeRulingOrdinal`) is an approval
+ *    input: only a ruling that moves scope (widen surface, change objectives,
+ *    waive, or a legacy ruling that carries no kind) invalidates a verdict
+ *    judged before it.
+ *
+ * Pure — no `fs`, no `fetch`. Every caller resolves the comments via `gh`
+ * itself and passes them in.
  */
 
 import { COMMENT_MARKER_PREFIX_CURRENT, COMMENT_MARKER_PREFIX_PATTERN } from '../legacy-markers'
 import { isPrincipal } from './waiver-label'
 
 /**
- * The marker `apps/cli/src/commands/pr-rule.ts` posts: `<!-- vinaya:principal:ruling:<pr>-<k> -->`,
- * one line, nothing else on it — matched in either spelling, so a ruling posted
- * before the rename keeps its ordinal and the next one counts on from it.
+ * The closed vocabulary of Principal ruling kinds. A ruling names exactly one;
+ * the ruling commands write it into the marker line, and no reader infers it
+ * from the ruling's text.
  */
-export const RULING_MARKER_ORDINAL: RegExp = new RegExp(
-  `^<!-- ${COMMENT_MARKER_PREFIX_PATTERN}:principal:ruling:\\d+-(\\d+) -->$`
-)
+export const RULING_KINDS = [
+  'continue',
+  'fresh-run',
+  'answer',
+  'send-back',
+  'rerun',
+  'cancel',
+  'dismiss-finding',
+  'plan-form-fix',
+  'widen-surface',
+  'change-objectives',
+  'waive'
+] as const
+export type RulingKind = (typeof RULING_KINDS)[number]
+
+/** The kinds that move the scope an approval was judged against; every other kind is operational. */
+export const SCOPE_RULING_KINDS: readonly RulingKind[] = ['widen-surface', 'change-objectives', 'waive']
+
+export function isRulingKind(value: string): value is RulingKind {
+  return (RULING_KINDS as readonly string[]).includes(value)
+}
 
 /**
- * The marker line a principal ruling carries, built from the two numbers it
+ * A ruling comment's marker, read once for every reader. `kind` is `'untyped'`
+ * for a marker posted before kinds existed and `'malformed'` for a marker whose
+ * kind is outside the closed vocabulary; both count as scope everywhere.
+ */
+export type ParsedRulingMarker = { ref: number; ordinal: number; kind: RulingKind | 'untyped' | 'malformed' }
+
+const RULING_MARKER_LINE: RegExp = new RegExp(
+  `^<!-- ${COMMENT_MARKER_PREFIX_PATTERN}:principal:ruling:(\\d+)-(\\d+)(?: kind=([A-Za-z0-9-]*))? -->$`
+)
+
+/** Parses one ruling marker line; `null` when the line is not a ruling marker. */
+export function parseRulingMarker(line: string): ParsedRulingMarker | null {
+  const m = RULING_MARKER_LINE.exec(line.trim())
+  if (!m) return null
+  const ref = Number.parseInt(m[1] as string, 10)
+  const ordinal = Number.parseInt(m[2] as string, 10)
+  const raw = m[3]
+  const kind = raw === undefined ? 'untyped' : isRulingKind(raw) ? raw : 'malformed'
+  return { ref, ordinal, kind }
+}
+
+/** True when a ruling of this kind moves approval scope: a scope kind, a legacy untyped ruling or a malformed one. */
+export function isScopeRulingKind(kind: ParsedRulingMarker['kind']): boolean {
+  return kind === 'untyped' || kind === 'malformed' || SCOPE_RULING_KINDS.includes(kind)
+}
+
+/**
+ * The marker line a principal ruling carries, built from the numbers it
  * encodes — `<ref>-<ordinal>`, where `ref` is the pull request or Issue the
  * ruling is about and `ordinal` is the strictly-increasing `k` every reader
- * here compares. It lives beside `RULING_MARKER_ORDINAL` because the two
- * cannot be allowed to disagree about which slot the ordinal sits in: a
- * renderer that swapped them emitted a marker that parsed as ordinal `1`
- * forever, so a ruling written exactly as instructed failed the very
- * freshness gate it was posted to satisfy. Any caller that WRITES a marker a
- * reader here will parse should build it with this rather than by
- * interpolating its own template.
+ * compares — and its one kind when given. It lives beside `parseRulingMarker`
+ * because the two cannot be allowed to disagree about which slot holds which
+ * fact: a renderer that swapped them once emitted a marker that parsed as
+ * ordinal `1` forever. Any caller that WRITES a marker a reader here will
+ * parse builds it with this function.
  */
-export function principalRulingMarker(ref: number, ordinal: number): string {
-  return `<!-- ${COMMENT_MARKER_PREFIX_CURRENT}:principal:ruling:${ref}-${ordinal} -->`
+export function principalRulingMarker(ref: number, ordinal: number, kind?: RulingKind): string {
+  const suffix = kind === undefined ? '' : ` kind=${kind}`
+  return `<!-- ${COMMENT_MARKER_PREFIX_CURRENT}:principal:ruling:${ref}-${ordinal}${suffix} -->`
 }
 
 export type RulingComment = {
@@ -47,52 +98,81 @@ export type RulingComment = {
   author: string | null
 }
 
+type Scanned = { author: string; marker: ParsedRulingMarker }
+
+/** Every principal-authored ruling marker among `comments`, optionally only those naming `ref`. */
+function scanPrincipalRulings(
+  comments: readonly RulingComment[],
+  allowlist: readonly string[],
+  ref: number | undefined
+): Scanned[] {
+  const found: Scanned[] = []
+  for (const c of comments) {
+    if (c.author === null || !isPrincipal(c.author, allowlist as string[])) continue
+    const marker = parseRulingMarker(c.body.split('\n')[0] ?? '')
+    if (marker === null) continue
+    if (ref !== undefined && marker.ref !== ref) continue
+    found.push({ author: c.author, marker })
+  }
+  return found
+}
+
 /**
  * `0` when no principal-authored ruling comment matches — never `null`: a
- * PR's ruling count is always a well-defined fact, unlike an objectives
- * list that can be genuinely unresolvable pre-cutover. `k` is read from the
- * marker's own `<pr>-<k>` and compared numerically, never by string/lexical
- * order or by comment timestamp — the ruling command assigns `k` strictly
- * increasing, so the highest `k` among principal-authored matches is always
- * the newest ruling, regardless of the comments array's own order.
+ * PR's ruling count is always a well-defined fact. `k` is read from the
+ * marker's own `<ref>-<k>` and compared numerically, never by string order or
+ * comment timestamp — the ruling command assigns `k` strictly increasing, so
+ * the highest `k` among principal-authored matches is the newest ruling,
+ * whatever its kind. When `ref` is given only markers naming that pull request
+ * or Issue count.
  */
-export function newestPrincipalRulingOrdinal(comments: readonly RulingComment[], allowlist: readonly string[]): number {
+export function newestPrincipalRulingOrdinal(
+  comments: readonly RulingComment[],
+  allowlist: readonly string[],
+  ref?: number
+): number {
   let best = 0
-  for (const c of comments) {
-    if (!isPrincipal(c.author, allowlist as string[])) continue
-    const firstLine = (c.body.split('\n')[0] ?? '').trim()
-    const m = RULING_MARKER_ORDINAL.exec(firstLine)
-    if (!m) continue
-    const k = Number.parseInt(m[1] as string, 10)
-    if (k > best) best = k
+  for (const s of scanPrincipalRulings(comments, allowlist, ref)) if (s.marker.ordinal > best) best = s.marker.ordinal
+  return best
+}
+
+/**
+ * The ordinal of the newest principal ruling that moves approval scope — `0`
+ * when none does. An operational ruling (continue, answer, rerun, …) never
+ * moves it; a widen-surface, change-objectives or waive ruling, a legacy
+ * untyped ruling and a ruling with an unknown kind all do. This is the ruling
+ * input a verdict binds to.
+ */
+export function newestScopeRulingOrdinal(
+  comments: readonly RulingComment[],
+  allowlist: readonly string[],
+  ref?: number
+): number {
+  let best = 0
+  for (const s of scanPrincipalRulings(comments, allowlist, ref)) {
+    if (isScopeRulingKind(s.marker.kind) && s.marker.ordinal > best) best = s.marker.ordinal
   }
   return best
 }
 
 /**
  * The AUTHOR of the newest principal-authored ruling comment — `null` when
- * none matches (`newestPrincipalRulingOrdinal` returning `0` for the
- * identical reason). An authenticated resolution record's own need (O2): its
- * `authenticatedBy` field names WHO
- * authorized a `--resume`/`--cancel`, not just that an authorization
- * existed. Same scan, same ordinal-wins rule, so the two functions can never
- * disagree about which ruling is newest.
+ * none matches. An authenticated resolution record names WHO authorized a
+ * `--resume`/`--cancel`, not just that an authorization existed. Same scan,
+ * same ordinal-wins rule, so the two functions can never disagree about which
+ * ruling is newest.
  */
 export function newestPrincipalRulingAuthor(
   comments: readonly RulingComment[],
-  allowlist: readonly string[]
+  allowlist: readonly string[],
+  ref?: number
 ): string | null {
   let best = 0
   let bestAuthor: string | null = null
-  for (const c of comments) {
-    if (!isPrincipal(c.author, allowlist as string[])) continue
-    const firstLine = (c.body.split('\n')[0] ?? '').trim()
-    const m = RULING_MARKER_ORDINAL.exec(firstLine)
-    if (!m) continue
-    const k = Number.parseInt(m[1] as string, 10)
-    if (k > best) {
-      best = k
-      bestAuthor = c.author
+  for (const s of scanPrincipalRulings(comments, allowlist, ref)) {
+    if (s.marker.ordinal > best) {
+      best = s.marker.ordinal
+      bestAuthor = s.author
     }
   }
   return bestAuthor
@@ -116,15 +196,33 @@ export function parseRulingIdentity(rulingId: string): { target: 'pr' | 'issue';
 }
 
 /**
+ * The kind of the ONE principal-authored ruling a ruling identity names, matched on reference and ordinal exactly
+ * as `principalRulingTextById` does. `null` when no principal comment, or more than one, carries that identity —
+ * an ambiguous identity has no kind.
+ */
+export function principalRulingKindById(
+  comments: readonly RulingComment[],
+  allowlist: readonly string[],
+  rulingId: string
+): ParsedRulingMarker['kind'] | null {
+  const identity = parseRulingIdentity(rulingId)
+  if (identity === null) return null
+  const matches = scanPrincipalRulings(comments, allowlist, identity.ref).filter(
+    (s) => s.marker.ordinal === identity.ordinal
+  )
+  return matches.length === 1 ? (matches[0] as Scanned).marker.kind : null
+}
+
+/**
  * The text of the ONE principal-authored ruling a ruling identity names — the
  * comment body after its marker line, trimmed, the same text every ruling
  * reader hands a Developer. The caller passes the comments of the pull
- * request or Issue the identity names; the identity's ordinal is matched
- * against each marker's ordinal, exactly the number the resume read when it
- * minted that identity (`newestPrincipalRulingOrdinal` reads the ordinal
- * alone). Never chosen by position, by newest ordinal, or by being the only
- * ruling present: `null` when no principal comment carries that ordinal, or
- * when more than one does (an ambiguous identity is not an identity).
+ * request or Issue the identity names; the match is on BOTH the identity's
+ * reference and its ordinal, so a ruling on another pull request or Issue that
+ * happens to share the ordinal is never read. Never chosen by position, by
+ * newest ordinal, or by being the only ruling present: `null` when no
+ * principal comment carries that reference and ordinal, or when more than one
+ * does (an ambiguous identity is not an identity).
  */
 export function principalRulingTextById(
   comments: readonly RulingComment[],
@@ -134,9 +232,9 @@ export function principalRulingTextById(
   const identity = parseRulingIdentity(rulingId)
   if (identity === null) return null
   const matches = comments.filter((c) => {
-    if (!isPrincipal(c.author, allowlist as string[])) return false
-    const m = RULING_MARKER_ORDINAL.exec((c.body.split('\n')[0] ?? '').trim())
-    return m !== null && Number.parseInt(m[1] as string, 10) === identity.ordinal
+    if (c.author === null || !isPrincipal(c.author, allowlist as string[])) return false
+    const marker = parseRulingMarker(c.body.split('\n')[0] ?? '')
+    return marker !== null && marker.ref === identity.ref && marker.ordinal === identity.ordinal
   })
   if (matches.length !== 1) return null
   const body = (matches[0] as RulingComment).body

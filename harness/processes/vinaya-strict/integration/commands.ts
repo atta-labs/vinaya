@@ -227,15 +227,40 @@ export const COMMANDS: readonly Command[] = [
   {
     name: 'pr rule',
     needs: ['forge', 'operator-seat'],
-    description: 'Post a Principal ruling on a PR, marked and versioned — never mistaken for a review verdict',
+    description:
+      'Post a Principal ruling on a PR, marked, versioned and typed with one kind — never mistaken for a review verdict',
     flags: [
+      {
+        flag: '--kind',
+        description:
+          'The ruling kind, exactly one of continue, fresh-run, answer, send-back, rerun, cancel, dismiss-finding, plan-form-fix, widen-surface, change-objectives, waive'
+      },
       { flag: '--file', description: 'Path to the ruling file to post as a PR comment' },
       { flag: '--json', description: 'Enveloped JSON output (schema: 1)' }
     ],
     details: [
       // VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/verdict-extraction.ts contains:function firstFiveLines(comment: string): string {
       "Refuses before posting when the file's first line reads as an escalation (`ESCALATE:`), or when the file carries verdict grammar anywhere `extractCodeReviewVerdict`/`extractSecurityReviewVerdict` would treat as a candidate — a `VERDICT:` line past the extractor's own first-five-line window still counts, since the whole-body candidate test is what disqualifies the file, not merely a clean read.",
-      'Marker numbers (`<!-- vinaya:principal:ruling:<pr>-<k> -->`) are counted on the forge at post time from `gh pr view --json comments`, never derived from a local file — two rulings racing to the same number are a known, undocumented-lock case.'
+      'Marker numbers (`<!-- vinaya:principal:ruling:<pr>-<k> kind=<kind> -->`) are counted on the forge at post time from `gh pr view --json comments`, never derived from a local file — two rulings racing to the same number are a known, undocumented-lock case. The command writes the marker and the kind; a file that carries its own ruling marker is refused. Only widen-surface, change-objectives, waive and a legacy ruling with no kind move the scope an approval was judged against; every other kind lets the run continue with its approval intact.'
+    ],
+    status: 'shipped'
+  },
+  {
+    name: 'task rule',
+    needs: ['forge', 'operator-seat'],
+    description:
+      'Post a Principal ruling on a task Issue before any pull request exists, marked, versioned and typed with one kind',
+    flags: [
+      {
+        flag: '--kind',
+        description:
+          'The ruling kind, exactly one of continue, fresh-run, answer, send-back, rerun, cancel, dismiss-finding, plan-form-fix, widen-surface, change-objectives, waive'
+      },
+      { flag: '--file', description: 'Path to the ruling file to post as an Issue comment' },
+      { flag: '--json', description: 'Enveloped JSON output (schema: 1)' }
+    ],
+    details: [
+      'The same validation as `pr rule`: a bare Issue number, exactly one kind from the closed vocabulary, the Principal authorization check, and the verdict-grammar and pre-authored-marker refusals, all before any write. The marker (`<!-- vinaya:principal:ruling:<issue>-<k> kind=<kind> -->`) is counted on the forge at post time from `gh issue view --json comments`.'
     ],
     status: 'shipped'
   },
