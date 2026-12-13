@@ -13,6 +13,7 @@ import { PAUSE_REASON_PROFILE } from '../loops/dev-review/standalone/dev-review-
 import { usageLimitPauseDetail } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { newestStage, PAUSED_STAGE_ACTOR, parseDriverLogLine, STAGES } from '../tools/follow-view'
 import { createStageNarrator, stageOfPause, V2_NODE_STAGES } from '../bin/run-engine'
+import { ENGINE_REPLACE_EXIT } from '../bin/run-lifecycle'
 import {
   PROCESS as V2_PROCESS,
   runV2,
@@ -2962,6 +2963,54 @@ describe('a lost Engine child is replaced by one fresh execution of the same tas
     expect(readEngineRestarts(dir, 98_741)).toBe(1)
     rmSync(dir, { recursive: true, force: true })
   })
+
+  for (const agent of ['claude', 'codex'] as const) {
+    test(`superviseLive replaces the source child and carries its task and checkpoint on ${agent}`, async () => {
+      const remote = fixtureDir('replacement-remote-')
+      const checkout = fixtureDir('replacement-checkout-')
+      const dir = fixtureDir('replacement-runtime-')
+      const observations = join(dir, 'observations')
+      const checkpoint = join(dir, 'checkpoint')
+      const file = 'harness/processes/vinaya-strict/bin/run-engine.ts'
+      const git = (cwd: string, ...args: string[]) =>
+        execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim()
+      const commit = () => {
+        git(remote, 'add', '.')
+        git(remote, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-m', 'fixture')
+      }
+      const observe = [
+        "import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'",
+        "import { execFileSync } from 'node:child_process'",
+        `const revision = execFileSync('git', ['-C', ${JSON.stringify(checkout)}, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()`,
+        'if (revision !== process.env.VINAYA_ENGINE_SOURCE_REVISION) process.exit(1)',
+        `const observe = (round: string) => appendFileSync(${JSON.stringify(observations)}, JSON.stringify({ pid: process.pid, revision, argv: process.argv.slice(2), round }) + '\\n')`
+      ].join('\n')
+      git(remote, 'init', '-b', 'stable')
+      mkdirSync(join(remote, 'harness/processes/vinaya-strict/bin'), { recursive: true })
+      writeFileSync(
+        join(remote, file),
+        `${observe}\nobserve('4')\nwriteFileSync(${JSON.stringify(checkpoint)}, '4')\nprocess.exit(${ENGINE_REPLACE_EXIT})\n`
+      )
+      commit()
+      git(checkout, 'clone', remote, '.')
+      const old = git(checkout, 'rev-parse', 'HEAD')
+      writeFileSync(join(remote, file), `${observe}\nobserve(readFileSync(${JSON.stringify(checkpoint)}, 'utf8'))\n`)
+      commit()
+      const current = git(remote, 'rev-parse', 'HEAD')
+      const args = { ...original, agent, task: 98_742 }
+      expect(
+        await superviseLive(args, dir, { scriptPath: join(checkout, file), source: { root: checkout, origin: remote } })
+      ).toBe(0)
+      const [first, second] = readFileSync(observations, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
+      expect(first).toMatchObject({ revision: old, argv: childArgv(args), round: '4' })
+      expect(second).toMatchObject({ revision: current, argv: childArgv(args), round: '4' })
+      expect(second.pid).not.toBe(first.pid)
+      expect(readEngineRestarts(dir, args.task)).toBe(0)
+    })
+  }
 
   test('a lost child of a task that already completed is not restarted', async () => {
     let spawned = 0

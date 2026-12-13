@@ -195,12 +195,17 @@ import {
   checkpointRefusalDetail,
   chooseStart,
   claimResume,
+  cleanEngineRevision,
   createChildReaper,
+  currentEngineSource,
   currentRunGeneration,
+  ENGINE_REPLACE_EXIT,
+  type EngineContinuation,
   liveResumeDeps,
   lockExitOf,
   onShutdownSignals,
   readEngineRestarts,
+  readEngineContinuation,
   recordEngineRestart,
   superviseEngine,
   type SupervisedChild,
@@ -220,9 +225,11 @@ import {
   runIdentityOfTask,
   SIGNAL_EXIT_CODE,
   takeDriverLock,
+  transferEngineLock,
   watchForRuling,
   watchPublishedPullRequest,
   withUsageLimitWatch,
+  writeEngineContinuation,
   type PublishedWatch,
   type RecoveryDeps,
   type ResumeDeps,
@@ -612,7 +619,7 @@ export interface ResumeEngineInput {
   runtimeDir: string
   deps?: ResumeDeps
   /** Runs the claimed task on the Engine; the checkpoint it finds is the one the halted run left. */
-  run: (args: EngineArgs) => Promise<EngineRunResult>
+  run: (args: EngineArgs, by: 'principal' | 'driver') => Promise<EngineRunResult>
 }
 
 /**
@@ -629,14 +636,17 @@ export async function resumeEngine(input: ResumeEngineInput): Promise<EngineRunR
   const model = resumeModel(input.args.model, recordedCheckpointModel(input.runtimeDir, claim.task))
   const effort = resumeEffort(input.args.effort, recordedCheckpointEffort(input.runtimeDir, claim.task))
   const flow = continuationFlow(input.runtimeDir, claim.task, input.args.flow)
-  return input.run({
-    task: claim.task,
-    agent: claim.agent,
-    dryRun: false,
-    ...(model ? { model } : {}),
-    effort,
-    ...(flow ? { flow } : {})
-  })
+  return input.run(
+    {
+      task: claim.task,
+      agent: claim.agent,
+      dryRun: false,
+      ...(model ? { model } : {}),
+      effort,
+      ...(flow ? { flow } : {})
+    },
+    claim.by
+  )
 }
 
 /** Where a run records the flow it chose: `<run directory>/flow.json`, the run's provenance of which flow it runs. */
@@ -1740,6 +1750,13 @@ export interface EngineLifecycleOptions {
   handleSignals?: boolean
   /** After a halt that left a pause, waits for a newer ruling or a cancel and continues the run on a ruling; absent ends the runner at the halt. */
   watch?: RulingWatch
+  /** Source and lock supplied by the self-hosted v2 supervisor. */
+  source?: {
+    token: string
+    supervisor: number
+    check: () => string
+    resumeBy?: EngineContinuation['by']
+  }
   /**
    * After a run that completed, watches its pull request until it is merged or closed, and starts a fresh run on a
    * conflict with the default branch; absent ends the runner at completion.
@@ -1937,7 +1954,8 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     pid: lifecycle.pid ?? process.pid,
     now: lifecycle.now ?? (() => new Date()),
     isPidAlive: lifecycle.isPidAlive ?? isDriverPidAlive,
-    token: randomUUID(),
+    token: lifecycle.source?.token ?? randomUUID(),
+    ...(lifecycle.source ? { supervisor: lifecycle.source.supervisor } : {}),
     narrate
   })
   if (!lock.acquired) {
@@ -2130,6 +2148,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
   let outcome: RunOutcome | null = null
   let legOutcome: LegOutcome | null = null
   let error: string | undefined
+  let sourceExit: number | undefined
   try {
     const storeDir = developerSourceStoreDir(options.runtimeDir, args.task)
     const requiredSourceTexts = (): string[] =>
@@ -2423,6 +2442,45 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     let legResume: { by: 'principal' | 'driver'; round: number | undefined } | null = null
     // Set when the driver continued a pause raised by a moved review input: the leg takes the inputs as they read now.
     let inputRecovered = false
+    const needsSourceHandoff = async (continuation?: Omit<EngineContinuation, 'checkpointId'>): Promise<boolean> => {
+      if (!lifecycle.source) return false
+      try {
+        if (continuation) {
+          const resumed = await readEffectiveResumedStateFrom(saver, identity.threadId)
+          if (!resumed) throw new Error('the paused leg has no readable checkpoint for its continuation')
+          writeEngineContinuation(options.runtimeDir, args.task, {
+            ...continuation,
+            checkpointId: resumed.checkpointId
+          })
+        }
+        const current = lifecycle.source.check()
+        if (current === revision) return false
+        narrate(
+          `driver-self: loop source changed from ${revision} to ${current}; handing the checkpoint to the supervisor`
+        )
+        sourceExit = ENGINE_REPLACE_EXIT
+      } catch (thrown) {
+        error = `Engine source refresh failed: ${thrown instanceof Error ? thrown.message : String(thrown)}`
+        narrate(error)
+        out(error)
+        sourceExit = 2
+      }
+      return true
+    }
+    if (lifecycle.source && refusedFile === null) {
+      const pending = readEngineContinuation(options.runtimeDir, args.task)
+      const resumed = pending === null ? null : await readEffectiveResumedStateFrom(saver, identity.threadId)
+      if (pending !== null && resumed?.checkpointId === pending.checkpointId) {
+        legResume = { by: pending.by, round: pending.round }
+        inputRecovered = pending.refreshInputs
+        if (pending.by === 'principal') options.onRulingResume?.()
+        else if (inputRecovered) options.onInputRecovery?.()
+        if (pending.exhausted) identity = runIdentityOfTask(args.task, ++generation)
+      } else if (lifecycle.source.resumeBy) {
+        legResume = { by: lifecycle.source.resumeBy, round: readPauseState(options.runtimeDir, args.task)?.round }
+      }
+      narrate(`Engine child ${process.pid} loaded source revision ${revision}`)
+    }
     const runLeg = async (): Promise<void> => {
       outcome = null
       error = undefined
@@ -2753,6 +2811,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           legOutcome = { reason: 'paused', haltReason: handoffHaltReason('repeat_failure') }
           break
         }
+        if (await needsSourceHandoff()) break
         conflictReentries += 1
         if (read === 'conflicting')
           log(
@@ -2831,6 +2890,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         by: watched.kind === 'ruled' ? 'principal' : 'driver',
         round: options.taskInput?.reviewRound?.()
       }
+      if (await needsSourceHandoff({ ...legResume, refreshInputs: inputRecovered, exhausted })) break
       // An exhausted checkpoint would exhaust again at once: the ruling continues as a fresh run of the next
       // generation, which attaches to the open pull request with a fresh revision budget.
       if (exhausted) {
@@ -2870,7 +2930,9 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     for (const event of deferredHandoffEvents) log(event)
     deferredHandoffEvents.length = 0
     let lockOutcome: ReturnType<typeof releaseDriverLock> | 'cleared'
-    if (cancelledByWatch) {
+    if (sourceExit === ENGINE_REPLACE_EXIT) {
+      lockOutcome = 'kept'
+    } else if (cancelledByWatch) {
       legOutcome = { reason: 'cancelled' } as unknown as LegOutcome
       clearDriverLock(options.runtimeDir, args.task)
       lockOutcome = 'cleared'
@@ -2900,7 +2962,9 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
   const reason = (legOutcome as LegOutcome | null)?.reason ?? finalOutcome?.reason ?? 'failed'
   writeTrace(reason, results, error)
   const exitCode =
-    signalled !== null ? SIGNAL_EXIT_CODE[signalled] : reason === 'completed' ? 0 : reason === 'paused' ? 2 : 1
+    signalled !== null
+      ? SIGNAL_EXIT_CODE[signalled]
+      : (sourceExit ?? (reason === 'completed' ? 0 : reason === 'paused' ? 2 : 1))
   return { outcome: finalOutcome, exitCode, tracePath }
 }
 
@@ -4293,7 +4357,7 @@ async function runLive(
   loaded: LoadedProcess,
   repoRoot: string,
   runtimeDir: string,
-  opts: { rulingsOwed?: boolean } = {}
+  opts: { rulingsOwed?: boolean; revision?: string; source?: EngineLifecycleOptions['source'] } = {}
 ): Promise<number> {
   if (loaded.flowKey === 'v2') {
     publicationRuntime(repoRoot, homedir(), runtimeDir)
@@ -4523,11 +4587,13 @@ async function runLive(
     loopId,
     taskInput,
     sink,
+    ...(opts.revision ? { revision: opts.revision } : {}),
     startHost: startDevToolsHost,
     developerFacts: async () => ({ ...(await baseFacts()), flow: loaded.flowKey }),
     allowUnixSockets: linuxUnixSocketFilterOptIn(),
     sweepTasks: liveSweepTasks,
     lifecycle: {
+      ...(opts.source ? { source: opts.source } : {}),
       dispatchConfig: loadConfig()?.dispatch,
       recovery: liveRecovery({ args, runtimeDir, taskInput }),
       // The same control store the push's effect records are written to.
@@ -4774,6 +4840,47 @@ export async function checkpointCompleted(runtimeDir: string, task: number): Pro
 export const ENGINE_CHILD_ENV = 'VINAYA_ENGINE_SUPERVISED_CHILD'
 /** Set on a child that continues a run from a ruling: its first Developer turn carries the rulings, as a resumed run's does. */
 export const ENGINE_RULINGS_OWED_ENV = 'VINAYA_ENGINE_RULINGS_OWED'
+const ENGINE_SOURCE_REVISION_ENV = 'VINAYA_ENGINE_SOURCE_REVISION'
+const ENGINE_SOURCE_LOCK_ENV = 'VINAYA_ENGINE_SOURCE_LOCK'
+const ENGINE_DRIVER_RESUME_ENV = 'VINAYA_ENGINE_DRIVER_RESUME'
+
+/** Only the process's own source entry in the target repository participates in source replacement. */
+function selfHostedEngineRoot(repoRoot: string): string | undefined {
+  const sourceRoot = resolve(import.meta.dir, '../../../..')
+  if (import.meta.path !== programSourceIn(sourceRoot, 'run-engine')) return undefined
+  const gitDir = (root: string): string => sh('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], root)
+  return realpathSync(gitDir(sourceRoot)) === realpathSync(gitDir(repoRoot)) ? sourceRoot : undefined
+}
+
+/** Connect a manual resume to its checkpoint before the first refresh or spawn can fail. */
+async function recordExplicitContinuation(
+  root: string,
+  task: number,
+  by: EngineContinuation['by'] | undefined
+): Promise<boolean> {
+  const file = checkpointPath(runDirectory(root, task))
+  const pending = readEngineContinuation(root, task)
+  if (!existsSync(file) || (by === undefined && pending === null)) return false
+  const saver = new SqliteCheckpointer({ path: file, revision: 'unknown' })
+  try {
+    const identity = runIdentityOfTask(task, currentRunGeneration(saver, task))
+    const resumed = await readEffectiveResumedStateFrom(saver, identity.threadId)
+    if (resumed === null) return false
+    if (pending?.checkpointId === resumed.checkpointId) return true
+    if (by === undefined) return false
+    const held = readPauseState(root, task)
+    writeEngineContinuation(root, task, {
+      checkpointId: resumed.checkpointId,
+      by,
+      round: held?.round,
+      refreshInputs: held !== null && isInputChangePause(held.reason),
+      exhausted: (await readRunOutcome(saver, identity))?.reason === 'exhausted'
+    })
+    return true
+  } finally {
+    saver.close()
+  }
+}
 
 /** The arguments a fresh Engine child takes to run the same task with the same agent, model, effort and flow. */
 export function childArgv(args: EngineArgs): string[] {
@@ -4796,7 +4903,12 @@ export function childArgv(args: EngineArgs): string[] {
 export async function superviseLive(
   args: EngineArgs,
   runtimeDir: string,
-  opts: { rulingsOwed?: boolean; scriptPath?: string } = {}
+  opts: {
+    rulingsOwed?: boolean
+    resumeBy?: EngineContinuation['by']
+    scriptPath?: string
+    source?: { root: string; origin: string }
+  } = {}
 ): Promise<number> {
   const logPath = loopLogPathFor(null, args.task, runtimeDir)
   const say = (words: string, mark: 'done' | 'failed' = 'done'): void => {
@@ -4819,11 +4931,44 @@ export async function superviseLive(
     }
   })
   let first = true
+  let revision: string | undefined
+  const source = opts.source
+  const token = randomUUID()
+  const reservation = { pid: process.pid, token, startedAt: new Date().toISOString() }
+  const reserve = (): void => {
+    const held = readDriverLock(runtimeDir, args.task)
+    if (held?.pid === reservation.pid && held.token === token) return
+    const lock = takeDriverLock(runtimeDir, args.task, {
+      ...reservation,
+      isPidAlive: isDriverPidAlive,
+      now: () => new Date(),
+      narrate: say
+    })
+    if (!lock.acquired) throw new Error(lock.message)
+  }
   const paused = (): number => readPauseState(runtimeDir, args.task)?.infrastructureRetries ?? 0
   try {
     const result = await superviseEngine({
+      ...(source
+        ? {
+            prepareChild: async (replacing: boolean): Promise<boolean> => {
+              reserve()
+              const pending = await recordExplicitContinuation(runtimeDir, args.task, first ? opts.resumeBy : undefined)
+              const loaded = revision ?? cleanEngineRevision(source.root)
+              const continuing =
+                replacing ||
+                !first ||
+                opts.resumeBy !== undefined ||
+                existsSync(checkpointPath(runDirectory(runtimeDir, args.task))) ||
+                readPauseState(runtimeDir, args.task) !== null
+              revision = continuing ? currentEngineSource(source.root, source.origin, loaded, true) : loaded
+              if (revision !== loaded) say(`replacing the Engine child on source revision ${revision}`)
+              return pending || revision !== loaded
+            }
+          }
+        : {}),
       spawnChild: (): SupervisedChild => {
-        const owed = first && opts.rulingsOwed === true
+        const by = first ? (opts.resumeBy ?? (opts.rulingsOwed ? 'principal' : undefined)) : undefined
         first = false
         const child = spawnProcess(process.execPath, [opts.scriptPath ?? process.argv[1] ?? '', ...childArgv(args)], {
           detached: true,
@@ -4832,15 +4977,21 @@ export async function superviseLive(
             ...process.env,
             [RUNTIME_DIR_ENV_KEY]: runtimeDir,
             [ENGINE_CHILD_ENV]: '1',
-            ...(owed ? { [ENGINE_RULINGS_OWED_ENV]: '1' } : {})
+            [ENGINE_RULINGS_OWED_ENV]: by === 'principal' ? '1' : '',
+            [ENGINE_DRIVER_RESUME_ENV]: by === 'driver' ? '1' : '',
+            [ENGINE_SOURCE_REVISION_ENV]: revision ?? '',
+            [ENGINE_SOURCE_LOCK_ENV]: source ? token : ''
           }
         })
-        if (child.pid === undefined) throw new Error('the child process did not start')
+        if (child.pid === undefined) {
+          child.once('error', () => {})
+          throw new Error('the child process did not start')
+        }
         current = child.pid
         return {
           pid: child.pid,
           exited: new Promise((resolve) => {
-            child.once('error', () => resolve({ code: null, signal: 'SIGKILL' }))
+            child.once('error', (error) => resolve({ code: null, signal: 'SIGKILL', launchError: error.message }))
             child.once('exit', (code, signal) => resolve({ code, signal }))
           })
         }
@@ -4852,7 +5003,7 @@ export async function superviseLive(
       recordRestart: () => recordEngineRestart(runtimeDir, args.task, paused()),
       liveDriver: (dead) => {
         const lock = readDriverLock(runtimeDir, args.task)
-        return lock !== null && lock.pid !== dead && isDriverPidAlive(lock.pid) ? lock : null
+        return lock !== null && lock.pid !== dead && lock.token !== token && isDriverPidAlive(lock.pid) ? lock : null
       },
       fenceChild: (pid) => {
         // Whatever the dead child left running in its group ends with it, and the lock it held is released, so the
@@ -4866,7 +5017,11 @@ export async function superviseLive(
           // The group is already gone.
         }
         const lock = readDriverLock(runtimeDir, args.task)
-        if (lock !== null && (lock.pid === pid || !isDriverPidAlive(lock.pid))) clearDriverLock(runtimeDir, args.task)
+        if (source && lock?.pid === pid && lock.token === token) {
+          transferEngineLock(runtimeDir, args.task, reservation)
+        } else if (!source && lock !== null && (lock.pid === pid || !isDriverPidAlive(lock.pid))) {
+          clearDriverLock(runtimeDir, args.task)
+        }
       },
       completed: () => checkpointCompleted(runtimeDir, args.task),
       cancelled: () => {
@@ -4893,6 +5048,8 @@ export async function superviseLive(
     return signalled !== null ? SIGNAL_EXIT_CODE[signalled] : result.exitCode
   } finally {
     stopSignals()
+    const lock = source ? readDriverLock(runtimeDir, args.task) : null
+    if (lock?.pid === reservation.pid && lock.token === token) clearDriverLock(runtimeDir, args.task)
   }
 }
 
@@ -4904,18 +5061,30 @@ export async function main(argv: readonly string[]): Promise<number> {
   // The run's flow is chosen by `--flow` (or, on a resume, recorded by the run it continues); none takes the default.
   // The process folder is this checkout's, or the copy an installed package carries under `dist/vinaya-strict`.
   const processFolder = processFolderFor()
+  const sourceRoot = selfHostedEngineRoot(repoRoot)
+  const sourceFor = (runtimeDir: string, task: number) => {
+    if (sourceRoot === undefined) return undefined
+    const origin = continuedPublicationOrigin(repoRoot, runtimeDir, task)
+    if (!publicationRepository(origin))
+      throw new Error('Engine source refresh failed: the controller origin is untrusted')
+    return { root: sourceRoot, origin }
+  }
   if (argv.includes('--resume')) {
     const args = parseResumeArgs(argv)
     const runtimeDir = await liveRuntimeDir(repoRoot, args.flow)
     const result = await resumeEngine({
       args,
       runtimeDir,
-      run: async (resolved) => ({
+      run: async (resolved, by) => ({
         outcome: null,
         exitCode: await (async () => {
           const continued = withLoadedFlow(resolved, processFolder)
           if (continued.loaded.flowKey === 'v2' && process.env[ENGINE_CHILD_ENV] !== '1')
-            return superviseLive(continued.args, runtimeDir, { rulingsOwed: true })
+            return superviseLive(continued.args, runtimeDir, {
+              rulingsOwed: by === 'principal',
+              resumeBy: by,
+              source: sourceFor(runtimeDir, continued.args.task)
+            })
           return runLive(continued.args, continued.loaded, repoRoot, runtimeDir, { rulingsOwed: true })
         })(),
         tracePath: ''
@@ -4946,7 +5115,31 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
   if (args.shadow !== undefined) return runShadowLive({ ...args, shadow: args.shadow }, loaded, repoRoot, runtimeDir)
   const isChild = process.env[ENGINE_CHILD_ENV] === '1'
-  if (loaded.flowKey === 'v2' && !isChild) return superviseLive(args, runtimeDir)
+  if (loaded.flowKey === 'v2' && !isChild)
+    return superviseLive(args, runtimeDir, { source: sourceFor(runtimeDir, args.task) })
+  const source = isChild && loaded.flowKey === 'v2' ? sourceFor(runtimeDir, args.task) : undefined
+  if (source) {
+    const revision = cleanEngineRevision(source.root)
+    const token = process.env[ENGINE_SOURCE_LOCK_ENV]
+    if (revision !== process.env[ENGINE_SOURCE_REVISION_ENV] || !token)
+      throw new Error('Engine source refresh failed: the child did not load the revision prepared by its supervisor')
+    const by =
+      process.env[ENGINE_RULINGS_OWED_ENV] === '1'
+        ? 'principal'
+        : process.env[ENGINE_DRIVER_RESUME_ENV] === '1'
+          ? 'driver'
+          : undefined
+    return runLive(args, loaded, repoRoot, runtimeDir, {
+      revision,
+      rulingsOwed: by === 'principal',
+      source: {
+        token,
+        supervisor: process.ppid,
+        check: () => currentEngineSource(source.root, source.origin, revision),
+        ...(by === undefined ? {} : { resumeBy: by })
+      }
+    })
+  }
   return runLive(
     args,
     loaded,

@@ -61,7 +61,10 @@ import {
 import {
   chooseStart,
   childCrashed,
+  cleanEngineRevision,
   createChildReaper,
+  currentEngineSource,
+  ENGINE_REPLACE_EXIT,
   liveStartTime,
   readEngineRestarts,
   recordEngineRestart,
@@ -2216,6 +2219,45 @@ describe('the ruling watch resumes infrastructure and stale-driver pauses within
   })
 })
 
+describe('the self-hosted Engine source checkout', () => {
+  test('uses the remote default branch and moves the driver only when its source differs', () => {
+    const source = fixtureDir('engine-source-')
+    const checkout = fixtureDir('engine-checkout-')
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim()
+    const commit = (cwd: string) =>
+      git(cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-m', 'fixture')
+    git(source, 'init', '-b', 'stable')
+    const file = 'harness/processes/vinaya-strict/bin/run-engine.ts'
+    mkdirSync(dirname(join(source, file)), { recursive: true })
+    writeFileSync(join(source, file), 'first')
+    git(source, 'add', '.')
+    commit(source)
+    git(checkout, 'clone', source, '.')
+    const loaded = cleanEngineRevision(checkout)
+    writeFileSync(join(source, 'README.md'), 'unrelated')
+    git(source, 'add', '.')
+    commit(source)
+    expect(currentEngineSource(checkout, source, loaded, true)).toBe(loaded)
+    expect(cleanEngineRevision(checkout)).toBe(loaded)
+    writeFileSync(join(source, file), 'second')
+    git(source, 'add', '.')
+    commit(source)
+    const current = cleanEngineRevision(source)
+    expect(currentEngineSource(checkout, source, loaded)).toBe(current)
+    expect(cleanEngineRevision(checkout)).toBe(loaded)
+    writeFileSync(join(checkout, file), 'local edit')
+    expect(() => currentEngineSource(checkout, source, loaded, true)).toThrow('dirty')
+    git(checkout, 'restore', file)
+    git(checkout, 'switch', '-c', 'task/example')
+    expect(() => currentEngineSource(checkout, source, loaded, true)).toThrow('refs/heads/stable')
+    expect(cleanEngineRevision(checkout)).toBe(loaded)
+    git(checkout, 'switch', 'stable')
+    expect(currentEngineSource(checkout, source, loaded, true)).toBe(current)
+    expect(readFileSync(join(checkout, file), 'utf8')).toBe('second')
+  })
+})
+
 describe('the supervisor restarts a crashed Engine child from its checkpoint', () => {
   const fake = (options: {
     exits: Array<{ code: number | null; signal: string | null } | 'launch-fails'>
@@ -2272,6 +2314,24 @@ describe('the supervisor restarts a crashed Engine child from its checkpoint', (
       const run = fake({ exits: [{ code, signal: null }] })
       expect(await superviseEngine(run.deps)).toEqual({ outcome: 'finished', exitCode: code, restarts: 0 })
       expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(1)
+    }
+  })
+
+  test('a failed source replacement and a cancel both leave the accepted retry uncharged', async () => {
+    for (const cancelled of [true, false]) {
+      const run = fake({
+        exits: [{ code: ENGINE_REPLACE_EXIT, signal: null }, 'launch-fails'],
+        cancelled: () => cancelled
+      })
+      run.deps.prepareChild = (replacing) => {
+        run.calls.push(`prepare:${replacing}`)
+        return replacing
+      }
+      const result = await superviseEngine(run.deps)
+      expect(result).toMatchObject({ outcome: cancelled ? 'cancelled' : 'refresh_failed', restarts: 0 })
+      expect(run.budget()).toBe(0)
+      expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(cancelled ? 1 : 2)
+      expect(run.calls.includes('prepare:true')).toBe(!cancelled)
     }
   })
 
