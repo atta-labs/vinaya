@@ -23,6 +23,7 @@ import {
   checkIssueRationale,
   checkPremisesHold,
   isTaskIssueLabelSet,
+  isVibeSingleIssue,
   parseIssueParts,
   parseIssuePremises,
   checkDecisionsText,
@@ -1484,8 +1485,10 @@ export async function assembleAndRenderBriefForIssue(
     : found.body
   // A tranche-less Issue is a single fix and owes the single-fix rationale; a
   // `trancheDraft` render carries its tranche label and owes all eight fields.
+  // A light vibe record (the vibe label, no tranche label) owes only its Boundary.
+  const light = isVibeSingleIssue(found.labels)
   const issueRationalePass =
-    checkIssueRationale(issueBody, { singleFix: !isTaskIssueLabelSet(found.labels) }).status !== 'fail'
+    checkIssueRationale(issueBody, { singleFix: !isTaskIssueLabelSet(found.labels), light }).status !== 'fail'
 
   // O3 — the same premise re-assertion the tranche path runs, on the one
   // shared function and under the same scope rule; a backlog Issue's premises
@@ -1601,10 +1604,12 @@ export async function assembleAndRenderBriefForIssue(
   // See the matching comment in `assembleAndRenderBrief`
   // above: a whole-suite refusal must name the offending line, which an
   // empty fallback into `renderBrief`'s generic path would discard.
-  if (!testPlanResult.ok) return { ok: false, missing: testPlanResult.errors }
+  if (!testPlanResult.ok && !light) return { ok: false, missing: testPlanResult.errors }
 
   const parts: IssuePart[] = partsResult.ok ? partsResult.value : []
-  const testPlan: IssueTestPlan = testPlanResult.value
+  const testPlan: IssueTestPlan = testPlanResult.ok
+    ? testPlanResult.value
+    : { kind: 'commands', lines: [], principal: [], live: [] }
   const stopConditions: string[] = stopConditionsResult.ok ? stopConditionsResult.value : []
   const documentation: IssueDocumentation = documentationResult.ok
     ? documentationResult.value
@@ -1636,6 +1641,7 @@ export async function assembleAndRenderBriefForIssue(
     })(),
     // See the tranche-task facts above — absent `gateCutovers` → no cutover (O1).
     cutovers: resolveGateCutovers(loadConfig()),
+    ...(light ? { light } : {}),
     dispatchReady: readiness.ready,
     dispatchBlockers: readiness.blockers,
     surfaceFiles,
