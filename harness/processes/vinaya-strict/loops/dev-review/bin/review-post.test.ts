@@ -14,6 +14,8 @@ import {
   FindingsParseError,
   type Finding,
   isNoneFoundClaim,
+  noneFoundClaimCitesScanCheck,
+  opensNoneFoundClaim,
   unknownFlags,
   parseFindingsFile,
   parseFlags,
@@ -252,6 +254,38 @@ describe('renderCodeReviewComment — matches the gate the merge check actually 
     const lines = body.split('\n')
     expect(lines[0]).toBe('VERDICT: APPROVE')
     expect(lines[2]).toBe(`Judged head: ${HEAD}`)
+  })
+})
+
+describe('a labelled clean claim', () => {
+  it('opens the one clean-claim rule, label or none, case-insensitive', () => {
+    for (const value of ['none found', 'SECRETS: none found', 'secrets:  None-Found — ok']) {
+      expect(opensNoneFoundClaim(value)).toBe(true)
+    }
+    expect(opensNoneFoundClaim('found a token. SECRETS: none found')).toBe(false)
+    expect(isNoneFoundClaim('SECRETS: none found')).toBe(true)
+    expect(noneFoundClaimCitesScanCheck('SECRETS: none found', null)).toBe(false)
+    expect(noneFoundClaimCitesScanCheck('SECRETS: none found — atta-labs/secret-scan passed', null)).toBe(true)
+  })
+
+  it('renders the comment with exactly one SECRETS label', () => {
+    const body = renderSecurityComment({
+      ...TOKENS,
+      headSha: HEAD,
+      verdict: 'PASS',
+      findings: [],
+      configScan: 'clean',
+      secrets: 'SECRETS: none found',
+      secretsEvidence: '(scanner ran, 0 findings)',
+      objectivesVersion: null,
+      rulingOrdinal: 0,
+      briefHash: null,
+      policyDigest: 'p'.repeat(64),
+      baseSha: null,
+      objectiveResults: null
+    })
+    expect(body.match(/SECRETS:/g)).toHaveLength(1)
+    expect(body).toContain('SECRETS: none found')
   })
 })
 

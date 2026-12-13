@@ -22,6 +22,13 @@ const PR = 21
 const ISSUE = 34
 type Deps = NonNullable<Parameters<typeof runVibeReview>[1]>
 
+function securitySummary(claim: 'uncited' | 'labelled' | 'labelled-uncited' | undefined): string {
+  if (claim === 'uncited') return 'none found'
+  if (claim === 'labelled') return `SECRETS: none found — ${SECRET_SCAN_CHECK} passed`
+  if (claim === 'labelled-uncited') return 'secrets: none found'
+  return `none found — ${SECRET_SCAN_CHECK} passed`
+}
+
 function world(
   options: {
     state?: string
@@ -29,6 +36,10 @@ function world(
     moved?: boolean
     scan?: 'absent' | 'pending' | 'fail'
     scanAfter?: 'pending' | 'fail'
+    /** The scan reads pending this many times, then passes. */
+    pendingReads?: number
+    /** How the security summary words its clean claim; the default cites the scan by name. */
+    claim?: 'uncited' | 'labelled' | 'labelled-uncited'
     foreignScan?: boolean
     finding?: 'code-reviewer' | 'security'
     failed?: boolean
@@ -56,6 +67,7 @@ function world(
   }
   let reads = 0
   let scanReads = 0
+  let sleeps = 0
   let sourceToolsClosed = 0
   const deps: Deps = {
     readPr: () => ({
@@ -116,8 +128,14 @@ function world(
         sourceToolsClosed++
       }
     }),
+    sleep: () => {
+      sleeps++
+      // A scan that is pending must settle before any reviewer starts.
+      expect(dispatches).toEqual([])
+    },
     readScan: (pr, branch, head) => {
       expect([pr, branch, head]).toEqual([PR, `task/issue-${ISSUE}`, HEAD])
+      if (options.pendingReads !== undefined && sleeps < options.pendingReads) return { status: 'pending' }
       const status = scanReads++ > 0 ? (options.scanAfter ?? options.scan) : options.scan
       if (status) return { status }
       return {
@@ -158,7 +176,7 @@ function world(
         status: 'completed',
         headSha: prompt.match(/headSha ([a-f0-9]+)/)?.[1],
         manifestDigest: prompt.match(/manifestDigest ([a-f0-9]+)/)?.[1],
-        summary: role === 'security' ? `none found — ${SECRET_SCAN_CHECK} passed` : 'The change conforms.',
+        summary: role === 'security' ? securitySummary(options.claim) : 'The change conforms.',
         findings:
           options.finding === role
             ? [
@@ -297,6 +315,32 @@ describe('vibe review', () => {
     expect(result.message).toContain(message)
     expect(fixture.posts).toEqual([])
   })
+
+  it.each(['uncited', 'labelled', 'labelled-uncited'] as const)(
+    'publishes a %s clean claim with the scan result read, under one SECRETS label',
+    async (claim) => {
+      const fixture = world({ claim })
+      expect((await fixture.run()).kind).toBe('posted')
+      const security = fixture.posts[1]?.body ?? ''
+      expect(security).toContain(`${SECRET_SCAN_CHECK} passed on ${HEAD} (Actions job ID 82)`)
+      expect(security.match(/SECRETS:/g)).toHaveLength(1)
+    }
+  )
+
+  it('starts reviewers only after a pending scan settles to a pass', async () => {
+    const fixture = world({ pendingReads: 2 })
+    expect((await fixture.run()).kind).toBe('posted')
+    expect(fixture.dispatches).toHaveLength(2)
+  })
+
+  it.each([{ scan: 'pending' }, { scan: 'fail' }, { scan: 'absent' }] as const)(
+    'starts no reviewer when the scan is still not passing (%j)',
+    async (options) => {
+      const fixture = world(options)
+      expect((await fixture.run()).kind).toBe('refused')
+      expect(fixture.dispatches).toEqual([])
+    }
+  )
 
   it('refuses a posted comment that lost its manifest version and stops the publication', async () => {
     const fixture = world({ tamper: (body) => body.replace(/^Manifest version:.*\n/m, '') })

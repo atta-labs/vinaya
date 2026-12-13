@@ -907,6 +907,74 @@ describe('buildVerdictFromReview — the security summary is its SECRETS line, u
     ).toThrow(/atta-labs\/secret-scan/)
   })
 
+  describe('a clean claim that cites no scan result is decided from the scan', () => {
+    const PASS = {
+      status: 'pass',
+      evidence: `atta-labs/secret-scan passed on ${REVIEW_HEAD} (Actions job ID 7)`
+    } as const
+    const build = (summary: string, scan: Parameters<typeof buildVerdictFromReview>[9]) =>
+      buildVerdictFromReview(
+        'security',
+        completedReview('security', { summary }),
+        'claude',
+        764,
+        HANDLE,
+        MANIFEST,
+        DEFAULT_REVIEW_POLICY,
+        [],
+        {},
+        scan
+      )
+
+    it.each(['none found', 'SECRETS: none found', 'secrets:none-found'])(
+      'accepts %j when the scan passed, stating the result read under one label',
+      (summary) => {
+        const { rendered } = build(summary, { read: () => PASS })
+        expect(rendered).toContain(`SECRETS: ${summary.replace(/^secrets:\s*/i, '')} — ${PASS.evidence}`)
+        expect(rendered.match(/SECRETS:/g)).toHaveLength(1)
+      }
+    )
+
+    it('waits for a pending scan, then accepts it once it passes', () => {
+      const reads = [{ status: 'pending' }, { status: 'pending' }, PASS] as const
+      let index = 0
+      const sleeps: number[] = []
+      const { rendered } = build('none found', {
+        read: () => reads[index++] ?? PASS,
+        sleep: (ms) => sleeps.push(ms)
+      })
+      expect(sleeps).toHaveLength(2)
+      expect(rendered).toContain(PASS.evidence)
+    })
+
+    it('stops waiting at the bound and refuses a scan still pending', () => {
+      const sleeps: number[] = []
+      expect(() =>
+        build('none found', {
+          read: () => ({ status: 'pending' }),
+          sleep: (ms) => sleeps.push(ms),
+          boundMs: 30,
+          intervalMs: 10
+        })
+      ).toThrow(/is pending/)
+      expect(sleeps).toHaveLength(3)
+    })
+
+    it.each(['fail', 'absent'] as const)('refuses the claim when the scan is %s', (status) => {
+      expect(() => build('none found', { read: () => ({ status }) })).toThrow(/atta-labs\/secret-scan/)
+    })
+
+    it('accepts the claim as not run before a pull request exists, reading no scan', () => {
+      const { rendered } = build('SECRETS: none found', {
+        read: () => {
+          throw new Error('the scan must not be read')
+        },
+        notRunYet: true
+      })
+      expect(rendered).toContain('SECRETS: none found — atta-labs/secret-scan has not run yet')
+    })
+  })
+
   it('accepts a "none found" that cites the required check', () => {
     const result = buildVerdictFromReview(
       'security',

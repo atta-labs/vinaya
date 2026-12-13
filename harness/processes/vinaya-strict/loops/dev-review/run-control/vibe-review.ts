@@ -42,7 +42,12 @@ import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label.
 import {
   noneFoundClaimCitesScanCheck,
   opensNoneFoundClaim,
+  readSecretScan,
   SECRET_SCAN_CHECK,
+  type SecretScanResult,
+  secretScanStatusFromJobLog,
+  settleSecretScan,
+  stripSecretsLabel,
   verifyPostedCodeReview,
   verifyPostedSecurity
 } from '../bin/review-post.js'
@@ -68,9 +73,9 @@ import { cleanupReviewerIsolationForRound } from '../standalone/dev-review-loop/
 import { dispatchReviewerRole } from '../standalone/dev-review-loop/reviewer-turn.js'
 import { resolveTrustAnchorSecurityScanCommand } from '../standalone/dev-review-loop/security-scan-command.js'
 
+export { secretScanStatusFromJobLog }
+
 const ROUND = 1
-const CHECKS_JOB = 'vinaya check --all --diff-only'
-const CHECKS_STEP = 'Run checks'
 const REPO_API = 'repos/{owner}/{repo}'
 
 type PullRequest = {
@@ -82,7 +87,7 @@ type PullRequest = {
   isCrossRepository: boolean
 }
 
-type ScanResult = { status: 'pass'; evidence: string } | { status: 'absent' | 'pending' | 'fail' }
+type ScanResult = SecretScanResult
 
 function scanProblem(scan: Exclude<ScanResult, { status: 'pass' }>, head: string): string {
   return `${SECRET_SCAN_CHECK} is ${scan.status === 'fail' ? 'failing' : scan.status} on ${head}.`
@@ -102,6 +107,10 @@ type VibeReviewDeps = {
   readObjectives: typeof resolveIssueObjectives
   readRulings: (task: number, pr: number) => string[]
   readScan: (pr: number, branch: string, head: string) => ScanResult
+  /** Blocking sleep between reads of a pending scan; the live one really waits. */
+  sleep?: (ms: number) => void
+  /** Bound, in milliseconds, on waiting for a pending scan; the shared default when absent. */
+  scanWaitBoundMs?: number
   readCi: typeof fetchCiConclusion
   scanConfig: (candidate: string, changedPaths: () => string[]) => SecurityScanOutcome
   prepareSources: typeof prepareSources
@@ -134,49 +143,6 @@ function readPr(pr: number): PullRequest {
   return JSON.parse(
     shell('gh', ['pr', 'view', String(pr), '--json', 'state,body,headRefName,headRefOid,baseRefName,isCrossRepository'])
   ) as PullRequest
-}
-
-type WorkflowRun = {
-  id: number
-  run_attempt: number
-  head_sha: string
-  pull_requests: { number: number }[]
-  status: string
-}
-type WorkflowJob = { id: number; name: string; status: string; steps: { name: string; status: string }[] }
-
-/** GitHub groups each downloaded log line by job and step. Read only the check runner's result line. */
-export function secretScanStatusFromJobLog(log: string): ScanResult['status'] {
-  const statuses = log.split('\n').flatMap((line) => {
-    const [job, step, entry] = line.split('\t', 3)
-    if (job !== CHECKS_JOB || step !== CHECKS_STEP || entry === undefined) return []
-    const result = /^\S+ [✓·✗] atta-labs\/secret-scan: (pass|fail|error|timeout|skipped)\b/.exec(entry)
-    return result ? [result[1]] : []
-  })
-  if (statuses.length === 0 || statuses.every((status) => status === 'skipped')) return 'absent'
-  return statuses.length === 1 && statuses[0] === 'pass' ? 'pass' : 'fail'
-}
-
-function readScan(pr: number, branch: string, head: string): ScanResult {
-  // The named check is a step-level result in the managed workflow, not a
-  // check run of its own. An overall job failure can coexist with a scan pass.
-  const query = new URLSearchParams({ event: 'pull_request', branch, head_sha: head })
-  const runs = ghApiGet<{ workflow_runs: WorkflowRun[] }>(
-    `${REPO_API}/actions/workflows/vinaya-checks.yml/runs?${query}`
-  ).workflow_runs
-  const run = runs.find((item) => item.head_sha === head && item.pull_requests.some((pull) => pull.number === pr))
-  if (!run) return { status: 'absent' }
-  if (run.status !== 'completed') return { status: 'pending' }
-  const jobs = ghApiGet<{ jobs: WorkflowJob[] }>(
-    `${REPO_API}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`
-  ).jobs
-  const job = jobs.find((item) => item.name === CHECKS_JOB)
-  if (!job?.steps.some((step) => step.name === CHECKS_STEP && step.status === 'completed')) return { status: 'absent' }
-  if (job.status !== 'completed') return { status: 'pending' }
-  const status = secretScanStatusFromJobLog(shell('gh', ['run', 'view', '--job', String(job.id), '--log']))
-  return status === 'pass'
-    ? { status, evidence: `${SECRET_SCAN_CHECK} passed on ${head} (Actions job ID ${job.id})` }
-    : { status }
 }
 
 export function reviewWorktreeArgs(path: string, head: string): string[] {
@@ -250,7 +216,7 @@ const LIVE: VibeReviewDeps = {
   readGate: assembleReviewGateInput,
   readObjectives: resolveIssueObjectives,
   readRulings: (task, pr) => reviewerRulings({ task, prNumber: pr, fetchIssueRulingsAfterBrief, fetchRulings }),
-  readScan,
+  readScan: readSecretScan,
   readCi: fetchCiConclusion,
   scanConfig: (candidate, changedPaths) => {
     try {
@@ -341,6 +307,8 @@ async function runReviewers(
           dispatchOptions: { pr },
           ...(scan.status === 'pass' ? { securityScanEvidence: scan.evidence } : {}),
           securityScanFact: scan.status,
+          // The scan settled before any reviewer started; the verdict reads that result.
+          securityScan: { read: () => scan },
           resolveDoctrine: deps.resolveDoctrine,
           beforeAttempt: async (dispatchRoleName) => {
             const sources = facts.requiredSources
@@ -447,7 +415,13 @@ export async function runVibeReview(
     const objectives = manifest.objectivesVersion === null ? null : deps.readObjectives(task)
     if (objectives && objectives.version !== manifest.objectivesVersion)
       throw new Error('The objectives do not match the merge gate input.')
-    const scan = deps.readScan(pr, candidate.headRefName, manifest.headSha)
+    // No reviewer starts while the scan is pending: wait for it to settle, and refuse on a failed or absent one.
+    const scan = settleSecretScan({
+      read: () => deps.readScan(pr, candidate.headRefName, manifest.headSha),
+      ...(deps.sleep ? { sleep: deps.sleep } : {}),
+      ...(deps.scanWaitBoundMs === undefined ? {} : { boundMs: deps.scanWaitBoundMs })
+    })
+    if (scan.status !== 'pass') throw new Error(scanProblem(scan, manifest.headSha))
     const facts: ReviewerPromptFacts = {
       objectives: objectives?.text ?? '',
       resolvedObjectives: objectives?.objectives ?? [],
@@ -487,19 +461,18 @@ export async function runVibeReview(
     }
 
     const problems = reviewProblems(results)
-    if (scan.status !== 'pass') problems.push(scanProblem(scan, manifest.headSha))
     if (problems.length) throw new Error([...problems, ...new Set(rejected)].join('\n'))
     const [code, security] = results
-    if (code?.status !== 'fulfilled' || security?.status !== 'fulfilled' || scan.status !== 'pass') {
+    if (code?.status !== 'fulfilled' || security?.status !== 'fulfilled') {
       throw new Error('Both reviews and a passing secret scan are required.')
     }
 
     const claim = security.value.review.summary.replace(/\s+/g, ' ').trim()
     const currentScan = deps.readScan(pr, candidate.headRefName, manifest.headSha)
     if (currentScan.status !== 'pass') throw new Error(scanProblem(currentScan, manifest.headSha))
+    // The summary claims none found, labelled or not; the scan read above is the backing, cited or not.
     if (
-      !opensNoneFoundClaim(claim) ||
-      !noneFoundClaimCitesScanCheck(claim, null) ||
+      !opensNoneFoundClaim(stripSecretsLabel(claim)) ||
       !noneFoundClaimCitesScanCheck('none found', currentScan.evidence, manifest.headSha)
     ) {
       throw new Error(`The security review did not cite a clean ${SECRET_SCAN_CHECK} result on the judged head.`)

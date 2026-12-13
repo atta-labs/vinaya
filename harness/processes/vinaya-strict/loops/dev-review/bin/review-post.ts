@@ -80,6 +80,7 @@ import { parseChangedLineRanges } from '@harness/kernel/connectors/git/changed-l
  */
 
 import { execFileSync } from 'node:child_process'
+import { ghApiGet } from '@harness/kernel/adapters/code-host/github/gh.js'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -585,14 +586,26 @@ export function deriveSecurityVerdict(findings: readonly Finding[], policy: Revi
   return evaluateSecurityReview(consequential, policy).outcome === 'blocked' ? 'FAIL' : 'PASS'
 }
 
-/** `security.md`'s "none found" claim, tolerant of `none-found`/extra whitespace/case. */
-export function isNoneFoundClaim(value: string): boolean {
-  return value.trim().toLowerCase().replace(/[-_]+/g, ' ').replace(/\s+/g, ' ') === 'none found'
+/**
+ * A `SECRETS:` summary without its leading label, case-insensitive. Only a label
+ * at the very start is read off, once: a later occurrence is the summary's own text.
+ */
+export function stripSecretsLabel(value: string): string {
+  return value.replace(/^\s*secrets\s*:\s*/i, '').trim()
 }
 
-/** Whether a `SECRETS:` value opens with the clean claim, however it is trailed (`none found — no leaks`). */
+function normalizedClaim(value: string): string {
+  return stripSecretsLabel(value).toLowerCase().replace(/[-_]+/g, ' ').replace(/\s+/g, ' ')
+}
+
+/** `security.md`'s "none found" claim, tolerant of `none-found`/extra whitespace/case and a leading `SECRETS:` label. */
+export function isNoneFoundClaim(value: string): boolean {
+  return normalizedClaim(value) === 'none found'
+}
+
+/** Whether a `SECRETS:` value opens with the clean claim, labelled or not, however it is trailed (`none found — no leaks`). */
 export function opensNoneFoundClaim(value: string): boolean {
-  return value.trim().toLowerCase().replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').startsWith('none found')
+  return normalizedClaim(value).startsWith('none found')
 }
 
 /** The required CI check whose result backs a `SECRETS: none found` line — the one source of that evidence. */
@@ -659,6 +672,125 @@ function scanCheckConclusionPasses(line: string): boolean {
     .every((after) => /^[\s:=\-–—|(`'"*]*(pass|passed|passing|success)\b/i.test(after))
 }
 
+// --- the required secret-scan check's result for a head ---------------------
+
+const SCAN_CHECKS_JOB = 'vinaya check --all --diff-only'
+const SCAN_CHECKS_STEP = 'Run checks'
+const SCAN_REPO_API = 'repos/{owner}/{repo}'
+
+/** The required secret-scan check's result on one head: passed (with the evidence), pending, failed, or not found. */
+export type SecretScanResult = { status: 'pass'; evidence: string } | { status: 'absent' | 'pending' | 'fail' }
+
+type ScanWorkflowRun = {
+  id: number
+  run_attempt: number
+  head_sha: string
+  pull_requests: { number: number }[]
+  status: string
+}
+type ScanWorkflowJob = { id: number; name: string; status: string; steps: { name: string; status: string }[] }
+
+/** GitHub groups each downloaded log line by job and step. Read only the check runner's result line. */
+export function secretScanStatusFromJobLog(log: string): SecretScanResult['status'] {
+  const statuses = log.split('\n').flatMap((line) => {
+    const [job, step, entry] = line.split('\t', 3)
+    if (job !== SCAN_CHECKS_JOB || step !== SCAN_CHECKS_STEP || entry === undefined) return []
+    const result = /^\S+ [✓·✗] atta-labs\/secret-scan: (pass|fail|error|timeout|skipped)\b/.exec(entry)
+    return result ? [result[1]] : []
+  })
+  if (statuses.length === 0 || statuses.every((status) => status === 'skipped')) return 'absent'
+  return statuses.length === 1 && statuses[0] === 'pass' ? 'pass' : 'fail'
+}
+
+/** Reads the secret-scan check's result for a pull request's head from its workflow run. */
+export function readSecretScan(pr: number, branch: string, head: string): SecretScanResult {
+  // The named check is a step-level result in the managed workflow, not a
+  // check run of its own. An overall job failure can coexist with a scan pass.
+  const query = new URLSearchParams({ event: 'pull_request', branch, head_sha: head })
+  const runs = ghApiGet<{ workflow_runs: ScanWorkflowRun[] }>(
+    `${SCAN_REPO_API}/actions/workflows/vinaya-checks.yml/runs?${query}`
+  ).workflow_runs
+  const run = runs.find((item) => item.head_sha === head && item.pull_requests.some((pull) => pull.number === pr))
+  if (!run) return { status: 'absent' }
+  if (run.status !== 'completed') return { status: 'pending' }
+  const jobs = ghApiGet<{ jobs: ScanWorkflowJob[] }>(
+    `${SCAN_REPO_API}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`
+  ).jobs
+  const job = jobs.find((item) => item.name === SCAN_CHECKS_JOB)
+  if (!job?.steps.some((step) => step.name === SCAN_CHECKS_STEP && step.status === 'completed')) {
+    return { status: 'absent' }
+  }
+  if (job.status !== 'completed') return { status: 'pending' }
+  const log = execFileSync('gh', ['run', 'view', '--job', String(job.id), '--log'], {
+    encoding: 'utf8',
+    maxBuffer: 32 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'pipe']
+  })
+  const status = secretScanStatusFromJobLog(log)
+  return status === 'pass'
+    ? { status, evidence: `${SECRET_SCAN_CHECK} passed on ${head} (Actions job ID ${job.id})` }
+    : { status }
+}
+
+/** How a clean claim that cites no scan result is decided: the reader, the wait bound, and whether the scan cannot have run yet. */
+export type SecretScanContext = {
+  /** Reads the scan's result for the judged head. */
+  read: () => SecretScanResult
+  /** True before a pull request exists on a flow that reviews locally first: the scan has not run, by design. */
+  notRunYet?: boolean
+  /** Blocking sleep between reads of a pending scan; injectable so tests never wait. */
+  sleep?: (ms: number) => void
+  boundMs?: number
+  intervalMs?: number
+}
+
+export const SECRET_SCAN_WAIT_BOUND_MS = 10 * 60 * 1000
+export const SECRET_SCAN_WAIT_INTERVAL_MS = 15 * 1000
+
+function blockingSleep(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+/** Reads the scan, waiting within the bound while it is pending; a result still pending at the bound comes back pending. */
+export function settleSecretScan(
+  context: Pick<SecretScanContext, 'read' | 'sleep' | 'boundMs' | 'intervalMs'>
+): SecretScanResult {
+  const sleep = context.sleep ?? blockingSleep
+  const bound = context.boundMs ?? SECRET_SCAN_WAIT_BOUND_MS
+  const interval = context.intervalMs ?? SECRET_SCAN_WAIT_INTERVAL_MS
+  let waited = 0
+  let result = context.read()
+  while (result.status === 'pending' && waited < bound) {
+    sleep(interval)
+    waited += interval
+    result = context.read()
+  }
+  return result
+}
+
+/** What a clean-claim decision gives back: the text the comment's `SECRETS:` line carries, or the reason the claim is refused. */
+export type CleanClaimDecision = { ok: true; secrets: string } | { ok: false; reason: string }
+
+/**
+ * The one decision for a security summary's secrets claim. A leading label is
+ * read off once. A claim that is not clean passes through. A clean claim that
+ * cites the passing scan result stands as written. An uncited one is decided
+ * from the scan itself: before a pull request exists it is accepted with a note
+ * that the scan has not run; otherwise the settled read must pass, and its
+ * result is stated on the line. With no scan context an uncited claim is refused.
+ */
+export function decideCleanSecretsClaim(summary: string, scan: SecretScanContext | null): CleanClaimDecision {
+  const claim = stripSecretsLabel(summary)
+  if (!opensNoneFoundClaim(claim) || noneFoundClaimCitesScanCheck(claim, null)) return { ok: true, secrets: claim }
+  const refusal = `a clean secrets claim must cite a passing \`${SECRET_SCAN_CHECK}\` check result by name`
+  if (scan === null) return { ok: false, reason: refusal }
+  if (scan.notRunYet) return { ok: true, secrets: `${claim} — ${SECRET_SCAN_CHECK} has not run yet` }
+  const result = settleSecretScan(scan)
+  if (result.status === 'pass') return { ok: true, secrets: `${claim} — ${result.evidence}` }
+  const state = result.status === 'fail' ? 'failing' : result.status
+  return { ok: false, reason: `${refusal}; ${SECRET_SCAN_CHECK} is ${state} on the judged head` }
+}
+
 /**
  * Renders `security.md`'s exact bare template. Same no-caller-injection
  * guarantee as `renderCodeReviewComment` for `VERDICT:`/`Judged head:`/
@@ -699,7 +831,7 @@ export function renderSecurityComment(input: SecurityInput): string {
     lines.push('```', input.secretsEvidence, '```', '')
   }
   lines.push(
-    `SECRETS: ${input.secrets}`,
+    `SECRETS: ${stripSecretsLabel(input.secrets)}`,
     '',
     renderTokensLine('security', 'Security', input),
     renderCastByLine('Security', input.sessionId)
