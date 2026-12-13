@@ -4118,6 +4118,10 @@ async function runLive(
   runtimeDir: string,
   opts: { rulingsOwed?: boolean } = {}
 ): Promise<number> {
+  if (loaded.flowKey === 'v2') {
+    process.env[RUNTIME_DIR_ENV_KEY] = runtimeDir
+    resetRuntimeDirCache()
+  }
   // The first Developer turn after a resume from a ruling carries the rulings' text, once.
   const rulings = { owed: opts.rulingsOwed === true }
   // The next round-test step after a ruling resume runs the tests again. It reads its own signal, because the
@@ -4647,6 +4651,7 @@ export async function superviseLive(
           stdio: 'inherit',
           env: {
             ...process.env,
+            [RUNTIME_DIR_ENV_KEY]: runtimeDir,
             [ENGINE_CHILD_ENV]: '1',
             ...(owed ? { [ENGINE_RULINGS_OWED_ENV]: '1' } : {})
           }
