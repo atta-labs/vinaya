@@ -403,7 +403,9 @@ import {
   worktreeStats,
   type HeldVerdictRole,
   type ReviewRoundInputs,
-  type TaskInput
+  type TaskInput,
+  appendRefusalReceipt,
+  refusalLedgerPath
 } from '../executing/actions'
 import { createV2Actions, V2_ACTION_BINDINGS, V2_DECISIONS } from '../loops/dev-review/v2/v2-actions'
 import { runCli } from '@harness/kernel/gates/checks/run-checks'
@@ -2215,6 +2217,26 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           role: roleHost.role,
           toolGrants: vinayaToolGrantPolicy(),
           capabilities,
+          // The Developer's authenticated outcomes are stored once each, in order, for the task's refusal bound.
+          ...(roleHost.role === 'developer' && options.taskInput
+            ? {
+                observe: (observation) => {
+                  const taskInput = options.taskInput
+                  try {
+                    appendRefusalReceipt(refusalLedgerPath(taskInput.runtimeDir, taskInput.issueNumber), {
+                      id: observation.callId,
+                      kind: observation.outcome.ok ? 'tool_success' : 'tool_refusal',
+                      tool: observation.tool,
+                      ...(observation.outcome.ok ? {} : { check: observation.outcome.check })
+                    })
+                  } catch (err) {
+                    narrate(
+                      `could not store a ${observation.tool} outcome receipt: ${err instanceof Error ? err.message : String(err)}`
+                    )
+                  }
+                }
+              }
+            : {}),
           // Every refused call is recorded in the task's driver log, which outlives the run.
           audit: (event) =>
             narrate(

@@ -289,6 +289,9 @@ export function semanticErrors(result: DeveloperTurnResult, context: DeveloperTu
     const permissible = new Set(context.permissibleDecisions)
     if (!result.rulingRequest.decisions.some((d) => permissible.has(d))) {
       errors.push('rulingRequest.decisions: names no permissible decision')
+    } else if (!result.rulingRequest.decisions.some((d) => (SCOPE_DECISIONS as readonly string[]).includes(d))) {
+      // A question the brief already answers: no scope decision is open, so the Developer decides it.
+      errors.push(IN_BRIEF_QUESTION_FAILURE)
     }
     for (const d of result.rulingRequest.decisions) {
       if (!permissible.has(d))
@@ -296,6 +299,100 @@ export function semanticErrors(result: DeveloperTurnResult, context: DeveloperTu
     }
   }
   return errors
+}
+
+/** The ruling decisions that change what the task may touch or do: the only ones a Developer question may ask for. */
+export const SCOPE_DECISIONS = ['amend_brief', 'widen_surface', 'supersede_task'] as const
+
+/** The typed refusal an in-brief question gets, as the correction instruction the Developer reads. */
+export const IN_BRIEF_QUESTION_FAILURE =
+  'rulingRequest.decisions: in-brief question — the brief already settles it. Decide it yourself, record the choice as an assumption, and finish the work; ask only to amend_brief, widen_surface or supersede_task'
+
+/** Whether a rejection's failures are the in-brief question refusal. */
+export const isInBriefQuestionRejection = (failures: readonly string[]): boolean =>
+  failures.includes(IN_BRIEF_QUESTION_FAILURE)
+
+// --- the bounded refusal ledger -------------------------------------------------
+
+/** One ordered, authenticated outcome the controller counts: a tool call's result, or a refused in-brief question. */
+export type RefusalReceipt = {
+  /** The identity a receipt is stored under once; a second receipt with the same id is a replay and counts nothing. */
+  id: string
+  kind: 'tool_success' | 'tool_refusal' | 'question_refusal'
+  tool?: string
+  check?: string
+}
+
+export const CONSECUTIVE_REFUSAL_LIMIT = 3
+export const TOTAL_REFUSAL_LIMIT = 20
+
+export type RefusalTally = { consecutive: number; total: number; capped: boolean; cause: string | null }
+
+/** Counts an ordered receipt list once per id: a success resets the consecutive count only, never the total. */
+export function tallyRefusals(receipts: readonly RefusalReceipt[]): RefusalTally {
+  const seen = new Set<string>()
+  let consecutive = 0
+  let total = 0
+  for (const receipt of receipts) {
+    if (seen.has(receipt.id)) continue
+    seen.add(receipt.id)
+    if (receipt.kind === 'tool_success') consecutive = 0
+    else {
+      consecutive += 1
+      total += 1
+    }
+  }
+  const cause =
+    consecutive >= CONSECUTIVE_REFUSAL_LIMIT
+      ? `${consecutive} consecutive refusals (limit ${CONSECUTIVE_REFUSAL_LIMIT})`
+      : total >= TOTAL_REFUSAL_LIMIT
+        ? `${total} refusals in the task (limit ${TOTAL_REFUSAL_LIMIT})`
+        : null
+  return { consecutive, total, capped: cause !== null, cause }
+}
+
+// --- blocker routing -------------------------------------------------------------
+
+/** What the controller itself observed about a claimed blocker; never the Developer's own words. */
+export type BlockerObservation = 'confirmed' | 'unsupported' | 'unknown'
+
+export type BlockerRoute = { route: 'pause' } | { route: 'refuse'; failure: string }
+
+/**
+ * Where a reported blocker goes. Dependency, conflict, preflight and test claims stand only on the controller's own
+ * observation; a premise or brief claim is repaired by form first; destructive authorization reaches the Principal;
+ * tooling unavailable reaches the Principal only once the refusal cap is spent.
+ */
+export function routeBlocker(
+  kind: (typeof BLOCKER_KINDS)[number],
+  observation: BlockerObservation,
+  facts: { capped: boolean; repairTried: boolean }
+): BlockerRoute {
+  const unsupported = (why: string): BlockerRoute => ({
+    route: 'refuse',
+    failure: `blocker.kind: ${kind} is not supported by the controller's own observation — ${why}`
+  })
+  switch (kind) {
+    case 'destructive_unauthorized':
+      return { route: 'pause' }
+    case 'tooling_unavailable':
+      return facts.capped
+        ? { route: 'pause' }
+        : unsupported('retry the tool; the stop is for the Principal only once repeated refusals reach their cap')
+    case 'premise_stale':
+    case 'brief_contradicts_code':
+      return facts.repairTried
+        ? { route: 'pause' }
+        : unsupported('call repair_plan first; report only the finding it returns as a human decision')
+    case 'test_failure':
+      return observation === 'unsupported'
+        ? unsupported('no recorded round test blocks this head; fix the failing test in the code or the test')
+        : { route: 'pause' }
+    default:
+      return observation === 'unsupported'
+        ? unsupported('the forge and worktree show it does not hold; continue the work')
+        : { route: 'pause' }
+  }
 }
 
 /** The driver's whole acceptance check: the shape, then the semantics. Only an `ok: true` result is ever accepted. */

@@ -35,6 +35,11 @@ import {
 } from '../bin/run-engine'
 import { claimResume, liveResumeDeps, type ResumeDeps } from '../bin/run-lifecycle'
 import { createActions } from '../executing/actions'
+import {
+  isInBriefQuestionRejection,
+  routeBlocker,
+  validateDeveloperTurnResult
+} from '../executing/developer/developer-turn-result'
 import type { DeveloperPromptFacts } from '../executing/developer-prompt'
 import { liveHandoffDeps, type HandoffDeps } from '../executing/handoff'
 
@@ -588,6 +593,48 @@ for (const agent of AGENTS) {
     )
     expect(correction?.sendBack.knownFindingIds).toEqual([])
     expect(correction?.sendBack.failures.join(' ')).toContain('unknown finding id "R1-CR-1"')
+  })
+
+  describe(`scope questions and blocker routing (${agent})`, () => {
+    const context = {
+      knownFindingIds: [],
+      requiredSources: [],
+      permissibleDecisions: ['proceed_as_briefed', 'amend_brief', 'widen_surface', 'supersede_task', 'stop_task']
+    }
+    const ruling = (decisions: string[]) => ({
+      turnResult: {
+        schemaVersion: 1,
+        status: 'needs_ruling',
+        summary: 's',
+        rulingRequest: { question: 'q', decisions },
+        sourceUses: null
+      }
+    })
+
+    test('an in-brief question is refused with the decide-and-record instruction; a scope decision is accepted', () => {
+      const refused = validateDeveloperTurnResult(ruling(['proceed_as_briefed']), context)
+      expect(refused.ok).toBe(false)
+      if (!refused.ok) {
+        expect(isInBriefQuestionRejection(refused.errors)).toBe(true)
+        expect(refused.errors.join(' ')).toContain('record the choice as an assumption')
+      }
+      expect(validateDeveloperTurnResult(ruling(['proceed_as_briefed', 'widen_surface']), context).ok).toBe(true)
+    })
+
+    test('each blocker kind routes on the controller observation, never the claim', () => {
+      const idle = { capped: false, repairTried: false }
+      expect(routeBlocker('dependency_unmerged', 'confirmed', idle).route).toBe('pause')
+      expect(routeBlocker('conflict_open', 'unsupported', idle).route).toBe('refuse')
+      expect(routeBlocker('preflight_failed', 'unknown', idle).route).toBe('pause')
+      expect(routeBlocker('test_failure', 'unsupported', idle).route).toBe('refuse')
+      expect(routeBlocker('premise_stale', 'unknown', idle).route).toBe('refuse')
+      expect(routeBlocker('brief_contradicts_code', 'unknown', { capped: false, repairTried: true }).route).toBe(
+        'pause'
+      )
+      expect(routeBlocker('destructive_unauthorized', 'unknown', idle).route).toBe('pause')
+      expect(routeBlocker('tooling_unavailable', 'unknown', idle).route).toBe('refuse')
+      expect(routeBlocker('tooling_unavailable', 'unknown', { capped: true, repairTried: false }).route).toBe('pause')
+    })
   })
 
   describe(`the red gate is a gate observation (${agent})`, () => {

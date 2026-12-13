@@ -33,6 +33,7 @@ import {
   type CapabilityRefusalEvent,
   type CapabilityRefusalReason,
   createDevToolsMcpServer,
+  type DevToolOutcomeObserver,
   type DevToolContext
 } from '../dev-tools-server.js'
 import { assertToolGrantPolicy, type ToolGrantPolicy } from '../role-grants.js'
@@ -61,6 +62,8 @@ export type StartDevToolsHostOptions = {
   capabilities?: DispatchCapabilityTable
   /** Writes the one audit record of each refused call. */
   audit?: (event: CapabilityRefusalEvent) => void
+  /** Observes each completed outcome of an authenticated call; it never changes the grants or the delivered result. */
+  observe?: DevToolOutcomeObserver
 }
 
 /**
@@ -267,6 +270,7 @@ export async function startDevToolsHost(opts: StartDevToolsHostOptions): Promise
       context: opts.context,
       role: opts.role,
       toolGrants,
+      ...(opts.observe ? { observe: opts.observe } : {}),
       ...(capabilities
         ? {
             capability: {

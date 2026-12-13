@@ -46,6 +46,7 @@
  * exactly as a developer reads a failed command and fixes it.
  */
 
+import { randomUUID } from 'node:crypto'
 import { createMcpServerCore, MCP_PROTOCOL_VERSION, type McpServerCore } from './mcp-protocol.js'
 import { DEV_TOOLS_MCP_SERVER_NAME, DISPATCH_CAPABILITY_ARGUMENT } from './dev-tools-names.js'
 import type { FailedCheckLog } from './failed-check-log.js'
@@ -127,6 +128,24 @@ export type DispatchCapabilityCheck = {
 }
 
 export { DISPATCH_CAPABILITY_ARGUMENT }
+
+/**
+ * One completed call of an authenticated dispatch: its capability passed `verify`, so the call is attributable to the
+ * dispatch the controller minted it for. A call refused for a missing, expired, revoked or replayed capability is never
+ * observed — forged or stale identity is not an input to any run counter.
+ */
+export type DevToolOutcomeObservation = {
+  /** A fresh identity for this one completion; a consumer that stores observations keys on it. */
+  callId: string
+  role: string
+  tool: string
+  /** The verified capability the call carried; absent when the server runs without a capability check. */
+  capability?: string
+  outcome: { ok: true } | { ok: false; errorClass: DevToolRefusal['errorClass']; check: string }
+}
+
+/** Receives each completed outcome synchronously, before the result is returned to the agent. A throw is swallowed. */
+export type DevToolOutcomeObserver = (observation: DevToolOutcomeObservation) => void
 
 /** A driver-side tool outcome: a typed success value, or a structured refusal. */
 export type DevToolResult<T> = { ok: true; result: T } | { ok: false; error: DevToolRefusal }
@@ -243,7 +262,40 @@ export async function dispatchDevTool(
   role: string,
   name: string,
   args: unknown,
-  capability?: DispatchCapabilityCheck
+  capability?: DispatchCapabilityCheck,
+  observe?: DevToolOutcomeObserver
+): Promise<DevToolResult<unknown>> {
+  let verified: string | undefined
+  const result = await dispatchVerifiedDevTool(toolGrants, context, role, name, args, capability, (value) => {
+    verified = value
+  })
+  // Observed only past the capability check, so a refused identity never reaches the observer.
+  if (observe && (capability === undefined || verified !== undefined)) {
+    try {
+      observe({
+        callId: randomUUID(),
+        role,
+        tool: name,
+        ...(verified === undefined ? {} : { capability: verified }),
+        outcome: result.ok
+          ? { ok: true }
+          : { ok: false, errorClass: result.error.errorClass, check: result.error.check }
+      })
+    } catch {
+      // An observer fault never changes what the agent receives.
+    }
+  }
+  return result
+}
+
+async function dispatchVerifiedDevTool(
+  toolGrants: ToolGrantPolicy,
+  context: DevToolContext,
+  role: string,
+  name: string,
+  args: unknown,
+  capability: DispatchCapabilityCheck | undefined,
+  verifiedCapability: (value: string) => void
 ): Promise<DevToolResult<unknown>> {
   assertToolGrantPolicy(toolGrants, 'dispatchDevTool')
   // The capability is the first check: before the role grant, argument validation and any handler.
@@ -267,7 +319,8 @@ export async function dispatchDevTool(
         )
       }
     }
-    const { [DISPATCH_CAPABILITY_ARGUMENT]: _carried, ...rest } = args as Record<string, unknown>
+    const { [DISPATCH_CAPABILITY_ARGUMENT]: carried, ...rest } = args as Record<string, unknown>
+    verifiedCapability(String(carried))
     args = rest
   }
   if (!isToolGranted(toolGrants, role, name)) {
@@ -444,6 +497,8 @@ export type CreateDevToolsMcpServerOptions = {
   toolGrants: ToolGrantPolicy
   /** Checks the capability each call carries; absent, the server serves its single caller as the standalone dispatch does. */
   capability?: DispatchCapabilityCheck
+  /** Observes each completed outcome of an authenticated call; absent, nothing is observed and delivery is unchanged. */
+  observe?: DevToolOutcomeObserver
 }
 
 /**
@@ -459,6 +514,7 @@ export function createDevToolsMcpServer(opts: CreateDevToolsMcpServerOptions): M
     serverName: DEV_TOOLS_MCP_SERVER_NAME,
     serverVersion: opts.serverVersion,
     listTools: () => servedTools(toolGrants, opts.role).map(serveTool),
-    callTool: (name, args) => dispatchDevTool(toolGrants, opts.context, opts.role, name, args, opts.capability)
+    callTool: (name, args) =>
+      dispatchDevTool(toolGrants, opts.context, opts.role, name, args, opts.capability, opts.observe)
   })
 }

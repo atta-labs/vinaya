@@ -1,7 +1,9 @@
 import { continuationFlow, engineLiveDevToolsContext, recordRunFlow, runFlowPath } from '../../bin/run-engine'
 import { describe, expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendRefusalReceipt, readRefusalReceipts, refusalLedgerPath } from '@harness/workflow/executing/actions'
+import { tallyRefusals } from '@harness/workflow/executing/developer/developer-turn-result'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { agentTurnsOf, processLocalCopyFolder } from '../lib/dispatch/dispatch-fixtures'
@@ -349,6 +351,23 @@ describe.each(ENGINE_RUNNERS)('%s', (runner) => {
   })
 
   // The refusal of these resumes is the Engine dispatch path's, built on `readAgentProvenance` above.
+})
+
+describe('the durable refusal ledger', () => {
+  test('keeps order and stores a replayed receipt once across generations, skipping a torn line', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'refusal-ledger-'))
+    try {
+      const path = refusalLedgerPath(dir, 2759)
+      appendRefusalReceipt(path, { id: 'a', kind: 'tool_refusal', tool: 'publish_changes' })
+      appendRefusalReceipt(path, { id: 'a', kind: 'tool_refusal', tool: 'publish_changes' })
+      appendRefusalReceipt(path, { id: 'b', kind: 'tool_success', tool: 'run_checks' })
+      appendFileSync(path, '{"id":"torn', 'utf8')
+      expect(readRefusalReceipts(path).map((r) => r.id)).toEqual(['a', 'b'])
+      expect(tallyRefusals(readRefusalReceipts(path))).toMatchObject({ consecutive: 0, total: 1 })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('restoring the execution round before dispatch', () => {

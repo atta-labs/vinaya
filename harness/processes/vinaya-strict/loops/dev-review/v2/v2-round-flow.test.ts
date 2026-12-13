@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parse } from 'yaml'
+import { tallyRefusals, type RefusalReceipt } from '@harness/workflow/executing/developer/developer-turn-result'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import {
@@ -83,6 +84,25 @@ for (const agent of AGENTS) {
     })
   })
 }
+
+describe('the Developer refusal bound', () => {
+  test('stops on the third consecutive refusal, counts each receipt once and resets only the consecutive count', () => {
+    const receipts: RefusalReceipt[] = [
+      { id: '1', kind: 'tool_refusal' },
+      { id: '2', kind: 'question_refusal' },
+      { id: '2', kind: 'question_refusal' }
+    ]
+    expect(tallyRefusals(receipts)).toMatchObject({ consecutive: 2, capped: false })
+    expect(tallyRefusals([...receipts, { id: '3', kind: 'tool_refusal' }]).cause).toContain('3 consecutive')
+    expect(
+      tallyRefusals([...receipts, { id: '3', kind: 'tool_success' }, { id: '4', kind: 'tool_refusal' }])
+    ).toMatchObject({ consecutive: 1, total: 3 })
+    const spread: RefusalReceipt[] = []
+    for (let i = 0; i < 20; i++)
+      spread.push({ id: `r${i}`, kind: 'tool_refusal' }, { id: `s${i}`, kind: 'tool_success' })
+    expect(tallyRefusals(spread)).toMatchObject({ consecutive: 0, total: 20, capped: true })
+  })
+})
 
 describe('the version 2 run writes its phases, ready push and opened change through the run Log handle', () => {
   test('the local copy holds one ready push, one opened change and the phases, and no earlier-format line', async () => {
