@@ -1043,7 +1043,7 @@ export class PushHookRefusal extends Error {
   }
 }
 
-export function pendingPushOperation(root: string, task: number, branch: string, sha: string): PushOperation | null {
+function pendingPushOperation(root: string, task: number, branch: string, sha: string): PushOperation | null {
   const store = defaultControlStoreDeps(() => tasksExecutionRoot(root))
   for (const operation of ['branch-lease-push', 'branch-push'] as const) {
     const record = readEffect(store, task, `${operation}-${sha}`)
@@ -1056,6 +1056,20 @@ export function pendingPushOperation(root: string, task: number, branch: string,
       return operation
   }
   return null
+}
+
+/** A definitive rejection leaves the Developer free to fix the work on its original branch. */
+export function publicationNeedsSettlement(
+  root: string,
+  task: number,
+  branch: string,
+  sha: string,
+  engine: EnginePublication
+): boolean {
+  const operation = pendingPushOperation(root, task, branch, sha)
+  if (!operation) return false
+  const proof = pushTraceProof(publicationTracePath(root, task, engine, operation, branch, sha))
+  return proof !== 'refused' && proof !== 'rejected'
 }
 
 function publicationTracePath(
@@ -1073,7 +1087,7 @@ function publicationTracePath(
 }
 
 /** Git's own hook exit in the root push session. Nested Git commands prove nothing about this push. */
-function pushTraceProof(path: string): 'passed' | 'refused' | 'rejected' | null {
+export function pushTraceProof(path: string): 'passed' | 'refused' | 'rejected' | null {
   let trace: string
   try {
     trace = readFileSync(path, 'utf8')
@@ -1106,7 +1120,6 @@ function pushTraceProof(path: string): 'passed' | 'refused' | 'rejected' | null 
         typeof event.code === 'number'
       )
         proof = event.code === 0 ? 'passed' : 'refused'
-      if (event.event === 'exit' && event.code === 0) proof = 'passed'
     } catch {
       // A partial trace line carries no proof.
     }
@@ -1213,7 +1226,7 @@ function pushTaskBranchThroughBroker(
       outcome: 'ambiguous',
       reason:
         head === input.sha
-          ? `${ref} holds ${input.sha}, but the original push has no successful hook or exit proof`
+          ? `${ref} holds ${input.sha}, but the original push has no successful hook proof`
           : `${ref} ${head === null ? 'is absent' : `holds ${head}`}; expected ${input.sha}`
     }
   }
@@ -1250,20 +1263,32 @@ function pushTaskBranchThroughBroker(
               appendFileSync(tracePath, `\n${JSON.stringify({ event })}\n`, { mode: 0o600 })
               throw error
             }
-            transportUncertain = true
             const observed = reconcileEngine(false)
             if (observed.outcome === 'confirmed') return observed.url
+            transportUncertain = true
             throw new Error(
               `${String(error)}; ${observed.outcome === 'ambiguous' ? observed.reason : 'push not confirmed'}`
             )
           }
-        } else {
-          pushBranch!(input.worktreePath, input.branch, lease)
+          const observed = reconcileEngine(false)
+          if (observed.outcome === 'confirmed') return observed.url
+          transportUncertain = true
+          throw new Error(observed.outcome === 'ambiguous' ? observed.reason : 'push not confirmed')
         }
+        pushBranch!(input.worktreePath, input.branch, lease)
         return input.sha
       },
       reconcile: () => {
-        if (engine) return reconcileEngine(true)
+        if (engine) {
+          const observed = reconcileEngine(true)
+          // A failed observation leaves the original effect started. The executor
+          // treats a returned ambiguous outcome as terminal, even if reads recover.
+          if (observed.outcome === 'ambiguous') {
+            transportUncertain = true
+            throw new Error(observed.reason)
+          }
+          return observed
+        }
         let head: string | null
         try {
           head = resolveHead(input.branch)

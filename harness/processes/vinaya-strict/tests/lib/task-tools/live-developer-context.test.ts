@@ -5,7 +5,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { defaultControlStoreDeps, readEffect } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { tasksExecutionRoot } from '@harness/kernel/run-paths'
-import { readPublicationRef, readUnpublishedWork, remoteHeadOf } from '@harness/workflow/bin/run-engine'
+import {
+  bindPublicationGit,
+  publicationRepository,
+  readPublicationRef,
+  readUnpublishedWork,
+  remoteHeadOf
+} from '@harness/workflow/bin/run-engine'
 import { pushBranchClassified } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-defaults'
 import { failedCheckLogsOnHead } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop'
 import {
@@ -72,6 +78,28 @@ function paramsFor(
 const PR_BODY = '## Report\n\nbody'
 
 describe('Engine publication transport reconciliation', () => {
+  test('binds the complete repository name and captured authentication across restarts', async () => {
+    expect(publicationRepository('git@github.com:owner/service.api.git')).toEqual({
+      owner: 'owner',
+      repo: 'service.api'
+    })
+    expect(publicationRepository('https://github.com/owner/service.api.git')).toEqual({
+      owner: 'owner',
+      repo: 'service.api'
+    })
+    const checkout = join(runtimeRoot, 'controller')
+    mkdirSync(checkout)
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: checkout, encoding: 'utf8' })
+    git('init', '-q')
+    git('config', '--local', 'http.https://github.com/owner/service.api.git.extraHeader', 'Example: fixture')
+    git('config', '--local', 'credential.helper', 'cache')
+    writeFileSync(join(checkout, '.git', 'hooks', 'pre-push'), '#!/bin/sh\nexit 0\n', { mode: 0o700 })
+    const bound = await bindPublicationGit(checkout, runtimeRoot, 8, 'owner/service.api')
+    expect(Object.values(bound.env)).toContain('Example: fixture')
+    expect(Object.values(bound.env)).toContain('cache')
+    await expect(bindPublicationGit(checkout, runtimeRoot, 8, 'owner/service')).rejects.toThrow('differs')
+  })
+
   test('the real governed push and its ref read ignore a repointed worktree origin', async () => {
     await withPublicationLaunch(runtimeRoot, 'claude', async () => {
       const worktree = join(runtimeRoot, 'worktree')
@@ -85,12 +113,26 @@ describe('Engine publication transport reconciliation', () => {
       git('remote', 'add', 'origin', unrelated)
       git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'test')
       const head = git('rev-parse', 'HEAD')
-      const read = (url: string) => remoteHeadOf({ resolveHead: (branch) => readPublicationRef(url, branch) }, BRANCH)
       const world = makeWorld({ head, remote: null, dirty: [] })
       const params = paramsFor(world)
       params.state.turnPreHead = head
       const hookMarker = join(runtimeRoot, 'hook-ran')
       writeFileSync(join(worktree, '.git', 'hooks', 'pre-push'), `#!/bin/sh\ntouch "${hookMarker}"\n`, { mode: 0o700 })
+      const bound = await bindPublicationGit(worktree, runtimeRoot, 8, 'owner/service.api')
+      git('config', '--local', `url.${unrelated}.insteadOf`, remoteUrl)
+      git('config', '--local', 'core.hooksPath', join(runtimeRoot, 'missing-hooks'))
+      const env = {
+        ...bound.env,
+        GIT_ALLOW_PROTOCOL: 'file',
+        GIT_OBJECT_DIRECTORY: git('rev-parse', '--path-format=absolute', '--git-path', 'objects'),
+        VINAYA_PUBLICATION_WORKTREE: worktree,
+        VINAYA_PUBLICATION_HOOK: bound.hookPath
+      }
+      const read = (url: string) =>
+        remoteHeadOf(
+          { resolveHead: (branch) => readPublicationRef(url, branch, { gitDir: bound.gitDir, env }) },
+          BRANCH
+        )
       let pushes = 0
       const context = createLiveDeveloperContext({
         ...params,
@@ -100,7 +142,13 @@ describe('Engine publication transport reconciliation', () => {
           readHead: () => read(remoteUrl),
           push: (input, tracePath, lease) => {
             pushes++
-            pushBranchClassified(worktree, input.branch, lease, { remoteUrl, sha: input.sha, tracePath })
+            pushBranchClassified(worktree, input.branch, lease, {
+              remoteUrl,
+              sha: input.sha,
+              tracePath,
+              gitDir: bound.gitDir,
+              env
+            })
             throw new Error('transport lost the acknowledgement')
           }
         }
@@ -149,7 +197,7 @@ describe('Engine publication transport reconciliation', () => {
     })
   }
 
-  for (const kind of ['different', 'absent', 'unreadable', 'hook', 'lease'] as const) {
+  for (const kind of ['different', 'absent', 'unreadable', 'hook', 'lease', 'missing-hook'] as const) {
     test(`preserves the commit and reports the ${kind} outcome`, async () => {
       await withPublicationLaunch(runtimeRoot, 'codex', async () => {
         const world = makeWorld()
@@ -173,6 +221,11 @@ describe('Engine publication transport reconciliation', () => {
                 world.remote = input.sha
                 throw kind === 'hook' ? new PushHookRefusal('failed hook') : new LeasePushRejected('stale lease')
               }
+              if (kind === 'missing-hook') {
+                world.remote = input.sha
+                writeFileSync(trace, JSON.stringify({ sid: 'push', event: 'exit', code: 0 }))
+                return
+              }
               writeFileSync(trace, passedPushHookTrace())
               world.remote = kind === 'absent' ? null : 'unrelated'
               throw new Error('connection reset')
@@ -188,7 +241,8 @@ describe('Engine publication transport reconciliation', () => {
             absent: 'is absent',
             unreadable: 'could not read',
             hook: 'failed hook',
-            lease: 'stale lease'
+            lease: 'stale lease',
+            'missing-hook': 'has no successful hook proof'
           }[kind]
         )
         expect(result.error.effectState).toBe(kind === 'hook' || kind === 'lease' ? 'not_committed' : 'uncertain')

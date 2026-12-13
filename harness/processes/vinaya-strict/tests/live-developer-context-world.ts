@@ -37,7 +37,9 @@ export async function withPublicationLaunch(
 export function passedPushHookTrace(): string {
   return [
     { sid: 'push', event: 'child_start', child_class: 'hook', hook_name: 'pre-push', child_id: 1 },
-    { sid: 'push', event: 'child_exit', child_id: 1, code: 0 }
+    { sid: 'push/nested', event: 'child_exit', child_id: 1, code: 1 },
+    { sid: 'push', event: 'child_exit', child_id: 1, code: 0 },
+    { sid: 'push', event: 'exit', code: 1 }
   ]
     .map((event) => JSON.stringify(event))
     .join('\n')

@@ -1269,20 +1269,24 @@ The pre-existing poll/resume machinery remains the safety net for a genuinely id
 
 ## Publication
 
-Engine flow `v2` reconciles an interrupted branch push through the controller's
-repository URL and the exact `refs/heads/<task-branch>`. A match confirms the
-original commit only when the Git trace for that publication proves a successful
-pre-push hook or a successful push exit. The driver keeps that trace in the
+Engine flow `v2` binds the controller's full repository identity, authentication
+settings and governed hook in the task's protected control directory. The
+transport uses controller Git authentication in an isolated Git directory,
+and its hook runs the controller's copy in the task worktree. Each push reads
+the exact `refs/heads/<task-branch>` from the same repository before completion.
+A match confirms the original commit only when the root Git trace proves a
+successful pre-push hook. The driver keeps that trace in the
 task's protected control directory, keyed by repository, branch, operation and
 commit. The Broker completes the original effect and returns its commit to
 either Claude Code or Codex. The driver settles a landed effect before a
 restarted Developer turn can merge a moved default branch or before the ready
 hook runs. A Developer publication can also settle the same effect. A missing or
 different ref, an unreadable repository, or missing push proof leaves visible
-uncertainty and keeps the local commit. The reconciliation makes one ref read
+uncertainty and keeps the local commit and its started effect available for
+a later read. The reconciliation makes one ref read
 under the Engine's existing bounded connection retry. An explicit hook or lease
 refusal retains its own result.
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:export function readPublicationRef(remoteUrl: string, branch: string): string { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:export function readPublicationRef( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/actions/live-developer-context.ts contains:if (head === input.sha && proof === 'passed') return { outcome: 'confirmed', url: input.sha } -->
 
 The ready push runs the approved head's ready hook and explicit Test Plan first

@@ -19,6 +19,7 @@ import { rmSync } from 'node:fs'
 import { sanitizePublicPauseDetail } from './pause-resume.js'
 import { guardedSpawnSync } from '@harness/kernel/gates/checks/guarded-spawn.js'
 import { PushHookRefusal } from '../../actions/live-developer-context.js'
+import { pushTraceProof } from '../../actions/live-developer-context.js'
 import { LeasePushRejected } from '../../actions/live-developer-context.js'
 import type { LoopDeps } from './driver-deps.js'
 import { defaultPushTaskBranch as sharedDefaultPushTaskBranch } from '../../actions/live-developer-context.js'
@@ -253,19 +254,21 @@ export function pushBranchClassified(
   worktreePath: string,
   branch: string,
   lease?: string,
-  engine?: { remoteUrl: string; sha: string; tracePath: string }
+  engine?: { remoteUrl: string; sha: string; tracePath: string; gitDir?: string; env?: NodeJS.ProcessEnv }
 ): void {
   const traceDir = engine ? null : mkdtempSync(join(tmpdir(), 'vinaya-push-trace-'))
   const tracePath = engine?.tracePath ?? join(traceDir!, 'trace.jsonl')
+  const ref = `refs/heads/${branch}`
   try {
     // Through the process guard (`guardedSpawnSync`): the push runs the pre-push hook and its
     // tests, and a stopped driver must not leave that run behind.
     const leaseArgs = lease === undefined ? [] : [`--force-with-lease=refs/heads/${branch}:${lease}`]
     const pushArgs = engine
-      ? ['push', '--no-follow-tags', ...leaseArgs, '--', engine.remoteUrl, `${engine.sha}:refs/heads/${branch}`]
+      ? ['push', '--porcelain', '--no-follow-tags', ...leaseArgs, '--', engine.remoteUrl, `${engine.sha}:${ref}`]
       : ['push', 'origin', `HEAD:refs/heads/${branch}`, ...leaseArgs]
-    const pushed = guardedSpawnSync('git', ['-C', worktreePath, ...pushArgs], {
-      env: { ...process.env, GIT_TRACE2_EVENT: tracePath },
+    const gitDir = engine?.gitDir ? [`--git-dir=${engine.gitDir}`] : []
+    const pushed = guardedSpawnSync('git', ['-C', worktreePath, ...gitDir, ...pushArgs], {
+      env: { ...(engine?.env ?? process.env), GIT_TRACE2_EVENT: tracePath },
       maxBuffer: PUSH_OUTPUT_MAX_BUFFER,
       stdio: ['ignore', 'pipe', 'pipe']
     })
@@ -283,13 +286,21 @@ export function pushBranchClassified(
         : {}
     const output = `${String(raw.stdout ?? '')}\n${String(raw.stderr ?? '')}`.trim()
     const trace = existsSync(tracePath) ? readFileSync(tracePath, 'utf8') : ''
-    if (traceHasRefusingHook(trace, new Set(['pre-push']))) {
+    if (engine ? pushTraceProof(tracePath) === 'refused' : traceHasRefusingHook(trace, new Set(['pre-push']))) {
       throw new PushHookRefusal(boundedPushOutput(output, 'failing'))
     }
-    if (
-      ((lease !== undefined || engine) && LEASE_REJECTED.test(output)) ||
-      (engine && output.includes('[remote rejected]'))
-    ) {
+    const statusLines = String(raw.stdout ?? '').split('\n')
+    const rejected = engine
+      ? statusLines.some((line) => {
+          const [status, refs, detail] = line.split('\t')
+          return (
+            status === '!' &&
+            refs?.endsWith(`:${ref}`) &&
+            (detail?.startsWith('[rejected]') || detail?.startsWith('[remote rejected]'))
+          )
+        })
+      : lease !== undefined && LEASE_REJECTED.test(output)
+    if (rejected) {
       throw new LeasePushRejected(boundedPushOutput(output, 'tail'))
     }
     const exit =

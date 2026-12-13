@@ -53,11 +53,12 @@ test('a fresh publication context settles the started effect at its original rou
     await withPublicationLaunch(runtimeRoot, 'claude', async () => {
       const world = makeWorld()
       let unavailable = false
+      let readsUntilFailure = 0
       let pushes = 0
       const transport: EnginePublication = {
         remoteUrl: 'https://github.com/controller/repo.git',
         readHead: () => {
-          if (unavailable) throw new Error('remote unavailable')
+          if (unavailable || (readsUntilFailure > 0 && --readsUntilFailure === 0)) throw new Error('remote unavailable')
           return world.remote
         },
         push: (input, trace) => {
@@ -97,6 +98,8 @@ test('a fresh publication context settles the started effect at its original rou
         value: { inputVersion: 1, status: 'started' }
       })
       unavailable = false
+      const landed = world.remote
+      world.remote = 'different'
       const resumed = engineLiveDevToolsContext({
         deps: fakeDeps(world),
         task: 8,
@@ -107,6 +110,17 @@ test('a fresh publication context settles the started effect at its original rou
         agent: 'claude',
         round: () => 2,
         enginePublication: transport
+      })
+      await expect(resumed.settlePublication(world.head)).rejects.toThrow('holds different')
+      world.remote = null
+      await expect(resumed.settlePublication(world.head)).rejects.toThrow('is absent')
+      world.remote = landed
+      // Preconditions can read the landed SHA, then the replay callback loses connectivity.
+      readsUntilFailure = 4
+      await expect(resumed.settlePublication(world.head)).rejects.toThrow('remote unavailable')
+      expect(readEffect(store, 8, 'branch-push-commit-1')).toMatchObject({
+        status: 'ok',
+        value: { inputVersion: 1, status: 'started' }
       })
       await resumed.settlePublication(world.head)
       expect(await invoke(3)).toMatchObject({ ok: true, result: { pushedHead: 'commit-1' } })

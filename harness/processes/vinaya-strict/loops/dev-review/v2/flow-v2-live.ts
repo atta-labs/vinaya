@@ -1008,6 +1008,7 @@ export async function runReadyGateLive(input: {
   remoteHead: string | null
   /** The controller's repository URL for the governed hook invocation. */
   publicationUrl?: string
+  publicationHook?: string
   defaultBranch?: string
   now?: () => number
   signal?: AbortSignal
@@ -1034,7 +1035,7 @@ export async function runReadyGateLive(input: {
     log(`ready push failed: all; refused before the hook ran: ${drift.split('\n')[0]}`)
     return { passed: false, output: `ready push refused: ${drift}`, selection: null, failed: 'all', wallMs: 0 }
   }
-  const hook = await prePushHookPath(input.worktreePath, input.signal)
+  const hook = input.publicationHook ?? (await prePushHookPath(input.worktreePath, input.signal))
   const hasNativeRunner = existsSync(join(input.worktreePath, REPOSITORY_LOCAL_RUN))
   if (hook === null) {
     if (input.publicationUrl && hasNativeRunner)
@@ -2090,6 +2091,7 @@ export function liveV2Functions(input: {
   findOpenPullRequest: () => { number: number } | null
   remoteHead: () => string | null
   verifyReadyHead?: () => string | null
+  publicationHook?: string
   settlePublication?: (head: string) => Promise<void>
   /**
    * The Engine's one bounded owner of a forge read's retry. The strict required-CI read runs each of its own reads
@@ -2134,6 +2136,7 @@ export function liveV2Functions(input: {
         head,
         remoteHead: input.remoteHead(),
         ...(input.verifyReadyHead && input.remoteUrl ? { publicationUrl: input.remoteUrl } : {}),
+        ...(input.publicationHook ? { publicationHook: input.publicationHook } : {}),
         ...(signal ? { signal } : {}),
         ...(input.readyPushDeadlineMs ? { deadlineMs: input.readyPushDeadlineMs() } : {}),
         ...(input.startDeadline ? { startDeadline: input.startDeadline } : {}),

@@ -12,8 +12,18 @@ import { vinayaProcessIntegration } from '../integration/process/process-integra
 import { Database } from 'bun:sqlite'
 import type { RoleName } from '@harness/kernel/adapters/agents/manifest'
 import { execFileSync, spawn as spawnProcess } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
@@ -291,7 +301,7 @@ import {
   type LivePublicationState,
   installDependenciesOwedAfterMerge,
   mergeMovedDefaultBranchReport,
-  pendingPushOperation,
+  publicationNeedsSettlement,
   resolvePublicationBase
 } from '../loops/dev-review/actions/live-developer-context'
 import { pushBranchClassified } from '../loops/dev-review/standalone/dev-review-loop/developer-defaults'
@@ -384,6 +394,7 @@ import {
   endReadyDeferral,
   endStoragePushes,
   liveV2Functions,
+  prePushHookPath,
   readFetchedMainTip,
   readyGateEvidence,
   haltRecordStore,
@@ -3005,8 +3016,16 @@ export function engineLiveDevToolsContext(input: {
   const helpers = { ownChangesRangeBase, defaultGitWorktreeUntrackedPaths, worktreeCheckEnv }
   const settlePublication = async (head: string): Promise<void> => {
     const enginePublication = input.enginePublication
-    if (!enginePublication || !pendingPushOperation(input.runtimeDir, input.task, input.branch, head)) return
-    if (enginePublication.readHead() !== head) return
+    if (
+      !enginePublication ||
+      !publicationNeedsSettlement(input.runtimeDir, input.task, input.branch, head, enginePublication)
+    )
+      return
+    const observed = enginePublication.readHead()
+    if (observed !== head)
+      throw new Error(
+        `interrupted publication of ${head}: the controller's task ref ${observed === null ? 'is absent' : `holds ${observed}`}`
+      )
     const recoveryState = createLivePublicationState()
     recoveryState.turnPreHead = head
     const recoveryScope = { ...scope, state: recoveryState }
@@ -3199,7 +3218,11 @@ export function retryForgeRead<T>(read: () => T, sleep: (ms: number) => void = b
  * frozen brief, the Issue's objectives, the source revision, the rulings reads, the pull request body and the loop
  * history. Writes, polled reads and reads whose callers already take a default on failure are left as they are.
  */
-export function retryingForge(forge: EngineForge, sleep?: (ms: number) => void): EngineForge {
+export function retryingForge(
+  forge: EngineForge,
+  sleep?: (ms: number) => void,
+  resolvePublicationHead?: EngineForge['resolveHead']
+): EngineForge {
   return {
     ...forge,
     fetchNewestRulingOrdinal: (prNumber) =>
@@ -3223,7 +3246,8 @@ export function retryingForge(forge: EngineForge, sleep?: (ms: number) => void):
     fetchCiConclusion: (...args) => retryForgeRead(() => forge.fetchCiConclusion(...args), sleep, 'fetchCiConclusion'),
     fetchSettledCiConclusion: (...args) =>
       retryForgeRead(() => forge.fetchSettledCiConclusion(...args), sleep, 'fetchSettledCiConclusion'),
-    resolveHead: (...args) => retryForgeRead(() => forge.resolveHead(...args), sleep, 'resolveHead'),
+    resolveHead: (...args) =>
+      retryForgeRead(() => (resolvePublicationHead ?? forge.resolveHead)(...args), sleep, 'resolveHead'),
     resolveParentBranch: (...args) =>
       retryForgeRead(() => forge.resolveParentBranch(...args), sleep, 'resolveParentBranch'),
     pullRequestView: (...args) => retryForgeRead(() => forge.pullRequestView(...args), sleep, 'pullRequestView'),
@@ -3250,15 +3274,23 @@ export function remoteHeadOf(forge: Pick<EngineForge, 'resolveHead'>, branch: st
 }
 
 /** Read one full ref from the controller's URL, outside the worker's Git configuration. */
-export function readPublicationRef(remoteUrl: string, branch: string): string {
+export function readPublicationRef(
+  remoteUrl: string,
+  branch: string,
+  git?: { gitDir: string; env: NodeJS.ProcessEnv }
+): string {
   const ref = `refs/heads/${branch}`
-  const result = execFileSync('git', ['ls-remote', '--refs', '--', remoteUrl, ref], {
-    cwd: tmpdir(),
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-    encoding: 'utf8',
-    timeout: 30_000,
-    stdio: ['ignore', 'pipe', 'pipe']
-  }).trim()
+  const result = execFileSync(
+    'git',
+    [...(git ? [`--git-dir=${git.gitDir}`] : []), 'ls-remote', '--refs', '--', remoteUrl, ref],
+    {
+      cwd: tmpdir(),
+      env: { ...(git?.env ?? process.env), GIT_TERMINAL_PROMPT: '0' },
+      encoding: 'utf8',
+      timeout: 30_000,
+      stdio: ['ignore', 'pipe', 'pipe']
+    }
+  ).trim()
   if (result === '') throw new RemoteBranchAbsentError(`${ref} is absent from the controller repository`)
   const [head, reportedRef, ...extra] = result.split(/\s+/)
   if (!head || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head) || reportedRef !== ref || extra.length !== 0)
@@ -3400,6 +3432,7 @@ export async function liveTaskInput(
     policy?: typeof reviewPolicyForLoop
     /** Replaces every forge read and write, for a run that must not reach the forge; absent means the live forge. */
     forge?: EngineForge
+    resolvePublicationHead?: EngineForge['resolveHead']
     /** Replaces the wait between retries of a forge connection failure, so a test never sleeps. */
     forgeRetrySleep?: (ms: number) => void
     /** Replaces the role doctrine resolver the reviewer prompts take their doctrine from. */
@@ -3426,7 +3459,11 @@ export async function liveTaskInput(
     repairPlan: NonNullable<DevToolContext['repairPlan']>
   }
 > {
-  const forge: EngineForge = retryingForge(lookups.forge ?? liveForge, lookups.forgeRetrySleep)
+  const forge: EngineForge = retryingForge(
+    lookups.forge ?? liveForge,
+    lookups.forgeRetrySleep,
+    lookups.resolvePublicationHead
+  )
   // The default branch's name is asked of the remote once per run; its head is still read fresh at each use.
   const parentBranch = parentBranchOncePerRun(forge.resolveParentBranch)
   // Tranche tasks live on `task/<tranche>/<n>`, backlog tasks on `task/issue-<n>`.
@@ -3796,7 +3833,7 @@ export function liveDeveloperFacts(input: {
   /** A complete forge replacing the live one; absent means the live forge. */
   forge?: EngineForge
   /** Flow v2's controller-bound ref also supplies the ahead count after URL-based pushes. */
-  exactPublicationRef?: boolean
+  resolvePublicationHead?: EngineForge['resolveHead']
   /** Replaces the wait between retries of a forge connection failure, so a test never sleeps. */
   forgeRetrySleep?: (ms: number) => void
   policy?: typeof reviewPolicyForLoop
@@ -3812,7 +3849,11 @@ export function liveDeveloperFacts(input: {
   takeRulingsOwed?: () => boolean
 }): () => Promise<DeveloperPromptFacts> {
   const { task, repoRoot, runtimeDir, branch, worktreePath } = input
-  const forge: EngineForge = retryingForge(input.forge ?? liveForge, input.forgeRetrySleep)
+  const forge: EngineForge = retryingForge(
+    input.forge ?? liveForge,
+    input.forgeRetrySleep,
+    input.resolvePublicationHead
+  )
   return async () => {
     const policy = (input.policy ?? reviewPolicyForLoop)()
     const brief = forge.fetchFrozenBrief(task)
@@ -3868,7 +3909,7 @@ export function liveDeveloperFacts(input: {
           return []
         }
       })(),
-      keptWork: readUnpublishedWork(worktreePath, input.exactPublicationRef ? remoteHead : undefined),
+      keptWork: readUnpublishedWork(worktreePath, input.resolvePublicationHead ? remoteHead : undefined),
       lastPushRefusal: input.lastPushRefusal?.() ?? null,
       rulingsOwed: input.takeRulingsOwed?.() ?? false,
       resume: {
@@ -3913,13 +3954,110 @@ export function heldReviewOf(runtimeDir: string, task: number, round: number): s
 }
 
 /** The GitHub repository the checkout's origin names, or null when it names none. */
-function liveRepo(): { owner: string; repo: string } | null {
+export function publicationRepository(origin: string): { owner: string; repo: string } | null {
+  const match = /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([\w-]+)\/([\w.-]+)\/?$/i.exec(
+    origin
+  )
+  if (!match?.[1] || !match[2]) return null
+  const repo = match[2].replace(/\.git$/i, '')
+  return repo && repo !== '.' && repo !== '..' ? { owner: match[1], repo } : null
+}
+
+function liveRepo(cwd?: string): { owner: string; repo: string } | null {
   try {
-    const match = /github\.com[:/]([^/]+)\/([^/.]+)/.exec(sh('git', ['remote', 'get-url', 'origin']))
-    return match ? { owner: match[1] as string, repo: match[2] as string } : null
+    return publicationRepository(sh('git', ['config', '--get', 'remote.origin.url'], cwd))
   } catch {
     return null
   }
+}
+
+/** Keep only controller authentication settings. The transport reads no other Git configuration. */
+function publicationGitEnv(repoRoot: string): NodeJS.ProcessEnv {
+  const env = { ...process.env }
+  for (const name of Object.keys(env)) if (name.startsWith('GIT_')) delete env[name]
+  const authPattern =
+    '^(credential\\.(helper|username|usehttppath|[^ ]+\\.(helper|username|usehttppath))|http\\.(extraheader|[^ ]+\\.extraheader))$'
+  let settings = ''
+  try {
+    settings = execFileSync('git', ['config', '--null', '--includes', '--get-regexp', authPattern], {
+      cwd: repoRoot,
+      env,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+  } catch (error) {
+    if ((error as { status?: number }).status !== 1)
+      throw new Error('could not read controller Git authentication settings')
+  }
+  const entries = settings.split('\0').filter(Boolean)
+  Object.assign(env, {
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_COUNT: String(entries.length),
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_ALLOW_PROTOCOL: 'https'
+  })
+  for (const [index, entry] of entries.entries()) {
+    const delimiter = entry.indexOf('\n')
+    env[`GIT_CONFIG_KEY_${index}`] = delimiter < 0 ? entry : entry.slice(0, delimiter)
+    env[`GIT_CONFIG_VALUE_${index}`] = delimiter < 0 ? '' : entry.slice(delimiter + 1)
+  }
+  return env
+}
+
+/** Bind the publication authority before dispatch, and compare it on each re-execution. */
+export async function bindPublicationGit(repoRoot: string, runtimeDir: string, task: number, repository: string) {
+  const control = taskControlDir(runtimeDir, task)
+  const path = join(control, 'publication-authority.json')
+  const env = publicationGitEnv(repoRoot)
+  const hook = await prePushHookPath(repoRoot)
+  if (!hook) throw new Error('the controller checkout has no governed pre-push hook')
+  const hookBytes = readFileSync(hook)
+  const auth = Object.entries(env).filter(([key]) => /^GIT_CONFIG_(KEY|VALUE)_/.test(key))
+  const binding = JSON.stringify({
+    repository: repository.toLowerCase(),
+    hook: createHash('sha256').update(hookBytes).digest('hex'),
+    authentication: createHash('sha256').update(JSON.stringify(auth)).digest('hex')
+  })
+  mkdirSync(control, { recursive: true, mode: 0o700 })
+  // A resumed task created before this binding may already have a protected repository identity.
+  const mirrors = join(control, 'execution-round')
+  if (!existsSync(path) && existsSync(mirrors)) {
+    for (const mirror of readdirSync(mirrors).filter((entry) => entry.endsWith('.json'))) {
+      const record = JSON.parse(readFileSync(join(mirrors, mirror), 'utf8')) as { repository?: string }
+      if (record.repository?.toLowerCase() !== repository.toLowerCase())
+        throw new Error('publication repository differs from the checkpoint repository')
+    }
+  }
+  try {
+    writeFileSync(path, binding, { flag: 'wx', mode: 0o600 })
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    if (readFileSync(path, 'utf8') !== binding)
+      throw new Error(
+        'publication repository, hook or authentication differs from the controller authority bound to this task'
+      )
+  }
+  const transport = mkdtempSync(join(control, 'publication-git-'))
+  execFileSync('git', ['init', '--bare', '--quiet', '--template=', transport], { env, cwd: control, stdio: 'ignore' })
+  const hooks = join(transport, 'hooks')
+  mkdirSync(hooks, { mode: 0o700 })
+  const hookPath = join(hooks, 'governed-pre-push')
+  writeFileSync(hookPath, hookBytes, { mode: 0o700 })
+  writeFileSync(
+    join(hooks, 'pre-push'),
+    [
+      '#!/bin/sh',
+      'cd "$VINAYA_PUBLICATION_WORKTREE" || exit 1',
+      'i=$GIT_CONFIG_COUNT',
+      'while [ "$i" -gt 0 ]; do i=$((i - 1)); unset "GIT_CONFIG_KEY_$i" "GIT_CONFIG_VALUE_$i"; done',
+      'unset GIT_DIR GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM GIT_CONFIG_COUNT GIT_ALLOW_PROTOCOL GIT_TRACE2_EVENT',
+      'exec sh "$VINAYA_PUBLICATION_HOOK" origin "$2"',
+      ''
+    ].join('\n'),
+    { mode: 0o700 }
+  )
+  return { gitDir: transport, env, hookPath }
 }
 
 async function liveRuntimeDir(): Promise<string> {
@@ -3994,21 +4132,20 @@ async function runLive(
   process.env.VINAYA_RUN_ID = sink.runId
   const loopId = randomUUID()
   process.env.VINAYA_RUN = loopId
-  const repo = liveRepo()
-  const publicationUrl = loaded.flowKey === 'v2' && repo ? `https://github.com/${repo.owner}/${repo.repo}.git` : null
-  const publicationForge: EngineForge | undefined =
-    loaded.flowKey === 'v2'
-      ? {
-          ...liveForge,
-          resolveHead: (branch) => {
-            if (!publicationUrl) throw new Error('the Engine has no authenticated repository URL for publication')
-            return readPublicationRef(publicationUrl, branch)
-          }
-        }
+  const repo = liveRepo(repoRoot)
+  const repository = repo ? `${repo.owner}/${repo.repo}` : null
+  if (loaded.flowKey === 'v2' && !repository)
+    throw new Error('the Engine has no authenticated repository URL for publication')
+  const publicationGit =
+    loaded.flowKey === 'v2' && repository ? await bindPublicationGit(repoRoot, runtimeDir, args.task, repository) : null
+  const publicationUrl = publicationGit ? `https://github.com/${repository}.git` : null
+  const resolvePublicationHead =
+    publicationUrl && publicationGit
+      ? (branch: string) => readPublicationRef(publicationUrl, branch, publicationGit)
       : undefined
   const taskInput = await liveTaskInput(args, repoRoot, runtimeDir, loopId, {
     checkProgram: programFile('check'),
-    ...(publicationForge ? { forge: publicationForge } : {}),
+    ...(resolvePublicationHead ? { resolvePublicationHead } : {}),
     ...(repo
       ? {
           repository: `${repo.owner}/${repo.repo}`,
@@ -4024,17 +4161,28 @@ async function runLive(
     runtimeDir,
     agent: args.agent,
     repo,
-    ...(publicationForge
+    ...(publicationGit && publicationUrl
       ? {
           enginePublication: {
             remoteUrl: publicationUrl,
             readHead: () => taskInput.remoteHead?.() ?? null,
             push: (input, tracePath, lease) => {
-              if (!publicationUrl) throw new Error('the Engine has no authenticated repository URL for publication')
+              const objects = sh(
+                'git',
+                ['rev-parse', '--path-format=absolute', '--git-path', 'objects'],
+                input.worktreePath
+              )
               pushBranchClassified(input.worktreePath, input.branch, lease, {
                 remoteUrl: publicationUrl,
                 sha: input.sha,
-                tracePath
+                tracePath,
+                gitDir: publicationGit.gitDir,
+                env: {
+                  ...publicationGit.env,
+                  GIT_OBJECT_DIRECTORY: objects,
+                  VINAYA_PUBLICATION_WORKTREE: input.worktreePath,
+                  VINAYA_PUBLICATION_HOOK: publicationGit.hookPath
+                }
               })
             }
           }
@@ -4081,6 +4229,7 @@ async function runLive(
         remoteHead: () => taskInput.remoteHead?.() ?? null,
         verifyReadyHead: () => taskInput.remoteHead?.() ?? null,
         settlePublication: liveContext.settlePublication,
+        ...(publicationGit ? { publicationHook: publicationGit.hookPath } : {}),
         // The strict required-CI read takes the same bound and the same wait the rest of the round's reads take.
         retryRead: (read, name) => retryForgeRead(read, undefined, name),
         // The ready push's test-run limit comes from the review policy, read the way the round cap is.
@@ -4167,7 +4316,7 @@ async function runLive(
     })
   }
   const baseFacts = liveDeveloperFacts({
-    ...(publicationForge ? { forge: publicationForge, exactPublicationRef: true } : {}),
+    ...(resolvePublicationHead ? { resolvePublicationHead } : {}),
     takeRulingsOwed: () => {
       const owed = rulings.owed
       rulings.owed = false
