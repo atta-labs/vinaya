@@ -12,6 +12,8 @@
         "vinaya-cache-test-run": "dist/lib/pre-push-cache-test-run.js",
         "vinaya-record-tests": "dist/lib/pre-push-record-tests.js",
         "vinaya-push-mode": "dist/lib/pre-push-mode.js",
+        "vinaya-tag-only-push": "dist/lib/tag-only-push.js",
+        "vinaya-ready-policy": "dist/lib/pre-push-ready-policy.js",
         "vinaya-push-progress": "dist/lib/pre-push-progress-dir.js",
         "vinaya-push-progress-observer": "dist/lib/push-progress-observer.js",
         "vinaya-dev-bridge": "dist/kernel/tools/host/dev-tools-bridge.js",
