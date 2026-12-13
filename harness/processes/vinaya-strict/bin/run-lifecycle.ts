@@ -1,6 +1,7 @@
 import { nextRoundNumber, type ReconstructedJournal } from '../tools/dev-review-policy/journal-reconstruction'
 import type { LoopState } from '../tools/dev-review-policy/types'
 import { execFileSync, spawn } from 'node:child_process'
+import { Database } from 'bun:sqlite'
 import {
   accessSync,
   constants,
@@ -15,7 +16,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { delimiter, dirname, join, resolve as resolvePath } from 'node:path'
-import { ensureRunDir, runPath } from '@harness/kernel/run-paths'
+import { DRIVER_LOCK_FILENAME, ensureRunDir, runPath } from '@harness/kernel/run-paths'
 import type { Writable } from 'node:stream'
 import { hostname, tmpdir } from 'node:os'
 import {
@@ -149,6 +150,33 @@ export interface LockDeps {
   narrate: (line: string) => void
 }
 
+type EngineDriverLock = LockHolder & { token?: string; childPid?: number; childStart?: string | null }
+
+function liveReservedChild(lock: EngineDriverLock, isPidAlive: LockDeps['isPidAlive']): number | null {
+  if (lock.childPid === undefined || !isPidAlive(lock.childPid)) return null
+  const currentStart = liveStartTime(lock.childPid)
+  return lock.childStart && currentStart && lock.childStart !== currentStart ? null : lock.childPid
+}
+
+function withEngineLockTransaction<T>(root: string, task: number, operation: () => T): T {
+  const path = runPath(root, task, { area: 'control', file: 'engine-lock.sqlite' })
+  ensureRunDir(dirname(path), root)
+  const database = new Database(path)
+  try {
+    database.exec('PRAGMA busy_timeout = 5000')
+    return database.transaction(operation).immediate()
+  } finally {
+    database.close()
+  }
+}
+
+export function releaseEngineReservation(root: string, task: number, pid: number, token: string): void {
+  withEngineLockTransaction(root, task, () => {
+    const held = readDriverLock(root, task)
+    if (held?.pid === pid && held.token === token) clearDriverLock(root, task)
+  })
+}
+
 const refusal = (task: number, holder: LockHolder): string =>
   `refuses to start for task ${task} — a driver is already running (pid ${holder.pid}, started ${holder.startedAt})`
 
@@ -157,30 +185,50 @@ const refusal = (task: number, holder: LockHolder): string =>
  * (and names itself), a dead one is taken over, and the claim itself is an exclusive create.
  */
 export function takeDriverLock(root: string, task: number, deps: LockDeps): LockResult {
-  const existing = readDriverLock(root, task)
-  const claim = { pid: deps.pid, startedAt: deps.now().toISOString(), token: deps.token }
-  if (deps.supervisor !== undefined) {
-    if (existing?.pid !== deps.supervisor || existing.token !== deps.token || !deps.isPidAlive(deps.supervisor))
-      throw new Error('the Engine child cannot prove ownership of its supervisor’s driver lock')
-    // The child uses the reservation without changing the owner. Every other
-    // launcher still sees the live supervisor while the child is between legs.
+  return withEngineLockTransaction(root, task, () => {
+    const existing: EngineDriverLock | null = readDriverLock(root, task)
+    const claim = { pid: deps.pid, startedAt: deps.now().toISOString(), token: deps.token }
+    if (deps.supervisor !== undefined) {
+      if (existing?.pid !== deps.supervisor || existing.token !== deps.token || !deps.isPidAlive(deps.supervisor))
+        throw new Error('the Engine child cannot prove ownership of its supervisor’s driver lock')
+      const child = liveReservedChild(existing, deps.isPidAlive)
+      if (child !== null && child !== deps.pid)
+        throw new Error('the supervisor reservation already has a live Engine child')
+      const path = runPath(root, task, { area: 'task', file: DRIVER_LOCK_FILENAME })
+      const staged = `${path}.${deps.pid}.tmp`
+      writeFileSync(
+        staged,
+        JSON.stringify({
+          ...existing,
+          childPid: deps.pid,
+          childStart: liveStartTime(deps.pid)
+        }),
+        { mode: 0o600 }
+      )
+      renameSync(staged, path)
+      return { acquired: true, token: deps.token }
+    }
+    if (existing && deps.isPidAlive(existing.pid)) {
+      return { acquired: false, holder: existing, message: refusal(task, existing) }
+    }
+    const child = existing === null ? null : liveReservedChild(existing, deps.isPidAlive)
+    if (existing !== null && child !== null) {
+      const holder = { pid: child, startedAt: existing.startedAt }
+      return { acquired: false, holder, message: refusal(task, holder) }
+    }
+    if (existing) {
+      deps.narrate(
+        `task ${task}'s driver lock names pid ${existing.pid} (started ${existing.startedAt}), which is no longer alive — taking over`
+      )
+      clearDriverLock(root, task)
+    }
+    if (!acquireDriverLockAtomic(root, task, claim)) {
+      const raced = readDriverLock(root, task)
+      if (raced) return { acquired: false, holder: raced, message: refusal(task, raced) }
+      throw new Error(`task ${task}'s driver lock changed during acquisition; retry the start`)
+    }
     return { acquired: true, token: deps.token }
-  }
-  if (existing && deps.isPidAlive(existing.pid)) {
-    return { acquired: false, holder: existing, message: refusal(task, existing) }
-  }
-  if (existing) {
-    deps.narrate(
-      `task ${task}'s driver lock names pid ${existing.pid} (started ${existing.startedAt}), which is no longer alive — taking over`
-    )
-    clearDriverLock(root, task)
-  }
-  if (!acquireDriverLockAtomic(root, task, claim)) {
-    const raced = readDriverLock(root, task)
-    if (raced) return { acquired: false, holder: raced, message: refusal(task, raced) }
-    throw new Error(`task ${task}'s driver lock changed during acquisition; retry the start`)
-  }
-  return { acquired: true, token: deps.token }
+  })
 }
 
 /** Clears the lock unless the one shared rule keeps it for this kind of exit. */
@@ -1426,7 +1474,9 @@ const ENGINE_SOURCE_PATHS = [
   ':(exclude,glob)**/tests/**',
   ':(exclude,glob)**/evals/**',
   ':(exclude,glob)**/fixtures/**',
-  ':(exclude,glob)**/retrospecting/**'
+  ':(exclude,glob)**/retrospecting/**',
+  ':(exclude)harness/kernel/isolation/isolation-probe.ts',
+  ':(exclude,glob)harness/processes/vinaya-strict/integration/conformance/**'
 ]
 
 const gitRevision = (value: string): string => {
@@ -1440,7 +1490,13 @@ type SourceGit = (...args: string[]) => string
 function withEngineSourceGit<T>(
   root: string,
   transportEnv: NodeJS.ProcessEnv,
-  operation: (local: SourceGit, transport: SourceGit) => T
+  operation: (
+    local: SourceGit,
+    transport: SourceGit,
+    importObjects: (ref: string) => void,
+    verifyTree: (revision: string) => void
+  ) => T,
+  isolated = false
 ): T {
   const metadata = join(root, '.git')
   if (!lstatSync(metadata).isDirectory()) throw new Error('the Engine source requires the primary driver checkout')
@@ -1461,13 +1517,15 @@ function withEngineSourceGit<T>(
       ).trim()
 
     git(scratch, env, ['init', '--bare', '--template=', '--quiet', '.'])
+    const transportDir = join(scratch, 'transport')
+    if (isolated) git(scratch, env, ['init', '--bare', '--template=', '--quiet', transportDir])
     rmdirSync(join(scratch, 'refs', 'heads'))
     symlinkSync(join(metadata, 'refs', 'heads'), join(scratch, 'refs', 'heads'), 'dir')
     symlinkSync(join(metadata, 'packed-refs'), join(scratch, 'packed-refs'))
     const actualHead = (): string => readFileSync(join(metadata, 'HEAD'), 'utf8')
     const head = actualHead()
     writeFileSync(join(scratch, 'HEAD'), head)
-    const objects = { ...env, GIT_OBJECT_DIRECTORY: join(metadata, 'objects') }
+    const objects = { ...env, GIT_OBJECT_DIRECTORY: join(isolated ? transportDir : metadata, 'objects') }
     const local: SourceGit = (...args) => {
       if (actualHead() !== head) throw new Error('the Engine source checkout changed branches during the source check')
       return git(scratch, { ...objects, GIT_INDEX_FILE: join(metadata, 'index') }, [
@@ -1476,8 +1534,35 @@ function withEngineSourceGit<T>(
         ...args
       ])
     }
-    const transport: SourceGit = (...args) => git(scratch, objects, [`--git-dir=${scratch}`, ...args])
-    return operation(local, transport)
+    const transport: SourceGit = (...args) => git(transportDir, objects, [`--git-dir=${transportDir}`, ...args])
+    const importObjects = (ref: string): void => {
+      const importer = join(scratch, 'importer')
+      git(scratch, env, ['init', '--bare', '--template=', '--quiet', importer])
+      git(importer, { ...env, GIT_ALLOW_PROTOCOL: 'file', GIT_OBJECT_DIRECTORY: join(metadata, 'objects') }, [
+        'fetch',
+        '--no-tags',
+        '--no-write-fetch-head',
+        '--no-recurse-submodules',
+        '--',
+        transportDir,
+        ref
+      ])
+    }
+    const verifyTree = (revision: string): void => {
+      const verify = (...args: string[]) =>
+        git(scratch, { ...objects, GIT_INDEX_FILE: join(scratch, 'verification-index') }, [
+          `--git-dir=${scratch}`,
+          `--work-tree=${root}`,
+          ...args
+        ])
+      verify('read-tree', revision)
+      try {
+        verify('update-index', '--refresh')
+      } catch {
+        throw new Error('the Engine source files differ from the verified revision')
+      }
+    }
+    return operation(local, transport, importObjects, verifyTree)
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }
@@ -1512,45 +1597,54 @@ export function currentEngineSource(
   transportEnv = sourceBaseEnvironment()
 ): string {
   gitRevision(loaded)
-  return withEngineSourceGit(root, transportEnv, (git, transport) => {
-    const checkout = cleanSourceHead(git)
-    const advertised = transport('ls-remote', '--symref', '--', origin, 'HEAD')
-    const branch = /^ref: (refs\/heads\/[^\s]+)\tHEAD$/m.exec(advertised)?.[1]
-    const revision = /^([a-f0-9]{40})\tHEAD$/m.exec(advertised)?.[1]
-    if (branch === undefined || branch.startsWith('refs/heads/task/') || revision === undefined)
-      throw new Error('the trusted default branch or its revision could not be resolved')
-    // Verify the fetched object against the advertisement. A concurrent ref move can be retried from the pause.
-    const fetched = 'refs/vinaya-engine/default'
-    transport(
-      '-c',
-      'fetch.fsckObjects=true',
-      'fetch',
-      '--no-tags',
-      '--no-write-fetch-head',
-      '--no-recurse-submodules',
-      '--',
-      origin,
-      `${branch}:${fetched}`
-    )
-    if (
-      transport('rev-parse', '--verify', fetched) !== revision ||
-      transport('ls-remote', '--symref', '--', origin, 'HEAD') !== advertised
-    )
-      throw new Error('the trusted default branch changed during the source read')
-    git('merge-base', '--is-ancestor', loaded, revision)
-    git('merge-base', '--is-ancestor', checkout, revision)
-    const localBranch = git('symbolic-ref', '--quiet', 'HEAD')
-    if (localBranch !== branch) throw new Error(`the Engine source checkout must be on ${branch}`)
-    const compared = refresh ? checkout : loaded
-    const changed = git('diff', '--name-only', compared, revision, '--', ...ENGINE_SOURCE_PATHS) !== ''
-    if (cleanSourceHead(git) !== checkout) throw new Error('the Engine source checkout changed during the source check')
-    if (!changed) return compared
-    if (!refresh) return revision
-    git('merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', revision)
-    if (cleanSourceHead(git) !== revision)
-      throw new Error('the Engine source checkout did not reach the trusted revision')
-    return revision
-  })
+  return withEngineSourceGit(
+    root,
+    transportEnv,
+    (git, transport, importObjects, verifyTree) => {
+      const advertised = transport('ls-remote', '--symref', '--', origin, 'HEAD')
+      const branch = /^ref: (refs\/heads\/[^\s]+)\tHEAD$/m.exec(advertised)?.[1]
+      const revision = /^([a-f0-9]{40})\tHEAD$/m.exec(advertised)?.[1]
+      if (branch === undefined || branch.startsWith('refs/heads/task/') || revision === undefined)
+        throw new Error('the trusted default branch or its revision could not be resolved')
+      // Verify the fetched object against the advertisement. A concurrent ref move can be retried from the pause.
+      const fetched = 'refs/vinaya-engine/default'
+      transport(
+        '-c',
+        'fetch.fsckObjects=true',
+        'fetch',
+        '--no-tags',
+        '--no-write-fetch-head',
+        '--no-recurse-submodules',
+        '--',
+        origin,
+        `${branch}:${fetched}`
+      )
+      if (
+        transport('rev-parse', '--verify', fetched) !== revision ||
+        transport('ls-remote', '--symref', '--', origin, 'HEAD') !== advertised
+      )
+        throw new Error('the trusted default branch changed during the source read')
+      const checkout = cleanSourceHead(git)
+      git('merge-base', '--is-ancestor', loaded, revision)
+      git('merge-base', '--is-ancestor', checkout, revision)
+      const localBranch = git('symbolic-ref', '--quiet', 'HEAD')
+      if (localBranch !== branch) throw new Error(`the Engine source checkout must be on ${branch}`)
+      const compared = refresh ? checkout : loaded
+      const changed = git('diff', '--name-only', compared, revision, '--', ...ENGINE_SOURCE_PATHS) !== ''
+      if (cleanSourceHead(git) !== checkout)
+        throw new Error('the Engine source checkout changed during the source check')
+      verifyTree(checkout)
+      if (!changed) return compared
+      if (!refresh) return revision
+      importObjects(fetched)
+      git('merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', revision)
+      if (cleanSourceHead(git) !== revision)
+        throw new Error('the Engine source checkout did not reach the trusted revision')
+      verifyTree(revision)
+      return revision
+    },
+    true
+  )
 }
 
 export const ENGINE_REPLACE_EXIT = 75
@@ -1597,6 +1691,7 @@ export function readEngineContinuation(root: string, task: number): EngineContin
 }
 
 export interface EngineReentry {
+  supervisorToken?: string
   checkpointId: string
   attempt: number
   pr: number
@@ -1615,6 +1710,7 @@ export function readEngineReentry(root: string, task: number): EngineReentry | n
     const record = JSON.parse(readFileSync(engineReentryPath(root, task), 'utf8')) as EngineReentry
     if (
       typeof record?.checkpointId !== 'string' ||
+      (record.supervisorToken !== undefined && typeof record.supervisorToken !== 'string') ||
       !Number.isSafeInteger(record.attempt) ||
       record.attempt < 1 ||
       !Number.isSafeInteger(record.pr) ||

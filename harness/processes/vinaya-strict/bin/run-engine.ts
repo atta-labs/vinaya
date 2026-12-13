@@ -215,6 +215,7 @@ import {
   reapAbandonedGroups,
   recoverRun,
   releaseDriverLock,
+  releaseEngineReservation,
   restoreExecutionRound,
   restoreExecutionRoundBeforeDispatch,
   type ExecutionRoundRestore,
@@ -2490,8 +2491,17 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       const reentry = readEngineReentry(options.runtimeDir, args.task)
       const resumed =
         pending === null && reentry === null ? null : await readEffectiveResumedStateFrom(saver, identity.threadId)
-      conflictReentries = reentry?.attempt ?? 0
-      if (reentry !== null && resumed?.checkpointId === reentry.checkpointId) {
+      const pendingReentry =
+        reentry !== null &&
+        resumed?.checkpointId === reentry.checkpointId &&
+        !(
+          lifecycle.source.resumeBy === 'principal' &&
+          readPauseState(options.runtimeDir, args.task)?.reason === 'repeat_failure'
+        )
+      if (reentry && (pendingReentry || reentry.supervisorToken === lifecycle.source.token))
+        conflictReentries = reentry.attempt
+      if (pendingReentry) {
+        writeEngineReentry(options.runtimeDir, args.task, { ...reentry, supervisorToken: lifecycle.source.token })
         reenterPublished(reentry)
       } else if (pending !== null && resumed?.checkpointId === pending.checkpointId) {
         legResume = { by: pending.by, round: pending.round }
@@ -2838,7 +2848,11 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         }
         if (
           await needsSourceHandoff((checkpointId) =>
-            writeEngineReentry(options.runtimeDir, args.task, { ...reentry, checkpointId })
+            writeEngineReentry(options.runtimeDir, args.task, {
+              ...reentry,
+              checkpointId,
+              supervisorToken: lifecycle.source?.token
+            })
           )
         )
           break
@@ -4209,15 +4223,7 @@ export function publicationHookExtras(repoRoot: string, supplied?: string): stri
   return extras.replace(/^#![^\n]*\n/, '').trim() ? extras : null
 }
 
-/** Bind repository identity across executions and rebuild the transport from the current controller. */
-export async function bindPublicationGit(
-  repoRoot: string,
-  runtimeDir: string,
-  task: number,
-  origin: string,
-  controller: NodeJS.ProcessEnv = process.env,
-  renderHook = governedPrePushHook
-) {
+function bindPublicationAuthority(runtimeDir: string, task: number, origin: string): string {
   const repo = publicationRepository(origin)
   if (!repo) throw new Error('publication needs a GitHub repository URL')
   const repository = `${repo.owner}/${repo.repo}`.toLowerCase()
@@ -4242,6 +4248,35 @@ export async function bindPublicationGit(
     if (record?.repository !== repository)
       throw new Error('publication repository differs from the controller authority bound to this task')
   }
+  return control
+}
+
+/** The source distribution has its own repository identity. A controller may supply its dispatch repository. */
+export function selfHostedSourceOrigin(
+  runtimeDir: string,
+  task: number,
+  repository = process.env.VINAYA_REPO ?? 'atta-labs/vinaya'
+): string {
+  if (!/^[\w-]+\/[\w.-]+$/.test(repository))
+    throw new Error('Engine source refresh failed: invalid controller repository')
+  const authority = readPublicationAuthority(runtimeDir, task)
+  if (authority && authority.repository !== repository.toLowerCase())
+    throw new Error('Engine source refresh failed: the publication binding differs from the controller repository')
+  const origin = authority?.origin ?? `https://github.com/${repository}.git`
+  bindPublicationAuthority(runtimeDir, task, origin)
+  return origin
+}
+
+/** Bind repository identity across executions and rebuild the transport from the current controller. */
+export async function bindPublicationGit(
+  repoRoot: string,
+  runtimeDir: string,
+  task: number,
+  origin: string,
+  controller: NodeJS.ProcessEnv = process.env,
+  renderHook = governedPrePushHook
+) {
+  const control = bindPublicationAuthority(runtimeDir, task, origin)
   const transport = mkdtempSync(join(control, 'publication-git-'))
   const env = publicationGitEnv(repoRoot, publicationTransport(origin), controller)
   execFileSync('git', ['init', '--bare', '--quiet', '--template=', transport], { env, cwd: transport, stdio: 'ignore' })
@@ -5096,8 +5131,7 @@ export async function superviseLive(
     return signalled !== null ? SIGNAL_EXIT_CODE[signalled] : result.exitCode
   } finally {
     stopSignals()
-    const lock = source ? readDriverLock(runtimeDir, args.task) : null
-    if (lock?.pid === reservation.pid && lock.token === token) clearDriverLock(runtimeDir, args.task)
+    if (source) releaseEngineReservation(runtimeDir, args.task, reservation.pid, token)
   }
 }
 
@@ -5112,14 +5146,7 @@ export async function main(argv: readonly string[]): Promise<number> {
   const sourceRoot = selfHostedEngineRoot(repoRoot)
   const sourceFor = (runtimeDir: string, task: number) => {
     if (sourceRoot === undefined) return undefined
-    const authority = readPublicationAuthority(runtimeDir, task)
-    if (authority === null && existsSync(checkpointPath(runDirectory(runtimeDir, task))))
-      throw new Error('Engine source refresh failed: the checkpoint has no controller origin binding')
-    const origin = authority
-      ? (authority.origin ?? `https://github.com/${authority.repository}.git`)
-      : publicationOrigin(sourceRoot)
-    if (!publicationRepository(origin))
-      throw new Error('Engine source refresh failed: the controller origin is untrusted')
+    const origin = selfHostedSourceOrigin(runtimeDir, task)
     const configRoot = mkdtempSync(join(tmpdir(), 'engine-source-auth-'))
     try {
       return {
@@ -5191,16 +5218,25 @@ export async function main(argv: readonly string[]): Promise<number> {
         : process.env[ENGINE_DRIVER_RESUME_ENV] === '1'
           ? 'driver'
           : undefined
-    return runLive(args, loaded, repoRoot, runtimeDir, {
-      revision,
-      rulingsOwed: by === 'principal',
-      source: {
-        token,
-        supervisor: process.ppid,
-        check: () => currentEngineSource(source.root, source.origin, revision, false, source.transportEnv),
-        ...(by === undefined ? {} : { resumeBy: by })
-      }
-    })
+    const supervisor = process.ppid
+    const watchParent = setInterval(() => {
+      if (process.ppid !== supervisor || !isDriverPidAlive(supervisor)) process.kill(process.pid, 'SIGTERM')
+    }, 1000)
+    watchParent.unref()
+    try {
+      return await runLive(args, loaded, repoRoot, runtimeDir, {
+        revision,
+        rulingsOwed: by === 'principal',
+        source: {
+          token,
+          supervisor,
+          check: () => currentEngineSource(source.root, source.origin, revision, false, source.transportEnv),
+          ...(by === undefined ? {} : { resumeBy: by })
+        }
+      })
+    } finally {
+      clearInterval(watchParent)
+    }
   }
   return runLive(
     args,

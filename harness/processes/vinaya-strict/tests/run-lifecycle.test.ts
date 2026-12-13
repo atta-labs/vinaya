@@ -306,6 +306,32 @@ describe('one Engine runner per task', () => {
     expect(run.spawns).toEqual(['develop', 'code-review', 'security-review'])
   })
 
+  test('a dead supervisor reservation is reclaimed only after its registered child has exited', () => {
+    const root = fixtureDir('engine-orphan-')
+    const supervisor = 4243
+    const child = 4244
+    const deps = { now: () => new Date(0), narrate: () => {}, token: 'initial' }
+    expect(takeDriverLock(root, TASK, { ...deps, pid: supervisor, isPidAlive: () => false }).acquired).toBe(true)
+    expect(
+      takeDriverLock(root, TASK, {
+        ...deps,
+        pid: child,
+        supervisor,
+        isPidAlive: (pid) => pid === supervisor
+      }).acquired
+    ).toBe(true)
+    const compete = (pid: number, live: number) =>
+      takeDriverLock(root, TASK, {
+        ...deps,
+        pid,
+        token: String(pid),
+        isPidAlive: (candidate) => candidate === live
+      })
+    expect(compete(4245, child)).toMatchObject({ acquired: false, holder: { pid: child } })
+    expect(compete(4245, -1).acquired).toBe(true)
+    expect(compete(4246, 4245)).toMatchObject({ acquired: false, holder: { pid: 4245 } })
+  })
+
   test('the runner holds the lock under its own pid for as long as the run lasts', async () => {
     const held: unknown[] = []
     const run = stubRun({
@@ -2236,7 +2262,12 @@ describe('the self-hosted Engine source checkout', () => {
     git(checkout, 'clone', source, '.')
     const loaded = cleanEngineRevision(checkout)
     writeFileSync(join(source, 'README.md'), 'unrelated')
-    for (const path of ['harness/kernel/CHANGELOG.md', 'harness/processes/vinaya-strict/retrospecting/README.md']) {
+    for (const path of [
+      'harness/kernel/CHANGELOG.md',
+      'harness/processes/vinaya-strict/retrospecting/README.md',
+      'harness/kernel/isolation/isolation-probe.ts',
+      'harness/processes/vinaya-strict/integration/conformance/live-matrix/permission-policy-live-smoke.ts'
+    ]) {
       mkdirSync(dirname(join(source, path)), { recursive: true })
       writeFileSync(join(source, path), 'documentation')
     }

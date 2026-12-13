@@ -153,8 +153,19 @@ import {
   type EngineArgs,
   withLoadedFlow,
   childArgv,
-  superviseLive
+  superviseLive,
+  selfHostedSourceOrigin
 } from '../bin/run-engine'
+
+test('self-hosted source admission binds legacy checkpoints to their controller repository', () => {
+  const runtime = fixtureDir('legacy-source-origin-')
+  const mirrors = join(taskControlDir(runtime, 7), 'execution-round')
+  mkdirSync(mirrors, { recursive: true })
+  writeFileSync(join(mirrors, 'legacy.json'), JSON.stringify({ repository: 'atta-labs/vinaya' }))
+  expect(() => selfHostedSourceOrigin(runtime, 7, 'other/vinaya')).toThrow('checkpoint repository')
+  expect(selfHostedSourceOrigin(runtime, 7, 'atta-labs/vinaya')).toBe('https://github.com/atta-labs/vinaya.git')
+  expect(() => selfHostedSourceOrigin(runtime, 7, 'other/vinaya')).toThrow('controller repository')
+})
 import { stagedPullRequestStore } from '../loops/dev-review/v2/flow-v2-live'
 import { ENGINE_FORGE_RETRY_MAX_ATTEMPTS } from '../loops/dev-review/standalone/dev-review-loop/stop-decision'
 import { VINAYA_LAUNCHED_ROLES } from '../integration/policies/launched-roles'
@@ -1019,6 +1030,24 @@ describe('a published pull request that falls into conflict with the default bra
     expect(second.generation()).toBe(MAX_AUTOMATIC_CONFLICT_REENTRIES + 1)
     expect(spawned(second.calls, 'develop')).toBe(MAX_AUTOMATIC_CONFLICT_REENTRIES - 1)
     expect(readTrace(result.tracePath).pauseReason).toBe('repeat_failure')
+    const authorized = publishedRun(
+      [
+        { state: 'OPEN', mergeable: 'CONFLICTING' },
+        { state: 'MERGED', mergeable: 'MERGEABLE' }
+      ],
+      first.runtimeDir
+    )
+    const freshToken = 'authorized-run'
+    writeDriverLock(first.runtimeDir, 7, { pid: supervisor, token: freshToken, startedAt: new Date().toISOString() })
+    authorized.options.revision = 'new'
+    authorized.options.lifecycle = {
+      ...authorized.options.lifecycle,
+      isPidAlive: (pid) => pid === supervisor,
+      source: { token: freshToken, supervisor, check: () => 'new', resumeBy: 'principal' }
+    }
+    expect((await runEngine(authorized.options)).exitCode).toBe(0)
+    expect(spawned(authorized.calls, 'develop')).toBe(1)
+    expect(readEngineReentry(first.runtimeDir, 7)?.attempt).toBe(1)
   })
 })
 

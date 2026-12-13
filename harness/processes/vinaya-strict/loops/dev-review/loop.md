@@ -555,6 +555,8 @@ Version 2's round duration starts at the timestamp carried by the round-starting
 The watch's accepted decision is recorded against the checkpoint before the source check. A dirty or divergent checkout, an unreadable source revision or a failed replacement stops the continuation and reports the failure. Once the source issue is resolved, a retry restores the checkpoint round, review inputs and effect identities through the usual reconciliation. The source handoff carries the accepted decision and existing retry count. A published pull request's accepted conflict or red-CI re-entry also survives replacement and spends from the same shared re-entry allowance. A Principal ruling keeps its attribution and an automatic resume remains attributed to the driver. This behavior applies to Claude Code and Codex in the source checkout.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-lifecycle.ts contains:export function currentEngineSource( -->
+The source check fetches into its own object store and verifies the checkout against that tree before dispatch can continue. A legacy checkpoint can establish the controller's publication binding after checking its recorded repository. The supervisor registers the child in the reservation before it can run, and a replacement launcher waits for an orphaned child to exit before reclaiming that reservation. A newly authorized run starts with a new published-PR re-entry allowance.
+
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-lifecycle.ts contains:export function writeEngineReentry( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:checkpointId: resumed.checkpointId -->
 
