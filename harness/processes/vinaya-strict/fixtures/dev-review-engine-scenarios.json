@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "description": "The normalized behavioral corpus the developer-review architecture exit test executes against the standalone loop. Each scenario states its portable expectation; the adapter drives the loop and the exit test classifies every difference.",
+  "description": "The normalized behavioral corpus the developer-review architecture exit test executes against the standalone loop. Each scenario states its portable expectation; the adapter drives the loop and the exit test classifies every difference. The standalone loop's recorded digests below stay the reference for it.",
   "stateContract": "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/dev-review-engine-state-contract.fixture.ts",
   "invariantRegister": "harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json",
   "capabilityMatrix": "harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.json",

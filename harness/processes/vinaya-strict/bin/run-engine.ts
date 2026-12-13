@@ -3853,10 +3853,6 @@ export async function liveTaskInput(
       revision: forge.fetchSourceRevision(args.task),
       manifest: reviewedManifest,
       policy: policyNow(),
-      // The accepted turn's assumptions for exactly this round and judged head, for both reviewers.
-      ...(args.flow === 'v2'
-        ? { developerAssumptions: acceptedAssumptionsFor(results, round, reviewedManifest.headSha) }
-        : {}),
       // The scan outcome reaches the security prompt only.
       ...(role === 'security' ? { configScan: recordedScanOutcome(results) } : {})
     }
@@ -3865,7 +3861,9 @@ export async function liveTaskInput(
       facts,
       staged,
       doctrine,
-      repair !== null && repair.head === judgedHead() ? repair : null
+      repair !== null && repair.head === judgedHead() ? repair : null,
+      // The accepted turn's assumptions for exactly this round and judged head, for both reviewers.
+      args.flow === 'v2' ? acceptedAssumptionsFor(results, round, reviewedManifest.headSha) : []
     )
   }
   return {
