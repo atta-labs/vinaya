@@ -174,10 +174,19 @@ import {
   type DeferredFindingsIssueRef
 } from '../tools/task-contract/forge/forge-write'
 import {
+  isInBriefQuestionRejection,
+  routeBlocker,
+  tallyRefusals,
+  UNSUPPORTED_BLOCKER_MARK,
   validateDeveloperTurnResult,
+  type BlockerObservation,
   type DeveloperTurnResult,
-  type DeveloperTurnSchemaContext
+  type DeveloperTurnSchemaContext,
+  type RefusalReceipt
 } from './developer/developer-turn-result'
+import { appendFileSync, mkdirSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { dirname } from 'node:path'
 import {
   classifyReviewOutcome,
   manifestDigest,
@@ -307,6 +316,88 @@ export interface TaskInput {
   stagedPullRequest?: () => StagedPullRequest | null
   /** Version 2's forge and process functions (`v2-actions.ts`). */
   v2?: V2Functions
+  /** What the controller itself observes of a claimed blocker (forge prerequisites, worktree); the default reads them. */
+  blockerObservation?: (kind: string, detail: string) => BlockerObservation
+}
+
+// --- the task's durable Developer refusal ledger ---------------------------------
+
+/** The ordered, append-only receipts of one task, kept across run generations beside its other runtime files. */
+export const refusalLedgerPath = (runtimeDir: string, issueNumber: number): string =>
+  join(runtimeDir, 'developer-refusals', `${issueNumber}.jsonl`)
+
+/** The receipts in the order they were stored; an unreadable or malformed line is skipped, never counted. */
+export function readRefusalReceipts(path: string): RefusalReceipt[] {
+  if (!existsSync(path)) return []
+  const receipts: RefusalReceipt[] = []
+  for (const line of readFileSync(path, 'utf8').split('\n')) {
+    if (line.length === 0) continue
+    try {
+      const parsed = JSON.parse(line) as Partial<RefusalReceipt>
+      if (
+        typeof parsed.id === 'string' &&
+        (parsed.kind === 'tool_success' || parsed.kind === 'tool_refusal' || parsed.kind === 'question_refusal')
+      )
+        receipts.push(parsed as RefusalReceipt)
+    } catch {
+      // A torn final line from a crash is not a receipt.
+    }
+  }
+  return receipts
+}
+
+/** Stores one receipt, once: a receipt whose id is already stored (a replay of the same result) is not appended again. */
+export function appendRefusalReceipt(path: string, receipt: RefusalReceipt): void {
+  if (readRefusalReceipts(path).some((stored) => stored.id === receipt.id)) return
+  mkdirSync(dirname(path), { recursive: true })
+  appendFileSync(path, `${JSON.stringify(receipt)}\n`, 'utf8')
+}
+
+const safeReceipts = (task: TaskInput): RefusalReceipt[] => {
+  try {
+    return readRefusalReceipts(refusalLedgerPath(task.runtimeDir, task.issueNumber))
+  } catch {
+    return []
+  }
+}
+
+/** What the controller's own reads say of a blocker claim; a read that fails is unknown, never confirmation. */
+function observeBlocker(task: TaskInput, results: Results, kind: string, detail: string): BlockerObservation {
+  if (task.blockerObservation) return task.blockerObservation(kind, detail)
+  if (kind === 'test_failure') {
+    const recorded = recordedRoundTests(results)
+    return recorded !== null && preExistingRoundTests(recorded.result).length > 0 ? 'confirmed' : 'unsupported'
+  }
+  if (kind !== 'dependency_unmerged' && kind !== 'conflict_open' && kind !== 'preflight_failed') return 'unknown'
+  try {
+    const readiness = (task.bound?.checkTaskDispatchReadiness ?? checkTaskDispatchReadiness)(task.branch)
+    if (readinessFailedOnForgeRead(readiness.output)) return 'unknown'
+    if (!readiness.ready) return readinessCauseOf(readiness.output) === kind ? 'confirmed' : 'unsupported'
+    if (kind !== 'preflight_failed') return 'unsupported'
+    const branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+      cwd: task.worktreePath,
+      encoding: 'utf8'
+    }).trim()
+    return branch === task.branch ? 'unsupported' : 'confirmed'
+  } catch {
+    return 'unknown'
+  }
+}
+
+/** Whether `repair_plan` returned in this review round: a repaired brief (success) or a finding for a human decision. */
+export function repairFindingRecorded(receipts: readonly RefusalReceipt[], round: number): boolean {
+  return receipts.some(
+    (r) =>
+      r.tool === 'repair_plan' &&
+      r.round === round &&
+      (r.kind === 'tool_success' || (r.kind === 'tool_refusal' && r.disposition === 'human_decision'))
+  )
+}
+
+/** Which claimed blocker kind a not-ready dispatch readiness report supports; the report is the controller's own read. */
+export function readinessCauseOf(output: string): 'dependency_unmerged' | 'conflict_open' | 'preflight_failed' {
+  if (readinessWaitsForDependency(output)) return 'dependency_unmerged'
+  return /^[\w-]*conflict[\w-]*:/im.test(output) ? 'conflict_open' : 'preflight_failed'
 }
 
 /** What only the moment of publication knows. */
@@ -900,7 +991,7 @@ const loopIdOf = (state: LoopState): string => state.config.loopId
 
 // --- the Developer's turn result ----------------------------------------------
 
-type Judged = { ok: true; result: DeveloperTurnResult } | { ok: false; failures: string[] }
+type Judged = { ok: true; result: DeveloperTurnResult; recover?: boolean } | { ok: false; failures: string[] }
 
 /**
  * The controller's acceptance of the newest Developer turn result: the schema and the semantic rules against this
@@ -923,6 +1014,20 @@ function judgeTurn(
   if (!validation.ok) return { ok: false, failures: validation.errors }
   const result = validation.result
   const failures: string[] = []
+  let recover = false
+  if (result.status === 'blocked') {
+    const receipts = safeReceipts(task)
+    const route = routeBlocker(
+      result.blocker.kind,
+      observeBlocker(task, results, result.blocker.kind, result.blocker.detail),
+      {
+        capped: tallyRefusals(receipts).capped,
+        repairTried: repairFindingRecorded(receipts, round)
+      }
+    )
+    if (route.route === 'refuse') failures.push(route.failure)
+    recover = route.route === 'recover'
+  }
   if (result.status === 'completed') {
     if (round === 1 && result.addressedFindingIds.length > 0)
       failures.push('addressedFindingIds: must be empty in round 1 — no review has handed over findings yet')
@@ -939,7 +1044,7 @@ function judgeTurn(
           `sourceUses: ${use.source} has no delivery receipt the controller recorded — a page counts once read with the fetch_documentation tool; a citation of a source never delivered is not accepted`
         )
   }
-  return failures.length > 0 ? { ok: false, failures } : { ok: true, result }
+  return failures.length > 0 ? { ok: false, failures } : { ok: true, result, ...(recover ? { recover } : {}) }
 }
 
 /**
@@ -1741,7 +1846,34 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
       ok: false,
       failures: [`turnResult: stale — the head moved from ${answered.head} to ${head} during the correction turn`]
     }
+  const ledger = refusalLedgerPath(task.runtimeDir, task.issueNumber)
+  /** The task's bounded stop: three refusals in a row or twenty in all, counted once each from the ordered ledger. */
+  const refusalCap = () => {
+    const tally = tallyRefusals(readRefusalReceipts(ledger))
+    return tally.capped
+      ? pause(
+          'escalation',
+          'developer_refusal_cap',
+          `the Developer's refusals reached the task's bound: ${tally.cause}. Evidence: ${readRefusalReceipts(ledger)
+            .slice(-5)
+            .map((r) => `${r.kind}${r.tool ? ` ${r.tool}` : ''}${r.check ? ` (${r.check})` : ''}`)
+            .join(', ')}`
+        )
+      : null
+  }
   if (!judged.ok) {
+    // A refused in-brief question or an unsupported blocker is charged once: the same rejected result replayed is not.
+    const refusedAnswer = agentOutput(results, 'develop')
+    const refusedId = `refused:${round}:${correcting ? 2 : 1}:${createHash('sha256')
+      .update(JSON.stringify(refusedAnswer ?? null))
+      .digest('hex')
+      .slice(0, 16)}`
+    if (isInBriefQuestionRejection(judged.failures))
+      appendRefusalReceipt(ledger, { id: refusedId, kind: 'question_refusal', check: 'in-brief-question' })
+    else if (judged.failures.some((f) => f.startsWith('blocker.kind:') && f.includes(UNSUPPORTED_BLOCKER_MARK)))
+      appendRefusalReceipt(ledger, { id: refusedId, kind: 'tool_refusal', check: 'controller-unsupported-blocker' })
+    const capped = refusalCap()
+    if (capped !== null) return capped
     if (correcting) {
       const rejection = new DeveloperTurnResultPause(
         'rejected',
@@ -1762,10 +1894,18 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
       decision: { type: 'correction' }
     })
   }
+  const spent = refusalCap()
+  if (spent !== null) return spent
   if (judged.result.status === 'completed' && judged.result.assumptions !== undefined && head !== null)
     acceptedTurn = { round, head, assumptions: [...judged.result.assumptions] }
   // A finished Developer attempt: the same failure read again after it is a second attempt's.
   state = recordDeveloperAttempt(state)
+  if (judged.recover === true && judged.result.status === 'blocked')
+    return pause(
+      'infrastructure',
+      'developer_blocked_recovery',
+      `the controller confirmed the Developer's ${judged.result.blocker.kind} claim: ${judged.result.blocker.detail} — the bounded infrastructure retry re-checks it when the run resumes`
+    )
   const escalation = pauseForAcceptedResult(judged.result)
   if (escalation !== null) return pause(escalation.pauseReason, escalation.reasonCode, escalation.message, escalation)
   // A corrected result stands for the turn it corrected: that turn's own pull request and push are judged next.

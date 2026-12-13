@@ -259,6 +259,54 @@ describe('dispatchDevTool — direct dispatch of each tool', () => {
   })
 })
 
+describe('outcome observer', () => {
+  it('sees authenticated typed outcomes once each and never a refused capability', async () => {
+    const capabilities = createDispatchCapabilityTable({
+      now: () => 1_000,
+      descendsFrom: (pid, ancestor) => pid === ancestor
+    })
+    const value = capabilities.mint(60_000)
+    capabilities.bind(value, 4100)
+    const seen: Array<{ tool: string; capability?: string; ok: boolean; check?: string }> = []
+    const check = { verify: (supplied: string | undefined) => capabilities.verify(supplied, 4100), audit: () => {} }
+    const run = (role: string, name: string, args: Record<string, unknown>) =>
+      dispatchDevTool(vinayaToolGrantPolicy(), okContext(), role, name, args, check, (o) =>
+        seen.push({
+          tool: o.tool,
+          ...(o.capability ? { capability: o.capability } : {}),
+          ok: o.outcome.ok,
+          ...(o.outcome.ok ? {} : { check: o.outcome.check })
+        })
+      )
+    expect((await run('developer', 'run_checks', { [DISPATCH_CAPABILITY_ARGUMENT]: value })).ok).toBe(true)
+    expect((await run('developer', 'publish_changes', { [DISPATCH_CAPABILITY_ARGUMENT]: value })).ok).toBe(false)
+    expect((await run('code-reviewer', 'run_checks', { [DISPATCH_CAPABILITY_ARGUMENT]: value })).ok).toBe(false)
+    expect((await run('developer', 'run_checks', { [DISPATCH_CAPABILITY_ARGUMENT]: 'forged' })).ok).toBe(false)
+    expect((await run('developer', 'run_checks', {})).ok).toBe(false)
+    expect(seen).toEqual([
+      { tool: 'run_checks', capability: value, ok: true },
+      { tool: 'publish_changes', capability: value, ok: false, check: 'tool-input' },
+      { tool: 'run_checks', capability: value, ok: false, check: 'role-grant' }
+    ])
+  })
+
+  it('delivers the same result with or without an observer, even when the observer throws', async () => {
+    const plain = await dispatchDevTool(vinayaToolGrantPolicy(), okContext(), 'developer', 'run_checks', {})
+    const observed = await dispatchDevTool(
+      vinayaToolGrantPolicy(),
+      okContext(),
+      'developer',
+      'run_checks',
+      {},
+      undefined,
+      () => {
+        throw new Error('observer fault')
+      }
+    )
+    expect(observed).toEqual(plain)
+  })
+})
+
 describe('dispatch capability', () => {
   /** A table whose clock is fixed and whose peer `pid` is inside a dispatch only when it is the launched process. */
   function table(clock = { now: 1_000 }) {

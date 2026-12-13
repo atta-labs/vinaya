@@ -1,8 +1,18 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parse } from 'yaml'
+import type { ActionRegistry } from '@harness/kernel/loops/runtimes/engine/run-process'
+import { initialLoopState } from '@harness/workflow/tools/dev-review-policy/types'
+import {
+  appendRefusalReceipt,
+  createActions,
+  readRefusalReceipts,
+  refusalLedgerPath,
+  type TaskInput
+} from '@harness/workflow/executing/actions'
+import { tallyRefusals, type RefusalReceipt } from '@harness/workflow/executing/developer/developer-turn-result'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import {
@@ -83,6 +93,237 @@ for (const agent of AGENTS) {
     })
   })
 }
+
+describe('the Developer refusal bound', () => {
+  test('stops on the third consecutive refusal, counts each receipt once and resets only the consecutive count', () => {
+    const receipts: RefusalReceipt[] = [
+      { id: '1', kind: 'tool_refusal' },
+      { id: '2', kind: 'question_refusal' },
+      { id: '2', kind: 'question_refusal' }
+    ]
+    expect(tallyRefusals(receipts)).toMatchObject({ consecutive: 2, capped: false })
+    expect(tallyRefusals([...receipts, { id: '3', kind: 'tool_refusal' }]).cause).toContain('3 consecutive')
+    expect(
+      tallyRefusals([...receipts, { id: '3', kind: 'tool_success' }, { id: '4', kind: 'tool_refusal' }])
+    ).toMatchObject({ consecutive: 1, total: 3 })
+    const spread: RefusalReceipt[] = []
+    for (let i = 0; i < 20; i++)
+      spread.push({ id: `r${i}`, kind: 'tool_refusal' }, { id: `s${i}`, kind: 'tool_success' })
+    expect(tallyRefusals(spread)).toMatchObject({ consecutive: 0, total: 20, capped: true })
+  })
+})
+
+describe('the validate step spends the Developer refusal bound on the real path', () => {
+  const completed = {
+    turnResult: {
+      schemaVersion: 1,
+      status: 'completed',
+      summary: 'Done.',
+      confidence: 90,
+      confidenceExplanation: 'Stub.',
+      addressedFindingIds: [],
+      sourceUses: [],
+      reportedChecks: null
+    }
+  }
+  const blocked = (kind: string) => ({
+    turnResult: { schemaVersion: 1, status: 'blocked', summary: 's', blocker: { kind, detail: 'd' }, sourceUses: null }
+  })
+  const inBrief = (question: string) => ({
+    turnResult: {
+      schemaVersion: 1,
+      status: 'needs_ruling',
+      summary: 's',
+      rulingRequest: { question, decisions: ['proceed_as_briefed'] },
+      sourceUses: null
+    }
+  })
+  const refusal = (id: string): RefusalReceipt => ({ id, kind: 'tool_refusal', tool: 'publish_changes' })
+
+  function stub(over: Record<string, unknown> = {}, runtimeDir = fixtureDir('refusal-bound-')) {
+    const paused: Array<{ reason: string; detail: string }> = []
+    const task = {
+      runtimeDir,
+      issueNumber: 2759,
+      branch: 'task/x/2',
+      worktreePath: '/missing',
+      developerContext: { knownFindingIds: [], requiredSources: [] },
+      loopState: initialLoopState({
+        loopId: 'loop-1',
+        task: 2759,
+        reviewers: ['reviewer', 'security'],
+        models: {},
+        maxRounds: 5,
+        maxTaskMinutes: 0
+      }),
+      reviewRound: () => 1,
+      remoteHead: () => 'h0',
+      readUnpushedWork: () => ({ dirtyFiles: [], aheadCount: 0 }),
+      handoff: { pause: (request: { reason: string; detail: string }) => paused.push(request) },
+      bound: { findOpenPrForBranch: () => ({ number: 70, branch: 'task/x/2' }), readWorktreeHead: () => 'h1' },
+      ...over
+    } as unknown as TaskInput
+    return { task, paused }
+  }
+  async function validate(task: TaskInput, turn: unknown) {
+    const result = await (
+      createActions(task)['vinaya.validate-developer-output'] as NonNullable<ActionRegistry[string]>
+    )({
+      nodeId: 'validate-developer-output',
+      action: 'vinaya.validate-developer-output',
+      results: { develop: { kind: 'agent-spawn', exitCode: 0, events: [turn] } } as never
+    })
+    return {
+      exit: result.exitCode,
+      decision: (JSON.parse(result.stdout ?? '{}') as { decision?: { type?: string } }).decision?.type
+    }
+  }
+  const ledgerOf = (task: TaskInput) => refusalLedgerPath(task.runtimeDir, task.issueNumber)
+
+  test('three consecutive refusals pause before another effect; a success in between resets only the consecutive count', async () => {
+    const spent = stub()
+    for (const id of ['a', 'b', 'c']) appendRefusalReceipt(ledgerOf(spent.task), refusal(id))
+    const stopped = await validate(spent.task, completed)
+    expect(stopped).toEqual({ exit: 1, decision: 'pause' })
+    expect(spent.paused[0]).toMatchObject({ reason: 'escalation' })
+    expect(spent.paused[0]?.detail).toContain('3 consecutive')
+
+    const reset = stub()
+    appendRefusalReceipt(ledgerOf(reset.task), refusal('a'))
+    appendRefusalReceipt(ledgerOf(reset.task), refusal('b'))
+    appendRefusalReceipt(ledgerOf(reset.task), { id: 's', kind: 'tool_success', tool: 'run_checks' })
+    appendRefusalReceipt(ledgerOf(reset.task), refusal('c'))
+    expect((await validate(reset.task, completed)).decision).not.toBe('pause')
+    expect(reset.paused).toEqual([])
+  })
+
+  test('twenty refusals in the task stop it even with a success between each', async () => {
+    const { task, paused } = stub()
+    for (let i = 0; i < 20; i++) {
+      appendRefusalReceipt(ledgerOf(task), refusal(`r${i}`))
+      appendRefusalReceipt(ledgerOf(task), { id: `s${i}`, kind: 'tool_success', tool: 'run_checks' })
+    }
+    expect((await validate(task, completed)).decision).toBe('pause')
+    expect(paused[0]?.detail).toContain('20 refusals')
+  })
+
+  test('a restart keeps the cap, and an injected ledger read failure neither resets nor drops it', async () => {
+    const first = stub()
+    for (const id of ['a', 'b', 'c']) appendRefusalReceipt(ledgerOf(first.task), refusal(id))
+    const path = ledgerOf(first.task)
+    renameSync(path, `${path}.kept`)
+    mkdirSync(path)
+    await expect(validate(stub({}, first.task.runtimeDir).task, completed)).rejects.toThrow()
+    rmSync(path, { recursive: true })
+    renameSync(`${path}.kept`, path)
+    const restarted = stub({}, first.task.runtimeDir)
+    expect((await validate(restarted.task, completed)).decision).toBe('pause')
+    expect(readRefusalReceipts(path).map((r) => r.id)).toEqual(['a', 'b', 'c'])
+  })
+
+  test('a refused in-brief question is charged once however often the same result is replayed', async () => {
+    const { task } = stub()
+    const first = await validate(task, inBrief('which name?'))
+    await validate(task, inBrief('which name?'))
+    expect(first).toEqual({ exit: 1, decision: 'correction' })
+    expect(readRefusalReceipts(ledgerOf(task)).filter((r) => r.kind === 'question_refusal')).toHaveLength(1)
+    await validate(task, inBrief('which colour?'))
+    expect(readRefusalReceipts(ledgerOf(task)).filter((r) => r.kind === 'question_refusal')).toHaveLength(2)
+  })
+
+  test('a third refused question in a row stops the task instead of asking again', async () => {
+    const { task, paused } = stub()
+    for (const q of ['one', 'two', 'three']) await validate(task, inBrief(q))
+    expect(paused[0]?.detail).toContain('3 consecutive')
+  })
+
+  test('each blocker kind routes on the controller observation through the real judge', async () => {
+    const observe = (observation: 'confirmed' | 'unsupported' | 'unknown') =>
+      stub({ blockerObservation: () => observation })
+    const unsupported = observe('unsupported')
+    expect(await validate(unsupported.task, blocked('dependency_unmerged'))).toEqual({
+      exit: 1,
+      decision: 'correction'
+    })
+    expect(readRefusalReceipts(ledgerOf(unsupported.task))[0]).toMatchObject({
+      check: 'controller-unsupported-blocker'
+    })
+
+    const confirmed = observe('confirmed')
+    expect((await validate(confirmed.task, blocked('conflict_open'))).decision).toBe('pause')
+    expect(confirmed.paused[0]).toMatchObject({ reason: 'infrastructure' })
+
+    const unread = observe('unknown')
+    await validate(unread.task, blocked('preflight_failed'))
+    expect(unread.paused[0]).toMatchObject({ reason: 'escalation' })
+
+    const destructive = observe('unsupported')
+    await validate(destructive.task, blocked('destructive_unauthorized'))
+    expect(destructive.paused[0]).toMatchObject({ reason: 'escalation' })
+
+    const tooling = observe('unknown')
+    expect((await validate(tooling.task, blocked('tooling_unavailable'))).decision).toBe('correction')
+    const spent = observe('unknown')
+    for (const id of ['a', 'b', 'c']) appendRefusalReceipt(ledgerOf(spent.task), refusal(id))
+    await validate(spent.task, blocked('tooling_unavailable'))
+    expect(spent.paused[0]?.detail).toContain('3 consecutive')
+  })
+
+  test('a premise claim is refused until repair_plan returned in the same round, a success counting too', async () => {
+    const none = stub()
+    expect((await validate(none.task, blocked('premise_stale'))).decision).toBe('correction')
+    const repaired = stub()
+    appendRefusalReceipt(ledgerOf(repaired.task), { id: 'r', kind: 'tool_success', tool: 'repair_plan', round: 1 })
+    await validate(repaired.task, blocked('premise_stale'))
+    expect(repaired.paused[0]).toMatchObject({ reason: 'escalation' })
+    const earlier = stub()
+    appendRefusalReceipt(ledgerOf(earlier.task), { id: 'r', kind: 'tool_success', tool: 'repair_plan', round: 0 })
+    expect((await validate(earlier.task, blocked('brief_contradicts_code'))).decision).toBe('correction')
+  })
+
+  test('the default observation reads readiness for the claimed kind, the worktree branch and the recorded round tests', async () => {
+    const readiness = (ready: boolean, output: string) => ({
+      bound: {
+        checkTaskDispatchReadiness: () => ({ ready, output }),
+        findOpenPrForBranch: () => null,
+        readWorktreeHead: () => 'h1'
+      }
+    })
+    const conflict = stub(readiness(false, 'dispatch-readiness: NOT READY\nconflicts-with: #12 open'))
+    await validate(conflict.task, blocked('conflict_open'))
+    expect(conflict.paused[0]).toMatchObject({ reason: 'infrastructure' })
+    const wrongKind = stub(readiness(false, 'dispatch-readiness: NOT READY\nconflicts-with: #12 open'))
+    expect((await validate(wrongKind.task, blocked('dependency_unmerged'))).decision).toBe('correction')
+    const ready = stub(readiness(true, 'dispatch-readiness: READY'))
+    expect((await validate(ready.task, blocked('dependency_unmerged'))).decision).toBe('correction')
+    const unreadable = stub({
+      bound: {
+        checkTaskDispatchReadiness: () => {
+          throw new Error('forge down')
+        }
+      }
+    })
+    await validate(unreadable.task, blocked('dependency_unmerged'))
+    expect(unreadable.paused[0]).toMatchObject({ reason: 'escalation' })
+
+    const repo = fixtureDir('preflight-wt-')
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: repo, encoding: 'utf8' })
+    git('init', '-q', '-b', 'other')
+    writeFileSync(join(repo, 'a.txt'), 'a\n')
+    git('add', '-A')
+    git('commit', '-q', '-m', 'base')
+    const wrongBranch = stub({ ...readiness(true, 'dispatch-readiness: READY'), worktreePath: repo })
+    await validate(wrongBranch.task, blocked('preflight_failed'))
+    expect(wrongBranch.paused[0]).toMatchObject({ reason: 'infrastructure' })
+    git('checkout', '-q', '-b', 'task/x/2')
+    const rightBranch = stub({ ...readiness(true, 'dispatch-readiness: READY'), worktreePath: repo })
+    expect((await validate(rightBranch.task, blocked('preflight_failed'))).decision).toBe('correction')
+
+    const noTests = stub()
+    expect((await validate(noTests.task, blocked('test_failure'))).decision).toBe('correction')
+  })
+})
 
 describe('the version 2 run writes its phases, ready push and opened change through the run Log handle', () => {
   test('the local copy holds one ready push, one opened change and the phases, and no earlier-format line', async () => {
