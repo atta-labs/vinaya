@@ -8,6 +8,7 @@ import { tasksExecutionRoot } from '@harness/kernel/run-paths'
 import {
   bindPublicationGit,
   controllerAuthEntriesFromScoped,
+  controllerGitAuthEntries,
   continuedPublicationOrigin,
   continuedPublicationRuntime,
   publicationReadyPolicies,
@@ -413,6 +414,46 @@ describe('controller authentication for the publication push', () => {
       'credential.username\nsystem-user'
     ])
     expect(controllerAuthEntriesFromScoped('')).toEqual([])
+  })
+
+  test("the installed Git's own listing outside the checkout is what the reader returns", () => {
+    const checkout = join(runtimeRoot, 'controller-real-git')
+    mkdirSync(checkout)
+    const git = (env: NodeJS.ProcessEnv, ...args: string[]) =>
+      execFileSync('git', args, { cwd: checkout, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    const global = join(runtimeRoot, 'controller-real-git.gitconfig')
+    writeFileSync(
+      global,
+      '[credential]\n\thelper = global-fixture-helper\n[http]\n\textraheader = X-Fixture: global\n[core]\n\tsshCommand = global-fixture-ssh\n'
+    )
+    // The controller's environment: the installation's system and built-in files stay live; only the global file is a fixture.
+    const controller: NodeJS.ProcessEnv = { ...process.env, GIT_CONFIG_GLOBAL: global }
+    delete controller.GIT_CONFIG_SYSTEM
+    delete controller.GIT_CONFIG_NOSYSTEM
+    delete controller.GIT_CONFIG_COUNT
+    for (const name of Object.keys(controller))
+      if (/^GIT_CONFIG_(KEY|VALUE|PARAMETERS)/.test(name)) delete controller[name]
+    git(controller, 'init', '-q')
+    git(controller, 'config', '--local', 'credential.helper', 'untrusted-checkout-helper')
+    git(controller, 'config', '--local', 'http.extraheader', 'X-Fixture: untrusted-checkout')
+    git(controller, 'config', '--local', 'core.sshcommand', 'untrusted-checkout-ssh')
+    const pattern =
+      '^(credential\\.(helper|username|usehttppath|[^ ]+\\.(helper|username|usehttppath))|http\\.(extraheader|[^ ]+\\.extraheader)|core\\.sshcommand)$'
+    // Git's own scoped listing, filtered here rather than by the code under test.
+    const listing = git(controller, 'config', '--show-scope', '--null', '--includes', '--get-regexp', pattern).split(
+      '\0'
+    )
+    const expected: string[] = []
+    for (let i = 0; i + 1 < listing.length; i += 2) {
+      const scope = listing[i] ?? ''
+      if (!['local', 'worktree', 'command'].includes(scope) && listing[i + 1]) expected.push(listing[i + 1] as string)
+    }
+    const entries = controllerGitAuthEntries(checkout, controller, pattern)
+    expect(entries).toEqual(expected)
+    expect(entries).toContain('credential.helper\nglobal-fixture-helper')
+    expect(entries).toContain('http.extraheader\nX-Fixture: global')
+    expect(entries).toContain('core.sshcommand\nglobal-fixture-ssh')
+    expect(entries.join('\0')).not.toContain('untrusted-checkout')
   })
 
   test('a system-scope helper reaches the publication environment and a local one never does', async () => {
