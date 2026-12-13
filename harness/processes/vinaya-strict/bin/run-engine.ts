@@ -28,7 +28,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { isAbsolute, join, resolve, sep } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import {
@@ -198,6 +198,8 @@ import {
   cleanEngineRevision,
   createChildReaper,
   currentEngineSource,
+  prepareDetachedEngineSource,
+  type DetachedEngineSource,
   currentRunGeneration,
   ENGINE_REPLACE_EXIT,
   type EngineContinuation,
@@ -4076,7 +4078,7 @@ function liveRepo(cwd?: string): { owner: string; repo: string } | null {
 }
 
 function publicationOrigin(cwd?: string): string {
-  return sh('git', ['config', '--local', '--get', 'remote.origin.url'], cwd)
+  return sh('git', ['config', '--local', '--no-includes', '--get', 'remote.origin.url'], cwd)
 }
 
 export function publicationTransport(origin: string): 'https' | 'ssh' {
@@ -4278,7 +4280,7 @@ export async function bindPublicationGit(
 ) {
   const control = bindPublicationAuthority(runtimeDir, task, origin)
   const transport = mkdtempSync(join(control, 'publication-git-'))
-  const env = publicationGitEnv(repoRoot, publicationTransport(origin), controller)
+  const env = publicationGitEnv(transport, publicationTransport(origin), controller)
   execFileSync('git', ['init', '--bare', '--quiet', '--template=', transport], { env, cwd: transport, stdio: 'ignore' })
   const hooks = join(transport, 'hooks')
   mkdirSync(hooks, { mode: 0o700 })
@@ -4435,7 +4437,13 @@ async function runLive(
   loaded: LoadedProcess,
   repoRoot: string,
   runtimeDir: string,
-  opts: { rulingsOwed?: boolean; revision?: string; source?: EngineLifecycleOptions['source'] } = {}
+  opts: {
+    rulingsOwed?: boolean
+    revision?: string
+    source?: EngineLifecycleOptions['source']
+    sourceRoot?: string
+    publicationOrigin?: string
+  } = {}
 ): Promise<number> {
   if (loaded.flowKey === 'v2') {
     publicationRuntime(repoRoot, homedir(), runtimeDir)
@@ -4456,12 +4464,16 @@ async function runLive(
   process.env.VINAYA_RUN_ID = sink.runId
   const loopId = randomUUID()
   process.env.VINAYA_RUN = loopId
-  const origin = loaded.flowKey === 'v2' ? continuedPublicationOrigin(repoRoot, runtimeDir, args.task) : null
+  const origin =
+    loaded.flowKey === 'v2'
+      ? (opts.publicationOrigin ?? continuedPublicationOrigin(repoRoot, runtimeDir, args.task))
+      : null
   const repo = origin ? publicationRepository(origin) : liveRepo(repoRoot)
   const repository = repo ? `${repo.owner}/${repo.repo}` : null
   if (loaded.flowKey === 'v2' && !repository)
     throw new Error('the Engine has no authenticated repository URL for publication')
-  const publicationGit = origin && repository ? await bindPublicationGit(repoRoot, runtimeDir, args.task, origin) : null
+  const publicationGit =
+    origin && repository ? await bindPublicationGit(opts.sourceRoot ?? repoRoot, runtimeDir, args.task, origin) : null
   const publicationUrl = publicationGit ? origin : null
   const resolvePublicationHead =
     publicationUrl && publicationGit
@@ -4921,6 +4933,8 @@ export const ENGINE_RULINGS_OWED_ENV = 'VINAYA_ENGINE_RULINGS_OWED'
 const ENGINE_SOURCE_REVISION_ENV = 'VINAYA_ENGINE_SOURCE_REVISION'
 const ENGINE_SOURCE_LOCK_ENV = 'VINAYA_ENGINE_SOURCE_LOCK'
 const ENGINE_SOURCE_SUPERVISOR_ENV = 'VINAYA_ENGINE_SOURCE_SUPERVISOR'
+const ENGINE_TARGET_ROOT_ENV = 'VINAYA_ENGINE_TARGET_ROOT'
+const ENGINE_SOURCE_ORIGIN_ENV = 'VINAYA_ENGINE_SOURCE_ORIGIN'
 const ENGINE_DRIVER_RESUME_ENV = 'VINAYA_ENGINE_DRIVER_RESUME'
 
 /** Register the child before any live setup can write shared task state. */
@@ -4956,6 +4970,15 @@ function selfHostedEngineRoot(repoRoot: string): string | undefined {
   if (import.meta.path !== programSourceIn(sourceRoot, 'run-engine')) return undefined
   const gitDir = (root: string): string => sh('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], root)
   return realpathSync(gitDir(sourceRoot)) === realpathSync(gitDir(repoRoot)) ? sourceRoot : undefined
+}
+
+function engineSourceTransport(origin: string): NodeJS.ProcessEnv {
+  const configRoot = mkdtempSync(join(tmpdir(), 'engine-source-auth-'))
+  try {
+    return publicationGitEnv(configRoot, publicationTransport(origin), process.env)
+  } finally {
+    rmSync(configRoot, { recursive: true, force: true })
+  }
 }
 
 /** Connect a manual resume to its checkpoint before the first refresh or spawn can fail. */
@@ -5015,7 +5038,7 @@ export async function superviseLive(
     rulingsOwed?: boolean
     resumeBy?: EngineContinuation['by']
     scriptPath?: string
-    source?: { root: string; origin: string; transportEnv?: NodeJS.ProcessEnv }
+    source?: { root: string; origin: string; targetRoot?: string; transportEnv?: NodeJS.ProcessEnv }
   } = {}
 ): Promise<number> {
   const logPath = loopLogPathFor(null, args.task, runtimeDir)
@@ -5040,7 +5063,9 @@ export async function superviseLive(
   })
   let first = true
   let revision: string | undefined
+  let detached = null as DetachedEngineSource | null
   const source = opts.source
+  const initialScript = opts.scriptPath ?? process.argv[1] ?? ''
   const token = randomUUID()
   const reservation = { pid: process.pid, token, startedAt: new Date().toISOString() }
   const reserve = (): void => {
@@ -5070,10 +5095,32 @@ export async function superviseLive(
                 opts.resumeBy !== undefined ||
                 existsSync(checkpointPath(runDirectory(runtimeDir, args.task))) ||
                 readPauseState(runtimeDir, args.task) !== null
-              revision = continuing
-                ? currentEngineSource(source.root, source.origin, loaded, true, source.transportEnv)
-                : loaded
-              if (revision !== loaded) say(`replacing the Engine child on source revision ${revision}`)
+              const replacement = continuing
+                ? prepareDetachedEngineSource(
+                    taskControlDir(runtimeDir, args.task),
+                    source.origin,
+                    loaded,
+                    source.transportEnv
+                  )
+                : null
+              if (replacement) {
+                try {
+                  // Resolve dependencies from the verified checkout, including workspace links into that checkout.
+                  if (existsSync(join(replacement.root, 'bun.lock')))
+                    execFileSync(process.execPath, ['install', '--frozen-lockfile', '--ignore-scripts'], {
+                      cwd: replacement.root,
+                      stdio: 'pipe',
+                      timeout: 180_000
+                    })
+                } catch {
+                  replacement.dispose()
+                  throw new Error('could not install the detached Engine source dependencies')
+                }
+                detached?.dispose()
+                detached = replacement
+                say(`replacing the Engine child on source revision ${replacement.revision}`)
+              }
+              revision = detached?.revision ?? loaded
               return pending || revision !== loaded
             }
           }
@@ -5081,7 +5128,19 @@ export async function superviseLive(
       spawnChild: (): SupervisedChild => {
         const by = first ? (opts.resumeBy ?? (opts.rulingsOwed ? 'principal' : undefined)) : undefined
         first = false
-        const child = spawnProcess(process.execPath, [opts.scriptPath ?? process.argv[1] ?? '', ...childArgv(args)], {
+        const script =
+          detached && source ? join(detached.root, relative(source.root, resolve(initialScript))) : initialScript
+        const sourceConfig = detached
+          ? (
+              [
+                ['--tsconfig-override', join(detached.root, 'tsconfig.json')],
+                ['--config', join(detached.root, 'bunfig.toml')]
+              ] as const
+            )
+              .filter(([, path]) => existsSync(path))
+              .map(([flag, path]) => `${flag}=${path}`)
+          : []
+        const child = spawnProcess(process.execPath, [...sourceConfig, script, ...childArgv(args)], {
           detached: true,
           stdio: 'inherit',
           env: {
@@ -5092,7 +5151,9 @@ export async function superviseLive(
             [ENGINE_DRIVER_RESUME_ENV]: by === 'driver' ? '1' : '',
             [ENGINE_SOURCE_REVISION_ENV]: revision ?? '',
             [ENGINE_SOURCE_LOCK_ENV]: source ? token : '',
-            [ENGINE_SOURCE_SUPERVISOR_ENV]: source ? String(reservation.pid) : ''
+            [ENGINE_SOURCE_SUPERVISOR_ENV]: source ? String(reservation.pid) : '',
+            [ENGINE_TARGET_ROOT_ENV]: source?.targetRoot ?? '',
+            [ENGINE_SOURCE_ORIGIN_ENV]: source?.origin ?? ''
           }
         })
         if (child.pid === undefined) {
@@ -5161,7 +5222,11 @@ export async function superviseLive(
     return signalled !== null ? SIGNAL_EXIT_CODE[signalled] : result.exitCode
   } finally {
     stopSignals()
-    if (source) releaseEngineReservation(runtimeDir, args.task, reservation.pid, token)
+    try {
+      detached?.dispose()
+    } finally {
+      if (source) releaseEngineReservation(runtimeDir, args.task, reservation.pid, token)
+    }
   }
 }
 
@@ -5169,24 +5234,19 @@ export async function main(argv: readonly string[]): Promise<number> {
   // This process hosts the CLI's code without being the CLI: commands it runs as the CLI start the install's entry.
   // The install's entry: this checkout's source entry, or the package's `dist/index.js` when this runner is built.
   process.env[CLI_ENTRY_ENV] = cliEntryFor()
-  const repoRoot = targetRepoRoot()
+  const isChild = process.env[ENGINE_CHILD_ENV] === '1'
+  const reservedChild = isChild && Boolean(process.env[ENGINE_SOURCE_LOCK_ENV])
+  const target = reservedChild ? process.env[ENGINE_TARGET_ROOT_ENV] : undefined
+  if (reservedChild && (!target || !isAbsolute(target))) throw new Error('the Engine child has no controller checkout')
+  const repoRoot = target ?? targetRepoRoot()
   // The run's flow is chosen by `--flow` (or, on a resume, recorded by the run it continues); none takes the default.
   // The process folder is this checkout's, or the copy an installed package carries under `dist/vinaya-strict`.
   const processFolder = processFolderFor()
-  const sourceRoot = selfHostedEngineRoot(repoRoot)
+  const sourceRoot = reservedChild ? resolve(import.meta.dir, '../../../..') : selfHostedEngineRoot(repoRoot)
   const sourceFor = (runtimeDir: string, task: number) => {
     if (sourceRoot === undefined) return undefined
     const origin = selfHostedSourceOrigin(runtimeDir, task, undefined, sourceRoot)
-    const configRoot = mkdtempSync(join(tmpdir(), 'engine-source-auth-'))
-    try {
-      return {
-        root: sourceRoot,
-        origin,
-        transportEnv: publicationGitEnv(configRoot, publicationTransport(origin), process.env)
-      }
-    } finally {
-      rmSync(configRoot, { recursive: true, force: true })
-    }
+    return { root: sourceRoot, origin, targetRoot: repoRoot, transportEnv: engineSourceTransport(origin) }
   }
   if (argv.includes('--resume')) {
     const args = parseResumeArgs(argv)
@@ -5233,7 +5293,6 @@ export async function main(argv: readonly string[]): Promise<number> {
     return 0
   }
   if (args.shadow !== undefined) return runShadowLive({ ...args, shadow: args.shadow }, loaded, repoRoot, runtimeDir)
-  const isChild = process.env[ENGINE_CHILD_ENV] === '1'
   if (loaded.flowKey === 'v2' && !isChild)
     return superviseLive(args, runtimeDir, { source: sourceFor(runtimeDir, args.task) })
   if (isChild && loaded.flowKey === 'v2' && sourceRoot !== undefined) {
@@ -5251,15 +5310,19 @@ export async function main(argv: readonly string[]): Promise<number> {
           ? 'driver'
           : undefined
     return withReservedEngineChild(runtimeDir, args.task, supervisor, token, async () => {
-      const source = sourceFor(runtimeDir, args.task)
-      if (!source) throw new Error('Engine source refresh failed: the child has no controller source')
+      const origin = process.env[ENGINE_SOURCE_ORIGIN_ENV]
+      if (!origin || !publicationRepository(origin))
+        throw new Error('Engine source refresh failed: the child has no controller source')
+      const transportEnv = engineSourceTransport(origin)
       return await runLive(args, loaded, repoRoot, runtimeDir, {
         revision,
+        sourceRoot,
+        publicationOrigin: origin,
         rulingsOwed: by === 'principal',
         source: {
           token,
           supervisor,
-          check: () => currentEngineSource(source.root, source.origin, revision, false, source.transportEnv),
+          check: () => currentEngineSource(origin, transportEnv),
           ...(by === undefined ? {} : { resumeBy: by })
         }
       })

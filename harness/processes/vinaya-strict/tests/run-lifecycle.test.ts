@@ -7,7 +7,7 @@ import { recordedHandoff } from './handoff-fakes'
 import { handoffHaltReason } from '../executing/log-events'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { testForge } from './round-fakes'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { buildReviewInputManifest, type ReviewInputManifest } from '../tools/task-contract/review-input-manifest'
@@ -64,7 +64,7 @@ import {
   cleanEngineRevision,
   createChildReaper,
   currentEngineSource,
-  engineSourceFiles,
+  prepareDetachedEngineSource,
   ENGINE_REPLACE_EXIT,
   liveStartTime,
   readEngineRestarts,
@@ -1648,7 +1648,7 @@ describe('the ruling watch knows the resolution its own claim recorded', () => {
       readPauseState: () => held,
       readEscalationRecord: () => ({ rulingOrdinal: 0 }) as EscalationRecord,
       readResolution: () => store.resolution,
-      resolveEscalation: (_task, escalationId, _pr, _decision, by, from) => {
+      resolveEscalation: (_task, _escalationId, _pr, _decision, by, from) => {
         claims.push({ by, from })
         claim(store, by, from)
         return { escalation: {} as EscalationRecord, resolution: store.resolution!, epoch: 1 }
@@ -2247,114 +2247,45 @@ describe('the ruling watch resumes infrastructure and stale-driver pauses within
 })
 
 describe('the self-hosted Engine source checkout', () => {
-  test('the runtime graph retains Engine dependencies and leaves out test-only modules', () => {
-    const tracked = new Set(
-      execFileSync('git', ['ls-files', '-z'], { cwd: repoRoot, encoding: 'utf8', stdio: 'pipe' }).split('\0')
-    )
-    const files = engineSourceFiles(repoRoot, tracked)
-    expect(files).toContain('harness/kernel/conformance/unit/test-temp.ts')
-    expect(files).toContain('packages/vinaya-engine/src/index.ts')
-    expect(files).toContain('.vinaya/hooks/pre-push')
-    expect(files).not.toContain('harness/kernel/conformance/unit/real-runtime-guard-core.ts')
-    expect(files).not.toContain('harness/processes/vinaya-strict/integration/log/client/local-copy-fixture.ts')
-    expect(files).not.toContain('apps/cli/src/commands/studio.ts')
-  })
-
-  test('uses the remote default branch and moves the driver only when its source differs', () => {
-    const source = fixtureDir('engine-source-')
+  test('an unrelated commit prepares only a verified detached checkout', () => {
+    const remote = fixtureDir('engine-source-')
     const checkout = fixtureDir('engine-checkout-')
+    const control = fixtureDir('engine-control-')
     const git = (cwd: string, ...args: string[]) =>
       execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim()
-    const commit = (cwd: string) =>
-      git(cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-m', 'fixture')
-    git(source, 'init', '-b', 'stable')
-    const file = 'harness/processes/vinaya-strict/bin/run-engine.ts'
-    mkdirSync(dirname(join(source, file)), { recursive: true })
-    const dependency = join(dirname(file), 'runtime-library.ts')
-    const studio = 'apps/cli/src/commands/studio.ts'
-    mkdirSync(dirname(join(source, studio)), { recursive: true })
-    writeFileSync(join(source, studio), 'export const command = 1')
-    writeFileSync(join(source, file), "import './runtime-library'")
-    writeFileSync(join(source, dependency), 'export const runtime = 1')
-    git(source, 'add', '.')
-    commit(source)
-    git(checkout, 'clone', source, '.')
+    const commit = () =>
+      git(remote, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-m', 'fixture')
+    git(remote, 'init', '-b', 'stable')
+    writeFileSync(join(remote, 'README.md'), 'original')
+    git(remote, 'add', '.')
+    commit()
+    git(checkout, 'clone', remote, '.')
     const loaded = cleanEngineRevision(checkout)
-    writeFileSync(join(source, studio), 'export const command = 2')
-    git(source, 'add', studio)
-    commit(source)
-    expect(currentEngineSource(checkout, source, loaded, true)).toBe(loaded)
-    expect(cleanEngineRevision(checkout)).toBe(loaded)
-    writeFileSync(join(source, 'README.md'), 'unrelated')
-    for (const path of [
-      'harness/kernel/CHANGELOG.md',
-      'harness/processes/vinaya-strict/retrospecting/README.md',
-      'harness/kernel/isolation/isolation-probe.ts',
-      'harness/processes/vinaya-strict/integration/conformance/live-matrix/permission-policy-live-smoke.ts'
-    ]) {
-      mkdirSync(dirname(join(source, path)), { recursive: true })
-      writeFileSync(join(source, path), 'documentation')
+    const realIndex = readFileSync(join(checkout, '.git', 'index'))
+    const realHead = readFileSync(join(checkout, '.git', 'HEAD'))
+    expect(prepareDetachedEngineSource(control, remote, loaded)).toBeNull()
+    expect(currentEngineSource(remote)).toBe(loaded)
+    writeFileSync(join(remote, 'README.md'), 'updated')
+    git(remote, 'add', '.')
+    commit()
+    git(checkout, 'config', `url.${join(remote, 'wrong')}.insteadOf`, remote)
+    const current = git(remote, 'rev-parse', 'HEAD')
+    expect(currentEngineSource(remote)).toBe(current)
+    const replacement = prepareDetachedEngineSource(control, remote, loaded)
+    if (!replacement) throw new Error('expected a detached source checkout')
+    try {
+      expect(replacement.revision).toBe(current)
+      expect(cleanEngineRevision(replacement.root)).toBe(current)
+      expect(git(replacement.root, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('HEAD')
+      expect(readFileSync(join(replacement.root, 'README.md'), 'utf8')).toBe('updated')
+      expect(readFileSync(join(checkout, '.git', 'index'))).toEqual(realIndex)
+      expect(readFileSync(join(checkout, '.git', 'HEAD'))).toEqual(realHead)
+      expect(git(checkout, 'rev-parse', 'refs/heads/stable')).toBe(loaded)
+      expect(readFileSync(join(checkout, 'README.md'), 'utf8')).toBe('original')
+    } finally {
+      replacement.dispose()
     }
-    git(source, 'add', '.')
-    commit(source)
-    expect(currentEngineSource(checkout, source, loaded, true)).toBe(loaded)
-    expect(cleanEngineRevision(checkout)).toBe(loaded)
-    for (const path of [
-      'harness/kernel/conformance/unit/test-env-preload.ts',
-      'harness/kernel/conformance/unit/real-runtime-guard-core.ts',
-      'harness/processes/vinaya-strict/integration/log/client/local-copy-fixture.ts',
-      'packages/vinaya-engine/src/executor/executor-variants.fixture.ts',
-      'harness/processes/vinaya-strict/tools/test-support/mock-gh.ts',
-      'harness/processes/vinaya-strict/loops/dev-review/v2/v2-world.ts'
-    ]) {
-      mkdirSync(dirname(join(source, path)), { recursive: true })
-      writeFileSync(join(source, path), 'export {}')
-    }
-    git(source, 'add', '.')
-    commit(source)
-    expect(currentEngineSource(checkout, source, loaded, true)).toBe(loaded)
-    expect(cleanEngineRevision(checkout)).toBe(loaded)
-    writeFileSync(join(source, dependency), 'export const runtime = 2')
-    git(source, 'add', '.')
-    commit(source)
-    expect(currentEngineSource(checkout, source, loaded)).toBe(cleanEngineRevision(source))
-    writeFileSync(join(source, dependency), 'export const runtime = 1')
-    const hook = '.vinaya/hooks/pre-push'
-    mkdirSync(dirname(join(source, hook)), { recursive: true })
-    writeFileSync(join(source, hook), '#!/bin/sh\nexit 0\n')
-    git(source, 'add', '.')
-    commit(source)
-    expect(currentEngineSource(checkout, source, loaded)).toBe(cleanEngineRevision(source))
-    expect(cleanEngineRevision(checkout)).toBe(loaded)
-    writeFileSync(join(source, file), 'second')
-    git(source, 'add', '.')
-    commit(source)
-    const current = cleanEngineRevision(source)
-    expect(currentEngineSource(checkout, source, loaded)).toBe(current)
-    expect(cleanEngineRevision(checkout)).toBe(loaded)
-    writeFileSync(join(checkout, file), 'local edit')
-    expect(() => currentEngineSource(checkout, source, loaded, true)).toThrow('dirty')
-    git(checkout, 'restore', file)
-    git(checkout, 'update-index', '--assume-unchanged', file)
-    expect(() => currentEngineSource(checkout, source, loaded, true)).toThrow('index hides tracked files')
-    git(checkout, 'update-index', '--no-assume-unchanged', file)
-    git(checkout, 'switch', '-c', 'task/example')
-    expect(() => currentEngineSource(checkout, source, loaded, true)).toThrow('refs/heads/stable')
-    expect(cleanEngineRevision(checkout)).toBe(loaded)
-    git(checkout, 'switch', 'stable')
-    git(checkout, 'config', 'core.fsmonitor', 'false')
-    git(checkout, 'config', 'merge.ff', 'false')
-    git(checkout, 'fetch', source, 'stable')
-    const mergeHead = join(checkout, '.git', 'MERGE_HEAD')
-    writeFileSync(mergeHead, `${current}\n`)
-    expect(git(checkout, 'status', '--porcelain')).toBe('')
-    expect(() => currentEngineSource(checkout, source, loaded, true)).toThrow('in-progress Git operation (MERGE_HEAD)')
-    expect(git(checkout, 'rev-parse', 'HEAD')).toBe(loaded)
-    expect(readFileSync(mergeHead, 'utf8').trim()).toBe(current)
-    rmSync(mergeHead)
-    expect(currentEngineSource(checkout, source, loaded, true)).toBe(current)
-    expect(git(checkout, 'rev-parse', 'HEAD')).toBe(current)
-    expect(readFileSync(join(checkout, file), 'utf8')).toBe('second')
+    expect(existsSync(replacement.root)).toBe(false)
   })
 })
 

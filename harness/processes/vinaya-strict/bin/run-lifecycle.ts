@@ -15,8 +15,7 @@ import {
   symlinkSync,
   writeFileSync
 } from 'node:fs'
-import { delimiter, dirname, extname, join, relative, resolve as resolvePath } from 'node:path'
-import { programSourceIn } from '../tools/programs'
+import { delimiter, dirname, join, resolve as resolvePath } from 'node:path'
 import { DRIVER_LOCK_FILENAME, ensureRunDir, runPath } from '@harness/kernel/run-paths'
 import type { Writable } from 'node:stream'
 import { hostname, tmpdir } from 'node:os'
@@ -1452,256 +1451,151 @@ export function onShutdownSignals(onSignal: (signal: 'SIGINT' | 'SIGTERM') => vo
 
 // --- the supervisor: restarting a crashed Engine child ----------------------------
 
-const ENGINE_PROCESS = 'harness/processes/vinaya-strict'
-const ENGINE_RUNTIME_FILES = [
-  'tsconfig.json',
-  'package.json',
-  '.vinaya/hooks/pre-push',
-  `${ENGINE_PROCESS}/process.yaml`,
-  `${ENGINE_PROCESS}/executing/dev-review.flow.yaml`,
-  `${ENGINE_PROCESS}/loops/dev-review/v2/dev-review-v2.flow.yaml`,
-  `${ENGINE_PROCESS}/thinking/reviewer-prompt.md`,
-  ...['developer', 'code-reviewer', 'security-reviewer'].flatMap((role) =>
-    ['doctrine.md', 'grants.yaml', 'output.schema.json'].map((asset) => `${ENGINE_PROCESS}/executing/${role}/${asset}`)
-  )
-]
-
-/** Follow runtime imports from the Engine and the programs it starts. */
-export function engineSourceFiles(root: string, tracked: ReadonlySet<string>): string[] {
-  const entries = [
-    'scripts/test-suites/local-run.ts',
-    ...[
-      'run-engine',
-      'check',
-      'dev-bridge',
-      'supervised-command',
-      'pr-report',
-      'review-post',
-      'tag-only-push',
-      'push-mode',
-      'push-progress',
-      'ready-policy',
-      'select-tests',
-      'cache-test-run',
-      'changed-files',
-      'record-tests'
-    ].map((name) => relative(root, programSourceIn(root, name)))
-  ]
-  const pending = entries.filter((file) => tracked.has(file))
-  const files = new Set([...ENGINE_RUNTIME_FILES, ...entries])
-  const scanners = {
-    ts: new Bun.Transpiler({ loader: 'ts' }),
-    tsx: new Bun.Transpiler({ loader: 'tsx' }),
-    js: new Bun.Transpiler({ loader: 'js' }),
-    jsx: new Bun.Transpiler({ loader: 'jsx' })
-  }
-  for (const file of pending) {
-    const suffix = extname(file).slice(1)
-    const loader = suffix === 'mts' || suffix === 'cts' ? 'ts' : suffix === 'mjs' || suffix === 'cjs' ? 'js' : suffix
-    if (!Object.hasOwn(scanners, loader)) continue
-    const absolute = join(root, file)
-    const source = readFileSync(absolute, 'utf8').replace(/^#![^\r\n]*/, '')
-    for (const edge of scanners[loader as keyof typeof scanners].scanImports(source)) {
-      if (edge.path.startsWith('node:') || edge.path.startsWith('bun:')) continue
-      let target: string
-      try {
-        target = relative(root, Bun.resolveSync(edge.path, dirname(absolute)))
-      } catch {
-        if (edge.path.startsWith('.') || edge.path.startsWith('@harness/'))
-          throw new Error(`the Engine source import ${edge.path} from ${file} cannot be resolved`)
-        continue
-      }
-      if (!tracked.has(target) || files.has(target)) continue
-      files.add(target)
-      pending.push(target)
-    }
-  }
-  return [...files].sort()
-}
-
 const gitRevision = (value: string): string => {
   if (!/^[a-f0-9]{40}$/.test(value)) throw new Error('the Engine source revision could not be read')
   return value
-}
-
-type SourceGit = (...args: string[]) => string
-
-/** Open only the checkout's objects, branch refs and index through controller-owned Git metadata. */
-function withEngineSourceGit<T>(
-  root: string,
-  transportEnv: NodeJS.ProcessEnv,
-  operation: (
-    local: SourceGit,
-    transport: SourceGit,
-    importObjects: (ref: string) => void,
-    verifyTree: (revision: string) => void
-  ) => T,
-  isolated = false
-): T {
-  const metadata = join(root, '.git')
-  if (!lstatSync(metadata).isDirectory()) throw new Error('the Engine source requires the primary driver checkout')
-  const assertIdle = (): void => {
-    const active = [
-      'MERGE_HEAD',
-      'CHERRY_PICK_HEAD',
-      'REVERT_HEAD',
-      'REBASE_HEAD',
-      'rebase-apply',
-      'rebase-merge',
-      'sequencer',
-      'BISECT_START'
-    ].find((entry) => existsSync(join(metadata, entry)))
-    if (active) throw new Error(`the Engine source checkout has an in-progress Git operation (${active})`)
-  }
-  assertIdle()
-  const scratch = mkdtempSync(join(tmpdir(), 'engine-source-git-'))
-  try {
-    const env: NodeJS.ProcessEnv = {
-      ...transportEnv,
-      GIT_CONFIG_GLOBAL: '/dev/null',
-      GIT_CONFIG_NOSYSTEM: '1',
-      GIT_TERMINAL_PROMPT: '0',
-      GIT_NO_REPLACE_OBJECTS: '1'
-    }
-    const git = (cwd: string, gitEnv: NodeJS.ProcessEnv, args: string[]): string =>
-      execFileSync(
-        'git',
-        ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'http.followRedirects=false', ...args],
-        { cwd, env: gitEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000 }
-      ).trim()
-
-    git(scratch, env, ['init', '--bare', '--template=', '--quiet', '.'])
-    const transportDir = join(scratch, 'transport')
-    if (isolated) git(scratch, env, ['init', '--bare', '--template=', '--quiet', transportDir])
-    rmdirSync(join(scratch, 'refs', 'heads'))
-    symlinkSync(join(metadata, 'refs', 'heads'), join(scratch, 'refs', 'heads'), 'dir')
-    symlinkSync(join(metadata, 'packed-refs'), join(scratch, 'packed-refs'))
-    const actualHead = (): string => readFileSync(join(metadata, 'HEAD'), 'utf8')
-    const head = actualHead()
-    writeFileSync(join(scratch, 'HEAD'), head)
-    const objects = { ...env, GIT_OBJECT_DIRECTORY: join(isolated ? transportDir : metadata, 'objects') }
-    const local: SourceGit = (...args) => {
-      assertIdle()
-      if (actualHead() !== head) throw new Error('the Engine source checkout changed branches during the source check')
-      return git(scratch, { ...objects, GIT_INDEX_FILE: join(metadata, 'index') }, [
-        `--git-dir=${scratch}`,
-        `--work-tree=${root}`,
-        ...args
-      ])
-    }
-    const transport: SourceGit = (...args) => git(transportDir, objects, [`--git-dir=${transportDir}`, ...args])
-    const importObjects = (ref: string): void => {
-      const importer = join(scratch, 'importer')
-      git(scratch, env, ['init', '--bare', '--template=', '--quiet', importer])
-      git(importer, { ...env, GIT_ALLOW_PROTOCOL: 'file', GIT_OBJECT_DIRECTORY: join(metadata, 'objects') }, [
-        'fetch',
-        '--no-tags',
-        '--no-write-fetch-head',
-        '--no-recurse-submodules',
-        '--',
-        transportDir,
-        ref
-      ])
-    }
-    const verifyTree = (revision: string): void => {
-      const verify = (...args: string[]) =>
-        git(scratch, { ...objects, GIT_INDEX_FILE: join(scratch, 'verification-index') }, [
-          `--git-dir=${scratch}`,
-          `--work-tree=${root}`,
-          ...args
-        ])
-      verify('read-tree', revision)
-      try {
-        verify('update-index', '--refresh')
-      } catch {
-        throw new Error('the Engine source files differ from the verified revision')
-      }
-    }
-    return operation(local, transport, importObjects, verifyTree)
-  } finally {
-    rmSync(scratch, { recursive: true, force: true })
-  }
-}
-
-function cleanSourceHead(git: SourceGit): string {
-  if (git('status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=all') !== '')
-    throw new Error('the Engine source checkout is dirty')
-  if (
-    git('ls-files', '-v', '-z')
-      .split('\0')
-      .some((entry) => /^[a-zS] /.test(entry))
-  )
-    throw new Error('the Engine source checkout index hides tracked files')
-  return gitRevision(git('rev-parse', '--verify', 'HEAD^{commit}'))
 }
 
 function sourceBaseEnvironment(): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')))
 }
 
-export function cleanEngineRevision(root: string): string {
-  return withEngineSourceGit(root, sourceBaseEnvironment(), cleanSourceHead)
+function engineGit(root: string, transportEnv: NodeJS.ProcessEnv, ...args: string[]): string {
+  return execFileSync(
+    'git',
+    ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'http.followRedirects=false', ...args],
+    {
+      cwd: root,
+      env: {
+        ...transportEnv,
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_TERMINAL_PROMPT: '0',
+        GIT_NO_REPLACE_OBJECTS: '1',
+        GIT_OPTIONAL_LOCKS: '0'
+      },
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 120_000
+    }
+  ).trim()
 }
 
-/** Checks source equality separately from moving the driver checkout. Only the supervisor moves it. */
-export function currentEngineSource(
-  root: string,
+/** Inspect loaded source without consulting the driver's repository config or refreshing its index. */
+export function cleanEngineRevision(root: string): string {
+  const metadata = join(root, '.git')
+  if (!lstatSync(metadata).isDirectory()) throw new Error('the Engine source requires its own Git checkout')
+  const scratch = mkdtempSync(join(tmpdir(), 'engine-source-read-'))
+  try {
+    const env = sourceBaseEnvironment()
+    engineGit(scratch, env, 'init', '--bare', '--template=', '--quiet', '.')
+    rmdirSync(join(scratch, 'refs', 'heads'))
+    symlinkSync(join(metadata, 'refs', 'heads'), join(scratch, 'refs', 'heads'), 'dir')
+    symlinkSync(join(metadata, 'packed-refs'), join(scratch, 'packed-refs'))
+    const head = readFileSync(join(metadata, 'HEAD'), 'utf8')
+    writeFileSync(join(scratch, 'HEAD'), head)
+    const git = (...args: string[]) =>
+      engineGit(
+        scratch,
+        {
+          ...env,
+          GIT_OBJECT_DIRECTORY: join(metadata, 'objects'),
+          GIT_INDEX_FILE: join(metadata, 'index')
+        },
+        `--git-dir=${scratch}`,
+        `--work-tree=${root}`,
+        ...args
+      )
+    if (git('status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=all') !== '')
+      throw new Error('the Engine source checkout is dirty')
+    if (
+      git('ls-files', '-v', '-z')
+        .split('\0')
+        .some((entry) => /^[a-zS] /.test(entry))
+    )
+      throw new Error('the Engine source checkout index hides tracked files')
+    const revision = gitRevision(git('rev-parse', '--verify', 'HEAD^{commit}'))
+    if (readFileSync(join(metadata, 'HEAD'), 'utf8') !== head)
+      throw new Error('the Engine source checkout changed branches during the source read')
+    return revision
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+function advertisedEngineDefault(root: string, origin: string, env: NodeJS.ProcessEnv) {
+  const advertised = engineGit(root, env, 'ls-remote', '--symref', '--', origin, 'HEAD')
+  const branch = /^ref: (refs\/heads\/[^\s]+)\tHEAD$/m.exec(advertised)?.[1]
+  const revision = /^([a-f0-9]{40})\tHEAD$/m.exec(advertised)?.[1]
+  if (!branch || branch.startsWith('refs/heads/task/') || !revision)
+    throw new Error('the trusted default branch or its revision could not be resolved')
+  return { branch, revision }
+}
+
+/** Read the remote without entering the driver checkout or touching its Git configuration. */
+export function currentEngineSource(origin: string, transportEnv = sourceBaseEnvironment()): string {
+  const scratch = mkdtempSync(join(tmpdir(), 'engine-source-tip-'))
+  try {
+    engineGit(scratch, transportEnv, 'init', '--bare', '--quiet', '--template=', '.')
+    return advertisedEngineDefault(scratch, origin, transportEnv).revision
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+export interface DetachedEngineSource {
+  root: string
+  revision: string
+  dispose: () => void
+}
+
+/** Fetch and materialize the advertised commit in a private checkout with an independent object store. */
+export function prepareDetachedEngineSource(
+  control: string,
   origin: string,
   loaded: string,
-  refresh = false,
   transportEnv = sourceBaseEnvironment()
-): string {
+): DetachedEngineSource | null {
   gitRevision(loaded)
-  return withEngineSourceGit(
-    root,
-    transportEnv,
-    (git, transport, importObjects, verifyTree) => {
-      const advertised = transport('ls-remote', '--symref', '--', origin, 'HEAD')
-      const branch = /^ref: (refs\/heads\/[^\s]+)\tHEAD$/m.exec(advertised)?.[1]
-      const revision = /^([a-f0-9]{40})\tHEAD$/m.exec(advertised)?.[1]
-      if (branch === undefined || branch.startsWith('refs/heads/task/') || revision === undefined)
-        throw new Error('the trusted default branch or its revision could not be resolved')
-      // Verify the fetched object against the advertisement. A concurrent ref move can be retried from the pause.
-      const fetched = 'refs/vinaya-engine/default'
-      transport(
-        '-c',
-        'fetch.fsckObjects=true',
-        'fetch',
-        '--no-tags',
-        '--no-write-fetch-head',
-        '--no-recurse-submodules',
-        '--',
-        origin,
-        `${branch}:${fetched}`
-      )
-      if (
-        transport('rev-parse', '--verify', fetched) !== revision ||
-        transport('ls-remote', '--symref', '--', origin, 'HEAD') !== advertised
-      )
-        throw new Error('the trusted default branch changed during the source read')
-      const checkout = cleanSourceHead(git)
-      git('merge-base', '--is-ancestor', loaded, revision)
-      git('merge-base', '--is-ancestor', checkout, revision)
-      const localBranch = git('symbolic-ref', '--quiet', 'HEAD')
-      if (localBranch !== branch) throw new Error(`the Engine source checkout must be on ${branch}`)
-      const compared = refresh ? checkout : loaded
-      if (cleanSourceHead(git) !== checkout)
-        throw new Error('the Engine source checkout changed during the source check')
-      verifyTree(checkout)
-      const tracked = new Set(git('ls-files', '-z').split('\0').filter(Boolean))
-      const runtimePaths = engineSourceFiles(root, tracked).map((file) => `:(literal)${file}`)
-      const changed = git('diff', '--name-only', compared, revision, '--', ...runtimePaths) !== ''
-      if (!changed) return compared
-      if (!refresh) return revision
-      importObjects(fetched)
-      git('merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', revision)
-      if (cleanSourceHead(git) !== revision)
-        throw new Error('the Engine source checkout did not reach the trusted revision')
-      verifyTree(revision)
-      return revision
-    },
-    true
-  )
+  const root = mkdtempSync(join(control, 'engine-source-'))
+  const dispose = () => rmSync(root, { recursive: true, force: true })
+  try {
+    engineGit(root, transportEnv, 'init', '--quiet', '--template=', '.')
+    const { branch, revision } = advertisedEngineDefault(root, origin, transportEnv)
+    if (revision === loaded) {
+      dispose()
+      return null
+    }
+    const fetched = 'refs/vinaya-engine/default'
+    engineGit(
+      root,
+      transportEnv,
+      '-c',
+      'fetch.fsckObjects=true',
+      'fetch',
+      '--depth=1',
+      '--no-tags',
+      '--no-write-fetch-head',
+      '--no-recurse-submodules',
+      '--',
+      origin,
+      `${branch}:${fetched}`
+    )
+    const current = advertisedEngineDefault(root, origin, transportEnv)
+    if (
+      engineGit(root, transportEnv, 'rev-parse', '--verify', `${fetched}^{commit}`) !== revision ||
+      current.branch !== branch ||
+      current.revision !== revision
+    )
+      throw new Error('the trusted default branch changed during the source read')
+    engineGit(root, transportEnv, 'checkout', '--detach', '--quiet', revision)
+    if (cleanEngineRevision(root) !== revision)
+      throw new Error('the detached Engine source did not reach the trusted revision')
+    return { root, revision, dispose }
+  } catch (error) {
+    dispose()
+    throw error
+  }
 }
 
 export const ENGINE_REPLACE_EXIT = 75

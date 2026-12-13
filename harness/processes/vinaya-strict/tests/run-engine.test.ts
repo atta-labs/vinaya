@@ -3138,8 +3138,11 @@ describe('a lost Engine child is replaced by one fresh execution of the same tas
       const observe = [
         "import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'",
         "import { execFileSync } from 'node:child_process'",
-        `import { takeDriverLock } from ${JSON.stringify(resolve(import.meta.dir, '../bin/run-lifecycle.ts'))}`,
-        `const revision = execFileSync('git', ['-C', ${JSON.stringify(checkout)}, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()`,
+        "import { resolve } from 'node:path'",
+        `import { currentEngineSource, takeDriverLock } from ${JSON.stringify(resolve(import.meta.dir, '../bin/run-lifecycle.ts'))}`,
+        "const root = resolve(import.meta.dir, '../../../..')",
+        "const branch = execFileSync('git', ['-C', root, 'rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8' }).trim()",
+        "const revision = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()",
         'if (revision !== process.env.VINAYA_ENGINE_SOURCE_REVISION) process.exit(1)',
         "const token = process.env.VINAYA_ENGINE_SOURCE_LOCK ?? ''",
         'const supervisor = process.ppid',
@@ -3148,29 +3151,38 @@ describe('a lost Engine child is replaced by one fresh execution of the same tas
         'if (!check({ token, supervisor }).acquired) process.exit(1)',
         'const contender = check({ token: "independent start" })',
         'if (contender.acquired) process.exit(1)',
-        `const observe = (round: string) => appendFileSync(${JSON.stringify(observations)}, JSON.stringify({ pid: process.pid, owner: contender.holder.pid, revision, argv: process.argv.slice(2), round }) + '\\n')`
+        `const observe = (round: string) => appendFileSync(${JSON.stringify(observations)}, JSON.stringify({ pid: process.pid, owner: contender.holder.pid, root, branch, revision, argv: process.argv.slice(2), round }) + '\\n')`
       ].join('\n')
       git(remote, 'init', '-b', 'stable')
       mkdirSync(join(remote, 'harness/processes/vinaya-strict/bin'), { recursive: true })
       writeFileSync(
         join(remote, file),
-        `${observe}\nobserve('4')\nwriteFileSync(${JSON.stringify(checkpoint)}, '4')\nprocess.exit(${ENGINE_REPLACE_EXIT})\n`
+        `${observe}\nif (currentEngineSource(${JSON.stringify(remote)}) !== revision) { observe('4'); writeFileSync(${JSON.stringify(checkpoint)}, '4'); process.exit(${ENGINE_REPLACE_EXIT}); }\nobserve(branch === 'HEAD' ? readFileSync(${JSON.stringify(checkpoint)}, 'utf8') : '4')\n`
       )
       commit()
       git(checkout, 'clone', remote, '.')
       const old = git(checkout, 'rev-parse', 'HEAD')
-      writeFileSync(join(remote, file), `${observe}\nobserve(readFileSync(${JSON.stringify(checkpoint)}, 'utf8'))\n`)
+      const index = readFileSync(join(checkout, '.git', 'index'))
+      const head = readFileSync(join(checkout, '.git', 'HEAD'))
+      const opts = { scriptPath: join(checkout, file), source: { root: checkout, origin: remote } }
+      expect(await superviseLive(args, dir, opts)).toBe(0)
+      expect(readFileSync(observations, 'utf8').trim().split('\n')).toHaveLength(1)
+      writeFileSync(observations, '')
+      writeFileSync(join(remote, 'README.md'), 'unrelated default-branch advance')
       commit()
       const current = git(remote, 'rev-parse', 'HEAD')
-      expect(
-        await superviseLive(args, dir, { scriptPath: join(checkout, file), source: { root: checkout, origin: remote } })
-      ).toBe(0)
+      expect(await superviseLive(args, dir, opts)).toBe(0)
       const [first, second] = readFileSync(observations, 'utf8')
         .trim()
         .split('\n')
         .map((line) => JSON.parse(line))
       expect(first).toMatchObject({ revision: old, argv: childArgv(args), round: '4' })
-      expect(second).toMatchObject({ revision: current, argv: childArgv(args), round: '4' })
+      expect(second).toMatchObject({ revision: current, branch: 'HEAD', argv: childArgv(args), round: '4' })
+      expect(second.root).not.toBe(first.root)
+      expect(existsSync(second.root)).toBe(false)
+      expect(readFileSync(join(checkout, '.git', 'index'))).toEqual(index)
+      expect(readFileSync(join(checkout, '.git', 'HEAD'))).toEqual(head)
+      expect(git(checkout, 'rev-parse', 'refs/heads/stable')).toBe(old)
       expect(second.pid).not.toBe(first.pid)
       expect(first.owner).toBe(process.pid)
       expect(second.owner).toBe(first.owner)
