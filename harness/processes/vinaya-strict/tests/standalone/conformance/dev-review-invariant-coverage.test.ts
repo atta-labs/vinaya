@@ -620,7 +620,7 @@ describe('standalone dev-review loop invariant map (one normative revision, ever
   it('a specification that states another revision, or none, is reported', () => {
     expect(
       revisionDisagreements(17, {
-        'a.md': 'the Linear "Tech spec —\nDeveloper-review on Atta Engine", revision 9.',
+        'a.md': 'the Linear "Tech spec —\nDeveloper-review on Vinaya Engine", revision 9.',
         'b.md': 'no revision named here',
         'c.md': 'revision 17'
       })

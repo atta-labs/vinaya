@@ -149,7 +149,7 @@ The first shard, `typed-sources.json`, covers the kinds a typed repository sourc
 | `port` | `ports` | `harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.json` |
 | `node` | `ENGINE_STATES` and `NODE_CONTRACTS` | `harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/dev-review-engine-state-contract.fixture.ts` |
 | `transition` | `ENGINE_TRANSITIONS` | the same fixture |
-| `product-guarantee` | register entries classified `product-guarantee` with `product` scope | `harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json`, re-pinned to Engine revision 17 |
+| `product-guarantee` | register entries classified `product-guarantee` with `product` scope | `harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json`, re-pinned to Vinaya Engine revision 17 |
 
 Each row's owner is its typed source's owner read into the program's vocabulary — `engine-runtime` is `engine`, `provider-adapter` is `adapter`, `governed-operation` is `governed-effect`, and `vinaya-policy`, `log` and `operator-control` are `vinaya-policy`, since the capability matrix gives Vinaya the Log and the Operator controls; ports and transitions are `vinaya-policy`, which the matrix names as owner of the five core ports and the legal transitions. Each row cites a heading of its source document at that revision, and the test checks the heading exists. The shard says nothing about roles, tools, effects, adapters, isolation boundaries, gates, faults or attacks; later shards add them.
 

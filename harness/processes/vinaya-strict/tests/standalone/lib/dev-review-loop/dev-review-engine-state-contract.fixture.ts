@@ -4,7 +4,7 @@
  * machine-readable data, consumed by
  * `dev-review-engine-state-contract.test.ts`.
  *
- * This is the TARGET model (Linear "Tech spec — Developer-review on Atta
+ * This is the TARGET model (Linear "Tech spec — Developer-review on Vinaya
  * Engine", revision 7, section 16), not the standalone implementation: it
  * names no file in `apps/cli/src` or the process package's source, because this
  * task specifies the contract production execution must satisfy, and does

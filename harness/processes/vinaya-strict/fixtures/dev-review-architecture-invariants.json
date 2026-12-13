@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "normativeDesign": {
-    "title": "Tech spec \u2014 Developer-review on Atta Engine",
+    "title": "Tech spec \u2014 Developer-review on Vinaya Engine",
     "revision": 17,
     "url": "https://linear.app/attalabs/document/tech-spec-developer-review-on-atta-engine-95fb28028b78",
     "sections": [
@@ -2225,7 +2225,7 @@
       ],
       "tests": ["harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-10.test.ts"],
       "loopSpec": ["The driver never ends on a pause"],
-      "reason": "Revision 17 section 16.2: interrupts and continuation are runtime capabilities. Cutover gate 16 (section 16.18) requires the Engine path to resume through Atta Engine's public start and resume operations with Vinaya's injected executor, so this self-driven watcher is the oracle for the behavior, not the mechanism the Engine path keeps.",
+      "reason": "Revision 17 section 16.2: interrupts and continuation are runtime capabilities. Cutover gate 16 (section 16.18) requires the Engine path to resume through Vinaya Engine's public start and resume operations with Vinaya's injected executor, so this self-driven watcher is the oracle for the behavior, not the mechanism the Engine path keeps.",
       "scope": "product"
     },
     {
@@ -2422,7 +2422,7 @@
         "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-6.test.ts"
       ],
       "loopSpec": ["Rounds"],
-      "reason": "Revision 17 section 16.5 graph; the order is the oracle's legal transition sequence. Cutover gate 16 (section 16.18) requires the Engine path to run it through Atta Engine's public start and resume, never as a graph driven outside the public run-control boundary.",
+      "reason": "Revision 17 section 16.5 graph; the order is the oracle's legal transition sequence. Cutover gate 16 (section 16.18) requires the Engine path to run it through Vinaya Engine's public start and resume, never as a graph driven outside the public run-control boundary.",
       "scope": "product"
     },
     {
