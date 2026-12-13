@@ -51,6 +51,10 @@ import {
   type ReviewPolicy
 } from '@harness/workflow/tools/task-contract/review-policy'
 import { decideApprovalCarry, type PostedVerdictBodies } from '@harness/workflow/tools/review-gate'
+import {
+  extractCodeReviewVerdict,
+  extractSecurityReviewVerdict
+} from '@harness/workflow/tools/task-contract/verdict-extraction'
 import { ownPatchIdAt, ownPatchInterdiff } from '@harness/kernel/connectors/git/patch-id'
 import {
   fetchConflictingFiles,
@@ -2340,6 +2344,22 @@ function reenterWithApprovals(task: TaskInput, results: Results): { exitCode: nu
   const baseline = head === null ? null : newestApprovedPair(task, results)
   if (head === null || baseline === null) return none
   const fns = v2Of(task)
+  // A blocking verdict posted on the open pull request for this very head (by the Principal or another session)
+  // is the newest judgment whatever pair this run kept: nothing carries behind it.
+  const open = requiredRead(fns.findOpenPullRequest)
+  const posted = open === null ? null : safeRead(() => fns.readPostedVerdicts?.(open.number) ?? null)
+  const blockedByPosted = (body: string | null, extract: typeof extractCodeReviewVerdict, clear: string): boolean => {
+    if (body === null) return false
+    const verdict = extract([body])
+    return verdict.headSha === head && verdict.value !== clear
+  }
+  if (
+    blockedByPosted(posted?.reviewer ?? null, extractCodeReviewVerdict, 'APPROVE') ||
+    blockedByPosted(posted?.security ?? null, extractSecurityReviewVerdict, 'PASS')
+  ) {
+    fns.log?.(`A blocking verdict is posted for ${head}: no approval carries; both reviewers judge it in full.`)
+    return none
+  }
   const carry = approvalCarryFor(task, baseline, head, safeRead(fns.readMainTip))
   if (carry.kind !== 'carry') {
     const why = carry.kind === 'none' ? carry.reason : 'its own patch changed'
