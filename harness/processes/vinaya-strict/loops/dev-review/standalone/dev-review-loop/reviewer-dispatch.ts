@@ -48,12 +48,14 @@ import {
   FindingsParseError,
   invalidObjectiveEvidenceReason,
   decideCleanSecretsClaim,
+  noneFoundClaimCitesScanCheck,
   type ObjectiveResult,
   renderCodeReviewComment,
   renderEscalationComment,
   renderSecurityComment,
   SECRET_SCAN_CHECK,
-  type SecretScanContext
+  type SecretScanContext,
+  stripSecretsLabel
 } from '../../bin/review-post.js'
 import type { AgentVendor, DispatchHandle } from '../../dispatch/dispatch.js'
 import {
@@ -1217,9 +1219,12 @@ export function buildVerdictFromReview(
   // applies: a clean claim, labelled or not, is backed by the required
   // secret-scan check's passing result — cited by name, or read from the scan
   // itself when the summary cites none — never a scanner run.
-  const decision = decideCleanSecretsClaim(oneLine(review.summary), secretScan)
-  if (!decision.ok) throw rejected('summary', decision.reason)
-  const secrets = decision.secrets
+  let secrets = stripSecretsLabel(oneLine(review.summary))
+  if (!noneFoundClaimCitesScanCheck(secrets, null)) {
+    const decision = decideCleanSecretsClaim(secrets, secretScan)
+    if (!decision.ok) throw rejected('summary', decision.reason)
+    secrets = decision.secrets
+  }
 
   const verdict = deriveSecurityVerdict(blockingEligibleFindings, policy)
   const rendered = renderSecurityComment({
