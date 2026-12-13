@@ -1920,33 +1920,39 @@ process.exit(cfg.exit ?? 0)
     expect(result.otherFailures?.[0]?.directory).toBe('pkg')
   })
 
-  test('a Vitest group, a directory that is not a plain path, a file outside it, no group line and a cut-off start line give no directory', async () => {
-    const cases: Array<{ output: string[]; directory: string | undefined }> = [
-      {
-        output: [
-          groupLine({ group: 'g', runner: 'vitest', cwd: 'pkg', tests: ['pkg/a.test.ts'] }),
-          'pkg/a.test.ts:',
-          ...aBlock
-        ],
-        directory: undefined
-      },
-      ...['/etc', '../pkg', 'pkg/../x', 'pkg; rm -rf x', '-pkg'].map((cwd) => ({
-        output: [groupLine({ group: 'g', runner: 'bun', cwd, tests: ['pkg/a.test.ts'] }), 'pkg/a.test.ts:', ...aBlock],
-        directory: undefined
-      })),
-      {
-        output: [
-          groupLine({ group: 'g', runner: 'bun', cwd: 'other', tests: ['pkg/a.test.ts'] }),
-          'pkg/a.test.ts:',
-          ...aBlock
-        ],
-        directory: undefined
-      },
-      { output: ['pkg/a.test.ts:', ...aBlock], directory: undefined },
-      { output: ['./b.test.ts:', ...bBlock, 'pkg/a.test.ts:', ...aBlock], directory: undefined },
-      { output: [startLine(['pkg/a.test.ts']), './a.test.ts:', ...aBlock], directory: 'pkg' }
-    ]
-    for (const { output, directory } of cases) {
+  const noDirectoryCases: Array<{ name: string; output: string[]; directory: string | undefined }> = [
+    {
+      name: 'a Vitest group',
+      output: [
+        groupLine({ group: 'g', runner: 'vitest', cwd: 'pkg', tests: ['pkg/a.test.ts'] }),
+        'pkg/a.test.ts:',
+        ...aBlock
+      ],
+      directory: undefined
+    },
+    ...['/etc', '../pkg', 'pkg/../x', 'pkg; rm -rf x', '-pkg'].map((cwd) => ({
+      name: `a directory that is not a plain path (${cwd})`,
+      output: [groupLine({ group: 'g', runner: 'bun', cwd, tests: ['pkg/a.test.ts'] }), 'pkg/a.test.ts:', ...aBlock],
+      directory: undefined
+    })),
+    {
+      name: 'a file outside the group directory',
+      output: [
+        groupLine({ group: 'g', runner: 'bun', cwd: 'other', tests: ['pkg/a.test.ts'] }),
+        'pkg/a.test.ts:',
+        ...aBlock
+      ],
+      directory: undefined
+    },
+    { name: 'no group line', output: ['pkg/a.test.ts:', ...aBlock], directory: undefined },
+    {
+      name: 'a cut-off start line',
+      output: ['./b.test.ts:', ...bBlock, 'pkg/a.test.ts:', ...aBlock],
+      directory: undefined
+    }
+  ]
+  for (const { name, output, directory } of noDirectoryCases) {
+    test(`${name} — give no directory`, async () => {
       const { dir, head } = repoWith({
         selected: ['pkg/a.test.ts'],
         exit: 1,
@@ -1955,7 +1961,18 @@ process.exit(cfg.exit ?? 0)
       })
       const result = await runRoundTestsLive({ ...common(dir), head })
       expect(result.firstFailure?.directory).toBe(directory)
-    }
+    })
+  }
+
+  test('a complete start line gives the directory the group ran from', async () => {
+    const { dir, head } = repoWith({
+      selected: ['pkg/a.test.ts'],
+      exit: 1,
+      output: [startLine(['pkg/a.test.ts']), './a.test.ts:', ...aBlock].join('\n'),
+      result: { outcome: 'failed', failed: ['__DIR__/pkg/a.test.ts'] }
+    })
+    const result = await runRoundTestsLive({ ...common(dir), head })
+    expect(result.firstFailure?.directory).toBe('pkg')
   })
 
   test('groupDirectoryOf reads the directory from the start line of the group naming the file', () => {

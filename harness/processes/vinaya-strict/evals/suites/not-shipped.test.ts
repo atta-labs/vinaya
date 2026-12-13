@@ -3,7 +3,8 @@
 // read by the TypeScript compiler's own pre-processor (static imports,
 // re-exports, `import()` and `require`), not by a text pattern.
 import { describe, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve, sep } from 'node:path'
 import { importedPaths } from './not-shipped-imports.js'
@@ -13,19 +14,17 @@ const HARNESS_DIRS = [
   join(REPO_ROOT, 'harness', 'kernel', 'evals'),
   join(REPO_ROOT, 'harness', 'processes', 'vinaya-strict', 'evals')
 ]
-const SKIPPED_DIRS = new Set(['node_modules', 'dist', '.git', '.worktrees', '.turbo', 'coverage'])
 const SOURCE = /\.(?:[cm]?[jt]sx?)$/
 
+/** Source files Git tracks in the checkout (the index, so a staged new file counts); untracked copies never do. */
 function sourceFiles(dir: string): string[] {
-  const out: string[] = []
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.isDirectory()) {
-      if (!SKIPPED_DIRS.has(entry.name)) out.push(...sourceFiles(join(dir, entry.name)))
-    } else if (SOURCE.test(entry.name) && !entry.name.endsWith('.d.ts')) {
-      out.push(join(dir, entry.name))
-    }
-  }
-  return out
+  const listed = spawnSync('git', ['ls-files', '-z', '--cached'], { cwd: dir, encoding: 'utf8', maxBuffer: 1 << 28 })
+  if (listed.status !== 0) throw new Error(`git ls-files failed: ${listed.stderr}`)
+  return listed.stdout
+    .split('\0')
+    .filter((name) => SOURCE.test(name) && !name.endsWith('.d.ts'))
+    .map((name) => join(dir, name))
+    .filter((path) => existsSync(path))
 }
 
 function isInside(path: string, dir: string): boolean {
