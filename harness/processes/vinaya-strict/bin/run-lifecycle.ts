@@ -100,6 +100,7 @@ import {
   resolveEscalation,
   StaleEscalationError,
   WrongTargetResolutionError,
+  writeDriverLock,
   type PauseState
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import {
@@ -224,8 +225,9 @@ export function takeDriverLock(root: string, task: number, deps: LockDeps): Lock
     }
     if (!acquireDriverLockAtomic(root, task, claim)) {
       const raced = readDriverLock(root, task)
-      if (raced) return { acquired: false, holder: raced, message: refusal(task, raced) }
-      throw new Error(`task ${task}'s driver lock changed during acquisition; retry the start`)
+      if (raced && raced.pid !== deps.pid && deps.isPidAlive(raced.pid))
+        return { acquired: false, holder: raced, message: refusal(task, raced) }
+      writeDriverLock(root, task, claim)
     }
     return { acquired: true, token: deps.token }
   })
@@ -1835,11 +1837,10 @@ export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseRes
       try {
         deps.fenceChild(deadPid)
       } catch (error) {
-        return stop(
-          'refresh_failed',
-          2,
-          `fencing child ${deadPid} failed: ${error instanceof Error ? error.message : String(error)}`
-        )
+        const message = `fencing child ${deadPid} failed: ${error instanceof Error ? error.message : String(error)}`
+        // Only the self-hosted source path stops here; a crash restart elsewhere narrates and goes on.
+        if (deps.prepareChild) return stop('refresh_failed', 2, message)
+        deps.narrate(message)
       }
       if (replacing && exit.launchError !== undefined) return stop('refresh_failed', 2, exit.launchError)
       if (deps.prepareChild && exit.signal === null && exit.code === ENGINE_REPLACE_EXIT) {

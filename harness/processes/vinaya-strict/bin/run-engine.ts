@@ -4280,7 +4280,7 @@ export async function bindPublicationGit(
 ) {
   const control = bindPublicationAuthority(runtimeDir, task, origin)
   const transport = mkdtempSync(join(control, 'publication-git-'))
-  const env = publicationGitEnv(transport, publicationTransport(origin), controller)
+  const env = publicationGitEnv(repoRoot, publicationTransport(origin), controller)
   execFileSync('git', ['init', '--bare', '--quiet', '--template=', transport], { env, cwd: transport, stdio: 'ignore' })
   const hooks = join(transport, 'hooks')
   mkdirSync(hooks, { mode: 0o700 })
@@ -4441,7 +4441,6 @@ async function runLive(
     rulingsOwed?: boolean
     revision?: string
     source?: EngineLifecycleOptions['source']
-    sourceRoot?: string
     publicationOrigin?: string
   } = {}
 ): Promise<number> {
@@ -4472,8 +4471,7 @@ async function runLive(
   const repository = repo ? `${repo.owner}/${repo.repo}` : null
   if (loaded.flowKey === 'v2' && !repository)
     throw new Error('the Engine has no authenticated repository URL for publication')
-  const publicationGit =
-    origin && repository ? await bindPublicationGit(opts.sourceRoot ?? repoRoot, runtimeDir, args.task, origin) : null
+  const publicationGit = origin && repository ? await bindPublicationGit(repoRoot, runtimeDir, args.task, origin) : null
   const publicationUrl = publicationGit ? origin : null
   const resolvePublicationHead =
     publicationUrl && publicationGit
@@ -5316,7 +5314,6 @@ export async function main(argv: readonly string[]): Promise<number> {
       const transportEnv = engineSourceTransport(origin)
       return await runLive(args, loaded, repoRoot, runtimeDir, {
         revision,
-        sourceRoot,
         publicationOrigin: origin,
         rulingsOwed: by === 'principal',
         source: {
