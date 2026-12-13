@@ -2316,6 +2316,9 @@ function newestApprovedPair(task: TaskInput, results: Results): PostedVerdictBod
   const sendBack = recorded?.kind === 'correction' ? recorded.corrects : recorded
   // The newest judgment sent the Developer back: no older clean pair, kept, held or posted, stands behind it.
   if (sendBack?.kind === 'review' || sendBack?.kind === 'live-red') return null
+  // A kept baseline or held pair is the newest judgment of this run, read before any posted comment: the run posts a
+  // verdict only at publication, after the pair it posts, so no posted verdict is newer than a pair the run still
+  // holds or kept. A pair read from the open pull request (below) is the newest authenticated verdict of each seat.
   if (sendBack?.baseline) return sendBack.baseline
   const held = heldVerdictBodies(results)
   if (held !== null) return held
@@ -2344,8 +2347,9 @@ function reenterWithApprovals(task: TaskInput, results: Results): { exitCode: nu
     return none
   }
   // The local checks and the security scan are skipped only because the pair was cast after them: a same-head pair
-  // judged this commit after its own scan, and an equivalent own patch is the patch that was scanned then. The ready
-  // push and the pull request's required CI still run on this exact head.
+  // judged this commit after its own scan; an equivalent own patch has the byte-identical own diff (same patch id),
+  // so there is no new content for a scan to read. The ready push and the pull request's required CI, including its
+  // own secret scan, still run on this exact head.
   // Approvals cover a published, clean candidate only: drift from the carried head was never judged by anyone.
   if (worktreeDriftFrom(task, head) !== null) return none
   const previous = latestRecord(results)

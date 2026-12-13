@@ -786,6 +786,9 @@ describe('a ready push refused by a failing test', () => {
     const [refused, passed] = records(observed, 'ready-push')
     expect(refused?.outcome).toBe('refused')
     expect(refused?.sendBack).toMatchObject({ kind: 'ready-refused' })
+    // The refusal keeps the approved pair on its record, so an unchanged candidate is never reviewed twice.
+    expect(refused?.sendBack.baseline?.reviewer).toContain('VERDICT: APPROVE')
+    expect(refused?.sendBack.baseline?.security).toContain('VERDICT: PASS')
     expect(passed?.outcome).toBe('passed')
     const events = loopEvents(observed.events)
     expect(events.filter((e) => e === 'ready_push')).toHaveLength(2)
