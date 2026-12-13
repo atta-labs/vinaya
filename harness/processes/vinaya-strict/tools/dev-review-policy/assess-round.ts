@@ -905,11 +905,11 @@ function assessVerdicts(
 
   // A contest a fresh reviewer upheld earns its fix round once, even when the round cap was this round's.
   const contestRound = settled !== null && settled.upheldNow.length > 0 && !settled.ledger.contestRoundUsed
-  const cap = state.config.maxRounds + (settled?.ledger.contestRoundUsed === true ? 1 : 0)
-  if (obs.round >= cap) {
+  const graceSpent = settled?.ledger.contestRoundUsed === true ? 1 : 0
+  if (obs.round >= state.config.maxRounds) {
     if (contestRound && settled !== null) {
       carried.findingLedger = { ...settled.ledger, contestRoundUsed: true }
-    } else {
+    } else if (obs.round >= state.config.maxRounds + graceSpent) {
       // The pause names the configured cap, not a bare "max_rounds".
       return stopHere('max_rounds', `max rounds: ${state.config.maxRounds}${reports}`)
     }
