@@ -2834,6 +2834,9 @@ export function sawVendorConnectionRetry(stdout: string): boolean {
   return false
 }
 
+/** How far behind the receipt an undated Codex clock time may be and still be the reset that just passed. */
+export const JUST_EXPIRED_RESET_ALLOWANCE_MS = 60_000
+
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
 
 function clockHours(hour: number, meridiem: string): number {
@@ -2843,8 +2846,9 @@ function clockHours(hour: number, meridiem: string): number {
 /**
  * The reset time a Codex usage-limit message names after "try again at":
  * the explicit date and time ("Oct 20th, 2026 6:25 PM") when it carries one,
- * otherwise the next occurrence of the clock time ("5:55 PM"), both in the
- * machine's local time. `null` when the message names no time.
+ * otherwise the next occurrence of the clock time ("5:55 PM") — except that a
+ * clock time at most sixty seconds past is the reset that just passed and
+ * stays on the same day — both in the machine's local time. `null` when the message names no time.
  */
 export function parseCodexUsageLimitReset(message: string, nowMs: number): number | null {
   const at = /try again at ([^.]*?\b(?:AM|PM))/i.exec(message)?.[1]
@@ -2865,13 +2869,22 @@ export function parseCodexUsageLimitReset(message: string, nowMs: number): numbe
   const clock = /(\d{1,2}):(\d{2})\s*(AM|PM)/i.exec(at)
   if (!clock) return null
   const now = new Date(nowMs)
-  const candidate = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-    clockHours(Number(clock[1]), clock[3] as string),
-    Number(clock[2])
+  const onDay = (dayOffset: number): Date =>
+    new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() + dayOffset,
+      clockHours(Number(clock[1]), clock[3] as string),
+      Number(clock[2])
+    )
+  // The vendor names the reset to the minute, so a clock time at most a minute behind the receipt is the reset
+  // that just passed, not tomorrow's occurrence (yesterday's, just after midnight); the wait for it is the
+  // existing reset slack alone.
+  const justPassed = [onDay(0), onDay(-1)].find(
+    (c) => c.getTime() <= nowMs && nowMs - c.getTime() <= JUST_EXPIRED_RESET_ALLOWANCE_MS
   )
+  if (justPassed) return justPassed.getTime()
+  const candidate = onDay(0)
   if (candidate.getTime() <= nowMs) candidate.setDate(candidate.getDate() + 1)
   return candidate.getTime()
 }

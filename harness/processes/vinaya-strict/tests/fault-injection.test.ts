@@ -493,6 +493,41 @@ for (const vendor of VENDORS)
       })
     }, 60_000)
 
+    test(`${ROWS.usageLimit} — a reset named to the minute and just past waits only the slack, then resumes`, async () => {
+      await holds(ROWS.usageLimit, async () => {
+        const details: string[] = []
+        let world: World | undefined
+        const { watch, state } = fakeWatch(() => {
+          const held = world ? readPauseState(world.runtimeDir, TASK) : null
+          if (held?.detail && details[details.length - 1] !== held.detail) details.push(held.detail)
+        })
+        world = createWorld()
+        // 17:55:30 local; the vendor's "try again at 5:55 PM" is 30 seconds ago.
+        const now = new Date(2026, 11, 14, 17, 55, 30).getTime()
+        const run = await replay({
+          vendor,
+          world,
+          launch: (step, attempt) =>
+            step === 'develop' && attempt === 1 ? usageLimited(vendor, now, -30_000) : undefined,
+          lifecycle: { watch: { ...watch, now: () => now }, now: () => new Date(now), handleSignals: false }
+        })
+        expect(run.trace.outcome).toBe('completed')
+        expect(details).toHaveLength(1)
+        const resetAt = usageLimitResetFromDetail(details[0]) as number
+        expect(resetAt).toBe(now - 30_000)
+        const waitMs = engineUsageLimitWaitMs(resetAt, now) as number
+        // Not the next day: the slack alone, positive and bounded.
+        expect(waitMs).toBeGreaterThan(0)
+        expect(waitMs).toBeLessThan(USAGE_LIMIT_WAIT_SLICE_MS)
+        expect(state.sleeps.reduce((total, slept) => total + slept, 0)).toBe(waitMs)
+        expect(state.rulingReads).toBe(0)
+        expect(state.claims).toEqual([
+          { decision: 'resume', by: 'driver-self', from: expect.stringMatching(/-usage-limit-reset$/) }
+        ])
+        expect(run.ledger.launches.develop).toBe(2)
+      })
+    }, 60_000)
+
     test(`${ROWS.usageLimit} — a usage limit that recurs past the second reset, seven hours out, is still waited out and resumed with no ruling`, async () => {
       await holds(ROWS.usageLimit, async () => {
         const RESUMES = 3
@@ -741,8 +776,12 @@ for (const vendor of VENDORS)
   })
 
 /** The stdout records a vendor's CLI prints when the subscription's usage limit ends its turn, resetting 30 minutes after `now`. */
-function usageLimited(vendor: Vendor, now: number): { records: Record<string, unknown>[]; exitCode: number } {
-  const reset = new Date(now + 30 * 60_000)
+function usageLimited(
+  vendor: Vendor,
+  now: number,
+  resetOffsetMs = 30 * 60_000
+): { records: Record<string, unknown>[]; exitCode: number } {
+  const reset = new Date(now + resetOffsetMs)
   if (vendor === 'claude')
     return {
       records: [
