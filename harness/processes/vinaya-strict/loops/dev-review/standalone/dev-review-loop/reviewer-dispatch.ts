@@ -19,7 +19,7 @@ import {
   classifyFinding,
   type DeferralReason,
   type FindingDeferralContext,
-  isProseLocation,
+  isProseOnlyEvidence,
   SECURITY_SEVERITY_ORDER,
   type ReviewPolicy
 } from '@harness/workflow/tools/task-contract/review-policy'
@@ -799,12 +799,25 @@ export class ReviewerResultRejected extends Error {
   }
 }
 
+/** The `F<n> <class>[ <state>]:` head of a finding description: numbering and re-review state, not what the finding says. */
+const FINDING_HEAD = /^\s*F\d+(?:\s+\S+)?(?:\s+(?:open|fix-claimed|reproduced|resolved))?:/
+
+/** A freshly reported finding is open whatever state its head claims: the head's state token is dropped and its class kept. */
+function dropFindingState(description: string): string {
+  return description.replace(
+    /^(\s*F\d+(?:\s+(?!(?:open|fix-claimed|reproduced|resolved):)\S+)?)\s+(?:open|fix-claimed|reproduced|resolved):/,
+    '$1:'
+  )
+}
+
 /**
- * The description fingerprint the repeat-finding stop compares: lower-cased,
- * every run of whitespace and punctuation collapsed to one space, trimmed.
+ * The description fingerprint the repeat-finding stop compares, taken without
+ * the `F<n> <class>[ <state>]:` head: lower-cased, every run of whitespace and
+ * punctuation collapsed to one space, trimmed.
  */
 export function findingFingerprint(description: string): string {
   return description
+    .replace(FINDING_HEAD, '')
     .toLowerCase()
     .replace(/[\s\p{P}\p{S}]+/gu, ' ')
     .trim()
@@ -820,23 +833,21 @@ export function readIfExists(path: string): string | null {
 
 /**
  * Prose never decides a round: a `NOT MET` whose evidence
- * names only a PR body section, a comment, or a role file — reused from
- * `@attalabs/process-vinaya`'s `isProseLocation`, the SAME predicate
- * `evaluateReviewFindings`'s body-located `MINOR` cap already applies to a
- * finding's `location` field (that cap is untouched by this task; this is a
- * separate use of the same predicate, over an objective's `evidence` field
- * instead) — is reclassified `MET`, evidence annotated `(prose note)`,
+ * names only a PR body section, a comment, or a role file — decided by
+ * `isProseOnlyEvidence` (`review-policy.ts`), which reads the whole evidence
+ * and never calls it prose once it cites any other repository file path — is
+ * reclassified `MET`, evidence annotated `(prose note)`,
  * before either the rendered verdict comment or `assessRound`'s own
  * `objectives` observation ever sees it. `harness/processes/vinaya-strict/executing/code-reviewer/doctrine.md` and
  * `harness/processes/vinaya-strict/executing/security-reviewer/doctrine.md` tell the reviewer why: `NOT MET` requires a
  * code or test location now. A `NOT MET` naming a real source or test file
- * is untouched (`isProseLocation`'s own `FILE_SHAPED_LOCATION` gate) — this
+ * is untouched, whatever else its evidence mentions — this
  * never downgrades a real objective failure, only a prose-only citation of
  * one.
  */
 export function reclassifyProseOnlyNotMet(results: readonly ObjectiveResult[]): ObjectiveResult[] {
   return results.map((r) =>
-    r.status === 'NOT MET' && isProseLocation(r.evidence)
+    r.status === 'NOT MET' && isProseOnlyEvidence(r.evidence)
       ? { ...r, status: 'MET' as const, evidence: `${r.evidence} (prose note)` }
       : r
   )
@@ -894,7 +905,7 @@ export function relocateStagedPrBodyFinding(finding: Finding): Finding {
  * `{ file, line: null }`. A `file:line:col` reads the FIRST number as the line.
  */
 export function parseFindingLocation(location: string): { file: string; line: number | null } {
-  const trimmed = location.trim()
+  const trimmed = location.trim().replace(/^(?:\.\/)+/, '')
   const m = /^(.*?):(\d+)(?::\d+)?$/.exec(trimmed)
   if (m) return { file: m[1] as string, line: Number(m[2]) }
   return { file: trimmed, line: null }
@@ -1082,7 +1093,7 @@ export function buildVerdictFromReview(
   // binding check; the rules below are the ones every review — posted by
   // hand or dispatched — is held to.
   const findings: Finding[] = review.findings.map((f, i) => {
-    const description = oneLine(f.description ?? '') || '(no description given)'
+    const description = dropFindingState(oneLine(f.description ?? '') || '(no description given)')
     try {
       checkDocCorrectnessSearch(description, i + 1)
     } catch (err) {
