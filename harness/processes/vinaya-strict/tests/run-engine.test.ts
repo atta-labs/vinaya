@@ -166,6 +166,23 @@ test('self-hosted source admission binds legacy checkpoints to their controller 
   expect(selfHostedSourceOrigin(runtime, 7, 'atta-labs/vinaya')).toBe('https://github.com/atta-labs/vinaya.git')
   expect(() => selfHostedSourceOrigin(runtime, 7, 'other/vinaya')).toThrow('controller repository')
 })
+
+test('a repository-only source binding keeps SSH for the bound repository', () => {
+  const runtime = fixtureDir('legacy-source-ssh-')
+  const checkout = fixtureDir('legacy-source-checkout-')
+  const control = taskControlDir(runtime, 7)
+  mkdirSync(control, { recursive: true })
+  writeFileSync(join(control, 'publication-authority.json'), JSON.stringify({ repository: 'atta-labs/vinaya' }))
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: checkout, stdio: 'pipe' })
+  git('init')
+  const ssh = 'git@github.com:atta-labs/vinaya.git'
+  git('remote', 'add', 'origin', ssh)
+  expect(selfHostedSourceOrigin(runtime, 7, 'atta-labs/vinaya', checkout)).toBe(ssh)
+  git('remote', 'set-url', 'origin', 'git@github.com:other/vinaya.git')
+  expect(selfHostedSourceOrigin(runtime, 7, 'atta-labs/vinaya', checkout)).toBe(
+    'https://github.com/atta-labs/vinaya.git'
+  )
+})
 import { stagedPullRequestStore } from '../loops/dev-review/v2/flow-v2-live'
 import { ENGINE_FORGE_RETRY_MAX_ATTEMPTS } from '../loops/dev-review/standalone/dev-review-loop/stop-decision'
 import { VINAYA_LAUNCHED_ROLES } from '../integration/policies/launched-roles'

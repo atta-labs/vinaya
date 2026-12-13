@@ -4255,14 +4255,18 @@ function bindPublicationAuthority(runtimeDir: string, task: number, origin: stri
 export function selfHostedSourceOrigin(
   runtimeDir: string,
   task: number,
-  repository = process.env.VINAYA_REPO ?? 'atta-labs/vinaya'
+  repository = process.env.VINAYA_REPO ?? 'atta-labs/vinaya',
+  repoRoot?: string
 ): string {
   if (!/^[\w-]+\/[\w.-]+$/.test(repository))
     throw new Error('Engine source refresh failed: invalid controller repository')
   const authority = readPublicationAuthority(runtimeDir, task)
   if (authority && authority.repository !== repository.toLowerCase())
     throw new Error('Engine source refresh failed: the publication binding differs from the controller repository')
-  const origin = authority?.origin ?? `https://github.com/${repository}.git`
+  const origin =
+    authority && repoRoot !== undefined
+      ? continuedPublicationOrigin(repoRoot, runtimeDir, task)
+      : (authority?.origin ?? `https://github.com/${repository}.git`)
   bindPublicationAuthority(runtimeDir, task, origin)
   return origin
 }
@@ -5146,7 +5150,7 @@ export async function main(argv: readonly string[]): Promise<number> {
   const sourceRoot = selfHostedEngineRoot(repoRoot)
   const sourceFor = (runtimeDir: string, task: number) => {
     if (sourceRoot === undefined) return undefined
-    const origin = selfHostedSourceOrigin(runtimeDir, task)
+    const origin = selfHostedSourceOrigin(runtimeDir, task, undefined, sourceRoot)
     const configRoot = mkdtempSync(join(tmpdir(), 'engine-source-auth-'))
     try {
       return {

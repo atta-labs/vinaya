@@ -2275,6 +2275,26 @@ describe('the self-hosted Engine source checkout', () => {
     commit(source)
     expect(currentEngineSource(checkout, source, loaded, true)).toBe(loaded)
     expect(cleanEngineRevision(checkout)).toBe(loaded)
+    for (const path of [
+      'harness/kernel/conformance/unit/test-env-preload.ts',
+      'packages/vinaya-engine/src/executor/executor-variants.fixture.ts',
+      'harness/processes/vinaya-strict/tools/test-support/mock-gh.ts',
+      'harness/processes/vinaya-strict/loops/dev-review/v2/v2-world.ts'
+    ]) {
+      mkdirSync(dirname(join(source, path)), { recursive: true })
+      writeFileSync(join(source, path), 'export {}')
+    }
+    git(source, 'add', '.')
+    commit(source)
+    expect(currentEngineSource(checkout, source, loaded, true)).toBe(loaded)
+    expect(cleanEngineRevision(checkout)).toBe(loaded)
+    const hook = '.vinaya/hooks/pre-push'
+    mkdirSync(dirname(join(source, hook)), { recursive: true })
+    writeFileSync(join(source, hook), '#!/bin/sh\nexit 0\n')
+    git(source, 'add', '.')
+    commit(source)
+    expect(currentEngineSource(checkout, source, loaded)).toBe(cleanEngineRevision(source))
+    expect(cleanEngineRevision(checkout)).toBe(loaded)
     writeFileSync(join(source, file), 'second')
     git(source, 'add', '.')
     commit(source)
