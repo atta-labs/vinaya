@@ -1258,6 +1258,39 @@ describe('a replacement child returns to the pause its predecessor held', () => 
     })
   }
 
+  test('an active child that crashes after its pause was continued is replaced onto the checkpoint, not the stale pause', async () => {
+    const first = await heldWorld('claude')
+    const path = pauseStatePath(first.runtimeDir, 7)
+    const before = readFileSync(path, 'utf8')
+    const consumed = {
+      version: 1,
+      kind: 'resolution',
+      task: 7,
+      escalationId: 'esc-held',
+      decision: 'resume',
+      authenticatedBy: 'principal-1',
+      authenticatedFrom: 'ruling',
+      consumedAt: '2026-01-01T00:00:00.000Z'
+    }
+    const watch: Watch = {
+      deps: {
+        ...liveResumeDeps,
+        readResolution: () => consumed as never,
+        resolveEscalation: () => {
+          throw new Error('a consumed resolution is never claimed again')
+        }
+      },
+      pollMs: 1,
+      now: () => 0,
+      sleep: async () => {}
+    }
+    const run = replacement(first.runtimeDir, 'claude', watch)
+    expect((await runEngine(run.options)).exitCode).toBe(0)
+    expect(spawns(run.calls).length).toBeGreaterThan(0)
+    expect(readFileSync(path, 'utf8')).toBe(before)
+    expect(readFileSync(loopLogPathFor(null, 7, first.runtimeDir), 'utf8')).not.toContain('the task holds its')
+  })
+
   test('a cancel recorded against the held pause ends the replacement with no turn and no claim', async () => {
     const first = await heldWorld('claude')
     let claims = 0
