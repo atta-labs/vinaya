@@ -51,6 +51,10 @@ import {
   type ReviewPolicy
 } from '@harness/workflow/tools/task-contract/review-policy'
 import { decideApprovalCarry, type PostedVerdictBodies } from '@harness/workflow/tools/review-gate'
+import {
+  extractCodeReviewVerdict,
+  extractSecurityReviewVerdict
+} from '@harness/workflow/tools/task-contract/verdict-extraction'
 import { ownPatchIdAt, ownPatchInterdiff } from '@harness/kernel/connectors/git/patch-id'
 import {
   fetchConflictingFiles,
@@ -611,6 +615,9 @@ function sendBackAfterApproval(
   extra: Record<string, unknown>,
   observedRemote?: { head: string | null }
 ): { exitCode: number; stdout: string } {
+  // The approved pair is kept on the record before the held files go: the Developer's next turn may leave the
+  // candidate (or its own patch) as it was, and then the same approvals still cover it with no second review.
+  const approved = carriedApprovals(results)?.baseline ?? heldVerdictBodies(results)
   ;(task.bound?.discardHeldVerdicts ?? discardHeldVerdicts)(task.runtimeDir, task.issueNumber, task.reviewRound())
   const previous = latestRecord(results)
   const headBefore = (observedRemote ? observedRemote.head : requiredRead(task.remoteHead)) ?? worktreeHeadOf(task)
@@ -618,7 +625,7 @@ function sendBackAfterApproval(
     exitCode: BACK,
     stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
       counters: { ...(previous?.counters ?? NO_COUNTERS), stallCheck: null },
-      sendBack: { kind, headBefore, detail },
+      sendBack: { kind, headBefore, detail, ...(approved === null ? {} : { baseline: approved }) },
       decision: { type: 'dispatch_developer' },
       ...extra
     })
@@ -2162,8 +2169,8 @@ export async function proveConflictRepair(
   const owed = owedConflictRepair(results)
   if (owed === null) {
     const unchanged = unchangedHeadAfterCiSendBack(task, results)
-    if (unchanged === null) return ok(JSON.stringify({ proof: 'not-owed' }))
-    return pauseOnUnchangedCiHead(task, results, unchanged)
+    if (unchanged !== null) return pauseOnUnchangedCiHead(task, results, unchanged)
+    return reenterWithApprovals(task, results)
   }
   const fns = v2Of(task)
   const previous = latestRecord(results)
@@ -2274,7 +2281,7 @@ export function approvalCarryFor(
   task: TaskInput,
   baseline: PostedVerdictBodies | null,
   head: string,
-  mainTip: string
+  mainTip: string | null
 ): RecordedApprovalCarry {
   const none = (reason: string): RecordedApprovalCarry => ({ kind: 'none', reason, head, mainTip, baseline })
   if (baseline === null) return none('no posted approvals were recorded with the conflict')
@@ -2292,13 +2299,98 @@ export function approvalCarryFor(
     verdicts: baseline,
     current,
     policy,
-    patchIdOf: (sha) => ownPatchIdAt(mainTip, sha, options)
+    patchIdOf: (sha) => (mainTip === null ? null : ownPatchIdAt(mainTip, sha, options))
   })
   if (decision.kind === 'none') return none(decision.reason)
   if (decision.kind === 'carry') return { kind: 'carry', judgedHead: decision.judgedHead, head, mainTip, baseline }
+  if (mainTip === null) return none('the default branch tip needed to compare the own patches could not be read')
   const interdiff = ownPatchInterdiff(mainTip, decision.judgedHead, head, options)
   if (interdiff === null) return none('the change between the two own patches could not be read')
   return { kind: 'interdiff', judgedHead: decision.judgedHead, head, mainTip, interdiff, baseline }
+}
+
+/**
+ * The approved pair a run entering the gates holds, newest first: the one the newest send-back kept on its record (the
+ * approvals an unchanged candidate was sent back from), else the pair this run holds, else the open pull request's
+ * newest authenticated verdict of each seat. A newer blocking or unreadable verdict is read as the newest, so an
+ * older clean pair never stands behind it. Null when nothing is held or posted.
+ */
+function isHeadCovered(echoed: string, head: string): boolean {
+  return head.toLowerCase().startsWith(echoed.toLowerCase())
+}
+
+export function newestApprovedPair(task: TaskInput, results: Results): PostedVerdictBodies | null {
+  const recorded = latestRecord(results)?.sendBack
+  const sendBack = recorded?.kind === 'correction' ? recorded.corrects : recorded
+  // The newest judgment sent the Developer back: no older clean pair, kept, held or posted, stands behind it.
+  if (sendBack?.kind === 'review' || sendBack?.kind === 'live-red') return null
+  // A kept baseline or held pair is the newest judgment of this run, read before any posted comment: the run posts a
+  // verdict only at publication, after the pair it posts, so no posted verdict is newer than a pair the run still
+  // holds or kept. A pair read from the open pull request (below) is the newest authenticated verdict of each seat.
+  if (sendBack?.baseline) return sendBack.baseline
+  const held = heldVerdictBodies(results)
+  if (held !== null) return held
+  if (task.recoveredVerdicts) return task.recoveredVerdicts
+  const open = requiredRead(v2Of(task).findOpenPullRequest)
+  return open === null ? null : safeRead(() => v2Of(task).readPostedVerdicts?.(open.number) ?? null)
+}
+
+/**
+ * The proof step with no conflict owed: the newest approved pair is read and decided once (`approvalCarryFor`)
+ * against the candidate as it stands, before the local checks and a second review. Approvals carry only when the
+ * candidate is the head they judged or carries its own patch, with the brief, objectives, policy and scope ruling
+ * unchanged; the run then goes on to the ready push. A changed candidate, a pair that is not clean, or no pair at
+ * all takes the gates and both reviewers in full: new code is never judged by an interdiff here.
+ */
+function reenterWithApprovals(task: TaskInput, results: Results): { exitCode: number; stdout: string } {
+  const none = ok(JSON.stringify({ proof: 'not-owed' }))
+  const head = worktreeHeadOf(task)
+  const baseline = head === null ? null : newestApprovedPair(task, results)
+  if (head === null || baseline === null) return none
+  const fns = v2Of(task)
+  // A blocking verdict posted on the open pull request for this very head (by the Principal or another session)
+  // is the newest judgment whatever pair this run kept: nothing carries behind it.
+  const open = requiredRead(fns.findOpenPullRequest)
+  const posted = open === null ? null : safeRead(() => fns.readPostedVerdicts?.(open.number) ?? null)
+  const blockedByPosted = (body: string | null, extract: typeof extractCodeReviewVerdict, clear: string): boolean => {
+    if (body === null) return false
+    const verdict = extract([body])
+    // A posted verdict that names no head cannot be read as clean, so it blocks like a negative one.
+    if (verdict.headSha === null) return true
+    return isHeadCovered(verdict.headSha, head) && verdict.value !== clear
+  }
+  if (
+    blockedByPosted(posted?.reviewer ?? null, extractCodeReviewVerdict, 'APPROVE') ||
+    blockedByPosted(posted?.security ?? null, extractSecurityReviewVerdict, 'PASS')
+  ) {
+    fns.log?.(`A blocking verdict is posted for ${head}: no approval carries; both reviewers judge it in full.`)
+    return none
+  }
+  const carry = approvalCarryFor(task, baseline, head, safeRead(fns.readMainTip))
+  if (carry.kind !== 'carry') {
+    const why = carry.kind === 'none' ? carry.reason : 'its own patch changed'
+    fns.log?.(`No approval carries to ${head}: ${why}; both reviewers judge it in full.`)
+    return none
+  }
+  // The local checks and the security scan are skipped only because the pair was cast after them: a same-head pair
+  // judged this commit after its own scan; an equivalent own patch has the byte-identical own diff (same patch id),
+  // so there is no new content for a scan to read. The ready push and the pull request's required CI, including its
+  // own secret scan, still run on this exact head.
+  // Approvals cover a published, clean candidate only: drift from the carried head was never judged by anyone.
+  if (worktreeDriftFrom(task, head) !== null) return none
+  const previous = latestRecord(results)
+  fns.log?.(`The approvals of ${carry.judgedHead} cover ${head}: no reviewer is dispatched again.`)
+  return {
+    exitCode: FORWARD,
+    stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
+      counters: { ...(previous?.counters ?? NO_COUNTERS), stallCheck: null },
+      decision: { type: CONFLICT_REPAIR_PROVEN },
+      head,
+      mainTip: carry.mainTip,
+      answered: previous?.answered ?? null,
+      carry
+    })
+  }
 }
 
 /** Records how the approval decision routed: carried approvals go on to the ready push, anything else to the gates. */

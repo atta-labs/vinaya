@@ -679,7 +679,14 @@ export function latestHeldRequestChanges(root: string, task: number): HeldReques
   return { round: highest, head: reviewer.headSha, rendered: `${reviewerBody}\n\n---\n\n${securityBody}` }
 }
 
-export type HeldCleanVerdict = { round: number; head: string; rendered: string; manifest: ReviewInputManifest }
+export type HeldCleanVerdict = {
+  round: number
+  head: string
+  rendered: string
+  /** The two verdicts as held, each whole. */
+  bodies: { reviewer: string; security: string }
+  manifest: ReviewInputManifest
+}
 
 /**
  * issue-711 O1 — the held-clean counterpart to `latestHeldRequestChanges`,
@@ -731,11 +738,20 @@ export function latestHeldCleanVerdict(root: string, task: number): HeldCleanVer
   if (reviewer.objectivesVersion !== security.objectivesVersion) return null
   if (reviewer.rulingOrdinal === null || reviewer.rulingOrdinal !== security.rulingOrdinal) return null
   if (reviewer.policyDigest === null || reviewer.policyDigest !== security.policyDigest) return null
+  // Both verdicts must echo one manifest version and one scope-ruling binding: a pair cast under different bindings
+  // never reads as one approval of one set of inputs.
+  if ((reviewer.manifestVersion ?? null) !== (security.manifestVersion ?? null)) return null
+  if (JSON.stringify(reviewer.pauseBoundRuling ?? null) !== JSON.stringify(security.pauseBoundRuling ?? null))
+    return null
+  const versioned = reviewer.manifestVersion === 2
   return {
     round: highest,
     head: reviewer.headSha,
     rendered: `${reviewerBody}\n\n---\n\n${securityBody}`,
+    bodies: { reviewer: reviewerBody, security: securityBody },
     manifest: {
+      ...(versioned ? { manifestVersion: 2 as const } : {}),
+      ...(versioned ? { pauseBoundRuling: reviewer.pauseBoundRuling ?? null } : {}),
       headSha: reviewer.headSha,
       baseSha: reviewer.baseSha,
       briefHash: reviewer.briefHash,

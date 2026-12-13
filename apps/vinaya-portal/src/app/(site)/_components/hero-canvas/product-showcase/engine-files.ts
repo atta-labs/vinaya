@@ -32,7 +32,8 @@ steps:
   - { id: reconcile-external-state, type: mechanical, action: vinaya.v2-reconcile-external-state }
   - { id: prepare-sources, type: mechanical, action: vinaya.prepare-sources }
   # As in version 1, the Developer is listed before the decision that routes to it: true (no pull request is open
-  # yet, or the open one conflicts) develops, false (one is open and mergeable) attaches at the local checks.
+  # yet, or the open one conflicts) develops, false (one is open and mergeable) attaches at the proof step,
+  # which carries an approved pair that still binds the candidate.
   - id: develop
     type: agent
     role: developer
@@ -45,7 +46,7 @@ steps:
     type: mechanical
     action: vinaya.choose-start
     depends_on: [prepare-sources]
-    decision: { examine: reconcile-external-state, if_true: develop, if_false: run-mechanical-gates, max_revisions: 3 }
+    decision: { examine: reconcile-external-state, if_true: develop, if_false: prove-conflict-repair, max_revisions: 3 }
   # The Developer's turn is validated as in version 1, except that its staged pull request stands for an open one.
   - { id: validate-developer-output, type: mechanical, action: vinaya.validate-developer-output, depends_on: [develop] }
   - id: classify-developer-output

@@ -90,6 +90,27 @@ describe('the Evidence write reuses the ready push run', () => {
     expect(existsSync(marker)).toBe(false)
   })
 
+  test('a republished head never reuses the receipt of the head before it: the tests run again for the new commit', async () => {
+    const { dir, marker } = worktree()
+    const cache = memoryCache()
+    const command = readyTestCommand([join(dir, 'a.test.ts')])
+    expect(await recordGreenTestRun(command, '1 pass', dir, 'pre-push', cache)).toBe(true)
+    // The head moves: a new commit on the same branch.
+    writeFileSync(join(dir, 'b.txt'), 'later\n')
+    const env = { ...process.env }
+    for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key]
+    execFileSync('git', ['add', '.'], { cwd: dir, env, stdio: 'ignore' })
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'later'], {
+      cwd: dir,
+      env,
+      stdio: 'ignore'
+    })
+    const testLine = extractAgentCommandLines(withReadyTestCommand(BODY, command)).map(agentCommandText)[0] as string
+    const result = await runAgentCommand(testLine, 60000, dir, {}, cache)
+    expect(result.reusedFrom).toBeUndefined()
+    expect(existsSync(marker)).toBe(true)
+  })
+
   test('the body names the selection relative to the worktree, and that line still reuses the hook run per file', async () => {
     const { dir, marker } = worktree()
     const cache = memoryCache()

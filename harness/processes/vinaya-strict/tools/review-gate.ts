@@ -571,7 +571,7 @@ export function newestVerdictBodies(
 
 /**
  * Whether a pull request's posted approvals cover a repaired head: `carry` when
- * both still bind it (the same `compareManifest` the gate reads, with every
+ * both still bind it — the head they judged itself (every other identity unchanged), or a repaired head (the same `compareManifest` the gate reads, with every
  * non-head field — brief, objectives, ruling, pause binding, manifest version,
  * policy — unchanged, and the pull request's own patch at the judged head and
  * at the repaired head carrying one patch identity); `interdiff` when every
@@ -619,8 +619,9 @@ export function decideApprovalCarry(input: {
   const judgedHead = codeReview.headSha
   if (judgedHead === null || security.headSha === null || !isBoundToHead(security, judgedHead))
     return { kind: 'none', reason: 'the two verdicts do not name one judged head' }
-  if (isBoundToHead(codeReview, current.headSha))
-    return { kind: 'none', reason: `the verdicts already judged ${current.headSha}` }
+  // The verdicts judged this very head: they cover it only when every identity — head, base, brief, objectives,
+  // ruling, scope-ruling binding, manifest version and policy — still binds; a matching sha alone proves nothing.
+  const sameHead = isBoundToHead(codeReview, current.headSha)
   const echoed = (v: VerdictExtraction): EchoedManifest => ({
     manifestVersion: v.manifestVersion,
     headSha: v.headSha,
@@ -637,6 +638,10 @@ export function decideApprovalCarry(input: {
   ).filter((field) => bindings.some((binding) => !binding[field]))
   if (moved.length > 0)
     return { kind: 'none', reason: `the review inputs moved since the approvals: ${moved.join(', ')}` }
+  if (sameHead) {
+    if (bindings.every((binding) => binding.bound)) return { kind: 'carry', judgedHead }
+    return { kind: 'none', reason: `the verdicts judged ${current.headSha}, but its review inputs moved since` }
+  }
   const judged = input.patchIdOf(judgedHead)
   const repaired = input.patchIdOf(current.headSha)
   if (judged === null || repaired === null)

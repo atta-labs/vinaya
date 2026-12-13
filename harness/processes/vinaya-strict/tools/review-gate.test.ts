@@ -1508,6 +1508,27 @@ describe('approvals carried to a repaired head', () => {
     expect(decide(approvals)).toEqual({ kind: 'carry', judgedHead: JUDGED })
   })
 
+  it('carries approvals that judged the very head only while every review input still binds', () => {
+    const same = {
+      ...approvals,
+      reviewer: verdict('APPROVE', { head: REPAIRED }),
+      security: verdict('PASS', { head: REPAIRED })
+    }
+    expect(decide(same)).toEqual({ kind: 'carry', judgedHead: REPAIRED })
+    // A matching sha alone proves nothing: a moved ruling, policy or brief is no approval of the same head.
+    expect(decide(same, samePatch, { rulingOrdinal: 1 }).kind).toBe('none')
+    expect(decide(same, samePatch, { policyDigest: 'other' }).kind).toBe('none')
+    expect(decide(same, samePatch, { briefHash: 'f'.repeat(64) }).kind).toBe('none')
+    // A scope-ruling binding the approvals never saw is a moved input too.
+    const pause = { rulingId: 'pr#1', pauseId: 'p1', contentDigest: 'd'.repeat(64) }
+    expect(decide(same, samePatch, { pauseBoundRuling: pause }).kind).toBe('none')
+    // Mixed or superseded: one seat judged another head, or a newer blocking verdict stands behind the clean one.
+    expect(decide({ reviewer: same.reviewer, security: verdict('PASS', { head: JUDGED }) }).kind).toBe('none')
+    expect(decide({ reviewer: verdict('REQUEST_CHANGES', { head: REPAIRED }), security: same.security }).kind).toBe(
+      'none'
+    )
+  })
+
   it('asks for an interdiff review when the own patch changed, and refuses when git could not compare', () => {
     expect(decide(approvals, changedPatch)).toEqual({ kind: 'interdiff', judgedHead: JUDGED })
     expect(decide(approvals, () => null).kind).toBe('none')

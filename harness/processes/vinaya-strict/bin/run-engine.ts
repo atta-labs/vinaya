@@ -2829,11 +2829,17 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         !(await (options.heldPullRequestConflicts ?? heldPullRequestConflictsLive(options.taskInput))())
       if (choice.kind !== 'completed' && choice.kind !== 'exhausted' && recovery?.held && !heldUsable)
         narrate('held clean verdict not published: the pull request is in conflict with the default branch')
+      // Version 2 never publishes a held pair on its own: the Flow decides it once against the candidate, and a
+      // carried pair still goes through the ready push and the pull request's required CI.
+      if (recovery?.held && heldUsable && options.taskInput?.flow === 'v2' && choice.kind !== 'completed') {
+        narrate(`held clean verdict from round ${recovery.held.round} still covers the head; the gates decide it`)
+        options.taskInput.recoveredVerdicts = recovery.held.bodies
+      }
       if (choice.kind === 'completed') {
         legOutcome = { reason: 'completed' }
       } else if (choice.kind === 'exhausted') {
         legOutcome = { reason: 'exhausted' }
-      } else if (recovery?.held && heldUsable) {
+      } else if (recovery?.held && heldUsable && options.taskInput?.flow !== 'v2') {
         // A clean verdict pair still bound to the current head is published as it stands: no review is dispatched again.
         narrate(`held clean verdict from round ${recovery.held.round} still covers the head; publishing it`)
         options.taskInput?.seedRound?.(recovery.held.round)
