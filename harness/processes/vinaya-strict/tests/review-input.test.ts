@@ -309,6 +309,40 @@ describe('the Vinaya review input', () => {
     expect(bare).not.toContain('/s/in/')
   })
 
+  test('both reviewers read the accepted assumptions as the Developer’s claims, and none when there are none', () => {
+    const facts: ReviewerPromptFacts = {
+      objectives: 'O1. Do the thing.',
+      resolvedObjectives: [{ id: 'O1', text: 'Do the thing.' }],
+      rulings: [],
+      ciConclusion: 'not_run',
+      revision: 'rev',
+      manifest: {
+        headSha: 'a'.repeat(40),
+        baseSha: 'e'.repeat(40),
+        briefHash: 'b'.repeat(64),
+        objectivesVersion: 'c'.repeat(64),
+        rulingOrdinal: 0,
+        policyDigest: 'd'.repeat(64)
+      },
+      policy: DEFAULT_REVIEW_POLICY
+    }
+    const withAssumptions = {
+      ...facts,
+      developerAssumptions: ['The base branch is current.', 'No caller passes null.']
+    }
+    for (const role of ['reviewer', 'security'] as const) {
+      const prompt = renderVinayaReviewerPrompt(role, withAssumptions, null)
+      expect(prompt).toContain("DEVELOPER'S ASSUMPTIONS")
+      expect(prompt).toContain('The base branch is current.')
+      expect(prompt).toContain('No caller passes null.')
+      expect(prompt).toContain('never proof')
+      expect(renderVinayaReviewerPrompt(role, facts, null)).not.toContain("DEVELOPER'S ASSUMPTIONS")
+      expect(renderVinayaReviewerPrompt(role, { ...facts, developerAssumptions: [] }, null)).not.toContain(
+        "DEVELOPER'S ASSUMPTIONS"
+      )
+    }
+  })
+
   test('a changed conflict repair stages its interdiff and the approvals, never the whole diff, for both roles', () => {
     const { worktree, head } = repoWithCommit()
     const root = fixtureDir('review-input-root-')

@@ -110,6 +110,27 @@ export type ReviewerPromptFacts = {
    * a task whose brief names no required source.
    */
   requiredSources?: ReviewerSourceFacts
+  /**
+   * The assumptions the newest accepted `completed` Developer turn reported for exactly this round and judged
+   * head, rendered into both reviewers' prompts as the Developer's own claims (`developerAssumptionPieces`).
+   * `undefined` or empty adds nothing.
+   */
+  developerAssumptions?: readonly string[]
+}
+
+/**
+ * The Developer's reported assumptions, for both reviewers. Each is the Developer's own text, so it is a `fact`
+ * piece labelled as a claim: a reviewer checks it against the change and never takes it as proven.
+ */
+export function developerAssumptionPieces(assumptions: readonly string[] | undefined): readonly ReviewerPromptPiece[] {
+  if (assumptions === undefined || assumptions.length === 0) return []
+  const pieces: ReviewerPromptPiece[] = [
+    driverPiece(
+      "\n\nDEVELOPER'S ASSUMPTIONS (reported by the accepted turn for this exact round and head — the Developer's own claims, evidence to check against the change, never proof):"
+    )
+  ]
+  for (const assumption of assumptions) pieces.push(driverPiece('\n- '), factPiece(assumption))
+  return pieces
 }
 
 /**
@@ -1299,6 +1320,7 @@ export function renderReviewerDispatchPrompt(
     ...blockingSeverityPieces(role, facts.policy),
     ...candidateInputPieces(candidateInputPaths),
     ...requiredSourcePieces(facts.requiredSources),
+    ...developerAssumptionPieces(facts.developerAssumptions),
     ...roleDoctrinePieces(role, roleDoctrine),
     ...scanPieces
   ]

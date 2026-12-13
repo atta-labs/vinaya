@@ -5,7 +5,12 @@ import { join, resolve } from 'node:path'
 import { parse } from 'yaml'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
-import { decodeLoopState, type latestRecord, recordOutput } from '@harness/workflow/executing/actions'
+import {
+  acceptedAssumptionsFor,
+  decodeLoopState,
+  type latestRecord,
+  recordOutput
+} from '@harness/workflow/executing/actions'
 import {
   V2_APPROVED_REPAIR_ALLOWANCE,
   exhaustedPause,
@@ -37,6 +42,7 @@ import {
   TASK,
   runV2,
   type Scenario,
+  type World,
   setUpWorld,
   tearDownWorld
 } from './v2-world'
@@ -209,6 +215,110 @@ describe("the loop's own git processes in one scenario", () => {
       }
     }
     expect(repeated).toEqual([])
+  })
+})
+
+/**
+ * A Developer turn that commits and stages the pull request as the default turn does, reporting `output`. A
+ * correction turn answers a rejected result and must leave the head where it was, so `commits` can hold it back.
+ */
+const reporting =
+  (output: (attempt: number) => unknown, commits: (attempt: number) => boolean = () => true) =>
+  (attempt: number, world: World): { output: unknown; act: () => void } => ({
+    output: output(attempt),
+    act: () => {
+      if (!commits(attempt)) return
+      world.commit(true)
+      world.staged = { title: 'Feat(sample): Do the thing', body: `Closes #${TASK}` }
+      world.remoteAfterTurn.push(world.remote)
+    }
+  })
+
+for (const agent of AGENTS) {
+  describe(`the Developer's assumptions reach both reviewers (${agent})`, () => {
+    test('every launch schema requires a bounded assumptions list, and an empty list is explicit', async () => {
+      const observed = await runV2(agent)
+      expect(observed.outcome).toBe('completed')
+      const completed = (observed.developerSchemas[0] as any).properties.turnResult.anyOf[0]
+      expect(completed.required).toContain('assumptions')
+      expect(completed.properties.assumptions.type).toBe('array')
+      expect(completed.properties.assumptions.maxItems).toBe(8)
+      expect(completed.properties.assumptions.items.maxLength).toBe(400)
+      for (const role of ['code-reviewer', 'security-reviewer'] as const)
+        expect(observed.prompts[role][0]).not.toContain("DEVELOPER'S ASSUMPTIONS")
+    })
+
+    test('the accepted list of the judged round and head is in both reviewer prompts, and no earlier round supplies it', async () => {
+      const observed = await runV2(agent, {
+        developer: reporting((attempt) =>
+          confident(90, attempt === 1 ? [] : ['R1-CR-1'], [`assumed in turn ${attempt}`])
+        ),
+        reviewer: (role, attempt) => (role === 'code-reviewer' && attempt === 1 ? 'request-changes' : 'approve')
+      })
+      expect(observed.outcome).toBe('completed')
+      for (const role of ['code-reviewer', 'security-reviewer'] as const) {
+        expect(observed.prompts[role][0]).toContain('assumed in turn 1')
+      }
+      const second = observed.prompts['code-reviewer'][1]!
+      expect(second).toContain('assumed in turn 2')
+      expect(second).not.toContain('assumed in turn 1')
+    })
+
+    test('a rejected turn supplies nothing: only its corrected result reaches the reviewers', async () => {
+      const tooMany = Array.from({ length: 9 }, (_, index) => `rejected claim ${index}`)
+      const observed = await runV2(agent, {
+        developer: reporting(
+          (attempt) => confident(90, [], attempt === 1 ? tooMany : ['corrected claim']),
+          (attempt) => attempt === 1
+        )
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(2)
+      for (const role of ['code-reviewer', 'security-reviewer'] as const) {
+        expect(observed.prompts[role][0]).toContain('corrected claim')
+        expect(observed.prompts[role][0]).not.toContain('rejected claim')
+      }
+    })
+
+    test('a result recorded without the field is corrected on a fresh v2 turn, never read as an empty list', async () => {
+      const legacy = confident(90)
+      delete (legacy.turnResult as { assumptions?: unknown }).assumptions
+      const observed = await runV2(agent, {
+        developer: reporting(
+          (attempt) => (attempt === 1 ? legacy : confident(90, [], ['now reported'])),
+          (attempt) => attempt === 1
+        )
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(2)
+      expect(observed.prompts.developer[1]).toContain('assumptions: required')
+      expect(observed.prompts['code-reviewer'][0]).toContain('now reported')
+    })
+  })
+}
+
+describe('a stored accepted record stands only for its own round and head', () => {
+  const stored = (round: number, head: string) =>
+    ({
+      'validate-developer-output': {
+        kind: 'mechanical',
+        exitCode: 0,
+        stdout: JSON.stringify({ acceptedAssumptions: { round, head, assumptions: ['kept'] } })
+      }
+    }) as never
+  test('another round, another head, a malformed record or none supplies no assumptions', () => {
+    expect(acceptedAssumptionsFor(stored(2, 'h1'), 2, 'h1')).toEqual(['kept'])
+    expect(acceptedAssumptionsFor(stored(2, 'h1'), 3, 'h1')).toEqual([])
+    expect(acceptedAssumptionsFor(stored(2, 'h1'), 2, 'h2')).toEqual([])
+    expect(acceptedAssumptionsFor({} as never, 2, 'h1')).toEqual([])
+    const malformed = {
+      'validate-developer-output': {
+        kind: 'mechanical',
+        exitCode: 0,
+        stdout: JSON.stringify({ acceptedAssumptions: { round: 2, head: 'h1', assumptions: [1] } })
+      }
+    } as never
+    expect(acceptedAssumptionsFor(malformed, 2, 'h1')).toEqual([])
   })
 })
 

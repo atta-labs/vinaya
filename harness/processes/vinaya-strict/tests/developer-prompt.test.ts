@@ -17,6 +17,7 @@ import {
   conflictMergeText,
   type DeveloperPromptFacts,
   developerPrompt,
+  ASSUMPTIONS_NOTE_V2,
   FLOW_V2_NOTE,
   TEST_RUN_RULE_V2,
   roundTestFailureOf,
@@ -354,6 +355,19 @@ describe('a conflict re-entry in a fresh run generation', () => {
     expect(developerPrompt('x', FACTS, results, { resumeSessionId: SESSION })).toContain(
       'git merge --no-commit origin/main'
     )
+  })
+})
+
+describe('the assumptions instruction, in version 2 only', () => {
+  test('a version 2 first turn and a later version 2 turn are asked for assumptions; a version 1 turn is not', () => {
+    const later = { develop: mech(0), 'build-revision-handoff': mech(0, JSON.stringify(handoff)) }
+    expect(developerPrompt('', { ...FACTS, flow: 'v2' }, {})).toContain(ASSUMPTIONS_NOTE_V2)
+    expect(developerPrompt('x', { ...ROUND2, flow: 'v2' }, later, { resumeSessionId: SESSION })).toContain(
+      ASSUMPTIONS_NOTE_V2
+    )
+    expect(developerPrompt('', FACTS, {})).not.toContain(ASSUMPTIONS_NOTE_V2)
+    expect(developerPrompt('x', ROUND2, later, { resumeSessionId: SESSION })).not.toContain(ASSUMPTIONS_NOTE_V2)
+    expect(ASSUMPTIONS_NOTE_V2).toContain('Report an empty list when you made none')
   })
 })
 

@@ -391,6 +391,7 @@ import {
   knownFindingIdsOf,
   gatePollOf,
   readAssessment,
+  acceptedAssumptionsFor,
   recordedDispatch,
   recordedScanOutcome,
   recordedVerdicts,
@@ -3832,6 +3833,7 @@ export async function liveTaskInput(
     const dispatched = recordedDispatch(results)?.inputs ?? null
     const objectives = dispatched ?? null
     const live = objectives === null ? forge.resolveIssueObjectives(args.task) : null
+    const reviewedManifest = dispatched?.manifest ?? manifestAt(judgedHead())
     const facts: ReviewerPromptFacts = {
       objectives: dispatched?.objectivesText ?? live?.text ?? '',
       resolvedObjectives: dispatched?.objectives ?? live?.objectives ?? [],
@@ -3849,8 +3851,12 @@ export async function liveTaskInput(
           ? 'not_run'
           : forge.fetchCiConclusion(judgedHead()),
       revision: forge.fetchSourceRevision(args.task),
-      manifest: dispatched?.manifest ?? manifestAt(judgedHead()),
+      manifest: reviewedManifest,
       policy: policyNow(),
+      // The accepted turn's assumptions for exactly this round and judged head, for both reviewers.
+      ...(args.flow === 'v2'
+        ? { developerAssumptions: acceptedAssumptionsFor(results, round, reviewedManifest.headSha) }
+        : {}),
       // The scan outcome reaches the security prompt only.
       ...(role === 'security' ? { configScan: recordedScanOutcome(results) } : {})
     }
@@ -3874,7 +3880,8 @@ export async function liveTaskInput(
     branch,
     issueNumber: args.task,
     worktreePath,
-    developerContext: { knownFindingIds: [], requiredSources: [] },
+    // Engine flow v2 asks every completed turn for its assumptions; older flows and checkpoints do not.
+    developerContext: { knownFindingIds: [], requiredSources: [], requireAssumptions: args.flow === 'v2' },
     bound: {
       checkTaskDispatchReadiness: forge.checkTaskDispatchReadiness,
       createTaskWorktree: forge.createTaskWorktree,

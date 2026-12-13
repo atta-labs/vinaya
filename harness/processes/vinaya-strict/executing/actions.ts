@@ -917,6 +917,7 @@ function judgeTurn(
   const validation = validateDeveloperTurnResult(agentOutput(results, 'develop'), {
     knownFindingIds,
     requiredSources: task.developerContext.requiredSources,
+    requireAssumptions: task.developerContext.requireAssumptions,
     permissibleDecisions: PERMISSIBLE_RULING_DECISIONS
   })
   if (!validation.ok) return { ok: false, failures: validation.errors }
@@ -989,6 +990,31 @@ export function recordedDispatch(results: Results): RecordedDispatch | null {
       : null
   } catch {
     return null
+  }
+}
+
+/** The assumptions an accepted completed Developer turn reported, bound to the round and the head it left. */
+export interface AcceptedAssumptions {
+  round: number
+  head: string
+  assumptions: string[]
+}
+
+/**
+ * The assumptions the reviewers of `round` at `head` receive: those the newest Developer validation accepted for
+ * exactly that round and head. A rejected turn, a record of another round or head, a result recorded before the
+ * field existed, or no record at all supplies none.
+ */
+export function acceptedAssumptionsFor(results: Results, round: number, head: string): readonly string[] {
+  const stdout = stdoutOf(results['validate-developer-output'])
+  if (!stdout) return []
+  try {
+    const record = (JSON.parse(stdout) as { acceptedAssumptions?: Partial<AcceptedAssumptions> }).acceptedAssumptions
+    if (record === undefined || record.round !== round || record.head !== head) return []
+    if (!Array.isArray(record.assumptions) || !record.assumptions.every((a) => typeof a === 'string')) return []
+    return record.assumptions
+  } catch {
+    return []
   }
 }
 
@@ -1660,6 +1686,8 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
   const answered = previous?.sendBack ?? null
   const round = task.reviewRound()
   const events: DevReviewLoopEventInput[] = []
+  // The newest accepted completed turn's assumptions, bound to the round and the head the turn left.
+  let acceptedTurn: AcceptedAssumptions | null = null
   const out = (
     exitCode: number,
     fields: { counters?: RoundCounters; sendBack?: SendBack | null; decision?: { type: string; reason?: string } }
@@ -1670,7 +1698,8 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
       ...fields,
       answered: original?.kind ?? null,
       events,
-      decision: fields.decision ?? { type: exitCode === FORWARD ? 'accepted' : 'dispatch_developer' }
+      decision: fields.decision ?? { type: exitCode === FORWARD ? 'accepted' : 'dispatch_developer' },
+      ...(exitCode === FORWARD && acceptedTurn !== null ? { acceptedAssumptions: acceptedTurn } : {})
     })
   })
   /** A decided pause: logged as the standalone loop logs one, made durable, and routed to where its resume continues. */
@@ -1733,6 +1762,8 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
       decision: { type: 'correction' }
     })
   }
+  if (judged.result.status === 'completed' && judged.result.assumptions !== undefined && head !== null)
+    acceptedTurn = { round, head, assumptions: [...judged.result.assumptions] }
   // A finished Developer attempt: the same failure read again after it is a second attempt's.
   state = recordDeveloperAttempt(state)
   const escalation = pauseForAcceptedResult(judged.result)
