@@ -366,7 +366,7 @@ export type BlockerObservation = 'confirmed' | 'unsupported' | 'unknown'
 /** The words that mark a blocker failure as an unsupported claim, not a malformed result. */
 export const UNSUPPORTED_BLOCKER_MARK = "is not supported by the controller's own observation"
 
-export type BlockerRoute = { route: 'pause' } | { route: 'refuse'; failure: string }
+export type BlockerRoute = { route: 'pause' } | { route: 'recover' } | { route: 'refuse'; failure: string }
 
 /**
  * Where a reported blocker goes. Dependency, conflict, preflight and test claims stand only on the controller's own
@@ -399,9 +399,10 @@ export function routeBlocker(
         ? unsupported('no recorded round test blocks this head; fix the failing test in the code or the test')
         : { route: 'pause' }
     default:
-      return observation === 'unsupported'
-        ? unsupported('the forge and worktree show it does not hold; continue the work')
-        : { route: 'pause' }
+      if (observation === 'unsupported')
+        return unsupported('the forge and worktree show it does not hold; continue the work')
+      // A confirmed claim takes the bounded infrastructure recovery: the run re-checks readiness when it resumes.
+      return observation === 'confirmed' ? { route: 'recover' } : { route: 'pause' }
   }
 }
 

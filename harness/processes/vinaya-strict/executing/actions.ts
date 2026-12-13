@@ -384,11 +384,13 @@ function observeBlocker(task: TaskInput, results: Results, kind: string, detail:
   }
 }
 
-/** Whether `repair_plan` returned a finding for a human decision during this review round. */
+/** Whether `repair_plan` returned in this review round: a repaired brief (success) or a finding for a human decision. */
 export function repairFindingRecorded(receipts: readonly RefusalReceipt[], round: number): boolean {
   return receipts.some(
     (r) =>
-      r.kind === 'tool_refusal' && r.tool === 'repair_plan' && r.disposition === 'human_decision' && r.round === round
+      r.tool === 'repair_plan' &&
+      r.round === round &&
+      (r.kind === 'tool_success' || (r.kind === 'tool_refusal' && r.disposition === 'human_decision'))
   )
 }
 
@@ -989,7 +991,7 @@ const loopIdOf = (state: LoopState): string => state.config.loopId
 
 // --- the Developer's turn result ----------------------------------------------
 
-type Judged = { ok: true; result: DeveloperTurnResult } | { ok: false; failures: string[] }
+type Judged = { ok: true; result: DeveloperTurnResult; recover?: boolean } | { ok: false; failures: string[] }
 
 /**
  * The controller's acceptance of the newest Developer turn result: the schema and the semantic rules against this
@@ -1012,6 +1014,7 @@ function judgeTurn(
   if (!validation.ok) return { ok: false, failures: validation.errors }
   const result = validation.result
   const failures: string[] = []
+  let recover = false
   if (result.status === 'blocked') {
     const receipts = safeReceipts(task)
     const route = routeBlocker(
@@ -1023,6 +1026,7 @@ function judgeTurn(
       }
     )
     if (route.route === 'refuse') failures.push(route.failure)
+    recover = route.route === 'recover'
   }
   if (result.status === 'completed') {
     if (round === 1 && result.addressedFindingIds.length > 0)
@@ -1040,7 +1044,7 @@ function judgeTurn(
           `sourceUses: ${use.source} has no delivery receipt the controller recorded — a page counts once read with the fetch_documentation tool; a citation of a source never delivered is not accepted`
         )
   }
-  return failures.length > 0 ? { ok: false, failures } : { ok: true, result }
+  return failures.length > 0 ? { ok: false, failures } : { ok: true, result, ...(recover ? { recover } : {}) }
 }
 
 /**
@@ -1896,6 +1900,12 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
     acceptedTurn = { round, head, assumptions: [...judged.result.assumptions] }
   // A finished Developer attempt: the same failure read again after it is a second attempt's.
   state = recordDeveloperAttempt(state)
+  if (judged.recover === true && judged.result.status === 'blocked')
+    return pause(
+      'infrastructure',
+      'developer_blocked_recovery',
+      `the controller confirmed the Developer's ${judged.result.blocker.kind} claim: ${judged.result.blocker.detail} — the bounded infrastructure retry re-checks it when the run resumes`
+    )
   const escalation = pauseForAcceptedResult(judged.result)
   if (escalation !== null) return pause(escalation.pauseReason, escalation.reasonCode, escalation.message, escalation)
   // A corrected result stands for the turn it corrected: that turn's own pull request and push are judged next.

@@ -641,7 +641,10 @@ for (const agent of AGENTS) {
       expect(repairFindingRecorded([finding], 2)).toBe(true)
       expect(repairFindingRecorded([finding], 3)).toBe(false)
       expect(repairFindingRecorded([{ ...finding, disposition: 'never' }], 2)).toBe(false)
-      expect(repairFindingRecorded([{ ...finding, kind: 'tool_success' as const }], 2)).toBe(false)
+      expect(repairFindingRecorded([{ ...finding, kind: 'tool_success' as const, disposition: undefined }], 2)).toBe(
+        true
+      )
+      expect(repairFindingRecorded([{ ...finding, tool: 'run_checks', kind: 'tool_success' as const }], 2)).toBe(false)
     })
 
     test('an unsupported blocker failure carries the mark the refusal ledger charges on', () => {
@@ -652,7 +655,7 @@ for (const agent of AGENTS) {
 
     test('each blocker kind routes on the controller observation, never the claim', () => {
       const idle = { capped: false, repairTried: false }
-      expect(routeBlocker('dependency_unmerged', 'confirmed', idle).route).toBe('pause')
+      expect(routeBlocker('dependency_unmerged', 'confirmed', idle).route).toBe('recover')
       expect(routeBlocker('conflict_open', 'unsupported', idle).route).toBe('refuse')
       expect(routeBlocker('preflight_failed', 'unknown', idle).route).toBe('pause')
       expect(routeBlocker('test_failure', 'unsupported', idle).route).toBe('refuse')
