@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { defaultControlStoreDeps, readEffect } from '@harness/kernel/connectors/checkpoint/control-store/index'
@@ -10,6 +10,7 @@ import {
   continuedPublicationOrigin,
   continuedPublicationRuntime,
   publicationReadyPolicies,
+  publicationHookExtras,
   publicationRepository,
   publicationRuntime,
   readPublicationRef,
@@ -17,6 +18,7 @@ import {
   recordRunFlow,
   remoteHeadOf
 } from '@harness/workflow/bin/run-engine'
+import { stripVinayaEnv } from '../dispatch/dispatch-fixtures'
 import { pushBranchClassified } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-defaults'
 import { failedCheckLogsOnHead } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop'
 import {
@@ -187,12 +189,41 @@ describe('Engine publication transport reconciliation', () => {
     for (const mode of ['storage', 'ready']) {
       const run = spawnSync('sh', [bound.hookPath, 'origin', 'https://github.com/owner/service.git'], {
         cwd: checkout,
-        env: { ...process.env, VINAYA_PUSH_MODE: mode },
+        env: { ...stripVinayaEnv(process.env), VINAYA_PUSH_MODE: mode },
         input: 'fixture ref\n',
-        encoding: 'utf8'
+        encoding: 'utf8',
+        timeout: 30_000,
+        killSignal: 'SIGKILL'
       })
       expect(run.status).toBe(7)
       expect(run.stdout.trim()).toBe('installed-refusal')
+    }
+  })
+
+  test('controller hook extras refuse relative, worker-writable, symlinked and malformed sources', () => {
+    const checkout = join(runtimeRoot, 'controller')
+    mkdirSync(join(checkout, '.vinaya', 'hooks'), { recursive: true })
+    mkdirSync(join(checkout, '.worktrees'), { recursive: true })
+    execFileSync('git', ['init', '-q'], { cwd: checkout })
+    const tracked = join(checkout, '.vinaya', 'hooks', 'pre-push')
+    const write = (path: string, text: string) => writeFileSync(path, text, { mode: 0o700 })
+    expect(() => publicationHookExtras(checkout, 'relative/pre-push')).toThrow('absolute path')
+    const inGit = join(checkout, '.git', 'hooks', 'extra')
+    write(inGit, '#!/bin/sh\nexit 0\n')
+    expect(() => publicationHookExtras(checkout, inGit)).toThrow('worker-writable')
+    const inWorktree = join(checkout, '.worktrees', 'extra')
+    write(inWorktree, '#!/bin/sh\nexit 0\n')
+    expect(() => publicationHookExtras(checkout, inWorktree)).toThrow('worker-writable')
+    const real = join(runtimeRoot, 'real-hook')
+    write(real, '#!/bin/sh\nexit 0\n')
+    symlinkSync(real, tracked)
+    expect(() => publicationHookExtras(checkout)).toThrow('regular checkout file')
+    rmSync(tracked)
+    const start = '# >>> vinaya:managed:pre-push >>>'
+    const end = '# <<< vinaya:managed:pre-push <<<'
+    for (const body of [`${end}\n${start}\n`, `${start}\n${end}\n${start}\n${end}\n`, `${start}\n`]) {
+      write(tracked, `#!/bin/sh\necho extra\n${body}`)
+      expect(() => publicationHookExtras(checkout)).toThrow('invalid managed block markers')
     }
   })
 

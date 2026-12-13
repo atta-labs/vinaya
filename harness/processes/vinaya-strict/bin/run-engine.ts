@@ -4198,7 +4198,9 @@ export function publicationRuntime(repoRoot: string, home: string, runtimeDir?: 
   if (typeof value?.runtimeDir !== 'string' || resolve(value.runtimeDir) !== value.runtimeDir)
     throw new Error('the controller publication runtime locator is invalid')
   if (runtimeDir !== undefined && resolve(runtimeDir) !== value.runtimeDir)
-    throw new Error('the requested runtime differs from the controller publication runtime for this checkout')
+    throw new Error(
+      `the requested runtime differs from the controller publication runtime for this checkout (recorded in ${path})`
+    )
   return value.runtimeDir
 }
 
