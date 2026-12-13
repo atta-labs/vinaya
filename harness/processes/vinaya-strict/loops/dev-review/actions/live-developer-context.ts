@@ -419,8 +419,8 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         unpushed.dirtyFiles.length > 0
       ) {
         const proof = pushTraceProof(publicationTracePath(root, task, engine, pending, branch, headBefore))
-        // A known refusal permits a Developer to commit the fix as a new intent.
-        if (proof === 'refused' || proof === 'rejected') pending = null
+        // A known refusal, or a push that never started sending, permits a Developer to commit the fix as a new intent.
+        if (proof === 'refused' || proof === 'rejected' || proof === 'unstarted') pending = null
       }
       if (params.reconcileOnly && (pending === null || headBefore !== remoteHeadBefore))
         return {
@@ -1072,7 +1072,7 @@ export function publicationNeedsSettlement(
   const operation = pendingPushOperation(root, task, branch, sha)
   if (!operation) return false
   const proof = pushTraceProof(publicationTracePath(root, task, engine, operation, branch, sha))
-  return proof !== 'refused' && proof !== 'rejected'
+  return proof !== 'refused' && proof !== 'rejected' && proof !== 'unstarted'
 }
 
 function publicationTracePath(
@@ -1090,7 +1090,16 @@ function publicationTracePath(
 }
 
 /** Git's own hook exit in the root push session. Nested Git commands prove nothing about this push. */
-export function pushTraceProof(path: string): 'passed' | 'refused' | 'rejected' | null {
+/**
+ * What the push trace proves about the remote write:
+ * - `passed` / `refused`: the pre-push hook ran and exited 0 / non-zero;
+ * - `rejected`: the remote refused a lease push;
+ * - `unstarted`: the root push session exited non-zero before its pre-push hook ever started. Git runs
+ *   that hook before it sends any object or ref update, so this proves no remote write happened —
+ *   a push that failed to authenticate or connect, for example;
+ * - `null`: nothing provable (a hook that started but never exited, a missing or partial trace).
+ */
+export function pushTraceProof(path: string): 'passed' | 'refused' | 'rejected' | 'unstarted' | null {
   let trace: string
   try {
     trace = readFileSync(path, 'utf8')
@@ -1099,6 +1108,7 @@ export function pushTraceProof(path: string): 'passed' | 'refused' | 'rejected' 
   }
   let session: string | undefined
   let hook: number | undefined
+  let rootExit: number | undefined
   let proof: 'passed' | 'refused' | null = null
   for (const line of trace.split('\n')) {
     try {
@@ -1123,10 +1133,12 @@ export function pushTraceProof(path: string): 'passed' | 'refused' | 'rejected' 
         typeof event.code === 'number'
       )
         proof = event.code === 0 ? 'passed' : 'refused'
+      if (event.event === 'exit' && typeof event.code === 'number') rootExit = event.code
     } catch {
       // A partial trace line carries no proof.
     }
   }
+  if (proof === null && hook === undefined && rootExit !== undefined && rootExit !== 0) return 'unstarted'
   return proof
 }
 
@@ -1225,6 +1237,9 @@ function pushTaskBranchThroughBroker(
     // can retry it, and only while the remote does not already hold the intended SHA.
     if (recovering && operation === 'branch-push' && !engine.recoveryOnly && proof === 'refused' && head !== input.sha)
       return { outcome: 'absent' }
+    // A push that exited before its pre-push hook started sent nothing, whatever the operation:
+    // retry it while the remote does not already hold the intended SHA.
+    if (recovering && !engine.recoveryOnly && proof === 'unstarted' && head !== input.sha) return { outcome: 'absent' }
     return {
       outcome: 'ambiguous',
       reason:

@@ -7,6 +7,7 @@ import { defaultControlStoreDeps, readEffect } from '@harness/kernel/connectors/
 import { tasksExecutionRoot } from '@harness/kernel/run-paths'
 import {
   bindPublicationGit,
+  controllerAuthEntriesFromScoped,
   continuedPublicationOrigin,
   continuedPublicationRuntime,
   publicationReadyPolicies,
@@ -29,6 +30,7 @@ import {
   defaultPushTaskBranch,
   LeasePushRejected,
   PushHookRefusal,
+  pushTraceProof,
   type LiveDeveloperContextParams,
   mergeInProgress,
   publishDeveloperTurn,
@@ -385,6 +387,111 @@ describe('Engine publication transport reconciliation', () => {
       })
     })
   }
+})
+
+describe('controller authentication for the publication push', () => {
+  test("keeps every scope Git resolves except the checkout's own, including the installation's built-in file", () => {
+    // Apple's Git sets its keychain helper in a built-in file Git reports as scope `unknown`.
+    const output = [
+      'unknown',
+      'credential.helper\nosxkeychain',
+      'global',
+      'http.extraheader\nExample: global',
+      'system',
+      'credential.username\nsystem-user',
+      'local',
+      'credential.helper\nuntrusted-checkout-helper',
+      'worktree',
+      'credential.helper\nuntrusted-worktree-helper',
+      'command',
+      'core.sshcommand\nuntrusted-command',
+      ''
+    ].join('\0')
+    expect(controllerAuthEntriesFromScoped(output)).toEqual([
+      'credential.helper\nosxkeychain',
+      'http.extraheader\nExample: global',
+      'credential.username\nsystem-user'
+    ])
+    expect(controllerAuthEntriesFromScoped('')).toEqual([])
+  })
+
+  test('a system-scope helper reaches the publication environment and a local one never does', async () => {
+    const checkout = join(runtimeRoot, 'controller-system')
+    mkdirSync(checkout)
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: checkout, encoding: 'utf8' })
+    git('init', '-q')
+    git('config', '--local', 'credential.helper', 'untrusted-fixture-helper')
+    git('config', '--local', 'core.hooksPath', '.git/hooks')
+    writeFileSync(join(checkout, '.git', 'hooks', 'pre-push'), '#!/bin/sh\nexit 0\n', { mode: 0o700 })
+    const system = join(runtimeRoot, 'controller-system.gitconfig')
+    writeFileSync(system, '[credential]\nhelper = system-fixture-helper\n')
+    const controller: NodeJS.ProcessEnv = {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: join(runtimeRoot, 'empty.gitconfig'),
+      GIT_CONFIG_SYSTEM: system
+    }
+    delete controller.GIT_CONFIG_NOSYSTEM
+    const bound = await bindPublicationGit(checkout, runtimeRoot, 9, 'https://github.com/owner/repo.git', controller)
+    expect(Object.values(bound.env)).toContain('system-fixture-helper')
+    expect(Object.values(bound.env)).not.toContain('untrusted-fixture-helper')
+    expect(bound.env.GIT_CONFIG_NOSYSTEM).toBe('1')
+  })
+})
+
+describe('the push trace proof', () => {
+  const traceOf = (events: object[]): string => {
+    const path = join(runtimeRoot, `trace-${Math.random().toString(36).slice(2)}.jsonl`)
+    writeFileSync(path, events.map((event) => JSON.stringify(event)).join('\n'))
+    return path
+  }
+
+  test('a push that exits non-zero before its pre-push hook starts proves no remote write', () => {
+    // The shape of a push that could not authenticate: the transport child fails, the root exits 128.
+    const path = traceOf([
+      { event: 'start', sid: 'root' },
+      { event: 'child_start', sid: 'root', child_class: 'remote-https', child_id: 0 },
+      { event: 'exit', sid: 'root/child', code: 128 },
+      { event: 'child_exit', sid: 'root', child_id: 0, code: 128 },
+      { event: 'exit', sid: 'root', code: 128 }
+    ])
+    expect(pushTraceProof(path)).toBe('unstarted')
+  })
+
+  test('a hook that started proves nothing about the write until it exits', () => {
+    const started = traceOf([
+      { event: 'start', sid: 'root' },
+      { event: 'child_start', sid: 'root', child_class: 'hook', hook_name: 'pre-push', child_id: 1 },
+      { event: 'exit', sid: 'root', code: 128 }
+    ])
+    expect(pushTraceProof(started)).toBeNull()
+    const refused = traceOf([
+      { event: 'start', sid: 'root' },
+      { event: 'child_start', sid: 'root', child_class: 'hook', hook_name: 'pre-push', child_id: 1 },
+      { event: 'child_exit', sid: 'root', child_id: 1, code: 1 },
+      { event: 'exit', sid: 'root', code: 1 }
+    ])
+    expect(pushTraceProof(refused)).toBe('refused')
+  })
+
+  test('a clean root exit with no hook, or only a nested session failing, proves nothing', () => {
+    expect(
+      pushTraceProof(
+        traceOf([
+          { event: 'start', sid: 'root' },
+          { event: 'exit', sid: 'root', code: 0 }
+        ])
+      )
+    ).toBeNull()
+    expect(
+      pushTraceProof(
+        traceOf([
+          { event: 'start', sid: 'root' },
+          { event: 'exit', sid: 'root/child', code: 128 }
+        ])
+      )
+    ).toBeNull()
+    expect(pushTraceProof(join(runtimeRoot, 'missing-trace.jsonl'))).toBeNull()
+  })
 })
 
 describe('publication preconditions on the shared live context', () => {
