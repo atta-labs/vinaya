@@ -1621,8 +1621,8 @@ function postPlanReviewRecords(
  * the stored draft's current fingerprint is approved by the review and by the
  * Principal, and every named task is an approved task. A vibe draft has no
  * review: its one task is publishable once the whole-draft check passed at the
- * current fingerprint and the Principal approved it, and no review record is
- * posted on its Issue. A task that already has
+ * current fingerprint and the Principal approved it, and the review record
+ * posted on its Issue names that fingerprint. A task that already has
  * an Issue number is reported, never written again. Before a write, the open
  * Issues carrying the tranche's label are searched for one whose title names
  * the task: an equal one is recorded as the task's Issue, a differing one stops
@@ -1863,11 +1863,10 @@ export async function publishApprovedTasks(
     writePlanDraft(runtimeDir, draft)
     published.push({ task: number, issue: issueNumber, url: written.url, alreadyPublished: false })
   }
-  // No round judged a vibe draft, so there is no review to record on its Issue.
-  if (!vibe) {
-    const recordFindings = postPlanReviewRecords(draft, approved, status.fingerprint, forge, warnings)
-    if (recordFindings !== null) return stopAt(recordFindings)
-  }
+  // A vibe draft's record names the fingerprint its whole-draft check passed at, standing in for the review
+  // round, so its first brief freezes without a hand-posted record; an edit to the Issue later makes it stale.
+  const recordFindings = postPlanReviewRecords(draft, approved, status.fingerprint, forge, warnings)
+  if (recordFindings !== null) return stopAt(recordFindings)
   return { ok: true, tasks: published, warnings }
 }
 

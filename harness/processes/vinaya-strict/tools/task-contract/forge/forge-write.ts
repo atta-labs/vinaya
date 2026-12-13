@@ -86,6 +86,7 @@ import {
   frozenSectionsChanged,
   isTaskIssueBodyShaped,
   isTaskIssueLabelSet,
+  isVibeSingleIssue,
   objectivesEditCommentRefusal,
   parseIssueSurface,
   type ProjectPath,
@@ -647,6 +648,13 @@ export type ForgeValidationInput = {
    * the full eight-field form; a `pr` or Milestone write never sets it.
    */
   singleFix?: boolean
+  /**
+   * The Issue is a light vibe record (`isVibeSingleIssue`): the `issueRationale`
+   * builtin requires only its Boundary, and the `briefSections` builtin only its
+   * Surface and at most three objectives. Chosen once, by the Issue write gate's
+   * entry, from the label set alone.
+   */
+  light?: boolean
 }
 
 const CHECK_BRIEF_SCHEMA = 'brief-schema'
@@ -685,14 +693,16 @@ function runBuiltin(name: BriefBuiltin, input: ForgeValidationInput, cutovers: G
     for: () => checkForField(body),
     closesN: () => checkBriefClosesN(body),
     premiseCoverage: () => checkPremiseCoverage(body, changedFiles),
-    issueRationale: () => checkIssueRationale(body, { singleFix: input.singleFix === true }),
+    issueRationale: () =>
+      checkIssueRationale(body, { singleFix: input.singleFix === true, light: input.light === true }),
     objectives: () => checkIssueObjectives(body, input.issueNumber ?? null, cutovers.objectivesSinceIssue),
     briefSections: () =>
       checkIssueBriefSections(
         body,
         input.issueNumber ?? null,
         cutovers.briefSectionsSinceIssue,
-        cutovers.documentationSinceIssue
+        cutovers.documentationSinceIssue,
+        { light: input.light === true }
       ),
     milestoneShape: () => {
       const result = checkMilestoneShape(body)
@@ -1959,6 +1969,11 @@ const ISSUE_CONTENT_RECOVERY = {
 export type IssueContentInput = {
   body: string
   labels: string[]
+  /**
+   * The Issue is a light vibe record (`isVibeSingleIssue`), decided once by the
+   * Issue write gate's entry: only the checks in `LIGHT_ISSUE_CONTENT_KINDS` run.
+   */
+  light?: boolean
   sharedPackages: string[]
   projectPaths: ProjectPath[]
   retryCommand: string
@@ -2017,6 +2032,27 @@ export type IssueContentInput = {
   /** An unauthenticated fetch of a Documentation URL (`probeDocumentationUrl`) — absent ⇒ the readability rule is dormant. */
   probeDocumentation?: (url: string) => DocumentationProbe
 }
+
+/**
+ * The content checks a light vibe record meets. Every other check — importer
+ * coverage, covering-check decisions, the blast-radius acknowledgement, the
+ * Documentation and docs-read requirements, and the grammar and coverage of
+ * Parts and Test plan — asks for sections the record does not carry.
+ */
+const LIGHT_ISSUE_CONTENT_KINDS: ReadonlySet<keyof typeof ISSUE_CONTENT_RECOVERY> = new Set([
+  'projectsRegistered',
+  'noBriefContent',
+  'knownIssueSections',
+  'surfaceGlobsResolve',
+  'edgeIdsWholeNumbers',
+  'edgesInBackticks',
+  'rationaleSurfaceCoverage',
+  'objectivesRespectBoundary',
+  'noForeignTaskOwnership',
+  'proseAllowsBeyondSurfaceEdit',
+  'prosePathsExist',
+  'quotedCommandsExist'
+])
 
 /**
  * Runs the Issue-only content checks and returns every finding as a
@@ -2099,14 +2135,15 @@ export function validateIssueContent(input: IssueContentInput): CheckError[] {
     ]
   ]
   const errors: CheckError[] = []
-  for (const [messages, kind] of findings) {
+  const graded = input.light === true ? findings.filter(([, kind]) => LIGHT_ISSUE_CONTENT_KINDS.has(kind)) : findings
+  for (const [messages, kind] of graded) {
     const instruction = ISSUE_CONTENT_RECOVERY[kind].replace('{cmd}', input.retryCommand)
     for (const message of messages) {
       errors.push(makeCheckError(CHECK_ISSUE_CONTENT, message, nameTheFix(message, instruction)))
     }
   }
 
-  if (input.probeDocumentation !== undefined) {
+  if (input.probeDocumentation !== undefined && input.light !== true) {
     const readable = checkDocumentationReadable(input.body, input.probeDocumentation)
     const instruction = ISSUE_CONTENT_RECOVERY.documentationReadable.replace('{cmd}', input.retryCommand)
     for (const message of readable.errors) {
@@ -3187,6 +3224,9 @@ export async function collectTaskIssueErrors(
 ): Promise<{ errors: CheckError[]; renderSkipped: string | null }> {
   const deps = { ...defaultTaskIssueValidationDeps, ...depsIn }
   const errors: CheckError[] = []
+  // The one place the light subset is chosen, from the label set alone: the draft check, the
+  // publication, the validate tool and the brief freeze's re-run all enter here.
+  const light = isVibeSingleIssue(labels)
 
   const sections = resolveSections('issue', retryCommand)
   errors.push(
@@ -3197,7 +3237,8 @@ export async function collectTaskIssueErrors(
       changedFiles: [],
       retryCommand,
       issueNumber,
-      singleFix: !isTaskIssueLabelSet(labels)
+      singleFix: !isTaskIssueLabelSet(labels),
+      light
     })
   )
 
@@ -3221,7 +3262,8 @@ export async function collectTaskIssueErrors(
   // contributes to; `null` peers leave the gate dormant rather than silently
   // passing every overlap.
   const allTrackedFiles = listTrackedFiles()
-  const subjectFiles = pinnedFilesOf(body, allTrackedFiles)
+  // A light vibe record meets no collision refusal, so it reads no peers.
+  const subjectFiles = light ? [] : pinnedFilesOf(body, allTrackedFiles)
   // The subject's own task number comes from its title: the one it is written
   // with, else its live one. A failed read is remembered, never guessed.
   const subjectTranche = findTrancheSlug(labels) ?? undefined
@@ -3284,8 +3326,9 @@ export async function collectTaskIssueErrors(
       collisionThreshold: resolveCollisionThreshold(loadConfig()),
       commandReference: readCommandReference(),
       configReference: readConfigReference(),
-      pinnedFileImporters: readPinnedFileImporters(body),
-      pinnedFileChecks: readPinnedFileChecks(body),
+      light,
+      pinnedFileImporters: light ? [] : readPinnedFileImporters(body),
+      pinnedFileChecks: light ? [] : readPinnedFileChecks(body),
       existsInTree: tokenExistsInTree(),
       trackedFiles: allTrackedFiles,
       probeDocumentation: probeDocumentationUrl

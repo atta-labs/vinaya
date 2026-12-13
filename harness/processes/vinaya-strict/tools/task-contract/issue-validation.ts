@@ -109,6 +109,11 @@ export type IssueRationaleOptions = {
    * check applies at all. Defaults to `false`: the full eight-field form.
    */
   singleFix?: boolean
+  /**
+   * The Issue is a light vibe record (`isVibeSingleIssue`): only the Boundary
+   * is required, and any other field present is not graded.
+   */
+  light?: boolean
 }
 
 /**
@@ -132,6 +137,15 @@ export type IssueRationaleOptions = {
 export function checkIssueRationale(body: string, options: IssueRationaleOptions = {}): IssueSectionResult {
   const singleFix = options.singleFix === true
   const errors: string[] = []
+  if (options.light === true) {
+    const boundary = RATIONALE_FIELDS.find((f) => f.name === 'Boundary')
+    if (boundary !== undefined && !hasRationaleField(body, boundary.pattern)) {
+      errors.push(
+        'issue-validation Boundary: rationale field not found in the Issue body — a light vibe Issue carries its Boundary, a free-text line naming the files it pins; every other rationale field is optional.'
+      )
+    }
+    return { status: errors.length > 0 ? 'fail' : 'pass', errors }
+  }
   for (const f of RATIONALE_FIELDS) {
     if (!hasRationaleField(body, f.pattern)) {
       if (singleFix && SINGLE_FIX_OPTIONAL_FIELDS.has(f.name)) continue
@@ -1257,8 +1271,22 @@ export function checkIssueBriefSections(
   body: string,
   issueNumber: number | null,
   sinceBriefSections: number | null = BRIEF_SECTIONS_SINCE_ISSUE,
-  sinceDocumentation: number | null = DOCUMENTATION_SINCE_ISSUE
+  sinceDocumentation: number | null = DOCUMENTATION_SINCE_ISSUE,
+  options: { light?: boolean } = {}
 ): IssueSectionResult {
+  if (options.light === true) {
+    // A light vibe record carries its Surface and one to three objectives; Parts, Test plan, Stop conditions and Documentation are not asked of it.
+    const lightErrors: string[] = []
+    const lightSurface = parseIssueSurface(body)
+    if (!lightSurface.ok) lightErrors.push(...lightSurface.errors.map((e) => `issue-validation Surface: ${e}`))
+    const lightObjectives = objectivesOf(body)
+    if (lightObjectives.ok && lightObjectives.objectives.length > MAX_LIGHT_OBJECTIVES) {
+      lightErrors.push(
+        `issue-validation objectives: a light vibe Issue carries one to ${MAX_LIGHT_OBJECTIVES} objectives, found ${lightObjectives.objectives.length}.`
+      )
+    }
+    return { status: lightErrors.length > 0 ? 'fail' : 'pass', errors: lightErrors }
+  }
   if (sinceBriefSections !== null && issueNumber !== null && issueNumber < sinceBriefSections) {
     return { status: 'pass', errors: [] }
   }
@@ -1280,6 +1308,18 @@ export function checkIssueBriefSections(
   }
 
   return { status: errors.length > 0 ? 'fail' : 'pass', errors }
+}
+
+/** The most objectives a light vibe record carries. */
+export const MAX_LIGHT_OBJECTIVES = 3
+
+/**
+ * true for the one label set that takes the light path: the vibe label with no
+ * tranche label. Every gate and the brief render read the light subset from this
+ * single answer, so a tranche task never reaches it however it is labeled.
+ */
+export function isVibeSingleIssue(labels: string[]): boolean {
+  return hasLabel('vibe', labels) && !hasLabel('tranche', labels)
 }
 
 /** true when any label marks this as a task Issue (the rationale contract applies). */

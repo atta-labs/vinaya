@@ -1240,14 +1240,29 @@ describe('publishApprovedTasks', () => {
       return { runtimeDir: dir, readDraft: (t: string) => readPlanDraft(dir, t), roundLimit: 2 }
     }
 
-    it('is published with no review round once checked and approved, and posts no review record', async () => {
-      const deps = setupVibe(vibe(), true)
-      const { forge, written } = recordingForge()
+    it('is published with no review round once checked and approved, and posts a record the judge reads as current until the Issue is edited', async () => {
+      const stored = vibe()
+      const deps = setupVibe(stored, true)
+      const { forge, written, live } = recordingForge()
       const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
       expect(out.ok).toBe(true)
       expect(written).toHaveLength(1)
-      expect(forge.posted).toEqual([])
       expect(readReviewState(dir, TRANCHE).rounds).toEqual([])
+      // the record is the one the first frozen brief of that Issue reads, naming the fingerprint the check passed at
+      expect(forge.posted.map((p) => p.issue)).toEqual([101])
+      const p = forge.posted[0] as (typeof forge.posted)[number]
+      expect(p.body).toContain(draftFingerprint(stored))
+      const judge = (text: IssueText) =>
+        judgePlanReviewRecord({
+          comments: [{ body: `${p.marker}\n${p.body}\n`, author: 'maintainer' }],
+          principals: ['maintainer'],
+          live: text,
+          related: new Map(),
+          questionVersion: 'q1'
+        })
+      const text = live.get(101) as IssueText
+      expect(judge(text)).toEqual({ state: 'current' })
+      expect(judge({ ...text, labels: [...text.labels, 'vinaya/edited'] }).state).toBe('stale')
       cleanup()
     })
 

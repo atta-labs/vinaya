@@ -25,6 +25,14 @@ import {
 import { checkPinnedFileImportersCovered, boundaryPinnedFiles } from '../../tools/task-contract/issue-validation'
 import { DEPENDENCY_WAIT_BOUND_MS } from '../../tools/task-contract/plan-repair'
 import type { CheckError } from '@harness/kernel/gates/checks/contract'
+import {
+  type IssueText,
+  issueJudgedPartsHash,
+  issueTextHash,
+  judgePlanReviewRecord,
+  PLAN_REVIEW_RECORD_MARKER,
+  renderPlanReviewRecord
+} from '@harness/workflow/tools/plan-review/record'
 
 /** The default branch's `vinaya.config.json` the Principal read (`gh api repos/<owner>/<repo>/contents/vinaya.config.json`) is served, base64-encoded as the contents API returns it. */
 const PRINCIPALS_CONFIG_B64 = Buffer.from(JSON.stringify({ principals: ['daniboomerang'] })).toString('base64')
@@ -1030,6 +1038,55 @@ describe('prepareTask / prepareIssueTask --supersede — an unmerged dependency 
       })
     }
   }
+})
+
+describe('a light vibe Issue freezes its first brief from the record its publication posts', () => {
+  const LIVE: IssueText = {
+    title: 'Fix(planner): Accept a vibe Issue',
+    body: '**Project:** core\n\n## Objectives\n\nO1. A vibe Issue passes the gate.\n',
+    labels: ['vinaya/vibe']
+  }
+  const POSTED = renderPlanReviewRecord({
+    fingerprint: 'sha256:' + 'c'.repeat(64),
+    questionVersion: 'q1',
+    taskHash: issueTextHash(LIVE),
+    taskJudged: issueJudgedPartsHash(LIVE),
+    related: []
+  })
+  const judged = (comments: Array<{ body: string; author: string }>, live: IssueText) =>
+    judgePlanReviewRecord({ comments, principals: ['p'], live, related: new Map(), questionVersion: 'q1' })
+  const freeze = (comments: Array<{ body: string; author: string }>, live: IssueText) => {
+    let marker = ''
+    return prepareIssueTask({ issue: 427 }, {
+      ...preparePostingDeps({
+        readReviewRecord: () => {
+          const verdict = judged(comments, live)
+          return verdict.state === 'stale' ? { state: 'stale' as const, changed: ['the task'] } : verdict
+        },
+        postMarkedComment: (_k, _r, m) => {
+          marker = m
+          return 'https://example.com/brief'
+        }
+      }),
+      assembleAndRenderBriefForIssue: async () => ({ ok: true as const, brief: BRIEF_TEXT, issue: 427 })
+    } as unknown as PrepareIssueTaskDeps).then((result) => ({ result, marker }))
+  }
+
+  it('freezes version 1 with the record the publication posted', async () => {
+    const { result, marker } = await freeze([{ body: `${PLAN_REVIEW_RECORD_MARKER}\n${POSTED}\n`, author: 'p' }], LIVE)
+    expect(result.version).toBe(1)
+    expect(marker).toBe(FROZEN_BRIEF_V1_MARKER)
+  })
+
+  it('refuses with no record, and refuses once the Issue was edited after its record was posted', async () => {
+    const none = await freeze([], LIVE).catch((e: Error) => e)
+    expect((none as Error).message).toContain('no review record')
+    const edited = { ...LIVE, body: `${LIVE.body}\nO2. Another outcome.\n` }
+    const stale = await freeze([{ body: `${PLAN_REVIEW_RECORD_MARKER}\n${POSTED}\n`, author: 'p' }], edited).catch(
+      (e: Error) => e
+    )
+    expect((stale as Error).message).toContain('stale')
+  })
 })
 
 describe('a new run needs a current review record; a run already started does not', () => {

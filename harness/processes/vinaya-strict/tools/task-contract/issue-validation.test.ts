@@ -11,7 +11,8 @@ import { describe, expect, it } from 'vitest'
 import {
   checkDocumentationSourcesDeliverable,
   frozenSectionChangeOutcome,
-  objectivesVersionMarkerPrefixes
+  objectivesVersionMarkerPrefixes,
+  validateIssueContent
 } from './forge/forge-write'
 import { objectivesOf, objectivesVersion } from './objectives'
 import { fenceShapes } from '../../tests/fixtures/fence-shapes'
@@ -47,6 +48,7 @@ import {
   checkDocsWithinSurface,
   checkDocumentationCitesObjective,
   checkIssueType,
+  isVibeSingleIssue,
   checkMilestoneAttach,
   checkNoBriefContent,
   checkNoForeignTaskOwnership,
@@ -4515,5 +4517,79 @@ describe('parseLiveTestPlanItems — objective ids', () => {
     expect(bare).toEqual(['bun apps/cli/src/index.ts doctor'])
     expect(parseLiveTestPlanItems(plan('- **[live]** `bun apps/cli/src/index.ts doctor` `(O1, O2)`'))).toEqual(bare)
     expect(parseLiveTestPlanItems(plan('- **[live]** bun apps/cli/src/index.ts doctor `(O2)`'))).toEqual(bare)
+  })
+})
+
+// The light path: the vibe label with no tranche label takes a light subset of the Issue gate; every other label set meets every gate.
+describe('a light vibe record', () => {
+  const FILE = 'harness/processes/vinaya-strict/tools/task-contract/forge/forge-write.ts'
+  const LIGHT = `**Project:** core
+
+## Objectives
+
+O1. A vibe Issue with a title, objectives, a Surface and a Boundary passes the Issue gate.
+
+## Surface
+
+in: harness/processes/vinaya-strict
+out: harness/kernel
+
+**Boundary** — The Issue gate for one fix. Pinned files: \`${FILE}\`.
+`
+  const content = (labels: string[], body: string, light: boolean) =>
+    validateIssueContent({
+      body,
+      labels,
+      light,
+      sharedPackages: [],
+      projectPaths: [{ name: 'core', path: 'harness/processes/vinaya-strict' }],
+      retryCommand: 'retry',
+      issueNumber: null,
+      briefSectionsSinceIssue: null,
+      resolvesToFile: () => true,
+      readFile: () => null,
+      docOwnersContent: null,
+      subjectRef: '',
+      collisionPeers: null,
+      subjectFiles: [FILE],
+      collisionThreshold: 1,
+      commandReference: { file: null, binary: 'vinaya', commands: [], text: '' },
+      configReference: { files: [], keys: [], text: '' },
+      pinnedFileImporters: [],
+      existsInTree: () => false,
+      trackedFiles: [FILE]
+    }).filter((e) => e.severity !== 'warning')
+
+  it('is chosen by the vibe label with no tranche label, and only by it', () => {
+    expect(isVibeSingleIssue(['vinaya/vibe'])).toBe(true)
+    expect(isVibeSingleIssue(['vinaya/vibe', 'vinaya/tranche:demo-v1'])).toBe(false)
+    expect(isVibeSingleIssue(['vinaya/tranche:demo-v1'])).toBe(false)
+    expect(isVibeSingleIssue([])).toBe(false)
+  })
+
+  it('needs only its Boundary among the rationale fields', () => {
+    expect(checkIssueRationale(LIGHT, { singleFix: true, light: true }).status).toBe('pass')
+    expect(checkIssueRationale(LIGHT, { singleFix: true }).status).toBe('fail')
+    const noBoundary = LIGHT.replace(/\*\*Boundary\*\*.*\n/, '')
+    const r = checkIssueRationale(noBoundary, { singleFix: true, light: true })
+    expect(r.status).toBe('fail')
+    expect(r.errors).toHaveLength(1)
+    expect(r.errors[0]).toContain('Boundary')
+  })
+
+  it('needs its Surface and at most three objectives, and no Parts, Test plan, Stop conditions or Documentation', () => {
+    expect(checkIssueBriefSections(LIGHT, null, null, null, { light: true }).status).toBe('pass')
+    expect(checkIssueBriefSections(LIGHT, null, null, null).status).toBe('fail')
+    const noSurface = LIGHT.replace(/## Surface[\s\S]*?\n\n(?=\*\*Boundary)/, '')
+    expect(checkIssueBriefSections(noSurface, null, null, null, { light: true }).status).toBe('fail')
+    const four = LIGHT.replace('O1.', 'O1. One.\nO2. Two.\nO3. Three.\nO4.')
+    const tooMany = checkIssueBriefSections(four, null, null, null, { light: true })
+    expect(tooMany.status).toBe('fail')
+    expect(tooMany.errors.join(' ')).toContain('one to 3 objectives')
+  })
+
+  it('meets none of the skipped content findings, and the same body without the light subset is refused', () => {
+    expect(content(['vinaya/vibe'], LIGHT, true)).toEqual([])
+    expect(content(['vinaya/tranche:demo-v1'], LIGHT, false).length).toBeGreaterThan(0)
   })
 })
