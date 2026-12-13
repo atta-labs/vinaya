@@ -346,6 +346,7 @@ import {
   uncaughtErrorDetail
 } from '../loops/dev-review/standalone/dev-review-loop/stop-decision'
 import { fetchLoopHistory } from '../loops/dev-review/standalone/dev-review-loop/journal-history'
+import { readSecretScan, type SecretScanResult } from '../loops/dev-review/bin/review-post'
 import {
   buildVerdictFromReview,
   controlStoreRootFor,
@@ -3545,6 +3546,10 @@ export async function liveTaskInput(
     resolveReviewerDoctrine?: (role: 'reviewer' | 'security') => Promise<string | null>
     /** Replaces the functions the security scan, live check and deferred-findings Issue call, for a run that must not reach them. */
     completion?: Partial<BoundFunctions>
+    /** Replaces the read of the required secret-scan check's result for a head, for a run that must not reach the forge. */
+    readSecretScan?: (pr: number, branch: string, head: string) => SecretScanResult
+    /** Replaces the wait between reads of a pending secret scan, so a test never sleeps. */
+    secretScanSleep?: (ms: number) => void
     /** The repository (`owner/repo`) the round's manifest record names. */
     repository?: string
     /** The driver-built address the default branch's tip is read from; absent, the local `origin/main` ref is the base. */
@@ -3707,7 +3712,22 @@ export async function liveTaskInput(
       } as never,
       inputs.manifest,
       policyNow(),
-      inputs.objectives
+      inputs.objectives,
+      {},
+      // A clean secrets claim that cites no scan result is decided from the scan on the judged head. Version 2 reviews
+      // before any pull request exists, where the scan has not run by design.
+      role === 'security'
+        ? {
+            read: () => {
+              const open = forge.findOpenPrForBranch(branch)
+              return open === null
+                ? { status: 'absent' }
+                : (lookups.readSecretScan ?? readSecretScan)(open.number, branch, inputs.manifest.headSha)
+            },
+            notRunYet: args.flow === 'v2' && forge.findOpenPrForBranch(branch) === null,
+            ...(lookups.secretScanSleep ? { sleep: lookups.secretScanSleep } : {})
+          }
+        : null
     )
   // One staged review input per round: a copy of the task head plus the brief, PR body, diff and prior findings.
   const reviewInput = createVinayaReviewInputStager({

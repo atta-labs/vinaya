@@ -47,12 +47,15 @@ import {
   type Finding,
   FindingsParseError,
   invalidObjectiveEvidenceReason,
+  decideCleanSecretsClaim,
   noneFoundClaimCitesScanCheck,
   type ObjectiveResult,
   renderCodeReviewComment,
   renderEscalationComment,
   renderSecurityComment,
-  SECRET_SCAN_CHECK
+  SECRET_SCAN_CHECK,
+  type SecretScanContext,
+  stripSecretsLabel
 } from '../../bin/review-post.js'
 import type { AgentVendor, DispatchHandle } from '../../dispatch/dispatch.js'
 import {
@@ -1043,7 +1046,13 @@ export function buildVerdictFromReview(
    * blocks as before, exactly round 1's behaviour and the fallback for a
    * round whose previous head could not be recovered.
    */
-  deferralContext: FindingDeferralContext = {}
+  deferralContext: FindingDeferralContext = {},
+  /**
+   * How a security summary's clean secrets claim that cites no scan result is
+   * decided: from the scan's own result for the judged head. `null` (the
+   * default) leaves such a claim refused.
+   */
+  secretScan: SecretScanContext | null = null
 ): RoundVerdictParse {
   const headSha = manifest.headSha
   const objectivesVersionAtDispatch = manifest.objectivesVersion
@@ -1218,11 +1227,14 @@ export function buildVerdictFromReview(
 
   // The security summary is the comment's SECRETS line — required by the
   // schema, so never blank — under the same rule `vinaya review post`
-  // applies: a clean claim cites the required secret-scan check's result by
-  // name, never a scanner run, and a clean claim that does not is no review.
-  const secrets = oneLine(review.summary)
+  // applies: a clean claim, labelled or not, is backed by the required
+  // secret-scan check's passing result — cited by name, or read from the scan
+  // itself when the summary cites none — never a scanner run.
+  let secrets = stripSecretsLabel(oneLine(review.summary))
   if (!noneFoundClaimCitesScanCheck(secrets, null)) {
-    throw rejected('summary', `a clean secrets claim must cite a passing \`${SECRET_SCAN_CHECK}\` check result by name`)
+    const decision = decideCleanSecretsClaim(secrets, secretScan)
+    if (!decision.ok) throw rejected('summary', decision.reason)
+    secrets = decision.secrets
   }
 
   const verdict = deriveSecurityVerdict(blockingEligibleFindings, policy)

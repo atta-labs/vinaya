@@ -22,7 +22,7 @@ import {
 import { ensureRunDir, runPath } from '@harness/kernel/run-paths.js'
 import { appendRoleLine } from '@harness/kernel/log/client/loop-log.js'
 import { withPromptFile } from './developer-dispatch.js'
-import { noneFoundClaimCitesScanCheck, opensNoneFoundClaim } from '../../bin/review-post.js'
+import { noneFoundClaimCitesScanCheck, opensNoneFoundClaim, type SecretScanContext } from '../../bin/review-post.js'
 import {
   buildVerdictFromReview,
   renderReviewerDispatchPrompt,
@@ -123,6 +123,8 @@ type ReviewerRoleInput = {
   dispatchOptions: Pick<DispatchOpts, 'effort' | 'roleLogPath' | 'pr'>
   securityScanEvidence?: string
   securityScanFact?: 'pass' | 'fail' | 'absent' | 'pending'
+  /** How a clean secrets claim that cites no scan result is decided; see `decideCleanSecretsClaim`. */
+  securityScan?: SecretScanContext
   onRejectedReview?: (review: ReviewResult) => void
   resolveDoctrine?: (role: 'reviewer' | 'security') => Promise<string | null>
   stageAttempt: (attempt: number) => {
@@ -277,7 +279,8 @@ export async function dispatchReviewerRole(
         facts.manifest,
         input.policy,
         facts.resolvedObjectives,
-        facts.deferralContext ?? {}
+        facts.deferralContext ?? {},
+        input.securityScan ?? null
       )
       return { verdict, review: accepted }
     } catch (err) {
