@@ -10,8 +10,15 @@ import {
   runnerForFlags
 } from '../../../../apps/cli/src/commands/task-run.js'
 import { resolveTaskRunner, VinayaConfigSchema } from '../integration/config/compose.js'
-import { runTask, type RunTaskDeps } from '../loops/dev-review/run-control/task-run.js'
+import { runTask, widenSurfaceContinuationFor, type RunTaskDeps } from '../loops/dev-review/run-control/task-run.js'
+import { readEscalationPacket } from '../loops/dev-review/run-control/read.js'
 import {
+  readPauseState,
+  writePauseState,
+  type PauseState
+} from '../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
+import {
+  recordTaskRunner,
   defaultEngineRunnerDeps,
   engineContinuationArgv,
   engineRunnerScriptPath,
@@ -609,5 +616,61 @@ describe('runTask fresh-start readiness', () => {
     )
     await runTask({ issue: 42, agent: 'claude' }, fixture({ devReviewLoop }))
     expect(loops).toBe(2)
+  })
+})
+
+describe('a durable accepted Engine pause names one widen-surface continuation', () => {
+  const PAUSE: PauseState = {
+    task: 42,
+    round: 2,
+    head: 'headsha2',
+    branch: 'task/t-v1/7',
+    prNumber: null,
+    reason: 'escalation',
+    pausedAt: '2026-01-01T00:00:00.000Z',
+    agent: 'codex',
+    escalationId: '42-2-headsha2',
+    acceptedResult: {
+      status: 'needs_ruling',
+      task: 42,
+      round: 2,
+      head: 'headsha2',
+      generation: 1,
+      escalationId: '42-2-headsha2',
+      question: 'May the Surface widen to `harness/processes/vinaya-strict/integration`?',
+      decisions: ['widen_surface'],
+      summary: 'The command row lives there.'
+    }
+  }
+
+  it('is the same command in the escalation packet before and after a restart, on the Engine runner', () => {
+    const root = mkdtempSync(join(tmpdir(), 'engine-widen-'))
+    try {
+      writePauseState(root, PAUSE)
+      recordTaskRunner(42, 'vinaya-engine', root)
+      const expected =
+        "vinaya task run t-v1 7 --runner vinaya-engine --widen-surface harness/processes/vinaya-strict/integration --reason '<why the Surface widens>' --agent codex"
+      const before = readEscalationPacket(root, 42)
+      expect(before?.permittedNextActions).toContain(
+        `To widen the Surface the Developer asked for (Planner): ${expected}`
+      )
+      // A new process holds nothing in memory: the record on disk is the whole input.
+      expect(widenSurfaceContinuationFor(root, readPauseState(root, 42) as PauseState)).toBe(expected)
+      expect(readEscalationPacket(root, 42)?.permittedNextActions).toEqual(before?.permittedNextActions ?? [])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('names nothing once the record no longer matches its pause, or when no result was accepted', () => {
+    const root = mkdtempSync(join(tmpdir(), 'engine-widen-'))
+    try {
+      writePauseState(root, { ...PAUSE, head: 'moved' })
+      expect(widenSurfaceContinuationFor(root, readPauseState(root, 42) as PauseState)).toBeNull()
+      const { acceptedResult: _result, ...bare } = PAUSE
+      expect(widenSurfaceContinuationFor(root, bare)).toBeNull()
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

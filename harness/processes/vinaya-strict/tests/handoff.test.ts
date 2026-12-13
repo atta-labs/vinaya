@@ -7,9 +7,11 @@ import { join } from 'node:path'
 
 import { createRunControl } from '@attalabs/vinaya-engine'
 import {
+  acceptedScopeResultOf,
   escalationPrOf,
   pauseGrantsBareResume,
-  readPauseState
+  readPauseState,
+  type PauseState
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import {
   DispatchSignInRefused,
@@ -54,6 +56,8 @@ function setup(options: {
   runtimeDir?: string
   /** The restarts the supervisor has already spent on the task. */
   restarts?: number
+  /** The checkpoint generation the run names; absent, the run names none. */
+  generation?: () => number | null
 }) {
   const runtimeDir = options.runtimeDir ?? fixtureDir('handoff-run-')
   const control = createRunControl()
@@ -82,6 +86,7 @@ function setup(options: {
     agent: options.agent,
     round: () => 2,
     head: () => 'abc123',
+    ...(options.generation ? { generation: options.generation } : {}),
     prNumber: () => pr,
     versions:
       options.versions ??
@@ -191,6 +196,84 @@ for (const agent of ['claude', 'codex'] as const) {
         agent,
         escalationId: `${TASK}-2-abc123`
       })
+    })
+
+    test('an accepted needs_ruling result is bound to the pause record by task, round, head, generation and escalation', () => {
+      const { handoff, runtimeDir } = setup({ agent, pr: null })
+      handoff.pause({
+        reason: 'escalation',
+        detail: 'the Developer asks for a ruling',
+        acceptedResult: {
+          question: 'May the Surface widen to `a/b`?',
+          decisions: ['widen_surface', 'stop_task'],
+          summary: 'needs a/b'
+        }
+      })
+      const held = readPauseState(runtimeDir, TASK) as PauseState
+      expect(held.acceptedResult).toEqual({
+        status: 'needs_ruling',
+        task: TASK,
+        round: 2,
+        head: 'abc123',
+        escalationId: `${TASK}-2-abc123`,
+        question: 'May the Surface widen to `a/b`?',
+        decisions: ['widen_surface', 'stop_task'],
+        summary: 'needs a/b'
+      })
+      expect(acceptedScopeResultOf(held)).toEqual(held.acceptedResult as never)
+      // A reader holding the pause after the head moved, or a different escalation, never takes the result for its own.
+      expect(acceptedScopeResultOf({ ...held, head: 'moved' })).toBeNull()
+      expect(acceptedScopeResultOf({ ...held, escalationId: `${TASK}-2-abc123-2` })).toBeNull()
+      expect(acceptedScopeResultOf({ ...held, round: 3 })).toBeNull()
+      expect(
+        acceptedScopeResultOf({ ...held, acceptedResult: { ...held.acceptedResult!, decisions: 'x' as never } })
+      ).toBeNull()
+    })
+
+    test('the generation the checkpoint names is carried; a generation read that fails leaves it out', () => {
+      const first = setup({ agent, pr: null, generation: () => 3 })
+      first.handoff.pause({
+        reason: 'escalation',
+        detail: 'd',
+        acceptedResult: { question: 'q', decisions: ['widen_surface'], summary: 's' }
+      })
+      expect(readPauseState(first.runtimeDir, TASK)?.acceptedResult?.generation).toBe(3)
+      const second = setup({
+        agent,
+        pr: null,
+        generation: () => {
+          throw new Error('checkpoint not read yet')
+        }
+      })
+      second.handoff.pause({
+        reason: 'escalation',
+        detail: 'd',
+        acceptedResult: { question: 'q', decisions: ['widen_surface'], summary: 's' }
+      })
+      expect(readPauseState(second.runtimeDir, TASK)?.acceptedResult).not.toHaveProperty('generation')
+    })
+
+    test('a pause with no accepted result, and one whose escalation record could not be written, bind nothing', () => {
+      const plain = setup({ agent, pr: null })
+      plain.handoff.pause({ reason: 'escalation', detail: 'd' })
+      expect(readPauseState(plain.runtimeDir, TASK)).not.toHaveProperty('acceptedResult')
+      const unrecorded = setup({
+        agent,
+        pr: null,
+        versions: () => {
+          throw new Error('forge unreachable')
+        }
+      })
+      unrecorded.handoff.pause({
+        reason: 'escalation',
+        detail: 'd',
+        acceptedResult: { question: 'q', decisions: ['widen_surface'], summary: 's' }
+      })
+      const held = readPauseState(unrecorded.runtimeDir, TASK) as PauseState
+      expect(held.escalationId).toBeUndefined()
+      // Recorded without an escalation id, the result still reads back for this pause, so the continuation
+      // refuses on the missing escalation record rather than on a missing result.
+      expect(acceptedScopeResultOf(held)).not.toBeNull()
     })
 
     test('a blocking finding open in two rounds pauses as a repeated finding, with the comment on the pull request', async () => {

@@ -24,7 +24,7 @@ import { loadRoleGrants, withEffort, withModel } from '@harness/kernel/adapters/
 import { VINAYA_LAUNCHED_ROLES } from '../integration/policies/launched-roles'
 import { sessionIdOf, structuredResult } from '@harness/kernel/adapters/agents/structured-result'
 import { pullRequestCheckEnv, type PullRequestView } from './pull-request-env'
-import type { Handoff, InputVersions, PauseRequest } from './handoff'
+import type { AcceptedRulingRequest, Handoff, InputVersions, PauseRequest } from './handoff'
 import type { RepairReview } from './review-input'
 import type { StagedPullRequest, V2Functions } from '../loops/dev-review/v2/v2-actions'
 import { encodeExecutionRound } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
@@ -1944,11 +1944,22 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
     })
   })
   /** A decided pause: logged as the standalone loop logs one, made durable, and routed to where its resume continues. */
-  const pause = (reason: PauseReason, reasonCode: string, detail: string, error?: unknown) => {
+  const pause = (
+    reason: PauseReason,
+    reasonCode: string,
+    detail: string,
+    error?: unknown,
+    acceptedResult?: AcceptedRulingRequest
+  ) => {
     events.push(
       ...driverDecidedPauseEvents(loopIdOf(state), state, round, worktreeStats(task.worktreePath, 0), reasonCode)
     )
-    pauseThrough(task, 'validate-developer-output', { reason, detail, ...(error === undefined ? {} : { error }) })
+    pauseThrough(task, 'validate-developer-output', {
+      reason,
+      detail,
+      ...(error === undefined ? {} : { error }),
+      ...(acceptedResult === undefined ? {} : { acceptedResult })
+    })
     // Its resume dispatches the turn this one answered again, never a second correction.
     return out(BACK, { counters: NO_COUNTERS, sendBack: original, decision: { type: 'pause', reason } })
   }
@@ -2055,7 +2066,20 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
       `the controller confirmed the Developer's ${judged.result.blocker.kind} claim: ${judged.result.blocker.detail} — the bounded infrastructure retry re-checks it when the run resumes`
     )
   const escalation = pauseForAcceptedResult(judged.result)
-  if (escalation !== null) return pause(escalation.pauseReason, escalation.reasonCode, escalation.message, escalation)
+  if (escalation !== null)
+    return pause(
+      escalation.pauseReason,
+      escalation.reasonCode,
+      escalation.message,
+      escalation,
+      judged.result.status === 'needs_ruling'
+        ? {
+            question: judged.result.rulingRequest.question,
+            decisions: judged.result.rulingRequest.decisions,
+            summary: judged.result.summary
+          }
+        : undefined
+    )
   // A corrected result stands for the turn it corrected: that turn's own pull request and push are judged next.
 
   // No pull request after the turn: resumed once with the push-and-open instructions, then an infrastructure pause.

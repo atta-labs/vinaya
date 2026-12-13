@@ -713,6 +713,47 @@ export type PauseState = {
    * reader tells the two apart.
    */
   boundAt?: string
+  /**
+   * The Developer's accepted `needs_ruling` result the Engine paused on, bound
+   * to the task, round, head, run generation and escalation it was accepted
+   * for. Written only by the Engine's handoff from a result the controller
+   * accepted; absent on every other pause and on a record written before the
+   * field existed (`acceptedScopeResultOf` reads it conservatively).
+   */
+  acceptedResult?: AcceptedNeedsRuling
+}
+
+/** The typed data of an accepted `needs_ruling` Developer result, with the identity it was accepted under. */
+export type AcceptedNeedsRuling = {
+  status: 'needs_ruling'
+  task: number
+  round: number
+  head: string
+  /** The run generation the result was accepted in; absent when the checkpoint could not name one. */
+  generation?: number
+  /** The escalation record's own id; absent when no record could be written. */
+  escalationId?: string
+  question: string
+  decisions: string[]
+  summary: string
+}
+
+/**
+ * The accepted result a pause carries, only when it still names this very
+ * pause: the same task, round, head and escalation, with well-typed fields.
+ * Any other shape — an old record, a hand edit, a result bound to an earlier
+ * pause — reads as `null`, never as a guess; raw agent output is not read here.
+ */
+export function acceptedScopeResultOf(pause: PauseState): AcceptedNeedsRuling | null {
+  const a = pause.acceptedResult as Partial<AcceptedNeedsRuling> | undefined
+  if (a === undefined || a === null || typeof a !== 'object') return null
+  if (a.status !== 'needs_ruling') return null
+  if (a.task !== pause.task || a.round !== pause.round || a.head !== pause.head) return null
+  if (a.escalationId !== pause.escalationId) return null
+  if (typeof a.question !== 'string' || typeof a.summary !== 'string') return null
+  if (!Array.isArray(a.decisions) || !a.decisions.every((d) => typeof d === 'string')) return null
+  if (a.generation !== undefined && !Number.isInteger(a.generation)) return null
+  return a as AcceptedNeedsRuling
 }
 
 /**

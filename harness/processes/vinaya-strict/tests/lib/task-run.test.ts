@@ -24,19 +24,29 @@
  */
 
 import { describe, expect, it } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { ResolutionRecord } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import {
   describeModelResolution,
   isAlreadyDispatchedError,
+  resolveIssueForRunTask,
   RunTaskError,
   runTask,
   type RunTaskDeps,
   type WidenSurfaceDeps,
   type WidenSurfaceFacts,
   widenSurfaceCommandFor,
+  widenSurfaceContinuationFor,
+  widenSurfaceEvidenceOf,
   widenSurfaceRequestOf
 } from '../../loops/dev-review/run-control/task-run.js'
-import type { PauseState } from '../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
+import {
+  readPauseState,
+  writePauseState,
+  type PauseState
+} from '../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
 import type { TurnResultRecord } from '../../loops/dev-review/standalone/dev-review-loop/turn-result.js'
 import { DispatchTaskError, prepareTask, type PrepareTaskDeps } from '../../tools/task-contract/dispatch-task.js'
 import type { LoopResult } from '../../loops/dev-review/standalone/dev-review-loop.js'
@@ -956,6 +966,133 @@ describe('runTask — --widen-surface continues a pre-pull-request widen-surface
     const run = runTask(INPUT, widenDeps(calls, { widen: { readFacts: () => ({ ...WIDEN_FACTS, pause: null }) } }))
     await expect(run).rejects.toThrow('holds no paused run')
     expect(calls).toEqual([])
+  })
+
+  describe.each(['claude', 'codex'] as const)('an Engine pause held by %s', (agent) => {
+    const ENGINE_PAUSE: PauseState = {
+      ...PAUSE,
+      agent,
+      acceptedResult: {
+        status: 'needs_ruling',
+        task: 1245,
+        round: 1,
+        head: 'headsha1',
+        generation: 1,
+        escalationId: '1245-1-headsha1',
+        question: 'May the Surface widen to `harness/processes/vinaya-strict/integration`?',
+        decisions: ['widen_surface', 'stop_task'],
+        summary: 'Needs the command row.'
+      }
+    }
+    const engineFacts = (pause: PauseState): WidenSurfaceFacts => ({
+      ...WIDEN_FACTS,
+      pause,
+      turnResults: [],
+      runner: 'vinaya-engine'
+    })
+    const engineInput = { ...INPUT, agent, runner: 'vinaya-engine' as const }
+
+    it('reads its request from the pause record alone and names the Engine runner in its command', () => {
+      expect(widenSurfaceEvidenceOf(ENGINE_PAUSE, [])).toEqual({
+        kind: 'request',
+        globs: ['harness/processes/vinaya-strict/integration']
+      })
+      expect(widenSurfaceCommandFor(1245, 'task/t-v1/10', ['a/b'], agent, undefined, undefined, 'vinaya-engine')).toBe(
+        `vinaya task run t-v1 10 --runner vinaya-engine --widen-surface a/b --reason '<why the Surface widens>' --agent ${agent}`
+      )
+    })
+
+    it('shows the packet and the continuation one command, read from the same pause record', () => {
+      const root = mkdtempSync(join(tmpdir(), 'widen-engine-'))
+      try {
+        const command = widenSurfaceContinuationFor(root, ENGINE_PAUSE)
+        expect(command).toContain('--runner vinaya-engine')
+        expect(command).toContain('--widen-surface harness/processes/vinaya-strict/integration')
+        // A restart reads the same record back from disk and names the same command.
+        writePauseState(root, ENGINE_PAUSE)
+        expect(widenSurfaceContinuationFor(root, readPauseState(root, 1245) as PauseState)).toBe(command)
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    })
+
+    it('widens, supersedes and consumes the escalation once before any run starts', async () => {
+      const calls: string[] = []
+      const issue = await resolveIssueForRunTask(
+        engineInput,
+        widenDeps(calls, {
+          widen: { readFacts: () => engineFacts(ENGINE_PAUSE) },
+          crossRunnerRefusalReason: () => null
+        })
+      )
+      expect(issue).toBe(1245)
+      expect(calls).toEqual(['grade', 'supersede', 'record', 'gate'])
+    })
+
+    it('refuses a stale record that names another head, before any write', async () => {
+      const calls: string[] = []
+      const stale = { ...ENGINE_PAUSE, acceptedResult: { ...ENGINE_PAUSE.acceptedResult!, head: 'oldhead' } }
+      const run = runTask(engineInput, widenDeps(calls, { widen: { readFacts: () => engineFacts(stale) } }))
+      await expect(run).rejects.toThrow('does not belong to its held pause')
+      expect(calls).toEqual([])
+    })
+
+    it('refuses a record bound to another escalation, before any write', async () => {
+      const calls: string[] = []
+      const stale = { ...ENGINE_PAUSE, acceptedResult: { ...ENGINE_PAUSE.acceptedResult!, escalationId: 'other' } }
+      const run = runTask(engineInput, widenDeps(calls, { widen: { readFacts: () => engineFacts(stale) } }))
+      await expect(run).rejects.toThrow('does not belong to its held pause')
+      expect(calls).toEqual([])
+    })
+
+    it('refuses an escalation with no accepted result recorded, naming the missing evidence', async () => {
+      const calls: string[] = []
+      const { acceptedResult: _dropped, ...bare } = ENGINE_PAUSE
+      const run = runTask(engineInput, widenDeps(calls, { widen: { readFacts: () => engineFacts(bare) } }))
+      await expect(run).rejects.toThrow('has no accepted Developer result recorded')
+      expect(calls).toEqual([])
+    })
+
+    it('refuses a result that asks for no widening, and a consumed resolution, each with its own text', async () => {
+      const calls: string[] = []
+      const narrow = {
+        ...ENGINE_PAUSE,
+        acceptedResult: { ...ENGINE_PAUSE.acceptedResult!, decisions: ['proceed_as_briefed'] }
+      }
+      await expect(
+        runTask(engineInput, widenDeps(calls, { widen: { readFacts: () => engineFacts(narrow) } }))
+      ).rejects.toThrow('asks for no `widen_surface` decision')
+      const consumed: ResolutionRecord = {
+        decision: 'resume',
+        authenticatedBy: 'principal-1',
+        authenticatedFrom: 'widen-surface:x'
+      } as ResolutionRecord
+      await expect(
+        runTask(
+          engineInput,
+          widenDeps(calls, { widen: { readFacts: () => ({ ...engineFacts(ENGINE_PAUSE), resolution: consumed }) } })
+        )
+      ).rejects.toThrow('replay refused')
+      expect(calls).toEqual([])
+    })
+
+    it('refuses a pause another runner recorded before superseding anything', async () => {
+      const calls: string[] = []
+      const run = runTask(
+        { ...INPUT, agent, runner: 'standalone' as const },
+        widenDeps(calls, {
+          widen: { readFacts: () => engineFacts(ENGINE_PAUSE) },
+          crossRunnerRefusalReason: (task, requested) => ({
+            code: 'recorded_on_another_runner',
+            task,
+            recorded: 'vinaya-engine',
+            requested
+          })
+        })
+      )
+      await expect(run).rejects.toThrow('recorded on the vinaya-engine runner')
+      expect(calls).toEqual([])
+    })
   })
 
   it('refuses while a driver is still alive for the task, before any write', async () => {

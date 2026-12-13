@@ -60,6 +60,7 @@ import {
   runDriverLoop as realRunDriverLoop
 } from '../standalone/dev-review-loop.js'
 import {
+  acceptedScopeResultOf,
   effortForRun,
   escalationIdFor,
   isDriverPidAlive,
@@ -345,6 +346,8 @@ export type WidenSurfaceFacts = {
   escalationRecorded: boolean
   resolution: ResolutionRecord | null
   turnResults: readonly TurnResultRecord[]
+  /** The runner the task's held pause belongs to; absent reads as the standalone runner. */
+  runner?: 'standalone' | 'vinaya-engine'
 }
 
 export type WidenSurfaceDeps = {
@@ -404,7 +407,8 @@ function realReadWidenSurfaceFacts(issue: number): WidenSurfaceFacts {
     pause,
     escalationRecorded: readEscalationRecord(issue, escalationId, store) !== null,
     resolution: resolution.status === 'ok' ? resolution.value : null,
-    turnResults: readTurnResultRecords(root, issue, pause.round)
+    turnResults: readTurnResultRecords(root, issue, pause.round),
+    runner: pauseRunnerOf(root, pause)
   }
 }
 
@@ -543,6 +547,8 @@ export async function resolveIssueForRunTask(
     | 'findOpenPrForBranch'
     | 'isDriverAlive'
     | 'widen'
+    | 'runnerConfig'
+    | 'crossRunnerRefusalReason'
   >
 ): Promise<number> {
   if (input.widenSurface) return widenSurfaceBeforeRun(input, input.widenSurface, deps)
@@ -749,23 +755,71 @@ const REQUESTED_GLOB = /^[A-Za-z0-9._@*-][A-Za-z0-9._@*/-]*$/
  * reader is shown keeps a placeholder for the Planner to fill.
  */
 export function widenSurfaceRequestOf(records: readonly TurnResultRecord[]): { globs: string[] } | null {
-  const accepted = records.filter((r) => r.outcome === 'accepted' && r.result !== null)
-  const newest = accepted[accepted.length - 1]?.result
-  if (newest?.status !== 'needs_ruling') return null
-  if (!newest.rulingRequest.decisions.includes('widen_surface')) return null
-  const text = `${newest.rulingRequest.question}\n${newest.summary}`
+  const evidence = widenSurfaceEvidenceOf(null, records)
+  return evidence.kind === 'request' ? { globs: evidence.globs } : null
+}
+
+/** What a held pause's accepted Developer result says about a widen-surface request. */
+export type WidenSurfaceEvidence =
+  | { kind: 'request'; globs: string[] }
+  /** An accepted result exists and asks for no `widen_surface` decision. */
+  | { kind: 'not_requested' }
+  /** An accepted result is recorded but names another task, round, head or escalation than the pause. */
+  | { kind: 'stale' }
+  /** No accepted result is recorded for the paused round. */
+  | { kind: 'missing' }
+
+/** The backticked repository paths a Developer's ruling request names — possibly none. */
+function requestedGlobsOf(question: string, summary: string): string[] {
+  const text = `${question}\n${summary}`
   const globs = [...text.matchAll(/`([^`\s]+)`/g)]
     .map((m) => m[1] as string)
     .filter((t) => t.includes('/') && !t.includes('..') && REQUESTED_GLOB.test(t))
-  return { globs: [...new Set(globs)] }
+  return [...new Set(globs)]
+}
+
+/**
+ * The one reader of a held pause's widen-surface evidence, for the escalation
+ * packet, the Operator's refusal and the continuation alike. A pause that
+ * carries an accepted result (the Engine's) is judged by that result alone and
+ * only while it still names this very pause; a pause without one (the
+ * standalone runner's) is judged by the paused round's turn-result records,
+ * whose newest accepted attempt counts — a rejected or older attempt never
+ * does.
+ */
+export function widenSurfaceEvidenceOf(
+  pause: PauseState | null,
+  records: readonly TurnResultRecord[]
+): WidenSurfaceEvidence {
+  if (pause !== null && pause.acceptedResult !== undefined) {
+    const bound = acceptedScopeResultOf(pause)
+    if (bound === null) return { kind: 'stale' }
+    return bound.decisions.includes('widen_surface')
+      ? { kind: 'request', globs: requestedGlobsOf(bound.question, bound.summary) }
+      : { kind: 'not_requested' }
+  }
+  const accepted = records.filter((r) => r.outcome === 'accepted' && r.result !== null)
+  const newest = accepted[accepted.length - 1]?.result
+  if (newest === undefined || newest === null) return { kind: 'missing' }
+  if (newest.status !== 'needs_ruling' || !newest.rulingRequest.decisions.includes('widen_surface'))
+    return { kind: 'not_requested' }
+  return { kind: 'request', globs: requestedGlobsOf(newest.rulingRequest.question, newest.summary) }
+}
+
+/** The runner a task's held pause belongs to: the Engine when it recorded an accepted result or the task's runner record says so. */
+function pauseRunnerOf(root: string, pause: PauseState): 'standalone' | 'vinaya-engine' {
+  return pause.acceptedResult !== undefined || readTaskRunner(pause.task, root) === 'vinaya-engine'
+    ? 'vinaya-engine'
+    : 'standalone'
 }
 
 /**
  * The one Planner command that continues a pre-pull-request widen-surface
  * escalation — `task run` in whichever address form this task's branch takes
  * (`noPushResumeArgv`, the builder every other pre-pull-request continuation
- * uses), with the requested globs and a reason placeholder, and the agent and
- * model the paused run was dispatched under.
+ * uses), on the runner the paused run was recorded on, with the requested
+ * globs and a reason placeholder, and the agent and model the paused run was
+ * dispatched under.
  */
 export function widenSurfaceCommandFor(
   task: number,
@@ -773,10 +827,11 @@ export function widenSurfaceCommandFor(
   globs: readonly string[],
   agent?: string,
   model?: string,
-  effort?: string
+  effort?: string,
+  runner: 'standalone' | 'vinaya-engine' = 'standalone'
 ): string {
   const argv = [
-    ...noPushResumeArgv(task, branch),
+    ...noPushResumeArgv(task, branch, undefined, undefined, runner),
     '--widen-surface',
     globs.length > 0 ? globs.join(',') : '<glob,...>',
     '--reason',
@@ -797,10 +852,18 @@ export function widenSurfaceCommandFor(
  */
 export function widenSurfaceContinuationFor(root: string, pause: PauseState): string | null {
   if (pause.prNumber !== null || pause.reason !== 'escalation') return null
-  const request = widenSurfaceRequestOf(readTurnResultRecords(root, pause.task, pause.round))
-  return request === null
+  const request = widenSurfaceEvidenceOf(pause, readTurnResultRecords(root, pause.task, pause.round))
+  return request.kind !== 'request'
     ? null
-    : widenSurfaceCommandFor(pause.task, pause.branch, request.globs, pause.agent, pause.model, pause.effort)
+    : widenSurfaceCommandFor(
+        pause.task,
+        pause.branch,
+        request.globs,
+        pause.agent,
+        pause.model,
+        pause.effort,
+        pauseRunnerOf(root, pause)
+      )
 }
 
 /** This invocation's own command line, named as the retry in the write gate's findings. */
@@ -838,16 +901,39 @@ export function widenSurfaceEscalationOf(
       `runTask: ${label}'s pause has pull request #${pr} — its continuation is a Principal ruling on that pull request (\`vinaya pr rule ${pr} --file <ruling>\`), never \`--widen-surface\`, which answers only a pause raised before any pull request existed.`
     )
   }
-  const request = pause.reason === 'escalation' ? widenSurfaceRequestOf(facts.turnResults) : null
-  if (request === null) {
+  const continueCommand = noPushResumeCommandFor(
+    issue,
+    pause.branch,
+    pause.agent,
+    pause.model,
+    facts.runner,
+    pause.effort
+  )
+  if (pause.reason !== 'escalation') {
     throw new RunTaskError(
-      `runTask: ${label}'s pause (reason \`${pause.reason}\`, round ${pause.round}) is not a widen-surface escalation — the round's accepted Developer result asks for no \`widen_surface\` decision. Continue it with \`${noPushResumeCommandFor(issue, pause.branch, pause.agent, pause.model, undefined, pause.effort)}\` once its own ruling is settled.`
+      `runTask: ${label}'s pause (reason \`${pause.reason}\`, round ${pause.round}) is not a widen-surface escalation — only an escalation can ask for \`widen_surface\`. Continue it with \`${continueCommand}\` once its own ruling is settled.`
+    )
+  }
+  const evidence = widenSurfaceEvidenceOf(pause, facts.turnResults)
+  if (evidence.kind === 'missing') {
+    throw new RunTaskError(
+      `runTask: ${label}'s escalation (round ${pause.round}, head ${pause.head}) has no accepted Developer result recorded — there is no \`widen_surface\` request to answer, so nothing was superseded.`
+    )
+  }
+  if (evidence.kind === 'stale') {
+    throw new RunTaskError(
+      `runTask: ${label}'s recorded Developer result does not belong to its held pause (task ${pause.task}, round ${pause.round}, head ${pause.head}, escalation ${pause.escalationId ?? '(none)'}) — a stale record never authorizes a widening; nothing was superseded.`
+    )
+  }
+  if (evidence.kind === 'not_requested') {
+    throw new RunTaskError(
+      `runTask: ${label}'s pause (reason \`${pause.reason}\`, round ${pause.round}) is not a widen-surface escalation — the round's accepted Developer result asks for no \`widen_surface\` decision. Continue it with \`${continueCommand}\` once its own ruling is settled.`
     )
   }
   const escalationId = pause.escalationId ?? escalationIdFor(issue, pause.round, pause.head)
   if (facts.resolution !== null) {
     throw new RunTaskError(
-      `runTask: ${label}'s escalation '${escalationId}' already has a consumed '${facts.resolution.decision}' resolution (by ${facts.resolution.authenticatedBy}, from ${facts.resolution.authenticatedFrom}) — replay refused; the Surface is not widened twice. Continue the task with \`${noPushResumeCommandFor(issue, pause.branch, pause.agent, pause.model, undefined, pause.effort)}\`.`
+      `runTask: ${label}'s escalation '${escalationId}' already has a consumed '${facts.resolution.decision}' resolution (by ${facts.resolution.authenticatedBy}, from ${facts.resolution.authenticatedFrom}) — replay refused; the Surface is not widened twice. Continue the task with \`${continueCommand}\`.`
     )
   }
   if (!facts.escalationRecorded) {
@@ -888,6 +974,8 @@ async function widenSurfaceBeforeRun(
     | 'isDriverAlive'
     | 'stopHaltedDriver'
     | 'widen'
+    | 'runnerConfig'
+    | 'crossRunnerRefusalReason'
   >
 ): Promise<number> {
   const label = taskLabelFor(input)
@@ -918,6 +1006,14 @@ async function widenSurfaceBeforeRun(
 
   const openPr = deps.findOpenPrForBranch(deps.developerBranchFor(issue))
   const { escalationId } = widenSurfaceEscalationOf(issue, label, widen.readFacts(issue), openPr?.number ?? null)
+
+  // The run that follows the widening starts on the runner this command selects, which never continues another
+  // runner's pause: refused here, before anything is superseded, rather than after the brief has changed.
+  const selectedRunner = deps.runnerConfig
+    ? resolveTaskRunner(input.runner, deps.runnerConfig())
+    : loadTaskRunner(input.runner)
+  const crossed = deps.crossRunnerRefusalReason?.(issue, selectedRunner) ?? null
+  if (crossed !== null) throw new CrossRunnerRefusedError(crossed)
 
   // A driver halted at this very escalation only waits for a ruling or a cancel; it is stopped so the widened run
   // can start. A driver anywhere else is still working the task and is never touched.
