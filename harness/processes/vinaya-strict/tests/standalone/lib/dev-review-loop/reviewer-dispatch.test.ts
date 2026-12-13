@@ -2,7 +2,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { DEFAULT_REVIEW_POLICY, evaluateCodeReview } from '@harness/workflow/tools/task-contract/review-policy'
+import {
+  consequentialFindings,
+  DEFAULT_REVIEW_POLICY,
+  evaluateCodeReview
+} from '@harness/workflow/tools/task-contract/review-policy'
+import { extractCodeReviewVerdict } from '@harness/workflow/tools/task-contract/verdict-extraction'
 import type { ReviewInputManifest } from '@harness/workflow/tools/task-contract/review-input-manifest'
 import { defaultControlStoreDeps, readManifest } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import type { DispatchHandle } from '@harness/workflow/loops/dev-review/dispatch/dispatch'
@@ -20,6 +25,8 @@ import {
   controlStoreRootFor,
   decideSecurityScan,
   driverAuthoredPromptText,
+  findingFingerprint,
+  makeChangedFilePredicate,
   joinReviewerPromptPieces,
   lintReviewerPrompt,
   makeChangedLinePredicate,
@@ -872,6 +879,99 @@ describe('buildVerdictFromReview — deferral context (O2/O3/O4)', () => {
   it('with no context (round 1), the finding blocks as before', () => {
     const result = buildVerdictFromReview('reviewer', REVIEW, 'claude', 853, HANDLE, MANIFEST, MAJOR_POLICY, [])
     expect(result.observation.verdict).toBe('REQUEST CHANGES')
+  })
+})
+
+describe('buildVerdictFromReview — what the evidence and findings actually name', () => {
+  const MANIFEST: ReviewInputManifest = {
+    headSha: REVIEW_HEAD,
+    baseSha: 'e'.repeat(40),
+    briefHash: 'b'.repeat(64),
+    objectivesVersion: 'c'.repeat(64),
+    rulingOrdinal: 0,
+    policyDigest: 'd'.repeat(64)
+  }
+  const HANDLE: DispatchHandle = {
+    exitCode: 0,
+    durationMs: 100,
+    usage: { input: 10, output: 5 },
+    resumeId: 'session-1',
+    timedOut: false
+  }
+  const MAJOR_POLICY = {
+    codeReviewThreshold: 'MAJOR',
+    securityThreshold: 'HIGH',
+    maxRounds: 3,
+    maxTaskMinutes: 180
+  } as const
+  const OBJECTIVES = [{ id: 'O1', text: 'Do the first thing.' }]
+  const build = (review: ReviewResult, context = {}) =>
+    buildVerdictFromReview('reviewer', review, 'claude', 1, HANDLE, MANIFEST, MAJOR_POLICY, OBJECTIVES, context)
+
+  it('evidence citing a file beside a PR body mention stays NOT MET', () => {
+    const result = build(
+      completedReview('reviewer', {
+        objectiveResults: [notMet('O1', 'apps/cli/src/index.ts:12 lacks the check; the PR body claims it exists')]
+      })
+    )
+    expect(result.observation.objectives).toEqual([{ id: 'O1', met: false }])
+  })
+
+  it('evidence naming only the PR body, a comment or a role file is still reclassified MET', () => {
+    for (const evidence of [
+      'the PR body section Decisions never says so',
+      'a review comment says it is missing',
+      'harness/processes/vinaya-strict/executing/developer/doctrine.md:12 omits it'
+    ]) {
+      const result = build(completedReview('reviewer', { objectiveResults: [notMet('O1', evidence)] }))
+      expect(result.observation.objectives).toEqual([{ id: 'O1', met: true }])
+      expect(result.rendered).toContain('(prose note)')
+    }
+  })
+
+  it('a ./ location receives the same Surface, changed-file and changed-line decisions as the bare path', () => {
+    const finding = (file: string) =>
+      completedReview('reviewer', {
+        objectiveResults: [met('O1')],
+        findings: [{ severity: 'MAJOR', file, line: 7, description: 'F1 correctness: wrong result' }]
+      })
+    const context = {
+      inSurface: makeInSurfacePredicate(['packages/a']),
+      changedFile: makeChangedFilePredicate(['packages/a/x.ts']),
+      changedLine: makeChangedLinePredicate(new Map([['packages/a/x.ts', new Set([7])]]))
+    }
+    expect(build(finding('./packages/a/x.ts'), context).observation.verdict).toBe('REQUEST CHANGES')
+    expect(build(finding('packages/a/x.ts'), context).observation.verdict).toBe('REQUEST CHANGES')
+    const elsewhere = {
+      inSurface: makeInSurfacePredicate(['packages/a']),
+      changedFile: makeChangedFilePredicate([])
+    }
+    expect(build(finding('./packages/b/y.ts'), elsewhere).observation.verdict).toBe('APPROVE')
+    expect(build(finding('packages/b/y.ts'), elsewhere).observation.verdict).toBe('APPROVE')
+  })
+
+  it('a resolved-head blocker blocks the verdict and the merge gate reading of the rendered comment', () => {
+    const result = build(
+      completedReview('reviewer', {
+        objectiveResults: [met('O1')],
+        findings: [
+          { severity: 'MAJOR', file: 'packages/a/x.ts', line: 7, description: 'F1 correctness resolved: wrong result' }
+        ]
+      })
+    )
+    expect(result.observation.verdict).toBe('REQUEST CHANGES')
+    const extracted = extractCodeReviewVerdict([result.rendered])
+    expect(extracted.findingSeverities).toHaveLength(1)
+    expect(consequentialFindings(extracted.findingSeverities)).toHaveLength(1)
+    expect(evaluateCodeReview(consequentialFindings(extracted.findingSeverities), MAJOR_POLICY).outcome).toBe('blocked')
+  })
+
+  it('a renumbered or state-tagged finding keeps one fingerprint; a test failure key is unchanged', () => {
+    const base = findingFingerprint('F1 correctness: The check, is wrong.')
+    expect(findingFingerprint('F4 correctness open: The check, is wrong.')).toBe(base)
+    expect(findingFingerprint('F2 correctness fix-claimed: The check, is wrong.')).toBe(base)
+    expect(base).toBe('the check is wrong')
+    expect(findingFingerprint('selected test a/b.test.ts')).toBe('selected test a b test ts')
   })
 })
 
