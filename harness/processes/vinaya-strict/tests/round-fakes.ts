@@ -115,6 +115,7 @@ const FORGE_FUNCTIONS: { readonly [K in keyof EngineForge]-?: true } = {
   fetchFrozenBrief: true,
   resolveIssueObjectives: true,
   fetchNewestRulingOrdinal: true,
+  fetchNewestScopeRulingOrdinal: true,
   fetchNewestIssueRulingOrdinal: true,
   fetchSourceRevision: true,
   fetchCiConclusion: true,
@@ -146,6 +147,8 @@ const FORGE_FUNCTIONS: { readonly [K in keyof EngineForge]-?: true } = {
 export function testForge(overrides: Partial<EngineForge> = {}): EngineForge {
   const forge: Record<string, unknown> = {}
   for (const name of Object.keys(FORGE_FUNCTIONS)) {
+    // The scope reader is optional on the forge: a test that supplies none binds to the newest ruling.
+    if (name === 'fetchNewestScopeRulingOrdinal') continue
     forge[name] = () => {
       throw new Error(`Unexpected forge call: ${name}`)
     }

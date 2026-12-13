@@ -19,6 +19,7 @@
       "vibe review",
       "vibe ship",
       "pr rule",
+      "task rule",
       "new check",
       "new noop-check",
       "new role"

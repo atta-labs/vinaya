@@ -169,6 +169,7 @@ export type ReviewInputManifest = {
   baseSha: string | null
   briefHash: string | null
   objectivesVersion: string | null
+  /** The ordinal of the newest SCOPE ruling (`newestScopeRulingOrdinal`): an operational ruling never moves it. */
   rulingOrdinal: number
   /** `null` explicitly means this round did not follow a ruling-resolved pause. */
   pauseBoundRuling?: PauseBoundRuling | null
@@ -377,6 +378,24 @@ export function isBoundToPolicy(echoed: { policyDigest: string | null }, current
   return echoed.policyDigest === currentDigest
 }
 
+/**
+ * True when two pause-bound ruling slots differ only as provenance: the approval was cast on a run that followed no
+ * ruling-resolved pause, and an operational ruling has since resumed the run. The scope ruling ordinal already binds
+ * (the caller checks), and the consumed slot is recorded for audit. Never true when the approval itself echoed a
+ * ruling — a different or edited ruling there stays a mismatch — and never a substitute for the scope ordinal.
+ */
+function pauseBindingIsProvenance(
+  echoed: PauseBoundRuling | null,
+  current: PauseBoundRuling | null,
+  judgedScopeOrdinal: number | null
+): boolean {
+  if (echoed !== null || current === null) return false
+  // The consumed ruling must be newer than the scope ruling the approval judged: a ruling the approval already saw
+  // is part of what it judged, so its slot cannot be dropped.
+  const consumed = parseRulingIdentity(current.rulingId)
+  return consumed !== null && consumed.ordinal > (judgedScopeOrdinal ?? 0)
+}
+
 export type ManifestBindingResult = {
   /** `true` iff every field below binds. */
   bound: boolean
@@ -449,7 +468,13 @@ export function compareManifest(
   const pauseBoundRuling = legacyCurrent
     ? true
     : Object.hasOwn(echoed, 'pauseBoundRuling') &&
-      JSON.stringify(echoed.pauseBoundRuling) === JSON.stringify(current.pauseBoundRuling)
+      (JSON.stringify(echoed.pauseBoundRuling) === JSON.stringify(current.pauseBoundRuling) ||
+        (rulingOrdinal &&
+          pauseBindingIsProvenance(
+            echoed.pauseBoundRuling ?? null,
+            current.pauseBoundRuling ?? null,
+            echoed.rulingOrdinal
+          )))
   const policyDigestBound = isBoundToPolicy(echoed, current.policyDigest)
   return {
     bound:

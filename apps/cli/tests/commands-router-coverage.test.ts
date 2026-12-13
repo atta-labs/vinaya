@@ -70,6 +70,7 @@ describe('router -> COMMANDS coverage', () => {
         'new noop-check',
         'new role',
         'pr rule',
+        'task rule',
         'task run',
         'task status',
         'task switch',

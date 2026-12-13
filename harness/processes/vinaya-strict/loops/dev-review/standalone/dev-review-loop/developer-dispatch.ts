@@ -24,7 +24,10 @@ import { issueBranchName, parseTaskBranchIdentity } from '@harness/workflow/tool
 import {
   newestPrincipalRulingAuthor,
   newestPrincipalRulingOrdinal,
+  newestScopeRulingOrdinal,
   parseRulingIdentity,
+  parseRulingMarker,
+  principalRulingKindById,
   principalRulingTextById
 } from '@harness/workflow/tools/task-contract/ruling-ordinal'
 import { type Objective, objectivesOf, objectivesVersion } from '@harness/workflow/tools/task-contract/objectives'
@@ -77,7 +80,9 @@ import {
 } from '@harness/kernel/adapters/code-host/github/forge-read.js'
 
 /** A ruling marker line in either spelling — a ruling posted before the rename still reaches the Developer. */
-const RULING_MARKER = new RegExp(`^<!-- ${COMMENT_MARKER_PREFIX_PATTERN}:principal:ruling:\\d+-\\d+ -->$`)
+const RULING_MARKER = {
+  test: (line: string): boolean => parseRulingMarker(line) !== null
+}
 
 /**
  * `postMarkedComment('pr', ...)` composes a ruling comment as exactly
@@ -295,21 +300,31 @@ export function fetchRulings(prNumber: number): string[] {
  * ruling at all.
  */
 export function fetchRulingText(rulingId: string): string | null {
+  const comments = fetchRulingComments(rulingId, 'fetchRulingText')
+  return comments === null ? null : principalRulingTextById(comments, principalAllowlist(), rulingId)
+}
+
+/**
+ * The kind of the one principal ruling `rulingId` names — read from the pull request or Issue that identity names,
+ * by reference and ordinal, with the same refusals as `fetchRulingText`: `null` when the identity names no ruling or
+ * matches none or several.
+ */
+export function fetchRulingKind(rulingId: string): ReturnType<typeof principalRulingKindById> {
+  const comments = fetchRulingComments(rulingId, 'fetchRulingKind')
+  return comments === null ? null : principalRulingKindById(comments, principalAllowlist(), rulingId)
+}
+
+function fetchRulingComments(rulingId: string, caller: string): MarkerComment[] | null {
   const identity = parseRulingIdentity(rulingId)
   if (identity === null) return null
-  let comments: MarkerComment[]
-  if (identity.target === 'issue') {
-    comments = fetchIssueComments(identity.ref, 'fetchRulingText')
-  } else {
-    try {
-      comments = markerComments(sh('gh', ['pr', 'view', String(identity.ref), '--json', 'comments']))
-    } catch (err) {
-      throw new Error(
-        `fetchRulingText: could not fetch PR #${identity.ref}'s comments: ${err instanceof Error ? err.message : String(err)}`
-      )
-    }
+  if (identity.target === 'issue') return fetchIssueComments(identity.ref, caller)
+  try {
+    return markerComments(sh('gh', ['pr', 'view', String(identity.ref), '--json', 'comments']))
+  } catch (err) {
+    throw new Error(
+      `${caller}: could not fetch PR #${identity.ref}'s comments: ${err instanceof Error ? err.message : String(err)}`
+    )
   }
-  return principalRulingTextById(comments, principalAllowlist(), rulingId)
 }
 
 /**
@@ -331,7 +346,24 @@ export function fetchNewestRulingOrdinal(prNumber: number): number {
       { cause: err }
     )
   }
-  return newestPrincipalRulingOrdinal(markerComments(out), principalAllowlist())
+  return newestPrincipalRulingOrdinal(markerComments(out), principalAllowlist(), prNumber)
+}
+
+/**
+ * The ordinal of the newest principal ruling on PR `prNumber` that moves approval scope — `0` when none does. The
+ * ruling input a review binds to; `fetchNewestRulingOrdinal` stays the event signal that a ruling was posted.
+ */
+export function fetchNewestScopeRulingOrdinal(prNumber: number): number {
+  let out: string
+  try {
+    out = sh('gh', ['pr', 'view', String(prNumber), '--json', 'comments'])
+  } catch (err) {
+    throw new Error(
+      `fetchNewestScopeRulingOrdinal: could not fetch PR #${prNumber}'s comments: ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err }
+    )
+  }
+  return newestScopeRulingOrdinal(markerComments(out), principalAllowlist(), prNumber)
 }
 
 /**
@@ -349,7 +381,7 @@ export function fetchNewestRulingAuthor(prNumber: number): string | null {
       `fetchNewestRulingAuthor: could not fetch PR #${prNumber}'s comments: ${err instanceof Error ? err.message : String(err)}`
     )
   }
-  return newestPrincipalRulingAuthor(markerComments(out), principalAllowlist())
+  return newestPrincipalRulingAuthor(markerComments(out), principalAllowlist(), prNumber)
 }
 
 /**
@@ -395,7 +427,8 @@ export function rulingsAfterNewestBrief(comments: readonly MarkerComment[], allo
 export function fetchNewestIssueRulingOrdinal(issueNumber: number): number {
   return newestPrincipalRulingOrdinal(
     fetchIssueComments(issueNumber, 'fetchNewestIssueRulingOrdinal'),
-    principalAllowlist()
+    principalAllowlist(),
+    issueNumber
   )
 }
 
@@ -403,7 +436,8 @@ export function fetchNewestIssueRulingOrdinal(issueNumber: number): number {
 export function fetchNewestIssueRulingAuthor(issueNumber: number): string | null {
   return newestPrincipalRulingAuthor(
     fetchIssueComments(issueNumber, 'fetchNewestIssueRulingAuthor'),
-    principalAllowlist()
+    principalAllowlist(),
+    issueNumber
   )
 }
 

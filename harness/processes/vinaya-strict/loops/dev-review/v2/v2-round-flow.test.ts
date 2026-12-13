@@ -2032,7 +2032,7 @@ const branchWithOwnCall = (world: Parameters<NonNullable<Scenario['setUp']>>[0])
 const approvedThenConflicting = (
   resolution: string,
   extra: Scenario = {},
-  approvals: { rulingOrdinal?: number } = {}
+  approvals: { rulingOrdinal?: number; rulingPostedAfter?: { newest: number; scope: number } } = {}
 ) => {
   let posted: { reviewer: string; security: string } | null = null
   const merged: string[] = []
@@ -2041,6 +2041,11 @@ const approvedThenConflicting = (
     setUp: (world) => {
       branchWithOwnCall(world)
       posted = world.approvalsOfHead(approvals)
+      // A ruling posted after the approvals were cast: the newest ordinal moves; the scope ordinal only for a scope ruling.
+      if (approvals.rulingPostedAfter) {
+        world.rulingOrdinal = approvals.rulingPostedAfter.newest
+        world.scopeRulingOrdinal = approvals.rulingPostedAfter.scope
+      }
       world.moveMainWith({ [ASSERTION]: assertion(MAIN_CALL), ...MAIN_ONLY })
     },
     postedVerdicts: () => posted,
@@ -2121,6 +2126,24 @@ for (const agent of AGENTS) {
     test('a moved review input refuses the carry: the merge gets a whole review', async () => {
       // Approvals cast against an older ruling ordinal than the pull request holds now.
       const { scenario } = approvedThenConflicting(KEPT_BOTH, {}, { rulingOrdinal: 5 })
+      const observed = await runV2(agent, scenario)
+      expect(carries(observed)).toEqual(['none'])
+      expect(records(observed, 'prove-conflict-repair').find((r) => r.carry)?.carry.reason).toContain('rulingOrdinal')
+      expect(observed.spawns['code-reviewer']).toBe(1)
+      expect(observed.spawns['security-reviewer']).toBe(1)
+    })
+
+    test('an operational ruling posted after the approvals keeps them: the carry stands, with no new review', async () => {
+      const { scenario } = approvedThenConflicting(KEPT_BOTH, {}, { rulingPostedAfter: { newest: 1, scope: 0 } })
+      const observed = await runV2(agent, scenario)
+      expect(observed.outcome).toBe('completed')
+      expect(carries(observed)).toEqual(['carry'])
+      expect(observed.spawns['code-reviewer']).toBe(0)
+      expect(observed.spawns['security-reviewer']).toBe(0)
+    })
+
+    test('a scope ruling posted after the approvals voids them: the merge gets a whole review', async () => {
+      const { scenario } = approvedThenConflicting(KEPT_BOTH, {}, { rulingPostedAfter: { newest: 1, scope: 1 } })
       const observed = await runV2(agent, scenario)
       expect(carries(observed)).toEqual(['none'])
       expect(records(observed, 'prove-conflict-repair').find((r) => r.carry)?.carry.reason).toContain('rulingOrdinal')

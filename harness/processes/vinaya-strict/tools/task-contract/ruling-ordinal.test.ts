@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { COMMENT_MARKER_PREFIX, PRINCIPAL_RULING_MARKER } from '../legacy-markers'
 import {
+  isScopeRulingKind,
   newestPrincipalRulingAuthor,
   newestPrincipalRulingOrdinal,
+  newestScopeRulingOrdinal,
+  parseRulingMarker,
+  principalRulingKindById,
   principalRulingMarker,
-  principalRulingTextById
+  principalRulingTextById,
+  RULING_KINDS
 } from './ruling-ordinal'
 
 const ALLOWLIST = ['daniboomerang']
@@ -89,5 +94,79 @@ describe('newestPrincipalRulingOrdinal', () => {
   it('the marker must be the whole first line — trailing text on the same line does not match', () => {
     const comments = [{ body: `${marker(501, 1)} extra\nbody`, author: 'daniboomerang' }]
     expect(newestPrincipalRulingOrdinal(comments, ALLOWLIST)).toBe(0)
+  })
+})
+
+describe('typed rulings — kind in the marker, scope as the approval input', () => {
+  const typed = (ref: number, k: number, kind: string, author = 'daniboomerang') => ({
+    body: `<!-- ${COMMENT_MARKER_PREFIX.current}:principal:ruling:${ref}-${k} kind=${kind} -->\ntext ${k}`,
+    author
+  })
+
+  it('writes and parses one kind from the closed vocabulary', () => {
+    for (const kind of RULING_KINDS) {
+      const line = principalRulingMarker(501, 4, kind)
+      expect(line).toBe(`<!-- ${COMMENT_MARKER_PREFIX.current}:principal:ruling:501-4 kind=${kind} -->`)
+      expect(parseRulingMarker(line)).toEqual({ ref: 501, ordinal: 4, kind })
+    }
+  })
+
+  it('reads a marker with no kind as untyped and an unknown kind as malformed, both scope', () => {
+    expect(parseRulingMarker(marker(501, 1))?.kind).toBe('untyped')
+    expect(parseRulingMarker(`<!-- ${COMMENT_MARKER_PREFIX.current}:principal:ruling:501-1 kind=bogus -->`)?.kind).toBe(
+      'malformed'
+    )
+    expect(isScopeRulingKind('untyped')).toBe(true)
+    expect(isScopeRulingKind('malformed')).toBe(true)
+    expect(parseRulingMarker('<!-- vinaya:principal:ruling:501 -->')).toBeNull()
+    for (const suffix of [' kind=a b', ' extra', ' kind=', ' kind=waive extra'])
+      expect(parseRulingMarker(`<!-- ${COMMENT_MARKER_PREFIX.current}:principal:ruling:501-1${suffix} -->`)?.kind).toBe(
+        'malformed'
+      )
+  })
+
+  it('only widen-surface, change-objectives and waive are scope kinds', () => {
+    expect(RULING_KINDS.filter((kind) => isScopeRulingKind(kind))).toEqual([
+      'widen-surface',
+      'change-objectives',
+      'waive'
+    ])
+  })
+
+  it('an operational ruling moves the newest ordinal but not the scope ordinal', () => {
+    const comments = [typed(501, 1, 'widen-surface'), typed(501, 2, 'continue'), typed(501, 3, 'answer')]
+    expect(newestPrincipalRulingOrdinal(comments, ALLOWLIST)).toBe(3)
+    expect(newestScopeRulingOrdinal(comments, ALLOWLIST, 501)).toBe(1)
+  })
+
+  it('a scope kind, a legacy untyped ruling and an unknown kind each move the scope ordinal', () => {
+    const base = [typed(501, 1, 'continue')]
+    const legacy = { body: `${marker(501, 2)}\nlegacy`, author: 'daniboomerang' }
+    expect(newestScopeRulingOrdinal(base, ALLOWLIST, 501)).toBe(0)
+    expect(newestScopeRulingOrdinal([...base, typed(501, 2, 'waive')], ALLOWLIST, 501)).toBe(2)
+    expect(newestScopeRulingOrdinal([...base, typed(501, 2, 'change-objectives')], ALLOWLIST, 501)).toBe(2)
+    expect(newestScopeRulingOrdinal([...base, legacy], ALLOWLIST, 501)).toBe(2)
+    expect(newestScopeRulingOrdinal([...base, typed(501, 2, 'bogus')], ALLOWLIST, 501)).toBe(2)
+  })
+
+  it('a non-principal typed ruling never counts', () => {
+    expect(newestScopeRulingOrdinal([typed(501, 1, 'waive', 'drive-by')], ALLOWLIST, 501)).toBe(0)
+  })
+
+  it('reads only the reference asked for, so a pull request and an Issue sharing an ordinal stay apart', () => {
+    const comments = [typed(501, 1, 'waive'), typed(777, 4, 'widen-surface')]
+    expect(newestScopeRulingOrdinal(comments, ALLOWLIST, 501)).toBe(1)
+    expect(newestScopeRulingOrdinal(comments, ALLOWLIST, 777)).toBe(4)
+    expect(newestPrincipalRulingOrdinal(comments, ALLOWLIST, 501)).toBe(1)
+    expect(newestPrincipalRulingAuthor(comments, ALLOWLIST, 999)).toBeNull()
+  })
+
+  it('a ruling identity matches reference and ordinal together, and names its kind', () => {
+    const comments = [typed(501, 2, 'continue'), typed(777, 2, 'waive')]
+    expect(principalRulingTextById(comments, ALLOWLIST, '501-2')).toBe('text 2')
+    expect(principalRulingTextById(comments, ALLOWLIST, '999-2')).toBeNull()
+    expect(principalRulingKindById(comments, ALLOWLIST, '501-2')).toBe('continue')
+    expect(principalRulingKindById(comments, ALLOWLIST, 'issue-777-2')).toBe('waive')
+    expect(principalRulingKindById([typed(501, 2, 'continue'), typed(501, 2, 'waive')], ALLOWLIST, '501-2')).toBeNull()
   })
 })

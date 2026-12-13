@@ -339,11 +339,33 @@ describe('checkReviewGate — extended manifest binding', () => {
     expect(checkReviewGate({ ...input, comments: [comment('APPROVE'), comment('PASS')] }).verdict).toBe('pass')
   })
 
-  it('refuses an unknown version and a mismatched pause binding through the real gate', () => {
+  it('refuses an unknown version and a pause binding whose ruling text changed through the real gate', () => {
     expect(checkReviewGate({ ...input, comments: [comment('APPROVE', 99), comment('PASS')] }).verdict).toBe('fail')
-    expect(checkReviewGate({ ...input, comments: [comment('APPROVE', 2, '(none)'), comment('PASS')] }).verdict).toBe(
+    const edited = `${ruling.rulingId}|${ruling.pauseId}|${'b'.repeat(64)}`
+    expect(checkReviewGate({ ...input, comments: [comment('APPROVE', 2, edited), comment('PASS')] }).verdict).toBe(
       'fail'
     )
+    expect(checkReviewGate({ ...input, comments: [comment('APPROVE'), comment('PASS', 2, edited)] }).verdict).toBe(
+      'fail'
+    )
+  })
+
+  it('keeps an approval a later operational ruling continued past, recording the consumed ruling only for audit', () => {
+    // The verdicts echo no pause-bound ruling and the scope ordinal they judged (0); the run was since resumed by a
+    // continue ruling, which moves the pause slot but not the scope ordinal.
+    expect(
+      checkReviewGate({ ...input, comments: [comment('APPROVE', 2, '(none)'), comment('PASS', 2, '(none)')] }).verdict
+    ).toBe('pass')
+  })
+
+  it('voids that approval once a scope ruling moved the ordinal, whatever the pause slot says', () => {
+    expect(
+      checkReviewGate({
+        ...input,
+        rulingOrdinal: 2,
+        comments: [comment('APPROVE', 2, '(none)'), comment('PASS', 2, '(none)')]
+      }).verdict
+    ).toBe('fail')
   })
 })
 

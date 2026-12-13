@@ -187,6 +187,8 @@ export interface World {
   /** The branch head on the fake remote. */
   remote: string
   rulingOrdinal: number
+  /** The newest ruling that moves approval scope; absent means every posted ruling does, as a legacy ruling with no kind. */
+  scopeRulingOrdinal?: number
   /** Appended to the frozen brief the forge returns; a test changes it to supersede the brief mid-round. */
   briefNote: string
   objectives: Array<{ id: string; text: string }>
@@ -579,6 +581,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
       edit: null
     }),
     fetchNewestRulingOrdinal: () => world.rulingOrdinal,
+    fetchNewestScopeRulingOrdinal: () => world.scopeRulingOrdinal ?? world.rulingOrdinal,
     fetchNewestIssueRulingOrdinal: () => 0,
     fetchSourceRevision: () => 'revision',
     fetchCiConclusion: () => {

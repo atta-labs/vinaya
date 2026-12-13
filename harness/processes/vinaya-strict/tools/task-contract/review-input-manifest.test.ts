@@ -154,6 +154,27 @@ describe('compareManifest', () => {
     expect(compareManifest(echoed, current).pauseBoundRuling).toBe(false)
   })
 
+  it('keeps an approval a later operational ruling continued past, keeping the consumed ruling as provenance', () => {
+    const consumed = { rulingId: '601-3', pauseId: 'pause-2', contentDigest: 'c'.repeat(64) }
+    const judged = manifest({ manifestVersion: 2, pauseBoundRuling: null, rulingOrdinal: 2 })
+    const current = manifest({ manifestVersion: 2, pauseBoundRuling: consumed, rulingOrdinal: 2 })
+    const result = compareManifest(manifestAsEchoed(judged), current)
+    expect(result.rulingOrdinal).toBe(true)
+    expect(result.pauseBoundRuling).toBe(true)
+    expect(result.bound).toBe(true)
+    expect(current.pauseBoundRuling).toEqual(consumed)
+  })
+
+  it('voids the approval when the scope ordinal moved, whatever the pause slot holds', () => {
+    const consumed = { rulingId: '601-3', pauseId: 'pause-2', contentDigest: 'c'.repeat(64) }
+    const judged = manifest({ manifestVersion: 2, pauseBoundRuling: null, rulingOrdinal: 2 })
+    const current = manifest({ manifestVersion: 2, pauseBoundRuling: consumed, rulingOrdinal: 3 })
+    const result = compareManifest(manifestAsEchoed(judged), current)
+    expect(result.rulingOrdinal).toBe(false)
+    expect(result.pauseBoundRuling).toBe(false)
+    expect(result.bound).toBe(false)
+  })
+
   it('refuses an unknown manifest protocol version', () => {
     const current = manifest({ manifestVersion: 2 })
     const echoed = { ...manifestAsEchoed(current), manifestVersion: 99 }

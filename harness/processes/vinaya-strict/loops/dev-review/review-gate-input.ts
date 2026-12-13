@@ -50,7 +50,7 @@ import {
 } from '../../tools/task-contract/objectives'
 import { isPrincipal, isWaiverLabelActorVerified, WAIVER_LABEL_REVIEW } from '../../tools/task-contract/waiver-label'
 import {
-  newestPrincipalRulingOrdinal,
+  newestScopeRulingOrdinal,
   parseRulingIdentity,
   principalRulingTextById
 } from '../../tools/task-contract/ruling-ordinal'
@@ -581,7 +581,7 @@ export function assembleReviewGateInput(prNumber: number): ReviewGateInputAssemb
       // this never fetches anything and never fails closed; it is computed
       // unconditionally, even under a waiver, since it can never itself be the
       // reason a resolution fails.
-      rulingOrdinal: newestPrincipalRulingOrdinal(comments, principalAllowlist),
+      rulingOrdinal: newestScopeRulingOrdinal(comments, principalAllowlist, prNumber),
       policy: reviewPolicy,
       briefHash: resolvedBriefHash.value
     }

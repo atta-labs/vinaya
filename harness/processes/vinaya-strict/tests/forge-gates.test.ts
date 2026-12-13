@@ -875,12 +875,16 @@ for (const agent of AGENTS) {
       return { root, git, taskHead, tip }
     }
 
-    function context(repo: ReturnType<typeof drifted>) {
+    function context(
+      repo: ReturnType<typeof drifted>,
+      guard: { readContinuation?: () => { rulingId: string; kind: string } | null; mainDrift?: string[] } = {}
+    ) {
       const world = makeWorld({ head: repo.taskHead, remote: 'remote-0', dirty: [], changed: [OWN, WORKFLOW] })
       const leases: Array<{ sha: string; expectedRemoteHead: string; touchedPaths: readonly string[] }> = []
       const live = engineLiveDevToolsContext({
         recordLaunch: () => 'test-run',
         completeLaunch: () => {},
+        ...(guard.readContinuation ? { readContinuation: guard.readContinuation } : {}),
         branch: 'task/t/8',
         worktreePath: repo.root,
         task: 8,
@@ -895,7 +899,7 @@ for (const agent of AGENTS) {
           resolveTaskSurface: () => SURFACE,
           readDefaultBranchTip: () => repo.tip,
           // The default branch moved the workflow; the task never touched it.
-          classifyAgainstDefaultTip: () => ({ sameAsTip: [], mainDrift: [WORKFLOW] }),
+          classifyAgainstDefaultTip: () => ({ sameAsTip: [], mainDrift: guard.mainDrift ?? [WORKFLOW] }),
           rebaseOntoDefaultTip: defaultRebaseOntoDefaultTip,
           // The publication range shows the workflow the default branch moved; the rebased range, the task's own file.
           gitWorktreeChangedPaths: (_worktree: string, base: string) => (base === repo.tip ? [OWN] : [OWN, WORKFLOW]),
@@ -924,6 +928,33 @@ for (const agent of AGENTS) {
       expect(leases).toEqual([expect.objectContaining({ sha: rebased, expectedRemoteHead: 'remote-0' })])
       expect(leases[0]!.touchedPaths).toEqual([OWN])
       // No plain push: the lease push is the one publication.
+      expect(world.pushes).toEqual([])
+    })
+
+    test('after a non-scope ruling, a path only the default branch moved is no task change and publishes', async () => {
+      const repo = drifted(false)
+      const { live, leases } = context(repo, { readContinuation: () => ({ rulingId: '7-2', kind: 'continue' }) })
+      await live.beginTurn()
+      const published = await live.context.publishChanges('Fix(cli): The task change')
+      expect(published.ok).toBe(true)
+      expect(leases).toHaveLength(1)
+    })
+
+    test('after a non-scope ruling, the engine context stops a path outside the Surface before any push', async () => {
+      const repo = drifted(false)
+      const { live, world, leases } = context(repo, {
+        readContinuation: () => ({ rulingId: '7-2', kind: 'continue' }),
+        mainDrift: []
+      })
+      await live.beginTurn()
+      const published = await live.context.publishChanges('Fix(cli): The task change')
+      expect(published.ok).toBe(false)
+      if (!published.ok) {
+        expect(published.error.check).toBe('scope-boundary')
+        expect(published.error.output).toContain(WORKFLOW)
+        expect(published.error.output).toContain('7-2')
+      }
+      expect(leases).toEqual([])
       expect(world.pushes).toEqual([])
     })
 
