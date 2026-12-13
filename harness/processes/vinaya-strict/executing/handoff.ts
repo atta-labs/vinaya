@@ -8,6 +8,7 @@ import {
   readPauseState,
   writeEscalationRecord,
   writePauseState,
+  type AcceptedNeedsRuling,
   type PauseCommentPostResult,
   type PauseState
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
@@ -59,6 +60,8 @@ export interface HandoffRun {
   round: () => number
   /** The head the run's work stands at now. */
   head: () => string
+  /** The run's checkpoint generation, when it can be named; absent, the accepted result carries none. */
+  generation?: () => number | null
   /** The pull request open for the branch, or null while none is. */
   prNumber: () => number | null
   /** The input versions read when the pause is raised; may throw, in which case no escalation record is written. */
@@ -109,6 +112,15 @@ export interface PauseRequest {
   error?: unknown
   /** The Developer's evidence the escalation record carries. */
   evidence?: string
+  /** The Developer's accepted `needs_ruling` result this pause answers; the pause record binds it to its own identity. */
+  acceptedResult?: AcceptedRulingRequest
+}
+
+/** What the controller accepted of a `needs_ruling` result: typed data only, never the agent's raw output. */
+export interface AcceptedRulingRequest {
+  question: string
+  decisions: readonly string[]
+  summary: string
 }
 
 export interface HandoffResult {
@@ -162,6 +174,12 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
       const round = run.round()
       const head = run.head()
       const pr = run.prNumber()
+      let generation: number | null = null
+      try {
+        generation = run.generation?.() ?? null
+      } catch {
+        generation = null
+      }
       // The budget a prior pause already spent is read back, so it carries across runs.
       // The supervisor's restarts draw on the same budget, so the larger of the two counts is the one carried on.
       const prior = Math.max(
@@ -207,6 +225,20 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
         }
       }
       let commentPosted = false
+      const accepted: AcceptedNeedsRuling | null =
+        request.acceptedResult === undefined
+          ? null
+          : {
+              status: 'needs_ruling',
+              task: run.task,
+              round,
+              head,
+              ...(generation === null ? {} : { generation }),
+              ...(escalation ? { escalationId: escalation.escalationId } : {}),
+              question: request.acceptedResult.question,
+              decisions: [...request.acceptedResult.decisions],
+              summary: request.acceptedResult.summary
+            }
       try {
         deps.writePauseState(run.runtimeDir, {
           task: run.task,
@@ -221,7 +253,8 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
           ...(run.model ? { model: run.model } : {}),
           ...(run.effort ? { effort: run.effort } : {}),
           escalationId: escalation?.escalationId,
-          infrastructureRetries
+          infrastructureRetries,
+          ...(accepted ? { acceptedResult: accepted } : {})
         })
         // An Engine run continues through `task run --runner vinaya-engine`, with or without a pull request.
         const invocation = {

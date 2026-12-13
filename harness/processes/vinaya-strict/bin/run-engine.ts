@@ -2168,6 +2168,8 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       }
     }
   }
+  /** The generation the leg's checkpoint is on, once the leg has read it; a pause before then names none. */
+  let legGeneration: () => number | null = () => null
   const createLegHandoff = (): Handoff =>
     createHandoff(
       {
@@ -2186,6 +2188,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
             return 'unknown'
           }
         },
+        generation: () => legGeneration(),
         // The Developer may have opened the pull request since the reconcile step looked.
         prNumber: () => (prNumber > 0 ? prNumber : openPullRequest()),
         versions: () => {
@@ -2466,6 +2469,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     const saver = opened as SqliteCheckpointer
     // The task's newest run: a completed one is watched, and a conflict on its pull request starts the next.
     let generation = 1
+    legGeneration = () => generation
     if (refusedFile === null) {
       try {
         generation = currentRunGeneration(saver, args.task)
