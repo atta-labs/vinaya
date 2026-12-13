@@ -223,8 +223,14 @@ export function reviewerRulings(deps: {
  * so it is written as a JSON string literal on one line (no newline or header can pass as the driver's wording)
  * under a label that names it a claim to check, never proof. Developer evidence for both reviewer policies.
  */
+function assumptionLine(assumption: string): string {
+  // JSON.stringify leaves the Unicode line and paragraph separators raw; escape them so the claim stays one line.
+  const quoted = JSON.stringify(assumption).split('\u2028').join('\\u2028').split('\u2029').join('\\u2029')
+  return '- ' + quoted
+}
+
 export function developerAssumptionsBlock(assumptions: readonly string[]): string {
-  return `\n\nDEVELOPER'S ASSUMPTIONS (reported by the accepted turn for this exact round and head — the Developer's own claims, each a quoted string; evidence to check against the change, never proof):\n${assumptions.map((a) => `- ${JSON.stringify(a)}`).join('\n')}\n`
+  return `\n\nDEVELOPER'S ASSUMPTIONS (reported by the accepted turn for this exact round and head — the Developer's own claims, each a quoted string; evidence to check against the change, never proof):\n${assumptions.map(assumptionLine).join('\n')}\n`
 }
 
 /**

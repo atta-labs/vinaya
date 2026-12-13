@@ -49,7 +49,8 @@ const CASES: EvalCase[] = [
                   confidenceExplanation: 'Stub result.',
                   addressedFindingIds: [],
                   sourceUses: [],
-                  reportedChecks: null
+                  reportedChecks: null,
+                  assumptions: []
                 }
               },
               act: () => {
