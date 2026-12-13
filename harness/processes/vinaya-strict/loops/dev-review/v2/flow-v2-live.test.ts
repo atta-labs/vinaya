@@ -34,6 +34,7 @@ import {
   beginStoragePushes,
   endReadyDeferral,
   endStoragePushes,
+  failedCaseNames,
   groupDirectoryOf,
   liveV2Functions,
   NO_LOCAL_TESTS_MARKER,
@@ -56,7 +57,11 @@ import {
   type MidRunPlanState,
   type ToolPlanRepair
 } from './flow-v2-live'
-import { changedReviewInputs } from '@harness/workflow/executing/actions'
+import {
+  changedReviewInputs,
+  classifyRoundTestFailure,
+  type RecordedRoundTestFailure
+} from '@harness/workflow/executing/actions'
 import { briefHash, type ReviewInputManifest } from '@harness/workflow/tools/task-contract/review-input-manifest'
 import { checkPinnedFileImportersCovered } from '@harness/workflow/tools/task-contract/issue-validation'
 import { CHECK_SCHEMA_VERSION } from '@harness/kernel/gates/checks/contract'
@@ -2245,7 +2250,9 @@ process.exit(cfg.exit ?? 0)
       'passes.test.ts':
         "import { expect, test } from 'bun:test'\nimport { dep } from 'dep'\nimport { value } from '@w/pkg'\ntest('passes', () => { expect(dep).toBe(41); expect(value).toBe('base') })\n",
       'slow.test.ts':
-        "import { test } from 'bun:test'\ntest('slow', async () => { await Bun.sleep(120_000) }, 300_000)\n"
+        "import { test } from 'bun:test'\ntest('slow', async () => { await Bun.sleep(120_000) }, 300_000)\n",
+      // Passes at the head and at the base: reported red by the fake round, so it is flaky.
+      'stable.test.ts': "import { test } from 'bun:test'\ntest('stable', () => {})\n"
     }
     const groupStart = (tests: string[]) =>
       `vinaya-test-group-start ${JSON.stringify({ group: 'g1', runner: 'bun', cwd: '.', tests })}`
@@ -2253,7 +2260,13 @@ process.exit(cfg.exit ?? 0)
     /** A repository whose `origin/main` is the base commit above, and whose head fails `failing` in the fake run. */
     const repoAtBase = (
       failing: string[],
-      cfg: { headLock?: boolean; baseFile?: string; noStartLine?: boolean } = {}
+      cfg: {
+        headLock?: boolean
+        baseFile?: string
+        noStartLine?: boolean
+        /** The failing case name the fake round prints per file; the file's own name by default. */
+        caseNames?: Record<string, string>
+      } = {}
     ) => {
       const dir = repo()
       for (const [path, text] of Object.entries(BASE_FILES)) {
@@ -2286,7 +2299,11 @@ process.exit(cfg.exit ?? 0)
           ...(cfg.baseFile ? { baseFile: cfg.baseFile } : {}),
           output: [
             ...(cfg.noStartLine ? [] : [groupStart(failing)]),
-            ...failing.flatMap((file) => [`${file}:`, 'error: it failed'])
+            ...failing.flatMap((file) => [
+              `${file}:`,
+              'error: it failed',
+              `(fail) ${cfg.caseNames?.[file] ?? file.replace(/\.test\.ts$/, '')} [1.00ms]`
+            ])
           ].join('\n'),
           result: { outcome: 'failed', failed: failing.map((file) => `__DIR__/${file}`) }
         }).replaceAll('__DIR__', dir)
@@ -2313,10 +2330,17 @@ process.exit(cfg.exit ?? 0)
       expect(result.outcome).toBe('failed')
       expect(result.baseCommit).toBe(base)
       expect(failures(result)).toEqual([
-        ['shared.test.ts', { outcome: 'failed' }],
+        ['shared.test.ts', { outcome: 'failed', failedNames: ['shared'] }],
         ['passes.test.ts', { outcome: 'passed' }],
-        ['new.test.ts', { outcome: 'none', detail: 'the file is absent at the base' }]
+        // Added by the task, so it is never rerun: it blocks.
+        ['new.test.ts', undefined]
       ])
+      const [shared, passes, added] = [result.firstFailure, ...(result.otherFailures ?? [])]
+      // The first head attempt of each unchanged file fails, so the attempts stop there and name the failing case.
+      expect(shared?.atHead?.attempts).toEqual([{ outcome: 'failed', failedNames: ['shared'] }])
+      expect(passes?.atHead?.attempts).toEqual([{ outcome: 'failed', failedNames: ['passes'] }])
+      expect(added?.changed).toBe(true)
+      expect(added?.atHead).toBeUndefined()
       expect(logs.at(-1)).toContain(`failing at the base ${base.slice(0, 12)} too (pre-existing): shared.test.ts`)
       // The base worktree is gone, and so is its registration; the task worktree's own links are untouched.
       expect(onlyTaskWorktree(dir)).toEqual([`worktree ${dir}`])
@@ -2336,11 +2360,42 @@ process.exit(cfg.exit ?? 0)
       const { dir, head } = repoAtBase(['slow.test.ts', 'shared.test.ts'])
       const result = await runRoundTestsLive({ ...common(dir), head, deadlineMs: 8_000 })
       expect(result.outcome).toBe('failed')
+      // The head attempt of the slow file is stopped at the deadline, so no file has time left for a base run.
       expect(failures(result)).toEqual([
-        ['slow.test.ts', { outcome: 'none', detail: "timed out at the round's limit" }],
-        ['shared.test.ts', { outcome: 'none', detail: "timed out at the round's limit" }]
+        ['slow.test.ts', { outcome: 'none', detail: "no time was left before the round's limit" }],
+        ['shared.test.ts', { outcome: 'none', detail: "no time was left before the round's limit" }]
       ])
+      expect(result.firstFailure?.atHead?.attempts).toEqual([])
+      expect(result.firstFailure?.atHead?.detail).toBe("timed out at the file's time limit")
       expect(onlyTaskWorktree(dir)).toEqual([`worktree ${dir}`])
+    }, 60_000)
+
+    test('a file that passes five isolated head attempts and the base run is flaky and logged, never blocking', async () => {
+      const { dir, head, base } = repoAtBase(['stable.test.ts'])
+      const logs: string[] = []
+      const result = await runRoundTestsLive({ ...common(dir), head, log: (line) => logs.push(line) })
+      expect(result.outcome).toBe('failed')
+      const [stable] = [result.firstFailure]
+      expect(stable?.atHead?.attempts).toEqual(Array.from({ length: 5 }, () => ({ outcome: 'passed' })))
+      expect(stable?.atBase).toEqual({ outcome: 'passed' })
+      expect(classifyRoundTestFailure(stable as RecordedRoundTestFailure, result.baseCommit).classification).toBe(
+        'flaky'
+      )
+      expect(logs.at(-1)).toContain(
+        `flaky, passing 5 isolated head attempts and the base ${base.slice(0, 12)} run: stable.test.ts`
+      )
+      expect(onlyTaskWorktree(dir)).toEqual([`worktree ${dir}`])
+    }, 120_000)
+
+    test('a base run that fails on other test cases than the head does not make the file pre-existing', async () => {
+      const { dir, head } = repoAtBase(['shared.test.ts'], { caseNames: { 'shared.test.ts': 'renamed case' } })
+      const result = await runRoundTestsLive({ ...common(dir), head })
+      expect(result.firstFailure?.names).toEqual(['renamed case'])
+      expect(result.firstFailure?.atBase).toEqual({ outcome: 'failed', failedNames: ['shared'] })
+      expect(classifyRoundTestFailure(result.firstFailure as RecordedRoundTestFailure, result.baseCommit)).toEqual({
+        classification: 'blocking',
+        reason: 'the base run failed on different test cases'
+      })
     }, 60_000)
 
     test('a base ref that cannot be resolved leaves the selection on the ref and gives no verdict', async () => {
@@ -2376,6 +2431,80 @@ process.exit(cfg.exit ?? 0)
       openWithDeveloperTool: async () => ({ ok: false, error: { message: 'unused' } }) as never
     })
     expect(typeof functions.runRoundTests).toBe('function')
+  })
+})
+
+describe('classifying a failing round test file from its reruns', () => {
+  const BASE = 'b'.repeat(40)
+  const green = { outcome: 'passed' as const }
+  const fiveGreen = { attempts: Array.from({ length: 5 }, () => green) }
+  const failure = (extra: Partial<RecordedRoundTestFailure> = {}): RecordedRoundTestFailure => ({
+    test: 'a.test.ts',
+    location: 'a.test.ts:1',
+    excerpt: 'error: boom',
+    names: ['case one'],
+    ...extra
+  })
+  const classOf = (extra: Partial<RecordedRoundTestFailure>, base: string | null = BASE) =>
+    classifyRoundTestFailure(failure(extra), base ?? undefined).classification
+
+  test('five green head attempts and a green base run are flaky', () => {
+    expect(classOf({ atHead: fiveGreen, atBase: green })).toBe('flaky')
+  })
+
+  test('a changed or added file blocks whatever its reruns say', () => {
+    expect(classOf({ changed: true, atHead: fiveGreen, atBase: green })).toBe('blocking')
+    expect(classOf({ changed: true, atBase: { outcome: 'failed', failedNames: ['case one'] } })).toBe('blocking')
+  })
+
+  test('fewer than five green attempts, a failed attempt, or an attempt with no verdict never clear a file', () => {
+    expect(classOf({ atHead: { attempts: fiveGreen.attempts.slice(0, 4) }, atBase: green })).toBe('blocking')
+    expect(
+      classOf({ atHead: { attempts: [green, green, { outcome: 'failed', failedNames: ['case one'] }] }, atBase: green })
+    ).toBe('blocking')
+    expect(
+      classOf({
+        atHead: { attempts: [...fiveGreen.attempts.slice(0, 4), { outcome: 'none', detail: 'x' }] },
+        atBase: green
+      })
+    ).toBe('blocking')
+    expect(classOf({ atHead: { attempts: [green] }, atBase: green })).toBe('blocking')
+  })
+
+  test('five green attempts with a missing, unknown or red base run block', () => {
+    expect(classOf({ atHead: fiveGreen })).toBe('blocking')
+    expect(classOf({ atHead: fiveGreen, atBase: { outcome: 'none', detail: 'timed out' } })).toBe('blocking')
+    expect(classOf({ atHead: fiveGreen, atBase: { outcome: 'failed', failedNames: ['other'] } })).toBe('blocking')
+  })
+
+  test('a red base run is pre-existing only when it names every failing case of the head', () => {
+    expect(classOf({ atBase: { outcome: 'failed', failedNames: ['case one', 'extra'] } })).toBe('pre-existing')
+    expect(classOf({ atBase: { outcome: 'failed', failedNames: ['renamed'] } })).toBe('blocking')
+    expect(classOf({ atBase: { outcome: 'failed' } })).toBe('blocking')
+    expect(classOf({ atBase: { outcome: 'failed', failedNames: [] } })).toBe('blocking')
+    expect(classOf({ names: [], atBase: { outcome: 'failed', failedNames: ['case one'] } })).toBe('blocking')
+    // A record that kept no case names is an earlier file-level record and matches on the file.
+    expect(
+      classifyRoundTestFailure({ ...failure(), names: undefined, atBase: { outcome: 'failed' } }, BASE).classification
+    ).toBe('pre-existing')
+  })
+
+  test('with no recorded base commit every file blocks', () => {
+    expect(classOf({ atHead: fiveGreen, atBase: green }, null)).toBe('blocking')
+    expect(classOf({ atBase: { outcome: 'failed', failedNames: ['case one'] } }, null)).toBe('blocking')
+  })
+
+  test('the failing cases of a run are read from its fail lines, once each', () => {
+    const output = [
+      'a.test.ts:',
+      '(pass) fine [0.10ms]',
+      '(fail) suite > case one [1.25ms]',
+      '(fail) suite > case one [1.25ms]',
+      '(fail) no time',
+      ' 2 fail'
+    ].join('\n')
+    expect(failedCaseNames(output)).toEqual(['suite > case one', 'no time'])
+    expect(failedCaseNames('error: boom')).toEqual([])
   })
 })
 

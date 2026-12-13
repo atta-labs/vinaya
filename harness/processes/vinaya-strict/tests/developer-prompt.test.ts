@@ -439,11 +439,92 @@ describe('a round sent back on a failed selected test', () => {
     expect(text).toContain(
       'its own timeout and isolation settings and its own environment, which these commands do not carry'
     )
-    expect(text).toContain('one passing run does not clear it')
-    expect(text).toContain('twenty times in one invocation, with `--rerun-each=20`')
+    expect(text).toContain('You are asked to repeat none of this.')
+    expect(text).not.toContain('--rerun-each')
+    expect(text).not.toContain('twenty times')
     expect(text).toContain(
       "For the other failing file(s) the round recorded no directory: run that one invocation from the directory of the file's package, not from the repository root."
     )
+  })
+
+  test('states the head attempts and the base run the Engine observed, and the changed flag, per failing file', () => {
+    const base = { outcome: 'passed' as const }
+    const text =
+      roundTestFailureOf(
+        failedResults(
+          {
+            ...failure('pkg/a.test.ts', 'pkg'),
+            atHead: { attempts: [{ outcome: 'failed', failedNames: ['suite > case "one"'] }] },
+            atBase: base
+          },
+          [
+            { ...failure('pkg/b.test.ts', 'pkg'), changed: true },
+            { ...failure('pkg/c.test.ts', 'pkg'), atHead: { attempts: [{ outcome: 'none', detail: 'exit 1' }] } }
+          ]
+        )
+      ) ?? ''
+    expect(text).toContain('up to five attempts at the exact head, stopping at the first failure')
+    expect(text).toContain(
+      '- `pkg/a.test.ts`: 1 isolated attempt(s) at the exact head: #1 failed (failing cases: "suite > case \\"one\\""); base commit run passed.'
+    )
+    expect(text).toContain(
+      '- `pkg/b.test.ts`: the task changed or added this file, so the Engine did not rerun it and its failure blocks.'
+    )
+    expect(text).toContain(
+      '- `pkg/c.test.ts`: 1 isolated attempt(s) at the exact head: #1 none ("exit 1"); not run at the base commit.'
+    )
+  })
+
+  test('names the flaky files apart, as failures not to fix, when another file still blocks', () => {
+    const BASE = 'b'.repeat(40)
+    const attempts = Array.from({ length: 5 }, () => ({ outcome: 'passed' as const }))
+    const results = {
+      'dispatch-reviewers': dispatched,
+      'run-round-tests': mech(
+        0,
+        JSON.stringify({
+          round: 1,
+          head: HEAD,
+          result: {
+            outcome: 'failed',
+            baseCommit: BASE,
+            firstFailure: {
+              ...failure('pkg/flaky.test.ts', 'pkg'),
+              atHead: { attempts },
+              atBase: { outcome: 'passed' }
+            },
+            otherFailures: [failure('pkg/new.test.ts', 'pkg')]
+          }
+        })
+      )
+    }
+    const text = roundTestFailureOf(results) ?? ''
+    expect(text).toContain('judged: `pkg/new.test.ts` at `pkg/new.test.ts:3`')
+    expect(text).toContain(
+      'they are flaky, not part of finding T1, and do not block the round. Do not try to fix them in this task.'
+    )
+    expect(text).toContain('- `pkg/flaky.test.ts` at `pkg/flaky.test.ts:3`')
+    // A round whose only failing file is flaky carries no red round at all.
+    const only = {
+      ...results,
+      'run-round-tests': mech(
+        0,
+        JSON.stringify({
+          round: 1,
+          head: HEAD,
+          result: {
+            outcome: 'failed',
+            baseCommit: BASE,
+            firstFailure: {
+              ...failure('pkg/flaky.test.ts', 'pkg'),
+              atHead: { attempts },
+              atBase: { outcome: 'passed' }
+            }
+          }
+        })
+      )
+    }
+    expect(roundTestFailureOf(only)).toBeNull()
   })
 
   test('lists the pre-existing failing files apart, as failures on the default branch not to fix', () => {

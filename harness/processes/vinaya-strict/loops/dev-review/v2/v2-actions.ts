@@ -94,8 +94,12 @@ import {
   isPlainDirectory,
   isUnnamedTest,
   type RecordedRoundTests,
+  type RoundTestAttempt,
   type RoundTestBaseRun,
+  type RoundTestHeadRuns,
+  ROUND_TEST_HEAD_ATTEMPTS,
   blockingRoundTests,
+  flakyRoundTests,
   preExistingRoundTests,
   recordedDispatch,
   recordedRoundTests,
@@ -158,6 +162,12 @@ export interface RoundTestFailure {
    * Absent when the file was not run at the base.
    */
   atBase?: RoundTestBaseRun
+  /** The test cases the round's own run reported failing in the file; the base run must name all of them to match. */
+  names?: string[]
+  /** Whether the task's change adds or modifies the file: such a failure always blocks. */
+  changed?: boolean
+  /** The file's isolated attempts at the exact head (up to five, stopping at the first failure). */
+  atHead?: RoundTestHeadRuns
 }
 
 export interface RoundTestsResult {
@@ -335,14 +345,51 @@ function recordedDirectory(directory: string | undefined): { directory?: string 
   return clean === directory && isPlainDirectory(clean) ? { directory: clean } : {}
 }
 
+/** The most failing test case names one rerun, or one file, records. */
+const MAX_RECORDED_CASE_NAMES = 20
+
+/** A rerun as recorded: only a known outcome, its detail and failing case names sanitized and bounded. */
+function recordedAttempt(attempt: RoundTestAttempt): RoundTestAttempt | null {
+  if (!['failed', 'passed', 'none'].includes(attempt.outcome)) return null
+  return {
+    outcome: attempt.outcome,
+    ...(attempt.failedNames !== undefined ? { failedNames: recordedCaseNames(attempt.failedNames) } : {}),
+    ...(attempt.detail !== undefined ? { detail: sanitizeForgeText(attempt.detail, 300) } : {})
+  }
+}
+
+/** Failing test case names as recorded: sanitized and bounded, the same way for the head's and the base's. */
+function recordedCaseNames(names: readonly string[]): string[] {
+  return names.slice(0, MAX_RECORDED_CASE_NAMES).map((name) => sanitizeForgeText(name, 200))
+}
+
 /** A failing file's base run as recorded: only a known outcome, its detail sanitized; nothing when it never ran there. */
 function recordedBaseRun(atBase: RoundTestBaseRun | undefined): { atBase?: RoundTestBaseRun } {
-  if (atBase === undefined || !['failed', 'passed', 'none'].includes(atBase.outcome)) return {}
+  const recorded = atBase === undefined ? null : recordedAttempt(atBase)
+  return recorded === null ? {} : { atBase: recorded }
+}
+
+/** What a failing file's reruns at the head and the changed flag recorded, bounded and sanitized. */
+function recordedRerunFacts(failure: RoundTestFailure): {
+  names?: string[]
+  changed?: boolean
+  atHead?: RoundTestHeadRuns
+} {
+  const attempts = (failure.atHead?.attempts ?? []).slice(0, ROUND_TEST_HEAD_ATTEMPTS).flatMap((attempt) => {
+    const recorded = recordedAttempt(attempt)
+    return recorded === null ? [] : [recorded]
+  })
   return {
-    atBase: {
-      outcome: atBase.outcome,
-      ...(atBase.detail !== undefined ? { detail: sanitizeForgeText(atBase.detail, 300) } : {})
-    }
+    ...(failure.names !== undefined ? { names: recordedCaseNames(failure.names) } : {}),
+    ...(failure.changed === true ? { changed: true } : {}),
+    ...(failure.atHead !== undefined
+      ? {
+          atHead: {
+            attempts,
+            ...(failure.atHead.detail !== undefined ? { detail: sanitizeForgeText(failure.atHead.detail, 300) } : {})
+          }
+        }
+      : {})
   }
 }
 
@@ -398,8 +445,14 @@ export async function runRoundTestsStep(
       shared.length > 0 && result.baseCommit !== undefined
         ? `; pre-existing, failing at the base ${result.baseCommit.slice(0, 12)} too: ${shared.join(', ')}${blockingRoundTests(result).length === 0 && (result.otherFailuresOmitted ?? 0) === 0 ? ' (no failing file is new, so the round is assessed as passed)' : ''}`
         : ''
+    // A failing file that passed five isolated head attempts and the base run is logged as flaky and spends no turn.
+    const unstable = result.outcome === 'failed' ? flakyRoundTests(result) : []
+    const flaky =
+      unstable.length > 0
+        ? `; flaky, passing ${ROUND_TEST_HEAD_ATTEMPTS} isolated attempts at the head and at the base ${(result.baseCommit ?? '').slice(0, 12)}: ${unstable.join(', ')}${blockingRoundTests(result).length === 0 && (result.otherFailuresOmitted ?? 0) === 0 ? ' (no failing file blocks, so the round is assessed as passed)' : ''}`
+        : ''
     fns.log?.(
-      `round tests: ${result.outcome} for round ${round} at ${head.slice(0, 12)}${named}${preExisting}${result.detail ? `: ${result.detail}` : ''}`
+      `round tests: ${result.outcome} for round ${round} at ${head.slice(0, 12)}${named}${preExisting}${flaky}${result.detail ? `: ${result.detail}` : ''}`
     )
     return ok(JSON.stringify({ round, head, result } satisfies RecordedRoundTests))
   }
@@ -456,7 +509,8 @@ export async function runRoundTestsStep(
               location: sanitizeForgeText(failure.location, 200),
               excerpt: sanitizeForgeText(failure.excerpt, MAX_FAILURE_EXCERPT_CHARS),
               ...recordedDirectory(failure.directory),
-              ...recordedBaseRun(failure.atBase)
+              ...recordedBaseRun(failure.atBase),
+              ...recordedRerunFacts(failure)
             }
           }
         : {}),
@@ -467,7 +521,8 @@ export async function runRoundTestsStep(
               location: sanitizeForgeText(other.location, 200),
               excerpt: sanitizeForgeText(other.excerpt, MAX_FAILURE_EXCERPT_CHARS),
               ...recordedDirectory(other.directory),
-              ...recordedBaseRun(other.atBase)
+              ...recordedBaseRun(other.atBase),
+              ...recordedRerunFacts(other)
             })),
             ...(ran.otherFailures.length > MAX_OTHER_FAILURES || (ran.otherFailuresOmitted ?? 0) > 0
               ? {

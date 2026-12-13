@@ -1045,22 +1045,50 @@ export function isPlainDirectory(directory: string): boolean {
   return directory.split('/').every((segment) => segment !== '..')
 }
 
+/** The isolated head attempts a failing file gets in all when none of them fails: five green ones clear it as flaky. */
+export const ROUND_TEST_HEAD_ATTEMPTS = 5
+
+/** The initial time budget a failing file's head attempts get, and the one its base run gets. */
+export const ROUND_TEST_FILE_BUDGET_MS = 120_000
+
 /**
- * How one failing test file ran again at the round's base commit after a red round. Only `failed`, a verified red
- * run there, makes the failure pre-existing; `passed` and `none` (no verdict, with why) leave it blocking.
+ * One isolated rerun of a failing file, at the exact head or at the base commit: `passed` for a run that exited zero,
+ * `failed` for a verified red run, `none` for a run that ended without attributable evidence (with why). A `failed`
+ * run carries the names of the test cases it reported failing, when the runner printed any.
  */
-export interface RoundTestBaseRun {
+export interface RoundTestAttempt {
   outcome: 'failed' | 'passed' | 'none'
-  /** Why the base run gave no verdict (set with `none`). */
+  /** The test cases the run reported failing (set with `failed`; empty or absent when none was named). */
+  failedNames?: string[]
+  /** Why the run gave no verdict (set with `none`). */
   detail?: string
 }
 
-/** One failing test file of a red round as recorded, with how it ran at the base commit when it ran there. */
+/**
+ * How one failing test file ran again at the round's base commit after a red round. Only `failed`, a verified red
+ * run there whose failing cases match the head's, makes the failure pre-existing; `passed` and `none` (no verdict,
+ * with why) leave it blocking, and `passed` beside five green head attempts makes it flaky.
+ */
+export type RoundTestBaseRun = RoundTestAttempt
+
+/** The isolated attempts a failing file got at the exact head: up to {@link ROUND_TEST_HEAD_ATTEMPTS}, in order. */
+export interface RoundTestHeadRuns {
+  attempts: RoundTestAttempt[]
+  /** Why the attempts ended short of the cap without a failure (the deadline, a cancel, an unattributable end). */
+  detail?: string
+}
+
+/** One failing test file of a red round as recorded, with how it ran again at the head and at the base commit. */
 export interface RecordedRoundTestFailure {
   test: string
   location: string
   excerpt: string
   directory?: string
+  /** The test cases the round's own run reported failing in the file; absent in a record that kept none. */
+  names?: string[]
+  /** Whether the task's change adds or modifies this file: such a failure always blocks. */
+  changed?: boolean
+  atHead?: RoundTestHeadRuns
   atBase?: RoundTestBaseRun
 }
 
@@ -1083,9 +1111,64 @@ export interface RecordedRoundTests {
   }
 }
 
-/** Whether a failing file fails at the round's base commit too: a verified red run there, at a recorded commit. */
+/** How a failing file of a red round is classified: it never blocks when `flaky` or `pre-existing`. */
+export type RoundTestClassification = 'blocking' | 'flaky' | 'pre-existing'
+
+/**
+ * Whether the base run's failing cases cover every case the round reported failing in the file. A record with no
+ * recorded cases is the file-level record of an earlier run and matches on the file alone. A recorded empty list, a
+ * base run that named no case, and a renamed case are not a match.
+ */
+const baseMatchesHead = (failure: RecordedRoundTestFailure, base: RoundTestBaseRun): boolean => {
+  if (failure.names === undefined) return true
+  if (failure.names.length === 0 || base.failedNames === undefined || base.failedNames.length === 0) return false
+  const atBase = new Set(base.failedNames)
+  return failure.names.every((name) => atBase.has(name))
+}
+
+/**
+ * Classifies one failing file from what was observed. In order: a file the task changed or added blocks; a verified
+ * red run at the base commit whose failing cases match is pre-existing; five green isolated attempts at the head with
+ * a green run at the base commit is flaky; every other record (a failed attempt, an unknown result, an incomplete
+ * run, no recorded base commit) blocks.
+ */
+export function classifyRoundTestFailure(
+  failure: RecordedRoundTestFailure,
+  baseCommit: string | undefined
+): { classification: RoundTestClassification; reason: string } {
+  const blocking = (reason: string) => ({ classification: 'blocking' as const, reason })
+  if (baseCommit === undefined) return blocking('no base commit was recorded')
+  if (failure.changed === true) return blocking('the task changed or added this test file')
+  const base = failure.atBase
+  if (base?.outcome === 'failed' && baseMatchesHead(failure, base))
+    return { classification: 'pre-existing', reason: 'it fails at the base commit with the same failing cases' }
+  const attempts = failure.atHead?.attempts ?? []
+  if (attempts.some((attempt) => attempt.outcome === 'failed')) return blocking('it failed again at the head')
+  if (
+    base?.outcome === 'passed' &&
+    attempts.length >= ROUND_TEST_HEAD_ATTEMPTS &&
+    attempts.every((attempt) => attempt.outcome === 'passed')
+  )
+    return {
+      classification: 'flaky',
+      reason: `it passed ${attempts.length} isolated attempts at the head and passes at the base commit`
+    }
+  if (base === undefined) return blocking('it was not run at the base commit')
+  if (base.outcome === 'none') return blocking('the base run gave no verdict')
+  if (base.outcome === 'failed') return blocking('the base run failed on different test cases')
+  return blocking('the head attempts did not all pass')
+}
+
+const roundTestClassOf = (failure: RecordedRoundTestFailure, baseCommit: string | undefined): RoundTestClassification =>
+  classifyRoundTestFailure(failure, baseCommit).classification
+
+/** Whether a failing file fails at the round's base commit too, with the same failing cases. */
 const isPreExisting = (failure: RecordedRoundTestFailure, baseCommit: string | undefined): boolean =>
-  baseCommit !== undefined && failure.atBase?.outcome === 'failed'
+  roundTestClassOf(failure, baseCommit) === 'pre-existing'
+
+/** Whether a failing file passed five isolated head attempts and the base run: it never blocks. */
+const isFlaky = (failure: RecordedRoundTestFailure, baseCommit: string | undefined): boolean =>
+  roundTestClassOf(failure, baseCommit) === 'flaky'
 
 /** The named failing files of a recorded round, first one first. */
 const namedRoundTestFailures = (result: RecordedRoundTests['result']): RecordedRoundTestFailure[] =>
@@ -1098,10 +1181,17 @@ export function preExistingRoundTests(result: RecordedRoundTests['result']): str
     .map((failure) => failure.test)
 }
 
-/** The failing files that block a recorded round: every named one that is not pre-existing. */
+/** The failing files a recorded round cleared as flaky: green on every head attempt and at the base commit. */
+export function flakyRoundTests(result: RecordedRoundTests['result']): string[] {
+  return namedRoundTestFailures(result)
+    .filter((failure) => isFlaky(failure, result.baseCommit))
+    .map((failure) => failure.test)
+}
+
+/** The failing files that block a recorded round: every named one that is neither pre-existing nor flaky. */
 export function blockingRoundTests(result: RecordedRoundTests['result']): string[] {
   return namedRoundTestFailures(result)
-    .filter((failure) => !isPreExisting(failure, result.baseCommit))
+    .filter((failure) => roundTestClassOf(failure, result.baseCommit) === 'blocking')
     .map((failure) => failure.test)
 }
 
@@ -1125,10 +1215,12 @@ export function recordedRoundTests(results: Results): RecordedRoundTests | null 
  * The red test the judged head carries: the round-test result when it is `failed` and was recorded for the head and
  * round the newest reviewer dispatch took its inputs at. A result for another head or round is absent.
  *
- * A failing file that also failed when run again at the round's base commit is pre-existing: it is left out of the
- * red test and its other failures, and listed apart in `preExisting`. A round whose every failing file is
- * pre-existing carries no red test at all, so it is assessed as if its tests passed. Failing files past the carried
- * list were never run at the base, so a round with any of them keeps its failure when no named file is new.
+ * A failing file that also failed when run again at the round's base commit, on the same test cases, is
+ * pre-existing, and one that passed five isolated attempts at the head and the base run is flaky: both are left out of
+ * the red test and its other failures and listed apart in `preExisting` and `flaky`. A round whose every failing
+ * file is one of those carries no red test at all, so it is assessed as if its tests passed. Failing files past the
+ * carried list were never rerun, so a round with any of them keeps its failure when no named file is blocking. A
+ * blocking file keeps what its reruns observed (`atHead`, `atBase`, `changed`) for the Developer's handoff.
  */
 export function failedRoundTest(results: Results): {
   test: string
@@ -1136,10 +1228,26 @@ export function failedRoundTest(results: Results): {
   excerpt: string
   /** The directory the file's Bun runner group ran from, when the capture named it. */
   directory?: string
-  otherFailures: Array<{ test: string; location: string; excerpt: string; directory?: string }>
+  /** The isolated attempts the file got at the exact head, when it was rerun there. */
+  atHead?: RoundTestHeadRuns
+  /** How the file ran at the base commit, when it ran there. */
+  atBase?: RoundTestBaseRun
+  /** Set when the task's change adds or modifies the file. */
+  changed?: boolean
+  otherFailures: Array<{
+    test: string
+    location: string
+    excerpt: string
+    directory?: string
+    atHead?: RoundTestHeadRuns
+    atBase?: RoundTestBaseRun
+    changed?: boolean
+  }>
   otherFailuresOmitted: number
   /** The failing files that fail at the base commit too, each with its location: named, never blocking. */
   preExisting: Array<{ test: string; location: string }>
+  /** The failing files that passed five head attempts and the base run, each with its location: named, never blocking. */
+  flaky: Array<{ test: string; location: string }>
   /** The base commit the pre-existing files were checked at, when any were. */
   baseCommit?: string
 } | null {
@@ -1152,18 +1260,20 @@ export function failedRoundTest(results: Results): {
   if (result.outcome !== 'failed' || result.firstFailure === undefined) return null
   const omitted = result.otherFailuresOmitted ?? 0
   const named = namedRoundTestFailures(result)
-  const blocking = named.filter((failure) => !isPreExisting(failure, result.baseCommit))
+  const blocking = named.filter((failure) => roundTestClassOf(failure, result.baseCommit) === 'blocking')
   const shared = named.filter((failure) => isPreExisting(failure, result.baseCommit))
+  const unstable = named.filter((failure) => isFlaky(failure, result.baseCommit))
   // Every named file pre-existing, with files past the list never checked: the round keeps its failure as recorded.
   const [first, ...others] = blocking.length > 0 || omitted === 0 ? blocking : named
   if (first === undefined) return null
-  const { atBase: _atBase, ...firstFields } = first
+  const { names: _names, ...firstFields } = first
   return {
     ...firstFields,
-    otherFailures: others.map(({ atBase: _other, ...fields }) => fields),
+    otherFailures: others.map(({ names: _other, ...fields }) => fields),
     otherFailuresOmitted: omitted,
     preExisting: blocking.length > 0 ? shared.map(({ test, location }) => ({ test, location })) : [],
-    ...(blocking.length > 0 && shared.length > 0 && result.baseCommit !== undefined
+    flaky: blocking.length > 0 ? unstable.map(({ test, location }) => ({ test, location })) : [],
+    ...(blocking.length > 0 && (shared.length > 0 || unstable.length > 0) && result.baseCommit !== undefined
       ? { baseCommit: result.baseCommit }
       : {})
   }

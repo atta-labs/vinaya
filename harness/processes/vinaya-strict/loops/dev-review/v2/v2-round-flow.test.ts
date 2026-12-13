@@ -2412,6 +2412,77 @@ describe('the round runs its selected tests beside both reviewers', () => {
       const observed = await runV2('claude', { roundTests: (_call, head) => unknown(head) })
       expect(observed.outcome).toBe('pause:repeat_finding')
     })
+
+    const withRerun = (head: string, rerun: object, names: string[] = ['case one']): RoundTestsResult => ({
+      ...red(head),
+      firstFailure: {
+        ...(red(head).firstFailure as NonNullable<RoundTestsResult['firstFailure']>),
+        names,
+        ...rerun
+      },
+      baseCommit: BASE
+    })
+    const green = { outcome: 'passed' as const }
+    const fiveGreen = { attempts: Array.from({ length: 5 }, () => green) }
+
+    for (const agent of ['claude', 'codex'] as const) {
+      test(`${agent}: a file that passed five head attempts and the base run is flaky, logged, and spends no extra Developer turn`, async () => {
+        const observed = await runV2(agent, {
+          roundTests: (_call, head) => withRerun(head, { atHead: fiveGreen, atBase: green })
+        })
+        expect(observed.outcome).toBe('completed')
+        expect(observed.spawns.developer).toBe(1)
+        const [record] = records(observed, 'run-round-tests')
+        expect(record?.result.firstFailure?.atHead?.attempts).toHaveLength(5)
+        const line = observed.world.evidenceLogs.find((entry) => entry.startsWith('round tests: failed')) ?? ''
+        expect(line).toContain(`flaky, passing 5 isolated attempts at the head and at the base ${BASE.slice(0, 12)}`)
+        expect(line).toContain('the round is assessed as passed')
+      })
+
+      test(`${agent}: a blocking failure's handoff carries the observed attempts and asks for no retry`, async () => {
+        const observed = await runV2(agent, {
+          roundTests: (call, head) =>
+            call === 1
+              ? withRerun(head, {
+                  atHead: { attempts: [{ outcome: 'failed', failedNames: ['case one'] }] },
+                  atBase: green
+                })
+              : result(head, 'passed')
+        })
+        expect(observed.spawns.developer).toBe(2)
+        const prompt = observed.prompts.developer[1] ?? ''
+        expect(prompt).toContain('#1 failed (failing cases: "case one"); base commit run passed.')
+        expect(prompt).toContain('You are asked to repeat none of this.')
+        expect(prompt).not.toContain('--rerun-each')
+      })
+
+      test(`${agent}: a changed file with matching red base evidence still blocks`, async () => {
+        const observed = await runV2(agent, {
+          roundTests: (_call, head) =>
+            withRerun(head, { changed: true, atBase: { outcome: 'failed', failedNames: ['case one'] } })
+        })
+        expect(observed.outcome).toBe('pause:repeat_finding')
+      })
+    }
+
+    test('a base run failing on other test cases than the head keeps the failure blocking', async () => {
+      const observed = await runV2('claude', {
+        roundTests: (_call, head) => withRerun(head, { atBase: { outcome: 'failed', failedNames: ['renamed'] } })
+      })
+      expect(observed.outcome).toBe('pause:repeat_finding')
+    })
+
+    test('matching red base evidence by test case is pre-existing', async () => {
+      const observed = await runV2('claude', {
+        roundTests: (_call, head) =>
+          withRerun(head, {
+            atHead: { attempts: [{ outcome: 'failed', failedNames: ['case one'] }] },
+            atBase: { outcome: 'failed', failedNames: ['case one'] }
+          })
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(1)
+    })
   })
 
   test('a reviewer retry for the same round and head reuses the earlier result instead of running again', async () => {

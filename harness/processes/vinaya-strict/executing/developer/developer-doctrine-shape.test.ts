@@ -66,7 +66,8 @@ describe('the developer reference checklist sections', () => {
     expect(section).toContain('version 2) only')
     expect(section).toContain('-t "<the case\'s name>"')
     expect(section).toContain('$TMPDIR')
-    expect(section).toContain('--rerun-each=20')
+    expect(section).not.toContain('--rerun-each')
+    expect(section).toContain('asks for no repetition')
   })
 
   it('assembles into the injected block with the short version and both sections', () => {
