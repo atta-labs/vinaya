@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { defaultControlStoreDeps, readEffect } from '@harness/kernel/connectors/checkpoint/control-store/index'
@@ -8,6 +8,7 @@ import { tasksExecutionRoot } from '@harness/kernel/run-paths'
 import {
   bindPublicationGit,
   publicationRepository,
+  publicationRuntime,
   readPublicationRef,
   readUnpublishedWork,
   remoteHeadOf
@@ -91,13 +92,48 @@ describe('Engine publication transport reconciliation', () => {
     mkdirSync(checkout)
     const git = (...args: string[]) => execFileSync('git', args, { cwd: checkout, encoding: 'utf8' })
     git('init', '-q')
-    git('config', '--local', 'http.https://github.com/owner/service.api.git.extraHeader', 'Example: fixture')
-    git('config', '--local', 'credential.helper', 'cache')
+    git('config', '--local', 'credential.helper', 'untrusted-fixture-helper')
+    git('config', '--local', 'core.hooksPath', '.git/hooks')
     writeFileSync(join(checkout, '.git', 'hooks', 'pre-push'), '#!/bin/sh\nexit 0\n', { mode: 0o700 })
-    const bound = await bindPublicationGit(checkout, runtimeRoot, 8, 'owner/service.api')
+    const config = join(runtimeRoot, 'controller.gitconfig')
+    const controller = { ...process.env, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: '1' }
+    writeFileSync(config, '[http "https://github.com/owner/service.api.git"]\nextraHeader = Example: fixture\n')
+    const https = 'https://github.com/owner/service.api.git'
+    const bound = await bindPublicationGit(checkout, runtimeRoot, 8, https, controller)
     expect(Object.values(bound.env)).toContain('Example: fixture')
-    expect(Object.values(bound.env)).toContain('cache')
-    await expect(bindPublicationGit(checkout, runtimeRoot, 8, 'owner/service')).rejects.toThrow('differs')
+    expect(Object.values(bound.env)).not.toContain('untrusted-fixture-helper')
+    expect(readFileSync(bound.hookPath, 'utf8')).toContain('check --all --local')
+    expect(bound.env.GIT_ALLOW_PROTOCOL).toBe('https')
+    writeFileSync(config, '[http]\nextraHeader = Example: rotated\n[core]\nsshCommand = ssh -o BatchMode=yes\n')
+    const rotated = await bindPublicationGit(
+      checkout,
+      runtimeRoot,
+      8,
+      https,
+      controller,
+      () => '#!/bin/sh\n# updated\n'
+    )
+    expect(Object.values(rotated.env)).toContain('Example: rotated')
+    expect(readFileSync(rotated.hookPath, 'utf8')).toContain('# updated')
+    const ssh = await bindPublicationGit(checkout, runtimeRoot, 8, 'git@github.com:owner/service.api.git', controller)
+    expect(ssh.env.GIT_ALLOW_PROTOCOL).toBe('ssh')
+    expect(Object.values(ssh.env)).toContain('ssh -o BatchMode=yes')
+    await expect(
+      bindPublicationGit(checkout, runtimeRoot, 8, 'https://github.com/owner/service.git', controller)
+    ).rejects.toThrow('differs')
+  })
+
+  test('finds a continued checkout runtime after the shared origin changes', () => {
+    const checkout = join(runtimeRoot, 'controller')
+    const runtime = join(runtimeRoot, 'selected-runtime')
+    mkdirSync(checkout)
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: checkout })
+    git('init', '-q')
+    git('remote', 'add', 'origin', 'https://github.com/owner/selected.git')
+    expect(publicationRuntime(checkout, runtimeRoot, runtime)).toBe(runtime)
+    git('remote', 'set-url', 'origin', 'https://github.com/owner/unrelated.git')
+    expect(publicationRuntime(checkout, runtimeRoot)).toBe(runtime)
+    expect(() => publicationRuntime(checkout, runtimeRoot, join(runtimeRoot, 'unrelated-runtime'))).toThrow('differs')
   })
 
   test('the real governed push and its ref read ignore a repointed worktree origin', async () => {
@@ -117,8 +153,14 @@ describe('Engine publication transport reconciliation', () => {
       const params = paramsFor(world)
       params.state.turnPreHead = head
       const hookMarker = join(runtimeRoot, 'hook-ran')
-      writeFileSync(join(worktree, '.git', 'hooks', 'pre-push'), `#!/bin/sh\ntouch "${hookMarker}"\n`, { mode: 0o700 })
-      const bound = await bindPublicationGit(worktree, runtimeRoot, 8, 'owner/service.api')
+      const bound = await bindPublicationGit(
+        worktree,
+        runtimeRoot,
+        8,
+        'https://github.com/owner/service.api.git',
+        process.env,
+        () => `#!/bin/sh\ntouch "${hookMarker}"\n`
+      )
       git('config', '--local', `url.${unrelated}.insteadOf`, remoteUrl)
       git('config', '--local', 'core.hooksPath', join(runtimeRoot, 'missing-hooks'))
       const env = {

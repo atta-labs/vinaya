@@ -115,6 +115,8 @@ type PushFailure = { ok: false; refusal: string; hook: boolean; lease: boolean; 
 /** Engine-only transport and authority. Both callbacks name the controller's repository. */
 export type EnginePublication = {
   remoteUrl: string | null
+  /** Stable repository identity for recovery when the controller changes transport. */
+  traceRepositoryUrl?: string
   readHead: () => string | null
   push: (input: PushTaskBranchInput, tracePath: string, lease?: string) => void
 }
@@ -188,7 +190,8 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
   // commit the turn merged in, else the conflict-retry's `origin/main`,
   // else the last pushed head. `extraPaths` are paths the turn rolled back
   // to an older default-branch state, which the merged commit cannot show.
-  const defaultRemoteUrl = repo ? `https://github.com/${repo.owner}/${repo.repo}.git` : null
+  const defaultRemoteUrl =
+    params.enginePublication?.remoteUrl ?? (repo ? `https://github.com/${repo.owner}/${repo.repo}.git` : null)
   const publicationRange = (remoteHead: string | null): { base: string | null; extraPaths: string[] } => {
     const pushedBase =
       state.publicationFastForwardBase ??
@@ -1081,7 +1084,7 @@ function publicationTracePath(
   sha: string
 ): string {
   const id = createHash('sha256')
-    .update(JSON.stringify([publication.remoteUrl, branch, operation, sha]))
+    .update(JSON.stringify([publication.traceRepositoryUrl ?? publication.remoteUrl, branch, operation, sha]))
     .digest('hex')
   return join(taskControlDir(root, task), 'push-traces', `${id}.jsonl`)
 }

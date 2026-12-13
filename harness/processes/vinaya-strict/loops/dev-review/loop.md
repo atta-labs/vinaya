@@ -1269,11 +1269,16 @@ The pre-existing poll/resume machinery remains the safety net for a genuinely id
 
 ## Publication
 
-Engine flow `v2` binds the controller's full repository identity, authentication
-settings and governed hook in the task's protected control directory. The
-transport uses controller Git authentication in an isolated Git directory,
-and its hook runs the controller's copy in the task worktree. Each push reads
-the exact `refs/heads/<task-branch>` from the same repository before completion.
+Engine flow `v2` records the checkout's runtime under the controller's home,
+so a restarted launcher finds its checkpoint before reading the current origin.
+The task's protected control directory binds the full repository identity.
+The isolated Git transport uses the controller's HTTPS or SSH origin and
+credentials from controller user or system Git configuration. A controller
+can supply a dedicated user configuration through `GIT_CONFIG_GLOBAL`.
+The driver renders the managed pre-push hook from its own code and runs it in
+the task worktree. Re-execution uses current controller credentials and hook
+code and keeps the original push's trace. Each push reads the exact
+`refs/heads/<task-branch>` from the same repository before completion.
 A match confirms the original commit only when the root Git trace proves a
 successful pre-push hook. The driver keeps that trace in the
 task's protected control directory, keyed by repository, branch, operation and

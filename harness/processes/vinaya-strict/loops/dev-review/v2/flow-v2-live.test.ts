@@ -661,11 +661,15 @@ describe('runReadyGateLive', () => {
     const head = headOf(controller)
     const branch = 'task/issue-1'
     execFileSync('git', ['update-ref', `refs/heads/${branch}`, head], { cwd: controller })
+    const suffix = `refs/heads/other/refs/heads/${branch}`
+    execFileSync('git', ['update-ref', suffix, head], { cwd: controller })
     execFileSync('git', ['branch', '-m', 'unrelated'], { cwd: unrelated })
     execFileSync('git', ['remote', 'add', 'origin', unrelated], { cwd: controller })
     const read = (path: string, name = branch) =>
       remoteHeadOf({ resolveHead: (ref) => readPublicationRef(path, ref) }, name)
     expect(read(controller)).toBe(head)
+    execFileSync('git', ['update-ref', '-d', `refs/heads/${branch}`], { cwd: controller })
+    expect(read(controller)).toBeNull()
     expect(read(unrelated)).toBeNull()
     expect(read(controller, 'task/issue')).toBeNull()
     expect(() => read(join(controller, 'missing'))).toThrow()

@@ -9,6 +9,8 @@ import type { PauseReason } from '../tools/dev-review-policy/types'
 import { loopStartedEvent } from '../tools/dev-review-policy/assess-round'
 import { installProcess } from '@harness/kernel/dev-process-socket/contract/install-process'
 import { vinayaProcessIntegration } from '../integration/process/process-integration'
+import { governedPrePushHook } from '../integration/artifacts'
+import { detectVendoredVinaya } from '../tools/self-host'
 import { Database } from 'bun:sqlite'
 import type { RoleName } from '@harness/kernel/adapters/agents/manifest'
 import { execFileSync, spawn as spawnProcess } from 'node:child_process'
@@ -20,6 +22,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync
@@ -394,7 +397,6 @@ import {
   endReadyDeferral,
   endStoragePushes,
   liveV2Functions,
-  prePushHookPath,
   readFetchedMainTip,
   readyGateEvidence,
   haltRecordStore,
@@ -3291,9 +3293,13 @@ export function readPublicationRef(
       stdio: ['ignore', 'pipe', 'pipe']
     }
   ).trim()
-  if (result === '') throw new RemoteBranchAbsentError(`${ref} is absent from the controller repository`)
-  const [head, reportedRef, ...extra] = result.split(/\s+/)
-  if (!head || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head) || reportedRef !== ref || extra.length !== 0)
+  const rows = result === '' ? [] : result.split('\n').map((line) => line.split('\t'))
+  if (rows.some(([head, name, ...extra]) => !head || !name?.startsWith('refs/') || extra.length !== 0))
+    throw new Error(`invalid remote response for ${ref} on the controller repository`)
+  const exact = rows.filter((row) => row[1] === ref)
+  if (exact.length === 0) throw new RemoteBranchAbsentError(`${ref} is absent from the controller repository`)
+  const [head] = exact[0]!
+  if (exact.length !== 1 || !head || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head))
     throw new Error(`invalid remote response for ${ref} on the controller repository`)
   return head
 }
@@ -3965,26 +3971,52 @@ export function publicationRepository(origin: string): { owner: string; repo: st
 
 function liveRepo(cwd?: string): { owner: string; repo: string } | null {
   try {
-    return publicationRepository(sh('git', ['config', '--get', 'remote.origin.url'], cwd))
+    return publicationRepository(publicationOrigin(cwd))
   } catch {
     return null
   }
 }
 
-/** Keep only controller authentication settings. The transport reads no other Git configuration. */
-function publicationGitEnv(repoRoot: string): NodeJS.ProcessEnv {
-  const env = { ...process.env }
-  for (const name of Object.keys(env)) if (name.startsWith('GIT_')) delete env[name]
+function publicationOrigin(cwd?: string): string {
+  return sh('git', ['config', '--local', '--get', 'remote.origin.url'], cwd)
+}
+
+export function publicationTransport(origin: string): 'https' | 'ssh' {
+  if (!publicationRepository(origin)) throw new Error('publication needs a GitHub repository URL')
+  return origin.toLowerCase().startsWith('https://') ? 'https' : 'ssh'
+}
+
+/** Read authentication from the controller's user and system Git configuration, outside the checkout. */
+function publicationGitEnv(
+  gitDir: string,
+  protocol: 'https' | 'ssh',
+  controller: NodeJS.ProcessEnv
+): NodeJS.ProcessEnv {
+  const env = { ...controller }
+  const trusted = new Set([
+    'GIT_CONFIG_GLOBAL',
+    'GIT_CONFIG_SYSTEM',
+    'GIT_CONFIG_NOSYSTEM',
+    'GIT_SSH',
+    'GIT_SSH_COMMAND',
+    'GIT_SSH_VARIANT',
+    'GIT_SSL_CAINFO'
+  ])
+  for (const name of Object.keys(env)) if (name.startsWith('GIT_') && !trusted.has(name)) delete env[name]
   const authPattern =
-    '^(credential\\.(helper|username|usehttppath|[^ ]+\\.(helper|username|usehttppath))|http\\.(extraheader|[^ ]+\\.extraheader))$'
+    '^(credential\\.(helper|username|usehttppath|[^ ]+\\.(helper|username|usehttppath))|http\\.(extraheader|[^ ]+\\.extraheader)|core\\.sshcommand)$'
   let settings = ''
   try {
-    settings = execFileSync('git', ['config', '--null', '--includes', '--get-regexp', authPattern], {
-      cwd: repoRoot,
-      env,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
+    settings = execFileSync(
+      'git',
+      [`--git-dir=${gitDir}`, 'config', '--null', '--includes', '--get-regexp', authPattern],
+      {
+        cwd: gitDir,
+        env,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe']
+      }
+    )
   } catch (error) {
     if ((error as { status?: number }).status !== 1)
       throw new Error('could not read controller Git authentication settings')
@@ -3995,7 +4027,7 @@ function publicationGitEnv(repoRoot: string): NodeJS.ProcessEnv {
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_CONFIG_COUNT: String(entries.length),
     GIT_TERMINAL_PROMPT: '0',
-    GIT_ALLOW_PROTOCOL: 'https'
+    GIT_ALLOW_PROTOCOL: protocol
   })
   for (const [index, entry] of entries.entries()) {
     const delimiter = entry.indexOf('\n')
@@ -4005,27 +4037,28 @@ function publicationGitEnv(repoRoot: string): NodeJS.ProcessEnv {
   return env
 }
 
-/** Bind the publication authority before dispatch, and compare it on each re-execution. */
-export async function bindPublicationGit(repoRoot: string, runtimeDir: string, task: number, repository: string) {
+/** Bind repository identity across executions and rebuild the transport from the current controller. */
+export async function bindPublicationGit(
+  repoRoot: string,
+  runtimeDir: string,
+  task: number,
+  origin: string,
+  controller: NodeJS.ProcessEnv = process.env,
+  renderHook = governedPrePushHook
+) {
+  const repo = publicationRepository(origin)
+  if (!repo) throw new Error('publication needs a GitHub repository URL')
+  const repository = `${repo.owner}/${repo.repo}`.toLowerCase()
   const control = taskControlDir(runtimeDir, task)
   const path = join(control, 'publication-authority.json')
-  const env = publicationGitEnv(repoRoot)
-  const hook = await prePushHookPath(repoRoot)
-  if (!hook) throw new Error('the controller checkout has no governed pre-push hook')
-  const hookBytes = readFileSync(hook)
-  const auth = Object.entries(env).filter(([key]) => /^GIT_CONFIG_(KEY|VALUE)_/.test(key))
-  const binding = JSON.stringify({
-    repository: repository.toLowerCase(),
-    hook: createHash('sha256').update(hookBytes).digest('hex'),
-    authentication: createHash('sha256').update(JSON.stringify(auth)).digest('hex')
-  })
+  const binding = JSON.stringify({ repository })
   mkdirSync(control, { recursive: true, mode: 0o700 })
   // A resumed task created before this binding may already have a protected repository identity.
   const mirrors = join(control, 'execution-round')
   if (!existsSync(path) && existsSync(mirrors)) {
     for (const mirror of readdirSync(mirrors).filter((entry) => entry.endsWith('.json'))) {
       const record = JSON.parse(readFileSync(join(mirrors, mirror), 'utf8')) as { repository?: string }
-      if (record.repository?.toLowerCase() !== repository.toLowerCase())
+      if (record.repository?.toLowerCase() !== repository)
         throw new Error('publication repository differs from the checkpoint repository')
     }
   }
@@ -4033,17 +4066,17 @@ export async function bindPublicationGit(repoRoot: string, runtimeDir: string, t
     writeFileSync(path, binding, { flag: 'wx', mode: 0o600 })
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-    if (readFileSync(path, 'utf8') !== binding)
-      throw new Error(
-        'publication repository, hook or authentication differs from the controller authority bound to this task'
-      )
+    const record = JSON.parse(readFileSync(path, 'utf8')) as { repository?: string }
+    if (record.repository !== repository)
+      throw new Error('publication repository differs from the controller authority bound to this task')
   }
   const transport = mkdtempSync(join(control, 'publication-git-'))
-  execFileSync('git', ['init', '--bare', '--quiet', '--template=', transport], { env, cwd: control, stdio: 'ignore' })
+  const env = publicationGitEnv(transport, publicationTransport(origin), controller)
+  execFileSync('git', ['init', '--bare', '--quiet', '--template=', transport], { env, cwd: transport, stdio: 'ignore' })
   const hooks = join(transport, 'hooks')
   mkdirSync(hooks, { mode: 0o700 })
   const hookPath = join(hooks, 'governed-pre-push')
-  writeFileSync(hookPath, hookBytes, { mode: 0o700 })
+  writeFileSync(hookPath, renderHook(detectVendoredVinaya(repoRoot)), { mode: 0o700 })
   writeFileSync(
     join(hooks, 'pre-push'),
     [
@@ -4052,6 +4085,7 @@ export async function bindPublicationGit(repoRoot: string, runtimeDir: string, t
       'i=$GIT_CONFIG_COUNT',
       'while [ "$i" -gt 0 ]; do i=$((i - 1)); unset "GIT_CONFIG_KEY_$i" "GIT_CONFIG_VALUE_$i"; done',
       'unset GIT_DIR GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM GIT_CONFIG_COUNT GIT_ALLOW_PROTOCOL GIT_TRACE2_EVENT',
+      'unset GIT_CONFIG_SYSTEM GIT_SSH GIT_SSH_COMMAND GIT_SSH_VARIANT GIT_SSL_CAINFO',
       'exec sh "$VINAYA_PUBLICATION_HOOK" origin "$2"',
       ''
     ].join('\n'),
@@ -4060,8 +4094,39 @@ export async function bindPublicationGit(repoRoot: string, runtimeDir: string, t
   return { gitDir: transport, env, hookPath }
 }
 
-async function liveRuntimeDir(): Promise<string> {
+/** The controller-home locator is keyed by its checkout path, independent of Git origin. */
+export function publicationRuntime(repoRoot: string, home: string, runtimeDir?: string): string | null {
+  const directory = join(home, '.vinaya', 'engine-publication-runtimes')
+  const key = createHash('sha256').update(realpathSync(repoRoot)).digest('hex')
+  const path = join(directory, `${key}.json`)
+  if (runtimeDir !== undefined) {
+    mkdirSync(directory, { recursive: true, mode: 0o700 })
+    try {
+      writeFileSync(path, JSON.stringify({ runtimeDir: resolve(runtimeDir) }), { flag: 'wx', mode: 0o600 })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
+  }
+  let value: { runtimeDir?: string }
+  try {
+    value = JSON.parse(readFileSync(path, 'utf8')) as { runtimeDir?: string }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT' && runtimeDir === undefined) return null
+    throw error
+  }
+  if (typeof value?.runtimeDir !== 'string' || resolve(value.runtimeDir) !== value.runtimeDir)
+    throw new Error('the controller publication runtime locator is invalid')
+  if (runtimeDir !== undefined && resolve(runtimeDir) !== value.runtimeDir)
+    throw new Error('the requested runtime differs from the controller publication runtime for this checkout')
+  return value.runtimeDir
+}
+
+async function liveRuntimeDir(repoRoot: string): Promise<string> {
+  const bound = publicationRuntime(repoRoot, homedir())
   const fromEnv = process.env[RUNTIME_DIR_ENV_KEY]
+  if (bound && fromEnv && resolve(fromEnv) !== bound)
+    throw new Error('the requested runtime differs from the controller publication runtime for this checkout')
+  if (bound) return bound
   if (fromEnv) return fromEnv
   const repo = liveRepo()
   return repo ? runtimeDirForRepoAsync(repo) : join(homedir(), '.vinaya', 'runtime')
@@ -4119,6 +4184,7 @@ async function runLive(
   opts: { rulingsOwed?: boolean } = {}
 ): Promise<number> {
   if (loaded.flowKey === 'v2') {
+    publicationRuntime(repoRoot, homedir(), runtimeDir)
     process.env[RUNTIME_DIR_ENV_KEY] = runtimeDir
     resetRuntimeDirCache()
   }
@@ -4136,13 +4202,13 @@ async function runLive(
   process.env.VINAYA_RUN_ID = sink.runId
   const loopId = randomUUID()
   process.env.VINAYA_RUN = loopId
-  const repo = liveRepo(repoRoot)
+  const origin = loaded.flowKey === 'v2' ? publicationOrigin(repoRoot) : null
+  const repo = origin ? publicationRepository(origin) : liveRepo(repoRoot)
   const repository = repo ? `${repo.owner}/${repo.repo}` : null
   if (loaded.flowKey === 'v2' && !repository)
     throw new Error('the Engine has no authenticated repository URL for publication')
-  const publicationGit =
-    loaded.flowKey === 'v2' && repository ? await bindPublicationGit(repoRoot, runtimeDir, args.task, repository) : null
-  const publicationUrl = publicationGit ? `https://github.com/${repository}.git` : null
+  const publicationGit = origin && repository ? await bindPublicationGit(repoRoot, runtimeDir, args.task, origin) : null
+  const publicationUrl = publicationGit ? origin : null
   const resolvePublicationHead =
     publicationUrl && publicationGit
       ? (branch: string) => readPublicationRef(publicationUrl, branch, publicationGit)
@@ -4153,7 +4219,7 @@ async function runLive(
     ...(repo
       ? {
           repository: `${repo.owner}/${repo.repo}`,
-          defaultBranchUrl: `https://github.com/${repo.owner}/${repo.repo}.git`
+          defaultBranchUrl: publicationUrl ?? `https://github.com/${repo.owner}/${repo.repo}.git`
         }
       : {})
   })
@@ -4169,6 +4235,7 @@ async function runLive(
       ? {
           enginePublication: {
             remoteUrl: publicationUrl,
+            traceRepositoryUrl: `https://github.com/${repository}.git`,
             readHead: () => taskInput.remoteHead?.() ?? null,
             push: (input, tracePath, lease) => {
               const objects = sh(
@@ -4725,7 +4792,7 @@ export async function main(argv: readonly string[]): Promise<number> {
   // The run's flow is chosen by `--flow` (or, on a resume, recorded by the run it continues); none takes the default.
   // The process folder is this checkout's, or the copy an installed package carries under `dist/vinaya-strict`.
   const processFolder = processFolderFor()
-  const runtimeDir = await liveRuntimeDir()
+  const runtimeDir = await liveRuntimeDir(repoRoot)
   if (argv.includes('--resume')) {
     const args = parseResumeArgs(argv)
     const result = await resumeEngine({
