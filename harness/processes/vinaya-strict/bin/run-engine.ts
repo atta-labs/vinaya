@@ -225,7 +225,6 @@ import {
   type ExecutionRoundRestore,
   resumeEffort,
   resumeModel,
-  taskSwitchCommand,
   revisionMovedLine,
   roleTimeouts,
   rulingPollMs,
@@ -602,6 +601,28 @@ export function recordedCheckpointModel(runtimeDir: string, task: number): strin
   }
 }
 
+/** The agent the newest checkpoint of the task's run recorded; undefined when it records none or cannot be read. */
+export function recordedCheckpointAgent(runtimeDir: string, task: number): Agent | undefined {
+  const file = checkpointPath(runDirectory(runtimeDir, task))
+  if (!existsSync(file)) return undefined
+  let saver: SqliteCheckpointer
+  try {
+    saver = new SqliteCheckpointer({ path: file, revision: 'unknown' })
+  } catch (error) {
+    if (error instanceof CheckpointCorruptError) return undefined
+    throw error
+  }
+  try {
+    const threadId = runIdentityOfTask(task, currentRunGeneration(saver, task)).threadId
+    return readAgentProvenance(file, threadId)?.agent ?? undefined
+  } catch (error) {
+    if (error instanceof CheckpointCorruptError) return undefined
+    throw error
+  } finally {
+    saver.close()
+  }
+}
+
 /**
  * The effort the newest checkpoint of the task's run recorded; undefined when the run has none, the checkpoint
  * predates the effort, or its file cannot be read (the run itself refuses that checkpoint when it starts).
@@ -646,7 +667,15 @@ export async function resumeEngine(input: ResumeEngineInput): Promise<EngineRunR
     { pr: input.args.resume, agent: input.args.agent },
     input.deps ?? liveResumeDeps
   )
-  const model = resumeModel(input.args.model, recordedCheckpointModel(input.runtimeDir, claim.task))
+  // The recorded model belongs to the agent that recorded it, so the other agent runs its own default unless `--model`
+  // names one. The recorded effort is shared by both agents.
+  const recordedAgent = recordedCheckpointAgent(input.runtimeDir, claim.task)
+  const model = resumeModel(
+    input.args.model,
+    recordedAgent !== undefined && recordedAgent !== claim.agent
+      ? undefined
+      : recordedCheckpointModel(input.runtimeDir, claim.task)
+  )
   const effort = resumeEffort(input.args.effort, recordedCheckpointEffort(input.runtimeDir, claim.task))
   const flow = continuationFlow(input.runtimeDir, claim.task, input.args.flow)
   return input.run(
@@ -1818,21 +1847,29 @@ function checkoutRevision(repoRoot: string): string {
 export const checkpointPath = (runDir: string): string => join(runDir, 'checkpoints.sqlite')
 
 /**
- * Why a checkpoint resume on `agent` is refused, or null when the checkpoint was started on that agent. A checkpoint
- * with no recorded agent is always refused: nothing else binds a vendor to a checkpoint generation.
+ * How a checkpoint resume on `agent` proceeds: the checkpoint was recorded on that agent (`same`), on the other one
+ * (`switch`: its round, findings and effects carry over, and only the old vendor's Developer session is left
+ * behind), or on none (`refused`: nothing else binds a vendor to a checkpoint generation, so it cannot be told which
+ * vendor's session the checkpoint holds).
  */
-export function crossAgentResumeRefusal(
+export type CrossAgentResumePlan =
+  | { kind: 'same' }
+  | { kind: 'switch'; from: Agent }
+  | { kind: 'refused'; message: string }
+
+export function crossAgentResumePlan(
   provenance: AgentCheckpointProvenance | null,
   task: number,
   agent: Agent,
   checkpointFile: string
-): string | null {
+): CrossAgentResumePlan {
   const recorded = provenance?.agent ?? null
   if (recorded === null)
-    return `task ${task}'s checkpoint records no agent, and the Engine continues a run on the agent it started with; start the task fresh: set ${checkpointFile} aside and run the task again.`
-  if (recorded !== agent)
-    return `task ${task}'s checkpoint started on ${recorded}, and the Engine continues a run on the agent it started with; asked for ${agent}; to continue it on ${agent}, run \`${taskSwitchCommand(task, agent)}\` first.`
-  return null
+    return {
+      kind: 'refused',
+      message: `task ${task}'s checkpoint records no agent, so the Engine cannot tell which vendor's session it holds; start the task fresh: set ${checkpointFile} aside and run the task again.`
+    }
+  return recorded === agent ? { kind: 'same' } : { kind: 'switch', from: recorded }
 }
 
 export interface EngineRunResult {
@@ -2643,21 +2680,29 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         translator.endLeg(legOutcome as LegOutcome)
         return
       }
-      // A checkpoint resumes only on the agent it started with: another vendor's sessions and effects are not this
-      // one's to continue, and a checkpoint that never recorded its agent cannot prove which one that was.
+      // A checkpoint recorded on the other agent continues on this one: its round, findings and effects are the run's
+      // own, and only the old vendor's Developer session is left behind. A checkpoint that never recorded its agent
+      // cannot prove which vendor's session it holds, so it is refused.
+      const inheritedSessions = new Set<string>()
       if (choice.kind === 'resume') {
-        const refusal = crossAgentResumeRefusal(
+        const plan = crossAgentResumePlan(
           (options.readAgentProvenance ?? readAgentProvenance)(checkpointPath(runDir), identity.threadId),
           args.task,
           args.agent,
           checkpointPath(runDir)
         )
-        if (refusal !== null) {
-          narrate(`not resuming: ${refusal}`)
-          error = refusal
+        if (plan.kind === 'refused') {
+          narrate(`not resuming: ${plan.message}`)
+          error = plan.message
           legOutcome = { reason: 'failed' }
           translator.endLeg(legOutcome)
           return
+        }
+        if (plan.kind === 'switch') {
+          inheritedSessions.add('develop')
+          narrate(
+            `the checkpoint was recorded on ${plan.from}; continuing it on ${args.agent}: the ${plan.from} Developer session is not resumed, and the first Developer turn starts a fresh ${args.agent} session`
+          )
         }
       }
       // A checkpoint resume continues past steps it already ran, the mergeability check among them: when the pull
@@ -2805,6 +2850,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           workingDirectoryRoot: options.repoRoot,
           // A revision continues the Developer's own session, as the standalone loop resumes it.
           continueSessions: ['develop'],
+          discardInheritedSessions: inheritedSessions,
           envAllowlist: agentEnvAllowlist({
             extra: [
               LOG_FOLDER_ONLY_ENV,

@@ -1,7 +1,6 @@
 import { initialLoopState } from '../../tools/dev-review-policy/types'
 import { afterAll, describe, expect, test } from 'bun:test'
 import net from 'node:net'
-import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -29,7 +28,7 @@ import {
 } from '../../executing/actions'
 import { createV2Actions, V2_DECISIONS } from '../../loops/dev-review/v2/v2-actions'
 import {
-  crossAgentResumeRefusal,
+  crossAgentResumePlan,
   MAX_TOOL_HOST_LOSSES,
   runEngine,
   withDispatchCapabilities,
@@ -41,10 +40,9 @@ import {
 import { recordedHandoff } from '../handoff-fakes'
 import { vinayaToolGrantPolicy } from '../../integration/policies/vinaya-policies'
 import { ENGINE_RUNNERS } from './runners'
-import { ownVersion } from '../../tools/own-version'
 
 // Owner: agent B. An unpushed head never reaches a CI read; dev-tools hosts are replaced only at a dispatch boundary;
-// a checkpoint resumes only on the agent it started with.
+// a checkpoint resumes on either agent, and only one that records no agent is refused.
 
 const scratch: string[] = []
 const scratchDir = (prefix: string): string => {
@@ -271,62 +269,60 @@ const provenanceFor = (agent: AgentCheckpointProvenance['agent']): AgentCheckpoi
   ({ agent }) as AgentCheckpointProvenance
 
 describe('engine resume', () => {
-  test('the refusal names the agent rule, and a legacy checkpoint the fresh start', () => {
-    const crossed = crossAgentResumeRefusal(provenanceFor('codex'), 7, 'claude', '/run/checkpoints.sqlite')
-    expect(crossed).toContain('the Engine continues a run on the agent it started with')
-    expect(crossed).toContain('codex')
-    expect(crossed).toContain('bun apps/cli/src/index.ts task switch --issue 7 --agent claude')
-    const legacy = crossAgentResumeRefusal(provenanceFor(null), 7, 'claude', '/run/checkpoints.sqlite')
-    expect(legacy).toContain('the Engine continues a run on the agent it started with')
-    expect(legacy).toContain('start the task fresh')
-    expect(crossAgentResumeRefusal(null, 7, 'codex', '/run/checkpoints.sqlite')).toContain('start the task fresh')
-    expect(crossAgentResumeRefusal(provenanceFor('codex'), 7, 'codex', '/run/checkpoints.sqlite')).toBeNull()
-  })
-
-  test('in a repository that does not vendor the command line, the refusal names the published task switch form', () => {
-    const repo = scratchDir('recovery-adopter-')
-    execFileSync('git', ['init', '--quiet', repo], { stdio: 'ignore' })
-    writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'adopter', private: true }))
-    mkdirSync(join(repo, 'src'), { recursive: true })
-    const previous = process.cwd()
-    process.chdir(join(repo, 'src'))
-    try {
-      const crossed = crossAgentResumeRefusal(provenanceFor('codex'), 7, 'claude', '/run/checkpoints.sqlite')
-      expect(crossed).toContain(`npx --yes @attalabs/vinaya@${ownVersion()} task switch --issue 7 --agent claude`)
-      expect(crossed).not.toContain('bun apps/cli/src/index.ts')
-    } finally {
-      process.chdir(previous)
+  test('a checkpoint recorded on the other agent plans a switch in both directions, the same agent resumes as before, and none refuses', () => {
+    const file = '/run/checkpoints.sqlite'
+    expect(crossAgentResumePlan(provenanceFor('codex'), 7, 'claude', file)).toEqual({ kind: 'switch', from: 'codex' })
+    expect(crossAgentResumePlan(provenanceFor('claude'), 7, 'codex', file)).toEqual({ kind: 'switch', from: 'claude' })
+    expect(crossAgentResumePlan(provenanceFor('codex'), 7, 'codex', file)).toEqual({ kind: 'same' })
+    expect(crossAgentResumePlan(provenanceFor('claude'), 7, 'claude', file)).toEqual({ kind: 'same' })
+    for (const none of [provenanceFor(null), null]) {
+      const refused = crossAgentResumePlan(none, 7, 'claude', file)
+      expect(refused.kind).toBe('refused')
+      expect(refused.kind === 'refused' ? refused.message : '').toContain('records no agent')
+      expect(refused.kind === 'refused' ? refused.message : '').toContain('start the task fresh')
     }
   })
 
-  for (const [name, recorded] of [
-    ['a Codex checkpoint resumed with Claude is refused and changes nothing', 'codex'],
-    ['a legacy checkpoint is refused with the fresh-start instruction and changes nothing', null]
-  ] as const) {
-    for (const conflicts of [false, true])
-      test(`${name}; conflicts=${conflicts}`, async () => {
-        const runtimeDir = scratchDir('recovery-resume-')
-        const first = stubRun('codex', runtimeDir, () => provenanceFor('codex'))
-        await runEngine(first.options)
-        expect(first.spawns).toHaveLength(1)
-        const checkpoint = join(runtimeDir, 'engine-runs', '7', 'checkpoints.sqlite')
-        const before = readFileSync(checkpoint)
-        const pausesBefore = first.handoff.calls.length
-        const asked: string[] = []
-        const second = stubRun('claude', runtimeDir, () => {
-          asked.push('read')
-          return provenanceFor(recorded)
-        })
-        second.options.heldPullRequestConflicts = async () => conflicts
-        const result = await runEngine(second.options)
-        expect(asked).toEqual(['read'])
-        expect(second.spawns).toEqual([])
-        expect(second.actionRuns).toEqual([])
-        expect(second.handoff.calls).toEqual([])
-        expect(readFileSync(checkpoint).equals(before)).toBe(true)
-        expect(first.handoff.calls).toHaveLength(pausesBefore)
-        expect(result.exitCode).not.toBe(0)
+  test('a legacy checkpoint is refused with the fresh-start instruction and changes nothing', async () => {
+    for (const conflicts of [false, true]) {
+      const runtimeDir = scratchDir('recovery-resume-')
+      const first = stubRun('codex', runtimeDir, () => provenanceFor('codex'))
+      await runEngine(first.options)
+      expect(first.spawns).toHaveLength(1)
+      const checkpoint = join(runtimeDir, 'engine-runs', '7', 'checkpoints.sqlite')
+      const before = readFileSync(checkpoint)
+      const pausesBefore = first.handoff.calls.length
+      const asked: string[] = []
+      const second = stubRun('claude', runtimeDir, () => {
+        asked.push('read')
+        return provenanceFor(null)
       })
+      second.options.heldPullRequestConflicts = async () => conflicts
+      const result = await runEngine(second.options)
+      expect(asked).toEqual(['read'])
+      expect(second.spawns).toEqual([])
+      expect(second.actionRuns).toEqual([])
+      expect(second.handoff.calls).toEqual([])
+      expect(readFileSync(checkpoint).equals(before)).toBe(true)
+      expect(first.handoff.calls).toHaveLength(pausesBefore)
+      expect(result.exitCode).not.toBe(0)
+    }
+  })
+
+  for (const [from, to] of [
+    ['codex', 'claude'],
+    ['claude', 'codex']
+  ] as const) {
+    test(`a ${from} checkpoint resumes on ${to}, keeping its steps and spawning no step again`, async () => {
+      const runtimeDir = scratchDir('recovery-resume-cross-')
+      const first = stubRun(from, runtimeDir, () => provenanceFor(from))
+      await runEngine(first.options)
+      expect(first.spawns).toHaveLength(1)
+      const second = stubRun(to, runtimeDir, () => provenanceFor(from))
+      await runEngine(second.options)
+      expect(second.actionRuns.length).toBeGreaterThan(0)
+      expect(second.actionRuns).not.toContain('prepare-run')
+    })
   }
 
   test('a checkpoint resumed on its own agent continues', async () => {

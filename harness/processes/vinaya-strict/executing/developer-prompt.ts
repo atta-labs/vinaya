@@ -524,18 +524,20 @@ export function developerPrompt(
     stopConditions: ['Honor every stop condition in the frozen brief.']
   })
   const kind = developerTurnKind(results, facts.headSha)
-  // A conflict or red-CI turn with no session to continue (a fresh run re-entering a published pull request) is that
-  // session's first turn: the whole first-turn prompt, led by the conflict or the failing checks it answers.
-  const freshReentry =
-    (kind === 'conflict' || kind === 'ci-red') && results.develop === undefined && context.resumeSessionId === undefined
-  if (kind === 'first' || freshReentry)
+  // A turn with no session to continue is that session's first turn, whatever it answers: a fresh run re-entering a
+  // published pull request, or a run continued on another agent. It gets the whole first-turn prompt, led by the
+  // conflict, failing checks, findings or answer it carries, since the delta prompt leans on a session it lacks.
+  const sessionless = kind !== 'first' && context.resumeSessionId === undefined
+  if (kind === 'first' || sessionless)
     return join([
       facts.sources.block,
-      !freshReentry
+      !sessionless
         ? null
-        : kind === 'conflict'
+        : results.develop === undefined && kind === 'conflict'
           ? conflictPromptText(latestSendBack(results))
-          : (latestSendBack(results)?.detail ?? null),
+          : results.develop === undefined && kind === 'ci-red'
+            ? (latestSendBack(results)?.detail ?? null)
+            : (answerPromptText(kind, facts, results) ?? revisionPromptText(kind, facts, results)),
       facts.doctrine ? renderDeveloperDoctrineBlock(facts.doctrine) : null,
       `When your work is ready, ${publishingInstructionLine()}`,
       facts.flow === 'v2' ? FLOW_V2_NOTE : null,

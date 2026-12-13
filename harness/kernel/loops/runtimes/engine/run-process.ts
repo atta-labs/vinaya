@@ -107,6 +107,12 @@ export interface ProcessRunOptions {
    */
   continueSessions?: readonly string[]
   /**
+   * Agent steps whose recorded session came from another agent: each runs without resuming a session until it records
+   * its own, and is then removed from the set. The state keeps the old session id meanwhile, so the caller keeps the
+   * set across the run's legs.
+   */
+  discardInheritedSessions?: Set<string>
+  /**
    * Awaited before every step starts, so no dispatch or effect depends on a write that has not persisted. Defaults to
    * the checkpointer's own `assertPersisted` when it has one; a throw fails the step before it does anything.
    */
@@ -185,7 +191,8 @@ function nodeExecutor(
   stepPrompts: Readonly<Record<string, StepPrompt>> = {},
   continueSessions: readonly string[] = [],
   persistenceBarrier?: () => Promise<void>,
-  redispatch?: AgentRedispatch
+  redispatch?: AgentRedispatch,
+  discardInheritedSessions?: Set<string>
 ): AgentLifecycleNodeExecutor {
   return async (state: AgentSpawnGraphStateValue, { node, plan, signal }) => {
     await persistenceBarrier?.()
@@ -211,9 +218,12 @@ function nodeExecutor(
     if (node.kind !== 'agent-spawn') {
       throw new Error(`Unsupported node kind "${node.kind}" for step "${node.id}"`)
     }
+    const discarded = (id: string) => discardInheritedSessions?.has(id) === true
     const resumeSessionId = node.resume
-      ? state.sessions[node.resume]
-      : continueSessions.includes(node.id)
+      ? discarded(node.resume)
+        ? undefined
+        : state.sessions[node.resume]
+      : continueSessions.includes(node.id) && !discarded(node.id)
         ? state.sessions[node.id]
         : undefined
     const rendered = renderStepPrompt(node, { question: plan.question, results: state.results })
@@ -245,13 +255,13 @@ function nodeExecutor(
         // A faulty observer never fails the step it observes.
       }
     }
+    // The executor reads `session_id`; a Codex stream names its session in `thread.started`.
+    const sessionId = result.sessionId ?? sessionIdOf(result.events)
+    // The step's own session now replaces the inherited one in the state.
+    if (sessionId) discardInheritedSessions?.delete(node.id)
     return {
       results: { [node.id]: result },
-      // The executor reads `session_id`; a Codex stream names its session in `thread.started`.
-      sessions: (() => {
-        const sessionId = result.sessionId ?? sessionIdOf(result.events)
-        return sessionId ? { [node.id]: sessionId } : {}
-      })()
+      sessions: sessionId ? { [node.id]: sessionId } : {}
     }
   }
 }
@@ -295,7 +305,8 @@ function prepare(options: ProcessRunOptions): PreparedLeg {
       options.stepPrompts,
       options.continueSessions,
       options.persistenceBarrier ?? checkpointerBarrier(options.checkpointer),
-      options.agentRedispatch
+      options.agentRedispatch,
+      options.discardInheritedSessions
     )
   }
 }

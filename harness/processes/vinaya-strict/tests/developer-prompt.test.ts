@@ -192,6 +192,35 @@ describe("the Engine Developer's prompt is today's loop prompt", () => {
     expect(prompt).not.toContain('When your work is ready')
   })
 
+  test('a later turn with no session to continue gets the first-turn blocks, led by its own revision text', () => {
+    const prompt = developerPrompt('x', ROUND2, reviewResults)
+    const first = developerPrompt('x', FACTS, {})
+    const findings = 'Round 2 review findings:'
+    expect(prompt).toContain(findings)
+    expect(prompt).toContain('- R1-CR-1: [MAJOR] src/a.ts:3')
+    // The brief, the doctrine and the packet a continued session already holds.
+    for (const block of ['YOUR ROLE DOCTRINE', 'When your work is ready', '# Context packet v1', '# Frozen brief'])
+      expect(prompt).toContain(block)
+    expect(prompt).toContain(FACTS.brief)
+    // The turn's own text leads, after the sources, and is not the delta packet.
+    expect(prompt.indexOf(findings)).toBeGreaterThan(prompt.indexOf('Required sources:'))
+    expect(prompt.indexOf(findings)).toBeLessThan(prompt.indexOf('YOUR ROLE DOCTRINE'))
+    expect(prompt).not.toContain(SESSION)
+    expect(first).not.toContain(findings)
+    // The same turn with a session to continue is still the delta prompt.
+    expect(developerPrompt('x', ROUND2, reviewResults, { resumeSessionId: SESSION })).not.toContain('# Frozen brief')
+  })
+
+  test('a sessionless answer turn leads with its answer, then carries the first-turn blocks', () => {
+    const results = { develop: mech(0), 'run-mechanical-gates': mech(1, '✗ closes-n: fail') }
+    const prompt = developerPrompt('x', FACTS, results)
+    const lead = 'The checks (`vinaya-check --all`) are red on the last head.'
+    expect(prompt).toContain(lead)
+    expect(prompt).toContain('✗ closes-n: fail')
+    expect(prompt).toContain('# Frozen brief')
+    expect(prompt.indexOf(lead)).toBeLessThan(prompt.indexOf('# Frozen brief'))
+  })
+
   test('after a red gate, the prompt names the failing check output (the one intended difference)', () => {
     const results = { develop: mech(0), 'run-mechanical-gates': mech(1, '✗ closes-n: fail') }
     const prompt = developerPrompt('x', FACTS, results, { resumeSessionId: SESSION })

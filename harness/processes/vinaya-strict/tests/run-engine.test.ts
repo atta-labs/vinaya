@@ -22,6 +22,19 @@ import {
   tearDownWorld
 } from '../loops/dev-review/v2/v2-world'
 import { DEFAULT_REVIEW_POLICY } from '../tools/task-contract/review-policy'
+import {
+  readAgentProvenance,
+  readEffectiveResumedState,
+  readExecutionRound
+} from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
+import {
+  checkpointFile,
+  createWorld,
+  expectCleanRun,
+  leg as recoveryLeg,
+  threadOf
+} from './recovery/engine-recovery-world'
+import { ENGINE_RUNNERS } from './recovery/runners'
 import { recordedHandoff } from './handoff-fakes'
 import { PASSING_FORGE_GATES, testForge } from './round-fakes'
 import { Database } from 'bun:sqlite'
@@ -3539,6 +3552,38 @@ describe('a lost Engine child is replaced by one fresh execution of the same tas
     expect(result).toMatchObject({ outcome: 'finished', restarts: 0 })
     expect(spawned).toBe(1)
   })
+})
+
+describe('a checkpoint recorded on one agent resumes on the other', () => {
+  for (const runner of ENGINE_RUNNERS)
+    for (const [from, to] of [
+      ['claude', 'codex'],
+      ['codex', 'claude']
+    ] as const)
+      for (const interrupt of [
+        { round: 1, at: 'after-handoff' },
+        { round: 2, at: 'push-before-acknowledgement' }
+      ] as const)
+        test(`${runner}: a ${from} run stopped ${interrupt.at} in round ${interrupt.round} continues on ${to} in the same round, with no effect issued again`, async () => {
+          const world = createWorld({ agent: from })
+          const first = await recoveryLeg(runner, world, interrupt)
+          expect(first.stopped).toBe(true)
+          expect(readAgentProvenance(checkpointFile(world), threadOf())?.agent).toBe(from)
+          const roundBefore = readExecutionRound(await readEffectiveResumedState(checkpointFile(world), threadOf()))
+          const writesBefore = [...world.remoteWrites]
+          expect(roundBefore?.round).toBeGreaterThanOrEqual(interrupt.round)
+
+          // The next leg is the same task on the other agent: the same checkpoint, never set aside.
+          world.agent = to
+          const second = await recoveryLeg(runner, world)
+          expect(second.result.exitCode).toBe(0)
+          // The execution round carried over and ended at round 3, each head reached the remote once, each effect
+          // acknowledged, the rounds already ended not ended again.
+          await expectCleanRun(world)
+          expect(world.remoteWrites.slice(0, writesBefore.length)).toEqual(writesBefore)
+          // The new rows record the new agent.
+          expect(readAgentProvenance(checkpointFile(world), threadOf())?.agent).toBe(to)
+        })
 })
 
 describe('the shared per-head rerun count survives re-execution', () => {
