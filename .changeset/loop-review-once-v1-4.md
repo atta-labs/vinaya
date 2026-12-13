@@ -1,0 +1,5 @@
+---
+"@attalabs/vinaya": patch
+---
+
+The Engine now reuses the newest clean code-review and security-review pair instead of dispatching both reviewers again for a candidate they already judged. Before any reviewer is dispatched, the pair is read once — the newest verdict of each seat, held by the run or posted by a Principal — and carries to a candidate that is the commit it judged or carries the same own patch, only while the brief, objectives, review policy and scope ruling it was cast against still match. A newer blocking or unreadable verdict, a pair that judged two different commits, or a changed candidate gets the full first review and the code and security review of the new code, as before. A pull request re-entered by a resume, a restart or an attach, and a head sent back unchanged after a refused ready push, unpushed work or a red CI, now goes through the ready push and the required CI on the exact head with a current Evidence block, on Claude Code and Codex alike. A verdict is posted once per judgment, however its prose is worded.

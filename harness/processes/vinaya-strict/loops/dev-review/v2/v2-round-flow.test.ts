@@ -3304,3 +3304,51 @@ describe('the strict required-CI read retries each named read within the one bou
     expect(read.detail).toContain('HTTP 401')
   })
 })
+
+// A published pull request re-entered by a fresh run with its posted approvals already on the head: the approvals
+// are decided once against the candidate before any check or reviewer, and carry only when every review input binds.
+const attachedWithApprovals = (approvals: { rulingOrdinal?: number } = {}, extra: Scenario = {}): Scenario => {
+  let posted: { reviewer: string; security: string } | null = null
+  return {
+    attachAtRound: 1,
+    setUp: (world) => {
+      world.commit(true)
+      posted = world.approvalsOfHead(approvals)
+    },
+    postedVerdicts: () => posted,
+    ...extra
+  }
+}
+
+for (const agent of AGENTS) {
+  describe(`attaching to a published pull request that holds approvals (${agent})`, () => {
+    test('approvals on the same head with the same review inputs carry: no developer, check or reviewer', async () => {
+      const observed = await runV2(agent, attachedWithApprovals())
+      expect(observed.outcome).toBe('completed')
+      expect(carries(observed)).toEqual(['carry'])
+      expect(observed.spawns.developer).toBe(0)
+      expect(observed.spawns['code-reviewer']).toBe(0)
+      expect(observed.spawns['security-reviewer']).toBe(0)
+      const nodes = observed.steps.map((step) => step.node)
+      for (const skipped of ['run-mechanical-gates', 'run-security-scan', 'dispatch-reviewers'])
+        expect(nodes).not.toContain(skipped)
+      // Required CI and the Evidence block still ran on the exact head, and nothing was posted again.
+      expect(observed.world.ciReads).toBe(1)
+      expect(observed.world.evidenceWrites).toHaveLength(1)
+      expect(observed.published).toEqual([])
+    })
+
+    test('approvals cast against another ruling ordinal are no approval: both reviewers judge the head in full', async () => {
+      const observed = await runV2(agent, attachedWithApprovals({ rulingOrdinal: 5 }))
+      expect(observed.spawns['code-reviewer']).toBe(1)
+      expect(observed.spawns['security-reviewer']).toBe(1)
+    })
+
+    test('no posted approvals at all: both reviewers judge the head in full', async () => {
+      const observed = await runV2(agent, { attachAtRound: 1, setUp: (world) => void world.commit(true) })
+      expect(carries(observed)).toEqual([])
+      expect(observed.spawns['code-reviewer']).toBe(1)
+      expect(observed.spawns['security-reviewer']).toBe(1)
+    })
+  })
+}

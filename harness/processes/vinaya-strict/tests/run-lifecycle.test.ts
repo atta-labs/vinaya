@@ -905,6 +905,33 @@ describe('recovering a re-run', () => {
     expect(await probe()).toBe(false)
   })
 
+  test('a held clean pair on the very head is recovered only while the whole manifest still binds', () => {
+    const run = stubRun()
+    const head = '1'.repeat(40)
+    holdCleanPair(run.runtimeDir, 1, manifestAt(head))
+    const recoverAgainst = (current: ReviewInputManifest) =>
+      recoverRun(
+        recoveryDeps({
+          heldVerdict: () => latestHeldCleanVerdict(run.runtimeDir, TASK),
+          currentManifest: () => current,
+          patchIdOf: (sha) => sha
+        })
+      ).held
+    const exact = recoverAgainst(manifestAt(head))
+    expect(exact).toMatchObject({ round: 1, head })
+    // Both seats come back whole, for the flow to decide against the candidate.
+    expect(exact?.bodies.reviewer).toContain('VERDICT: APPROVE')
+    expect(exact?.bodies.security).toContain('VERDICT: PASS')
+    // A matching sha with a moved review input is no approval.
+    expect(recoverAgainst({ ...manifestAt(head), rulingOrdinal: 3 })).toBeNull()
+    expect(recoverAgainst({ ...manifestAt(head), briefHash: 'f'.repeat(64) })).toBeNull()
+    expect(recoverAgainst({ ...manifestAt(head), policyDigest: 'other' })).toBeNull()
+    // A moved base alone is tolerated on the head the pair judged, exactly as the merge gate tolerates it.
+    expect(recoverAgainst({ ...manifestAt(head), baseSha: 'c'.repeat(40) })).not.toBeNull()
+    const pause = { rulingId: 'pr#1', pauseId: 'p1', contentDigest: 'd'.repeat(64) }
+    expect(recoverAgainst({ ...manifestAt(head), pauseBoundRuling: pause })).toBeNull()
+  })
+
   test('a held verdict that no longer covers the head is not reused', () => {
     const run = stubRun()
     holdCleanPair(run.runtimeDir, 1, manifestAt('1'.repeat(40)))

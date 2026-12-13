@@ -88,6 +88,35 @@ export function postForgeEffectOnce(root: string, task: number, key: string, pos
 }
 
 /**
+ * The identity of what a verdict judges, never of how it words it: its value, the head and the review inputs it
+ * echoes, and each finding's severity, location, id and state. Two renderings that differ only in prose reduce to the
+ * same digest, so a rerun that words the same judgment differently posts nothing twice. A body that does not read as
+ * a verdict falls back to its text.
+ */
+export function verdictJudgmentDigest(body: string, role: 'reviewer' | 'security'): string {
+  const v = role === 'reviewer' ? extractCodeReviewVerdict([body]) : extractSecurityReviewVerdict([body])
+  if (v.danglingNote || v.headSha === null) return sha256Hex(body)
+  const findings = v.findingSeverities
+    .map((f) => [f.severity, f.location, f.id, f.state])
+    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
+  return sha256Hex(
+    JSON.stringify({
+      role,
+      value: v.value,
+      head: v.headSha,
+      base: v.baseSha,
+      brief: v.briefHash,
+      objectives: v.objectivesVersion,
+      ruling: v.rulingOrdinal,
+      pause: v.pauseBoundRuling ?? null,
+      version: v.manifestVersion ?? null,
+      policy: v.policyDigest,
+      findings
+    })
+  )
+}
+
+/**
  * Posts `body` on `prNumber` through the shared `EffectExecutor`,
  * keyed by `key` — O1's "persist the effect identity before the
  * write," O2's "reconcile against the remote before a retry," in place of
@@ -97,7 +126,14 @@ export function postForgeEffectOnce(root: string, task: number, key: string, pos
  * body reduces to the SAME identity, so a genuine rerun still posts nothing
  * twice, exactly as `postForgeEffectOnce` guaranteed.
  */
-function postPrCommentOnce(task: number, round: number, key: string, prNumber: number, body: string): string {
+function postPrCommentOnce(
+  task: number,
+  round: number,
+  key: string,
+  prNumber: number,
+  body: string,
+  judgment?: 'reviewer' | 'security'
+): string {
   const deps = defaultControlStoreDeps(controlStoreRoot)
   const executor = createEffectExecutor(deps, task, `dev-review-loop:${task}:${key}`)
   return executor.execute({
@@ -106,7 +142,7 @@ function postPrCommentOnce(task: number, round: number, key: string, prNumber: n
       operation: 'pr-comment',
       target: `pr:${prNumber}`,
       inputVersion: round,
-      payloadDigest: sha256Hex(body)
+      payloadDigest: judgment === undefined ? sha256Hex(body) : verdictJudgmentDigest(body, judgment)
     },
     poster: () => postPrComment(prNumber, body),
     reconcile: reconcileGhComment('pr', String(prNumber))
@@ -262,7 +298,7 @@ export function publishRound(root: string, input: PublishInput): void {
     )
   }
 
-  postPrCommentOnce(task, round, publicationEffectKey(input, 'reviewer-verdict'), prNumber, reviewerBody)
+  postPrCommentOnce(task, round, publicationEffectKey(input, 'reviewer-verdict'), prNumber, reviewerBody, 'reviewer')
   const postedReviewer = extractCodeReviewVerdict(fetchAllPrCommentBodies(prNumber))
   if (postedReviewer.danglingNote || postedReviewer.headSha !== expectedHead) {
     throw new Error(
@@ -291,7 +327,7 @@ export function publishRound(root: string, input: PublishInput): void {
     )
   }
 
-  postPrCommentOnce(task, round, publicationEffectKey(input, 'security-verdict'), prNumber, securityBody)
+  postPrCommentOnce(task, round, publicationEffectKey(input, 'security-verdict'), prNumber, securityBody, 'security')
   const postedSecurity = extractSecurityReviewVerdict(fetchAllPrCommentBodies(prNumber))
   if (postedSecurity.danglingNote || postedSecurity.headSha !== expectedHead) {
     throw new Error(

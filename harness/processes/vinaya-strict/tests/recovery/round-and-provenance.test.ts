@@ -15,6 +15,7 @@ import {
   writeExecutionRoundMirror
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { clearDriverLock } from '../../loops/dev-review/standalone/dev-review-loop/pause-resume'
+import { verdictJudgmentDigest } from '../../loops/dev-review/standalone/dev-review-loop/publication'
 import { controlStoreRootFor } from '../../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
 import {
   encodeExecutionRound,
@@ -615,5 +616,41 @@ describe.each(['claude', 'codex'] as const)('%s automatic recovery attribution',
     )
     expect(result).toEqual({ kind: 'recovered', escalationId: 'esc-round-3' })
     expect(claims).toEqual([{ by: 'driver-self', from: '81-infrastructure-retry' }])
+  })
+})
+
+describe('verdict publication identity', () => {
+  const HEAD = 'a'.repeat(40)
+  const verdict = (summary: string, ruling = 0) =>
+    [
+      'VERDICT: APPROVE',
+      '',
+      `Judged head: ${HEAD}`,
+      '',
+      `Ruling ordinal: ${ruling}`,
+      '',
+      'Manifest version: 2',
+      '',
+      'Pause-bound ruling: (none)',
+      '',
+      `BRIEF CONFORMANCE: ${summary}`,
+      '',
+      'FINDINGS (ordered by severity):',
+      'None.'
+    ].join('\n')
+
+  test('a verdict worded differently but judging the same inputs has the same identity', () => {
+    expect(verdictJudgmentDigest(verdict('Fine.'), 'reviewer')).toBe(
+      verdictJudgmentDigest(verdict('Looks good.'), 'reviewer')
+    )
+  })
+
+  test('a changed review input or a different seat is another identity', () => {
+    expect(verdictJudgmentDigest(verdict('Fine.', 1), 'reviewer')).not.toBe(
+      verdictJudgmentDigest(verdict('Fine.'), 'reviewer')
+    )
+    expect(verdictJudgmentDigest(verdict('Fine.'), 'security')).not.toBe(
+      verdictJudgmentDigest(verdict('Fine.'), 'reviewer')
+    )
   })
 })

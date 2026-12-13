@@ -321,6 +321,11 @@ export interface TaskInput {
   stagedPullRequest?: () => StagedPullRequest | null
   /** Version 2's forge and process functions (`v2-actions.ts`). */
   v2?: V2Functions
+  /**
+   * Version 2: the clean verdict pair a re-run found held on disk and still bound by the review-input manifest. The
+   * gates decide it once against the candidate (`approvalCarryFor`); it is never published without the ready push.
+   */
+  recoveredVerdicts?: PostedVerdictBodies | null
   /** What the controller itself observes of a claimed blocker (forge prerequisites, worktree); the default reads them. */
   blockerObservation?: (kind: string, detail: string) => BlockerObservation
 }

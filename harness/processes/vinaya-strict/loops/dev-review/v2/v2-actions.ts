@@ -611,6 +611,9 @@ function sendBackAfterApproval(
   extra: Record<string, unknown>,
   observedRemote?: { head: string | null }
 ): { exitCode: number; stdout: string } {
+  // The approved pair is kept on the record before the held files go: the Developer's next turn may leave the
+  // candidate (or its own patch) as it was, and then the same approvals still cover it with no second review.
+  const approved = carriedApprovals(results)?.baseline ?? heldVerdictBodies(results)
   ;(task.bound?.discardHeldVerdicts ?? discardHeldVerdicts)(task.runtimeDir, task.issueNumber, task.reviewRound())
   const previous = latestRecord(results)
   const headBefore = (observedRemote ? observedRemote.head : requiredRead(task.remoteHead)) ?? worktreeHeadOf(task)
@@ -618,7 +621,7 @@ function sendBackAfterApproval(
     exitCode: BACK,
     stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
       counters: { ...(previous?.counters ?? NO_COUNTERS), stallCheck: null },
-      sendBack: { kind, headBefore, detail },
+      sendBack: { kind, headBefore, detail, ...(approved === null ? {} : { baseline: approved }) },
       decision: { type: 'dispatch_developer' },
       ...extra
     })
@@ -2162,8 +2165,8 @@ export async function proveConflictRepair(
   const owed = owedConflictRepair(results)
   if (owed === null) {
     const unchanged = unchangedHeadAfterCiSendBack(task, results)
-    if (unchanged === null) return ok(JSON.stringify({ proof: 'not-owed' }))
-    return pauseOnUnchangedCiHead(task, results, unchanged)
+    if (unchanged !== null) return pauseOnUnchangedCiHead(task, results, unchanged)
+    return reenterWithApprovals(task, results)
   }
   const fns = v2Of(task)
   const previous = latestRecord(results)
@@ -2274,7 +2277,7 @@ export function approvalCarryFor(
   task: TaskInput,
   baseline: PostedVerdictBodies | null,
   head: string,
-  mainTip: string
+  mainTip: string | null
 ): RecordedApprovalCarry {
   const none = (reason: string): RecordedApprovalCarry => ({ kind: 'none', reason, head, mainTip, baseline })
   if (baseline === null) return none('no posted approvals were recorded with the conflict')
@@ -2292,13 +2295,69 @@ export function approvalCarryFor(
     verdicts: baseline,
     current,
     policy,
-    patchIdOf: (sha) => ownPatchIdAt(mainTip, sha, options)
+    patchIdOf: (sha) => (mainTip === null ? null : ownPatchIdAt(mainTip, sha, options))
   })
   if (decision.kind === 'none') return none(decision.reason)
   if (decision.kind === 'carry') return { kind: 'carry', judgedHead: decision.judgedHead, head, mainTip, baseline }
+  if (mainTip === null) return none('the default branch tip needed to compare the own patches could not be read')
   const interdiff = ownPatchInterdiff(mainTip, decision.judgedHead, head, options)
   if (interdiff === null) return none('the change between the two own patches could not be read')
   return { kind: 'interdiff', judgedHead: decision.judgedHead, head, mainTip, interdiff, baseline }
+}
+
+/**
+ * The approved pair a run entering the gates holds, newest first: the one the newest send-back kept on its record (the
+ * approvals an unchanged candidate was sent back from), else the pair this run holds, else the open pull request's
+ * newest authenticated verdict of each seat. A newer blocking or unreadable verdict is read as the newest, so an
+ * older clean pair never stands behind it. Null when nothing is held or posted.
+ */
+function newestApprovedPair(task: TaskInput, results: Results): PostedVerdictBodies | null {
+  const recorded = latestRecord(results)?.sendBack
+  const sendBack = recorded?.kind === 'correction' ? recorded.corrects : recorded
+  if (sendBack?.baseline) return sendBack.baseline
+  // The newest judgment sent the Developer back: no older clean pair, held or posted, stands behind it.
+  if (sendBack?.kind === 'review' || sendBack?.kind === 'live-red') return null
+  const held = heldVerdictBodies(results)
+  if (held !== null) return held
+  if (task.recoveredVerdicts) return task.recoveredVerdicts
+  const open = requiredRead(v2Of(task).findOpenPullRequest)
+  return open === null ? null : safeRead(() => v2Of(task).readPostedVerdicts?.(open.number) ?? null)
+}
+
+/**
+ * The proof step with no conflict owed: the newest approved pair is read and decided once (`approvalCarryFor`)
+ * against the candidate as it stands, before the local checks and a second review. Approvals carry only when the
+ * candidate is the head they judged or carries its own patch, with the brief, objectives, policy and scope ruling
+ * unchanged; the run then goes on to the ready push. A changed candidate, a pair that is not clean, or no pair at
+ * all takes the gates and both reviewers in full: new code is never judged by an interdiff here.
+ */
+function reenterWithApprovals(task: TaskInput, results: Results): { exitCode: number; stdout: string } {
+  const none = ok(JSON.stringify({ proof: 'not-owed' }))
+  const head = worktreeHeadOf(task)
+  const baseline = head === null ? null : newestApprovedPair(task, results)
+  if (head === null || baseline === null) return none
+  const fns = v2Of(task)
+  const carry = approvalCarryFor(task, baseline, head, safeRead(fns.readMainTip))
+  if (carry.kind !== 'carry') {
+    const why = carry.kind === 'none' ? carry.reason : 'its own patch changed'
+    fns.log?.(`No approval carries to ${head}: ${why}; both reviewers judge it in full.`)
+    return none
+  }
+  // Approvals cover a published, clean candidate only: drift from the carried head was never judged by anyone.
+  if (worktreeDriftFrom(task, head) !== null) return none
+  const previous = latestRecord(results)
+  fns.log?.(`The approvals of ${carry.judgedHead} cover ${head}: no reviewer is dispatched again.`)
+  return {
+    exitCode: FORWARD,
+    stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
+      counters: { ...(previous?.counters ?? NO_COUNTERS), stallCheck: null },
+      decision: { type: CONFLICT_REPAIR_PROVEN },
+      head,
+      mainTip: carry.mainTip,
+      answered: previous?.answered ?? null,
+      carry
+    })
+  }
 }
 
 /** Records how the approval decision routed: carried approvals go on to the ready push, anything else to the gates. */

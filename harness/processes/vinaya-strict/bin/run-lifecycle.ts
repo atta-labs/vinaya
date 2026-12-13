@@ -1162,7 +1162,9 @@ export function recoverRun(deps: RecoveryDeps): Recovery {
   let held: HeldCleanVerdict | null = null
   const candidate = refusal === null && prNumber !== null ? deps.heldVerdict() : null
   const current = candidate ? deps.currentManifest() : null
-  if (candidate && current && current.headSha !== candidate.head) {
+  // The head the pair judged counts as much as a moved one: either binds only through the one manifest comparison,
+  // so a matching sha with a moved brief, objectives, policy, base or scope ruling is still no approval.
+  if (candidate && current) {
     // A held record written before manifest v2 has no protocol or pause-ruling slots: it is compared in its own legacy mode.
     const comparable: ReviewInputManifest =
       candidate.manifest.manifestVersion === undefined
