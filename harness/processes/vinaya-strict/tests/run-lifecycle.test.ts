@@ -61,7 +61,11 @@ import {
 import {
   chooseStart,
   childCrashed,
+  cleanEngineRevision,
   createChildReaper,
+  currentEngineSource,
+  prepareDetachedEngineSource,
+  ENGINE_REPLACE_EXIT,
   liveStartTime,
   readEngineRestarts,
   recordEngineRestart,
@@ -301,6 +305,32 @@ describe('one Engine runner per task', () => {
       'driver lock names pid 4243 (started long ago), which is no longer alive — taking over'
     )
     expect(run.spawns).toEqual(['develop', 'code-review', 'security-review'])
+  })
+
+  test('a dead supervisor reservation is reclaimed only after its registered child has exited', () => {
+    const root = fixtureDir('engine-orphan-')
+    const supervisor = 4243
+    const child = 4244
+    const deps = { now: () => new Date(0), narrate: () => {}, token: 'initial' }
+    expect(takeDriverLock(root, TASK, { ...deps, pid: supervisor, isPidAlive: () => false }).acquired).toBe(true)
+    expect(
+      takeDriverLock(root, TASK, {
+        ...deps,
+        pid: child,
+        supervisor,
+        isPidAlive: (pid) => pid === supervisor
+      }).acquired
+    ).toBe(true)
+    const compete = (pid: number, live: number) =>
+      takeDriverLock(root, TASK, {
+        ...deps,
+        pid,
+        token: String(pid),
+        isPidAlive: (candidate) => candidate === live
+      })
+    expect(compete(4245, child)).toMatchObject({ acquired: false, holder: { pid: child } })
+    expect(compete(4245, -1).acquired).toBe(true)
+    expect(compete(4246, 4245)).toMatchObject({ acquired: false, holder: { pid: 4245 } })
   })
 
   test('the runner holds the lock under its own pid for as long as the run lasts', async () => {
@@ -1618,7 +1648,7 @@ describe('the ruling watch knows the resolution its own claim recorded', () => {
       readPauseState: () => held,
       readEscalationRecord: () => ({ rulingOrdinal: 0 }) as EscalationRecord,
       readResolution: () => store.resolution,
-      resolveEscalation: (_task, escalationId, _pr, _decision, by, from) => {
+      resolveEscalation: (_task, _escalationId, _pr, _decision, by, from) => {
         claims.push({ by, from })
         claim(store, by, from)
         return { escalation: {} as EscalationRecord, resolution: store.resolution!, epoch: 1 }
@@ -2216,6 +2246,49 @@ describe('the ruling watch resumes infrastructure and stale-driver pauses within
   })
 })
 
+describe('the self-hosted Engine source checkout', () => {
+  test('an unrelated commit prepares only a verified detached checkout', () => {
+    const remote = fixtureDir('engine-source-')
+    const checkout = fixtureDir('engine-checkout-')
+    const control = fixtureDir('engine-control-')
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim()
+    const commit = () =>
+      git(remote, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-m', 'fixture')
+    git(remote, 'init', '-b', 'stable')
+    writeFileSync(join(remote, 'README.md'), 'original')
+    git(remote, 'add', '.')
+    commit()
+    git(checkout, 'clone', remote, '.')
+    const loaded = cleanEngineRevision(checkout)
+    const realIndex = readFileSync(join(checkout, '.git', 'index'))
+    const realHead = readFileSync(join(checkout, '.git', 'HEAD'))
+    expect(prepareDetachedEngineSource(control, remote, loaded)).toBeNull()
+    expect(currentEngineSource(remote)).toBe(loaded)
+    writeFileSync(join(remote, 'README.md'), 'updated')
+    git(remote, 'add', '.')
+    commit()
+    git(checkout, 'config', `url.${join(remote, 'wrong')}.insteadOf`, remote)
+    const current = git(remote, 'rev-parse', 'HEAD')
+    expect(currentEngineSource(remote)).toBe(current)
+    const replacement = prepareDetachedEngineSource(control, remote, loaded)
+    if (!replacement) throw new Error('expected a detached source checkout')
+    try {
+      expect(replacement.revision).toBe(current)
+      expect(cleanEngineRevision(replacement.root)).toBe(current)
+      expect(git(replacement.root, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('HEAD')
+      expect(readFileSync(join(replacement.root, 'README.md'), 'utf8')).toBe('updated')
+      expect(readFileSync(join(checkout, '.git', 'index'))).toEqual(realIndex)
+      expect(readFileSync(join(checkout, '.git', 'HEAD'))).toEqual(realHead)
+      expect(git(checkout, 'rev-parse', 'refs/heads/stable')).toBe(loaded)
+      expect(readFileSync(join(checkout, 'README.md'), 'utf8')).toBe('original')
+    } finally {
+      replacement.dispose()
+    }
+    expect(existsSync(replacement.root)).toBe(false)
+  })
+})
+
 describe('the supervisor restarts a crashed Engine child from its checkpoint', () => {
   const fake = (options: {
     exits: Array<{ code: number | null; signal: string | null } | 'launch-fails'>
@@ -2272,6 +2345,24 @@ describe('the supervisor restarts a crashed Engine child from its checkpoint', (
       const run = fake({ exits: [{ code, signal: null }] })
       expect(await superviseEngine(run.deps)).toEqual({ outcome: 'finished', exitCode: code, restarts: 0 })
       expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(1)
+    }
+  })
+
+  test('a failed source replacement and a cancel both leave the accepted retry uncharged', async () => {
+    for (const cancelled of [true, false]) {
+      const run = fake({
+        exits: [{ code: ENGINE_REPLACE_EXIT, signal: null }, 'launch-fails'],
+        cancelled: () => cancelled
+      })
+      run.deps.prepareChild = (replacing) => {
+        run.calls.push(`prepare:${replacing}`)
+        return replacing
+      }
+      const result = await superviseEngine(run.deps)
+      expect(result).toMatchObject({ outcome: cancelled ? 'cancelled' : 'refresh_failed', restarts: 0 })
+      expect(run.budget()).toBe(0)
+      expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(cancelled ? 1 : 2)
+      expect(run.calls.includes('prepare:true')).toBe(!cancelled)
     }
   })
 

@@ -13,6 +13,7 @@ import { PAUSE_REASON_PROFILE } from '../loops/dev-review/standalone/dev-review-
 import { usageLimitPauseDetail } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { newestStage, PAUSED_STAGE_ACTOR, parseDriverLogLine, STAGES } from '../tools/follow-view'
 import { createStageNarrator, stageOfPause, V2_NODE_STAGES } from '../bin/run-engine'
+import { ENGINE_REPLACE_EXIT } from '../bin/run-lifecycle'
 import {
   PROCESS as V2_PROCESS,
   runV2,
@@ -100,11 +101,16 @@ import {
   RemoteBranchAbsentError
 } from '../loops/dev-review/standalone/dev-review-loop/gate-reading'
 import { findOpenPrForBranch } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
-import { readPauseState } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
+import {
+  readDriverLock,
+  readPauseState,
+  writeDriverLock
+} from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
 import {
   currentRunGeneration,
+  readEngineReentry,
   readEngineRestarts,
   resumeEffort,
   runIdentityOfTask,
@@ -147,8 +153,74 @@ import {
   type EngineArgs,
   withLoadedFlow,
   childArgv,
-  superviseLive
+  superviseLive,
+  selfHostedSourceOrigin,
+  withReservedEngineChild
 } from '../bin/run-engine'
+
+test('self-hosted source admission binds legacy checkpoints to their controller repository', () => {
+  const runtime = fixtureDir('legacy-source-origin-')
+  const checkout = fixtureDir('legacy-source-checkout-')
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: checkout, stdio: 'pipe' })
+  git('init')
+  git('remote', 'add', 'origin', 'git@github.com:other/vinaya.git')
+  const mirrors = join(taskControlDir(runtime, 7), 'execution-round')
+  mkdirSync(mirrors, { recursive: true })
+  writeFileSync(join(mirrors, 'legacy.json'), JSON.stringify({ repository: 'atta-labs/vinaya' }))
+  expect(() => selfHostedSourceOrigin(runtime, 7, 'other/vinaya', checkout)).toThrow('checkpoint repository')
+  git('remote', 'set-url', 'origin', 'git@github.com:atta-labs/vinaya.git')
+  expect(selfHostedSourceOrigin(runtime, 7, 'atta-labs/vinaya', checkout)).toBe('git@github.com:atta-labs/vinaya.git')
+  expect(() => selfHostedSourceOrigin(runtime, 7, 'other/vinaya', checkout)).toThrow('controller repository')
+})
+
+test('source admission uses the configured transport for all binding formats', () => {
+  const repository = 'atta-labs/vinaya'
+  const origins = ['git@github.com:atta-labs/vinaya.git', 'https://github.com/atta-labs/vinaya.git']
+  for (const [index, origin] of origins.entries()) {
+    for (const format of ['absent', 'repository-only', 'recorded-origin'] as const) {
+      const runtime = fixtureDir('source-transport-')
+      const checkout = fixtureDir('source-checkout-')
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: checkout, stdio: 'pipe' })
+      git('init')
+      git('remote', 'add', 'origin', origin)
+      const control = taskControlDir(runtime, 7)
+      const path = join(control, 'publication-authority.json')
+      if (format !== 'absent') {
+        mkdirSync(control, { recursive: true })
+        writeFileSync(
+          path,
+          JSON.stringify({ repository, ...(format === 'recorded-origin' ? { origin: origins[1 - index] } : {}) })
+        )
+      }
+      expect(selfHostedSourceOrigin(runtime, 7, repository, checkout)).toBe(origin)
+      if (format === 'absent') expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ repository, origin })
+      if (format === 'repository-only') {
+        git('remote', 'set-url', 'origin', 'git@github.com:other/vinaya.git')
+        expect(() => selfHostedSourceOrigin(runtime, 7, repository, checkout)).toThrow('no publication origin')
+        expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ repository })
+      }
+    }
+  }
+})
+
+test('a supervisor that dies before its child registers cannot leave live setup running', async () => {
+  const runtime = fixtureDir('child-reservation-')
+  const marker = join(runtime, 'publication-marker')
+  writeFileSync(marker, 'held')
+  const supervisor = spawn(process.execPath, ['-e', 'await Bun.sleep(30_000)'], { stdio: 'ignore' })
+  const exited = new Promise<void>((resolveExit) => supervisor.once('exit', () => resolveExit()))
+  const pid = supervisor.pid!
+  writeDriverLock(runtime, 7, { pid, token: 'startup', startedAt: new Date().toISOString() })
+  supervisor.kill('SIGKILL')
+  await exited
+  await expect(
+    withReservedEngineChild(runtime, 7, pid, 'startup', async () => {
+      rmSync(marker)
+    })
+  ).rejects.toThrow('cannot prove ownership')
+  expect(readFileSync(marker, 'utf8')).toBe('held')
+  expect(readDriverLock(runtime, 7)).toMatchObject({ pid, token: 'startup' })
+})
 import { stagedPullRequestStore } from '../loops/dev-review/v2/flow-v2-live'
 import { ENGINE_FORGE_RETRY_MAX_ATTEMPTS } from '../loops/dev-review/standalone/dev-review-loop/stop-decision'
 import { VINAYA_LAUNCHED_ROLES } from '../integration/policies/launched-roles'
@@ -314,7 +386,7 @@ const AGENT_LINES: Record<string, string[]> = {
   'security-reviewer': [review('security-reviewer')]
 }
 
-function stubRun(scenario: { failAt?: string; haltAt?: string; hostFails?: boolean } = {}): {
+function stubRun(scenario: { failAt?: string; haltAt?: string; hostFails?: boolean; runtimeDir?: string } = {}): {
   options: EngineRunOptions
   emitted: unknown[]
   calls: string[]
@@ -326,7 +398,7 @@ function stubRun(scenario: { failAt?: string; haltAt?: string; hostFails?: boole
   const emitted: unknown[] = []
   const observed: NodeLifecycle[] = []
   const control = createRunControl()
-  const runtimeDir = fixtureDir('engine-run-')
+  const runtimeDir = scenario.runtimeDir ?? fixtureDir('engine-run-')
   const actions: ActionRegistry = Object.fromEntries(
     [
       'vinaya.prepare-run',
@@ -787,9 +859,9 @@ describe('a published pull request that falls into conflict with the default bra
     ci?: 'green' | 'red' | 'pending'
   }
   /** A stub run whose first run opens PR #70; each later run attaches to it, and its first mergeability read is the conflict the re-entry answers. */
-  function publishedRun(reads: Read[]) {
-    const run = stubRun()
-    let reconciles = 0
+  function publishedRun(reads: Read[], runtimeDir?: string) {
+    const run = stubRun({ runtimeDir })
+    let reconciles = runtimeDir === undefined ? 0 : 1
     let conflictToAnswer = false
     const base = run.options.actions!
     run.options.actions = {
@@ -981,6 +1053,91 @@ describe('a published pull request that falls into conflict with the default bra
     expect(driverLog).toContain(
       `PR #70 read red CI on its head once every run completed again, and its ${MAX_AUTOMATIC_CONFLICT_REENTRIES} automatic re-entries are spent; pausing for a person`
     )
+  })
+
+  test('a replacement carries the accepted red re-entry and its spent allowance into the next child', async () => {
+    const first = publishedRun([
+      { state: 'OPEN', mergeable: 'CONFLICTING' },
+      { state: 'OPEN', mergeable: 'MERGEABLE', ci: 'red' }
+    ])
+    const supervisor = 5000
+    const token = 'reentry-supervisor'
+    writeDriverLock(first.runtimeDir, 7, { pid: supervisor, token, startedAt: new Date().toISOString() })
+    const setSource = (run: ReturnType<typeof publishedRun>, revision: string, check: () => string) => {
+      run.options.revision = revision
+      run.options.lifecycle = {
+        ...run.options.lifecycle,
+        isPidAlive: (pid) => pid === supervisor,
+        source: { token, supervisor, check }
+      }
+    }
+    let sourceReads = 0
+    setSource(first, 'old', () => (++sourceReads === 1 ? 'old' : 'new'))
+    expect((await runEngine(first.options)).exitCode).toBe(ENGINE_REPLACE_EXIT)
+    expect(first.generation()).toBe(2)
+    expect(readEngineReentry(first.runtimeDir, 7)).toMatchObject({ attempt: 2, pr: 70, reason: 'red' })
+    expect(readDriverLock(first.runtimeDir, 7)).toMatchObject({ pid: supervisor, token })
+
+    const second = publishedRun([{ state: 'OPEN', mergeable: 'CONFLICTING' }], first.runtimeDir)
+    setSource(second, 'new', () => 'new')
+    const result = await runEngine(second.options)
+    expect(result.exitCode).toBe(2)
+    expect(second.generation()).toBe(MAX_AUTOMATIC_CONFLICT_REENTRIES + 1)
+    expect(spawned(second.calls, 'develop')).toBe(MAX_AUTOMATIC_CONFLICT_REENTRIES - 1)
+    expect(readTrace(result.tracePath).pauseReason).toBe('repeat_failure')
+    const authorized = publishedRun(
+      [
+        { state: 'OPEN', mergeable: 'CONFLICTING' },
+        { state: 'MERGED', mergeable: 'MERGEABLE' }
+      ],
+      first.runtimeDir
+    )
+    const freshToken = 'authorized-run'
+    writeDriverLock(first.runtimeDir, 7, { pid: supervisor, token: freshToken, startedAt: new Date().toISOString() })
+    authorized.options.revision = 'new'
+    authorized.options.lifecycle = {
+      ...authorized.options.lifecycle,
+      isPidAlive: (pid) => pid === supervisor,
+      source: { token: freshToken, supervisor, check: () => 'new', resumeBy: 'principal' }
+    }
+    expect((await runEngine(authorized.options)).exitCode).toBe(0)
+    expect(spawned(authorized.calls, 'develop')).toBe(1)
+    expect(readEngineReentry(first.runtimeDir, 7)?.attempt).toBe(1)
+  })
+
+  test('a failed refresh after a completed re-entry does not replenish the allowance for the next supervisor', async () => {
+    const first = publishedRun([
+      { state: 'OPEN', mergeable: 'CONFLICTING' },
+      { state: 'CLOSED', mergeable: 'MERGEABLE' }
+    ])
+    const supervisor = 5000
+    const runWithSource = (run: ReturnType<typeof publishedRun>, token: string) => {
+      writeDriverLock(run.runtimeDir, 7, { pid: supervisor, token, startedAt: new Date().toISOString() })
+      run.options.revision = 'current'
+      run.options.lifecycle = {
+        ...run.options.lifecycle,
+        isPidAlive: (pid) => pid === supervisor,
+        source: { token, supervisor, check: () => 'current' }
+      }
+      return runEngine(run.options)
+    }
+    expect((await runWithSource(first, 'first-supervisor')).exitCode).toBe(0)
+    expect(first.generation()).toBe(2)
+    const accepted = readEngineReentry(first.runtimeDir, 7)
+    expect(accepted?.attempt).toBe(1)
+
+    const source = fixtureDir('failed-source-refresh-')
+    expect(
+      await superviseLive({ ...first.options.args, flow: 'v2' }, first.runtimeDir, {
+        source: { root: source, origin: source }
+      })
+    ).toBe(2)
+    expect(readEngineReentry(first.runtimeDir, 7)).toEqual(accepted)
+
+    const retried = publishedRun([{ state: 'OPEN', mergeable: 'CONFLICTING' }], first.runtimeDir)
+    expect((await runWithSource(retried, 'retry-supervisor')).exitCode).toBe(2)
+    expect(retried.generation()).toBe(MAX_AUTOMATIC_CONFLICT_REENTRIES + 1)
+    expect(spawned(retried.calls, 'develop')).toBe(MAX_AUTOMATIC_CONFLICT_REENTRIES - 1)
   })
 })
 
@@ -2962,6 +3119,77 @@ describe('a lost Engine child is replaced by one fresh execution of the same tas
     expect(readEngineRestarts(dir, 98_741)).toBe(1)
     rmSync(dir, { recursive: true, force: true })
   })
+
+  for (const agent of ['claude', 'codex'] as const) {
+    test(`superviseLive replaces the source child and carries its task and checkpoint on ${agent}`, async () => {
+      const remote = fixtureDir('replacement-remote-')
+      const checkout = fixtureDir('replacement-checkout-')
+      const dir = fixtureDir('replacement-runtime-')
+      const observations = join(dir, 'observations')
+      const checkpoint = join(dir, 'checkpoint')
+      const args = { ...original, agent, task: 98_742 }
+      const file = 'harness/processes/vinaya-strict/bin/run-engine.ts'
+      const git = (cwd: string, ...args: string[]) =>
+        execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim()
+      const commit = () => {
+        git(remote, 'add', '.')
+        git(remote, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-m', 'fixture')
+      }
+      const observe = [
+        "import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'",
+        "import { execFileSync } from 'node:child_process'",
+        "import { resolve } from 'node:path'",
+        `import { currentEngineSource, takeDriverLock } from ${JSON.stringify(resolve(import.meta.dir, '../bin/run-lifecycle.ts'))}`,
+        "const root = resolve(import.meta.dir, '../../../..')",
+        "const branch = execFileSync('git', ['-C', root, 'rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8' }).trim()",
+        "const revision = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()",
+        'if (revision !== process.env.VINAYA_ENGINE_SOURCE_REVISION) process.exit(1)',
+        "const token = process.env.VINAYA_ENGINE_SOURCE_LOCK ?? ''",
+        'const supervisor = process.ppid',
+        'const deps = { pid: process.pid, now: () => new Date(), isPidAlive: (pid: number) => pid === supervisor, narrate: () => {} }',
+        `const check = (extra: { token: string; supervisor?: number }) => takeDriverLock(${JSON.stringify(dir)}, ${args.task}, { ...deps, ...extra })`,
+        'if (!check({ token, supervisor }).acquired) process.exit(1)',
+        'const contender = check({ token: "independent start" })',
+        'if (contender.acquired) process.exit(1)',
+        `const observe = (round: string) => appendFileSync(${JSON.stringify(observations)}, JSON.stringify({ pid: process.pid, owner: contender.holder.pid, root, branch, revision, argv: process.argv.slice(2), round }) + '\\n')`
+      ].join('\n')
+      git(remote, 'init', '-b', 'stable')
+      mkdirSync(join(remote, 'harness/processes/vinaya-strict/bin'), { recursive: true })
+      writeFileSync(
+        join(remote, file),
+        `${observe}\nif (currentEngineSource(${JSON.stringify(remote)}) !== revision) { observe('4'); writeFileSync(${JSON.stringify(checkpoint)}, '4'); process.exit(${ENGINE_REPLACE_EXIT}); }\nobserve(branch === 'HEAD' ? readFileSync(${JSON.stringify(checkpoint)}, 'utf8') : '4')\n`
+      )
+      commit()
+      git(checkout, 'clone', remote, '.')
+      const old = git(checkout, 'rev-parse', 'HEAD')
+      const index = readFileSync(join(checkout, '.git', 'index'))
+      const head = readFileSync(join(checkout, '.git', 'HEAD'))
+      const opts = { scriptPath: join(checkout, file), source: { root: checkout, origin: remote } }
+      expect(await superviseLive(args, dir, opts)).toBe(0)
+      expect(readFileSync(observations, 'utf8').trim().split('\n')).toHaveLength(1)
+      writeFileSync(observations, '')
+      writeFileSync(join(remote, 'README.md'), 'unrelated default-branch advance')
+      commit()
+      const current = git(remote, 'rev-parse', 'HEAD')
+      expect(await superviseLive(args, dir, opts)).toBe(0)
+      const [first, second] = readFileSync(observations, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
+      expect(first).toMatchObject({ revision: old, argv: childArgv(args), round: '4' })
+      expect(second).toMatchObject({ revision: current, branch: 'HEAD', argv: childArgv(args), round: '4' })
+      expect(second.root).not.toBe(first.root)
+      expect(existsSync(second.root)).toBe(false)
+      expect(readFileSync(join(checkout, '.git', 'index'))).toEqual(index)
+      expect(readFileSync(join(checkout, '.git', 'HEAD'))).toEqual(head)
+      expect(git(checkout, 'rev-parse', 'refs/heads/stable')).toBe(old)
+      expect(second.pid).not.toBe(first.pid)
+      expect(first.owner).toBe(process.pid)
+      expect(second.owner).toBe(first.owner)
+      expect(readDriverLock(dir, args.task)).toBeNull()
+      expect(readEngineRestarts(dir, args.task)).toBe(0)
+    })
+  }
 
   test('a lost child of a task that already completed is not restarted', async () => {
     let spawned = 0
