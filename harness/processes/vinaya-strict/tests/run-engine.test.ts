@@ -78,6 +78,7 @@ import {
 } from '../executing/actions'
 import { initialLoopState } from '../tools/dev-review-policy/types'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
+import { parse as parseYaml } from 'yaml'
 import type { ActionRegistry } from '@harness/kernel/loops/runtimes/engine/run-process'
 import type { NodeLifecycle } from '@harness/kernel/log/client/translate'
 import { devToolsSocketPath } from '@harness/kernel/tools/dev-tools-registration'
@@ -132,6 +133,10 @@ import {
   withReviewerWorkingDirectory,
   engineLiveDevToolsContext,
   liveTaskInput,
+  V2_APPROVED_REPAIR_ALLOWANCE,
+  V2_DEFAULT_MAX_ROUNDS,
+  type withFlowDefaultMaxRounds,
+  withPolicyCeilings,
   parseArgs,
   parseResumeArgs,
   recordedCheckpointEffort,
@@ -1544,6 +1549,122 @@ describe('agent-step failures and the live task context', () => {
     expect(tranche.worktreePath).toBe('/repo/.worktrees/task/engine-harness-v1/5')
     const backlog = await liveTaskInput({ task: 9, agent: 'claude', dryRun: false }, '/repo', '/runtime', 'l', lookups)
     expect(backlog.branch).toBe('task/issue-9')
+  })
+
+  describe("the review-round default follows the run's flow", () => {
+    type TrustedConfig = Parameters<typeof withFlowDefaultMaxRounds>[1]
+    const inputFor = (agent: 'claude' | 'codex', flow: 'v1' | 'v2', load: () => TrustedConfig) =>
+      liveTaskInput({ task: 9, agent, dryRun: false, flow }, '/repo', '/runtime', 'l', {
+        loadTrustedConfig: load,
+        fetchLabels: () => [],
+        fetchTitle: () => 'a backlog Issue',
+        forge: testForge()
+      })
+    /** The effective round cap, what the round state carries, and the Engine ceiling the Flow is rendered with. */
+    const effective = async (agent: 'claude' | 'codex', flow: 'v1' | 'v2', load: () => TrustedConfig) => {
+      const input = await inputFor(agent, flow, load)
+      const cap = input.reviewPolicy?.().maxRounds as number
+      const rendered = withPolicyCeilings(flow === 'v2' ? V2_PROCESS : loaded, fixtureDir('ceiling-'), cap)
+      const steps = (
+        parseYaml(readFileSync(rendered.flowPath, 'utf8')) as {
+          steps: Array<{ decision?: { max_revisions?: number } }>
+        }
+      ).steps
+      return {
+        cap,
+        state: input.loopState.config.maxRounds,
+        ceilings: [...new Set(steps.flatMap((s) => (s.decision ? [s.decision.max_revisions] : [])))],
+        input
+      }
+    }
+    /** Runs `body` from a primary checkout holding the local pacing file, with the suppressing variables unset. */
+    const fromCheckoutWith = async (local: unknown, body: () => Promise<void>) => {
+      const dir = realpathSync(fixtureDir('local-pacing-'))
+      execFileSync('git', ['init', '-q'], { cwd: dir })
+      if (local !== undefined) writeFileSync(join(dir, 'vinaya.config.local.json'), JSON.stringify(local))
+      const saved = { cwd: process.cwd(), role: process.env.VINAYA_ROLE, ci: process.env.GITHUB_ACTIONS }
+      delete process.env.VINAYA_ROLE
+      delete process.env.GITHUB_ACTIONS
+      process.chdir(dir)
+      try {
+        await body()
+      } finally {
+        process.chdir(saved.cwd)
+        if (saved.role !== undefined) process.env.VINAYA_ROLE = saved.role
+        if (saved.ci !== undefined) process.env.GITHUB_ACTIONS = saved.ci
+      }
+    }
+
+    for (const agent of ['claude', 'codex'] as const) {
+      test(`version 2 defaults to eight only when maxRounds is absent: no config, an empty policy, other fields only (${agent})`, async () => {
+        expect(V2_DEFAULT_MAX_ROUNDS).toBe(8)
+        for (const load of [
+          () => null,
+          () => ({}),
+          () => ({ reviewPolicy: {} }),
+          () => ({ reviewPolicy: { codeReviewThreshold: 'MAJOR' } })
+        ]) {
+          const seen = await effective(agent, 'v2', load as () => TrustedConfig)
+          expect([seen.cap, seen.state]).toEqual([8, 8])
+          // The same value feeds the Engine's own ceiling, with the approved-repair allowance beside it.
+          expect(seen.ceilings).toEqual([8 + V2_APPROVED_REPAIR_ALLOWANCE])
+        }
+        // The other policy fields still resolve from the config the default was added to.
+        const major = await inputFor(agent, 'v2', () => ({ reviewPolicy: { codeReviewThreshold: 'MAJOR' } }) as never)
+        expect(major.reviewPolicy?.().codeReviewThreshold).toBe('MAJOR')
+      })
+
+      test(`an explicit limit wins in version 2, three included, and version 1 keeps the shared three (${agent})`, async () => {
+        for (const explicit of [1, 3, 5, 12]) {
+          const seen = await effective(agent, 'v2', () => ({ reviewPolicy: { maxRounds: explicit } }) as never)
+          expect([seen.cap, seen.state, seen.ceilings]).toEqual([
+            explicit,
+            explicit,
+            [explicit + V2_APPROVED_REPAIR_ALLOWANCE]
+          ])
+        }
+        for (const load of [() => null, () => ({ reviewPolicy: {} })]) {
+          const seen = await effective(agent, 'v1', load as () => TrustedConfig)
+          expect([seen.cap, seen.state, seen.ceilings]).toEqual([3, 3, [3]])
+        }
+        const explicit = await effective(agent, 'v1', () => ({ reviewPolicy: { maxRounds: 6 } }) as never)
+        expect(explicit.cap).toBe(6)
+      })
+
+      test(`an invalid explicit value and an unreadable policy refuse instead of taking the default (${agent})`, async () => {
+        for (const bad of [0, -1, 2.5]) {
+          const input = await inputFor(agent, 'v2', () => ({ reviewPolicy: { maxRounds: bad } }) as never)
+          expect(() => input.reviewPolicy?.()).toThrow('is not a positive integer')
+        }
+        const unreadable = await inputFor(agent, 'v2', () => {
+          throw new Error('the forge read failed')
+        })
+        expect(() => unreadable.reviewPolicy?.()).toThrow('the forge read failed')
+      })
+
+      test(`the eligible local pacing override keeps its precedence over the flow default and an explicit limit (${agent})`, async () => {
+        await fromCheckoutWith({ reviewPolicy: { maxRounds: 4 } }, async () => {
+          expect((await effective(agent, 'v2', () => ({}) as never)).cap).toBe(4)
+          expect((await effective(agent, 'v2', () => ({ reviewPolicy: { maxRounds: 3 } }) as never)).cap).toBe(4)
+          expect((await effective(agent, 'v1', () => null)).cap).toBe(4)
+        })
+        // An override that sets no round limit leaves the flow default alone.
+        await fromCheckoutWith({ reviewPolicy: { maxTaskMinutes: 10 } }, async () => {
+          expect((await effective(agent, 'v2', () => null)).cap).toBe(8)
+        })
+        await fromCheckoutWith(undefined, async () => {
+          expect((await effective(agent, 'v2', () => null)).cap).toBe(8)
+        })
+      })
+
+      test(`only a version 2 run spends reviewed budgets (${agent})`, async () => {
+        expect((await inputFor(agent, 'v2', () => null)).loopState.config.reviewedBudgets).toEqual({
+          fixAttempts: 2,
+          stalledComparisons: 3
+        })
+        expect((await inputFor(agent, 'v1', () => null)).loopState.config.reviewedBudgets).toBeUndefined()
+      })
+    }
   })
 
   test('the loop state carries the task title from the one Issue read at loop start', async () => {

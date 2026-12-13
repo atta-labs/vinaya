@@ -656,7 +656,7 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     semantics: [
       "Which severities block is repository policy, not a hardcoded literal: one threshold per review role's own ordered severity scale — code review over `BLOCKER > MAJOR > MINOR`, security review over `CRITICAL > HIGH > MEDIUM > LOW`. A finding at or above the threshold prevents approval everywhere a verdict is derived, accepted, or judged. Also carries the dev-review-loop's own bounds on a task: its round cap (`maxRounds`), its wall-clock budget (`maxTaskMinutes`) and its ready push's test-run limit (`readyPushTimeoutMinutes`), each below.",
       'A finding whose own location is the PR body, a comment, or a role file is capped to `MINOR` before it counts toward either threshold, unconditionally — never configurable, never a source or test file. Prose alone never blocks a merge.',
-      "Omitted entirely, or any field omitted, defaults to today's behavior (`BLOCKER` / `HIGH` / 3 rounds / 180 minutes / 20 minutes). An unknown severity name, a `maxRounds` or `readyPushTimeoutMinutes` that isn't a positive integer, or a `maxTaskMinutes` that isn't a non-negative integer, refuses at config load — it never silently falls back, unlike the rest of this config's fields.",
+      "Omitted entirely, or any field omitted, defaults to today's behavior (`BLOCKER` / `HIGH` / 3 rounds, or 8 under the Engine's version-2 flow / 180 minutes / 20 minutes). An unknown severity name, a `maxRounds` or `readyPushTimeoutMinutes` that isn't a positive integer, or a `maxTaskMinutes` that isn't a non-negative integer, refuses at config load — it never silently falls back, unlike the rest of this config's fields.",
       "Read only via the default branch's configuration (the same trust class as `principals`), never the pull request's own checkout, so a change cannot lower its own threshold."
     ],
     example: `{
@@ -688,7 +688,8 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'reviewPolicy.maxRounds',
     type: 'number (optional, positive integer)',
     semantics: [
-      "The dev-review-loop's own round cap — replaces a hardcoded constant. Defaults to 3 when omitted: rounds 1 to 3 run, and a round that reaches the cap without going green pauses `max_rounds`, naming the configured value, so no further round runs without a Principal ruling; a green round at the cap still publishes. Any non-positive-integer value refuses config load rather than falling back."
+      "The dev-review-loop's own round cap — replaces a hardcoded constant. When omitted it defaults by the run's flow: 3 for the version-1 flow and the standalone loop (rounds 1 to 3 run), and 8 for the Engine's version-2 flow, which the task's time budget (`maxTaskMinutes`) bounds beside it. A round that reaches the cap without going green pauses `max_rounds`, naming the configured value, so no further round runs without a Principal ruling; a green round at the cap still publishes. Any non-positive-integer value refuses config load rather than falling back.",
+      'An explicit value always wins over the flow default, three included: the version-2 default applies only when the field is absent (a missing config file and an empty `reviewPolicy` included), never to a value the repository wrote. The eligible local pacing override (`vinaya.config.local.json`) still takes precedence over both. The version-2 Engine adds its own allowance of approved repair turns to the effective value as a ceiling, and tells the Developer the same figure.'
     ],
     example: `{ "reviewPolicy": { "maxRounds": 5 } }`
   },

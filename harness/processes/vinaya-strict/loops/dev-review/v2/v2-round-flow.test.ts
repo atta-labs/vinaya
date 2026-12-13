@@ -17,6 +17,7 @@ import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-proc
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import {
   acceptedAssumptionsFor,
+  acceptedContestsFor,
   decodeLoopState,
   type latestRecord,
   recordOutput
@@ -537,6 +538,193 @@ for (const agent of AGENTS) {
     })
   })
 }
+
+for (const agent of AGENTS) {
+  describe(`a contested finding is judged afresh by its own seat (${agent})`, () => {
+    const contest = { findingId: 'R1-CR-1', file: 'sample.ts', line: 1 }
+    const codeReviewerRaises = (role: string, attempt: number) =>
+      role === 'code-reviewer' && attempt <= 2 ? ('request-changes' as const) : ('approve' as const)
+    const contesting = (attempt: number, world: World) =>
+      attempt === 2
+        ? reporting(() => ({
+            turnResult: { ...confident(90, [], [], [contest]).turnResult, summary: 'WHY-IT-IS-WRONG' }
+          }))(attempt, world)
+        : undefined
+    const assessments = (observed: Awaited<ReturnType<typeof runV2>>) =>
+      observed.steps.filter((step) => step.node === 'assess-round').map((step) => JSON.parse(step.stdout))
+
+    test('every launch schema names the handoff ids with a file and a line, and carries no prose', async () => {
+      const observed = await runV2(agent, {
+        reviewer: (role, attempt) => (role === 'code-reviewer' && attempt === 1 ? 'request-changes' : 'approve')
+      })
+      expect(observed.outcome).toBe('completed')
+      const completed = (n: number) => (observed.developerSchemas[n] as any).properties.turnResult.anyOf[0]
+      expect(completed(0).required).toContain('contestedFindings')
+      expect(completed(0).properties.contestedFindings.maxItems).toBe(0)
+      const entry = completed(1).properties.contestedFindings.items
+      expect(entry.properties.findingId.enum).toEqual(['R1-CR-1'])
+      expect(Object.keys(entry.properties).sort()).toEqual(['file', 'findingId', 'line'])
+      expect([...entry.required].sort()).toEqual(['file', 'findingId', 'line'])
+      expect(entry.additionalProperties).toBe(false)
+      expect(completed(1).properties.contestedFindings.maxItems).toBe(1)
+    })
+
+    test('the seat that raised it receives the finding and the cited code, never the reasons; no other prompt does', async () => {
+      const observed = await runV2(agent, { developer: contesting, reviewer: codeReviewerRaises })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(3)
+      const second = observed.prompts['code-reviewer'][1]!
+      expect(second).toContain('CONTESTED FINDINGS')
+      expect(second).toContain('"R1-CR-1"')
+      expect(second).toContain('a blocking finding to address')
+      expect(second).toMatch(/1\| export const value = \d+/)
+      expect(second).not.toContain('WHY-IT-IS-WRONG')
+      expect(observed.prompts['security-reviewer'][1]).not.toContain('CONTESTED FINDINGS')
+      expect(observed.prompts['code-reviewer'][0]).not.toContain('CONTESTED FINDINGS')
+      expect(observed.prompts['code-reviewer'][2]).not.toContain('CONTESTED FINDINGS')
+      // The contest decided nothing itself: the fresh review raised the finding again, which upheld it.
+      const [, upheldRound] = assessments(observed)
+      expect(upheldRound.state.findingLedger.upheld).toHaveLength(1)
+      expect(Object.values(upheldRound.state.findingLedger.attempts)).toEqual([0])
+    })
+
+    for (const [name, bad, message] of [
+      ['a line past the end of the file', { ...contest, line: 99 }, 'is past the end of the file'],
+      ['a file the commit does not hold', { ...contest, file: 'missing.ts' }, 'does not exist at the judged commit'],
+      ['an id the round never handed over', { ...contest, findingId: 'R9-CR-1' }, 'unknown finding id'],
+      ['a path outside the repository', { ...contest, file: '../outside.ts' }, 'not a repository-relative path']
+    ] as const) {
+      test(`${name} is rejected and corrected, and nothing is handed to a reviewer`, async () => {
+        const observed = await runV2(agent, {
+          developer: (attempt, world) =>
+            attempt === 2
+              ? reporting(() => confident(90, [], [], [bad]))(attempt, world)
+              : attempt === 3
+                ? reporting(
+                    () => confident(90, ['R1-CR-1']),
+                    () => false
+                  )(attempt, world)
+                : undefined,
+          reviewer: (role, attempt) => (role === 'code-reviewer' && attempt === 1 ? 'request-changes' : 'approve')
+        })
+        expect(observed.outcome).toBe('completed')
+        expect(observed.prompts.developer[2]).toContain(message)
+        expect(observed.prompts['code-reviewer'][1]).not.toContain('CONTESTED FINDINGS')
+      })
+    }
+
+    test('a finding is never both contested and addressed', async () => {
+      const observed = await runV2(agent, {
+        developer: (attempt, world) =>
+          attempt === 2
+            ? reporting(() => confident(90, ['R1-CR-1'], [], [contest]))(attempt, world)
+            : attempt === 3
+              ? reporting(
+                  () => confident(90, ['R1-CR-1']),
+                  () => false
+                )(attempt, world)
+              : undefined,
+        reviewer: (role, attempt) => (role === 'code-reviewer' && attempt === 1 ? 'request-changes' : 'approve')
+      })
+      expect(observed.prompts.developer[2]).toContain('is also listed as addressed')
+    })
+
+    test('a finding still open after two actual fix attempts stops with every round report', async () => {
+      const observed = await runV2(agent, {
+        reviewer: (role) => (role === 'code-reviewer' ? 'request-changes' : 'approve')
+      })
+      expect(observed.outcome).toBe('pause:repeat_finding')
+      expect(observed.spawns.developer).toBe(3)
+      const detail = assessments(observed).at(-1).decision.detail as string
+      expect(detail).toContain('open after 2 fix attempts')
+      for (const n of [1, 2, 3]) expect(detail).toContain(`round ${n} (`)
+    })
+
+    test('the spent attempts and the reviewed head survive a restart of the driver', async () => {
+      const observed = await runV2(agent, {
+        reviewer: (role) => (role === 'code-reviewer' ? 'request-changes' : 'approve'),
+        restartAfter: { step: 'assess-round', beforeResume: () => {} }
+      })
+      expect(observed.driverLegs).toBe(2)
+      expect(observed.outcome).toBe('pause:repeat_finding')
+      expect(observed.spawns.developer).toBe(3)
+      const detail = assessments(observed).at(-1).decision.detail as string
+      expect(detail).toContain('round 1 (')
+    })
+
+    test('a contest repeated every round cannot outrun the count: the second contest of an upheld finding is an attempt', async () => {
+      const observed = await runV2(agent, {
+        policy: { maxRounds: 8 },
+        developer: (attempt, world) =>
+          attempt >= 2
+            ? reporting(() => confident(90, [], [], [{ ...contest, findingId: `R${attempt - 1}-CR-1` }]))(
+                attempt,
+                world
+              )
+            : undefined,
+        reviewer: (role) => (role === 'code-reviewer' ? 'request-changes' : 'approve')
+      })
+      expect(observed.outcome).toBe('pause:repeat_finding')
+      expect(observed.spawns.developer).toBe(4)
+    })
+
+    test('three comparisons without a decrease stop, even when every round words its finding anew', async () => {
+      const observed = await runV2(agent, {
+        policy: { maxRounds: 8 },
+        reviewer: (role, attempt, world, prompt) =>
+          role === 'code-reviewer'
+            ? { output: review(role, prompt, world, `reworded flaw number ${'x'.repeat(attempt)}`) }
+            : 'approve'
+      })
+      expect(observed.outcome).toBe('pause:no_progress')
+      expect(observed.spawns.developer).toBe(4)
+      const detail = assessments(observed).at(-1).decision.detail as string
+      expect(detail).toContain('3 consecutive reviewed comparisons')
+    })
+  })
+}
+
+describe('a stored accepted contest stands only for its own round and head', () => {
+  const stored = (round: number, head: string) =>
+    ({
+      'validate-developer-output': {
+        kind: 'mechanical',
+        exitCode: 0,
+        stdout: JSON.stringify({
+          acceptedContests: {
+            round,
+            head,
+            contests: [
+              {
+                findingId: 'R1-CR-1',
+                key: 'reviewer:a.ts:fp',
+                role: 'reviewer',
+                severity: 'BLOCKER',
+                location: 'a.ts:1',
+                description: 'd',
+                file: 'a.ts',
+                line: 1
+              }
+            ]
+          }
+        })
+      }
+    }) as never
+  test('another round, another head, a malformed record or none supplies no contest', () => {
+    expect(acceptedContestsFor(stored(2, 'h1'), 2, 'h1').map((c) => c.key)).toEqual(['reviewer:a.ts:fp'])
+    expect(acceptedContestsFor(stored(2, 'h1'), 3, 'h1')).toEqual([])
+    expect(acceptedContestsFor(stored(2, 'h1'), 2, 'h2')).toEqual([])
+    expect(acceptedContestsFor({} as never, 2, 'h1')).toEqual([])
+    const malformed = {
+      'validate-developer-output': {
+        kind: 'mechanical',
+        exitCode: 0,
+        stdout: JSON.stringify({ acceptedContests: { round: 2, head: 'h1', contests: [{ key: 1 }] } })
+      }
+    } as never
+    expect(acceptedContestsFor(malformed, 2, 'h1')).toEqual([])
+  })
+})
 
 describe('a stored accepted record stands only for its own round and head', () => {
   const stored = (round: number, head: string) =>
@@ -2806,10 +2994,11 @@ describe('the round runs its selected tests beside both reviewers', () => {
     })
   }
 
-  test('the same test red in two consecutive rounds pauses as a repeated finding', async () => {
+  test('the same test red after two fix attempts pauses as a repeated finding', async () => {
     const observed = await runV2('claude', { roundTests: (_call, head) => red(head) })
     expect(observed.outcome).toBe('pause:repeat_finding')
-    expect(observed.spawns.developer).toBe(2)
+    // The first turn and two fix attempts: the finding stood in three reviewed rounds.
+    expect(observed.spawns.developer).toBe(3)
   })
 
   describe('a failing file that fails at the base commit too', () => {

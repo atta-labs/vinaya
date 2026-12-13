@@ -127,6 +127,12 @@ export type Observations =
        * while every decision reads `verdicts`. Absent, the record is built from `verdicts`.
        */
       returned?: VerdictObservation[]
+      /**
+       * The finding keys (`<role>:<file>:<fingerprint>`) the Developer's accepted turn contested for exactly this
+       * candidate. A contest decides nothing: the fresh reviewers' own verdicts do, and a key still blocking is an
+       * upheld contest. Read only under `LoopConfig.reviewedBudgets`.
+       */
+      contested?: string[]
     })
   /**
    * A mechanical failure that ended an attempt WITHOUT producing a head for
@@ -395,7 +401,63 @@ export function taskStartFields(config: { taskStart?: TaskStartFacts | undefined
   return out
 }
 
+/**
+ * The bounds Engine flow v2 spends on reviewed candidates, set only on a v2 run's `LoopConfig`; a config without
+ * them keeps the shared repeat-finding stop and the shared confidence pauses.
+ *
+ * `fixAttempts` — a blocking finding still open after this many actual fix attempts stops the run. An attempt is
+ * one accepted Developer turn whose new candidate head was then reviewed, never a contest, a forged claim or a turn
+ * that left the head as it was. `stalledComparisons` — this many consecutive reviewed comparisons without a
+ * decrease in the number of open blocking findings stop the run.
+ */
+export type ReviewedBudgets = { fixAttempts: number; stalledComparisons: number }
+
+export const V2_REVIEWED_BUDGETS: ReviewedBudgets = { fixAttempts: 2, stalledComparisons: 3 }
+
+/** One reviewed round's assessment, kept so a stop can show every report that led to it. */
+export type RoundReport = {
+  round: number
+  head: string
+  /** The round's open blocking finding keys (`<role>:<file>:<fingerprint>`), sorted. */
+  blocking: string[]
+  /** The finding keys the Developer contested for this candidate and the fresh reviewer still raised: upheld. */
+  upheld: string[]
+  /** Fix attempts spent on each still-open blocking key after this round. */
+  attempts: Record<string, number>
+}
+
+/** What the reviewed budgets carry from one reviewed round to the next, persisted with the loop state so a replay or re-entry reads the same figures. */
+export type FindingLedger = {
+  /** Fix attempts spent per still-open blocking finding key. */
+  attempts: Record<string, number>
+  /** Finding keys whose contest a fresh reviewer upheld: contesting one again spends an attempt. */
+  upheld: string[]
+  /** The head of the previous reviewed candidate; an attempt is a reviewed candidate that moved off it. */
+  lastHead: string | null
+  /** The number of open blocking findings of each reviewed round, oldest first; the first is the baseline. */
+  blockingCounts: number[]
+  /** Consecutive reviewed comparisons without a decrease in that number. */
+  stalled: number
+  /** Whether the one extra round an upheld contest earns at the round cap was spent. */
+  contestRoundUsed: boolean
+  reports: RoundReport[]
+}
+
+export function emptyFindingLedger(): FindingLedger {
+  return {
+    attempts: {},
+    upheld: [],
+    lastHead: null,
+    blockingCounts: [],
+    stalled: 0,
+    contestRoundUsed: false,
+    reports: []
+  }
+}
+
 export type LoopConfig = {
+  /** Engine flow v2 only: the bounds spent on reviewed candidates (`ReviewedBudgets`). */
+  reviewedBudgets?: ReviewedBudgets
   /** Set once by the driver at loop start (`startLoop`, spec §16) — never generated here; this module has no random source. */
   loopId: string
   task: number
@@ -483,6 +545,8 @@ export type LoopState = {
    * every finding as new.
    */
   findingMemory?: FindingMemory
+  /** Set on a run whose config carries `reviewedBudgets`: what those budgets have spent so far. */
+  findingLedger?: FindingLedger
   /**
    * The previous attempt's mechanical failure — its normalised `signature`
    * (what two attempts are matched on) and the `message` as reported (what

@@ -18,8 +18,8 @@ import {
   taskBudgetExceeded
 } from './assess-round'
 import { activeBudgetMs, isActiveBudgetPhase } from '../task-phase-history'
-import { initialLoopState, SEVERITY_COLUMNS } from './types'
-import type { LoopConfig, TaskClock } from './types'
+import { initialLoopState, SEVERITY_COLUMNS, V2_REVIEWED_BUDGETS } from './types'
+import type { LoopConfig, LoopState, Observations, TaskClock } from './types'
 
 const CONFIG: LoopConfig = {
   loopId: 'loop-1',
@@ -1382,5 +1382,181 @@ describe('loop_started names the task as it was at the run start', () => {
   it('carries none when the start read gave none', () => {
     const event = started(CONFIG)
     for (const key of ['tracker', 'url', 'group', 'milestone', 'sources']) expect(key in event).toBe(false)
+  })
+})
+
+describe('assessRound — reviewed budgets (Engine flow v2)', () => {
+  const V2: LoopConfig = { ...CONFIG, maxRounds: 8, reviewedBudgets: V2_REVIEWED_BUDGETS }
+  const finding = (id: string, fingerprint = id) => ({
+    id,
+    severity: 'blocker',
+    state: null,
+    fingerprint,
+    severityScale: 'code-review',
+    policyTreatment: 'blocking' as const
+  })
+  const verdictsOf = (round: number, findings: ReturnType<typeof finding>[], contested?: string[]): Observations => ({
+    kind: 'verdicts',
+    round,
+    verdicts: [blockingVerdict('reviewer', findings), cleanVerdict('security')],
+    ...(contested === undefined ? {} : { contested })
+  })
+  const KEY = 'reviewer::F1'
+  /** Round `n`'s gate and its verdicts: the findings the fresh review raises. */
+  const round = (n: number, findings: ReturnType<typeof finding>[], contested?: string[]): Observations[] => [
+    n === 1 ? fakeGate(1, true) : fakeGate(n, true, { confidence: { value: 80 } }),
+    verdictsOf(n, findings, contested)
+  ]
+
+  it('a blocking finding open after two actual fix attempts stops with every round report', () => {
+    const { decisions, state } = runScenario(initialLoopState(V2), [
+      ...round(1, [finding('F1')]),
+      ...round(2, [finding('F1')]),
+      ...round(3, [finding('F1')])
+    ])
+    // Round 1 raises it, round 2 follows the first attempt, round 3 the second.
+    expect(decisions[1]).toEqual({ type: 'dispatch_developer' })
+    expect(decisions[3]).toEqual({ type: 'dispatch_developer' })
+    const stop = decisions.at(-1)
+    expect(stop).toMatchObject({ type: 'pause', reason: 'repeat_finding' })
+    const detail = (stop as { detail: string }).detail
+    expect(detail).toContain('open after 2 fix attempts: reviewer::F1')
+    for (const n of [1, 2, 3]) expect(detail).toContain(`round ${n} (head${n}): 1 blocking open`)
+    expect(detail).toContain('reviewer::F1 (fix attempts 2)')
+    expect(state.findingLedger?.attempts).toEqual({ [KEY]: 2 })
+  })
+
+  it('a turn that left the candidate head as it was spends no fix attempt', () => {
+    const same = (n: number) => fakeGate(n, true, { confidence: { value: 80 }, stats: { head: 'head1' } })
+    const { decisions } = runScenario(initialLoopState(V2), [
+      fakeGate(1, true),
+      verdictsOf(1, [finding('F1')]),
+      same(2),
+      verdictsOf(2, [finding('F1')]),
+      same(3),
+      verdictsOf(3, [finding('F1')])
+    ])
+    expect(decisions.filter((d) => d.type === 'pause')).toEqual([])
+  })
+
+  it('a contested round spends no attempt, and an upheld contest earns the fix attempts that follow', () => {
+    const { decisions, state } = runScenario(initialLoopState(V2), [
+      ...round(1, [finding('F1')]),
+      // The Developer contested F1; the fresh reviewer still raises it: upheld, no attempt spent.
+      ...round(2, [finding('F1')], [KEY]),
+      ...round(3, [finding('F1')]),
+      ...round(4, [finding('F1')])
+    ])
+    expect(decisions[3]).toEqual({ type: 'dispatch_developer' })
+    expect(decisions[5]).toEqual({ type: 'dispatch_developer' })
+    expect(decisions.at(-1)).toMatchObject({ type: 'pause', reason: 'repeat_finding' })
+    expect(state.findingLedger?.upheld).toEqual([KEY])
+    expect((decisions.at(-1) as { detail: string }).detail).toContain('contest upheld: reviewer::F1')
+  })
+
+  it('a contest the fresh reviewer no longer raises ends the finding without a fix', () => {
+    const { decisions } = runScenario(initialLoopState(V2), [
+      ...round(1, [finding('F1')]),
+      fakeGate(2, true, { confidence: { value: 80 } }),
+      {
+        kind: 'verdicts',
+        round: 2,
+        verdicts: [cleanVerdict('reviewer'), cleanVerdict('security')],
+        contested: [KEY]
+      }
+    ])
+    expect(decisions.at(-1)).toEqual({ type: 'publish' })
+  })
+
+  it('a finding contested again after it was upheld spends an attempt', () => {
+    const { decisions } = runScenario(initialLoopState(V2), [
+      ...round(1, [finding('F1')]),
+      ...round(2, [finding('F1')], [KEY]),
+      // A second contest of the upheld finding is no contest: it counts as the first attempt.
+      ...round(3, [finding('F1')], [KEY]),
+      ...round(4, [finding('F1')], [KEY])
+    ])
+    expect(decisions.at(-1)).toMatchObject({ type: 'pause', reason: 'repeat_finding' })
+  })
+
+  it('an upheld contest at the round cap earns its fix round once, then the cap stops', () => {
+    const capped: LoopConfig = { ...V2, maxRounds: 2 }
+    const { decisions } = runScenario(initialLoopState(capped), [
+      ...round(1, [finding('F1')]),
+      ...round(2, [finding('F1')], [KEY]),
+      ...round(3, [finding('F1')])
+    ])
+    expect(decisions[3]).toEqual({ type: 'dispatch_developer' })
+    expect(decisions.at(-1)).toMatchObject({ type: 'pause', reason: 'max_rounds' })
+    // Without the contest the cap stops at once.
+    const plain = runScenario(initialLoopState(capped), [...round(1, [finding('F1')]), ...round(2, [finding('F9')])])
+    expect(plain.decisions.at(-1)).toMatchObject({ type: 'pause', reason: 'max_rounds' })
+  })
+
+  it('a resolved finding that comes back still stops as a reappearance', () => {
+    const { decisions } = runScenario(initialLoopState(V2), [
+      ...round(1, [finding('F1')]),
+      ...round(2, [finding('F2')]),
+      ...round(3, [finding('F1')])
+    ])
+    expect(decisions.at(-1)).toMatchObject({ type: 'pause', reason: 'reappearance' })
+  })
+
+  it('three consecutive comparisons without a decrease stop, even when each round words its finding anew', () => {
+    const { decisions } = runScenario(initialLoopState(V2), [
+      ...round(1, [finding('F1', 'one')]),
+      ...round(2, [finding('F1', 'two')]),
+      ...round(3, [finding('F1', 'three')]),
+      ...round(4, [finding('F1', 'four')])
+    ])
+    expect(decisions[3]).toEqual({ type: 'dispatch_developer' })
+    expect(decisions[5]).toEqual({ type: 'dispatch_developer' })
+    const stop = decisions.at(-1)
+    expect(stop).toMatchObject({ type: 'pause', reason: 'no_progress' })
+    expect((stop as { detail: string }).detail).toContain('3 consecutive reviewed comparisons')
+    expect((stop as { detail: string }).detail).toContain('(1 → 1 → 1 → 1)')
+  })
+
+  it('a fall in the number of open blocking findings restarts the count; the first reviewed count is the baseline', () => {
+    const two = (n: string) => [finding('F1', `${n}a`), finding('F2', `${n}b`)]
+    const { decisions, state } = runScenario(initialLoopState(V2), [
+      ...round(1, two('r1')),
+      ...round(2, two('r2')),
+      ...round(3, [finding('F1', 'r3')]),
+      ...round(4, [finding('F1', 'r4')]),
+      ...round(5, [finding('F1', 'r5')])
+    ])
+    expect(decisions.filter((d) => d.type === 'pause')).toEqual([])
+    expect(state.findingLedger?.blockingCounts).toEqual([2, 2, 1, 1, 1])
+    expect(state.findingLedger?.stalled).toBe(2)
+  })
+
+  it('the budgets survive a replay of the recorded state', () => {
+    const first = runScenario(initialLoopState(V2), [...round(1, [finding('F1')]), ...round(2, [finding('F1')])])
+    const replayed = JSON.parse(JSON.stringify(first.state)) as LoopState
+    const { decisions } = runScenario(replayed, round(3, [finding('F1')]))
+    expect(decisions.at(-1)).toMatchObject({ type: 'pause', reason: 'repeat_finding' })
+  })
+
+  it('a missing confidence is asked for once more, then review proceeds; a low one reviews at once', () => {
+    const missing = runScenario(initialLoopState(V2), [
+      ...round(1, [finding('F1')]),
+      fakeGate(2, true),
+      fakeGate(2, true)
+    ])
+    expect(missing.decisions.slice(-2)).toEqual([{ type: 'ask_confidence' }, { type: 'dispatch_reviewers' }])
+    const low = runScenario(initialLoopState(V2), [
+      ...round(1, [finding('F1')]),
+      fakeGate(2, true, { confidence: { value: 20 } })
+    ])
+    expect(low.decisions.at(-1)).toEqual({ type: 'dispatch_reviewers' })
+    // The shared rules still pause on a missing one.
+    const shared = runScenario(freshState(), [...round(1, [finding('F1')]), fakeGate(2, true), fakeGate(2, true)])
+    expect(shared.decisions.at(-1)).toMatchObject({ type: 'pause', reason: 'confidence' })
+  })
+
+  it('a run with no reviewed budgets keeps the two-consecutive-rounds repeat stop', () => {
+    const { decisions } = runScenario(freshState(), [...round(1, [finding('F1')]), ...round(2, [finding('F1')])])
+    expect(decisions.at(-1)).toMatchObject({ type: 'pause', reason: 'repeat_finding' })
   })
 })

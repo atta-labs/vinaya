@@ -56,6 +56,9 @@ export const BLOCKER_KINDS = [
 export const ASSUMPTIONS_MAX_COUNT = 8
 export const ASSUMPTION_MAX_LENGTH = 400
 
+/** The longest file path a contest cites. */
+export const CONTEST_FILE_MAX_LENGTH = 400
+
 const schemaVersion = z.literal(DEVELOPER_TURN_RESULT_SCHEMA_VERSION)
 const assumptionList = z.array(z.string().min(1).max(ASSUMPTION_MAX_LENGTH)).max(ASSUMPTIONS_MAX_COUNT)
 const summary = z.string().min(1)
@@ -69,6 +72,23 @@ const SourceUseSchema = z
   })
   .strict()
 
+/**
+ * A contest of one handed-over finding: its id and the exact file and line of the candidate code the Developer
+ * cites. No prose field exists on purpose — the fresh reviewer for the finding receives the finding and the cited
+ * code, never the Developer's justification.
+ */
+const ContestedFindingSchema = z
+  .object({
+    findingId: z.string().min(1),
+    /** A repository-relative path in the judged candidate. */
+    file: z.string().min(1).max(CONTEST_FILE_MAX_LENGTH),
+    /** A 1-based line of that file at the judged commit. */
+    line: z.number().int().min(1)
+  })
+  .strict()
+
+export type ContestedFinding = z.infer<typeof ContestedFindingSchema>
+
 const ReportedCheckSchema = z
   .object({
     command: z.string().min(1),
@@ -78,7 +98,7 @@ const ReportedCheckSchema = z
 
 export type DeveloperTurnSchemaContext = Pick<
   DeveloperTurnContext,
-  'knownFindingIds' | 'requiredSources' | 'requireAssumptions'
+  'knownFindingIds' | 'requiredSources' | 'requireAssumptions' | 'allowContests'
 >
 
 /**
@@ -102,6 +122,18 @@ function developerTurnResultSchema(context: DeveloperTurnSchemaContext) {
     )
     .max(context.knownFindingIds.length)
 
+  // The same handoff ids bound a contest as bound an addressed finding; both vendors receive the same shape.
+  const contestedFindings = z
+    .array(
+      ContestedFindingSchema.extend({
+        findingId:
+          context.knownFindingIds.length === 0
+            ? z.string().min(1)
+            : z.enum(context.knownFindingIds as [string, ...string[]])
+      })
+    )
+    .max(context.knownFindingIds.length)
+
   const CompletedSchema = z
     .object({
       schemaVersion,
@@ -113,7 +145,8 @@ function developerTurnResultSchema(context: DeveloperTurnSchemaContext) {
       sourceUses,
       reportedChecks: z.array(ReportedCheckSchema).nullable(),
       // Required, possibly empty, only where the turn's context asks for it (Engine flow v2).
-      ...(context.requireAssumptions === true ? { assumptions: assumptionList } : {})
+      ...(context.requireAssumptions === true ? { assumptions: assumptionList } : {}),
+      ...(context.allowContests === true ? { contestedFindings } : {})
     })
     .strict()
 
@@ -165,7 +198,9 @@ export const DeveloperTurnResultSchema = z.discriminatedUnion('status', [
       sourceUses: z.array(SourceUseSchema).nullable(),
       reportedChecks: z.array(ReportedCheckSchema).nullable(),
       /** Absent on a result recorded before the field existed: a legacy result, never an attested empty list. */
-      assumptions: assumptionList.optional()
+      assumptions: assumptionList.optional(),
+      /** Absent outside Engine flow v2 and on a result recorded before the field existed: no contest. */
+      contestedFindings: z.array(ContestedFindingSchema).optional()
     })
     .strict(),
   z
@@ -215,6 +250,8 @@ export type DeveloperTurnContext = {
   readonly permissibleDecisions: readonly string[]
   /** Engine flow v2: a `completed` turn must report `assumptions`, an explicit empty list when it made none. */
   readonly requireAssumptions?: boolean
+  /** Engine flow v2: a `completed` turn reports `contestedFindings`, the handed-over findings it disputes. */
+  readonly allowContests?: boolean
 }
 
 export type TurnResultValidation =
@@ -238,6 +275,48 @@ export function parseDeveloperTurnResult(value: unknown, _context: DeveloperTurn
   return { ok: true, result: parsed.data.turnResult }
 }
 
+/**
+ * The contest rules a schema cannot express: contests exist only where the flow allows them, each names a finding
+ * the round actually handed over, a finding is contested once, and a finding is either contested or addressed — a
+ * contest never also claims the fix. Whether the cited file and line resolve at the judged commit is the
+ * controller's own read, never the result's word (`judgeTurn`).
+ */
+function contestErrors(
+  contested: readonly ContestedFinding[] | undefined,
+  addressed: readonly string[],
+  context: DeveloperTurnContext
+): string[] {
+  const list = contested ?? []
+  if (list.length === 0) return []
+  if (context.allowContests !== true) return ['contestedFindings: this flow takes no contest of a finding']
+  const errors: string[] = []
+  const known = new Set(context.knownFindingIds)
+  const seen = new Set<string>()
+  for (const contest of list) {
+    if (!known.has(contest.findingId))
+      errors.push(
+        `contestedFindings: unknown finding id ${JSON.stringify(contest.findingId)}; valid finding ids: ${context.knownFindingIds.map((value) => JSON.stringify(value)).join(', ') || '(none)'}`
+      )
+    if (seen.has(contest.findingId))
+      errors.push(`contestedFindings: finding ${JSON.stringify(contest.findingId)} is contested twice`)
+    seen.add(contest.findingId)
+    if (addressed.includes(contest.findingId))
+      errors.push(`contestedFindings: finding ${JSON.stringify(contest.findingId)} is also listed as addressed`)
+    if (!isRepositoryRelativePath(contest.file))
+      errors.push(
+        `contestedFindings: file ${JSON.stringify(contest.file)} is not a repository-relative path inside the candidate`
+      )
+  }
+  return errors
+}
+
+/** A path inside the repository: relative, with no empty, `.` or `..` segment, no backslash and no NUL. */
+export function isRepositoryRelativePath(file: string): boolean {
+  if (file.startsWith('/') || file.includes(String.fromCharCode(92)) || file.includes(String.fromCharCode(0)))
+    return false
+  return file.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..')
+}
+
 /** The semantic rules a schema cannot express, checked against the turn's own context. */
 export function semanticErrors(result: DeveloperTurnResult, context: DeveloperTurnContext): string[] {
   const errors: string[] = []
@@ -257,6 +336,7 @@ export function semanticErrors(result: DeveloperTurnResult, context: DeveloperTu
     if (result.confidenceExplanation.length > CONFIDENCE_REASON_MAX_LENGTH) {
       errors.push(`confidenceExplanation: longer than ${CONFIDENCE_REASON_MAX_LENGTH} characters`)
     }
+    errors.push(...contestErrors(result.contestedFindings, result.addressedFindingIds, context))
     if (context.requireAssumptions === true && result.assumptions === undefined)
       errors.push('assumptions: required — report every assumption this turn made, or an empty list when it made none')
     const reportedUses = result.sourceUses ?? []
