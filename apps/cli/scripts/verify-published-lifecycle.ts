@@ -587,6 +587,10 @@ export const EXEMPTIONS: Record<string, string> = {
     '`vinaya-record-tests` is the test-run recorder the generated pre-push hook runs inside a push, against a git push context and the runtime directory of its task; a credential-free fixture has neither. Its shipped file is asserted by tests/conformance/packed-push-progress.test.ts and its logic by the pre-push suites under harness/kernel/gates/ring0-hooks/pre-push/.',
   'vinaya-push-mode':
     '`vinaya-push-mode` is the push-mode reader the generated pre-push hook runs inside a push, against a git push context and the runtime directory of its task; a credential-free fixture has neither. Its shipped file is asserted by tests/conformance/packed-push-progress.test.ts and its logic by the pre-push suites under harness/kernel/gates/ring0-hooks/pre-push/.',
+  'vinaya-tag-only-push':
+    '`vinaya-tag-only-push` is the tag-only push reader the self-hosted pre-push hook runs inside a push, against the refs git hands the hook; a credential-free fixture has none. Its logic is asserted by harness/kernel/gates/ring0-hooks/pre-push/tag-only-push.test.ts and its place in the hook by harness/processes/vinaya-strict/integration/pre-push-tag-only.test.ts.',
+  'vinaya-ready-policy':
+    '`vinaya-ready-policy` is the ready-push policy reader the self-hosted pre-push hook runs inside a push, against the runtime directory of a live task run; a credential-free fixture has neither. Its logic is asserted by harness/processes/vinaya-strict/tools/pre-push-ready-policy.test.ts and its place in the governed hook by harness/processes/vinaya-strict/integration/pre-push-tag-only.test.ts.',
   'vinaya-push-progress':
     '`vinaya-push-progress` is the progress helper the generated pre-push hook runs inside a push, against a git push context and the runtime directory of its task; a credential-free fixture has neither. Its shipped file is asserted by tests/conformance/packed-push-progress.test.ts and its logic by the pre-push suites under harness/kernel/gates/ring0-hooks/pre-push/.',
   'vinaya-push-progress-observer':
