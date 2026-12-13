@@ -3,15 +3,21 @@
  * agent through the same planned-Issue, frozen-brief and pull-request path a
  * loop task takes, across two invocations:
  *
- * 1. `--agent <claude|codex>` refuses an unfit branch, then dispatches a
+ * 1. `--agent <claude|codex>` refuses an unfit branch and a branch whose
+ *    stored draft already records a published Issue, then dispatches a
  *    Planner on that vendor with the Planner's tool server minus its approval
- *    and publish tools. The Planner drafts one single-fix Issue from the
- *    branch's diff against the default branch. No plan review judges it: a vibe
- *    Issue records a finished change, and the whole-draft check, then the pull
- *    request's own checks and code review, gate it. When the draft passes the
- *    whole-draft check with no blocking finding, the command stops and prints
- *    the draft's fingerprint, the Issue's title and body, and the command that
- *    continues.
+ *    and publish tools. The Planner writes only the short record of the
+ *    finished change: a title, a few lines on what changed and why, and one to
+ *    three outcome sentences. The command composes the light vibe Issue from
+ *    that record and the branch's diff against the default branch — the
+ *    Project line from the registered projects of the changed paths, the
+ *    Surface from their directories, the pinned files from the changed files,
+ *    the vibe label and the head — and stores it through the Planner's tool
+ *    server. No plan review judges it: a vibe Issue records a finished change,
+ *    and the whole-draft check, then the pull request's own checks and code
+ *    review, gate it. When the draft passes the whole-draft check with no
+ *    blocking finding, the command stops and prints the draft's fingerprint,
+ *    the Issue's title and body, and the command that continues.
  * 2. `--approve <fingerprint>`, run by a forge identity on the Principal
  *    allowlist, records the approval and publishes the Issue through the real
  *    planner operations, freezes its brief from a throwaway detached checkout
@@ -34,8 +40,10 @@ import { runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
 import { resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import { label } from '@harness/workflow/tools/task-contract/forge/labels.js'
+import { parseRegistry } from '@harness/workflow/tools/task-contract/parse-registry.js'
 import {
   checkSurfaceScope,
+  MAX_LIGHT_OBJECTIVES,
   parseIssueSurface,
   parseIssueTestPlan
 } from '@harness/workflow/tools/task-contract/issue-validation.js'
@@ -88,6 +96,8 @@ export type VibeShipDeps = {
   /** The runtime folder the draft name's ship record is kept in. */
   runtimeDir: () => string
   remoteDefault: (cwd: string) => { branch: string; sha: string } | null
+  /** The registered projects (name and path) of the repository at `cwd`. */
+  projects: (cwd: string) => { name: string; path: string }[]
   /** Starts the Planner's tool server, whose seat calls the real planner operations. */
   planner: (cwd: string) => PlannerSeatClient
   dispatch: typeof dispatchRole
@@ -203,11 +213,23 @@ function startPlannerSeat(cwd: string): PlannerSeatClient {
   }
 }
 
+/** The registry rows of `.vinaya/projects.md` at the repository's top level, or none when it has no registry. */
+function readRegisteredProjects(cwd: string): { name: string; path: string }[] {
+  const top = tryGit(cwd, ['rev-parse', '--show-toplevel'])
+  if (top === null) return []
+  try {
+    return parseRegistry(readFileSync(join(top, '.vinaya/projects.md'), 'utf8'))
+  } catch {
+    return []
+  }
+}
+
 const LIVE: VibeShipDeps = {
   cwd: process.cwd(),
   env: process.env,
   runtimeDir: runtimeDirForThisRepo,
   remoteDefault: (cwd) => resolveRemoteDefaultBranch(cwd),
+  projects: readRegisteredProjects,
   planner: startPlannerSeat,
   dispatch: dispatchRole,
   plannerSeat: () => ({ ...plannerSeatServer(), withheldTools: WITHHELD_PLANNER_TOOLS }),
@@ -310,11 +332,7 @@ async function checkDraft(seat: PlannerSeatClient, draftName: string, changed: r
     const scope = checkSurfaceScope(changed, surface.value, [])
     if (!scope.ok) problems.push(`the Issue's Surface does not cover \`${scope.violation.path}\``)
   }
-  const plan = task ? parseIssueTestPlan(task.body) : null
-  if (plan && !plan.ok) problems.push(`the Issue's Test plan does not parse: ${plan.errors.join('; ')}`)
-  else if (plan?.ok && plan.value.kind === 'commands' && plan.value.principal.length > 0) {
-    problems.push('the Issue carries a Principal-only Test plan item')
-  }
+  // The light record carries no Test plan: the whole-draft check below judges what it does carry.
   if (problems.length > 0) refuse(`The drafted Issue is not a vibe Issue for this branch: ${problems.join('; ')}.`)
   // The whole-draft check, run at the stored draft's fingerprint, is the draft's only gate: it also records
   // the pass the planner tools read before they approve and publish a vibe draft.
@@ -330,15 +348,156 @@ async function checkDraft(seat: PlannerSeatClient, draftName: string, changed: r
   return { task, fingerprint, head: draft.head }
 }
 
+export type Registry = readonly { name: string; path: string }[]
+
+/** The short record the Planner writes: its title, what changed and why, and its outcomes. */
+export type ShortRecord = { title: string; summary: string; objectives: string[] }
+
+/** Reads a stored task's title and body as the short record, or names what the Planner left out. */
+function readShortRecord(task: DraftTask | undefined): ShortRecord {
+  if (!task) return refuse('The Planner stored a draft with no task.')
+  const objectives: string[] = []
+  const summary: string[] = []
+  for (const line of task.body.split('\n')) {
+    const outcome = /^O\d+\.\s+(\S.*)$/.exec(line.trim())
+    if (outcome) objectives.push((outcome[1] as string).trim())
+    else if (line.trim() !== '') summary.push(line.trim())
+  }
+  const problems: string[] = []
+  if (task.title.trim() === '') problems.push('no title')
+  if (summary.length === 0) problems.push('no lines on what changed and why')
+  if (objectives.length < 1 || objectives.length > MAX_LIGHT_OBJECTIVES) {
+    problems.push(`${objectives.length} outcome sentences (one to ${MAX_LIGHT_OBJECTIVES} are needed)`)
+  }
+  if (problems.length > 0) refuse(`The Planner's short record is incomplete: ${problems.join('; ')}.`)
+  return { title: task.title.trim(), summary: summary.join(' '), objectives }
+}
+
+/** The registered projects owning the changed paths: each path belongs to the registered project with the longest path prefix of it. */
+function projectLine(registry: Registry, changed: readonly string[]): string {
+  const rows = registry.map((row) => ({
+    name: row.name.trim(),
+    path: row.path.replace(/^\.\//, '').replace(/\/+$/, '')
+  }))
+  const owned = new Set<string>()
+  for (const file of changed) {
+    let best: { name: string; length: number } | null = null
+    for (const row of rows) {
+      const root = row.path === '.' || row.path === ''
+      const covers = root || file === row.path || file.startsWith(`${row.path}/`)
+      const length = root ? 0 : row.path.length
+      if (covers && (best === null || length > best.length)) best = { name: row.name, length }
+    }
+    if (best) owned.add(best.name)
+  }
+  if (owned.size === 0) {
+    return refuse('No registered project owns a changed path: the project registry (`.vinaya/projects.md`) names none.')
+  }
+  return [...owned].sort().join(', ')
+}
+
+/** The Surface `in:` globs of the changed paths: each one's directory, and `*` for a file at the repository root. */
+function surfaceGlobs(changed: readonly string[]): string[] {
+  return [...new Set(changed.map((file) => (file.includes('/') ? dirname(file) : '*')))].sort()
+}
+
+/**
+ * The light vibe Issue's body, composed from the Planner's short record and the
+ * branch diff: the Project line, the objectives, the Surface, and the Boundary
+ * holding the record's account and the pinned files.
+ */
+export function composeVibeBody(input: {
+  record: ShortRecord
+  registry: Registry
+  changed: readonly string[]
+}): string {
+  const account = input.record.summary.replace(/\s+/g, ' ').trim()
+  const boundary = /[.!?]$/.test(account) ? account : `${account}.`
+  return [
+    `**Project:** ${projectLine(input.registry, input.changed)}`,
+    '',
+    '## Objectives',
+    '',
+    ...input.record.objectives.map((objective, i) => `O${i + 1}. ${objective}`),
+    '',
+    '## Surface',
+    '',
+    `in: ${surfaceGlobs(input.changed).join(', ')}`,
+    'out: node_modules',
+    '',
+    `**Boundary** — ${boundary} Pinned files: ${input.changed.map((file) => `\`${file}\``).join(', ')}.`,
+    ''
+  ].join('\n')
+}
+
+/** Reads the Planner's short record and stores, under the same name, the light vibe draft composed from it and the diff. */
+async function composeAndStore(
+  seat: PlannerSeatClient,
+  draftName: string,
+  registry: Registry,
+  changed: readonly string[],
+  fit: Fit
+): Promise<void> {
+  const read = await callPlanner(
+    seat,
+    'plan_draft_read',
+    { tranche: draftName },
+    `The Planner stored no draft named \`${draftName}\``
+  )
+  const stored = read.draft as StoredDraft & Record<string, unknown>
+  const record = readShortRecord(stored.tasks[0])
+  const body = composeVibeBody({ record, registry, changed })
+  await callPlanner(
+    seat,
+    'plan_draft_submit',
+    {
+      ...stored,
+      revision: fit.remoteSha,
+      head: fit.head,
+      singleIssue: true,
+      tasks: [{ number: 1, issue: null, title: record.title, body, labels: [label('vibe')] }],
+      scope: []
+    },
+    `Storing the composed draft \`${draftName}\` was refused`
+  )
+}
+
+/**
+ * The published Issue the branch's earlier shipping recorded — in its ship
+ * record, or in the draft stored under its name — or `null`. Read before the
+ * Planner starts, so no later approving run publishes a second Issue.
+ */
+async function recordedIssue(deps: VibeShipDeps, draft: string): Promise<number | null> {
+  const path = recordPath(deps, draft)
+  if (existsSync(path)) {
+    try {
+      const issue = (JSON.parse(readFileSync(path, 'utf8')) as ShipRecord).issue
+      if (typeof issue === 'number') return issue
+    } catch {
+      // An unreadable record names no Issue; the stored draft below still can.
+    }
+  }
+  const seat = deps.planner(deps.cwd)
+  try {
+    const answer = await seat.call('plan_draft_read', { tranche: draft })
+    if (!answer.ok) return null
+    const stored = answer.result.draft as StoredDraft | undefined
+    const issue = (stored?.tasks?.[0] as { issue?: number | null } | undefined)?.issue
+    return typeof issue === 'number' ? issue : null
+  } finally {
+    seat.close()
+  }
+}
+
 function plannerPrompt(deps: VibeShipDeps, fit: Fit, draft: string, changed: readonly string[], diff: string): string {
   return [
     `You are the Vinaya Planner. Run \`${deps.doctrineCommand()}\` and read its output first, including its section on writing a vibe Issue from a finished diff.`,
     '',
-    `Write one vibe Issue for the finished branch \`${fit.branch}\`, from its diff against the default branch \`${fit.defaultBranch}\` below.`,
-    `- Submit it with \`plan_draft_submit\` as a one-task draft marked \`singleIssue: true\`, stored under the name \`${draft}\`, with revision \`${fit.remoteSha}\` and head \`${fit.head}\` (the \`head\` field of the draft, the branch's head commit).`,
-    `- Give the Issue the \`${label('vibe')}\` label. Its Surface \`in:\` globs cover every changed path listed below, and its Test plan holds no \`[principal]\` item.`,
-    '- Run `plan_draft_check` until it reports no blocking finding, then stop: a vibe Issue is a record of the finished change, and nothing reviews its plan.',
-    '- You hold no approval or publish tool: the Principal approves and publishes by running the command again.',
+    `Write the short record of the finished branch \`${fit.branch}\`, from its diff against the default branch \`${fit.defaultBranch}\` below.`,
+    `- Submit it with \`plan_draft_submit\` as a one-task draft marked \`singleIssue: true\`, stored under the name \`${draft}\`, with revision \`${fit.remoteSha}\` and head \`${fit.head}\` (the \`head\` field of the draft, the branch's head commit), and the \`${label('vibe')}\` label on its task.`,
+    "- The task's title is `Type(scope): Description`, which names its type. Its body holds only a few lines on what changed and why, then one to three outcome sentences, each on its own line as `O1. …`, `O2. …`, `O3. …`, one per behavior the diff changes.",
+    '- Write no Project, Surface, Boundary, Test plan or other section: the command fills them in from the diff, stores the finished draft and runs the whole-draft check.',
+    '- Stop once the draft is submitted. You hold no approval or publish tool: the Principal approves and publishes by running the command again.',
     '',
     'Changed paths:',
     ...changed.map((path) => `- ${path}`),
@@ -353,6 +512,12 @@ function plannerPrompt(deps: VibeShipDeps, fit: Fit, draft: string, changed: rea
 async function draftAndReview(deps: VibeShipDeps, agent: 'claude' | 'codex'): Promise<VibeShipResult> {
   const fit = fitBranch(deps, true)
   const draft = vibeDraftName(fit.branch)
+  const published = await recordedIssue(deps, draft)
+  if (published !== null) {
+    refuse(
+      `The branch \`${fit.branch}\` already has Issue #${published} published from its draft \`${draft}\`: ship no second Issue for it.`
+    )
+  }
   // An earlier ship record goes before the Planner starts: while it runs, no
   // record exists that an approving run could act on.
   rmSync(recordPath(deps, draft), { force: true })
@@ -376,6 +541,7 @@ async function draftAndReview(deps: VibeShipDeps, agent: 'claude' | 'codex'): Pr
   const seat = deps.planner(deps.cwd)
   let checked: Awaited<ReturnType<typeof checkDraft>>
   try {
+    await composeAndStore(seat, draft, deps.projects(deps.cwd), changed, fit)
     checked = await checkDraft(seat, draft, changed)
   } finally {
     seat.close()

@@ -4,24 +4,27 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { PlanDraft } from '@harness/workflow/tools/plan-draft/draft.js'
+import { checkBareDigits } from '@harness/workflow/tools/body-bare-digits-logic.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
+import { validateIssueContent } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
 import { runVibeShip, VIBE_WORKFLOW, type VibeShipDeps, vibeDraftName, WITHHELD_PLANNER_TOOLS } from './vibe-ship.js'
 
 const FINGERPRINT = 'fp-reviewed'
 const ISSUE = 42
-const ISSUE_BODY = [
-  '## Surface',
+/** The short record a Planner writes: a few lines on what changed and why, then its outcome sentences. */
+const SHORT_BODY = [
+  'Adds the shine feature so the page can glow.',
+  'It reads no configuration.',
   '',
-  'in: src',
-  'out: docs',
-  '',
-  '## Test plan',
-  '',
-  '```',
-  'bun test src/feature.test.ts → the feature test passes',
-  '```',
+  'O1. The page shines once the feature is on.',
+  'O2. The glow is off by default.',
   ''
 ].join('\n')
+const REGISTRY = [
+  { name: 'vinaya', path: '.' },
+  { name: 'cli', path: 'apps/cli' },
+  { name: 'portal', path: 'apps/portal' }
+]
 const BRIEF = [
   '**For:** an interactive coding agent',
   '**Project:** vinaya',
@@ -99,6 +102,9 @@ function world(opts: { actor?: string; markFails?: boolean } = {}): World {
   git(main, 'worktree', 'add', '-b', 'feature/shine', work, 'main')
   mkdirSync(join(work, 'src'))
   writeFileSync(join(work, 'src', 'feature.ts'), 'export const shine = true\n')
+  mkdirSync(join(work, 'apps', 'cli'), { recursive: true })
+  writeFileSync(join(work, 'apps', 'cli', 'glow.ts'), 'export const glow = false\n')
+  writeFileSync(join(work, 'NOTES.md'), 'notes\n')
   git(work, 'add', '.')
   git(work, 'commit', '-m', 'shine')
   // A commit on the remote default branch the person never pulled: the brief freezes from its tip.
@@ -123,7 +129,7 @@ function world(opts: { actor?: string; markFails?: boolean } = {}): World {
       head: git(work, 'rev-parse', 'HEAD'),
       reviewQuestionVersion: 'v1',
       singleIssue: true,
-      tasks: [{ number: 1, issue: null, title: 'The feature', body: ISSUE_BODY, labels: ['vinaya/vibe'] }],
+      tasks: [{ number: 1, issue: null, title: 'Feat(src): The feature', body: SHORT_BODY, labels: [] }],
       scope: []
     }) as unknown as PlanDraft
 
@@ -132,6 +138,7 @@ function world(opts: { actor?: string; markFails?: boolean } = {}): World {
     env: {},
     runtimeDir: () => runtime,
     remoteDefault: (cwd) => resolveRemoteDefaultBranch(cwd),
+    projects: () => REGISTRY,
     planner: () => ({
       call: async (tool, args) => {
         const name = String(args.tranche)
@@ -142,6 +149,11 @@ function world(opts: { actor?: string; markFails?: boolean } = {}): World {
             : { ok: false, message: 'none' }
         }
         toolsCalled.push(tool)
+        if (tool === 'plan_draft_submit') {
+          const draft = args as unknown as PlanDraft
+          drafts.set(draft.tranche, { draft, approved: stored?.approved ?? true })
+          return { ok: true, result: { fingerprint: FINGERPRINT, tasks: draft.tasks.length } }
+        }
         if (tool === 'plan_draft_check') {
           return stored?.approved
             ? { ok: true, result: { fingerprint: FINGERPRINT, warnings: [] } }
@@ -153,6 +165,7 @@ function world(opts: { actor?: string; markFails?: boolean } = {}): World {
         }
         if (tool === 'plan_publish') {
           calls.push(`publish ${name}`)
+          if (stored) stored.draft.tasks[0]!.issue = ISSUE
           return {
             ok: true,
             result: { tasks: [{ task: 1, issue: ISSUE, url: null, alreadyPublished: false }], warnings: [] }
@@ -242,7 +255,7 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
     const first = await runVibeShip({ agent: 'codex' }, w.deps)
     expect(first.kind, first.message).toBe('stopped')
     expect(first.message).toContain(FINGERPRINT)
-    expect(first.message).toContain('Title: The feature')
+    expect(first.message).toContain('Title: Feat(src): The feature')
     expect(first.message).toContain('## Surface')
     expect(first.message).toContain(`vinaya vibe ship --approve ${FINGERPRINT}`)
     expect(w.calls).toEqual(['dispatch planner codex withheld=plan_approve,plan_publish'])
@@ -263,7 +276,7 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
     expect(existsSync(w.programCwds['task-brief'] as string)).toBe(false)
     expect(git(w.remote, 'rev-parse', `refs/heads/task/issue-${ISSUE}`)).toBe(git(w.work, 'rev-parse', 'HEAD'))
     expect(w.programCwds.body).toContain(`Closes #${ISSUE}`)
-    expect(w.programCwds.body).toContain('bun test src/feature.test.ts')
+    expect(w.programCwds.body).toContain('Test Plan: unit-tests-only')
     expect(w.programCwds.body).toContain('<!-- VINAYA:EVIDENCE:START -->')
     // No checkout of the person's moved.
     expect(git(w.main, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('other')
@@ -430,6 +443,124 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
       'program pr-report --write',
       'program pr create'
     ])
+  })
+
+  for (const agent of ['claude', 'codex'] as const) {
+    it(`composes the light draft from the diff on ${agent}, and the Issue gate's light subset passes it`, async () => {
+      const w = world()
+      const prompts: string[] = []
+      const dispatch = w.deps.dispatch
+      w.deps.dispatch = (role, vendor, prompt, opts) => {
+        prompts.push(prompt)
+        return dispatch(role, vendor, prompt, opts)
+      }
+      const result = await runVibeShip({ agent }, w.deps)
+      expect(result.kind, result.message).toBe('stopped')
+      expect(w.calls).toEqual([`dispatch planner ${agent} withheld=plan_approve,plan_publish`])
+      expect(w.toolsCalled).toEqual(['plan_draft_submit', 'plan_draft_check'])
+      // The Planner is asked for the short record only.
+      expect(prompts[0]).toContain('Write no Project, Surface, Boundary, Test plan')
+      expect(prompts[0]).not.toContain('Run `plan_draft_check`')
+
+      const stored = w.drafts.get(vibeDraftName('feature/shine'))?.draft
+      expect(stored?.singleIssue).toBe(true)
+      expect(stored?.head).toBe(git(w.work, 'rev-parse', 'HEAD'))
+      expect(stored?.tasks).toHaveLength(1)
+      const task = stored?.tasks[0]
+      expect(task?.title).toBe('Feat(src): The feature')
+      expect(task?.labels).toEqual(['vinaya/vibe'])
+      const body = task?.body ?? ''
+      // The Project line: the registered project of each changed path, the root project only for the root file.
+      expect(body).toContain('**Project:** cli, vinaya')
+      expect(body).toContain('in: *, apps/cli, src')
+      expect(body).toContain('Pinned files: `NOTES.md`, `apps/cli/glow.ts`, `src/feature.ts`.')
+      expect(body).toContain('O1. The page shines once the feature is on.')
+      expect(body).toContain('O2. The glow is off by default.')
+      expect(body).toContain('Adds the shine feature so the page can glow. It reads no configuration.')
+
+      const changed = ['NOTES.md', 'apps/cli/glow.ts', 'src/feature.ts']
+      const errors = validateIssueContent({
+        body,
+        labels: ['vinaya/vibe'],
+        light: true,
+        sharedPackages: [],
+        projectPaths: REGISTRY,
+        retryCommand: 'retry',
+        issueNumber: null,
+        briefSectionsSinceIssue: null,
+        resolvesToFile: () => true,
+        readFile: () => null,
+        docOwnersContent: null,
+        subjectRef: '',
+        collisionPeers: null,
+        subjectFiles: changed,
+        collisionThreshold: 1,
+        commandReference: { file: null, binary: 'vinaya', commands: [], text: '' },
+        configReference: { files: [], keys: [], text: '' },
+        pinnedFileImporters: [],
+        existsInTree: () => false,
+        trackedFiles: changed
+      }).filter((e) => e.severity !== 'warning')
+      expect(errors).toEqual([])
+    })
+  }
+
+  it('refuses a short record that is incomplete, storing no composed draft', async () => {
+    const w = world()
+    const dispatch = w.deps.dispatch
+    w.deps.dispatch = async (role, agent, prompt, opts) => {
+      const handle = await dispatch(role, agent, prompt, opts)
+      const stored = w.drafts.get(vibeDraftName('feature/shine'))
+      if (stored) stored.draft.tasks[0]!.body = 'Only a summary, no outcome sentences.'
+      return handle
+    }
+    const result = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('outcome sentences')
+    expect(w.toolsCalled).toEqual([])
+    expect(existsSync(w.runtime)).toBe(false)
+  })
+
+  it('refuses before the Planner starts on a branch whose draft already records a published Issue', async () => {
+    const w = world()
+    expect((await runVibeShip({ agent: 'claude' }, w.deps)).kind).toBe('stopped')
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).kind).toBe('opened')
+    const dispatched = w.calls.filter((c) => c.startsWith('dispatch')).length
+    const again = await runVibeShip({ agent: 'codex' }, w.deps)
+    expect(again.kind).toBe('refused')
+    expect(again.message).toContain(`Issue #${ISSUE}`)
+    expect(w.calls.filter((c) => c.startsWith('dispatch'))).toHaveLength(dispatched)
+  })
+
+  it('refuses on a ship record that names the published Issue, and leaves that record in place', async () => {
+    const w = world()
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    const failing = w.deps.runProgram
+    w.deps.runProgram = (name, args, cwd) =>
+      name === 'pr-report' ? { status: 1, stdout: '', stderr: 'no report' } : failing(name, args, cwd)
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).kind).toBe('refused')
+    const recordFile = join(w.runtime, 'vibe-ship', `${vibeDraftName('feature/shine')}.json`)
+    const before = readFileSync(recordFile, 'utf8')
+    // The stored draft forgets its Issue: the ship record alone names it.
+    const stored = w.drafts.get(vibeDraftName('feature/shine'))
+    if (stored) stored.draft.tasks[0]!.issue = null
+    const again = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(again.kind).toBe('refused')
+    expect(again.message).toContain(`Issue #${ISSUE}`)
+    expect(readFileSync(recordFile, 'utf8')).toBe(before)
+    expect(w.calls.filter((c) => c.startsWith('dispatch'))).toHaveLength(1)
+  })
+
+  it('opens a pull request whose body passes the body checks', async () => {
+    const w = world()
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).kind).toBe('opened')
+    const body = w.programCwds.body as string
+    expect(checkBareDigits(body).violations).toEqual([])
+    expect(body).toContain(`Closes #${ISSUE}`)
+    expect(body).toContain('Test Plan: unit-tests-only')
+    expect(body).toContain('**Project:** vinaya')
+    expect(body).toContain('**Tier:** 1')
   })
 
   for (const marker of ['VINAYA_ROLE', 'VINAYA_DRIVER_PID']) {
