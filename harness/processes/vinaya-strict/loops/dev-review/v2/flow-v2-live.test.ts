@@ -2390,12 +2390,22 @@ process.exit(cfg.exit ?? 0)
     test('a base run that fails on other test cases than the head does not make the file pre-existing', async () => {
       const { dir, head } = repoAtBase(['shared.test.ts'], { caseNames: { 'shared.test.ts': 'renamed case' } })
       const result = await runRoundTestsLive({ ...common(dir), head })
+      expect(result.detail).toBeUndefined()
       expect(result.firstFailure?.names).toEqual(['renamed case'])
       expect(result.firstFailure?.atBase).toEqual({ outcome: 'failed', failedNames: ['shared'] })
+      // The file also fails again at the head, which is decided before the base run's cases are compared.
+      expect(result.firstFailure?.atHead?.attempts).toEqual([{ outcome: 'failed', failedNames: ['shared'] }])
       expect(classifyRoundTestFailure(result.firstFailure as RecordedRoundTestFailure, result.baseCommit)).toEqual({
         classification: 'blocking',
-        reason: 'the base run failed on different test cases'
+        reason: 'it failed again at the head'
       })
+      // The same base evidence with no failed head attempt is still no match for the renamed case.
+      expect(
+        classifyRoundTestFailure(
+          { ...(result.firstFailure as RecordedRoundTestFailure), atHead: undefined },
+          result.baseCommit
+        )
+      ).toEqual({ classification: 'blocking', reason: 'the base run failed on different test cases' })
     }, 60_000)
 
     test('a base ref that cannot be resolved leaves the selection on the ref and gives no verdict', async () => {
