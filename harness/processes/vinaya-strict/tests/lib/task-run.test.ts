@@ -27,6 +27,7 @@ import { describe, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { crossRunnerRefusalReason, recordTaskRunner } from '../../loops/dev-review/run-control/task-run-engine.js'
 import type { ResolutionRecord } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import {
   describeModelResolution,
@@ -1092,6 +1093,30 @@ describe('runTask — --widen-surface continues a pre-pull-request widen-surface
       )
       await expect(run).rejects.toThrow('recorded on the vinaya-engine runner')
       expect(calls).toEqual([])
+    })
+
+    it('detects an Engine pause on the standalone runner through the real readers, on disk', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'widen-real-runner-'))
+      try {
+        writePauseState(root, ENGINE_PAUSE)
+        recordTaskRunner(1245, 'vinaya-engine', root)
+        const calls: string[] = []
+        const run = runTask(
+          { ...INPUT, agent, runner: 'standalone' as const },
+          widenDeps(calls, {
+            widen: { readFacts: () => engineFacts(readPauseState(root, 1245) as PauseState) },
+            crossRunnerRefusalReason: (task, requested) => crossRunnerRefusalReason(task, requested, root)
+          })
+        )
+        await expect(run).rejects.toThrow('recorded on the vinaya-engine runner')
+        expect(calls).toEqual([])
+        // The same record names the Engine runner in the command the packet shows.
+        expect(widenSurfaceContinuationFor(root, readPauseState(root, 1245) as PauseState)).toContain(
+          '--runner vinaya-engine'
+        )
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
     })
   })
 
