@@ -45,6 +45,7 @@ import {
   isWholeSuiteCommand,
   runExplicitCommandsLive,
   runReadyGateLive,
+  classifyReadyFailuresLive,
   runRoundTestsLive,
   stagedPullRequestStore,
   withV2DevTools
@@ -2385,6 +2386,80 @@ process.exit(cfg.exit ?? 0)
         `flaky, passing 5 isolated head attempts and the base ${base.slice(0, 12)} run: stable.test.ts`
       )
       expect(onlyTaskWorktree(dir)).toEqual([`worktree ${dir}`])
+    }, 120_000)
+
+    test('the ready gate rules each failing file at the exact head and the recorded selection base', async () => {
+      const { dir, head, base } = repoAtBase(['stable.test.ts'])
+      const logs: string[] = []
+      const tests = ['stable.test.ts', 'shared.test.ts', 'new.test.ts']
+      const gate = {
+        passed: false,
+        output: 'shared.test.ts:\n(fail) shared [0.10ms]\n',
+        selection: {
+          version: 1,
+          head,
+          selected: tests.map((test) => join(dir, test)),
+          mode: 'full',
+          fullCount: 3,
+          native: { base, baseKind: 'merge-base', groups: [{ tests, runner: 'bun', cwd: '.' }] }
+        },
+        failed: tests.map((test) => join(dir, test)),
+        wallMs: 1
+      } as unknown as Parameters<typeof classifyReadyFailuresLive>[0]['gate']
+      const ruling = await classifyReadyFailuresLive({
+        worktreePath: dir,
+        head,
+        gate,
+        deadlineAt: Date.now() + 110_000,
+        registryDir: join(dir, 'registry'),
+        log: (line) => logs.push(line)
+      })
+      expect(ruling.head).toBe(head)
+      expect(ruling.baseCommit).toBe(base)
+      const byTest = Object.fromEntries(ruling.files.map((file) => [file.test, file]))
+      // Green on five isolated head attempts and at the base: flaky. The base's own failure with the same case: pre-existing.
+      expect(byTest['stable.test.ts']).toMatchObject({ classification: 'flaky' })
+      expect(byTest['stable.test.ts']?.atHead?.attempts).toHaveLength(5)
+      expect(byTest['shared.test.ts']?.classification).toBe('pre-existing')
+      // A file the task added is never rerun, and always blocks.
+      expect(byTest['new.test.ts']).toMatchObject({ classification: 'blocking', changed: true })
+      expect(byTest['new.test.ts']?.atHead).toBeUndefined()
+      expect(onlyTaskWorktree(dir)).toEqual([`worktree ${dir}`])
+    }, 120_000)
+
+    test('the ready gate rules a file outside the frozen plan, and an unresolvable base, as blocking', async () => {
+      const { dir, head } = repoAtBase(['stable.test.ts'])
+      const gate = {
+        passed: false,
+        output: '',
+        selection: {
+          version: 1,
+          head,
+          selected: [],
+          mode: 'full',
+          fullCount: 1,
+          native: {
+            base: 'not-a-commit',
+            baseKind: 'since-green',
+            groups: [{ tests: ['stable.test.ts'], runner: 'bun', cwd: '.' }]
+          }
+        },
+        failed: [join(dir, 'stable.test.ts'), join(dir, 'other.test.ts')],
+        wallMs: 1
+      } as unknown as Parameters<typeof classifyReadyFailuresLive>[0]['gate']
+      git(dir, 'update-ref', '-d', 'refs/remotes/origin/main')
+      const ruling = await classifyReadyFailuresLive({
+        worktreePath: dir,
+        head,
+        gate,
+        deadlineAt: Date.now() + 110_000,
+        registryDir: join(dir, 'registry')
+      })
+      expect(ruling.baseCommit).toBeNull()
+      expect(ruling.files.map((file) => [file.test, file.classification])).toEqual([
+        ['stable.test.ts', 'blocking'],
+        [join(dir, 'other.test.ts'), 'blocking']
+      ])
     }, 120_000)
 
     test('a base run that fails on other test cases than the head does not make the file pre-existing', async () => {

@@ -22,6 +22,8 @@ import {
   openPullRequestStep,
   readyPush,
   readyTestPlanCommand,
+  type ReadyFailureRuling,
+  type ReadyGateResult,
   type RoundTestsResult
 } from './v2-actions'
 import { observeGitReads, setGitReadMemoEnabled, type GitReadEvent } from './git-read-memo'
@@ -395,6 +397,126 @@ describe('the ready push tests exactly the approved commit', () => {
     const opening = JSON.parse((await openPullRequestStep(task, context)).stdout)
     expect(opening.sendBack.detail).toContain('before opening the pull request')
   })
+
+  for (const vendor of ['claude', 'codex'] as const) {
+    test(`${vendor}: the file-level test rule clears a flaky-only refusal and keeps every other one`, async () => {
+      const observed = await runV2(vendor)
+      const assess = observed.steps.find((step) => step.node === 'assess-round')!
+      const head = observed.world.remote
+      const context: Parameters<typeof readyPush>[1] = {
+        nodeId: 'ready-push',
+        action: 'vinaya.v2-ready-push',
+        results: {
+          'assess-round': {
+            kind: 'mechanical',
+            nodeId: assess.node,
+            action: 'harness.assess-round',
+            command: 'harness.assess-round',
+            exitCode: assess.exitCode,
+            stdout: assess.stdout,
+            stderr: '',
+            durationMs: 0
+          }
+        }
+      }
+      const unexpected = (): never => {
+        throw new Error('unexpected action while ruling the failing files')
+      }
+      const gate = (over: Record<string, unknown> = {}): ReadyGateResult =>
+        ({
+          passed: false,
+          output: '',
+          selection: {
+            version: 1,
+            head,
+            selected: ['/repo/pkg/a.test.ts'],
+            mode: 'full',
+            fullCount: 1,
+            native: {
+              base: 'b'.repeat(40),
+              baseKind: 'merge-base',
+              groups: [{ tests: ['pkg/a.test.ts'], runner: 'bun', cwd: '.' }]
+            }
+          },
+          failed: ['/repo/pkg/a.test.ts'],
+          wallMs: 1,
+          ...over
+        }) as unknown as ReadyGateResult
+      const ruling = (classification: 'flaky' | 'blocking' | 'pre-existing', over: Record<string, unknown> = {}) =>
+        ({
+          head,
+          baseCommit: 'b'.repeat(40),
+          files: [{ test: 'pkg/a.test.ts', classification, reason: 'ruled', names: ['case one'] }],
+          ...over
+        }) as unknown as ReadyFailureRuling
+      let ruled = 0
+      const task = {
+        issueNumber: TASK,
+        flow: 'v2',
+        branch: 'task/test/1',
+        runtimeDir: observed.world.runtimeDir,
+        worktreePath: observed.world.worktree,
+        checkProgram: 'vinaya-check',
+        developerContext: { knownFindingIds: [], requiredSources: [] },
+        verdicts: unexpected,
+        publish: unexpected,
+        buildVerdict: unexpected,
+        loopState: decodeLoopState(JSON.stringify(JSON.parse(assess.stdout).state)),
+        reviewRound: () => 1,
+        remoteHead: () => head,
+        readUnpushedWork: () => ({ dirtyFiles: [], aheadCount: 0 }),
+        bound: { discardHeldVerdicts: () => {} },
+        v2: {
+          stagedPullRequest: unexpected,
+          findOpenPullRequest: unexpected,
+          openPullRequest: unexpected,
+          endStoragePushes: unexpected,
+          runReadyGate: () => gate(),
+          classifyReadyFailures: () => {
+            ruled++
+            return ruling('flaky')
+          },
+          verifyReadyHead: () => head
+        }
+      } as unknown as Parameters<typeof readyPush>[0]
+      const run = async () => JSON.parse((await readyPush(task, context)).stdout)
+      // Flaky only: ready, no send-back, the ruling kept with its head and base.
+      const flaky = await run()
+      expect(flaky).toMatchObject({ outcome: 'passed', head, failureRuling: { head, baseCommit: 'b'.repeat(40) } })
+      expect(flaky.sendBack).toBeNull()
+      expect(flaky.failureRuling.files[0]).toMatchObject({ test: 'pkg/a.test.ts', classification: 'flaky' })
+      // One blocking file keeps the refusal, and the send-back names the rule's ruling.
+      task.v2!.classifyReadyFailures = () =>
+        ruling('blocking', {
+          files: [{ test: 'pkg/a.test.ts', classification: 'blocking', reason: 'it failed again at the head' }]
+        })
+      const blocking = await run()
+      expect(blocking).toMatchObject({ outcome: 'refused', sendBack: { kind: 'ready-refused' } })
+      expect(blocking.sendBack.detail).toContain('blocking (it failed again at the head)')
+      // A ruling made at another head, or leaving a failing file unruled, never clears the refusal.
+      task.v2!.classifyReadyFailures = () => ruling('flaky', { head: 'different' })
+      expect((await run()).outcome).toBe('refused')
+      task.v2!.classifyReadyFailures = () => ruling('flaky', { files: [] })
+      expect((await run()).outcome).toBe('refused')
+      // A failure the hook could not attribute, or a selected file nothing ran, is never ruled.
+      ruled = 0
+      task.v2!.classifyReadyFailures = () => {
+        ruled++
+        return ruling('flaky')
+      }
+      task.v2!.runReadyGate = () => gate({ failed: 'all' })
+      expect((await run()).outcome).toBe('refused')
+      task.v2!.runReadyGate = () => gate({ unreported: ['/repo/pkg/b.test.ts'] })
+      expect((await run()).outcome).toBe('refused')
+      expect(ruled).toBe(0)
+      // A rule that throws leaves the refusal as it was.
+      task.v2!.runReadyGate = () => gate()
+      task.v2!.classifyReadyFailures = () => {
+        throw new Error('no worktree')
+      }
+      expect((await run()).outcome).toBe('refused')
+    })
+  }
 
   test('a head moved after approval is refused without running the tests, and goes back through review', async () => {
     let moved = false

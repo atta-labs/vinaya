@@ -231,6 +231,8 @@ import {
   explicitTestPlanCommands,
   isTestRunLine,
   MAX_OTHER_FAILURES,
+  type ReadyFailureFile,
+  type ReadyFailureRuling,
   type ReadyGateResult,
   readyTestPlanCommand,
   type RoundTestFailure,
@@ -1193,6 +1195,7 @@ export async function runReadyGateLive(input: {
       selection: fresh ? record.selection : null,
       failed,
       wallMs,
+      ...(fresh && (record.unreported ?? []).length > 0 ? { unreported: record.unreported } : {}),
       ...(noLocalTests ? { localTests: 'none' as const } : {})
     }
   } finally {
@@ -1612,6 +1615,132 @@ async function runRoundTestsLocked(
       cleanupReadyGateStorage(ownedRun)
     } catch (error) {
       ctx.log(`round tests: storage cleanup failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+}
+
+/**
+ * The file-level test rule at the ready gate. A refused ready push names failing test files (its fresh, head-bound
+ * record, never its output); each unchanged one is rerun alone at the exact approved head and at the recorded
+ * selection base by the same reruns a red round gets (`rerunFailures`), and ruled by the round's own classifier
+ * (`classifyRoundTestFailure`). The base is the selection's own: the native plan's merge base when it recorded one,
+ * otherwise the merge base of the default branch and the head; a base that cannot be resolved rules every file
+ * blocking. A file the plan does not place (no runner folder) is ruled blocking with that reason. Runs under its own
+ * supervised run and environment, within `deadlineAt`; never throws.
+ */
+export async function classifyReadyFailuresLive(input: {
+  worktreePath: string
+  head: string
+  gate: ReadyGateResult
+  deadlineAt: number
+  defaultBranch?: string
+  now?: () => number
+  signal?: AbortSignal
+  startDeadline?: (fire: () => void, ms: number) => () => void
+  log?: (line: string) => void
+  registryDir?: string
+  register?: typeof registerProcess
+}): Promise<ReadyFailureRuling> {
+  const now = input.now ?? (() => Date.now())
+  const log = input.log ?? (() => {})
+  const native = input.gate.selection?.native
+  const failed = input.gate.failed === 'all' ? [] : input.gate.failed
+  const groups = native?.groups ?? []
+  const planned = failed.flatMap((file) => {
+    const group = groups.find((candidate) => candidate.tests.some((test) => file === test || file.endsWith(`/${test}`)))
+    const test = group?.tests.find((candidate) => file === candidate || file.endsWith(`/${candidate}`))
+    return group !== undefined && test !== undefined ? [{ group, test }] : []
+  })
+  const unplanned = failed.filter((file) => !planned.some(({ test }) => file === test || file.endsWith(`/${test}`)))
+  const blocking = (test: string, reason: string): ReadyFailureFile => ({ test, classification: 'blocking', reason })
+  const none: ReadyFailureFile[] = unplanned.map((file) => blocking(file, 'the file is not in the frozen test plan'))
+  const output = input.gate.output
+  const failures: RoundTestFailure[] = planned.map(({ group, test }) => {
+    const names = failedCaseNames(testFileBlock(output, test))
+    return {
+      test,
+      location: test,
+      excerpt: '',
+      names,
+      ...(group.runner === 'bun' && isPlainDirectory(group.cwd) ? { directory: group.cwd } : {})
+    }
+  })
+  let opened: Awaited<ReturnType<typeof openSupervisedRun>> | null = null
+  try {
+    const gitEnv = gitEnvOf()
+    let baseCommit: string | null = null
+    if (native?.baseKind === 'merge-base' && /^[0-9a-f]{40,64}$/.test(native.base)) baseCommit = native.base
+    else {
+      const read = await runGit(
+        ['merge-base', `origin/${input.defaultBranch ?? 'main'}`, input.head],
+        input.worktreePath,
+        gitEnv,
+        input.signal
+      )
+      const commit = read.stdout.trim()
+      baseCommit = read.status === 0 && /^[0-9a-f]{40,64}$/.test(commit) ? commit : null
+    }
+    opened = await openSupervisedRun(input.registryDir)
+    const baseline: NodeJS.ProcessEnv = {}
+    for (const key of ['PATH', 'LANG', 'HOME', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'BUN_INSTALL_CACHE_DIR']) {
+      if (process.env[key] !== undefined) baseline[key] = process.env[key]
+    }
+    const env: NodeJS.ProcessEnv = {
+      ...baseline,
+      TMPDIR: opened.runTemp,
+      VINAYA_TEST_TMP: join(opened.runTemp, 'fixtures'),
+      VINAYA_PROCESS_REGISTRY_DIR: join(opened.runTemp, 'processes'),
+      VINAYA_PUSH_MODE: 'ready',
+      VINAYA_PUSH_BASE: baseCommit ?? `origin/${input.defaultBranch ?? 'main'}`
+    }
+    const reruns = await rerunFailures({
+      worktreePath: input.worktreePath,
+      head: input.head,
+      baseCommit,
+      failures,
+      env,
+      runTemp: opened.runTemp,
+      runToken: opened.runToken,
+      registry: opened.registry,
+      deadlineAt: input.deadlineAt,
+      now,
+      log,
+      ...(input.signal ? { signal: input.signal } : {}),
+      ...(input.register ? { register: input.register } : {}),
+      ...(input.startDeadline ? { startDeadline: input.startDeadline } : {})
+    })
+    const files = failures.map((failure): ReadyFailureFile => {
+      const rerun = reruns.get(failure.test) ?? {}
+      const recorded = { ...failure, ...rerun }
+      const ruled = classifyRoundTestFailure(recorded, baseCommit ?? undefined)
+      return {
+        test: failure.test,
+        classification: ruled.classification,
+        reason: ruled.reason,
+        ...(failure.names !== undefined ? { names: failure.names } : {}),
+        ...(rerun.changed === true ? { changed: true } : {}),
+        ...(rerun.atHead !== undefined ? { atHead: rerun.atHead } : {}),
+        ...(rerun.atBase !== undefined ? { atBase: rerun.atBase } : {})
+      }
+    })
+    log(
+      `ready push: file-level test rule at ${input.head.slice(0, 12)}${baseCommit ? ` against base ${baseCommit.slice(0, 12)}` : ' (no base resolved)'}: ${[...files, ...none].map((file) => `${file.test} ${file.classification}`).join(', ')}`
+    )
+    return { head: input.head, baseCommit, files: [...files, ...none] }
+  } catch (error) {
+    const reason = `the file-level rule could not complete: ${error instanceof Error ? error.message : String(error)}`
+    return {
+      head: input.head,
+      baseCommit: null,
+      files: [...planned.map(({ test }) => blocking(test, reason)), ...none]
+    }
+  } finally {
+    if (opened) {
+      try {
+        cleanupReadyGateStorage(opened.ownedRun)
+      } catch (error) {
+        log(`ready push: storage cleanup failed: ${error instanceof Error ? error.message : String(error)}`)
+      }
     }
   }
 }
@@ -2265,6 +2394,16 @@ export function liveV2Functions(input: {
       renameSync(temporary, path)
       return gate
     },
+    classifyReadyFailures: ({ head, gate, signal, deadlineAt }) =>
+      classifyReadyFailuresLive({
+        worktreePath: input.worktreePath,
+        head,
+        gate,
+        deadlineAt,
+        ...(signal ? { signal } : {}),
+        ...(input.startDeadline ? { startDeadline: input.startDeadline } : {}),
+        ...(input.log ? { log: input.log } : {})
+      }),
     ...(input.verifyReadyHead ? { verifyReadyHead: input.verifyReadyHead } : {}),
     runRoundTests: ({ head, signal }) =>
       runRoundTestsLive({
