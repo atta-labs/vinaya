@@ -12,7 +12,7 @@ import {
   type ReviewPolicy,
   SECURITY_SEVERITY_ORDER
 } from '../../tools/task-contract/review-policy'
-import { DEFAULT_COLLISION_THRESHOLD } from '../../tools/task-contract/issue-validation'
+import { DEFAULT_COLLISION_THRESHOLD } from '../../tools/task-contract/collision-threshold'
 import { type GateCutovers, NO_GATE_CUTOVERS } from '../../tools/task-contract/gate-cutovers'
 import { DEFAULT_RELEASE_ACTOR } from '../../tools/review-gate'
 import { normalizeSpecPath } from '../../tools/reader-resolvable-prose'

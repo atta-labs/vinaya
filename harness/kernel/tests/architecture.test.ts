@@ -252,10 +252,17 @@ describe('the isolation folder imports no vendor adapter outside the Engine gene
 })
 
 // The Log SDK is a package: the harness and the command line reach it by its name and its public entry only,
-// never by a relative path into its folder and never by a deep subpath of the package. The Log server's Worker,
-// which cannot load the root entry, may also reach the package's one declared contract entry.
+// never by a relative path into its folder and never by a deep subpath the package does not declare. The harness and
+// the command line may name any entry the package manifest declares; the Log server's Worker, which cannot load the
+// root entry, may also reach the package's declared contract entry.
 const LOG_SDK_NAME = '@attalabs/vinaya-log-sdk'
 const LOG_SDK_CONTRACT_ENTRY = `${LOG_SDK_NAME}/contract`
+const LOG_SDK_DECLARED_ENTRIES = Object.keys(
+  (JSON.parse(readFileSync(join(REPOSITORY_ROOT, 'packages/log-sdk/package.json'), 'utf8')) as { exports: object })
+    .exports
+)
+  .filter((key) => key !== '.' && key !== './package.json')
+  .map((key) => `${LOG_SDK_NAME}/${key.slice(2)}`)
 
 export function logSdkImportsOffPublicEntry(source: string, allowedSubpaths: readonly string[] = []): string[] {
   const offending: string[] = []
@@ -275,7 +282,7 @@ describe('the harness and the command line import the Log SDK by name only', () 
       for (const file of sourceFiles(join(REPOSITORY_ROOT, root))) {
         if (file === import.meta.path) continue
         const path = relative(REPOSITORY_ROOT, file).split(sep).join('/')
-        for (const specifier of logSdkImportsOffPublicEntry(readFileSync(file, 'utf8')))
+        for (const specifier of logSdkImportsOffPublicEntry(readFileSync(file, 'utf8'), LOG_SDK_DECLARED_ENTRIES))
           violations.push(`${path} imports ${specifier}`)
       }
     }
@@ -283,6 +290,18 @@ describe('the harness and the command line import the Log SDK by name only', () 
   })
 
   test('the scan names a planted relative or deep import and accepts the package name', () => {
+    const declared = (source: string) => logSdkImportsOffPublicEntry(source, LOG_SDK_DECLARED_ENTRIES)
+    for (const entry of LOG_SDK_DECLARED_ENTRIES) expect(declared(`import { x } from '${entry}'`)).toEqual([])
+    expect(LOG_SDK_DECLARED_ENTRIES).toContain(`${LOG_SDK_NAME}/custom`)
+    expect(declared("import { x } from '../../packages/log-sdk/src/contract/custom.js'")).toEqual([
+      '../../packages/log-sdk/src/contract/custom.js'
+    ])
+    expect(declared("import { x } from '@attalabs/vinaya-log-sdk/custom/extra'")).toEqual([
+      '@attalabs/vinaya-log-sdk/custom/extra'
+    ])
+    expect(declared("import pkg from '@attalabs/vinaya-log-sdk/package.json'")).toEqual([
+      '@attalabs/vinaya-log-sdk/package.json'
+    ])
     expect(logSdkImportsOffPublicEntry("import { a } from '../../../packages/log-sdk/src/index.js'")).toEqual([
       '../../../packages/log-sdk/src/index.js'
     ])
