@@ -2,7 +2,9 @@ import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test'
 import { CORPUS_REL } from '../../../integration/conformance/unit/refresh-loop-baseline'
 import { createGitHistory, produceGeneratedCommit } from '../../../tools/task-contract/generated-output'
+import { FIXTURE_LOOP_FILE, makeGeneratedOutputRepo } from '../../../tools/task-contract/generated-output-fixture'
 import {
+  createGeneratedOutputControl,
   createLiveDeveloperContext,
   createLivePublicationState,
   type GeneratedOutputControl
@@ -637,11 +639,33 @@ describe('controller-generated output through the version 2 publication tools', 
   for (const agent of ['claude', 'codex'] as const) {
     test(`${agent}: a deterministic generator publishes once, and the controller's commit is the pushed head`, async () => {
       const world = world0()
-      const produce = mock(() => ({ ok: true as const, committed: null }))
-      const tools = contextFor(world, agent, { produce, verify: () => new Set() }, null)
-      expect(await tools.publishChanges(HEADER)).toMatchObject({ ok: true, result: { pushedHead: 'commit-1' } })
-      expect(produce).toHaveBeenCalledTimes(1)
-      expect(world.commits).toEqual([HEADER])
+      const fixture = makeGeneratedOutputRepo()
+      try {
+        fixture.write(FIXTURE_LOOP_FILE, 'export const a = 2\n')
+        fixture.commit('Feat(engine): change the loop')
+        const control = createGeneratedOutputControl({
+          worktree: fixture.root,
+          runtimeRoot: fixture.root,
+          task: 8,
+          trustedRefs: () => ['origin/main']
+        })
+        // The fake world's head is not a fixture commit: the real control runs over the fixture's own head.
+        const tools = contextFor(
+          world,
+          agent,
+          { produce: () => control.produce(fixture.git('rev-parse', 'HEAD').trim()), verify: control.verify },
+          null
+        )
+        expect(await tools.publishChanges(HEADER)).toMatchObject({ ok: true, result: { pushedHead: 'commit-1' } })
+        expect(world.commits).toEqual([HEADER])
+        expect(fixture.git('log', '-1', '--format=%B')).toContain('Vinaya-Generated-Output: loop-scenario-baseline')
+        expect(fixture.git('rev-list', '--count', 'origin/main..HEAD').trim()).toBe('2')
+        // A second publication finds the output current and makes no second generated commit.
+        await tools.publishChanges(HEADER)
+        expect(fixture.git('rev-list', '--count', 'origin/main..HEAD').trim()).toBe('2')
+      } finally {
+        fixture.cleanup()
+      }
     })
 
     test(`${agent}: a failing or nondeterministic generator stops before publication and keeps the commit`, async () => {

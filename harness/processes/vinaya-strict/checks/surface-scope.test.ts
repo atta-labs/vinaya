@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CORPUS_REL } from '../integration/conformance/unit/refresh-loop-baseline'
 import {
+  GENERATOR_CODE_PATHS,
   type GeneratedOutputEvidence,
   type GeneratorImpl,
   parseGeneratedOutputs,
@@ -449,6 +450,73 @@ describe('surface-scope — controller-generated output', () => {
       const before = repo.git('rev-parse', 'HEAD')
       expect(generate(repo)).toEqual({ ok: true, committed: null })
       expect(repo.git('rev-parse', 'HEAD')).toBe(before)
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  it('chains two generated commits on one branch and exempts the path once', () => {
+    const repo = open()
+    try {
+      const evidence: GeneratedOutputEvidence[] = []
+      repo.write(FIXTURE_LOOP_FILE, 'export const a = 11\n')
+      repo.commit('Feat(engine): first change')
+      expect(generate(repo, evidence).ok).toBe(true)
+      repo.write(FIXTURE_LOOP_FILE, 'export const a = 12\n')
+      repo.commit('Feat(engine): second change')
+      expect(generate(repo, evidence).ok).toBe(true)
+      expect(evidence).toHaveLength(2)
+      const verified = exempt(repo, evidence)
+      expect(verified.refusals).toEqual([])
+      expect([...verified.exempt]).toEqual([CORPUS_REL])
+      // A hand edit between the two generated commits breaks the chain.
+      repo.git('reset', '-q', '--hard', evidence[0]?.sha as string)
+      repo.write(CORPUS_REL, `${repo.git('show', `HEAD:${CORPUS_REL}`)} `)
+      repo.commit('Fix(engine): hand edit between')
+      repo.write(FIXTURE_LOOP_FILE, 'export const a = 13\n')
+      repo.commit('Feat(engine): third change')
+      generate(repo, evidence)
+      expect(exempt(repo, evidence).exempt.size).toBe(0)
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  it('gives no exemption when the branch edits the generator code the rerun would use', () => {
+    const repo = open()
+    try {
+      repo.write(FIXTURE_LOOP_FILE, 'export const a = 14\n')
+      repo.commit('Feat(engine): change')
+      const evidence: GeneratedOutputEvidence[] = []
+      expect(generate(repo, evidence).ok).toBe(true)
+      expect(exempt(repo, evidence).exempt.size).toBe(1)
+      repo.write(GENERATOR_CODE_PATHS[0] as string, '// edited generator\n')
+      repo.commit('Fix(engine): edit the generator')
+      expect(exempt(repo, evidence).exempt.size).toBe(0)
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  it('records the evidence of a valid generated tip the controller never recorded, without a second commit', () => {
+    const repo = open()
+    try {
+      repo.write(FIXTURE_LOOP_FILE, 'export const a = 15\n')
+      repo.commit('Feat(engine): change')
+      expect(generate(repo).ok).toBe(true)
+      const tip = repo.git('rev-parse', 'HEAD').trim()
+      const recorded: GeneratedOutputEvidence[] = []
+      const again = produceGeneratedCommit({
+        worktree: repo.root,
+        commit: tip,
+        config: { 'loop-scenario-baseline': [CORPUS_REL] },
+        recorded: () => recorded,
+        recordEvidence: (e) => recorded.push(e)
+      })
+      expect(again).toEqual({ ok: true, committed: null })
+      expect(recorded).toMatchObject([{ sha: tip, generator: 'loop-scenario-baseline' }])
+      expect(repo.git('rev-parse', 'HEAD').trim()).toBe(tip)
+      expect(exempt(repo, recorded).exempt.size).toBe(1)
     } finally {
       repo.cleanup()
     }

@@ -3330,7 +3330,7 @@ export function engineLiveDevToolsContext(input: {
           worktree: input.worktreePath,
           runtimeRoot: input.runtimeDir,
           task: input.task,
-          trustedRefs: () => ['origin/main', 'main']
+          trustedRefs: () => ['origin/main']
         })
       : undefined)
   const helpers = { ownChangesRangeBase, defaultGitWorktreeUntrackedPaths, worktreeCheckEnv }
@@ -4907,7 +4907,7 @@ async function runLive(
       // The default branch's own list names the scenario corpus as controller-generated output: the
       // controller regenerates its digests in a separate commit, so a stale one is no Developer task.
       checkBaseline: () =>
-        trustedlyGenerated(taskInput.worktreePath, ['origin/main', 'main'], CORPUS_REL)
+        trustedlyGenerated(taskInput.worktreePath, ['origin/main'], CORPUS_REL)
           ? { ok: true as const }
           : checkReadyBaseline(taskInput.worktreePath),
       // A deferred repair push runs the approved explicit commands within the ready push's own limit.

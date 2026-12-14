@@ -1,8 +1,37 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { CORPUS_REL, refreshLoopBaseline } from '../../integration/conformance/unit/refresh-loop-baseline'
+
+/** The scenario corpus whose recorded loop-file digests the `loop-scenario-baseline` generator refreshes. */
+export const CORPUS_REL = 'harness/processes/vinaya-strict/fixtures/dev-review-engine-scenarios.json'
+
+/** This module is the generator's whole code; a branch that edits it earns no exemption (see `verifyBranchGeneratedOutputs`). */
+export const GENERATOR_CODE_PATHS: readonly string[] = [
+  'harness/processes/vinaya-strict/tools/task-contract/generated-output.ts'
+]
+
+function fileDigest(root: string, rel: string): string | null {
+  const abs = join(root, rel)
+  return existsSync(abs) ? createHash('sha256').update(readFileSync(abs)).digest('hex') : null
+}
+
+/** The corpus text with each listed loop module's digest replaced in place by its file's current digest under `root`. */
+export function refreshLoopBaseline(corpusText: string, root: string): string {
+  const start = corpusText.indexOf('"loopSurface": [')
+  if (start < 0) throw new Error('corpus has no baseline.loopSurface')
+  const end = corpusText.indexOf(']', start)
+  const section = corpusText.slice(start, end)
+  const refreshed = section.replace(
+    /("path":\s*"([^"]+)",\s*"sha256":\s*")([0-9a-f]{64})(")/g,
+    (whole, head: string, path: string, _old: string, tail: string) => {
+      const digest = fileDigest(root, path)
+      return digest === null ? whole : `${head}${digest}${tail}`
+    }
+  )
+  return corpusText.slice(0, start) + refreshed + corpusText.slice(end)
+}
 
 /**
  * Controller-generated output. A review-loop run's controller may commit the
@@ -249,10 +278,66 @@ export type VerifyGeneratedOutputsInput = {
   scratchParent?: string
 }
 
+type CommitProof =
+  | { ok: true; id: GeneratorId; parent: string; changed: string[] }
+  | { ok: false; reason: string; allowed?: readonly string[] }
+
+/** Every structural proof of one generated commit, without the chain: trailer, config, parent, evidence, paths, modes and a rerun over the parent. */
+function proveGeneratedCommit(input: {
+  commit: HistoryCommit
+  config: GeneratedOutputsConfig
+  history: GeneratedOutputHistory
+  rerun?: VerifyGeneratedOutputsInput['rerun']
+  evidence?: readonly GeneratedOutputEvidence[]
+  scratchParent?: string
+}): CommitProof {
+  const { commit, history } = input
+  const named = generatedCommitTrailer(commit.message)
+  if (named === null) return { ok: false, reason: 'the commit carries no generated-output trailer' }
+  if (!isGeneratorId(named)) return { ok: false, reason: `the trailer names an unknown generator \`${named}\`` }
+  const id: GeneratorId = named
+  const allowed = input.config[id]
+  if (!allowed) return { ok: false, reason: `the default branch's configuration does not list generator \`${id}\`` }
+  const fail = (reason: string): CommitProof => ({ ok: false, reason, allowed })
+  if (commit.parents.length !== 1) return fail('a generated commit has exactly one parent')
+  const parent = commit.parents[0] as string
+  if (input.evidence !== undefined) {
+    const match = input.evidence.find((e) => e.sha === commit.sha)
+    if (!match || match.parent !== parent || match.generator !== id)
+      return fail('the controller recorded no generated output for this commit and parent')
+  }
+  const changed = history.changedPaths(commit.sha, parent)
+  if (changed === null || changed.length === 0)
+    return fail(changed === null ? "the commit's paths could not be read" : 'the commit changes no path')
+  const unknown = changed.filter((path) => !allowed.includes(path))
+  if (unknown.length > 0) return fail(`the commit also changes paths no registered output lists: ${unknown.join(', ')}`)
+  const notRegular = changed.find((path) => history.entry(commit.sha, path)?.mode !== '100644')
+  if (notRegular !== undefined) return fail(`\`${notRegular}\` is not a regular file in the commit`)
+  const run =
+    input.rerun?.(id, parent) ??
+    proveDeterministicOutput(id, (path) => history.bytes(parent, path), input.scratchParent)
+  if (!run.ok) return fail(`the generator rerun failed: ${run.reason}`)
+  const differing = [...run.outputs]
+    .filter(([path, bytes]) => history.bytes(parent, path)?.equals(bytes) !== true)
+    .map(([path]) => path)
+    .sort()
+  if (differing.join('\0') !== [...changed].sort().join('\0'))
+    return fail("the commit's paths differ from the generator's output over its parent")
+  const wrong = changed.find(
+    (path) => history.bytes(commit.sha, path)?.equals(run.outputs.get(path) as Buffer) !== true
+  )
+  if (wrong !== undefined) return fail(`\`${wrong}\` differs in bytes from the generator's output`)
+  return { ok: true, id, parent, changed }
+}
+
 /**
- * The paths a verified generated commit accounts for entirely. A commit that
- * carries the trailer but fails any proof earns nothing, and neither does a
- * path someone else also changed before or after it.
+ * The paths a chain of verified generated commits accounts for entirely. A
+ * commit that carries the trailer but fails any proof earns nothing for the
+ * paths it may write. Each path's lineage starts at its content at the merge
+ * base; a generated commit extends it only when its parent holds exactly that
+ * content, and the path is exempt only when the head holds the last generated
+ * commit's content, so a second generated commit chains onto the first and any
+ * other change before, between or after breaks the chain.
  */
 export function verifyGeneratedOutputs(input: VerifyGeneratedOutputsInput): VerifiedGeneratedOutputs {
   const result: VerifiedGeneratedOutputs = { exempt: new Set(), refusals: [] }
@@ -264,80 +349,42 @@ export function verifyGeneratedOutputs(input: VerifyGeneratedOutputsInput): Veri
     refuse(input.head, `the commits between ${input.base} and ${input.head} could not be read`)
     return result
   }
+  const lineage = new Map<string, string | null>()
+  const extended = new Set<string>()
+  const tainted = new Set<string>()
+  const lineageOf = (path: string): string | null =>
+    lineage.has(path) ? (lineage.get(path) as string | null) : (history.entry(input.base, path)?.oid ?? null)
   for (const commit of commits) {
-    const named = generatedCommitTrailer(commit.message)
-    if (named === null) continue
-    if (!isGeneratorId(named)) {
-      refuse(commit.sha, `the trailer names an unknown generator \`${named}\``)
+    if (generatedCommitTrailer(commit.message) === null) continue
+    const proof = proveGeneratedCommit({
+      commit,
+      config: input.config,
+      history,
+      ...(input.rerun ? { rerun: input.rerun } : {}),
+      ...(input.evidence ? { evidence: input.evidence } : {}),
+      ...(input.scratchParent ? { scratchParent: input.scratchParent } : {})
+    })
+    if (!proof.ok) {
+      refuse(commit.sha, proof.reason)
+      for (const path of proof.allowed ?? Object.values(input.config).flat()) tainted.add(path as string)
       continue
     }
-    const id: GeneratorId = named
-    const allowed = input.config[id]
-    if (!allowed) {
-      refuse(commit.sha, `the default branch's configuration does not list generator \`${id}\``)
-      continue
-    }
-    if (commit.parents.length !== 1) {
-      refuse(commit.sha, 'a generated commit has exactly one parent')
-      continue
-    }
-    const parent = commit.parents[0] as string
-    if (input.evidence !== undefined) {
-      const match = input.evidence.find((e) => e.sha === commit.sha)
-      if (!match || match.parent !== parent || match.generator !== id) {
-        refuse(commit.sha, 'the controller recorded no generated output for this commit and parent')
+    for (const path of proof.changed) {
+      const atParent = history.entry(proof.parent, path)?.oid ?? null
+      if (atParent !== lineageOf(path)) {
+        refuse(commit.sha, `\`${path}\` was changed before the generated commit`)
+        tainted.add(path)
         continue
       }
+      lineage.set(path, history.entry(commit.sha, path)?.oid ?? null)
+      extended.add(path)
     }
-    const changed = history.changedPaths(commit.sha, parent)
-    if (changed === null || changed.length === 0) {
-      refuse(commit.sha, changed === null ? "the commit's paths could not be read" : 'the commit changes no path')
-      continue
-    }
-    const unknown = changed.filter((path) => !allowed.includes(path))
-    if (unknown.length > 0) {
-      refuse(commit.sha, `the commit also changes paths no registered output lists: ${unknown.join(', ')}`)
-      continue
-    }
-    const notRegular = changed.find((path) => history.entry(commit.sha, path)?.mode !== '100644')
-    if (notRegular !== undefined) {
-      refuse(commit.sha, `\`${notRegular}\` is not a regular file in the commit`)
-      continue
-    }
-    const run =
-      input.rerun?.(id, parent) ??
-      proveDeterministicOutput(id, (path) => history.bytes(parent, path), input.scratchParent)
-    if (!run.ok) {
-      refuse(commit.sha, `the generator rerun failed: ${run.reason}`)
-      continue
-    }
-    const differing = [...run.outputs]
-      .filter(([path, bytes]) => history.bytes(parent, path)?.equals(bytes) !== true)
-      .map(([path]) => path)
-      .sort()
-    if (differing.join('\0') !== [...changed].sort().join('\0')) {
-      refuse(commit.sha, "the commit's paths differ from the generator's output over its parent")
-      continue
-    }
-    const wrong = changed.find(
-      (path) => history.bytes(commit.sha, path)?.equals(run.outputs.get(path) as Buffer) !== true
-    )
-    if (wrong !== undefined) {
-      refuse(commit.sha, `\`${wrong}\` differs in bytes from the generator's output`)
-      continue
-    }
-    for (const path of changed) {
-      const atBase = history.entry(input.base, path)
-      const atParent = history.entry(parent, path)
-      const atCommit = history.entry(commit.sha, path)
-      const atHead = history.entry(input.head, path)
-      const untouchedBefore = (atBase?.oid ?? null) === (atParent?.oid ?? null)
-      const untouchedAfter =
-        atHead !== null && atCommit !== null && atHead.oid === atCommit.oid && atHead.mode === '100644'
-      if (!untouchedBefore) refuse(commit.sha, `\`${path}\` was changed before the generated commit`)
-      else if (!untouchedAfter) refuse(commit.sha, `\`${path}\` was changed after the generated commit`)
-      else result.exempt.add(path)
-    }
+  }
+  for (const path of extended) {
+    if (tainted.has(path)) continue
+    const atHead = history.entry(input.head, path)
+    if (atHead !== null && atHead.mode === '100644' && atHead.oid === lineageOf(path)) result.exempt.add(path)
+    else refuse(input.head, `\`${path}\` was changed after the generated commit`)
   }
   return result
 }
@@ -362,6 +409,8 @@ export type ProduceGeneratedCommitInput = {
   writeFile?: (path: string, bytes: Buffer) => void
   /** Reads a worktree file; injected so tests fake it. */
   readFile?: (path: string) => Buffer | null
+  /** The evidence already recorded; when given, an unrecorded but fully proven tip commit is recorded before anything else. */
+  recorded?: () => readonly GeneratedOutputEvidence[]
   recordEvidence: (evidence: GeneratedOutputEvidence) => void
 }
 
@@ -386,6 +435,26 @@ export function produceGeneratedCommit(input: ProduceGeneratedCommitInput): Gene
       mkdirSync(dirname(join(input.worktree, path)), { recursive: true })
       writeFileSync(join(input.worktree, path), bytes)
     })
+  // A crash between the generated commit and its evidence leaves a valid commit with no record: record it
+  // now from the same proof, so a restart neither duplicates the commit nor leaves it unauthorized.
+  if (input.recorded) {
+    const tip = history.listCommits(`${input.commit}~1`, input.commit)?.[0]
+    if (tip && generatedCommitTrailer(tip.message) !== null && !input.recorded().some((e) => e.sha === tip.sha)) {
+      const proof = proveGeneratedCommit({
+        commit: tip,
+        config: input.config,
+        history,
+        ...(input.scratchParent ? { scratchParent: input.scratchParent } : {})
+      })
+      if (proof.ok)
+        input.recordEvidence({
+          sha: tip.sha,
+          parent: proof.parent,
+          generator: proof.id,
+          paths: [...proof.changed].sort()
+        })
+    }
+  }
   let committed: GeneratedOutputEvidence | null = null
   let pinned = input.commit
   for (const [rawId, paths] of Object.entries(input.config)) {
@@ -491,6 +560,14 @@ export function verifyBranchGeneratedOutputs(input: {
   const parsed = trustedGeneratedOutputs(text === null ? null : text.toString('utf8'))
   if (parsed === null || !parsed.ok) return none
   const head = input.head ?? 'HEAD'
+  // The generator that decides the exemption runs from this checkout; it is trusted only
+  // when the branch left its code exactly as the default branch holds it.
+  for (const codePath of GENERATOR_CODE_PATHS) {
+    const atBase = history.entry(input.baseRef, codePath)
+    const atHead = history.entry(head, codePath)
+    if (atBase === null && atHead === null) continue
+    if (atBase === null || atHead === null || atBase.oid !== atHead.oid) return none
+  }
   let mergeBase: string
   try {
     mergeBase = execFileSync('git', ['merge-base', input.baseRef, head], {

@@ -198,6 +198,7 @@ export function createGeneratedOutputControl(options: {
         config,
         history,
         ...(options.scratchParent ? { scratchParent: options.scratchParent } : {}),
+        recorded: readEvidence,
         recordEvidence: (evidence) => {
           mkdirSync(dirname(evidencePath), { recursive: true })
           appendFileSync(evidencePath, `${JSON.stringify(evidence)}\n`)
