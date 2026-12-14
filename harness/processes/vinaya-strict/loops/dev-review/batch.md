@@ -9,9 +9,9 @@ tranche and record a batch on this host. The command returns the record as JSON
 and starts no task. Pass `--model` and `--effort` to record those choices.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:export const DEFAULT_BATCH_CAPACITY = 1 -->
-<!-- VINAYA:CLAIM: apps/cli/src/lib/batch.ts contains:maxCapacity: loaded.config?.batch?.maxCapacity -->
-<!-- VINAYA:CLAIM: apps/cli/src/lib/batch.ts contains:loadConfigChecked('repo-local') -->
-<!-- VINAYA:CLAIM: apps/cli/src/lib/batch.ts contains:VINAYA_REPO does not match the checkout origin -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:maxCapacity: loaded.config?.batch?.maxCapacity -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:loadConfigChecked('repo-local') -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:VINAYA_REPO does not match the checkout origin -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:if (capacityError) throw new Error(capacityError) -->
 `--capacity` defaults to one. `batch.maxCapacity` in the repository's `vinaya.config.json` also
 defaults to one. A new batch request above that maximum is refused with the
