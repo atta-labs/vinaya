@@ -312,7 +312,7 @@ export function gitGeneratorContext(cwd: string, rev: string, base: string | nul
 /** Runs `bun` over an extracted tree, bounded by `timeoutMs`; the run's own output is the evidence of a failure. */
 function runBun(cwd: string, args: string[], timeoutMs: number): { ok: boolean; output: string } {
   // The tree holds candidate code, so it runs with no credential: a minimal environment and a home inside the scratch folder.
-  const env: Record<string, string> = {
+  const env = {
     PATH: process.env.PATH ?? '/usr/bin:/bin',
     HOME: dirname(cwd),
     TMPDIR: dirname(cwd),
@@ -320,7 +320,7 @@ function runBun(cwd: string, args: string[], timeoutMs: number): { ok: boolean; 
   }
   const run = spawnSync('bun', args, {
     cwd,
-    env,
+    env: env as unknown as NodeJS.ProcessEnv,
     encoding: 'utf8',
     timeout: timeoutMs,
     maxBuffer: 64 * 1024 * 1024
