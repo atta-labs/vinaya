@@ -8,8 +8,8 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   rmSync,
-  symlinkSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -298,9 +298,13 @@ export function gitGeneratorContext(cwd: string, rev: string, base: string | nul
       })
       const untar = spawnSync('tar', ['-x', '-C', destination], { input: archive })
       if (untar.status !== 0) throw new Error(`the pinned tree could not be extracted: ${String(untar.stderr)}`)
-      // The installed dependencies are shared by link, not read-only: only the environment is scrubbed, so the run is bounded by the driver's own account.
-      if (existsSync(join(cwd, 'node_modules')) && !existsSync(join(destination, 'node_modules')))
-        symlinkSync(join(cwd, 'node_modules'), join(destination, 'node_modules'))
+      // The installed dependencies are copied (copy-on-write where the filesystem has it), never linked, so candidate
+      // code cannot rewrite the controller's own dependencies. The run still holds the driver's account.
+      if (existsSync(join(cwd, 'node_modules')) && !existsSync(join(destination, 'node_modules'))) {
+        const flags = process.platform === 'darwin' ? ['-cR'] : ['-R', '--reflink=auto']
+        const copy = spawnSync('cp', [...flags, join(cwd, 'node_modules'), join(destination, 'node_modules')])
+        if (copy.status !== 0) throw new Error(`the dependencies could not be copied: ${String(copy.stderr)}`)
+      }
     }
   }
 }
@@ -359,6 +363,9 @@ function readOutputs(tree: string, paths: readonly string[]): Map<string, Buffer
       if (!isExactGeneratedOutputPath(path))
         throw new Error(`the generator reported a path that is no exact repository path: ${path}`)
       if (!lstatSync(join(tree, path)).isFile()) throw new Error(`${path} is not a regular file in the generated tree`)
+      // Every folder on the way must also resolve inside the tree, not only the final component.
+      const inside = relative(realpathSync(tree), realpathSync(join(tree, path)))
+      if (inside.startsWith('..') || isAbsolute(inside)) throw new Error(`${path} resolves outside the generated tree`)
       return [path, readFileSync(join(tree, path))] as const
     })
   )
