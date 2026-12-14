@@ -18,4 +18,4 @@ export {
   type CustomFieldValue,
   checkCustomEvent,
   UNRECORDABLE_FIELD_NAME
-} from '@attalabs/vinaya-log-sdk'
+} from '@attalabs/vinaya-log-sdk/custom'

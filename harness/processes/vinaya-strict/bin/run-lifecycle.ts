@@ -7,6 +7,7 @@ import {
   constants,
   existsSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   renameSync,
@@ -1498,6 +1499,11 @@ export function cleanEngineRevision(root: string): string {
     symlinkSync(join(metadata, 'packed-refs'), join(scratch, 'packed-refs'))
     const head = readFileSync(join(metadata, 'HEAD'), 'utf8')
     writeFileSync(join(scratch, 'HEAD'), head)
+    const excludePath = join(metadata, 'info', 'exclude')
+    if (existsSync(excludePath)) {
+      mkdirSync(join(scratch, 'info'), { recursive: true })
+      writeFileSync(join(scratch, 'info', 'exclude'), readFileSync(excludePath))
+    }
     const git = (...args: string[]) =>
       engineGit(
         scratch,
