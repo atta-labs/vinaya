@@ -827,7 +827,6 @@ function settleBudgets(
       // second claimant of it is matched as though it had claimed nothing.
       const claimable = claimed !== undefined && claimed.file === file && !reserved.has(claimed.id)
       let id = claimable ? claimed.id : undefined
-      if (id !== undefined) reserved.add(id)
       id ??= issuedByKey.get(key) ?? identityByKey(before.open, key)
       if (id === undefined) {
         const recorded = identityByKey(closed, key)
@@ -841,6 +840,8 @@ function settleBudgets(
         next += 1
       }
       issuedByKey.set(key, id)
+      // However the identity was reached, a later claimant of it this round is matched as though it claimed nothing.
+      reserved.add(id)
       const known = open[id] ?? before.open[id] ?? closed[id]
       delete closed[id]
       open[id] = {

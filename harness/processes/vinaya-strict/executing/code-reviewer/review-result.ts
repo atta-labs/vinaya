@@ -63,7 +63,7 @@ export const OBJECTIVE_STATUSES = ['MET', 'NOT MET'] as const
 const schemaVersion = z.literal(REVIEW_RESULT_SCHEMA_VERSION)
 const summary = z.string().min(1)
 
-const FindingSchema = (severity: z.ZodType<string>) =>
+const FindingSchema = (severity: z.ZodType<string>, wire = false) =>
   z
     .object({
       severity,
@@ -82,7 +82,10 @@ const FindingSchema = (severity: z.ZodType<string>) =>
        * the Engine honours it for an open identity in the same file and ignores any other string, so any string is
        * accepted here and a wrong one never rejects the review.
        */
-      continues: z.string().nullable().optional()
+      // The wire form is required; the reading form is typed optional so stored results without it still type-check.
+      continues: (wire ? z.string().nullable() : z.string().nullable().optional()) as z.ZodOptional<
+        z.ZodNullable<z.ZodString>
+      >
     })
     .strict()
 
@@ -96,14 +99,14 @@ const ObjectiveResultSchema = z
 
 const BlockerSchema = z.object({ kind: z.enum(REVIEW_BLOCKER_KINDS), detail: z.string().min(1) }).strict()
 
-function variantSchemas(role: z.ZodType<string>, severity: z.ZodType<string>) {
+function variantSchemas(role: z.ZodType<string>, severity: z.ZodType<string>, wire = false) {
   const bound = { schemaVersion, role, headSha: z.string().min(1), manifestDigest: z.string().min(1), summary }
   return [
     z
       .object({
         ...bound,
         status: z.literal('completed'),
-        findings: z.array(FindingSchema(severity)),
+        findings: z.array(FindingSchema(severity, wire)),
         objectiveResults: z.array(ObjectiveResultSchema)
       })
       .strict(),
@@ -123,11 +126,23 @@ export type ReviewResult = z.infer<typeof ReviewResultSchema>
 export type CompletedReview = Extract<ReviewResult, { status: 'completed' }>
 export type BlockedReview = Extract<ReviewResult, { status: 'blocked' }>
 
-function roleOutputSchema(role: ReviewerRole) {
+function roleOutputSchema(role: ReviewerRole, wire = false) {
   return z
     .object({
       reviewResult: z.discriminatedUnion('status', [
-        ...variantSchemas(z.literal(role), z.enum(REVIEWER_SEVERITIES[role] as [string, ...string[]]))
+        ...variantSchemas(z.literal(role), z.enum(REVIEWER_SEVERITIES[role] as [string, ...string[]]), wire)
+      ])
+    })
+    .strict()
+}
+
+/** The schema as the provider receives it: `continues` is required and nullable, since strict outputs need every property. */
+function wireOutputSchema(role?: ReviewerRole) {
+  if (role !== undefined) return roleOutputSchema(role, true)
+  return z
+    .object({
+      reviewResult: z.discriminatedUnion('status', [
+        ...variantSchemas(z.enum(REVIEWER_ROLES), z.enum(ALL_SEVERITIES), true)
       ])
     })
     .strict()
@@ -140,7 +155,7 @@ function roleOutputSchema(role: ReviewerRole) {
  * controller must then refuse. `$schema` is dropped: neither CLI needs it.
  */
 export function reviewResultJsonSchema(role?: ReviewerRole): Record<string, unknown> {
-  const schema = role === undefined ? ReviewOutputSchema : roleOutputSchema(role)
+  const schema = wireOutputSchema(role)
   const { $schema: _dropped, ...rest } = z.toJSONSchema(schema, { target: 'draft-7' }) as Record<string, unknown>
   return rest
 }
