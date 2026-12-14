@@ -509,7 +509,21 @@ export function produceGeneratedCommit(input: ProduceGeneratedCommitInput): Gene
     try {
       for (const [path, bytes] of changed) write(path, bytes)
       git(['add', '--', ...changedPaths])
-      git(['commit', '--only', '-m', generatedCommitMessage(id), '--', ...changedPaths])
+      // The controller's own commit carries the controller's identity, so it never depends on a configured user.
+      git([
+        '-c',
+        'user.name=Vinaya Engine',
+        '-c',
+        'user.email=engine@vinaya.invalid',
+        '-c',
+        'commit.gpgsign=false',
+        'commit',
+        '--only',
+        '-m',
+        generatedCommitMessage(id),
+        '--',
+        ...changedPaths
+      ])
     } catch (err) {
       try {
         git(['reset', '-q', 'HEAD', '--', ...changedPaths])
