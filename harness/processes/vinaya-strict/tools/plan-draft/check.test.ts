@@ -3,10 +3,25 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type DraftCheckDeps, checkDraft, checkScopeCoverage } from './check'
+import { type DraftCheckDeps, checkDraft, checkScopeCoverage, cycleFindings } from './check'
 import { draftFromIssues, type PlanDraft } from './draft'
 
 const sh = (cwd: string, args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+
+it('checks a dense acyclic graph and reports each cyclic component once', () => {
+  const tasks = Array.from({ length: 64 }, (_, index) => index)
+  expect(cycleFindings(tasks.map((task) => ({ task, dependsOnTasks: tasks.slice(task + 1) })))).toEqual([])
+  const findings = cycleFindings([
+    { task: 1, dependsOnTasks: [2, 3] },
+    { task: 2, dependsOnTasks: [1] },
+    { task: 3, dependsOnTasks: [1] },
+    { task: 4, dependsOnTasks: [4] }
+  ])
+  expect(findings.map(({ message }) => message)).toEqual([
+    expect.stringContaining('task 4 → task 4'),
+    expect.stringContaining('The same cyclic component also contains task 3.')
+  ])
+})
 
 /** A `gh` on `PATH` that answers only the Principal read, as the render's trust anchor needs. */
 function servePrincipalsConfig(): () => void {

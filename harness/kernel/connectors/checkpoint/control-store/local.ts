@@ -450,7 +450,7 @@ export function mkdirNoSymlinks(dir: string, mode: number, trustedRoot: string):
 }
 
 /** Syncs a directory's entries to disk: opens it read-only and `fsync`s that descriptor, since a file's own sync does not cover the directory entry naming it. */
-function syncDirectory(dir: string): void {
+export function syncDirectory(dir: string): void {
   const fd = openSync(dir, fsConstants.O_RDONLY)
   try {
     fsyncSync(fd)

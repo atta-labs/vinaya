@@ -1,5 +1,5 @@
 import type { Tranche } from '../tranche-types'
-import type { GhIssue } from '@harness/kernel/adapters/code-host/github/gh'
+import { type GhIssue, LABELED_ISSUE_LIMIT } from '@harness/kernel/adapters/code-host/github/gh'
 import { findMilestoneForSlug, type MilestoneFacts } from './fetch-milestone'
 import { fetchTrancheIssuesAsync, tasksFromIssues } from './list-tasks'
 
@@ -60,13 +60,22 @@ export async function deriveTrancheFromForge(
   slug: string,
   known?: MilestoneFacts
 ): Promise<Tranche> {
-  return (await readTrancheSnapshot(owner, repo, slug, known)).tranche
+  const milestone = known ?? findMilestoneForSlug(owner, repo, slug)
+  return trancheFromIssues(slug, await fetchTrancheIssuesAsync(owner, repo, slug), milestone)
 }
 
 /** Read membership and Issue openness from the same labeled Issue list. */
 export async function readTrancheSnapshot(owner: string, repo: string, slug: string, known?: MilestoneFacts) {
   const milestone = known ?? findMilestoneForSlug(owner, repo, slug)
-  const issues = await fetchTrancheIssuesAsync(owner, repo, slug)
+  return checkedTrancheSnapshot(slug, await fetchTrancheIssuesAsync(owner, repo, slug), milestone)
+}
+
+export function checkedTrancheSnapshot(slug: string, issues: GhIssue[], milestone?: MilestoneFacts | null) {
+  if (issues.length >= LABELED_ISSUE_LIMIT) {
+    throw new Error(
+      `Cannot read a complete tranche ${slug} snapshot: the forge read reached its ${LABELED_ISSUE_LIMIT}-Issue limit.`
+    )
+  }
 
   return {
     tranche: trancheFromIssues(slug, issues, milestone),

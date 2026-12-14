@@ -26,6 +26,7 @@ const VINAYA_KEYS = [
   'proseGates',
   'projects',
   'dispatch',
+  'batch',
   'reviewPolicy',
   'securityScan',
   'gateCutovers',

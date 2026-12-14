@@ -12,6 +12,8 @@ const identity: BatchIdentity = {
   effort: 'high',
   capacity: 2
 }
+const repo = { owner: 'acme-tools', repo: 'widgets' }
+const scope = { batch: identity.tranche, repo }
 const tasks = [{ id: '1', issue: 101, dependsOn: [], conflictsWith: [] }]
 let runtimeDir: string
 
@@ -24,26 +26,37 @@ afterEach(() => {
 })
 
 test('stores the batch once inside its run-path scope and preserves the original bytes on repeat', () => {
-  const path = runPath(runtimeDir, { batch: identity.tranche }, { area: 'task', file: 'batch.json' })
-  expect(batchRecordPath(runtimeDir, identity.tranche)).toBe(path)
-  expect(readBatchRecord(runtimeDir, identity.tranche)).toBeNull()
+  const path = runPath(runtimeDir, scope, { area: 'task', file: 'batch.json' })
+  expect(batchRecordPath(runtimeDir, scope)).toBe(path)
+  expect(readBatchRecord(runtimeDir, scope)).toBeNull()
 
-  const original = recordBatch(runtimeDir, identity, tasks)
+  const original = recordBatch(runtimeDir, repo, identity, tasks)
   const bytes = readFileSync(path, 'utf8')
-  expect(recordBatch(runtimeDir, identity, [])).toEqual(original)
-  expect(readBatchRecord(runtimeDir, identity.tranche)).toEqual(original)
+  expect(recordBatch(runtimeDir, repo, identity, [])).toEqual(original)
+  expect(readBatchRecord(runtimeDir, scope)).toEqual(original)
   expect(readFileSync(path, 'utf8')).toBe(bytes)
 })
 
 test('refuses to replace a live batch when any start option changes', () => {
-  const { id } = recordBatch(runtimeDir, identity, tasks)
+  const { id } = recordBatch(runtimeDir, repo, identity, tasks)
   const changes = [{ agent: 'codex' }, { model: 'other' }, { effort: 'medium' }, { capacity: 1 }] as const
   for (const change of changes) {
-    expect(() => recordBatch(runtimeDir, { ...identity, ...change }, tasks)).toThrow(`live batch ${id}`)
+    expect(() => recordBatch(runtimeDir, repo, { ...identity, ...change }, tasks)).toThrow(`live batch ${id}`)
   }
-  expect(readBatchRecord(runtimeDir, identity.tranche)?.id).toBe(id)
+  expect(readBatchRecord(runtimeDir, scope)?.id).toBe(id)
 })
 
 test('rejects a tranche slug that could escape the batch directory', () => {
-  expect(() => recordBatch(runtimeDir, { ...identity, tranche: '../elsewhere' }, tasks)).toThrow('safe path segment')
+  expect(() => recordBatch(runtimeDir, repo, { ...identity, tranche: '../elsewhere' }, tasks)).toThrow(
+    'safe path segment'
+  )
+})
+
+test('isolates repositories whose runtime directories have the same default spelling', () => {
+  const other = { owner: 'acme', repo: 'tools-widgets' }
+  const first = recordBatch(runtimeDir, repo, identity, tasks)
+  const second = recordBatch(runtimeDir, other, identity, [{ id: '1', issue: 202, dependsOn: [], conflictsWith: [] }])
+  expect(first.id).not.toBe(second.id)
+  expect(readBatchRecord(runtimeDir, { ...scope, repo: other })).toEqual(second)
+  expect(readBatchRecord(runtimeDir, scope)).toEqual(first)
 })

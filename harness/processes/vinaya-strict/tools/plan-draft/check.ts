@@ -113,33 +113,76 @@ function edgeFindings(edges: readonly DraftEdges[]): CheckError[] {
   return out
 }
 
-/** Every dependency cycle, each as a closed path, found once regardless of its starting task. */
+/** One closed path per cyclic dependency component, in linear graph traversal time. */
 export function cycleFindings<Id extends string | number>(
   edges: readonly { task: Id; dependsOnTasks: readonly Id[] }[],
-  plan = 'draft'
+  plan = 'draft',
+  taskLabel: (id: Id) => string = (id) => `task ${id}`
 ): CheckError[] {
-  const known = new Set(edges.map((e) => e.task))
-  const next = new Map(edges.map((e) => [e.task, [...new Set(e.dependsOnTasks)].filter((n) => known.has(n))]))
-  const remaining = new Set(known)
-  const out: CheckError[] = []
-  const walk = (start: Id, at: Id, path: Id[]) => {
-    for (const n of next.get(at) ?? []) {
-      if (n === start) {
-        out.push(
-          makeCheckError(
-            CHECK_DRAFT_CYCLE,
-            `the ${plan}'s \`Depends-on\` edges form a cycle: ${[...path, start].map((id) => `task ${id}`).join(' → ')}. No task in it can start first.`,
-            `Remove one \`Depends-on\` in the cycle, or merge the tasks it joins, then submit the ${plan} again.`
-          )
-        )
-      } else if (remaining.has(n) && !path.includes(n)) {
-        walk(start, n, [...path, n])
+  const next = new Map(edges.map(({ task, dependsOnTasks }) => [task, dependsOnTasks]))
+  const previous = new Map<Id, Id[]>(edges.map(({ task }) => [task, []]))
+  for (const [task, targets] of next) {
+    for (const target of targets) previous.get(target)?.push(task)
+  }
+
+  const visited = new Set<Id>()
+  const finished: Id[] = []
+  const stack: { id: Id; targets: Iterator<Id> }[] = []
+  const enter = (id: Id) => {
+    visited.add(id)
+    stack.push({ id, targets: (next.get(id) ?? [])[Symbol.iterator]() })
+  }
+  for (const task of next.keys()) {
+    if (visited.has(task)) continue
+    enter(task)
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1]
+      if (!frame) break
+      const target = frame.targets.next()
+      if (target.done) {
+        finished.push(frame.id)
+        stack.pop()
+      } else if (next.has(target.value) && !visited.has(target.value)) {
+        enter(target.value)
       }
     }
   }
-  for (const start of known) {
-    remaining.delete(start)
-    walk(start, start, [start])
+
+  // Walk reverse edges in finishing order to isolate each strongly connected
+  // component. The reverse tree then provides a path back to its root.
+  const assigned = new Set<Id>()
+  const out: CheckError[] = []
+  for (const root of finished.reverse()) {
+    if (assigned.has(root)) continue
+    const towardRoot = new Map<Id, Id>()
+    const component = [root]
+    assigned.add(root)
+    for (const task of component) {
+      for (const predecessor of previous.get(task) ?? []) {
+        if (assigned.has(predecessor)) continue
+        assigned.add(predecessor)
+        towardRoot.set(predecessor, task)
+        component.push(predecessor)
+      }
+    }
+    let target = next.get(root)?.find((id) => id === root || towardRoot.has(id))
+    if (target === undefined) continue
+    const loop = [root]
+    while (target !== undefined && target !== root) {
+      loop.push(target)
+      target = towardRoot.get(target)
+    }
+    loop.push(root)
+    const loopMembers = new Set(loop)
+    const others = component.filter((id) => !loopMembers.has(id)).map(taskLabel)
+    const context = others.length > 0 ? ` The same cyclic component also contains ${others.join(', ')}.` : ''
+    out.push(
+      makeCheckError(
+        CHECK_DRAFT_CYCLE,
+        `the ${plan}'s \`Depends-on\` edges form a cycle: ${loop.map(taskLabel).join(' → ')}. No task in it can start first.${context}`,
+        `Remove cyclic \`Depends-on\` edges, or merge the tasks they join, then submit the ${plan} again.`
+      )
+    )
   }
   return out
 }

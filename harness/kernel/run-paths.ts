@@ -96,7 +96,7 @@ export const PLAN_DRAFTS_DIRNAME = 'plan-drafts'
 export type PlanScope = { plan: string }
 
 /** A host-local batch, addressed by its repository-relative tranche slug. */
-export type BatchScope = { batch: string }
+export type BatchScope = { batch: string; repo: NonNullable<RunPathsRepo> }
 
 /** A location inside a task folder. Every run file this repository writes is one of these. */
 export type RunFileLocation =
@@ -261,7 +261,10 @@ function scopeDir(runtimeDir: string, scope: RunScope | PlanScope | BatchScope):
         `a batch scope names a tranche slug that is not a safe path segment: ${JSON.stringify(scope.batch)}`
       )
     }
-    return join(runtimeDir, 'batches', scope.batch)
+    if (!isSafeRepoSegment(scope.repo.owner) || !isSafeRepoSegment(scope.repo.repo)) {
+      throw new Error('a batch scope requires a safe repository owner and name')
+    }
+    return join(runtimeDir, 'batches', scope.repo.owner.toLowerCase(), scope.repo.repo.toLowerCase(), scope.batch)
   }
   if (typeof scope === 'object' && 'plan' in scope) {
     if (!isSafeRepoSegment(scope.plan)) {

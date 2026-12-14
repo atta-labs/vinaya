@@ -42,6 +42,7 @@ const COMMAND_NAMES: ReadonlySet<string> = new Set([
   'new',
   'brief',
   'task',
+  'batch',
   'vibe',
   'task-tools',
   'pr',

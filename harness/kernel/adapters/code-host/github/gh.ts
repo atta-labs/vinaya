@@ -203,6 +203,9 @@ export async function ghLabelIssueCountsAsync(
     .map((line) => JSON.parse(line) as GhLabelIssueCounts)
 }
 
+/** Maximum number of Issues returned by one labeled Issue read. */
+export const LABELED_ISSUE_LIMIT = 200
+
 /** Single source for the `gh issue list` arg vector shared by the sync and
  * async variants below — the `--json` field list and `--limit` never drift. */
 function issueListByLabelArgs(owner: string, repo: string, label: string): string[] {
@@ -218,7 +221,7 @@ function issueListByLabelArgs(owner: string, repo: string, label: string): strin
     '--json',
     'number,title,body,state,labels,milestone,stateReason',
     '--limit',
-    '200'
+    String(LABELED_ISSUE_LIMIT)
   ]
 }
 

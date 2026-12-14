@@ -1,4 +1,5 @@
 import type { ForgeTrancheSource } from '../../../tools/sources/forge-adapter'
+import type { BatchScope } from '@harness/kernel/run-paths'
 import { cycleFindings } from '../../../tools/plan-draft/check'
 import { deriveTranche } from '../../../tools/task-contract/derive-tranche'
 import { classifyEdge } from '../../../tools/task-contract/forge/parse-rationale-deps'
@@ -17,6 +18,7 @@ export const DEFAULT_BATCH_CAPACITY = 1
 type BatchStartDeps = {
   source: Pick<ForgeTrancheSource, 'getTrancheSnapshot'>
   runtimeDir: string
+  repo: BatchScope['repo']
   maxCapacity?: number | undefined
 }
 
@@ -30,15 +32,20 @@ function validatePlan(tranche: string, snapshot: Awaited<ReturnType<ForgeTranche
     ({ id, issues }) => `task ${id}: multiple open Issues (${issues.map((issue) => `#${issue}`).join(', ')})`
   )
 
-  const ids = new Set(tasks.map(({ id }) => id))
-  const idsByIssue = new Map(snapshot.tranche.tasks.map(({ issue, id }) => [issue, id]))
-  // The shared derivation compares task ids. Resolve the forge's alternate
-  // spellings to those ids, keeping external references for unknownEdges.
-  const taskIdFor = (edge: string): string => {
+  const byId = new Map(tasks.map((task) => [task.id, task]))
+  const members = snapshot.tranche.tasks.filter((task): task is OpenTask => task.issue !== null)
+  const byIssue = new Map(members.map((task) => [`#${task.issue}`, task]))
+  // Give each published Issue its own graph node, including closed originals
+  // of re-cut tasks. Bare task numbers select the current preferred Issue.
+  const issueKeyFor = (edge: string): string => {
     const ref = classifyEdge(edge, tranche)
-    if (ref?.kind === 'task') return ids.has(edge) ? edge : String(ref.number)
+    if (ref?.kind === 'task') {
+      const issue = (byId.get(edge) ?? byId.get(String(ref.number)))?.issue
+      return issue == null ? edge : `#${issue}`
+    }
     if (ref?.kind === 'issue' || (ref?.kind === 'other-tranche' && ref.slug === tranche && ref.viaIssue)) {
-      return idsByIssue.get(ref.number) ?? edge
+      const key = `#${ref.number}`
+      return byIssue.has(key) ? key : edge
     }
     return edge
   }
@@ -46,10 +53,11 @@ function validatePlan(tranche: string, snapshot: Awaited<ReturnType<ForgeTranche
   const graph = deriveTranche(
     {
       ...snapshot.tranche,
-      tasks: tasks.map((task) => ({
+      tasks: members.map((task) => ({
         ...task,
-        dependsOn: open(task) ? [...new Set(task.dependsOn.map(taskIdFor))] : [],
-        conflictsWith: open(task) ? [...new Set(task.conflictsWith.map(taskIdFor))] : []
+        id: `#${task.issue}`,
+        dependsOn: open(task) ? [...new Set(task.dependsOn.map(issueKeyFor))] : [],
+        conflictsWith: open(task) ? [...new Set(task.conflictsWith.map(issueKeyFor))] : []
       }))
     },
     new Map()
@@ -57,17 +65,25 @@ function validatePlan(tranche: string, snapshot: Awaited<ReturnType<ForgeTranche
 
   for (const { from, to, kind } of graph.unknownEdges) {
     const field = kind === 'depends-on' ? 'Depends-on' : 'Conflicts-with'
-    findings.push(`task ${from}: ${field} names ${to}, which tranche ${tranche} does not have`)
+    findings.push(
+      `task ${byIssue.get(from)?.id} (Issue ${from}): ${field} names ${to}, which tranche ${tranche} does not have`
+    )
   }
 
   const planned: BatchTask[] = graph.tasks
     .map(({ task }) => task)
     .filter(open)
-    .map(({ id, issue, dependsOn, conflictsWith }) => ({ id, issue, dependsOn, conflictsWith }))
+    .map(({ id, issue, dependsOn, conflictsWith }) => ({
+      id: byIssue.get(id)?.id ?? id,
+      issue,
+      dependsOn,
+      conflictsWith
+    }))
   findings.push(
     ...cycleFindings(
-      planned.map(({ id, dependsOn }) => ({ task: id, dependsOnTasks: dependsOn })),
-      'tranche'
+      planned.map(({ issue, dependsOn }) => ({ task: `#${issue}`, dependsOnTasks: dependsOn })),
+      'tranche',
+      (key) => `task ${byIssue.get(key)?.id ?? key}`
     ).map(({ message }) => message)
   )
 
@@ -86,19 +102,20 @@ export async function startBatch(input: BatchStartInput, deps: BatchStartDeps): 
   const capacity = input.capacity ?? DEFAULT_BATCH_CAPACITY
   if (!Number.isSafeInteger(capacity) || capacity < 1) throw new Error('Batch capacity must be a positive integer.')
 
-  const identity = { ...input, capacity }
-  const existing = existingBatch(deps.runtimeDir, identity)
-  if (existing) return existing
-
   const maxCapacity = deps.maxCapacity ?? DEFAULT_BATCH_CAPACITY
-  if (capacity > maxCapacity) {
-    throw new Error(`Batch capacity ${capacity} exceeds the configured maximum (batch.maxCapacity = ${maxCapacity}).`)
-  }
+  const capacityError =
+    capacity > maxCapacity
+      ? `Batch capacity ${capacity} exceeds the configured maximum (batch.maxCapacity = ${maxCapacity}).`
+      : undefined
+  const identity = { ...input, capacity }
+  const existing = existingBatch(deps.runtimeDir, deps.repo, identity, capacityError)
+  if (existing) return existing
+  if (capacityError) throw new Error(capacityError)
 
   const snapshot = await deps.source.getTrancheSnapshot(input.tranche)
   const { findings, planned } = validatePlan(input.tranche, snapshot)
   if (findings.length > 0) {
     throw new Error(`Cannot start batch for ${input.tranche}:\n${findings.map((finding) => `- ${finding}`).join('\n')}`)
   }
-  return recordBatch(deps.runtimeDir, identity, planned)
+  return recordBatch(deps.runtimeDir, deps.repo, identity, planned)
 }

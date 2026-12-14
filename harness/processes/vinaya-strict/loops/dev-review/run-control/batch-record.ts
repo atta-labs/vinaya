@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 import { z } from 'zod'
-import { exclusiveCreateFile } from '@harness/kernel/connectors/checkpoint/control-store/index'
-import { ensureRunDir, runPath } from '@harness/kernel/run-paths'
+import { exclusiveCreateFile, syncDirectory } from '@harness/kernel/connectors/checkpoint/control-store/index'
+import { type BatchScope, ensureRunDir, runPath } from '@harness/kernel/run-paths'
 import { DISPATCH_EFFORT_LEVELS } from '../dispatch/dispatch'
 import { DISPATCH_AGENTS } from '../../../tools/task-contract/dispatch-task'
 
@@ -22,6 +23,7 @@ const taskSchema = z.object({
 })
 
 const recordSchema = identitySchema.extend({
+  repo: z.object({ owner: z.string(), repo: z.string() }),
   version: z.literal(1),
   id: z.string().uuid(),
   createdAt: z.string().datetime(),
@@ -32,17 +34,32 @@ export type BatchIdentity = z.infer<typeof identitySchema>
 export type BatchTask = z.infer<typeof taskSchema>
 export type BatchRecord = z.infer<typeof recordSchema>
 
-export function batchRecordPath(runtimeDir: string, tranche: string): string {
-  return runPath(runtimeDir, { batch: tranche }, { area: 'task', file: 'batch.json' })
+export function batchRecordPath(runtimeDir: string, scope: BatchScope): string {
+  return runPath(runtimeDir, scope, { area: 'task', file: 'batch.json' })
+}
+
+/** A concurrent reader can see a linked record before its publisher syncs the name. */
+function syncBatchPath(path: string): void {
+  let directory = dirname(resolve(path))
+  for (;;) {
+    syncDirectory(directory)
+    const parent = dirname(directory)
+    if (parent === directory) return
+    directory = parent
+  }
+}
+
+function canonicalRepo(repo: BatchScope['repo']): BatchScope['repo'] {
+  return { owner: repo.owner.toLowerCase(), repo: repo.repo.toLowerCase() }
 }
 
 /** A corrupt or unreadable record still occupies the batch slot. */
-export function readBatchRecord(runtimeDir: string, tranche: string): BatchRecord | null {
-  const path = batchRecordPath(runtimeDir, tranche)
+export function readBatchRecord(runtimeDir: string, scope: BatchScope): BatchRecord | null {
+  const path = batchRecordPath(runtimeDir, scope)
   let fd: number
   try {
     lstatSync(path)
-    ensureRunDir(runPath(runtimeDir, { batch: tranche }, { area: 'task' }), runtimeDir)
+    ensureRunDir(dirname(path), runtimeDir)
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
@@ -52,7 +69,11 @@ export function readBatchRecord(runtimeDir: string, tranche: string): BatchRecor
   try {
     if (!fstatSync(fd).isFile()) throw new Error('expected a regular file')
     const record = recordSchema.parse(JSON.parse(readFileSync(fd, 'utf8')))
-    if (record.tranche !== tranche) throw new Error('the stored tranche does not match its path')
+    const repo = canonicalRepo(scope.repo)
+    if (record.tranche !== scope.batch || record.repo.owner !== repo.owner || record.repo.repo !== repo.repo) {
+      throw new Error('the stored repository or tranche does not match its path')
+    }
+    syncBatchPath(path)
     return record
   } catch (error) {
     throw new Error(
@@ -64,8 +85,13 @@ export function readBatchRecord(runtimeDir: string, tranche: string): BatchRecor
 }
 
 /** A held record represents a live batch for the tranche. */
-export function existingBatch(runtimeDir: string, identity: BatchIdentity): BatchRecord | null {
-  const record = readBatchRecord(runtimeDir, identity.tranche)
+export function existingBatch(
+  runtimeDir: string,
+  repo: BatchScope['repo'],
+  identity: BatchIdentity,
+  capacityError?: string
+): BatchRecord | null {
+  const record = readBatchRecord(runtimeDir, { batch: identity.tranche, repo })
   if (
     record &&
     (record.agent !== identity.agent ||
@@ -73,14 +99,24 @@ export function existingBatch(runtimeDir: string, identity: BatchIdentity): Batc
       record.effort !== identity.effort ||
       record.capacity !== identity.capacity)
   ) {
-    throw new Error(`Tranche ${identity.tranche} already has live batch ${record.id} with different start options.`)
+    throw new Error(
+      [`Tranche ${identity.tranche} already has live batch ${record.id} with different start options.`, capacityError]
+        .filter(Boolean)
+        .join(' ')
+    )
   }
   return record
 }
 
-export function recordBatch(runtimeDir: string, identity: BatchIdentity, tasks: BatchTask[]): BatchRecord {
+export function recordBatch(
+  runtimeDir: string,
+  repo: BatchScope['repo'],
+  identity: BatchIdentity,
+  tasks: BatchTask[]
+): BatchRecord {
   const record = recordSchema.parse({
     tranche: identity.tranche,
+    repo: canonicalRepo(repo),
     agent: identity.agent,
     ...(identity.model === undefined ? {} : { model: identity.model }),
     ...(identity.effort === undefined ? {} : { effort: identity.effort }),
@@ -90,12 +126,15 @@ export function recordBatch(runtimeDir: string, identity: BatchIdentity, tasks: 
     createdAt: new Date().toISOString(),
     tasks
   })
-  const path = batchRecordPath(runtimeDir, identity.tranche)
+  const path = batchRecordPath(runtimeDir, { batch: identity.tranche, repo })
   const claim = exclusiveCreateFile(path, `${JSON.stringify(record, null, 2)}\n`, runtimeDir)
-  if (claim.created) return record
+  if (claim.created) {
+    syncBatchPath(path)
+    return record
+  }
 
   // Another starter linked its record first. Apply the same identity rule to its record.
-  const winner = existingBatch(runtimeDir, identity)
+  const winner = existingBatch(runtimeDir, repo, identity)
   if (!winner) throw new Error(`The batch record for ${identity.tranche} disappeared during start.`)
   return winner
 }

@@ -5,15 +5,17 @@ import { type BatchStartInput, startBatch } from '@harness/workflow/loops/dev-re
 import { createForgeSource } from '@harness/workflow/tools/sources/forge-adapter'
 
 export async function runBatch(input: BatchStartInput) {
-  const loaded = loadConfigChecked()
+  const loaded = loadConfigChecked('repo-local')
   if (!loaded.ok) throw new Error(`${loaded.path}: ${loaded.error}`)
-  const repo = await resolveRepo(undefined, { quiet: true })
-  if (!repo || !isSafeRepoSegment(repo.owner) || !isSafeRepoSegment(repo.repo)) {
+  const resolved = await resolveRepo(undefined, { quiet: true })
+  if (!resolved || !isSafeRepoSegment(resolved.owner) || !isSafeRepoSegment(resolved.repo)) {
     throw new Error('Cannot resolve a GitHub repository for this batch.')
   }
+  const repo = { owner: resolved.owner.toLowerCase(), repo: resolved.repo.toLowerCase() }
 
   return startBatch(input, {
     source: createForgeSource(repo),
+    repo,
     runtimeDir: await runtimeDirForRepoAsync(repo),
     maxCapacity: loaded.config?.batch?.maxCapacity
   })

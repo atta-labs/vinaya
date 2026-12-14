@@ -55,6 +55,7 @@ export {
   readRun,
   readTransitions,
   StaleEpochWriteError,
+  syncDirectory,
   writeEffect,
   writeEscalation,
   writeExecutionRoundMirror,
