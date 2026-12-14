@@ -482,6 +482,63 @@ describe('the Vinaya review input', () => {
     expect(prompt).toContain('This round reviews a conflict repair')
     expect(prompt).toContain(roles[0]?.paths?.diff as string)
   })
+
+  test('finding continuity stages open identities for both reviewer seats', () => {
+    const { worktree, head } = repoWithCommit()
+    const root = fixtureDir('review-input-root-')
+    const stager = createVinayaReviewInputStager({
+      root,
+      task: 9,
+      worktreePath: worktree,
+      judgedHead: () => head,
+      readHead: () => head,
+      baseOf: () => 'base',
+      brief: () => 'brief bytes',
+      prBody: () => 'body bytes',
+      diff: () => 'diff bytes',
+      priorFindings: () => 'the prior round'
+    })
+    const rows = [
+      { id: 'loop-1:F1', file: 'src/a.ts', line: '12', description: 'first "quoted" finding' },
+      { id: 'loop-1:F2', file: 'src/b.ts', line: '', description: 'second finding' }
+    ]
+    const prior = (input: ReturnType<typeof stager.stageAttempt>) =>
+      readFileSync(input?.paths?.priorFindings as string, 'utf8')
+    const reviewer = stager.stageAttempt(2, 'reviewer', 1, null, rows)
+    const security = stager.stageAttempt(2, 'security', 1, null, rows)
+    // A retry of one seat reads the same rows again.
+    const retry = stager.stageAttempt(2, 'reviewer', 2, null, rows)
+    for (const staged of [reviewer, security, retry]) {
+      const text = prior(staged)
+      expect(text).toContain('the prior round')
+      expect(text).toContain('# Open finding identities')
+      expect(text).toContain(
+        'identity "loop-1:F1" — file "src/a.ts", line "12", description "first \\"quoted\\" finding"'
+      )
+      expect(text).toContain('identity "loop-1:F2" — file "src/b.ts", line "", description "second finding"')
+    }
+    expect(prior(reviewer)).toBe(prior(security))
+    expect(prior(reviewer)).toBe(prior(retry))
+    // No open identity stages nothing beyond the prior round; rows that change are never served from the earlier copy.
+    expect(prior(stager.stageAttempt(2, 'reviewer', 3, null, []))).toBe('the prior round')
+    expect(prior(stager.stageAttempt(2, 'security', 2, null, [rows[1]!]))).not.toContain('loop-1:F1')
+    // A changed conflict repair keeps its interdiff baseline and carries the rows after it, for both seats.
+    const repair = {
+      judgedHead: 'j'.repeat(40),
+      head,
+      interdiff: '--- own patch at j\n+++ own patch at h',
+      approvals: { reviewer: 'VERDICT: APPROVE', security: 'VERDICT: PASS' }
+    }
+    for (const role of ['reviewer', 'security'] as const) {
+      const staged = stager.stageAttempt(2, role, 1, repair, rows)
+      const text = prior(staged)
+      expect(text).toContain('# The approvals this repair is judged against')
+      expect(text).toContain(repair.approvals.reviewer)
+      expect(text).toContain('identity "loop-1:F1"')
+      expect(readFileSync(staged?.paths?.diff as string, 'utf8')).toContain(repair.interdiff)
+      expect(text.indexOf('# The approvals')).toBeLessThan(text.indexOf('# Open finding identities'))
+    }
+  })
 })
 
 /**

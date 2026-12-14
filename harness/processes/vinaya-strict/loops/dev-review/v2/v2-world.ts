@@ -27,7 +27,9 @@ import { clearDriverLock, pauseMarker, writePauseState } from '../standalone/dev
 import { cleanupAllReviewerIsolationArtifacts } from '../standalone/dev-review-loop/reviewer-isolation'
 import { parseMergeTreeConflictFiles } from '../standalone/dev-review-loop/gate-reading'
 import {
+  checkpointPath,
   liveTaskInput,
+  runDirectory,
   runEngine,
   type Agent,
   type EngineForge,
@@ -111,7 +113,14 @@ export interface Scenario {
   attachAtRound?: number
   /** End one driver after this checkpointed step, then construct a fresh task input and resume it. */
   /** `rulingResume`: a ruling resumes the run between the two legs, so the second leg's driver owes a round-test re-run. */
-  restartAfter?: { step: string; beforeResume: () => void; rulingResume?: boolean }
+  restartAfter?: {
+    step: string
+    /** The 1-based run of the step the driver ends after; default the first. */
+    occurrence?: number
+    /** Runs between the legs, given the run's checkpoint file so a test can rewrite what the first driver recorded. */
+    beforeResume: (at: { checkpointFile: string }) => void
+    rulingResume?: boolean
+  }
   /**
    * When a leg ended paused: runs the callback (given the number of the pause that ended, from 1), then another leg
    * continues the run. `resumes` pauses and resumes the run that many times, default once; every leg but the last
@@ -835,6 +844,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
   const steps: Observed['steps'] = []
   let control = createRunControl()
   let interrupted = false
+  let restartRuns = 0
   const actions = (): ActionRegistry =>
     Object.fromEntries(
       Object.entries({ ...createActions(task), ...createV2Actions(task) }).map(([name, action]) => [
@@ -844,8 +854,11 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
           steps.push({ node: context.nodeId, exitCode: result.exitCode, stdout: result.stdout ?? '' })
           scenario.after?.[context.nodeId]?.(world)
           if (!interrupted && scenario.restartAfter?.step === context.nodeId) {
-            interrupted = true
-            control.halt('the driver stopped mid-round')
+            restartRuns += 1
+            if (restartRuns >= (scenario.restartAfter.occurrence ?? 1)) {
+              interrupted = true
+              control.halt('the driver stopped mid-round')
+            }
           }
           return result
         }
@@ -965,7 +978,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
   let result = await runEngine(engineOptions())
   if (scenario.restartAfter) {
     if (!interrupted || result.exitCode !== 2) throw new Error('the first driver did not stop at its checkpoint')
-    scenario.restartAfter.beforeResume()
+    scenario.restartAfter.beforeResume({ checkpointFile: checkpointPath(runDirectory(runtimeDir, TASK)) })
     if (scenario.restartAfter.rulingResume === true) rulingResumeOwed = true
     task = await makeTask()
     control = createRunControl()

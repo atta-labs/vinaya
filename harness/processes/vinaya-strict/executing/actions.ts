@@ -2,6 +2,7 @@ import { assessRound, findingKey, recordDeveloperAttempt } from '../tools/dev-re
 import type {
   Confidence,
   DevReviewLoopEventInput,
+  FindingIdentity,
   LoopState,
   Observations,
   PauseReason,
@@ -1148,8 +1149,14 @@ export function acceptedAssumptionsFor(results: Results, round: number, head: st
 
 /** One finding a review round handed the Developer, as that round's reviewer stated it. */
 export interface HandedFinding {
-  /** The controller's finding key (`<role>:<file>:<fingerprint>`): the identity budgets and contests are matched on. */
+  /** The controller's finding key (`<role>:<file>:<fingerprint>`): how this round's reviewer worded it. */
   key: string
+  /**
+   * The loop identity assessment issued the finding, which budgets and contests are matched on. Absent for a blocking
+   * finding no identity was issued to (a non-blocking one) and in a record written before identities existed, where
+   * the key stands in.
+   */
+  id?: string
   /** The reviewing seat that raised it; the fresh review of that same seat judges a contest of it. */
   role: VerdictObservation['role']
   severity: string
@@ -1160,22 +1167,30 @@ export interface HandedFinding {
 /**
  * The findings a review round hands the Developer, by the handoff id each one is named under (`R<round>-CR-<n>`,
  * `R<round>-SEC-<n>`). The ids come from the handoff's own numbering, never a second scheme: each finding is run
- * through `handoffFindings` alone, so a deferred finding, which the handoff omits, is omitted here too.
+ * through `handoffFindings` alone, so a deferred finding, which the handoff omits, is omitted here too. The handoff id
+ * stays the Developer's lookup handle; `identities` (the round's own assessment) adds the loop identity of each blocking
+ * finding, matched to its row by the seat and position it was reported at, so two findings of one seat each keep their own.
  */
-export function handedFindings(round: number, verdicts: readonly VerdictObservation[]): Record<string, HandedFinding> {
+export function handedFindings(
+  round: number,
+  verdicts: readonly VerdictObservation[],
+  identities: readonly FindingIdentity[] = []
+): Record<string, HandedFinding> {
   const handed: Record<string, HandedFinding> = {}
   for (const verdict of verdicts)
-    for (const finding of verdict.findings) {
+    verdict.findings.forEach((finding, position) => {
       const [entry] = handoffFindings(round, { ...verdict, findings: [finding] })
-      if (entry === undefined) continue
+      if (entry === undefined) return
+      const id = identities.find((issued) => issued.role === verdict.role && issued.index === position)?.id
       handed[entry.id] = {
         key: findingKey(verdict.role, finding),
+        ...(id === undefined ? {} : { id }),
         role: verdict.role,
         severity: finding.severity,
         location: finding.location ?? '',
         description: finding.description ?? ''
       }
-    }
+    })
   return handed
 }
 
@@ -2536,10 +2551,16 @@ function assessVerdictsAction(task: TaskInput, context: ActionContext): { exitCo
   // The contests the Developer's accepted turn reported for exactly the candidate these reviewers judged. A contest
   // decides nothing here: the assessment reads the fresh verdicts, and a finding still blocking is an upheld contest.
   const reviewedHead = state0.pending?.stats.head
+  // A contest names the loop identity its finding was issued, or the finding's key in a record that predates identities.
   const contested =
-    reviewedHead === undefined ? [] : acceptedContestsFor(results, round, reviewedHead).map((contest) => contest.key)
+    reviewedHead === undefined
+      ? []
+      : acceptedContestsFor(results, round, reviewedHead).map((contest) => contest.id ?? contest.key)
   const assessment = assessRound(state0, { kind: 'verdicts', round, verdicts, returned, contested }, task.clock)
   const { decision, state } = assessment
+  // The identities this round's assessment issued, by the seat and position each finding was reported at.
+  const issued = state.findingLedger?.reports.at(-1)
+  const identities = issued?.round === round ? (issued.identities ?? []) : []
   // The findings set aside rather than let block, round by round, for the publish step to track.
   const deferredFindings = [
     ...recordedDeferredFindings(results).filter((entry) => entry.round !== round),
@@ -2550,7 +2571,7 @@ function assessVerdictsAction(task: TaskInput, context: ActionContext): { exitCo
     events: assessment.events,
     deferredFindings,
     // The findings this round hands the Developer, so a contest of one can be tied to its seat and finding.
-    handedFindings: handedFindings(round, verdicts),
+    handedFindings: handedFindings(round, verdicts, identities),
     sendBack: decision.type === 'publish' ? null : { kind: 'review' }
   })
   if (decision.type === 'pause') {
