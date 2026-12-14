@@ -47,6 +47,16 @@ export const subjects = {
     closed: true
   },
   person: { asked: true, answered: true },
+  batch: {
+    started: true,
+    taskDispatched: true,
+    taskWaiting: true,
+    taskPaused: true,
+    taskReadyToMerge: true,
+    taskMerged: true,
+    completed: true,
+    startRefused: true
+  },
   forge: { validated: true, refused: true, written: true },
   action: { verified: true },
   command: { completed: true },

@@ -62,7 +62,15 @@ export const EVENT_NAMES = {
   changeMerged: 'vinaya.change.merged',
   changeReverted: 'vinaya.change.reverted',
   changeIncident: 'vinaya.change.incident',
-  changeClosed: 'vinaya.change.closed'
+  changeClosed: 'vinaya.change.closed',
+  batchStarted: 'vinaya.batch.started',
+  batchTaskDispatched: 'vinaya.batch.task_dispatched',
+  batchTaskWaiting: 'vinaya.batch.task_waiting',
+  batchTaskPaused: 'vinaya.batch.task_paused',
+  batchTaskReadyToMerge: 'vinaya.batch.task_ready_to_merge',
+  batchTaskMerged: 'vinaya.batch.task_merged',
+  batchCompleted: 'vinaya.batch.completed',
+  batchStartRefused: 'vinaya.batch.start_refused'
 } as const
 
 export const ATTRIBUTE_NAMES = {
@@ -230,7 +238,18 @@ export const ATTRIBUTE_NAMES = {
   answeredBy: 'vinaya.person.answered_by',
   // Outside actions
   target: 'vinaya.outside.target',
-  action: 'vinaya.outside.action'
+  action: 'vinaya.outside.action',
+  // Batch
+  batchTranche: 'vinaya.batch.tranche',
+  batchId: 'vinaya.batch.id',
+  batchTaskNumber: 'vinaya.batch.task.number',
+  batchTaskIssue: 'vinaya.batch.task.issue',
+  batchTaskAddressee: 'vinaya.batch.task.addressee',
+  batchTaskNumbers: 'vinaya.batch.task_numbers',
+  batchTaskIssues: 'vinaya.batch.task_issues',
+  batchTaskOutcomes: 'vinaya.batch.task_outcomes',
+  batchTaskRulingCounts: 'vinaya.batch.task_ruling_counts',
+  batchWallMs: 'vinaya.batch.wall_ms'
 } as const
 
 export type SpanName = (typeof SPAN_NAMES)[keyof typeof SPAN_NAMES]

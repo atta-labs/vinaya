@@ -21,7 +21,7 @@ import { redact } from '../contract/redact.js'
 import { CUSTOM_TEXT_MAX_LENGTH, type CustomFieldValue } from '../contract/custom.js'
 import { type RunIdGenerator, type SpanParent, spanIdFor } from '../contract/ids.js'
 
-export type AttributeValue = string | number | boolean | string[] | boolean[] | undefined
+export type AttributeValue = string | number | boolean | string[] | number[] | boolean[] | undefined
 export type Attrs = Record<string, AttributeValue>
 
 type OpenSpan = { span: Span; ref: SpanParent }
@@ -136,7 +136,7 @@ export function sanitize(
       typeof value === 'string'
         ? bound(redact(value, core.home))
         : Array.isArray(value)
-          ? (value.map((v) => (typeof v === 'string' ? bound(redact(v, core.home)) : v)) as string[] | boolean[])
+          ? (value.map((v) => (typeof v === 'string' ? bound(redact(v, core.home)) : v)) as typeof value)
           : value
   }
   return out

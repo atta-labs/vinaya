@@ -136,6 +136,14 @@ const cases: Case[] = [
   { type: E.changeClosed, record: record(E.changeClosed, { [A.workChange]: '318' }), kind: 'information' },
   { type: E.changeReverted, record: record(E.changeReverted, { [A.workChange]: '318' }), kind: 'information' },
   { type: E.changeIncident, record: record(E.changeIncident, { [A.workChange]: '318' }), kind: 'failed' },
+  { type: E.batchStarted, record: record(E.batchStarted, {}), kind: 'starting' },
+  { type: E.batchTaskDispatched, record: record(E.batchTaskDispatched, {}), kind: 'working' },
+  { type: E.batchTaskWaiting, record: record(E.batchTaskWaiting, {}), kind: 'waiting' },
+  { type: E.batchTaskPaused, record: record(E.batchTaskPaused, {}), kind: 'paused' },
+  { type: E.batchTaskReadyToMerge, record: record(E.batchTaskReadyToMerge, {}), kind: 'done' },
+  { type: E.batchTaskMerged, record: record(E.batchTaskMerged, {}), kind: 'done' },
+  { type: E.batchCompleted, record: record(E.batchCompleted, {}), kind: 'done' },
+  { type: E.batchStartRefused, record: record(E.batchStartRefused, {}), kind: 'failed' },
   { type: 'a declared custom event', record: record('acme.deployed', { region: 'eu' }), kind: 'information' }
 ]
 
