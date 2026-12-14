@@ -61,7 +61,40 @@ import {
   parseIssueSurface,
   recordedBeyondSurfacePaths
 } from '../../tools/task-contract/issue-validation'
-import { verifyBranchGeneratedOutputs } from '../../tools/task-contract/generated-output'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { verifyBranchGeneratedOutputs } from '../../tools/task-contract/generated-output'
+
+const GENERATOR_MODULE = 'harness/processes/vinaya-strict/tools/task-contract/generated-output.ts'
+
+/**
+ * The generated-output verifier as the default branch holds it, read from a git object and loaded from a
+ * scratch file: the branch's own copy never decides what bytes are authentic. The module has no repository
+ * imports. `null` (no exemption) when the base holds no such module or it cannot be loaded.
+ */
+async function loadBaseVerifier(baseRef: string): Promise<typeof verifyBranchGeneratedOutputs | null> {
+  let source: string
+  try {
+    source = execFileSync('git', ['show', `${baseRef}:${GENERATOR_MODULE}`], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    })
+  } catch {
+    return null
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'base-generated-output-'))
+  try {
+    const file = join(dir, 'generated-output.ts')
+    writeFileSync(file, source)
+    const loaded = (await import(file)) as { verifyBranchGeneratedOutputs?: typeof verifyBranchGeneratedOutputs }
+    return loaded.verifyBranchGeneratedOutputs ?? null
+  } catch {
+    return null
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
 import { parseTaskBranchIdentity } from '../../tools/task-contract/task-branch-identity'
 import { createForgeSource } from '../../tools/sources/forge-adapter.js'
 import { exitOnIncompleteForgeSnapshot, snapshotIssue } from '@harness/kernel/adapters/code-host/github/forge-snapshot'
@@ -240,7 +273,8 @@ async function checkAgainstIssue(issue: number): Promise<void> {
   // Controller-generated output: the default branch's own list, a rerun of the
   // built-in generator over each generated commit's parent, and a path no other
   // commit touched. Anything else gets the ordinary judgment below.
-  const generated = verifyBranchGeneratedOutputs({ cwd: process.cwd(), baseRef: diffBase }).exempt
+  const generated =
+    (await loadBaseVerifier(diffBase))?.({ cwd: process.cwd(), baseRef: diffBase }).exempt ?? new Set<string>()
   const result = checkSurfaceScope(files, surface.value, recordedBeyondSurfacePaths(resolvePrBody()), generated)
   if (!result.ok) {
     const v = result.violation
