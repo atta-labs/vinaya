@@ -2,7 +2,8 @@ import { describe, expect, it } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
-  GENERATED_ARTIFACT_WRITERS,
+  generatedArtifactWriters,
+  skillRoles,
   NON_SOURCED_GENERATED_FILES,
   readGeneratedArtifactSources,
   directSources,
@@ -47,8 +48,22 @@ describe('generated artifact sources', () => {
           ? [op.path]
           : []
     )
-    const mapped = Object.keys(GENERATED_ARTIFACT_WRITERS).filter((path) => !path.startsWith('.husky/'))
+    const mapped = Object.keys(generatedArtifactWriters(ROOT)).filter((path) => !path.startsWith('.husky/'))
     expect([...mapped, ...NON_SOURCED_GENERATED_FILES].sort()).toEqual(generated.sort())
+  })
+
+  it('derives the role skill paths from role discovery, each role under both skill directories', () => {
+    const roles = skillRoles(ROOT)
+    // A role file whose actor is human, and a retired role, are never discovered: the same filter the installer applies.
+    expect(roles).not.toContain('principal')
+    expect(roles).not.toContain('brief-author')
+    expect(roles).toContain('developer')
+    const skillPaths = Object.keys(generatedArtifactWriters(ROOT)).filter((path) => path.endsWith('/SKILL.md'))
+    expect(skillPaths.sort()).toEqual(
+      roles
+        .flatMap((role) => ['.agents/skills', '.claude/skills'].map((dir) => `${dir}/vinaya-${role}/SKILL.md`))
+        .sort()
+    )
   })
 
   it('lists only real files: the writer and its direct imports', () => {

@@ -708,6 +708,182 @@ describe('controller-generated output through the version 2 publication tools', 
       expect(failing.pushes).toHaveLength(0)
     })
 
+    /**
+     * A repository whose default branch holds a process definition, a published package and the loop scenario
+     * corpus, with every registered generator listed. The branch is cut from that default branch.
+     */
+    const publicationRepo = () => {
+      const PROCESS = 'harness/processes/vinaya-strict'
+      const SNAPSHOT = 'scripts/package-compat/snapshot.json'
+      const fixture = makeGeneratedOutputRepo({
+        'managed-files': ['AGENTS.md'],
+        'process-version': [`${PROCESS}/process.yaml`],
+        'package-compat-snapshot': [SNAPSHOT],
+        'loop-scenario-baseline': [CORPUS_REL]
+      })
+      fixture.git('checkout', '-q', 'main')
+      fixture.write(`${PROCESS}/process.yaml`, 'version: 1.0.0\nflow: loops/flow.yaml\nroles:\n  - developer\n')
+      fixture.write(`${PROCESS}/executing/actions.ts`, 'export const binding = 1\n')
+      fixture.write(
+        SNAPSHOT,
+        `${JSON.stringify({ schema: 's', schemaVersion: 1, packages: { '@x/pkg': { dir: 'packages/pkg', internalModules: [], subpaths: {}, files: [] } } })}\n`
+      )
+      fixture.write('packages/pkg/src/index.ts', 'export const a = 1\n')
+      fixture.write('AGENTS.md', 'old pointer\n')
+      fixture.commit('Chore: seed the default branch')
+      fixture.git('branch', '-f', 'origin/main', 'main')
+      fixture.git('checkout', '-q', '-B', 'task/fixture/1', 'main')
+      const programs: string[] = []
+      const runProgram = (cwd: string, args: string[]) => {
+        programs.push(args[0] === 'scripts/package-compat/facts.ts' ? 'package' : 'managed')
+        if (args[0] === 'scripts/package-compat/facts.ts') {
+          writeFileSync(join(cwd, SNAPSHOT), `${JSON.stringify({ regenerated: true })}\n`)
+          return { ok: true, output: '' }
+        }
+        writeFileSync(join(cwd, 'AGENTS.md'), 'new pointer\n')
+        return { ok: true, output: `${JSON.stringify({ ok: true, changed: ['AGENTS.md'] })}\n` }
+      }
+      return { fixture, PROCESS, SNAPSHOT, programs, runProgram }
+    }
+
+    test(`${agent}: the first publication refreshes the baseline, managed files, version and package snapshot in order`, async () => {
+      const { fixture, PROCESS, SNAPSHOT, programs, runProgram } = publicationRepo()
+      try {
+        fixture.write(`${PROCESS}/executing/actions.ts`, 'export const binding = 2\n')
+        fixture.write('packages/pkg/src/index.ts', 'export const a = 2\nexport const b = 1\n')
+        fixture.write(FIXTURE_LOOP_FILE, 'export const a = 3\n')
+        fixture.commit('Feat(engine): change a governed binding, a published source and a loop file')
+        const control = createGeneratedOutputControl({
+          worktree: fixture.root,
+          runtimeRoot: fixture.root,
+          task: 8,
+          trustedRefs: () => ['origin/main'],
+          runProgram
+        })
+        const tools = contextFor(
+          world0(),
+          agent,
+          { produce: () => control.produce(fixture.git('rev-parse', 'HEAD').trim()), verify: control.verify },
+          null
+        )
+        expect(await tools.publishChanges(HEADER)).toMatchObject({ ok: true })
+        const trailers = fixture
+          .git(
+            'log',
+            '--reverse',
+            '--format=%(trailers:key=Vinaya-Generated-Output,valueonly,separator=)',
+            'origin/main..HEAD'
+          )
+          .split('\n')
+          .filter((line) => line.trim() !== '')
+        // The developer's commit first, then each generator in the controller's order over the tree before it.
+        expect(trailers).toEqual([
+          'managed-files',
+          'process-version',
+          'package-compat-snapshot',
+          'loop-scenario-baseline'
+        ])
+        expect(fixture.git('show', `HEAD:${PROCESS}/process.yaml`)).toContain('version: 1.0.1')
+        expect(fixture.git('show', `HEAD:${SNAPSHOT}`)).toContain('regenerated')
+        expect(fixture.git('show', 'HEAD:AGENTS.md')).toBe('new pointer\n')
+        expect(fixture.git('show', `HEAD:${CORPUS_REL}`)).not.toContain('0'.repeat(64))
+        // Each generator ran twice (the determinism proof); the package writer only because its trigger fired.
+        expect(programs).toEqual(['managed', 'managed', 'package', 'package'])
+        const observations = readFileSync(join(fixture.root, 'generated-output', '8.observations.jsonl'), 'utf8')
+          .split('\n')
+          .filter(Boolean)
+          .map(
+            (line) =>
+              JSON.parse(line) as { generator: string; triggered: boolean; outputDigest: string; elapsedMs: number }
+          )
+        expect(observations.map((o) => [o.generator, o.triggered])).toEqual([
+          ['managed-files', true],
+          ['process-version', true],
+          ['package-compat-snapshot', true],
+          ['loop-scenario-baseline', true]
+        ])
+        expect(observations.every((o) => /^[0-9a-f]{64}$/.test(o.outputDigest) && o.elapsedMs >= 0)).toBe(true)
+        // The controller's own commits are accounted for by their generators: no Developer change remains for them.
+        expect([...control.verify(fixture.git('rev-parse', 'HEAD').trim())].sort()).toEqual(
+          ['AGENTS.md', CORPUS_REL, `${PROCESS}/process.yaml`, SNAPSHOT].sort()
+        )
+      } finally {
+        fixture.cleanup()
+      }
+    })
+
+    test(`${agent}: a change that moves no governed file and no published source runs neither the version nor the package writer`, async () => {
+      const { fixture, PROCESS, programs } = publicationRepo()
+      try {
+        fixture.write(FIXTURE_LOOP_FILE, 'export const a = 9\n')
+        fixture.write('packages/pkg/tests/index.test.ts', 'export {}\n')
+        fixture.commit('Feat(engine): change a loop file and a test')
+        // Every managed file is current on this branch, so the installer has nothing to write.
+        const quiet = (_cwd: string, args: string[]) => {
+          programs.push(args[0] === 'scripts/package-compat/facts.ts' ? 'package' : 'managed')
+          return { ok: true, output: `${JSON.stringify({ ok: true, changed: [] })}\n` }
+        }
+        const control = createGeneratedOutputControl({
+          worktree: fixture.root,
+          runtimeRoot: fixture.root,
+          task: 8,
+          trustedRefs: () => ['origin/main'],
+          runProgram: quiet
+        })
+        const tools = contextFor(
+          world0(),
+          agent,
+          { produce: () => control.produce(fixture.git('rev-parse', 'HEAD').trim()), verify: control.verify },
+          null
+        )
+        expect(await tools.publishChanges(HEADER)).toMatchObject({ ok: true })
+        expect(programs.filter((p) => p === 'package')).toEqual([])
+        expect(fixture.git('show', `HEAD:${PROCESS}/process.yaml`)).toContain('version: 1.0.0')
+        const observed = readFileSync(join(fixture.root, 'generated-output', '8.observations.jsonl'), 'utf8')
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as { generator: string; triggered: boolean })
+        expect(observed.find((o) => o.generator === 'package-compat-snapshot')?.triggered).toBe(false)
+        expect(observed.find((o) => o.generator === 'process-version')?.triggered).toBe(false)
+      } finally {
+        fixture.cleanup()
+      }
+    })
+
+    test(`${agent}: a managed regeneration that writes an unlisted path stops before publication and keeps the work`, async () => {
+      const { fixture } = publicationRepo()
+      try {
+        fixture.write(FIXTURE_LOOP_FILE, 'export const a = 4\n')
+        fixture.commit('Feat(engine): change a loop file')
+        const control = createGeneratedOutputControl({
+          worktree: fixture.root,
+          runtimeRoot: fixture.root,
+          task: 8,
+          trustedRefs: () => ['origin/main'],
+          runProgram: (cwd) => {
+            writeFileSync(join(cwd, '.mcp.json'), '{}\n')
+            return { ok: true, output: `${JSON.stringify({ ok: true, changed: ['.mcp.json'] })}\n` }
+          }
+        })
+        const world = world0()
+        const stopped = await contextFor(
+          world,
+          agent,
+          { produce: () => control.produce(fixture.git('rev-parse', 'HEAD').trim()), verify: control.verify },
+          null
+        ).publishChanges(HEADER)
+        expect(stopped.ok).toBe(false)
+        if (!stopped.ok) {
+          expect(stopped.error.check).toBe('generated-output')
+          expect(stopped.error.output).toContain('.mcp.json')
+        }
+        expect(world.pushes).toHaveLength(0)
+        expect(fixture.git('rev-list', '--count', 'origin/main..HEAD').trim()).toBe('1')
+      } finally {
+        fixture.cleanup()
+      }
+    })
+
     test(`${agent}: the loop baseline guard still refuses first when the default branch lists no generator`, async () => {
       const world = world0()
       const produce = mock(() => ({ ok: true as const, committed: null }))

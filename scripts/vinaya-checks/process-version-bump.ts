@@ -191,6 +191,44 @@ export function definitionChangedBeyondVersion(base: string, head: string): bool
   return strip(base) !== strip(head)
 }
 
+/**
+ * The changed files that govern how the process works: `process.yaml` when it differs beyond its `version` line, and
+ * each other changed file the head definition governs. The one rule both this check and the controller's
+ * generated version commit apply.
+ */
+export function governedChanges(baseText: string, headText: string, changedFiles: readonly string[]): string[] {
+  const governed = governedFiles(parseProcessDefinition(headText, 'head'))
+  return changedFiles.filter((file) =>
+    file === PROCESS_FILE ? definitionChangedBeyondVersion(baseText, headText) : governed.has(file)
+  )
+}
+
+/**
+ * The text of `process.yaml` with the version a governed edit needs: unchanged when no governed file changed or the
+ * head version already outranks the base version, otherwise the base version with its patch raised by one. A
+ * version that is not semantic on either side raises the same `Undecidable` the check does.
+ */
+export function withRequiredProcessVersion(
+  baseText: string,
+  headText: string,
+  changedFiles: readonly string[]
+): string {
+  if (governedChanges(baseText, headText, changedFiles).length === 0) return headText
+  const base = parseProcessDefinition(baseText, 'base').version
+  const head = parseProcessDefinition(headText, 'head').version
+  if (compareSemVer(parseSemVer(head) as SemVer, parseSemVer(base) as SemVer) > 0) return headText
+  const parsed = parseSemVer(base) as SemVer
+  const next = `${parsed.major}.${parsed.minor}.${parsed.patch + 1}`
+  let replaced = false
+  const lines = headText.split('\n').map((line) => {
+    if (replaced || !VERSION_LINE_RE.test(line)) return line
+    replaced = true
+    return `version: ${next}`
+  })
+  if (!replaced) throw new Undecidable(`${PROCESS_FILE} has no top-level version line.`, 'Add one.', PROCESS_FILE)
+  return lines.join('\n')
+}
+
 function git(args: string[]): string | null {
   try {
     return execFileSync('git', args, {
@@ -267,10 +305,7 @@ function decide(): { changed: string[]; base: string; head: string } | { skipped
   }
   const base = parseProcessDefinition(baseText, 'base')
 
-  const governed = governedFiles(head)
-  const changed = changedFiles.filter((file) =>
-    file === PROCESS_FILE ? definitionChangedBeyondVersion(baseText, headText) : governed.has(file)
-  )
+  const changed = governedChanges(baseText, headText, changedFiles)
   if (changed.length === 0) return { skipped: true }
   return { changed, base: base.version, head: head.version }
 }

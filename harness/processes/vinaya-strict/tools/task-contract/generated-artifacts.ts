@@ -1,19 +1,17 @@
 import { readFileSync, existsSync, statSync } from 'node:fs'
-import { dirname, isAbsolute, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { resolveAliasedPath } from '@harness/kernel/imports/alias-table.js'
+import { discoverRoleNames } from '../../integration/agents-skills-emitter'
+import { DOCTRINE_TREE } from '../doctrine/doctrine-map'
 
-/** The roles the installer writes a skill for. */
-const SKILL_ROLES = [
-  'architect',
-  'archivist',
-  'developer',
-  'operator',
-  'plan-reviewer',
-  'planner',
-  'reviewer',
-  'security',
-  'tranche-archivist'
-] as const
+/**
+ * The roles the installer writes a skill for in the repository at `root`: the installer's own role discovery, so
+ * each role's actor (a human seat has no skill) and the declared retirement filter apply here exactly as they do
+ * when the installer writes the files, and a role added later needs no edit here.
+ */
+export function skillRoles(root: string): string[] {
+  return discoverRoleNames(join(root, DOCTRINE_TREE))
+}
 
 const INTEGRATION = 'harness/processes/vinaya-strict/integration/'
 
@@ -29,7 +27,19 @@ const INTEGRATION = 'harness/processes/vinaya-strict/integration/'
  */
 const ARTIFACTS = `${INTEGRATION}artifacts.ts`
 const SKILLS = `${INTEGRATION}agents-skills-emitter.ts`
-export const GENERATED_ARTIFACT_WRITERS: Readonly<Record<string, string>> = {
+/** The module that writes each generated file of the repository at `root`; the role skills follow its role discovery. */
+export function generatedArtifactWriters(root: string): Readonly<Record<string, string>> {
+  return {
+    ...FIXED_ARTIFACT_WRITERS,
+    ...Object.fromEntries(
+      skillRoles(root).flatMap((role) =>
+        ['.agents/skills', '.claude/skills'].map((directory) => [`${directory}/vinaya-${role}/SKILL.md`, SKILLS])
+      )
+    )
+  }
+}
+
+const FIXED_ARTIFACT_WRITERS: Readonly<Record<string, string>> = {
   '.mcp.json': `${INTEGRATION}adapters.ts`,
   'AGENTS.md': ARTIFACTS,
   'CLAUDE.md': ARTIFACTS,
@@ -48,12 +58,7 @@ export const GENERATED_ARTIFACT_WRITERS: Readonly<Record<string, string>> = {
   '.claude/commands/vinaya.md': `${INTEGRATION}claude-command-emitter.ts`,
   '.gemini/commands/vinaya.toml': `${INTEGRATION}gemini-command-emitter.ts`,
   '.claude/settings.json': `${INTEGRATION}claude-stop-hook-emitter.ts`,
-  '.claude/hooks/track-transcript.sh': `${INTEGRATION}claude-stop-hook-emitter.ts`,
-  ...Object.fromEntries(
-    SKILL_ROLES.flatMap((role) =>
-      ['.agents/skills', '.claude/skills'].map((directory) => [`${directory}/vinaya-${role}/SKILL.md`, SKILLS])
-    )
-  )
+  '.claude/hooks/track-transcript.sh': `${INTEGRATION}claude-stop-hook-emitter.ts`
 }
 
 /** Generated files the installer writes that no source decides, so no pin can make them drift. */
@@ -144,14 +149,15 @@ export function repositoryImportTree(root: string): ImportTree {
 export function readGeneratedArtifactSources(root: string): GeneratedArtifactSources[] {
   const tree = repositoryImportTree(root)
   const direct = new Map<string, string[]>()
-  return Object.entries(GENERATED_ARTIFACT_WRITERS).flatMap(([path, writer]) => {
+  const writers = generatedArtifactWriters(root)
+  return Object.entries(writers).flatMap(([path, writer]) => {
     if (!existsSync(resolve(root, writer))) return []
     // A generated file this repository does not have cannot drift, and no Surface can name it.
     if (!existsSync(resolve(root, path))) return []
     let sources = direct.get(writer)
     if (!sources) {
       // A writer that calls another writer for that writer's own file takes none of its content.
-      const others = new Set(Object.values(GENERATED_ARTIFACT_WRITERS).filter((other) => other !== writer))
+      const others = new Set(Object.values(writers).filter((other) => other !== writer))
       sources = directSources(writer, tree).filter((source) => !others.has(source))
       direct.set(writer, sources)
     }

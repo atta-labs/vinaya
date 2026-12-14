@@ -1,7 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { DOCTRINE_CONTENT_LAYOUT } from '../doctrine-source.js'
 import { createFileDoctrineSource } from './doctrine-file-adapter'
 
 const REPO_ROOT = join(import.meta.dir, '../../../../..')
@@ -44,12 +45,13 @@ describe('createFileDoctrineSource — configured root', () => {
 
 describe('createFileDoctrineSource — real doctrine tree', () => {
   it('reads this repo real doctrine files', async () => {
-    const doctrine = await createFileDoctrineSource({
-      root: join(REPO_ROOT, 'harness/processes/vinaya-strict')
-    }).getDoctrine()
+    const root = join(REPO_ROOT, 'harness/processes/vinaya-strict')
+    const doctrine = await createFileDoctrineSource({ root }).getDoctrine()
     expect(doctrine.enforcement).toContain('Ring 0')
-    // 10 role files, per the process's actions.test.ts's own invariant.
-    expect(doctrine.roles).toHaveLength(10)
+    // One role file per source the doctrine map names that exists at the root, never a hand-kept count.
+    const present = DOCTRINE_CONTENT_LAYOUT.roles.filter((file) => existsSync(join(root, file.source)))
+    expect(present.length).toBeGreaterThan(0)
+    expect(doctrine.roles.map((r) => r.path)).toEqual(present.map((file) => file.key))
     expect(doctrine.contracts.length).toBeGreaterThan(0)
     expect(doctrine.roles.every((r) => r.path.startsWith('roles/'))).toBe(true)
   })

@@ -1,15 +1,41 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { PROCESS_FILE, withRequiredProcessVersion } from '../../../../../scripts/vinaya-checks/process-version-bump'
 
 /** The scenario corpus whose recorded loop-file digests the `loop-scenario-baseline` generator refreshes. */
 export const CORPUS_REL = 'harness/processes/vinaya-strict/fixtures/dev-review-engine-scenarios.json'
 
-/** This module is the generator's whole code; a branch that edits it earns no exemption (see `verifyBranchGeneratedOutputs`). */
+/** The package-compatibility snapshot the `package-compat-snapshot` generator writes. */
+export const PACKAGE_SNAPSHOT_REL = 'scripts/package-compat/snapshot.json'
+
+/** This module is every generator's shared code; a branch that edits it earns no exemption (see `verifyBranchGeneratedOutputs`). */
 export const GENERATOR_CODE_PATHS: readonly string[] = [
   'harness/processes/vinaya-strict/tools/task-contract/generated-output.ts'
+]
+
+/**
+ * The code only one generator runs, beyond the shared module. A branch that edits any of it earns no exemption for
+ * that generator's output, and the other generators keep theirs: a path, or a folder whose whole tree must match.
+ */
+export const GENERATOR_OWN_CODE_PATHS: Readonly<Record<string, readonly string[]>> = {
+  'managed-files': ['apps/cli/src/commands/upgrade.ts', 'harness/processes/vinaya-strict/integration'],
+  'process-version': ['scripts/vinaya-checks/process-version-bump.ts'],
+  'package-compat-snapshot': ['scripts/package-compat/facts.ts']
+}
+
+/**
+ * Paths the managed-files generator never writes, whatever the configuration lists: the adopter's own content and
+ * the vendor settings that hold permission allowlists.
+ */
+export const MANAGED_WRITES_FORBIDDEN: readonly string[] = [
+  'vinaya.config.json',
+  '.vinaya/doc-owners',
+  '.claude/settings.json',
+  '.claude/settings.local.json',
+  '.codex/hooks.json'
 ]
 
 function fileDigest(root: string, rel: string): string | null {
@@ -54,12 +80,23 @@ export const GENERATED_OUTPUT_TRAILER = 'Vinaya-Generated-Output'
 /** The commit header of the controller's generated commit. */
 export const GENERATED_OUTPUT_HEADER = 'Chore(engine): Regenerate controller-generated outputs'
 
-export type GeneratorId = 'loop-scenario-baseline'
+export type GeneratorId = 'managed-files' | 'process-version' | 'package-compat-snapshot' | 'loop-scenario-baseline'
 
-/** The generator identities this controller knows, each with the one set of paths it may write. */
-export const BUILT_IN_GENERATORS: Readonly<Record<GeneratorId, { outputs: readonly string[] }>> = {
+/**
+ * The generator identities this controller knows, in the order the controller runs them: each one runs over the
+ * tree the one before it committed, and the loop baseline runs last because it records digests of loop files the
+ * others may have changed. Each has the one set of paths it may write; `configured` marks the one whose paths are
+ * the default branch's own closed list (every file the installer owns), bounded by `MANAGED_WRITES_FORBIDDEN`.
+ */
+export const BUILT_IN_GENERATORS: Readonly<Record<GeneratorId, { outputs: readonly string[]; configured?: true }>> = {
+  'managed-files': { outputs: [], configured: true },
+  'process-version': { outputs: [PROCESS_FILE] },
+  'package-compat-snapshot': { outputs: [PACKAGE_SNAPSHOT_REL] },
   'loop-scenario-baseline': { outputs: [CORPUS_REL] }
 }
+
+/** The identities in controller order. */
+export const GENERATOR_ORDER = Object.keys(BUILT_IN_GENERATORS) as GeneratorId[]
 
 export type GeneratedOutputsConfig = Partial<Record<GeneratorId, readonly string[]>>
 
@@ -93,8 +130,13 @@ export function parseGeneratedOutputs(raw: unknown): ParsedGeneratedOutputs {
       continue
     }
     const bad = paths.filter((p: string) => !isExactGeneratedOutputPath(p))
+    const configured = BUILT_IN_GENERATORS[id].configured === true
     const foreign = paths.filter(
-      (p: string) => isExactGeneratedOutputPath(p) && !BUILT_IN_GENERATORS[id].outputs.includes(p)
+      (p: string) =>
+        isExactGeneratedOutputPath(p) &&
+        (configured
+          ? MANAGED_WRITES_FORBIDDEN.includes(p) || p === '.git' || p.startsWith('.git/')
+          : !BUILT_IN_GENERATORS[id].outputs.includes(p))
     )
     if (bad.length > 0) errors.push(`\`${id}\` lists a non-exact path: ${bad.join(', ')}`)
     else if (foreign.length > 0) errors.push(`\`${id}\` lists a path the generator never writes: ${foreign.join(', ')}`)
@@ -175,7 +217,209 @@ export function createGitHistory(cwd: string): GeneratedOutputHistory {
 
 export type GeneratorRunResult = { ok: true; outputs: Map<string, Buffer> } | { ok: false; reason: string }
 
-export type GeneratorImpl = (readAt: (path: string) => Buffer | null, scratch: string) => Map<string, Buffer>
+/** What the controller records about one generator run: whether its trigger fired, how long it took and its output digest. */
+export type GeneratorObservation = {
+  generator: GeneratorId
+  /** False when the trigger found nothing to regenerate, so the generator did no work beyond deciding. */
+  triggered: boolean
+  /** The inputs that fired the trigger, or why it did not fire. */
+  reason: string
+  elapsedMs: number
+  /** SHA-256 over the sorted output paths and bytes; the digest of no output when nothing was written. */
+  outputDigest: string
+  outputPaths: string[]
+}
+
+/**
+ * What a generator needs beyond the pinned tree it reads: the default branch's merged tip, the paths the pinned tree
+ * changes against it, the tree itself on disk for generators that run the repository's own programs, and a place to
+ * say whether its trigger fired. `base` and `changedSinceBase` answer `null`/`[]` when no trusted base is known, and a
+ * generator that needs one then writes nothing.
+ */
+export type GeneratorContext = {
+  readBase: (path: string) => Buffer | null
+  changedSinceBase: () => string[] | null
+  /** Extracts the pinned tree into an empty folder, with the dependency folder linked in. */
+  extractTree: (destination: string) => void
+  /** Replaces the `bun` program run over an extracted tree; tests inject a counting stand-in. */
+  runProgram?: (cwd: string, args: string[], timeoutMs: number) => { ok: boolean; output: string }
+  /** Said by the generator once it knows whether its trigger fired. */
+  trigger: (triggered: boolean, reason: string) => void
+}
+
+const NO_CONTEXT: GeneratorContext = {
+  readBase: () => null,
+  changedSinceBase: () => null,
+  extractTree: () => {
+    throw new Error('no tree can be extracted without a repository')
+  },
+  trigger: () => {}
+}
+
+/** The merge-base of the trusted default-branch tip and the candidate, or `null` when git cannot say. */
+export function mergeBaseOf(cwd: string, trustedRef: string, rev: string): string | null {
+  try {
+    return execFileSync('git', ['merge-base', trustedRef, rev], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).trim()
+  } catch {
+    return null
+  }
+}
+
+/** A context over the repository at `cwd`: `rev` is the pinned tree a generator reads, `base` the merged default-branch commit. */
+export function gitGeneratorContext(cwd: string, rev: string, base: string | null): GeneratorContext {
+  const history = createGitHistory(cwd)
+  return {
+    readBase: (path) => (base === null ? null : history.bytes(base, path)),
+    changedSinceBase: () => (base === null ? null : history.changedPaths(rev, base)),
+    trigger: () => {},
+    extractTree: (destination) => {
+      mkdirSync(destination, { recursive: true })
+      const archive = execFileSync('git', ['archive', '--format=tar', rev], {
+        cwd,
+        maxBuffer: 1024 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'pipe']
+      })
+      const untar = spawnSync('tar', ['-x', '-C', destination], { input: archive })
+      if (untar.status !== 0) throw new Error(`the pinned tree could not be extracted: ${String(untar.stderr)}`)
+      // The installed dependencies are shared read-only by link; the extracted tree never writes through them.
+      if (existsSync(join(cwd, 'node_modules')) && !existsSync(join(destination, 'node_modules')))
+        symlinkSync(join(cwd, 'node_modules'), join(destination, 'node_modules'))
+    }
+  }
+}
+
+/** Runs `bun` over an extracted tree, bounded by `timeoutMs`; the run's own output is the evidence of a failure. */
+function runBun(cwd: string, args: string[], timeoutMs: number): { ok: boolean; output: string } {
+  const run = spawnSync('bun', args, { cwd, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 })
+  return { ok: run.status === 0, output: `${run.stdout ?? ''}${run.stderr ?? ''}${run.error ? String(run.error) : ''}` }
+}
+
+/** Bounds on the programs a generator runs over an extracted tree. */
+export const MANAGED_FILES_TIMEOUT_MS = 5 * 60_000
+export const PACKAGE_COMPAT_TIMEOUT_MS = 20 * 60_000
+
+type PackageCompatFacts = {
+  compatTrigger: (input: {
+    snapshotText: string | null
+    changed: readonly string[]
+    readHead: (path: string) => string | null
+    readBase: (path: string) => string | null
+  }) => { triggered: boolean; reasons: string[] }
+}
+
+/** The repository's own program files this module's checkout carries; loaded only when a generator needs them. */
+function packageCompatFacts(): PackageCompatFacts {
+  // Loaded on demand: the package-compatibility program pulls in the TypeScript compiler, which no other path needs.
+  return require('../../../../../scripts/package-compat/facts') as PackageCompatFacts
+}
+
+/** Files of the extracted tree a generator changed, read back as the generator's outputs. */
+function readOutputs(tree: string, paths: readonly string[]): Map<string, Buffer> {
+  return new Map(paths.map((path) => [path, readFileSync(join(tree, path))] as const))
+}
+
+/** One generator's work over the pinned tree. `scratch` is the generator's own folder. */
+export type GeneratorImpl = (
+  readAt: (path: string) => Buffer | null,
+  scratch: string,
+  context: GeneratorContext
+) => Map<string, Buffer>
+
+/** The process version a governed edit needs, over the pinned `process.yaml`, the merged default branch's and the paths between. */
+function processVersionOutputs(readAt: (path: string) => Buffer | null, context: GeneratorContext) {
+  const head = readAt(PROCESS_FILE)
+  const base = context.readBase(PROCESS_FILE)
+  const changed = context.changedSinceBase()
+  if (head === null || base === null || changed === null) {
+    context.trigger(false, 'the process definition or the merged default branch could not be read')
+    return new Map<string, Buffer>()
+  }
+  const headText = head.toString('utf8')
+  const next = withRequiredProcessVersion(base.toString('utf8'), headText, changed)
+  context.trigger(
+    next !== headText,
+    next !== headText
+      ? 'a governed file changed and the version did not rise above the merged default branch'
+      : 'no governed file changed, or the version already rose'
+  )
+  return next === headText ? new Map<string, Buffer>() : new Map([[PROCESS_FILE, Buffer.from(next)]])
+}
+
+/** The package snapshot, regenerated by the package-compatibility program only when its inputs changed. */
+function packageSnapshotOutputs(readAt: (path: string) => Buffer | null, scratch: string, context: GeneratorContext) {
+  const changed = context.changedSinceBase()
+  if (changed === null) {
+    context.trigger(false, 'the merged default branch could not be read')
+    return new Map<string, Buffer>()
+  }
+  const text = (bytes: Buffer | null): string | null => (bytes === null ? null : bytes.toString('utf8'))
+  const decision = packageCompatFacts().compatTrigger({
+    snapshotText: text(readAt(PACKAGE_SNAPSHOT_REL)),
+    changed,
+    readHead: (path) => text(readAt(path)),
+    readBase: (path) => text(context.readBase(path))
+  })
+  context.trigger(
+    decision.triggered,
+    decision.triggered
+      ? decision.reasons.slice(0, 5).join('; ')
+      : 'no manifest field, published source or reviewed internal module changed'
+  )
+  if (!decision.triggered) return new Map<string, Buffer>()
+  const tree = join(scratch, 'tree')
+  context.extractTree(tree)
+  const run = (context.runProgram ?? runBun)(
+    tree,
+    ['scripts/package-compat/facts.ts', '--write'],
+    PACKAGE_COMPAT_TIMEOUT_MS
+  )
+  if (!run.ok) throw new Error(`the package-compatibility writer failed: ${run.output.slice(-2000)}`)
+  return readOutputs(tree, [PACKAGE_SNAPSHOT_REL])
+}
+
+/** Every installer-owned file and managed block the repository's own installer would regenerate, run in the extracted tree. */
+function managedFilesOutputs(scratch: string, context: GeneratorContext) {
+  const tree = join(scratch, 'tree')
+  context.extractTree(tree)
+  const run = (context.runProgram ?? runBun)(
+    tree,
+    ['apps/cli/src/index.ts', 'upgrade', '--regenerate-managed', tree],
+    MANAGED_FILES_TIMEOUT_MS
+  )
+  const line = run.output
+    .split('\n')
+    .reverse()
+    .find((candidate) => candidate.startsWith('{'))
+  let result: { ok: boolean; changed?: string[]; reason?: string }
+  try {
+    result = JSON.parse(line ?? '') as typeof result
+  } catch {
+    throw new Error(`the managed-file regeneration gave no result: ${run.output.slice(-2000)}`)
+  }
+  if (!result.ok) throw new Error(`the managed-file regeneration refused: ${result.reason ?? 'no reason given'}`)
+  const changed = result.changed ?? []
+  const forbidden = changed.filter(
+    (path) => MANAGED_WRITES_FORBIDDEN.includes(path) || path === '.git' || path.startsWith('.git/')
+  )
+  if (forbidden.length > 0)
+    throw new Error(`the managed upgrade would write ${forbidden.join(', ')}, which no regeneration may`)
+  context.trigger(changed.length > 0, changed.length > 0 ? changed.join(', ') : 'every managed file is current')
+  return readOutputs(tree, changed)
+}
+
+function digestOf(outputs: ReadonlyMap<string, Buffer>): string {
+  const hash = createHash('sha256')
+  for (const path of [...outputs.keys()].sort()) {
+    hash.update(`${path}\0`)
+    hash.update(outputs.get(path) as Buffer)
+    hash.update('\0')
+  }
+  return hash.digest('hex')
+}
 
 /**
  * Runs one built-in generator once, in a scratch directory, over the files
@@ -187,11 +431,38 @@ export function runBuiltInGenerator(
   readAt: (path: string) => Buffer | null,
   scratchParent: string = tmpdir(),
   /** Replaces the built-in body; tests inject a failing or nondeterministic generator. */
-  impl?: GeneratorImpl
+  impl?: GeneratorImpl,
+  context: GeneratorContext = NO_CONTEXT,
+  /** Told once per run what the trigger decided, how long the run took and the digest of its output. */
+  onObservation?: (observation: GeneratorObservation) => void
 ): GeneratorRunResult {
   const scratch = mkdtempSync(join(scratchParent, 'vinaya-generated-output-'))
+  const started = Date.now()
+  let triggered = true
+  let reason = 'always runs'
+  const observing: GeneratorContext = {
+    ...context,
+    trigger: (fired, why) => {
+      triggered = fired
+      reason = why
+    }
+  }
+  const observed = (outputs: Map<string, Buffer>): GeneratorRunResult => {
+    onObservation?.({
+      generator: id,
+      triggered,
+      reason,
+      elapsedMs: Date.now() - started,
+      outputDigest: digestOf(outputs),
+      outputPaths: [...outputs.keys()].sort()
+    })
+    return { ok: true, outputs }
+  }
   try {
-    if (impl) return { ok: true, outputs: impl(readAt, scratch) }
+    if (impl) return observed(impl(readAt, scratch, observing))
+    if (id === 'managed-files') return observed(managedFilesOutputs(scratch, observing))
+    if (id === 'process-version') return observed(processVersionOutputs(readAt, observing))
+    if (id === 'package-compat-snapshot') return observed(packageSnapshotOutputs(readAt, scratch, observing))
     if (id === 'loop-scenario-baseline') {
       const corpus = readAt(CORPUS_REL)
       if (corpus === null) return { ok: false, reason: `\`${CORPUS_REL}\` is not in the pinned tree` }
@@ -204,7 +475,7 @@ export function runBuiltInGenerator(
         mkdirSync(dirname(join(scratch, path)), { recursive: true })
         writeFileSync(join(scratch, path), file)
       }
-      return { ok: true, outputs: new Map([[CORPUS_REL, Buffer.from(refreshLoopBaseline(text, scratch))]]) }
+      return observed(new Map([[CORPUS_REL, Buffer.from(refreshLoopBaseline(text, scratch))]]))
     }
     return { ok: false, reason: `unknown generator \`${String(id)}\`` }
   } catch (err) {
@@ -219,17 +490,22 @@ export function proveDeterministicOutput(
   id: GeneratorId,
   readAt: (path: string) => Buffer | null,
   scratchParent?: string,
-  impl?: GeneratorImpl
+  impl?: GeneratorImpl,
+  context?: GeneratorContext,
+  /** The paths the default branch's configuration lists for the generator; the fixed outputs when it lists none. */
+  configured?: readonly string[],
+  /** Told what the first run's trigger decided, how long it took and its output digest. */
+  onObservation?: (observation: GeneratorObservation) => void
 ): GeneratorRunResult {
-  const first = runBuiltInGenerator(id, readAt, scratchParent, impl)
+  const first = runBuiltInGenerator(id, readAt, scratchParent, impl, context, onObservation)
   if (!first.ok) return first
-  const second = runBuiltInGenerator(id, readAt, scratchParent, impl)
+  const second = runBuiltInGenerator(id, readAt, scratchParent, impl, context)
   if (!second.ok) return second
   const same =
     first.outputs.size === second.outputs.size &&
     [...first.outputs].every(([path, bytes]) => second.outputs.get(path)?.equals(bytes) === true)
   if (!same) return { ok: false, reason: `generator \`${id}\` produced different paths or bytes in two runs` }
-  const allowed = BUILT_IN_GENERATORS[id].outputs
+  const allowed = BUILT_IN_GENERATORS[id].configured === true ? (configured ?? []) : BUILT_IN_GENERATORS[id].outputs
   const stray = [...first.outputs.keys()].filter((path) => !allowed.includes(path))
   if (stray.length > 0)
     return { ok: false, reason: `generator \`${id}\` wrote outside its outputs: ${stray.join(', ')}` }
@@ -276,6 +552,14 @@ export type VerifyGeneratedOutputsInput = {
   /** When set, every generated commit must also appear here, with its exact parent. */
   evidence?: readonly GeneratedOutputEvidence[]
   scratchParent?: string
+  /** The context a generator reads beyond the parent tree: the default branch's merged tip over `parent`. */
+  context?: (parent: string) => GeneratorContext
+}
+
+/** A regular file at `path` in `sha`: mode 100644, or 100755 only where the parent already held it executable. */
+function regularMode(history: GeneratedOutputHistory, sha: string, parent: string, path: string): boolean {
+  const mode = history.entry(sha, path)?.mode
+  return mode === '100644' || (mode === '100755' && history.entry(parent, path)?.mode === '100755')
 }
 
 type CommitProof =
@@ -290,6 +574,7 @@ function proveGeneratedCommit(input: {
   rerun?: VerifyGeneratedOutputsInput['rerun']
   evidence?: readonly GeneratedOutputEvidence[]
   scratchParent?: string
+  context?: VerifyGeneratedOutputsInput['context']
 }): CommitProof {
   const { commit, history } = input
   const named = generatedCommitTrailer(commit.message)
@@ -311,11 +596,18 @@ function proveGeneratedCommit(input: {
     return fail(changed === null ? "the commit's paths could not be read" : 'the commit changes no path')
   const unknown = changed.filter((path) => !allowed.includes(path))
   if (unknown.length > 0) return fail(`the commit also changes paths no registered output lists: ${unknown.join(', ')}`)
-  const notRegular = changed.find((path) => history.entry(commit.sha, path)?.mode !== '100644')
+  const notRegular = changed.find((path) => !regularMode(history, commit.sha, parent, path))
   if (notRegular !== undefined) return fail(`\`${notRegular}\` is not a regular file in the commit`)
   const run =
     input.rerun?.(id, parent) ??
-    proveDeterministicOutput(id, (path) => history.bytes(parent, path), input.scratchParent)
+    proveDeterministicOutput(
+      id,
+      (path) => history.bytes(parent, path),
+      input.scratchParent,
+      undefined,
+      input.context?.(parent),
+      allowed
+    )
   if (!run.ok) return fail(`the generator rerun failed: ${run.reason}`)
   const differing = [...run.outputs]
     .filter(([path, bytes]) => history.bytes(parent, path)?.equals(bytes) !== true)
@@ -362,7 +654,8 @@ export function verifyGeneratedOutputs(input: VerifyGeneratedOutputsInput): Veri
       history,
       ...(input.rerun ? { rerun: input.rerun } : {}),
       ...(input.evidence ? { evidence: input.evidence } : {}),
-      ...(input.scratchParent ? { scratchParent: input.scratchParent } : {})
+      ...(input.scratchParent ? { scratchParent: input.scratchParent } : {}),
+      ...(input.context ? { context: input.context } : {})
     })
     if (!proof.ok) {
       refuse(commit.sha, proof.reason)
@@ -383,7 +676,8 @@ export function verifyGeneratedOutputs(input: VerifyGeneratedOutputsInput): Veri
   for (const path of extended) {
     if (tainted.has(path)) continue
     const atHead = history.entry(input.head, path)
-    if (atHead !== null && atHead.mode === '100644' && atHead.oid === lineageOf(path)) result.exempt.add(path)
+    if (atHead !== null && (atHead.mode === '100644' || atHead.mode === '100755') && atHead.oid === lineageOf(path))
+      result.exempt.add(path)
     else refuse(input.head, `\`${path}\` was changed after the generated commit`)
   }
   return result
@@ -404,6 +698,10 @@ export type ProduceGeneratedCommitInput = {
   scratchParent?: string
   /** Replaces the built-in generator body; tests inject a failing or nondeterministic one. */
   impl?: GeneratorImpl
+  /** What a generator reads beyond the tree it runs over, for the pinned commit it runs over; absent means no trusted base. */
+  context?: (parent: string) => GeneratorContext
+  /** Told, once per generator that ran, what its trigger decided, how long it took and its output digest. */
+  recordObservation?: (observation: GeneratorObservation) => void
   /** Runs `git` in the worktree; injected so tests fake it. */
   git?: (args: string[]) => string
   writeFile?: (path: string, bytes: Buffer) => void
@@ -444,7 +742,8 @@ export function produceGeneratedCommit(input: ProduceGeneratedCommitInput): Gene
         commit: tip,
         config: input.config,
         history,
-        ...(input.scratchParent ? { scratchParent: input.scratchParent } : {})
+        ...(input.scratchParent ? { scratchParent: input.scratchParent } : {}),
+        ...(input.context ? { context: input.context } : {})
       })
       if (proof.ok)
         input.recordEvidence({
@@ -457,11 +756,21 @@ export function produceGeneratedCommit(input: ProduceGeneratedCommitInput): Gene
   }
   let committed: GeneratedOutputEvidence | null = null
   let pinned = input.commit
-  for (const [rawId, paths] of Object.entries(input.config)) {
-    if (!isGeneratorId(rawId) || !paths) continue
-    const id: GeneratorId = rawId
+  // The controller's own order, never the configuration's key order: each generator runs over the tree the one
+  // before it committed.
+  for (const id of GENERATOR_ORDER) {
+    const paths = input.config[id]
+    if (!paths) continue
     const parent = pinned
-    const proof = proveDeterministicOutput(id, (path) => history.bytes(parent, path), input.scratchParent, input.impl)
+    const proof = proveDeterministicOutput(
+      id,
+      (path) => history.bytes(parent, path),
+      input.scratchParent,
+      input.impl,
+      input.context?.(parent),
+      paths,
+      input.recordObservation
+    )
     if (!proof.ok) return { ok: false, reason: proof.reason }
     const outside = [...proof.outputs.keys()].filter((path) => !paths.includes(path))
     if (outside.length > 0)
@@ -567,6 +876,8 @@ export function verifyBranchGeneratedOutputs(input: {
   head?: string
   evidence?: readonly GeneratedOutputEvidence[]
   scratchParent?: string
+  /** Replaces the `bun` program a generator runs over an extracted tree; tests stand in for the installer and the package writer. */
+  runProgram?: GeneratorContext['runProgram']
 }): VerifiedGeneratedOutputs {
   const none: VerifiedGeneratedOutputs = { exempt: new Set(), refusals: [] }
   const history = createGitHistory(input.cwd)
@@ -576,27 +887,31 @@ export function verifyBranchGeneratedOutputs(input: {
   const head = input.head ?? 'HEAD'
   // The generator that decides the exemption runs from this checkout; it is trusted only
   // when the branch left its code exactly as the default branch holds it.
-  for (const codePath of GENERATOR_CODE_PATHS) {
+  const unchanged = (codePath: string): boolean => {
     const atBase = history.entry(input.baseRef, codePath)
     const atHead = history.entry(head, codePath)
-    if (atBase === null && atHead === null) continue
-    if (atBase === null || atHead === null || atBase.oid !== atHead.oid) return none
+    if (atBase === null && atHead === null) return true
+    return atBase !== null && atHead !== null && atBase.oid === atHead.oid
   }
-  let mergeBase: string
-  try {
-    mergeBase = execFileSync('git', ['merge-base', input.baseRef, head], {
-      cwd: input.cwd,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore']
-    }).trim()
-  } catch {
-    return none
+  if (!GENERATOR_CODE_PATHS.every(unchanged)) return none
+  // Each generator also runs code only it uses; a branch that edited that earns no exemption for that
+  // generator's output alone.
+  const trusted: GeneratedOutputsConfig = {}
+  for (const id of GENERATOR_ORDER) {
+    const paths = parsed.value[id]
+    if (paths && (GENERATOR_OWN_CODE_PATHS[id] ?? []).every(unchanged)) trusted[id] = paths
   }
+  const mergeBase = mergeBaseOf(input.cwd, input.baseRef, head)
+  if (mergeBase === null) return none
   return verifyGeneratedOutputs({
     base: mergeBase,
     head,
-    config: parsed.value,
+    config: trusted,
     history,
+    context: (parent) => ({
+      ...gitGeneratorContext(input.cwd, parent, mergeBase),
+      ...(input.runProgram ? { runProgram: input.runProgram } : {})
+    }),
     ...(input.evidence ? { evidence: input.evidence } : {}),
     ...(input.scratchParent ? { scratchParent: input.scratchParent } : {})
   })

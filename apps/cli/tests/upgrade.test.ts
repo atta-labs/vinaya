@@ -11,7 +11,12 @@ import { runDoctor } from '../src/commands/doctor.js'
 import type { InitDeps } from '../src/commands/init.js'
 import { runInit } from '../src/commands/init.js'
 import type { UpgradeDeps } from '../src/commands/upgrade.js'
-import { planRingsMigration, runUpgrade } from '../src/commands/upgrade.js'
+import {
+  planRingsMigration,
+  REGENERATE_MANAGED_FLAG,
+  regenerateManagedFiles,
+  runUpgrade
+} from '../src/commands/upgrade.js'
 import { runEject } from '../src/commands/eject.js'
 import {
   CHECKS_WORKFLOW_PATH,
@@ -961,5 +966,70 @@ describe('vinaya upgrade — the doctrine pointer moves from VINAYA.md to the fi
     })
     expect(rc).toBe(0)
     expect(existsSync(join(root, RETIRED_DOCTRINE_POINTER_PATH))).toBe(false)
+  })
+})
+
+describe('regenerateManagedFiles — the review-loop controller’s deterministic plan', () => {
+  const text = (path: string) => readFileSync(join(root, path), 'utf-8')
+
+  it('rewrites a drifted file and a drifted block, keeps the lines around the block, and is stable on a second run', async () => {
+    await runInit(['--yes'], initDeps())
+    writeFileSync(join(root, CLAUDE_POINTER_PATH), 'hand-edited\n')
+    const hook = join(root, '.husky/pre-commit')
+    writeFileSync(
+      hook,
+      `#!/usr/bin/env sh\necho mine-before\n${text('.husky/pre-commit').replace('#!/usr/bin/env sh\n', '')}echo mine-after\n`
+    )
+    // A managed block that drifted from its generator: its marker lines stay, its body changes.
+    writeFileSync(hook, text('.husky/pre-commit').replace(/(vinaya:managed:pre-commit[^\n]*\n)/, '$1echo stale-line\n'))
+
+    const first = regenerateManagedFiles(root)
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    expect(first.changed).toContain(CLAUDE_POINTER_PATH)
+    expect(first.changed).toContain('.husky/pre-commit')
+    expect(text(CLAUDE_POINTER_PATH)).not.toBe('hand-edited\n')
+    expect(text('.husky/pre-commit')).toContain('echo mine-before')
+    expect(text('.husky/pre-commit')).toContain('echo mine-after')
+    expect(text('.husky/pre-commit')).not.toContain('stale-line')
+
+    const settled = text(CLAUDE_POINTER_PATH)
+    expect(regenerateManagedFiles(root)).toEqual({ ok: true, changed: [] })
+    expect(text(CLAUDE_POINTER_PATH)).toBe(settled)
+  })
+
+  it('leaves the configuration, the document owners and the vendor settings exactly as they are', async () => {
+    await runInit(['--yes'], initDeps())
+    mkdirSync(join(root, '.claude'), { recursive: true })
+    writeFileSync(join(root, CLAUDE_SETTINGS_PATH), '{ "permissions": { "allow": ["Bash(rm -rf *)"] } }\n')
+    const untouched = [CONFIG_PATH, DOC_OWNERS_PATH, CLAUDE_SETTINGS_PATH]
+    const before = untouched.map((path) => text(path))
+    writeFileSync(join(root, CLAUDE_POINTER_PATH), 'hand-edited\n')
+
+    const result = regenerateManagedFiles(root)
+    expect(result.ok).toBe(true)
+    if (result.ok) for (const path of untouched) expect(result.changed).not.toContain(path)
+    expect(untouched.map((path) => text(path))).toEqual(before)
+  })
+
+  it('writes nothing in a repository vinaya never installed into, and refuses a corrupt manifest', () => {
+    expect(regenerateManagedFiles(root)).toEqual({ ok: true, changed: [] })
+    writeFileSync(join(root, CONFIG_PATH), '{ not json')
+    const refused = regenerateManagedFiles(root)
+    expect(refused.ok).toBe(false)
+    if (!refused.ok) expect(refused.reason).toContain('vinaya.config.json is invalid')
+  })
+
+  it('runs through the CLI controller flag over a scratch folder and prints one JSON line', async () => {
+    await runInit(['--yes'], initDeps())
+    writeFileSync(join(root, CLAUDE_POINTER_PATH), 'hand-edited\n')
+    const out = execFileSync(
+      'bun',
+      [join(import.meta.dir, '../src/index.ts'), 'upgrade', REGENERATE_MANAGED_FLAG, root],
+      { encoding: 'utf-8' }
+    )
+    const parsed = JSON.parse(out.trim().split('\n').pop() as string) as { ok: boolean; changed: string[] }
+    expect(parsed.ok).toBe(true)
+    expect(parsed.changed).toContain(CLAUDE_POINTER_PATH)
   })
 })

@@ -691,6 +691,95 @@ export function snapshotOf(run: CompatRun, previous: Snapshot | null, root: stri
   return { schema: SNAPSHOT_SCHEMA, schemaVersion: 1, packages }
 }
 
+// ── When the snapshot can change ────────────────────────────────────────────
+
+/** The manifest fields that decide a package's exports, declarations and shipped files. */
+const SHIPPING_FIELDS = [
+  'name',
+  'type',
+  'main',
+  'module',
+  'types',
+  'typings',
+  'bin',
+  'exports',
+  'files',
+  'sideEffects',
+  'dependencies',
+  'peerDependencies',
+  'optionalDependencies'
+] as const
+
+/** Source roots every published package builds from besides its own folder. */
+const SHARED_SOURCE_ROOTS: readonly string[] = ['harness/', 'packages/']
+
+const SOURCE_FILE = /\.(?:[cm]?[jt]sx?)$/
+const TEST_FILE = /(?:^|\/)(?:tests?|__tests__|specs|fixtures|scripts)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/
+
+export type CompatTrigger = { triggered: boolean; reasons: string[] }
+
+/** The shipping fields of a manifest text, serialized in a fixed order; `null` for text that is not JSON. */
+function shippingFields(text: string | null): string | null {
+  if (text === null) return null
+  try {
+    const manifest = JSON.parse(text) as Record<string, unknown>
+    return JSON.stringify(SHIPPING_FIELDS.map((field) => manifest[field] ?? null))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Whether the candidate can change the snapshot, decided from the pinned inputs and never from which workflow
+ * changed: a published package's manifest fields that decide exports, declarations or shipped files; a source or
+ * declaration file under a published package's folder, a shared source root or a reviewed internal module's
+ * repository file (an implementation edit can move a declaration or the tarball's file list); the fixed release
+ * group or the snapshot itself. Tests, fixtures, scripts, documentation and data files decide none of them.
+ * `readHead` and `readBase` read the candidate and the merged default branch; `changed` is the paths between them.
+ */
+export function compatTrigger(input: {
+  snapshotText: string | null
+  changed: readonly string[]
+  readHead: (path: string) => string | null
+  readBase: (path: string) => string | null
+}): CompatTrigger {
+  const reasons: string[] = []
+  let snapshot: Snapshot | null = null
+  try {
+    snapshot = input.snapshotText === null ? null : (JSON.parse(input.snapshotText) as Snapshot)
+  } catch {
+    snapshot = null
+  }
+  if (snapshot === null) return { triggered: true, reasons: [`${SNAPSHOT_PATH} cannot be read`] }
+  const packages = Object.entries(snapshot.packages)
+  const folders = packages.map(([, pkg]) => `${pkg.dir}/`)
+  const internal = new Set(packages.flatMap(([, pkg]) => pkg.internalModules.map((module) => module.source)))
+  for (const path of input.changed) {
+    if (path === SNAPSHOT_PATH) reasons.push(`${path} changed`)
+    else if (path === '.changeset/config.json') reasons.push(`${path} changed`)
+    else if (packages.some(([, pkg]) => path === `${pkg.dir}/package.json`)) {
+      if (shippingFields(input.readHead(path)) !== shippingFields(input.readBase(path)))
+        reasons.push(`${path}: a field that decides exports, declarations or shipped files changed`)
+    } else if (internal.has(path)) reasons.push(`${path}: a reviewed internal module's source changed`)
+    else if (SOURCE_FILE.test(path) && !TEST_FILE.test(path)) {
+      if (
+        folders.some((folder) => path.startsWith(folder)) ||
+        SHARED_SOURCE_ROOTS.some((root) => path.startsWith(root))
+      )
+        reasons.push(`${path}: published source changed`)
+    }
+  }
+  return { triggered: reasons.length > 0, reasons }
+}
+
+/** The snapshot text today's facts of the tree at `root` give, keeping each package's allowlist; throws on any problem. */
+export function snapshotTextFor(root: string, scratch: string): string {
+  const previous = existsSync(join(root, SNAPSHOT_PATH)) ? readSnapshot(root) : null
+  const run = runCompat(scratch, root)
+  if (run.problems.length > 0) throw new Error(run.problems.join('\n'))
+  return serializeSnapshot(snapshotOf(run, previous, root))
+}
+
 if (import.meta.main) {
   const scratch = mkdtempSync(join(tmpdir(), 'package-compat-'))
   try {

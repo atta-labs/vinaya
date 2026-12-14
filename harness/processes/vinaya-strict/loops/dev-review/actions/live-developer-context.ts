@@ -40,11 +40,14 @@ import { createFetchDocumentationTool } from '@harness/kernel/tools/fetch-docume
 import { tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import {
   createGitHistory,
+  gitGeneratorContext,
+  mergeBaseOf,
   produceGeneratedCommit,
   trustedGeneratedOutputs,
   verifyBranchGeneratedOutputs,
   type GeneratedCommitOutcome,
   type GeneratedOutputEvidence,
+  type GeneratorContext,
   type GeneratedOutputsConfig
 } from '@harness/workflow/tools/task-contract/generated-output'
 
@@ -163,9 +166,15 @@ export function createGeneratedOutputControl(options: {
   /** Default-branch refs to read `vinaya.config.json` from, newest knowledge first. */
   trustedRefs: () => readonly string[]
   scratchParent?: string
+  /** Replaces the `bun` program a generator runs over an extracted tree; tests stand in for the installer and the package writer. */
+  runProgram?: GeneratorContext['runProgram']
 }): GeneratedOutputControl {
   const history = createGitHistory(options.worktree)
   const evidencePath = join(options.runtimeRoot, 'generated-output', `${options.task}.jsonl`)
+  const observationsPath = join(options.runtimeRoot, 'generated-output', `${options.task}.observations.jsonl`)
+  /** The first trusted default-branch ref that holds the configuration: the tip the candidate has merged. */
+  const trustedRef = (): string | null =>
+    options.trustedRefs().find((ref) => history.bytes(ref, 'vinaya.config.json') !== null) ?? null
   const trustedConfig = (): GeneratedOutputsConfig | null => {
     for (const ref of options.trustedRefs()) {
       const bytes = history.bytes(ref, 'vinaya.config.json')
@@ -198,6 +207,23 @@ export function createGeneratedOutputControl(options: {
         config,
         history,
         ...(options.scratchParent ? { scratchParent: options.scratchParent } : {}),
+        // The default branch's tip as merged into the candidate: the base a generator measures its trigger against.
+        context: (parent) => {
+          const ref = trustedRef()
+          return {
+            ...gitGeneratorContext(
+              options.worktree,
+              parent,
+              ref === null ? null : mergeBaseOf(options.worktree, ref, parent)
+            ),
+            ...(options.runProgram ? { runProgram: options.runProgram } : {})
+          }
+        },
+        // The controller records each generator's trigger, elapsed time and output digest beside its evidence.
+        recordObservation: (observation) => {
+          mkdirSync(dirname(observationsPath), { recursive: true })
+          appendFileSync(observationsPath, `${JSON.stringify({ task: options.task, head, ...observation })}\n`)
+        },
         recorded: readEvidence,
         recordEvidence: (evidence) => {
           mkdirSync(dirname(evidencePath), { recursive: true })
@@ -215,6 +241,7 @@ export function createGeneratedOutputControl(options: {
           baseRef: ref,
           head,
           evidence: readEvidence(),
+          ...(options.runProgram ? { runProgram: options.runProgram } : {}),
           ...(options.scratchParent ? { scratchParent: options.scratchParent } : {})
         }).exempt
       }
