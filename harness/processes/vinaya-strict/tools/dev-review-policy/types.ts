@@ -59,7 +59,8 @@ export type FindingObservation = {
   /**
    * The loop identity of an earlier open blocking finding this one continues. Read only under
    * `LoopConfig.reviewedBudgets`, where assessment honours it only when that identity is open and this finding is in
-   * the same file; any other claim is ignored and the finding is matched by its exact key instead.
+   * the same file and no other finding claimed it first; any other claim supplies no authority, and the finding is
+   * matched by the line window like an unclaimed one.
    */
   continues?: string
   state: FindingState
@@ -420,6 +421,13 @@ export function taskStartFields(config: { taskStart?: TaskStartFacts | undefined
 export type ReviewedBudgets = { fixAttempts: number; stalledComparisons: number }
 
 export const V2_REVIEWED_BUDGETS: ReviewedBudgets = { fixAttempts: 2, stalledComparisons: 3 }
+
+/**
+ * How many lines (inclusive) an unclaimed blocking finding may sit from an open finding in the same file and still
+ * continue it. The largest adjacent movement of one finding across rewordings in the recorded replay after its first
+ * handoff is 19 lines (989 to 1008).
+ */
+export const FINDING_CONTINUITY_LINE_WINDOW = 19
 
 /** A reviewing seat, as a verdict names it. */
 type FindingSeat = VerdictObservation['role']

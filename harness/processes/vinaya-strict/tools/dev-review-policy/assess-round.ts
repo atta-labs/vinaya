@@ -78,6 +78,7 @@ import {
   type DeferredFindingRow,
   type DevReviewLoopEventInput,
   emptyFindingLedger,
+  FINDING_CONTINUITY_LINE_WINDOW,
   type FindingIdentity,
   type FindingLedger,
   type FindingMemory,
@@ -773,12 +774,38 @@ function identityByKey(records: Record<string, FindingRecord>, key: string): str
 }
 
 /**
+ * The open identity an unclaimed finding at `line` continues: the nearest unreserved one in the same `file` within
+ * `FINDING_CONTINUITY_LINE_WINDOW` lines (inclusive), the lowest allocation number on a tie. A finding or a record
+ * with no usable line, or in another file, is never matched this way.
+ */
+function nearestInWindow(
+  open: Record<string, FindingRecord>,
+  reserved: ReadonlySet<string>,
+  file: string,
+  line: string
+): string | undefined {
+  if (line === '') return undefined
+  const at = Number(line)
+  let best: { id: string; distance: number; number: number } | undefined
+  for (const record of Object.values(open)) {
+    if (record.file !== file || record.line === '' || reserved.has(record.id)) continue
+    const distance = Math.abs(Number(record.line) - at)
+    if (distance > FINDING_CONTINUITY_LINE_WINDOW) continue
+    const number = Number(/(\d+)$/.exec(record.id)?.[1] ?? Number.POSITIVE_INFINITY)
+    if (best === undefined || distance < best.distance || (distance === best.distance && number < best.number))
+      best = { id: record.id, distance, number }
+  }
+  return best?.id
+}
+
+/**
  * What one reviewed round does to the reviewed budgets (Engine flow v2). Pure over the previous round's open
  * blocking identities, this round's verdicts, the contests the Developer's accepted turn reported, and the candidate
  * heads.
  *
  * Every blocking finding of the round is given a durable loop identity: the identity it names in `continues` when that
- * one is open and in the same file, else the open identity it exactly matches by key, else the identity an earlier
+ * one is open and in the same file, else the nearest unclaimed open identity in its file within
+ * `FINDING_CONTINUITY_LINE_WINDOW` lines, else the identity an earlier
  * resolved finding with that exact key was recorded under, else a new one. A claim on an identity that is not open is
  * ignored, so a closed finding is never continued, and a recurrence of one reopens its record with none of the budget
  * it had.
@@ -817,44 +844,87 @@ function settleBudgets(
   const issuedByKey = new Map<string, string>()
   const reserved = new Set<string>()
   let next = before.nextId
+  type Candidate = {
+    role: FindingRecord['role']
+    index: number
+    finding: VerdictObservation['findings'][number]
+    key: string
+    file: string
+  }
+  const candidates: Candidate[] = []
   for (const verdict of verdicts) {
     verdict.findings.forEach((finding, index) => {
       if (finding.policyTreatment !== 'blocking' || finding.state === 'resolved') return
-      const key = findingKey(verdict.role, finding)
-      const file = locationFile(finding.location)
-      const claimed = finding.continues === undefined ? undefined : before.open[finding.continues]
-      // A claim names an open identity in this finding's own file, and each identity is claimed once per round: a
-      // second claimant of it is matched as though it had claimed nothing.
-      const claimable = claimed !== undefined && claimed.file === file && !reserved.has(claimed.id)
-      let id = claimable ? claimed.id : undefined
-      id ??= issuedByKey.get(key) ?? identityByKey(before.open, key)
-      if (id === undefined) {
-        const recorded = identityByKey(closed, key)
-        if (recorded !== undefined) {
-          id = recorded
-          reopened.push({ id, key })
-        }
-      }
-      if (id === undefined) {
-        id = issuedIdentity(state.config.loopId, next)
-        next += 1
-      }
-      issuedByKey.set(key, id)
-      // However the identity was reached, a later claimant of it this round is matched as though it claimed nothing.
-      reserved.add(id)
-      const known = open[id] ?? before.open[id] ?? closed[id]
-      delete closed[id]
-      open[id] = {
-        id,
+      candidates.push({
         role: verdict.role,
-        file,
-        line: locationLine(finding.location),
-        description: (finding.description ?? '').slice(0, RECORD_DESCRIPTION_CHARS),
-        severity: finding.severity,
-        keys: [...new Set([...(known?.keys ?? []), key])].slice(-RECORD_KEYS)
-      }
-      identities.push({ role: verdict.role, index, id })
+        index,
+        finding,
+        key: findingKey(verdict.role, finding),
+        file: locationFile(finding.location)
+      })
     })
+  }
+  const matched = new Map<Candidate, string>()
+  // Claims first: a claim names an open identity in this finding's own file, and each identity is claimed once per
+  // round, so a second claimant of it is matched as though it had claimed nothing. Every valid claim reserves its
+  // identity before any fallback runs, so an unclaimed finding never takes an identity another finding claimed.
+  for (const candidate of candidates) {
+    const claimed = candidate.finding.continues === undefined ? undefined : before.open[candidate.finding.continues]
+    if (claimed === undefined || claimed.file !== candidate.file || reserved.has(claimed.id)) continue
+    matched.set(candidate, claimed.id)
+    reserved.add(claimed.id)
+  }
+  // Then the line window: an unclaimed finding continues the nearest unreserved open identity in its file within the
+  // window, the lowest-numbered identity on a tie; an identity is continued once per round.
+  for (const candidate of candidates) {
+    if (matched.has(candidate)) continue
+    const id = nearestInWindow(before.open, reserved, candidate.file, locationLine(candidate.finding.location))
+    if (id === undefined) continue
+    matched.set(candidate, id)
+    reserved.add(id)
+  }
+  // A checkpoint recorded before identities existed has no line for its records (`identifiedLedger`). A located
+  // finding that words one of those records exactly continues it, so the attempts recorded under that key are carried
+  // and not spent twice. A record with a line, and a finding with none, are never matched by key.
+  for (const candidate of candidates) {
+    if (matched.has(candidate) || locationLine(candidate.finding.location) === '') continue
+    const legacy = Object.values(before.open).find(
+      (record) => record.line === '' && !reserved.has(record.id) && record.keys.includes(candidate.key)
+    )
+    if (legacy === undefined) continue
+    matched.set(candidate, legacy.id)
+    reserved.add(legacy.id)
+  }
+  // What neither reached is a recurrence of the resolved identity recorded under exactly its key (reopened with none
+  // of its earlier budget), else a new identity with a budget of its own.
+  for (const candidate of candidates) {
+    const { role, index, finding, key, file } = candidate
+    let id = matched.get(candidate) ?? issuedByKey.get(key)
+    if (id === undefined) {
+      const recorded = identityByKey(closed, key)
+      if (recorded !== undefined) {
+        id = recorded
+        reopened.push({ id, key })
+      }
+    }
+    if (id === undefined) {
+      id = issuedIdentity(state.config.loopId, next)
+      next += 1
+    }
+    issuedByKey.set(key, id)
+    reserved.add(id)
+    const known = open[id] ?? before.open[id] ?? closed[id]
+    delete closed[id]
+    open[id] = {
+      id,
+      role,
+      file,
+      line: locationLine(finding.location),
+      description: (finding.description ?? '').slice(0, RECORD_DESCRIPTION_CHARS),
+      severity: finding.severity,
+      keys: [...new Set([...(known?.keys ?? []), key])].slice(-RECORD_KEYS)
+    }
+    identities.push({ role, index, id })
   }
   const currentIds = Object.keys(open).sort()
   for (const id of Object.keys(before.open)) if (open[id] === undefined) closed[id] = before.open[id]!
