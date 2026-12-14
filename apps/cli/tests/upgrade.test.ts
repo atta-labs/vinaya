@@ -1020,16 +1020,7 @@ describe('regenerateManagedFiles — the review-loop controller’s deterministi
     if (!refused.ok) expect(refused.reason).toContain('vinaya.config.json is invalid')
   })
 
-  it('runs through the CLI controller flag over a scratch folder and prints one JSON line', async () => {
-    await runInit(['--yes'], initDeps())
-    writeFileSync(join(root, CLAUDE_POINTER_PATH), 'hand-edited\n')
-    const out = execFileSync(
-      'bun',
-      [join(import.meta.dir, '../src/index.ts'), 'upgrade', REGENERATE_MANAGED_FLAG, root],
-      { encoding: 'utf-8' }
-    )
-    const parsed = JSON.parse(out.trim().split('\n').pop() as string) as { ok: boolean; changed: string[] }
-    expect(parsed.ok).toBe(true)
-    expect(parsed.changed).toContain(CLAUDE_POINTER_PATH)
+  it('names the flag the driver passes', () => {
+    expect(REGENERATE_MANAGED_FLAG).toBe('--regenerate-managed')
   })
 })

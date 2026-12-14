@@ -644,7 +644,7 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'generatedOutputs.package-compat-snapshot',
     type: 'string[] (optional)',
     semantics: [
-      "The exact path the `package-compat-snapshot` generator may write: the package-compatibility snapshot. The package writer runs only when a published package's manifest fields that decide exports, declarations or shipped files, or a published source file, changed against the merged default branch; the controller records the trigger, the elapsed time and the output digest."
+      "The exact path the `package-compat-snapshot` generator may write: the package-compatibility snapshot. The package writer runs only when a published package's manifest fields that decide exports, declarations or shipped files, or a source file in a published package's own folder, changed against the merged default branch; the controller records the trigger, the elapsed time and the output digest."
     ],
     example: `{ "generatedOutputs": { "package-compat-snapshot": ["scripts/package-compat/snapshot.json"] } }`
   },

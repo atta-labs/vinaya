@@ -871,15 +871,15 @@ export function applyUpgrade(plan: UpgradePlan, repoRoot: string): void {
 }
 
 // ---------------------------------------------------------------------------
-// The controller's deterministic managed-file plan
+// The driver's deterministic managed-file plan
 // ---------------------------------------------------------------------------
 
 export type ManagedWritesResult = { ok: true; changed: string[] } | { ok: false; reason: string }
 
 /**
  * Regenerates, inside the tree at `scratchRoot`, every vinaya-owned file and managed block the installed generators
- * would write, and returns the repository-relative paths that changed. The review loop's controller runs it over a
- * scratch copy of the pinned tree, never the worktree. It is `vinaya upgrade`'s own planner minus everything that
+ * would write, and returns the repository-relative paths that changed. The review loop's driver runs it over a
+ * scratch copy of the pinned tree, never the worktree. It is `vinaya upgrade`'s own plan minus everything that
  * needs the host or the forge: no hook-directory migration, no `core.hooksPath`, no retired-file removal, no
  * label or branch-protection ops, no settings merge (the vendor settings hold permission allowlists), and no
  * prompt. Adopter-owned content stays untouched: `planUpgrade` rewrites only a managed block between its markers,
@@ -1087,18 +1087,20 @@ function renderRingsMigration(migration: RingsMigration): string {
   return `${lines.join('\n')}\n`
 }
 
-/** The flag the review loop's controller passes: regenerate the managed files of the tree at the given scratch folder. */
+/** The flag the review loop's driver passes: regenerate the managed files of the tree at the given scratch folder. */
 export const REGENERATE_MANAGED_FLAG = '--regenerate-managed'
 
 export async function upgradeCommand(args: string[]): Promise<void> {
   const at = args.indexOf(REGENERATE_MANAGED_FLAG)
   if (at >= 0) {
-    // Controller mode: no repository detection, no prompt, no host or forge call. One JSON line says what changed.
+    // Driver mode: no repository detection, no prompt, no host or forge call. One JSON line says what changed.
     const scratch = args[at + 1]
     const result =
       scratch === undefined || scratch.startsWith('-')
         ? ({ ok: false, reason: `${REGENERATE_MANAGED_FLAG} needs the scratch folder` } as const)
-        : regenerateManagedFiles(scratch)
+        : existsSync(join(scratch, '.git'))
+          ? ({ ok: false, reason: `${scratch} holds a git folder, so it is no scratch extraction` } as const)
+          : regenerateManagedFiles(scratch)
     process.stdout.write(`${JSON.stringify(result)}\n`)
     process.exit(result.ok ? 0 : 1)
   }

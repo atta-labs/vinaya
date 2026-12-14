@@ -900,6 +900,65 @@ describe('controller-generated output through the version 2 publication tools', 
   }
 })
 
+describe('the package snapshot trigger reads pinned inputs', () => {
+  const SNAP = JSON.stringify({
+    schema: 's',
+    schemaVersion: 1,
+    packages: {
+      '@x/pkg': {
+        dir: 'packages/pkg',
+        internalModules: [{ path: 'dist/a.js', source: 'harness/shared/a.ts', reason: 'r' }],
+        subpaths: {},
+        files: []
+      }
+    }
+  })
+  const manifest = (fields: Record<string, unknown>) => JSON.stringify({ name: '@x/pkg', ...fields })
+  const decide = async (
+    changed: string[],
+    head: Record<string, string> = {},
+    base: Record<string, string> = {},
+    snapshotText: string | null = SNAP
+  ) => {
+    const facts = (await import(join(import.meta.dir, '../../../../../../scripts/package-compat/facts.ts'))) as {
+      compatTrigger: (input: unknown) => { triggered: boolean; reasons: string[] }
+    }
+    return facts.compatTrigger({
+      snapshotText,
+      changed,
+      readHead: (path: string) => head[path] ?? null,
+      readBase: (path: string) => base[path] ?? null
+    })
+  }
+
+  test('a shipping manifest field fires; a field that ships nothing does not', async () => {
+    const path = 'packages/pkg/package.json'
+    expect(
+      (await decide([path], { [path]: manifest({ exports: { '.': 'a' } }) }, { [path]: manifest({ exports: {} }) }))
+        .triggered
+    ).toBe(true)
+    expect(
+      (await decide([path], { [path]: manifest({ version: '2.0.0' }) }, { [path]: manifest({ version: '1.0.0' }) }))
+        .triggered
+    ).toBe(false)
+  })
+
+  test('published source and a reviewed internal module fire; tests, docs and unrelated harness source do not', async () => {
+    expect((await decide(['packages/pkg/src/a.ts'])).triggered).toBe(true)
+    expect((await decide(['harness/shared/a.ts'])).triggered).toBe(true)
+    expect(
+      (await decide(['packages/pkg/tests/a.test.ts', 'packages/pkg/README.md', 'harness/other/b.ts'])).triggered
+    ).toBe(false)
+  })
+
+  test('the snapshot, the release group and an unreadable snapshot fire', async () => {
+    expect((await decide(['scripts/package-compat/snapshot.json'])).triggered).toBe(true)
+    expect((await decide(['.changeset/config.json'])).triggered).toBe(true)
+    expect((await decide([], {}, {}, null)).triggered).toBe(true)
+    expect((await decide([])).triggered).toBe(false)
+  })
+})
+
 describe('runReadyGateLive', () => {
   const withHook = (dir: string, body: string) => {
     const hooks = join(dir, '.git', 'hooks')

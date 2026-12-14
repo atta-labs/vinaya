@@ -1,9 +1,22 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { PROCESS_FILE, withRequiredProcessVersion } from '../../../../../scripts/vinaya-checks/process-version-bump'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+
+/** The process definition the `process-version` generator writes. */
+const PROCESS_FILE = 'harness/processes/vinaya-strict/process.yaml'
 
 /** The scenario corpus whose recorded loop-file digests the `loop-scenario-baseline` generator refreshes. */
 export const CORPUS_REL = 'harness/processes/vinaya-strict/fixtures/dev-review-engine-scenarios.json'
@@ -21,7 +34,7 @@ export const GENERATOR_CODE_PATHS: readonly string[] = [
  * that generator's output, and the other generators keep theirs: a path, or a folder whose whole tree must match.
  */
 export const GENERATOR_OWN_CODE_PATHS: Readonly<Record<string, readonly string[]>> = {
-  'managed-files': ['apps/cli/src/commands/upgrade.ts', 'harness/processes/vinaya-strict/integration'],
+  'managed-files': ['apps/cli/src', 'harness/processes/vinaya-strict/integration'],
   'process-version': ['scripts/vinaya-checks/process-version-bump.ts'],
   'package-compat-snapshot': ['scripts/package-compat/facts.ts']
 }
@@ -294,7 +307,20 @@ export function gitGeneratorContext(cwd: string, rev: string, base: string | nul
 
 /** Runs `bun` over an extracted tree, bounded by `timeoutMs`; the run's own output is the evidence of a failure. */
 function runBun(cwd: string, args: string[], timeoutMs: number): { ok: boolean; output: string } {
-  const run = spawnSync('bun', args, { cwd, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 })
+  // The tree holds candidate code, so it runs with no credential: a minimal environment and a home inside the scratch folder.
+  const env: Record<string, string> = {
+    PATH: process.env.PATH ?? '/usr/bin:/bin',
+    HOME: dirname(cwd),
+    TMPDIR: dirname(cwd),
+    LANG: 'C'
+  }
+  const run = spawnSync('bun', args, {
+    cwd,
+    env,
+    encoding: 'utf8',
+    timeout: timeoutMs,
+    maxBuffer: 64 * 1024 * 1024
+  })
   return { ok: run.status === 0, output: `${run.stdout ?? ''}${run.stderr ?? ''}${run.error ? String(run.error) : ''}` }
 }
 
@@ -312,14 +338,67 @@ type PackageCompatFacts = {
 }
 
 /** The repository's own program files this module's checkout carries; loaded only when a generator needs them. */
+const REPOSITORY_ROOT = join(import.meta.dir, '..', '..', '..', '..', '..')
+
 function packageCompatFacts(): PackageCompatFacts {
-  // Loaded on demand: the package-compatibility program pulls in the TypeScript compiler, which no other path needs.
-  return require('../../../../../scripts/package-compat/facts') as PackageCompatFacts
+  // Loaded on demand from the checkout the driver itself runs from, by a computed path so a build of the package,
+  // which carries no scripts folder, never resolves it.
+  return require(join(REPOSITORY_ROOT, 'scripts', 'package-compat', 'facts')) as PackageCompatFacts
+}
+
+function versionRule(): {
+  withRequiredProcessVersion: (base: string, head: string, changed: readonly string[]) => string
+} {
+  return require(join(REPOSITORY_ROOT, 'scripts', 'vinaya-checks', 'process-version-bump'))
 }
 
 /** Files of the extracted tree a generator changed, read back as the generator's outputs. */
 function readOutputs(tree: string, paths: readonly string[]): Map<string, Buffer> {
-  return new Map(paths.map((path) => [path, readFileSync(join(tree, path))] as const))
+  return new Map(
+    paths.map((path) => {
+      if (!isExactGeneratedOutputPath(path))
+        throw new Error(`the generator reported a path that is no exact repository path: ${path}`)
+      if (!lstatSync(join(tree, path)).isFile()) throw new Error(`${path} is not a regular file in the generated tree`)
+      return [path, readFileSync(join(tree, path))] as const
+    })
+  )
+}
+
+const WALK_SKIPPED = new Set(['node_modules', '.git'])
+
+/** Every symlink of the extracted tree must stay inside it: a link out would let the program write or read the host. */
+function assertNoEscapingLinks(tree: string): void {
+  const walk = (folder: string): void => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const abs = join(folder, entry.name)
+      if (entry.isSymbolicLink()) {
+        if (folder === tree && WALK_SKIPPED.has(entry.name)) continue
+        const rel = relative(tree, resolve(dirname(abs), readlinkSync(abs)))
+        if (isAbsolute(rel) || rel.startsWith('..'))
+          throw new Error(`${relative(tree, abs)} is a link out of the pinned tree`)
+      } else if (entry.isDirectory() && !(folder === tree && WALK_SKIPPED.has(entry.name))) walk(abs)
+    }
+  }
+  walk(tree)
+}
+
+/** The paths whose bytes the program changed, found by comparing the extracted tree with the pinned one, never from the program's own report. */
+function changedAgainstPinned(tree: string, readAt: (path: string) => Buffer | null): string[] {
+  const changed: string[] = []
+  const walk = (folder: string): void => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const abs = join(folder, entry.name)
+      const rel = relative(tree, abs).split('\\').join('/')
+      if (entry.isDirectory()) {
+        if (!(folder === tree && WALK_SKIPPED.has(entry.name))) walk(abs)
+      } else if (entry.isFile()) {
+        const pinned = readAt(rel)
+        if (pinned === null || !pinned.equals(readFileSync(abs))) changed.push(rel)
+      } else if (!entry.isSymbolicLink()) changed.push(rel)
+    }
+  }
+  walk(tree)
+  return changed.sort()
 }
 
 /** One generator's work over the pinned tree. `scratch` is the generator's own folder. */
@@ -339,7 +418,7 @@ function processVersionOutputs(readAt: (path: string) => Buffer | null, context:
     return new Map<string, Buffer>()
   }
   const headText = head.toString('utf8')
-  const next = withRequiredProcessVersion(base.toString('utf8'), headText, changed)
+  const next = versionRule().withRequiredProcessVersion(base.toString('utf8'), headText, changed)
   context.trigger(
     next !== headText,
     next !== headText
@@ -372,6 +451,7 @@ function packageSnapshotOutputs(readAt: (path: string) => Buffer | null, scratch
   if (!decision.triggered) return new Map<string, Buffer>()
   const tree = join(scratch, 'tree')
   context.extractTree(tree)
+  assertNoEscapingLinks(tree)
   const run = (context.runProgram ?? runBun)(
     tree,
     ['scripts/package-compat/facts.ts', '--write'],
@@ -382,9 +462,10 @@ function packageSnapshotOutputs(readAt: (path: string) => Buffer | null, scratch
 }
 
 /** Every installer-owned file and managed block the repository's own installer would regenerate, run in the extracted tree. */
-function managedFilesOutputs(scratch: string, context: GeneratorContext) {
+function managedFilesOutputs(readAt: (path: string) => Buffer | null, scratch: string, context: GeneratorContext) {
   const tree = join(scratch, 'tree')
   context.extractTree(tree)
+  assertNoEscapingLinks(tree)
   const run = (context.runProgram ?? runBun)(
     tree,
     ['apps/cli/src/index.ts', 'upgrade', '--regenerate-managed', tree],
@@ -401,7 +482,8 @@ function managedFilesOutputs(scratch: string, context: GeneratorContext) {
     throw new Error(`the managed-file regeneration gave no result: ${run.output.slice(-2000)}`)
   }
   if (!result.ok) throw new Error(`the managed-file regeneration refused: ${result.reason ?? 'no reason given'}`)
-  const changed = result.changed ?? []
+  // The program's own list is no authority: the changed set is what differs from the pinned tree.
+  const changed = changedAgainstPinned(tree, readAt)
   const forbidden = changed.filter(
     (path) => MANAGED_WRITES_FORBIDDEN.includes(path) || path === '.git' || path.startsWith('.git/')
   )
@@ -460,7 +542,7 @@ export function runBuiltInGenerator(
   }
   try {
     if (impl) return observed(impl(readAt, scratch, observing))
-    if (id === 'managed-files') return observed(managedFilesOutputs(scratch, observing))
+    if (id === 'managed-files') return observed(managedFilesOutputs(readAt, scratch, observing))
     if (id === 'process-version') return observed(processVersionOutputs(readAt, observing))
     if (id === 'package-compat-snapshot') return observed(packageSnapshotOutputs(readAt, scratch, observing))
     if (id === 'loop-scenario-baseline') {

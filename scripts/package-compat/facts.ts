@@ -710,9 +710,6 @@ const SHIPPING_FIELDS = [
   'optionalDependencies'
 ] as const
 
-/** Source roots every published package builds from besides its own folder. */
-const SHARED_SOURCE_ROOTS: readonly string[] = ['harness/', 'packages/']
-
 const SOURCE_FILE = /\.(?:[cm]?[jt]sx?)$/
 const TEST_FILE = /(?:^|\/)(?:tests?|__tests__|specs|fixtures|scripts)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/
 
@@ -732,8 +729,8 @@ function shippingFields(text: string | null): string | null {
 /**
  * Whether the candidate can change the snapshot, decided from the pinned inputs and never from which workflow
  * changed: a published package's manifest fields that decide exports, declarations or shipped files; a source or
- * declaration file under a published package's folder, a shared source root or a reviewed internal module's
- * repository file (an implementation edit can move a declaration or the tarball's file list); the fixed release
+ * declaration file under a published package's own folder or a reviewed internal module's repository file (an
+ * implementation edit there can move a declaration or the tarball's file list); the fixed release
  * group or the snapshot itself. Tests, fixtures, scripts, documentation and data files decide none of them.
  * `readHead` and `readBase` read the candidate and the merged default branch; `changed` is the paths between them.
  */
@@ -762,22 +759,10 @@ export function compatTrigger(input: {
         reasons.push(`${path}: a field that decides exports, declarations or shipped files changed`)
     } else if (internal.has(path)) reasons.push(`${path}: a reviewed internal module's source changed`)
     else if (SOURCE_FILE.test(path) && !TEST_FILE.test(path)) {
-      if (
-        folders.some((folder) => path.startsWith(folder)) ||
-        SHARED_SOURCE_ROOTS.some((root) => path.startsWith(root))
-      )
-        reasons.push(`${path}: published source changed`)
+      if (folders.some((folder) => path.startsWith(folder))) reasons.push(`${path}: published source changed`)
     }
   }
   return { triggered: reasons.length > 0, reasons }
-}
-
-/** The snapshot text today's facts of the tree at `root` give, keeping each package's allowlist; throws on any problem. */
-export function snapshotTextFor(root: string, scratch: string): string {
-  const previous = existsSync(join(root, SNAPSHOT_PATH)) ? readSnapshot(root) : null
-  const run = runCompat(scratch, root)
-  if (run.problems.length > 0) throw new Error(run.problems.join('\n'))
-  return serializeSnapshot(snapshotOf(run, previous, root))
 }
 
 if (import.meta.main) {
