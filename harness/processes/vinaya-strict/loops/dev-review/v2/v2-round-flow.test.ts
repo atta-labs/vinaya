@@ -2663,6 +2663,80 @@ for (const agent of AGENTS) {
   })
 }
 
+// A round both reviewers approved can end at a refused ready push before any pull request exists: the next turn
+// leaves the candidate as it was, the approved pair carries to it, and the publication that opens the pull request
+// posts each carried verdict the pull request does not hold, addressed to the head it judged.
+describe('carried approvals the pull request does not hold', () => {
+  const refusedThenCarried = (extra: Scenario = {}): Scenario => ({
+    failingTests: (attempt) => (attempt === 1 ? ['/repo/b.test.ts'] : []),
+    // The turn after the refusal leaves the approved candidate as it was.
+    developer: (attempt) => (attempt === 2 ? { output: confident(90), act: () => {} } : undefined),
+    ...extra
+  })
+  const postsOf = (observed: Awaited<ReturnType<typeof runV2>>) =>
+    observed.world.carriedPosts.map((post) => [post.seat, post.head])
+
+  test('a carried pair the pull request does not hold is posted once, each seat addressed to the head it judged', async () => {
+    const observed = await runV2('claude', refusedThenCarried())
+    expect(observed.outcome).toBe('completed')
+    expect(carries(observed)).toEqual(['carry'])
+    const [refused, passed] = records(observed, 'ready-push')
+    const head = passed?.head as string
+    expect(postsOf(observed)).toEqual([
+      ['reviewer', head],
+      ['security', head]
+    ])
+    // Each comment is the body its approval was cast with, never re-rendered for another head.
+    expect(observed.world.carriedPosts[0]?.body).toBe(refused?.sendBack.baseline?.reviewer)
+    expect(observed.world.carriedPosts[1]?.body).toBe(refused?.sendBack.baseline?.security)
+    for (const post of observed.world.carriedPosts) expect(post.body).toContain(`Judged head: ${head}`)
+    // No round's own verdict publication ran for the carried pair.
+    expect(observed.published).toEqual([])
+  })
+
+  test('a carried pair the pull request already holds posts nothing', async () => {
+    const { scenario } = approvedThenConflicting(KEPT_BOTH)
+    const observed = await runV2('claude', scenario)
+    expect(observed.outcome).toBe('completed')
+    expect(carries(observed)).toEqual(['carry'])
+    expect(observed.world.carriedPosts).toEqual([])
+  })
+
+  test('a carried pair held on one seat posts only the other seat', async () => {
+    const observed = await runV2(
+      'claude',
+      refusedThenCarried({
+        postedVerdicts: (world) =>
+          world.prOpen ? { reviewer: world.approvalsOfHead().reviewer, security: null } : null
+      })
+    )
+    expect(observed.outcome).toBe('completed')
+    expect(carries(observed)).toEqual(['carry'])
+    expect(observed.world.carriedPosts.map((post) => post.seat)).toEqual(['security'])
+  })
+
+  test('a restart after the carried post posts no verdict again', async () => {
+    const observed = await runV2(
+      'claude',
+      refusedThenCarried({ restartAfter: { step: 'read-ci-once', beforeResume: () => {} } })
+    )
+    expect(observed.driverLegs).toBe(2)
+    expect(observed.outcome).toBe('completed')
+    expect(observed.world.carriedPosts).toHaveLength(2)
+  })
+
+  test('a carried post whose read-back names another head stops the publication', async () => {
+    const observed = await runV2(
+      'claude',
+      refusedThenCarried({
+        carriedPostBody: (body) => body.replace(/Judged head: \S+/, `Judged head: ${'f'.repeat(40)}`)
+      })
+    )
+    expect(observed.outcome).not.toBe('completed')
+    expect(observed.world.ciReads).toBe(0)
+  })
+})
+
 // Opted in: the ready push keeps its cheap gates and defers the selected tests to required current-head CI; the
 // driver runs the approved explicit Test Plan commands on the published head; the run completes only on its own
 // head's successful required CI.

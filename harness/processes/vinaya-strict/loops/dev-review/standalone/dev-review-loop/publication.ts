@@ -275,6 +275,65 @@ export function publicationComment(
     : marker
 }
 
+/** One carried verdict: the review seat it belongs to and the comment body its approval was cast with. */
+export type CarriedVerdict = { seat: 'reviewer' | 'security'; body: string }
+
+export type CarriedVerdictsInput = {
+  task: number
+  prNumber: number
+  /** The head the carried approvals judged: every posted verdict is addressed to it, never to a repaired head. */
+  judgedHead: string
+  verdicts: readonly CarriedVerdict[]
+}
+
+/** The identity of one carried post: the judged head and the seat, apart from every round's own verdict keys. */
+export function carriedVerdictEffectKey(judgedHead: string, seat: CarriedVerdict['seat']): string {
+  return `carried-${judgedHead}-${seat}-verdict`
+}
+
+/**
+ * Reads the pull request's comment bodies back through the extractor the merge gate calls for `seat` and throws
+ * unless the newest verdict of that seat re-parses clean and names `judgedHead`.
+ */
+export function verifyCarriedReadBack(seat: CarriedVerdict['seat'], bodies: string[], judgedHead: string): void {
+  const posted = (seat === 'reviewer' ? extractCodeReviewVerdict : extractSecurityReviewVerdict)(bodies)
+  if (posted.danglingNote || posted.headSha?.toLowerCase() !== judgedHead.toLowerCase()) {
+    throw new Error(
+      `publishCarriedVerdicts: posted ${seat} verdict does not re-parse clean through its extractor bound to ${judgedHead}: ${posted.danglingNote ?? `headSha read back as ${String(posted.headSha)}`}`
+    )
+  }
+}
+
+/**
+ * Posts each carried verdict as recorded, once per judgment and seat, then re-reads it through the same extractor the
+ * merge gate calls and refuses a read-back that does not name the judged head. The body is never re-rendered or
+ * relabeled for a repaired head, and no publication marker is posted.
+ */
+export function publishCarriedVerdicts(_root: string, input: CarriedVerdictsInput): void {
+  const { task, prNumber } = input
+  publishCarriedVerdictsThrough(
+    {
+      post: (key, body, seat) => void postPrCommentOnce(task, 0, key, prNumber, body, seat),
+      read: () => fetchAllPrCommentBodies(prNumber)
+    },
+    input
+  )
+}
+
+/** The forge access of a carried publication: one post per effect key, and the pull request's verdict comment bodies. */
+export type CarriedVerdictIo = {
+  post: (key: string, body: string, seat: CarriedVerdict['seat']) => void
+  read: () => string[]
+}
+
+/** The carried publication over `io`: each verdict posted as recorded under its own key, then read back against the judged head. */
+export function publishCarriedVerdictsThrough(io: CarriedVerdictIo, input: CarriedVerdictsInput): void {
+  for (const { seat, body } of input.verdicts) {
+    io.post(carriedVerdictEffectKey(input.judgedHead, seat), body, seat)
+    verifyCarriedReadBack(seat, io.read(), input.judgedHead)
+  }
+}
+
 /**
  * O1: at green, posts the two verdicts `writeHeldVerdict` already wrote for
  * `round`, then one publication comment from `renderPublishedMarker` — each through
