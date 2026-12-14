@@ -1389,11 +1389,20 @@ describe('loop_started names the task as it was at the run start', () => {
 
 describe('assessRound — reviewed budgets (Engine flow v2)', () => {
   const V2: LoopConfig = { ...CONFIG, maxRounds: 8, reviewedBudgets: V2_REVIEWED_BUDGETS }
+  /** A stable slot per wording: distinct for every wording these tests use. */
+  const lineSlot = (wording: string): number => {
+    let hash = 7
+    for (const char of wording) hash = (hash * 31 + char.charCodeAt(0)) % 9973
+    return hash
+  }
   const finding = (id: string, fingerprint = id) => ({
     id,
     severity: 'blocker',
     state: null,
     fingerprint,
+    // A located finding: one with no usable line is never continued without a valid claim. Each wording sits on a
+    // line of its own, a hundred lines from any other, so only an identical wording is the same finding here.
+    location: `src/a.ts:${10 + 100 * lineSlot(fingerprint)}`,
     severityScale: 'code-review',
     policyTreatment: 'blocking' as const
   })
@@ -1404,7 +1413,7 @@ describe('assessRound — reviewed budgets (Engine flow v2)', () => {
     ...(contested === undefined ? {} : { contested })
   })
   /** The finding's exact key, and the identity the first reviewed round issues it. */
-  const KEY = 'reviewer::F1'
+  const KEY = 'reviewer:src/a.ts:F1'
   const ID = 'loop-1:F1'
   /** Round `n`'s gate and its verdicts: the findings the fresh review raises. */
   const round = (n: number, findings: ReturnType<typeof finding>[], contested?: string[]): Observations[] => [
@@ -1426,7 +1435,7 @@ describe('assessRound — reviewed budgets (Engine flow v2)', () => {
     const detail = (stop as { detail: string }).detail
     expect(detail).toContain(`open after 2 fix attempts: ${ID}`)
     for (const n of [1, 2, 3]) expect(detail).toContain(`round ${n} (head${n}): 1 blocking open`)
-    expect(detail).toContain(`${ID} [reviewer::F1] (fix attempts 2)`)
+    expect(detail).toContain(`${ID} [reviewer:src/a.ts:F1] (fix attempts 2)`)
     expect(state.findingLedger?.attempts).toEqual({ [ID]: 2 })
   })
 
@@ -1629,9 +1638,10 @@ describe('assessRound — finding continuity (Engine flow v2)', () => {
     let generator: string | undefined
     for (let round = 1; round <= 5; round += 1) {
       state = assessRound(state, gateOf(round)).state
-      // Each later entry continues entry 1, by the identity assessment issued it.
+      // Only the ambiguous first handoff (round 2) carries an explicit claim, naming the identity assessment issued
+      // entry 1; the later rewordings continue it by the line window alone.
       const findings = entriesOfRound(round).map((entry, position) =>
-        observed(entry, position, round === 1 ? undefined : generator)
+        observed(entry, position, round === 2 ? generator : undefined)
       )
       const assessed = assessRound(state, verdictsOf(round, findings))
       state = assessed.decision.type === 'dispatch_developer' ? recordDeveloperAttempt(assessed.state) : assessed.state
@@ -1734,8 +1744,8 @@ describe('assessRound — finding continuity (Engine flow v2)', () => {
     // A flat count of distinct blockers still stops the aggregate way: each round words both anew.
     const flat = (n: number) =>
       verdictsOf(n, [
-        { ...observed(incident[0]!, 0), fingerprint: `a${n}` },
-        { ...observed(incident[1]!, 1), fingerprint: `b${n}` }
+        { ...observed(incident[0]!, 0), fingerprint: `a${n}`, location: `${incident[0]!.file}:${1000 * n}` },
+        { ...observed(incident[1]!, 1), fingerprint: `b${n}`, location: `${incident[1]!.file}:${1000 * n + 500}` }
       ])
     const stalled = runScenario(initialLoopState(V2), [
       gateOf(1),
@@ -1757,7 +1767,8 @@ describe('assessRound — finding continuity (Engine flow v2)', () => {
     const id = idAt(first.state, 0)
     // Wording B continues the identity; wording A, which an earlier round used, returns while it is still open.
     const second = runScenario(first.state, [gateOf(2), verdictsOf(2, [observed(incident[4]!, 0, id)])])
-    const third = runScenario(second.state, [gateOf(3), verdictsOf(3, [observed(incident[0]!, 0)])])
+    // Wording A sits 65 lines from where the identity now stands, outside the window, so it claims the identity.
+    const third = runScenario(second.state, [gateOf(3), verdictsOf(3, [observed(incident[0]!, 0, id)])])
     for (const run of [second, third]) expect(run.decisions.at(-1)).toEqual({ type: 'dispatch_developer' })
     expect(idAt(third.state, 0)).toBe(id)
     expect(Object.keys(third.state.findingLedger?.open ?? {})).toEqual([id])
@@ -1797,6 +1808,148 @@ describe('assessRound — finding continuity (Engine flow v2)', () => {
     ])
     expect(idAt(second.state, 0)).toBe(id)
     expect(idAt(second.state, 1)).not.toBe(id)
+  })
+
+  /** A finding at `file:line` with its own wording, so no two findings of a test match by key. */
+  const at = (file: string, line: number, text: string, continues?: string): FindingObservation =>
+    observed({ n: 0, severity: 'MAJOR', file, line, text }, 0, continues)
+  /** A finding that names only its file. */
+  const fileLevel = (file: string, text: string, continues?: string): FindingObservation => ({
+    ...at(file, 0, text, continues),
+    location: file
+  })
+  /** `findings` raised by `role`'s seat, with the other seat clean. */
+  const seatRound = (round: number, role: 'reviewer' | 'security', findings: FindingObservation[]): Observations => ({
+    kind: 'verdicts',
+    round,
+    verdicts: [
+      role === 'reviewer' ? blockingVerdict('reviewer', findings) : cleanVerdict('reviewer'),
+      role === 'security' ? blockingVerdict('security', findings) : cleanVerdict('security')
+    ]
+  })
+  /** The identity each of the newest round's findings was issued, by position. */
+  const idsOf = (state: LoopState): string[] =>
+    (state.findingLedger?.reports.at(-1)?.identities ?? []).map((entry) => entry.id)
+  const FILE = 'src/a.ts'
+
+  it('finding continuity chooses the nearest in-window prior id', () => {
+    const first = runScenario(initialLoopState(V2), [
+      gateOf(1),
+      verdictsOf(1, [at(FILE, 100, 'alpha flaw'), at(FILE, 112, 'beta flaw')])
+    ])
+    const [alpha, beta] = idsOf(first.state) as [string, string]
+    // 119 is 19 from alpha and 7 from beta: the nearer one, though alpha was allocated first; the other seat raised it.
+    const second = runScenario(first.state, [gateOf(2), seatRound(2, 'security', [at(FILE, 119, 'gamma flaw')])])
+    expect(idsOf(second.state)).toEqual([beta])
+    // The budget carries across the seat change.
+    expect(second.state.findingLedger?.attempts[beta!]).toBe(1)
+    // Exactly 19 lines away is inside the window (inclusive); alpha alone is that far from 81 and 119.
+    const low = runScenario(first.state, [gateOf(2), verdictsOf(2, [at(FILE, 81, 'delta flaw')])])
+    expect(idsOf(low.state)).toEqual([alpha])
+    const high = runScenario(first.state, [gateOf(2), verdictsOf(2, [at(FILE, 119, 'epsilon flaw')])])
+    expect(idsOf(high.state)).toEqual([beta])
+  })
+
+  it('finding continuity breaks a line-distance tie deterministically', () => {
+    const first = runScenario(initialLoopState(V2), [
+      gateOf(1),
+      verdictsOf(1, [at(FILE, 100, 'alpha flaw'), at(FILE, 120, 'beta flaw')])
+    ])
+    const [alpha, beta] = idsOf(first.state) as [string, string]
+    // 110 is 10 from both: the lowest allocation number wins, and each prior id is continued once per round.
+    const second = runScenario(first.state, [
+      gateOf(2),
+      verdictsOf(2, [at(FILE, 110, 'gamma flaw'), at(FILE, 110, 'delta flaw')])
+    ])
+    expect(idsOf(second.state)).toEqual([alpha, beta])
+    // A third finding in the window finds both ids spent and starts its own.
+    const third = runScenario(first.state, [
+      gateOf(2),
+      verdictsOf(2, [at(FILE, 110, 'gamma flaw'), at(FILE, 110, 'delta flaw'), at(FILE, 110, 'zeta flaw')])
+    ])
+    const ids = idsOf(third.state)
+    expect(ids.slice(0, 2)).toEqual([alpha, beta])
+    expect([alpha, beta]).not.toContain(ids[2])
+  })
+
+  it('finding continuity reserves a valid claim before fallback', () => {
+    const first = runScenario(initialLoopState(V2), [
+      gateOf(1),
+      verdictsOf(1, [at(FILE, 100, 'alpha flaw'), at(FILE, 300, 'beta flaw')])
+    ])
+    const [alpha, beta] = idsOf(first.state) as [string, string]
+    // The first finding is nearest to alpha, but the second validly claims it: the claim wins, the first starts anew.
+    const second = runScenario(first.state, [
+      gateOf(2),
+      verdictsOf(2, [at(FILE, 101, 'gamma flaw'), at(FILE, 290, 'delta flaw', alpha)])
+    ])
+    const ids = idsOf(second.state)
+    expect(ids[1]).toBe(alpha)
+    expect([alpha, beta]).not.toContain(ids[0])
+    // An unknown claim, a claim in another file and a repeated claim supply no authority: the window decides alone.
+    const unknown = runScenario(first.state, [
+      gateOf(2),
+      verdictsOf(2, [at(FILE, 103, 'eta flaw', 'no-such-loop:F99')])
+    ])
+    expect(idsOf(unknown.state)).toEqual([alpha])
+    const otherFile = runScenario(first.state, [
+      gateOf(2),
+      verdictsOf(2, [at('src/b.ts', 100, 'theta flaw', alpha), at(FILE, 104, 'iota flaw')])
+    ])
+    expect(idsOf(otherFile.state)[1]).toBe(alpha)
+    expect(idsOf(otherFile.state)[0]).not.toBe(alpha)
+  })
+
+  it('finding continuity allocates an independent out-of-window budget', () => {
+    const first = runScenario(initialLoopState(V2), [
+      gateOf(1),
+      verdictsOf(1, [at(FILE, 100, 'alpha flaw'), fileLevel(FILE, 'beta flaw')])
+    ])
+    const prior = idsOf(first.state)
+    // Twenty lines of drift, another file and no line each start their own budget; none takes a prior id.
+    const second = runScenario(first.state, [
+      gateOf(2),
+      verdictsOf(2, [
+        at(FILE, 120, 'one flaw'),
+        at('src/other.ts', 100, 'two flaw'),
+        fileLevel(FILE, 'three flaw'),
+        { ...at(FILE, 0, 'four flaw'), location: undefined }
+      ])
+    ])
+    const ids = idsOf(second.state)
+    expect(new Set(ids).size).toBe(4)
+    for (const id of ids) {
+      expect(prior).not.toContain(id)
+      expect(second.state.findingLedger?.streaks?.[id]).toBe(1)
+    }
+    // A file-level finding continues only through a valid claim.
+    const claimed = runScenario(first.state, [gateOf(2), verdictsOf(2, [fileLevel(FILE, 'five flaw', prior[1]!)])])
+    expect(idsOf(claimed.state)).toEqual([prior[1]!])
+    // The ambiguous first replay hop without a claim: 989 is 41 from 948 and 65 from 924, both outside the window.
+    const hop = runScenario(initialLoopState(V2), [
+      gateOf(1),
+      verdictsOf(
+        1,
+        incident.slice(0, 4).map((entry, position) => observed(entry, position))
+      ),
+      gateOf(2),
+      verdictsOf(2, [observed(incident[4]!, 0)])
+    ])
+    const [issued] = idsOf(hop.state)
+    expect(idsOf(first.state)).not.toContain(issued!)
+    expect(hop.state.findingLedger?.attempts[issued!]).toBeUndefined()
+    expect(Object.keys(hop.state.findingLedger?.open ?? {})).toEqual([issued!])
+  })
+
+  it('finding continuity replays explicit then inferred matches', () => {
+    const production = replay(V2_REVIEWED_BUDGETS, true)
+    expect(production.first).toMatchObject({ round: 3, reason: 'repeat_finding' })
+    expect(production.first?.detail).toContain(production.generator!)
+    const raised = replay({ fixAttempts: 5, stalledComparisons: 9 }, false)
+    expect(raised.first).toBeNull()
+    expect(raised.generator).toBe(production.generator)
+    for (const report of raised.state.findingLedger!.reports.slice(1))
+      expect(report.blocking).toEqual([raised.generator!])
   })
 
   it('finding continuity reports a recorded regression', () => {

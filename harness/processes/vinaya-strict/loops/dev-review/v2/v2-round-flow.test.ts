@@ -709,10 +709,13 @@ for (const agent of AGENTS) {
     test('three comparisons without a decrease stop, even when every round words its finding anew', async () => {
       const observed = await runV2(agent, {
         policy: { maxRounds: 8 },
-        reviewer: (role, attempt, world, prompt) =>
-          role === 'code-reviewer'
-            ? { output: review(role, prompt, world, `reworded flaw number ${'x'.repeat(attempt)}`) }
-            : 'approve'
+        // Each wording also sits a hundred lines from the last, outside the window, so no round continues another.
+        reviewer: (role, attempt, world, prompt) => {
+          if (role !== 'code-reviewer') return 'approve'
+          const base = review(role, prompt, world, `reworded flaw number ${'x'.repeat(attempt)}`)
+          const findings = base.reviewResult.findings.map((finding) => ({ ...finding, line: 1 + 100 * attempt }))
+          return { output: { reviewResult: { ...base.reviewResult, findings } } }
+        }
       })
       expect(observed.outcome).toBe('pause:no_progress')
       expect(observed.spawns.developer).toBe(4)
@@ -819,7 +822,8 @@ for (const agent of AGENTS) {
             findings: descriptions.map((description) => ({
               severity: 'BLOCKER',
               file: 'sample.ts',
-              line: 1,
+              // The two flaws sit far apart, so each keeps its own identity between rounds.
+              line: description === flaws.second ? 100 : 1,
               description
             }))
           }
@@ -996,10 +1000,39 @@ for (const agent of AGENTS) {
       expect(JSON.stringify(observed.published)).not.toContain(`"continues"`)
     }, 60_000)
 
+    test('finding continuity falls back on both vendor paths', async () => {
+      // No round carries a claim: each reworded finding sits within the window of the last, and the other seat raises
+      // the second. One identity spends both fix attempts and stops the run at the production budget.
+      const observed = await runV2(agent, {
+        policy: { maxRounds: 8 },
+        reviewer: (role, attempt, world, prompt) => {
+          if (role === 'code-reviewer' && attempt === 1)
+            return raising(role, prompt, world, { line: 1, description: 'the first wording of the flaw' })
+          if (role === 'security-reviewer' && attempt === 2)
+            return raising(role, prompt, world, { line: 10, description: 'the other seat words the flaw anew' })
+          if (role === 'code-reviewer' && attempt === 3)
+            return raising(role, prompt, world, { line: 20, description: 'a third account of the same flaw' })
+          return 'approve'
+        }
+      })
+      expect(observed.outcome).toBe('pause:repeat_finding')
+      const rounds = assessments(observed)
+      const identity = Object.keys(rounds[0].state.findingLedger.open)[0]!
+      const final = rounds.at(-1)
+      expect(Object.keys(final.state.findingLedger.open)).toEqual([identity])
+      expect(final.state.findingLedger.nextId).toBe(rounds[0].state.findingLedger.nextId)
+      expect(final.state.findingLedger.attempts[identity]).toBe(2)
+      expect(final.decision.detail).toContain(identity)
+    }, 60_000)
+
     test('finding continuity ignores unknown claims', async () => {
       const observed = await runV2(
         agent,
-        scenario('code-reviewer', () => ({ description: 'another flaw entirely', continues: 'no-such-loop:F99' }))
+        scenario('code-reviewer', () => ({
+          line: 500,
+          description: 'another flaw entirely',
+          continues: 'no-such-loop:F99'
+        }))
       )
       expect(observed.outcome).toBe('completed')
       const [first, second] = assessments(observed)
@@ -1019,9 +1052,13 @@ for (const agent of AGENTS) {
           if (attempt === 1) return raising(role, prompt, world, { description: 'the first wording of the flaw' })
           if (attempt === 2) {
             closed = openIdentities(prompt, world)[0] ?? 'missing'
-            return raising(role, prompt, world, { description: 'a second, unrelated flaw' })
+            return raising(role, prompt, world, { line: 500, description: 'a second, unrelated flaw' })
           }
-          return raising(role, prompt, world, { description: 'a third, unrelated flaw', continues: closed })
+          return raising(role, prompt, world, {
+            line: 1000,
+            description: 'a third, unrelated flaw',
+            continues: closed
+          })
         }
       })
       expect(observed.outcome).toBe('completed')
@@ -1058,7 +1095,7 @@ for (const agent of AGENTS) {
       for (const continues of [undefined, null]) {
         const observed = await runV2(
           agent,
-          scenario('code-reviewer', () => ({ description: 'yet another flaw', continues }))
+          scenario('code-reviewer', () => ({ line: 500, description: 'yet another flaw', continues }))
         )
         expect(observed.outcome).toBe('completed')
         const [first, second] = assessments(observed)
