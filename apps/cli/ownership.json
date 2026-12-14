@@ -50,7 +50,6 @@
     ],
     "command-line": [
       "src/index.ts",
-      "src/lib/batch.ts",
       "src/lib/log-destination.ts",
       "src/lib/output.ts",
       "src/lib/package-root.ts",
