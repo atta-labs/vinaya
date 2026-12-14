@@ -914,6 +914,162 @@ for (const agent of AGENTS) {
   })
 }
 
+for (const agent of AGENTS) {
+  describe(`finding continuity claims (${agent})`, () => {
+    type Claim = { file?: string; line?: number; description: string; continues?: string | null }
+    /** The open identities the staged prior-findings file of a reviewer's prompt lists. */
+    const openIdentities = (prompt: string, world: World): string[] => {
+      const path = /PRIOR ROUND FINDINGS: (\S+)/.exec(prompt)?.[1]
+      if (path === undefined) return []
+      const file = existsSync(path) ? path : join(world.worktree, path)
+      if (!existsSync(file)) return []
+      return [...readFileSync(file, 'utf8').matchAll(/- identity "([^"]+)"/g)].map((m) => m[1]!)
+    }
+    const raising = (role: Role, prompt: string, world: World, claim: Claim) => {
+      const base = review(role, prompt, world, false)
+      const { continues, ...rest } = claim
+      return {
+        output: {
+          reviewResult: {
+            ...base.reviewResult,
+            findings: [
+              {
+                severity: role === 'code-reviewer' ? 'BLOCKER' : 'HIGH',
+                file: 'sample.ts',
+                line: 1,
+                ...rest,
+                ...(continues === undefined ? {} : { continues })
+              }
+            ]
+          }
+        }
+      }
+    }
+    const assessments = (observed: Awaited<ReturnType<typeof runV2>>) =>
+      observed.steps.filter((step) => step.node === 'assess-round').map((step) => JSON.parse(step.stdout))
+    /**
+     * Round 1: the code reviewer raises a finding. Round 2 (the seat `seat`, at its second launch): that seat raises
+     * `second`, given the identity the staged input lists. Every other review approves.
+     */
+    const scenario = (
+      seat: Role,
+      second: (identity: string) => Claim,
+      earlier: Claim[] = []
+    ): Parameters<typeof runV2>[1] => ({
+      policy: { maxRounds: 8 },
+      reviewer: (role, attempt, world, prompt) => {
+        if (role === 'code-reviewer' && attempt <= earlier.length + 1) {
+          const claim = attempt === 1 ? { description: 'the first wording of the flaw' } : earlier[attempt - 2]!
+          return raising(role, prompt, world, claim)
+        }
+        if (role === seat && attempt === earlier.length + 2) {
+          const [identity] = openIdentities(prompt, world)
+          return raising(role, prompt, world, second(identity ?? 'missing'))
+        }
+        return 'approve'
+      }
+    })
+
+    test('finding continuity carries valid claims across seats', async () => {
+      const observed = await runV2(
+        agent,
+        scenario('security-reviewer', (identity) => ({
+          line: 9,
+          description: 'a different account of the same defect',
+          continues: identity
+        }))
+      )
+      expect(observed.outcome).toBe('completed')
+      const [first, second] = assessments(observed)
+      const identity = Object.keys(first.state.findingLedger.open)[0]!
+      // The other seat's finding on another line, in other words, is the same identity: one id issued, one attempt spent.
+      expect(Object.keys(second.state.findingLedger.open)).toEqual([identity])
+      expect(second.state.findingLedger.nextId).toBe(first.state.findingLedger.nextId)
+      expect(second.state.findingLedger.attempts[identity]).toBe(1)
+      // Both seats read the same open identity and the field instructions, in the prompt of the next round.
+      for (const role of ['code-reviewer', 'security-reviewer'] as const) {
+        const prompt = observed.prompts[role][1]!
+        expect(prompt).toContain("set a finding's continues to the identity of the open finding")
+        expect(openIdentities(prompt, observed.world)).toEqual([identity])
+      }
+      // The claim is data beside the finding, never published in its wording.
+      expect(JSON.stringify(observed.published)).not.toContain(`"continues"`)
+    }, 60_000)
+
+    test('finding continuity ignores unknown claims', async () => {
+      const observed = await runV2(
+        agent,
+        scenario('code-reviewer', () => ({ description: 'another flaw entirely', continues: 'no-such-loop:F99' }))
+      )
+      expect(observed.outcome).toBe('completed')
+      const [first, second] = assessments(observed)
+      const identity = Object.keys(first.state.findingLedger.open)[0]!
+      expect(Object.keys(second.state.findingLedger.open)).not.toContain(identity)
+      expect(Object.keys(second.state.findingLedger.open)).toHaveLength(1)
+      expect(Object.keys(second.state.findingLedger.closed)).toEqual([identity])
+    }, 60_000)
+
+    test('finding continuity ignores closed claims', async () => {
+      // Round 2 raises another flaw, closing the first identity; round 3 claims the closed one.
+      let closed = ''
+      const observed = await runV2(agent, {
+        policy: { maxRounds: 8 },
+        reviewer: (role, attempt, world, prompt) => {
+          if (role !== 'code-reviewer' || attempt > 3) return 'approve'
+          if (attempt === 1) return raising(role, prompt, world, { description: 'the first wording of the flaw' })
+          if (attempt === 2) {
+            closed = openIdentities(prompt, world)[0] ?? 'missing'
+            return raising(role, prompt, world, { description: 'a second, unrelated flaw' })
+          }
+          return raising(role, prompt, world, { description: 'a third, unrelated flaw', continues: closed })
+        }
+      })
+      expect(observed.outcome).toBe('completed')
+      const [first, second, third] = assessments(observed)
+      const firstId = Object.keys(first.state.findingLedger.open)[0]!
+      expect(closed).toBe(firstId)
+      expect(Object.keys(second.state.findingLedger.closed)).toEqual([firstId])
+      // The closed identity is not continued: the round's finding is issued a third identity.
+      expect(Object.keys(third.state.findingLedger.open)).toHaveLength(1)
+      expect(third.state.findingLedger.open[firstId]).toBeUndefined()
+      expect(third.state.findingLedger.nextId).toBe(first.state.findingLedger.nextId + 2)
+    }, 60_000)
+
+    test('finding continuity ignores wrong-file claims', async () => {
+      const observed = await runV2(
+        agent,
+        scenario('code-reviewer', (identity) => ({
+          file: 'other.ts',
+          description: 'a flaw in another file',
+          continues: identity
+        }))
+      )
+      expect(observed.outcome).toBe('completed')
+      const [first, second] = assessments(observed)
+      const identity = Object.keys(first.state.findingLedger.open)[0]!
+      expect(Object.keys(second.state.findingLedger.open)).not.toContain(identity)
+      expect(Object.values(second.state.findingLedger.open).map((record) => (record as { file: string }).file)).toEqual(
+        ['other.ts']
+      )
+    }, 60_000)
+
+    test('finding continuity accepts absent claims', async () => {
+      // An older result omits the field; the nullable wire form sends null. Neither reuses an identity.
+      for (const continues of [undefined, null]) {
+        const observed = await runV2(
+          agent,
+          scenario('code-reviewer', () => ({ description: 'yet another flaw', continues }))
+        )
+        expect(observed.outcome).toBe('completed')
+        const [first, second] = assessments(observed)
+        const identity = Object.keys(first.state.findingLedger.open)[0]!
+        expect(Object.keys(second.state.findingLedger.open)).not.toContain(identity)
+        expect(Object.keys(second.state.findingLedger.open)).toHaveLength(1)
+      }
+    }, 120_000)
+  })
+}
+
 describe('a stored accepted contest stands only for its own round and head', () => {
   const stored = (round: number, head: string) =>
     ({

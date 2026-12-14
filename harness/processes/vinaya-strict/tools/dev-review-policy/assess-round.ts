@@ -815,6 +815,7 @@ function settleBudgets(
   const identities: FindingIdentity[] = []
   const reopened: { id: string; key: string }[] = []
   const issuedByKey = new Map<string, string>()
+  const reserved = new Set<string>()
   let next = before.nextId
   for (const verdict of verdicts) {
     verdict.findings.forEach((finding, index) => {
@@ -822,7 +823,11 @@ function settleBudgets(
       const key = findingKey(verdict.role, finding)
       const file = locationFile(finding.location)
       const claimed = finding.continues === undefined ? undefined : before.open[finding.continues]
-      let id = claimed !== undefined && claimed.file === file ? claimed.id : undefined
+      // A claim names an open identity in this finding's own file, and each identity is claimed once per round: a
+      // second claimant of it is matched as though it had claimed nothing.
+      const claimable = claimed !== undefined && claimed.file === file && !reserved.has(claimed.id)
+      let id = claimable ? claimed.id : undefined
+      if (id !== undefined) reserved.add(id)
       id ??= issuedByKey.get(key) ?? identityByKey(before.open, key)
       if (id === undefined) {
         const recorded = identityByKey(closed, key)
@@ -1010,7 +1015,10 @@ function assessVerdicts(
     return { decision: { type: 'publish' }, state: preFinalize, events }
   }
 
-  if (fc.recurring.length > 0) {
+  // Engine flow v2 decides a reappearance from the ledger: an identity that was closed and blocks again. An identity
+  // open in the previous reviewed round never reappears, whatever its wording; any other run compares wording keys.
+  const reappeared = settled === null ? fc.recurring.length > 0 : settled.reopened.length > 0
+  if (reappeared) {
     events.push(stopConditionMetEvent(state, obs.round, 'reappearance'))
     events.push(pausedEvent(state, obs.round, 'principal_item', 'reappearance'))
     events.push(roundEndedEvent(state, obs.round, pending.stats, 'changes_requested'))

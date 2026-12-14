@@ -355,7 +355,7 @@ export const ADAPTER_CONTRACT_CASES: readonly AdapterContractCase[] = [
     objective: 'O2',
     role: 'reviewer',
     contract:
-      'Both reviewers return their ReviewResult through the native structured output, each on a fresh session that is never resumed, and both are accepted against the same review-input manifest.',
+      "Both reviewers return their ReviewResult through the native structured output, each on a fresh session that is never resumed, and both are accepted against the same review-input manifest. Each finding carries the same nullable `continues` claim in both vendors' schemas, and a result that omits it reads as null.",
     sessions: ['fresh'],
     suites: ['reviewer-validity.l4@1'],
     live: [

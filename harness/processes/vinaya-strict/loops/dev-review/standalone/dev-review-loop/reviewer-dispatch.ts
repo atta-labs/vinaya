@@ -1172,7 +1172,16 @@ export function buildVerdictFromReview(
   const threshold = role === 'reviewer' ? policy.codeReviewThreshold : policy.securityThreshold
   const classified = findings.map((f, i) => {
     const t = policyTreatmentFor(f, scale, threshold, deferralContext)
-    return { finding: f, id: `F${i + 1}`, treatment: t.treatment, deferred: t.deferred }
+    // The reviewer's continuation claim stays beside the finding, never in its published wording; assessment decides
+    // whether it names an open identity in the same file.
+    const claimed = (review.findings[i]?.continues ?? '').trim()
+    return {
+      finding: f,
+      id: `F${i + 1}`,
+      treatment: t.treatment,
+      deferred: t.deferred,
+      continues: claimed.length > 0 ? claimed : null
+    }
   })
   // The reviewer wording is retained exactly from the parser: redacted first
   // (so a cut never leaves half a secret, and redaction cannot grow past the
@@ -1192,7 +1201,8 @@ export function buildVerdictFromReview(
     state: null,
     severityScale: role === 'reviewer' ? ('code-review' as const) : ('security' as const),
     policyTreatment: c.treatment,
-    ...(c.deferred !== null ? { deferred: c.deferred } : {})
+    ...(c.deferred !== null ? { deferred: c.deferred } : {}),
+    ...(c.continues !== null ? { continues: c.continues } : {})
   }))
   // A deferred finding does not block this round (O2/O3), so the derived
   // verdict AND the rendered comment's own FINDINGS block are built from only
@@ -1339,7 +1349,7 @@ export function renderReviewerDispatchPrompt(
     role === 'reviewer'
       ? 'Each finding has a severity (BLOCKER, MAJOR or MINOR), the file, the line (null when it is about the whole file) and a description; return an empty findings list when there are none.'
       : 'Each finding has a severity (CRITICAL, HIGH, MEDIUM or LOW), the file, the line (null when it is about the whole file) and a description; return an empty findings list when there are none.',
-    'Finding identities are controller-owned: do not invent or return finding ids.',
+    "Finding identities are controller-owned: never invent one. When the prior findings list open finding identities, set a finding's continues to the identity of the open finding it is the same defect as, even when it is now on another line, worded differently or raised by the other seat, and report your current evidence for it, not wording carried over from the earlier finding. Set continues to null for a new finding.",
     // Named so a reviewer never under-reports a body/comment/
     // role-file finding's real severity to pre-empt this — the cap is
     // applied by the policy evaluator, not something to guess around.

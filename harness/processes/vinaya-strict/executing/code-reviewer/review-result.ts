@@ -7,7 +7,7 @@
  *
  *  - `completed` — `role`, the `headSha` and `manifestDigest` the review is
  *    bound to, `summary`, `findings` (a role-specific `severity`, a `file`, an
- *    optional `line` and `description`) and `objectiveResults`;
+ *    optional `line`, `description` and `continues`) and `objectiveResults`;
  *  - `blocked` — `role`, the same two bindings, `summary` and a typed `blocker`.
  *
  * There is no `needs_ruling` status: a reviewer never asks for a ruling.
@@ -74,7 +74,15 @@ const FindingSchema = (severity: z.ZodType<string>) =>
       file: z.string(),
       /** `null` when the finding is about the file as a whole. */
       line: z.number().int().min(1).nullable(),
-      description: z.string().min(1).nullable()
+      description: z.string().min(1).nullable(),
+      /**
+       * The identity of an open finding from the staged prior-findings input that this finding continues, or `null`
+       * when it continues none. Strict structured outputs make every field present, so absence is `null` on the wire;
+       * a stored or older result that omits the field is read as `null` (`withFindingDefaults`). It is only a hint:
+       * the Engine honours it for an open identity in the same file and ignores any other string, so any string is
+       * accepted here and a wrong one never rejects the review.
+       */
+      continues: z.string().nullable().optional()
     })
     .strict()
 
@@ -175,9 +183,25 @@ export type ReviewValidation =
   | { ok: true; result: ReviewResult }
   | { ok: false; stage: 'schema' | 'semantic'; errors: string[] }
 
+/**
+ * Reads a result written before findings carried `continues`: a finding that omits the field continues nothing.
+ * Anything that is not the expected container shape is returned as it came, for the schema check to refuse.
+ */
+function withFindingDefaults(value: unknown): unknown {
+  const isRecord = (v: unknown): v is Record<string, unknown> =>
+    typeof v === 'object' && v !== null && !Array.isArray(v)
+  if (!isRecord(value) || !isRecord(value.reviewResult)) return value
+  const result = value.reviewResult
+  if (!Array.isArray(result.findings)) return value
+  const findings = result.findings.map((f: unknown) =>
+    isRecord(f) && !('continues' in f) ? { ...f, continues: null } : f
+  )
+  return { ...value, reviewResult: { ...result, findings } }
+}
+
 /** The shape check alone: does `value` match the schema the provider was given? Returns the unwrapped result. */
 export function parseReviewResult(value: unknown): ReviewValidation {
-  const parsed = ReviewOutputSchema.safeParse(value)
+  const parsed = ReviewOutputSchema.safeParse(withFindingDefaults(value))
   if (!parsed.success) {
     return {
       ok: false,
