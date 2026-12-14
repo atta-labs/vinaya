@@ -17,16 +17,9 @@
 
 import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import {
-  ATTRIBUTE_NAMES as A,
-  createFolderSource,
-  createOtlpSource,
-  createReader,
-  EVENT_NAMES as E,
-  type OtelRecord,
-  SPAN_NAMES as S,
-  traceIdFor
-} from '@attalabs/vinaya-log-sdk'
+import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S } from '@attalabs/vinaya-log-sdk/catalogue'
+import { createFolderSource, createOtlpSource, createReader, type OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
+import { traceIdFor } from '@attalabs/vinaya-log-sdk/ids'
 import { createStatisticsStore, type FolderPrint, type FolderPrintEntry, type StatisticsStore } from './store'
 import { type RunSummary, SUMMARY_VERSION, summarizeRun, summaryVersionOf, withSummaryVersion } from './summary'
 

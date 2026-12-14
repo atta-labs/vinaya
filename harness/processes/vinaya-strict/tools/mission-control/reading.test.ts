@@ -2,16 +2,9 @@ import { afterAll, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  ATTRIBUTE_NAMES as A,
-  connect,
-  EVENT_NAMES as E,
-  createFolderSource,
-  createReader,
-  identityOf,
-  type LogHandle,
-  SPAN_NAMES as S
-} from '@attalabs/vinaya-log-sdk'
+import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S } from '@attalabs/vinaya-log-sdk/catalogue'
+import { connect, type LogHandle } from '@attalabs/vinaya-log-sdk/writer'
+import { createFolderSource, createReader, identityOf } from '@attalabs/vinaya-log-sdk/reader'
 import {
   AMBER_AFTER_MS,
   CHANGE_LEAVES_AFTER_MS,
@@ -1251,7 +1244,9 @@ describe('the reading is bundlable', () => {
       const specifiers = [...source.matchAll(/^import\s[^'"]*['"]([^'"]+)['"]/gm)].map((m) => m[1])
       for (const specifier of specifiers) {
         expect([
-          '@attalabs/vinaya-log-sdk',
+          '@attalabs/vinaya-log-sdk/catalogue',
+          '@attalabs/vinaya-log-sdk/narration',
+          '@attalabs/vinaya-log-sdk/reader',
           '@harness/kernel/log/client/narration',
           '../record-lines',
           './picture'

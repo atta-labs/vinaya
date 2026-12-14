@@ -13,7 +13,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { traceIdFor } from '@attalabs/vinaya-log-sdk'
+import { traceIdFor } from '@attalabs/vinaya-log-sdk/ids'
 import {
   createRunRecorder,
   githubRepositoryOf,

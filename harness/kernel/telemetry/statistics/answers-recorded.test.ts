@@ -8,7 +8,8 @@ import {
   usageByUnitAndSeat
 } from './answers-recorded'
 import { STATISTICS_QUESTIONS } from './questions'
-import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, type OtelRecord, SPAN_NAMES as S } from '@attalabs/vinaya-log-sdk'
+import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S } from '@attalabs/vinaya-log-sdk/catalogue'
+import type { OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
 import { known, type RoundSummary, type RunSummary, type SeatSummary, summarizeRun, unknown } from './summary'
 
 const U = <T = never>(reason = 'not recorded') => unknown<T>(reason)

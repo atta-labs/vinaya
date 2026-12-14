@@ -7,7 +7,7 @@ import type { CustomEventDeclarations } from '@harness/kernel/log/custom'
 import { emitCustomEvent } from '@harness/kernel/log/client/log-custom.js'
 import { createLocalCopySender } from '@harness/kernel/log/local-copy-writer.js'
 import { createRunRecorder } from '@harness/kernel/log/run-recorder.js'
-import { connect } from '@attalabs/vinaya-log-sdk'
+import { connect } from '@attalabs/vinaya-log-sdk/writer'
 import { type LogEmitDeps, logEmitCommand } from './log-emit.js'
 
 // The command is proved against injected seams — never a real destination —

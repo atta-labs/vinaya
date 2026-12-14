@@ -253,9 +253,16 @@ describe('the isolation folder imports no vendor adapter outside the Engine gene
 
 // The Log SDK is a package: the harness and the command line reach it by its name and its public entry only,
 // never by a relative path into its folder and never by a deep subpath the package does not declare. The harness and
-// the command line may name any entry the package manifest declares; the Log server's Worker, which cannot load the
-// root entry, may also reach the package's declared contract entry.
+// the command line name one of the narrow entries the package manifest declares and never its root entry, which
+// loads every part; the files below keep the root entry because the command-line program reads the emit argument
+// helpers only the root entry exports, and the package-root test writes an import of the root entry into a probe
+// file as a string. The Log server's Worker, which cannot load the root entry, may reach the package's declared
+// contract entry.
 const LOG_SDK_NAME = '@attalabs/vinaya-log-sdk'
+const FILES_KEEPING_THE_ROOT_ENTRY = [
+  'harness/processes/vinaya-strict/integration/bin/log-emit.ts',
+  'apps/cli/tests/package-root.test.ts'
+]
 const LOG_SDK_CONTRACT_ENTRY = `${LOG_SDK_NAME}/contract`
 const LOG_SDK_DECLARED_ENTRIES = Object.keys(
   (JSON.parse(readFileSync(join(REPOSITORY_ROOT, 'packages/log-sdk/package.json'), 'utf8')) as { exports: object })
@@ -264,13 +271,18 @@ const LOG_SDK_DECLARED_ENTRIES = Object.keys(
   .filter((key) => key !== '.' && key !== './package.json')
   .map((key) => `${LOG_SDK_NAME}/${key.slice(2)}`)
 
-export function logSdkImportsOffPublicEntry(source: string, allowedSubpaths: readonly string[] = []): string[] {
+export function logSdkImportsOffPublicEntry(
+  source: string,
+  allowedSubpaths: readonly string[] = [],
+  refuseRootEntry = false
+): string[] {
   const offending: string[] = []
   for (const match of source.matchAll(SPECIFIER)) {
     const specifier = match[2] ?? ''
     const relativeIntoPackage = specifier.startsWith('.') && /(^|\/)packages\/log-sdk(\/|$)/.test(specifier)
     const deepSubpath = specifier.startsWith(`${LOG_SDK_NAME}/`) && !allowedSubpaths.includes(specifier)
-    if (relativeIntoPackage || deepSubpath) offending.push(specifier)
+    const rootEntry = refuseRootEntry && specifier === LOG_SDK_NAME
+    if (relativeIntoPackage || deepSubpath || rootEntry) offending.push(specifier)
   }
   return offending
 }
@@ -282,11 +294,50 @@ describe('the harness and the command line import the Log SDK by name only', () 
       for (const file of sourceFiles(join(REPOSITORY_ROOT, root))) {
         if (file === import.meta.path) continue
         const path = relative(REPOSITORY_ROOT, file).split(sep).join('/')
-        for (const specifier of logSdkImportsOffPublicEntry(readFileSync(file, 'utf8'), LOG_SDK_DECLARED_ENTRIES))
+        const refuseRootEntry = !FILES_KEEPING_THE_ROOT_ENTRY.includes(path)
+        for (const specifier of logSdkImportsOffPublicEntry(
+          readFileSync(file, 'utf8'),
+          LOG_SDK_DECLARED_ENTRIES,
+          refuseRootEntry
+        ))
           violations.push(`${path} imports ${specifier}`)
       }
     }
     expect(violations).toEqual([])
+  })
+
+  test('the two files that keep the root entry still name it, so the list holds no stale file', () => {
+    for (const path of FILES_KEEPING_THE_ROOT_ENTRY)
+      expect(logSdkImportsOffPublicEntry(readFileSync(join(REPOSITORY_ROOT, path), 'utf8'), [], true)).toContain(
+        LOG_SDK_NAME
+      )
+  })
+
+  test('the scan names a planted root-entry import of the harness and of the command line, whatever it imports', () => {
+    for (const root of ['harness', 'apps/cli']) {
+      const planted = `${root}/planted.ts`
+      for (const source of [
+        "import { connect } from '@attalabs/vinaya-log-sdk'",
+        "import type { OtelRecord } from '@attalabs/vinaya-log-sdk'",
+        "export type * from '@attalabs/vinaya-log-sdk'",
+        "type R = import('@attalabs/vinaya-log-sdk').OtelRecord",
+        "const sdk = await import('@attalabs/vinaya-log-sdk')"
+      ]) {
+        const refuseRootEntry = !FILES_KEEPING_THE_ROOT_ENTRY.includes(planted)
+        expect(
+          logSdkImportsOffPublicEntry(source, LOG_SDK_DECLARED_ENTRIES, refuseRootEntry).map(
+            (specifier) => `${planted} imports ${specifier}`
+          )
+        ).toEqual([`${planted} imports ${LOG_SDK_NAME}`])
+      }
+    }
+    expect(
+      logSdkImportsOffPublicEntry(
+        "import { connect } from '@attalabs/vinaya-log-sdk/writer'",
+        LOG_SDK_DECLARED_ENTRIES,
+        true
+      )
+    ).toEqual([])
   })
 
   test('the scan names a planted relative or deep import and accepts the package name', () => {

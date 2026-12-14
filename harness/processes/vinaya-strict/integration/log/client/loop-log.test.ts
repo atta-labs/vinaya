@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
-import { narrate } from '@attalabs/vinaya-log-sdk'
+import { narrate } from '@attalabs/vinaya-log-sdk/narration'
 import { narrateAgentRecord } from '@harness/kernel/log/client/agent-record-line'
 import type { NarrationKind } from '@harness/kernel/log/client/narration'
 import {

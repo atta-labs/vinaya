@@ -1,15 +1,9 @@
 import { readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import {
-  ATTRIBUTE_NAMES as A,
-  createFolderSource,
-  createReader,
-  CUSTOM_TEXT_MAX_LENGTH,
-  EVENT_NAMES as E,
-  type OtelRecord,
-  type ReaderUpdate,
-  redact
-} from '@attalabs/vinaya-log-sdk'
+import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '@attalabs/vinaya-log-sdk/catalogue'
+import { createFolderSource, createReader, type OtelRecord, type ReaderUpdate } from '@attalabs/vinaya-log-sdk/reader'
+import { CUSTOM_TEXT_MAX_LENGTH } from '@attalabs/vinaya-log-sdk/custom'
+import { redact } from '@attalabs/vinaya-log-sdk/contract'
 import { isProgressLine, plainText } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress.js'
 import { lookupRole, registeredRoles } from '@harness/kernel/log/roles.js'
 import type { Role } from '@harness/kernel/log/schema.js'

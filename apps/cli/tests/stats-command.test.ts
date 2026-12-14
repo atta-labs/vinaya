@@ -2,7 +2,8 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S, traceIdFor } from '@attalabs/vinaya-log-sdk'
+import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S } from '@attalabs/vinaya-log-sdk/catalogue'
+import { traceIdFor } from '@attalabs/vinaya-log-sdk/ids'
 import { runStats, type StatsDeps, type StatsPlace } from '../src/commands/stats'
 
 const root = mkdtempSync(join(tmpdir(), 'stats-command-'))

@@ -1,6 +1,6 @@
-// The schema's types come through the package's public entry whole (a type-only re-export leaves no import behind);
+// The schema's types come through the package's contract entry whole (a type-only re-export leaves no import behind);
 // its values are named, so a bundle that keeps the package external still binds each one.
-export type * from '@attalabs/vinaya-log-sdk'
+export type * from '@attalabs/vinaya-log-sdk/contract'
 export {
   CODE_TOKEN_PATTERN,
   CONFIDENCE_REASON_MAX_LENGTH,
@@ -36,4 +36,4 @@ export {
   RoleSchema,
   UsageEventSchema,
   WorkSchema
-} from '@attalabs/vinaya-log-sdk'
+} from '@attalabs/vinaya-log-sdk/contract'

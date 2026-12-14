@@ -45,7 +45,7 @@ import {
   CODEX_TRUST_STEPS,
   type CommandHook,
   logHookHost
-} from '@attalabs/vinaya-log-sdk'
+} from '@attalabs/vinaya-log-sdk/hooks'
 import type { HookMergeOp, ManagedBlockOp } from '@harness/kernel/gates/ops.js'
 import { LOG_SDK_PACKAGE_NAME, logSdkVersion } from '../tools/own-version.js'
 import type { VendoredVinaya } from '../tools/self-host.js'

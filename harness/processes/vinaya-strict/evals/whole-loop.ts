@@ -36,7 +36,8 @@
  * task run.
  */
 
-import { ATTRIBUTE_NAMES, EVENT_NAMES, type OtelRecord, readOtlpDocument, SPAN_NAMES } from '@attalabs/vinaya-log-sdk'
+import { ATTRIBUTE_NAMES, EVENT_NAMES, SPAN_NAMES } from '@attalabs/vinaya-log-sdk/catalogue'
+import { type OtelRecord, readOtlpDocument } from '@attalabs/vinaya-log-sdk/reader'
 import { PUBLISHED_MARKER_LINE } from '../tools/dev-review-policy/journal-reconstruction'
 import { COMMENT_MARKER_PREFIX_PATTERN, REGION_PREFIXES } from '../tools/legacy-markers'
 import { installProcess } from '@harness/kernel/dev-process-socket/contract/install-process'

@@ -2,9 +2,9 @@ import { join } from 'node:path'
 import {
   DEFAULT_KEEP_DAYS,
   defaultRuntimeDir as sdkDefaultRuntimeDir,
-  resolveSettings as sdkResolveSettings,
-  sendLocalCopy
-} from '@attalabs/vinaya-log-sdk'
+  resolveSettings as sdkResolveSettings
+} from '@attalabs/vinaya-log-sdk/writer'
+import { sendLocalCopy } from '@attalabs/vinaya-log-sdk/sender'
 import { isInsideRepo } from '../run-paths.js'
 
 /** The longest a drain waits on sending the local copy, whatever the OpenTelemetry address does. */

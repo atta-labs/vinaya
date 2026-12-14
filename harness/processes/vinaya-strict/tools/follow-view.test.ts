@@ -527,7 +527,7 @@ describe('line splitting', () => {
 })
 
 describe('a discovery that outlasts its bound', () => {
-  const stageRecord = (): import('@attalabs/vinaya-log-sdk').OtelRecord => ({
+  const stageRecord = (): import('@attalabs/vinaya-log-sdk/reader').OtelRecord => ({
     kind: 'event',
     name: 'vinaya.run.stage_changed',
     time: String(BigInt(NOW.getTime() + 60_000) * 1_000_000n),

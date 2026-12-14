@@ -309,7 +309,7 @@ describe('vinaya: an installed build defers to this repo’s own source (Issue #
       }
       for (const out of outputs) {
         const index = join(out, 'dist', 'index.js')
-        expect(readFileSync(index, 'utf8')).toMatch(/from ["']@attalabs\/vinaya-log-sdk["']/)
+        expect(readFileSync(index, 'utf8')).toMatch(/from ["']@attalabs\/vinaya-log-sdk(?:\/[a-z]+)?["']/)
         const probe = join(out, 'sdk-probe.mjs')
         writeFileSync(
           probe,

@@ -9,15 +9,10 @@
  * other record's words are the Log's narration (`narrate`).
  */
 
-import {
-  ATTRIBUTE_NAMES as A,
-  agentSpanIdFor,
-  EVENT_NAMES as E,
-  narrate,
-  type OtelRecord,
-  SPAN_NAMES as S,
-  spanIdFor
-} from '@attalabs/vinaya-log-sdk'
+import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S } from '@attalabs/vinaya-log-sdk/catalogue'
+import { agentSpanIdFor, type OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
+import { narrate } from '@attalabs/vinaya-log-sdk/narration'
+import { spanIdFor } from '@attalabs/vinaya-log-sdk/ids'
 import { type AgentLineMark, renderNarratedUpdate } from '@harness/kernel/adapters/agents/agent-line'
 import type { ActionKind } from '@harness/kernel/adapters/agents/claude-code/loop-narration-claude'
 import { lookupRole, registeredRoles } from '@harness/kernel/log/roles'

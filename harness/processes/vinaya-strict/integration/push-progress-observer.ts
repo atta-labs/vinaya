@@ -12,7 +12,7 @@
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import type { ChangePushProgress } from '@attalabs/vinaya-log-sdk'
+import type { ChangePushProgress } from '@attalabs/vinaya-log-sdk/writer'
 import type { TestRunMoment } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress.js'
 
 /** How often the directory is read. */

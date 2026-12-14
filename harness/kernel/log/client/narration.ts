@@ -6,16 +6,15 @@
  * `narrate`; this file adds only the seats the role registry knows.
  */
 
+import { createLineReader, type OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
 import {
-  createLineReader,
   narrate as sdkNarrate,
   NARRATION_KINDS,
   type NarrationKind,
   type NarrationLine,
-  type OtelRecord,
   reasonWaitsOn,
   type SeatNames
-} from '@attalabs/vinaya-log-sdk'
+} from '@attalabs/vinaya-log-sdk/narration'
 import { lookupRole, registeredRoles } from '../roles'
 
 export { NARRATION_KINDS, reasonWaitsOn }

@@ -21,7 +21,16 @@
       "@attalabs/test-selection": ["../test-selection/src/index.ts"],
       "@attalabs/vinaya-engine": ["../vinaya-engine/src/index.ts"],
       "@attalabs/vinaya-log-sdk": ["../log-sdk/src/index.ts"],
+      "@attalabs/vinaya-log-sdk/contract": ["../log-sdk/src/contract-entry.ts"],
+      "@attalabs/vinaya-log-sdk/catalogue": ["../log-sdk/src/contract/catalogue.ts"],
       "@attalabs/vinaya-log-sdk/custom": ["../log-sdk/src/contract/custom.ts"],
+      "@attalabs/vinaya-log-sdk/ids": ["../log-sdk/src/contract/ids.ts"],
+      "@attalabs/vinaya-log-sdk/writer": ["../log-sdk/src/writer-entry.ts"],
+      "@attalabs/vinaya-log-sdk/reader": ["../log-sdk/src/reader-entry.ts"],
+      "@attalabs/vinaya-log-sdk/narration": ["../log-sdk/src/narration-entry.ts"],
+      "@attalabs/vinaya-log-sdk/hooks": ["../log-sdk/src/hooks-entry.ts"],
+      "@attalabs/vinaya-log-sdk/sender": ["../log-sdk/src/sender-entry.ts"],
+      "@attalabs/vinaya-log-sdk/forge": ["../log-sdk/src/forge-entry.ts"],
       "@harness/kernel/*": ["../../harness/kernel/*"],
       "@harness/workflow/*": ["../../harness/processes/vinaya-strict/*"]
     }

@@ -2,7 +2,14 @@ import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import * as contract from '../src/contract-entry.js'
 import * as custom from '../src/contract/custom.js'
+import * as ids from '../src/contract/ids.js'
+import * as forge from '../src/forge-entry.js'
+import * as hooks from '../src/hooks-entry.js'
 import * as root from '../src/index.js'
+import * as narration from '../src/narration-entry.js'
+import * as reader from '../src/reader-entry.js'
+import * as sender from '../src/sender-entry.js'
+import * as writer from '../src/writer-entry.js'
 
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 
@@ -71,7 +78,6 @@ test('the run-time import scan names every form that loads a module and skips ty
 })
 
 test('declares a contract entry in the root entry shape, with a workerd condition naming its source', () => {
-  expect(Object.keys(manifest.exports)).toEqual(['.', './contract', './catalogue', './custom', './package.json'])
   expect(manifest.exports['./catalogue']).toEqual({
     source: './src/contract/catalogue.ts',
     bun: './src/contract/catalogue.ts',
@@ -117,6 +123,47 @@ test('every name the custom-event entry exports is also exported by the root ent
   expect(names.length).toBeGreaterThan(0)
   expect(names.filter((name) => !(name in root))).toEqual([])
 })
+
+// The seven part entries: each is declared in the root entry's shape, names its source, and exports only names the
+// root entry also exports.
+const PART_ENTRIES = [
+  { subpath: './ids', source: './src/contract/ids', exported: ids },
+  { subpath: './writer', source: './src/writer-entry', exported: writer },
+  { subpath: './reader', source: './src/reader-entry', exported: reader },
+  { subpath: './narration', source: './src/narration-entry', exported: narration },
+  { subpath: './hooks', source: './src/hooks-entry', exported: hooks },
+  { subpath: './sender', source: './src/sender-entry', exported: sender },
+  { subpath: './forge', source: './src/forge-entry', exported: forge }
+]
+
+test('declares the seven part entries in the root entry shape, each naming its source for Bun and its built files for Node', () => {
+  expect(Object.keys(manifest.exports)).toEqual([
+    '.',
+    './contract',
+    './catalogue',
+    './custom',
+    ...PART_ENTRIES.map((entry) => entry.subpath),
+    './package.json'
+  ])
+  for (const entry of PART_ENTRIES) {
+    const built = entry.source.replace('./src/', './dist/')
+    expect(manifest.exports[entry.subpath]).toEqual({
+      source: `${entry.source}.ts`,
+      bun: `${entry.source}.ts`,
+      types: `${built}.d.ts`,
+      import: `${built}.js`,
+      default: `${built}.js`
+    })
+  }
+})
+
+for (const entry of PART_ENTRIES) {
+  test(`every name the ${entry.subpath} entry exports is also exported by the root entry`, () => {
+    const names = Object.keys(entry.exported)
+    expect(names.length).toBeGreaterThan(0)
+    expect(names.filter((name) => !(name in root))).toEqual([])
+  })
+}
 
 // The runtime names the root entry exports, written out so that removing, renaming or adding one is an edit of
 // this list. Outside users import these names from the published package; type-only exports have no runtime name.

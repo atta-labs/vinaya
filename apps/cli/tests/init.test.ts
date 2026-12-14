@@ -49,7 +49,7 @@ import {
   LOG_SDK_SOURCE_BIN,
   logSdkVersion
 } from '@harness/workflow/integration/claude-stop-hook-emitter.js'
-import { CLAUDE_CODE_EVENTS, CODEX_EVENTS, CODEX_TRUST_STEPS } from '@attalabs/vinaya-log-sdk'
+import { CLAUDE_CODE_EVENTS, CODEX_EVENTS, CODEX_TRUST_STEPS } from '@attalabs/vinaya-log-sdk/hooks'
 import { GEMINI_COMMAND_PATH } from '@harness/workflow/integration/gemini-command-emitter.js'
 import { resolveDoctrineRoot } from '@harness/workflow/tools/doctrine/resolve-doctrine.js'
 import type { VendoredVinaya } from '@harness/workflow/tools/self-host.js'

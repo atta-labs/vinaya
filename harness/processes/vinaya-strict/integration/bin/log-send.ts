@@ -24,12 +24,8 @@ import { existsSync, readFileSync, readdirSync, realpathSync, unlinkSync } from 
 import { basename, dirname, join } from 'node:path'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import { loadConfig, loadTrustAnchorConfigAsync, resolveCiTrustAnchorProbeRef } from '../config/compose.js'
-import {
-  defaultRuntimeDir,
-  repoSegment as sdkRepoSegment,
-  resolveSettings,
-  sendLocalCopy
-} from '@attalabs/vinaya-log-sdk'
+import { defaultRuntimeDir, repoSegment as sdkRepoSegment, resolveSettings } from '@attalabs/vinaya-log-sdk/writer'
+import { sendLocalCopy } from '@attalabs/vinaya-log-sdk/sender'
 import { printJson } from '@harness/kernel/effects/envelope.js'
 import {
   appendHardenedLine,
