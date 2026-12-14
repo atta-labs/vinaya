@@ -38,11 +38,11 @@ function issue(task: number, body: string, state: GhIssue['state'] = 'OPEN'): Gh
   return { number: 100 + task, title: `[${tranche}] ${task} — Planned work`, body, state, labels: [], milestone: null }
 }
 
-function sourceFor(issues: GhIssue[]) {
+function sourceFor(issues: GhIssue[], milestoneTranchesByIssue = new Map<number, readonly string[]>()) {
   return {
     async getTrancheSnapshot(slug: string) {
       expect(slug).toBe(tranche)
-      return checkedTrancheSnapshot(slug, issues)
+      return { ...checkedTrancheSnapshot(slug, issues), milestoneTranchesByIssue }
     }
   }
 }
@@ -143,4 +143,34 @@ test('names the live batch and the maximum when both prevent the requested start
   const original = await startBatch(input, { source, runtimeDir, repo })
   const refusal = startBatch({ ...input, capacity: 2 }, { source, runtimeDir, repo })
   await expect(refusal).rejects.toThrow(new RegExp(`live batch ${original.id}.*batch.maxCapacity = 1`))
+})
+
+test('names every ambiguous bare edge on a shared Milestone and accepts the qualified plan', async () => {
+  const tranches = new Map([[101, [tranche, 'other-plan']]])
+  const siblings = [issue(2, rationale()), issue(3, rationale())]
+  const source = sourceFor([issue(1, rationale('2', '3')), ...siblings], tranches)
+  await expect(startBatch(input, { source, runtimeDir, repo })).rejects.toThrow(
+    /Issue #101.*Edges `2`, `3` are bare ids/
+  )
+  expect(() => readFileSync(batchRecordPath(runtimeDir, scope))).toThrow(/ENOENT/)
+
+  const qualified = sourceFor([issue(1, rationale(`${tranche} 2`, '#103')), ...siblings], tranches)
+  const record = await startBatch(input, { source: qualified, runtimeDir, repo })
+  expect(record.tasks[0]).toMatchObject({ dependsOn: ['#102'], conflictsWith: ['#103'] })
+})
+
+test('refuses an open labeled Issue that the task-title parser omitted', async () => {
+  const unrecognized = { ...issue(2, ''), title: 'Edited title' }
+  const source = sourceFor([issue(1, rationale()), unrecognized])
+  await expect(startBatch(input, { source, runtimeDir, repo })).rejects.toThrow(
+    'Issue #102: the title does not identify a tranche task'
+  )
+  expect(() => readFileSync(batchRecordPath(runtimeDir, scope))).toThrow(/ENOENT/)
+})
+
+test('escapes control characters quoted by rationale diagnostics', async () => {
+  const control = String.fromCharCode(27)
+  const body = rationale().replace('`Depends-on: —`', `Depends-on: 2, ${control}[2J`)
+  const source = sourceFor([issue(1, body), issue(2, rationale())])
+  await expect(startBatch(input, { source, runtimeDir, repo })).rejects.toThrow('Depends-on: 2, \\u{1b}[2J')
 })

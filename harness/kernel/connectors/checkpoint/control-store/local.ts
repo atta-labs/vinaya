@@ -381,7 +381,7 @@ export function segmentTrustedOverflowUid(
  * run-file directory in that package already goes through — share this
  * exact check rather than a second, independently-maintained copy of it.
  */
-export function mkdirNoSymlinks(dir: string, mode: number, trustedRoot: string): void {
+export function mkdirNoSymlinks(dir: string, mode: number, trustedRoot: string, syncAllCreatedParents = false): void {
   const absolute = resolve(dir)
   const rootSegments = resolve(trustedRoot)
     .split(sep)
@@ -398,6 +398,10 @@ export function mkdirNoSymlinks(dir: string, mode: number, trustedRoot: string):
     // resolved and its real target trust-checked instead of refused outright.
     const atOrBelowTrustedRoot = isAtOrBelowTrustedRoot(index, rootSegments.length)
     const overflowUid = segmentTrustedOverflowUid(index, rootSegments.length, trustedOverflowUid)
+    if (syncAllCreatedParents && !existsSync(current)) {
+      // Refuse before creating an entry if its parent cannot commit the name.
+      syncDirectory(dirname(current))
+    }
     let created = false
     try {
       mkdirSync(current, { mode })
@@ -405,10 +409,9 @@ export function mkdirNoSymlinks(dir: string, mode: number, trustedRoot: string):
     } catch (err) {
       if (!isErrnoException(err, 'EEXIST')) throw err
     }
-    // A directory this call created strictly inside the store's own root has
-    // its parent synced, so the new name reaches disk. Decided by path: an
-    // existing directory, or one outside the root, is never opened.
-    if (created && current.startsWith(trustedRootPrefix)) syncDirectory(dirname(current))
+    // Batch creation also persists a newly created runtime root and any
+    // ancestors it needed to create. Existing ancestors need only traversal.
+    if (created && (syncAllCreatedParents || current.startsWith(trustedRootPrefix))) syncDirectory(dirname(current))
     const stat = lstatSync(current)
     if (stat.isSymbolicLink()) {
       if (atOrBelowTrustedRoot) {

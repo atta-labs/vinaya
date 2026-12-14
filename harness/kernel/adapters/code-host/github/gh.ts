@@ -143,7 +143,7 @@ export type GhIssue = {
   state: 'OPEN' | 'CLOSED'
   labels: Array<{ name: string }>
   /** GitHub-native milestone attachment, or `null` when unattached. */
-  milestone: { title: string } | null
+  milestone: { title: string; number?: number } | null
   /**
    * GitHub's native close reason (`milestone_status`) — optional
    * (unlike `fetch-forge-facts.ts`'s own `IssueNode.stateReason`, which is

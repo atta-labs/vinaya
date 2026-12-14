@@ -39,10 +39,27 @@ export function batchRecordPath(runtimeDir: string, scope: BatchScope): string {
 }
 
 /** A concurrent reader can see a linked record before its publisher syncs the name. */
-function syncBatchPath(path: string): void {
+function syncBatchPath(path: string, runtimeDir: string): void {
+  const root = resolve(runtimeDir)
   let directory = dirname(resolve(path))
-  for (;;) {
+  while (directory !== root) {
     syncDirectory(directory)
+    directory = dirname(directory)
+  }
+  syncDirectory(root)
+}
+
+/** Before linking a record, finish syncing any runtime ancestors created by a concurrent starter. */
+function syncRuntimeParents(runtimeDir: string): void {
+  let directory = dirname(resolve(runtimeDir))
+  for (;;) {
+    try {
+      syncDirectory(directory)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'EACCES' || code === 'EPERM') return
+      throw error
+    }
     const parent = dirname(directory)
     if (parent === directory) return
     directory = parent
@@ -73,7 +90,7 @@ export function readBatchRecord(runtimeDir: string, scope: BatchScope): BatchRec
     if (record.tranche !== scope.batch || record.repo.owner !== repo.owner || record.repo.repo !== repo.repo) {
       throw new Error('the stored repository or tranche does not match its path')
     }
-    syncBatchPath(path)
+    syncBatchPath(path, runtimeDir)
     return record
   } catch (error) {
     throw new Error(
@@ -127,9 +144,11 @@ export function recordBatch(
     tasks
   })
   const path = batchRecordPath(runtimeDir, { batch: identity.tranche, repo })
+  ensureRunDir(dirname(path), runtimeDir, true)
+  syncRuntimeParents(runtimeDir)
   const claim = exclusiveCreateFile(path, `${JSON.stringify(record, null, 2)}\n`, runtimeDir)
   if (claim.created) {
-    syncBatchPath(path)
+    syncBatchPath(path, runtimeDir)
     return record
   }
 

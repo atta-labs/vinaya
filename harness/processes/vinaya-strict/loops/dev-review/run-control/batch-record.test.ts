@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runPath } from '@harness/kernel/run-paths'
@@ -59,4 +59,18 @@ test('isolates repositories whose runtime directories have the same default spel
   expect(first.id).not.toBe(second.id)
   expect(readBatchRecord(runtimeDir, { ...scope, repo: other })).toEqual(second)
   expect(readBatchRecord(runtimeDir, scope)).toEqual(first)
+})
+
+test('creates and replays a batch below a search-only ancestor', () => {
+  const parent = join(runtimeDir, 'search-only')
+  const root = join(parent, 'runtime')
+  mkdirSync(root, { recursive: true })
+  chmodSync(parent, 0o100)
+  try {
+    const original = recordBatch(root, repo, identity, tasks)
+    expect(readBatchRecord(root, scope)).toEqual(original)
+    expect(() => recordBatch(root, repo, { ...identity, capacity: 1 }, tasks)).toThrow(`live batch ${original.id}`)
+  } finally {
+    chmodSync(parent, 0o700)
+  }
 })

@@ -2,7 +2,12 @@ import type { ForgeTrancheSource } from '../../../tools/sources/forge-adapter'
 import type { BatchScope } from '@harness/kernel/run-paths'
 import { cycleFindings } from '../../../tools/plan-draft/check'
 import { deriveTranche } from '../../../tools/task-contract/derive-tranche'
-import { classifyEdge } from '../../../tools/task-contract/forge/parse-rationale-deps'
+import {
+  AmbiguousBareEdgeError,
+  classifyEdge,
+  isBareTaskEdge,
+  requireTrancheQualifiedEdges
+} from '../../../tools/task-contract/forge/parse-rationale-deps'
 import {
   checkEdgeIdsWholeNumbers,
   checkEdgesInBackticks,
@@ -24,6 +29,10 @@ type BatchStartDeps = {
 
 type OpenTask = Task & { issue: number }
 
+function escapeDiagnostic(text: string): string {
+  return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (character) => `\\u{${character.codePointAt(0)?.toString(16)}}`)
+}
+
 function validatePlan(tranche: string, snapshot: Awaited<ReturnType<ForgeTrancheSource['getTrancheSnapshot']>>) {
   const { openIssues } = snapshot
   const open = (task: Task): task is OpenTask => task.issue !== null && openIssues.has(task.issue)
@@ -35,6 +44,23 @@ function validatePlan(tranche: string, snapshot: Awaited<ReturnType<ForgeTranche
   const byId = new Map(tasks.map((task) => [task.id, task]))
   const members = snapshot.tranche.tasks.filter((task): task is OpenTask => task.issue !== null)
   const byIssue = new Map(members.map((task) => [`#${task.issue}`, task]))
+  for (const issue of openIssues.keys()) {
+    if (!byIssue.has(`#${issue}`)) {
+      findings.push(`Issue #${issue}: the title does not identify a tranche task. Use [<tranche>] <task-id> — <title>.`)
+    }
+  }
+
+  const ambiguous = new Set<number>()
+  const openTasks = members.filter(open)
+  for (const { id, issue, dependsOn, conflictsWith } of openTasks) {
+    try {
+      requireTrancheQualifiedEdges([...dependsOn, ...conflictsWith], snapshot.milestoneTranchesByIssue.get(issue) ?? [])
+    } catch (error) {
+      if (!(error instanceof AmbiguousBareEdgeError)) throw error
+      ambiguous.add(issue)
+      findings.push(`task ${id} (Issue #${issue}): ${error.message}`)
+    }
+  }
   // Give each published Issue its own graph node, including closed originals
   // of re-cut tasks. Bare task numbers select the current preferred Issue.
   const issueKeyFor = (edge: string): string => {
@@ -50,14 +76,18 @@ function validatePlan(tranche: string, snapshot: Awaited<ReturnType<ForgeTranche
     return edge
   }
 
+  const resolvedEdges = (edges: string[], issue: number): string[] => [
+    ...new Set(edges.filter((edge) => !ambiguous.has(issue) || !isBareTaskEdge(edge)).map(issueKeyFor))
+  ]
+
   const graph = deriveTranche(
     {
       ...snapshot.tranche,
       tasks: members.map((task) => ({
         ...task,
         id: `#${task.issue}`,
-        dependsOn: open(task) ? [...new Set(task.dependsOn.map(issueKeyFor))] : [],
-        conflictsWith: open(task) ? [...new Set(task.conflictsWith.map(issueKeyFor))] : []
+        dependsOn: open(task) ? resolvedEdges(task.dependsOn, task.issue) : [],
+        conflictsWith: open(task) ? resolvedEdges(task.conflictsWith, task.issue) : []
       }))
     },
     new Map()
@@ -87,7 +117,6 @@ function validatePlan(tranche: string, snapshot: Awaited<ReturnType<ForgeTranche
     ).map(({ message }) => message)
   )
 
-  const openTasks = snapshot.tranche.tasks.filter(open)
   for (const { id, issue, rationaleMarkdown } of openTasks) {
     for (const check of [checkIssueRationale, checkEdgeIdsWholeNumbers, checkEdgesInBackticks]) {
       findings.push(...check(rationaleMarkdown).errors.map((error) => `task ${id} (Issue #${issue}): ${error}`))
@@ -112,10 +141,17 @@ export async function startBatch(input: BatchStartInput, deps: BatchStartDeps): 
   if (existing) return existing
   if (capacityError) throw new Error(capacityError)
 
-  const snapshot = await deps.source.getTrancheSnapshot(input.tranche)
+  let snapshot: Awaited<ReturnType<ForgeTrancheSource['getTrancheSnapshot']>>
+  try {
+    snapshot = await deps.source.getTrancheSnapshot(input.tranche)
+  } catch (error) {
+    throw new Error(escapeDiagnostic(error instanceof Error ? error.message : String(error)))
+  }
   const { findings, planned } = validatePlan(input.tranche, snapshot)
   if (findings.length > 0) {
-    throw new Error(`Cannot start batch for ${input.tranche}:\n${findings.map((finding) => `- ${finding}`).join('\n')}`)
+    throw new Error(
+      `Cannot start batch for ${escapeDiagnostic(input.tranche)}:\n${findings.map((finding) => `- ${escapeDiagnostic(finding)}`).join('\n')}`
+    )
   }
   return recordBatch(deps.runtimeDir, deps.repo, identity, planned)
 }

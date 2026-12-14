@@ -339,6 +339,11 @@ export class AmbiguousBareEdgeError extends Error {
   }
 }
 
+/** An unqualified task ordinal, which requires Milestone context to resolve. */
+export function isBareTaskEdge(id: string): boolean {
+  return /^\d+$/.test(id.trim())
+}
+
 /**
  * A bare task number (`1`, `2` — no `#`) resolves unambiguously against
  * "this tranche" only while its Issue's Milestone holds exactly one tranche.
@@ -364,8 +369,7 @@ export function requireTrancheQualifiedEdges(ids: readonly string[], milestoneTr
   if (milestoneTranches.length < 2) return
   const bare: string[] = []
   for (const id of ids) {
-    if (id.trim().startsWith('#')) continue
-    if (splitSlugQualifiedEdge(id) === null && !bare.includes(id)) bare.push(id)
+    if (isBareTaskEdge(id) && !bare.includes(id)) bare.push(id)
   }
   if (bare.length > 0) throw new AmbiguousBareEdgeError(bare, [...milestoneTranches])
 }

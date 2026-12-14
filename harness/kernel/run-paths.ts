@@ -560,8 +560,8 @@ export function runtimeDirForThisRepo(): string {
  * tolerated once its real target passes the same ownership/mode check —
  * `mkdirNoSymlinks` draws that line, this call just names it.
  */
-export function ensureRunDir(dir: string, runtimeDir: string): void {
-  mkdirNoSymlinks(dir, 0o700, runtimeDir)
+export function ensureRunDir(dir: string, runtimeDir: string, syncAllCreatedParents = false): void {
+  mkdirNoSymlinks(dir, 0o700, runtimeDir, syncAllCreatedParents)
   chmodSync(dir, 0o700)
 }
 

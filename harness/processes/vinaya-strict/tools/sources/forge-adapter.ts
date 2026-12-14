@@ -7,10 +7,7 @@ export type ForgeSourceConfig = {
 }
 
 export type ForgeTrancheSource = StateSource & {
-  getTrancheSnapshot(slug: string): Promise<{
-    tranche: Awaited<ReturnType<StateSource['getTranche']>>
-    openIssues: ReadonlySet<number>
-  }>
+  getTrancheSnapshot(slug: string): ReturnType<typeof readTrancheSnapshot>
 }
 
 /**
