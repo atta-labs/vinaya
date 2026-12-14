@@ -760,7 +760,7 @@ export function compatTrigger(input: {
     } else if (internal.has(path)) reasons.push(`${path}: a reviewed internal module's source changed`)
     else if (SOURCE_FILE.test(path) && !TEST_FILE.test(path)) {
       if (folders.some((folder) => path.startsWith(folder))) reasons.push(`${path}: published source changed`)
-    } else if (folders.some((folder) => path.startsWith(folder))) {
+    } else if (!TEST_FILE.test(path) && folders.some((folder) => path.startsWith(folder))) {
       // A file added or removed under a published folder, or a build configuration edit, can move the tarball's
       // file list or the declarations.
       const added = (input.readHead(path) === null) !== (input.readBase(path) === null)

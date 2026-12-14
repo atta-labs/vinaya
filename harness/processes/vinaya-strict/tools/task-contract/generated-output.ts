@@ -298,7 +298,7 @@ export function gitGeneratorContext(cwd: string, rev: string, base: string | nul
       })
       const untar = spawnSync('tar', ['-x', '-C', destination], { input: archive })
       if (untar.status !== 0) throw new Error(`the pinned tree could not be extracted: ${String(untar.stderr)}`)
-      // The installed dependencies are shared read-only by link; the extracted tree never writes through them.
+      // The installed dependencies are shared by link, not read-only: only the environment is scrubbed, so the run is bounded by the driver's own account.
       if (existsSync(join(cwd, 'node_modules')) && !existsSync(join(destination, 'node_modules')))
         symlinkSync(join(cwd, 'node_modules'), join(destination, 'node_modules'))
     }

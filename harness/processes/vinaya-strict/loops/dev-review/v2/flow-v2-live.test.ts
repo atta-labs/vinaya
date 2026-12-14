@@ -951,6 +951,25 @@ describe('the package snapshot trigger reads pinned inputs', () => {
     ).toBe(false)
   })
 
+  test('an added or removed file and a tsconfig edit under a published folder fire; an edit of a file present in both does not', async () => {
+    const asset = 'packages/pkg/assets/logo.svg'
+    expect((await decide([asset], { [asset]: 'x' }, {})).triggered).toBe(true)
+    expect((await decide([asset], {}, { [asset]: 'x' })).triggered).toBe(true)
+    expect((await decide([asset], { [asset]: 'y' }, { [asset]: 'x' })).triggered).toBe(false)
+    expect(
+      (
+        await decide(
+          ['packages/pkg/tsconfig.build.json'],
+          { 'packages/pkg/tsconfig.build.json': '{}' },
+          { 'packages/pkg/tsconfig.build.json': '{ }' }
+        )
+      ).triggered
+    ).toBe(true)
+    expect(
+      (await decide(['packages/pkg/tests/new.test.ts'], { 'packages/pkg/tests/new.test.ts': 'x' }, {})).triggered
+    ).toBe(false)
+  })
+
   test('the snapshot, the release group and an unreadable snapshot fire', async () => {
     expect((await decide(['scripts/package-compat/snapshot.json'])).triggered).toBe(true)
     expect((await decide(['.changeset/config.json'])).triggered).toBe(true)
