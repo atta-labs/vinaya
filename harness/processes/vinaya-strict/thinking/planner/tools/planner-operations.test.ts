@@ -8,6 +8,8 @@ import { PLAN_REVIEW_QUESTION_VERSION } from '@harness/workflow/tools/plan-revie
 import {
   type IssueText,
   issueJudgedPartsHash,
+  issueReviewedPartsHash,
+  issueScopeHashes,
   issueTextHash,
   issueTextHashOutsideDocumentation,
   judgePlanReviewRecord,
@@ -52,6 +54,8 @@ import {
   readStoredPlanReviewStatusWithDrift,
   renderBrief
 } from './planner-operations'
+
+const reviewedOf = (text: IssueText) => ({ parts: issueReviewedPartsHash(text), scope: issueScopeHashes(text) })
 
 const finding = (check: string) => makeCheckError(check, `${check} message`, `${check} recovery`)
 
@@ -1091,6 +1095,23 @@ describe('publishApprovedTasks', () => {
     cleanup()
   })
 
+  it('the posted record carries the reviewed parts hash', async () => {
+    const deps = setup()
+    const { forge, live } = recordingForge()
+    const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(out.ok).toBe(true)
+    expect(forge.posted.every((p) => p.body.includes('Task reviewed parts: sha256:'))).toBe(true)
+    expect(forge.posted.every((p) => p.body.includes('Task scope parts: sha256:'))).toBe(true)
+    const records = forge.posted.map((p) => parsePlanReviewRecord(`${p.marker}\n${p.body}`))
+    expect(records.map((r) => r?.taskReviewed)).toEqual(
+      [101, 102, 103].map((n) => reviewedOf(live.get(n) as IssueText))
+    )
+    expect(records[1]?.related.map((r) => r.reviewed)).toEqual(
+      [101, 103].map((n) => reviewedOf(live.get(n) as IssueText))
+    )
+    cleanup()
+  })
+
   it('posts one review record per published task, naming its related tasks, and edits no Issue', async () => {
     const deps = setup()
     const { forge, live } = recordingForge()
@@ -1112,11 +1133,15 @@ describe('publishApprovedTasks', () => {
       issue: n,
       hash: hashOf(n),
       outsideDocumentation: issueTextHashOutsideDocumentation(live.get(n) as IssueText),
-      judged: issueJudgedPartsHash(live.get(n) as IssueText)
+      judged: issueJudgedPartsHash(live.get(n) as IssueText),
+      reviewed: reviewedOf(live.get(n) as IssueText)
     })
     expect(records.map((r) => r?.related)).toEqual([[rel(102)], [rel(101), rel(103)], [rel(102)]])
     expect(records.map((r) => r?.taskJudged)).toEqual(
       [101, 102, 103].map((n) => issueJudgedPartsHash(live.get(n) as IssueText))
+    )
+    expect(records.map((r) => r?.taskReviewed)).toEqual(
+      [101, 102, 103].map((n) => reviewedOf(live.get(n) as IssueText))
     )
     // the records read as current against the live Issues
     for (const [i, p] of forge.posted.entries()) {
@@ -1603,6 +1628,81 @@ describe('the review status drift of published tasks', () => {
       }
     })
     expect(states(unread)?.[2]).toEqual([3, 'unread'])
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('plan review status names a Surface or edge change accepted without review', () => {
+    const d = draft()
+    const dir = mkdtempSync(join(tmpdir(), 'plan-accepted-'))
+    writePlanDraft(dir, d)
+    const deps = { runtimeDir: dir, readDraft: (t: string) => readPlanDraft(dir, t), roundLimit: 2 }
+    const body = (surface: string, edges: string) =>
+      [
+        '## Objectives',
+        '',
+        'O1. A reader sees the page.',
+        '',
+        '## Surface',
+        '',
+        surface,
+        'out: docs',
+        '',
+        '## Rationale',
+        '',
+        `**Dependency rationale** — ${edges}`
+      ].join('\n')
+    const base = new Map<number, IssueText>(
+      [11, 12, 13, 14].map((n) => [
+        n,
+        { title: `[demo] ${n} — T`, body: body('in: src', '`Depends-on: —` `Conflicts-with: —`'), labels: [] }
+      ])
+    )
+    const record = (issue: number, other: number) => ({
+      body: `${PLAN_REVIEW_RECORD_MARKER}\n${renderPlanReviewRecord({
+        fingerprint: `sha256:${'f'.repeat(64)}`,
+        questionVersion: PLAN_REVIEW_QUESTION_VERSION,
+        taskHash: issueTextHash(base.get(issue) as IssueText),
+        taskJudged: issueJudgedPartsHash(base.get(issue) as IssueText),
+        taskReviewed: reviewedOf(base.get(issue) as IssueText),
+        related: [
+          {
+            issue: other,
+            hash: issueTextHash(base.get(other) as IssueText),
+            judged: issueJudgedPartsHash(base.get(other) as IssueText),
+            reviewed: reviewedOf(base.get(other) as IssueText)
+          }
+        ]
+      })}\n`,
+      author: 'maintainer'
+    })
+    const comments: Record<number, Array<{ body: string; author: string | null }>> = {
+      11: [record(11, 12)],
+      12: [record(12, 11)]
+    }
+    const live = new Map(base)
+    live.set(11, {
+      ...(base.get(11) as IssueText),
+      body: body('in: src, lib', '`Depends-on: —` `Conflicts-with: #12`')
+    })
+    const readers = {
+      readIssue: (n: number) => ({ ...(live.get(n) as IssueText), labels: [] }),
+      readComments: (n: number) => comments[n] ?? [],
+      principals: () => ['maintainer'],
+      questionVersion: PLAN_REVIEW_QUESTION_VERSION
+    }
+    const out = readStoredPlanReviewStatusWithDrift('demo', deps, (n) => readers.readIssue(n), readers)
+    expect(out.ok).toBe(true)
+    if (out.ok) {
+      const [first, second] = out.status.records
+      expect([first?.state, second?.state]).toEqual(['current', 'current'])
+      expect(first?.acceptedWithoutReview).toEqual([
+        'the task: Surface, Conflicts-with changed since the review, accepted without review'
+      ])
+      expect(second?.acceptedWithoutReview).toEqual([
+        'related task #11: Surface, Conflicts-with changed since the review, accepted without review'
+      ])
+      expect(first?.changed).toEqual([])
+    }
     rmSync(dir, { recursive: true, force: true })
   })
 })

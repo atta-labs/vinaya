@@ -66,6 +66,7 @@ import {
   describeRecordChange,
   judgePlanReviewRecord,
   newestPlanReviewRecord,
+  type AcceptedChange,
   type IssueText,
   type RecordComment
 } from '../plan-review/record'
@@ -847,9 +848,12 @@ export type ReviewRecordReaders = {
   questionVersion: string
 }
 
-/** Whether a task's review record holds; `unread` when the forge could not be read, never `missing`. */
+/**
+ * Whether a task's review record holds; `unread` when the forge could not be read, never `missing`.
+ * A current record names, in `accepted`, each Surface or edge change it holds despite.
+ */
 export type ReviewRecordVerdict =
-  | { state: 'current' }
+  | { state: 'current'; accepted?: AcceptedChange[] }
   | { state: 'missing' }
   | { state: 'stale'; changed: string[] }
   | { state: 'unread'; reason: string }
@@ -898,9 +902,11 @@ export function readReviewRecord(
       related,
       questionVersion: readers.questionVersion
     })
-    return state.state === 'stale'
-      ? { state: 'stale', changed: state.changed.map(describeRecordChange) }
-      : { state: state.state }
+    if (state.state === 'stale') return { state: 'stale', changed: state.changed.map(describeRecordChange) }
+    if (state.state === 'current' && state.accepted !== undefined) {
+      return { state: 'current', accepted: state.accepted }
+    }
+    return { state: state.state }
   } catch (err) {
     return { state: 'unread', reason: err instanceof Error ? err.message : String(err) }
   }

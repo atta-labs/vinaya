@@ -25,9 +25,12 @@ import {
 } from '@harness/workflow/tools/plan-draft/preview'
 import { PLAN_REVIEW_QUESTION_VERSION } from '@harness/workflow/tools/plan-review/result'
 import {
+  describeAcceptedChange,
   describeRecordChange,
   type IssueText,
   issueJudgedPartsHash,
+  issueReviewedPartsHash,
+  issueScopeHashes,
   issueTextHash,
   issueTextHashOutsideDocumentation,
   judgePlanReviewRecord,
@@ -1592,13 +1595,15 @@ function postPlanReviewRecords(
           questionVersion: draft.reviewQuestionVersion,
           taskHash: issueTextHash(own),
           taskJudged: issueJudgedPartsHash(own),
+          taskReviewed: { parts: issueReviewedPartsHash(own), scope: issueScopeHashes(own) },
           related: related.map((r) => {
             const text = relatedTexts.get(r) as IssueText
             return {
               issue: r,
               hash: issueTextHash(text),
               outsideDocumentation: issueTextHashOutsideDocumentation(text),
-              judged: issueJudgedPartsHash(text)
+              judged: issueJudgedPartsHash(text),
+              reviewed: { parts: issueReviewedPartsHash(text), scope: issueScopeHashes(text) }
             }
           })
         })
@@ -1947,6 +1952,8 @@ export type PublishedRecord = {
   state: RecordState['state'] | 'unread'
   /** What changed since the record was posted, for a stale record. */
   changed: string[]
+  /** Each Surface or edge change a current record accepted without review; empty unless the record is current only because of them. */
+  acceptedWithoutReview: string[]
   /** Why the record could not be judged, for an unread one. */
   reason?: string
 }
@@ -2037,7 +2044,14 @@ export function publishedRecords(draft: PlanDraft, readers: RecordReaders = real
     if (task.issue === null) continue
     const issue = task.issue
     if (principals instanceof Error) {
-      out.push({ task: task.number, issue, state: 'unread', changed: [], reason: principals.message })
+      out.push({
+        task: task.number,
+        issue,
+        state: 'unread',
+        changed: [],
+        acceptedWithoutReview: [],
+        reason: principals.message
+      })
       continue
     }
     try {
@@ -2062,10 +2076,18 @@ export function publishedRecords(draft: PlanDraft, readers: RecordReaders = real
         task: task.number,
         issue,
         state: state.state,
-        changed: state.state === 'stale' ? state.changed.map(describeRecordChange) : []
+        changed: state.state === 'stale' ? state.changed.map(describeRecordChange) : [],
+        acceptedWithoutReview: state.state === 'current' ? (state.accepted ?? []).map(describeAcceptedChange) : []
       })
     } catch (err) {
-      out.push({ task: task.number, issue, state: 'unread', changed: [], reason: errorText(err) })
+      out.push({
+        task: task.number,
+        issue,
+        state: 'unread',
+        changed: [],
+        acceptedWithoutReview: [],
+        reason: errorText(err)
+      })
     }
   }
   return out

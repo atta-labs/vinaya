@@ -4,6 +4,8 @@ import {
   bodyOutsideDocumentation,
   type IssueText,
   issueJudgedPartsHash,
+  issueReviewedPartsHash,
+  issueScopeHashes,
   issueTextHash,
   issueTextHashOutsideDocumentation,
   judgePlanReviewRecord,
@@ -365,6 +367,159 @@ describe('judgePlanReviewRecord', () => {
       const without = `${PLAN_REVIEW_RECORD_MARKER}\n${renderPlanReviewRecord(legacyRecord(issues))}\n`
       expect(without).not.toContain('judged parts')
       expect(parsePlanReviewRecord(without)).toEqual(legacyRecord(issues))
+    })
+  })
+
+  describe('a Surface or an edge edit', () => {
+    const fence = '```'
+    const body = (n: number, over: Partial<Record<string, string>> = {}) =>
+      [
+        '## Objectives',
+        '',
+        over.objective ?? `O1. A reader sees task ${n} on the page.`,
+        '',
+        '## Premises',
+        '',
+        over.premise ?? `- \`src/t${n}.ts\` exists`,
+        '',
+        '## Surface',
+        '',
+        over.surfaceIn ?? 'in: src',
+        'out: docs',
+        '',
+        '## Test plan',
+        '',
+        fence,
+        over.testPlan ?? `bun test src/t${n}.test.ts → it renders (O1)`,
+        fence,
+        '',
+        '## Stop conditions',
+        '',
+        over.stop ?? '- The page cannot render.',
+        '',
+        '## Rationale',
+        '',
+        `**Boundary** — Change page ${n}. Pinned files: \`${over.pinned ?? `src/t${n}.ts`}\`. Out: ${over.out ?? 'the guide.'}`,
+        '',
+        `**Dependency rationale** — ${over.edges ?? '`Depends-on: —` `Conflicts-with: —`'}`
+      ].join('\n')
+    const EDGES_11 = '`Depends-on: #12` `Conflicts-with: —`'
+    const issuesWith = (over: Record<number, Partial<IssueText>> = {}) =>
+      live({
+        11: { body: body(11, { edges: EDGES_11 }) },
+        12: { body: body(12) },
+        ...over
+      })
+    /** Task 11's record as publication now posts it. */
+    const reviewedRecord = (issues: Map<number, IssueText>): PlanReviewRecord => {
+      const own = issues.get(11) as IssueText
+      const other = issues.get(12) as IssueText
+      return {
+        fingerprint: `sha256:${'a'.repeat(64)}`,
+        questionVersion: QUESTIONS,
+        taskHash: issueTextHash(own),
+        taskJudged: issueJudgedPartsHash(own),
+        taskReviewed: { parts: issueReviewedPartsHash(own), scope: issueScopeHashes(own) },
+        related: [
+          {
+            issue: 12,
+            hash: issueTextHash(other),
+            outsideDocumentation: issueTextHashOutsideDocumentation(other),
+            judged: issueJudgedPartsHash(other),
+            reviewed: { parts: issueReviewedPartsHash(other), scope: issueScopeHashes(other) }
+          }
+        ]
+      }
+    }
+    const withoutReviewed = (record: PlanReviewRecord): PlanReviewRecord => {
+      const { taskReviewed: _t, ...rest } = record
+      return { ...rest, related: rest.related.map(({ reviewed: _r, ...r }) => r) }
+    }
+
+    it('a Surface or edge change alone leaves the record current', () => {
+      const before = issuesWith()
+      const record = posted(reviewedRecord(before))
+      expect(
+        judge(11, [record], issuesWith({ 11: { body: body(11, { edges: EDGES_11, surfaceIn: 'in: src, lib' }) } }))
+      ).toEqual({
+        state: 'current',
+        accepted: [{ issue: null, parts: ['Surface'] }]
+      })
+      expect(judge(11, [record], issuesWith({ 11: { body: body(11) } }))).toEqual({
+        state: 'current',
+        accepted: [{ issue: null, parts: ['Depends-on'] }]
+      })
+      expect(
+        judge(
+          11,
+          [record],
+          issuesWith({ 11: { body: body(11, { edges: '`Depends-on: #12` `Conflicts-with: #13`' }) } })
+        )
+      ).toEqual({ state: 'current', accepted: [{ issue: null, parts: ['Conflicts-with'] }] })
+      expect(judge(11, [record], issuesWith({ 12: { body: body(12, { surfaceIn: 'in: src, lib' }) } }))).toEqual({
+        state: 'current',
+        accepted: [{ issue: 12, parts: ['Surface'] }]
+      })
+      expect(
+        judge(11, [record], issuesWith({ 12: { body: body(12, { edges: '`Depends-on: —` `Conflicts-with: #13`' }) } }))
+      ).toEqual({ state: 'current', accepted: [{ issue: 12, parts: ['Conflicts-with'] }] })
+      expect(judge(11, [record], before)).toEqual({ state: 'current' })
+    })
+
+    it('an objective, premise, test plan, stop condition, pinned file or Out clause change still makes the record stale', () => {
+      const before = issuesWith()
+      const record = posted(reviewedRecord(before))
+      const changes: Array<Partial<Record<string, string>>> = [
+        { objective: 'O1. Something else.' },
+        { premise: '- `src/other.ts` exists' },
+        { testPlan: 'bun test src/other.test.ts → it renders (O1)' },
+        { stop: '- The page cannot load.' },
+        { pinned: 'src/other.ts' },
+        { out: 'the manual.' }
+      ]
+      for (const change of changes) {
+        expect(judge(11, [record], issuesWith({ 11: { body: body(11, { edges: EDGES_11, ...change }) } }))).toEqual({
+          state: 'stale',
+          changed: [{ kind: 'task' }]
+        })
+        expect(judge(11, [record], issuesWith({ 12: { body: body(12, change) } }))).toEqual({
+          state: 'stale',
+          changed: [{ kind: 'related', issue: 12 }]
+        })
+      }
+      expect(judge(11, [record], issuesWith({ 11: { ...before.get(11), labels: [] } }))).toEqual({
+        state: 'stale',
+        changed: [{ kind: 'task' }]
+      })
+      expect(
+        judge(11, [record], issuesWith({ 11: { body: body(11, { surfaceIn: 'in: lib', objective: 'O1. Other.' }) } }))
+      ).toEqual({ state: 'stale', changed: [{ kind: 'task' }] })
+    })
+
+    it('a record without the reviewed parts hash is judged as before', () => {
+      const before = issuesWith()
+      const record = posted(withoutReviewed(reviewedRecord(before)))
+      expect(judge(11, [record], before)).toEqual({ state: 'current' })
+      expect(
+        judge(11, [record], issuesWith({ 11: { body: body(11, { edges: EDGES_11, surfaceIn: 'in: lib' }) } }))
+      ).toEqual({
+        state: 'stale',
+        changed: [{ kind: 'task' }]
+      })
+      expect(judge(11, [record], issuesWith({ 12: { body: body(12, { surfaceIn: 'in: lib' }) } }))).toEqual({
+        state: 'stale',
+        changed: [{ kind: 'related', issue: 12 }]
+      })
+    })
+
+    it('reads the reviewed parts lines back, and a record without them reads as it did', () => {
+      const issues = issuesWith()
+      const rendered = `${PLAN_REVIEW_RECORD_MARKER}\n${renderPlanReviewRecord(reviewedRecord(issues))}\n`
+      expect(rendered).toContain('Task reviewed parts: sha256:')
+      expect(rendered).toContain('Related scope parts: #12 sha256:')
+      expect(parsePlanReviewRecord(rendered)).toEqual(reviewedRecord(issues))
+      const half = rendered.split('\n').filter((l) => !l.startsWith('Task scope parts'))
+      expect(parsePlanReviewRecord(half.join('\n'))?.taskReviewed).toBeUndefined()
     })
   })
 
