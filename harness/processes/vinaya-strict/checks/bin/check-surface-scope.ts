@@ -89,7 +89,10 @@ async function loadBaseVerifier(baseRef: string): Promise<typeof verifyBranchGen
     writeFileSync(file, source)
     const loaded = (await import(file)) as { verifyBranchGeneratedOutputs?: typeof verifyBranchGeneratedOutputs }
     return loaded.verifyBranchGeneratedOutputs ?? null
-  } catch {
+  } catch (err) {
+    process.stderr.write(
+      `surface-scope: the base's generated-output verifier could not be loaded, so no generated path is exempt: ${(err as Error).message}\n`
+    )
     return null
   } finally {
     rmSync(dir, { recursive: true, force: true })
