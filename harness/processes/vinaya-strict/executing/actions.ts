@@ -90,7 +90,9 @@ import { probeAgentSandbox, type SandboxProbePlan } from '@harness/kernel/adapte
 import { ensureRunDir, runPath } from '@harness/kernel/run-paths'
 import {
   postForgeEffectOnce,
+  publishCarriedVerdicts,
   publishRound,
+  verdictJudgmentDigest,
   type PublishInput
 } from '../loops/dev-review/standalone/dev-review-loop/publication'
 import {
@@ -435,6 +437,8 @@ export interface BoundFunctions {
   readWorktreeHead: typeof readWorktreeHead
   writeHeldVerdict: typeof writeHeldVerdict
   publishRound: typeof publishRound
+  /** Posts the carried verdicts a pull request does not hold; the publication module's own function when unset. */
+  publishCarriedVerdicts?: typeof publishCarriedVerdicts
   /** The configured security-scan argv, or null when the repository sets none. */
   resolveSecurityScanCommand: () => readonly string[] | null
   /** Runs the scanner over the candidate directory. */
@@ -3515,10 +3519,34 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
       const expectedHead = readHead(task.worktreePath)
       if (expectedHead === null) throw new Error(`harness.publish could not read the head of ${task.worktreePath}`)
       const results = context?.results ?? {}
-      // Carried approvals are already posted, each addressed to the head it judged: nothing is posted again, and
-      // none is relabeled as a review of the repaired head. The gate binds them to it by the pull request's own patch.
-      if (task.flow === 'v2' && carriedApprovals(results) !== null)
+      // Carried approvals are posted only where the pull request does not hold them, each as cast and addressed to
+      // the head it judged: none is relabeled as a review of the repaired head. The gate binds them to it by the
+      // pull request's own patch.
+      const carried = task.flow === 'v2' ? carriedApprovals(results) : null
+      if (carried !== null) {
+        const baseline = carried.baseline
+        if (!baseline?.reviewer || !baseline.security || !carried.judgedHead)
+          throw new Error('harness.publish found carried approvals with no recorded pair or judged head')
+        // The pull request's newest verdict of each seat decides by judgment, not by wording; an unreadable
+        // pull request shows nothing posted, and the once-per-judgment post makes a repeat a no-op.
+        const held = safeRead(() => task.v2?.readPostedVerdicts?.(pr.number) ?? null)
+        const missing = (['reviewer', 'security'] as const)
+          .filter((seat) => {
+            const posted = held?.[seat]
+            return (
+              posted == null || verdictJudgmentDigest(posted, seat) !== verdictJudgmentDigest(baseline[seat]!, seat)
+            )
+          })
+          .map((seat) => ({ seat, body: baseline[seat]! }))
+        if (missing.length > 0)
+          (task.bound?.publishCarriedVerdicts ?? publishCarriedVerdicts)(task.runtimeDir, {
+            task: task.publish({ prNumber: pr.number, expectedHead, round: task.reviewRound() }).task,
+            prNumber: pr.number,
+            judgedHead: carried.judgedHead,
+            verdicts: missing
+          })
         return ok(JSON.stringify({ events: heldCompletionEvents(results), carried: true }))
+      }
       if (task.flow === 'v2') {
         const raw = stdoutOf(results['open-pull-request'])
         const published = raw
