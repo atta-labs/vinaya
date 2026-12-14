@@ -48,6 +48,7 @@ import {
   reviewRecordReason,
   type ReviewRecordVerdict
 } from './brief-assembly.js'
+import { describeAcceptedChange } from '../plan-review/record'
 import { resolveTrustedPrincipals } from '../../integration/config/compose.js'
 import {
   collectTaskIssueErrors,
@@ -665,10 +666,10 @@ function validateSupersede(supersede: { reason: string } | undefined): void {
  * already started never reaches this: a superseding brief and every later
  * path continue it.
  */
-function refuseWithoutCurrentRecord(verdict: ReviewRecordVerdict, subject: string): void {
+function refuseWithoutCurrentRecord(verdict: ReviewRecordVerdict, subject: string): string[] {
   const reason = reviewRecordReason(verdict)
-  if (reason === null) return
-  throw new DispatchTaskError(`${subject} cannot start a new run: ${reason}`)
+  if (reason !== null) throw new DispatchTaskError(`${subject} cannot start a new run: ${reason}`)
+  return verdict.state === 'current' ? (verdict.accepted ?? []).map(describeAcceptedChange) : []
 }
 
 export type PrepareTaskInput = {
@@ -689,7 +690,14 @@ export type PrepareTaskInput = {
    */
   supersede?: { reason: string; surfaceIn?: string[] }
 }
-export type PrepareTaskResult = { issue: number; brief: string; commentUrl: string; version: number }
+export type PrepareTaskResult = {
+  issue: number
+  brief: string
+  commentUrl: string
+  version: number
+  /** Each Surface or edge change the first brief's review record accepted without review; absent when none. */
+  acceptedWithoutReview?: string[]
+}
 
 /**
  * Injection seam for `harness/processes/vinaya-strict/tests/lib/dispatch-task.test.ts`. `beforePost`
@@ -820,6 +828,7 @@ export async function prepareTask(
   let commentBody: string
   let version: number
   let brief = result.brief
+  let accepted: string[] = []
 
   if (supersede) {
     if (!existing) {
@@ -854,7 +863,7 @@ export async function prepareTask(
     if (existing) {
       throw new DispatchTaskError(`Task ${n} in tranche \`${tranche}\` is already dispatched — see ${existing.url}`)
     }
-    refuseWithoutCurrentRecord(deps.readReviewRecord(issue), `Task ${n} in tranche \`${tranche}\``)
+    accepted = refuseWithoutCurrentRecord(deps.readReviewRecord(issue), `Task ${n} in tranche \`${tranche}\``)
     version = 1
     marker = FROZEN_BRIEF_V1_MARKER
     commentBody = `Brief hash: ${briefHash(brief)}\n${brief}`
@@ -866,7 +875,7 @@ export async function prepareTask(
 
   const url = deps.postMarkedComment('issue', String(issue), marker, commentBody)
 
-  return { issue, brief, commentUrl: url, version }
+  return { issue, brief, commentUrl: url, version, ...(accepted.length > 0 ? { acceptedWithoutReview: accepted } : {}) }
 }
 
 export type PrepareIssueTaskInput = {
@@ -971,6 +980,7 @@ export async function prepareIssueTask(
   let commentBody: string
   let version: number
   let brief = result.brief
+  let accepted: string[] = []
 
   if (supersede) {
     if (!existing) {
@@ -997,7 +1007,7 @@ export async function prepareIssueTask(
     if (existing) {
       throw new DispatchTaskError(`Issue #${n} is already dispatched — see ${existing.url}`)
     }
-    refuseWithoutCurrentRecord(deps.readReviewRecord(issue), `Issue #${n}`)
+    accepted = refuseWithoutCurrentRecord(deps.readReviewRecord(issue), `Issue #${n}`)
     version = 1
     marker = FROZEN_BRIEF_V1_MARKER
     commentBody = `Brief hash: ${briefHash(brief)}\n${brief}`
@@ -1009,7 +1019,7 @@ export async function prepareIssueTask(
 
   const url = deps.postMarkedComment('issue', String(issue), marker, commentBody)
 
-  return { issue, brief, commentUrl: url, version }
+  return { issue, brief, commentUrl: url, version, ...(accepted.length > 0 ? { acceptedWithoutReview: accepted } : {}) }
 }
 
 export type PrepareTaskOrIssueInput =

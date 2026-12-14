@@ -30,6 +30,14 @@
  * decisions — leaves the record current, because the review did not judge what
  * changed. A record without those lines is judged exactly as before they
  * existed.
+ *
+ * A record also names the hash of those parts without the Surface and the
+ * `Depends-on` and `Conflicts-with` edges, and the hash of each of those three,
+ * for the task and for each related task. A task whose text differs in nothing
+ * but them leaves the record current, because the Issue write gate and the
+ * dispatch edge gates judge them against the live Issue when a run starts; the
+ * differing parts are reported as accepted without review. A record without
+ * those lines is judged exactly as before they existed.
  */
 
 import { createHash } from 'node:crypto'
@@ -136,6 +144,42 @@ export function issueJudgedPartsHash(text: IssueText): string {
     .digest('hex')}`
 }
 
+/** The judged parts that name a task's scope: its Surface and its two edge lists. */
+const SCOPE_PARTS = [
+  ['surface', 'Surface'],
+  ['dependsOn', 'Depends-on'],
+  ['conflictsWith', 'Conflicts-with']
+] as const
+
+/** A scope part's name as a report spells it. */
+export type ScopePart = (typeof SCOPE_PARTS)[number][1]
+
+/** The hash of each scope part of a task, in `SCOPE_PARTS` order. */
+export type ScopeHashes = readonly [string, string, string]
+
+const sha256Of = (value: unknown): string =>
+  `sha256:${createHash('sha256').update(JSON.stringify(value), 'utf8').digest('hex')}`
+
+/**
+ * The parts of a task the plan review judges, without its Surface and its
+ * edges: an edit to those alone leaves this hash unchanged. The Issue write gate
+ * and the dispatch edge gates judge the Surface and the edges at dispatch.
+ */
+export function issueReviewedPartsHash(text: IssueText): string {
+  const parts = judgedParts(text)
+  for (const [key] of SCOPE_PARTS) delete parts[key]
+  return sha256Of(parts)
+}
+
+/** The hash of a task's Surface, of its `Depends-on` edges and of its `Conflicts-with` edges, each read as `judgedParts` reads it. */
+export function issueScopeHashes(text: IssueText): ScopeHashes {
+  const parts = judgedParts(text)
+  return [sha256Of(parts.surface), sha256Of(parts.dependsOn), sha256Of(parts.conflictsWith)]
+}
+
+/** The recorded reviewed-parts hash of a task and the hash of each of its scope parts; a record carries both or neither. */
+export type RecordedReviewed = { parts: string; scope: ScopeHashes }
+
 /** One related task as a record names it. */
 export type RecordedRelated = {
   issue: number
@@ -145,6 +189,8 @@ export type RecordedRelated = {
   outsideDocumentation?: string
   /** The hash of the parts the plan review judges; absent in a record posted before records carried it. */
   judged?: string
+  /** The hash of the parts the plan review judges without the Surface and the edges, and of those; absent in a record posted before records carried it. */
+  reviewed?: RecordedReviewed
 }
 
 /** What a record states. */
@@ -157,6 +203,8 @@ export type PlanReviewRecord = {
   taskHash: string
   /** The hash of the parts of this task the plan review judges; absent in a record posted before records carried it. */
   taskJudged?: string
+  /** The reviewed-parts hash and the scope hashes of this task; absent in a record posted before records carried them. */
+  taskReviewed?: RecordedReviewed
   /** The Issue and hash of each task this one depends on or conflicts with, in Issue order. */
   related: ReadonlyArray<RecordedRelated>
 }
@@ -176,11 +224,34 @@ export function renderPlanReviewRecord(record: PlanReviewRecord): string {
         ? []
         : [`Related outside Documentation: #${r.issue} ${r.outsideDocumentation}`]
     ),
-    ...related.flatMap((r) => (r.judged === undefined ? [] : [`Related judged parts: #${r.issue} ${r.judged}`]))
+    ...related.flatMap((r) => (r.judged === undefined ? [] : [`Related judged parts: #${r.issue} ${r.judged}`])),
+    ...(record.taskReviewed === undefined
+      ? []
+      : [
+          `Task reviewed parts: ${record.taskReviewed.parts}`,
+          `Task scope parts: ${record.taskReviewed.scope.join(' ')}`
+        ]),
+    ...related.flatMap((r) =>
+      r.reviewed === undefined
+        ? []
+        : [
+            `Related reviewed parts: #${r.issue} ${r.reviewed.parts}`,
+            `Related scope parts: #${r.issue} ${r.reviewed.scope.join(' ')}`
+          ]
+    )
   ].join('\n')
 }
 
 const HASH = /^sha256:[0-9a-f]{64}$/
+const HASH_SOURCE = 'sha256:[0-9a-f]{64}'
+const SCOPE_LINE = new RegExp(`^(${HASH_SOURCE}) (${HASH_SOURCE}) (${HASH_SOURCE})$`)
+
+/** A reviewed-parts hash and its scope hashes, or `undefined` unless both are well formed. */
+function recordedReviewed(parts: string | undefined, scope: string | undefined): RecordedReviewed | undefined {
+  if (parts === undefined || scope === undefined || !HASH.test(parts)) return undefined
+  const m = SCOPE_LINE.exec(scope)
+  return m === null ? undefined : { parts, scope: [m[1] as string, m[2] as string, m[3] as string] }
+}
 
 /** A record read back from a comment body, or `null` when the body is not a well-formed record. */
 export function parsePlanReviewRecord(body: string): PlanReviewRecord | null {
@@ -190,10 +261,25 @@ export function parsePlanReviewRecord(body: string): PlanReviewRecord | null {
   let questionVersion: string | null = null
   let taskHash: string | null = null
   let taskJudged: string | null = null
+  let taskReviewedParts: string | undefined
+  let taskScopeParts: string | undefined
   const related: Array<{ issue: number; hash: string }> = []
   const outside = new Map<number, string>()
   const judged = new Map<number, string>()
+  const reviewedParts = new Map<number, string>()
+  const scopeParts = new Map<number, string>()
   for (const line of lines.slice(1)) {
+    const own = /^Task (reviewed|scope) parts: (.+)$/.exec(line.trim())
+    if (own !== null) {
+      if (own[1] === 'reviewed') taskReviewedParts = (own[2] as string).trim()
+      else taskScopeParts = (own[2] as string).trim()
+      continue
+    }
+    const rel2 = /^Related (reviewed|scope) parts: #(\d+) (.+)$/.exec(line.trim())
+    if (rel2 !== null) {
+      ;(rel2[1] === 'reviewed' ? reviewedParts : scopeParts).set(Number(rel2[2]), (rel2[3] as string).trim())
+      continue
+    }
     const field = /^(Fingerprint|Question version|Task|Task judged parts): (\S+)$/.exec(line.trim())
     if (field !== null) {
       const value = field[2] as string
@@ -217,18 +303,22 @@ export function parsePlanReviewRecord(body: string): PlanReviewRecord | null {
     if (out !== null) outside.set(Number(out[1]), out[2] as string)
   }
   if (fingerprint === null || questionVersion === null || taskHash === null || !HASH.test(taskHash)) return null
+  const taskReviewed = recordedReviewed(taskReviewedParts, taskScopeParts)
   return {
     fingerprint,
     questionVersion,
     taskHash,
     ...(taskJudged === null ? {} : { taskJudged }),
+    ...(taskReviewed === undefined ? {} : { taskReviewed }),
     related: related.map((r) => {
       const o = outside.get(r.issue)
       const j = judged.get(r.issue)
+      const reviewed = recordedReviewed(reviewedParts.get(r.issue), scopeParts.get(r.issue))
       return {
         ...r,
         ...(o === undefined ? {} : { outsideDocumentation: o }),
-        ...(j === undefined ? {} : { judged: j })
+        ...(j === undefined ? {} : { judged: j }),
+        ...(reviewed === undefined ? {} : { reviewed })
       }
     })
   }
@@ -264,7 +354,19 @@ export type RecordChange =
   | { kind: 'related'; issue: number }
   | { kind: 'related-unread'; issue: number }
 
-export type RecordState = { state: 'current' } | { state: 'stale'; changed: RecordChange[] } | { state: 'missing' }
+/** A Surface or edge change a record is current despite: of the task itself (`issue` null) or of a related task. */
+export type AcceptedChange = { issue: number | null; parts: ScopePart[] }
+
+export type RecordState =
+  | { state: 'current'; accepted?: AcceptedChange[] }
+  | { state: 'stale'; changed: RecordChange[] }
+  | { state: 'missing' }
+
+/** One line naming an accepted change, for a report. */
+export function describeAcceptedChange(change: AcceptedChange): string {
+  const subject = change.issue === null ? 'the task' : `related task #${change.issue}`
+  return `${subject}: ${change.parts.join(', ')} changed since the review, accepted without review`
+}
 
 /** One line naming a change, for a report. */
 export function describeRecordChange(change: RecordChange): string {
@@ -302,30 +404,51 @@ const sameJudgedParts = (recorded: string | undefined, text: IssueText): boolean
   recorded !== undefined && issueJudgedPartsHash(text) === recorded
 
 /**
+ * A task whose text differs from the record in no part but its Surface and its
+ * edges: the scope parts that differ, or `null` when the record carries no
+ * reviewed-parts hash or any other reviewed part differs.
+ */
+function scopeOnlyChange(recorded: RecordedReviewed | undefined, text: IssueText): ScopePart[] | null {
+  if (recorded === undefined || issueReviewedPartsHash(text) !== recorded.parts) return null
+  const now = issueScopeHashes(text)
+  return SCOPE_PARTS.flatMap(([, name], i) => (now[i] === recorded.scope[i] ? [] : [name]))
+}
+
+/**
  * Whether a task Issue's record still holds: `current`, `stale` naming what
  * changed, or `missing` when no trusted principal posted a well-formed record.
  * A related task changed only inside its `## Documentation` section leaves the
  * record current when the record names its hash outside that section. The task
  * or a related task changed only outside the parts the plan review judges
  * leaves the record current when the record names the hash of those parts; a
- * record without that hash judges the task's own text whole, as before.
+ * record without that hash judges the task's own text whole, as before. The
+ * task or a related task changed in no reviewed part but its Surface and its
+ * `Depends-on` and `Conflicts-with` edges leaves the record current when the
+ * record names the hash of the reviewed parts without them; the scope parts
+ * that differ come back as `accepted`.
  */
 export function judgePlanReviewRecord(input: JudgeInput): RecordState {
   const record = newestPlanReviewRecord(input.comments, input.principals)
   if (record === null) return { state: 'missing' }
   const changed: RecordChange[] = []
+  const accepted: AcceptedChange[] = []
   if (record.questionVersion !== input.questionVersion) {
     changed.push({ kind: 'question-version', recorded: record.questionVersion, current: input.questionVersion })
   }
   if (record.taskHash !== issueTextHash(input.live) && !sameJudgedParts(record.taskJudged, input.live)) {
-    changed.push({ kind: 'task' })
+    const parts = scopeOnlyChange(record.taskReviewed, input.live)
+    if (parts === null) changed.push({ kind: 'task' })
+    else accepted.push({ issue: null, parts })
   }
   for (const r of record.related) {
     const text = input.related.get(r.issue)
     if (text === undefined) changed.push({ kind: 'related-unread', issue: r.issue })
     else if (issueTextHash(text) !== r.hash && !sameOutsideDocumentation(r, text) && !sameJudgedParts(r.judged, text)) {
-      changed.push({ kind: 'related', issue: r.issue })
+      const parts = scopeOnlyChange(r.reviewed, text)
+      if (parts === null) changed.push({ kind: 'related', issue: r.issue })
+      else accepted.push({ issue: r.issue, parts })
     }
   }
-  return changed.length === 0 ? { state: 'current' } : { state: 'stale', changed }
+  if (changed.length > 0) return { state: 'stale', changed }
+  return accepted.length === 0 ? { state: 'current' } : { state: 'current', accepted }
 }
