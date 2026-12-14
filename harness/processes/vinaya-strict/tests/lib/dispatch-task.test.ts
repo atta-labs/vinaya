@@ -8,6 +8,7 @@ import {
   assignIssueAtRunStart,
   briefHash,
   contentAfterTwoLines,
+  type DispatchRepairDeps,
   type DispatchTaskDeps,
   DispatchTaskError,
   dispatchTask,
@@ -24,6 +25,8 @@ import {
 } from '../../tools/task-contract/dispatch-task.js'
 import { checkPinnedFileImportersCovered, boundaryPinnedFiles } from '../../tools/task-contract/issue-validation'
 import { DEPENDENCY_WAIT_BOUND_MS } from '../../tools/task-contract/plan-repair'
+import { readReviewRecord, type ReviewRecordReaders } from '../../tools/task-contract/brief-assembly'
+import { PLAN_REVIEW_QUESTION_VERSION } from '../../tools/plan-review/result'
 import type { CheckError } from '@harness/kernel/gates/checks/contract'
 import {
   type IssueText,
@@ -31,6 +34,8 @@ import {
   issueTextHash,
   judgePlanReviewRecord,
   PLAN_REVIEW_RECORD_MARKER,
+  type RecordComment,
+  refreshPlanReviewRecord,
   renderPlanReviewRecord
 } from '@harness/workflow/tools/plan-review/record'
 
@@ -1488,6 +1493,183 @@ describe('validateIssueWriteGate (O2) — the real Issue write gate, exercised a
       )
     ).rejects.toThrow(MISSING_SOURCE)
     expect(posted).toEqual([])
+  })
+})
+
+describe('review records across a dispatch repair', () => {
+  const REPAIRED = 427
+  const RELATED = 428
+  const repairedBody =
+    '## Objectives\nO1. Keep the objective.\n\n## Surface\nin: src\nout: —\n\n**Boundary** — Pinned files: `src/module.ts`. Out: other work.\n'
+  const relatedBody = '## Objectives\nO1. Another task.\n\n## Surface\nin: lib\nout: —\n'
+  const importerFacts = [{ file: 'src/module.ts', importers: ['consumer/use.ts'] }]
+  const finding = (message: string): CheckError => ({
+    schema: 1,
+    check: 'issue-content',
+    severity: 'error',
+    message,
+    agent_recovery_prompt: 'Fix.'
+  })
+
+  /** An in-memory forge: Issue texts, their comments and the principal's posts, with the record each task starts with. */
+  function forgeWithRecords(bodies: Record<number, string>, names: Record<number, number[]>) {
+    const issues = new Map<number, IssueText>(
+      Object.entries(bodies).map(([n, body]) => [Number(n), { title: `Task ${n}`, body, labels: [] }])
+    )
+    const comments = new Map<number, RecordComment[]>()
+    const posted: Array<{ issue: number; body: string }> = []
+    const post = (issue: number, body: string) =>
+      comments.set(issue, [
+        ...(comments.get(issue) ?? []),
+        { author: 'principal', body: `${PLAN_REVIEW_RECORD_MARKER}\n${body}\n` }
+      ])
+    const readers: ReviewRecordReaders = {
+      readIssue: (n) => {
+        const text = issues.get(n)
+        if (text === undefined) throw new Error(`Issue #${n} unreadable`)
+        return text
+      },
+      readComments: (n) => comments.get(n) ?? [],
+      principals: () => ['principal'],
+      questionVersion: PLAN_REVIEW_QUESTION_VERSION
+    }
+    for (const [n, related] of Object.entries(names)) {
+      const record = refreshPlanReviewRecord(
+        {
+          fingerprint: 'approved-plan',
+          questionVersion: PLAN_REVIEW_QUESTION_VERSION,
+          taskHash: '',
+          related: related.map((issue) => ({ issue, hash: '' }))
+        },
+        readers.readIssue(Number(n)),
+        new Map(related.map((r) => [r, readers.readIssue(r)]))
+      )
+      post(Number(n), renderPlanReviewRecord(record as NonNullable<typeof record>))
+    }
+    const repairDeps = (comment: string[][]): DispatchRepairDeps => ({
+      collect: async (candidate) => checkPinnedFileImportersCovered(candidate, importerFacts).errors.map(finding),
+      importers: () => importerFacts,
+      renames: () => [],
+      writeBody: (issue, body) => {
+        issues.set(issue, { ...readers.readIssue(issue), body })
+      },
+      records: {
+        readers,
+        postRecord: (issue, body) => {
+          posted.push({ issue, body })
+          post(issue, body)
+        }
+      },
+      postRepair: (_issue, reasons) => {
+        comment.push(reasons)
+      }
+    })
+    return { issues, readers, posted, repairDeps }
+  }
+
+  /** Dispatches task 1 (Issue 427) through the real repair and the real record check, and returns what was frozen and said. */
+  async function dispatch(forge: ReturnType<typeof forgeWithRecords>, deps: DispatchRepairDeps) {
+    const frozen: string[] = []
+    const result = await prepareTask(
+      { tranche: 'fixture', n: 1 },
+      preparePostingDeps({
+        repairIssue: (issue, body, labels, retry) => repairIssueAtDispatch(issue, body, labels, retry, deps),
+        assembleAndRenderBrief: async (_slug, _id, _surface, _body, opts) => {
+          const body = await opts!.beforeIssueRender!(REPAIRED, forge.readers.readIssue(REPAIRED).body, [])
+          return { ok: true as const, brief: body, issue: REPAIRED }
+        },
+        readReviewRecord: (issue) => readReviewRecord(issue, forge.readers),
+        postMarkedComment: (_target, _ref, _marker, text) => {
+          frozen.push(text)
+          return 'https://example.com/brief'
+        }
+      })
+    )
+    return { result, frozen }
+  }
+
+  it('a repaired importer keeps a current review record and the brief posts', async () => {
+    const forge = forgeWithRecords(
+      { [REPAIRED]: repairedBody, [RELATED]: relatedBody },
+      { [REPAIRED]: [RELATED], [RELATED]: [REPAIRED] }
+    )
+    const comment: string[][] = []
+    const { result, frozen } = await dispatch(forge, forge.repairDeps(comment))
+    expect(result.version).toBe(1)
+    expect(frozen).toHaveLength(1)
+    expect(forge.readers.readIssue(REPAIRED).body).toContain('consumer/use.ts')
+    expect(readReviewRecord(REPAIRED, forge.readers)).toEqual({ state: 'current' })
+    expect(comment[0]?.some((line) => line.includes(`Issue #${REPAIRED}`) && line.includes('refreshed'))).toBe(true)
+  })
+
+  it('a related task record stays current after a dispatch repair', async () => {
+    const withoutRefresh = forgeWithRecords(
+      { [REPAIRED]: repairedBody, [RELATED]: relatedBody },
+      { [REPAIRED]: [RELATED], [RELATED]: [REPAIRED] }
+    )
+    const { records: _off, ...plain } = withoutRefresh.repairDeps([])
+    await expect(dispatch(withoutRefresh, plain)).rejects.toThrow(/review record is stale/)
+    expect(readReviewRecord(RELATED, withoutRefresh.readers).state).toBe('stale')
+
+    const forge = forgeWithRecords(
+      { [REPAIRED]: repairedBody, [RELATED]: relatedBody },
+      { [REPAIRED]: [RELATED], [RELATED]: [REPAIRED] }
+    )
+    expect(readReviewRecord(RELATED, forge.readers)).toEqual({ state: 'current' })
+    const comment: string[][] = []
+    await dispatch(forge, forge.repairDeps(comment))
+    expect(readReviewRecord(RELATED, forge.readers)).toEqual({ state: 'current' })
+    expect(forge.posted.map((p) => p.issue).sort()).toEqual([REPAIRED, RELATED])
+    expect(comment[0]?.some((line) => line.includes(`Issue #${RELATED}`) && line.includes('refreshed'))).toBe(true)
+    expect(forge.posted.every((p) => p.body.includes('Fingerprint: approved-plan'))).toBe(true)
+  })
+
+  it('a record stale before the repair still refuses the start', async () => {
+    const forge = forgeWithRecords(
+      { [REPAIRED]: repairedBody, [RELATED]: relatedBody },
+      { [REPAIRED]: [RELATED], [RELATED]: [REPAIRED] }
+    )
+    // An objective edited after the review: the record was already stale before the repair.
+    forge.issues.set(REPAIRED, {
+      ...forge.readers.readIssue(REPAIRED),
+      body: repairedBody.replace('Keep the objective.', 'Keep another objective.')
+    })
+    const { frozen, comment } = await (async () => {
+      const comment: string[][] = []
+      const frozen: string[] = []
+      await expect(
+        prepareTask(
+          { tranche: 'fixture', n: 1 },
+          preparePostingDeps({
+            repairIssue: (issue, body, labels, retry) =>
+              repairIssueAtDispatch(issue, body, labels, retry, forge.repairDeps(comment)),
+            assembleAndRenderBrief: async (_slug, _id, _surface, _body, opts) => {
+              const body = await opts!.beforeIssueRender!(REPAIRED, forge.readers.readIssue(REPAIRED).body, [])
+              return { ok: true as const, brief: body, issue: REPAIRED }
+            },
+            readReviewRecord: (issue) => readReviewRecord(issue, forge.readers),
+            postMarkedComment: (_target, _ref, _marker, text) => {
+              frozen.push(text)
+              return 'https://example.com/brief'
+            }
+          })
+        )
+      ).rejects.toThrow(/cannot start a new run: the task's review record is stale/)
+      return { frozen, comment }
+    })()
+    expect(frozen).toEqual([])
+    expect(forge.posted).toEqual([])
+    expect(comment.flat().some((line) => line.includes('refreshed'))).toBe(false)
+  })
+
+  it('a repair the write gate refuses refreshes no record', async () => {
+    const forge = forgeWithRecords(
+      { [REPAIRED]: repairedBody, [RELATED]: relatedBody },
+      { [REPAIRED]: [RELATED], [RELATED]: [REPAIRED] }
+    )
+    const deps = { ...forge.repairDeps([]), collect: async () => [finding('objectives conflict')] }
+    await expect(repairIssueAtDispatch(REPAIRED, repairedBody, [], 'retry', deps)).rejects.toThrow(/needs a ruling on/)
+    expect(forge.posted).toEqual([])
   })
 })
 

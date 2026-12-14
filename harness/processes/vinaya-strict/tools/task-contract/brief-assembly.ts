@@ -858,7 +858,7 @@ export type ReviewRecordVerdict =
   | { state: 'stale'; changed: string[] }
   | { state: 'unread'; reason: string }
 
-const realReviewRecordReaders: ReviewRecordReaders = {
+export const realReviewRecordReaders: ReviewRecordReaders = {
   readIssue: (issue) => {
     const out = execFileSync('gh', ['issue', 'view', String(issue), '--json', 'title,body,labels'], {
       encoding: 'utf8',
