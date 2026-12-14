@@ -50,7 +50,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/publication.ts",
-        "sha256": "0b0afe01f21edd2c8f407b4cc0960eaa76e265d1abf8f7a3d661f0bfc6fbc722"
+        "sha256": "0faffba10ded4760fdea8c1266edd8b837da65e31798e8c58af7576ccc2168c3"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/rate-limit-waits.ts",
