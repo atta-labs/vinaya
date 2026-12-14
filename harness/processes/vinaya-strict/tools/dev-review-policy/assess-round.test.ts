@@ -1751,6 +1751,54 @@ describe('assessRound — finding continuity (Engine flow v2)', () => {
     expect((stalled.decisions.at(-1) as { detail: string }).detail).toContain('3 consecutive reviewed comparisons')
   })
 
+  it('finding continuity keeps a reworded continuation open', () => {
+    const raised: LoopConfig = { ...V2, reviewedBudgets: { fixAttempts: 6, stalledComparisons: 6 } }
+    const first = runScenario(initialLoopState(raised), [gateOf(1), verdictsOf(1, [observed(incident[0]!, 0)])])
+    const id = idAt(first.state, 0)
+    // Wording B continues the identity; wording A, which an earlier round used, returns while it is still open.
+    const second = runScenario(first.state, [gateOf(2), verdictsOf(2, [observed(incident[4]!, 0, id)])])
+    const third = runScenario(second.state, [gateOf(3), verdictsOf(3, [observed(incident[0]!, 0)])])
+    for (const run of [second, third]) expect(run.decisions.at(-1)).toEqual({ type: 'dispatch_developer' })
+    expect(idAt(third.state, 0)).toBe(id)
+    expect(Object.keys(third.state.findingLedger?.open ?? {})).toEqual([id])
+    expect(third.state.findingLedger?.closed).toEqual({})
+    // Without the ledger the comparison by wording still reads the same sequence as a reappearance.
+    const keyed = runScenario(initialLoopState({ ...CONFIG, maxRounds: 8 }), [
+      gateOf(1),
+      verdictsOf(1, [observed(incident[0]!, 0)]),
+      gateOf(2),
+      verdictsOf(2, [observed(incident[4]!, 0)]),
+      gateOf(3),
+      verdictsOf(3, [observed(incident[0]!, 0)])
+    ])
+    expect(keyed.decisions.at(-1)).toMatchObject({ type: 'pause', reason: 'reappearance' })
+  })
+
+  it('finding continuity pauses a closed finding that returns', () => {
+    const raised: LoopConfig = { ...V2, reviewedBudgets: { fixAttempts: 6, stalledComparisons: 6 } }
+    const first = runScenario(initialLoopState(raised), [gateOf(1), verdictsOf(1, [observed(incident[0]!, 0)])])
+    const recorded = idAt(first.state, 0)
+    // A reviewed round without it closes it; the same finding then blocks again.
+    const away = runScenario(first.state, [gateOf(2), verdictsOf(2, [observed(incident[1]!, 0)])])
+    const back = runScenario(away.state, [gateOf(3), verdictsOf(3, [observed(incident[0]!, 0)])])
+    const stop = back.decisions.at(-1) as { type: string; reason: string; detail: string }
+    expect(stop).toMatchObject({ type: 'pause', reason: 'reappearance' })
+    expect(stop.detail).toContain(recorded)
+    expect(idAt(back.state, 0)).toBe(recorded)
+  })
+
+  it('finding continuity honours a claim once per round', () => {
+    const first = runScenario(initialLoopState(V2), [gateOf(1), verdictsOf(1, [observed(incident[0]!, 0)])])
+    const id = idAt(first.state, 0)
+    // Two findings in the open finding's file both claim it: the first holds it, the second is a new identity.
+    const second = runScenario(first.state, [
+      gateOf(2),
+      verdictsOf(2, [observed(incident[4]!, 0, id), observed(incident[1]!, 1, id)])
+    ])
+    expect(idAt(second.state, 0)).toBe(id)
+    expect(idAt(second.state, 1)).not.toBe(id)
+  })
+
   it('finding continuity reports a recorded regression', () => {
     const first = runScenario(initialLoopState(V2), [gateOf(1), verdictsOf(1, [observed(incident[0]!, 0)])])
     const recorded = idAt(first.state, 0)

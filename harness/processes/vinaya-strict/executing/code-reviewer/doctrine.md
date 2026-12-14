@@ -161,6 +161,8 @@ Repository policy decides whether a finding is actionable in this round from its
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/dev-review-policy/assess-round.ts contains:if (obs.round >= state.config.maxRounds) { -->
 A re-review verifies the current state of every prior finding and reassesses the changed artifact rather than trusting a fix claim. For documentation correctness, repeat the repository-wide search and read every match.
 
+In the Engine review loop the staged prior-findings input may list open finding identities. Each finding in your structured result carries a `continues` field: the identity of the open finding it is the same defect as, whichever seat raised it and wherever its line or wording has moved, or `null` for a new finding. Name an identity only for a finding in the same file, and name each identity at most once. Report the current evidence for the finding rather than wording carried over from the earlier one. The Engine ignores a `continues` value that names no open identity in the finding's file, so a wrong value never rejects the review.
+
 ## Escalation
 
 If you discover something that needs a decision above review authority, escalate it instead of turning it into a correctness finding. Three classes:
