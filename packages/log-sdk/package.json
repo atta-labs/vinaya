@@ -28,6 +28,13 @@
       "import": "./dist/contract/catalogue.js",
       "default": "./dist/contract/catalogue.js"
     },
+    "./custom": {
+      "source": "./src/contract/custom.ts",
+      "bun": "./src/contract/custom.ts",
+      "types": "./dist/contract/custom.d.ts",
+      "import": "./dist/contract/custom.js",
+      "default": "./dist/contract/custom.js"
+    },
     "./package.json": "./package.json"
   },
   "types": "./dist/index.d.ts",

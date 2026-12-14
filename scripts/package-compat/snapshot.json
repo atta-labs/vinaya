@@ -1516,6 +1516,73 @@
             "traceIdFor": ["function traceIdFor(runId: string): string;"]
           }
         },
+        "./custom": {
+          "symbols": [
+            "CUSTOM_EVENT_MAX_FIELDS",
+            "CUSTOM_EVENT_NAME_MAX_LENGTH",
+            "CUSTOM_EVENT_NAME_PATTERN",
+            "CUSTOM_EVENT_RESERVED_NAMESPACE",
+            "CUSTOM_FIELD_MAX_WORDS",
+            "CUSTOM_FIELD_NAME_MAX_LENGTH",
+            "CUSTOM_FIELD_NAME_PATTERN",
+            "CUSTOM_TEXT_MAX_LENGTH",
+            "CUSTOM_WORD_MAX_LENGTH",
+            "CUSTOM_WORD_PATTERN",
+            "CustomEventCheck",
+            "CustomEventDeclaration",
+            "CustomEventDeclarations",
+            "CustomEventDeclarationsSchema",
+            "CustomEventRefusalReason",
+            "CustomFieldType",
+            "CustomFieldValue",
+            "UNRECORDABLE_FIELD_NAME",
+            "checkCustomEvent"
+          ],
+          "runtimeExports": [
+            "CUSTOM_EVENT_MAX_FIELDS",
+            "CUSTOM_EVENT_NAME_MAX_LENGTH",
+            "CUSTOM_EVENT_NAME_PATTERN",
+            "CUSTOM_EVENT_RESERVED_NAMESPACE",
+            "CUSTOM_FIELD_MAX_WORDS",
+            "CUSTOM_FIELD_NAME_MAX_LENGTH",
+            "CUSTOM_FIELD_NAME_PATTERN",
+            "CUSTOM_TEXT_MAX_LENGTH",
+            "CUSTOM_WORD_MAX_LENGTH",
+            "CUSTOM_WORD_PATTERN",
+            "CustomEventDeclarationsSchema",
+            "UNRECORDABLE_FIELD_NAME",
+            "checkCustomEvent"
+          ],
+          "declarations": {
+            "CUSTOM_EVENT_MAX_FIELDS": ["const CUSTOM_EVENT_MAX_FIELDS = 20"],
+            "CUSTOM_EVENT_NAME_MAX_LENGTH": ["const CUSTOM_EVENT_NAME_MAX_LENGTH = 64"],
+            "CUSTOM_EVENT_NAME_PATTERN": ["const CUSTOM_EVENT_NAME_PATTERN: RegExp"],
+            "CUSTOM_EVENT_RESERVED_NAMESPACE": ["const CUSTOM_EVENT_RESERVED_NAMESPACE = \"vinaya\""],
+            "CUSTOM_FIELD_MAX_WORDS": ["const CUSTOM_FIELD_MAX_WORDS = 50"],
+            "CUSTOM_FIELD_NAME_MAX_LENGTH": ["const CUSTOM_FIELD_NAME_MAX_LENGTH = 64"],
+            "CUSTOM_FIELD_NAME_PATTERN": ["const CUSTOM_FIELD_NAME_PATTERN: RegExp"],
+            "CUSTOM_TEXT_MAX_LENGTH": ["const CUSTOM_TEXT_MAX_LENGTH = 500"],
+            "CUSTOM_WORD_MAX_LENGTH": ["const CUSTOM_WORD_MAX_LENGTH = 64"],
+            "CUSTOM_WORD_PATTERN": ["const CUSTOM_WORD_PATTERN: RegExp"],
+            "CustomEventCheck": [
+              "type CustomEventCheck = { ok: true; name: string; fields: Record<string, CustomFieldValue>; } | { ok: false; reason: CustomEventRefusalReason; fieldNames: string[]; };"
+            ],
+            "CustomEventDeclaration": ["type CustomEventDeclaration = { fields: Record<string, CustomFieldType>; };"],
+            "CustomEventDeclarations": ["type CustomEventDeclarations = Record<string, CustomEventDeclaration>;"],
+            "CustomEventDeclarationsSchema": [
+              "const CustomEventDeclarationsSchema: z.ZodEffects<z.ZodRecord<z.ZodString, z.ZodObject<{ fields: z.ZodRecord<z.ZodString, z.ZodUnion<[z.ZodEnum<[\"text\", \"number\", \"boolean\"]>, z.ZodArray<z.ZodString, \"many\">]>>; }, \"strict\", z.ZodTypeAny, { fields: Record<string, \"number\" | \"boolean\" | \"text\" | string[]>; }, { fields: Record<string, \"number\" | \"boolean\" | \"text\" | string[]>; }>>, Record<string, { fields: Record<string, \"number\" | \"boolean\" | \"text\" | string[]>; }>, Record<string, { fields: Record<string, \"number\" | \"boolean\" | \"text\" | string[]>; }>>"
+            ],
+            "CustomEventRefusalReason": [
+              "type CustomEventRefusalReason = 'undeclared' | 'missing_field' | 'extra_field' | 'wrong_type' | 'too_long';"
+            ],
+            "CustomFieldType": ["type CustomFieldType = 'text' | 'number' | 'boolean' | string[];"],
+            "CustomFieldValue": ["type CustomFieldValue = string | number | boolean;"],
+            "UNRECORDABLE_FIELD_NAME": ["const UNRECORDABLE_FIELD_NAME = \"<unrecordable>\""],
+            "checkCustomEvent": [
+              "function checkCustomEvent(declarations: CustomEventDeclarations, name: string, fields: Readonly<Record<string, unknown>>): CustomEventCheck;"
+            ]
+          }
+        },
         "./package.json": {
           "symbols": [],
           "runtimeExports": [

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import * as contract from '../src/contract-entry.js'
+import * as custom from '../src/contract/custom.js'
 import * as root from '../src/index.js'
 
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
@@ -70,13 +71,20 @@ test('the run-time import scan names every form that loads a module and skips ty
 })
 
 test('declares a contract entry in the root entry shape, with a workerd condition naming its source', () => {
-  expect(Object.keys(manifest.exports)).toEqual(['.', './contract', './catalogue', './package.json'])
+  expect(Object.keys(manifest.exports)).toEqual(['.', './contract', './catalogue', './custom', './package.json'])
   expect(manifest.exports['./catalogue']).toEqual({
     source: './src/contract/catalogue.ts',
     bun: './src/contract/catalogue.ts',
     types: './dist/contract/catalogue.d.ts',
     import: './dist/contract/catalogue.js',
     default: './dist/contract/catalogue.js'
+  })
+  expect(manifest.exports['./custom']).toEqual({
+    source: './src/contract/custom.ts',
+    bun: './src/contract/custom.ts',
+    types: './dist/contract/custom.d.ts',
+    import: './dist/contract/custom.js',
+    default: './dist/contract/custom.js'
   })
   expect(manifest.exports['./contract']).toEqual({
     source: contractSource,
@@ -100,6 +108,12 @@ test('the contract entry re-exports the custom, redact, schema and store contrac
 
 test('every name the contract entry exports is also exported by the root entry', () => {
   const names = Object.keys(contract)
+  expect(names.length).toBeGreaterThan(0)
+  expect(names.filter((name) => !(name in root))).toEqual([])
+})
+
+test('every name the custom-event entry exports is also exported by the root entry', () => {
+  const names = Object.keys(custom)
   expect(names.length).toBeGreaterThan(0)
   expect(names.filter((name) => !(name in root))).toEqual([])
 })
