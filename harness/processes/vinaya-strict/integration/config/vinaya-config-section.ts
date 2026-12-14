@@ -672,6 +672,9 @@ export const VINAYA_CONFIG_FRAGMENT = {
   // exemption until it has merged.
   generatedOutputs: z
     .object({
+      'managed-files': z.array(GeneratedOutputPathSchema).min(1).optional(),
+      'process-version': z.array(GeneratedOutputPathSchema).min(1).optional(),
+      'package-compat-snapshot': z.array(GeneratedOutputPathSchema).min(1).optional(),
       'loop-scenario-baseline': z.array(GeneratedOutputPathSchema).min(1).optional()
     })
     .strict()

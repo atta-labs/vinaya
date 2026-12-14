@@ -6,9 +6,11 @@ import { dirname, join } from 'node:path'
 import {
   compareSemVer,
   definitionChangedBeyondVersion,
+  governedChanges,
   governedFiles,
   parseProcessDefinition,
-  parseSemVer
+  parseSemVer,
+  withRequiredProcessVersion
 } from './process-version-bump'
 
 const CHECK = 'atta-labs/process-version-bump'
@@ -73,6 +75,45 @@ describe('governed files', () => {
   test('a process definition change limited to its version line is not governed', () => {
     expect(definitionChangedBeyondVersion(definition('0.1.0'), definition('0.2.0'))).toBe(false)
     expect(definitionChangedBeyondVersion(definition('0.1.0'), definition('0.1.0', ['executing/developer']))).toBe(true)
+  })
+})
+
+describe('the version a governed edit needs, as the controller generates it', () => {
+  const BASE = definition('0.4.2')
+  const governed = `${DIR}/executing/dev-review.flow.yaml`
+  const binding = `${DIR}/executing/actions.ts`
+
+  test('a governed edit at the merged version raises the patch above it', () => {
+    expect(withRequiredProcessVersion(BASE, BASE, [governed])).toBe(definition('0.4.3'))
+    expect(withRequiredProcessVersion(BASE, BASE, [binding])).toBe(definition('0.4.3'))
+  })
+
+  test('a candidate below the merged version rises above the merged version, never above its own', () => {
+    expect(withRequiredProcessVersion(definition('0.5.0'), definition('0.4.0'), [binding])).toBe(definition('0.5.1'))
+  })
+
+  test('a candidate already above the merged version is left alone, so the bump is monotonic', () => {
+    const raised = definition('0.9.0')
+    expect(withRequiredProcessVersion(BASE, raised, [binding])).toBe(raised)
+    const generated = withRequiredProcessVersion(BASE, BASE, [binding])
+    expect(withRequiredProcessVersion(BASE, generated, [binding])).toBe(generated)
+  })
+
+  test('no governed file changed leaves the definition as it is', () => {
+    expect(withRequiredProcessVersion(BASE, BASE, [`${DIR}/loops/dev-review/loop.md`, 'README.md'])).toBe(BASE)
+  })
+
+  test('a definition edit beyond its version line is governed; a version-only edit is not', () => {
+    const edited = definition('0.4.2', ['executing/developer'])
+    expect(withRequiredProcessVersion(BASE, edited, [`${DIR}/process.yaml`])).toBe(
+      definition('0.4.3', ['executing/developer'])
+    )
+    expect(withRequiredProcessVersion(BASE, definition('0.4.3'), [`${DIR}/process.yaml`])).toBe(definition('0.4.3'))
+    expect(governedChanges(BASE, BASE, [`${DIR}/process.yaml`])).toEqual([])
+  })
+
+  test('a version that is not semantic stops the generator rather than guessing', () => {
+    expect(() => withRequiredProcessVersion(definition('2'), BASE, [binding])).toThrow()
   })
 })
 

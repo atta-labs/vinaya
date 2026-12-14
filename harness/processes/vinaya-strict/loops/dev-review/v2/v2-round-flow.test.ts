@@ -96,6 +96,37 @@ for (const agent of AGENTS) {
   })
 }
 
+for (const agent of AGENTS) {
+  describe(`the controller's generated commit before the first review (${agent})`, () => {
+    test('the head the Developer turn ends on, generated commit included, is the one reviewed, readied and given Evidence', async () => {
+      let workHead = ''
+      const observed = await runV2(agent, {
+        developer: (_attempt, world) => ({
+          output: confident(90),
+          act: () => {
+            // The Developer's own commit, then the controller's generated commit on top; one storage push moves both.
+            workHead = world.commitFiles({ 'work.ts': 'export const work = 1\n' }, false)
+            world.commitFiles({ 'generated.yaml': 'version: 1.0.1\n' }, true)
+            world.staged = { title: 'Feat(sample): Do the thing', body: `Closes #${TASK}` }
+            world.remoteAfterTurn.push(world.remote)
+          }
+        })
+      })
+      expect(observed.outcome).toBe('completed')
+      const generatedHead = observed.world.remote
+      expect(generatedHead).not.toBe(workHead)
+      // Judged, readied and evidenced on the one head the turn published.
+      expect(observed.world.verdictHeads.every((head) => head === generatedHead)).toBe(true)
+      expect(observed.world.evidenceWrites.map((write) => write.head)).toEqual([generatedHead])
+      expect(observed.world.remoteAfterTurn).toEqual([generatedHead])
+      // The reviewers saw no open pull request: the first review is local, and the change opens only after the ready push.
+      expect(observed.world.prOpenAtReview.every((open) => open === false)).toBe(true)
+      const events = loopEvents(observed.events)
+      expect(events.indexOf('ready_push')).toBeLessThan(events.indexOf('pr_opened'))
+    })
+  })
+}
+
 describe('the Developer refusal bound', () => {
   test('stops on the third consecutive refusal, counts each receipt once and resets only the consecutive count', () => {
     const receipts: RefusalReceipt[] = [
