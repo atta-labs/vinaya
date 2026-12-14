@@ -31,6 +31,7 @@ export const BOUND_FUNCTION_CLASSES = {
   readWorktreeHead: 'read',
   writeHeldVerdict: 'run-local',
   publishRound: 'effect',
+  publishCarriedVerdicts: 'effect',
   resolveSecurityScanCommand: 'read',
   runSecurityScan: 'run-local',
   changedPaths: 'read',
@@ -177,6 +178,7 @@ export function boundFunctionRecorders(
   return {
     createTaskWorktree: (...args) => refuse('createTaskWorktree', args),
     publishRound: (...args) => refuse('publishRound', args),
+    publishCarriedVerdicts: (...args) => refuse('publishCarriedVerdicts', args),
     updatePrBody: async (...args) => refuse('updatePrBody', args),
     writeDeferredFindingsIssue: (...args) => {
       refuse('writeDeferredFindingsIssue', args)
