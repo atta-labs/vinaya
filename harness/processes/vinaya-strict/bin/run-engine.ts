@@ -7,7 +7,7 @@ import {
   type LoopState
 } from '../tools/dev-review-policy/types'
 import type { PauseReason } from '../tools/dev-review-policy/types'
-import { loopStartedEvent } from '../tools/dev-review-policy/assess-round'
+import { loopStartedEvent, openFindingRows } from '../tools/dev-review-policy/assess-round'
 import { installProcess } from '@harness/kernel/dev-process-socket/contract/install-process'
 import { vinayaProcessIntegration } from '../integration/process/process-integration'
 import { governedPrePushHook, TRACKED_HOOK_DIR } from '../integration/artifacts'
@@ -399,6 +399,7 @@ import {
   readAssessment,
   acceptedAssumptionsFor,
   acceptedContestsFor,
+  latestRecord,
   recordedDispatch,
   recordedScanOutcome,
   recordedVerdicts,
@@ -3989,6 +3990,10 @@ export async function liveTaskInput(
     ...lookups.reviewSources
   })
   const reviewerDirectories: Record<HeldVerdictRole, string | null> = { reviewer: null, security: null }
+  // The run's open finding identities, read from the newest checkpointed loop state, so both seats stage the same rows
+  // and a restarted driver stages the rows the run had recorded. Only the Engine's version 2 issues identities.
+  const openFindingsOf = (results: Readonly<Record<string, StepNodeResult>>) =>
+    args.flow === 'v2' ? openFindingRows((latestRecord(results)?.state ?? loopState)?.findingLedger) : []
   const reviewerPrompt = async (
     role: HeldVerdictRole,
     results: Readonly<Record<string, StepNodeResult>>
@@ -3996,7 +4001,7 @@ export async function liveTaskInput(
     const attempt = recordedDispatch(results)?.attempt ?? 1
     // A proven repair that changed the pull request's own patch is reviewed by its interdiff against the approvals.
     const repair = args.flow === 'v2' ? repairReviewOf(results) : null
-    const staged = reviewInput.stageAttempt(round, role, attempt, repair)
+    const staged = reviewInput.stageAttempt(round, role, attempt, repair, openFindingsOf(results))
     reviewerDirectories[role] = staged?.dir ?? null
     // The role's doctrine, resolved as the standalone loop resolves it; a failed resolution renders none.
     let doctrine: string | null = null
@@ -4050,7 +4055,8 @@ export async function liveTaskInput(
     reviewerPrompt,
     reviewerWorkingDirectory: (role) => reviewerDirectories[role],
     candidateDir: (results) =>
-      reviewInput.stage(round, args.flow === 'v2' ? repairReviewOf(results) : null)?.dir ?? null,
+      reviewInput.stage(round, args.flow === 'v2' ? repairReviewOf(results) : null, openFindingsOf(results))?.dir ??
+      null,
     frozenBrief: () => forge.fetchFrozenBrief(args.task),
     stageReviewInput: (n) => reviewInput.stage(n),
     runtimeDir,

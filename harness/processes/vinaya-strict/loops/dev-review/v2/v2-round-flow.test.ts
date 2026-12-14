@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { Database } from 'bun:sqlite'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -696,8 +697,13 @@ for (const agent of AGENTS) {
             : undefined,
         reviewer: (role) => (role === 'code-reviewer' ? 'request-changes' : 'approve')
       })
-      expect(observed.outcome).toBe('pause:repeat_finding')
-      expect(observed.spawns.developer).toBe(4)
+      // The second contest of the upheld finding spent an attempt; the identity has blocked three reviewed rounds on
+      // moving heads, which stops the run one round before the attempts alone would.
+      expect(observed.outcome).toBe('pause:no_progress')
+      expect(observed.spawns.developer).toBe(3)
+      const last = assessments(observed).at(-1)
+      expect(Object.values(last.state.findingLedger.attempts)).toEqual([1])
+      expect(last.decision.detail).toContain('3 consecutive reviewed rounds')
     })
 
     test('three comparisons without a decrease stop, even when every round words its finding anew', async () => {
@@ -713,6 +719,198 @@ for (const agent of AGENTS) {
       const detail = assessments(observed).at(-1).decision.detail as string
       expect(detail).toContain('3 consecutive reviewed comparisons')
     })
+  })
+}
+
+type Role = 'developer' | 'code-reviewer' | 'security-reviewer'
+
+type LedgerJson = {
+  attempts: Record<string, number>
+  upheld: string[]
+  open?: Record<string, { keys: string[] }>
+  closed?: Record<string, { keys: string[] }>
+  nextId?: number
+  streaks?: Record<string, number>
+  reports: Array<{
+    blocking: string[]
+    upheld: string[]
+    attempts: Record<string, number>
+    identities?: unknown
+    labels?: Record<string, string>
+  }>
+}
+
+/**
+ * Rewrites a run's checkpoint to the shape the Engine recorded before loop identities existed: every recorded ledger keyed
+ * by finding key with none of the identity fields, and no identity on a handed finding or an accepted contest. Returns how
+ * many recorded ledgers were rewritten.
+ */
+function writeCheckpointBeforeIdentities(file: string): number {
+  const db = new Database(file)
+  let rewritten = 0
+  const legacyLedger = (ledger: LedgerJson): void => {
+    const keyOf = (id: string): string => ledger.open?.[id]?.keys.at(-1) ?? ledger.closed?.[id]?.keys.at(-1) ?? id
+    const rekey = (record: Record<string, number>): Record<string, number> =>
+      Object.fromEntries(Object.entries(record).map(([id, value]) => [keyOf(id), value]))
+    ledger.attempts = rekey(ledger.attempts)
+    ledger.upheld = ledger.upheld.map(keyOf)
+    for (const report of ledger.reports) {
+      report.attempts = Object.fromEntries(
+        Object.entries(report.attempts).map(([id, value]) => [report.labels?.[id] ?? id, value])
+      )
+      report.blocking = report.blocking.map((id) => report.labels?.[id] ?? id)
+      report.upheld = report.upheld.map((id) => report.labels?.[id] ?? id)
+      delete report.identities
+      delete report.labels
+    }
+    delete ledger.open
+    delete ledger.closed
+    delete ledger.nextId
+    delete ledger.streaks
+    rewritten += 1
+  }
+  const visit = (value: unknown): unknown => {
+    if (typeof value === 'string' && value.startsWith('{')) {
+      let parsed: Record<string, any>
+      try {
+        parsed = JSON.parse(value)
+      } catch {
+        return value
+      }
+      if (parsed.state?.findingLedger !== undefined) legacyLedger(parsed.state.findingLedger as LedgerJson)
+      for (const entry of Object.values((parsed.handedFindings ?? {}) as Record<string, { id?: string }>))
+        delete entry.id
+      for (const contest of (parsed.acceptedContests?.contests ?? []) as Array<{ id?: string }>) delete contest.id
+      return JSON.stringify(parsed)
+    }
+    if (Array.isArray(value)) return value.map(visit)
+    if (value !== null && typeof value === 'object')
+      return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, visit(inner)]))
+    return value
+  }
+  const rewrite = (table: 'checkpoints' | 'writes', column: 'checkpoint' | 'value'): void => {
+    const rows = db.query(`SELECT rowid AS id, type, ${column} AS bytes FROM ${table}`).all() as Array<{
+      id: number
+      type: string
+      bytes: Uint8Array
+    }>
+    for (const row of rows) {
+      if (row.type !== 'json') continue
+      const next = JSON.stringify(visit(JSON.parse(new TextDecoder().decode(row.bytes))))
+      db.query(`UPDATE ${table} SET ${column} = ? WHERE rowid = ?`).run(new TextEncoder().encode(next), row.id)
+    }
+  }
+  rewrite('checkpoints', 'checkpoint')
+  rewrite('writes', 'value')
+  db.close()
+  return rewritten
+}
+
+for (const agent of AGENTS) {
+  describe(`finding continuity across a restart (${agent})`, () => {
+    const flaws = { first: 'the first flaw of the change', second: 'the second flaw of the change' }
+    /** The code reviewer's verdict naming each of `descriptions` as one blocking finding of the same file. */
+    const naming = (role: Role, prompt: string, world: World, ...descriptions: string[]) => {
+      const base = review(role, prompt, world, true)
+      return {
+        output: {
+          reviewResult: {
+            ...base.reviewResult,
+            findings: descriptions.map((description) => ({
+              severity: 'BLOCKER',
+              file: 'sample.ts',
+              line: 1,
+              description
+            }))
+          }
+        }
+      }
+    }
+    /** Round 1 raises both flaws, rounds 2 raises only the second again, and round 3 approves. */
+    const reviewer = (role: Role, attempt: number, world: World, prompt: string) =>
+      role !== 'code-reviewer' || attempt >= 3
+        ? ('approve' as const)
+        : attempt === 1
+          ? naming(role, prompt, world, flaws.first, flaws.second)
+          : naming(role, prompt, world, flaws.second)
+    /** Round 2's turn fixes the first finding and contests the second; every other turn addresses what it was handed. */
+    const developer = (attempt: number, world: World) =>
+      attempt === 2
+        ? reporting(() => confident(90, ['R1-CR-1'], [], [{ findingId: 'R1-CR-2', file: 'sample.ts', line: 1 }]))(
+            attempt,
+            world
+          )
+        : undefined
+    const assessments = (observed: Awaited<ReturnType<typeof runV2>>) =>
+      observed.steps.filter((step) => step.node === 'assess-round').map((step) => JSON.parse(step.stdout))
+
+    test('finding continuity preserves contested ids across restart', async () => {
+      const observed = await runV2(agent, {
+        policy: { maxRounds: 8 },
+        developer,
+        reviewer,
+        // The driver ends after round 2's assessment, which recorded the upheld contest.
+        restartAfter: { step: 'assess-round', occurrence: 2, beforeResume: () => {} }
+      })
+      expect(observed.driverLegs).toBe(2)
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(3)
+      const [first, second, third] = assessments(observed)
+      // Two handed findings of one seat each keep their own lookup entry and their own identity.
+      const handed = first.handedFindings as Record<string, { id: string }>
+      expect(Object.keys(handed).sort()).toEqual(['R1-CR-1', 'R1-CR-2'])
+      const [firstId, secondId] = [handed['R1-CR-1']!.id, handed['R1-CR-2']!.id]
+      expect(firstId).not.toBe(secondId)
+      expect(Object.keys(first.state.findingLedger.open).sort()).toEqual([firstId, secondId].sort())
+      // The contest named the second finding's identity; the fresh review raised it again: upheld, no attempt spent.
+      expect(second.state.findingLedger.upheld).toEqual([secondId])
+      expect(second.state.findingLedger.attempts).toEqual({ [secondId]: 0 })
+      expect(second.state.findingLedger.lastHead).not.toBe(first.state.findingLedger.lastHead)
+      // The restarted driver carries both identities, the contest, the reviewed head and the spent attempts forward.
+      const ledger = third.state.findingLedger
+      expect(Object.keys(ledger.closed).sort()).toEqual([firstId, secondId].sort())
+      expect(ledger.upheld).toEqual([secondId])
+      expect(ledger.nextId).toBe(3)
+      expect(ledger.reports.map((report: { blocking: string[] }) => report.blocking)).toEqual([
+        [firstId, secondId].sort(),
+        [secondId],
+        []
+      ])
+      expect(ledger.reports[1].attempts).toEqual({ [secondId]: 0 })
+      expect(ledger.lastHead).not.toBe(second.state.findingLedger.lastHead)
+    }, 60_000)
+
+    test('finding continuity reads a pre-id checkpoint', async () => {
+      let rewritten = 0
+      const observed = await runV2(agent, {
+        policy: { maxRounds: 8 },
+        developer,
+        reviewer,
+        // The driver ends after round 1's assessment; its checkpoint is rewritten to the shape recorded before identities.
+        restartAfter: {
+          step: 'assess-round',
+          beforeResume: ({ checkpointFile }) => {
+            rewritten = writeCheckpointBeforeIdentities(checkpointFile)
+          }
+        }
+      })
+      expect(rewritten).toBeGreaterThan(0)
+      expect(observed.driverLegs).toBe(2)
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(3)
+      const [, second, third] = assessments(observed)
+      // The recorded keys became identities once, each issued once: no duplicate, no id for a key twice.
+      const ledger = third.state.findingLedger
+      const ids = Object.keys(ledger.closed)
+      expect(ids).toHaveLength(2)
+      expect(new Set(ids).size).toBe(2)
+      expect(ledger.nextId).toBe(3)
+      // The contest of the second finding by key was carried, and no attempt was spent twice.
+      expect(second.state.findingLedger.upheld).toHaveLength(1)
+      expect(Object.values(second.state.findingLedger.attempts)).toEqual([0])
+      expect(ledger.upheld).toEqual(second.state.findingLedger.upheld)
+      expect(Object.values(ledger.attempts)).toEqual([])
+    }, 60_000)
   })
 }
 
