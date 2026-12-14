@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { COMMENT_MARKER_PREFIX, PRINCIPAL_RULING_MARKER } from '../legacy-markers'
 import {
+  isApprovalBindingRulingKind,
   isScopeRulingKind,
   newestPrincipalRulingAuthor,
   newestPrincipalRulingOrdinal,
@@ -147,6 +148,23 @@ describe('typed rulings — kind in the marker, scope as the approval input', ()
     expect(newestScopeRulingOrdinal([...base, typed(501, 2, 'change-objectives')], ALLOWLIST, 501)).toBe(2)
     expect(newestScopeRulingOrdinal([...base, legacy], ALLOWLIST, 501)).toBe(2)
     expect(newestScopeRulingOrdinal([...base, typed(501, 2, 'bogus')], ALLOWLIST, 501)).toBe(2)
+  })
+
+  it('a send-back moves the approval binding but is not a scope ruling', () => {
+    const comments = [typed(501, 1, 'continue'), typed(501, 2, 'send-back')]
+    expect(newestScopeRulingOrdinal(comments, ALLOWLIST, 501)).toBe(2)
+    expect(isApprovalBindingRulingKind('send-back')).toBe(true)
+    expect(isScopeRulingKind('send-back')).toBe(false)
+    for (const kind of [
+      'continue',
+      'fresh-run',
+      'answer',
+      'rerun',
+      'cancel',
+      'dismiss-finding',
+      'plan-form-fix'
+    ] as const)
+      expect(isApprovalBindingRulingKind(kind)).toBe(false)
   })
 
   it('a non-principal typed ruling never counts', () => {
