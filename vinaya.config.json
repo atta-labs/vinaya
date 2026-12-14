@@ -851,5 +851,8 @@
       "vinaya/needs:principal-input",
       "project:vinaya"
     ]
+  },
+  "generatedOutputs": {
+    "loop-scenario-baseline": ["harness/processes/vinaya-strict/fixtures/dev-review-engine-scenarios.json"]
   }
 }

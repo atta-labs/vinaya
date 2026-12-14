@@ -1,5 +1,18 @@
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test'
+import { CORPUS_REL } from '@harness/workflow/integration/conformance/unit/refresh-loop-baseline'
+import { createGitHistory, produceGeneratedCommit } from '@harness/workflow/tools/task-contract/generated-output'
+import {
+  FIXTURE_LOOP_FILE,
+  makeGeneratedOutputRepo
+} from '@harness/workflow/tools/task-contract/generated-output-fixture'
+import {
+  createGeneratedOutputControl,
+  createLiveDeveloperContext,
+  createLivePublicationState,
+  type GeneratedOutputControl
+} from '../actions/live-developer-context'
+import { BASE, BRANCH, fakeDeps, makeWorld, type World } from '@harness/workflow/tests/live-developer-context-world'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -577,6 +590,138 @@ describe('withV2DevTools', () => {
     endStoragePushes(dir)
     expect(existsSync(marker)).toBe(false)
   })
+})
+
+describe('controller-generated output through the version 2 publication tools', () => {
+  const HEADER = 'Fix(cli): Share live context'
+  const world0 = () => makeWorld()
+  const contextFor = (
+    world: World,
+    agent: 'claude' | 'codex',
+    generatedOutputs: GeneratedOutputControl,
+    openPr: { number: number } | null,
+    baseline?: () => { ok: true } | { ok: false; reason: string }
+  ) => {
+    const dir = repo()
+    const state = createLivePublicationState(BASE)
+    state.turnPreHead = world.head
+    const base = createLiveDeveloperContext({
+      d: fakeDeps(world),
+      task: 8,
+      branch: BRANCH,
+      repo: null,
+      worktree: '/worktree',
+      runtimeRoot: dir,
+      loopLogPath: join(dir, 'driver.log'),
+      state,
+      agent,
+      round: () => 1,
+      generatedOutputs,
+      helpers: {
+        ownChangesRangeBase: (_worktree, b) => b,
+        defaultGitWorktreeUntrackedPaths: () => [],
+        worktreeCheckEnv: (input) => ({ BRANCH: input.branch })
+      }
+    })
+    return withV2DevTools(base, {
+      worktreePath: dir,
+      runId: 'run-1',
+      branch: BRANCH,
+      store: stagedPullRequestStore(join(dir, 'run')),
+      findOpenPullRequest: () => openPr,
+      onStoragePush: () => {},
+      ...(baseline
+        ? {
+            checkBaseline: baseline,
+            readyTestsPolicy: () => ({ mode: 'ci' as const, workflow: '.github/workflows/ci.yml', check: 'Vinaya CI' })
+          }
+        : {})
+    })
+  }
+
+  for (const agent of ['claude', 'codex'] as const) {
+    test(`${agent}: a deterministic generator publishes once, and the controller's commit is the pushed head`, async () => {
+      const world = world0()
+      const fixture = makeGeneratedOutputRepo()
+      try {
+        fixture.write(FIXTURE_LOOP_FILE, 'export const a = 2\n')
+        fixture.commit('Feat(engine): change the loop')
+        const control = createGeneratedOutputControl({
+          worktree: fixture.root,
+          runtimeRoot: fixture.root,
+          task: 8,
+          trustedRefs: () => ['origin/main']
+        })
+        // The fake world's head is not a fixture commit: the real control runs over the fixture's own head.
+        const tools = contextFor(
+          world,
+          agent,
+          { produce: () => control.produce(fixture.git('rev-parse', 'HEAD').trim()), verify: control.verify },
+          null
+        )
+        expect(await tools.publishChanges(HEADER)).toMatchObject({ ok: true, result: { pushedHead: 'commit-1' } })
+        expect(world.commits).toEqual([HEADER])
+        expect(fixture.git('log', '-1', '--format=%B')).toContain('Vinaya-Generated-Output: loop-scenario-baseline')
+        expect(fixture.git('rev-list', '--count', 'origin/main..HEAD').trim()).toBe('2')
+        // A second publication finds the output current and makes no second generated commit.
+        await tools.publishChanges(HEADER)
+        expect(fixture.git('rev-list', '--count', 'origin/main..HEAD').trim()).toBe('2')
+      } finally {
+        fixture.cleanup()
+      }
+    })
+
+    test(`${agent}: a failing or nondeterministic generator stops before publication and keeps the commit`, async () => {
+      const dir = repo()
+      const history = createGitHistory(dir)
+      let n = 0
+      const flaky = {
+        produce: () =>
+          produceGeneratedCommit({
+            worktree: dir,
+            commit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim(),
+            config: { 'loop-scenario-baseline': [CORPUS_REL] },
+            history,
+            impl: () => new Map([[CORPUS_REL, Buffer.from(`run ${n++}`)]]),
+            recordEvidence: () => {}
+          }),
+        verify: () => new Set<string>()
+      }
+      const nondeterministic = world0()
+      const stopped = await contextFor(nondeterministic, agent, flaky, null).publishChanges(HEADER)
+      expect(stopped.ok).toBe(false)
+      if (!stopped.ok) {
+        expect(stopped.error.check).toBe('generated-output')
+        expect(stopped.error.output).toContain('different paths or bytes')
+      }
+      expect(nondeterministic.pushes).toHaveLength(0)
+      expect(nondeterministic.commits).toEqual([HEADER])
+
+      const failing = world0()
+      const failed = await contextFor(
+        failing,
+        agent,
+        { produce: () => ({ ok: false, reason: 'boom' }), verify: () => new Set() },
+        null
+      ).publishChanges(HEADER)
+      expect(failed.ok).toBe(false)
+      expect(failing.pushes).toHaveLength(0)
+    })
+
+    test(`${agent}: the loop baseline guard still refuses first when the default branch lists no generator`, async () => {
+      const world = world0()
+      const produce = mock(() => ({ ok: true as const, committed: null }))
+      const tools = contextFor(world, agent, { produce, verify: () => new Set() }, { number: 4 }, () => ({
+        ok: false,
+        reason: 'stale baseline'
+      }))
+      const refused = await tools.publishChanges(HEADER)
+      expect(refused.ok).toBe(false)
+      if (!refused.ok) expect(refused.error.check).toBe('loop-baseline')
+      expect(produce).not.toHaveBeenCalled()
+      expect(world.pushes).toHaveLength(0)
+    })
+  }
 })
 
 describe('runReadyGateLive', () => {

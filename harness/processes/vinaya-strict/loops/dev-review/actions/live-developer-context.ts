@@ -38,6 +38,15 @@ import { devToolError, type DevToolContext } from '@harness/kernel/tools/dev-too
 import { createDeveloperDevToolContext, type DeveloperDevToolDeps } from './developer-dev-tools-context.js'
 import { createFetchDocumentationTool } from '@harness/kernel/tools/fetch-documentation.js'
 import { tasksExecutionRoot } from '@harness/kernel/run-paths.js'
+import {
+  createGitHistory,
+  produceGeneratedCommit,
+  trustedGeneratedOutputs,
+  verifyBranchGeneratedOutputs,
+  type GeneratedCommitOutcome,
+  type GeneratedOutputEvidence,
+  type GeneratedOutputsConfig
+} from '@harness/workflow/tools/task-contract/generated-output'
 
 /** What a turn's publication carries from one tool call to the next; the loop and the Engine each own one. */
 export type LivePublicationState = {
@@ -134,11 +143,93 @@ export type LivePublicationScope = {
   state: LivePublicationState
 }
 
+/**
+ * The controller's generated-output control for one task: `produce` runs the
+ * registered generators over the pinned head and commits changed output as a
+ * separate trailer-marked commit; `verify` returns the paths a verified
+ * generated commit accounts for entirely, judged by the default branch's own
+ * list and the controller's own record of what it committed.
+ */
+export type GeneratedOutputControl = {
+  produce: (head: string) => GeneratedCommitOutcome
+  verify: (head: string) => ReadonlySet<string>
+}
+
+/** The control for one task's worktree: trusted config from the default branch, evidence under the runtime root. */
+export function createGeneratedOutputControl(options: {
+  worktree: string
+  runtimeRoot: string
+  task: number
+  /** Default-branch refs to read `vinaya.config.json` from, newest knowledge first. */
+  trustedRefs: () => readonly string[]
+  scratchParent?: string
+}): GeneratedOutputControl {
+  const history = createGitHistory(options.worktree)
+  const evidencePath = join(options.runtimeRoot, 'generated-output', `${options.task}.jsonl`)
+  const trustedConfig = (): GeneratedOutputsConfig | null => {
+    for (const ref of options.trustedRefs()) {
+      const bytes = history.bytes(ref, 'vinaya.config.json')
+      if (bytes === null) continue
+      const parsed = trustedGeneratedOutputs(bytes.toString('utf8'))
+      return parsed !== null && parsed.ok ? parsed.value : null
+    }
+    return null
+  }
+  const readEvidence = (): GeneratedOutputEvidence[] => {
+    if (!existsSync(evidencePath)) return []
+    const out: GeneratedOutputEvidence[] = []
+    for (const line of readFileSync(evidencePath, 'utf8').split('\n')) {
+      if (line.trim() === '') continue
+      try {
+        out.push(JSON.parse(line) as GeneratedOutputEvidence)
+      } catch {
+        // A torn line records nothing: its commit earns no exemption.
+      }
+    }
+    return out
+  }
+  return {
+    produce: (head) => {
+      const config = trustedConfig()
+      if (config === null || Object.keys(config).length === 0) return { ok: true, committed: null }
+      return produceGeneratedCommit({
+        worktree: options.worktree,
+        commit: head,
+        config,
+        history,
+        ...(options.scratchParent ? { scratchParent: options.scratchParent } : {}),
+        recorded: readEvidence,
+        recordEvidence: (evidence) => {
+          mkdirSync(dirname(evidencePath), { recursive: true })
+          appendFileSync(evidencePath, `${JSON.stringify(evidence)}\n`)
+        }
+      })
+    },
+    verify: (head) => {
+      const config = trustedConfig()
+      if (config === null || Object.keys(config).length === 0) return new Set()
+      for (const ref of options.trustedRefs()) {
+        if (history.bytes(ref, 'vinaya.config.json') === null) continue
+        return verifyBranchGeneratedOutputs({
+          cwd: options.worktree,
+          baseRef: ref,
+          head,
+          evidence: readEvidence(),
+          ...(options.scratchParent ? { scratchParent: options.scratchParent } : {})
+        }).exempt
+      }
+      return new Set()
+    }
+  }
+}
+
 /** The authenticated non-scope ruling that continued a halted run: its identity and kind. */
 export type NonScopeContinuation = { rulingId: string; kind: string }
 
 export type LiveDeveloperContextParams = LivePublicationScope & {
   enginePublication?: EnginePublication
+  /** Engine v2 only: the controller's generated-output transaction and verification. Absent means no generated commit. */
+  generatedOutputs?: GeneratedOutputControl
   /**
    * Reads the ruling that continued the run, from trusted controller state: `null` when the run was not continued by
    * a ruling or the ruling moves scope, the ruling otherwise; throws when it cannot be read. Absent means no guard.
@@ -566,18 +657,44 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
           }
         }
       }
-      const localHead = d.readWorktreeHead(worktree)
-      if (settling && localHead !== headBefore)
+      const developerHead = d.readWorktreeHead(worktree)
+      if (settling && developerHead !== headBefore)
         throw new Error('the local head moved during publication reconciliation')
-      let intendedHead = localHead
-      if (localHead !== null && (localHead !== remoteHeadBefore || settling)) {
+      let intendedHead = developerHead
+      if (developerHead !== null && (developerHead !== remoteHeadBefore || settling)) {
         // A commit made by this tool remains valid work if the push hook
         // refuses. Remember it so the next call can retry that same head.
         if (committing) {
-          state.turnPreHead = localHead
-          driverUnpushedCommit = { sha: localHead, parent: remoteHeadBefore }
-          driverUnpushedCommitBase = await readPublicationBase(scope, localHead)
+          state.turnPreHead = developerHead
+          driverUnpushedCommit = { sha: developerHead, parent: remoteHeadBefore }
+          driverUnpushedCommitBase = await readPublicationBase(scope, developerHead)
         }
+        // Controller-generated output: the proven generator output becomes its
+        // own commit after the Developer's work. A stop here keeps that work
+        // committed and publishes nothing; a rerun makes no second commit.
+        if (!settling && params.generatedOutputs) {
+          const made = params.generatedOutputs.produce(developerHead)
+          if (!made.ok) {
+            return {
+              ok: false,
+              error: devToolError(
+                'policy_refusal',
+                'same_attempt',
+                'not_started',
+                'generated-output',
+                made.reason,
+                'Your committed work is preserved and nothing was published. Report the stop; do not hand-edit the generated output.'
+              )
+            }
+          }
+          const generatedHead = d.readWorktreeHead(worktree)
+          if (generatedHead !== null && generatedHead !== developerHead) {
+            intendedHead = generatedHead
+            state.turnPreHead = generatedHead
+            driverUnpushedCommit = { sha: generatedHead, parent: remoteHeadBefore }
+          }
+        }
+        const localHead: string = intendedHead ?? developerHead
         const surface = d.resolveTaskSurface ? d.resolveTaskSurface(task) : null
         let changedPaths = publicationChangedPaths(publicationRange(rangeHead))
         // Measured against the default branch's tip as the remote reports
@@ -592,6 +709,11 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
           const sameAsTip = new Set(classified.sameAsTip)
           changedPaths = changedPaths.filter((path) => !sameAsTip.has(path))
         }
+        // A path a verified generated commit accounts for entirely is the
+        // controller's own output, proven by rerunning its generator; it is
+        // no Developer change for the protected-path policy to refuse.
+        const generated = params.generatedOutputs ? params.generatedOutputs.verify(localHead) : new Set<string>()
+        if (generated.size > 0) changedPaths = changedPaths.filter((path) => !generated.has(path))
         const blocking = blockingPaths(changedPaths, surface)
         const mainDrift = new Set(classified?.mainDrift ?? [])
         const pushInput = {
@@ -692,7 +814,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       driverUnpushedCommit = null
       driverUnpushedCommitBase = null
       state.publicationFastForwardBase = null
-      const pushedHead = (engine ? intendedHead : (d.readWorktreeHead(worktree) ?? localHead)) ?? ''
+      const pushedHead = (engine ? intendedHead : (d.readWorktreeHead(worktree) ?? developerHead)) ?? ''
       // A successful commit+push advances the worktree head. Move the
       // recorded pre-turn head forward to it so a SECOND (and third)
       // `publish_changes` in the same turn sees an unmoved head

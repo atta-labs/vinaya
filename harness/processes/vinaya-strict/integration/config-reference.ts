@@ -613,6 +613,27 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     example: `{ "path": "docs/adr" }`
   },
   {
+    key: 'generatedOutputs',
+    type: 'object (optional)',
+    semantics: [
+      "The exact repository-relative file paths a review-loop run's controller may commit as the output of a built-in deterministic generator, keyed by the generator's identity. The one built-in identity is `loop-scenario-baseline`, which refreshes the recorded loop-file digests in the scenario corpus. An unknown identity, a glob, a `..` or absolute path, a backslash and an empty list are refused at load. Absent, no path is exempt and every changed path is judged by the task's Surface alone."
+    ],
+    example: `{
+  "generatedOutputs": {
+    "loop-scenario-baseline": ["harness/processes/vinaya-strict/fixtures/dev-review-engine-scenarios.json"]
+  }
+}`
+  },
+  {
+    key: 'generatedOutputs.loop-scenario-baseline',
+    type: 'string[] (optional)',
+    semantics: [
+      'The exact paths the `loop-scenario-baseline` generator may write; the generator itself accepts only its own corpus path, so any other entry makes the run stop before publication.',
+      "Read from the default branch only, never from the pull request's own checkout: a branch that edits this list earns no exemption until the edit has merged. With the list in force the controller runs the generator twice from the pinned task commit in isolated scratch state; two runs that differ in any path or byte stop the run before publication. The controller commits the proven output as its own commit carrying the trailer `Vinaya-Generated-Output: loop-scenario-baseline`, and the Surface checks accept that commit's paths only after rerunning the generator over the commit's parent and finding the commit's paths and bytes identical. The trailer alone confers nothing; a hand edit, a commit that also touches another path, or a later change to the output gets the ordinary Surface judgment."
+    ],
+    example: `{ "generatedOutputs": { "loop-scenario-baseline": ["harness/processes/vinaya-strict/fixtures/dev-review-engine-scenarios.json"] } }`
+  },
+  {
     key: 'dispatch',
     type: 'object (optional)',
     semantics: [

@@ -32,7 +32,8 @@ const VINAYA_KEYS = [
   'planning',
   'prePush',
   'report',
-  'decisionRecords'
+  'decisionRecords',
+  'generatedOutputs'
 ]
 
 describe("Vinaya's configuration section", () => {

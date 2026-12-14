@@ -23,7 +23,8 @@
     "runtimeDir",
     "runner",
     "logs",
-    "decisionRecords"
+    "decisionRecords",
+    "generatedOutputs"
   ],
   "files": {
     "vinaya.config.json": {
@@ -881,6 +882,9 @@
         },
         "decisionRecords": {
           "path": "docs/adr"
+        },
+        "generatedOutputs": {
+          "loop-scenario-baseline": ["harness/processes/vinaya-strict/fixtures/dev-review-engine-scenarios.json"]
         }
       },
       "resolved": {
@@ -1811,6 +1815,9 @@
               },
               "decisionRecords": {
                 "path": "docs/adr"
+              },
+              "generatedOutputs": {
+                "loop-scenario-baseline": ["harness/processes/vinaya-strict/fixtures/dev-review-engine-scenarios.json"]
               }
             }
           },

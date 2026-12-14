@@ -1,4 +1,9 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
+import { CORPUS_REL } from '@harness/workflow/integration/conformance/unit/refresh-loop-baseline'
+import {
+  FIXTURE_LOOP_FILE,
+  makeGeneratedOutputRepo
+} from '@harness/workflow/tools/task-contract/generated-output-fixture'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -27,7 +32,9 @@ import { failedCheckLogsOnHead } from '@harness/workflow/loops/dev-review/standa
 import {
   attributeDriverToolCalls,
   commitAndPushPrompt,
+  createGeneratedOutputControl,
   createLiveDeveloperContext,
+  type GeneratedOutputControl,
   createLivePublicationState,
   defaultPushTaskBranch,
   LeasePushRejected,
@@ -798,6 +805,147 @@ describe('the Broker refuses a protected path the Surface does not name', () => 
     const result = await createLiveDeveloperContext(paramsFor(world, state)).publishChanges(HEADER)
     expect(result).toMatchObject({ ok: true, result: { pushedHead: 'commit-1' } })
     expect(world.remote).toBe('commit-1')
+  })
+})
+
+describe('controller-generated output at publication', () => {
+  const push = brokerPush(() => runtimeRoot)
+  const control = (
+    verified: string[],
+    produce: GeneratedOutputControl['produce'] = () => ({ ok: true, committed: null })
+  ) => ({
+    produce: mock(produce),
+    verify: () => new Set(verified)
+  })
+
+  test('the broker authorizes a protected path only when the controller proved it, and no other', async () => {
+    const world = makeWorld({ changed: [OWN, WORKFLOW] })
+    world.push = push
+    const state = createLivePublicationState(BASE)
+    state.turnPreHead = world.head
+    const exempt = control([WORKFLOW])
+    const result = await createLiveDeveloperContext({
+      ...paramsFor(world, state),
+      generatedOutputs: exempt
+    }).publishChanges(HEADER)
+    expect(result).toMatchObject({ ok: true, result: { pushedHead: 'commit-1' } })
+    expect(world.remote).toBe('commit-1')
+    expect(exempt.produce).toHaveBeenCalledTimes(1)
+
+    const other = makeWorld({ changed: [OWN, WORKFLOW] })
+    other.push = push
+    const otherState = createLivePublicationState(BASE)
+    otherState.turnPreHead = other.head
+    const refused = await createLiveDeveloperContext({
+      ...paramsFor(other, otherState),
+      generatedOutputs: control([OWN])
+    }).publishChanges(HEADER)
+    expect(refused.ok).toBe(false)
+    expect(other.remote).toBe('head-0')
+  })
+
+  test('a failed or nondeterministic generation publishes nothing and keeps the committed work', async () => {
+    const world = makeWorld()
+    const state = createLivePublicationState(BASE)
+    state.turnPreHead = world.head
+    const stopped = control([], () => ({
+      ok: false,
+      reason: 'generator produced different paths or bytes in two runs'
+    }))
+    const context = createLiveDeveloperContext({ ...paramsFor(world, state), generatedOutputs: stopped })
+    const result = await context.publishChanges(HEADER)
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.error.check).toBe('generated-output')
+      expect(result.error.output).toContain('different paths or bytes')
+    }
+    expect(world.commits).toEqual([HEADER])
+    expect(world.pushes).toHaveLength(0)
+    expect(world.remote).toBe('head-0')
+  })
+
+  test('after a stop the retry generates once more and pushes without a second Developer commit', async () => {
+    const world = makeWorld()
+    const state = createLivePublicationState(BASE)
+    state.turnPreHead = world.head
+    let ready = false
+    const flaky = control([], () => (ready ? { ok: true, committed: null } : { ok: false, reason: 'crashed' }))
+    const context = createLiveDeveloperContext({ ...paramsFor(world, state), generatedOutputs: flaky })
+    expect((await context.publishChanges(HEADER)).ok).toBe(false)
+    ready = true
+    expect(await context.publishChanges(HEADER)).toMatchObject({ ok: true, result: { pushedHead: 'commit-1' } })
+    expect(world.commits).toEqual([HEADER])
+    expect(flaky.produce).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('the controller generated-output control over a real repository', () => {
+  const config = { 'loop-scenario-baseline': [CORPUS_REL] }
+  const open = () => {
+    const repo = makeGeneratedOutputRepo(config)
+    repo.write(FIXTURE_LOOP_FILE, 'export const a = 2\n')
+    repo.commit('Feat(engine): change the loop')
+    const control = createGeneratedOutputControl({
+      worktree: repo.root,
+      runtimeRoot,
+      task: 8,
+      trustedRefs: () => ['origin/main']
+    })
+    return { repo, control }
+  }
+
+  test('commits the output once, records the evidence and verifies it before and after a restart', () => {
+    const { repo, control } = open()
+    try {
+      const head = repo.git('rev-parse', 'HEAD').trim()
+      const made = control.produce(head)
+      expect(made).toMatchObject({ ok: true, committed: { parent: head } })
+      const generated = repo.git('rev-parse', 'HEAD').trim()
+      expect([...control.verify(generated)]).toEqual([CORPUS_REL])
+      // A restarted controller reads the same evidence and makes no second commit.
+      const restarted = createGeneratedOutputControl({
+        worktree: repo.root,
+        runtimeRoot,
+        task: 8,
+        trustedRefs: () => ['origin/main']
+      })
+      expect(restarted.produce(generated)).toEqual({ ok: true, committed: null })
+      expect(repo.git('rev-parse', 'HEAD').trim()).toBe(generated)
+      expect([...restarted.verify(generated)]).toEqual([CORPUS_REL])
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  test('a crash after the output was written commits that same output, never a second effect', () => {
+    const { repo, control } = open()
+    try {
+      const head = repo.git('rev-parse', 'HEAD').trim()
+      const sentinel = control.produce(head)
+      expect(sentinel.ok).toBe(true)
+      // Simulate the crash: undo the commit but leave the bytes written.
+      repo.git('reset', '-q', '--mixed', head)
+      expect(repo.git('status', '--porcelain')).toContain(CORPUS_REL)
+      const again = control.produce(head)
+      expect(again).toMatchObject({ ok: true, committed: { parent: head } })
+      expect(repo.git('rev-list', '--count', `${head}..HEAD`).trim()).toBe('1')
+      expect(repo.git('status', '--porcelain').trim()).toBe('')
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  test('the generated commit of a tampered output is not authorized', () => {
+    const { repo, control } = open()
+    try {
+      const head = repo.git('rev-parse', 'HEAD').trim()
+      control.produce(head)
+      repo.write(CORPUS_REL, `${repo.git('show', `HEAD:${CORPUS_REL}`)} `)
+      const tampered = repo.commit('Fix(engine): tamper')
+      expect(control.verify(tampered).size).toBe(0)
+    } finally {
+      repo.cleanup()
+    }
   })
 })
 
