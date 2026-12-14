@@ -297,8 +297,7 @@ export function carriedVerdictEffectKey(judgedHead: string, seat: CarriedVerdict
  */
 export function verifyCarriedReadBack(seat: CarriedVerdict['seat'], bodies: string[], judgedHead: string): void {
   const posted = (seat === 'reviewer' ? extractCodeReviewVerdict : extractSecurityReviewVerdict)(bodies)
-  const echoed = posted.headSha?.toLowerCase() ?? ''
-  if (posted.danglingNote || echoed === '' || !judgedHead.toLowerCase().startsWith(echoed)) {
+  if (posted.danglingNote || posted.headSha?.toLowerCase() !== judgedHead.toLowerCase()) {
     throw new Error(
       `publishCarriedVerdicts: posted ${seat} verdict does not re-parse clean through its extractor bound to ${judgedHead}: ${posted.danglingNote ?? `headSha read back as ${String(posted.headSha)}`}`
     )
@@ -311,10 +310,27 @@ export function verifyCarriedReadBack(seat: CarriedVerdict['seat'], bodies: stri
  * relabeled for a repaired head, and no publication marker is posted.
  */
 export function publishCarriedVerdicts(_root: string, input: CarriedVerdictsInput): void {
-  const { task, prNumber, judgedHead } = input
+  const { task, prNumber } = input
+  publishCarriedVerdictsThrough(
+    {
+      post: (key, body, seat) => void postPrCommentOnce(task, 0, key, prNumber, body, seat),
+      read: () => fetchAllPrCommentBodies(prNumber)
+    },
+    input
+  )
+}
+
+/** The forge access of a carried publication: one post per effect key, and the pull request's verdict comment bodies. */
+export type CarriedVerdictIo = {
+  post: (key: string, body: string, seat: CarriedVerdict['seat']) => void
+  read: () => string[]
+}
+
+/** The carried publication over `io`: each verdict posted as recorded under its own key, then read back against the judged head. */
+export function publishCarriedVerdictsThrough(io: CarriedVerdictIo, input: CarriedVerdictsInput): void {
   for (const { seat, body } of input.verdicts) {
-    postPrCommentOnce(task, 0, carriedVerdictEffectKey(judgedHead, seat), prNumber, body, seat)
-    verifyCarriedReadBack(seat, fetchAllPrCommentBodies(prNumber), judgedHead)
+    io.post(carriedVerdictEffectKey(input.judgedHead, seat), body, seat)
+    verifyCarriedReadBack(seat, io.read(), input.judgedHead)
   }
 }
 
