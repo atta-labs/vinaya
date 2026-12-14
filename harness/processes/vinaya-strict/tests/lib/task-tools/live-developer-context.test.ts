@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
-import { CORPUS_REL } from '../../../integration/conformance/unit/refresh-loop-baseline'
-import { FIXTURE_LOOP_FILE, makeGeneratedOutputRepo } from '../../../tools/task-contract/generated-output-fixture'
+import { CORPUS_REL } from '@harness/workflow/integration/conformance/unit/refresh-loop-baseline'
+import {
+  FIXTURE_LOOP_FILE,
+  makeGeneratedOutputRepo
+} from '@harness/workflow/tools/task-contract/generated-output-fixture'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

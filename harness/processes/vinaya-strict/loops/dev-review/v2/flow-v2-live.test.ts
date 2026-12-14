@@ -1,15 +1,18 @@
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test'
-import { CORPUS_REL } from '../../../integration/conformance/unit/refresh-loop-baseline'
-import { createGitHistory, produceGeneratedCommit } from '../../../tools/task-contract/generated-output'
-import { FIXTURE_LOOP_FILE, makeGeneratedOutputRepo } from '../../../tools/task-contract/generated-output-fixture'
+import { CORPUS_REL } from '@harness/workflow/integration/conformance/unit/refresh-loop-baseline'
+import { createGitHistory, produceGeneratedCommit } from '@harness/workflow/tools/task-contract/generated-output'
+import {
+  FIXTURE_LOOP_FILE,
+  makeGeneratedOutputRepo
+} from '@harness/workflow/tools/task-contract/generated-output-fixture'
 import {
   createGeneratedOutputControl,
   createLiveDeveloperContext,
   createLivePublicationState,
   type GeneratedOutputControl
 } from '../actions/live-developer-context'
-import { BASE, BRANCH, fakeDeps, makeWorld, type World } from '../../../tests/live-developer-context-world'
+import { BASE, BRANCH, fakeDeps, makeWorld, type World } from '@harness/workflow/tests/live-developer-context-world'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'

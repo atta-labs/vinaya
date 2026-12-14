@@ -12,7 +12,7 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { CORPUS_REL, refreshLoopBaseline as refreshAt } from '../../../tools/task-contract/generated-output'
+import { CORPUS_REL, refreshLoopBaseline as refreshAt } from '@harness/workflow/tools/task-contract/generated-output'
 
 const REPO_ROOT = join(import.meta.dir, '..', '..', '..', '..', '..', '..')
 export { CORPUS_REL }
