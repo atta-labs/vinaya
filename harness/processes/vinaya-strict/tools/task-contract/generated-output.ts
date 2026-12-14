@@ -458,6 +458,7 @@ function packageSnapshotOutputs(readAt: (path: string) => Buffer | null, scratch
     PACKAGE_COMPAT_TIMEOUT_MS
   )
   if (!run.ok) throw new Error(`the package-compatibility writer failed: ${run.output.slice(-2000)}`)
+  assertNoEscapingLinks(tree)
   return readOutputs(tree, [PACKAGE_SNAPSHOT_REL])
 }
 
@@ -483,6 +484,7 @@ function managedFilesOutputs(readAt: (path: string) => Buffer | null, scratch: s
   }
   if (!result.ok) throw new Error(`the managed-file regeneration refused: ${result.reason ?? 'no reason given'}`)
   // The program's own list is no authority: the changed set is what differs from the pinned tree.
+  assertNoEscapingLinks(tree)
   const changed = changedAgainstPinned(tree, readAt)
   const forbidden = changed.filter(
     (path) => MANAGED_WRITES_FORBIDDEN.includes(path) || path === '.git' || path.startsWith('.git/')
