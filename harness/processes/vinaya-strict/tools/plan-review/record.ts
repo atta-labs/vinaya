@@ -209,6 +209,40 @@ export type PlanReviewRecord = {
   related: ReadonlyArray<RecordedRelated>
 }
 
+/**
+ * `record` restated against the texts now live: the same fingerprint and review
+ * question version, with the hash of the task's own text and of each related
+ * task it names recomputed the way `plan_publish` computes them. `null` when a
+ * related task the record names has no text in `related`, so a refresh never
+ * vouches for a text it could not read.
+ */
+export function refreshPlanReviewRecord(
+  record: PlanReviewRecord,
+  own: IssueText,
+  related: ReadonlyMap<number, IssueText>
+): PlanReviewRecord | null {
+  const refreshed: RecordedRelated[] = []
+  for (const r of record.related) {
+    const text = related.get(r.issue)
+    if (text === undefined) return null
+    refreshed.push({
+      issue: r.issue,
+      hash: issueTextHash(text),
+      outsideDocumentation: issueTextHashOutsideDocumentation(text),
+      judged: issueJudgedPartsHash(text),
+      reviewed: { parts: issueReviewedPartsHash(text), scope: issueScopeHashes(text) }
+    })
+  }
+  return {
+    fingerprint: record.fingerprint,
+    questionVersion: record.questionVersion,
+    taskHash: issueTextHash(own),
+    taskJudged: issueJudgedPartsHash(own),
+    taskReviewed: { parts: issueReviewedPartsHash(own), scope: issueScopeHashes(own) },
+    related: refreshed
+  }
+}
+
 /** The comment text of a record, below its marker line. */
 export function renderPlanReviewRecord(record: PlanReviewRecord): string {
   const related = [...record.related].sort((a, b) => a.issue - b.issue)

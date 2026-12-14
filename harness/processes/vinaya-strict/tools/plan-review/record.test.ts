@@ -14,6 +14,7 @@ import {
   type PlanReviewRecord,
   parsePlanReviewRecord,
   type RecordComment,
+  refreshPlanReviewRecord,
   renderPlanReviewRecord
 } from './record'
 
@@ -520,6 +521,24 @@ describe('judgePlanReviewRecord', () => {
       expect(parsePlanReviewRecord(rendered)).toEqual(reviewedRecord(issues))
       const half = rendered.split('\n').filter((l) => !l.startsWith('Task scope parts'))
       expect(parsePlanReviewRecord(half.join('\n'))?.taskReviewed).toBeUndefined()
+    })
+  })
+
+  describe('refreshPlanReviewRecord', () => {
+    const repaired = text(11, { body: 'Body of task 11, repaired' })
+
+    it('keeps the fingerprint and question version and restates every hash against the given texts', () => {
+      const refreshed = refreshPlanReviewRecord(recordOf(11, [12]), repaired, live())
+      expect(refreshed?.fingerprint).toBe(recordOf(11, [12]).fingerprint)
+      expect(refreshed?.questionVersion).toBe(QUESTIONS)
+      expect(refreshed?.taskHash).toBe(issueTextHash(repaired))
+      const issues = live()
+      issues.set(11, repaired)
+      expect(judge(11, [posted(refreshed as PlanReviewRecord)], issues)).toEqual({ state: 'current' })
+    })
+
+    it('refuses to vouch for a related task whose text was not given', () => {
+      expect(refreshPlanReviewRecord(recordOf(11, [12]), repaired, new Map())).toBeNull()
     })
   })
 
