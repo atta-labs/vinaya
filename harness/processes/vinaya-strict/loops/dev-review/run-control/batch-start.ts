@@ -1,20 +1,20 @@
-import type { ForgeTrancheSource } from '../../../tools/sources/forge-adapter'
+import type { ForgeTrancheSource } from '@harness/workflow/tools/sources/forge-adapter'
 import type { BatchScope } from '@harness/kernel/run-paths'
-import { cycleFindings } from '../../../tools/plan-draft/check'
-import { deriveTranche } from '../../../tools/task-contract/derive-tranche'
+import { cycleFindings } from '@harness/workflow/tools/plan-draft/check'
+import { deriveTranche } from '@harness/workflow/tools/task-contract/derive-tranche'
 import {
   AmbiguousBareEdgeError,
   classifyEdge,
   isBareTaskEdge,
   requireTrancheQualifiedEdges
-} from '../../../tools/task-contract/forge/parse-rationale-deps'
+} from '@harness/workflow/tools/task-contract/forge/parse-rationale-deps'
 import {
   checkEdgeIdsWholeNumbers,
   checkEdgesInBackticks,
   checkIssueRationale
-} from '../../../tools/task-contract/issue-validation'
-import { resolveDuplicateTasks } from '../../../tools/task-contract/forge/list-tasks'
-import type { Task } from '../../../tools/task-contract/types'
+} from '@harness/workflow/tools/task-contract/issue-validation'
+import { resolveDuplicateTasks } from '@harness/workflow/tools/task-contract/forge/list-tasks'
+import type { Task } from '@harness/workflow/tools/task-contract/types'
 import { type BatchIdentity, type BatchRecord, type BatchTask, existingBatch, recordBatch } from './batch-record'
 
 export type BatchStartInput = Omit<BatchIdentity, 'capacity'> & { capacity?: number }

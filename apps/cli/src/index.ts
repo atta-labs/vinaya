@@ -9,6 +9,7 @@ import { ensureGhOnPath } from '@harness/kernel/adapters/code-host/github/gh-pat
 import {
   installServices,
   registerOperationRecord,
+  runBatch,
   runVibeReview,
   runVibeShip
 } from '@harness/workflow/integration/cli-services.js'
@@ -168,7 +169,7 @@ try {
     case 'batch': {
       const [subcommand, ...rest] = args
       if (subcommand === 'run') {
-        await (await import('./commands/batch.js')).batchRunCommand(rest)
+        await (await import('./commands/batch.js')).batchRunCommand(rest, runBatch)
       } else if (subcommand === '--help' || subcommand === '-h') {
         printGroupHelp('batch')
       } else {

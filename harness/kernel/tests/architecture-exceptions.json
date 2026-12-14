@@ -1,10 +1,5 @@
 [
   {
-    "file": "apps/cli/src/commands/batch.ts",
-    "reason": "A command-line command or the entry that composes the process names the process it runs and its roles; the Planner and Architect commands become role tools in a later tranche.",
-    "owner": "@attalabs/vinaya"
-  },
-  {
     "file": "apps/cli/src/commands/demo.ts",
     "reason": "A command-line command or the entry that composes the process names the process it runs and its roles; the Planner and Architect commands become role tools in a later tranche.",
     "owner": "@attalabs/vinaya"
@@ -66,11 +61,6 @@
   },
   {
     "file": "apps/cli/src/index.ts",
-    "reason": "A command-line command or the entry that composes the process names the process it runs and its roles; the Planner and Architect commands become role tools in a later tranche.",
-    "owner": "@attalabs/vinaya"
-  },
-  {
-    "file": "apps/cli/src/lib/batch.ts",
     "reason": "A command-line command or the entry that composes the process names the process it runs and its roles; the Planner and Architect commands become role tools in a later tranche.",
     "owner": "@attalabs/vinaya"
   },

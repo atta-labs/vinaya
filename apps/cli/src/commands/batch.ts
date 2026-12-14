@@ -1,13 +1,18 @@
 import { parseArgs } from 'node:util'
 import { isSafeRepoSegment } from '@harness/kernel/run-paths'
-import { DISPATCH_EFFORT_REFUSAL, DISPATCH_EFFORT_LEVELS } from '@harness/workflow/loops/dev-review/dispatch/dispatch'
-import type { BatchStartInput } from '@harness/workflow/loops/dev-review/run-control/batch-start'
-import { runBatch } from '../lib/batch'
+
+type BatchRunInput = {
+  tranche: string
+  agent: 'claude' | 'codex'
+  model?: string | undefined
+  effort?: string | undefined
+  capacity?: number
+}
 
 const USAGE =
   'Usage: vinaya batch run <tranche> --agent <claude|codex> [--model <model>] [--effort <low|medium|high|xhigh>] [--capacity <n>]'
 
-function parseBatchArgs(args: string[]): BatchStartInput {
+function parseBatchArgs(args: string[]): BatchRunInput {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
@@ -26,8 +31,7 @@ function parseBatchArgs(args: string[]): BatchStartInput {
   if (agent !== 'claude' && agent !== 'codex') throw new Error('--agent requires claude or codex.')
   if (model !== undefined && model.trim().length === 0) throw new Error('--model requires a model name.')
 
-  const effort = DISPATCH_EFFORT_LEVELS.find((level) => level === values.effort)
-  if (values.effort !== undefined && effort === undefined) throw new Error(DISPATCH_EFFORT_REFUSAL)
+  const { effort } = values
 
   const capacity = values.capacity === undefined ? undefined : Number(values.capacity)
   if (
@@ -39,13 +43,16 @@ function parseBatchArgs(args: string[]): BatchStartInput {
   return { tranche, agent, model, effort, ...(capacity === undefined ? {} : { capacity }) }
 }
 
-export async function batchRunCommand(args: string[]): Promise<void> {
+export async function batchRunCommand(
+  args: string[],
+  runBatch: (input: BatchRunInput) => Promise<unknown>
+): Promise<void> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
     console.log(USAGE)
     return
   }
 
-  let input: BatchStartInput
+  let input: BatchRunInput
   try {
     input = parseBatchArgs(args)
   } catch (error) {

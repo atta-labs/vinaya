@@ -1,5 +1,4 @@
 {
-  "apps/cli/src/commands/batch.ts": 2,
   "apps/cli/src/commands/demo.ts": 3,
   "apps/cli/src/commands/doctor.ts": 34,
   "apps/cli/src/commands/doctrine.ts": 4,
@@ -13,7 +12,6 @@
   "apps/cli/src/commands/task-switch.ts": 2,
   "apps/cli/src/commands/upgrade.ts": 9,
   "apps/cli/src/index.ts": 2,
-  "apps/cli/src/lib/batch.ts": 3,
   "apps/cli/src/lib/output.ts": 1,
   "harness/kernel/adapters/agents/claude-code/claude-code-transcript.ts": 1,
   "harness/kernel/adapters/agents/claude-code/loop-narration-claude.ts": 1,

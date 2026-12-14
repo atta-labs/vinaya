@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { exclusiveCreateFile, syncDirectory } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { type BatchScope, ensureRunDir, runPath } from '@harness/kernel/run-paths'
 import { DISPATCH_EFFORT_LEVELS } from '../dispatch/dispatch'
-import { DISPATCH_AGENTS } from '../../../tools/task-contract/dispatch-task'
+import { DISPATCH_AGENTS } from '@harness/workflow/tools/task-contract/dispatch-task'
 
 const identitySchema = z.object({
   tranche: z.string(),

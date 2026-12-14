@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type GhIssue, LABELED_ISSUE_LIMIT } from '@harness/kernel/adapters/code-host/github/gh'
-import { checkedTrancheSnapshot } from '../../../tools/task-contract/forge/derive-from-forge'
+import { checkedTrancheSnapshot } from '@harness/workflow/tools/task-contract/forge/derive-from-forge'
 import { batchRecordPath } from './batch-record'
 import { startBatch } from './batch-start'
 
