@@ -7,7 +7,7 @@ import { recordedHandoff } from './handoff-fakes'
 import { handoffHaltReason } from '../executing/log-events'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { testForge } from './round-fakes'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { buildReviewInputManifest, type ReviewInputManifest } from '../tools/task-contract/review-input-manifest'
@@ -2313,6 +2313,55 @@ describe('the self-hosted Engine source checkout', () => {
       replacement.dispose()
     }
     expect(existsSync(replacement.root)).toBe(false)
+  })
+})
+
+describe('the self-hosted Engine source checkout clean-read', () => {
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim()
+  const fixture = () => {
+    const root = fixtureDir('engine-clean-read-')
+    git(root, 'init', '-b', 'stable')
+    writeFileSync(join(root, 'README.md'), 'original')
+    writeFileSync(join(root, 'hidden.txt'), 'tracked')
+    git(root, 'add', '.')
+    git(root, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-m', 'fixture')
+    return root
+  }
+
+  test('a file listed only in the info exclude list leaves the source checkout clean', () => {
+    const root = fixture()
+    mkdirSync(join(root, '.git', 'info'), { recursive: true })
+    writeFileSync(join(root, '.git', 'info', 'exclude'), 'local-only.txt\n')
+    writeFileSync(join(root, 'local-only.txt'), 'x')
+    expect(git(root, 'status', '--porcelain')).toBe('')
+    expect(cleanEngineRevision(root)).toBe(git(root, 'rev-parse', 'HEAD'))
+  })
+
+  test('a checkout with no exclude list file still reads clean', () => {
+    const root = fixture()
+    rmSync(join(root, '.git', 'info', 'exclude'), { force: true })
+    expect(cleanEngineRevision(root)).toBe(git(root, 'rev-parse', 'HEAD'))
+  })
+
+  test('an untracked file the exclude list does not name still refuses', () => {
+    const root = fixture()
+    mkdirSync(join(root, '.git', 'info'), { recursive: true })
+    writeFileSync(join(root, '.git', 'info', 'exclude'), 'local-only.txt\n')
+    writeFileSync(join(root, 'other.txt'), 'x')
+    expect(() => cleanEngineRevision(root)).toThrow('the Engine source checkout is dirty')
+  })
+
+  test('a modified tracked file still refuses', () => {
+    const root = fixture()
+    writeFileSync(join(root, 'README.md'), 'changed')
+    expect(() => cleanEngineRevision(root)).toThrow('the Engine source checkout is dirty')
+  })
+
+  test('a tracked file hidden from the index still refuses', () => {
+    const root = fixture()
+    git(root, 'update-index', '--assume-unchanged', 'hidden.txt')
+    expect(() => cleanEngineRevision(root)).toThrow('the Engine source checkout index hides tracked files')
   })
 })
 
