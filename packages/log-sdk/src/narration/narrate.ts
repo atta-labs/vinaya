@@ -3,6 +3,7 @@ import {
   actionVerifiedLine,
   agentFailedLine,
   aliveLine,
+  batchTransitionLine,
   cancelledLine,
   changeClosedLine,
   changeIncidentLine,
@@ -455,6 +456,22 @@ function moreLines(
       return actionVerifiedLine(codeOf(a[A.action]), textOf(a[A.target]), codeOf(a[A.result]))
     case E.commandCompleted:
       return commandCompletedLine(codeOf(a[A.action]), textOf(a[A.target]), codeOf(a[A.result]))
+    case E.batchStarted:
+      return batchTransitionLine('starting', 'started')
+    case E.batchTaskDispatched:
+      return batchTransitionLine('working', 'dispatched', textOf(a[A.batchTaskNumber]))
+    case E.batchTaskWaiting:
+      return batchTransitionLine('waiting', 'waiting', textOf(a[A.batchTaskNumber]), textOf(a[A.reason]))
+    case E.batchTaskPaused:
+      return batchTransitionLine('paused', 'paused', textOf(a[A.batchTaskNumber]), textOf(a[A.batchTaskAddressee]))
+    case E.batchTaskReadyToMerge:
+      return batchTransitionLine('done', 'ready to merge', textOf(a[A.batchTaskNumber]))
+    case E.batchTaskMerged:
+      return batchTransitionLine('done', 'merged', textOf(a[A.batchTaskNumber]))
+    case E.batchCompleted:
+      return batchTransitionLine('done', 'completed')
+    case E.batchStartRefused:
+      return batchTransitionLine('failed', 'start refused', undefined, textOf(a[A.reason]))
     default:
       return record.name.length <= 64 && !record.name.startsWith('vinaya.') && CUSTOM_NAME.test(record.name)
         ? customEventLine(record.name)

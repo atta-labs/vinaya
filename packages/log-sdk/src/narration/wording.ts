@@ -550,6 +550,16 @@ export function commandCompletedLine(
   return line('information', `Command ended${result === null ? '' : ` (${result})`}: ${what}.`)
 }
 
+export function batchTransitionLine(
+  kind: NarrationKind,
+  transition: string,
+  taskNumber?: string | null,
+  detail?: string | null
+): NarrationLine {
+  const subject = taskNumber === undefined ? 'Batch' : taskNumber === null ? 'Batch task' : `Batch task ${taskNumber}`
+  return line(kind, `${subject} ${transition}${detail ? ` (${detail})` : ''}.`)
+}
+
 export function customEventLine(name: string): NarrationLine {
   return line('information', `Event ${name} was recorded.`)
 }
