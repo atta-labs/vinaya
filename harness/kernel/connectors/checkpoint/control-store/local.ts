@@ -82,6 +82,7 @@ import {
   renameSync,
   statSync,
   unlinkSync,
+  writeFileSync,
   writeSync
 } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -485,7 +486,7 @@ function atomicWriteFile(path: string, contents: string, trustedRoot: string): v
  * used here. `trustedRoot` is this store's own root (`deps.root()`) — see
  * `mkdirNoSymlinks`.
  */
-function exclusiveCreateFile(
+export function exclusiveCreateFile(
   path: string,
   contents: string,
   trustedRoot: string
@@ -494,12 +495,12 @@ function exclusiveCreateFile(
   const tmp = `${path}.claim-${process.pid}-${randomUUID()}`
   const fd = openSync(tmp, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600)
   try {
-    writeSync(fd, contents, null, 'utf8')
-    fsyncSync(fd)
-  } finally {
-    closeSync(fd)
-  }
-  try {
+    try {
+      writeFileSync(fd, contents, 'utf8')
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
     try {
       linkSync(tmp, path)
     } catch (err) {

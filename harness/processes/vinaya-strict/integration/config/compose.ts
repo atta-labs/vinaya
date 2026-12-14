@@ -121,6 +121,7 @@ export const CONFIG_KEY_ORDER = [
   'proseGates',
   'projects',
   'dispatch',
+  'batch',
   'reviewPolicy',
   'securityScan',
   'gateCutovers',

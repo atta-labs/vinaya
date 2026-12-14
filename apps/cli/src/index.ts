@@ -165,6 +165,18 @@ try {
       }
       break
     }
+    case 'batch': {
+      const [subcommand, ...rest] = args
+      if (subcommand === 'run') {
+        await (await import('./commands/batch.js')).batchRunCommand(rest)
+      } else if (subcommand === '--help' || subcommand === '-h') {
+        printGroupHelp('batch')
+      } else {
+        console.error(`Unknown 'batch' subcommand: ${subcommand ?? '(none)'} (expected 'run')`)
+        process.exit(2)
+      }
+      break
+    }
     case 'task': {
       const [subcommand, ...rest] = args
       if (subcommand === 'rule') {

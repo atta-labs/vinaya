@@ -113,32 +113,34 @@ function edgeFindings(edges: readonly DraftEdges[]): CheckError[] {
   return out
 }
 
-/** Every dependency cycle among the draft's tasks, each as the closed path `1 → 2 → 1`, found once. */
-function cycleFindings(edges: readonly DraftEdges[]): CheckError[] {
+/** Every dependency cycle, each as a closed path, found once regardless of its starting task. */
+export function cycleFindings<Id extends string | number>(
+  edges: readonly { task: Id; dependsOnTasks: readonly Id[] }[],
+  plan = 'draft'
+): CheckError[] {
   const known = new Set(edges.map((e) => e.task))
   const next = new Map(edges.map((e) => [e.task, [...new Set(e.dependsOnTasks)].filter((n) => known.has(n))]))
-  const reported = new Set<string>()
+  const remaining = new Set(known)
   const out: CheckError[] = []
-  const walk = (start: number, at: number, path: number[]) => {
+  const walk = (start: Id, at: Id, path: Id[]) => {
     for (const n of next.get(at) ?? []) {
       if (n === start) {
-        const loop = [...path]
-        const key = [...loop].sort((a, b) => a - b).join(',')
-        if (reported.has(key)) continue
-        reported.add(key)
         out.push(
           makeCheckError(
             CHECK_DRAFT_CYCLE,
-            `the draft's \`Depends-on\` edges form a cycle: ${[...loop, start].map(label).join(' → ')}. No task in it can start first.`,
-            'Remove one `Depends-on` in the cycle, or merge the tasks it joins, then submit the draft again.'
+            `the ${plan}'s \`Depends-on\` edges form a cycle: ${[...path, start].map((id) => `task ${id}`).join(' → ')}. No task in it can start first.`,
+            `Remove one \`Depends-on\` in the cycle, or merge the tasks it joins, then submit the ${plan} again.`
           )
         )
-      } else if (!path.includes(n)) {
+      } else if (remaining.has(n) && !path.includes(n)) {
         walk(start, n, [...path, n])
       }
     }
   }
-  for (const e of edges) walk(e.task, e.task, [e.task])
+  for (const start of known) {
+    remaining.delete(start)
+    walk(start, start, [start])
+  }
   return out
 }
 

@@ -95,6 +95,9 @@ export const PLAN_DRAFTS_DIRNAME = 'plan-drafts'
  */
 export type PlanScope = { plan: string }
 
+/** A host-local batch, addressed by its repository-relative tranche slug. */
+export type BatchScope = { batch: string }
+
 /** A location inside a task folder. Every run file this repository writes is one of these. */
 export type RunFileLocation =
   /** The task folder itself, or a file sitting at its root (today, only the driver lock). */
@@ -221,7 +224,11 @@ export function tasksExecutionRoot(runtimeDir: string): string {
  * else in this repository joins a run-file path — `run-paths-only.test.ts`
  * fails the build if anything does.
  */
-export function runPath(runtimeDir: string, scope: RunScope | PlanScope, location: RunFileLocation): string {
+export function runPath(
+  runtimeDir: string,
+  scope: RunScope | PlanScope | BatchScope,
+  location: RunFileLocation
+): string {
   const dir = scopeDir(runtimeDir, scope)
   switch (location.area) {
     case 'task':
@@ -247,7 +254,15 @@ export function runPath(runtimeDir: string, scope: RunScope | PlanScope, locatio
   }
 }
 
-function scopeDir(runtimeDir: string, scope: RunScope | PlanScope): string {
+function scopeDir(runtimeDir: string, scope: RunScope | PlanScope | BatchScope): string {
+  if (typeof scope === 'object' && 'batch' in scope) {
+    if (!isSafeRepoSegment(scope.batch)) {
+      throw new Error(
+        `a batch scope names a tranche slug that is not a safe path segment: ${JSON.stringify(scope.batch)}`
+      )
+    }
+    return join(runtimeDir, 'batches', scope.batch)
+  }
   if (typeof scope === 'object' && 'plan' in scope) {
     if (!isSafeRepoSegment(scope.plan)) {
       throw new Error(

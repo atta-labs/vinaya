@@ -35,6 +35,7 @@ export {
   consumeResolutionOnce,
   CONTROL_AREA_DIRNAME,
   defaultControlStoreDeps,
+  exclusiveCreateFile,
   InvalidEffectKeyError,
   InvalidEscalationIdError,
   InvalidRunIdError,

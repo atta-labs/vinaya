@@ -60,8 +60,16 @@ export async function deriveTrancheFromForge(
   slug: string,
   known?: MilestoneFacts
 ): Promise<Tranche> {
+  return (await readTrancheSnapshot(owner, repo, slug, known)).tranche
+}
+
+/** Read membership and Issue openness from the same labeled Issue list. */
+export async function readTrancheSnapshot(owner: string, repo: string, slug: string, known?: MilestoneFacts) {
   const milestone = known ?? findMilestoneForSlug(owner, repo, slug)
   const issues = await fetchTrancheIssuesAsync(owner, repo, slug)
 
-  return trancheFromIssues(slug, issues, milestone)
+  return {
+    tranche: trancheFromIssues(slug, issues, milestone),
+    openIssues: new Set(issues.filter((issue) => issue.state === 'OPEN').map((issue) => issue.number))
+  }
 }

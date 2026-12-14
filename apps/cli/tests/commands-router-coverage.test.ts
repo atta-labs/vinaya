@@ -74,6 +74,7 @@ describe('router -> COMMANDS coverage', () => {
         'task run',
         'task status',
         'task switch',
+        'batch run',
         'vibe review',
         'vibe ship',
         'quickstart',

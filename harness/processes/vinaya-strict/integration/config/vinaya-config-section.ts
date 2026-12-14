@@ -470,6 +470,11 @@ export const VINAYA_CONFIG_FRAGMENT = {
       agent: z.enum(['claude', 'codex']).optional()
     })
     .optional(),
+  batch: z
+    .object({
+      maxCapacity: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional()
+    })
+    .optional(),
   // Which severities block is repository policy — two separate thresholds,
   // one per review role's own ordered
   // severity scale (`@attalabs/process-vinaya`'s `CODE_REVIEW_SEVERITY_ORDER`/

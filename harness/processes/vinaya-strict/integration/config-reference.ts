@@ -983,6 +983,20 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     example: `{ "logs": { "url": "https://ingest.example.com/vinaya" } }`
   },
   {
+    key: 'batch',
+    type: 'object (optional)',
+    semantics: ['Configuration for starting batches of tasks from published tranches.'],
+    example: `{ "batch": { "maxCapacity": 4 } }`
+  },
+  {
+    key: 'batch.maxCapacity',
+    type: 'positive integer (optional)',
+    semantics: [
+      'Caps the capacity of a new `batch run`. Omit this key to cap capacity at one. The command reports the configured maximum on refusal.'
+    ],
+    example: `{ "batch": { "maxCapacity": 4 } }`
+  },
+  {
     key: 'runtimeDir',
     type: 'string (optional)',
     semantics: [
