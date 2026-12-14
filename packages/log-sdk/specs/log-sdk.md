@@ -72,14 +72,14 @@ The work block of `log.run.started` names the task the run is for: `ref`, `title
 | `log.change.closed` | event `vinaya.change.closed` | Closed without merging: when, by whom; linked to the run's trace |
 | `log.change.reverted` | event `vinaya.change.reverted` | When, why |
 | `log.change.incident` | event `vinaya.change.incident` | Severity, link |
-| `log.batch.started` | event `vinaya.batch.started` | Batch identity |
-| `log.batch.taskDispatched` | event `vinaya.batch.task_dispatched` | Batch identity, task number and Issue |
-| `log.batch.taskWaiting` | event `vinaya.batch.task_waiting` | Batch identity, task number and Issue, waiting reason |
-| `log.batch.taskPaused` | event `vinaya.batch.task_paused` | Batch identity, task number and Issue, addressee |
-| `log.batch.taskReadyToMerge` | event `vinaya.batch.task_ready_to_merge` | Batch identity, task number and Issue |
-| `log.batch.taskMerged` | event `vinaya.batch.task_merged` | Batch identity, task number and Issue |
-| `log.batch.completed` | event `vinaya.batch.completed` | Batch identity, task numbers and Issues with their outcomes and Principal ruling counts, wall time in milliseconds |
-| `log.batch.startRefused` | event `vinaya.batch.start_refused` | Batch identity, refusal reason |
+| `log.batch.started` | event `vinaya.batch.started` | Tranche, batch identity |
+| `log.batch.taskDispatched` | event `vinaya.batch.task_dispatched` | Tranche, batch identity, task number and Issue |
+| `log.batch.taskWaiting` | event `vinaya.batch.task_waiting` | Tranche, batch identity, task number and Issue, waiting reason |
+| `log.batch.taskPaused` | event `vinaya.batch.task_paused` | Tranche, batch identity, task number and Issue, addressee |
+| `log.batch.taskReadyToMerge` | event `vinaya.batch.task_ready_to_merge` | Tranche, batch identity, task number and Issue |
+| `log.batch.taskMerged` | event `vinaya.batch.task_merged` | Tranche, batch identity, task number and Issue |
+| `log.batch.completed` | event `vinaya.batch.completed` | Tranche, batch identity, task numbers and Issues with their outcomes and Principal ruling counts, wall time in milliseconds |
+| `log.batch.startRefused` | event `vinaya.batch.start_refused` | Tranche, batch identity, refusal reason |
 | `log.person.asked` | span `vinaya.person {kind}` starts | Kind (authority, strategy, product), why, the decision asked for; how to answer, when the loop records it (short text, for example the command to run) |
 | `log.person.answered` | that span ends | The answer, who gave it |
 | `log.forge.validated` | event `vinaya.forge.validated` | A forge write checked before it is made |
