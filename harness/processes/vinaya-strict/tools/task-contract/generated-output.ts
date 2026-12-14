@@ -338,18 +338,18 @@ type PackageCompatFacts = {
 }
 
 /** The repository's own program files this module's checkout carries; loaded only when a generator needs them. */
-const REPOSITORY_ROOT = join(import.meta.dir, '..', '..', '..', '..', '..')
+const repositoryRoot = (): string => join(import.meta.dir, '..', '..', '..', '..', '..')
 
 function packageCompatFacts(): PackageCompatFacts {
   // Loaded on demand from the checkout the driver itself runs from, by a computed path so a build of the package,
   // which carries no scripts folder, never resolves it.
-  return require(join(REPOSITORY_ROOT, 'scripts', 'package-compat', 'facts')) as PackageCompatFacts
+  return require(join(repositoryRoot(), 'scripts', 'package-compat', 'facts')) as PackageCompatFacts
 }
 
 function versionRule(): {
   withRequiredProcessVersion: (base: string, head: string, changed: readonly string[]) => string
 } {
-  return require(join(REPOSITORY_ROOT, 'scripts', 'vinaya-checks', 'process-version-bump'))
+  return require(join(repositoryRoot(), 'scripts', 'vinaya-checks', 'process-version-bump'))
 }
 
 /** Files of the extracted tree a generator changed, read back as the generator's outputs. */
