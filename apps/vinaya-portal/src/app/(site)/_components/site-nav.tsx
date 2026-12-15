@@ -3,9 +3,6 @@ import type { ReactNode } from 'react'
 import type { TopBarGroupItem, TopBarGroupSection, TopBarLinkGroup, TopBarNavItem } from '@/ui/topbar'
 import { DOCS_NAV } from '../docs/_lib/portal-docs'
 
-/** The docs' front page, and the setup page Get started leads to. */
-const DOCS_HOME = '/docs/start'
-const DOCS_GET_STARTED = '/docs/start/get-started'
 import { NamedIcon } from './icons'
 import { Badge } from '@vinaya/ui'
 import { EngineScene, HarnessScene } from './harness-previews'
@@ -20,6 +17,10 @@ import {
   PLAN_REVIEW_LOOP_HREF,
   brainPartHref
 } from './site-pages'
+
+/** The docs' front page, and the setup page Get started leads to. */
+const DOCS_HOME = '/docs/start'
+const DOCS_GET_STARTED = '/docs/start/get-started'
 
 /**
  * The site's one navigation, shared by every top bar: the site's own, the docs
