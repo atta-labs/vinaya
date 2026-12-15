@@ -57,6 +57,7 @@ import {
   parseTokensCollectDeclaration,
   type RoleEntry,
   resolveCollisionThreshold as sectionResolveCollisionThreshold,
+  resolveFactoryMode as sectionResolveFactoryMode,
   resolveGateCutovers as sectionResolveGateCutovers,
   resolveLocalPacingOverride,
   resolveReleaseActor as sectionResolveReleaseActor,
@@ -122,6 +123,7 @@ export const CONFIG_KEY_ORDER = [
   'projects',
   'dispatch',
   'batch',
+  'factoryMode',
   'reviewPolicy',
   'securityScan',
   'gateCutovers',
@@ -348,6 +350,7 @@ export function loadTaskRunner(override?: string): TaskRunner {
 
 // ── Resolvers, under the types they always had ─────────────────────────────
 
+export const resolveFactoryMode: (config: VinayaConfig | null) => boolean = sectionResolveFactoryMode
 export const resolveReleaseActor: (config: VinayaConfig | null) => string = sectionResolveReleaseActor
 export const resolveReviewPolicy: (config: VinayaConfig | null) => ReviewPolicy = sectionResolveReviewPolicy
 export const resolveSecurityScanCommand: (config: VinayaConfig | null) => readonly string[] | null =
