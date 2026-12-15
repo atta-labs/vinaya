@@ -97,7 +97,7 @@ taken waits on it. The rest wait for capacity.
 
 ## Dispatch
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const decisions = await decideTick(batch, deps) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const { decisions } = decideGathered(gathered) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const forge = await deps.readForge(batch, batch.tasks) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export const DEFAULT_TICK_INTERVAL_MS = 30_000 -->
 The batch process repeats a tick every 30 seconds. A tick reads the code host
