@@ -6,6 +6,7 @@ import {
   isReviewGateExemptBranch,
   newestVerdictBodies
 } from './review-gate'
+import { newestScopeRulingOrdinal } from './task-contract/ruling-ordinal'
 import { policyDigest, type ReviewInputManifest } from './task-contract/review-input-manifest'
 import { DEFAULT_REVIEW_POLICY } from './task-contract/review-policy'
 
@@ -366,6 +367,43 @@ describe('checkReviewGate — extended manifest binding', () => {
         comments: [comment('APPROVE', 2, '(none)'), comment('PASS', 2, '(none)')]
       }).verdict
     ).toBe('fail')
+  })
+})
+
+describe('checkReviewGate — a send-back ruling binds the approval ordinal', () => {
+  const typed = (k: number, kind: string): ReviewGateComment =>
+    principal(`<!-- vinaya:principal:ruling:77-${k} kind=${kind} -->\ntext ${k}`)
+  const verdicts = (ordinal: number) => [
+    principal(
+      `VERDICT: APPROVE\n\nJudged head: ${HEAD_SHA}\n\nRuling ordinal: ${ordinal}\n\nPolicy digest: ${DEFAULT_POLICY_DIGEST}`
+    ),
+    principal(
+      `VERDICT: PASS\n\nJudged head: ${HEAD_SHA}\n\nRuling ordinal: ${ordinal}\n\nPolicy digest: ${DEFAULT_POLICY_DIGEST}`
+    )
+  ]
+  const gate = (rulings: ReviewGateComment[], cast: number) =>
+    checkReviewGate({
+      principalAllowlist: PRINCIPALS,
+      comments: verdicts(cast),
+      labels: [],
+      waiverLabelActor: null,
+      headSha: HEAD_SHA,
+      objectivesVersion: null,
+      rulingOrdinal: newestScopeRulingOrdinal(rulings, PRINCIPALS, 77)
+    })
+
+  it('a send-back newer than the approving verdicts fails the gate', () => {
+    const result = gate([typed(1, 'continue'), typed(2, 'send-back')], 0)
+    expect(result.verdict).toBe('fail')
+    expect(JSON.stringify(result)).toContain('ruling 2')
+  })
+
+  it('verdicts cast after a send-back satisfy the gate', () => {
+    expect(gate([typed(1, 'send-back')], 1).verdict).toBe('pass')
+  })
+
+  it('an operational ruling leaves the approval standing', () => {
+    expect(gate([typed(1, 'continue'), typed(2, 'answer')], 0).verdict).toBe('pass')
   })
 })
 
