@@ -1898,7 +1898,7 @@ const reentryReason = (reason: EngineReentry['reason']): string =>
       : 'read red CI on its head once every run completed'
 
 /** The bound's pause detail for the reason that spent it. */
-const reentryBoundDetail = (reason: EngineReentry['reason'], pr: number, bound: number): string =>
+export const reentryBoundDetail = (reason: EngineReentry['reason'], pr: number, bound: number): string =>
   (reason === 'conflicting'
     ? conflictReentryBoundDetail
     : reason === 'send-back'

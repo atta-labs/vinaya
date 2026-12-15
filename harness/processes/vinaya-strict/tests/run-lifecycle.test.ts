@@ -68,6 +68,8 @@ import {
   ENGINE_REPLACE_EXIT,
   liveStartTime,
   readEngineRestarts,
+  readEngineReentry,
+  writeEngineReentry,
   recordEngineRestart,
   superviseEngine,
   type LockHolder,
@@ -90,6 +92,7 @@ import { unconsumedSendBackOf } from '../loops/dev-review/review-gate-input'
 import type { EscalationRecord, ResolutionRecord } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import {
   heldPullRequestConflictsLive,
+  reentryBoundDetail,
   liveTaskInput,
   runEngine,
   type EngineLifecycleOptions,
@@ -1429,6 +1432,22 @@ describe('the send-back ruling a published pull request owes its Developer', () 
     for (const kind of ['continue', 'answer', 'rerun', 'fresh-run'])
       expect(unconsumedSendBackOf([ruling(2, kind, 'send this back')], PRINCIPALS, 70, approvals(0))).toBeNull()
     expect(unconsumedSendBackOf([ruling(2, 'widen-surface', 'send-back')], PRINCIPALS, 70, approvals(0))).toBeNull()
+  })
+
+  test('a newer ruling of another approval-binding kind hides an older send-back the approvals never bound', () => {
+    const rulings = [ruling(2, 'send-back', 'Rename the flag.'), ruling(3, 'widen-surface', 'Widen it.')]
+    expect(unconsumedSendBackOf(rulings, PRINCIPALS, 70, approvals(0))).toBeNull()
+  })
+
+  test('a spent re-entry bound on a send-back names the send-back, and its record reads back', () => {
+    const bound = reentryBoundDetail('send-back', 70, 3)
+    expect(bound).toContain('PR #70 was sent back by a Principal ruling')
+    expect(bound).toContain('3 times')
+    expect(bound).not.toBe(reentryBoundDetail('red', 70, 3))
+    expect(bound).not.toBe(reentryBoundDetail('conflicting', 70, 3))
+    const root = fixtureDir('send-back-reentry-')
+    writeEngineReentry(root, 9, { checkpointId: 'c1', attempt: 3, pr: 70, reason: 'send-back' })
+    expect(readEngineReentry(root, 9)).toEqual({ checkpointId: 'c1', attempt: 3, pr: 70, reason: 'send-back' })
   })
 
   test('the lower of the two verdicts decides, and a missing verdict binds nothing', () => {
