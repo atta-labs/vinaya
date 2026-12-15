@@ -208,7 +208,7 @@ describe('the required CI check a deferred run waits on', () => {
     expect(job?.steps?.some((s) => s.uses !== undefined)).toBe(false)
     const run = job?.steps?.[0]?.run ?? ''
     // Newest run of the workflow for the branch; a superseded run is left alone.
-    expect(run).toContain('actions/workflows/$workflow_file/runs')
+    expect(run).toContain('actions/workflows/$WORKFLOW_ID/runs')
     expect(run).toContain('"$newest" != "$RUN_ID"')
     // The job's own conclusion and empty step list, never the annotation wording.
     expect(run).toContain('.conclusion == "cancelled" and (.steps | length) == 0')

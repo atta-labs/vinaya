@@ -41,13 +41,12 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
-          WORKFLOW_PATH: ${{ github.event.workflow_run.path }}
+          WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
         run: |
           set -eu
-          workflow_file=${WORKFLOW_PATH##*/}
-          newest=$(gh api "repos/$GH_REPO/actions/workflows/$workflow_file/runs" -X GET -f branch="$RUN_BRANCH" -f per_page=1 --jq '.workflow_runs[0].id')
+          newest=$(gh api "repos/$GH_REPO/actions/workflows/$WORKFLOW_ID/runs" -X GET -f branch="$RUN_BRANCH" -f per_page=1 --jq '.workflow_runs[0].id')
           if [ "$newest" != "$RUN_ID" ]; then
-            echo "vinaya-rerun: run $RUN_ID is not the newest run of $workflow_file for $RUN_BRANCH; left alone"
+            echo "vinaya-rerun: run $RUN_ID is not the newest run of its workflow for $RUN_BRANCH; left alone"
             exit 0
           fi
           job_id=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs" -X GET -f per_page=100 \

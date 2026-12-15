@@ -183,10 +183,14 @@ describe("this repository's own checked-in workflows carry neither (O2/O4)", () 
     expect(existsSync(join(workflowsDir, 'vinaya-task-log-collector.yml'))).toBe(false)
   })
 
-  it('no checked-in workflow triggers on workflow_run — the collector was the only one', () => {
+  // The one other `workflow_run` workflow re-runs an unacquired advisory macOS job: it reads no task log and writes
+  // nothing but that job's re-run.
+  const MACOS_RERUN_WORKFLOW = 'sandbox-conformance-macos-rerun.yml'
+
+  it('no checked-in workflow but the macOS job re-run triggers on workflow_run — the collector was the only other one', () => {
     const names = readdirSync(workflowsDir).filter((n) => n.endsWith('.yml'))
     expect(names.length).toBeGreaterThan(0)
-    for (const name of names) {
+    for (const name of names.filter((n) => n !== MACOS_RERUN_WORKFLOW)) {
       const content = readFileSync(join(workflowsDir, name), 'utf8')
       expect(content, `${name} triggers on workflow_run`).not.toContain('workflow_run:')
     }
