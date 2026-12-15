@@ -1,7 +1,7 @@
 import { ArrowUpRight, Check, GitCommitHorizontal, GitPullRequest, ScanSearch } from 'lucide-react'
 import {
   Button,
-  cn,
+  Frame,
   NextLink,
   ShowcaseClose,
   ShowcaseGrid,
@@ -34,6 +34,9 @@ const WAYS = [
   }
 ] as const
 
+/** Each way's colour on its tile's border, as the bento's tiles take theirs. */
+const WAY_COLORS = ['orange', 'green', 'purple', 'amber'] as const
+
 export function WaysOfWork() {
   return (
     <ShowcaseHeading
@@ -41,29 +44,22 @@ export function WaysOfWork() {
       title='Start with the work you have'
       line='Start with a feature, a batch of tasks, a single issue, or a change you pair on live. Each path has its own planning and review steps, and each leaves a record.'
     >
-      <ShowcaseSection colors={['purple']}>
-        <ul className='m-0 grid list-none divide-y divide-border p-0 md:grid-cols-2 md:divide-y-0 lg:grid-cols-4 lg:divide-x'>
-          {WAYS.map((way, i) => (
-            <li key={way.name} className={cn('flex', i < 2 && 'md:border-b md:border-border lg:border-b-0')}>
-              <NextLink
-                href={docsFor(way.docs) ?? '/docs/process'}
-                variant='unstyled'
-                className='group flex w-full flex-col gap-4 p-6 transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none lg:p-8'
-              >
-                <NamedIcon name={way.name} size='heading' />
-                <span className='flex flex-col gap-2'>
-                  <Text as='span' size='lg' weight='semibold' leading='tight' tracking='tight' className='m-0'>
-                    {way.name}
-                  </Text>
-                  <Text as='span' size='sm' tone='muted' leading='normal' className='m-0'>
-                    {way.line}
-                  </Text>
-                </span>
-              </NextLink>
-            </li>
-          ))}
-        </ul>
-      </ShowcaseSection>
+      {/* the four ways: the bento's own tiles on one frame's band, so they behave as its tiles do (no border at rest;
+          under the pointer the border lights in the tile's colour, the arrow shows) */}
+      <Frame className='grid md:grid-cols-2 lg:grid-cols-4'>
+        {WAYS.map((way, i) => (
+          <ShowcaseTile
+            key={way.name}
+            colors={[WAY_COLORS[i % WAY_COLORS.length] ?? 'orange']}
+            href={docsFor(way.docs) ?? '/docs/process'}
+            icon={<NamedIcon name={way.name} size='heading' />}
+            title={way.name}
+            className='md:col-span-1 xl:col-span-1'
+          >
+            {way.line}
+          </ShowcaseTile>
+        ))}
+      </Frame>
     </ShowcaseHeading>
   )
 }
@@ -159,9 +155,10 @@ export function Team() {
       line='Each agent has only the tools its role needs. The engineer responsible for the work is the Principal: four decisions stay with you.'
     >
       <ShowcaseSection colors={['green', 'orange']}>
-        <div className='grid divide-y divide-border lg:grid-cols-3 lg:divide-x lg:divide-y-0'>
+        {/* the three stages and the decisions are tiles on one frame's band, as far apart as the band is thick */}
+        <Frame className='grid rounded-none lg:grid-cols-3'>
           {TEAM.map((group) => (
-            <div key={group.stage} className='flex flex-col gap-6 p-6 lg:p-8'>
+            <div key={group.stage} className='flex flex-col gap-6 rounded-xl bg-card p-6 lg:p-8'>
               <h3 className='m-0'>
                 <Text as='span' size='sm' tone='muted'>
                   {group.stage}
@@ -184,29 +181,29 @@ export function Team() {
               </ul>
             </div>
           ))}
-        </div>
-        <div className='border-t border-border bg-background p-6 lg:p-8'>
-          <h3 className='m-0 mb-5'>
-            <Text as='span' size='sm' tone='accent'>
-              You decide
-            </Text>
-          </h3>
-          <ul className='m-0 grid list-none gap-x-8 gap-y-5 p-0 sm:grid-cols-2 lg:grid-cols-5'>
-            {DECISIONS.map(([what, when]) => (
-              <li key={what} className='flex gap-3'>
-                <Check aria-hidden className='mt-0.5 size-4 shrink-0 text-ring' strokeWidth={2} />
-                <span className='flex flex-col gap-1'>
-                  <Text as='span' size='md' weight='semibold' leading='tight' className='m-0'>
-                    {what}
-                  </Text>
-                  <Text as='span' size='sm' tone='muted' leading='normal' className='m-0'>
-                    {when}
-                  </Text>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
+          <div className='rounded-xl bg-background p-6 lg:col-span-3 lg:p-8'>
+            <h3 className='m-0 mb-5'>
+              <Text as='span' size='sm' tone='accent'>
+                You decide
+              </Text>
+            </h3>
+            <ul className='m-0 grid list-none gap-x-8 gap-y-5 p-0 sm:grid-cols-2 lg:grid-cols-5'>
+              {DECISIONS.map(([what, when]) => (
+                <li key={what} className='flex gap-3'>
+                  <Check aria-hidden className='mt-0.5 size-4 shrink-0 text-ring' strokeWidth={2} />
+                  <span className='flex flex-col gap-1'>
+                    <Text as='span' size='md' weight='semibold' leading='tight' className='m-0'>
+                      {what}
+                    </Text>
+                    <Text as='span' size='sm' tone='muted' leading='normal' className='m-0'>
+                      {when}
+                    </Text>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </Frame>
       </ShowcaseSection>
     </ShowcaseHeading>
   )

@@ -77,7 +77,7 @@ export function ProductPortals({ sky = false }: { sky?: boolean }) {
       className={cn('group/portals relative isolate overflow-hidden px-6 py-10 md:py-16', !sky && 'bg-background')}
     >
       <canvas ref={canvasRef} className='pointer-events-none absolute inset-0 block size-full' />
-      <div className='relative mx-auto grid max-w-7xl gap-12 md:grid-cols-3 md:gap-6 group-data-[portal-flight]/portals:invisible'>
+      <div className='relative mx-auto grid max-w-4xl gap-12 md:grid-cols-3 md:gap-2 group-data-[portal-flight]/portals:invisible'>
         {DOORS.map((door, i) => (
           <NextLink
             key={door.href}
@@ -105,7 +105,11 @@ export function ProductPortals({ sky = false }: { sky?: boolean }) {
               ref={(el) => {
                 slotRefs.current[i] = el
               }}
-              className='relative block aspect-square w-full max-w-88'
+              // the middle door bigger, the two on the sides smaller, so they read as further back
+              className={cn(
+                'relative block aspect-square w-full max-w-64 md:max-w-72',
+                i !== 1 && 'md:max-w-40 md:self-center'
+              )}
             >
               <span className='absolute inset-[3%]'>
                 <PortalDoor open={noHover || hovered === i || focused === i} />

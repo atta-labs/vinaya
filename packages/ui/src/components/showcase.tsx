@@ -6,10 +6,13 @@ import { cn } from '../lib/utils'
 import { Button } from './button'
 import { Heading } from './typography/heading'
 import { Text } from './typography/text'
-import { ShowcaseDrift, ShowcaseSlide } from './showcase-motion'
+import { ShowcaseDrift, ShowcaseGridWash, ShowcaseSlide, ShowcaseWhenNear } from './showcase-motion'
+import { Frame, type FrameTint, type FrameTintFrom } from './frame'
+import { ShowcaseOneBand } from './showcase-one-band'
+import { ShowcaseTint, TintedFoot, TintedFrame } from './showcase-tint'
 
 /* Showcase framing for landing pages: a section's frame (ShowcaseSection), a piece laid over another (ShowcaseElement),
-   and a bento grid of framed tiles (ShowcaseGrid, ShowcaseTile); and the page they sit on, told one way on every page:
+   and a bento grid of tiles on one frame (ShowcaseGrid, ShowcaseTile); and the page they sit on, told one way on every page:
    a head (ShowcaseHead), one thing per section, each a big title and a line over a panel or a bento (ShowcaseHeading),
    then a close (ShowcaseClose), in one column (ShowcasePage). Styled with Tailwind on the theme's variables only. */
 
@@ -56,12 +59,15 @@ function seedOf(text: string): number {
 export function ShowcaseSection({
   colors,
   lights,
+  quiet,
   className,
   contentClassName,
   children
 }: {
   colors: [ShowcaseColor, ...ShowcaseColor[]]
   lights?: boolean
+  /** No border and no streak, on a frame's band where the band already tells it apart. */
+  quiet?: boolean
   className?: string
   contentClassName?: string
   children: ReactNode
@@ -69,10 +75,10 @@ export function ShowcaseSection({
   const seed = seedOf(useId())
   const shown = colors.slice(0, 3)
   return (
-    <div className={cn('relative isolate overflow-hidden rounded-2xl bg-border p-px', className)}>
+    <div className={cn('relative isolate overflow-hidden rounded-xl p-px', !quiet && 'bg-border', className)}>
       {/* One arc per colour, each trailing the one before; a runtime start point on the turn puts each frame's
           streak somewhere else on its border. */}
-      {shown.map((color, i) => (
+      {(quiet ? [] : shown).map((color, i) => (
         <div
           key={`comet-${color}-${i}`}
           aria-hidden
@@ -115,19 +121,113 @@ export function ShowcaseSection({
  * card's fill, so it reads as on top. `fade` fades what it holds out at its foot, inside the border; the border stays.
  * Size, position and stacking come from `className`.
  */
+type PieceEdge = 'top' | 'right' | 'bottom' | 'left'
+
 export function ShowcaseElement({
+  edges = [],
+  behind,
+  tintFrom,
   fade,
   className,
   children
 }: {
+  /**
+   * On a wide screen, the panel's edges the piece reaches. Along each it has no band of its own, so the panel's band is
+   * the only one there; its corners there are square, and where its side leaves that edge, a curve joins the two bands,
+   * so every join is the same curve, never a rounded corner pressed against a straight edge.
+   */
+  edges?: readonly PieceEdge[]
+  /**
+   * The piece behind another: on the page's own, darker colour, so its background differs from the piece in front (the
+   * card colour); its contents are shown in full.
+   */
+  behind?: boolean
+  /** The piece's own direction for the panel's tint: given, the piece is washed on its own, from that side. */
+  tintFrom?: FrameTintFrom
   fade?: boolean
   className?: string
   children: ReactNode
 }) {
+  const on = (edge: PieceEdge) => edges.includes(edge)
+  const [top, right, bottom, left] = [on('top'), on('right'), on('bottom'), on('left')]
+  const foot = 'size-6 max-md:hidden'
   return (
-    <div className={cn('overflow-hidden rounded-xl border border-border bg-card', className)}>
-      <div className={cn('h-full *:h-full', fade && 'mask-b-from-60%')}>{children}</div>
-    </div>
+    // The frame's band (`--secondary`) sets it off from the picture behind it, which never shows through it.
+    <TintedFrame
+      // a piece given its own direction is washed on its own, from that side; any other shows its slice of the panel's
+      // wash, so the bands run on unbroken from piece to piece
+      tintAlone={tintFrom !== undefined}
+      tintFrom={tintFrom}
+      open={edges}
+      openFrom='md'
+      className={cn(
+        (top || left) && 'md:rounded-tl-none',
+        (top || right) && 'md:rounded-tr-none',
+        (bottom || right) && 'md:rounded-br-none',
+        (bottom || left) && 'md:rounded-bl-none',
+        className
+      )}
+    >
+      {bottom && !left && <TintedFoot alone={tintFrom !== undefined} from={tintFrom} side='left' className={foot} />}
+      {bottom && !right && <TintedFoot alone={tintFrom !== undefined} from={tintFrom} side='right' className={foot} />}
+      {top && !left && (
+        <TintedFoot alone={tintFrom !== undefined} from={tintFrom} side='left' edge='top' className={foot} />
+      )}
+      {top && !right && (
+        <TintedFoot alone={tintFrom !== undefined} from={tintFrom} side='right' edge='top' className={foot} />
+      )}
+      {left && !top && (
+        <TintedFoot
+          alone={tintFrom !== undefined}
+          from={tintFrom}
+          side='right'
+          className={cn(foot, 'bottom-full left-0')}
+        />
+      )}
+      {left && !bottom && (
+        <TintedFoot
+          alone={tintFrom !== undefined}
+          from={tintFrom}
+          side='right'
+          edge='top'
+          className={cn(foot, 'top-full left-0')}
+        />
+      )}
+      {right && !top && (
+        <TintedFoot
+          alone={tintFrom !== undefined}
+          from={tintFrom}
+          side='left'
+          className={cn(foot, 'right-0 bottom-full')}
+        />
+      )}
+      {right && !bottom && (
+        <TintedFoot
+          alone={tintFrom !== undefined}
+          from={tintFrom}
+          side='left'
+          edge='top'
+          className={cn(foot, 'top-full right-0')}
+        />
+      )}
+      {/* on the band, the card needs no border of its own */}
+      <div
+        data-slot='showcase-piece-content'
+        className={cn('h-full overflow-hidden rounded-xl', behind ? 'bg-background' : 'bg-card')}
+      >
+        {/* a window drawn inside (`ChromeFrame`, a console or a file) drops its own border, the band already sets it
+            apart, and in the dark scheme sits on black: the page's own colour darkened, laid under its content so its text
+            keeps its ink; in the light scheme it keeps the card's own fill */}
+        <div
+          className={cn(
+            'h-full *:h-full [&_[data-slot=chrome-frame]]:relative [&_[data-slot=chrome-frame]]:isolate [&_[data-slot=chrome-frame]]:border-transparent dark:[&_[data-slot=chrome-frame]]:bg-transparent dark:[&_[data-slot=chrome-frame]]:before:absolute dark:[&_[data-slot=chrome-frame]]:before:inset-0 dark:[&_[data-slot=chrome-frame]]:before:-z-10 dark:[&_[data-slot=chrome-frame]]:before:bg-background dark:[&_[data-slot=chrome-frame]]:before:brightness-[0.3]',
+            fade && 'mask-b-from-60%'
+          )}
+        >
+          {children}
+        </div>
+      </div>
+    </TintedFrame>
   )
 }
 
@@ -199,19 +299,41 @@ const PANEL_LIGHTS: readonly [PanelLight, ...PanelLight[]] = [
 ]
 
 /**
+ * A showcase panel's light: a grey light, grained, fading out across what holds it. Each one falls from its own place,
+ * reaches its own distance and drifts slowly, so no two look alike; `light` names the side or top corner it falls on.
+ * Lay it first inside a `relative overflow-hidden` surface, and what the surface shows over it in a `relative` box.
+ */
+export function ShowcaseLight({ light: side }: { light?: 'left' | 'right' | 'top-left' | 'top-right' }) {
+  const seed = seedOf(useId())
+  const corner = side === 'top-left' ? PANEL_LIGHTS[0] : side === 'top-right' ? PANEL_LIGHTS[1] : undefined
+  const lights = side ? PANEL_LIGHTS.filter((each) => each.side === side) : PANEL_LIGHTS
+  const light = corner ?? lights[seed % lights.length] ?? PANEL_LIGHTS[0]
+  return (
+    <ShowcaseDrift seed={seed}>
+      <div className={cn('absolute inset-0', light.glow)} />
+      <div className={cn('absolute inset-0 opacity-20', GRAIN, light.grain)} />
+    </ShowcaseDrift>
+  )
+}
+
+/**
  * A showcase's big panel: a section frame round the page's own fill, lit by a slow-drifting grey, grained light of its own, with pieces laid on it by ShowcasePiece. Its pieces run into its foot and are cut there (`floor`, the default); with `floor={false}` the foot
  * fades into the frame's fill instead. `height` sizes it; `flip`
  * swaps its pieces' sides on a wide screen, so the small piece in front sits on the left.
  */
 export function ShowcasePanel({
-  colors,
   height = 'h-190 md:h-175',
   floor = true,
   flip,
+  tint,
+  tintFrom,
+  tintTo,
+  oneBand = true,
   light: side,
   head,
   children
 }: {
+  /** Kept for the callers; the panel's band (`Frame`) carries no colour streak. */
   colors: [ShowcaseColor, ...ShowcaseColor[]]
   height?: string
   /** What lies on top of the panel's light, above its pieces (tabs, say); the pieces then take the panel's height under it. */
@@ -221,40 +343,48 @@ export function ShowcasePanel({
   light?: 'left' | 'right' | 'top-left' | 'top-right'
   /** On a wide screen, lay the pieces out mirrored: what the page places on the right sits on the left. */
   flip?: boolean
+  /** A colour washed into the panel's band from one side (`Frame`'s `tint`). */
+  tint?: FrameTint
+  tintFrom?: FrameTintFrom
+  tintTo?: 'band' | 'black'
+  /** The panel's band and its pieces' bands painted as one layer, cut to shape, the joins made by smoothing it (on by
+   * default; `false` falls back to each piece's own band). */
+  oneBand?: boolean
   children: ReactNode
 }) {
-  const seed = seedOf(useId())
-  const corner = side === 'top-left' ? PANEL_LIGHTS[0] : side === 'top-right' ? PANEL_LIGHTS[1] : undefined
-  const lights = side ? PANEL_LIGHTS.filter((each) => each.side === side) : PANEL_LIGHTS
-  const light = corner ?? lights[seed % lights.length] ?? PANEL_LIGHTS[0]
   return (
-    <ShowcaseSection colors={colors}>
-      <div
-        className={cn(
-          'relative overflow-hidden',
-          SHOWCASE_BACKDROP,
-          !head && height,
-          // mirrored as a whole, each piece mirrored back, so the pieces swap sides and still read the right way
-          flip && 'md:-scale-x-100 md:*:data-[slot=showcase-piece]:-scale-x-100'
-        )}
-      >
-        {/* a grey light, grained, fading out across the panel: each panel's falls from its own place, reaches its
-            own distance and drifts slowly, so no two panels look alike */}
-        <ShowcaseDrift seed={seed}>
-          <div className={cn('absolute inset-0', light.glow)} />
-          <div className={cn('absolute inset-0 opacity-20', GRAIN, light.grain)} />
-        </ShowcaseDrift>
-        {/* a head lies on the same light, above what the panel holds, which then takes the panel's height */}
-        {head && <div className='relative z-[3]'>{head}</div>}
-        {head ? <div className={cn('relative', height)}>{children}</div> : children}
-        {!floor && (
-          <div
-            aria-hidden
-            className='pointer-events-none absolute inset-x-0 bottom-0 z-10 h-32 bg-linear-to-t from-card from-35% to-transparent'
-          />
-        )}
-      </div>
-    </ShowcaseSection>
+    // One band, shared: the panel stands in a frame (`Frame`) and its pieces sit in the same band (`ShowcaseElement`).
+    // The lit panel draws no border of its own, so where a piece stands on the panel's edge its band and the frame's
+    // run together into one, never two bands with a line or a strip of the panel between them.
+    <Frame tint={tint} tintFrom={tintFrom} tintTo={tintTo}>
+      <ShowcaseTint value={{ tint, tintFrom, tintTo, oneBand }}>
+        <div
+          className={cn(
+            'relative overflow-hidden rounded-xl',
+            SHOWCASE_BACKDROP,
+            !head && height,
+            // mirrored as a whole, each piece's contents mirrored back, so the pieces swap sides and still read the right
+            // way while their bands and joins stay mirrored with them, against the walls they now stand on
+            flip && 'md:-scale-x-100 md:[&_[data-slot=showcase-piece-content]]:-scale-x-100'
+          )}
+        >
+          <ShowcaseLight light={side} />
+          {/* the band twice, one gradient: every band under every piece, then the front pieces' bands again over the
+              piece behind them (between it and the front pieces), so a front piece's band shows where it lies on it */}
+          {oneBand && <ShowcaseOneBand tint={tint} tintFrom={tintFrom} tintTo={tintTo} />}
+          {oneBand && <ShowcaseOneBand tint={tint} tintFrom={tintFrom} tintTo={tintTo} front />}
+          {/* a head lies on the same light, above what the panel holds, which then takes the panel's height */}
+          {head && <div className='relative z-[3]'>{head}</div>}
+          {head ? <div className={cn('relative', height)}>{children}</div> : children}
+          {!floor && (
+            <div
+              aria-hidden
+              className='pointer-events-none absolute inset-x-0 bottom-0 z-10 h-32 bg-linear-to-t from-card from-35% to-transparent'
+            />
+          )}
+        </div>
+      </ShowcaseTint>
+    </Frame>
   )
 }
 
@@ -277,6 +407,7 @@ const PIECE_PLACE = {
  */
 export function ShowcasePiece({
   front,
+  tintFrom,
   tall,
   at,
   height,
@@ -286,6 +417,8 @@ export function ShowcasePiece({
   children
 }: {
   front?: boolean
+  /** This piece's own direction for the panel's tint (see `ShowcaseElement`). */
+  tintFrom?: FrameTintFrom
   tall?: boolean
   at?: string
   height: string
@@ -294,10 +427,18 @@ export function ShowcasePiece({
   className?: string
   children: ReactNode
 }) {
+  // The panel's edges this piece reaches on a wide screen, from where it is placed: every piece stands on the floor; a
+  // piece set flush on a side (`md:left-0`) or running off it (`md:-right-…`) reaches that side, and a `tall` one the top.
+  const place = at ?? PIECE_PLACE[front ? (tall ? 'tall' : 'front') : 'back']
+  const edges: PieceEdge[] = ['bottom']
+  if (/(^|\s)md:(left-0|-left-)/.test(place)) edges.push('left')
+  if (/(^|\s)md:(right-0|-right-)/.test(place)) edges.push('right')
+  if (front && tall) edges.push('top')
   return (
     <div
       inert={inert}
       data-slot='showcase-piece'
+      data-front={front ? '' : undefined}
       className={cn(
         'absolute md:inset-x-auto',
         // on a phone a `tall` piece is a drawer over the piece behind, sliding in from the right as the panel is
@@ -308,25 +449,27 @@ export function ShowcasePiece({
             : 'inset-x-0 top-72 z-[2] h-115'
           : // on a phone the piece behind sits flush on the left, as on a wide screen, leaving the top right to the light
             'left-0 top-16 h-110 w-[72%]',
-        at ?? PIECE_PLACE[front ? (tall ? 'tall' : 'front') : 'back'],
+        place,
         height,
-        // on a wide screen every piece runs down into the panel's floor, its foot cut there
-        'md:-bottom-2 md:h-auto',
+        // on a wide screen every piece stands on the panel's floor, so its band shows all the way round
+        'md:bottom-0 md:h-auto',
         className
       )}
     >
       {front && tall ? (
         <ShowcaseSlide>
-          <ShowcaseElement fade={fade} className='h-full'>
+          <ShowcaseElement edges={edges} tintFrom={tintFrom} fade={fade} className='h-full'>
             {children}
           </ShowcaseElement>
         </ShowcaseSlide>
       ) : front ? (
-        <ShowcaseElement fade={fade} className='h-full'>
+        <ShowcaseElement edges={edges} tintFrom={tintFrom} fade={fade} className='h-full'>
           {children}
         </ShowcaseElement>
       ) : (
-        <div className={cn('h-full *:h-full', fade && 'mask-b-from-72%')}>{children}</div>
+        <ShowcaseElement edges={edges} tintFrom={tintFrom} behind className='h-full'>
+          <div className={cn('h-full *:h-full', fade && 'mask-b-from-72%')}>{children}</div>
+        </ShowcaseElement>
       )}
     </div>
   )
@@ -356,20 +499,16 @@ export function ShowcaseSplit({
 }) {
   return (
     <ShowcasePanel colors={colors} height={height}>
-      <div className='relative grid h-full grid-rows-2 gap-6 px-4 pt-8 lg:grid-cols-2 lg:grid-rows-1 lg:gap-0 lg:px-10 lg:pt-12'>
+      <div className='relative grid h-full grid-rows-2 gap-6 px-4 pt-8 lg:grid-cols-2 lg:grid-rows-1 lg:px-10 lg:pt-12'>
         {halves.map((half, at) => (
           <div key={at} className={cn('flex min-h-0 min-w-0 flex-col gap-4', half.short && 'lg:pt-28')}>
             <Heading level={3} variant='title' weight='semibold' tone='foreground' className='m-0 px-1 text-center'>
               {half.label}
             </Heading>
-            <div
-              className={cn(
-                '-mb-2 min-h-0 flex-1 overflow-hidden rounded-t-xl border border-border bg-card *:h-full',
-                at === 0 ? 'lg:rounded-tr-none' : 'lg:rounded-tl-none lg:border-l-0'
-              )}
-            >
+            {/* each half's window stands on the panel's floor in its own band, as a piece does */}
+            <ShowcaseElement edges={['bottom']} className='min-h-0 flex-1'>
               {half.children}
-            </div>
+            </ShowcaseElement>
           </div>
         ))}
       </div>
@@ -382,8 +521,36 @@ export function ShowcaseSplit({
  * the sizes (small and medium tiles two to a row, large and full ones alone); a phone stacks every tile. Every tile's
  * picture is cut at the same height, so the tiles of a row always line up, whatever the picture holds.
  */
-export function ShowcaseGrid({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cn('grid grid-cols-1 gap-4 md:grid-cols-6 lg:gap-6', className)}>{children}</div>
+export function ShowcaseGrid({
+  tint,
+  tintFrom,
+  tintTo,
+  alive,
+  className,
+  children
+}: {
+  /** A colour washed into the band from one side (`Frame`'s `tint`). */
+  tint?: FrameTint
+  tintFrom?: FrameTintFrom
+  tintTo?: 'band' | 'black'
+  /** The band alive: the theme's colours drifting over it slowly, gathering on the tile under the pointer (`ShowcaseGridWash`). */
+  alive?: boolean
+  className?: string
+  children: ReactNode
+}) {
+  // The tiles share one surface, the frame's band, and the band between them is as thick as its edge: the same
+  // line that runs between the footer's two cards.
+  return (
+    <Frame
+      tint={tint}
+      tintFrom={tintFrom}
+      tintTo={tintTo}
+      className={cn('grid grid-cols-1 md:grid-cols-6', alive && 'isolate', className)}
+    >
+      {alive && <ShowcaseGridWash />}
+      {children}
+    </Frame>
+  )
 }
 
 /** How many of the six tracks a tile takes on a wide screen: a third, a half, two thirds or all of the row. */
@@ -423,7 +590,7 @@ export function ShowcaseTile({
   icon?: ReactNode
   title: ReactNode
   picture?: ReactNode
-  /** Where the tile leads: the whole tile is the link, its whole border lit in its colours under the pointer. */
+  /** Where the tile leads: the whole tile is the link; the band round it does the rest. */
   href?: string
   className?: string
   children?: ReactNode
@@ -431,7 +598,7 @@ export function ShowcaseTile({
   const tile = (
     <ShowcaseSection
       colors={colors}
-      lights={Boolean(href)}
+      quiet
       className={cn('min-w-0', href ? 'h-full' : cn(SPAN[size], className))}
       contentClassName={cn('flex flex-col p-4', compact ? 'gap-4 lg:p-5' : 'gap-5 lg:p-6')}
     >
@@ -442,7 +609,7 @@ export function ShowcaseTile({
             compact ? 'h-36 lg:h-40' : 'h-75 lg:h-85'
           )}
         >
-          {picture}
+          <ShowcaseWhenNear className='h-full'>{picture}</ShowcaseWhenNear>
         </div>
       )}
       <div
@@ -465,7 +632,7 @@ export function ShowcaseTile({
             compact ? 'h-36 lg:h-40' : 'h-75 lg:h-85'
           )}
         >
-          {picture}
+          <ShowcaseWhenNear className='h-full'>{picture}</ShowcaseWhenNear>
         </div>
       )}
     </ShowcaseSection>
@@ -476,7 +643,7 @@ export function ShowcaseTile({
       href={href}
       variant='unstyled'
       className={cn(
-        'group block min-w-0 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        'group block min-w-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
         SPAN[size],
         className
       )}
@@ -486,7 +653,7 @@ export function ShowcaseTile({
   )
 }
 
-/** A bento tile's picture: the square grid, filling the tile's picture area, the picture inside it. */
+/** A bento tile's picture, straight on the tile: no box of its own, so tile and picture are one layer on the band. */
 export function ShowcaseTilePicture({
   bleed,
   className,
@@ -497,9 +664,15 @@ export function ShowcaseTilePicture({
   children: ReactNode
 }) {
   return (
-    <ShowcaseBackdrop bleed={bleed} className={cn('h-full lg:pt-7', bleed ? 'lg:pl-7 lg:pr-0' : 'lg:px-6', className)}>
+    <div
+      className={cn(
+        'relative h-full min-w-0 overflow-hidden p-4 lg:pt-7 lg:pb-0',
+        bleed ? 'lg:pl-7 lg:pr-0' : 'lg:px-6',
+        className
+      )}
+    >
       {children}
-    </ShowcaseBackdrop>
+    </div>
   )
 }
 
@@ -665,11 +838,14 @@ export function ShowcaseHeading({
   className?: string
   children?: ReactNode
 }) {
+  const words = (
+    <ShowcaseWords id={id} eyebrow={eyebrow} eyebrowTone={eyebrowTone} title={title}>
+      {line}
+    </ShowcaseWords>
+  )
   return (
     <section aria-labelledby={id} className={cn('flex flex-col gap-10 lg:gap-14', className)}>
-      <ShowcaseWords id={id} eyebrow={eyebrow} eyebrowTone={eyebrowTone} title={title}>
-        {line}
-      </ShowcaseWords>
+      {words}
       {children}
     </section>
   )

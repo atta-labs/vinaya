@@ -118,6 +118,9 @@ export function buildField(THREE_ = THREE, opts = {}) {
       uLitR: { value: opts.litRadius ?? 1.7 },
       uLitAmt: { value: opts.litAmount ?? 0.5 },
       uFade: { value: new THREE_.Vector2(opts.fadeStart ?? 7.5, opts.fadeEnd ?? 15) },
+      /* how far from the sheet's middle the fabric has been built (world units): the shock wave builds it as it runs
+         out, the lines fading in just behind its front. Far beyond the sheet means all of it, from the start. */
+      uReveal: { value: 1e6 },
       uTime: { value: 0 },
       uFlicker: { value: 0 },
       uTime2: { value: 0 },
@@ -125,7 +128,7 @@ export function buildField(THREE_ = THREE, opts = {}) {
       /* the portal test's soft horizon: lines fade as the sheet is seen edge-on (0 leaves them as they are) */
       uGraze: { value: opts.horizonFade ?? 0 }
     },
-    defines: { LINE_DEPTH_PULL: '0.002' },
+    defines: { LINE_DEPTH_PULL: '0.002', REVEAL_SOFT: '2.5' },
     vertexShader: `
       attribute float aAlpha;
       attribute float aCrest;
@@ -163,7 +166,7 @@ export function buildField(THREE_ = THREE, opts = {}) {
         gl_Position.z = pulled.z / pulled.w * gl_Position.w;
       }`,
     fragmentShader: `
-      uniform vec3 uColor; uniform float uOpacity; uniform float uLitAmt; uniform vec2 uFade;
+      uniform vec3 uColor; uniform float uOpacity; uniform float uLitAmt; uniform vec2 uFade; uniform float uReveal;
       uniform float uTime; uniform float uFlicker; uniform float uCrest; uniform float uGraze;
       varying float vEdgeOn;
       varying float vCrest;
@@ -178,6 +181,9 @@ export function buildField(THREE_ = THREE, opts = {}) {
            "curved horizon". A constant-depth boundary is a straight line across the
            frame, which is what a real ground plane looks like. */
         float far = 1.0 - smoothstep(uFade.x, uFade.y, vDepth);
+        /* the fabric is what the wave leaves: nothing ahead of its front, the lines coming in at its crest and settling
+           behind it */
+        float built = 1.0 - smoothstep(uReveal - REVEAL_SOFT, uReveal, length(vXZ));
         /* where the sheet is seen nearly edge-on its lines crowd into a bright band at the horizon: there they
            thin away instead, so the horizon is a soft fade */
         far *= mix(1.0, smoothstep(0.015, 0.22, vEdgeOn), uGraze);
@@ -187,7 +193,7 @@ export function buildField(THREE_ = THREE, opts = {}) {
         float a = (vA * uOpacity + vLit * vLit * uLitAmt * step(0.02, vA)
                    + flick * 0.55 * step(0.02, vA)
                    + vCrest * vCrest * uCrest * step(0.02, vA)
-                 ) * far;
+                 ) * far * built;
         if (a <= 0.002) discard;
         gl_FragColor = vec4(uColor, a);
       }`
@@ -264,7 +270,23 @@ export function buildField(THREE_ = THREE, opts = {}) {
     pulses.push({ t: 0, life: 1, amp: opts.amp ?? 1, decay: opts.decay ?? 5.2, at: opts.at ?? null })
   }
 
+  /* The fabric built by the wave: `hide()` takes it away until the wave comes, `build()` lets it settle in right behind
+     the wave's front as the front runs out (its speed, the first front's), so the fabric is what the wave leaves. */
+  let building = -1
+  function hide() {
+    building = -1
+    mat.uniforms.uReveal.value = -10
+  }
+  function build() {
+    building = 0
+  }
+
   function update(dt, state = {}) {
+    if (building >= 0) {
+      building += dt
+      mat.uniforms.uReveal.value = FRONTS[0].speed * building + 0.8
+      if (mat.uniforms.uReveal.value > R * 2) building = -1
+    }
     /* The well is the MASS's dent, not the pulse's: its depth tracks how much of main has
        arrived, so the fabric is already curved the moment the core exists. */
     const mass = clamp01(state.mass ?? 1)
@@ -420,6 +442,8 @@ export function buildField(THREE_ = THREE, opts = {}) {
     surface,
     update,
     pulse,
+    hide,
+    build,
     sample,
     setCursor,
     setFade,

@@ -14,14 +14,20 @@ import { TopBarChromeHost } from './_components/TopBarChromeHost'
 
 // Vinaya's own topbar chrome, all of it carried here so the shared ChromeFrame stays
 // untouched for every other consumer. Docked: nearly solid glass — `bg-background/90` keeps the nav legible over any
-// section, a dark band included, while the fabric still shows faintly through `backdrop-blur-md`.
-// `border-transparent` is unconditional: Vinaya never wants a topbar border. Bare (landing
+// section, a dark band included, while the fabric still shows faintly through `backdrop-blur-md`. While a menu is open
+// (`data-menu-open` on the bar's `nav`), docked or bare, the bar is one of the open menu's tiles, in the popover's
+// colour as the blocks inside the menu are. `border-transparent` is unconditional: no hard line. Along its foot the
+// bar has the menu's band instead (`after:`), `--secondary` as every frame's band is, so the band runs between the bar
+// and the menu's blocks as it runs between the blocks. It shows only while a menu is open: docked at rest the bar
+// stays plain glass. Neither the bar's fill nor its band fades: both switch at once with the menu, and the glass's blur
+// drops while it is open, so no soft edge shows round the band. Bare (landing
 // cold-open, `data-bare="true"` on the `TopBarChromeHost` ancestor): no surface at all —
 // background, shadow AND the backdrop blur all drop, so the canvas paints straight through
 // the bar. The blur has to go too: over a transparent background it still smears the
 // fabric's fine grid lines into a flat, bar-shaped band. The `[[data-bare=true]_&]:`
 // ancestor selector outranks the plain utilities, so no order dependence. The docs shell's
 // in-body bar has no `data-bare` ancestor, so it always reads docked.
+// the bar keeps its look while a menu is open: only the dropdown shows, under it
 const TOPBAR_CHROME_CLASS =
   'transform-gpu border-transparent bg-background/90 backdrop-blur-md [[data-bare=true]_&]:bg-transparent [[data-bare=true]_&]:shadow-none [[data-bare=true]_&]:backdrop-blur-none'
 
@@ -51,7 +57,7 @@ export default async function SiteLayout({ children }: { children: ReactNode }) 
 
   const renderFooter = (map?: ReactNode) => (
     <div className='[&>footer]:border-t-0'>
-      <VinayaFooter logoUrl={logoUrl} logoMarkup={logoMarkup} brainHref={STUDIO_HREF} map={map} />
+      <VinayaFooter variant='card' logoUrl={logoUrl} logoMarkup={logoMarkup} brainHref={STUDIO_HREF} map={map} />
     </div>
   )
 

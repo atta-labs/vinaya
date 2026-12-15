@@ -2,6 +2,10 @@ import { ChevronDown } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { TopBarGroupItem, TopBarGroupSection, TopBarLinkGroup, TopBarNavItem } from '@/ui/topbar'
 import { DOCS_NAV } from '../docs/_lib/portal-docs'
+
+/** The docs' front page, and the setup page Get started leads to. */
+const DOCS_HOME = '/docs/start'
+const DOCS_GET_STARTED = '/docs/start/get-started'
 import { NamedIcon } from './icons'
 import { Badge } from '@vinaya/ui'
 import { EngineScene, HarnessScene } from './harness-previews'
@@ -64,10 +68,10 @@ const menuLink = (
 const LOOP_HREF = DEV_REVIEW_LOOP_HREF
 const PLAN_REVIEW_HREF = PLAN_REVIEW_LOOP_HREF
 // Each menu is as wide as what it holds, no wider: the list and its preview; the list and its preview; two
-// columns of cards.
+// columns of cards under the docs' overview.
 const HARNESS_WIDTH = 'w-[min(40rem,calc(100vw-2rem))]'
 const BRAIN_WIDTH = 'w-[min(40rem,calc(100vw-2rem))]'
-const DOCS_WIDTH = 'w-[min(32rem,calc(100vw-2rem))]'
+const DOCS_WIDTH = 'w-[min(34rem,calc(100vw-2rem))]'
 
 /** A row of the footer's map: a name behind its own small icon. The map sends each row to the docs page that
  * explains it (SiteMap.tsx), so the address here is only where a row with no docs page falls back to. */
@@ -203,7 +207,7 @@ const BRAIN_STEPS: TopBarGroupItem[] = [
     }
   },
   {
-    ...row('Findings', brainPartHref(BRAIN_PARTS[2]), 'Planned: what keeps costing you'),
+    ...row('Findings', brainPartHref(BRAIN_PARTS[2]), 'Planned: repeat costs'),
     eyebrow: 'Learn',
     preview: {
       title: 'See what keeps costing the team',
@@ -268,9 +272,18 @@ const DOCS_SECTIONS: TopBarGroupSection[] = [
     title: 'Docs',
     description: 'Setup, guides and reference',
     layout: 'cards',
+    // the docs' own front page, across the panel's top as the other menus' overviews are
+    overview: {
+      ...row('Overview', DOCS_HOME, 'Setup, guides and reference', 'Docs'),
+      // drawn here at the overview's size: the menu cannot resize an icon the server already drew
+      icon: <NamedIcon name='Docs' size='card' />,
+      exact: true
+    },
     items: DOCS_NAV.map(({ id, title, href }) => {
+      // the front page is the overview above; Get started leads to the setup itself
       const label = id === 'start' ? 'Get started' : title
-      return { label, href, icon: <NamedIcon name={label} size='card' />, description: DOCS_CAPTIONS[id] }
+      const to = id === 'start' ? DOCS_GET_STARTED : href
+      return { label, href: to, icon: <NamedIcon name={label} size='row' />, description: DOCS_CAPTIONS[id] }
     })
   }
 ]
