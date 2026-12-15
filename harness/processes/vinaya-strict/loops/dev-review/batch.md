@@ -3,7 +3,7 @@
 Status: draft
 
 <!-- VINAYA:CLAIM: apps/cli/src/commands/batch.ts contains:onRecord: (record) => console.log(JSON.stringify(record, null, 2)) -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:return recordBatch(deps.runtimeDir, deps.repo, identity, planned) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:return recordBatch(deps.runtimeDir, deps.repo, identity, planned, deps.onCreated) -->
 Run `vinaya batch run <tranche> --agent <claude|codex>` to validate a published
 tranche and record a batch on this host. The command prints the record as JSON,
 then keeps running: it dispatches the tranche's tasks until the batch ends (see
