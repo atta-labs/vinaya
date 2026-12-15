@@ -1,0 +1,139 @@
+import { runtimeDirForRepoAsync } from '@harness/kernel/run-paths'
+import {
+  defaultBatchReadDeps,
+  describeDisposition,
+  describePublished,
+  gatherBatchSnapshot,
+  publishedPullRequest
+} from './batch-controller'
+import { compareTaskIds, decideBatch, type PauseAddressee, type TaskDisposition } from './batch-eligibility'
+import { defaultMergeStepDeps, inspectMerge, type MergeDecision } from './batch-merge'
+import { type BatchRecord, type BatchTask, readBatchCompletion, readBatchRecord } from './batch-record'
+import { resolveBatchRepo } from './batch-run'
+
+export type BatchStatusRow = {
+  task: string
+  issue: number
+  disposition:
+    | Exclude<TaskDisposition['kind'], 'published' | 'ready'>
+    | 'ready_to_dispatch'
+    | ReturnType<typeof describePublished>['kind']
+  reason?: string
+  addressee?: PauseAddressee
+}
+
+export async function readBatchRows(
+  batch: BatchRecord,
+  deps: Parameters<typeof gatherBatchSnapshot>[1],
+  inspect: (task: BatchTask, pr: number) => MergeDecision
+): Promise<BatchStatusRow[]> {
+  const done = readBatchCompletion(deps.runtimeDir, { batch: batch.tranche, repo: deps.repo }, true)
+  if (done) {
+    return [...done.tasks]
+      .sort((a, b) => compareTaskIds(a.id, b.id))
+      .map(({ id, issue, outcome }) => ({
+        task: id,
+        issue,
+        disposition: outcome.kind,
+        ...(outcome.kind === 'cancelled' ? { reason: cancelReason(outcome.cause) } : {})
+      }))
+  }
+
+  const gathered = await gatherBatchSnapshot(batch, deps, true)
+  const byId = new Map(batch.tasks.map((task) => [task.id, task]))
+  return decideBatch(gathered.snapshot).flatMap(({ id, disposition }): BatchStatusRow[] => {
+    const task = byId.get(id)
+    if (!task) return []
+    const row = { task: id, issue: task.issue }
+    switch (disposition.kind) {
+      case 'published': {
+        const pr = publishedPullRequest(gathered, id)
+        let outcome: MergeDecision | undefined
+        if (pr !== undefined) {
+          try {
+            outcome = inspect(task, pr)
+          } catch (error) {
+            outcome = {
+              kind: 'waiting',
+              reasons: [`Could not read merge conditions: ${error instanceof Error ? error.message : String(error)}`]
+            }
+          }
+        }
+        const view = describePublished(
+          outcome?.kind === 'merge' ? { kind: 'ready_to_merge', head: outcome.head } : outcome
+        )
+        return [{ ...row, disposition: view.kind, ...(view.reason ? { reason: view.reason } : {}) }]
+      }
+      case 'ready':
+        return [{ ...row, disposition: 'ready_to_dispatch' }]
+      case 'paused':
+        return [
+          {
+            ...row,
+            disposition: 'paused',
+            reason: disposition.detail ? `${disposition.reason} — ${disposition.detail}` : disposition.reason,
+            addressee: disposition.addressee
+          }
+        ]
+      case 'waiting_dependency':
+      case 'waiting_conflict':
+      case 'waiting_capacity':
+        return [{ ...row, disposition: disposition.kind, reason: describeDisposition(disposition) }]
+      case 'cancelled':
+        return [{ ...row, disposition: 'cancelled', reason: cancelReason(gathered.cancelCauses.get(id)) }]
+      default:
+        return [{ ...row, disposition: disposition.kind }]
+    }
+  })
+}
+
+function cancelReason(cause: 'pause_resolved_as_cancel' | 'issue_closed_as_not_planned' | undefined): string {
+  return cause === 'issue_closed_as_not_planned' ? 'Issue closed as not planned' : 'pause resolved as cancel'
+}
+
+const labels: Record<BatchStatusRow['disposition'], string> = {
+  running: 'running',
+  waiting_dependency: 'waiting on dependency',
+  waiting_conflict: 'waiting on conflict',
+  waiting_capacity: 'waiting on capacity',
+  paused: 'paused',
+  waiting_on_ci: 'waiting on CI',
+  waiting_to_merge: 'waiting to merge',
+  ready_to_merge: 'ready to merge',
+  ready_to_dispatch: 'ready to dispatch',
+  merged: 'merged',
+  cancelled: 'cancelled'
+}
+
+export function renderBatchStatus(rows: readonly BatchStatusRow[], json: boolean): string {
+  if (json) return JSON.stringify(rows, null, 2)
+  const cells = [
+    ['Task', 'Issue', 'Disposition', 'Who must act', 'Reason'],
+    ...rows.map((row) =>
+      [row.task, `#${row.issue}`, labels[row.disposition], row.addressee ?? '', row.reason ?? ''].map((cell) =>
+        cell.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ')
+      )
+    )
+  ]
+  const widths = (cells[0] ?? []).map((_, i) => Math.max(...cells.map((row) => row[i]?.length ?? 0)))
+  return cells
+    .map((row) =>
+      row
+        .map((cell, i) => cell.padEnd(widths[i] ?? 0))
+        .join('  ')
+        .trimEnd()
+    )
+    .join('\n')
+}
+
+export async function batchStatus(tranche: string, json: boolean): Promise<string> {
+  const repo = await resolveBatchRepo()
+  const runtimeDir = await runtimeDirForRepoAsync(repo)
+  const batch = readBatchRecord(runtimeDir, { batch: tranche, repo }, true)
+  if (!batch) throw new Error(`No batch record for tranche ${tranche} on this host.`)
+  const mergeDeps = defaultMergeStepDeps(repo)
+  const rows = await readBatchRows(batch, defaultBatchReadDeps({ runtimeDir, repo }), (task, pr) =>
+    inspectMerge(mergeDeps, tranche, task, pr, false)
+  )
+  return renderBatchStatus(rows, json)
+}

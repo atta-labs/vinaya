@@ -57,3 +57,8 @@ export async function runBatch(
   const { runBatch: run } = await import('../loops/dev-review/run-control/batch-run.js')
   return run(input, hooks)
 }
+
+export async function readBatchStatus(tranche: string, json: boolean): Promise<string> {
+  const { batchStatus } = await import('../loops/dev-review/run-control/batch-status.js')
+  return batchStatus(tranche, json)
+}

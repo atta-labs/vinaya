@@ -25,6 +25,7 @@ type BatchStartDeps = {
   runtimeDir: string
   repo: BatchScope['repo']
   maxCapacity?: number | undefined
+  onCreated?: (record: BatchRecord) => void
 }
 
 type OpenTask = Task & { issue: number }
@@ -153,5 +154,5 @@ export async function startBatch(input: BatchStartInput, deps: BatchStartDeps): 
       `Cannot start batch for ${escapeDiagnostic(input.tranche)}:\n${findings.map((finding) => `- ${escapeDiagnostic(finding)}`).join('\n')}`
     )
   }
-  return recordBatch(deps.runtimeDir, deps.repo, identity, planned)
+  return recordBatch(deps.runtimeDir, deps.repo, identity, planned, deps.onCreated)
 }

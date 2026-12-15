@@ -53,6 +53,7 @@ import {
   checkIssueRationale,
   checkIntroducedCommandsCovered,
   checkIntroducedConfigKeysCovered,
+  checkSchemaAndConfigSplit,
   type CommandReferenceFacts,
   type ConfigReferenceFacts,
   checkNoBriefContent,
@@ -1240,6 +1241,13 @@ const CONFIG_REFERENCE_FILES = [
   'harness/processes/vinaya-strict/integration/config-reference.ts',
   'harness/processes/vinaya-strict/integration/config/compose.ts'
 ]
+/** The modules the one composed configuration schema is built from: the kernel fragment, the ordered-shape helper, Vinaya's section and the composition. */
+const CONFIG_SCHEMA_SOURCE_FILES = [
+  'harness/kernel/config/schema/config-schema.ts',
+  'harness/kernel/config/schema/process-config-section.ts',
+  'harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts',
+  'harness/processes/vinaya-strict/integration/config/compose.ts'
+]
 /** The CLI binary an invocation in an Issue is written with. */
 const CLI_BINARY = 'vinaya'
 
@@ -1932,6 +1940,8 @@ const ISSUE_CONTENT_RECOVERY = {
     "Add the named directory glob to `## Surface`'s `in:` list so this task can write the command reference row the flag/command needs, or drop the flag/command from the Objectives and Parts. Then re-run `{cmd}`.",
   introducedConfigKeys:
     "Add the named directory globs to `## Surface`'s `in:` list so this task can write both the configuration schema and its reference row, or drop the key from the Objectives and Parts. Then re-run `{cmd}`.",
+  schemaAndItsUse:
+    "Remove either the named schema file or `vinaya.config.json` from the Boundary's pinned files and move it to a follow-up task that declares `Depends-on` on this one: the schema and the code that reads the key first, the configuration that uses it second. Then re-run `{cmd}`.",
   pinnedFileImporters:
     "Add the named directory glob to `## Surface`'s `in:` list so the call site can be updated, or name the importer (or its directory) in the Boundary's `Out:` clause to exclude it deliberately. Then re-run `{cmd}`.",
   pinnedFileChecks:
@@ -2114,6 +2124,7 @@ export function validateIssueContent(input: IssueContentInput): CheckError[] {
       checkIntroducedConfigKeysCovered(input.body, input.configReference, input.existsInTree).errors,
       'introducedConfigKeys'
     ],
+    [checkSchemaAndConfigSplit(input.body, CONFIG_SCHEMA_SOURCE_FILES).errors, 'schemaAndItsUse'],
     [checkPinnedFileImportersCovered(input.body, input.pinnedFileImporters).errors, 'pinnedFileImporters'],
     [checkGeneratedArtifactsCovered(input.body, input.generatedArtifacts ?? []).errors, 'generatedArtifacts'],
     [checkPinnedFileChecksDecided(input.body, input.pinnedFileChecks ?? []).errors, 'pinnedFileChecks'],

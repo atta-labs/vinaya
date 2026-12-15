@@ -1158,6 +1158,45 @@ describe('validateIssueContent refuses an unregistered project, an unrunnable Te
     })
   }
 
+  describe('the schema and its use', () => {
+    const SPLIT_BODY = issueBody({}).replace(
+      '## Documentation',
+      "## Planner's rationale\n\n**Boundary** — One change. Pinned files: `harness/processes/vinaya-strict/integration/config/compose.ts`, `vinaya.config.json`. Out: nothing else.\n\n## Documentation"
+    )
+    const run = (light: boolean) =>
+      validateIssueContent({
+        body: SPLIT_BODY,
+        labels: [],
+        light,
+        sharedPackages: [],
+        projectPaths: REGISTRY,
+        retryCommand: 'vinaya issue create --validate-only …',
+        issueNumber: null,
+        briefSectionsSinceIssue: null,
+        resolvesToFile: () => true,
+        readFile: (path) => CHECKOUT[path] ?? null,
+        docOwnersContent: null,
+        subjectRef: '',
+        collisionPeers: null,
+        subjectFiles: [],
+        collisionThreshold: DEFAULT_COLLISION_THRESHOLD,
+        commandReference: DORMANT_COMMAND_REFERENCE,
+        configReference: DORMANT_CONFIG_REFERENCE,
+        pinnedFileImporters: [],
+        existsInTree: () => false
+      }).filter((e) => /schema and its use/.test(e.message))
+
+    it('refuses a body pinning both, with the split recovery', () => {
+      const errors = run(false)
+      expect(errors.length).toBe(1)
+      expect(errors[0]?.agent_recovery_prompt).toContain('follow-up task that declares `Depends-on`')
+    })
+
+    it('does not grade a light record', () => {
+      expect(run(true)).toEqual([])
+    })
+  })
+
   it('passes the body that carries none of the three defects', () => {
     expect(gate(issueBody({}))).toEqual([])
   })

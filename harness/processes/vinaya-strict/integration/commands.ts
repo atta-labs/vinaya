@@ -149,6 +149,14 @@ export const COMMANDS: readonly Command[] = [
     status: 'shipped'
   },
   {
+    name: 'batch status',
+    needs: ['forge'],
+    description: 'Show the disposition of every task in a batch',
+    flags: [{ flag: '--json', description: 'Print the same rows as JSON' }],
+    details: ['Run `vinaya batch status <tranche>` from the repository checkout that holds the batch record.'],
+    status: 'shipped'
+  },
+  {
     name: 'task run',
     needs: ['forge', 'operator-seat'],
     description: 'One command from a planned Issue to a reviewed pull request — exactly one developer started',

@@ -41,6 +41,7 @@ import {
   isTaskLaunchFile,
   isTaskSweepCtimeOnly,
   liveTaskPrefixes,
+  PER_TASK_STORES,
   PLAN_DRAFTS_DIRNAME as GUARD_PLAN_DRAFTS_DIRNAME,
   PROCESS_START_MS,
   realRuntimeDir,
@@ -60,6 +61,11 @@ import {
 import { CLI_OPERATION_STREAM } from '@harness/kernel/log/client/cli-operation-log'
 import { PLAN_DRAFTS_DIRNAME } from '@harness/kernel/run-paths'
 import { STATISTICS_DIRNAME } from '@harness/kernel/telemetry/statistics/store'
+import { refusalLedgerPath } from '@harness/workflow/executing/actions'
+import {
+  generatedOutputEvidencePath,
+  generatedOutputObservationsPath
+} from '@harness/workflow/loops/dev-review/actions/live-developer-context'
 import { writePlanDraft } from '@harness/workflow/tools/plan-draft/store'
 import { emptyReviewState, writeReviewState } from '@harness/workflow/tools/plan-review/coordinator'
 
@@ -581,7 +587,10 @@ describe('real runtime directory guard', () => {
         join('tasks-execution', 'ran'),
         join('engine-runs', 'ran'),
         join('logs', 'ran.ndjson'),
-        join('logs', 'owner-repo', 'ran.ndjson')
+        join('logs', 'owner-repo', 'ran.ndjson'),
+        join('developer-refusals', 'ran.jsonl'),
+        join('generated-output', 'ran.jsonl'),
+        join('generated-output', 'ran.observations.jsonl')
       ])
       const found = touchedSince(root, cutoff, [], [])
       expect(found.some((p) => p.includes('ran'))).toBe(false)
@@ -608,6 +617,64 @@ describe('real runtime directory guard', () => {
     expect(writer).toContain(
       `return runPath(root, issue, { area: '${DRIVER_LOG_PATH[0]}', file: '${DRIVER_LOG_PATH[1]}' })`
     )
+  })
+
+  /** Each per-task store's path for `task`, built by its real writer's own path function. */
+  const storeWriterPaths = (root: string, task: string): string[] => [
+    refusalLedgerPath(root, Number(task)),
+    generatedOutputEvidencePath(root, task),
+    generatedOutputObservationsPath(root, task)
+  ]
+  const relTo = (root: string, paths: string[]): string[] => paths.map((p) => p.slice(root.length + 1))
+
+  it("per-task store: exempts a live task's files, never a dead task's or an unrelated file there", () => {
+    const root = mkdtempSync(join(tmpdir(), 'real-runtime-guard-'))
+    try {
+      const dead = Bun.spawnSync(['true']).pid
+      for (const [task, pid] of [
+        ['4001', process.pid],
+        ['4002', dead]
+      ] as const) {
+        mkdirSync(join(root, 'tasks-execution', task), { recursive: true })
+        writeFileSync(join(root, 'tasks-execution', task, 'driver.pid.json'), JSON.stringify({ pid }))
+        for (const path of storeWriterPaths(root, task)) {
+          mkdirSync(join(path, '..'), { recursive: true })
+          writeFileSync(path, 'x')
+        }
+      }
+      for (const store of PER_TASK_STORES) writeFileSync(join(root, store.folder, 'unrelated.txt'), 'x')
+      const found = touchedSince(root, Date.now() - 60_000, [])
+      for (const rel of relTo(root, storeWriterPaths(root, '4001'))) expect(found).not.toContain(rel)
+      for (const rel of relTo(root, storeWriterPaths(root, '4002'))) expect(found).toContain(rel)
+      for (const store of PER_TASK_STORES) expect(found).toContain(join(store.folder, 'unrelated.txt'))
+      // a dispatched run exempts its own task's files the same way
+      const own = exemptPrefixes({ VINAYA_TASK: '4002' } as NodeJS.ProcessEnv)
+      const foundOwn = touchedSince(root, Date.now() - 60_000, own)
+      for (const rel of relTo(root, storeWriterPaths(root, '4002'))) expect(foundOwn).not.toContain(rel)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('per-task store: exempts the files of a task whose driver log changed during the run', () => {
+    const root = mkdtempSync(join(tmpdir(), 'real-runtime-guard-'))
+    try {
+      mkdirSync(join(root, 'tasks-execution', '4003', 'output'), { recursive: true })
+      writeFileSync(join(root, 'tasks-execution', '4003', ...DRIVER_LOG_PATH), 'line\n')
+      const prefixes = driverRanSincePrefixes(root, Date.now() - 60_000)
+      for (const rel of relTo(root, storeWriterPaths(root, '4003'))) expect(prefixes).toContain(rel)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("per-task store: every listed store is reached by one writer's path function", () => {
+    const root = '/runtime'
+    const reached = relTo(root, storeWriterPaths(root, '4004')).sort()
+    const listed = PER_TASK_STORES.flatMap((store) =>
+      store.suffixes.map((suffix) => join(store.folder, `4004${suffix}`))
+    ).sort()
+    expect(reached).toEqual(listed)
   })
 
   // That the Log sink honours these names is proven by the real producer runs below, which find their events in these files.

@@ -15,7 +15,11 @@
  * own suite runs: `tasks-execution/<VINAYA_TASK>` and `tasks-execution/unscoped`.
  * A task whose `tasks-execution/<task>/driver.pid.json` names a running process
  * is live too: its folder and its `logs/<task>.ndjson` are exempt, since another
- * loop on this host writes them. A dead pid is not live and stays flagged. So is a
+ * loop on this host writes them, and so are that task's own files in each per-task store listed in `PER_TASK_STORES`
+ * (the refusal ledger `developer-refusals/<task>.jsonl`, the generated-output evidence
+ * `generated-output/<task>.jsonl` and observations `generated-output/<task>.observations.jsonl`), never the store's
+ * whole folder: another task's file, or an unrelated file there, stays flagged. The precise blind spot: a test that
+ * itself writes a live task's own file in one of those stores is not detected. A dead pid is not live and stays flagged. So is a
  * launched task holding no lock yet whose run record
  * (`tasks-execution/<task>/control/run/<runId>.json`) names a running process.
  * A task whose driver ran during the run is exempt the same way, even when it held
@@ -91,6 +95,17 @@ export const PROCESS_START_MS = Date.now() - process.uptime() * 1000 - 1000
  * import, as the stream names below are; the background launch's test holds them equal to the real writer.
  */
 export const CONTROL_RUN_RECORDS: readonly string[] = ['control', 'run']
+
+/**
+ * The per-task stores a live loop writes directly under the runtime directory: each store's folder, and the suffixes
+ * of the files it holds per task (the file is `<task><suffix>`). Literals, not an import, as the stream names are; the
+ * guard's test builds each store's path with its writer's own path function and holds it equal to this list. Declared
+ * before the start-up liveness read below, which uses it.
+ */
+export const PER_TASK_STORES: readonly { readonly folder: string; readonly suffixes: readonly string[] }[] = [
+  { folder: 'developer-refusals', suffixes: ['.jsonl'] },
+  { folder: 'generated-output', suffixes: ['.jsonl', '.observations.jsonl'] }
+]
 
 /** `realRuntimeDir()`'s answer, kept after its first call. */
 let resolvedRuntimeDir: string | undefined
@@ -312,6 +327,7 @@ export function exemptPrefixes(env: NodeJS.ProcessEnv): string[] {
   return [
     join('tasks-execution', task),
     join('engine-runs', task),
+    ...PER_TASK_STORES.flatMap((store) => store.suffixes.map((suffix) => join(store.folder, `${task}${suffix}`))),
     join('tasks-execution', 'unscoped'),
     controllerCache
   ]
@@ -345,13 +361,14 @@ function repositoryLogFolders(root: string): string[] {
   }
 }
 
-/** The prefixes a task's running driver writes: its two folders and its Log files. */
+/** The prefixes a task's running driver writes: its two folders, its Log files and its per-task store files. */
 function taskRunPrefixes(task: string, logFolders: string[]): string[] {
   return [
     join('tasks-execution', task),
     join('engine-runs', task),
     join('logs', `${task}.ndjson`),
-    ...logFolders.map((folder) => join('logs', folder, `${task}.ndjson`))
+    ...logFolders.map((folder) => join('logs', folder, `${task}.ndjson`)),
+    ...PER_TASK_STORES.flatMap((store) => store.suffixes.map((suffix) => join(store.folder, `${task}${suffix}`)))
   ]
 }
 

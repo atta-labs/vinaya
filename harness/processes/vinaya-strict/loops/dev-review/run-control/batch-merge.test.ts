@@ -4,6 +4,7 @@ import {
   decideMerge,
   defaultMergeStepDeps,
   describeMergeOutcome,
+  inspectMerge,
   type MergeInput,
   type MergeReading,
   type MergeStepDeps,
@@ -151,6 +152,19 @@ describe('stepMerge', () => {
     }
     return { deps, state }
   }
+
+  test('green checks classify only the matching published head', () => {
+    const { deps } = fakeDeps({ readPublishedHead: () => MOVED })
+    const stale = inspectMerge(deps, 'plan', { id: '5' }, 77, false)
+    expect(stale.kind).toBe('waiting')
+    expect(stale).not.toHaveProperty('checksGreen')
+
+    const blocked = fakeDeps({ readReading: () => reading({ mergeable: 'CONFLICTING' }) })
+    expect(inspectMerge(blocked.deps, 'plan', { id: '5' }, 77, false)).toMatchObject({
+      kind: 'waiting',
+      checksGreen: true
+    })
+  })
 
   test('merges once naming the published head and records the forge write', async () => {
     const { deps, state } = fakeDeps()

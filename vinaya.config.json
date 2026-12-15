@@ -853,6 +853,46 @@
     ]
   },
   "generatedOutputs": {
-    "loop-scenario-baseline": ["harness/processes/vinaya-strict/fixtures/dev-review-engine-scenarios.json"]
+    "managed-files": [
+      ".agents/skills/vinaya-architect/SKILL.md",
+      ".agents/skills/vinaya-archivist/SKILL.md",
+      ".agents/skills/vinaya-developer/SKILL.md",
+      ".agents/skills/vinaya-operator/SKILL.md",
+      ".agents/skills/vinaya-plan-reviewer/SKILL.md",
+      ".agents/skills/vinaya-planner/SKILL.md",
+      ".agents/skills/vinaya-reviewer/SKILL.md",
+      ".agents/skills/vinaya-security/SKILL.md",
+      ".agents/skills/vinaya-tranche-archivist/SKILL.md",
+      ".claude/commands/vinaya.md",
+      ".claude/hooks/track-transcript.sh",
+      ".claude/skills/vinaya-architect/SKILL.md",
+      ".claude/skills/vinaya-archivist/SKILL.md",
+      ".claude/skills/vinaya-developer/SKILL.md",
+      ".claude/skills/vinaya-operator/SKILL.md",
+      ".claude/skills/vinaya-plan-reviewer/SKILL.md",
+      ".claude/skills/vinaya-planner/SKILL.md",
+      ".claude/skills/vinaya-reviewer/SKILL.md",
+      ".claude/skills/vinaya-security/SKILL.md",
+      ".claude/skills/vinaya-tranche-archivist/SKILL.md",
+      ".gemini/commands/vinaya.toml",
+      ".gemini/settings.json",
+      ".github/workflows/vinaya-archivist.yml",
+      ".github/workflows/vinaya-body-checks.yml",
+      ".github/workflows/vinaya-checks.yml",
+      ".github/workflows/vinaya-review-verdict.yml",
+      ".github/workflows/vinaya-review.yml",
+      ".mcp.json",
+      ".vinaya/hooks/commit-msg",
+      ".vinaya/hooks/pre-commit",
+      ".vinaya/hooks/pre-push",
+      "AGENTS.md",
+      "CLAUDE.md",
+      "vinaya/checks/.gitkeep",
+      "vinaya/roles/.gitkeep"
+    ],
+    "process-version": ["harness/processes/vinaya-strict/process.yaml"],
+    "package-compat-snapshot": ["scripts/package-compat/snapshot.json"],
+    "loop-scenario-baseline": ["harness/processes/vinaya-strict/fixtures/dev-review-engine-scenarios.json"],
+    "config-golden": ["harness/processes/vinaya-strict/integration/config/fixtures/config-golden/snapshot.json"]
   }
 }
