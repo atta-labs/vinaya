@@ -1078,7 +1078,12 @@ describe('surface-scope — a controller commit for each generator, judged by th
           // Every generated path lies outside the Surface, so the ordinary rules alone refuse it.
           expect(checkSurfaceScope(outputs, { in: touched, out: ['zz-unused'] }, []).ok).toBe(false)
           // A stale default branch is repaired to the bytes a main tree holds.
-          if (generated.stale && generated.id !== 'loop-scenario-baseline' && generated.id !== 'config-golden')
+          // The package writer carries fields over from the snapshot it starts from, so its repaired bytes are
+          // proven by the replay itself, not compared to a main tree's.
+          if (
+            generated.stale &&
+            !['loop-scenario-baseline', 'config-golden', 'package-compat-snapshot'].includes(generated.id)
+          )
             for (const path of outputs)
               expect(sh(root, 'show', `HEAD:${path}`)).toBe(sh(mainRepo(), 'show', `HEAD:${path}`))
 
