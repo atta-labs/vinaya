@@ -95,6 +95,8 @@ function world(batch: BatchRecord) {
       new Map(tasks.map((task) => [task.id, forge.get(task.id) ?? { pullRequest: 'none', remoteBranch: false }])),
     readOutsideMerged: async () => false,
     readRun: (task) => runs.get(task.id) ?? NO_RUN,
+    launchedProcessAlive: () => false,
+    engineRunInFlight: () => false,
     readNotPlanned: async (issue) => notPlanned.has(issue),
     readRulings: async (task) => (task.id === '1' ? 3 : 0),
     now: () => completedAt,

@@ -29,11 +29,16 @@ import {
   recordBatchCompletion,
   recordDispatchClaim
 } from './batch-record'
+import { getProcessSnapshot } from '../dispatch/dispatch'
+import { isDriverPidAlive } from '../standalone/dev-review-loop/pause-resume.js'
+import { engineRunInFlight } from './task-run-engine'
 import {
+  claimLaunchIsAlive,
   createTaskStartHandler,
   defaultLaunch,
   defaultTaskStartDeps,
   type LaunchOptions,
+  readStartClaims,
   resolvePauseDisposition,
   type TaskStartDeps
 } from './start'
@@ -91,6 +96,10 @@ export type BatchControllerDeps = {
   sleep?: (ms: number) => Promise<void>
   intervalMs?: number
   isPidAlive?: (pid: number) => boolean
+  /** Whether a process a start claim of this task launched is still alive, by the claim's own identity check. Absent: read this host's start claims. */
+  launchedProcessAlive?: (task: BatchTask, batch: BatchRecord) => boolean
+  /** Whether the task's Engine run has not ended. Absent: read this host's Engine run records. */
+  engineRunInFlight?: (task: BatchTask) => boolean
   log?: (line: string) => void
 }
 
@@ -140,6 +149,8 @@ type GatheredSnapshot = {
   mergedPullRequests: ReadonlyMap<string, number>
   /** Why each cancelled batch task counts as cancelled, by task id. */
   cancelCauses: ReadonlyMap<string, CancelCause>
+  /** What the reconciliation found for each task a dispatch of this batch already claimed, by task id. */
+  reconciled: ReadonlyMap<string, string>
 }
 
 /** Edges are recorded as Issue references; the eligibility decision names tasks by their task id. */
@@ -152,6 +163,48 @@ function edgeTarget(edge: string, byIssue: ReadonlyMap<number, string>): { id: s
 
 function hasRunOnThisHost(run: BatchRunReading): boolean {
   return run.recorded || run.driverLive || run.publishedRound !== null || run.pause !== null
+}
+
+/** Whether a process one of the task's start claims launched is still alive, whatever the claim's age. */
+export function launchedProcessAliveOnThisHost(task: BatchTask, batch: Pick<BatchRecord, 'tranche'>): boolean {
+  return readStartClaims(runtimeDirForThisRepo()).some((record) => {
+    const target = record.target
+    const named =
+      'issue' in target ? target.issue === task.issue : target.tranche === batch.tranche && target.id === task.id
+    return named && claimLaunchIsAlive(record, isDriverPidAlive, getProcessSnapshot)
+  })
+}
+
+/**
+ * This host's run reading for a task, reconciled for a task this batch already dispatched. The start claim and
+ * the driver lock say nothing about a launch that is alive without a lock, or an Engine run in flight with none,
+ * so a dispatched task with no run reading is checked against both: either one reads it as running. A missing
+ * lock never reads as a dead run.
+ */
+export function reconcileRun(
+  task: BatchTask,
+  batch: BatchRecord,
+  deps: BatchControllerDeps
+): { run: BatchRunReading; found: string | null } {
+  const run = deps.readRun(task, batch)
+  const scope = { batch: batch.tranche, repo: deps.repo }
+  if (hasRunOnThisHost(run) || readDispatchClaim(deps.runtimeDir, scope, task.id) === null) return { run, found: null }
+  const live: BatchRunReading = { recorded: true, driverLive: true, publishedRound: null, pause: null }
+  const launched = deps.launchedProcessAlive ?? launchedProcessAliveOnThisHost
+  if (launched(task, batch)) return { run: live, found: 'its launched process is alive' }
+  const inFlight = deps.engineRunInFlight ?? ((named: BatchTask) => engineRunInFlight(named.issue))
+  if (inFlight(task)) return { run: live, found: 'its Engine run is in flight' }
+  return { run, found: null }
+}
+
+function describeReconciled(run: BatchRunReading, found: string | null, reading: ForgeTaskReading): string {
+  if (reading.pullRequest === 'merged') return 'its pull request is merged'
+  if (found) return found
+  if (run.pause) return 'it is paused'
+  if (run.publishedRound !== null) return 'it has published a round'
+  if (run.driverLive) return 'its driver is live or its start is coming up'
+  if (reading.pullRequest === 'open') return 'its pull request is open'
+  return 'no live run was found; it may start again'
 }
 
 /** A run found outside this host: shown as a pause the Principal owes a ruling on, never started. */
@@ -172,6 +225,7 @@ export async function gatherBatchSnapshot(batch: BatchRecord, deps: BatchControl
   const openPullRequests = new Map<string, number>()
   const mergedPullRequests = new Map<string, number>()
   const cancelCauses = new Map<string, CancelCause>()
+  const reconciled = new Map<string, string>()
   // An Issue closed as not planned is a cancellation. A closed Issue is never a merge: only the pull request says merged.
   const notPlanned = new Set<string>()
   if (deps.readNotPlanned) {
@@ -187,9 +241,11 @@ export async function gatherBatchSnapshot(batch: BatchRecord, deps: BatchControl
 
   const tasks: BatchTaskSnapshot[] = batch.tasks.map((task) => {
     const reading = forge.get(task.id) ?? { pullRequest: 'none' as const, remoteBranch: false }
-    let run = deps.readRun(task, batch)
+    const found = reconcileRun(task, batch, deps)
+    let run = found.run
     // A branch or an open pull request with no run record here, and no dispatch of this host's own, is another host's run.
     const dispatchedHere = readDispatchClaim(deps.runtimeDir, scope, task.id) !== null
+    if (dispatchedHere) reconciled.set(task.id, describeReconciled(run, found.found, reading))
     if (
       !hasRunOnThisHost(run) &&
       !dispatchedHere &&
@@ -238,7 +294,8 @@ export async function gatherBatchSnapshot(batch: BatchRecord, deps: BatchControl
     batchIds: new Set(batch.tasks.map((task) => task.id)),
     openPullRequests,
     mergedPullRequests,
-    cancelCauses
+    cancelCauses,
+    reconciled
   }
 }
 
@@ -333,6 +390,8 @@ export type BatchController = {
     merges: { task: string; outcome: MergeStepOutcome }[]
     /** The completed record, once every task reads merged or cancelled. A completed batch starts nothing. */
     completed: BatchCompletion | null
+    /** What the reconciliation found for each task an earlier dispatch of this batch claimed, by task id. */
+    reconciled: ReadonlyMap<string, string>
   }>
   run: (stop?: AbortSignal) => Promise<number>
 }
@@ -343,12 +402,20 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
   const log = deps.log ?? (() => {})
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
 
-  async function dispatchOnce(task: BatchTask): Promise<DispatchOutcome> {
+  async function dispatchOnce(task: BatchTask, forgeJustRead: boolean): Promise<DispatchOutcome> {
     const lock = acquireDispatchLock(deps.runtimeDir, scope, task.id, deps.isPidAlive)
     if (!lock) return { task: task.id, outcome: 'held_elsewhere' }
     try {
       // Read again under the lock: another batch process may have started the task since the snapshot.
-      if (hasRunOnThisHost(deps.readRun(task, batch))) return { task: task.id, outcome: 'has_run' }
+      if (hasRunOnThisHost(reconcileRun(task, batch, deps).run)) return { task: task.id, outcome: 'has_run' }
+      // A task an earlier dispatch claimed starts again only when the code host shows no pull request for it. A tick
+      // that read the task ready has just read the code host; a direct dispatch reads it here.
+      if (!forgeJustRead && readDispatchClaim(deps.runtimeDir, scope, task.id) !== null) {
+        const reading = (await deps.readForge(batch, [task])).get(task.id)
+        if (reading?.pullRequest === 'open' || reading?.pullRequest === 'merged') {
+          return { task: task.id, outcome: 'has_run' }
+        }
+      }
       recordDispatchClaim(deps.runtimeDir, deps.repo, batch, task)
       const result = await deps.startHandler({ tranche: batch.tranche, id: task.id }, batchCaller(batch.tranche))
       if (!result.ok) return { task: task.id, outcome: 'refused', message: result.error.message }
@@ -361,10 +428,10 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
   }
 
   /** One dispatch per task at a time inside this process; the lock holds it across processes. */
-  function dispatch(task: BatchTask): Promise<DispatchOutcome> {
+  function dispatch(task: BatchTask, forgeJustRead = false): Promise<DispatchOutcome> {
     const running = inflight.get(task.id)
     if (running) return running
-    const started = dispatchOnce(task).finally(() => inflight.delete(task.id))
+    const started = dispatchOnce(task, forgeJustRead).finally(() => inflight.delete(task.id))
     inflight.set(task.id, started)
     return started
   }
@@ -400,7 +467,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     return Promise.all(
       decisions.flatMap(({ id, disposition }) => {
         const task = byId.get(id)
-        return disposition.kind === 'ready' && task && !taken.has(id) ? [dispatch(task)] : []
+        return disposition.kind === 'ready' && task && !taken.has(id) ? [dispatch(task, true)] : []
       })
     )
   }
@@ -429,9 +496,12 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
   async function tick() {
     // A completed batch starts nothing, and reads nothing from the code host.
     const done = readBatchCompletion(deps.runtimeDir, scope)
-    if (done) return { decisions: [] as BatchDecision[], dispatched: [], merges: [], completed: done }
+    if (done) {
+      return { decisions: [] as BatchDecision[], dispatched: [], merges: [], completed: done, reconciled: new Map() }
+    }
 
     let gathered = await gatherBatchSnapshot(batch, deps)
+    const reconciled = gathered.reconciled
     let { decisions } = decideGathered(gathered)
     const dispatched = await dispatchReady(decisions)
     const merges = await mergePublished(gathered, decisions)
@@ -449,14 +519,20 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     } catch (error) {
       log(`batch not completed yet: ${error instanceof Error ? error.message : String(error)}`)
     }
-    return { decisions, dispatched, merges, completed }
+    return { decisions, dispatched, merges, completed, reconciled }
   }
 
   async function run(stop?: AbortSignal): Promise<number> {
     const interval = deps.intervalMs ?? DEFAULT_TICK_INTERVAL_MS
     let previous = ''
+    let restarted = false
     while (!stop?.aborted) {
-      const { decisions, dispatched, merges, completed } = await tick()
+      const { decisions, dispatched, merges, completed, reconciled } = await tick()
+      // The first tick of a restarted batch reads every task before it acts; say what it found for tasks already dispatched.
+      if (!restarted) {
+        restarted = true
+        for (const [id, found] of reconciled) log(`restart: task ${id} was dispatched earlier; ${found}`)
+      }
       if (completed) {
         log(`batch completed in ${completed.wallTimeMs} ms: ${completed.tasks.map(describeCompletedTask).join('; ')}`)
         return BATCH_EXIT[endingOfCompletion(completed)]

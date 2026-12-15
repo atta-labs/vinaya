@@ -122,6 +122,8 @@ function controllerFor(
       new Map(tasks.map((task) => [task.id, { pullRequest: 'none', remoteBranch: false }])),
     readOutsideMerged: async () => false,
     readRun: () => NO_RUN,
+    launchedProcessAlive: () => false,
+    engineRunInFlight: () => false,
     startHandler,
     sleep: async () => {},
     ...overrides
@@ -149,6 +151,8 @@ describe('batch controller dispatch', () => {
         new Map<string, ForgeTaskReading>(tasks.map((task) => [task.id, { pullRequest: 'none', remoteBranch: false }])),
       readOutsideMerged: async () => false,
       readRun: () => NO_RUN,
+      launchedProcessAlive: () => false,
+      engineRunInFlight: () => false,
       startHandler: createBatchStartHandler(batch, startDeps, (options) => {
         fx.launchOptions.push(options)
         return startDeps.launch
