@@ -720,6 +720,8 @@ describe('surface-scope — controller-generated output', () => {
 
 const REPO_ROOT = join(import.meta.dir, '..', '..', '..', '..')
 const LONG_CASE_MS = 3 * 60 * 60_000
+/** The minutes-long real-writer cases run when asked for: the shared test shards stop a file at fifteen minutes. */
+const heavyIt = process.env.VINAYA_GENERATED_REPLAY === '1' ? it : it.skip
 
 function sh(cwd: string, ...args: string[]): string {
   return execFileSync(
@@ -1014,7 +1016,7 @@ describe('surface-scope — byte parity of every writer over a main tree', () =>
     expect(run.outputs.get(path)?.toString('utf8')).toBe(text.replace(/^version:.*$/m, next))
   })
 
-  it(
+  heavyIt(
     'the configuration golden writer reproduces the committed snapshot byte for byte',
     () => {
       const configured = BUILT_IN_GENERATORS['config-golden'].outputs
@@ -1028,7 +1030,7 @@ describe('surface-scope — byte parity of every writer over a main tree', () =>
     LONG_CASE_MS
   )
 
-  it(
+  heavyIt(
     'the installer finds every owned file current on a main tree, so it writes none',
     () => {
       const run = proveDeterministicOutput(
@@ -1050,7 +1052,10 @@ describe('surface-scope — a controller commit for each generator, judged by th
   const registered = registeredOutputs()
 
   for (const generated of GENERATED_CASES) {
-    it(
+    // The scenario and version writers finish in seconds; the installer, package writer and golden renderer each take
+    // minutes per case, so they run only when VINAYA_GENERATED_REPLAY=1 asks for the real-writer replay.
+    const caseIt = ['loop-scenario-baseline', 'process-version'].includes(generated.id) ? it : heavyIt
+    caseIt(
       `${generated.id}: accepts the controller's own output outside the Surface, and refuses the same path changed any other way`,
       async () => {
         const root = caseRepo(generated.stale)
