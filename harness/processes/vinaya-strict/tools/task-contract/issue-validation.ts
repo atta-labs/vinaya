@@ -3250,6 +3250,30 @@ export function checkIntroducedConfigKeysCovered(
   return { status: errors.length > 0 ? 'fail' : 'pass', errors }
 }
 
+/** The repository configuration file a task may pin. */
+export const REPOSITORY_CONFIG_FILE = 'vinaya.config.json'
+
+/**
+ * A task whose Boundary pins both a source file of the configuration schema
+ * and the repository configuration file itself. The Engine validates the task
+ * branch's configuration with the default branch's schema code, so a key the
+ * branch's schema adds and its configuration uses is refused at every local
+ * check and push until the schema change has merged. Pure over the body and
+ * the schema file list; paths compare exactly, never by basename.
+ */
+export function checkSchemaAndConfigSplit(body: string, schemaFiles: readonly string[]): IssueSectionResult {
+  const pinned = boundaryPinnedFiles(body)
+  if (!pinned.includes(REPOSITORY_CONFIG_FILE)) return { status: 'pass', errors: [] }
+  const schemaPinned = schemaFiles.filter((f) => pinned.includes(f))
+  if (schemaPinned.length === 0) return { status: 'pass', errors: [] }
+  return {
+    status: 'fail',
+    errors: [
+      `issue-validation Boundary/schema and its use: the Boundary pins the configuration schema file ${schemaPinned.map((f) => `\`${f}\``).join(' and ')} together with \`${REPOSITORY_CONFIG_FILE}\`. The Engine's local checks validate the task branch's configuration with the default branch's schema, so a key this task adds to the schema and uses in the configuration is refused at every push. Split the work: the schema and the code that reads the key in one task, and the configuration that uses it in a follow-up task that depends on the first.`
+    ]
+  }
+}
+
 /**
  * The files a task's Boundary PINS — every backticked, file-shaped path in
  * the Boundary field, minus the ones its own `Out:` clause names (a path
