@@ -789,6 +789,7 @@ jobs:
     needs: build
     if: needs.build.outputs.sandbox == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     permissions:
       contents: read
       issues: read
@@ -825,8 +826,23 @@ jobs:
       # cannot create its nested user namespace, even with this sysctl.
       - name: Install the Linux sandbox tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y bubblewrap socat ripgrep
+          # A hung mirror download once held this step for hours: each attempt
+          # is time-bounded, apt retries and times out its own downloads, and
+          # the whole install is attempted a bounded number of times.
+          apt_opts='-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30'
+          install_tools() {
+            sudo timeout 240 apt-get $apt_opts update &&
+              sudo timeout 240 apt-get $apt_opts install -y bubblewrap socat ripgrep
+          }
+          attempt=1
+          until install_tools; do
+            if [ "$attempt" -ge 3 ]; then
+              echo "The Linux sandbox tools did not install after $attempt attempts" >&2
+              exit 1
+            fi
+            attempt=$((attempt + 1))
+            sleep 10
+          done
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The tools this repository's own checks need (`ci.setup`, today
       # gitleaks), as a Developer's machine has them — so `check --all`

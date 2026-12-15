@@ -125,6 +125,7 @@ const workflowWithoutProducers = [
   "workflow:sandbox-conformance-macos.yml:sandbox-conformance-macos:Install the checks' own tool",
   'workflow:sandbox-conformance-macos.yml:sandbox-conformance-macos:Run the suite under both sandboxes',
   'workflow:sandbox-conformance-macos.yml:sandbox-conformance-macos:Record the advisory suite result',
+  'workflow:sandbox-conformance-macos-rerun.yml:rerun-unacquired-job:Re-run the job when no runner acquired it and no newer run superseded it',
   'workflow:ci.yml:aggregate:Every mandatory job succeeded and every job the CI plan requires succeeded',
   'workflow:test-independence.yml:independence:Install dependencies',
   'workflow:test-independence.yml:independence:Build the Vinaya CLI for the repository suite',
@@ -436,7 +437,7 @@ describe('log entry-path producer inventory', () => {
 
   it("keeps today's no-producer list explicit and shrinking", () => {
     const noProducer = inventory.filter((row) => row.noProducer)
-    expect(noProducer).toHaveLength(134)
+    expect(noProducer).toHaveLength(135)
     expect(noProducer.every((row) => row.noProducer!.trim().length > 0)).toBe(true)
   })
 })

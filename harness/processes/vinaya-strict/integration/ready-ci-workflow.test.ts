@@ -30,6 +30,7 @@ type Job = {
   needs?: string | string[]
   outputs?: Record<string, string>
   'runs-on'?: string
+  'timeout-minutes'?: number
   steps?: Step[]
 }
 const workflow = parse(readFileSync(join(REPO_ROOT, READY_TESTS_WORKFLOW), 'utf8')) as { jobs: Record<string, Job> }
@@ -189,6 +190,46 @@ describe('the required CI check a deferred run waits on', () => {
     const suite = job?.steps?.find((s) => s.name === 'Run the suite under both sandboxes')
     expect(suite?.['continue-on-error']).toBe(true)
     expect(job?.steps?.find((s) => s.name === 'Record the advisory suite result')?.if).toBe(`${EXPR} !cancelled() }}`)
+  })
+
+  it('re-runs a macOS sandbox job no runner acquired, once per attempt below three and never a superseded run', () => {
+    const file = readFileSync(join(REPO_ROOT, '.github/workflows/sandbox-conformance-macos-rerun.yml'), 'utf8')
+    const rerun = parse(file) as {
+      on: { workflow_run: { workflows: string[]; types: string[] } }
+      jobs: Record<string, Job & { permissions?: Record<string, string>; 'timeout-minutes'?: number }>
+    }
+    expect(rerun.on.workflow_run.workflows).toEqual(['Sandbox conformance (macOS)'])
+    expect(rerun.on.workflow_run.types).toEqual(['completed'])
+    const job = rerun.jobs['rerun-unacquired-job']
+    expect(job?.if).toContain("github.event.workflow_run.conclusion == 'cancelled'")
+    expect(job?.if).toContain('github.event.workflow_run.run_attempt < 3')
+    expect(job?.permissions).toEqual({ actions: 'write', contents: 'read' })
+    // Nothing is checked out or executed from the pull request.
+    expect(job?.steps?.some((s) => s.uses !== undefined)).toBe(false)
+    const run = job?.steps?.[0]?.run ?? ''
+    // Newest run of the workflow for the branch; a superseded run is left alone.
+    expect(run).toContain('actions/workflows/$WORKFLOW_ID/runs')
+    expect(run).toContain('"$newest" != "$RUN_ID"')
+    // The job's own conclusion and empty step list, never the annotation wording.
+    expect(run).toContain('.conclusion == "cancelled" and (.steps | length) == 0')
+    expect(run).not.toContain('not acquired')
+    // Only that job is re-run, by its id.
+    expect(run).toContain('actions/jobs/$job_id/rerun')
+    expect(run).not.toContain('actions/runs/$RUN_ID/rerun')
+  })
+
+  it('bounds the sandbox conformance jobs by time, and the Linux tool install by attempt and by command', () => {
+    expect(workflow.jobs['sandbox-conformance']?.['timeout-minutes']).toBe(60)
+    expect(macos.jobs['sandbox-conformance-macos']?.['timeout-minutes']).toBe(60)
+    const install = workflow.jobs['sandbox-conformance']?.steps?.find(
+      (s) => s.name === 'Install the Linux sandbox tools'
+    )
+    const run = install?.run ?? ''
+    expect(run).toContain('timeout 240 apt-get')
+    expect(run).toContain('Acquire::Retries=3')
+    expect(run).toContain('Acquire::http::Timeout=30')
+    expect(run).toContain('until install_tools')
+    expect(run).toContain('"$attempt" -ge 3')
   })
 
   it('passes when the plan is valid and bound, and every job it requires succeeded', () => {
