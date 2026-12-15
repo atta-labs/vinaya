@@ -387,6 +387,29 @@ describe('a conflict re-entry in a fresh run generation', () => {
   })
 })
 
+describe('a send-back ruling re-entry in a fresh run generation', () => {
+  const detail =
+    "The Principal sent pull request #9 back to you (ruling 9-3).\n\n--- Principal ruling 9-3 ---\nRename the flag before merging.\n--- end of the Principal's ruling ---"
+  const reentry = {
+    'reconcile-external-state': sentBack({ kind: 'principal-send-back', headBefore: 'h1', detail }, 1)
+  }
+
+  test('a send-back ruling leads the first-turn prompt', () => {
+    const prompt = developerPrompt('x', { ...FACTS, flow: 'v2' }, reentry)
+    expect(prompt).toContain(detail)
+    expect(prompt).toContain('Rename the flag before merging.')
+    expect(prompt.indexOf(detail)).toBeLessThan(prompt.indexOf('# Frozen brief'))
+    expect(prompt.indexOf(detail)).toBeLessThan(prompt.indexOf(renderDeveloperDoctrineBlock(FACTS.doctrine!)))
+  })
+
+  test('a continued session gets the ruling as its delta prompt', () => {
+    const results = { develop: mech(0), ...reentry }
+    const prompt = developerPrompt('x', FACTS, results, { resumeSessionId: SESSION })
+    expect(prompt).toContain(detail)
+    expect(prompt).not.toContain('# Frozen brief')
+  })
+})
+
 describe('the assumptions instruction, in version 2 only', () => {
   test('a version 2 first turn and a later version 2 turn are asked for assumptions; a version 1 turn is not', () => {
     const later = { develop: mech(0), 'build-revision-handoff': mech(0, JSON.stringify(handoff)) }

@@ -139,6 +139,8 @@ export interface Scenario {
   pullRequestLookupFails?: (world: World) => boolean
   /** The verdict comments the forge holds on the pull request, newest of each role; default none. */
   postedVerdicts?: (world: World) => { reviewer: string | null; security: string | null } | null
+  /** The Principal send-back ruling the posted approvals do not yet bind, as the forge read gives it; default none. */
+  unconsumedSendBack?: (world: World) => { ordinal: number; text: string } | null
   /** What the forge holds of a carried verdict once posted, given the body posted; default the body itself. */
   carriedPostBody?: (body: string) => string
   /** The open pull request's head's CI once every run on it completed, as the reconcile step reads it; default green. */
@@ -695,6 +697,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
         const merged = { reviewer: newest('reviewer'), security: newest('security') }
         return base === null && world.carriedPosts.length === 0 ? null : merged
       },
+      readUnconsumedSendBack: () => scenario.unconsumedSendBack?.(world) ?? null,
       readCheckExcerpt: (jobId) => scenario.jobExcerpts?.[jobId] ?? null,
       stagedPullRequest: () => world.staged,
       findOpenPullRequest: () => (world.prOpen && !scenario.pullRequestLookupFails?.(world) ? { number: PR } : null),

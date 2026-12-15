@@ -3143,3 +3143,47 @@ describe('a deferred repair push leaves a receipt for each approved explicit Tes
     }
   })
 })
+
+for (const agent of ['claude', 'codex'] as const) {
+  describe(`a published pull request sent back by a Principal ruling (${agent})`, () => {
+    beforeAll(setUpWorld)
+    afterAll(tearDownWorld)
+    const ruling = { ordinal: 3, text: 'Rename the flag before merging.' }
+    const attachedSentBack = (): Parameters<typeof runV2>[1] => {
+      let posted: { reviewer: string; security: string } | null = null
+      return {
+        attachAtRound: 1,
+        setUp: (world) => {
+          world.commit(true)
+          // The approvals were cast before the send-back; the review inputs now bind the send-back's ordinal.
+          posted = world.approvalsOfHead({ rulingOrdinal: 0 })
+          world.rulingOrdinal = ruling.ordinal
+        },
+        postedVerdicts: () => posted,
+        unconsumedSendBack: () => ruling
+      }
+    }
+
+    test('a send-back re-entry sends the Developer back with the ruling text on both agents', async () => {
+      const observed = await runV2(agent, attachedSentBack())
+      expect(observed.spawns.developer).toBeGreaterThanOrEqual(1)
+      const first = observed.prompts.developer[0] ?? ''
+      expect(first).toContain('Rename the flag before merging.')
+      expect(first).toContain("Principal's ruling")
+      expect(first.indexOf('Rename the flag before merging.')).toBeLessThan(first.indexOf('# Frozen brief'))
+      expect(records(observed, 'reconcile-external-state')[0]?.sendBack?.kind).toBe('principal-send-back')
+    })
+
+    test('both reviewers judge the head the sent-back turn produced, with no approval carried', async () => {
+      const observed = await runV2(agent, attachedSentBack())
+      expect(observed.spawns['code-reviewer']).toBe(1)
+      expect(observed.spawns['security-reviewer']).toBe(1)
+      expect(observed.steps.map((step) => step.node)).toContain('dispatch-reviewers')
+    })
+
+    test('no unconsumed send-back leaves the reconcile step attaching as before', async () => {
+      const observed = await runV2(agent, { ...attachedSentBack(), unconsumedSendBack: () => null })
+      expect(records(observed, 'reconcile-external-state')[0]?.sendBack ?? null).toBeNull()
+    })
+  })
+}

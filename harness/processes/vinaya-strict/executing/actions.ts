@@ -528,6 +528,8 @@ export type SendBackKind =
   // Version 2: a ready push or a pull request's opening refused an approved head, or CI was red on it.
   | 'ready-refused'
   | 'ci-red'
+  // Version 2: the Principal's `send-back` ruling on a published pull request that its approvals do not yet bind.
+  | 'principal-send-back'
 
 export interface SendBack {
   kind: SendBackKind
@@ -1809,6 +1811,9 @@ export const EXIT_CONFLICT_REENTRY = 2
 /** The reconcile step's exit code when every run on the open pull request's head completed and CI is red (version 2). */
 export const EXIT_CI_RED_REENTRY = 3
 
+/** The reconcile step's exit code when the open pull request carries a Principal `send-back` ruling its approvals do not yet bind (version 2). */
+export const EXIT_SEND_BACK_REENTRY = 4
+
 /**
  * The start decision's predicate: the Developer is due when the reconcile step found no open pull request, or found
  * one in conflict with the default branch or red on its head, and recorded what the Developer's first turn answers.
@@ -1817,7 +1822,8 @@ export function isDevelopmentDue(examined: StepNodeResult): boolean {
   return (
     examined.exitCode === EXIT_NO_OPEN_PR ||
     examined.exitCode === EXIT_CONFLICT_REENTRY ||
-    examined.exitCode === EXIT_CI_RED_REENTRY
+    examined.exitCode === EXIT_CI_RED_REENTRY ||
+    examined.exitCode === EXIT_SEND_BACK_REENTRY
   )
 }
 
