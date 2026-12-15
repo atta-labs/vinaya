@@ -1,0 +1,180 @@
+import type { PauseReason } from '@harness/workflow/tools/dev-review-policy/types'
+import type { PauseDisposition } from './start'
+
+/**
+ * The batch's eligibility decision: one snapshot in, one disposition per task
+ * out. The decision is pure. It reads no clock, file or network, launches
+ * nothing and writes nothing; the caller gathers the snapshot from the code
+ * host and from this host's run records.
+ */
+
+/** The state of a task's pull request as the code host reports it. */
+export type BatchPullRequestState = 'none' | 'open' | 'closed' | 'merged'
+
+/** Who must act on a paused task. */
+export type PauseAddressee = 'principal' | 'operator'
+
+/** The pause a task's run is held in, already past any later publication that superseded it. */
+export type BatchPauseReading = {
+  reason: PauseReason
+  detail?: string
+  disposition: PauseDisposition
+}
+
+/**
+ * What this host's run records say about a task.
+ *
+ * `driverLive` is a live driver or an accepted start still coming up. It never
+ * outranks `publishedRound`: the Engine runner stays alive after publication to
+ * watch the pull request, so a live driver beside a published round is a
+ * published task, not a running one. `pause` is null when no pause holds the
+ * run or a later publication superseded it.
+ */
+export type BatchRunReading = {
+  recorded: boolean
+  driverLive: boolean
+  publishedRound: number | null
+  pause: BatchPauseReading | null
+}
+
+export const NO_RUN: BatchRunReading = { recorded: false, driverLive: false, publishedRound: null, pause: null }
+
+export type BatchTaskSnapshot = {
+  id: string
+  dependsOn: readonly string[]
+  conflictsWith: readonly string[]
+  pullRequest: BatchPullRequestState
+  /** The Principal closed the Issue by hand and the dispatch gate recognizes it as merged. */
+  handClosedMerged?: boolean
+  cancelled: boolean
+  run: BatchRunReading
+}
+
+export type BatchSnapshot = {
+  capacity: number
+  tasks: readonly BatchTaskSnapshot[]
+}
+
+export type TaskDisposition =
+  | { kind: 'ready' }
+  | { kind: 'running' }
+  | { kind: 'waiting_dependency'; unmerged: string[] }
+  | { kind: 'waiting_conflict'; siblings: string[] }
+  | { kind: 'waiting_capacity'; inUse: number; capacity: number }
+  | { kind: 'paused'; reason: PauseReason; detail?: string; addressee: PauseAddressee }
+  | { kind: 'published' }
+  | { kind: 'merged' }
+  | { kind: 'cancelled' }
+
+export type BatchDecision = { id: string; disposition: TaskDisposition }
+
+const TASK_NUMBER = /^\d+$/
+
+/** Ascending task number; a non-numeric id sorts after the numbers, by text. */
+export function compareTaskIds(a: string, b: string): number {
+  const aNumeric = TASK_NUMBER.test(a)
+  const bNumeric = TASK_NUMBER.test(b)
+  if (aNumeric && bNumeric) return Number(a) - Number(b)
+  if (aNumeric) return -1
+  if (bNumeric) return 1
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+function isMerged(task: BatchTaskSnapshot): boolean {
+  return task.pullRequest === 'merged' || task.handClosedMerged === true
+}
+
+/** A pause resolved as cancel is a cancellation, whatever the cancelled flag says. */
+function isCancelled(task: BatchTaskSnapshot): boolean {
+  return task.cancelled || task.run.pause?.disposition === 'resolved_cancel'
+}
+
+/** The seat a pause waits on: the Principal owes a ruling; every other pause continues through the Operator. */
+export function pauseAddressee(disposition: PauseDisposition): PauseAddressee {
+  return disposition === 'awaiting_ruling' ? 'principal' : 'operator'
+}
+
+/** A sibling occupies its collision domain while its pull request is open or a run on this host exists. */
+function occupiesCollisionDomain(task: BatchTaskSnapshot): boolean {
+  if (isMerged(task)) return false
+  if (task.pullRequest === 'open') return true
+  if (isCancelled(task)) return false
+  const { recorded, driverLive, publishedRound, pause } = task.run
+  return recorded || driverLive || publishedRound !== null || pause !== null
+}
+
+/** The disposition a task holds regardless of siblings and capacity, or null when it is a start candidate. */
+function settledDisposition(task: BatchTaskSnapshot): TaskDisposition | null {
+  if (isMerged(task)) return { kind: 'merged' }
+  if (isCancelled(task)) return { kind: 'cancelled' }
+  const { pause, publishedRound, driverLive } = task.run
+  if (pause) {
+    return { kind: 'paused', reason: pause.reason, detail: pause.detail, addressee: pauseAddressee(pause.disposition) }
+  }
+  if (publishedRound !== null) return { kind: 'published' }
+  if (driverLive) return { kind: 'running' }
+  // An open pull request with no run on this host belongs to a run elsewhere: published work, not a start.
+  if (task.pullRequest === 'open') return { kind: 'published' }
+  return null
+}
+
+/**
+ * Give every task in the snapshot exactly one disposition.
+ *
+ * A candidate is ready only when every Depends-on task is merged, no
+ * Conflicts-with sibling occupies its collision domain, and a capacity slot is
+ * free. Only running tasks hold a slot; paused and published tasks do not.
+ * Candidates are taken in ascending task number, and a candidate that conflicts
+ * with one already taken waits on it. The result is in ascending task number.
+ */
+export function decideBatch(snapshot: BatchSnapshot): BatchDecision[] {
+  const tasks = [...snapshot.tasks].sort((a, b) => compareTaskIds(a.id, b.id))
+  const byId = new Map(tasks.map((task) => [task.id, task]))
+  const conflictPairs = new Set<string>()
+  for (const task of tasks) {
+    for (const other of task.conflictsWith) {
+      conflictPairs.add(`${task.id}|${other}`)
+      conflictPairs.add(`${other}|${task.id}`)
+    }
+  }
+  const conflicts = (a: string, b: string): boolean => a !== b && conflictPairs.has(`${a}|${b}`)
+
+  const settled = new Map<string, TaskDisposition>()
+  for (const task of tasks) {
+    const disposition = settledDisposition(task)
+    if (disposition) settled.set(task.id, disposition)
+  }
+  const inUse = tasks.filter((task) => settled.get(task.id)?.kind === 'running').length
+  let free = Math.max(0, snapshot.capacity - inUse)
+  const taken: string[] = []
+
+  return tasks.map((task): BatchDecision => {
+    const disposition = settled.get(task.id)
+    if (disposition) return { id: task.id, disposition }
+
+    const unmerged = [...new Set(task.dependsOn)]
+      .filter((dep) => {
+        const target = byId.get(dep)
+        return !target || !isMerged(target)
+      })
+      .sort(compareTaskIds)
+    if (unmerged.length > 0) return { id: task.id, disposition: { kind: 'waiting_dependency', unmerged } }
+
+    const blocking = tasks
+      .filter((other) => conflicts(task.id, other.id) && occupiesCollisionDomain(other))
+      .map((other) => other.id)
+    const raced = taken.filter((id) => conflicts(task.id, id))
+    const siblings = [...new Set([...blocking, ...raced])].sort(compareTaskIds)
+    if (siblings.length > 0) return { id: task.id, disposition: { kind: 'waiting_conflict', siblings } }
+
+    if (free <= 0) {
+      return {
+        id: task.id,
+        disposition: { kind: 'waiting_capacity', inUse: inUse + taken.length, capacity: snapshot.capacity }
+      }
+    }
+    free -= 1
+    taken.push(task.id)
+    return { id: task.id, disposition: { kind: 'ready' } }
+  })
+}
