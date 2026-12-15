@@ -72,6 +72,14 @@ The work block of `log.run.started` names the task the run is for: `ref`, `title
 | `log.change.closed` | event `vinaya.change.closed` | Closed without merging: when, by whom; linked to the run's trace |
 | `log.change.reverted` | event `vinaya.change.reverted` | When, why |
 | `log.change.incident` | event `vinaya.change.incident` | Severity, link |
+| `log.batch.started` | event `vinaya.batch.started` | Tranche, batch identity |
+| `log.batch.taskDispatched` | event `vinaya.batch.task_dispatched` | Tranche, batch identity, task number and Issue |
+| `log.batch.taskWaiting` | event `vinaya.batch.task_waiting` | Tranche, batch identity, task number and Issue, waiting reason |
+| `log.batch.taskPaused` | event `vinaya.batch.task_paused` | Tranche, batch identity, task number and Issue, addressee |
+| `log.batch.taskReadyToMerge` | event `vinaya.batch.task_ready_to_merge` | Tranche, batch identity, task number and Issue |
+| `log.batch.taskMerged` | event `vinaya.batch.task_merged` | Tranche, batch identity, task number and Issue |
+| `log.batch.completed` | event `vinaya.batch.completed` | Tranche, batch identity, task numbers and Issues with their outcomes and Principal ruling counts, wall time in milliseconds |
+| `log.batch.startRefused` | event `vinaya.batch.start_refused` | Tranche, batch identity, refusal reason |
 | `log.person.asked` | span `vinaya.person {kind}` starts | Kind (authority, strategy, product), why, the decision asked for; how to answer, when the loop records it (short text, for example the command to run) |
 | `log.person.answered` | that span ends | The answer, who gave it |
 | `log.forge.validated` | event `vinaya.forge.validated` | A forge write checked before it is made |
@@ -82,6 +90,42 @@ The work block of `log.run.started` names the task the run is for: `ref`, `title
 | `log.custom.recorded` | event `<namespace>.<name>` | A declared event and its fields; the record is marked reported whatever the handle's provenance. A refused event writes no such record: it writes one `vinaya.command.completed` record, action `log.emit`, result `refused`, the refusal's reason as its error type, and the event's name as target only when it is shaped like a declared name |
 
 <!-- VINAYA:CLAIM: packages/log-sdk/src/writer/agent.ts contains:[A.agentEffort]: options.effort, -->
+
+A caller can connect with a batch-owned `runId` to write batch events on the handle's trace before any run, round or agent span starts. Every batch event takes `tranche` and `batchId` and records them as `vinaya.batch.tranche` and `vinaya.batch.id`. A task event also records `taskNumber` as a string and `issue` as a number under `vinaya.batch.task.number` and `vinaya.batch.task.issue`. Waiting and start refusal use `vinaya.reason`. A task pause uses `vinaya.batch.task.addressee`.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/batch.ts contains:{ [A.runId]: core.runId, [A.batchTranche]: batch.tranche, [A.batchId]: batch.batchId, ...attrs }, -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/batch.ts contains:runSpanRef(core) -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/batch.ts contains:export type BatchTask = BatchIdentity & { taskNumber: string; issue: number } -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/batch.ts contains:recordTask(core, E.batchTaskWaiting, task, { [A.reason]: task.reason }) -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/batch.ts contains:recordTask(core, E.batchTaskPaused, task, { [A.batchTaskAddressee]: task.addressee }) -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/batch.ts contains:record(core, E.batchStartRefused, batch, { [A.reason]: batch.reason }) -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:batchTranche: 'vinaya.batch.tranche', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:batchId: 'vinaya.batch.id', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:batchTaskNumber: 'vinaya.batch.task.number', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:batchTaskIssue: 'vinaya.batch.task.issue', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:batchTaskAddressee: 'vinaya.batch.task.addressee', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:reason: 'vinaya.reason', -->
+
+`log.batch.completed` writes `vinaya.batch.task_numbers`, `vinaya.batch.task_issues`, `vinaya.batch.task_outcomes` and `vinaya.batch.task_ruling_counts` as arrays in the order the caller supplies the tasks. The values at the same index describe the same task. The event records `wallMs` as `vinaya.batch.wall_ms`.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/batch.ts contains:[A.batchTaskNumbers]: batch.tasks.map((task) => task.taskNumber), -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/batch.ts contains:[A.batchTaskIssues]: batch.tasks.map((task) => task.issue), -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/batch.ts contains:[A.batchTaskOutcomes]: batch.tasks.map((task) => task.outcome), -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/batch.ts contains:[A.batchTaskRulingCounts]: batch.tasks.map((task) => task.rulingCount), -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/batch.ts contains:[A.batchWallMs]: batch.wallMs -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:batchTaskNumbers: 'vinaya.batch.task_numbers', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:batchTaskIssues: 'vinaya.batch.task_issues', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:batchTaskOutcomes: 'vinaya.batch.task_outcomes', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:batchTaskRulingCounts: 'vinaya.batch.task_ruling_counts', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:batchWallMs: 'vinaya.batch.wall_ms' -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:batchStarted: 'vinaya.batch.started', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:batchTaskDispatched: 'vinaya.batch.task_dispatched', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:batchTaskWaiting: 'vinaya.batch.task_waiting', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:batchTaskPaused: 'vinaya.batch.task_paused', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:batchTaskReadyToMerge: 'vinaya.batch.task_ready_to_merge', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:batchTaskMerged: 'vinaya.batch.task_merged', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:batchCompleted: 'vinaya.batch.completed', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:batchStartRefused: 'vinaya.batch.start_refused' -->
 
 The handle also has `flush()`, `shutdown()` and `writeSpan()` (a span whose start and end times the caller already has), which record nothing of their own. It also has `swept({ records, outcome, rule, endTime })`, which closes a run no runner ended from its records, read wherever the caller found them (the Log server or a local copy): each pause and round still open in them ends at `endTime` (the pause by `run`, the round `stopped`), then the run span is written whole from its start with the outcome, `vinaya.actor` `sweep` and the rule as `vinaya.reason`. It returns `false` and writes nothing when the records hold no open run start, so a run a runner ended is never written over.
 
@@ -129,7 +173,7 @@ A line is set aside, with a rejected receipt and an entry in `setAside` (not in 
 
 The contract check the sender runs on a line — `reservedNamesOf` to collect a document's `vinaya.*` names and `checkReservedNames` to find the first one outside the catalogue — is exported from the package, together with `traceIdFor`, the run's trace id. The stored-record contract module re-exports all three, so a receiver that loads only the contract modules, such as the Log server's Worker, checks a received record exactly as the sender checked it and selects one run's records by the same trace id.
 
-The package declares two public entries. The root entry, `@attalabs/vinaya-log-sdk`, holds everything this document describes. The contract entry, `@attalabs/vinaya-log-sdk/contract`, holds the stored-event contract alone: what the custom-event, redaction, schema and store contract modules export, the store module's re-exported record check and trace id included, and nothing else. Every name it exports is also exported by the root entry. It loads no Node module a Worker runtime lacks: its one Node module is `node:crypto`, for the trace id, which a Worker has under `nodejs_compat`. Like the root entry, it names its source under the `source` and `bun` conditions and its built files under `types`, `import` and `default`; it also names its source under `workerd`, so a Worker's bundler reads it with no build of the package. The Log server's Worker reads it; the command line and the harness import the package by its root name only.
+The package declares four public entries: the root entry, the contract entry, the catalogue entry and the custom-event entry. The root entry, `@attalabs/vinaya-log-sdk`, holds everything this document describes. The contract entry, `@attalabs/vinaya-log-sdk/contract`, holds the stored-event contract alone: what the custom-event, redaction, schema and store contract modules export, the store module's re-exported record check and trace id included, and nothing else. Every name it exports is also exported by the root entry. It loads no Node module a Worker runtime lacks: its one Node module is `node:crypto`, for the trace id, which a Worker has under `nodejs_compat`. Like the root entry, it names its source under the `source` and `bun` conditions and its built files under `types`, `import` and `default`; it also names its source under `workerd`, so a Worker's bundler reads it with no build of the package. The Log server's Worker reads it. The custom-event entry, `@attalabs/vinaya-log-sdk/custom`, holds the custom-event declaration contract alone, the module `src/contract/custom.ts` and nothing else; every runtime name it exports is also exported by the root entry, and it names its source under `source` and `bun` and its built files under `types`, `import` and `default`, as the catalogue entry does. The command line and the harness import the package by its root name or by any entry the package manifest declares, never by a relative path into the package or a subpath it does not declare; the harness's shared test setup reaches the package through the custom-event entry alone, so a change to any other source file of the package does not select every test.
 
 <!-- VINAYA:CLAIM: packages/log-sdk/src/contract-entry.ts contains:export * from './contract/store.js' -->
 

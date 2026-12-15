@@ -54,6 +54,12 @@ function parseSupersede(rest: string[], usage: string): { reason: string; surfac
   return hasSupersede ? { reason: reason as string, surfaceIn } : undefined
 }
 
+/** Names each Surface or edge change the review record accepted without review. */
+function writeAccepted(accepted: string[] | undefined): void {
+  if (accepted === undefined) return
+  process.stdout.write(`Review record current despite: ${accepted.join('; ')}\n`)
+}
+
 const TASK_BRIEF_USAGE = [
   'Usage: vinaya-task-brief <tranche> <n> [--supersede --reason <text> [--surface-in <glob,...>]]',
   '   or: vinaya-task-brief --issue <n> [--supersede --reason <text> [--surface-in <glob,...>]]'
@@ -85,6 +91,7 @@ export async function taskBriefCommand(args: string[]): Promise<void> {
     const result = await prepareTaskOrIssue({ issue: issueN, supersede })
     process.stdout.write(`${result.brief}\n`)
     process.stdout.write(`\nPosted (v${result.version}): ${result.commentUrl}\n`)
+    writeAccepted(result.acceptedWithoutReview)
     return
   }
 
@@ -105,6 +112,7 @@ export async function taskBriefCommand(args: string[]): Promise<void> {
   const result = await prepareTaskOrIssue({ tranche: trancheSlug, n, supersede })
   process.stdout.write(`${result.brief}\n`)
   process.stdout.write(`\nPosted (v${result.version}): ${result.commentUrl}\n`)
+  writeAccepted(result.acceptedWithoutReview)
 }
 
 // Run as a program (`vinaya-task-brief`): started through the shared program entry.

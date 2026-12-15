@@ -21,6 +21,7 @@
       "@attalabs/test-selection": ["../test-selection/src/index.ts"],
       "@attalabs/vinaya-engine": ["../vinaya-engine/src/index.ts"],
       "@attalabs/vinaya-log-sdk": ["../log-sdk/src/index.ts"],
+      "@attalabs/vinaya-log-sdk/custom": ["../log-sdk/src/contract/custom.ts"],
       "@harness/kernel/*": ["../../harness/kernel/*"],
       "@harness/workflow/*": ["../../harness/processes/vinaya-strict/*"]
     }

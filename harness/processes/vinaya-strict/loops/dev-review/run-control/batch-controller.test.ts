@@ -1,0 +1,385 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  BATCH_EXIT,
+  type BatchControllerDeps,
+  createBatchController,
+  createBatchStartHandler,
+  type ForgeTaskReading,
+  OUTSIDE_RUN_DETAIL,
+  pullRequestStateOf
+} from './batch-controller'
+import { NO_RUN } from './batch-eligibility'
+import type { BatchRunReading } from './batch-eligibility'
+import { type BatchRecord, dispatchClaimPath, recordBatch } from './batch-record'
+import type { LaunchOptions, StartRecord, TaskStartDeps } from './start'
+
+const repo = { owner: 'acme', repo: 'widgets' }
+const tranche = 'published-plan'
+const ISSUES: Record<string, number> = { '1': 101, '2': 102, '3': 103 }
+
+let runtimeDir: string
+
+beforeEach(() => {
+  runtimeDir = mkdtempSync(join(realpathSync(tmpdir()), 'vinaya-batch-controller-'))
+})
+
+afterEach(() => {
+  rmSync(runtimeDir, { recursive: true, force: true })
+})
+
+function makeBatch(
+  tasks: { id: string; dependsOn?: string[]; conflictsWith?: string[] }[],
+  capacity = 2,
+  options: { model?: string; effort?: 'high' } = {}
+): BatchRecord {
+  return recordBatch(runtimeDir, repo, { tranche, agent: 'claude', capacity, ...options }, [
+    ...tasks.map(({ id, dependsOn = [], conflictsWith = [] }) => ({
+      id,
+      issue: ISSUES[id] as number,
+      dependsOn,
+      conflictsWith
+    }))
+  ])
+}
+
+type Fixture = {
+  launches: { ref: unknown; agent: string; issue: number }[]
+  launchOptions: LaunchOptions[]
+  claimedBeforeLaunch: boolean[]
+  store: Map<string, StartRecord>
+  startDeps: (launchDelayMs?: number) => TaskStartDeps
+}
+
+function fixture(): Fixture {
+  const launches: Fixture['launches'] = []
+  const launchOptions: LaunchOptions[] = []
+  const claimedBeforeLaunch: boolean[] = []
+  const store = new Map<string, StartRecord>()
+  return {
+    launches,
+    launchOptions,
+    claimedBeforeLaunch,
+    store,
+    startDeps: (launchDelayMs = 0) => ({
+      repoRoot: () => '/checkout',
+      store: {
+        existing: (id) => store.get(id) ?? null,
+        claim: (record) => {
+          const held = store.get(record.requestId)
+          if (held) return { claimed: false, record: held }
+          store.set(record.requestId, record)
+          return { claimed: true, record }
+        },
+        update: (record) => {
+          store.set(record.requestId, record)
+        },
+        release: (id) => {
+          store.delete(id)
+        }
+      },
+      agent: () => 'codex',
+      resolveIssue: (ref) => ('id' in ref ? (ISSUES[ref.id] ?? null) : ref.issue),
+      issueFacts: () => ({ kind: 'issue', open: true, tranche: null }),
+      isRunAlive: () => false,
+      loopState: () => ({ kind: 'no_driver' }),
+      pauseDisposition: () => 'none',
+      heldAgent: () => null,
+      resume: async () => ({ ok: false as const, error: { kind: 'precondition' as const, message: 'unused' } }),
+      rulingPlacement: () => null,
+      isPidAlive: () => false,
+      processSnapshot: () => null,
+      captureChildSnapshot: () => null,
+      pruneClaims: () => {},
+      launch: async (target) => {
+        claimedBeforeLaunch.push(store.size > 0)
+        launches.push(target)
+        if (launchDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, launchDelayMs))
+        return { status: 'confirmed', pid: null }
+      },
+      now: () => '2026-12-15T00:00:00.000Z'
+    })
+  }
+}
+
+function controllerFor(
+  batch: BatchRecord,
+  fx: Fixture,
+  overrides: Partial<BatchControllerDeps> = {},
+  launchDelayMs = 0
+) {
+  const startHandler = createBatchStartHandler(batch, fx.startDeps(launchDelayMs), (options) => {
+    fx.launchOptions.push(options)
+    return fx.startDeps(launchDelayMs).launch
+  })
+  // The fixture's launch closes over its own deps object; route every launch through one shared list.
+  const deps: BatchControllerDeps = {
+    runtimeDir,
+    repo,
+    readForge: async (_, tasks) =>
+      new Map(tasks.map((task) => [task.id, { pullRequest: 'none', remoteBranch: false }])),
+    readOutsideMerged: async () => false,
+    readRun: () => NO_RUN,
+    launchedProcessAlive: () => false,
+    engineRunInFlight: () => false,
+    startHandler,
+    sleep: async () => {},
+    ...overrides
+  }
+  return createBatchController(batch, deps)
+}
+
+describe('batch controller dispatch', () => {
+  test('starts two independent tasks in parallel at capacity two, with a claim written before each launch', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }, { id: '2' }, { id: '3' }], 2, { model: 'test-model', effort: 'high' })
+    const claimBeforeLaunch: boolean[] = []
+    const startDeps = fx.startDeps(20)
+    const base = startDeps.launch
+    startDeps.launch = async (target, meta) => {
+      claimBeforeLaunch.push(
+        existsSync(dispatchClaimPath(runtimeDir, { batch: tranche, repo }, (target.ref as { id: string }).id))
+      )
+      return base(target, meta)
+    }
+    const controller = createBatchController(batch, {
+      runtimeDir,
+      repo,
+      readForge: async (_, tasks) =>
+        new Map<string, ForgeTaskReading>(tasks.map((task) => [task.id, { pullRequest: 'none', remoteBranch: false }])),
+      readOutsideMerged: async () => false,
+      readRun: () => NO_RUN,
+      launchedProcessAlive: () => false,
+      engineRunInFlight: () => false,
+      startHandler: createBatchStartHandler(batch, startDeps, (options) => {
+        fx.launchOptions.push(options)
+        return startDeps.launch
+      }),
+      sleep: async () => {}
+    })
+
+    const started = Date.now()
+    const { decisions, dispatched } = await controller.tick()
+    expect(decisions.map(({ id, disposition }) => [id, disposition.kind])).toEqual([
+      ['1', 'ready'],
+      ['2', 'ready'],
+      ['3', 'waiting_capacity']
+    ])
+    expect(dispatched.map((outcome) => [outcome.task, outcome.outcome])).toEqual([
+      ['1', 'started'],
+      ['2', 'started']
+    ])
+    // Parallel: two 20ms launches finish well under their sum.
+    expect(Date.now() - started).toBeLessThan(200)
+    expect(fx.launches).toHaveLength(2)
+    expect(claimBeforeLaunch).toEqual([true, true])
+    // The batch's agent, model and effort reach the launch, not the repository default.
+    expect(fx.launchOptions).toEqual([{ model: 'test-model', effort: 'high' }])
+    expect(fx.launches.every((launch) => launch.agent === 'claude')).toBe(true)
+  })
+
+  test('a repeated tick reconciles through the start handler and launches nothing new', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }, { id: '2' }])
+    const controller = controllerFor(batch, fx)
+    await controller.tick()
+    expect(fx.launches).toHaveLength(2)
+    const second = await controller.tick()
+    expect(second.dispatched.map((outcome) => outcome.outcome)).toEqual(['already_claimed', 'already_claimed'])
+    expect(fx.launches).toHaveLength(2)
+  })
+
+  test('two dispatches of one task racing in a batch start one worker', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }])
+    const controller = controllerFor(batch, fx, {}, 30)
+    const task = batch.tasks[0]
+    if (!task) throw new Error('fixture has a task')
+    const [a, b] = await Promise.all([controller.dispatch(task), controller.dispatch(task)])
+    expect(a).toEqual(b)
+    expect(fx.launches).toHaveLength(1)
+  })
+
+  test('two batch processes for one tranche start one worker', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }])
+    const first = controllerFor(batch, fx, {}, 30)
+    const second = controllerFor(batch, fx, {}, 30)
+    const task = batch.tasks[0]
+    if (!task) throw new Error('fixture has a task')
+    const outcomes = await Promise.all([first.dispatch(task), second.dispatch(task)])
+    expect(outcomes.map((outcome) => outcome.outcome).sort()).toEqual(['held_elsewhere', 'started'])
+    expect(fx.launches).toHaveLength(1)
+    // The lock is released: a later dispatch reconciles through the handler, still one launch.
+    expect((await second.dispatch(task)).outcome).toBe('already_claimed')
+    expect(fx.launches).toHaveLength(1)
+  })
+
+  test('a dispatch reads this host again under the lock and starts nothing when a run appeared', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }])
+    const task = batch.tasks[0]
+    if (!task) throw new Error('fixture has a task')
+    const running: BatchRunReading = { ...NO_RUN, recorded: true, driverLive: true }
+    const controller = controllerFor(batch, fx, { readRun: () => running })
+    expect((await controller.dispatch(task)).outcome).toBe('has_run')
+    expect(fx.launches).toHaveLength(0)
+  })
+
+  test('a remote branch with no run on this host is held for the Principal and never started', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }, { id: '2' }])
+    const controller = controllerFor(batch, fx, {
+      readForge: async (_, tasks) =>
+        new Map<string, ForgeTaskReading>(
+          tasks.map((task) => [
+            task.id,
+            task.id === '1' ? { pullRequest: 'none', remoteBranch: true } : { pullRequest: 'none', remoteBranch: false }
+          ])
+        )
+    })
+    const { decisions, dispatched } = await controller.tick()
+    expect(decisions[0]).toEqual({
+      id: '1',
+      disposition: { kind: 'paused', reason: 'escalation', detail: OUTSIDE_RUN_DETAIL, addressee: 'principal' }
+    })
+    expect(dispatched.map((outcome) => outcome.task)).toEqual(['2'])
+    expect(fx.launches.map((launch) => launch.issue)).toEqual([102])
+  })
+
+  test('an open pull request with no run on this host is held, a merged one is not', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }, { id: '2' }])
+    const controller = controllerFor(batch, fx, {
+      readForge: async () =>
+        new Map<string, ForgeTaskReading>([
+          ['1', { pullRequest: 'open', remoteBranch: true }],
+          ['2', { pullRequest: 'merged', remoteBranch: true }]
+        ])
+    })
+    const { decisions, dispatched } = await controller.tick()
+    expect(decisions.map(({ id, disposition }) => [id, disposition.kind])).toEqual([
+      ['1', 'paused'],
+      ['2', 'merged']
+    ])
+    expect(dispatched).toEqual([])
+  })
+
+  test('a branch this host dispatched itself is not another host', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }])
+    const forge = { pullRequest: 'none', remoteBranch: false } as ForgeTaskReading
+    const controller = controllerFor(batch, fx, { readForge: async () => new Map([['1', forge]]) })
+    await controller.tick()
+    forge.remoteBranch = true
+    const { decisions } = await controller.tick()
+    expect(decisions[0]?.disposition.kind).toBe('ready')
+    expect(fx.launches).toHaveLength(1)
+  })
+
+  test('a dependency on a closed Issue outside the batch counts as merged only when completed', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1', dependsOn: ['#999'] }])
+    const waiting = controllerFor(batch, fx, { readOutsideMerged: async () => false })
+    expect((await waiting.tick()).decisions[0]?.disposition.kind).toBe('waiting_dependency')
+    const merged = controllerFor(batch, fx, { readOutsideMerged: async () => true })
+    expect((await merged.tick()).decisions[0]?.disposition.kind).toBe('ready')
+  })
+
+  test('a dependency edge to a batch Issue waits on that task until its pull request merges', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }, { id: '2', dependsOn: ['#101'] }])
+    const prs = new Map<string, ForgeTaskReading['pullRequest']>([['1', 'none']])
+    const controller = controllerFor(batch, fx, {
+      readForge: async (_, tasks) =>
+        new Map(tasks.map((task) => [task.id, { pullRequest: prs.get(task.id) ?? 'none', remoteBranch: false }]))
+    })
+    expect((await controller.tick()).decisions.map(({ disposition }) => disposition.kind)).toEqual([
+      'ready',
+      'waiting_dependency'
+    ])
+    prs.set('1', 'merged')
+    expect((await controller.tick()).decisions.map(({ disposition }) => disposition.kind)).toEqual(['merged', 'ready'])
+  })
+})
+
+describe('batch controller ending', () => {
+  function runFor(pullRequests: Record<string, 'merged' | 'none'>, run: Record<string, BatchRunReading> = {}) {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }, { id: '2' }])
+    return controllerFor(batch, fx, {
+      readForge: async (_, tasks) =>
+        new Map(tasks.map((task) => [task.id, { pullRequest: pullRequests[task.id] ?? 'none', remoteBranch: false }])),
+      readRun: (task) => run[task.id] ?? NO_RUN
+    })
+  }
+
+  test('exits 0 once every task is merged', async () => {
+    expect(await runFor({ '1': 'merged', '2': 'merged' }).run()).toBe(BATCH_EXIT.merged)
+  })
+
+  test('exits with its own code when a task is paused', async () => {
+    const paused: BatchRunReading = {
+      recorded: true,
+      driverLive: false,
+      publishedRound: null,
+      pause: { reason: 'max_rounds', disposition: 'awaiting_ruling' }
+    }
+    expect(await runFor({ '1': 'merged' }, { '2': paused }).run()).toBe(BATCH_EXIT.paused)
+  })
+
+  test('exits with its own code when a task is cancelled and none is paused', async () => {
+    const cancelled: BatchRunReading = {
+      recorded: true,
+      driverLive: false,
+      publishedRound: null,
+      pause: { reason: 'max_rounds', disposition: 'resolved_cancel' }
+    }
+    expect(await runFor({ '1': 'merged' }, { '2': cancelled }).run()).toBe(BATCH_EXIT.cancelled)
+  })
+
+  test('the three endings and the failure exit with four different codes', () => {
+    expect(new Set(Object.values(BATCH_EXIT)).size).toBe(4)
+  })
+
+  test('keeps re-reading on its interval until the batch ends', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }])
+    let reads = 0
+    const sleeps: number[] = []
+    const controller = controllerFor(batch, fx, {
+      intervalMs: 1234,
+      readForge: async () => {
+        reads += 1
+        return new Map([['1', { pullRequest: reads >= 3 ? 'merged' : 'none', remoteBranch: false }]])
+      },
+      sleep: async (ms) => {
+        sleeps.push(ms)
+      }
+    })
+    expect(await controller.run()).toBe(BATCH_EXIT.merged)
+    expect(reads).toBe(3)
+    expect(sleeps).toEqual([1234, 1234])
+  })
+
+  test('a batch that cannot move exits one', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1', dependsOn: ['#999'] }])
+    const lines: string[] = []
+    const controller = controllerFor(batch, fx, { log: (line) => lines.push(line) })
+    expect(await controller.run()).toBe(BATCH_EXIT.failed)
+    expect(lines.join('\n')).toContain('cannot move')
+  })
+})
+
+describe('pull request state', () => {
+  test('merged outranks open outranks closed, and a fork never counts', () => {
+    expect(pullRequestStateOf([])).toBe('none')
+    expect(pullRequestStateOf([{ state: 'CLOSED' }])).toBe('closed')
+    expect(pullRequestStateOf([{ state: 'CLOSED' }, { state: 'OPEN' }])).toBe('open')
+    expect(pullRequestStateOf([{ state: 'OPEN' }, { state: 'MERGED' }])).toBe('merged')
+    expect(pullRequestStateOf([{ state: 'OPEN', isCrossRepository: true }])).toBe('none')
+  })
+})

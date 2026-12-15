@@ -1,0 +1,369 @@
+import { randomUUID } from 'node:crypto'
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, unlinkSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { z } from 'zod'
+import { exclusiveCreateFile, syncDirectory } from '@harness/kernel/connectors/checkpoint/control-store/index'
+import { type BatchScope, ensureRunDir, isSafeRepoSegment, runPath } from '@harness/kernel/run-paths'
+import { DISPATCH_EFFORT_LEVELS } from '../dispatch/dispatch'
+import { DISPATCH_AGENTS } from '@harness/workflow/tools/task-contract/dispatch-task'
+
+const identitySchema = z.object({
+  tranche: z.string(),
+  agent: z.enum(DISPATCH_AGENTS),
+  model: z.string().min(1).optional(),
+  effort: z.enum(DISPATCH_EFFORT_LEVELS).optional(),
+  capacity: z.number().int().positive()
+})
+
+const taskSchema = z.object({
+  id: z.string(),
+  issue: z.number().int().positive(),
+  dependsOn: z.array(z.string()),
+  conflictsWith: z.array(z.string())
+})
+
+const recordSchema = identitySchema.extend({
+  repo: z.object({ owner: z.string(), repo: z.string() }),
+  version: z.literal(1),
+  id: z.string().uuid(),
+  createdAt: z.string().datetime(),
+  tasks: z.array(taskSchema)
+})
+
+export type BatchIdentity = z.infer<typeof identitySchema>
+export type BatchTask = z.infer<typeof taskSchema>
+export type BatchRecord = z.infer<typeof recordSchema>
+
+export function batchRecordPath(runtimeDir: string, scope: BatchScope): string {
+  return runPath(runtimeDir, scope, { area: 'task', file: 'batch.json' })
+}
+
+/** A concurrent reader can see a linked record before its publisher syncs the name. */
+function syncBatchPath(path: string, runtimeDir: string): void {
+  const root = resolve(runtimeDir)
+  let directory = dirname(resolve(path))
+  while (directory !== root) {
+    syncDirectory(directory)
+    directory = dirname(directory)
+  }
+  syncDirectory(root)
+}
+
+/** Before linking a record, finish syncing any runtime ancestors created by a concurrent starter. */
+function syncRuntimeParents(runtimeDir: string): void {
+  let directory = dirname(resolve(runtimeDir))
+  for (;;) {
+    try {
+      syncDirectory(directory)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'EACCES' || code === 'EPERM') return
+      throw error
+    }
+    const parent = dirname(directory)
+    if (parent === directory) return
+    directory = parent
+  }
+}
+
+function canonicalRepo(repo: BatchScope['repo']): BatchScope['repo'] {
+  return { owner: repo.owner.toLowerCase(), repo: repo.repo.toLowerCase() }
+}
+
+/** A corrupt or unreadable record still occupies the batch slot. */
+export function readBatchRecord(runtimeDir: string, scope: BatchScope): BatchRecord | null {
+  const path = batchRecordPath(runtimeDir, scope)
+  let fd: number
+  try {
+    lstatSync(path)
+    ensureRunDir(dirname(path), runtimeDir)
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error('expected a regular file')
+    const record = recordSchema.parse(JSON.parse(readFileSync(fd, 'utf8')))
+    const repo = canonicalRepo(scope.repo)
+    if (record.tranche !== scope.batch || record.repo.owner !== repo.owner || record.repo.repo !== repo.repo) {
+      throw new Error('the stored repository or tranche does not match its path')
+    }
+    syncBatchPath(path, runtimeDir)
+    return record
+  } catch (error) {
+    throw new Error(
+      `Cannot read the batch record at ${path}: ${error instanceof Error ? error.message : String(error)}`
+    )
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/** A held record represents a live batch for the tranche. */
+export function existingBatch(
+  runtimeDir: string,
+  repo: BatchScope['repo'],
+  identity: BatchIdentity,
+  capacityError?: string
+): BatchRecord | null {
+  const record = readBatchRecord(runtimeDir, { batch: identity.tranche, repo })
+  if (
+    record &&
+    (record.agent !== identity.agent ||
+      record.model !== identity.model ||
+      record.effort !== identity.effort ||
+      record.capacity !== identity.capacity)
+  ) {
+    throw new Error(
+      [`Tranche ${identity.tranche} already has live batch ${record.id} with different start options.`, capacityError]
+        .filter(Boolean)
+        .join(' ')
+    )
+  }
+  return record
+}
+
+export function recordBatch(
+  runtimeDir: string,
+  repo: BatchScope['repo'],
+  identity: BatchIdentity,
+  tasks: BatchTask[]
+): BatchRecord {
+  const record = recordSchema.parse({
+    tranche: identity.tranche,
+    repo: canonicalRepo(repo),
+    agent: identity.agent,
+    ...(identity.model === undefined ? {} : { model: identity.model }),
+    ...(identity.effort === undefined ? {} : { effort: identity.effort }),
+    capacity: identity.capacity,
+    version: 1,
+    id: randomUUID(),
+    createdAt: new Date().toISOString(),
+    tasks
+  })
+  const path = batchRecordPath(runtimeDir, { batch: identity.tranche, repo })
+  ensureRunDir(dirname(path), runtimeDir, true)
+  syncRuntimeParents(runtimeDir)
+  const claim = exclusiveCreateFile(path, `${JSON.stringify(record, null, 2)}\n`, runtimeDir)
+  if (claim.created) {
+    syncBatchPath(path, runtimeDir)
+    return record
+  }
+
+  // Another starter linked its record first. Apply the same identity rule to its record.
+  const winner = existingBatch(runtimeDir, repo, identity)
+  if (!winner) throw new Error(`The batch record for ${identity.tranche} disappeared during start.`)
+  return winner
+}
+
+const dispatchClaimSchema = z.object({
+  version: z.literal(1),
+  batchId: z.string().uuid(),
+  task: z.string(),
+  issue: z.number().int().positive(),
+  claimedAt: z.string().datetime(),
+  pid: z.number().int().positive()
+})
+
+/** The durable note that a batch is about to launch a task, written before the launch. */
+export type DispatchClaim = z.infer<typeof dispatchClaimSchema>
+
+function requireSafeTask(taskId: string): void {
+  if (!isSafeRepoSegment(taskId)) {
+    throw new Error(`a dispatch names a task id that is not a safe path segment: ${taskId}`)
+  }
+}
+
+/** `<batch directory>/control/dispatch-<task>.json`, beside the batch record. */
+export function dispatchClaimPath(runtimeDir: string, scope: BatchScope, taskId: string): string {
+  requireSafeTask(taskId)
+  return runPath(runtimeDir, scope, { area: 'control', file: `dispatch-${taskId}.json` })
+}
+
+/** The claim a task already holds, or null. A corrupt claim throws: it still stands for a dispatch. */
+export function readDispatchClaim(runtimeDir: string, scope: BatchScope, taskId: string): DispatchClaim | null {
+  const path = dispatchClaimPath(runtimeDir, scope, taskId)
+  let text: string
+  try {
+    text = readFileSync(path, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+  try {
+    return dispatchClaimSchema.parse(JSON.parse(text))
+  } catch (error) {
+    throw new Error(
+      `Cannot read the dispatch claim at ${path}: ${error instanceof Error ? error.message : String(error)}`
+    )
+  }
+}
+
+/**
+ * Record that this batch is about to launch `task`, before the launch. The first writer
+ * for a task creates the claim; every later call returns the one already there.
+ */
+export function recordDispatchClaim(
+  runtimeDir: string,
+  repo: BatchScope['repo'],
+  batch: Pick<BatchRecord, 'id' | 'tranche'>,
+  task: Pick<BatchTask, 'id' | 'issue'>,
+  now: () => Date = () => new Date()
+): { created: boolean; claim: DispatchClaim } {
+  const scope = { batch: batch.tranche, repo }
+  const claim = dispatchClaimSchema.parse({
+    version: 1,
+    batchId: batch.id,
+    task: task.id,
+    issue: task.issue,
+    claimedAt: now().toISOString(),
+    pid: process.pid
+  })
+  const path = dispatchClaimPath(runtimeDir, scope, task.id)
+  const written = exclusiveCreateFile(path, `${JSON.stringify(claim, null, 2)}\n`, runtimeDir)
+  if (written.created) return { created: true, claim }
+  const existing = readDispatchClaim(runtimeDir, scope, task.id)
+  if (!existing) throw new Error(`The dispatch claim for task ${task.id} disappeared during dispatch.`)
+  return { created: false, claim: existing }
+}
+
+export type DispatchLock = { release: () => void }
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+/**
+ * Hold the one dispatch slot for a task on this host, across every batch process for the tranche.
+ * Null when a live process holds it or the holder cannot be read. A lock left by a dead process
+ * is taken over.
+ */
+export function acquireDispatchLock(
+  runtimeDir: string,
+  scope: BatchScope,
+  taskId: string,
+  isAlive: (pid: number) => boolean = pidAlive
+): DispatchLock | null {
+  requireSafeTask(taskId)
+  const path = runPath(runtimeDir, scope, { area: 'control', file: `dispatch-${taskId}.lock` })
+  const body = `${JSON.stringify({ pid: process.pid })}\n`
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (exclusiveCreateFile(path, body, runtimeDir).created) {
+      return {
+        release: () => {
+          try {
+            unlinkSync(path)
+          } catch {
+            // already gone
+          }
+        }
+      }
+    }
+    let holder: unknown
+    try {
+      holder = (JSON.parse(readFileSync(path, 'utf8')) as { pid?: unknown }).pid
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
+      return null
+    }
+    if (typeof holder !== 'number' || isAlive(holder)) return null
+    try {
+      unlinkSync(path)
+    } catch {
+      // another process took it over first; read it again
+    }
+  }
+  return null
+}
+
+// --- the completed record -----------------------------------------------------
+
+/** Why a task counts as cancelled: its pause was resolved as cancel, or its Issue was closed as not planned. */
+export const CANCEL_CAUSES = ['pause_resolved_as_cancel', 'issue_closed_as_not_planned'] as const
+export type CancelCause = (typeof CANCEL_CAUSES)[number]
+
+const taskOutcomeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('merged'), pullRequest: z.number().int().positive().nullable() }),
+  z.object({ kind: z.literal('cancelled'), cause: z.enum(CANCEL_CAUSES) })
+])
+
+const completionSchema = z.object({
+  version: z.literal(1),
+  batchId: z.string().uuid(),
+  tranche: z.string(),
+  completedAt: z.string().datetime(),
+  /** Milliseconds from the batch record's creation to its completion. */
+  wallTimeMs: z.number().int().nonnegative(),
+  tasks: z.array(
+    z.object({
+      id: z.string(),
+      issue: z.number().int().positive(),
+      outcome: taskOutcomeSchema,
+      /** The number of Principal rulings the task's Issue and its pull request received. */
+      rulings: z.number().int().nonnegative()
+    })
+  )
+})
+
+export type TaskOutcome = z.infer<typeof taskOutcomeSchema>
+export type BatchCompletion = z.infer<typeof completionSchema>
+export type CompletedTask = BatchCompletion['tasks'][number]
+
+/** `<batch directory>/completed.json`, beside the batch record. */
+export function batchCompletionPath(runtimeDir: string, scope: BatchScope): string {
+  return runPath(runtimeDir, scope, { area: 'task', file: 'completed.json' })
+}
+
+/** The completed record of a batch, or null while it is not completed. A corrupt record throws: it still stands for a completion. */
+export function readBatchCompletion(runtimeDir: string, scope: BatchScope): BatchCompletion | null {
+  const path = batchCompletionPath(runtimeDir, scope)
+  let text: string
+  try {
+    text = readFileSync(path, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+  try {
+    return completionSchema.parse(JSON.parse(text))
+  } catch (error) {
+    throw new Error(
+      `Cannot read the completed record at ${path}: ${error instanceof Error ? error.message : String(error)}`
+    )
+  }
+}
+
+/**
+ * Record that the batch is completed. The first writer creates the record and every later call
+ * returns the one already there, so two batch processes agree on one completion.
+ */
+export function recordBatchCompletion(
+  runtimeDir: string,
+  repo: BatchScope['repo'],
+  batch: Pick<BatchRecord, 'id' | 'tranche' | 'createdAt'>,
+  tasks: readonly CompletedTask[],
+  now: () => Date = () => new Date()
+): BatchCompletion {
+  const scope = { batch: batch.tranche, repo }
+  const completedAt = now()
+  const completion = completionSchema.parse({
+    version: 1,
+    batchId: batch.id,
+    tranche: batch.tranche,
+    completedAt: completedAt.toISOString(),
+    wallTimeMs: Math.max(0, completedAt.getTime() - Date.parse(batch.createdAt)),
+    tasks
+  })
+  const path = batchCompletionPath(runtimeDir, scope)
+  if (exclusiveCreateFile(path, `${JSON.stringify(completion, null, 2)}\n`, runtimeDir).created) return completion
+  const existing = readBatchCompletion(runtimeDir, scope)
+  if (!existing) throw new Error(`The completed record for ${batch.tranche} disappeared during completion.`)
+  return existing
+}

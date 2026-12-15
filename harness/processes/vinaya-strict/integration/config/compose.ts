@@ -57,6 +57,7 @@ import {
   parseTokensCollectDeclaration,
   type RoleEntry,
   resolveCollisionThreshold as sectionResolveCollisionThreshold,
+  resolveFactoryMode as sectionResolveFactoryMode,
   resolveGateCutovers as sectionResolveGateCutovers,
   resolveLocalPacingOverride,
   resolveReleaseActor as sectionResolveReleaseActor,
@@ -121,6 +122,8 @@ export const CONFIG_KEY_ORDER = [
   'proseGates',
   'projects',
   'dispatch',
+  'batch',
+  'factoryMode',
   'reviewPolicy',
   'securityScan',
   'gateCutovers',
@@ -289,7 +292,7 @@ export const loadConfig: () => VinayaConfig | null = loader.loadConfig
  * failures go back to the caller instead of `null` — used by `check` and task
  * runner selection, where a typo'd `checks` key must refuse, never print green.
  */
-export const loadConfigChecked: () => ConfigLoadResult = loader.loadConfigChecked
+export const loadConfigChecked: (scope?: 'repo-local') => ConfigLoadResult = loader.loadConfigChecked
 
 /**
  * Writes config to `<repoRoot or cwd>/vinaya.config.json` ('local') or
@@ -347,6 +350,7 @@ export function loadTaskRunner(override?: string): TaskRunner {
 
 // ── Resolvers, under the types they always had ─────────────────────────────
 
+export const resolveFactoryMode: (config: VinayaConfig | null) => boolean = sectionResolveFactoryMode
 export const resolveReleaseActor: (config: VinayaConfig | null) => string = sectionResolveReleaseActor
 export const resolveReviewPolicy: (config: VinayaConfig | null) => ReviewPolicy = sectionResolveReviewPolicy
 export const resolveSecurityScanCommand: (config: VinayaConfig | null) => readonly string[] | null =

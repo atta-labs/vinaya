@@ -9,6 +9,7 @@ import { ensureGhOnPath } from '@harness/kernel/adapters/code-host/github/gh-pat
 import {
   installServices,
   registerOperationRecord,
+  runBatch,
   runVibeReview,
   runVibeShip
 } from '@harness/workflow/integration/cli-services.js'
@@ -161,6 +162,18 @@ try {
         ;(await import('./commands/pr-rule.js')).prRuleCommand(rest)
       } else {
         console.error(`Unknown 'pr' subcommand: ${subcommand ?? '(none)'} (expected 'rule')`)
+        process.exit(2)
+      }
+      break
+    }
+    case 'batch': {
+      const [subcommand, ...rest] = args
+      if (subcommand === 'run') {
+        await (await import('./commands/batch.js')).batchRunCommand(rest, runBatch)
+      } else if (subcommand === '--help' || subcommand === '-h') {
+        printGroupHelp('batch')
+      } else {
+        console.error(`Unknown 'batch' subcommand: ${subcommand ?? '(none)'} (expected 'run')`)
         process.exit(2)
       }
       break

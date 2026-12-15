@@ -12,6 +12,7 @@ import {
   runDeterministicCase,
   sessionRuleViolations
 } from './adapter-contract.js'
+import { parseReviewResult, reviewResultJsonSchema } from '@harness/workflow/executing/code-reviewer/review-result.js'
 import { programFile } from '@harness/workflow/tools/programs.js'
 import {
   caseOutcome,
@@ -72,6 +73,45 @@ describe('the shared case list', () => {
     const [reviewerCase] = ADAPTER_CONTRACT_CASES.filter((c) => c.role === 'reviewer' && c.refusal !== true)
     expect(sessionRuleViolations([{ ...developerCase!, sessions: ['first'] }])).toHaveLength(1)
     expect(sessionRuleViolations([{ ...reviewerCase!, sessions: ['resumed'] }])).toHaveLength(1)
+  })
+
+  it('gives both reviewer schemas the same nullable continuation field and reads a result that omits it', () => {
+    const roles = ['code-reviewer', 'security-reviewer'] as const
+    const root = join(import.meta.dir, '../../../executing')
+    for (const role of roles) {
+      const onDisk = JSON.parse(readFileSync(join(root, role, 'output.schema.json'), 'utf8'))
+      const generated = reviewResultJsonSchema(role) as typeof onDisk
+      expect(onDisk).toEqual(generated)
+      const completed = generated.properties.reviewResult.anyOf[0]
+      const finding = completed.properties.findings.items
+      // The vendor's strict mode needs every property required, so absence is the null form on the wire.
+      expect(finding.required).toContain('continues')
+      expect(finding.properties.continues).toEqual({ anyOf: [{ type: 'string' }, { type: 'null' }] })
+      const result = (finding: Record<string, unknown>) => ({
+        reviewResult: {
+          schemaVersion: 1,
+          role,
+          headSha: 'h',
+          manifestDigest: 'd',
+          status: 'completed',
+          summary: 's',
+          findings: [finding],
+          objectiveResults: []
+        }
+      })
+      const severity = role === 'code-reviewer' ? 'MAJOR' : 'HIGH'
+      const base = { severity, file: 'a.ts', line: 1, description: 'x' }
+      const read = (finding: Record<string, unknown>) => {
+        const parsed = parseReviewResult(result(finding))
+        if (!parsed.ok || parsed.result.status !== 'completed') throw new Error('not accepted')
+        return parsed.result.findings[0]!.continues
+      }
+      expect(read(base)).toBeNull()
+      expect(read({ ...base, continues: null })).toBeNull()
+      expect(read({ ...base, continues: 'loop:F1' })).toBe('loop:F1')
+      // A continuation that is not a string is no review.
+      expect(parseReviewResult(result({ ...base, continues: 3 })).ok).toBe(false)
+    }
   })
 
   it('has one unique id and one deterministic driver per case', () => {

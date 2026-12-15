@@ -151,6 +151,8 @@ Repository policy derives the verdict from findings after applying prose caps an
 
 A re-pass reports the verified state of every prior finding id and judges new findings against the changed lines. The driver and policy evaluator validate coverage, delta eligibility and deferrals.
 
+In the Engine review loop the staged prior-findings input may list open finding identities. Each finding in your structured result carries a `continues` field: the identity of the open finding it is the same defect as, whichever seat raised it and wherever its line or wording has moved, or `null` for a new finding. Name an identity only for a finding in the same file, and name each identity at most once. Report the current evidence for the finding rather than wording carried over from the earlier one. The Engine ignores a `continues` value that names no open identity in the finding's file, so a wrong value never rejects the review.
+
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/bin/review-post.ts contains:export function noneFoundClaimCitesScanCheck( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/bin/review-post.ts contains:function scanCheckConclusionPasses(line: string): boolean { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/reviewer-dispatch.ts contains:if (!noneFoundClaimCitesScanCheck(secrets, null)) { -->

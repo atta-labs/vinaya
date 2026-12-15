@@ -2,6 +2,7 @@ import { assessRound, findingKey, recordDeveloperAttempt } from '../tools/dev-re
 import type {
   Confidence,
   DevReviewLoopEventInput,
+  FindingIdentity,
   LoopState,
   Observations,
   PauseReason,
@@ -89,7 +90,9 @@ import { probeAgentSandbox, type SandboxProbePlan } from '@harness/kernel/adapte
 import { ensureRunDir, runPath } from '@harness/kernel/run-paths'
 import {
   postForgeEffectOnce,
+  publishCarriedVerdicts,
   publishRound,
+  verdictJudgmentDigest,
   type PublishInput
 } from '../loops/dev-review/standalone/dev-review-loop/publication'
 import {
@@ -434,6 +437,8 @@ export interface BoundFunctions {
   readWorktreeHead: typeof readWorktreeHead
   writeHeldVerdict: typeof writeHeldVerdict
   publishRound: typeof publishRound
+  /** Posts the carried verdicts a pull request does not hold; the publication module's own function when unset. */
+  publishCarriedVerdicts?: typeof publishCarriedVerdicts
   /** The configured security-scan argv, or null when the repository sets none. */
   resolveSecurityScanCommand: () => readonly string[] | null
   /** Runs the scanner over the candidate directory. */
@@ -523,6 +528,8 @@ export type SendBackKind =
   // Version 2: a ready push or a pull request's opening refused an approved head, or CI was red on it.
   | 'ready-refused'
   | 'ci-red'
+  // Version 2: the Principal's `send-back` ruling on a published pull request that its approvals do not yet bind.
+  | 'principal-send-back'
 
 export interface SendBack {
   kind: SendBackKind
@@ -1148,8 +1155,14 @@ export function acceptedAssumptionsFor(results: Results, round: number, head: st
 
 /** One finding a review round handed the Developer, as that round's reviewer stated it. */
 export interface HandedFinding {
-  /** The controller's finding key (`<role>:<file>:<fingerprint>`): the identity budgets and contests are matched on. */
+  /** The controller's finding key (`<role>:<file>:<fingerprint>`): how this round's reviewer worded it. */
   key: string
+  /**
+   * The loop identity assessment issued the finding, which budgets and contests are matched on. Absent for a blocking
+   * finding no identity was issued to (a non-blocking one) and in a record written before identities existed, where
+   * the key stands in.
+   */
+  id?: string
   /** The reviewing seat that raised it; the fresh review of that same seat judges a contest of it. */
   role: VerdictObservation['role']
   severity: string
@@ -1160,22 +1173,30 @@ export interface HandedFinding {
 /**
  * The findings a review round hands the Developer, by the handoff id each one is named under (`R<round>-CR-<n>`,
  * `R<round>-SEC-<n>`). The ids come from the handoff's own numbering, never a second scheme: each finding is run
- * through `handoffFindings` alone, so a deferred finding, which the handoff omits, is omitted here too.
+ * through `handoffFindings` alone, so a deferred finding, which the handoff omits, is omitted here too. The handoff id
+ * stays the Developer's lookup handle; `identities` (the round's own assessment) adds the loop identity of each blocking
+ * finding, matched to its row by the seat and position it was reported at, so two findings of one seat each keep their own.
  */
-export function handedFindings(round: number, verdicts: readonly VerdictObservation[]): Record<string, HandedFinding> {
+export function handedFindings(
+  round: number,
+  verdicts: readonly VerdictObservation[],
+  identities: readonly FindingIdentity[] = []
+): Record<string, HandedFinding> {
   const handed: Record<string, HandedFinding> = {}
   for (const verdict of verdicts)
-    for (const finding of verdict.findings) {
+    verdict.findings.forEach((finding, position) => {
       const [entry] = handoffFindings(round, { ...verdict, findings: [finding] })
-      if (entry === undefined) continue
+      if (entry === undefined) return
+      const id = identities.find((issued) => issued.role === verdict.role && issued.index === position)?.id
       handed[entry.id] = {
         key: findingKey(verdict.role, finding),
+        ...(id === undefined ? {} : { id }),
         role: verdict.role,
         severity: finding.severity,
         location: finding.location ?? '',
         description: finding.description ?? ''
       }
-    }
+    })
   return handed
 }
 
@@ -1790,6 +1811,9 @@ export const EXIT_CONFLICT_REENTRY = 2
 /** The reconcile step's exit code when every run on the open pull request's head completed and CI is red (version 2). */
 export const EXIT_CI_RED_REENTRY = 3
 
+/** The reconcile step's exit code when the open pull request carries a Principal `send-back` ruling its approvals do not yet bind (version 2). */
+export const EXIT_SEND_BACK_REENTRY = 4
+
 /**
  * The start decision's predicate: the Developer is due when the reconcile step found no open pull request, or found
  * one in conflict with the default branch or red on its head, and recorded what the Developer's first turn answers.
@@ -1798,7 +1822,8 @@ export function isDevelopmentDue(examined: StepNodeResult): boolean {
   return (
     examined.exitCode === EXIT_NO_OPEN_PR ||
     examined.exitCode === EXIT_CONFLICT_REENTRY ||
-    examined.exitCode === EXIT_CI_RED_REENTRY
+    examined.exitCode === EXIT_CI_RED_REENTRY ||
+    examined.exitCode === EXIT_SEND_BACK_REENTRY
   )
 }
 
@@ -2536,10 +2561,16 @@ function assessVerdictsAction(task: TaskInput, context: ActionContext): { exitCo
   // The contests the Developer's accepted turn reported for exactly the candidate these reviewers judged. A contest
   // decides nothing here: the assessment reads the fresh verdicts, and a finding still blocking is an upheld contest.
   const reviewedHead = state0.pending?.stats.head
+  // A contest names the loop identity its finding was issued, or the finding's key in a record that predates identities.
   const contested =
-    reviewedHead === undefined ? [] : acceptedContestsFor(results, round, reviewedHead).map((contest) => contest.key)
+    reviewedHead === undefined
+      ? []
+      : acceptedContestsFor(results, round, reviewedHead).map((contest) => contest.id ?? contest.key)
   const assessment = assessRound(state0, { kind: 'verdicts', round, verdicts, returned, contested }, task.clock)
   const { decision, state } = assessment
+  // The identities this round's assessment issued, by the seat and position each finding was reported at.
+  const issued = state.findingLedger?.reports.at(-1)
+  const identities = issued?.round === round ? (issued.identities ?? []) : []
   // The findings set aside rather than let block, round by round, for the publish step to track.
   const deferredFindings = [
     ...recordedDeferredFindings(results).filter((entry) => entry.round !== round),
@@ -2550,7 +2581,7 @@ function assessVerdictsAction(task: TaskInput, context: ActionContext): { exitCo
     events: assessment.events,
     deferredFindings,
     // The findings this round hands the Developer, so a contest of one can be tied to its seat and finding.
-    handedFindings: handedFindings(round, verdicts),
+    handedFindings: handedFindings(round, verdicts, identities),
     sendBack: decision.type === 'publish' ? null : { kind: 'review' }
   })
   if (decision.type === 'pause') {
@@ -3494,10 +3525,34 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
       const expectedHead = readHead(task.worktreePath)
       if (expectedHead === null) throw new Error(`harness.publish could not read the head of ${task.worktreePath}`)
       const results = context?.results ?? {}
-      // Carried approvals are already posted, each addressed to the head it judged: nothing is posted again, and
-      // none is relabeled as a review of the repaired head. The gate binds them to it by the pull request's own patch.
-      if (task.flow === 'v2' && carriedApprovals(results) !== null)
+      // Carried approvals are posted only where the pull request does not hold them, each as cast and addressed to
+      // the head it judged: none is relabeled as a review of the repaired head. The gate binds them to it by the
+      // pull request's own patch.
+      const carried = task.flow === 'v2' ? carriedApprovals(results) : null
+      if (carried !== null) {
+        const baseline = carried.baseline
+        if (!baseline?.reviewer || !baseline.security || !carried.judgedHead)
+          throw new Error('harness.publish found carried approvals with no recorded pair or judged head')
+        // The pull request's newest verdict of each seat decides by judgment, not by wording; an unreadable
+        // pull request shows nothing posted, and the once-per-judgment post makes a repeat a no-op.
+        const held = safeRead(() => task.v2?.readPostedVerdicts?.(pr.number) ?? null)
+        const missing = (['reviewer', 'security'] as const)
+          .filter((seat) => {
+            const posted = held?.[seat]
+            return (
+              posted == null || verdictJudgmentDigest(posted, seat) !== verdictJudgmentDigest(baseline[seat]!, seat)
+            )
+          })
+          .map((seat) => ({ seat, body: baseline[seat]! }))
+        if (missing.length > 0)
+          (task.bound?.publishCarriedVerdicts ?? publishCarriedVerdicts)(task.runtimeDir, {
+            task: task.publish({ prNumber: pr.number, expectedHead, round: task.reviewRound() }).task,
+            prNumber: pr.number,
+            judgedHead: carried.judgedHead,
+            verdicts: missing
+          })
         return ok(JSON.stringify({ events: heldCompletionEvents(results), carried: true }))
+      }
       if (task.flow === 'v2') {
         const raw = stdoutOf(results['open-pull-request'])
         const published = raw

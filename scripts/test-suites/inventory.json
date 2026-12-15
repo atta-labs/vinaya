@@ -460,6 +460,21 @@
       "reason": "Each reads the advisory macOS sandbox workflow from disk and asserts its job and steps."
     },
     {
+      "id": "ci-macos-rerun-workflow",
+      "kind": "config",
+      "paths": [".github/workflows/sandbox-conformance-macos-rerun.yml"],
+      "readers": [
+        {
+          "kind": "raw-bytes",
+          "tests": [
+            "harness/processes/vinaya-strict/integration/log/client/log-entry-paths.test.ts",
+            "harness/processes/vinaya-strict/integration/ready-ci-workflow.test.ts"
+          ]
+        }
+      ],
+      "reason": "Each reads the workflow that re-runs the advisory macOS sandbox job from disk and asserts its trigger, permissions and steps."
+    },
+    {
       "id": "test-independence-workflow",
       "kind": "config",
       "paths": [".github/workflows/test-independence.yml"],

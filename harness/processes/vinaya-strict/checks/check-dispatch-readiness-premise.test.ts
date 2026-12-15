@@ -147,6 +147,22 @@ describe('check-dispatch-readiness: runIssueMode (task-run-v1 21, #541, O2, roun
       rmSync(binDir, { recursive: true, force: true })
     }
   })
+
+  it('a vibe Issue carrying only its Boundary passes the rationale gate as a light record', async () => {
+    const binDir = mkdtempSync(join(tmpdir(), 'dispatch-readiness-issue-bin-'))
+    try {
+      writeFakeGh(binDir, {
+        number: 541,
+        state: 'OPEN',
+        body: '**Boundary** — The change stays in one folder. Pinned files: `README.md`.',
+        labels: [{ name: 'vinaya/vibe' }]
+      })
+      const result = await runBin(binDir, { BRANCH: 'task/issue-541', VINAYA_REPO: 'atta-labs/vinaya-fixture' })
+      expect(result.stderr).not.toContain('dispatch-gate rationale')
+    } finally {
+      rmSync(binDir, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('check-dispatch-readiness: PREMISE_FILE on a non-task branch (PREMISE_FILE itself stays inert)', () => {

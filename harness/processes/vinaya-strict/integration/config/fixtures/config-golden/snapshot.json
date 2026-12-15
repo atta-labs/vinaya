@@ -13,6 +13,8 @@
     "proseGates",
     "projects",
     "dispatch",
+    "batch",
+    "factoryMode",
     "reviewPolicy",
     "securityScan",
     "gateCutovers",

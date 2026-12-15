@@ -983,6 +983,28 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     example: `{ "logs": { "url": "https://ingest.example.com/vinaya" } }`
   },
   {
+    key: 'batch',
+    type: 'object (optional)',
+    semantics: ['Configuration for starting batches of tasks from published tranches.'],
+    example: `{ "batch": { "maxCapacity": 4 } }`
+  },
+  {
+    key: 'batch.maxCapacity',
+    type: 'positive integer (optional)',
+    semantics: [
+      'Caps the capacity of a new `batch run`. Omit this key to cap capacity at one. The command reports the configured maximum on refusal.'
+    ],
+    example: `{ "batch": { "maxCapacity": 4 } }`
+  },
+  {
+    key: 'factoryMode',
+    type: 'boolean (optional)',
+    semantics: [
+      "Lets a batch merge a task's pull request itself, once the code host reports it mergeable and clean at the head the run published, its required checks are green, the newest code review approves and the newest security review passes that head, and no Principal ruling is newer than the publication. Absent means off: the batch shows the task as ready to merge and merges nothing, then continues when a person merges. Read from the default branch's configuration only, so a pull request cannot turn it on for itself. The changesets release pull request is never merged by a batch."
+    ],
+    example: `{ "factoryMode": true }`
+  },
+  {
     key: 'runtimeDir',
     type: 'string (optional)',
     semantics: [

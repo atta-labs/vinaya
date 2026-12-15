@@ -41,7 +41,11 @@ import {
   pauseBoundRulingDigest,
   type PauseBoundRuling
 } from '../../tools/task-contract/review-input-manifest'
-import { extractPauseBoundRuling } from '../../tools/task-contract/verdict-extraction'
+import {
+  extractCodeReviewVerdict,
+  extractPauseBoundRuling,
+  extractSecurityReviewVerdict
+} from '../../tools/task-contract/verdict-extraction'
 import {
   isIssueNotFoundError,
   objectivesOf,
@@ -52,7 +56,9 @@ import { isPrincipal, isWaiverLabelActorVerified, WAIVER_LABEL_REVIEW } from '..
 import {
   newestScopeRulingOrdinal,
   parseRulingIdentity,
-  principalRulingTextById
+  principalRulingKindById,
+  principalRulingTextById,
+  type RulingComment
 } from '../../tools/task-contract/ruling-ordinal'
 import { parseDeveloperRoundMarker } from '../../tools/task-contract/review-status'
 import { resolveNewestFrozenBrief } from '../../tools/task-contract/brief-validation'
@@ -608,6 +614,56 @@ export function readPostedReviewVerdicts(prNumber: number): PostedVerdictBodies 
     pr.comments.map((c) => ({ body: c.body, author: c.author?.login ?? null })),
     principals
   )
+}
+
+/** A Principal `send-back` ruling the posted approvals do not yet bind: its ordinal and its text after the marker line. */
+export type UnconsumedSendBack = { ordinal: number; text: string }
+
+/**
+ * The ruling ordinal a pair of posted approvals binds: the lower of the two verdicts' `Ruling ordinal:` lines, `0` for a
+ * verdict that carries none or a role with no verdict at all.
+ */
+export function approvalsBoundOrdinal(posted: PostedVerdictBodies): number {
+  const bound = (body: string | null, extract: typeof extractCodeReviewVerdict): number =>
+    body === null ? 0 : (extract([body]).rulingOrdinal ?? 0)
+  return Math.min(
+    bound(posted.reviewer, extractCodeReviewVerdict),
+    bound(posted.security, extractSecurityReviewVerdict)
+  )
+}
+
+/**
+ * Pure: the Principal `send-back` ruling on pull request `prNumber` that its posted approvals do not yet bind. The
+ * approval-binding ordinal (`newestScopeRulingOrdinal`) is compared with the ordinal the approvals bind; when it is
+ * newer, the ruling it names must be a send-back, read from its marker only (`principalRulingKindById`) and only from a
+ * principal-authored comment. Any other kind at that ordinal, an ambiguous identity or an unreadable text is not a
+ * send-back to act on: `null`.
+ */
+export function unconsumedSendBackOf(
+  comments: readonly RulingComment[],
+  principals: readonly string[],
+  prNumber: number,
+  posted: PostedVerdictBodies
+): UnconsumedSendBack | null {
+  const ordinal = newestScopeRulingOrdinal(comments, principals, prNumber)
+  if (ordinal <= approvalsBoundOrdinal(posted)) return null
+  const identity = `${prNumber}-${ordinal}`
+  if (principalRulingKindById(comments, principals, identity) !== 'send-back') return null
+  const text = principalRulingTextById(comments, principals, identity)
+  return text === null ? null : { ordinal, text }
+}
+
+/**
+ * The live read behind `unconsumedSendBackOf`: pull request `prNumber`'s comments and the Principal list from the
+ * default branch's trust anchor. Throws when either cannot be read, so a caller never takes an unreadable forge for
+ * "no send-back".
+ */
+export function readUnconsumedSendBack(prNumber: number): UnconsumedSendBack | null {
+  const pr = fetchPr(prNumber)
+  if (pr === null) throw new Error(`could not read pull request #${prNumber}'s comments`)
+  const principals = trustedPrincipals()
+  const comments = pr.comments.map((c) => ({ body: c.body, author: c.author?.login ?? null }))
+  return unconsumedSendBackOf(comments, principals, prNumber, newestVerdictBodies(comments, principals))
 }
 
 /**

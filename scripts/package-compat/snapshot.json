@@ -692,7 +692,7 @@
             "ALL_ATTRIBUTE_NAMES": ["const ALL_ATTRIBUTE_NAMES: readonly string[]"],
             "ALL_EVENT_NAMES": ["const ALL_EVENT_NAMES: readonly string[]"],
             "ALL_SPAN_NAMES": ["const ALL_SPAN_NAMES: readonly string[]"],
-            "ATTRIBUTE_NAMES": ["sha256:7d4cb6c23a04a972febc5129016a5c457c7ff540770b063db6358c69943b3b6e"],
+            "ATTRIBUTE_NAMES": ["sha256:d70e1c07978c5722fb6f67d900cf06639ea80bac03ff8af71a5d31f8b1d084ab"],
             "ActionVerified": [
               "type ActionVerified = { action: string; target: string; result: 'success' | 'failure' | 'uncertain'; errorType?: string; };"
             ],
@@ -800,7 +800,7 @@
             "EARLIER_EVENT_PREFIX": ["const EARLIER_EVENT_PREFIX = \"vinaya.earlier.\""],
             "EARLIER_WRITER_PREFIX": ["const EARLIER_WRITER_PREFIX = \"earlier:\""],
             "EMIT_USAGE": ["const EMIT_USAGE: string"],
-            "EVENT_NAMES": ["sha256:232ab42d5ff30ba61233c3d8c6c28ff7ac02120d40227b57dd665f4d2a85228c"],
+            "EVENT_NAMES": ["sha256:3d702cdf08e9c6aaeb61ca488a92cb03b332f827a8f568e8d3cfb63f374f65cd"],
             "EarlierOpenStart": ["type EarlierOpenStart = { spanKey: string; startTimeUnixNano: string; };"],
             "EarlierOtlpDocuments": [
               "type EarlierOtlpDocuments = { traces: { resourceSpans: { resource: Resource; scopeSpans: { scope: typeof scope; spans: Span[]; }[]; }[]; }; logs: { resourceLogs: { resource: Resource; scopeLogs: { scope: typeof scope; logRecords: LogRecord[]; }[]; }[]; }; };"
@@ -889,7 +889,7 @@
             ],
             "LogEvent": ["type LogEvent = z.infer<typeof LogEventSchema>;"],
             "LogEventSchema": ["sha256:2993e7549ff54279c9fc86c49a957d8943f0c0bdd4599c017c867481927fb5af"],
-            "LogHandle": ["sha256:5f60cad627e095804194ce4184f0ce50f1e00d7101a047c732fb8093150c0274"],
+            "LogHandle": ["sha256:b074e16c26cd2f7c66847d30f0850dcf5d6292b9cfdc4383eaf257cf6459caae"],
             "LogStore": [
               "interface LogStore { /** Idempotently append records (raw ndjson strings or event objects). Redacts at this write (sink) boundary. */ append(records: readonly (string | object)[]): AppendOutcome; /** Read one page from `cursor` (validation + provenance + unknown-version preservation + transport-boundary redaction). */ readPage(cursor: number | null, limit: number): ReadPage; /** Remove exactly the named identities. Returns how many were present and removed. */ acknowledge(identities: readonly RecordIdentity[]): number; /** How many records are currently held. */ size(): number; }"
             ],
@@ -1176,11 +1176,11 @@
             "ALL_ATTRIBUTE_NAMES": ["const ALL_ATTRIBUTE_NAMES: readonly string[]"],
             "ALL_EVENT_NAMES": ["const ALL_EVENT_NAMES: readonly string[]"],
             "ALL_SPAN_NAMES": ["const ALL_SPAN_NAMES: readonly string[]"],
-            "ATTRIBUTE_NAMES": ["sha256:7d4cb6c23a04a972febc5129016a5c457c7ff540770b063db6358c69943b3b6e"],
+            "ATTRIBUTE_NAMES": ["sha256:d70e1c07978c5722fb6f67d900cf06639ea80bac03ff8af71a5d31f8b1d084ab"],
             "AttributeName": ["type AttributeName = (typeof ATTRIBUTE_NAMES)[keyof typeof ATTRIBUTE_NAMES];"],
             "EARLIER_EVENT_PREFIX": ["const EARLIER_EVENT_PREFIX = \"vinaya.earlier.\""],
             "EARLIER_WRITER_PREFIX": ["const EARLIER_WRITER_PREFIX = \"earlier:\""],
-            "EVENT_NAMES": ["sha256:232ab42d5ff30ba61233c3d8c6c28ff7ac02120d40227b57dd665f4d2a85228c"],
+            "EVENT_NAMES": ["sha256:3d702cdf08e9c6aaeb61ca488a92cb03b332f827a8f568e8d3cfb63f374f65cd"],
             "EventName": ["type EventName = (typeof EVENT_NAMES)[keyof typeof EVENT_NAMES];"],
             "FORBIDDEN_CONTENT_ATTRIBUTES": ["const FORBIDDEN_CONTENT_ATTRIBUTES: readonly string[]"],
             "GENAI_CONVENTIONS_VERSION": [
@@ -1516,6 +1516,73 @@
             "traceIdFor": ["function traceIdFor(runId: string): string;"]
           }
         },
+        "./custom": {
+          "symbols": [
+            "CUSTOM_EVENT_MAX_FIELDS",
+            "CUSTOM_EVENT_NAME_MAX_LENGTH",
+            "CUSTOM_EVENT_NAME_PATTERN",
+            "CUSTOM_EVENT_RESERVED_NAMESPACE",
+            "CUSTOM_FIELD_MAX_WORDS",
+            "CUSTOM_FIELD_NAME_MAX_LENGTH",
+            "CUSTOM_FIELD_NAME_PATTERN",
+            "CUSTOM_TEXT_MAX_LENGTH",
+            "CUSTOM_WORD_MAX_LENGTH",
+            "CUSTOM_WORD_PATTERN",
+            "CustomEventCheck",
+            "CustomEventDeclaration",
+            "CustomEventDeclarations",
+            "CustomEventDeclarationsSchema",
+            "CustomEventRefusalReason",
+            "CustomFieldType",
+            "CustomFieldValue",
+            "UNRECORDABLE_FIELD_NAME",
+            "checkCustomEvent"
+          ],
+          "runtimeExports": [
+            "CUSTOM_EVENT_MAX_FIELDS",
+            "CUSTOM_EVENT_NAME_MAX_LENGTH",
+            "CUSTOM_EVENT_NAME_PATTERN",
+            "CUSTOM_EVENT_RESERVED_NAMESPACE",
+            "CUSTOM_FIELD_MAX_WORDS",
+            "CUSTOM_FIELD_NAME_MAX_LENGTH",
+            "CUSTOM_FIELD_NAME_PATTERN",
+            "CUSTOM_TEXT_MAX_LENGTH",
+            "CUSTOM_WORD_MAX_LENGTH",
+            "CUSTOM_WORD_PATTERN",
+            "CustomEventDeclarationsSchema",
+            "UNRECORDABLE_FIELD_NAME",
+            "checkCustomEvent"
+          ],
+          "declarations": {
+            "CUSTOM_EVENT_MAX_FIELDS": ["const CUSTOM_EVENT_MAX_FIELDS = 20"],
+            "CUSTOM_EVENT_NAME_MAX_LENGTH": ["const CUSTOM_EVENT_NAME_MAX_LENGTH = 64"],
+            "CUSTOM_EVENT_NAME_PATTERN": ["const CUSTOM_EVENT_NAME_PATTERN: RegExp"],
+            "CUSTOM_EVENT_RESERVED_NAMESPACE": ["const CUSTOM_EVENT_RESERVED_NAMESPACE = \"vinaya\""],
+            "CUSTOM_FIELD_MAX_WORDS": ["const CUSTOM_FIELD_MAX_WORDS = 50"],
+            "CUSTOM_FIELD_NAME_MAX_LENGTH": ["const CUSTOM_FIELD_NAME_MAX_LENGTH = 64"],
+            "CUSTOM_FIELD_NAME_PATTERN": ["const CUSTOM_FIELD_NAME_PATTERN: RegExp"],
+            "CUSTOM_TEXT_MAX_LENGTH": ["const CUSTOM_TEXT_MAX_LENGTH = 500"],
+            "CUSTOM_WORD_MAX_LENGTH": ["const CUSTOM_WORD_MAX_LENGTH = 64"],
+            "CUSTOM_WORD_PATTERN": ["const CUSTOM_WORD_PATTERN: RegExp"],
+            "CustomEventCheck": [
+              "type CustomEventCheck = { ok: true; name: string; fields: Record<string, CustomFieldValue>; } | { ok: false; reason: CustomEventRefusalReason; fieldNames: string[]; };"
+            ],
+            "CustomEventDeclaration": ["type CustomEventDeclaration = { fields: Record<string, CustomFieldType>; };"],
+            "CustomEventDeclarations": ["type CustomEventDeclarations = Record<string, CustomEventDeclaration>;"],
+            "CustomEventDeclarationsSchema": [
+              "const CustomEventDeclarationsSchema: z.ZodEffects<z.ZodRecord<z.ZodString, z.ZodObject<{ fields: z.ZodRecord<z.ZodString, z.ZodUnion<[z.ZodEnum<[\"text\", \"number\", \"boolean\"]>, z.ZodArray<z.ZodString, \"many\">]>>; }, \"strict\", z.ZodTypeAny, { fields: Record<string, \"number\" | \"boolean\" | \"text\" | string[]>; }, { fields: Record<string, \"number\" | \"boolean\" | \"text\" | string[]>; }>>, Record<string, { fields: Record<string, \"number\" | \"boolean\" | \"text\" | string[]>; }>, Record<string, { fields: Record<string, \"number\" | \"boolean\" | \"text\" | string[]>; }>>"
+            ],
+            "CustomEventRefusalReason": [
+              "type CustomEventRefusalReason = 'undeclared' | 'missing_field' | 'extra_field' | 'wrong_type' | 'too_long';"
+            ],
+            "CustomFieldType": ["type CustomFieldType = 'text' | 'number' | 'boolean' | string[];"],
+            "CustomFieldValue": ["type CustomFieldValue = string | number | boolean;"],
+            "UNRECORDABLE_FIELD_NAME": ["const UNRECORDABLE_FIELD_NAME = \"<unrecordable>\""],
+            "checkCustomEvent": [
+              "function checkCustomEvent(declarations: CustomEventDeclarations, name: string, fields: Readonly<Record<string, unknown>>): CustomEventCheck;"
+            ]
+          }
+        },
         "./package.json": {
           "symbols": [],
           "runtimeExports": [
@@ -1630,6 +1697,8 @@
         "dist/writer/agent.js",
         "dist/writer/attributes.d.ts",
         "dist/writer/attributes.js",
+        "dist/writer/batch.d.ts",
+        "dist/writer/batch.js",
         "dist/writer/carried.d.ts",
         "dist/writer/carried.js",
         "dist/writer/change.d.ts",
@@ -1698,6 +1767,7 @@
         "src/sender/send.ts",
         "src/writer/agent.ts",
         "src/writer/attributes.ts",
+        "src/writer/batch.ts",
         "src/writer/carried.ts",
         "src/writer/change.ts",
         "src/writer/checks.ts",

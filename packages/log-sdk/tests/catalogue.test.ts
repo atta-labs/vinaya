@@ -84,6 +84,16 @@ test('every name a handle function writes is in the catalogue', () => {
   handle.change.reverted()
   handle.change.incident()
   handle.change.closed()
+  const batch = { tranche: 'acme', batchId: 'batch-1' }
+  const task = { ...batch, taskNumber: '1', issue: 12 }
+  handle.batch.started(batch)
+  handle.batch.taskDispatched(task)
+  handle.batch.taskWaiting({ ...task, reason: 'dependency' })
+  handle.batch.taskPaused({ ...task, addressee: 'principal' })
+  handle.batch.taskReadyToMerge(task)
+  handle.batch.taskMerged(task)
+  handle.batch.completed({ ...batch, tasks: [{ ...task, outcome: 'merged', rulingCount: 1 }], wallMs: 100 })
+  handle.batch.startRefused({ ...batch, reason: 'already_running' })
   for (const kind of ['authority', 'strategy', 'product'] as const) {
     const ref = handle.person.asked({ kind, key: kind, startTime: start })
     handle.person.answered({ kind, spanId: ref.spanId, startTime: start, by: 'principal' })

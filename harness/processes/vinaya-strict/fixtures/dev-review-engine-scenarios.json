@@ -34,7 +34,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/gate-reading.ts",
-        "sha256": "30e99e45ca6077c6041454070c36970f062801590f574f162d91a237a1920866"
+        "sha256": "2ac0f6aef4c56484673c4877489fdec02b437de0b9baca71947fdca714dbcb81"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/journal-history.ts",
@@ -50,7 +50,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/publication.ts",
-        "sha256": "0b0afe01f21edd2c8f407b4cc0960eaa76e265d1abf8f7a3d661f0bfc6fbc722"
+        "sha256": "e1e359054f27ea7bb2372baecd85e37101c4a5cb91e8b4b86f584021d9203c2e"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/rate-limit-waits.ts",
@@ -58,7 +58,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/reviewer-dispatch.ts",
-        "sha256": "4213f207b0191ef24c391423d1f0c1f42ff2a63e1d954e432f0dad4ff5a037a7"
+        "sha256": "df2a52c52edd92d8282e0dfa224baa9e3eaf93bb33f54976275f7171921cd5ee"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/reviewer-isolation.ts",
@@ -174,7 +174,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/tools/dev-review-policy/assess-round.ts",
-        "sha256": "fdbf7e2629d5765dadc111175d58693eca9e71ce0b9702fc1b1539a2a3c3cb9f"
+        "sha256": "ca38528e8d584ae9481c44999bdd471935b8c1bee45509d5a930a3ceaa8afb23"
       },
       {
         "path": "harness/processes/vinaya-strict/tools/dev-review-policy/fakes.ts",
@@ -190,7 +190,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/tools/dev-review-policy/types.ts",
-        "sha256": "3ce1dccc30c0f11a8c7ca871f3318b5126974d17dead96757138543fb7c92a56"
+        "sha256": "0b2dfef61e1159939f353e4a6b595e7cb5046499cfff36e5fcd0403c042c438c"
       }
     ]
   },

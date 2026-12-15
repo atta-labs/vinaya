@@ -11,10 +11,11 @@
  *  - the NEWEST ruling ordinal (`newestPrincipalRulingOrdinal`) is an event
  *    signal: a ruling was posted, so a paused run may continue. It is
  *    independent of any approval identity.
- *  - the SCOPE ruling ordinal (`newestScopeRulingOrdinal`) is an approval
+ *  - the APPROVAL-BINDING ordinal (`newestScopeRulingOrdinal`) is an approval
  *    input: only a ruling that moves scope (widen surface, change objectives,
- *    waive, or a legacy ruling that carries no kind) invalidates a verdict
- *    judged before it.
+ *    waive, or a legacy ruling that carries no kind) or sends the work back
+ *    invalidates a verdict judged before it. A send-back widens no scope, so
+ *    it moves this ordinal without being a scope ruling.
  *
  * Pure — no `fs`, no `fetch`. Every caller resolves the comments via `gh`
  * itself and passes them in.
@@ -83,6 +84,15 @@ export function isScopeRulingKind(kind: ParsedRulingMarker['kind']): boolean {
 }
 
 /**
+ * True when a ruling of this kind invalidates a verdict judged before it: every scope kind, plus `send-back`, which
+ * widens nothing but returns the work to its Developer. Distinct from `isScopeRulingKind`, which the out-of-Surface
+ * guard reads and which a send-back must never satisfy.
+ */
+export function isApprovalBindingRulingKind(kind: ParsedRulingMarker['kind']): boolean {
+  return isScopeRulingKind(kind) || kind === 'send-back'
+}
+
+/**
  * The marker line a principal ruling carries, built from the numbers it
  * encodes — `<ref>-<ordinal>`, where `ref` is the pull request or Issue the
  * ruling is about and `ordinal` is the strictly-increasing `k` every reader
@@ -142,11 +152,11 @@ export function newestPrincipalRulingOrdinal(
 }
 
 /**
- * The ordinal of the newest principal ruling that moves approval scope — `0`
- * when none does. An operational ruling (continue, answer, rerun, …) never
- * moves it; a widen-surface, change-objectives or waive ruling, a legacy
- * untyped ruling and a ruling with an unknown kind all do. This is the ruling
- * input a verdict binds to.
+ * The ordinal of the newest principal ruling a verdict must bind — `0` when
+ * none qualifies. An operational ruling (continue, answer, rerun, …) never
+ * moves it; a send-back, a widen-surface, change-objectives or waive ruling, a
+ * legacy untyped ruling and a ruling with an unknown kind all do. This is the
+ * ruling input a verdict binds to.
  */
 export function newestScopeRulingOrdinal(
   comments: readonly RulingComment[],
@@ -155,7 +165,7 @@ export function newestScopeRulingOrdinal(
 ): number {
   let best = 0
   for (const s of scanPrincipalRulings(comments, allowlist, ref)) {
-    if (isScopeRulingKind(s.marker.kind) && s.marker.ordinal > best) best = s.marker.ordinal
+    if (isApprovalBindingRulingKind(s.marker.kind) && s.marker.ordinal > best) best = s.marker.ordinal
   }
   return best
 }

@@ -7,7 +7,7 @@ import {
   type LoopState
 } from '../tools/dev-review-policy/types'
 import type { PauseReason } from '../tools/dev-review-policy/types'
-import { loopStartedEvent } from '../tools/dev-review-policy/assess-round'
+import { loopStartedEvent, openFindingRows } from '../tools/dev-review-policy/assess-round'
 import { installProcess } from '@harness/kernel/dev-process-socket/contract/install-process'
 import { vinayaProcessIntegration } from '../integration/process/process-integration'
 import { governedPrePushHook, TRACKED_HOOK_DIR } from '../integration/artifacts'
@@ -102,6 +102,7 @@ import {
   type NodeLifecycle
 } from '@harness/kernel/log/client/translate'
 import { createVinayaLogProducers, handoffHaltReason, STEP_FAILED } from '../executing/log-events'
+import { readUnconsumedSendBack } from '../loops/dev-review/review-gate-input'
 import { registeredSeatNames } from '../executing/seat-names'
 import {
   createHandoff,
@@ -122,6 +123,7 @@ import {
   fetchSettledCiConclusion,
   MAX_AUTOMATIC_CONFLICT_REENTRIES,
   readWorktreeHead,
+  sendBackReentryBoundDetail,
   parentBranchOncePerRun,
   RemoteBranchAbsentError,
   rerunFailedWorkflowJobs,
@@ -399,6 +401,7 @@ import {
   readAssessment,
   acceptedAssumptionsFor,
   acceptedContestsFor,
+  latestRecord,
   recordedDispatch,
   recordedScanOutcome,
   recordedVerdicts,
@@ -1626,7 +1629,8 @@ export const V2_PURE_READS: ReadonlySet<string> = new Set([
   'sleep',
   'log',
   'readCheckExcerpt',
-  'readPostedVerdicts'
+  'readPostedVerdicts',
+  'readUnconsumedSendBack'
 ])
 
 /**
@@ -1889,7 +1893,17 @@ export interface EngineRunResult {
 const reentryReason = (reason: EngineReentry['reason']): string =>
   reason === 'conflicting'
     ? 'fell into conflict with the default branch'
-    : 'read red CI on its head once every run completed'
+    : reason === 'send-back'
+      ? 'was sent back by a Principal ruling its approvals do not yet bind'
+      : 'read red CI on its head once every run completed'
+
+/** The bound's pause detail for the reason that spent it. */
+export const reentryBoundDetail = (reason: EngineReentry['reason'], pr: number, bound: number): string =>
+  (reason === 'conflicting'
+    ? conflictReentryBoundDetail
+    : reason === 'send-back'
+      ? sendBackReentryBoundDetail
+      : ciRedReentryBoundDetail)(pr, bound)
 
 /**
  * Runs the task on the Engine, its Log events naming the task, the `loop`
@@ -2994,12 +3008,12 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         narrateStage({ round: stageRound(), stage: 'waiting_merge' })
         const read = await watchPublishedPullRequest(published, lifecycle.publishedWatch, stopWatching.signal, narrate)
         if (read === 'merged' || read === 'closed') recordChangeEnded({ state: read, task: args.task, pr: published })
-        if (read !== 'conflicting' && read !== 'red') {
+        if (read !== 'conflicting' && read !== 'red' && read !== 'send-back') {
           narrate(read === 'stopped' ? 'the watch was stopped; ending' : `PR #${published} was ${read}; ending`)
           break
         }
         const happened = reentryReason(read)
-        // A red head and a conflict share one re-entry bound.
+        // A red head, a conflict and a Principal's send-back share one re-entry bound.
         if (conflictReentries >= MAX_AUTOMATIC_CONFLICT_REENTRIES) {
           // The bound is spent: a person decides, through the ordinary pause and its comment.
           narrate(
@@ -3009,10 +3023,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           if (taskForHandoff) taskForHandoff.handoff = handoff
           handoff.pause({
             reason: 'repeat_failure',
-            detail: (read === 'conflicting' ? conflictReentryBoundDetail : ciRedReentryBoundDetail)(
-              published,
-              MAX_AUTOMATIC_CONFLICT_REENTRIES
-            )
+            detail: reentryBoundDetail(read, published, MAX_AUTOMATIC_CONFLICT_REENTRIES)
           })
           legOutcome = { reason: 'paused', haltReason: handoffHaltReason('repeat_failure') }
           break
@@ -3033,7 +3044,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           break
         // A completed checkpoint has nothing left to run: the re-entry is a fresh run of the next generation, which
         // attaches to the open pull request, and whose reconcile step sends the Developer back with the conflicting
-        // files or the failing checks.
+        // files, the failing checks or the Principal's ruling.
         reenterPublished(reentry)
         control = createRunControl()
         reapOnHalt()
@@ -3989,6 +4000,10 @@ export async function liveTaskInput(
     ...lookups.reviewSources
   })
   const reviewerDirectories: Record<HeldVerdictRole, string | null> = { reviewer: null, security: null }
+  // The run's open finding identities, read from the newest checkpointed loop state, so both seats stage the same rows
+  // and a restarted driver stages the rows the run had recorded. Only the Engine's version 2 issues identities.
+  const openFindingsOf = (results: Readonly<Record<string, StepNodeResult>>) =>
+    args.flow === 'v2' ? openFindingRows((latestRecord(results)?.state ?? loopState)?.findingLedger) : []
   const reviewerPrompt = async (
     role: HeldVerdictRole,
     results: Readonly<Record<string, StepNodeResult>>
@@ -3996,7 +4011,7 @@ export async function liveTaskInput(
     const attempt = recordedDispatch(results)?.attempt ?? 1
     // A proven repair that changed the pull request's own patch is reviewed by its interdiff against the approvals.
     const repair = args.flow === 'v2' ? repairReviewOf(results) : null
-    const staged = reviewInput.stageAttempt(round, role, attempt, repair)
+    const staged = reviewInput.stageAttempt(round, role, attempt, repair, openFindingsOf(results))
     reviewerDirectories[role] = staged?.dir ?? null
     // The role's doctrine, resolved as the standalone loop resolves it; a failed resolution renders none.
     let doctrine: string | null = null
@@ -4050,7 +4065,8 @@ export async function liveTaskInput(
     reviewerPrompt,
     reviewerWorkingDirectory: (role) => reviewerDirectories[role],
     candidateDir: (results) =>
-      reviewInput.stage(round, args.flow === 'v2' ? repairReviewOf(results) : null)?.dir ?? null,
+      reviewInput.stage(round, args.flow === 'v2' ? repairReviewOf(results) : null, openFindingsOf(results))?.dir ??
+      null,
     frozenBrief: () => forge.fetchFrozenBrief(args.task),
     stageReviewInput: (n) => reviewInput.stage(n),
     runtimeDir,
@@ -5006,7 +5022,9 @@ async function runLive(
                 const head = taskInput.remoteHead?.() ?? null
                 if (head === null) throw new Error(`branch ${taskInput.branch} has no head on the remote`)
                 return (taskInput.bound?.fetchSettledCiConclusion ?? liveForge.fetchSettledCiConclusion)(head)
-              }
+              },
+              // The same read the reconcile step of the re-entry makes, so the watch and the Developer's turn agree.
+              readUnconsumedSendBack: (pr: number) => readUnconsumedSendBack(pr)
             }
           : {}),
         pollMs: rulingPollMs(),

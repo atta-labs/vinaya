@@ -45,9 +45,20 @@ import {
   assembleAndRenderBrief,
   assembleAndRenderBriefForIssue,
   readReviewRecord,
+  realReviewRecordReaders,
   reviewRecordReason,
+  type ReviewRecordReaders,
   type ReviewRecordVerdict
 } from './brief-assembly.js'
+import {
+  PLAN_REVIEW_RECORD_MARKER,
+  describeAcceptedChange,
+  judgePlanReviewRecord,
+  newestPlanReviewRecord,
+  refreshPlanReviewRecord,
+  renderPlanReviewRecord,
+  type IssueText
+} from '../plan-review/record'
 import { resolveTrustedPrincipals } from '../../integration/config/compose.js'
 import {
   collectTaskIssueErrors,
@@ -223,7 +234,130 @@ export type DispatchRepairDeps = {
   renames: (body: string) => ReturnType<typeof readUnchangedRenames>
   writeBody: (issue: number, body: string) => void
   postRepair: (issue: number, reasons: string[]) => void
+  /** Keeps current review records current across a written repair; absent, a repair leaves every record as it was. */
+  records?: RecordRefreshDeps
 }
+
+/** What keeping review records current across a repair needs from the forge. */
+export type RecordRefreshDeps = {
+  readers: ReviewRecordReaders
+  /** Posts a review record comment (the text below its marker line) on Issue `issue` as the dispatching principal; throws on failure. */
+  postRecord: (issue: number, body: string) => void
+}
+
+const defaultRecordRefreshDeps: RecordRefreshDeps = {
+  readers: realReviewRecordReaders,
+  postRecord: (issue, body) => {
+    postMarkedComment('issue', String(issue), PLAN_REVIEW_RECORD_MARKER, body)
+  }
+}
+
+type PlannedRecordRefresh = { issue: number; body: string; note: string }
+
+const normalizeEndings = (text: string): string => text.replace(/\r\n?/g, '\n')
+
+/**
+ * The review records a repair of Issue `issue` into `repairedBody` would keep
+ * current, judged against the text as it is before the repair: the repaired
+ * task's own record and the record of each task it names, each only when it is
+ * current now. Reads only; a read that fails, or a record that is missing,
+ * stale or names a task whose text could not be read, plans nothing for it.
+ */
+function planRecordRefreshes(
+  issue: number,
+  repairedBody: string,
+  readers: ReviewRecordReaders
+): { plans: PlannedRecordRefresh[] } | null {
+  try {
+    const principals = readers.principals()
+    const before = readers.readIssue(issue)
+    const after: IssueText = { title: before.title, body: repairedBody, labels: before.labels }
+    const texts = new Map<number, IssueText>([[issue, before]])
+    const textOf = (n: number): IssueText => {
+      const known = texts.get(n)
+      if (known !== undefined) return known
+      const text = readers.readIssue(n)
+      texts.set(n, text)
+      return text
+    }
+    // A text as it will be once the repair is written: the repaired task's own is the repaired one.
+    const afterTexts = (names: readonly number[]): Map<number, IssueText> =>
+      new Map(names.map((n) => [n, n === issue ? after : textOf(n)]))
+    const planFor = (n: number): PlannedRecordRefresh | null => {
+      const comments = readers.readComments(n)
+      const record = newestPlanReviewRecord(comments, principals)
+      if (record === null) return null
+      const names = record.related.map((r) => r.issue)
+      const state = judgePlanReviewRecord({
+        comments,
+        principals,
+        live: textOf(n),
+        related: new Map(names.map((r) => [r, textOf(r)])),
+        questionVersion: readers.questionVersion
+      })
+      if (state.state !== 'current') return null
+      const refreshed = refreshPlanReviewRecord(record, n === issue ? after : textOf(n), afterTexts(names))
+      if (refreshed === null) return null
+      const accepted = (state.accepted ?? []).map(describeAcceptedChange)
+      return {
+        issue: n,
+        body: renderPlanReviewRecord(refreshed),
+        note:
+          `the review record on Issue #${n} was refreshed against the repaired text` +
+          (accepted.length > 0 ? ` (it had accepted without review: ${accepted.join('; ')})` : '')
+      }
+    }
+    const own = planFor(issue)
+    if (own === null) return { plans: [] }
+    const plans = [own]
+    const ownRecord = newestPlanReviewRecord(readers.readComments(issue), principals)
+    for (const r of ownRecord?.related ?? []) {
+      try {
+        const rc = newestPlanReviewRecord(readers.readComments(r.issue), principals)
+        if (rc === null || !rc.related.some((x) => x.issue === issue)) continue
+        const plan = planFor(r.issue)
+        if (plan !== null) plans.push(plan)
+      } catch {
+        // its record is left as it was: the start refuses on it as it does today
+      }
+    }
+    return { plans }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Posts each planned record, only once the repaired body is live: the Issue is
+ * read again and its body must equal the repaired one, so a record never
+ * vouches for a text that was not the one repaired. Returns one line per record
+ * posted or left stale, for the repair comment.
+ */
+function postRecordRefreshes(
+  issue: number,
+  repairedBody: string,
+  planned: { plans: PlannedRecordRefresh[] },
+  deps: RecordRefreshDeps
+): string[] {
+  if (planned.plans.length === 0) return []
+  try {
+    if (normalizeEndings(deps.readers.readIssue(issue).body).trimEnd() !== normalizeEndings(repairedBody).trimEnd()) {
+      return [`no review record was refreshed: Issue #${issue} was not the repaired text when read back`]
+    }
+  } catch (err) {
+    return [`no review record was refreshed: Issue #${issue} could not be read back: ${errorMessage(err)}`]
+  }
+  return planned.plans.map((p) => {
+    try {
+      deps.postRecord(p.issue, p.body)
+      return p.note
+    } catch (err) {
+      return `the review record on Issue #${p.issue} could not be refreshed and stays stale: ${errorMessage(err)}`
+    }
+  })
+}
+
+const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 const defaultRepairDeps: DispatchRepairDeps = {
   collect: async (body, labels, issue, retry) =>
@@ -251,6 +385,7 @@ const defaultRepairDeps: DispatchRepairDeps = {
       rmSync(dir, { recursive: true, force: true })
     }
   },
+  records: defaultRecordRefreshDeps,
   postRepair: (issue, reasons) => {
     postMarkedComment(
       'issue',
@@ -286,8 +421,11 @@ export async function repairIssueAtDispatch(
       `Issue #${issue}'s write gate refused — needs a ruling on:\n${findings.map((e) => `  - [${e.check}] ${e.message}`).join('\n')}`
     )
   }
+  // Judged before the write: a record already stale stays a refusal, and only a current one is refreshed.
+  const planned = deps.records ? planRecordRefreshes(issue, repaired.body, deps.records.readers) : null
   deps.writeBody(issue, repaired.body)
-  deps.postRepair(issue, repaired.reasons)
+  const refreshed = deps.records && planned ? postRecordRefreshes(issue, repaired.body, planned, deps.records) : []
+  deps.postRepair(issue, [...repaired.reasons, ...refreshed])
   return repaired.body
 }
 
@@ -665,10 +803,10 @@ function validateSupersede(supersede: { reason: string } | undefined): void {
  * already started never reaches this: a superseding brief and every later
  * path continue it.
  */
-function refuseWithoutCurrentRecord(verdict: ReviewRecordVerdict, subject: string): void {
+function refuseWithoutCurrentRecord(verdict: ReviewRecordVerdict, subject: string): string[] {
   const reason = reviewRecordReason(verdict)
-  if (reason === null) return
-  throw new DispatchTaskError(`${subject} cannot start a new run: ${reason}`)
+  if (reason !== null) throw new DispatchTaskError(`${subject} cannot start a new run: ${reason}`)
+  return verdict.state === 'current' ? (verdict.accepted ?? []).map(describeAcceptedChange) : []
 }
 
 export type PrepareTaskInput = {
@@ -689,7 +827,14 @@ export type PrepareTaskInput = {
    */
   supersede?: { reason: string; surfaceIn?: string[] }
 }
-export type PrepareTaskResult = { issue: number; brief: string; commentUrl: string; version: number }
+export type PrepareTaskResult = {
+  issue: number
+  brief: string
+  commentUrl: string
+  version: number
+  /** Each Surface or edge change the first brief's review record accepted without review; absent when none. */
+  acceptedWithoutReview?: string[]
+}
 
 /**
  * Injection seam for `harness/processes/vinaya-strict/tests/lib/dispatch-task.test.ts`. `beforePost`
@@ -820,6 +965,7 @@ export async function prepareTask(
   let commentBody: string
   let version: number
   let brief = result.brief
+  let accepted: string[] = []
 
   if (supersede) {
     if (!existing) {
@@ -854,7 +1000,7 @@ export async function prepareTask(
     if (existing) {
       throw new DispatchTaskError(`Task ${n} in tranche \`${tranche}\` is already dispatched — see ${existing.url}`)
     }
-    refuseWithoutCurrentRecord(deps.readReviewRecord(issue), `Task ${n} in tranche \`${tranche}\``)
+    accepted = refuseWithoutCurrentRecord(deps.readReviewRecord(issue), `Task ${n} in tranche \`${tranche}\``)
     version = 1
     marker = FROZEN_BRIEF_V1_MARKER
     commentBody = `Brief hash: ${briefHash(brief)}\n${brief}`
@@ -866,7 +1012,7 @@ export async function prepareTask(
 
   const url = deps.postMarkedComment('issue', String(issue), marker, commentBody)
 
-  return { issue, brief, commentUrl: url, version }
+  return { issue, brief, commentUrl: url, version, ...(accepted.length > 0 ? { acceptedWithoutReview: accepted } : {}) }
 }
 
 export type PrepareIssueTaskInput = {
@@ -971,6 +1117,7 @@ export async function prepareIssueTask(
   let commentBody: string
   let version: number
   let brief = result.brief
+  let accepted: string[] = []
 
   if (supersede) {
     if (!existing) {
@@ -997,7 +1144,7 @@ export async function prepareIssueTask(
     if (existing) {
       throw new DispatchTaskError(`Issue #${n} is already dispatched — see ${existing.url}`)
     }
-    refuseWithoutCurrentRecord(deps.readReviewRecord(issue), `Issue #${n}`)
+    accepted = refuseWithoutCurrentRecord(deps.readReviewRecord(issue), `Issue #${n}`)
     version = 1
     marker = FROZEN_BRIEF_V1_MARKER
     commentBody = `Brief hash: ${briefHash(brief)}\n${brief}`
@@ -1009,7 +1156,7 @@ export async function prepareIssueTask(
 
   const url = deps.postMarkedComment('issue', String(issue), marker, commentBody)
 
-  return { issue, brief, commentUrl: url, version }
+  return { issue, brief, commentUrl: url, version, ...(accepted.length > 0 ? { acceptedWithoutReview: accepted } : {}) }
 }
 
 export type PrepareTaskOrIssueInput =

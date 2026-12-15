@@ -710,6 +710,11 @@ export function ciRedReentryBoundDetail(prNumber: number, bound: number): string
   return `PR #${prNumber}'s CI turned red after it was published, and this driver has already re-entered it automatically ${bound} time${bound === 1 ? '' : 's'} (the bound it shares with conflict re-entries) — a person decides whether to fix it again, or how`
 }
 
+/** The pause detail a Principal's send-back leaves once the re-entry bound it shares with conflicts and red heads is spent. */
+export function sendBackReentryBoundDetail(prNumber: number, bound: number): string {
+  return `PR #${prNumber} was sent back by a Principal ruling after it was published, and this driver has already re-entered it automatically ${bound} time${bound === 1 ? '' : 's'} (the bound it shares with conflict and red CI re-entries) — a person decides whether to send it back again, or how`
+}
+
 /**
  * Pure: `git merge-tree --write-tree`'s own `CONFLICT (...): ... in <path>`
  * lines — unit-testable with no git call. Sorted and de-duplicated so a

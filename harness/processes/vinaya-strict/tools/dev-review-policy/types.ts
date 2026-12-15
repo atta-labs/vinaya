@@ -56,6 +56,13 @@ export type FindingObservation = {
    * `id`. Optional: an observation without one falls back to its `id`.
    */
   fingerprint?: string
+  /**
+   * The loop identity of an earlier open blocking finding this one continues. Read only under
+   * `LoopConfig.reviewedBudgets`, where assessment honours it only when that identity is open and this finding is in
+   * the same file and no other finding claimed it first; any other claim supplies no authority, and the finding is
+   * matched by the line window like an unclaimed one.
+   */
+  continues?: string
   state: FindingState
   severityScale?: string
   policyTreatment?: 'blocking' | 'non_blocking' | 'unavailable'
@@ -128,9 +135,10 @@ export type Observations =
        */
       returned?: VerdictObservation[]
       /**
-       * The finding keys (`<role>:<file>:<fingerprint>`) the Developer's accepted turn contested for exactly this
-       * candidate. A contest decides nothing: the fresh reviewers' own verdicts do, and a key still blocking is an
-       * upheld contest. Read only under `LoopConfig.reviewedBudgets`.
+       * The findings the Developer's accepted turn contested for exactly this candidate, each as a loop identity or
+       * as a finding key (`<role>:<file>:<fingerprint>`) an open identity was matched under. A contest decides
+       * nothing: the fresh reviewers' own verdicts do, and an identity still blocking is an upheld contest. Read only
+       * under `LoopConfig.reviewedBudgets`.
        */
       contested?: string[]
     })
@@ -414,24 +422,71 @@ export type ReviewedBudgets = { fixAttempts: number; stalledComparisons: number 
 
 export const V2_REVIEWED_BUDGETS: ReviewedBudgets = { fixAttempts: 2, stalledComparisons: 3 }
 
+/**
+ * How many lines (inclusive) an unclaimed blocking finding may sit from an open finding in the same file and still
+ * continue it. The largest adjacent movement of one finding across rewordings in the recorded replay after its first
+ * handoff is 19 lines (989 to 1008).
+ */
+export const FINDING_CONTINUITY_LINE_WINDOW = 19
+
+/** A reviewing seat, as a verdict names it. */
+type FindingSeat = VerdictObservation['role']
+
+/**
+ * One blocking finding the loop knows by a durable identity: the seat that last raised it, where, in what words, and
+ * every exact finding key (`<role>:<file>:<fingerprint>`) it has been matched under, so a later round that words it the
+ * same way finds it again.
+ */
+export type FindingRecord = {
+  id: string
+  role: FindingSeat
+  file: string
+  /** The line the finding named, or the empty string when it named none. */
+  line: string
+  description: string
+  severity: string
+  keys: string[]
+}
+
+/** One open blocking finding as the reviewers read it: its identity and where and what it is. */
+export type OpenFindingRow = Pick<FindingRecord, 'id' | 'file' | 'line' | 'description'>
+
+/** The identity the assessment issued to the finding at `index` of the `role` verdict of one reviewed round. */
+export type FindingIdentity = { role: FindingSeat; index: number; id: string }
+
 /** One reviewed round's assessment, kept so a stop can show every report that led to it. */
 export type RoundReport = {
   round: number
   head: string
-  /** The round's open blocking finding keys (`<role>:<file>:<fingerprint>`), sorted. */
+  /**
+   * The round's open blocking findings, sorted: loop identities on a run that issues them, finding keys
+   * (`<role>:<file>:<fingerprint>`) in a report written before identities existed.
+   */
   blocking: string[]
-  /** The finding keys the Developer contested for this candidate and the fresh reviewer still raised: upheld. */
+  /** The findings the Developer contested for this candidate and the fresh reviewer still raised: upheld. */
   upheld: string[]
-  /** Fix attempts spent on each still-open blocking key after this round. */
+  /** Fix attempts spent on each still-open blocking finding after this round. */
   attempts: Record<string, number>
+  /** The identity issued to each blocking finding of this round, by the seat and position it was reported at. */
+  identities?: FindingIdentity[]
+  /** The newest exact finding key of each identity in `blocking`, to name what it is when a stop shows the report. */
+  labels?: Record<string, string>
 }
 
 /** What the reviewed budgets carry from one reviewed round to the next, persisted with the loop state so a replay or re-entry reads the same figures. */
 export type FindingLedger = {
-  /** Fix attempts spent per still-open blocking finding key. */
+  /** Fix attempts spent per still-open blocking finding (by loop identity; by key in a ledger written before identities). */
   attempts: Record<string, number>
-  /** Finding keys whose contest a fresh reviewer upheld: contesting one again spends an attempt. */
+  /** Findings whose contest a fresh reviewer upheld: contesting one again spends an attempt. */
   upheld: string[]
+  /** The open blocking findings of the newest reviewed round, by loop identity. Absent in a ledger written before identities. */
+  open?: Record<string, FindingRecord>
+  /** Findings that were open once and then resolved, by loop identity, so an exact recurrence resolves to its recorded identity. */
+  closed?: Record<string, FindingRecord>
+  /** The number the next new identity is issued under. Present once the ledger carries identities. */
+  nextId?: number
+  /** Consecutive reviewed rounds each open identity has stayed blocking with a moving candidate head. */
+  streaks?: Record<string, number>
   /** The head of the previous reviewed candidate; an attempt is a reviewed candidate that moved off it. */
   lastHead: string | null
   /** The number of open blocking findings of each reviewed round, oldest first; the first is the baseline. */

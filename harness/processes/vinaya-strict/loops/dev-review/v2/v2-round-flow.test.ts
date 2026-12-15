@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { Database } from 'bun:sqlite'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -696,23 +697,413 @@ for (const agent of AGENTS) {
             : undefined,
         reviewer: (role) => (role === 'code-reviewer' ? 'request-changes' : 'approve')
       })
-      expect(observed.outcome).toBe('pause:repeat_finding')
-      expect(observed.spawns.developer).toBe(4)
+      // The second contest of the upheld finding spent an attempt; the identity has blocked three reviewed rounds on
+      // moving heads, which stops the run one round before the attempts alone would.
+      expect(observed.outcome).toBe('pause:no_progress')
+      expect(observed.spawns.developer).toBe(3)
+      const last = assessments(observed).at(-1)
+      expect(Object.values(last.state.findingLedger.attempts)).toEqual([1])
+      expect(last.decision.detail).toContain('3 consecutive reviewed rounds')
     })
 
     test('three comparisons without a decrease stop, even when every round words its finding anew', async () => {
       const observed = await runV2(agent, {
         policy: { maxRounds: 8 },
-        reviewer: (role, attempt, world, prompt) =>
-          role === 'code-reviewer'
-            ? { output: review(role, prompt, world, `reworded flaw number ${'x'.repeat(attempt)}`) }
-            : 'approve'
+        // Each wording also sits a hundred lines from the last, outside the window, so no round continues another.
+        reviewer: (role, attempt, world, prompt) => {
+          if (role !== 'code-reviewer') return 'approve'
+          const base = review(role, prompt, world, `reworded flaw number ${'x'.repeat(attempt)}`)
+          const findings = base.reviewResult.findings.map((finding) => ({ ...finding, line: 1 + 100 * attempt }))
+          return { output: { reviewResult: { ...base.reviewResult, findings } } }
+        }
       })
       expect(observed.outcome).toBe('pause:no_progress')
       expect(observed.spawns.developer).toBe(4)
       const detail = assessments(observed).at(-1).decision.detail as string
       expect(detail).toContain('3 consecutive reviewed comparisons')
     })
+  })
+}
+
+type Role = 'developer' | 'code-reviewer' | 'security-reviewer'
+
+type LedgerJson = {
+  attempts: Record<string, number>
+  upheld: string[]
+  open?: Record<string, { keys: string[] }>
+  closed?: Record<string, { keys: string[] }>
+  nextId?: number
+  streaks?: Record<string, number>
+  reports: Array<{
+    blocking: string[]
+    upheld: string[]
+    attempts: Record<string, number>
+    identities?: unknown
+    labels?: Record<string, string>
+  }>
+}
+
+/**
+ * Rewrites a run's checkpoint to the shape the Engine recorded before loop identities existed: every recorded ledger keyed
+ * by finding key with none of the identity fields, and no identity on a handed finding or an accepted contest. Returns how
+ * many recorded ledgers were rewritten.
+ */
+function writeCheckpointBeforeIdentities(file: string): number {
+  const db = new Database(file)
+  let rewritten = 0
+  const legacyLedger = (ledger: LedgerJson): void => {
+    const keyOf = (id: string): string => ledger.open?.[id]?.keys.at(-1) ?? ledger.closed?.[id]?.keys.at(-1) ?? id
+    const rekey = (record: Record<string, number>): Record<string, number> =>
+      Object.fromEntries(Object.entries(record).map(([id, value]) => [keyOf(id), value]))
+    ledger.attempts = rekey(ledger.attempts)
+    ledger.upheld = ledger.upheld.map(keyOf)
+    for (const report of ledger.reports) {
+      report.attempts = Object.fromEntries(
+        Object.entries(report.attempts).map(([id, value]) => [report.labels?.[id] ?? id, value])
+      )
+      report.blocking = report.blocking.map((id) => report.labels?.[id] ?? id)
+      report.upheld = report.upheld.map((id) => report.labels?.[id] ?? id)
+      delete report.identities
+      delete report.labels
+    }
+    delete ledger.open
+    delete ledger.closed
+    delete ledger.nextId
+    delete ledger.streaks
+    rewritten += 1
+  }
+  const visit = (value: unknown): unknown => {
+    if (typeof value === 'string' && value.startsWith('{')) {
+      let parsed: Record<string, any>
+      try {
+        parsed = JSON.parse(value)
+      } catch {
+        return value
+      }
+      if (parsed.state?.findingLedger !== undefined) legacyLedger(parsed.state.findingLedger as LedgerJson)
+      for (const entry of Object.values((parsed.handedFindings ?? {}) as Record<string, { id?: string }>))
+        delete entry.id
+      for (const contest of (parsed.acceptedContests?.contests ?? []) as Array<{ id?: string }>) delete contest.id
+      return JSON.stringify(parsed)
+    }
+    if (Array.isArray(value)) return value.map(visit)
+    if (value !== null && typeof value === 'object')
+      return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, visit(inner)]))
+    return value
+  }
+  const rewrite = (table: 'checkpoints' | 'writes', column: 'checkpoint' | 'value'): void => {
+    const rows = db.query(`SELECT rowid AS id, type, ${column} AS bytes FROM ${table}`).all() as Array<{
+      id: number
+      type: string
+      bytes: Uint8Array
+    }>
+    for (const row of rows) {
+      if (row.type !== 'json') continue
+      const next = JSON.stringify(visit(JSON.parse(new TextDecoder().decode(row.bytes))))
+      db.query(`UPDATE ${table} SET ${column} = ? WHERE rowid = ?`).run(new TextEncoder().encode(next), row.id)
+    }
+  }
+  rewrite('checkpoints', 'checkpoint')
+  rewrite('writes', 'value')
+  db.close()
+  return rewritten
+}
+
+for (const agent of AGENTS) {
+  describe(`finding continuity across a restart (${agent})`, () => {
+    const flaws = { first: 'the first flaw of the change', second: 'the second flaw of the change' }
+    /** The code reviewer's verdict naming each of `descriptions` as one blocking finding of the same file. */
+    const naming = (role: Role, prompt: string, world: World, ...descriptions: string[]) => {
+      const base = review(role, prompt, world, true)
+      return {
+        output: {
+          reviewResult: {
+            ...base.reviewResult,
+            findings: descriptions.map((description) => ({
+              severity: 'BLOCKER',
+              file: 'sample.ts',
+              // The two flaws sit far apart, so each keeps its own identity between rounds.
+              line: description === flaws.second ? 100 : 1,
+              description
+            }))
+          }
+        }
+      }
+    }
+    /** Round 1 raises both flaws, rounds 2 raises only the second again, and round 3 approves. */
+    const reviewer = (role: Role, attempt: number, world: World, prompt: string) =>
+      role !== 'code-reviewer' || attempt >= 3
+        ? ('approve' as const)
+        : attempt === 1
+          ? naming(role, prompt, world, flaws.first, flaws.second)
+          : naming(role, prompt, world, flaws.second)
+    /** Round 2's turn fixes the first finding and contests the second; every other turn addresses what it was handed. */
+    const developer = (attempt: number, world: World) =>
+      attempt === 2
+        ? reporting(() => confident(90, ['R1-CR-1'], [], [{ findingId: 'R1-CR-2', file: 'sample.ts', line: 1 }]))(
+            attempt,
+            world
+          )
+        : undefined
+    const assessments = (observed: Awaited<ReturnType<typeof runV2>>) =>
+      observed.steps.filter((step) => step.node === 'assess-round').map((step) => JSON.parse(step.stdout))
+
+    test('finding continuity preserves contested ids across restart', async () => {
+      const observed = await runV2(agent, {
+        policy: { maxRounds: 8 },
+        developer,
+        reviewer,
+        // The driver ends after round 2's assessment, which recorded the upheld contest.
+        restartAfter: { step: 'assess-round', occurrence: 2, beforeResume: () => {} }
+      })
+      expect(observed.driverLegs).toBe(2)
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(3)
+      const [first, second, third] = assessments(observed)
+      // Two handed findings of one seat each keep their own lookup entry and their own identity.
+      const handed = first.handedFindings as Record<string, { id: string }>
+      expect(Object.keys(handed).sort()).toEqual(['R1-CR-1', 'R1-CR-2'])
+      const [firstId, secondId] = [handed['R1-CR-1']!.id, handed['R1-CR-2']!.id]
+      expect(firstId).not.toBe(secondId)
+      expect(Object.keys(first.state.findingLedger.open).sort()).toEqual([firstId, secondId].sort())
+      // The contest named the second finding's identity; the fresh review raised it again: upheld, no attempt spent.
+      expect(second.state.findingLedger.upheld).toEqual([secondId])
+      expect(second.state.findingLedger.attempts).toEqual({ [secondId]: 0 })
+      expect(second.state.findingLedger.lastHead).not.toBe(first.state.findingLedger.lastHead)
+      // The restarted driver carries both identities, the contest, the reviewed head and the spent attempts forward.
+      const ledger = third.state.findingLedger
+      expect(Object.keys(ledger.closed).sort()).toEqual([firstId, secondId].sort())
+      expect(ledger.upheld).toEqual([secondId])
+      expect(ledger.nextId).toBe(3)
+      expect(ledger.reports.map((report: { blocking: string[] }) => report.blocking)).toEqual([
+        [firstId, secondId].sort(),
+        [secondId],
+        []
+      ])
+      expect(ledger.reports[1].attempts).toEqual({ [secondId]: 0 })
+      expect(ledger.lastHead).not.toBe(second.state.findingLedger.lastHead)
+    }, 60_000)
+
+    test('finding continuity reads a pre-id checkpoint', async () => {
+      let rewritten = 0
+      const observed = await runV2(agent, {
+        policy: { maxRounds: 8 },
+        developer,
+        reviewer,
+        // The driver ends after round 1's assessment; its checkpoint is rewritten to the shape recorded before identities.
+        restartAfter: {
+          step: 'assess-round',
+          beforeResume: ({ checkpointFile }) => {
+            rewritten = writeCheckpointBeforeIdentities(checkpointFile)
+          }
+        }
+      })
+      expect(rewritten).toBeGreaterThan(0)
+      expect(observed.driverLegs).toBe(2)
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(3)
+      const [, second, third] = assessments(observed)
+      // The recorded keys became identities once, each issued once: no duplicate, no id for a key twice.
+      const ledger = third.state.findingLedger
+      const ids = Object.keys(ledger.closed)
+      expect(ids).toHaveLength(2)
+      expect(new Set(ids).size).toBe(2)
+      expect(ledger.nextId).toBe(3)
+      // The contest of the second finding by key was carried, and no attempt was spent twice.
+      expect(second.state.findingLedger.upheld).toHaveLength(1)
+      expect(Object.values(second.state.findingLedger.attempts)).toEqual([0])
+      expect(ledger.upheld).toEqual(second.state.findingLedger.upheld)
+      expect(Object.values(ledger.attempts)).toEqual([])
+    }, 60_000)
+  })
+}
+
+for (const agent of AGENTS) {
+  describe(`finding continuity claims (${agent})`, () => {
+    type Claim = { file?: string; line?: number; description: string; continues?: string | null }
+    /** The open identities the staged prior-findings file of a reviewer's prompt lists. */
+    const openIdentities = (prompt: string, world: World): string[] => {
+      const path = /PRIOR ROUND FINDINGS: (\S+)/.exec(prompt)?.[1]
+      if (path === undefined) return []
+      const file = existsSync(path) ? path : join(world.worktree, path)
+      if (!existsSync(file)) return []
+      return [...readFileSync(file, 'utf8').matchAll(/- identity "([^"]+)"/g)].map((m) => m[1]!)
+    }
+    const raising = (role: Role, prompt: string, world: World, claim: Claim) => {
+      const base = review(role, prompt, world, false)
+      const { continues, ...rest } = claim
+      return {
+        output: {
+          reviewResult: {
+            ...base.reviewResult,
+            findings: [
+              {
+                severity: role === 'code-reviewer' ? 'BLOCKER' : 'HIGH',
+                file: 'sample.ts',
+                line: 1,
+                ...rest,
+                ...(continues === undefined ? {} : { continues })
+              }
+            ]
+          }
+        }
+      }
+    }
+    const assessments = (observed: Awaited<ReturnType<typeof runV2>>) =>
+      observed.steps.filter((step) => step.node === 'assess-round').map((step) => JSON.parse(step.stdout))
+    /**
+     * Round 1: the code reviewer raises a finding. Round 2 (the seat `seat`, at its second launch): that seat raises
+     * `second`, given the identity the staged input lists. Every other review approves.
+     */
+    const scenario = (
+      seat: Role,
+      second: (identity: string) => Claim,
+      earlier: Claim[] = []
+    ): Parameters<typeof runV2>[1] => ({
+      policy: { maxRounds: 8 },
+      reviewer: (role, attempt, world, prompt) => {
+        if (role === 'code-reviewer' && attempt <= earlier.length + 1) {
+          const claim = attempt === 1 ? { description: 'the first wording of the flaw' } : earlier[attempt - 2]!
+          return raising(role, prompt, world, claim)
+        }
+        if (role === seat && attempt === earlier.length + 2) {
+          const [identity] = openIdentities(prompt, world)
+          return raising(role, prompt, world, second(identity ?? 'missing'))
+        }
+        return 'approve'
+      }
+    })
+
+    test('finding continuity carries valid claims across seats', async () => {
+      const observed = await runV2(
+        agent,
+        scenario('security-reviewer', (identity) => ({
+          line: 9,
+          description: 'a different account of the same defect',
+          continues: identity
+        }))
+      )
+      expect(observed.outcome).toBe('completed')
+      const [first, second] = assessments(observed)
+      const identity = Object.keys(first.state.findingLedger.open)[0]!
+      // The other seat's finding on another line, in other words, is the same identity: one id issued, one attempt spent.
+      expect(Object.keys(second.state.findingLedger.open)).toEqual([identity])
+      expect(second.state.findingLedger.nextId).toBe(first.state.findingLedger.nextId)
+      expect(second.state.findingLedger.attempts[identity]).toBe(1)
+      // Both seats read the same open identity and the field instructions, in the prompt of the next round.
+      for (const role of ['code-reviewer', 'security-reviewer'] as const) {
+        const prompt = observed.prompts[role][1]!
+        expect(prompt).toContain("set a finding's continues to the identity of the open finding")
+        expect(openIdentities(prompt, observed.world)).toEqual([identity])
+      }
+      // The claim is data beside the finding, never published in its wording.
+      expect(JSON.stringify(observed.published)).not.toContain(`"continues"`)
+    }, 60_000)
+
+    test('finding continuity falls back on both vendor paths', async () => {
+      // No round carries a claim: each reworded finding sits within the window of the last, and the other seat raises
+      // the second. One identity spends both fix attempts and stops the run at the production budget.
+      const observed = await runV2(agent, {
+        policy: { maxRounds: 8 },
+        reviewer: (role, attempt, world, prompt) => {
+          if (role === 'code-reviewer' && attempt === 1)
+            return raising(role, prompt, world, { line: 1, description: 'the first wording of the flaw' })
+          if (role === 'security-reviewer' && attempt === 2)
+            return raising(role, prompt, world, { line: 10, description: 'the other seat words the flaw anew' })
+          if (role === 'code-reviewer' && attempt === 3)
+            return raising(role, prompt, world, { line: 20, description: 'a third account of the same flaw' })
+          return 'approve'
+        }
+      })
+      expect(observed.outcome).toBe('pause:repeat_finding')
+      const rounds = assessments(observed)
+      const identity = Object.keys(rounds[0].state.findingLedger.open)[0]!
+      const final = rounds.at(-1)
+      expect(Object.keys(final.state.findingLedger.open)).toEqual([identity])
+      expect(final.state.findingLedger.nextId).toBe(rounds[0].state.findingLedger.nextId)
+      expect(final.state.findingLedger.attempts[identity]).toBe(2)
+      expect(final.decision.detail).toContain(identity)
+    }, 60_000)
+
+    test('finding continuity ignores unknown claims', async () => {
+      const observed = await runV2(
+        agent,
+        scenario('code-reviewer', () => ({
+          line: 500,
+          description: 'another flaw entirely',
+          continues: 'no-such-loop:F99'
+        }))
+      )
+      expect(observed.outcome).toBe('completed')
+      const [first, second] = assessments(observed)
+      const identity = Object.keys(first.state.findingLedger.open)[0]!
+      expect(Object.keys(second.state.findingLedger.open)).not.toContain(identity)
+      expect(Object.keys(second.state.findingLedger.open)).toHaveLength(1)
+      expect(Object.keys(second.state.findingLedger.closed)).toEqual([identity])
+    }, 60_000)
+
+    test('finding continuity ignores closed claims', async () => {
+      // Round 2 raises another flaw, closing the first identity; round 3 claims the closed one.
+      let closed = ''
+      const observed = await runV2(agent, {
+        policy: { maxRounds: 8 },
+        reviewer: (role, attempt, world, prompt) => {
+          if (role !== 'code-reviewer' || attempt > 3) return 'approve'
+          if (attempt === 1) return raising(role, prompt, world, { description: 'the first wording of the flaw' })
+          if (attempt === 2) {
+            closed = openIdentities(prompt, world)[0] ?? 'missing'
+            return raising(role, prompt, world, { line: 500, description: 'a second, unrelated flaw' })
+          }
+          return raising(role, prompt, world, {
+            line: 1000,
+            description: 'a third, unrelated flaw',
+            continues: closed
+          })
+        }
+      })
+      expect(observed.outcome).toBe('completed')
+      const [first, second, third] = assessments(observed)
+      const firstId = Object.keys(first.state.findingLedger.open)[0]!
+      expect(closed).toBe(firstId)
+      expect(Object.keys(second.state.findingLedger.closed)).toEqual([firstId])
+      // The closed identity is not continued: the round's finding is issued a third identity.
+      expect(Object.keys(third.state.findingLedger.open)).toHaveLength(1)
+      expect(third.state.findingLedger.open[firstId]).toBeUndefined()
+      expect(third.state.findingLedger.nextId).toBe(first.state.findingLedger.nextId + 2)
+    }, 60_000)
+
+    test('finding continuity ignores wrong-file claims', async () => {
+      const observed = await runV2(
+        agent,
+        scenario('code-reviewer', (identity) => ({
+          file: 'other.ts',
+          description: 'a flaw in another file',
+          continues: identity
+        }))
+      )
+      expect(observed.outcome).toBe('completed')
+      const [first, second] = assessments(observed)
+      const identity = Object.keys(first.state.findingLedger.open)[0]!
+      expect(Object.keys(second.state.findingLedger.open)).not.toContain(identity)
+      expect(Object.values(second.state.findingLedger.open).map((record) => (record as { file: string }).file)).toEqual(
+        ['other.ts']
+      )
+    }, 60_000)
+
+    test('finding continuity accepts absent claims', async () => {
+      // An older result omits the field; the nullable wire form sends null. Neither reuses an identity.
+      for (const continues of [undefined, null]) {
+        const observed = await runV2(
+          agent,
+          scenario('code-reviewer', () => ({ line: 500, description: 'yet another flaw', continues }))
+        )
+        expect(observed.outcome).toBe('completed')
+        const [first, second] = assessments(observed)
+        const identity = Object.keys(first.state.findingLedger.open)[0]!
+        expect(Object.keys(second.state.findingLedger.open)).not.toContain(identity)
+        expect(Object.keys(second.state.findingLedger.open)).toHaveLength(1)
+      }
+    }, 120_000)
   })
 }
 
@@ -2271,6 +2662,80 @@ for (const agent of AGENTS) {
     })
   })
 }
+
+// A round both reviewers approved can end at a refused ready push before any pull request exists: the next turn
+// leaves the candidate as it was, the approved pair carries to it, and the publication that opens the pull request
+// posts each carried verdict the pull request does not hold, addressed to the head it judged.
+describe('carried approvals the pull request does not hold', () => {
+  const refusedThenCarried = (extra: Scenario = {}): Scenario => ({
+    failingTests: (attempt) => (attempt === 1 ? ['/repo/b.test.ts'] : []),
+    // The turn after the refusal leaves the approved candidate as it was.
+    developer: (attempt) => (attempt === 2 ? { output: confident(90), act: () => {} } : undefined),
+    ...extra
+  })
+  const postsOf = (observed: Awaited<ReturnType<typeof runV2>>) =>
+    observed.world.carriedPosts.map((post) => [post.seat, post.head])
+
+  test('a carried pair the pull request does not hold is posted once, each seat addressed to the head it judged', async () => {
+    const observed = await runV2('claude', refusedThenCarried())
+    expect(observed.outcome).toBe('completed')
+    expect(carries(observed)).toEqual(['carry'])
+    const [refused, passed] = records(observed, 'ready-push')
+    const head = passed?.head as string
+    expect(postsOf(observed)).toEqual([
+      ['reviewer', head],
+      ['security', head]
+    ])
+    // Each comment is the body its approval was cast with, never re-rendered for another head.
+    expect(observed.world.carriedPosts[0]?.body).toBe(refused?.sendBack.baseline?.reviewer)
+    expect(observed.world.carriedPosts[1]?.body).toBe(refused?.sendBack.baseline?.security)
+    for (const post of observed.world.carriedPosts) expect(post.body).toContain(`Judged head: ${head}`)
+    // No round's own verdict publication ran for the carried pair.
+    expect(observed.published).toEqual([])
+  })
+
+  test('a carried pair the pull request already holds posts nothing', async () => {
+    const { scenario } = approvedThenConflicting(KEPT_BOTH)
+    const observed = await runV2('claude', scenario)
+    expect(observed.outcome).toBe('completed')
+    expect(carries(observed)).toEqual(['carry'])
+    expect(observed.world.carriedPosts).toEqual([])
+  })
+
+  test('a carried pair held on one seat posts only the other seat', async () => {
+    const observed = await runV2(
+      'claude',
+      refusedThenCarried({
+        postedVerdicts: (world) =>
+          world.prOpen ? { reviewer: world.approvalsOfHead().reviewer, security: null } : null
+      })
+    )
+    expect(observed.outcome).toBe('completed')
+    expect(carries(observed)).toEqual(['carry'])
+    expect(observed.world.carriedPosts.map((post) => post.seat)).toEqual(['security'])
+  })
+
+  test('a restart after the carried post posts no verdict again', async () => {
+    const observed = await runV2(
+      'claude',
+      refusedThenCarried({ restartAfter: { step: 'read-ci-once', beforeResume: () => {} } })
+    )
+    expect(observed.driverLegs).toBe(2)
+    expect(observed.outcome).toBe('completed')
+    expect(observed.world.carriedPosts).toHaveLength(2)
+  })
+
+  test('a carried post whose read-back names another head stops the publication', async () => {
+    const observed = await runV2(
+      'claude',
+      refusedThenCarried({
+        carriedPostBody: (body) => body.replace(/Judged head: \S+/, `Judged head: ${'f'.repeat(40)}`)
+      })
+    )
+    expect(observed.outcome).not.toBe('completed')
+    expect(observed.world.ciReads).toBe(0)
+  })
+})
 
 // Opted in: the ready push keeps its cheap gates and defers the selected tests to required current-head CI; the
 // driver runs the approved explicit Test Plan commands on the published head; the run completes only on its own

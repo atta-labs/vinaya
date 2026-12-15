@@ -349,8 +349,8 @@ export function createConfigLoader<Schema extends z.ZodTypeAny>(options: ConfigL
   }
 
   /** `loadConfig`'s resolution, returning a parse or validation failure to the caller and reporting nothing itself. */
-  function loadConfigChecked(): ConfigLoadResult<Config> {
-    const path = configPath()
+  function loadConfigChecked(scope?: 'repo-local'): ConfigLoadResult<Config> {
+    const path = scope === 'repo-local' ? findLocalConfig() : configPath()
     if (!path) return { ok: true, config: null }
 
     let raw: unknown
@@ -552,7 +552,7 @@ export type ConfigLoader<Config> = {
   configPath(): string | null
   repoLocalConfigDir(): string | null
   loadConfig(): Config | null
-  loadConfigChecked(): ConfigLoadResult<Config>
+  loadConfigChecked(scope?: 'repo-local'): ConfigLoadResult<Config>
   readRepoConfig(repoRoot: string): Config | null
   writeConfig(scope: 'local' | 'global', config: Config, repoRoot?: string): void
   fetchTrustAnchorConfig: TrustAnchorFetcher

@@ -78,8 +78,12 @@ import {
   type DeferredFindingRow,
   type DevReviewLoopEventInput,
   emptyFindingLedger,
+  FINDING_CONTINUITY_LINE_WINDOW,
+  type FindingIdentity,
   type FindingLedger,
   type FindingMemory,
+  type FindingRecord,
+  type OpenFindingRow,
   type RoundReport,
   type LoopState,
   type NotReviewedReason,
@@ -704,57 +708,286 @@ function assessGate(
   return { decision: { type: 'dispatch_reviewers' }, state: { ...state, ...clearedFailure, pending }, events }
 }
 
+/** A finding location's line: the trailing `:line` (or `:line:col`) number, or the empty string when it names none. */
+function locationLine(location: string | undefined): string {
+  return /:(\d+)(?::\d+)?$/.exec((location ?? '').trim())?.[1] ?? ''
+}
+
+/** The identity the `n`th first-seen blocking finding of this loop is issued: deterministic and unique within the loop. */
+function issuedIdentity(loopId: string, n: number): string {
+  return `${loopId}:F${n}`
+}
+
+/** The longest description a finding record keeps; a reviewer's text is already capped at capture, this bounds the checkpoint. */
+const RECORD_DESCRIPTION_CHARS = 600
+/** How many exact keys a finding record keeps: the newest, since an identity matches a key it was last seen under. */
+const RECORD_KEYS = 12
+
+/** A ledger whose identity fields are all present: what every settlement reads and writes. */
+type IdentifiedLedger = FindingLedger & {
+  open: Record<string, FindingRecord>
+  closed: Record<string, FindingRecord>
+  nextId: number
+  streaks: Record<string, number>
+}
+
+/**
+ * The ledger a settlement starts from, with its identity fields present. A ledger written before identities existed
+ * (no `nextId`) is read through the previous reviewed round's blocking keys: each is issued an identity, and the
+ * attempts and upheld contests recorded under its key move to that identity, so a checkpoint recorded before this
+ * change resumes without spending an attempt twice or issuing one identity two ways. Its streaks start from the
+ * attempts already spent plus the round that raised it.
+ */
+function identifiedLedger(state: LoopState): IdentifiedLedger {
+  const before = state.findingLedger ?? emptyFindingLedger()
+  if (before.nextId !== undefined && before.open !== undefined)
+    return {
+      ...before,
+      open: before.open,
+      closed: before.closed ?? {},
+      nextId: before.nextId,
+      streaks: before.streaks ?? {}
+    }
+  const open: Record<string, FindingRecord> = {}
+  const attempts: Record<string, number> = {}
+  const streaks: Record<string, number> = {}
+  const upheld: string[] = []
+  let next = 1
+  for (const key of [...state.lastBlockingFindings].sort()) {
+    const id = issuedIdentity(state.config.loopId, next)
+    next += 1
+    const split = key.indexOf(':')
+    const role: FindingRecord['role'] = key.slice(0, split) === 'security' ? 'security' : 'reviewer'
+    const rest = key.slice(split + 1)
+    const file = rest.slice(0, Math.max(rest.indexOf(':'), 0))
+    open[id] = { id, role, file, line: '', description: rest.slice(file.length + 1), severity: '', keys: [key] }
+    attempts[id] = before.attempts[key] ?? 0
+    streaks[id] = attempts[id]! + 1
+    if (before.upheld.includes(key)) upheld.push(id)
+  }
+  return { ...before, attempts, upheld, open, closed: {}, nextId: next, streaks }
+}
+
+/** The identity among `records` that was matched under exactly `key`, if any. */
+function identityByKey(records: Record<string, FindingRecord>, key: string): string | undefined {
+  return Object.values(records).find((record) => record.keys.includes(key))?.id
+}
+
+/**
+ * The open identity an unclaimed finding at `line` continues: the nearest unreserved one in the same `file` within
+ * `FINDING_CONTINUITY_LINE_WINDOW` lines (inclusive), the lowest allocation number on a tie. A finding or a record
+ * with no usable line, or in another file, is never matched this way.
+ */
+function nearestInWindow(
+  open: Record<string, FindingRecord>,
+  reserved: ReadonlySet<string>,
+  file: string,
+  line: string
+): string | undefined {
+  if (line === '') return undefined
+  const at = Number(line)
+  let best: { id: string; distance: number; number: number } | undefined
+  for (const record of Object.values(open)) {
+    if (record.file !== file || record.line === '' || reserved.has(record.id)) continue
+    const distance = Math.abs(Number(record.line) - at)
+    if (distance > FINDING_CONTINUITY_LINE_WINDOW) continue
+    const number = Number(/(\d+)$/.exec(record.id)?.[1] ?? Number.POSITIVE_INFINITY)
+    if (best === undefined || distance < best.distance || (distance === best.distance && number < best.number))
+      best = { id: record.id, distance, number }
+  }
+  return best?.id
+}
+
 /**
  * What one reviewed round does to the reviewed budgets (Engine flow v2). Pure over the previous round's open
- * blocking keys, this round's, the contests the Developer's accepted turn reported, and the candidate heads:
+ * blocking identities, this round's verdicts, the contests the Developer's accepted turn reported, and the candidate
+ * heads.
  *
- * - An attempt is spent on a key open in the previous reviewed round when a new candidate head was reviewed and
- *   the key was not contested. A contest spends none, a turn that left the head as it was spends none (nothing
- *   was fixed), and a key already upheld once is no longer a contest: contesting it again spends an attempt, so a
- *   repeated contest cannot delay the stop.
+ * Every blocking finding of the round is given a durable loop identity: the identity it names in `continues` when that
+ * one is open and in the same file, else the nearest unclaimed open identity in its file within
+ * `FINDING_CONTINUITY_LINE_WINDOW` lines, else the identity an earlier
+ * resolved finding with that exact key was recorded under, else a new one. A claim on an identity that is not open is
+ * ignored, so a closed finding is never continued, and a recurrence of one reopens its record with none of the budget
+ * it had.
+ *
+ * - An attempt is spent on an identity open in the previous reviewed round when a new candidate head was reviewed and
+ *   the identity was not contested. A contest spends none, a turn that left the head as it was spends none (nothing
+ *   was fixed), and an identity already upheld once is no longer a contest: contesting it again spends an attempt, so
+ *   a repeated contest cannot delay the stop.
  * - A contest the fresh reviewer still raises is upheld; one it no longer raises ended with the finding.
- * - Progress is the number of unique open blocking keys against the previous reviewed round's. The first reviewed
- *   count is the baseline, and a reworded finding (a new key for the same flaw) changes no count.
+ * - A streak counts the consecutive reviewed rounds an identity has stayed blocking; it advances only when the
+ *   candidate head moved, so a head reviewed again advances nothing.
+ * - Progress is the number of open blocking identities against the previous reviewed round's. The first reviewed
+ *   count is the baseline.
  */
 function settleBudgets(
   state: LoopState,
   round: number,
   head: string,
-  currentBlocking: string[],
+  verdicts: readonly VerdictObservation[],
   contested: readonly string[]
-): { ledger: FindingLedger; upheldNow: string[]; exhausted: string[]; stalledOut: boolean } {
-  const before = state.findingLedger ?? emptyFindingLedger()
+): {
+  ledger: FindingLedger
+  upheldNow: string[]
+  exhausted: string[]
+  /** The identities that stayed blocking for the fix budget plus one consecutive reviewed rounds, with their streaks. */
+  streaked: { id: string; streak: number }[]
+  stalledOut: boolean
+  reopened: { id: string; key: string }[]
+} {
+  const before = identifiedLedger(state)
   const budgets = state.config.reviewedBudgets
-  const previous = state.lastBlockingFindings
-  const moved = before.lastHead !== null && before.lastHead !== head
-  const standing = contested.filter((key) => previous.includes(key) && !before.upheld.includes(key))
-  const attempts: Record<string, number> = {}
-  for (const key of currentBlocking) {
-    if (!previous.includes(key)) continue
-    attempts[key] = (before.attempts[key] ?? 0) + (moved && !standing.includes(key) ? 1 : 0)
+  const open: Record<string, FindingRecord> = {}
+  const closed = { ...before.closed }
+  const identities: FindingIdentity[] = []
+  const reopened: { id: string; key: string }[] = []
+  const issuedByKey = new Map<string, string>()
+  const reserved = new Set<string>()
+  let next = before.nextId
+  type Candidate = {
+    role: FindingRecord['role']
+    index: number
+    finding: VerdictObservation['findings'][number]
+    key: string
+    file: string
   }
-  const upheldNow = standing.filter((key) => currentBlocking.includes(key))
-  const count = currentBlocking.length
+  const candidates: Candidate[] = []
+  for (const verdict of verdicts) {
+    verdict.findings.forEach((finding, index) => {
+      if (finding.policyTreatment !== 'blocking' || finding.state === 'resolved') return
+      candidates.push({
+        role: verdict.role,
+        index,
+        finding,
+        key: findingKey(verdict.role, finding),
+        file: locationFile(finding.location)
+      })
+    })
+  }
+  const matched = new Map<Candidate, string>()
+  // Claims first: a claim names an open identity in this finding's own file, and each identity is claimed once per
+  // round, so a second claimant of it is matched as though it had claimed nothing. Every valid claim reserves its
+  // identity before any fallback runs, so an unclaimed finding never takes an identity another finding claimed.
+  for (const candidate of candidates) {
+    const claimed = candidate.finding.continues === undefined ? undefined : before.open[candidate.finding.continues]
+    if (claimed === undefined || claimed.file !== candidate.file || reserved.has(claimed.id)) continue
+    matched.set(candidate, claimed.id)
+    reserved.add(claimed.id)
+  }
+  // Then the line window: an unclaimed finding continues the nearest unreserved open identity in its file within the
+  // window, the lowest-numbered identity on a tie; an identity is continued once per round.
+  for (const candidate of candidates) {
+    if (matched.has(candidate)) continue
+    const id = nearestInWindow(before.open, reserved, candidate.file, locationLine(candidate.finding.location))
+    if (id === undefined) continue
+    matched.set(candidate, id)
+    reserved.add(id)
+  }
+  // A checkpoint recorded before identities existed has no line for its records (`identifiedLedger`). A located
+  // finding that words one of those records exactly continues it, so the attempts recorded under that key are carried
+  // and not spent twice. A record with a line, and a finding with none, are never matched by key.
+  for (const candidate of candidates) {
+    if (matched.has(candidate) || locationLine(candidate.finding.location) === '') continue
+    const legacy = Object.values(before.open).find(
+      (record) => record.line === '' && !reserved.has(record.id) && record.keys.includes(candidate.key)
+    )
+    if (legacy === undefined) continue
+    matched.set(candidate, legacy.id)
+    reserved.add(legacy.id)
+  }
+  // What neither reached is a recurrence of the resolved identity recorded under exactly its key (reopened with none
+  // of its earlier budget), else a new identity with a budget of its own.
+  for (const candidate of candidates) {
+    const { role, index, finding, key, file } = candidate
+    let id = matched.get(candidate) ?? issuedByKey.get(key)
+    if (id === undefined) {
+      const recorded = identityByKey(closed, key)
+      if (recorded !== undefined) {
+        id = recorded
+        reopened.push({ id, key })
+      }
+    }
+    if (id === undefined) {
+      id = issuedIdentity(state.config.loopId, next)
+      next += 1
+    }
+    issuedByKey.set(key, id)
+    reserved.add(id)
+    const known = open[id] ?? before.open[id] ?? closed[id]
+    delete closed[id]
+    open[id] = {
+      id,
+      role,
+      file,
+      line: locationLine(finding.location),
+      description: (finding.description ?? '').slice(0, RECORD_DESCRIPTION_CHARS),
+      severity: finding.severity,
+      keys: [...new Set([...(known?.keys ?? []), key])].slice(-RECORD_KEYS)
+    }
+    identities.push({ role, index, id })
+  }
+  const currentIds = Object.keys(open).sort()
+  for (const id of Object.keys(before.open)) if (open[id] === undefined) closed[id] = before.open[id]!
+  const moved = before.lastHead !== null && before.lastHead !== head
+  const standing = contested
+    .map((entry) => (before.open[entry] !== undefined ? entry : identityByKey(before.open, entry)))
+    .filter((id): id is string => id !== undefined && !before.upheld.includes(id))
+  const attempts: Record<string, number> = {}
+  const streaks: Record<string, number> = {}
+  for (const id of currentIds) {
+    if (before.open[id] === undefined) {
+      streaks[id] = 1
+      continue
+    }
+    attempts[id] = (before.attempts[id] ?? 0) + (moved && !standing.includes(id) ? 1 : 0)
+    streaks[id] = (before.streaks[id] ?? 1) + (moved ? 1 : 0)
+  }
+  const upheldNow = standing.filter((id) => open[id] !== undefined)
+  const count = currentIds.length
   const baseline = before.blockingCounts.at(-1)
   const stalled = baseline !== undefined && baseline > 0 && count >= baseline ? before.stalled + 1 : 0
-  const report: RoundReport = { round, head, blocking: currentBlocking, upheld: upheldNow, attempts }
+  const labels: Record<string, string> = {}
+  for (const id of currentIds) labels[id] = open[id]!.keys.at(-1) ?? id
+  const report: RoundReport = {
+    round,
+    head,
+    blocking: currentIds,
+    upheld: upheldNow,
+    attempts,
+    identities,
+    labels
+  }
   const ledger: FindingLedger = {
     attempts,
     upheld: [...new Set([...before.upheld, ...upheldNow])].sort(),
+    open,
+    closed,
+    nextId: next,
+    streaks,
     lastHead: head,
     blockingCounts: [...before.blockingCounts, count],
     stalled,
     contestRoundUsed: before.contestRoundUsed,
     reports: [...before.reports, report]
   }
+  const fixAttempts = budgets?.fixAttempts ?? Number.POSITIVE_INFINITY
   return {
     ledger,
     upheldNow,
-    exhausted: currentBlocking.filter(
-      (key) => (attempts[key] ?? 0) >= (budgets?.fixAttempts ?? Number.POSITIVE_INFINITY)
-    ),
-    stalledOut: budgets !== undefined && stalled >= budgets.stalledComparisons
+    exhausted: currentIds.filter((id) => (attempts[id] ?? 0) >= fixAttempts),
+    streaked: currentIds
+      .filter((id) => (streaks[id] ?? 0) >= fixAttempts + 1)
+      .map((id) => ({ id, streak: streaks[id] ?? 0 })),
+    stalledOut: budgets !== undefined && stalled >= budgets.stalledComparisons,
+    reopened
   }
+}
+
+/** The open blocking findings a ledger records, by identity, for the reviewers to read: where each is and what it says. */
+export function openFindingRows(ledger: FindingLedger | undefined): OpenFindingRow[] {
+  return Object.values(ledger?.open ?? {})
+    .map(({ id, file, line, description }) => ({ id, file, line, description }))
+    .sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true }))
 }
 
 /** Every reviewed round's assessment, one line each: what stayed open, what was upheld, what was spent on it. */
@@ -765,7 +998,13 @@ export function renderRoundReports(reports: readonly RoundReport[]): string {
         report.blocking.length === 0
           ? 'no blocking finding open'
           : `${report.blocking.length} blocking open: ${report.blocking
-              .map((key) => `${key} (fix attempts ${report.attempts[key] ?? 0})`)
+              .map((key) => {
+                // An identity is named with the newest words it was reported in, cut short.
+                const label = report.labels?.[key]
+                const named =
+                  label === undefined ? key : `${key} [${label.length > 100 ? `${label.slice(0, 100)}…` : label}]`
+                return `${named} (fix attempts ${report.attempts[key] ?? 0})`
+              })
               .join(', ')}`
       const upheld = report.upheld.length === 0 ? '' : `; contest upheld: ${report.upheld.join(', ')}`
       return `round ${report.round} (${report.head.slice(0, 12) || 'no head'}): ${open}${upheld}`
@@ -803,7 +1042,7 @@ function assessVerdicts(
   const settled =
     budgets === undefined
       ? null
-      : settleBudgets(state, obs.round, pending.stats.head, currentBlocking, obs.contested ?? [])
+      : settleBudgets(state, obs.round, pending.stats.head, obs.verdicts, obs.contested ?? [])
   const carried: Pick<LoopState, 'lastIds' | 'lastBlockingFindings' | 'findingMemory' | 'findingLedger'> = {
     lastIds: carriedIds,
     lastBlockingFindings: currentBlocking,
@@ -847,7 +1086,10 @@ function assessVerdicts(
     return { decision: { type: 'publish' }, state: preFinalize, events }
   }
 
-  if (fc.recurring.length > 0) {
+  // Engine flow v2 decides a reappearance from the ledger: an identity that was closed and blocks again. An identity
+  // open in the previous reviewed round never reappears, whatever its wording; any other run compares wording keys.
+  const reappeared = settled === null ? fc.recurring.length > 0 : settled.reopened.length > 0
+  if (reappeared) {
     events.push(stopConditionMetEvent(state, obs.round, 'reappearance'))
     events.push(pausedEvent(state, obs.round, 'principal_item', 'reappearance'))
     events.push(roundEndedEvent(state, obs.round, pending.stats, 'changes_requested'))
@@ -860,7 +1102,16 @@ function assessVerdicts(
       ...withRoundStats(state, pending.stats)
     }
     events.push(journalFinalizedEvent(preFinalize, pending.stats.head, 'stopped'))
-    return { decision: { type: 'pause', reason: 'reappearance' }, state: preFinalize, events }
+    // A blocking finding that came back is named by the identity it was recorded under; the budget it had stays closed.
+    const returned =
+      settled === null || settled.reopened.length === 0
+        ? undefined
+        : `reappeared after it was resolved: ${settled.reopened.map(({ id, key }) => `${id} (${key.slice(0, 100)})`).join(', ')}`
+    return {
+      decision: { type: 'pause', reason: 'reappearance', ...(returned === undefined ? {} : { detail: returned }) },
+      state: preFinalize,
+      events
+    }
   }
 
   /** The round's own stop: its events, its journal close, and the pause naming what stopped it. */
@@ -894,6 +1145,18 @@ function assessVerdicts(
         ? `open after two consecutive rounds: ${repeatedBlocking.join(', ')}`
         : `open after ${budgets?.fixAttempts} fix attempts: ${settled.exhausted.join(', ')}${reports}`
     )
+  }
+
+  // One identity blocking for the fix budget plus one consecutive reviewed rounds with a moving head stops the run,
+  // however far the total has fallen: a falling count does not close the finding the Developer keeps failing to close.
+  if (settled !== null && settled.streaked.length > 0 && budgets !== undefined) {
+    const named = settled.streaked
+      .map(({ id, streak }) => {
+        const label = settled.ledger.open?.[id]?.keys.at(-1) ?? id
+        return `${id} (${label.slice(0, 100)}) has stayed blocking for ${streak} consecutive reviewed rounds`
+      })
+      .join('; ')
+    return stopHere('no_progress', `${named}, past the fix budget of ${budgets.fixAttempts} attempts${reports}`)
   }
 
   if (settled?.stalledOut === true && budgets !== undefined) {

@@ -1,7 +1,8 @@
 import type { Tranche } from '../tranche-types'
-import type { GhIssue } from '@harness/kernel/adapters/code-host/github/gh'
-import { findMilestoneForSlug, type MilestoneFacts } from './fetch-milestone'
+import { type GhIssue, LABELED_ISSUE_LIMIT } from '@harness/kernel/adapters/code-host/github/gh'
+import { findMilestoneForSlug, type MilestoneFacts, tranchesAttachedToMilestone } from './fetch-milestone'
 import { fetchTrancheIssuesAsync, tasksFromIssues } from './list-tasks'
+import { isBareTaskEdge } from './parse-rationale-deps'
 
 /**
  * The pure composition step: an already-fetched labeled-Issue list plus
@@ -61,7 +62,43 @@ export async function deriveTrancheFromForge(
   known?: MilestoneFacts
 ): Promise<Tranche> {
   const milestone = known ?? findMilestoneForSlug(owner, repo, slug)
-  const issues = await fetchTrancheIssuesAsync(owner, repo, slug)
+  return trancheFromIssues(slug, await fetchTrancheIssuesAsync(owner, repo, slug), milestone)
+}
 
-  return trancheFromIssues(slug, issues, milestone)
+/** Read membership and Issue openness from the same labeled Issue list. */
+export async function readTrancheSnapshot(owner: string, repo: string, slug: string, known?: MilestoneFacts) {
+  const milestone = known ?? findMilestoneForSlug(owner, repo, slug)
+  const snapshot = checkedTrancheSnapshot(slug, await fetchTrancheIssuesAsync(owner, repo, slug), milestone)
+  const byMilestone = new Map<number, Promise<string[]>>()
+  const milestoneTranchesByIssue = new Map<number, readonly string[]>()
+  for (const { issue, dependsOn, conflictsWith } of snapshot.tranche.tasks) {
+    if (issue === null || ![...dependsOn, ...conflictsWith].some(isBareTaskEdge)) continue
+    const attached = snapshot.openIssues.get(issue)?.milestone
+    if (!attached) continue
+    if (!Number.isSafeInteger(attached.number) || attached.number === undefined || attached.number <= 0) {
+      throw new Error(
+        `Cannot check bare edge qualification for Issue #${issue}: its Milestone number is missing or invalid.`
+      )
+    }
+    let tranches = byMilestone.get(attached.number)
+    if (!tranches) {
+      tranches = tranchesAttachedToMilestone(owner, repo, attached.number)
+      byMilestone.set(attached.number, tranches)
+    }
+    milestoneTranchesByIssue.set(issue, await tranches)
+  }
+  return { ...snapshot, milestoneTranchesByIssue }
+}
+
+export function checkedTrancheSnapshot(slug: string, issues: GhIssue[], milestone?: MilestoneFacts | null) {
+  if (issues.length >= LABELED_ISSUE_LIMIT) {
+    throw new Error(
+      `Cannot read a complete tranche ${slug} snapshot: the forge read reached its ${LABELED_ISSUE_LIMIT}-Issue limit.`
+    )
+  }
+
+  return {
+    tranche: trancheFromIssues(slug, issues, milestone),
+    openIssues: new Map(issues.filter((issue) => issue.state === 'OPEN').map((issue) => [issue.number, issue]))
+  }
 }

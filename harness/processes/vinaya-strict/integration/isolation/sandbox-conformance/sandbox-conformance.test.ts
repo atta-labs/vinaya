@@ -12,6 +12,12 @@
  * shrinks. A listed command that also fails with no sandbox around it, in the
  * same worktree with the same inputs, is no sandbox denial: the suite fails
  * until the entry is removed or the command is given inputs it can pass on.
+ * `check-all` is judged per check instead: a check that also fails with no
+ * sandbox decides nothing, and only a check failing inside alone is a denial.
+ * The forge entries read an Issue and a merged pull request resolved once with
+ * no sandbox (the entries are skipped, with one printed line, when that read
+ * fails), and a forge read that exits non-zero is run again a bounded number
+ * of times before its result counts.
  *
  * The command-list checks run on every `bun test`. The sandboxed runs need
  * both runtimes and minutes of wall time, so they run only when
@@ -295,6 +301,8 @@ type CommandEntry = {
   needsDispatchableTask?: boolean
   /** Runs with the body of the branch's open pull request as `PR_BODY`. */
   needsPrBody?: boolean
+  /** Reads the forge: `{issue}` and `{pr}` in `run` are filled at run time, and a non-zero exit inside a sandbox is attempted again. */
+  forge?: boolean
 }
 
 const ENTRIES: CommandEntry[] = (
@@ -412,6 +420,239 @@ function knownFailure(id: string, agent: Agent, platform: string): KnownFailure 
     (f) => f.id === id && f.agent === agent && f.platform === platform && (f.appliesWhen?.() ?? true)
   )
 }
+
+type CommandRun = { exitCode: number; output: string }
+
+/** How often a forge read that exits non-zero inside a sandbox is run before its result counts. */
+const FORGE_ATTEMPTS = 3
+/** The fixed pause between two attempts of a forge read. */
+const FORGE_RETRY_PAUSE_MS = 5_000
+
+/** Runs a forge read until it exits 0, at most `attempts` times, `pause` apart; the last result counts. */
+async function attemptForgeRead(
+  run: () => Promise<CommandRun>,
+  pause: () => Promise<void>,
+  attempts = FORGE_ATTEMPTS
+): Promise<CommandRun> {
+  let result = await run()
+  for (let attempt = 1; attempt < attempts && result.exitCode !== 0; attempt++) {
+    await pause()
+    result = await run()
+  }
+  return result
+}
+
+type ForgeItems = { issue: string; pr: string }
+
+/**
+ * One Issue and one merged pull request, read once with no sandbox. `null` when either read fails: the forge is
+ * unreachable from here, so the forge entries cannot be judged.
+ */
+async function resolveForgeItems(runOutside: (command: string) => Promise<CommandRun>): Promise<ForgeItems | null> {
+  const first = async (command: string): Promise<string | null> => {
+    const result = await runOutside(command)
+    const number = result.output.trim()
+    return result.exitCode === 0 && /^\d+$/.test(number) ? number : null
+  }
+  const issue = await first("gh issue list --state all --limit 1 --json number --jq '.[0].number'")
+  if (issue === null) return null
+  const pr = await first("gh pr list --state merged --limit 1 --json number --jq '.[0].number'")
+  return pr === null ? null : { issue, pr }
+}
+
+const fillForgeItems = (run: string, items: ForgeItems): string =>
+  run.replaceAll('{issue}', items.issue).replaceAll('{pr}', items.pr)
+
+/** The checks `check --all` printed as failed (`✗ <name>: …`), an advisory one left out because it never fails the run. */
+function failedChecks(output: string): Set<string> {
+  const names = new Set<string>()
+  for (const line of output.split('\n')) {
+    const match = /^✗ (.+?): /.exec(line)
+    if (match?.[1] !== undefined && !line.includes(' — advisory')) names.add(match[1])
+  }
+  return names
+}
+
+/** Stands for a `check-all` run that ended non-zero with no failed-check line: it failed, and nothing says it did not inside. */
+const NO_SUMMARY = '(no failed-check summary line)'
+
+/**
+ * The failure an entry's result earns, or `null` when it passes. Every entry but `check-all` keeps one rule: a listed
+ * command must still fail (and fail with no sandbox too only if it is no denial), an unlisted one must exit 0.
+ * `check-all` is judged per check: a check that also fails with no sandbox is the forge's or the branch's own failure
+ * and counts neither way; only a check failing inside but not outside is a sandbox denial.
+ */
+async function judgeEntry(input: {
+  id: string
+  agent: Agent
+  platform: string
+  listed: KnownFailure | undefined
+  result: CommandRun
+  runOutside: () => Promise<CommandRun>
+}): Promise<string | null> {
+  const { id, agent, platform, listed, result } = input
+  if (listed && result.exitCode === 0) {
+    return `${id} now exits 0 under ${agent}'s sandbox on ${platform} — remove its KNOWN_FAILURES entry ("${listed.denial}").`
+  }
+  if (id === 'check-all') {
+    if (result.exitCode === 0) return null
+    const outside = await input.runOutside()
+    const outsideFailing = failedChecks(outside.output)
+    const inside = failedChecks(result.output)
+    if (inside.size === 0) inside.add(NO_SUMMARY)
+    const onlyInside = [...inside].filter((name) => !outsideFailing.has(name))
+    if (listed) {
+      return onlyInside.length > 0
+        ? null
+        : `${id} is listed as a sandbox denial for ${agent} on ${platform}, but no check fails only inside the sandbox — every check that fails there also fails with no sandbox, so the failure is the forge's or the branch's own, not the boundary's. ` +
+            `Remove the entry or give the checks inputs they can pass on. Its unsandboxed output ends:\n${outside.output.slice(-3000)}`
+    }
+    return onlyInside.length === 0
+      ? null
+      : `${id} fails under ${agent}'s sandbox on ${platform} in ${onlyInside.join(', ')}, which pass with no sandbox, and no KNOWN_FAILURES entry lists it. ` +
+          `Its output ends:\n${result.output.slice(-3000)}`
+  }
+  if (listed) {
+    const outside = await input.runOutside()
+    if (outside.exitCode !== 0) {
+      return (
+        `${id} is listed as a sandbox denial for ${agent} on ${platform}, but it exits ${outside.exitCode} with no sandbox too — the failure is the command's own, not the boundary's. ` +
+        `Give it inputs it can pass on, or remove the entry. Its unsandboxed output ends:\n${outside.output.slice(-3000)}`
+      )
+    }
+    return null
+  }
+  if (result.exitCode !== 0) {
+    return (
+      `${id} exits ${result.exitCode} under ${agent}'s sandbox on ${platform}, and no KNOWN_FAILURES entry lists it. ` +
+      `Its output ends:\n${result.output.slice(-3000)}`
+    )
+  }
+  return null
+}
+
+/** The Issue and merged pull request both agents' forge entries read, resolved once with no sandbox. */
+let forgeItems: Promise<ForgeItems | null> | undefined
+let forgeSkipPrinted = false
+
+describe('sandbox conformance — the forge entries and the judgement', () => {
+  const claude: Agent = AGENTS[0] as Agent
+  const never = async (): Promise<CommandRun> => {
+    throw new Error('no unsandboxed run expected')
+  }
+
+  it('forge entries name no fixed forge number, and an unreachable forge skips them with one line', async () => {
+    const forge = ENTRIES.filter((e) => e.forge)
+    expect(forge.map((e) => e.id).sort()).toEqual(['gh-chained', 'gh-issue-view', 'gh-pr-view', 'gh-pr-view-reviews'])
+    for (const entry of forge) {
+      expect(entry.run, entry.id).toMatch(/\{issue\}|\{pr\}/)
+      expect(entry.run, entry.id).not.toMatch(/gh (issue|pr) view \d+/)
+    }
+    // Every other entry that names `gh` is a forge entry too.
+    expect(ENTRIES.filter((e) => /\bgh (issue|pr) view\b/.test(e.run ?? '') && !e.forge).map((e) => e.id)).toEqual([])
+    const commands: string[] = []
+    const items = await resolveForgeItems(async (command) => {
+      commands.push(command)
+      return { exitCode: 0, output: command.includes('issue') ? '41\n' : '42\n' }
+    })
+    expect(items).toEqual({ issue: '41', pr: '42' })
+    expect(commands).toHaveLength(2)
+    expect(fillForgeItems('gh pr view {pr}; gh issue view {issue}', { issue: '41', pr: '42' })).toBe(
+      'gh pr view 42; gh issue view 41'
+    )
+    expect(await resolveForgeItems(async () => ({ exitCode: 1, output: 'HTTP 403' }))).toBeNull()
+    expect(await resolveForgeItems(async () => ({ exitCode: 0, output: '\n' }))).toBeNull()
+  })
+
+  it('a forge read is attempted again before it counts', async () => {
+    let calls = 0
+    let pauses = 0
+    const pause = async () => void pauses++
+    const refusal = { exitCode: 1, output: 'Forbidden' }
+    const success = { exitCode: 0, output: '{}' }
+    expect(await attemptForgeRead(async () => (++calls === 1 ? refusal : success), pause)).toEqual(success)
+    expect([calls, pauses]).toEqual([2, 1])
+    calls = pauses = 0
+    expect(
+      await attemptForgeRead(async () => {
+        calls++
+        return refusal
+      }, pause)
+    ).toEqual(refusal)
+    expect([calls, pauses]).toEqual([FORGE_ATTEMPTS, FORGE_ATTEMPTS - 1])
+    // The suite judges the last result: a refusal on every attempt fails, a passing retry does not.
+    const judged = await judgeEntry({
+      id: 'gh-issue-view',
+      agent: claude,
+      platform: 'linux',
+      listed: undefined,
+      result: refusal,
+      runOutside: never
+    })
+    expect(judged).toContain('no KNOWN_FAILURES entry lists it')
+    expect(
+      await judgeEntry({
+        id: 'gh-issue-view',
+        agent: claude,
+        platform: 'linux',
+        listed: undefined,
+        result: success,
+        runOutside: never
+      })
+    ).toBeNull()
+  })
+
+  const summary = (...lines: string[]): CommandRun => ({ exitCode: 1, output: `${lines.join('\n')}\n` })
+  const checkAll = (listed: KnownFailure | undefined, result: CommandRun, outside: CommandRun | null) =>
+    judgeEntry({
+      id: 'check-all',
+      agent: claude,
+      platform: 'linux',
+      listed,
+      result,
+      runOutside: outside ? async () => outside : never
+    })
+  const listedCheckAll: KnownFailure = { id: 'check-all', agent: claude, platform: 'linux', denial: 'denied' }
+
+  it('check-all is judged per check', async () => {
+    expect([
+      ...failedChecks('✓ a: pass (1ms)\n✗ coherence: fail (3ms)\n✗ b: refused — no checks ran\n· c: skipped (x)\n')
+    ]).toEqual(['coherence', 'b'])
+    expect([...failedChecks('✗ docs: fail (3ms) — advisory\n')]).toEqual([])
+    const coherence = summary('✗ coherence: fail (3ms)')
+    // A check failing both inside and outside decides nothing, listed or not.
+    expect(await checkAll(undefined, coherence, coherence)).toBeNull()
+    // An unlisted inside-only failure fails.
+    expect(
+      await checkAll(undefined, summary('✗ coherence: fail (3ms)', '✗ secret-scan: error (9ms)'), coherence)
+    ).toContain('secret-scan')
+    // A run that ends non-zero with no summary line is a failure inside.
+    expect(await checkAll(undefined, { exitCode: 2, output: 'killed' }, coherence)).toContain('no failed-check summary')
+    // A listed entry with no inside-only failure no longer holds; with one it holds.
+    expect(await checkAll(listedCheckAll, coherence, coherence)).toContain('no check fails only inside')
+    expect(await checkAll(listedCheckAll, summary('✗ secret-scan: error (9ms)'), coherence)).toBeNull()
+    expect(await checkAll(listedCheckAll, { exitCode: 0, output: '✓ a: pass (1ms)\n' }, null)).toContain('now exits 0')
+    expect(await checkAll(undefined, { exitCode: 0, output: '✓ a: pass (1ms)\n' }, null)).toBeNull()
+  })
+
+  it('a non-forge command failing inside a sandbox still fails', async () => {
+    const typeError = { exitCode: 2, output: 'error TS2322' }
+    const judge = (listed: KnownFailure | undefined, outside: CommandRun | null) =>
+      judgeEntry({
+        id: 'typecheck',
+        agent: claude,
+        platform: 'linux',
+        listed,
+        result: typeError,
+        runOutside: outside ? async () => outside : never
+      })
+    // Failing with no sandbox too does not excuse it: an unlisted command never reads the unsandboxed run.
+    expect(await judge(undefined, null)).toContain('exits 2')
+    const entry: KnownFailure = { id: 'typecheck', agent: claude, platform: 'linux', denial: 'denied' }
+    expect(await judge(entry, typeError)).toContain('no sandbox too')
+    expect(await judge(entry, { exitCode: 0, output: '' })).toBeNull()
+  })
+})
 
 describe('sandbox conformance — the command list', () => {
   const named = commandsTheTextsName()
@@ -1139,31 +1380,38 @@ for (const agent of AGENTS) {
         }
         env.PR_BODY = body
       }
-      const result = await session.run(command, env)
+      if (entry.forge) {
+        // One bounded resolution with no sandbox, shared by both agents' sessions.
+        forgeItems ??= resolveForgeItems((c) => session.runOutside(c, {}))
+        const items = await forgeItems
+        if (items === null) {
+          if (!forgeSkipPrinted) {
+            forgeSkipPrinted = true
+            console.warn('sandbox conformance: forge unreachable with no sandbox — the forge entries are skipped')
+          }
+          return
+        }
+        command = fillForgeItems(command, items)
+      }
+      const result = entry.forge
+        ? await attemptForgeRead(
+            () => session.run(command, env),
+            () => new Promise<void>((done) => setTimeout(done, FORGE_RETRY_PAUSE_MS))
+          )
+        : await session.run(command, env)
       const listed = knownFailure(entry.id, agent, platform)
       console.info(
         `[${agent}] ${entry.id}: exit ${result.exitCode}${listed ? ' (listed as a known failure)' : ''} — ${command}`
       )
-      if (listed && result.exitCode === 0) {
-        throw new Error(
-          `${entry.id} now exits 0 under ${agent}'s sandbox on ${platform} — remove its KNOWN_FAILURES entry ("${listed.denial}").`
-        )
-      }
-      if (listed) {
-        const outside = await session.runOutside(command, env)
-        if (outside.exitCode !== 0) {
-          throw new Error(
-            `${entry.id} is listed as a sandbox denial for ${agent} on ${platform}, but it exits ${outside.exitCode} with no sandbox too — the failure is the command's own, not the boundary's. ` +
-              `Give it inputs it can pass on, or remove the entry. Its unsandboxed output ends:\n${outside.output.slice(-3000)}`
-          )
-        }
-      }
-      if (!listed && result.exitCode !== 0) {
-        throw new Error(
-          `${entry.id} exits ${result.exitCode} under ${agent}'s sandbox on ${platform}, and no KNOWN_FAILURES entry lists it. ` +
-            `Its output ends:\n${result.output.slice(-3000)}`
-        )
-      }
+      const failure = await judgeEntry({
+        id: entry.id,
+        agent,
+        platform,
+        listed,
+        result,
+        runOutside: () => session.runOutside(command, env)
+      })
+      if (failure !== null) throw new Error(failure)
     }
 
     beforeAll(() => {

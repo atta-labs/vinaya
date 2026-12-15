@@ -3143,3 +3143,110 @@ describe('a deferred repair push leaves a receipt for each approved explicit Tes
     }
   })
 })
+
+for (const agent of ['claude', 'codex'] as const) {
+  describe(`a published pull request sent back by a Principal ruling (${agent})`, () => {
+    beforeAll(setUpWorld)
+    afterAll(tearDownWorld)
+    const ruling = { ordinal: 3, text: 'Rename the flag before merging.' }
+    const attachedSentBack = (): Parameters<typeof runV2>[1] => {
+      let posted: { reviewer: string; security: string } | null = null
+      return {
+        attachAtRound: 1,
+        setUp: (world) => {
+          world.commit(true)
+          // The approvals were cast before the send-back; the review inputs now bind the send-back's ordinal.
+          posted = world.approvalsOfHead({ rulingOrdinal: 0 })
+          world.rulingOrdinal = ruling.ordinal
+        },
+        postedVerdicts: () => posted,
+        unconsumedSendBack: () => ruling
+      }
+    }
+
+    test('a send-back re-entry sends the Developer back with the ruling text on both agents', async () => {
+      const observed = await runV2(agent, attachedSentBack())
+      expect(observed.spawns.developer).toBeGreaterThanOrEqual(1)
+      const first = observed.prompts.developer[0] ?? ''
+      expect(first).toContain('Rename the flag before merging.')
+      expect(first).toContain("Principal's ruling")
+      expect(first.indexOf('Rename the flag before merging.')).toBeLessThan(first.indexOf('# Frozen brief'))
+      expect(records(observed, 'reconcile-external-state')[0]?.sendBack?.kind).toBe('principal-send-back')
+    })
+
+    test('both reviewers judge the head the sent-back turn produced, with no approval carried', async () => {
+      const observed = await runV2(agent, attachedSentBack())
+      expect(observed.spawns['code-reviewer']).toBe(1)
+      expect(observed.spawns['security-reviewer']).toBe(1)
+      expect(observed.steps.map((step) => step.node)).toContain('dispatch-reviewers')
+    })
+
+    test('no unconsumed send-back leaves the reconcile step attaching as before', async () => {
+      const observed = await runV2(agent, { ...attachedSentBack(), unconsumedSendBack: () => null })
+      expect(records(observed, 'reconcile-external-state')[0]?.sendBack ?? null).toBeNull()
+    })
+  })
+}
+
+const NAMED_PLAN = [
+  '',
+  '## 9. Test Plan',
+  '',
+  '```',
+  "bun test sample.ts -t 'alpha case' → the first case (O1)",
+  "bun test absent.test.ts -t 'beta case' → the second case (O2)",
+  "bun test sample.ts -t 'gamma case' --timeout 5 → another shape, left alone",
+  'bun run typecheck',
+  '```',
+  ''
+].join('\n')
+
+for (const agent of ['claude', 'codex'] as const) {
+  describe(`named Test Plan tests before review (${agent})`, () => {
+    beforeAll(setUpWorld)
+    afterAll(tearDownWorld)
+
+    test('a missing named test sends the Developer back before review on both agents', async () => {
+      let calls = 0
+      const observed = await runV2(agent, {
+        setUp: (world) => {
+          world.briefNote = NAMED_PLAN
+        },
+        // `absent.test.ts` is never in the worktree, so its line is missing on every check; `alpha case` is missing
+        // on the first check only.
+        namedTest: () => {
+          calls += 1
+          return calls === 1
+            ? { status: 0, output: 'error: regex "alpha case" matched 0 tests. Searched 1 file' }
+            : { status: 0, output: '1 pass' }
+        }
+      })
+      const gates = observed.steps.filter((step) => step.node === 'run-mechanical-gates')
+      expect(gates[0]?.exitCode).toBe(1)
+      expect(gates[0]?.stdout).toContain("- sample.ts -t 'alpha case'")
+      expect(gates[0]?.stdout).toContain("- absent.test.ts -t 'beta case'")
+      expect(gates[0]?.stdout).not.toContain('gamma case')
+      // No reviewer is dispatched before the first red gate has been answered.
+      const nodes = observed.steps.map((step) => step.node)
+      const reviewAt = nodes.indexOf('dispatch-reviewers')
+      if (reviewAt !== -1) expect(reviewAt).toBeGreaterThan(nodes.indexOf('run-mechanical-gates'))
+      expect(observed.spawns.developer).toBeGreaterThanOrEqual(2)
+      expect(observed.prompts.developer[1] ?? '').toContain("- sample.ts -t 'alpha case'")
+      expect(observed.prompts.developer[1] ?? '').toContain("- absent.test.ts -t 'beta case'")
+    })
+
+    test('present named tests reach the reviewers', async () => {
+      const observed = await runV2(agent, {
+        setUp: (world) => {
+          world.briefNote = NAMED_PLAN.replace('absent.test.ts', 'sample.ts')
+        },
+        // A named test that matches but fails is present: the round tests judge pass or fail.
+        namedTest: () => ({ status: 1, output: '1 fail' })
+      })
+      expect(observed.world.namedTestRuns).toEqual(['sample.ts -t alpha case', 'sample.ts -t beta case'])
+      expect(observed.spawns['code-reviewer']).toBe(1)
+      expect(observed.spawns['security-reviewer']).toBe(1)
+      expect(observed.spawns.developer).toBe(1)
+    })
+  })
+}

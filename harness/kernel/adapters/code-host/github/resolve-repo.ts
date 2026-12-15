@@ -46,6 +46,15 @@ export type ResolveRepoExec = () => Promise<{ stdout: string }>
 const defaultExec: ResolveRepoExec = () =>
   execFileAsync('git', ['remote', 'get-url', 'origin'], { env: systemEnv, timeout: 5000 })
 
+/** The repository of the current checkout, independent of an ambient forge override. */
+export async function resolveOriginRepo(exec: ResolveRepoExec = defaultExec): Promise<RepoRef | null> {
+  try {
+    return parseGitRemoteUrl((await exec()).stdout.trim())
+  } catch {
+    return null
+  }
+}
+
 /** How one call wants a failed lookup reported. */
 export type ResolveRepoOptions = {
   /** Print nothing when the git-remote lookup fails; the caller still gets `null`. */

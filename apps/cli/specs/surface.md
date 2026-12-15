@@ -6,7 +6,8 @@ One command is one function, published and tested. `apps/cli/tests/surface-index
 
 ## The rule
 
-The command line exposes only person-typed install, inspection, scaffolding, task and ruling commands, plus Studio. Planner Issue/brief operations and Architect/Tranche Archivist Milestone operations are role tools, with no command fallback.
+<!-- VINAYA:CLAIM: apps/cli/src/index.ts contains:case 'batch': -->
+The command line exposes only person-typed install, inspection, scaffolding, batch, task and ruling commands, plus Studio. Planner Issue/brief operations and Architect/Tranche Archivist Milestone operations are role tools, with no command fallback.
 
 A command is a function with argument parsing in front. Commands never call commands. One capability is one function.
 

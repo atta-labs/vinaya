@@ -117,6 +117,7 @@ describe('the shadow classification', () => {
     expect(effectKeys(BOUND_FUNCTION_CLASSES).sort()).toEqual([
       'createTaskWorktree',
       'postMarkedComment',
+      'publishCarriedVerdicts',
       'publishRound',
       'refreshPrEvidence',
       'rerunFailedWorkflowJobs',
@@ -150,6 +151,7 @@ describe('the refusing recorders', () => {
     }
     shadow.createTaskWorktree?.('task/x/1')
     shadow.publishRound?.('/runtime', { round: 1 } as never)
+    shadow.publishCarriedVerdicts?.('/runtime', { task: 1 } as never)
     await shadow.updatePrBody?.({ prNumber: 1, body: 'b', repo: null })
     expect(shadow.writeDeferredFindingsIssue?.({ prNumber: 1, entries: [] })).toEqual({ issue: 0 })
     expect(() => shadow.rerunFailedWorkflowJobs?.(7)).toThrow('shadow mode refuses every forge effect')
@@ -163,6 +165,21 @@ describe('the refusing recorders', () => {
         .map((name) => `bound:${name}`)
         .sort()
     )
+  })
+
+  test('a shadow-mode carried verdict post is refused and recorded', () => {
+    const recorder = memoryRecorder()
+    const live = { publishCarriedVerdicts: liveWriter('publishCarriedVerdicts') } as unknown as BoundFunctions
+    const shadow = shadowBoundFunctions(live, recorder)
+    const input = {
+      task: 1,
+      prNumber: 7,
+      judgedHead: 'a'.repeat(40),
+      verdicts: [{ seat: 'reviewer', body: 'VERDICT: APPROVE' }]
+    }
+    expect(() => shadow.publishCarriedVerdicts?.('/runtime', input as never)).not.toThrow()
+    expect(recorder.names()).toEqual(['bound:publishCarriedVerdicts'])
+    expect(recorder.attempts()).toHaveLength(1)
   })
 
   test('a run given no bound functions still gets a recorder for every effect', () => {

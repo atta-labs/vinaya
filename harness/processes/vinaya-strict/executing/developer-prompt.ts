@@ -372,6 +372,7 @@ export type DeveloperTurnKind =
   | 'ask-confidence'
   | 'ready-refused'
   | 'ci-red'
+  | 'principal-send-back'
 
 /** Why the Developer runs again: first turn, a red gate or a conflict on its last head, a failed live line, a rejected turn result, no push, or the round's review findings. */
 export function developerTurnKind(
@@ -390,6 +391,7 @@ export function developerTurnKind(
     case 'conflict':
     case 'ready-refused':
     case 'ci-red':
+    case 'principal-send-back':
       return sendBack.kind
     case 'live-red':
       return headSha !== undefined && liveWithdrawalOf(results, headSha) !== null ? 'live-red' : 'review'
@@ -478,7 +480,7 @@ function revisionPromptText(
             ].join('\n\n')
           : kind === 'live-red'
             ? (liveWithdrawalOf(results, facts.headSha) ?? '')
-            : kind === 'ready-refused' || kind === 'ci-red'
+            : kind === 'ready-refused' || kind === 'ci-red' || kind === 'principal-send-back'
               ? (latestSendBack(results)?.detail ?? '')
               : `Round ${facts.round} review findings:\n\n${facts.heldReview ?? '(no held review was found for the previous round)'}\n`,
     kind === 'review' ? (roundTestFailureOf(results) ?? '') : '',
@@ -535,7 +537,7 @@ export function developerPrompt(
         ? null
         : results.develop === undefined && kind === 'conflict'
           ? conflictPromptText(latestSendBack(results))
-          : results.develop === undefined && kind === 'ci-red'
+          : results.develop === undefined && (kind === 'ci-red' || kind === 'principal-send-back')
             ? (latestSendBack(results)?.detail ?? null)
             : (answerPromptText(kind, facts, results) ?? revisionPromptText(kind, facts, results)),
       facts.doctrine ? renderDeveloperDoctrineBlock(facts.doctrine) : null,
