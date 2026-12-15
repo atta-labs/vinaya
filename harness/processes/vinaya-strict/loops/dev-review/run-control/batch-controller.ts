@@ -29,6 +29,7 @@ import {
   resolvePauseDisposition,
   type TaskStartDeps
 } from './start'
+import { defaultMergeStepDeps, describeMergeOutcome, type MergeStepOutcome, stepMerge } from './batch-merge'
 import { deriveLoopState, readStartClaim } from './task-status'
 import type { TaskToolCallResult } from './handlers'
 
@@ -52,7 +53,12 @@ export const BATCH_EXIT = { merged: 0, failed: 1, paused: 3, cancelled: 4 } as c
 export type BatchEnding = 'merged' | 'paused' | 'cancelled'
 
 /** What the code host says about one task's branch and pull request. */
-export type ForgeTaskReading = { pullRequest: BatchPullRequestState; remoteBranch: boolean }
+export type ForgeTaskReading = {
+  pullRequest: BatchPullRequestState
+  remoteBranch: boolean
+  /** The number of the task's open pull request, when it has one. */
+  openPullRequest?: number | null
+}
 
 export type BatchControllerDeps = {
   runtimeDir: string
@@ -63,6 +69,8 @@ export type BatchControllerDeps = {
   readOutsideMerged: (issue: number) => Promise<boolean>
   /** This host's run records for a task. */
   readRun: (task: BatchTask, batch: BatchRecord) => BatchRunReading
+  /** The merge step for a published task's open pull request. Absent: the batch merges nothing. */
+  merge?: (task: BatchTask, pullRequest: number) => Promise<MergeStepOutcome>
   /** The task start handler built for this batch. */
   startHandler: (input: unknown, ctx: CallerContext) => Promise<TaskToolCallResult<TaskStartResult>>
   sleep?: (ms: number) => Promise<void>
@@ -108,7 +116,12 @@ export function createBatchStartHandler(
 
 // --- the snapshot ------------------------------------------------------------
 
-type GatheredSnapshot = { snapshot: BatchSnapshot; batchIds: ReadonlySet<string> }
+type GatheredSnapshot = {
+  snapshot: BatchSnapshot
+  batchIds: ReadonlySet<string>
+  /** The open pull request of each batch task that has one, by task id. */
+  openPullRequests: ReadonlyMap<string, number>
+}
 
 /** Edges are recorded as Issue references; the eligibility decision names tasks by their task id. */
 function edgeTarget(edge: string, byIssue: ReadonlyMap<number, string>): { id: string; issue: number | null } {
@@ -137,6 +150,7 @@ export async function gatherBatchSnapshot(batch: BatchRecord, deps: BatchControl
   const byIssue = new Map(batch.tasks.map((task) => [task.issue, task.id]))
   const scope = { batch: batch.tranche, repo: deps.repo }
   const outside = new Map<string, number | null>()
+  const openPullRequests = new Map<string, number>()
 
   const tasks: BatchTaskSnapshot[] = batch.tasks.map((task) => {
     const reading = forge.get(task.id) ?? { pullRequest: 'none' as const, remoteBranch: false }
@@ -151,6 +165,8 @@ export async function gatherBatchSnapshot(batch: BatchRecord, deps: BatchControl
     ) {
       run = outsideRun()
     }
+    if (reading.pullRequest === 'open' && reading.openPullRequest)
+      openPullRequests.set(task.id, reading.openPullRequest)
     const targets = [...task.dependsOn, ...task.conflictsWith].map((edge) => edgeTarget(edge, byIssue))
     for (const target of targets) if (!byIssue.has(target.issue ?? -1)) outside.set(target.id, target.issue)
     return {
@@ -178,13 +194,21 @@ export async function gatherBatchSnapshot(batch: BatchRecord, deps: BatchControl
       run: NO_RUN
     })
   }
-  return { snapshot: { capacity: batch.capacity, tasks }, batchIds: new Set(batch.tasks.map((task) => task.id)) }
+  return {
+    snapshot: { capacity: batch.capacity, tasks },
+    batchIds: new Set(batch.tasks.map((task) => task.id)),
+    openPullRequests
+  }
 }
 
 /** The decisions for the batch's own tasks, in ascending task number. */
 export async function decideTick(batch: BatchRecord, deps: BatchControllerDeps): Promise<BatchDecision[]> {
-  const { snapshot, batchIds } = await gatherBatchSnapshot(batch, deps)
-  return decideBatch(snapshot).filter(({ id }) => batchIds.has(id))
+  return (await decideGathered(await gatherBatchSnapshot(batch, deps))).decisions
+}
+
+function decideGathered(gathered: GatheredSnapshot): { decisions: BatchDecision[]; gathered: GatheredSnapshot } {
+  const decisions = decideBatch(gathered.snapshot).filter(({ id }) => gathered.batchIds.has(id))
+  return { decisions, gathered }
 }
 
 // --- the ending --------------------------------------------------------------
@@ -236,7 +260,11 @@ export type DispatchOutcome =
 
 export type BatchController = {
   dispatch: (task: BatchTask) => Promise<DispatchOutcome>
-  tick: () => Promise<{ decisions: BatchDecision[]; dispatched: DispatchOutcome[] }>
+  tick: () => Promise<{
+    decisions: BatchDecision[]
+    dispatched: DispatchOutcome[]
+    merges: { task: string; outcome: MergeStepOutcome }[]
+  }>
   run: (stop?: AbortSignal) => Promise<number>
 }
 
@@ -272,8 +300,29 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     return started
   }
 
+  /**
+   * The merge step for each published task whose run published a round on this host and whose pull request is open.
+   * A task in a Developer or review round reads running, and a task with a pause reads paused: neither is merged.
+   */
+  async function mergePublished(gathered: GatheredSnapshot, decisions: readonly BatchDecision[]) {
+    const merge = deps.merge
+    if (!merge) return []
+    const byId = new Map(batch.tasks.map((task) => [task.id, task]))
+    const runs = new Map(gathered.snapshot.tasks.map((task) => [task.id, task.run]))
+    const outcomes: { task: string; outcome: MergeStepOutcome }[] = []
+    for (const { id, disposition } of decisions) {
+      const task = byId.get(id)
+      const pullRequest = gathered.openPullRequests.get(id)
+      if (disposition.kind !== 'published' || !task || !pullRequest) continue
+      if (runs.get(id)?.publishedRound == null) continue
+      outcomes.push({ task: id, outcome: await merge(task, pullRequest) })
+    }
+    return outcomes
+  }
+
   async function tick() {
-    const decisions = await decideTick(batch, deps)
+    const gathered = await gatherBatchSnapshot(batch, deps)
+    const { decisions } = decideGathered(gathered)
     const ready = decisions.filter(({ disposition }) => disposition.kind === 'ready')
     const byId = new Map(batch.tasks.map((task) => [task.id, task]))
     const dispatched = await Promise.all(
@@ -282,15 +331,20 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         return task ? [dispatch(task)] : []
       })
     )
-    return { decisions, dispatched }
+    const merges = await mergePublished(gathered, decisions)
+    return { decisions, dispatched, merges }
   }
 
   async function run(stop?: AbortSignal): Promise<number> {
     const interval = deps.intervalMs ?? DEFAULT_TICK_INTERVAL_MS
     let previous = ''
     while (!stop?.aborted) {
-      const { decisions, dispatched } = await tick()
-      const summary = decisions.map(({ id, disposition }) => `${id}: ${describeDisposition(disposition)}`).join('\n')
+      const { decisions, dispatched, merges } = await tick()
+      const mergeLines = merges.map(({ task, outcome }) => `merge ${task}: ${describeMergeOutcome(outcome)}`)
+      const summary = [
+        ...decisions.map(({ id, disposition }) => `${id}: ${describeDisposition(disposition)}`),
+        ...mergeLines
+      ].join('\n')
       if (summary !== previous || dispatched.length > 0) {
         log(summary)
         for (const outcome of dispatched) {
@@ -362,7 +416,12 @@ async function gh(args: string[]): Promise<string> {
   return stdout
 }
 
-type ListedPullRequest = { state: string; isCrossRepository?: boolean }
+type ListedPullRequest = { state: string; isCrossRepository?: boolean; number?: number }
+
+/** The number of the task's open pull request from the same repository, when it has one. */
+export function openPullRequestOf(listed: readonly ListedPullRequest[]): number | null {
+  return listed.find((pr) => pr.isCrossRepository !== true && pr.state === 'OPEN')?.number ?? null
+}
 
 /** The state of a task's pull request: merged wins over open, open over closed. Pull requests from forks never count. */
 export function pullRequestStateOf(listed: readonly ListedPullRequest[]): BatchPullRequestState {
@@ -400,11 +459,12 @@ export function defaultReadForge(repo: BatchScope['repo']): BatchControllerDeps[
             '--state',
             'all',
             '--json',
-            'state,isCrossRepository'
+            'state,isCrossRepository,number'
           ])
         ) as ListedPullRequest[]
         const reading: ForgeTaskReading = {
           pullRequest: pullRequestStateOf(listed),
+          openPullRequest: openPullRequestOf(listed),
           remoteBranch: branches.has(`refs/heads/${branch}`)
         }
         return [task.id, reading] as const
@@ -429,8 +489,10 @@ export function createDefaultBatchController(
   base: { runtimeDir: string; repo: BatchScope['repo'] },
   log: (line: string) => void
 ): BatchController {
+  const mergeDeps = defaultMergeStepDeps(base.repo)
   return createBatchController(batch, {
     ...base,
+    merge: (task, pullRequest) => stepMerge(mergeDeps, batch.tranche, task, pullRequest),
     readForge: defaultReadForge(base.repo),
     readOutsideMerged: defaultReadOutsideMerged(base.repo),
     readRun: readRunOnThisHost,

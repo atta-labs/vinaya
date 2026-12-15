@@ -475,6 +475,10 @@ export const VINAYA_CONFIG_FRAGMENT = {
       maxCapacity: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional()
     })
     .optional(),
+  // Whether a batch merges a ready task's pull request itself. Absent means off. Same trust class as
+  // `principals` and `releaseActor`: a merge decision, so it is read only through `loadTrustAnchorConfig` (the
+  // default branch) and never from the checkout, which would let a pull request turn it on for itself.
+  factoryMode: z.boolean().optional(),
   // Which severities block is repository policy — two separate thresholds,
   // one per review role's own ordered
   // severity scale (`@attalabs/process-vinaya`'s `CODE_REVIEW_SEVERITY_ORDER`/
@@ -754,6 +758,15 @@ export function globalTokensCollectIgnoredWarning(path: string): string {
  */
 export function resolveReleaseActor(config: VinayaSectionConfig | null): string {
   return config?.releaseActor ?? DEFAULT_RELEASE_ACTOR
+}
+
+/**
+ * Whether factory mode is on: `config?.factoryMode === true`, off when the key or the whole configuration is absent.
+ * Callers MUST pass `loadTrustAnchorConfig()` (the default branch), never `loadConfig()`, so a pull request cannot
+ * turn the mode on for itself.
+ */
+export function resolveFactoryMode(config: VinayaSectionConfig | null): boolean {
+  return config?.factoryMode === true
 }
 
 /**

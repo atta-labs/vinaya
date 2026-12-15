@@ -26,6 +26,7 @@ import {
   readRepoCiSetup,
   resolveCiTrustAnchorProbeRef,
   resolveAgentVendors,
+  resolveFactoryMode,
   resolveReviewPolicy,
   resolveSecurityScanCommand,
   resolveTrustedPrincipals,
@@ -109,6 +110,15 @@ describe('config', () => {
     expect(VinayaConfigSchema.safeParse({ dispatch: { reviewerTimeoutMs: 1_200_000 } }).success).toBe(true)
     expect(VinayaConfigSchema.safeParse({ dispatch: { reviewerTimeoutMs: 0 } }).success).toBe(false)
     expect(VinayaConfigSchema.safeParse({ dispatch: { reviewerTimeoutMs: 1.5 } }).success).toBe(false)
+  })
+
+  it('accepts a boolean factoryMode and defaults it off', () => {
+    expect(VinayaConfigSchema.safeParse({ factoryMode: true }).success).toBe(true)
+    expect(VinayaConfigSchema.safeParse({ factoryMode: 'yes' }).success).toBe(false)
+    expect(resolveFactoryMode({ factoryMode: true })).toBe(true)
+    expect(resolveFactoryMode({ factoryMode: false })).toBe(false)
+    expect(resolveFactoryMode({})).toBe(false)
+    expect(resolveFactoryMode(null)).toBe(false)
   })
 
   it("resolveReviewPolicy returns today's behaviour (BLOCKER/HIGH) when the policy is omitted entirely", () => {
