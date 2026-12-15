@@ -48,7 +48,7 @@ function ringPoints(seed = 11) {
     rad.push(gauss() * (stray ? 0.14 : 0.045))
     depth.push(gauss() * (stray ? 0.14 : 0.05))
     seeds.push(rnd())
-    tight.push(gauss() * 0.022)
+    tight.push(gauss() * 0.011)
   }
   /* where each point sits once the ring has become the mark: the same order round it, spread evenly, so the clumps
      slide apart and close the gaps into one unbroken outline */
@@ -100,8 +100,13 @@ const RING_VS = `
   varying float vA; varying float vLit;
   const float PI = 3.14159265;
   float angDist(float a, float b) { return abs(mod(a - b + PI, 2.0 * PI) - PI); }
-  /* the radius of a pointy-top hexagon of circumradius 1 at angle a: a corner at the top and one at the bottom */
-  float hexR(float a) { return 0.8660254 / cos(mod(a + PI / 6.0, PI / 3.0) - PI / 6.0); }
+  /* the radius at angle a of a pointy-top hexagon of circumradius 1 (a corner at the top and one at the bottom), its
+     corners rounded as the site's frames are: the six sides met by a smooth maximum instead of a hard one */
+  float hexR(float a) {
+    float m = 0.0;
+    for (int i = 0; i < 6; i++) m += exp(14.0 * cos(a - float(i) * PI / 3.0));
+    return 0.8660254 / (log(m) / 14.0);
+  }
   void main() {
     float th = aTheta + uTime * 0.05 * uSpin + 0.04 * sin(uTime * 0.3 + aSeed * 20.0);
     float rad = (1.0 + aRad) * (1.0 + 0.03 * sin(uTime * 1.05 + sin(th * 3.0) * 0.6));
@@ -114,7 +119,7 @@ const RING_VS = `
     rad = mix(rad, (1.0 + aTight * 1.4 * (1.0 - 0.8 * uThin)) * breathe, uMark);
     rad *= hexR(th);
     vec3 p = vec3(cos(th) * rad, sin(th) * rad, aZ * (1.0 - 0.6 * uMark));
-    p += 0.01 * (1.0 - 0.85 * uThin * uMark) * vec3(sin(uTime * 0.8 + aSeed * 40.0), cos(uTime * 0.7 + aSeed * 31.0), sin(uTime * 0.6 + aSeed * 17.0));
+    p += 0.01 * (1.0 - 0.95 * uMark) * vec3(sin(uTime * 0.8 + aSeed * 40.0), cos(uTime * 0.7 + aSeed * 31.0), sin(uTime * 0.6 + aSeed * 17.0));
     /* forming out of the energy, from the corner it arrives at (uFrom: -1 the lowest, 1 the highest) round both ways */
     float fromBottom = angDist(aTheta, uFrom * 0.5 * PI) / PI;
     float delay = fromBottom * 0.7 + aSeed * 0.25;
@@ -127,7 +132,7 @@ const RING_VS = `
     float core = exp(-pow(aRad / 0.05, 2.0));
     vA = f * (0.25 + 0.55 * core) * (0.7 + 0.3 * sin(uTime * 2.0 + aSeed * 60.0));
     /* as the mark, quieter: as fine as the rest of the hero, not a white block */
-    vA = mix(vA, f * (0.3 + 0.12 * sin(uTime * 1.5 + aSeed * 60.0)), uMark);
+    vA = mix(vA, f * (0.34 + 0.04 * sin(uTime * 1.5 + aSeed * 60.0)), uMark);
     /* no hexagon in the hero: the outline fades as the mark forms, and stays gone */
     float gone = max(smoothstep(0.35, 0.7, uMark), uBecome) * (1.0 - uKeep);
     /* as a roof, the outline's two top edges are the brain's: they never form */

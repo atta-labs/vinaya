@@ -37,7 +37,7 @@ export function StatisticsGrid() {
 
       <ShowcaseHeading
         id='stats-questions'
-        title='Ten questions, answered from the Log'
+        title='Ten questions the Log answers'
         line='Pick a question to open its answer and the runs behind it.'
       >
         <StatisticsQuestionsPanel />

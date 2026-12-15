@@ -49,18 +49,22 @@ export function Figures({ stats }: { stats: readonly (readonly [string, string])
   return (
     <dl
       ref={ref}
-      // two by two on a phone; from a tablet up, every figure in one row, however many there are
-      className='m-0 grid w-full grid-cols-2 gap-y-12 md:auto-cols-fr md:grid-flow-col md:grid-cols-none [&>div:nth-child(even)]:border-l [&>div]:border-border md:[&>div+div]:border-l'
+      // plain tiles on the caller's frame band, as far apart as the band is thick: two by two on a phone; from a tablet
+      // up, every figure in one row, however many there are
+      className='m-0 grid w-full grid-cols-2 gap-2 md:auto-cols-fr md:grid-flow-col md:grid-cols-none'
     >
       {stats.map(([figure, label], i) => (
-        <div key={label} className='flex w-full flex-col items-center gap-4 text-balance px-4 text-center lg:px-6'>
+        <div
+          key={label}
+          className='flex w-full min-w-0 flex-col items-center gap-3 text-balance rounded-xl bg-(image:--gradient-card) px-4 py-10 text-center'
+        >
           <dt className='order-2'>
             <Text as='span' size='md' tone='muted' weight='medium'>
               {label}
             </Text>
           </dt>
           <dd className='m-0 tabular-nums text-ring'>
-            <Text as='span' variant='stat' weight='medium'>
+            <Text as='span' variant='figure' weight='medium'>
               <Figure figure={figure} progress={progress[i] ?? 0} />
             </Text>
           </dd>

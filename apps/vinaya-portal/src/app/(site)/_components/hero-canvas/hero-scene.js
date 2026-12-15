@@ -429,6 +429,8 @@ function startHeroScene(
       const seatY = -DISH - (harness.dims.coreRadius * SEAT_LIFT - harness.dims.coreRadius)
       harness.group.position.y = seatY
       scene.add(harness.group, field.mesh)
+      /* the fabric is not there until the shock wave builds it; reduced motion and a still scene stand it whole */
+      if (!(reduced || still)) field.hide()
       const beam = buildBeam(THREE, { ink, sand, card, topY: seatY + harness.dims.coreLift, depth: 34, rimRadius: 9 })
       scene.add(beam.group)
       /* the portal test: the pit under the sheet is the page's own background, in either scheme, so where the sheet
@@ -588,7 +590,8 @@ function startHeroScene(
               transit = dt > 0 ? clamp01(transit + Math.sign(goal - transit) * (dt / TRANSIT_S)) : goal
               const k = easeInOutCubic(transit)
               /* the other side is part of the same crossing: the cards there (HeroArrival.tsx) come closer as it plays */
-              hero.dataset.heroArrive = transit.toFixed(4)
+              const arrive = transit.toFixed(4)
+              if (hero.dataset.heroArrive !== arrive) hero.dataset.heroArrive = arrive
               /* a rise that starts inside the turn (`riseAt`) moves and turns the view on one plain ease of its own
                  progress, from its first moment, so the view never rests on the harness before it lifts to the ring */
               const even = riseAt > 0 ? clamp01(q / RING_HOLD) : -1
@@ -1035,7 +1038,8 @@ function startHeroScene(
           if (hero.dataset.heroEnergy !== energy) hero.dataset.heroEnergy = energy
         }
         // The lockup flip (lockup-flip.js) follows this same gated progress, not the raw scroll.
-        hero.dataset.heroP = p.toFixed(4)
+        const heroP = p.toFixed(4)
+        if (hero.dataset.heroP !== heroP) hero.dataset.heroP = heroP
         const tip = easeInOutCubic(clamp01((p - TIP_FROM) / (TIP_TO - TIP_FROM)))
 
         /* on the portal test the beats wait for the charge to run through the bolts */
@@ -1070,7 +1074,11 @@ function startHeroScene(
           firedWave = true
           waveAt = t
           // a still scene has nothing play: its fabric stands settled, with no wave run across it
-          if (!still) field.pulse()
+          if (!still) {
+            field.pulse()
+            // the wave builds the fabric as it runs out (hidden until now, see where the field is made)
+            field.build()
+          }
           hero.dataset.heroWave = 'on' // the portal test's name comes in from here (HeroPortalCopy.tsx)
         }
 

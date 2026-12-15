@@ -1,7 +1,8 @@
 'use client'
 
 import { cn } from '@vinaya/ui'
-import { motion, useReducedMotion } from 'motion/react'
+import { motion, useInView, useReducedMotion } from 'motion/react'
+import { useRef } from 'react'
 
 /* An aura: a section glow that lives like the northern lights, and is felt more than seen. It never travels; only its
    edges move: three soft layers of one colour (a body, a tongue reaching out of it and a thin wisp across it), each
@@ -122,11 +123,15 @@ export function AuraGlow({
   strong?: boolean
   className?: string
 }) {
-  const reduced = useReducedMotion() ?? false
+  // the shapes move only while near the screen: off it, each would still repaint a large blur every frame
+  const box = useRef<HTMLDivElement>(null)
+  const near = useInView(box, { margin: '200px 0px' })
+  const reduced = (useReducedMotion() ?? false) || !near
   const places = PLACES[at][shape] ?? PLACES[at][0] ?? []
   const fills = strong && at === 'middle' ? MIDDLE_STRONG : FILLS[at]
   return (
     <div
+      ref={box}
       aria-hidden='true'
       className={cn('pointer-events-none absolute inset-x-0 -inset-y-[30%] -z-10 dark:opacity-70', tone, className)}
     >

@@ -5,7 +5,8 @@ import { ArrowDown, ArrowUpRight, FileText } from 'lucide-react'
 import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import { BrandIcon } from '@/process/components/BrandIcon'
 import type { Tone } from '@/process/types'
-import { easeInOutQuad, progressBetween, cn, Heading, NextLink, ShowcaseHeading, Text } from '@vinaya/ui'
+import { easeInOutQuad, progressBetween, cn, Frame, Heading, NextLink, ShowcaseHeading, Text } from '@vinaya/ui'
+import { useInView } from 'motion/react'
 import { useReducedMotion } from '../../_components/landing/LandingInteractions'
 import { AuraGlow } from '../../_components/AuraGlow'
 import { DriftingMotes } from './DriftingMotes'
@@ -55,18 +56,44 @@ const SPEC_SUMMARIES: Record<SpecName, string> = {
   'Fraud rules': 'Set review thresholds by market.'
 }
 
-function SpecSheet({ name }: { name: SpecName }) {
+/** One spec doc, drawn as a page: a folded top corner, its title and summary, then faint lines of body text. */
+/** How long each spec doc takes to be written in, in ms: one after another, fast. */
+const SPEC_WRITE_MS = 140
+
+function SpecSheet({ name, written = true }: { name: SpecName; written?: boolean }) {
   return (
-    <li className='min-w-0 rounded-md border border-border bg-background p-2.5 sm:p-3'>
-      <div className='flex items-start gap-2'>
-        <FileText aria-hidden className='mt-0.5 size-4 shrink-0 text-ring' strokeWidth={1.5} />
-        <Text as='span' size='sm' weight='semibold' tone='foreground' leading='tight'>
-          {name}
-        </Text>
-      </div>
-      <Text as='p' size='xs' tone='muted' className='mt-2'>
+    <li
+      className={cn(
+        'relative flex min-w-0 flex-col gap-1.5 rounded-xl bg-background p-3 [clip-path:polygon(0_0,calc(100%-1rem)_0,100%_1rem,100%_100%,0_100%)]',
+        // written in: it drops into place as the next page of the definition, its body lines drawn after it
+        'transition-[opacity,translate] duration-200 ease-out motion-reduce:transition-none',
+        written ? 'translate-y-0 opacity-100' : '-translate-y-1 opacity-0'
+      )}
+    >
+      {/* the page's folded corner */}
+      <span aria-hidden className='absolute top-0 right-0 size-4 rounded-bl-sm bg-muted' />
+      {/* three to a row: the icon above the name, so a long name wraps instead of being cut */}
+      <FileText aria-hidden className='size-4 shrink-0 text-ring' strokeWidth={1.5} />
+      <Text as='span' size='sm' weight='semibold' tone='foreground' leading='tight'>
+        {name}
+      </Text>
+      <Text as='p' size='xs' tone='muted' className='m-0'>
         {SPEC_SUMMARIES[name]}
       </Text>
+      {/* the rest of the page: lines of text too small to read */}
+      <span aria-hidden className='mt-auto flex flex-col gap-1.5 pt-1'>
+        {['w-full delay-100', 'w-4/5 delay-150', 'w-3/5 delay-200'].map((line) => (
+          // each line typed out after the title, left to right
+          <span
+            key={line}
+            className={cn(
+              'h-1 origin-left rounded-full bg-muted transition-transform duration-300 ease-out motion-reduce:transition-none',
+              line,
+              written ? 'scale-x-100' : 'scale-x-0'
+            )}
+          />
+        ))}
+      </span>
     </li>
   )
 }
@@ -100,41 +127,65 @@ const WIDE_PANEL_W = 'w-72 shrink-0 sm:w-[40rem] lg:w-[58rem]'
 
 export function ProductPanel({ release, progress }: { release: keyof typeof RELEASES; progress?: number }) {
   const definition = RELEASES[release]
-  const shown = progress === undefined || progress >= 0.86
+  // the docs are written in, one after another, the moment the card is on screen, whatever the scroll; `progress` is
+  // kept for the callers that drive the panels by scroll
+  void progress
+  const place = useRef<HTMLUListElement>(null)
+  const near = useInView(place, { once: true, amount: 0.3 })
+  const reduced = useReducedMotion()
+  const [written, setWritten] = useState(0)
+  useEffect(() => {
+    if (reduced) {
+      setWritten(definition.specs.length)
+      return
+    }
+    if (!near) return
+    let count = 0
+    const id = window.setInterval(() => {
+      count += 1
+      setWritten(count)
+      if (count >= definition.specs.length) window.clearInterval(id)
+    }, SPEC_WRITE_MS)
+    return () => window.clearInterval(id)
+  }, [near, reduced, definition.specs.length])
   return (
-    <div className='flex flex-1 flex-col gap-4 rounded-xl border border-border bg-card p-4 sm:p-5'>
-      <div className='flex items-center justify-between gap-4 border-b border-border pb-3'>
-        <Heading level={3} weight='medium' variant='subtitle'>
-          Product
-        </Heading>
-        <span role='img' aria-label='Linear and Jira' className='flex items-center gap-2.5 text-ring'>
-          <BrandIcon brand='linear' className='size-5' />
-          <BrandIcon brand='jira' className='size-5' />
-        </span>
+    // in a frame's band, as the stage cards beside it are; the card needs no border of its own
+    <Frame className='flex flex-1 flex-col'>
+      <div className='flex flex-1 flex-col gap-4 rounded-xl bg-card p-4 sm:p-5'>
+        <div className='flex items-center justify-between gap-4'>
+          <Heading level={3} weight='medium' variant='subtitle'>
+            Product
+          </Heading>
+          <span role='img' aria-label='Linear and Jira' className='flex items-center gap-2.5 text-ring'>
+            <BrandIcon brand='linear' className='size-5' />
+            <BrandIcon brand='jira' className='size-5' />
+          </span>
+        </div>
+        <div className='flex flex-col gap-1'>
+          <Text as='span' variant='eyebrow' tone='accent'>
+            Definition
+          </Text>
+          <Heading level={4} variant='subtitle' weight='semibold'>
+            {definition.release}
+          </Heading>
+          <Text as='p' size='xs' tone={release === 'next' ? 'muted' : 'success'} className='m-0 mt-1'>
+            {definition.chip}
+          </Text>
+        </div>
+        {/* the spec docs: pages on one frame's band */}
+        <Frame>
+          <ul
+            ref={place}
+            aria-label='Specification documents'
+            className='m-0 grid list-none grid-cols-2 gap-2 p-0 sm:grid-cols-3'
+          >
+            {definition.specs.map((spec, i) => (
+              <SpecSheet key={spec} name={spec} written={i < written} />
+            ))}
+          </ul>
+        </Frame>
       </div>
-      <div className='flex flex-col gap-1'>
-        <Text as='span' variant='eyebrow' tone='accent'>
-          Definition
-        </Text>
-        <Heading level={4} variant='subtitle' weight='semibold'>
-          {definition.release}
-        </Heading>
-        <Text as='p' size='xs' tone={release === 'next' ? 'muted' : 'success'} className='m-0 mt-1'>
-          {definition.chip}
-        </Text>
-      </div>
-      <ul
-        aria-label='Specification documents'
-        className={cn(
-          'm-0 grid list-none grid-cols-2 gap-2 p-0 transition duration-400 motion-reduce:transition-none',
-          shown ? 'translate-y-0 opacity-100' : 'translate-y-2 opacity-0'
-        )}
-      >
-        {definition.specs.map((spec) => (
-          <SpecSheet key={spec} name={spec} />
-        ))}
-      </ul>
-    </div>
+    </Frame>
   )
 }
 
