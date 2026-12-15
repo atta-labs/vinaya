@@ -22,8 +22,10 @@
  *    allowlist, records the approval and publishes the Issue through the real
  *    planner operations, freezes its brief from a throwaway detached checkout
  *    at the remote default branch's tip, pushes the branch as
- *    `task/issue-<n>`, fills the pull request's evidence and opens it, and
- *    marks the current session's Log run with the Issue and workflow `vibe`.
+ *    `task/issue-<n>`, fills the pull request's evidence and opens it, marks
+ *    the current session's Log run with the Issue and workflow `vibe`, then
+ *    waits for the pull request's secret scan and runs the code and security
+ *    review with the agent the draft was made with.
  *
  * No checkout of the person's is switched, fast-forwarded, stashed or required
  * to be clean for the brief: every step that needs another revision runs in a
@@ -31,9 +33,10 @@
  */
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline'
 import { ghApiGet } from '@harness/kernel/adapters/code-host/github/gh.js'
 import { runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
@@ -49,6 +52,7 @@ import {
 } from '@harness/workflow/tools/task-contract/issue-validation.js'
 import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label.js'
 import { cliEntryFor, programFile } from '@harness/workflow/tools/programs.js'
+import { readSecretScan, SECRET_SCAN_WAIT_BOUND_MS, SECRET_SCAN_WAIT_INTERVAL_MS } from '../bin/review-post.js'
 import { dispatchRole, type PlannerSeatRegistration } from '../dispatch/dispatch.js'
 
 /** The workflow name a shipped session's Log run is marked with. */
@@ -74,9 +78,14 @@ type ShipRecord = {
   head: string
   base: string
   defaultBranch: string
+  /** The agent the draft was made with; the approving run reviews with it. */
+  agent?: 'claude' | 'codex'
   issue?: number
+  /** The head the pull request ships: the drafted head, or a later one that descends from it once the Issue is published. */
+  shippedHead?: string
   brief?: string
   pullRequest?: string
+  marked?: boolean
 }
 
 /** One answer of the Planner's tool server: the tool's result, or the refusal's message. */
@@ -110,6 +119,12 @@ export type VibeShipDeps = {
   runProgram: (name: string, args: readonly string[], cwd: string) => ProgramRun
   /** Runs the Log's command that marks the current session's run. */
   markSession: (workRef: string, workflow: string, cwd: string) => ProgramRun
+  /** Whether the secret scan has a workflow run for the pull request's head yet (`absent` until CI starts one). */
+  scanState: (pr: number, branch: string, head: string) => Promise<'absent' | 'present'>
+  /** Waits `ms` milliseconds. */
+  sleep: (ms: number) => Promise<void>
+  /** Runs the code and security review `vinaya vibe review <pr> --agent <agent>` runs. */
+  review: (pr: number, agent: 'claude' | 'codex') => Promise<{ kind: 'posted' | 'refused'; message: string }>
   out: (line: string) => void
 }
 
@@ -224,6 +239,17 @@ function readRegisteredProjects(cwd: string): { name: string; path: string }[] {
   }
 }
 
+/**
+ * The command that marks a session's Log run: the Log tool the repository
+ * itself carries, run with `bun`, never whichever `vinaya-log` is first on `PATH`.
+ */
+export function liveMarkCommand(workRef: string, workflow: string): { command: string; args: string[] } {
+  const root = dirname(fileURLToPath(import.meta.resolve('@attalabs/vinaya-log-sdk/package.json')))
+  const source = join(root, 'src', 'bin', 'vinaya-log.ts')
+  const entry = existsSync(source) ? source : join(root, 'dist', 'bin', 'vinaya-log.js')
+  return { command: 'bun', args: [entry, 'mark', '--work', workRef, '--workflow', workflow] }
+}
+
 const LIVE: VibeShipDeps = {
   cwd: process.cwd(),
   env: process.env,
@@ -244,7 +270,13 @@ const LIVE: VibeShipDeps = {
   principals: () => resolveTrustedPrincipals(),
   // With `bun`, like the tool server: the brief preparation reaches the same SQLite-backed modules.
   runProgram: (name, args, cwd) => run('bun', [programFile(name), ...args], cwd),
-  markSession: (workRef, workflow, cwd) => run('vinaya-log', ['mark', '--work', workRef, '--workflow', workflow], cwd),
+  markSession: (workRef, workflow, cwd) => {
+    const mark = liveMarkCommand(workRef, workflow)
+    return run(mark.command, mark.args, cwd)
+  },
+  scanState: async (pr, branch, head) => (readSecretScan(pr, branch, head).status === 'absent' ? 'absent' : 'present'),
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  review: async (pr, agent) => (await import('./vibe-review.js')).runVibeReview({ pr, agent }),
   out: (line) => process.stdout.write(`${line}\n`)
 }
 
@@ -552,7 +584,8 @@ async function draftAndReview(deps: VibeShipDeps, agent: 'claude' | 'codex'): Pr
     branch: fit.branch,
     head: fit.head,
     base: fit.remoteSha,
-    defaultBranch: fit.defaultBranch
+    defaultBranch: fit.defaultBranch,
+    agent
   }
   const path = recordPath(deps, draft)
   mkdirSync(dirname(path), { recursive: true })
@@ -585,6 +618,24 @@ function withWorktree<T>(cwd: string, addArgs: readonly string[], work: (path: s
   } finally {
     if (added) tryGit(cwd, ['worktree', 'remove', '--force', path])
     rmSync(root, { recursive: true, force: true })
+  }
+}
+
+/**
+ * Makes the checkout's installed dependencies resolve in a throwaway worktree:
+ * the top-level `node_modules` and each workspace package's, linked into the
+ * same place. The worktree's hooks stay on, so the push keeps every check.
+ */
+function linkDependencies(cwd: string, checkout: string): void {
+  const top = tryGit(cwd, ['rev-parse', '--show-toplevel'])
+  if (top === null) return
+  const manifests = (tryGit(cwd, ['ls-files', '--', '**/package.json']) ?? '').split('\n').filter(Boolean)
+  const dirs = new Set(['', ...manifests.map((file) => dirname(file)).filter((dir) => dir !== '.')])
+  for (const dir of dirs) {
+    const from = join(top, dir, 'node_modules')
+    const to = join(checkout, dir, 'node_modules')
+    if (!existsSync(from) || existsSync(to) || !existsSync(dirname(to))) continue
+    symlinkSync(from, to, 'dir')
   }
 }
 
@@ -674,14 +725,25 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
   if (!existsSync(path))
     refuse(`No checked draft is recorded for \`${fit.branch}\`: run \`vinaya vibe ship --agent <claude|codex>\` first.`)
   const record = JSON.parse(readFileSync(path, 'utf8')) as ShipRecord
-  if (record.head !== fit.head) {
-    refuse(`The branch moved since its Issue was drafted (${record.head} then, ${fit.head} now): draft it again.`)
+  // Once the Issue is published the branch may move forward from the drafted head; the head the pull
+  // request ships is recorded on its own, so every later resume ships that same head.
+  if (record.shippedHead === undefined && record.head !== fit.head) {
+    if (record.issue === undefined) {
+      refuse(`The branch moved since its Issue was drafted (${record.head} then, ${fit.head} now): draft it again.`)
+    }
+    if (tryGit(deps.cwd, ['merge-base', '--is-ancestor', record.head, fit.head]) === null) {
+      refuse(
+        `The branch no longer descends from the head its Issue was drafted at (${record.head}; now ${fit.head}): ship that head again from its branch.`
+      )
+    }
   }
+  const shippedHead = record.shippedHead ?? fit.head
+  const shipFit: Fit = { ...fit, head: shippedHead }
   const actor = deps.readActor()
   if (!isPrincipal(actor, deps.principals())) {
     refuse(`Only a configured Principal can approve and publish a vibe Issue (${actor ?? 'no forge identity'}).`)
   }
-  const changed = git(deps.cwd, ['diff', '--name-only', fit.base, fit.head, '--']).split('\n').filter(Boolean)
+  const changed = git(deps.cwd, ['diff', '--name-only', fit.base, shippedHead, '--']).split('\n').filter(Boolean)
   const seat = deps.planner(deps.cwd)
   let task: DraftTask
   try {
@@ -725,19 +787,66 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
   }
 
   if (record.pullRequest === undefined) {
-    const opened = openPullRequest(deps, { n, fit, brief: record.brief as string, task, after })
+    // From the first push attempt on, every resume ships this same head.
+    if (record.shippedHead === undefined) {
+      record.shippedHead = shippedHead
+      writeRecord(path, record)
+    }
+    const opened = openPullRequest(deps, { n, fit: shipFit, brief: record.brief as string, task, after })
     record.pullRequest = /https?:\/\/\S+/.exec(opened)?.[0] ?? opened.trim()
     writeRecord(path, record)
   }
   const link = record.pullRequest
 
-  const mark = deps.markSession(String(n), VIBE_WORKFLOW, deps.cwd)
-  rmSync(path, { force: true })
-  const marking =
-    mark.status === 0
-      ? `Marked this session's Log run with Issue #${n} and workflow \`${VIBE_WORKFLOW}\`.`
-      : `Marking this session's Log run failed; the Issue and pull request stay as they are: ${(mark.stderr || mark.stdout).trim()}`
-  return { kind: 'opened', message: [`Published Issue #${n} and opened ${link}`, marking].join('\n') }
+  let marking = `This session's Log run is already marked with Issue #${n}.`
+  if (record.marked !== true) {
+    const mark = deps.markSession(String(n), VIBE_WORKFLOW, deps.cwd)
+    marking =
+      mark.status === 0
+        ? `Marked this session's Log run with Issue #${n} and workflow \`${VIBE_WORKFLOW}\`.`
+        : `Marking this session's Log run failed; the Issue and pull request stay as they are: ${(mark.stderr || mark.stdout).trim()}`
+    record.marked = true
+    writeRecord(path, record)
+  }
+  const reviewing = await reviewPullRequest(deps, { record, link, branch: `task/issue-${n}`, head: shippedHead, path })
+  return { kind: 'opened', message: [`Published Issue #${n} and opened ${link}`, marking, reviewing].join('\n') }
+}
+
+/**
+ * Waits, within the review's own bound, for the pull request head's secret
+ * scan to have a workflow run, then runs the review with the agent the draft
+ * was made with. The ship record goes only once the review is posted or no
+ * agent is recorded; a refusal keeps it, so running `--approve` again retries.
+ */
+async function reviewPullRequest(
+  deps: VibeShipDeps,
+  input: { record: ShipRecord; link: string; branch: string; head: string; path: string }
+): Promise<string> {
+  const { record, link, branch, head, path } = input
+  const pr = Number(/\/pull\/(\d+)/.exec(link)?.[1])
+  const number = Number.isInteger(pr) && pr > 0 ? String(pr) : '<pr>'
+  const command = (agent: string) => `vinaya vibe review ${number} --agent ${agent}`
+  if (record.agent === undefined || number === '<pr>') {
+    rmSync(path, { force: true })
+    return record.agent === undefined
+      ? `No agent is recorded for this draft, so no review ran. To review, run: ${command('<claude|codex>')}`
+      : `The pull request number could not be read from ${link}, so no review ran. To review, run: ${command(record.agent)}`
+  }
+  const resume = `To resume the review, run: ${command(record.agent)}`
+  let waited = 0
+  while ((await deps.scanState(pr, branch, head)) === 'absent') {
+    if (waited >= SECRET_SCAN_WAIT_BOUND_MS) {
+      return `The secret scan has not started for ${head} after waiting; no review ran. ${resume}`
+    }
+    await deps.sleep(SECRET_SCAN_WAIT_INTERVAL_MS)
+    waited += SECRET_SCAN_WAIT_INTERVAL_MS
+  }
+  const review = await deps.review(pr, record.agent)
+  if (review.kind === 'posted') {
+    rmSync(path, { force: true })
+    return `Review: ${review.message}`
+  }
+  return `The review was refused: ${review.message}\n${resume}`
 }
 
 /**
@@ -762,6 +871,7 @@ function openPullRequest(
   }
   try {
     return withWorktree(deps.cwd, ['-b', branch, fit.head], (checkout) => {
+      linkDependencies(deps.cwd, checkout)
       try {
         git(checkout, ['push', 'origin', `${fit.head}:refs/heads/${branch}`])
       } catch (error) {
