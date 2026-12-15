@@ -1,8 +1,19 @@
 import { randomUUID } from 'node:crypto'
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, unlinkSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync
+} from 'node:fs'
+import { dirname, resolve, sep } from 'node:path'
 import { z } from 'zod'
 import { exclusiveCreateFile, syncDirectory } from '@harness/kernel/connectors/checkpoint/control-store/index'
+import { isTrustedDirStat, readTrustedOverflowUid } from '@harness/kernel/connectors/checkpoint/control-store/local'
 import { type BatchScope, ensureRunDir, isSafeRepoSegment, runPath } from '@harness/kernel/run-paths'
 import { DISPATCH_EFFORT_LEVELS } from '../dispatch/dispatch'
 import { DISPATCH_AGENTS } from '@harness/workflow/tools/task-contract/dispatch-task'
@@ -70,19 +81,46 @@ function canonicalRepo(repo: BatchScope['repo']): BatchScope['repo'] {
   return { owner: repo.owner.toLowerCase(), repo: repo.repo.toLowerCase() }
 }
 
+function checkBatchDirectories(path: string, runtimeDir: string): void {
+  const root = resolve(runtimeDir)
+  const ownUid = process.getuid?.()
+  const overflowUid = readTrustedOverflowUid((file) => readFileSync(file, 'utf8'))
+  const ancestors: string[] = []
+  for (let directory = dirname(resolve(path)); dirname(directory) !== directory; directory = dirname(directory)) {
+    ancestors.push(directory)
+  }
+  for (const directory of ancestors.reverse()) {
+    const inRuntime = directory === root || directory.startsWith(root.endsWith(sep) ? root : root + sep)
+    const entry = lstatSync(directory)
+    const info = entry.isSymbolicLink() && !inRuntime ? statSync(directory) : entry
+    if (!info.isDirectory() || !isTrustedDirStat(info, ownUid, inRuntime ? undefined : overflowUid)) {
+      throw new Error(`Untrusted batch directory at ${directory}`)
+    }
+  }
+}
+
+function readTrustedBatchFile(path: string, runtimeDir: string): string {
+  checkBatchDirectories(path, runtimeDir)
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const info = fstatSync(fd)
+    if (!info.isFile() || !isTrustedDirStat(info, process.getuid?.()) || (info.mode & 0o022) !== 0) {
+      throw new Error(`Expected a trusted regular file at ${path}`)
+    }
+    return readFileSync(fd, 'utf8')
+  } finally {
+    closeSync(fd)
+  }
+}
+
 /** A corrupt or unreadable record still occupies the batch slot. */
 export function readBatchRecord(runtimeDir: string, scope: BatchScope, readOnly = false): BatchRecord | null {
   const path = batchRecordPath(runtimeDir, scope)
   let fd: number
   try {
     lstatSync(path)
-    if (readOnly) {
-      const root = resolve(runtimeDir)
-      for (let directory = dirname(resolve(path)); ; directory = dirname(directory)) {
-        if (!lstatSync(directory).isDirectory()) throw new Error(`Expected a real directory at ${directory}`)
-        if (directory === root) break
-      }
-    } else {
+    if (readOnly) checkBatchDirectories(path, runtimeDir)
+    else {
       ensureRunDir(dirname(path), runtimeDir)
     }
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
@@ -92,7 +130,10 @@ export function readBatchRecord(runtimeDir: string, scope: BatchScope, readOnly 
   }
 
   try {
-    if (!fstatSync(fd).isFile()) throw new Error('expected a regular file')
+    const info = fstatSync(fd)
+    if (!info.isFile() || (readOnly && (!isTrustedDirStat(info, process.getuid?.()) || (info.mode & 0o022) !== 0))) {
+      throw new Error('expected a trusted regular file')
+    }
     const record = recordSchema.parse(JSON.parse(readFileSync(fd, 'utf8')))
     const repo = canonicalRepo(scope.repo)
     if (record.tranche !== scope.batch || record.repo.owner !== repo.owner || record.repo.repo !== repo.repo) {
@@ -193,11 +234,16 @@ export function dispatchClaimPath(runtimeDir: string, scope: BatchScope, taskId:
 }
 
 /** The claim a task already holds, or null. A corrupt claim throws: it still stands for a dispatch. */
-export function readDispatchClaim(runtimeDir: string, scope: BatchScope, taskId: string): DispatchClaim | null {
+export function readDispatchClaim(
+  runtimeDir: string,
+  scope: BatchScope,
+  taskId: string,
+  readOnly = false
+): DispatchClaim | null {
   const path = dispatchClaimPath(runtimeDir, scope, taskId)
   let text: string
   try {
-    text = readFileSync(path, 'utf8')
+    text = readOnly ? readTrustedBatchFile(path, runtimeDir) : readFileSync(path, 'utf8')
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw error
@@ -263,6 +309,10 @@ export function acquireDispatchLock(
 ): DispatchLock | null {
   requireSafeTask(taskId)
   const path = runPath(runtimeDir, scope, { area: 'control', file: `dispatch-${taskId}.lock` })
+  return acquireBatchLock(runtimeDir, path, isAlive)
+}
+
+function acquireBatchLock(runtimeDir: string, path: string, isAlive: (pid: number) => boolean): DispatchLock | null {
   const body = `${JSON.stringify({ pid: process.pid })}\n`
   for (let attempt = 0; attempt < 3; attempt++) {
     if (exclusiveCreateFile(path, body, runtimeDir).created) {
@@ -291,6 +341,46 @@ export function acquireDispatchLock(
     }
   }
   return null
+}
+
+/** Checkpoint the last attempted Log transition without making the Log part of batch policy. */
+export function claimBatchLogTransition(
+  runtimeDir: string,
+  scope: BatchScope,
+  key: string,
+  fingerprint: string,
+  force = false
+): boolean {
+  try {
+    requireSafeTask(key)
+    const path = runPath(runtimeDir, scope, { area: 'control', file: `log-${key}.json` })
+    const lockPath = runPath(runtimeDir, scope, { area: 'control', file: `log-${key}.lock` })
+    const lock = acquireBatchLock(runtimeDir, lockPath, pidAlive)
+    if (!lock) return false
+    try {
+      if (!force) {
+        try {
+          if (readFileSync(path, 'utf8') === fingerprint) return false
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        }
+      }
+      const temporary = `${path}.${randomUUID()}`
+      if (!exclusiveCreateFile(temporary, fingerprint, runtimeDir).created) return false
+      try {
+        renameSync(temporary, path)
+      } catch (error) {
+        unlinkSync(temporary)
+        throw error
+      }
+      return true
+    } finally {
+      lock.release()
+    }
+  } catch {
+    // A missing checkpoint must never hold a batch decision.
+    return true
+  }
 }
 
 // --- the completed record -----------------------------------------------------
@@ -332,11 +422,11 @@ export function batchCompletionPath(runtimeDir: string, scope: BatchScope): stri
 }
 
 /** The completed record of a batch, or null while it is not completed. A corrupt record throws: it still stands for a completion. */
-export function readBatchCompletion(runtimeDir: string, scope: BatchScope): BatchCompletion | null {
+export function readBatchCompletion(runtimeDir: string, scope: BatchScope, readOnly = false): BatchCompletion | null {
   const path = batchCompletionPath(runtimeDir, scope)
   let text: string
   try {
-    text = readFileSync(path, 'utf8')
+    text = readOnly ? readTrustedBatchFile(path, runtimeDir) : readFileSync(path, 'utf8')
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw error

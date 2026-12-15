@@ -1,5 +1,11 @@
 import { runtimeDirForRepoAsync } from '@harness/kernel/run-paths'
-import { defaultBatchReadDeps, describeDisposition, describePublished, gatherBatchSnapshot } from './batch-controller'
+import {
+  defaultBatchReadDeps,
+  describeDisposition,
+  describePublished,
+  gatherBatchSnapshot,
+  publishedPullRequest
+} from './batch-controller'
 import { compareTaskIds, decideBatch, type PauseAddressee, type TaskDisposition } from './batch-eligibility'
 import { defaultMergeStepDeps, inspectMerge, type MergeDecision } from './batch-merge'
 import { type BatchRecord, type BatchTask, readBatchCompletion, readBatchRecord } from './batch-record'
@@ -21,7 +27,7 @@ export async function readBatchRows(
   deps: Parameters<typeof gatherBatchSnapshot>[1],
   inspect: (task: BatchTask, pr: number) => MergeDecision
 ): Promise<BatchStatusRow[]> {
-  const done = readBatchCompletion(deps.runtimeDir, { batch: batch.tranche, repo: deps.repo })
+  const done = readBatchCompletion(deps.runtimeDir, { batch: batch.tranche, repo: deps.repo }, true)
   if (done) {
     return [...done.tasks]
       .sort((a, b) => compareTaskIds(a.id, b.id))
@@ -33,7 +39,7 @@ export async function readBatchRows(
       }))
   }
 
-  const gathered = await gatherBatchSnapshot(batch, deps)
+  const gathered = await gatherBatchSnapshot(batch, deps, true)
   const byId = new Map(batch.tasks.map((task) => [task.id, task]))
   return decideBatch(gathered.snapshot).flatMap(({ id, disposition }): BatchStatusRow[] => {
     const task = byId.get(id)
@@ -41,7 +47,7 @@ export async function readBatchRows(
     const row = { task: id, issue: task.issue }
     switch (disposition.kind) {
       case 'published': {
-        const pr = gathered.openPullRequests.get(id)
+        const pr = publishedPullRequest(gathered, id)
         const outcome = pr === undefined ? undefined : inspect(task, pr)
         const view = describePublished(
           outcome?.kind === 'merge' ? { kind: 'ready_to_merge', head: outcome.head } : outcome

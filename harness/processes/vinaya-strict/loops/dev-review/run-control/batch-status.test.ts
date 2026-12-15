@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { connect, type ReadableLogRecord } from '@attalabs/vinaya-log-sdk'
 import { taskToolError } from '@harness/kernel/tools/catalog/task-tools'
 import { type BatchControllerDeps, createBatchController, type ForgeTaskReading } from './batch-controller'
 import { type BatchRunReading, NO_RUN } from './batch-eligibility'
 import type { MergeStepOutcome } from './batch-merge'
-import { type BatchTask, recordBatch } from './batch-record'
+import { batchRecordPath, readBatchRecord, type BatchTask, recordBatch, recordDispatchClaim } from './batch-record'
 import { readBatchRows, renderBatchStatus } from './batch-status'
 
 const repo = { owner: 'acme', repo: 'widgets' }
@@ -157,7 +157,7 @@ async function drive(mode: 'enabled' | 'disabled' | 'unwritable') {
     ]
   })
   let stage: MergeStepOutcome = { kind: 'waiting', reasons: ['checks on the head are pending'] }
-  const controller = createBatchController(w.batch, {
+  const deps: BatchControllerDeps = {
     ...w.deps,
     batchLog: log.batch,
     merge: async ({ id }, pr) => {
@@ -167,7 +167,8 @@ async function drive(mode: 'enabled' | 'disabled' | 'unwritable') {
       }
       return stage
     }
-  })
+  }
+  let controller = createBatchController(w.batch, deps)
   try {
     await controller.tick()
     await controller.tick()
@@ -186,6 +187,10 @@ async function drive(mode: 'enabled' | 'disabled' | 'unwritable') {
     stage = { kind: 'merged', head }
     const continuation = await controller.tick()
     expect(continuation.dispatched).toEqual([{ task: '2', outcome: 'started' }])
+    const beforeRestart = records.length
+    controller = createBatchController(w.batch, deps)
+    await controller.tick()
+    expect(records).toHaveLength(beforeRestart)
     w.runs.set('2', published)
     w.forge.set('2', open(12))
     const result = await controller.tick()
@@ -223,7 +228,7 @@ test('records transitions once and makes the same dispatch and merge decisions w
     ['vinaya.batch.task_dispatched', '1'],
     ['vinaya.batch.task_waiting', '2'],
     ['vinaya.batch.task_paused', '1'],
-    ['vinaya.batch.task_dispatched', '1'],
+    ['vinaya.batch.task_waiting', '1'],
     ['vinaya.batch.task_waiting', '1'],
     ['vinaya.batch.task_ready_to_merge', '1'],
     ['vinaya.batch.task_merged', '1'],
@@ -239,6 +244,47 @@ test('records transitions once and makes the same dispatch and merge decisions w
     'vinaya.batch.task_ruling_counts': [2, 2, 2],
     'vinaya.batch.wall_ms': 600
   })
+})
+
+test('an open pull request after restart waits for a local published round', async () => {
+  const selected = task(1)
+  const w = world([selected])
+  recordDispatchClaim(root, repo, w.batch, selected)
+  w.forge.set('1', open(11))
+  const absent = () => {
+    throw new Error('no local published round')
+  }
+  const rows = await readBatchRows(w.batch, w.deps, absent)
+  expect(rows[0]?.disposition).toBe('waiting_on_ci')
+  expect(rows[0]?.reason).toContain('local published round')
+  expect((await createBatchController(w.batch, { ...w.deps, merge: absent }).tick()).merges).toEqual([])
+})
+
+test('read-only status rejects a world-writable batch directory', () => {
+  world([task(1)])
+  const scope = { batch: tranche, repo }
+  chmodSync(dirname(batchRecordPath(root, scope)), 0o777)
+  expect(() => readBatchRecord(root, scope, true)).toThrow('Untrusted batch directory')
+})
+
+test('a cancelled exit records the cancellation and its waiting dependant once across restarts', async () => {
+  const w = world([task(1), task(2, { dependsOn: ['#101'] })])
+  w.cancelled.add(101)
+  const events: Parameters<ReturnType<typeof connect>['batch']['completed']>[0][] = []
+  const log = connect({ runId: w.batch.id, repoRoot: root, destination: false })
+  const deps = {
+    ...w.deps,
+    batchLog: { ...log.batch, completed: (event: (typeof events)[number]) => events.push(event) }
+  }
+  try {
+    expect(await createBatchController(w.batch, deps).run()).toBe(4)
+    expect(await createBatchController(w.batch, deps).run()).toBe(4)
+    expect(events).toHaveLength(1)
+    expect(events[0]?.tasks.map(({ outcome }) => outcome)).toEqual(['cancelled', 'waiting_dependency'])
+    expect(w.actions).toEqual([])
+  } finally {
+    await log.shutdown()
+  }
 })
 
 test('a refused task start writes one refusal event without recording a dispatch', async () => {

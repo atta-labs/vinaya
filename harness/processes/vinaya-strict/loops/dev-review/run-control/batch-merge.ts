@@ -289,7 +289,12 @@ export function inspectMerge(
     factoryMode,
     isReleasePr
   })
-  return decision.kind === 'waiting' && reading.facts.ci === 'green' ? { ...decision, checksGreen: true } : decision
+  return decision.kind === 'waiting' &&
+    reading.head === publishedHead &&
+    reading.facts.head === publishedHead &&
+    reading.facts.ci === 'green'
+    ? { ...decision, checksGreen: true }
+    : decision
 }
 
 /** One merge step for a published task whose pull request is open. Never throws: a failure is a refusal read again next tick. */

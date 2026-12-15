@@ -8,6 +8,7 @@ import { printJson } from '@harness/kernel/effects/envelope.js'
 import { ensureGhOnPath } from '@harness/kernel/adapters/code-host/github/gh-path.js'
 import {
   installServices,
+  readBatchStatus,
   registerOperationRecord,
   runBatch,
   runVibeReview,
@@ -171,7 +172,7 @@ try {
       if (subcommand === 'run') {
         await (await import('./commands/batch.js')).batchRunCommand(rest, runBatch)
       } else if (subcommand === 'status') {
-        await (await import('./commands/batch.js')).batchStatusCommand(rest)
+        await (await import('./commands/batch.js')).batchStatusCommand(rest, readBatchStatus)
       } else if (subcommand === '--help' || subcommand === '-h') {
         printGroupHelp('batch')
       } else {

@@ -1,6 +1,6 @@
 import { parseArgs } from 'node:util'
 import { isSafeRepoSegment } from '@harness/kernel/run-paths'
-import { readBatchStatus } from '../lib/batch-status.js'
+import { type BatchStatusReader, printBatchStatus } from '../lib/batch-status.js'
 
 type BatchRunInput = {
   tranche: string
@@ -65,7 +65,7 @@ export async function batchRunCommand(
   process.exitCode = exitCode
 }
 
-export async function batchStatusCommand(args: string[]): Promise<void> {
+export async function batchStatusCommand(args: string[], read: BatchStatusReader): Promise<void> {
   const usage = 'Usage: vinaya batch status <tranche> [--json]'
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
     console.log(usage)
@@ -86,5 +86,5 @@ export async function batchStatusCommand(args: string[]): Promise<void> {
     process.exitCode = 2
     return
   }
-  console.log(await readBatchStatus(tranche, json))
+  await printBatchStatus(read, tranche, json)
 }
