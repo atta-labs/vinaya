@@ -1,6 +1,6 @@
 'use client'
 
-import { cn, Text } from '@vinaya/ui'
+import { cn, Frame, Text } from '@vinaya/ui'
 import { BrandIcon } from '@/process/components/BrandIcon'
 import { toneBg } from '@/process/tone'
 import { Check, ChevronDown, FileText, GitMerge, GitPullRequest, Undo2 } from 'lucide-react'
@@ -315,46 +315,51 @@ export function ShippingStages({
   const lines = log.slice(0, Math.max(1, Math.ceil(t * log.length)))
   return (
     <div className='relative flex flex-1 flex-col gap-4 sm:block'>
-      {/* behind: the stages, centred on the height */}
-      <div className='rounded-xl border border-border bg-card p-4 sm:absolute sm:p-5 sm:top-1/2 sm:left-0 sm:w-80 sm:-translate-y-1/2'>
-        <div className='max-sm:hidden'>{steps}</div>
-        {/* a phone has room for one: the stage under way, its number, name and line */}
-        <div className='flex items-start gap-3 sm:hidden'>
-          <span
-            className={cn(
-              'flex size-8 shrink-0 items-center justify-center rounded-full font-mono text-sm text-background',
-              toneBg.log
-            )}
-          >
-            {stage + 1}
-          </span>
-          <div className='flex min-w-0 flex-col gap-0.5'>
-            <Text size='md' weight='medium'>
-              {names[stage]?.title}
-            </Text>
-            {/* always two lines tall, so the card keeps one height from stage to stage */}
-            <Text size='sm' tone='muted' className='line-clamp-2 min-h-10'>
-              {names[stage]?.line}
-            </Text>
+      {/* behind: the stages, centred on the height, in a frame's band (`Frame`), its card borderless */}
+      <Frame className='sm:absolute sm:top-1/2 sm:left-0 sm:w-80 sm:-translate-y-1/2'>
+        <div className='rounded-xl bg-card p-4 sm:p-5'>
+          <div className='max-sm:hidden'>{steps}</div>
+          {/* a phone has room for one: the stage under way, its number, name and line */}
+          <div className='flex items-start gap-3 sm:hidden'>
+            <span
+              className={cn(
+                'flex size-8 shrink-0 items-center justify-center rounded-full font-mono text-sm text-background',
+                toneBg.log
+              )}
+            >
+              {stage + 1}
+            </span>
+            <div className='flex min-w-0 flex-col gap-0.5'>
+              <Text size='md' weight='medium'>
+                {names[stage]?.title}
+              </Text>
+              {/* always two lines tall, so the card keeps one height from stage to stage */}
+              <Text size='sm' tone='muted' className='line-clamp-2 min-h-10'>
+                {names[stage]?.line}
+              </Text>
+            </div>
           </div>
         </div>
-      </div>
-      {/* in front: the stage under way, the full height: its words, its agents, then what it leaves and its log */}
-      <div className='relative z-10 flex flex-col justify-center gap-5 rounded-xl border border-foreground/30 bg-card p-5 shadow-2xl sm:ml-64 sm:h-full'>
-        <Text size='lg' weight='medium' className='text-center'>
-          {SAYS[stage]}
-        </Text>
-        <Flow stage={stage} t={t} />
-        <div className='flex h-[11.25rem] gap-3 max-sm:flex-col sm:h-48'>
-          {/* the run's log first, then what it leaves */}
-          <Terminal lines={lines} />
-          {stage === 0 && <Tasks release={release} shown={Math.round(t * n)} closed={0} />}
-          {stage === 1 && <PullRequest title={TASK_FOR[release.specs[0] ?? ''] ?? 'the first task'} t={t} />}
-          {stage === 2 && (
-            <Tasks release={release} shown={n} closed={Math.round(Math.min(t * 1.5, 1) * n)} retro={t > 0.75} />
-          )}
+      </Frame>
+      {/* in front: the stage under way, the full height, in the same band, which cuts it off from the card behind: its
+          words, its agents, then what it leaves and its log */}
+      <Frame className='relative z-10 sm:ml-64 sm:h-full'>
+        <div className='flex h-full flex-col justify-center gap-5 rounded-xl bg-card p-5'>
+          <Text size='lg' weight='medium' className='text-center'>
+            {SAYS[stage]}
+          </Text>
+          <Flow stage={stage} t={t} />
+          <div className='flex h-[11.25rem] gap-3 max-sm:flex-col sm:h-48'>
+            {/* the run's log first, then what it leaves */}
+            <Terminal lines={lines} />
+            {stage === 0 && <Tasks release={release} shown={Math.round(t * n)} closed={0} />}
+            {stage === 1 && <PullRequest title={TASK_FOR[release.specs[0] ?? ''] ?? 'the first task'} t={t} />}
+            {stage === 2 && (
+              <Tasks release={release} shown={n} closed={Math.round(Math.min(t * 1.5, 1) * n)} retro={t > 0.75} />
+            )}
+          </div>
         </div>
-      </div>
+      </Frame>
     </div>
   )
 }

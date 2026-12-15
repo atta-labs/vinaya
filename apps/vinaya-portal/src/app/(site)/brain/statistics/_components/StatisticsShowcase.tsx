@@ -11,10 +11,8 @@ import {
 } from '@vinaya/statistics'
 import {
   cn,
-  SHOWCASE_BACKDROP,
   ShowcasePanel,
   ShowcasePiece,
-  ShowcaseSection,
   StatisticsAnswerCard,
   StatisticsAnswerPage,
   StatisticsBoard,
@@ -36,13 +34,9 @@ function snapshotAnswers(): readonly StatisticsAnswer[] {
   return picture.kind === 'answers' ? picture.answers : []
 }
 
-/** A window of the app on the backdrop. */
+/** A window of the app: a tile on a frame's band, so it needs no border of its own. */
 function Window({ className, children }: { className?: string; children: ReactNode }) {
-  return (
-    <div className={cn('overflow-hidden rounded-xl border border-border bg-card text-card-foreground', className)}>
-      {children}
-    </div>
-  )
+  return <div className={cn('overflow-hidden rounded-xl bg-card text-card-foreground', className)}>{children}</div>
 }
 
 /** Every question on the left, the picked one opened on the right; on a phone the answer sits under the list. */
@@ -57,31 +51,30 @@ export function StatisticsQuestionsPanel() {
     if (window.matchMedia('(max-width: 767.98px)').matches) answer.current?.scrollIntoView({ behavior: 'smooth' })
   }
   return (
-    <ShowcaseSection colors={['purple', 'orange']}>
-      <div
-        className={cn(
-          'grid gap-4 rounded-2xl p-3 md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] md:p-6 lg:gap-6 lg:p-8',
-          SHOWCASE_BACKDROP
-        )}
-      >
-        <Window className='self-start'>
+    // laid out as Mission Control's board is: the question list behind, inset on the left; the open answer in front,
+    // a tall piece down the right side, each scrolling inside its own window
+    <ShowcasePanel colors={['green', 'purple']} height='h-160 md:h-150'>
+      <ShowcasePiece at='md:left-[4%] md:top-12 md:w-[58%]' height='md:h-auto'>
+        <Window className='h-full overflow-y-auto'>
           <StatisticsQuestionList answers={answers} picked={picked} onPick={pick} />
         </Window>
-        {/* As tall as the list on a wide screen, scrolling inside; a fixed height on a phone. */}
-        <Window className='relative h-[640px] md:h-auto md:min-h-[560px]'>
+      </ShowcasePiece>
+      <ShowcasePiece front tall at='md:-right-[2%] md:-top-2 md:w-[46%]' height='md:h-auto'>
+        <Window className='relative h-full'>
           <div ref={answer} className='absolute inset-0 scroll-mt-24 overflow-y-auto'>
             {detail ? <StatisticsAnswerPage key={picked} detail={detail} links={LINKS} back={false} picture /> : null}
           </div>
         </Window>
-      </div>
-    </ShowcaseSection>
+      </ShowcasePiece>
+    </ShowcasePanel>
   )
 }
 
 /** The board on the snapshot, its filters live; a card's Open lays its answer over the board, and back closes it. */
 export function StatisticsBoardPanel() {
   return (
-    <ShowcasePanel colors={['green', 'purple']}>
+    // shorter than the default panel: the board and its opened answer fit well inside a screen
+    <ShowcasePanel colors={['green', 'purple']} height='h-160 md:h-140'>
       <StatisticsBoardPieces />
     </ShowcasePanel>
   )

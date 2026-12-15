@@ -1,6 +1,6 @@
 'use client'
 
-import { motion, useInView, useReducedMotion } from 'motion/react'
+import { motion, useInView, useMotionTemplate, useMotionValue, useReducedMotion, useSpring } from 'motion/react'
 import type { ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { cn } from '../lib/utils'
@@ -74,5 +74,111 @@ export function ShowcaseSlide({ children }: { children: ReactNode }) {
         {children}
       </motion.div>
     </div>
+  )
+}
+
+/**
+ * Draws its children only while they are on screen or near it, so a live picture below the fold (a bento tile's
+ * ticking feed, its moving lines) does no work until it is scrolled to, and stops again once it is far away. The box
+ * keeps its size meanwhile, from the caller's classes.
+ */
+export function ShowcaseWhenNear({ className, children }: { className?: string; children: ReactNode }) {
+  const place = useRef<HTMLDivElement>(null)
+  const near = useInView(place, { margin: '300px 0px' })
+  return (
+    <div ref={place} className={className}>
+      {near ? children : null}
+    </div>
+  )
+}
+
+/** How the light trails the pointer inside a tile: close behind it, soft, no bounce. */
+const LIGHT_TRAIL = { stiffness: 320, damping: 38, mass: 0.5 }
+
+/**
+ * A bento grid's light, for tiles that open somewhere: over the tile under the pointer, a very soft glow of one
+ * colour (the site's orange in the light scheme, the theme's `--primary` in the dark) that is strongest where the
+ * pointer is and fades to nothing around it, never strong enough to hide the words. It follows the pointer inside the
+ * tile and fades when the pointer leaves the grid. One element laid over the tile and moved by transform; still for a
+ * visitor who asked for less motion.
+ */
+export function ShowcaseGridWash() {
+  const light = useRef<HTMLSpanElement>(null)
+  const reduced = useReducedMotion()
+  const x = useMotionValue(0)
+  const y = useMotionValue(0)
+  const width = useMotionValue(0)
+  const height = useMotionValue(0)
+  const px = useSpring(0, LIGHT_TRAIL)
+  const py = useSpring(0, LIGHT_TRAIL)
+  const opacity = useSpring(0, { stiffness: 160, damping: 28 })
+  const [tone, setTone] = useState('var(--ring)')
+  const background = useMotionTemplate`radial-gradient(360px circle at ${px}px ${py}px, color-mix(in oklch, ${tone} 18%, transparent), transparent 70%)`
+  // and a hairline round the tile in the same colour, as faint
+  const edge = `inset 0 0 0 1px color-mix(in oklch, ${tone} 30%, transparent)`
+  useEffect(() => {
+    const own = light.current
+    const grid = own?.parentElement
+    if (!own || !grid || reduced) return
+    const root = document.documentElement
+    const read = () =>
+      setTone(root.dataset.theme === 'dark' || root.classList.contains('dark') ? 'var(--primary)' : 'var(--ring)')
+    read()
+    const scheme = new MutationObserver(read)
+    scheme.observe(root, { attributes: true, attributeFilter: ['data-theme'] })
+    let current: Element | null = null
+    let box = { left: 0, top: 0 }
+    const move = (event: PointerEvent) => {
+      // the tile under the pointer: the grid's own child the event came from
+      let tile = event.target instanceof Element ? event.target : null
+      while (tile && tile.parentElement !== grid) tile = tile.parentElement
+      if (tile && tile !== own && tile !== current) {
+        current = tile
+        const g = grid.getBoundingClientRect()
+        const b = tile.getBoundingClientRect()
+        box = { left: b.left, top: b.top }
+        x.set(b.left - g.left)
+        y.set(b.top - g.top)
+        width.set(b.width)
+        height.set(b.height)
+        // a new tile: the light starts where the pointer came in, it does not slide over from the last one
+        px.jump(event.clientX - b.left)
+        py.jump(event.clientY - b.top)
+      }
+      if (!current) return
+      // between tiles the light rests on the last one until the pointer reaches the next
+      if (tile === current) {
+        px.set(event.clientX - box.left)
+        py.set(event.clientY - box.top)
+        opacity.set(1)
+      } else {
+        opacity.set(0)
+      }
+    }
+    const leave = () => {
+      current = null
+      opacity.set(0)
+    }
+    // a scroll moves the tile under a still pointer: measure again on the next move
+    const scrolled = () => {
+      current = null
+    }
+    grid.addEventListener('pointermove', move)
+    grid.addEventListener('pointerleave', leave)
+    window.addEventListener('scroll', scrolled, { passive: true })
+    return () => {
+      scheme.disconnect()
+      grid.removeEventListener('pointermove', move)
+      grid.removeEventListener('pointerleave', leave)
+      window.removeEventListener('scroll', scrolled)
+    }
+  }, [reduced, x, y, width, height, px, py, opacity])
+  return (
+    <motion.span
+      ref={light}
+      aria-hidden='true'
+      className='pointer-events-none absolute top-0 left-0 z-10 block rounded-xl'
+      style={{ x, y, width, height, opacity, background, boxShadow: edge }}
+    />
   )
 }
