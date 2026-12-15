@@ -892,6 +892,7 @@
     ],
     "process-version": ["harness/processes/vinaya-strict/process.yaml"],
     "package-compat-snapshot": ["scripts/package-compat/snapshot.json"],
-    "loop-scenario-baseline": ["harness/processes/vinaya-strict/fixtures/dev-review-engine-scenarios.json"]
+    "loop-scenario-baseline": ["harness/processes/vinaya-strict/fixtures/dev-review-engine-scenarios.json"],
+    "config-golden": ["harness/processes/vinaya-strict/integration/config/fixtures/config-golden/snapshot.json"]
   }
 }

@@ -947,9 +947,7 @@ describe('surface-scope — the enabled generators are registered exactly', () =
   const registered = registeredOutputs()
 
   it('registers the enabled identities with their exact paths; the schema and reference know all five', () => {
-    // The configuration golden's registration lands once the generator itself is on the default branch, because the
-    // publication gate reads the configuration with the default branch's schema.
-    expect(Object.keys(registered).sort()).toEqual(GENERATOR_ORDER.filter((id) => id !== 'config-golden').sort())
+    expect(Object.keys(registered).sort()).toEqual([...GENERATOR_ORDER].sort())
     for (const id of GENERATOR_ORDER.filter((candidate) => registered[candidate] !== undefined)) {
       if (BUILT_IN_GENERATORS[id].configured !== true) expect(registered[id]).toEqual(BUILT_IN_GENERATORS[id].outputs)
     }
