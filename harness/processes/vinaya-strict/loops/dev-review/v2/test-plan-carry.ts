@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { isAbsolute, join, normalize } from 'node:path'
-import { extractFencedBlocks } from '../../../tools/task-contract/brief-validation'
-import { locateTestPlanSection } from '../../../tools/task-contract/test-plan-section'
+import { extractFencedBlocks } from '@harness/workflow/tools/task-contract/brief-validation'
+import { locateTestPlanSection } from '@harness/workflow/tools/task-contract/test-plan-section'
 
 /**
  * A Test Plan command's pass carried from an earlier head of the same branch to a later one.
