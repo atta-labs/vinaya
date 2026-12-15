@@ -48,7 +48,7 @@ import {
   type TaskStartDeps
 } from './start'
 import { defaultMergeStepDeps, describeMergeOutcome, type MergeStepOutcome, stepMerge } from './batch-merge'
-import { deriveLoopState, readStartClaim } from './task-status'
+import { deriveLoopState, newestPublication, readDriverLock, readStartClaim } from './task-status'
 import type { TaskToolCallResult } from './handlers'
 
 /**
@@ -488,7 +488,11 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     }
   }
 
-  function recordEvent(key: string, next?: { fingerprint: string; event: BatchLogEvent; terminal?: boolean }): void {
+  /** When this tick began reading; an older reading never replaces a newer delivered one. */
+  let observedStamp = Date.now()
+
+  function recordEvent(key: string, raw?: { fingerprint: string; event: BatchLogEvent; terminal?: boolean }): void {
+    const next = raw && { ...raw, observedAt: observedStamp }
     const delivery = deps.batchLogDelivery
     if (delivery) {
       recordBatchLogTransition(deps.runtimeDir, scope, key, next, {
@@ -553,7 +557,6 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     for (const task of batch.tasks) {
       for (const key of ['task', 'launch', 'refusal']) recordEvent(`${key}-${task.id}`)
     }
-    recordEvent('cancelled-exit')
     if (!deps.readBatchStartClaims) return
     try {
       for (const start of deps.readBatchStartClaims()) {
@@ -575,7 +578,14 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
           (gathered ? undefined : deps.readRun(task, batch))
         const pausedAfterStart = run?.recorded && Date.parse(run.pausedAt ?? '') >= startedAt
         // A start reservation by itself is not evidence that a child was launched.
-        if (start.pid !== undefined || start.confirmedAt || run?.publishedRound != null || pausedAfterStart) {
+        const driverAfterStart = run?.driverStartedAt !== undefined && Date.parse(run.driverStartedAt) >= startedAt
+        if (
+          start.pid !== undefined ||
+          start.confirmedAt ||
+          run?.publishedRound != null ||
+          pausedAfterStart ||
+          driverAfterStart
+        ) {
           recordDispatch(task, start.startedAt, start.requestId)
         }
       }
@@ -584,17 +594,13 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     }
   }
 
-  function recordCompletion(
-    tasks: Parameters<LogHandle['batch']['completed']>[0]['tasks'],
-    wallMs: number,
-    settled: boolean
-  ): void {
+  function recordCompletion(tasks: Parameters<LogHandle['batch']['completed']>[0]['tasks'], wallMs: number): void {
     if (!recording) return
     const outcomes = tasks.map(({ taskNumber, issue, outcome }) => [taskNumber, issue, outcome])
-    recordEvent(settled ? 'completion' : 'cancelled-exit', {
+    recordEvent('completion', {
       fingerprint: fingerprintOf([outcomes]),
       event: { kind: 'completed', tasks: [...tasks], wallMs },
-      terminal: settled
+      terminal: true
     })
   }
 
@@ -606,8 +612,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         outcome: outcome.kind,
         rulingCount: rulings
       })),
-      completion.wallTimeMs,
-      true
+      completion.wallTimeMs
     )
   }
 
@@ -750,30 +755,6 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     return completion
   }
 
-  /** A cancellation can end the process with dependants still waiting. Keep their actual outcomes in the Log. */
-  async function recordCancelledEnding(decisions: readonly BatchDecision[]): Promise<void> {
-    if (!batchLog && !deps.batchLogDelivery) return
-    const tasks = await Promise.all(
-      decisions.map(async ({ id, disposition }) => {
-        const task = byId.get(id)
-        if (!task) return null
-        let rulingCount = 0
-        try {
-          rulingCount = (await deps.readRulings?.(task, null)) ?? 0
-        } catch {
-          // A count that cannot be read must not change the cancellation exit.
-        }
-        return { taskNumber: id, issue: task.issue, outcome: disposition.kind, rulingCount }
-      })
-    )
-    const wallMs = Math.max(0, Date.now() - Date.parse(batch.createdAt))
-    recordCompletion(
-      tasks.filter((task) => task !== null),
-      wallMs,
-      false
-    )
-  }
-
   async function tick() {
     // A completed batch starts nothing, and reads nothing from the code host.
     const done = readBatchCompletion(deps.runtimeDir, scope)
@@ -783,6 +764,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       return { decisions: [] as BatchDecision[], dispatched: [], merges: [], completed: done, reconciled: new Map() }
     }
 
+    observedStamp = Date.now()
     let gathered = await gatherBatchSnapshot(batch, deps)
     recoverLog(gathered)
     const reconciled = gathered.reconciled
@@ -794,6 +776,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     // fresh read. Only that read releases a dependant, never the outcome of the call itself. A person's merge needs
     // no such step: the snapshot above already reads it merged.
     if (merges.some(({ outcome }) => outcome.kind === 'merged' || outcome.kind === 'refused')) {
+      observedStamp = Date.now()
       gathered = await gatherBatchSnapshot(batch, deps)
       ;({ decisions } = decideGathered(gathered))
       dispatched.push(...(await dispatchReady(decisions, dispatched)))
@@ -842,7 +825,6 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       }
       const ending = classifyEnding(decisions)
       if (ending) {
-        if (ending === 'cancelled') await recordCancelledEnding(decisions)
         return BATCH_EXIT[ending]
       }
       // Nothing can move and nothing is waiting on a pause: the plan is stuck on something no run can change.
@@ -868,6 +850,13 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
 
 /** What this host's run records say about a task, read the way `task status` reads them. */
 export function readRunOnThisHost(task: BatchTask, batch: Pick<BatchRecord, 'tranche'>): BatchRunReading {
+  const reading = readRunStateOnThisHost(task, batch)
+  if (!reading.recorded) return reading
+  const driverStartedAt = readDriverLock(runtimeDirForThisRepo(), task.issue)?.startedAt
+  return driverStartedAt ? { ...reading, driverStartedAt } : reading
+}
+
+function readRunStateOnThisHost(task: BatchTask, batch: Pick<BatchRecord, 'tranche'>): BatchRunReading {
   const root = runtimeDirForThisRepo()
   const state = deriveLoopState(root, task.issue, undefined, () =>
     readStartClaim(root, task.issue, { tranche: batch.tranche, id: task.id })
@@ -875,7 +864,13 @@ export function readRunOnThisHost(task: BatchTask, batch: Pick<BatchRecord, 'tra
   switch (state.kind) {
     case 'running':
     case 'starting':
-      return { recorded: true, driverLive: true, publishedRound: null, pause: null }
+      // The runner stays alive while it watches the published pull request, so a live driver may carry a publication.
+      return {
+        recorded: true,
+        driverLive: true,
+        publishedRound: newestPublication(root, task.issue)?.round ?? null,
+        pause: null
+      }
     case 'published':
       return { recorded: true, driverLive: false, publishedRound: state.round, pause: null }
     case 'paused':

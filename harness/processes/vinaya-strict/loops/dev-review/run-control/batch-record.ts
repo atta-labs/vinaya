@@ -368,12 +368,15 @@ export type BatchLogEvent = z.infer<typeof batchLogEventSchema>
 const queuedLogEventSchema = z.object({
   fingerprint: z.string(),
   event: batchLogEventSchema,
-  terminal: z.boolean().optional()
+  terminal: z.boolean().optional(),
+  /** When the controller read the state this event reports; an older reading never replaces a newer delivered one. */
+  observedAt: z.number().optional()
 })
 
 const logCheckpointSchema = z.object({
   fingerprint: z.string(),
   terminal: z.boolean(),
+  observedAt: z.number().optional(),
   pending: z.object({ writerId: z.string(), event: batchLogEventSchema }).optional()
 })
 
@@ -393,18 +396,47 @@ export function recordBatchLogTransition(
     const path = runPath(runtimeDir, scope, { area: 'control', file: `log-${key}.json` })
     const directory = dirname(path)
     const prefix = `log-queue-${key}~`
-    // Publish the payload before competing for the delivery lock. The holder may be waiting on an older event.
+    const queuedNames = (): string[] => {
+      let names: string[]
+      try {
+        names = readdirSync(directory)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+        throw error
+      }
+      return names
+        .filter((name) => name.startsWith(prefix) && /^\d+-[\da-f-]{36}\.json$/.test(name.slice(prefix.length)))
+        .sort()
+    }
+    // An observation equal to the newest one already queued or delivered adds nothing: a long wait must not grow
+    // the control directory while the Log cannot be written.
+    let enqueue = next
     if (next) {
+      let latest: string | undefined
+      const names = queuedNames()
+      const newest = names.at(-1)
+      if (newest) {
+        latest = queuedLogEventSchema.parse(
+          JSON.parse(readTrustedBatchFile(runPath(runtimeDir, scope, { area: 'control', file: newest }), runtimeDir))
+        ).fingerprint
+      } else {
+        try {
+          const saved = readTrustedBatchFile(path, runtimeDir)
+          if (saved.startsWith('{')) latest = logCheckpointSchema.parse(JSON.parse(saved)).fingerprint
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        }
+      }
+      if (latest === next.fingerprint) enqueue = undefined
+    }
+    // Publish the payload before competing for the delivery lock. The holder may be waiting on an older event.
+    if (enqueue) {
       const timestamp = Math.floor((performance.timeOrigin + performance.now()) * 1000).toString()
       const name = `${prefix}${timestamp}-${randomUUID()}.json`
       const queued = runPath(runtimeDir, scope, { area: 'control', file: name })
-      if (!exclusiveCreateFile(queued, JSON.stringify(next), runtimeDir).created) return false
+      if (!exclusiveCreateFile(queued, JSON.stringify(enqueue), runtimeDir).created) return false
     }
-    const queuedNames = () =>
-      readdirSync(directory)
-        .filter((name) => name.startsWith(prefix) && /^\d+-[\da-f-]{36}\.json$/.test(name.slice(prefix.length)))
-        .sort()
-    if (!next) {
+    if (!enqueue) {
       let checkpoint: string | undefined
       try {
         checkpoint = readTrustedBatchFile(path, runtimeDir)
@@ -445,14 +477,26 @@ export function recordBatchLogTransition(
         save(JSON.stringify({ ...checkpoint, pending: { writerId: attempt.writerId, event } }))
         attempt.write()
         if (!options.recorded(attempt.writerId)) return false
-        save(JSON.stringify({ fingerprint: checkpoint.fingerprint, terminal: checkpoint.terminal }))
+        save(
+          JSON.stringify({
+            fingerprint: checkpoint.fingerprint,
+            terminal: checkpoint.terminal,
+            observedAt: checkpoint.observedAt
+          })
+        )
         return true
       }
       let current = previous?.startsWith('{') ? logCheckpointSchema.parse(JSON.parse(previous)) : undefined
       if (current?.pending) {
         const { writerId, event } = current.pending
         if (options.recorded(writerId)) {
-          save(JSON.stringify({ fingerprint: current.fingerprint, terminal: current.terminal }))
+          save(
+            JSON.stringify({
+              fingerprint: current.fingerprint,
+              terminal: current.terminal,
+              observedAt: current.observedAt
+            })
+          )
         } else if (!deliver(current, event)) {
           return false
         }
@@ -464,10 +508,12 @@ export function recordBatchLogTransition(
         const {
           fingerprint,
           event,
-          terminal = false
+          terminal = false,
+          observedAt
         } = queuedLogEventSchema.parse(JSON.parse(readTrustedBatchFile(queued, runtimeDir)))
-        if (!current?.terminal && current?.fingerprint !== fingerprint) {
-          const checkpoint = { fingerprint, terminal }
+        const stale = observedAt !== undefined && current?.observedAt !== undefined && observedAt < current.observedAt
+        if (!current?.terminal && !stale && current?.fingerprint !== fingerprint) {
+          const checkpoint = { fingerprint, terminal, observedAt }
           if (!current && legacyFingerprint === fingerprint && (!legacyWriter || options.recorded(legacyWriter))) {
             save(JSON.stringify(checkpoint))
           } else if (!deliver(checkpoint, event)) {

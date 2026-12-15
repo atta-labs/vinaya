@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { connect, type ReadableLogRecord } from '@attalabs/vinaya-log-sdk'
@@ -427,6 +427,43 @@ test('a restart recovers an unconfirmed dispatch that paused before publication'
   }
 })
 
+test('a restart recovers an unconfirmed dispatch whose driver started after the claim and then exited', async () => {
+  const selected = task(1)
+  const w = world([selected])
+  const { claim } = recordDispatchClaim(root, repo, w.batch, selected)
+  w.runs.set('1', {
+    ...NO_RUN,
+    recorded: true,
+    driverStartedAt: claim.claimedAt,
+    pause: { reason: 'stale_driver', disposition: 'resolved_resume' }
+  })
+  const log = connect({ runId: w.batch.id, repoRoot: root, destination: false })
+  const dispatches: string[] = []
+  const deps: BatchControllerDeps = {
+    ...w.deps,
+    readBatchStartClaims: () => [
+      {
+        caller: `batch:${tranche}`,
+        target: { tranche, id: selected.id },
+        requestId: 'launch-id',
+        startedAt: claim.claimedAt
+      }
+    ],
+    batchLog: {
+      ...log.batch,
+      taskDispatched: ({ taskNumber }) => {
+        dispatches.push(taskNumber)
+      }
+    }
+  }
+  try {
+    await createBatchController(w.batch, deps).tick()
+    expect(dispatches).toEqual(['1'])
+  } finally {
+    await log.shutdown()
+  }
+})
+
 test('a completed batch replays the merge after an earlier event could not be delivered', async () => {
   const w = world([task(1)])
   w.runs.set('1', published)
@@ -529,6 +566,46 @@ test('a writer queues a new transition even while another writer holds the deliv
   expect(events).toEqual(['taskWaiting', 'taskReadyToMerge'])
 })
 
+test('an undeliverable Log queues an unchanged observation once, and a stale reading never replaces a newer one', () => {
+  world([task(1)])
+  const scope = { batch: tranche, repo }
+  const named = { taskNumber: '1', issue: 101 }
+  const receipts = new Set<string>()
+  let down = true
+  const events: string[] = []
+  const options: Parameters<typeof recordBatchLogTransition>[4] = {
+    recorded: (id) => receipts.has(id),
+    open: (event) =>
+      down
+        ? undefined
+        : {
+            writerId: event.kind,
+            write: () => {
+              events.push(event.kind)
+              receipts.add(event.kind)
+            }
+          }
+  }
+  const queuedFiles = () =>
+    (readdirSync(root, { recursive: true }) as string[]).filter((name) => name.includes('log-queue-task-1~')).length
+  const pending = { kind: 'taskWaiting', task: named, reason: 'checks pending' } as const
+  for (let i = 0; i < 5; i++) {
+    recordBatchLogTransition(root, scope, 'task-1', { fingerprint: 'pending', event: pending, observedAt: 10 }, options)
+  }
+  expect(queuedFiles()).toBe(1)
+  down = false
+  recordBatchLogTransition(
+    root,
+    scope,
+    'task-1',
+    { fingerprint: 'ready', event: { kind: 'taskReadyToMerge', task: named }, observedAt: 20 },
+    options
+  )
+  // A controller that read pending before the ready reading was taken delivers nothing.
+  recordBatchLogTransition(root, scope, 'task-1', { fingerprint: 'pending2', event: pending, observedAt: 15 }, options)
+  expect(events).toEqual(['taskWaiting', 'taskReadyToMerge'])
+})
+
 test('a stale merge refusal cannot replace an already recorded merge', async () => {
   const w = world([task(1), task(2)])
   w.runs.set('1', published)
@@ -585,7 +662,7 @@ test('an SDK transition produces a verifiable receipt in its local copy', async 
   }
 })
 
-test('a cancelled exit records the cancellation and its waiting dependant once across restarts', async () => {
+test('a cancelled exit with a dependant still waiting writes no completion; the settled batch writes one', async () => {
   const w = world([task(1), task(2, { dependsOn: ['#101'] })])
   w.cancelled.add(101)
   const events: Parameters<ReturnType<typeof connect>['batch']['completed']>[0][] = []
@@ -595,22 +672,14 @@ test('a cancelled exit records the cancellation and its waiting dependant once a
     batchLog: { ...log.batch, completed: (event: (typeof events)[number]) => events.push(event) }
   }
   try {
-    expect(
-      await createBatchController(w.batch, {
-        ...deps,
-        readRulings: async () => {
-          throw new Error('rulings unavailable')
-        }
-      }).run()
-    ).toBe(4)
     expect(await createBatchController(w.batch, deps).run()).toBe(4)
-    expect(events).toHaveLength(1)
-    expect(events[0]?.tasks.map(({ outcome }) => outcome)).toEqual(['cancelled', 'waiting_dependency'])
+    expect(await createBatchController(w.batch, deps).run()).toBe(4)
+    expect(events).toHaveLength(0)
     w.cancelled.add(102)
     expect(await createBatchController(w.batch, deps).run()).toBe(4)
     expect(await createBatchController(w.batch, deps).run()).toBe(4)
-    expect(events).toHaveLength(2)
-    expect(events[1]?.tasks.map(({ outcome }) => outcome)).toEqual(['cancelled', 'cancelled'])
+    expect(events).toHaveLength(1)
+    expect(events[0]?.tasks.map(({ outcome }) => outcome)).toEqual(['cancelled', 'cancelled'])
     expect(w.actions).toEqual([])
   } finally {
     await log.shutdown()

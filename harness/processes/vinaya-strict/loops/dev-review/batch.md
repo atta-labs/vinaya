@@ -294,23 +294,24 @@ condition holds it back. Status never starts or merges a task.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:event = { kind: 'taskWaiting', task: named, reason: 'running' } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:terminal: kind === 'merged' -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:recordDispatch(task, start.startedAt, start.requestId) -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:if (!exclusiveCreateFile(queued, JSON.stringify(next), runtimeDir).created) return false -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:if (!exclusiveCreateFile(queued, JSON.stringify(enqueue), runtimeDir).created) return false -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const pausedAfterStart = -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const outcomes = tasks.map(({ taskNumber, issue, outcome }) => [taskNumber, issue, outcome]) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:outcome: outcome.kind, -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (ending === 'cancelled') await recordCancelledEnding(decisions) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const driverAfterStart = -->
 The batch writes start and refusal events, dispatches, changes in observed task
 disposition, and merges on its own Log trace. A transition back to running
 without a new launch uses the task waiting event with reason `running`.
 The controller queues events before taking the delivery lock. On restart it
 checks pending writes against the writer's local Log and replays missing
-events. A recorded merge survives stale observations. Restart also checks
-the batch's start claims for launches whose event was never saved, including
-a worker that reached a pause after its start claim was accepted.
+events. An observation equal to the newest queued or delivered one is not
+queued again, and a reading taken before the delivered one never replaces it.
+A recorded merge survives stale observations. Restart also checks the batch's
+start claims for launches whose event was never saved, including a worker that
+paused, or whose driver started, after its start claim was accepted.
 The completion event carries each task's outcome, its ruling count, and batch
-wall time. A resumable cancelled exit records the outcomes of dependants still
-waiting separately from final settlement. A change in ruling counts alone
-does not record another cancelled exit.
+wall time. It is written once, when every task is merged or cancelled; a
+cancelled exit with a dependant still waiting writes no completion.
 
 <!-- VINAYA:CLAIM: packages/log-sdk/src/writer/connect.ts contains:taskWaiting: g((d: batch.BatchTaskWaiting) => batch.taskWaiting(core, d)), -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:log?.enabled ? deliveryFor(record.id) : undefined -->
