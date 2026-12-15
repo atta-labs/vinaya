@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs'
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, unlinkSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { z } from 'zod'
 import { exclusiveCreateFile, syncDirectory } from '@harness/kernel/connectors/checkpoint/control-store/index'
-import { type BatchScope, ensureRunDir, runPath } from '@harness/kernel/run-paths'
+import { type BatchScope, ensureRunDir, isSafeRepoSegment, runPath } from '@harness/kernel/run-paths'
 import { DISPATCH_EFFORT_LEVELS } from '../dispatch/dispatch'
 import { DISPATCH_AGENTS } from '@harness/workflow/tools/task-contract/dispatch-task'
 
@@ -156,4 +156,129 @@ export function recordBatch(
   const winner = existingBatch(runtimeDir, repo, identity)
   if (!winner) throw new Error(`The batch record for ${identity.tranche} disappeared during start.`)
   return winner
+}
+
+const dispatchClaimSchema = z.object({
+  version: z.literal(1),
+  batchId: z.string().uuid(),
+  task: z.string(),
+  issue: z.number().int().positive(),
+  claimedAt: z.string().datetime(),
+  pid: z.number().int().positive()
+})
+
+/** The durable note that a batch is about to launch a task, written before the launch. */
+export type DispatchClaim = z.infer<typeof dispatchClaimSchema>
+
+function requireSafeTask(taskId: string): void {
+  if (!isSafeRepoSegment(taskId)) {
+    throw new Error(`a dispatch names a task id that is not a safe path segment: ${taskId}`)
+  }
+}
+
+/** `<batch directory>/control/dispatch-<task>.json`, beside the batch record. */
+export function dispatchClaimPath(runtimeDir: string, scope: BatchScope, taskId: string): string {
+  requireSafeTask(taskId)
+  return runPath(runtimeDir, scope, { area: 'control', file: `dispatch-${taskId}.json` })
+}
+
+/** The claim a task already holds, or null. A corrupt claim throws: it still stands for a dispatch. */
+export function readDispatchClaim(runtimeDir: string, scope: BatchScope, taskId: string): DispatchClaim | null {
+  const path = dispatchClaimPath(runtimeDir, scope, taskId)
+  let text: string
+  try {
+    text = readFileSync(path, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+  try {
+    return dispatchClaimSchema.parse(JSON.parse(text))
+  } catch (error) {
+    throw new Error(
+      `Cannot read the dispatch claim at ${path}: ${error instanceof Error ? error.message : String(error)}`
+    )
+  }
+}
+
+/**
+ * Record that this batch is about to launch `task`, before the launch. The first writer
+ * for a task creates the claim; every later call returns the one already there.
+ */
+export function recordDispatchClaim(
+  runtimeDir: string,
+  repo: BatchScope['repo'],
+  batch: Pick<BatchRecord, 'id' | 'tranche'>,
+  task: Pick<BatchTask, 'id' | 'issue'>,
+  now: () => Date = () => new Date()
+): { created: boolean; claim: DispatchClaim } {
+  const scope = { batch: batch.tranche, repo }
+  const claim = dispatchClaimSchema.parse({
+    version: 1,
+    batchId: batch.id,
+    task: task.id,
+    issue: task.issue,
+    claimedAt: now().toISOString(),
+    pid: process.pid
+  })
+  const path = dispatchClaimPath(runtimeDir, scope, task.id)
+  const written = exclusiveCreateFile(path, `${JSON.stringify(claim, null, 2)}\n`, runtimeDir)
+  if (written.created) return { created: true, claim }
+  const existing = readDispatchClaim(runtimeDir, scope, task.id)
+  if (!existing) throw new Error(`The dispatch claim for task ${task.id} disappeared during dispatch.`)
+  return { created: false, claim: existing }
+}
+
+export type DispatchLock = { release: () => void }
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+/**
+ * Hold the one dispatch slot for a task on this host, across every batch process for the tranche.
+ * Null when a live process holds it or the holder cannot be read. A lock left by a dead process
+ * is taken over.
+ */
+export function acquireDispatchLock(
+  runtimeDir: string,
+  scope: BatchScope,
+  taskId: string,
+  isAlive: (pid: number) => boolean = pidAlive
+): DispatchLock | null {
+  requireSafeTask(taskId)
+  const path = runPath(runtimeDir, scope, { area: 'control', file: `dispatch-${taskId}.lock` })
+  const body = `${JSON.stringify({ pid: process.pid })}\n`
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (exclusiveCreateFile(path, body, runtimeDir).created) {
+      return {
+        release: () => {
+          try {
+            unlinkSync(path)
+          } catch {
+            // already gone
+          }
+        }
+      }
+    }
+    let holder: unknown
+    try {
+      holder = (JSON.parse(readFileSync(path, 'utf8')) as { pid?: unknown }).pid
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
+      return null
+    }
+    if (typeof holder !== 'number' || isAlive(holder)) return null
+    try {
+      unlinkSync(path)
+    } catch {
+      // another process took it over first; read it again
+    }
+  }
+  return null
 }

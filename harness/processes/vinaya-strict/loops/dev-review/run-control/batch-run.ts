@@ -3,6 +3,8 @@ import { isSafeRepoSegment, runtimeDirForRepoAsync } from '@harness/kernel/run-p
 import { loadConfigChecked } from '@harness/workflow/integration/config/compose'
 import { createForgeSource } from '@harness/workflow/tools/sources/forge-adapter'
 import { DISPATCH_EFFORT_LEVELS, DISPATCH_EFFORT_REFUSAL } from '../dispatch/dispatch'
+import { createDefaultBatchController } from './batch-controller'
+import type { BatchRecord } from './batch-record'
 import { startBatch } from './batch-start'
 
 type BatchRunInput = {
@@ -13,8 +15,11 @@ type BatchRunInput = {
   capacity?: number
 }
 
-/** Start a batch for the checkout's repository: resolve it, read its configuration, then record the batch. */
-export async function runBatch(input: BatchRunInput) {
+/**
+ * Start a batch for the checkout's repository: resolve it, read its configuration, record the batch,
+ * then keep dispatching its tasks until it ends. Resolves with the record and the process exit code.
+ */
+export async function runBatch(input: BatchRunInput, hooks: { onRecord?: (record: BatchRecord) => void } = {}) {
   const effort = DISPATCH_EFFORT_LEVELS.find((level) => level === input.effort)
   if (input.effort !== undefined && effort === undefined) throw new Error(DISPATCH_EFFORT_REFUSAL)
 
@@ -32,13 +37,12 @@ export async function runBatch(input: BatchRunInput) {
 
   const loaded = loadConfigChecked('repo-local')
   if (!loaded.ok) throw new Error(`${loaded.path}: ${loaded.error}`)
-  return startBatch(
+  const runtimeDir = await runtimeDirForRepoAsync(repo)
+  const record = await startBatch(
     { ...input, effort },
-    {
-      source: createForgeSource(repo),
-      repo,
-      runtimeDir: await runtimeDirForRepoAsync(repo),
-      maxCapacity: loaded.config?.batch?.maxCapacity
-    }
+    { source: createForgeSource(repo), repo, runtimeDir, maxCapacity: loaded.config?.batch?.maxCapacity }
   )
+  hooks.onRecord?.(record)
+  const controller = createDefaultBatchController(record, { runtimeDir, repo }, (line) => console.error(line))
+  return { record, exitCode: await controller.run() }
 }

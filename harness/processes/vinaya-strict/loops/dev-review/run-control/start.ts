@@ -1226,6 +1226,16 @@ function taskRunArgsFor(ref: TaskToolRef): string[] {
   return 'issue' in ref ? ['task', 'run', '--issue', String(ref.issue)] : ['task', 'run', ref.tranche, ref.id]
 }
 
+/** The model and reasoning effort a launch passes to the task run beside its agent. A launch with neither passes neither, so the run takes its own defaults. */
+export type LaunchOptions = { model?: string | undefined; effort?: string | undefined }
+
+function launchOptionArgs(options: LaunchOptions): string[] {
+  return [
+    ...(options.model === undefined ? [] : ['--model', options.model]),
+    ...(options.effort === undefined ? [] : ['--effort', options.effort])
+  ]
+}
+
 /**
  * `root` defaults to this repo's own resolution but is overridable so a test
  * can point the confirm-wait at a temporary tree without touching the real
@@ -1237,7 +1247,8 @@ export function defaultLaunch(
   target: { ref: TaskToolRef; agent: AgentVendor; issue: number },
   meta: { requestId: string; caller: string },
   root: string = runtimeDirForThisRepo(),
-  timeoutMs: number = START_CONFIRM_TIMEOUT_MS
+  timeoutMs: number = START_CONFIRM_TIMEOUT_MS,
+  options: LaunchOptions = {}
 ): Promise<LaunchResult> {
   const program = process.env[TASK_RUN_COMMAND_ENV]?.trim() || 'vinaya'
   const stderrPath = runPath(root, target.issue, { area: 'output', file: `task-start-${meta.requestId}.stderr.log` })
@@ -1247,7 +1258,7 @@ export function defaultLaunch(
   try {
     child = launchDetached(
       program,
-      [...taskRunArgsFor(target.ref), '--agent', target.agent],
+      [...taskRunArgsFor(target.ref), '--agent', target.agent, ...launchOptionArgs(options)],
       ['ignore', 'ignore', stderrFd]
     )
   } finally {
