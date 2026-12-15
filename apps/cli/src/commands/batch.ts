@@ -45,7 +45,7 @@ function parseBatchArgs(args: string[]): BatchRunInput {
 
 export async function batchRunCommand(
   args: string[],
-  runBatch: (input: BatchRunInput) => Promise<unknown>
+  runBatch: (input: BatchRunInput, hooks: { onRecord: (record: unknown) => void }) => Promise<{ exitCode: number }>
 ): Promise<void> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
     console.log(USAGE)
@@ -60,6 +60,6 @@ export async function batchRunCommand(
     process.exitCode = 2
     return
   }
-  const record = await runBatch(input)
-  console.log(JSON.stringify(record, null, 2))
+  const { exitCode } = await runBatch(input, { onRecord: (record) => console.log(JSON.stringify(record, null, 2)) })
+  process.exitCode = exitCode
 }
