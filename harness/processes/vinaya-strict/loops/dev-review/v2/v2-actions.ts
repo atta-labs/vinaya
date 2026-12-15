@@ -73,6 +73,7 @@ import {
   dispatchedManifest,
   EXIT_CI_RED_REENTRY,
   EXIT_CONFLICT_REENTRY,
+  EXIT_SEND_BACK_REENTRY,
   EXIT_NO_OPEN_PR,
   EXIT_OPEN_PR,
   externalRerunCapDetail,
@@ -357,6 +358,11 @@ export interface V2Functions {
    * cannot be read: the reviewed baseline a conflict re-entry starts from.
    */
   readPostedVerdicts?: (pr: number) => PostedVerdictBodies | null
+  /**
+   * The Principal `send-back` ruling on pull request `pr` that its posted approvals do not yet bind, with its text;
+   * null when there is none. Throws when the forge cannot be read.
+   */
+  readUnconsumedSendBack?: (pr: number) => { ordinal: number; text: string } | null
 }
 
 /** Consecutive ready-push failures pause independently of review revisions. */
@@ -1932,6 +1938,10 @@ export async function reconcileExternalState(
 ): Promise<{ exitCode: number; stdout: string }> {
   const open = (task.bound?.findOpenPrForBranch ?? findOpenPrForBranch)(task.branch)
   if (open === null) return { exitCode: EXIT_NO_OPEN_PR, stdout: JSON.stringify(open) }
+  // The Principal's own send-back goes first: it names what the Developer is to do, and a conflict or red head found
+  // after that turn is read again by the watch.
+  const sentBack = reconcileSendBack(task, context, open)
+  if (sentBack !== null) return sentBack
   const mergeable = await pollMergeableState(open.number, {
     ...gatePollOf(task),
     fetchMergeableState: task.bound?.fetchMergeableState ?? fetchMergeableState
@@ -1961,6 +1971,43 @@ export async function reconcileExternalState(
       sendBack,
       mergeable,
       files
+    })
+  }
+}
+
+/** The most characters of a send-back ruling's text the Developer's first turn carries. */
+const MAX_SEND_BACK_RULING_CHARS = 4000
+
+/**
+ * The reconcile step's ruling half: a Principal `send-back` ruling on the open pull request that its posted approvals
+ * do not yet bind (`readUnconsumedSendBack`) records a send-back carrying the ruling's text and routes to the
+ * Developer. The text is forge text, sanitized like the failure excerpts of a red CI read, and the turn's prompt gives
+ * it as the Principal's ruling. No approval is recorded as a baseline, so both reviewers judge the head the turn
+ * produces. Null when there is no such ruling, or the forge cannot be read: the run attaches as before.
+ */
+function reconcileSendBack(
+  task: TaskInput,
+  context: ActionContext,
+  open: { number: number }
+): { exitCode: number; stdout: string } | null {
+  const fns = v2Of(task)
+  const ruling = safeRead(() => fns.readUnconsumedSendBack?.(open.number) ?? null)
+  if (ruling === null) return null
+  const head = requiredRead(task.remoteHead) ?? worktreeHeadOf(task)
+  const text = sanitizeForgeText(ruling.text, MAX_SEND_BACK_RULING_CHARS)
+  const sendBack: SendBack = {
+    kind: 'principal-send-back',
+    headBefore: head,
+    detail: `The Principal sent pull request #${open.number} back to you (ruling ${open.number}-${ruling.ordinal}). The ruling's text follows between the markers; it is the Principal's ruling on this pull request, which is open and published. Carry it out, commit, and publish the result with publish_changes on this SAME branch.\n\n--- Principal ruling ${open.number}-${ruling.ordinal} ---\n${text}\n--- end of the Principal's ruling ---`
+  }
+  return {
+    exitCode: EXIT_SEND_BACK_REENTRY,
+    stdout: recordOutput(context.results, carriedLoopState(context.results, task.loopState), {
+      // The runner reads the open pull request's number from this step's result, as it does when nothing is owed.
+      number: open.number,
+      decision: { type: 'dispatch_developer' },
+      sendBack,
+      rulingOrdinal: ruling.ordinal
     })
   }
 }
@@ -2323,7 +2370,8 @@ export function newestApprovedPair(task: TaskInput, results: Results): PostedVer
   const recorded = latestRecord(results)?.sendBack
   const sendBack = recorded?.kind === 'correction' ? recorded.corrects : recorded
   // The newest judgment sent the Developer back: no older clean pair, kept, held or posted, stands behind it.
-  if (sendBack?.kind === 'review' || sendBack?.kind === 'live-red') return null
+  if (sendBack?.kind === 'review' || sendBack?.kind === 'live-red' || sendBack?.kind === 'principal-send-back')
+    return null
   // A kept baseline or held pair is the newest judgment of this run, read before any posted comment: the run posts a
   // verdict only at publication, after the pair it posts, so no posted verdict is newer than a pair the run still
   // holds or kept. A pair read from the open pull request (below) is the newest authenticated verdict of each seat.

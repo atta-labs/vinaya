@@ -86,6 +86,7 @@ import {
   type ResumeDeps,
   type RulingWatch
 } from '../bin/run-lifecycle'
+import { unconsumedSendBackOf } from '../loops/dev-review/review-gate-input'
 import type { EscalationRecord, ResolutionRecord } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import {
   heldPullRequestConflictsLive,
@@ -1399,6 +1400,46 @@ describe('no orphaned agent', () => {
   }, 40_000)
 })
 
+describe('the send-back ruling a published pull request owes its Developer', () => {
+  const PRINCIPALS = ['principal']
+  const ruling = (ordinal: number, kind: string, text: string, author = 'principal') => ({
+    author,
+    body: `<!-- vinaya:principal:ruling:70-${ordinal} kind=${kind} -->\n${text}`
+  })
+  const verdict = (ordinal: number, line: string) =>
+    `${line}\n\nJudged head: ${'a'.repeat(40)}\n\nRuling ordinal: ${ordinal}`
+  const approvals = (ordinal: number) => ({
+    reviewer: verdict(ordinal, 'VERDICT: APPROVE'),
+    security: verdict(ordinal, 'VERDICT: PASS')
+  })
+
+  test('a send-back newer than the ordinal the approvals bind is owed, with its text', () => {
+    expect(unconsumedSendBackOf([ruling(2, 'send-back', 'Rename the flag.')], PRINCIPALS, 70, approvals(0))).toEqual({
+      ordinal: 2,
+      text: 'Rename the flag.'
+    })
+  })
+
+  test('a send-back the approvals already bind, or one read from a non-principal, is not owed', () => {
+    expect(unconsumedSendBackOf([ruling(2, 'send-back', 'x')], PRINCIPALS, 70, approvals(2))).toBeNull()
+    expect(unconsumedSendBackOf([ruling(2, 'send-back', 'x', 'mallory')], PRINCIPALS, 70, approvals(0))).toBeNull()
+  })
+
+  test('operational rulings and rulings kinded by their text alone leave the approvals standing', () => {
+    for (const kind of ['continue', 'answer', 'rerun', 'fresh-run'])
+      expect(unconsumedSendBackOf([ruling(2, kind, 'send this back')], PRINCIPALS, 70, approvals(0))).toBeNull()
+    expect(unconsumedSendBackOf([ruling(2, 'widen-surface', 'send-back')], PRINCIPALS, 70, approvals(0))).toBeNull()
+  })
+
+  test('the lower of the two verdicts decides, and a missing verdict binds nothing', () => {
+    const split = { reviewer: verdict(3, 'VERDICT: APPROVE'), security: verdict(1, 'VERDICT: PASS') }
+    expect(unconsumedSendBackOf([ruling(2, 'send-back', 'x')], PRINCIPALS, 70, split)?.ordinal).toBe(2)
+    expect(
+      unconsumedSendBackOf([ruling(2, 'send-back', 'x')], PRINCIPALS, 70, { reviewer: null, security: null })?.ordinal
+    ).toBe(2)
+  })
+})
+
 describe('a watched pull request that ends is recorded on the run', () => {
   const where = { runId: 'run-1', repository: 'atta-labs/vinaya' }
   const watchOf = (states: Array<'OPEN' | 'MERGED' | 'CLOSED'>) => {
@@ -1441,6 +1482,62 @@ describe('a watched pull request that ends is recorded on the run', () => {
   test('a red read on a pull request still open is returned as red', async () => {
     const watch = { ...watchOf(['OPEN']), fetchHeadCiConclusion: () => 'red' as const }
     expect(await watchPublishedPullRequest(332, watch, new AbortController().signal)).toBe('red')
+  })
+
+  test('an unconsumed send-back ruling ends the published watch with a send-back re-entry', async () => {
+    const reads: number[] = []
+    const watch = {
+      ...watchOf(['OPEN']),
+      readUnconsumedSendBack: (pr: number) => {
+        reads.push(pr)
+        return { ordinal: 3 }
+      }
+    }
+    expect(await watchPublishedPullRequest(333, watch, new AbortController().signal)).toBe('send-back')
+    expect(reads).toEqual([333])
+  })
+
+  test('a send-back ruling is read before a conflict or a red head, and a merge meanwhile still ends the watch', async () => {
+    const both = {
+      ...watchOf(['OPEN']),
+      fetchMergeableState: () => 'CONFLICTING' as const,
+      fetchHeadCiConclusion: () => 'red' as const,
+      readUnconsumedSendBack: () => ({ ordinal: 4 })
+    }
+    expect(await watchPublishedPullRequest(334, both, new AbortController().signal)).toBe('send-back')
+    const merged = { ...watchOf(['OPEN', 'MERGED']), readUnconsumedSendBack: () => ({ ordinal: 4 }) }
+    expect(await watchPublishedPullRequest(335, merged, new AbortController().signal)).toBe('merged')
+  })
+
+  test('a continue ruling on a published pull request leaves the watch watching', async () => {
+    const controller = new AbortController()
+    let polls = 0
+    const watch = {
+      ...watchOf(['OPEN']),
+      // An operational ruling is no send-back its approvals miss: the read finds none.
+      readUnconsumedSendBack: () => null,
+      sleep: async () => {
+        if (++polls === 3) controller.abort()
+      }
+    }
+    expect(await watchPublishedPullRequest(336, watch, controller.signal)).toBe('stopped')
+    expect(polls).toBe(3)
+  })
+
+  test('a failed ruling read is tried again and never ends the watch', async () => {
+    const controller = new AbortController()
+    const lines: string[] = []
+    let reads = 0
+    const watch = {
+      ...watchOf(['OPEN']),
+      readUnconsumedSendBack: () => {
+        if (++reads === 1) throw new Error('forge down')
+        return { ordinal: 2 }
+      }
+    }
+    expect(await watchPublishedPullRequest(337, watch, controller.signal, (line) => lines.push(line))).toBe('send-back')
+    expect(reads).toBe(2)
+    expect(lines.join('\n')).toContain('forge down')
   })
 
   test('a pull request closed without merging writes one close and no merge', async () => {

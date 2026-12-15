@@ -287,15 +287,21 @@ export interface PublishedWatch {
    * whose reconcile step reacts to conflicts only, which the watch then never ends on red.
    */
   fetchHeadCiConclusion?: (prNumber: number) => 'green' | 'red' | 'pending'
+  /**
+   * Whether a Principal `send-back` ruling on the pull request is one its posted approvals do not yet bind; absent for
+   * a Flow whose reconcile step does not send a ruling back, which the watch then never ends on one. Throws when the
+   * forge cannot be read.
+   */
+  readUnconsumedSendBack?: (prNumber: number) => { ordinal: number } | null
   pollMs: number
   sleep: (ms: number, stop: AbortSignal) => Promise<void>
 }
 
 /**
  * How the watch of a published pull request ended: merged, closed, conflicting with the default branch, red on its
- * head, or stopped.
+ * head, sent back by a Principal ruling its approvals do not yet bind, or stopped.
  */
-export type PublishedWatchResult = 'merged' | 'closed' | 'conflicting' | 'red' | 'stopped'
+export type PublishedWatchResult = 'merged' | 'closed' | 'conflicting' | 'red' | 'send-back' | 'stopped'
 
 /**
  * After a run that published: reads the pull request until it is merged or closed, until the forge reports it
@@ -327,6 +333,24 @@ export async function watchPublishedPullRequest(
       } catch (error) {
         narrate(
           `a forge read failed: ${error instanceof Error ? error.message : String(error)}; keeping the ${read} read`
+        )
+      }
+    }
+    // A Principal's send-back on a pull request that is still open ends the watch before a conflict or a red head
+    // does: the ruling names what the Developer is to do. Any other ruling kind leaves the watch as it is. A read that
+    // fails is tried again on the next poll and never ends the watch.
+    if (read !== 'merged' && read !== 'closed' && watch.readUnconsumedSendBack) {
+      try {
+        if (watch.readUnconsumedSendBack(prNumber) !== null) {
+          // As for a conflict or a red head: a person may have merged or closed the pull request meanwhile.
+          const now = read === 'watching' ? watch.fetchPrState(prNumber) : 'OPEN'
+          if (now === 'MERGED') return 'merged'
+          if (now === 'CLOSED') return 'closed'
+          return 'send-back'
+        }
+      } catch (error) {
+        narrate(
+          `a forge read of the pull request's rulings failed: ${error instanceof Error ? error.message : String(error)}; trying again`
         )
       }
     }
@@ -1655,7 +1679,7 @@ export interface EngineReentry {
   checkpointId: string
   attempt: number
   pr: number
-  reason: 'conflicting' | 'red'
+  reason: 'conflicting' | 'red' | 'send-back'
 }
 
 const engineReentryPath = (root: string, task: number): string =>
@@ -1678,7 +1702,7 @@ export function readEngineReentry(root: string, task: number): EngineReentry | n
       record.attempt < 1 ||
       !Number.isSafeInteger(record.pr) ||
       record.pr < 1 ||
-      (record.reason !== 'conflicting' && record.reason !== 'red')
+      (record.reason !== 'conflicting' && record.reason !== 'red' && record.reason !== 'send-back')
     )
       throw new Error('invalid Engine re-entry record')
     return record
