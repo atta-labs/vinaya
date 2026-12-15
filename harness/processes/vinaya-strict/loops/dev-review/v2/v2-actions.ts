@@ -32,7 +32,12 @@ import {
   type ReadyTestsPolicy,
   type RequiredCiPolicy
 } from '@harness/workflow/tools/pre-push-ready-policy'
-import { agentCommandText, extractAgentCommandLines } from '@harness/workflow/tools/pr-report/pr-report-engine'
+import {
+  agentCommandText,
+  extractAgentCommandLines,
+  resolveCommandTimeoutMs
+} from '@harness/workflow/tools/pr-report/pr-report-engine'
+import { missingNamedTests, runNamedTest, type NamedTestLine, type NamedTestRun } from './test-plan-carry'
 import {
   type CiProgress,
   type ClassifiedFailure,
@@ -342,6 +347,8 @@ export interface V2Functions {
   log?: (line: string) => void
   /** The local checks of a round: `vinaya check --all --local` with the staged body as the pull-request body. */
   runLocalChecks?: (env: Record<string, string>) => { passed: boolean; output: string }
+  /** Runs one named Test Plan test in the task worktree for the named-test check; the live run uses `runNamedTest`. */
+  runNamedTest?: (input: { cwd: string; file: string; name: string; timeoutMs: number }) => NamedTestRun
   /** One failed job's failure-naming log lines, at most `max` characters: null when its log cannot be read. Live: the full-log reader. */
   readCheckExcerpt?: (jobId: number, max: number) => string | null
   /** Milliseconds since an arbitrary origin, for the time a step spends. */
@@ -458,7 +465,28 @@ export async function runLocalChecks(
       return { passed: res.status === 0, output: `${res.stdout}${res.stderr}` }
     })
   const gates = run(env)
-  return { exitCode: gates.passed ? 0 : 1, stdout: gates.output }
+  if (!gates.passed) return { exitCode: 1, stdout: gates.output }
+  // The brief's named tests the candidate does not hold go back to the Developer before any reviewer is dispatched.
+  const missing = namedTestsMissing(task, fns)
+  if (missing.length === 0) return { exitCode: 0, stdout: gates.output }
+  fns.log?.(`local checks: ${missing.length} named Test Plan test(s) missing`)
+  const listing = [
+    "The frozen brief's Test Plan names tests the candidate does not hold. Each must exist, in that file and under that name, before review:",
+    ...missing.map((line) => `- ${line.file} -t '${line.name}'`)
+  ].join('\n')
+  return { exitCode: 1, stdout: `${gates.output}\n${listing}`.trim() }
+}
+
+/** The named tests of the frozen brief's Test Plan that the candidate lacks; none when the brief cannot be read. */
+function namedTestsMissing(task: TaskInput, fns: V2Functions): NamedTestLine[] {
+  if (task.frozenBrief === undefined) return []
+  let brief: string
+  try {
+    brief = task.frozenBrief()
+  } catch {
+    return []
+  }
+  return missingNamedTests(brief, task.worktreePath, fns.runNamedTest ?? runNamedTest, resolveCommandTimeoutMs())
 }
 
 /**

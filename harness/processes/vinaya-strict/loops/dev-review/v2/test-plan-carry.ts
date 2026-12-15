@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { isAbsolute, join, normalize } from 'node:path'
+import { extractFencedBlocks } from '../../../tools/task-contract/brief-validation'
+import { locateTestPlanSection } from '../../../tools/task-contract/test-plan-section'
 
 /**
  * A Test Plan command's pass carried from an earlier head of the same branch to a later one.
@@ -86,6 +88,76 @@ export function isAncestorCommit(repoRoot: string, ancestor: string, head: strin
   } catch {
     return false
   }
+}
+
+/** One Test Plan line that runs a single named test: `bun test <file> -t '<name>'`. */
+export type NamedTestLine = { command: string; file: string; name: string }
+
+const NAMED_TEST_LINE = /^bun test (\S+) -t (?:'([^']+)'|"([^"]+)")$/
+
+/**
+ * The named-test lines of a frozen brief's Test Plan: each line of its first fenced block, with the trailing
+ * `→ <observable>` dropped, that is exactly `bun test <file> -t '<name>'` with a repository-relative file. A line
+ * of any other shape (more flags, several files, a shell operator, a path outside the repository) is not one.
+ */
+export function namedTestLines(brief: string): NamedTestLine[] {
+  const located = locateTestPlanSection(brief)
+  if (!located.found) return []
+  const first = extractFencedBlocks(located.section)[0]
+  if (!first) return []
+  const lines: NamedTestLine[] = []
+  for (const raw of first.content.split('\n')) {
+    const arrow = raw.indexOf('→')
+    const command = (arrow === -1 ? raw : raw.slice(0, arrow)).trim()
+    const match = NAMED_TEST_LINE.exec(command)
+    if (!match) continue
+    const file = match[1] as string
+    const name = (match[2] ?? match[3]) as string
+    if (isAbsolute(file) || normalize(file).startsWith('..') || /[|;<>$`*?&]/.test(file)) continue
+    lines.push({ command, file, name })
+  }
+  return lines
+}
+
+/** What one named-test run reported: Bun's exit status and its combined output. */
+export type NamedTestRun = { status: number | null; output: string }
+
+/**
+ * Whether a named test is missing. It is when its file is absent, or when Bun itself reports that the name matched
+ * no test. A matching test that fails is present: pass or fail belongs to the round tests.
+ */
+export function isMissingNamedTest(fileExists: boolean, run: NamedTestRun | null): boolean {
+  if (!fileExists) return true
+  return run !== null && /matched 0 tests/.test(run.output)
+}
+
+/** Runs one named test in `cwd` with no shell, for at most `timeoutMs`. */
+export function runNamedTest(input: { cwd: string; file: string; name: string; timeoutMs: number }): NamedTestRun {
+  try {
+    const out = spawnSync('bun', ['test', input.file, '-t', input.name], {
+      cwd: input.cwd,
+      encoding: 'utf8',
+      timeout: input.timeoutMs,
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+    return { status: out.status, output: `${out.stdout ?? ''}${out.stderr ?? ''}` }
+  } catch (error) {
+    return { status: null, output: String(error) }
+  }
+}
+
+/** The named tests of `brief`'s Test Plan that the candidate in `cwd` does not hold, in the brief's order. */
+export function missingNamedTests(
+  brief: string,
+  cwd: string,
+  run: (input: { cwd: string; file: string; name: string; timeoutMs: number }) => NamedTestRun,
+  timeoutMs: number
+): NamedTestLine[] {
+  return namedTestLines(brief).filter((line) => {
+    const exists = existsSync(join(cwd, line.file))
+    return isMissingNamedTest(exists, exists ? run({ cwd, file: line.file, name: line.name, timeoutMs }) : null)
+  })
 }
 
 /** A command's last recorded pass: the head it ran on and its output. */

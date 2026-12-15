@@ -96,6 +96,8 @@ export interface Scenario {
   roundTests?: (call: number, head: string) => RoundTestsResult
   /** The gate results in turn; the last repeats. */
   gates?: Array<{ code: number; output: string }>
+  /** What running a brief's named Test Plan test reports, by file and name; default a pass. Each call is recorded. */
+  namedTest?: (file: string, name: string) => { status: number | null; output: string }
   policy?: Partial<ReviewPolicy>
   clock?: { elapsedMs: number; byPhaseMs: Record<string, number> }
   /** The Developer's launches in turn, by attempt (1-based); the default publishes a new head and reports confidence 90. */
@@ -244,6 +246,8 @@ export interface World {
   readyDeferrals: boolean[]
   /** The head and commands of each explicit-command phase the driver ran. */
   explicitRuns: Array<{ head: string; commands: readonly string[] }>
+  /** Each named Test Plan test the local checks ran, as `<file> -t <name>`. */
+  namedTestRuns: string[]
   /** The heads each strict required-CI read was made for. */
   requiredCiReads: string[]
   /** The run ids each rerun request of failed jobs named, in order. */
@@ -445,6 +449,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     roundTestRuns: [],
     readyDeferrals: [],
     explicitRuns: [],
+    namedTestRuns: [],
     requiredCiReads: [],
     reruns: [],
     baselineChecks: 0,
@@ -688,6 +693,10 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     fresh.stagedPullRequest = () => world.staged
     fresh.v2 = {
       now: scenario.now,
+      runNamedTest: ({ file, name }) => {
+        world.namedTestRuns.push(`${file} -t ${name}`)
+        return scenario.namedTest?.(file, name) ?? { status: 0, output: '1 pass' }
+      },
       readMainTip: () => world.mainTip(),
       // The scenario's pull request comments, with each carried verdict this run posted as its seat's newest.
       readPostedVerdicts: () => {
