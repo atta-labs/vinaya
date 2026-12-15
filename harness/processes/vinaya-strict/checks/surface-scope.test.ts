@@ -867,10 +867,17 @@ const GENERATED_CASES: GeneratedCase[] = [
   },
   {
     id: 'config-golden',
-    stale: (root) =>
+    // The default branch of the fixture registers the golden (the real one does so in a follow-up) and holds a stale snapshot.
+    stale: (root) => {
+      edit(root, 'vinaya.config.json', (text) => {
+        const config = JSON.parse(text) as { generatedOutputs: Record<string, string[]> }
+        config.generatedOutputs['config-golden'] = [...BUILT_IN_GENERATORS['config-golden'].outputs]
+        return `${JSON.stringify(config, null, 2)}\n`
+      })
       edit(root, 'harness/processes/vinaya-strict/integration/config/fixtures/config-golden/snapshot.json', (text) =>
         text.replace('"rings"', '"rings_stale"')
-      ),
+      )
+    },
     trigger: note
   },
   {
@@ -937,9 +944,11 @@ async function runRegisteredSurface(root: string, inGlobs: string[]) {
 describe('surface-scope — the enabled generators are registered exactly', () => {
   const registered = registeredOutputs()
 
-  it('registers the five identities with their exact paths, each described in the authored reference', () => {
-    expect(Object.keys(registered).sort()).toEqual([...GENERATOR_ORDER].sort())
-    for (const id of GENERATOR_ORDER) {
+  it('registers the enabled identities with their exact paths; the schema and reference know all five', () => {
+    // The configuration golden's registration lands once the generator itself is on the default branch, because the
+    // publication gate reads the configuration with the default branch's schema.
+    expect(Object.keys(registered).sort()).toEqual(GENERATOR_ORDER.filter((id) => id !== 'config-golden').sort())
+    for (const id of GENERATOR_ORDER.filter((candidate) => registered[candidate] !== undefined)) {
       if (BUILT_IN_GENERATORS[id].configured !== true) expect(registered[id]).toEqual(BUILT_IN_GENERATORS[id].outputs)
     }
     const schemaKeys = Object.keys(
@@ -1008,15 +1017,9 @@ describe('surface-scope — byte parity of every writer over a main tree', () =>
   it(
     'the configuration golden writer reproduces the committed snapshot byte for byte',
     () => {
-      const [snapshot] = registered['config-golden'] as string[]
-      const run = proveDeterministicOutput(
-        'config-golden',
-        readAt,
-        undefined,
-        undefined,
-        main(),
-        registered['config-golden']
-      )
+      const configured = BUILT_IN_GENERATORS['config-golden'].outputs
+      const [snapshot] = configured
+      const run = proveDeterministicOutput('config-golden', readAt, undefined, undefined, main(), configured)
       expect(run.ok).toBe(true)
       if (!run.ok) return
       expect([...run.outputs.keys()]).toEqual([snapshot as string])
@@ -1061,7 +1064,9 @@ describe('surface-scope — a controller commit for each generator, judged by th
           const made = produceGeneratedCommit({
             worktree: root,
             commit: triggerCommit,
-            config: { [generated.id]: registered[generated.id] as string[] },
+            config: {
+              [generated.id]: (registered[generated.id] ?? BUILT_IN_GENERATORS[generated.id].outputs) as string[]
+            },
             context: (parent) => gitGeneratorContext(root, parent, mergeBaseOf(root, 'origin/main', parent)),
             recordEvidence: (entry) => evidence.push(entry)
           })
@@ -1073,7 +1078,7 @@ describe('surface-scope — a controller commit for each generator, judged by th
           // Every generated path lies outside the Surface, so the ordinary rules alone refuse it.
           expect(checkSurfaceScope(outputs, { in: touched, out: ['zz-unused'] }, []).ok).toBe(false)
           // A stale default branch is repaired to the bytes a main tree holds.
-          if (generated.stale && generated.id !== 'loop-scenario-baseline')
+          if (generated.stale && generated.id !== 'loop-scenario-baseline' && generated.id !== 'config-golden')
             for (const path of outputs)
               expect(sh(root, 'show', `HEAD:${path}`)).toBe(sh(mainRepo(), 'show', `HEAD:${path}`))
 
