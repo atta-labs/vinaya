@@ -16,7 +16,7 @@
  * A task whose `tasks-execution/<task>/driver.pid.json` names a running process
  * is live too: its folder and its `logs/<task>.ndjson` are exempt, since another
  * loop on this host writes them, and so are that task's own files in each per-task store listed in `PER_TASK_STORES`
- * (the Developer refusal ledger `developer-refusals/<task>.jsonl`, the generated-output evidence
+ * (the refusal ledger `developer-refusals/<task>.jsonl`, the generated-output evidence
  * `generated-output/<task>.jsonl` and observations `generated-output/<task>.observations.jsonl`), never the store's
  * whole folder: another task's file, or an unrelated file there, stays flagged. The precise blind spot: a test that
  * itself writes a live task's own file in one of those stores is not detected. A dead pid is not live and stays flagged. So is a
