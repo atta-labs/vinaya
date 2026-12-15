@@ -55,3 +55,10 @@ harness/processes/vinaya-strict/evals/**  harness/kernel/evals/evals.md
 packages/log-sdk/src/**  packages/log-sdk/specs/log-sdk.md
 harness/kernel/telemetry/statistics/**  harness/kernel/telemetry/statistics.md
 harness/kernel/telemetry/statistics-live.ts  harness/kernel/telemetry/statistics.md
+harness/processes/vinaya-strict/tools/task-contract/generated-output.ts  harness/processes/vinaya-strict/loops/dev-review/loop.md
+harness/processes/vinaya-strict/checks/bin/check-surface-scope.ts  harness/processes/vinaya-strict/loops/dev-review/loop.md
+harness/processes/vinaya-strict/checks/registry.ts  harness/processes/vinaya-strict/loops/dev-review/loop.md
+harness/processes/vinaya-strict/integration/config/config-golden.ts  harness/processes/vinaya-strict/loops/dev-review/loop.md
+harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts  harness/processes/vinaya-strict/loops/dev-review/loop.md
+harness/processes/vinaya-strict/integration/config-reference.ts  harness/processes/vinaya-strict/loops/dev-review/loop.md
+vinaya.config.json  harness/processes/vinaya-strict/loops/dev-review/loop.md

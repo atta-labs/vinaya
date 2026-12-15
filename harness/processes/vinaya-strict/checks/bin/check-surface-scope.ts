@@ -61,41 +61,71 @@ import {
   parseIssueSurface,
   recordedBeyondSurfacePaths
 } from '../../tools/task-contract/issue-validation'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import type { verifyBranchGeneratedOutputs } from '../../tools/task-contract/generated-output'
+import { dirname, join } from 'node:path'
+import {
+  GENERATED_OUTPUT_REPLAY_BUDGET_MS,
+  TRUSTED_HELPER_SOURCES,
+  type verifyBranchGeneratedOutputs
+} from '../../tools/task-contract/generated-output'
 
 const GENERATOR_MODULE = 'harness/processes/vinaya-strict/tools/task-contract/generated-output.ts'
 
-/**
- * The generated-output verifier as the default branch holds it, read from a git object and loaded from a
- * scratch file: the branch's own copy never decides what bytes are authentic. The module has no repository
- * imports. `null` (no exemption) when the base holds no such module or it cannot be loaded.
- */
-async function loadBaseVerifier(baseRef: string): Promise<typeof verifyBranchGeneratedOutputs | null> {
-  let source: string
+/** The installed dependencies of the repository this executable belongs to; the helpers resolve their packages here. */
+const INSTALLED_DEPENDENCIES = join(import.meta.dir, '..', '..', '..', '..', '..', 'node_modules')
+
+/** The base's file at `path` from a git object, or `null` when the base holds none. */
+function baseSource(baseRef: string, path: string): string | null {
   try {
-    source = execFileSync('git', ['show', `${baseRef}:${GENERATOR_MODULE}`], {
+    return execFileSync('git', ['show', `${baseRef}:${path}`], {
       encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore']
+      stdio: ['ignore', 'pipe', 'ignore'],
+      maxBuffer: 64 * 1024 * 1024
     })
   } catch {
     return null
   }
+}
+
+/**
+ * The generated-output verifier as the default branch holds it, read from a git object and loaded from a
+ * scratch source layout: the verifier and the helper programs it loads are written from the base's git objects
+ * at their repository-relative paths, so the verifier finds exactly those helpers, and the branch's own copies
+ * never decide what bytes are authentic. Their packages resolve from this repository's installed dependencies,
+ * linked in read-only use. `null` (no exemption) when the base holds no such module or it cannot be loaded.
+ */
+async function loadBaseVerifier(baseRef: string): Promise<{
+  verify: typeof verifyBranchGeneratedOutputs
+  cleanup: () => void
+} | null> {
+  const source = baseSource(baseRef, GENERATOR_MODULE)
+  if (source === null) return null
   const dir = mkdtempSync(join(tmpdir(), 'base-generated-output-'))
+  const cleanup = (): void => rmSync(dir, { recursive: true, force: true })
   try {
-    const file = join(dir, 'generated-output.ts')
+    const file = join(dir, GENERATOR_MODULE)
+    mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, source)
+    for (const helper of TRUSTED_HELPER_SOURCES) {
+      const text = baseSource(baseRef, helper)
+      if (text === null) continue
+      mkdirSync(dirname(join(dir, helper)), { recursive: true })
+      writeFileSync(join(dir, helper), text)
+    }
+    if (existsSync(INSTALLED_DEPENDENCIES)) symlinkSync(realpathSync(INSTALLED_DEPENDENCIES), join(dir, 'node_modules'))
     const loaded = (await import(file)) as { verifyBranchGeneratedOutputs?: typeof verifyBranchGeneratedOutputs }
-    return loaded.verifyBranchGeneratedOutputs ?? null
+    if (!loaded.verifyBranchGeneratedOutputs) {
+      cleanup()
+      return null
+    }
+    return { verify: loaded.verifyBranchGeneratedOutputs, cleanup }
   } catch (err) {
     process.stderr.write(
       `surface-scope: the base's generated-output verifier could not be loaded, so no generated path is exempt: ${(err as Error).message}\n`
     )
+    cleanup()
     return null
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
   }
 }
 import { parseTaskBranchIdentity } from '../../tools/task-contract/task-branch-identity'
@@ -276,8 +306,25 @@ async function checkAgainstIssue(issue: number): Promise<void> {
   // Controller-generated output: the default branch's own list, a rerun of the
   // built-in generator over each generated commit's parent, and a path no other
   // commit touched. Anything else gets the ordinary judgment below.
-  const generated =
-    (await loadBaseVerifier(diffBase))?.({ cwd: process.cwd(), baseRef: diffBase }).exempt ?? new Set<string>()
+  const generated = new Set<string>()
+  const started = Date.now()
+  const verifier = await loadBaseVerifier(diffBase)
+  if (verifier !== null) {
+    try {
+      // The replay ends before the registered budget does, so a slow writer ends as a refusal this check
+      // prints, never as a silent kill by the runner.
+      const verified = verifier.verify({
+        cwd: process.cwd(),
+        baseRef: diffBase,
+        deadlineMs: started + GENERATED_OUTPUT_REPLAY_BUDGET_MS - 60_000
+      })
+      for (const path of verified.exempt) generated.add(path)
+      for (const refusal of verified.refusals)
+        process.stderr.write(`surface-scope: generated output refused at ${refusal.sha}: ${refusal.reason}\n`)
+    } finally {
+      verifier.cleanup()
+    }
+  }
   const result = checkSurfaceScope(files, surface.value, recordedBeyondSurfacePaths(resolvePrBody()), generated)
   if (!result.ok) {
     const v = result.violation
