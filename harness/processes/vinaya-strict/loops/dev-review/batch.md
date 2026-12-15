@@ -2,11 +2,13 @@
 
 Status: draft
 
-<!-- VINAYA:CLAIM: apps/cli/src/commands/batch.ts contains:const record = await runBatch(input) -->
+<!-- VINAYA:CLAIM: apps/cli/src/commands/batch.ts contains:onRecord: (record) => console.log(JSON.stringify(record, null, 2)) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:return recordBatch(deps.runtimeDir, deps.repo, identity, planned) -->
 Run `vinaya batch run <tranche> --agent <claude|codex>` to validate a published
-tranche and record a batch on this host. The command returns the record as JSON
-and starts no task. Pass `--model` and `--effort` to record those choices.
+tranche and record a batch on this host. The command prints the record as JSON,
+then keeps running: it dispatches the tranche's tasks until the batch ends (see
+Dispatch). Pass `--model` and `--effort` to record those choices; they reach
+every task run the batch starts.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:export const DEFAULT_BATCH_CAPACITY = 1 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:maxCapacity: loaded.config?.batch?.maxCapacity -->
@@ -92,3 +94,55 @@ capacity slot, yet its open branch still blocks its Conflicts-with siblings.
 Among the tasks that could start, the decision takes ascending task number
 until the free capacity is used, and a task that conflicts with one already
 taken waits on it. The rest wait for capacity.
+
+## Dispatch
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const decisions = await decideTick(batch, deps) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const forge = await deps.readForge(batch, batch.tasks) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export const DEFAULT_TICK_INTERVAL_MS = 30_000 -->
+The batch process repeats a tick every 30 seconds. A tick reads the code host
+afresh (each task's pull request and whether its developer branch exists on the
+remote) and this host's run records, asks the eligibility decision which tasks
+are ready, and starts each ready task in parallel.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:return createTaskStartHandler({ -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:agent: () => batch.agent, -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:launch: launchFor({ model: batch.model, effort: batch.effort }), -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/start.ts contains:[...taskRunArgsFor(target.ref), '--agent', target.agent, ...launchOptionArgs(options)], -->
+The controller launches nothing itself. It starts a task through the task start
+handler, built with the batch's agent and a launch that also passes the batch's
+model and effort to the task run, so claims, readiness, pause dispositions and
+liveness checks stay the one implementation every start shares. The batch never
+continues a paused task: the loop resumes a task itself after a ruling.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:recordDispatchClaim(deps.runtimeDir, deps.repo, batch, task) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:return { caller: { id: `batch:${tranche}` } } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:return runPath(runtimeDir, scope, { area: 'control', file: `dispatch-${taskId}.json` }) -->
+Before each launch the batch writes a dispatch claim beside its record, at
+`control/dispatch-<task>.json`. The first writer creates it and a later dispatch
+finds it. The start handler is asked with a caller that names the batch, so a
+repeated dispatch of the same task computes the same request identity and the
+handler answers from its own claim instead of launching again.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export const OUTSIDE_RUN_DETAIL = -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:(reading.remoteBranch || reading.pullRequest === 'open') -->
+A task whose developer branch exists on the remote, or that has an open pull
+request, while this host has neither a run record nor a dispatch of its own for
+it, is never started. It reads paused for the Principal as a run found outside
+this host, because one host cannot see another's driver lock.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const running = inflight.get(task.id) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const lock = acquireDispatchLock(deps.runtimeDir, scope, task.id, deps.isPidAlive) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:export function acquireDispatchLock( -->
+One worker per task: inside a process, dispatches of one task share a single
+in-flight call; across batch processes on this host, a per-task lock file
+(`control/dispatch-<task>.lock`, held by a live process) lets one dispatch run
+at a time. Under the lock the dispatch reads this host's run records again and
+launches nothing when a run is already there.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export const BATCH_EXIT = { merged: 0, failed: 1, paused: 3, cancelled: 4 } as const -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (kinds.some((kind) => kind === 'ready' || kind === 'running' || kind === 'published')) return null -->
+The batch ends when no task is ready, running or published. It exits 0 when
+every task is merged, 3 when any task is paused (a task waiting behind a paused
+sibling counts), and 4 when none is paused and any is cancelled. A batch that
+cannot move for any other reason exits 1 and names the tasks it is stuck on.
