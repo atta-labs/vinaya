@@ -805,8 +805,10 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
       mark.status === 0
         ? `Marked this session's Log run with Issue #${n} and workflow \`${VIBE_WORKFLOW}\`.`
         : `Marking this session's Log run failed; the Issue and pull request stay as they are: ${(mark.stderr || mark.stdout).trim()}`
-    record.marked = true
-    writeRecord(path, record)
+    if (mark.status === 0) {
+      record.marked = true
+      writeRecord(path, record)
+    }
   }
   const reviewing = await reviewPullRequest(deps, { record, link, branch: `task/issue-${n}`, head: shippedHead, path })
   return { kind: 'opened', message: [`Published Issue #${n} and opened ${link}`, marking, reviewing].join('\n') }
@@ -834,7 +836,14 @@ async function reviewPullRequest(
   }
   const resume = `To resume the review, run: ${command(record.agent)}`
   let waited = 0
-  while ((await deps.scanState(pr, branch, head)) === 'absent') {
+  for (;;) {
+    let state: 'absent' | 'present'
+    try {
+      state = await deps.scanState(pr, branch, head)
+    } catch (error) {
+      return `The secret scan could not be read (${error instanceof Error ? error.message : String(error)}); no review ran. ${resume}`
+    }
+    if (state !== 'absent') break
     if (waited >= SECRET_SCAN_WAIT_BOUND_MS) {
       return `The secret scan has not started for ${head} after waiting; no review ran. ${resume}`
     }

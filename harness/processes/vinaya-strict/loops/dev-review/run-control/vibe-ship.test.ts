@@ -657,6 +657,28 @@ describe('vibe ship --approve ends with a reviewed pull request', () => {
     expect(w.marks).toHaveLength(1)
   })
 
+  it('a scan read that throws runs no review and prints the resume command', async () => {
+    const w = world()
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    w.deps.scanState = async () => {
+      throw new Error('forge unreachable')
+    }
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind, result.message).toBe('opened')
+    expect(w.reviews).toEqual([])
+    expect(result.message).toContain('forge unreachable')
+    expect(result.message).toContain('vinaya vibe review 7 --agent claude')
+  })
+
+  it('a failed Log mark is retried on the next resume, not reported as done', async () => {
+    const w = world({ markFails: true, reviewRefusal: 'not yet' })
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    const again = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(w.marks).toHaveLength(2)
+    expect(again.message).not.toContain('already marked')
+  })
+
   it('a ship record with no agent skips the review and prints the review command', async () => {
     const w = world()
     await runVibeShip({ agent: 'claude' }, w.deps)
