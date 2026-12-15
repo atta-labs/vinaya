@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { promisify } from 'node:util'
 import type { LogHandle } from '@attalabs/vinaya-log-sdk'
 import type { BatchScope } from '@harness/kernel/run-paths'
-import { taskToolError, type TaskStartResult } from '@harness/kernel/tools/catalog/task-tools'
+import { taskToolError, type TaskStartResult, type TaskToolErrorKind } from '@harness/kernel/tools/catalog/task-tools'
 import { runtimeDirForThisRepo } from '@harness/kernel/run-paths'
 import { resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose'
 import { newestPrincipalRulingOrdinal } from '@harness/workflow/tools/task-contract/ruling-ordinal'
@@ -23,6 +23,7 @@ import {
   acquireDispatchLock,
   type BatchCompletion,
   type BatchLogAttempt,
+  type BatchLogEvent,
   type BatchRecord,
   type BatchTask,
   type CancelCause,
@@ -107,6 +108,7 @@ export type BatchControllerDeps = {
   log?: (line: string) => void
   batchLog?: LogHandle['batch'] | undefined
   batchLogDelivery?: BatchLogDelivery | undefined
+  readBatchStartClaims?: () => ReturnType<typeof readStartClaims>
 }
 
 export type BatchLogDelivery = {
@@ -129,7 +131,7 @@ type BatchReadDeps = Pick<
 export const DEFAULT_TICK_INTERVAL_MS = 30_000
 
 /** The caller identity the batch presents to the start handler. It is fixed per tranche, so a retry computes the same request identity. */
-export function batchCaller(tranche: string): CallerContext {
+export function batchCaller(tranche: string): { caller: NonNullable<CallerContext['caller']> } {
   return { caller: { id: `batch:${tranche}` } }
 }
 
@@ -457,60 +459,126 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   const batchLog = deps.batchLog
   const identity = { tranche: batch.tranche, batchId: batch.id }
-  const observed = new Map<string, string>()
-  const logTask = (task: BatchTask) => ({ ...identity, taskNumber: task.id, issue: task.issue })
+  const recording = batchLog !== undefined || deps.batchLogDelivery !== undefined
+  const logTask = (task: BatchTask) => ({ taskNumber: task.id, issue: task.issue })
+  const fingerprintOf = (values: unknown[]) =>
+    createHash('sha256')
+      .update(JSON.stringify([batch.id, ...values]))
+      .digest('hex')
 
-  function recordEvent(
-    key: string,
-    fingerprint: string,
-    emit: (writer: LogHandle['batch']) => void,
-    force = false
-  ): boolean {
+  function emit(writer: LogHandle['batch'], event: BatchLogEvent): void {
+    switch (event.kind) {
+      case 'taskDispatched':
+      case 'taskMerged':
+      case 'taskReadyToMerge':
+        writer[event.kind]({ ...identity, ...event.task })
+        break
+      case 'taskPaused':
+        writer.taskPaused({ ...identity, ...event.task, addressee: event.addressee })
+        break
+      case 'taskWaiting':
+        writer.taskWaiting({ ...identity, ...event.task, reason: event.reason })
+        break
+      case 'startRefused':
+        writer.startRefused({ ...identity, reason: event.reason })
+        break
+      case 'completed':
+        writer.completed({ ...identity, tasks: event.tasks, wallMs: event.wallMs })
+        break
+    }
+  }
+
+  function recordEvent(key: string, next?: { fingerprint: string; event: BatchLogEvent; terminal?: boolean }): void {
     const delivery = deps.batchLogDelivery
     if (delivery) {
-      return recordBatchLogTransition(deps.runtimeDir, scope, key, fingerprint, {
-        force,
-        open: () => delivery.open(emit),
+      recordBatchLogTransition(deps.runtimeDir, scope, key, next, {
+        open: (event) => delivery.open((writer) => emit(writer, event)),
         recorded: delivery.recorded
       })
+    } else if (batchLog) {
+      const writerId = randomUUID()
+      let written = false
+      recordBatchLogTransition(deps.runtimeDir, scope, key, next, {
+        open: (event) => ({
+          writerId,
+          write: () => {
+            emit(batchLog, event)
+            written = true
+          }
+        }),
+        recorded: (id) => written && id === writerId
+      })
     }
-    if (!batchLog) return false
-    const writerId = randomUUID()
-    let written = false
-    return recordBatchLogTransition(deps.runtimeDir, scope, key, fingerprint, {
-      force,
-      open: () => ({
-        writerId,
-        write: () => {
-          emit(batchLog)
-          written = true
-        }
-      }),
-      recorded: (id) => written && id === writerId
+  }
+
+  function observe(task: BatchTask, kind: string, reason?: string, addressee?: string): void {
+    if (!recording || kind === 'cancelled') return
+    const named = logTask(task)
+    let event: BatchLogEvent
+    switch (kind) {
+      case 'running':
+        event = { kind: 'taskWaiting', task: named, reason: 'running' }
+        break
+      case 'paused':
+        if (!addressee) return
+        event = { kind: 'taskPaused', task: named, addressee }
+        break
+      case 'ready_to_merge':
+        event = { kind: 'taskReadyToMerge', task: named }
+        break
+      case 'merged':
+        event = { kind: 'taskMerged', task: named }
+        break
+      default:
+        if (!reason) return
+        event = { kind: 'taskWaiting', task: named, reason }
+    }
+    recordEvent(`task-${task.id}`, {
+      fingerprint: fingerprintOf([kind, reason, addressee]),
+      event,
+      terminal: kind === 'merged'
     })
   }
 
-  function observe(task: BatchTask, kind: string, reason?: string, addressee?: string, dispatched = false): void {
-    if ((!batchLog && !deps.batchLogDelivery) || kind === 'cancelled') return
-    const fingerprint = createHash('sha256')
-      .update(JSON.stringify([batch.id, kind, reason, addressee]))
-      .digest('hex')
-    if (!dispatched && observed.get(task.id) === fingerprint) return
-    const event = logTask(task)
-    const emitted = recordEvent(
-      `task-${task.id}`,
-      fingerprint,
-      (writer) => {
-        if (dispatched) writer.taskDispatched(event)
-        else if (kind === 'running') writer.taskWaiting({ ...event, reason: 'running' })
-        else if (kind === 'paused' && addressee) writer.taskPaused({ ...event, addressee })
-        else if (kind === 'ready_to_merge') writer.taskReadyToMerge(event)
-        else if (kind === 'merged') writer.taskMerged(event)
-        else if (reason) writer.taskWaiting({ ...event, reason })
-      },
-      dispatched
-    )
-    if (emitted) observed.set(task.id, fingerprint)
+  function recordDispatch(task: BatchTask, startedAt: string, requestId: string): void {
+    if (!recording) return
+    recordEvent(`launch-${task.id}`, {
+      fingerprint: fingerprintOf([requestId, startedAt]),
+      event: { kind: 'taskDispatched', task: logTask(task) }
+    })
+  }
+
+  function recoverLog(gathered?: GatheredSnapshot): void {
+    if (!recording) return
+    for (const task of batch.tasks) {
+      for (const key of ['task', 'launch', 'refusal']) recordEvent(`${key}-${task.id}`)
+    }
+    recordEvent('cancelled-exit')
+    if (!deps.readBatchStartClaims) return
+    try {
+      for (const start of deps.readBatchStartClaims()) {
+        const { target } = start
+        if (
+          'issue' in target ||
+          target.tranche !== batch.tranche ||
+          start.caller !== batchCaller(batch.tranche).caller.id
+        )
+          continue
+        const task = byId.get(target.id)
+        if (!task) continue
+        const claim = readDispatchClaim(deps.runtimeDir, scope, task.id)
+        const startedAt = Date.parse(start.startedAt)
+        if (claim?.batchId !== batch.id || !Number.isFinite(startedAt) || startedAt < Date.parse(claim.claimedAt))
+          continue
+        const run = gathered?.snapshot.tasks.find(({ id }) => id === task.id)?.run
+        // A start reservation by itself is not evidence that a child was launched.
+        if (start.pid !== undefined || start.confirmedAt || run?.publishedRound != null) {
+          recordDispatch(task, start.startedAt, start.requestId)
+        }
+      }
+    } catch {
+      // Recovering telemetry never changes the batch's decisions.
+    }
   }
 
   function recordCompletion(
@@ -518,12 +586,13 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     wallMs: number,
     settled: boolean
   ): void {
-    const fingerprint = createHash('sha256')
-      .update(JSON.stringify([batch.id, tasks]))
-      .digest('hex')
-    recordEvent(settled ? 'completion' : 'cancelled-exit', fingerprint, (writer) =>
-      writer.completed({ ...identity, tasks, wallMs })
-    )
+    if (!recording) return
+    const outcomes = tasks.map(({ taskNumber, issue, outcome }) => [taskNumber, issue, outcome])
+    recordEvent(settled ? 'completion' : 'cancelled-exit', {
+      fingerprint: fingerprintOf([outcomes]),
+      event: { kind: 'completed', tasks: [...tasks], wallMs },
+      terminal: settled
+    })
   }
 
   function recordSettledBatch(completion: BatchCompletion): void {
@@ -537,6 +606,16 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       completion.wallTimeMs,
       true
     )
+  }
+
+  function refuseDispatch(task: BatchTask, category: TaskToolErrorKind, message: string): DispatchOutcome {
+    if (recording) {
+      recordEvent(`refusal-${task.id}`, {
+        fingerprint: randomUUID(),
+        event: { kind: 'startRefused', reason: `Task ${task.id} (Issue #${task.issue}): ${category}` }
+      })
+    }
+    return { task: task.id, outcome: 'refused', message }
   }
 
   async function dispatchOnce(task: BatchTask, forgeJustRead: boolean): Promise<DispatchOutcome> {
@@ -555,10 +634,12 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       }
       recordDispatchClaim(deps.runtimeDir, deps.repo, batch, task)
       const result = await deps.startHandler({ tranche: batch.tranche, id: task.id }, batchCaller(batch.tranche))
-      if (!result.ok) return { task: task.id, outcome: 'refused', message: result.error.message }
-      return { task: task.id, outcome: result.result.started ? 'started' : 'already_claimed' }
+      if (!result.ok) return refuseDispatch(task, result.error.kind, result.error.message)
+      if (!result.result.started) return { task: task.id, outcome: 'already_claimed' }
+      recordDispatch(task, result.result.startedAt, result.result.requestId)
+      return { task: task.id, outcome: 'started' }
     } catch (error) {
-      return { task: task.id, outcome: 'refused', message: error instanceof Error ? error.message : String(error) }
+      return refuseDispatch(task, 'infrastructure', error instanceof Error ? error.message : String(error))
     } finally {
       lock.release()
     }
@@ -568,21 +649,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
   function dispatch(task: BatchTask, forgeJustRead = false): Promise<DispatchOutcome> {
     const running = inflight.get(task.id)
     if (running) return running
-    const started = dispatchOnce(task, forgeJustRead)
-      .then((result) => {
-        if (result.outcome === 'started') observe(task, 'running', undefined, undefined, true)
-        if (result.outcome === 'refused') {
-          const reason = `Task ${task.id} (Issue #${task.issue}): ${result.message}`
-          recordEvent(
-            `refusal-${task.id}`,
-            randomUUID(),
-            (writer) => writer.startRefused({ ...identity, reason }),
-            true
-          )
-        }
-        return result
-      })
-      .finally(() => inflight.delete(task.id))
+    const started = dispatchOnce(task, forgeJustRead).finally(() => inflight.delete(task.id))
     inflight.set(task.id, started)
     return started
   }
@@ -614,7 +681,8 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
   function observeDecisions(
     decisions: readonly BatchDecision[],
     dispatched: readonly DispatchOutcome[],
-    merges: { task: string; outcome: MergeStepOutcome }[]
+    merges: { task: string; outcome: MergeStepOutcome }[],
+    refreshed = false
   ): void {
     if (!batchLog && !deps.batchLogDelivery) return
     const starts = new Map(dispatched.map(({ task, outcome }) => [task, outcome]))
@@ -625,9 +693,9 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       const { kind } = disposition
       if (kind === 'published') {
         const outcome = published.get(id)
-        if (outcome?.kind === 'merged') continue
+        if (outcome?.kind === 'merged' || (outcome?.kind === 'refused' && !refreshed)) continue
         const view = describePublished(outcome)
-        observe(task, view.kind, view.reason)
+        observe(task, view.kind, outcome?.kind === 'refused' ? 'merge refused' : view.reason)
       } else if (kind === 'ready') {
         const start = starts.get(id)
         if (start === 'started') continue
@@ -707,11 +775,13 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     // A completed batch starts nothing, and reads nothing from the code host.
     const done = readBatchCompletion(deps.runtimeDir, scope)
     if (done) {
+      recoverLog()
       recordSettledBatch(done)
       return { decisions: [] as BatchDecision[], dispatched: [], merges: [], completed: done, reconciled: new Map() }
     }
 
     let gathered = await gatherBatchSnapshot(batch, deps)
+    recoverLog(gathered)
     const reconciled = gathered.reconciled
     let { decisions } = decideGathered(gathered)
     const dispatched = await dispatchReady(decisions)
@@ -724,7 +794,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       gathered = await gatherBatchSnapshot(batch, deps)
       ;({ decisions } = decideGathered(gathered))
       dispatched.push(...(await dispatchReady(decisions, dispatched)))
-      observeDecisions(decisions, dispatched, merges)
+      observeDecisions(decisions, dispatched, merges, true)
     }
     let completed: BatchCompletion | null = null
     try {
@@ -961,6 +1031,7 @@ export function createDefaultBatchController(
     merge: (task, pullRequest) => stepMerge(mergeDeps, batch.tranche, task, pullRequest),
     startHandler: createBatchStartHandler(batch),
     log,
-    batchLogDelivery
+    batchLogDelivery,
+    readBatchStartClaims: () => readStartClaims(base.runtimeDir)
   })
 }

@@ -153,7 +153,7 @@ export async function runBatch(input: BatchRunInput, hooks: { onRecord?: (record
       log?.batch.startRefused({
         tranche: input.tranche,
         batchId,
-        reason: error instanceof Error ? error.message : String(error)
+        reason: 'batch start refused'
       })
       throw error
     }

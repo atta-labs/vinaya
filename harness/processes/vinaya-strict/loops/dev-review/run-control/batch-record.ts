@@ -348,21 +348,46 @@ export type BatchLogAttempt = {
   write: () => void
 }
 
+const logTaskSchema = z.object({ taskNumber: z.string(), issue: z.number() })
+const batchLogEventSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('taskDispatched'), task: logTaskSchema }),
+  z.object({ kind: z.literal('taskMerged'), task: logTaskSchema }),
+  z.object({ kind: z.literal('taskReadyToMerge'), task: logTaskSchema }),
+  z.object({ kind: z.literal('taskPaused'), task: logTaskSchema, addressee: z.string() }),
+  z.object({ kind: z.literal('taskWaiting'), task: logTaskSchema, reason: z.string() }),
+  z.object({ kind: z.literal('startRefused'), reason: z.string() }),
+  z.object({
+    kind: z.literal('completed'),
+    tasks: z.array(logTaskSchema.extend({ outcome: z.string(), rulingCount: z.number() })),
+    wallMs: z.number()
+  })
+])
+export type BatchLogEvent = z.infer<typeof batchLogEventSchema>
+
+const logCheckpointSchema = z.object({
+  fingerprint: z.string(),
+  terminal: z.boolean(),
+  pending: z.object({ writerId: z.string(), event: batchLogEventSchema }).optional()
+})
+
 /** A pending checkpoint names one SDK writer. Its local record confirms delivery after a restart. */
 export function recordBatchLogTransition(
   runtimeDir: string,
   scope: BatchScope,
   key: string,
-  fingerprint: string,
+  next: { fingerprint: string; event: BatchLogEvent; terminal?: boolean } | undefined,
   options: {
-    force: boolean
-    open: () => BatchLogAttempt | undefined
+    open: (event: BatchLogEvent) => BatchLogAttempt | undefined
     recorded: (writerId: string) => boolean
   }
 ): boolean {
   try {
     requireSafeTask(key)
     const path = runPath(runtimeDir, scope, { area: 'control', file: `log-${key}.json` })
+    if (!next) {
+      const checkpoint = readTrustedBatchFile(path, runtimeDir)
+      if (!checkpoint.startsWith('{') || !logCheckpointSchema.parse(JSON.parse(checkpoint)).pending) return true
+    }
     const lockPath = runPath(runtimeDir, scope, { area: 'control', file: `log-${key}.lock` })
     const lock = acquireBatchLock(runtimeDir, lockPath, pidAlive)
     if (!lock) return false
@@ -384,20 +409,32 @@ export function recordBatchLogTransition(
         }
         syncDirectory(dirname(path))
       }
-      if (!options.force) {
-        const [last, writerId] = previous?.split('\n') ?? []
-        if (last === fingerprint && (!writerId || options.recorded(writerId))) {
-          if (writerId) save(fingerprint)
-          return true
+      function deliver(checkpoint: z.infer<typeof logCheckpointSchema>, event: BatchLogEvent): boolean {
+        const attempt = options.open(event)
+        if (!attempt) return false
+        save(JSON.stringify({ ...checkpoint, pending: { writerId: attempt.writerId, event } }))
+        attempt.write()
+        if (!options.recorded(attempt.writerId)) return false
+        save(JSON.stringify({ fingerprint: checkpoint.fingerprint, terminal: checkpoint.terminal }))
+        return true
+      }
+      const current = previous?.startsWith('{') ? logCheckpointSchema.parse(JSON.parse(previous)) : undefined
+      if (current?.pending) {
+        const { writerId, event } = current.pending
+        if (options.recorded(writerId)) {
+          save(JSON.stringify({ fingerprint: current.fingerprint, terminal: current.terminal }))
+        } else if (!deliver(current, event)) {
+          return false
         }
       }
-      const attempt = options.open()
-      if (!attempt) return false
-      save(`${fingerprint}\n${attempt.writerId}`)
-      attempt.write()
-      if (!options.recorded(attempt.writerId)) return false
-      save(fingerprint)
-      return true
+      if (!next || current?.terminal || current?.fingerprint === next.fingerprint) return true
+      // Earlier checkpoints had no payload. Keep confirmed fingerprints and check the receipt of pending ones.
+      const [legacyFingerprint, legacyWriter] = previous?.split('\n') ?? []
+      if (!current && legacyFingerprint === next.fingerprint && (!legacyWriter || options.recorded(legacyWriter))) {
+        save(JSON.stringify({ fingerprint: next.fingerprint, terminal: next.terminal ?? false }))
+        return true
+      }
+      return deliver({ fingerprint: next.fingerprint, terminal: next.terminal ?? false }, next.event)
     } finally {
       lock.release()
     }
