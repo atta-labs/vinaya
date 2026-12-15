@@ -619,7 +619,8 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
   function refuseDispatch(task: BatchTask, category: TaskToolErrorKind, message: string): DispatchOutcome {
     if (recording) {
       recordEvent(`refusal-${task.id}`, {
-        fingerprint: randomUUID(),
+        // The same refusal on every tick is one record, not one per tick.
+        fingerprint: fingerprintOf([category, message]),
         event: { kind: 'startRefused', reason: `Task ${task.id} (Issue #${task.issue}): ${category}` }
       })
     }
