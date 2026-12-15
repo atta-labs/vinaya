@@ -1,0 +1,60 @@
+# Re-runs the advisory macOS sandbox job when GitHub never gave it a runner.
+#
+# While the hosted macOS arm64 pool is short, GitHub cancels the job with "The
+# job was not acquired by Runner of type hosted even after multiple attempts":
+# it ends cancelled with no step started. A job cannot be re-run while its own
+# run is still in progress, so this lives in its own workflow, on the
+# completion of the macOS workflow (GitHub starts a `workflow_run` workflow
+# only from the copy on the default branch).
+#
+# It re-runs only the macOS job (never the whole run or the decision job, whose
+# output the re-run reuses) when all of these hold: the job ended cancelled,
+# none of its steps started, the run is still the newest run of the workflow
+# for its branch (a run a newer push superseded is cancelled the same way and
+# is left alone), and the run's attempt number is below three — at most two
+# re-runs. It keys on those facts, never on GitHub's annotation wording.
+#
+# Privilege split, as in `vinaya-review-verdict.yml`: the job holds
+# `actions: write` and read scopes, checks out nothing and executes no
+# pull-request content.
+name: Sandbox conformance (macOS) re-run
+
+on:
+  workflow_run:
+    workflows: ['Sandbox conformance (macOS)']
+    types: [completed]
+
+jobs:
+  rerun-unacquired-job:
+    name: Re-run the macOS sandbox job no runner acquired
+    if: github.event.workflow_run.conclusion == 'cancelled' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Re-run the job when no runner acquired it and no newer run superseded it
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          WORKFLOW_PATH: ${{ github.event.workflow_run.path }}
+        run: |
+          set -eu
+          workflow_file=${WORKFLOW_PATH##*/}
+          newest=$(gh api "repos/$GH_REPO/actions/workflows/$workflow_file/runs" -X GET -f branch="$RUN_BRANCH" -f per_page=1 --jq '.workflow_runs[0].id')
+          if [ "$newest" != "$RUN_ID" ]; then
+            echo "vinaya-rerun: run $RUN_ID is not the newest run of $workflow_file for $RUN_BRANCH; left alone"
+            exit 0
+          fi
+          job_id=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs" -X GET -f per_page=100 \
+            --jq '[.jobs[] | select(.name == "Sandbox conformance (macOS)" and .conclusion == "cancelled" and (.steps | length) == 0)][0].id // empty')
+          if [ -z "$job_id" ]; then
+            echo "vinaya-rerun: no macOS job of run $RUN_ID ended cancelled with no step started; left alone"
+            exit 0
+          fi
+          gh api -X POST "repos/$GH_REPO/actions/jobs/$job_id/rerun"
+          echo "vinaya-rerun: re-ran job $job_id of run $RUN_ID (attempt $RUN_ATTEMPT)"

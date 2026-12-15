@@ -53,6 +53,8 @@ jobs:
     needs: sandbox-conformance-needed
     if: needs.sandbox-conformance-needed.outputs.needed == 'true'
     runs-on: macos-latest
+    # A job no runner acquired is re-run by `sandbox-conformance-macos-rerun.yml`.
+    timeout-minutes: 60
     permissions:
       contents: read
       issues: read
