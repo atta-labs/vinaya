@@ -1,5 +1,6 @@
 import { parseArgs } from 'node:util'
 import { isSafeRepoSegment } from '@harness/kernel/run-paths'
+import { type BatchStatusReader, printBatchStatus } from '../lib/batch-status.js'
 
 type BatchRunInput = {
   tranche: string
@@ -62,4 +63,28 @@ export async function batchRunCommand(
   }
   const { exitCode } = await runBatch(input, { onRecord: (record) => console.log(JSON.stringify(record, null, 2)) })
   process.exitCode = exitCode
+}
+
+export async function batchStatusCommand(args: string[], read: BatchStatusReader): Promise<void> {
+  const usage = 'Usage: vinaya batch status <tranche> [--json]'
+  if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
+    console.log(usage)
+    return
+  }
+  let tranche: string
+  let json: boolean
+  try {
+    const parsed = parseArgs({ args, options: { json: { type: 'boolean' } }, allowPositionals: true })
+    const [slug] = parsed.positionals
+    if (parsed.positionals.length !== 1 || !slug || !isSafeRepoSegment(slug)) {
+      throw new Error('Provide one valid tranche slug.')
+    }
+    tranche = slug
+    json = parsed.values.json === true
+  } catch (error) {
+    console.error(`vinaya batch status: ${error instanceof Error ? error.message : String(error)}\n${usage}`)
+    process.exitCode = 2
+    return
+  }
+  await printBatchStatus(read, tranche, json)
 }
