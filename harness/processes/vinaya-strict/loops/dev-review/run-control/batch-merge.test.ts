@@ -7,6 +7,7 @@ import {
   type MergeInput,
   type MergeReading,
   type MergeStepDeps,
+  readMergeReading,
   rulingFollowsPublication,
   stepMerge
 } from './batch-merge'
@@ -226,5 +227,111 @@ describe('factory mode source', () => {
         throw new Error('forge down')
       }).readFactoryMode()
     ).toBe(false)
+  })
+})
+
+describe('stepMerge record failure', () => {
+  test('a merge that landed stays merged when recording the forge write throws', async () => {
+    const merged: number[] = []
+    const deps: MergeStepDeps = {
+      repo,
+      readFactoryMode: () => true,
+      readPrincipals: () => PRINCIPALS,
+      readReading: () => reading(),
+      readPublishedHead: () => HEAD,
+      isReleasePr: () => false,
+      merge: async (pr) => {
+        merged.push(pr)
+      },
+      recordWrite: () => {
+        throw new Error('log unavailable')
+      }
+    }
+    const outcome = await stepMerge(deps, 'plan', { id: '5' }, 77)
+    expect(outcome).toEqual({ kind: 'merged', head: HEAD, recordError: 'log unavailable' })
+    expect(merged).toEqual([77])
+    expect(describeMergeOutcome(outcome)).toContain('not recorded')
+  })
+})
+
+describe('readMergeReading from a pull request payload', () => {
+  const check = (name: string) => ({
+    __typename: 'CheckRun',
+    name,
+    status: 'COMPLETED',
+    conclusion: 'SUCCESS',
+    startedAt: '2026-01-01T00:00:00Z'
+  })
+  const comment = (body: string, login = 'daniboomerang') => ({ body, author: { login } })
+  const payload = (over: Record<string, unknown> = {}, comments: unknown[] = []) =>
+    JSON.stringify({
+      number: 77,
+      headRefName: BRANCH,
+      headRefOid: HEAD,
+      mergeable: 'MERGEABLE',
+      mergeStateStatus: 'CLEAN',
+      author: { login: 'daniboomerang' },
+      statusCheckRollup: [check('unit')],
+      comments,
+      ...over
+    })
+  const verdicts = [
+    comment(`VERDICT: APPROVE\n\nJudged head: ${HEAD}`),
+    comment(`VERDICT: PASS\n\nJudged head: ${HEAD}`)
+  ]
+  const read = (raw: string) =>
+    readMergeReading(
+      repo,
+      77,
+      PRINCIPALS,
+      () => raw,
+      () => []
+    )
+
+  test('maps head, branch, author, mergeable state and verdicts from the payload', () => {
+    const result = read(payload({}, verdicts))
+    expect(result).toMatchObject({
+      number: 77,
+      branch: BRANCH,
+      author: 'daniboomerang',
+      head: HEAD,
+      mergeable: 'MERGEABLE',
+      mergeState: 'CLEAN',
+      unconsumedSendBack: false,
+      rulingAfterPublication: false
+    })
+    expect(result?.facts).toMatchObject({ codeReview: 'APPROVE', security: 'PASS' })
+  })
+
+  test('a verdict on an older head is not an approval of this head', () => {
+    const stale = [
+      comment(`VERDICT: APPROVE\n\nJudged head: ${MOVED}`),
+      comment(`VERDICT: PASS\n\nJudged head: ${MOVED}`)
+    ]
+    expect(read(payload({}, stale))?.facts).toMatchObject({ codeReview: null, security: null })
+  })
+
+  test('a send-back ruling after the verdicts is unconsumed and follows the publication', () => {
+    const sendBack = comment(`${principalRulingMarker(77, 1, 'send-back')}\nredo it`)
+    const result = read(payload({}, [...verdicts, sendBack]))
+    expect(result?.unconsumedSendBack).toBe(true)
+    expect(result?.rulingAfterPublication).toBe(true)
+  })
+
+  test('an absent mergeable word reads unknown and an unparseable payload reads null', () => {
+    const result = read(payload({ mergeable: undefined, mergeStateStatus: undefined }, verdicts))
+    expect(result).toMatchObject({ mergeable: 'UNKNOWN', mergeState: 'UNKNOWN' })
+    expect(read('not json')).toBeNull()
+  })
+})
+
+describe('default release pull request check', () => {
+  const b64 = (config: unknown) => Buffer.from(JSON.stringify(config), 'utf-8').toString('base64')
+  const deps = defaultMergeStepDeps(repo, () => b64({ releaseActor: 'release-owner' }))
+
+  test('needs the release branch and the configured release actor', () => {
+    expect(deps.isReleasePr('changeset-release/main', 'release-owner')).toBe(true)
+    expect(deps.isReleasePr('changeset-release/main', 'someone-else')).toBe(false)
+    expect(deps.isReleasePr(BRANCH, 'release-owner')).toBe(false)
   })
 })

@@ -19,6 +19,7 @@ import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label'
 import { unconsumedSendBackOf } from '../review-gate-input'
 import { markerComments } from '../standalone/dev-review-loop/developer-dispatch.js'
 import type { BatchTask } from './batch-record'
+import type { RestWorkflowRun } from '../standalone/dev-review-loop/gate-reading.js'
 import { type PrComment, readTaskPrFacts, type TaskPrFacts } from './pr-facts'
 
 /**
@@ -136,7 +137,8 @@ export function readMergeReading(
       stdio: ['ignore', 'pipe', 'pipe'],
       maxBuffer: READ_MAX_BUFFER,
       timeout: READ_TIMEOUT_MS
-    }).trim()
+    }).trim(),
+  fetchRuns: (head: string) => RestWorkflowRun[] | null = (head) => fetchWorkflowRuns(repo, head)
 ): MergeReading | null {
   let raw = ''
   const read = readTaskPrFacts(
@@ -146,7 +148,7 @@ export function readMergeReading(
       raw = fetchPayload(number)
       return raw
     },
-    (head) => (head === null ? null : fetchWorkflowRuns(repo, head))
+    (head) => (head === null ? null : fetchRuns(head))
   )
   if (read === null) return null
   let view: PrView
@@ -170,7 +172,7 @@ export function readMergeReading(
   }
 }
 
-function fetchWorkflowRuns(repo: BatchScope['repo'], head: string) {
+function fetchWorkflowRuns(repo: BatchScope['repo'], head: string): RestWorkflowRun[] | null {
   if (!/^[0-9a-f]{40}$/i.test(head)) return null
   try {
     const out = execFileSync(
@@ -220,7 +222,7 @@ export async function mergePullRequest(repo: BatchScope['repo'], pr: number, hea
 }
 
 export type MergeStepOutcome =
-  | { kind: 'merged'; head: string }
+  | { kind: 'merged'; head: string; recordError?: string }
   | { kind: 'ready_to_merge'; head: string }
   | { kind: 'waiting'; reasons: string[] }
   | { kind: 'never'; reason: string }
@@ -293,7 +295,16 @@ export async function stepMerge(
     })
     if (decision.kind !== 'merge') return decision
     await deps.merge(pr, decision.head)
-    deps.recordWrite({ action: 'pr merge', target: `${deps.repo.owner}/${deps.repo.repo}#${pr}` })
+    // The merge has landed: a failure to record it never turns the outcome back into a refusal.
+    try {
+      deps.recordWrite({ action: 'pr merge', target: `${deps.repo.owner}/${deps.repo.repo}#${pr}` })
+    } catch (error) {
+      return {
+        kind: 'merged',
+        head: decision.head,
+        recordError: error instanceof Error ? error.message : String(error)
+      }
+    }
     return { kind: 'merged', head: decision.head }
   } catch (error) {
     return { kind: 'refused', message: error instanceof Error ? error.message : String(error) }
@@ -303,7 +314,7 @@ export async function stepMerge(
 export function describeMergeOutcome(outcome: MergeStepOutcome): string {
   switch (outcome.kind) {
     case 'merged':
-      return `merged at ${outcome.head}`
+      return `merged at ${outcome.head}${outcome.recordError ? `; the forge write was not recorded: ${outcome.recordError}` : ''}`
     case 'ready_to_merge':
       return 'ready to merge: factory mode is off, waiting for a person to merge'
     case 'waiting':
