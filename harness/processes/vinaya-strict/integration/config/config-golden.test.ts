@@ -16,16 +16,11 @@
  * for a deliberate change to the configuration's behaviour, reviewed as one.
  */
 import { describe, expect, test } from 'bun:test'
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import {
-  GOLDEN_DIR,
-  GOLDEN_REPOSITORY_ROOT,
-  renderConfigGolden,
-  trackedPathsOfRepository,
-  writeConfigGoldenSnapshot
-} from './config-golden.js'
+import { GOLDEN_DIR, GOLDEN_REPOSITORY_ROOT, renderConfigGolden, writeConfigGoldenSnapshot } from './config-golden.js'
 
 const SNAPSHOT_PATH = join(GOLDEN_DIR, 'snapshot.json')
 
@@ -47,7 +42,9 @@ describe('the configuration module', () => {
 })
 
 describe('the configuration golden', () => {
-  const tracked = trackedPathsOfRepository(GOLDEN_REPOSITORY_ROOT)
+  const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: GOLDEN_REPOSITORY_ROOT, encoding: 'utf-8' })
+    .split('\0')
+    .filter(Boolean)
   const current = renderConfigGolden(GOLDEN_REPOSITORY_ROOT, tracked)
   if (process.env.CONFIG_GOLDEN_WRITE === '1') writeConfigGoldenSnapshot(GOLDEN_REPOSITORY_ROOT, tracked, SNAPSHOT_PATH)
   const recorded = JSON.parse(readFileSync(SNAPSHOT_PATH, 'utf-8')) as Record<string, unknown>
