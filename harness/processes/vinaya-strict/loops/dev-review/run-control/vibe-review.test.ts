@@ -393,6 +393,10 @@ describe('vibe review', () => {
     const fixture = world({ titleFails: true, logFails: true })
     expect((await fixture.run()).kind).toBe('posted')
     expect(fixture.runLog.started?.work).toEqual({ ref: `acme/widgets#${ISSUE}` })
+    // A start that threw still closes the run: end, exit and flush are written.
+    expect(fixture.runLog.ended).toEqual({ outcome: 'ready' })
+    expect(fixture.runLog.exited).toEqual({ kind: 'finished', code: 0 })
+    expect(fixture.runLog.flushed).toBe(1)
   })
 
   it.each([

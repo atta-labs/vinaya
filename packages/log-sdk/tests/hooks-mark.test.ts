@@ -57,7 +57,7 @@ test('the mark command marks the one session run live in the checkout, with no s
   }
 }, 60_000)
 
-test('both hosts keep the qualified Issue reference a mark gave, and write it on the records that follow', async () => {
+test('both hosts keep the qualified Issue reference a mark gave in the session state across later prompts', async () => {
   for (const host of ['claude-code', 'codex'] as const) {
     const c = checkout()
     try {

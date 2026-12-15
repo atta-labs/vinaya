@@ -429,12 +429,13 @@ function reviewRun(
   }
   guarded(() => {
     log = deps.openRun({ runId: input.runId, repository: input.repository, workRef: input.workRef })
+    // Open as soon as the handle exists: a start that throws still gets its end, exit and flush.
+    open = log !== undefined
     log?.run.started({
       process: 'vibe',
       work: { ref: input.workRef, ...(input.title === undefined ? {} : { title: input.title }) },
       seats: input.seats
     })
-    open = log !== undefined
   })
   return {
     /** Ends the run once: a clean review is a finished exit, a refusal or a failure is an error exit saying which. */
