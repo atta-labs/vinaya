@@ -133,6 +133,22 @@ export const COMMANDS: readonly Command[] = [
     status: 'shipped'
   },
   {
+    name: 'batch run',
+    needs: ['forge'],
+    description: 'Validate a published tranche and record a batch on this host',
+    flags: [
+      { flag: '--agent <claude|codex>', description: 'Required agent vendor for the batch' },
+      { flag: '--model <model>', description: 'Optional model for the batch' },
+      { flag: '--effort <low|medium|high|xhigh>', description: 'Optional reasoning effort for the batch' },
+      { flag: '--capacity <n>', description: 'Batch capacity, defaulting to one and capped by batch.maxCapacity' }
+    ],
+    details: [
+      'Run `vinaya batch run <tranche> --agent <claude|codex>`. It returns the batch record as JSON and starts no task.',
+      'An identical request returns the existing record. Different options for the same live tranche batch are refused with its batch ID.'
+    ],
+    status: 'shipped'
+  },
+  {
     name: 'task run',
     needs: ['forge', 'operator-seat'],
     description: 'One command from a planned Issue to a reviewed pull request — exactly one developer started',

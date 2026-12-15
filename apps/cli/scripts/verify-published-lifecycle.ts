@@ -477,6 +477,8 @@ exercise — never actually opened as a PR (--validate-only, no network write).
 `
 
 export const EXEMPTIONS: Record<string, string> = {
+  'batch run':
+    'Reads the published tranche from the forge. Snapshot validation and durable recording are exercised with a fake forge source in harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.test.ts.',
   'vinaya-pr-verify-evidence':
     "`pr verify-evidence` reads the target pull request's body and head via `gh pr view <n> --json body," +
     'headRefOid` UNCONDITIONALLY — there is no offline path, and the comparison is meaningless without a real ' +

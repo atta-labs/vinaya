@@ -30,6 +30,8 @@ import { join, relative } from 'node:path'
 const REPO_ROOT = join(import.meta.dir, '..', '..', '..', '..')
 const SOURCE_ROOTS = [
   join(REPO_ROOT, 'apps', 'cli', 'src'),
+  join(REPO_ROOT, 'harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts'),
+  join(REPO_ROOT, 'harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts'),
   join(REPO_ROOT, 'harness/processes/vinaya-strict/tools/dev-review-policy'),
   join(REPO_ROOT, 'harness/processes/vinaya-strict/artifacts/docs'),
   join(REPO_ROOT, 'harness/processes/vinaya-strict/tools/archive-task.ts'),
@@ -234,6 +236,14 @@ describe('run-file paths are assembled in exactly one place (O3)', () => {
   it('finds a real source tree to scan — a silently empty walk would pass every assertion below', () => {
     expect(files.length).toBeGreaterThan(100)
     expect(files.some((f) => relative(REPO_ROOT, f) === PATH_FUNCTION)).toBe(true)
+  })
+
+  it('includes the batch modules and keeps the batch directory name in runPath', () => {
+    const batchFiles = files.filter((path) => /\/run-control\/batch-(record|start)\.ts$/.test(path))
+    expect(batchFiles).toHaveLength(2)
+    for (const file of batchFiles) {
+      expect(codeLines(readFileSync(file, 'utf8')).join('\n')).not.toMatch(/['"`/]batches['"`/]/)
+    }
   })
 
   it('no file outside the named exceptions reaches the machine Vinaya home', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -74,6 +74,7 @@ describe('router -> COMMANDS coverage', () => {
         'task run',
         'task status',
         'task switch',
+        'batch run',
         'vibe review',
         'vibe ship',
         'quickstart',
@@ -143,6 +144,23 @@ describe('task command group help', () => {
       rmSync(home, { recursive: true, force: true })
     }
   })
+})
+
+it('refuses to apply the checkout capacity to a different forge repository', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'vinaya-batch-repo-'))
+  const env = { ...stripVinayaEnv(), HOME: cwd, VINAYA_REPO: 'elsewhere/target' }
+  const run = (command: string, args: string[]) => spawnSyncBudgeted(command, args, { cwd, encoding: 'utf8', env })
+  try {
+    expect(run('git', ['init', '-q']).status).toBe(0)
+    expect(run('git', ['remote', 'add', 'origin', 'https://github.com/example/checkout.git']).status).toBe(0)
+    writeFileSync(join(cwd, 'vinaya.config.json'), JSON.stringify({ batch: { maxCapacity: 4 }, logs: false }))
+    const result = run('bun', [INDEX_PATH, 'batch', 'run', 'plan', '--agent', 'codex', '--capacity', '4'])
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('VINAYA_REPO does not match the checkout origin')
+    expect(result.stdout).toBe('')
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
 })
 
 describe('retired role operations', () => {

@@ -121,6 +121,7 @@ export const CONFIG_KEY_ORDER = [
   'proseGates',
   'projects',
   'dispatch',
+  'batch',
   'reviewPolicy',
   'securityScan',
   'gateCutovers',
@@ -289,7 +290,7 @@ export const loadConfig: () => VinayaConfig | null = loader.loadConfig
  * failures go back to the caller instead of `null` — used by `check` and task
  * runner selection, where a typo'd `checks` key must refuse, never print green.
  */
-export const loadConfigChecked: () => ConfigLoadResult = loader.loadConfigChecked
+export const loadConfigChecked: (scope?: 'repo-local') => ConfigLoadResult = loader.loadConfigChecked
 
 /**
  * Writes config to `<repoRoot or cwd>/vinaya.config.json` ('local') or

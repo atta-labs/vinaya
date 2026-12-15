@@ -55,8 +55,10 @@ describe('the configuration loader', () => {
     expect(loader.configPath()).toBeNull()
     writeFileSync(join(home, 'global.json'), JSON.stringify({ name: 'global' }))
     expect(loader.loadConfig()).toEqual({ name: 'global' })
+    expect(loader.loadConfigChecked('repo-local')).toEqual({ ok: true, config: null })
     writeFileSync(join(root, 'repo', 'nested', LOCAL), JSON.stringify({ name: 'local', secret: 's' }))
     expect(loader.loadConfig()).toEqual({ name: 'local', secret: 's' })
+    expect(loader.loadConfigChecked('repo-local')).toEqual({ ok: true, config: { name: 'local', secret: 's' } })
     expect(loader.repoLocalConfigDir()).toBe(join(root, 'repo', 'nested'))
   })
 
