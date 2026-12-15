@@ -46,7 +46,8 @@ export function WaysOfWork() {
     >
       {/* the four ways: the bento's own tiles on one frame's band, so they behave as its tiles do (no border at rest;
           under the pointer the border lights in the tile's colour, the arrow shows) */}
-      <Frame className='grid md:grid-cols-2 lg:grid-cols-4'>
+      {/* clickable tiles, so the band glows on the one under the pointer, as the landing's bento does */}
+      <ShowcaseGrid alive className='md:grid-cols-2 lg:grid-cols-4'>
         {WAYS.map((way, i) => (
           <ShowcaseTile
             key={way.name}
@@ -59,7 +60,7 @@ export function WaysOfWork() {
             {way.line}
           </ShowcaseTile>
         ))}
-      </Frame>
+      </ShowcaseGrid>
     </ShowcaseHeading>
   )
 }
