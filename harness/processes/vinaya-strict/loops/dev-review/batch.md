@@ -233,3 +233,35 @@ Principal ruling ordinal on the task's Issue plus the newest on its merged pull
 request. When the record cannot be written the tick retries on the next one. A
 tick that finds the record starts nothing and reads nothing from the code host,
 and the process exits 0 when every task merged and 4 when any was cancelled.
+
+## Restart
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:if (existing) return existing -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:`Cannot read the batch record at ${path}: -->
+Starting `batch run` for a tranche whose batch record is live continues that
+batch. A record that does not parse refuses the start with the record's path,
+and nothing is read from the code host and nothing is started.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export function reconcileRun( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const found = reconcileRun(task, batch, deps) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (launched(task, batch)) return { run: live, found: 'its launched process is alive' } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (inFlight(task)) return { run: live, found: 'its Engine run is in flight' } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:return named && claimLaunchIsAlive(record, isDriverPidAlive, getProcessSnapshot) -->
+The first tick reads every task from the code host and this host's run records
+before it dispatches or merges anything. For a task an earlier dispatch of this
+batch claimed, a missing driver lock never reads as a dead run: the task reads
+running while a process one of its start claims launched is alive by the
+claim's own identity check, whatever the claim's age, and while its Engine run
+is in flight. A start claim within its confirm window and a live driver already
+read running. Where nothing decides whether a run may still be alive, the batch
+waits and never starts.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (!forgeJustRead && readDispatchClaim(deps.runtimeDir, scope, task.id) !== null) { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:for (const [id, found] of reconciled) log(`restart: task ${id} was dispatched earlier; ${found}`) -->
+A task whose pull request is open reads published and is never started. A
+dispatch asked for directly reads the code host again for a task already
+claimed and starts nothing when its pull request is open or merged. The first
+tick logs what it found for each task already dispatched. A batch that stopped
+after a merge and before the next dispatch starts each newly ready task once on
+restart, because the tick's own snapshot reads the merge and a repeated start
+of a claimed task answers from its claim (see Dispatch).
