@@ -1,6 +1,6 @@
 'use client'
 
-import { clamp01, cn, ShowcaseElement, ShowcaseSection, Text } from '@vinaya/ui'
+import { clamp01, cn, Frame as Band, ShowcaseElement, ShowcaseTint, Text } from '@vinaya/ui'
 import { ChevronDown, Undo2 } from 'lucide-react'
 import { iconForName } from '../../icons/registry'
 import { type At, BACK, OK, STATIONS, type Station, StationTile, WHY } from './HarnessShot'
@@ -106,142 +106,144 @@ export function ShippingDetail({ progress = 0 }: { progress?: number }) {
   return (
     // One panel, top to bottom: the stage, the agents with the ways back over them and their names under them, then
     // the card. The life cycle moves its own line onto the agents' row, wherever the panel puts it.
-    <ShowcaseSection
-      colors={['green', 'orange']}
-      className='w-full'
-      contentClassName='relative flex flex-col items-center px-6 pt-6 pb-5 max-sm:px-4 max-sm:pt-4'
-    >
-      {/* Every stage measures the same header slot, including on narrow screens. */}
-      <div className='mb-24 grid w-full max-sm:mb-6'>
-        {STAGES.map((entry) => (
-          <div
-            key={entry.n}
-            aria-hidden={entry !== stage}
-            className={cn(
-              'col-start-1 row-start-1 flex flex-col items-center gap-3 text-center transition-opacity duration-200 motion-reduce:transition-none max-sm:gap-2',
-              entry !== stage && 'opacity-0'
-            )}
-          >
-            <span className='inline-flex items-center gap-3 text-4xl font-semibold tracking-tight text-foreground max-sm:text-3xl'>
-              <span className='inline-flex size-12 items-center justify-center rounded-full border border-foreground/50 font-mono text-xl max-sm:size-8 max-sm:text-base'>
-                {entry.n}
-              </span>
-              {entry.name}
-            </span>
-            <span className='text-lg text-muted-foreground max-sm:text-base'>{entry.line}</span>
-          </div>
-        ))}
-      </div>
-      {/* the agents across the line, their names under them */}
-      <div className='relative w-full pb-12 max-sm:pb-0'>
-        {AGENTS.slice(1).map((agent, i) => (
-          <div
-            key={agent.key}
-            aria-hidden
-            className={cn(
-              'absolute top-8 h-px transition-colors duration-700',
-              frame.at[i] === 'done' ? 'bg-success/50' : 'bg-border'
-            )}
-            style={{ left: centre(i), width: `${100 / AGENTS.length}%` }}
-          />
-        ))}
-        {onWire && (
-          <span
-            aria-hidden
-            data-handoff-particle=''
-            className='pointer-events-none absolute top-8 size-2 -translate-1/2 rounded-full bg-ring motion-reduce:hidden'
-            style={{ left: centre(index + travel), opacity: Math.min(1, travel * 6, (1 - travel) * 6) }}
-          />
-        )}
-        {LOOPS.map((loop) => (
-          <LoopArc key={loop.words} loop={loop} />
-        ))}
-        <ol className='relative m-0 grid list-none grid-cols-7 p-0'>
-          {AGENTS.map((agent, i) => {
-            const at = frame.at[i] ?? 'idle'
-            const inStage = i >= stage.from && i <= stage.to
-            return (
-              <li
-                key={agent.key}
-                aria-current={i === frame.card ? 'step' : undefined}
-                aria-label={agent.name}
-                className='relative flex justify-center px-1 text-center'
+    // In a frame's band like the Product cards on either side of it, washed grey to black to grey across its middle,
+    // the card inside it sharing the same wash
+    <Band className='w-full'>
+      <ShowcaseTint value={{}}>
+        <div className='relative flex flex-col items-center rounded-xl bg-card px-6 pt-6 pb-5 max-sm:px-4 max-sm:pt-4'>
+          {/* Every stage measures the same header slot, including on narrow screens. */}
+          <div className='mb-24 grid w-full max-sm:mb-6'>
+            {STAGES.map((entry) => (
+              <div
+                key={entry.n}
+                aria-hidden={entry !== stage}
+                className={cn(
+                  'col-start-1 row-start-1 flex flex-col items-center gap-3 text-center transition-opacity duration-200 motion-reduce:transition-none max-sm:gap-2',
+                  entry !== stage && 'opacity-0'
+                )}
               >
-                <span className='flex max-sm:scale-[0.6]'>
-                  <StationTile station={agent} at={at} size='lg' dim={!inStage} />
+                <span className='inline-flex items-center gap-3 text-4xl font-semibold tracking-tight text-foreground max-sm:text-3xl'>
+                  <span className='inline-flex size-12 items-center justify-center rounded-full border border-foreground/50 font-mono text-xl max-sm:size-8 max-sm:text-base'>
+                    {entry.n}
+                  </span>
+                  {entry.name}
                 </span>
+                <span className='text-lg text-muted-foreground max-sm:text-base'>{entry.line}</span>
+              </div>
+            ))}
+          </div>
+          {/* the agents across the line, their names under them */}
+          <div className='relative w-full pb-12 max-sm:pb-0'>
+            {AGENTS.slice(1).map((agent, i) => (
+              <div
+                key={agent.key}
+                aria-hidden
+                className={cn(
+                  'absolute top-8 h-px transition-colors duration-700',
+                  frame.at[i] === 'done' ? 'bg-success/50' : 'bg-border'
+                )}
+                style={{ left: centre(i), width: `${100 / AGENTS.length}%` }}
+              />
+            ))}
+            {onWire && (
+              <span
+                aria-hidden
+                data-handoff-particle=''
+                className='pointer-events-none absolute top-8 size-2 -translate-1/2 rounded-full bg-ring motion-reduce:hidden'
+                style={{ left: centre(index + travel), opacity: Math.min(1, travel * 6, (1 - travel) * 6) }}
+              />
+            )}
+            {LOOPS.map((loop) => (
+              <LoopArc key={loop.words} loop={loop} />
+            ))}
+            <ol className='relative m-0 grid list-none grid-cols-7 p-0'>
+              {AGENTS.map((agent, i) => {
+                const at = frame.at[i] ?? 'idle'
+                const inStage = i >= stage.from && i <= stage.to
+                return (
+                  <li
+                    key={agent.key}
+                    aria-current={i === frame.card ? 'step' : undefined}
+                    aria-label={agent.name}
+                    className='relative flex justify-center px-1 text-center'
+                  >
+                    <span className='flex max-sm:scale-[0.6]'>
+                      <StationTile station={agent} at={at} size='lg' dim={!inStage} />
+                    </span>
+                    <span
+                      className={cn(
+                        'absolute inset-x-0 top-full mt-2.5 flex flex-col items-center gap-1 transition-opacity duration-500 max-sm:hidden',
+                        !inStage && 'opacity-45'
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          'text-sm font-semibold leading-tight whitespace-nowrap transition-colors duration-500',
+                          at === 'idle' ? 'text-muted-foreground' : 'text-foreground'
+                        )}
+                      >
+                        {agent.name}
+                      </span>
+                      <span className='text-xs text-muted-foreground'>{agent.does}</span>
+                    </span>
+                  </li>
+                )
+              })}
+            </ol>
+            <div className='mt-3 grid sm:hidden'>
+              {AGENTS.map((agent, i) => (
                 <span
+                  key={agent.key}
+                  aria-hidden={i !== frame.card}
                   className={cn(
-                    'absolute inset-x-0 top-full mt-2.5 flex flex-col items-center gap-1 transition-opacity duration-500 max-sm:hidden',
-                    !inStage && 'opacity-45'
+                    'col-start-1 row-start-1 flex flex-col items-center gap-0.5 text-center',
+                    i !== frame.card && 'invisible'
                   )}
                 >
-                  <span
-                    className={cn(
-                      'text-sm font-semibold leading-tight whitespace-nowrap transition-colors duration-500',
-                      at === 'idle' ? 'text-muted-foreground' : 'text-foreground'
-                    )}
-                  >
-                    {agent.name}
-                  </span>
-                  <span className='text-xs text-muted-foreground'>{agent.does}</span>
+                  <span className='text-base font-semibold text-foreground'>{agent.name}</span>
+                  <span className='text-sm text-muted-foreground'>{agent.does}</span>
                 </span>
+              ))}
+            </div>
+          </div>
+          <ol
+            aria-label='All Harness stations'
+            className='mt-3 grid w-full list-none grid-cols-2 gap-2 p-0 sm:hidden motion-safe:hidden'
+          >
+            {AGENTS.map((agent) => (
+              <li key={agent.key}>
+                <Text as='span' size='xs' weight='medium'>
+                  {agent.name}
+                </Text>
               </li>
-            )
-          })}
-        </ol>
-        <div className='mt-3 grid sm:hidden'>
-          {AGENTS.map((agent, i) => (
-            <span
-              key={agent.key}
-              aria-hidden={i !== frame.card}
-              className={cn(
-                'col-start-1 row-start-1 flex flex-col items-center gap-0.5 text-center',
-                i !== frame.card && 'invisible'
-              )}
-            >
-              <span className='text-base font-semibold text-foreground'>{agent.name}</span>
-              <span className='text-sm text-muted-foreground'>{agent.does}</span>
-            </span>
-          ))}
+            ))}
+          </ol>
+          {/* The detail cards share one aligned grid cell. Its tallest entry sets the height for the entire sequence. */}
+          <div aria-live='polite' className='mt-6 grid w-full max-w-2xl max-sm:mt-5'>
+            {SHIPPING_STEPS.map((entry) => {
+              const reason = REASONS[entry.card]
+              if (!reason) return null
+              return (
+                <ShowcaseElement
+                  key={entry.card}
+                  className={cn(
+                    'col-start-1 row-start-1 transition-opacity duration-200 motion-reduce:transition-none',
+                    entry !== frame && 'opacity-0'
+                  )}
+                >
+                  <div aria-hidden={entry !== frame} className='flex flex-col gap-2 p-4 sm:p-5'>
+                    <span className={cn('font-mono text-xs', entry.tone ?? 'text-muted-foreground')}>
+                      {entry.name}: {entry.note}
+                    </span>
+                    <span className='text-xl font-semibold leading-snug text-foreground'>{reason.title}</span>
+                    <span className='text-base leading-normal text-muted-foreground'>{reason.line}</span>
+                  </div>
+                </ShowcaseElement>
+              )
+            })}
+          </div>
         </div>
-      </div>
-      <ol
-        aria-label='All Harness stations'
-        className='mt-3 grid w-full list-none grid-cols-2 gap-2 p-0 sm:hidden motion-safe:hidden'
-      >
-        {AGENTS.map((agent) => (
-          <li key={agent.key}>
-            <Text as='span' size='xs' weight='medium'>
-              {agent.name}
-            </Text>
-          </li>
-        ))}
-      </ol>
-      {/* The detail cards share one aligned grid cell. Its tallest entry sets the height for the entire sequence. */}
-      <div aria-live='polite' className='mt-6 grid w-full max-w-2xl max-sm:mt-5'>
-        {SHIPPING_STEPS.map((entry) => {
-          const reason = REASONS[entry.card]
-          if (!reason) return null
-          return (
-            <ShowcaseElement
-              key={entry.card}
-              className={cn(
-                'col-start-1 row-start-1 transition-opacity duration-200 motion-reduce:transition-none',
-                entry !== frame && 'opacity-0'
-              )}
-            >
-              <div aria-hidden={entry !== frame} className='flex flex-col gap-2 p-4 sm:p-5'>
-                <span className={cn('font-mono text-xs', entry.tone ?? 'text-muted-foreground')}>
-                  {entry.name}: {entry.note}
-                </span>
-                <span className='text-xl font-semibold leading-snug text-foreground'>{reason.title}</span>
-                <span className='text-base leading-normal text-muted-foreground'>{reason.line}</span>
-              </div>
-            </ShowcaseElement>
-          )
-        })}
-      </div>
-    </ShowcaseSection>
+      </ShowcaseTint>
+    </Band>
   )
 }

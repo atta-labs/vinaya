@@ -42,13 +42,12 @@ describe('ShowcaseTabs', () => {
     }
   })
 
-  it('squares the picture’s corners on the side bar’s side and the panel’s top edge', () => {
+  it('lays the side bar and the picture on one frame inside the panel’s, the side bar on either side', () => {
     const right = renderToStaticMarkup(<ShowcaseTabs colors={['purple']} tabs={TABS} layout='words-right' />)
     const left = renderToStaticMarkup(<ShowcaseTabs colors={['purple']} tabs={TABS} layout='words-left' />)
-    expect(right).toContain(':rounded-tl-none')
-    expect(right).toContain(':rounded-br-none')
-    expect(left).toContain(':rounded-tr-none')
-    expect(left).toContain(':rounded-bl-none')
+    for (const html of [right, left]) expect(html.match(/data-slot="frame"/g)).toHaveLength(2)
+    expect(right).toContain('lg:order-2')
+    expect(left).not.toContain('lg:order-2')
   })
 })
 
@@ -60,6 +59,7 @@ describe('ShowcasePanel', () => {
       </ShowcasePanel>
     )
     expect(lightSides(html).length).toBe(1)
+    expect(html.match(/data-slot="frame"/g)).toHaveLength(1)
     expect(html).toContain('piece')
   })
 

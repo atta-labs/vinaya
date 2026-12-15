@@ -19,8 +19,8 @@ const PAGES = { engine: EnginePage, 'plan review loop': PlanReviewLoopPage, 'dev
 describe('the Harness part pages', () => {
   it.each(Object.entries(PAGES))('builds the %s page from the shared sections', (_, Page) => {
     const sections = [...dom(<Page />).querySelectorAll('main > section, main > div > section')]
-    // the hero, three blocks, then the figures and the next card
-    expect(sections).toHaveLength(6)
+    // the hero, three blocks, then one frame holding the figures, what the part runs on and the next part
+    expect(sections).toHaveLength(5)
     expect(sections[0]!.className).toContain('min-h-[calc(100dvh-3.5rem)]')
   })
 

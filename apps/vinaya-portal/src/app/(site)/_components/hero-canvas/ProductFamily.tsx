@@ -1,7 +1,15 @@
 'use client'
 
 import { ArrowUpRight } from 'lucide-react'
-import { NextLink, type ShowcaseColor, ShowcaseHeading, ShowcasePanel, cn } from '@vinaya/ui'
+import {
+  type FrameTint,
+  type FrameTintFrom,
+  NextLink,
+  type ShowcaseColor,
+  ShowcaseHeading,
+  ShowcasePanel,
+  cn
+} from '@vinaya/ui'
 import { PART_WORDS, type PartKey } from './part-words'
 import { WRAP } from '../../vinaya-process/_components/process-styles'
 import type { ReactNode } from 'react'
@@ -32,6 +40,10 @@ interface Part {
   height: string
   /** The top corner the panel's grey light falls from: the one its pieces leave empty. */
   light?: 'top-left' | 'top-right'
+  /** A colour washed into the panel's band from one side: each section its own, so the four read apart. */
+  tint?: FrameTint
+  tintFrom?: FrameTintFrom
+  tintTo?: 'band' | 'black'
   action?: ReactNode
   picture: ReactNode
 }
@@ -43,7 +55,7 @@ const STORY: readonly Part[] = [
     key: 'log',
     height: 'h-152 md:h-[528px]',
     colors: ['green'],
-    light: 'top-right',
+    light: 'top-left',
     action: <More href='/docs/features/log'>Read about the Log</More>,
     picture: <LogShot />
   },
@@ -51,7 +63,7 @@ const STORY: readonly Part[] = [
     key: 'brain',
     height: 'h-152 md:h-[528px]',
     colors: ['purple'],
-    light: 'top-right',
+    light: 'top-left',
     action: <More href='/brain'>See the Brain</More>,
     picture: <BrainShot />
   },
@@ -92,7 +104,14 @@ function PartSection({ part }: { part: Part }) {
           )
         }
       >
-        <ShowcasePanel colors={part.colors} height={part.height} light={part.light}>
+        <ShowcasePanel
+          colors={part.colors}
+          height={part.height}
+          light={part.light}
+          tint={part.tint}
+          tintFrom={part.tintFrom}
+          tintTo={part.tintTo}
+        >
           {part.picture}
         </ShowcasePanel>
       </ShowcaseHeading>

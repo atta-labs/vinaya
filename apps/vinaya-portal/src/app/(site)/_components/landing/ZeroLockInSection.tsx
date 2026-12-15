@@ -9,10 +9,10 @@ const QUICKSTART_COMMAND = 'npx @attalabs/vinaya quickstart'
 export function ZeroLockInSection() {
   return (
     <LandingSection
-      background='bg-secondary text-secondary-foreground'
+      background='bg-background text-foreground'
       py='compact'
       center
-      className='flex max-w-[82rem] flex-col items-center justify-center px-4 py-24 sm:px-[clamp(1rem,4.5vw,4rem)] sm:py-[clamp(6rem,10vw,9.5rem)] min-[900px]:min-h-[53.75rem]'
+      className='flex max-w-[82rem] flex-col items-center justify-center px-6 py-14 sm:px-10 sm:py-16'
     >
       <Text variant='eyebrow' size='sm' tone='muted'>
         Zero lock-in
@@ -22,15 +22,15 @@ export function ZeroLockInSection() {
         <WipeReveal late>Out with one command</WipeReveal>
       </Heading>
 
-      <div className='mt-12 flex w-full flex-col items-center justify-center gap-3 sm:mt-16 min-[900px]:w-auto min-[900px]:flex-row min-[900px]:gap-7'>
+      <div className='mt-10 flex w-full flex-col items-center justify-center gap-3 min-[900px]:w-auto min-[900px]:flex-row min-[900px]:gap-7 min-[900px]:*:shrink-0'>
         <LabeledCommandCopy href='/docs/start/cli#command-quickstart' label='plug in' command={QUICKSTART_COMMAND} />
-        <Text variant='figure' family='mono' tone='muted' className='py-3 min-[900px]:py-0 min-[900px]:pt-[2.125rem]'>
+        <Text variant='figure' family='mono' tone='muted' className='py-3 min-[900px]:py-0 min-[900px]:pt-8.5'>
           <span className='min-[900px]:hidden'>⇅</span>
           <span className='hidden min-[900px]:inline'>⇄</span>
         </Text>
         <LabeledCommandCopy href='/docs/start/cli#command-eject' label='unplug' command='vinaya eject' />
       </div>
-      <Text variant='lead' tone='muted' className='mt-10 max-w-[40rem] sm:mt-12'>
+      <Text variant='lead' tone='muted' className='mt-8 max-w-[40rem]'>
         Eject removes Vinaya's managed setup from your repository, and lists any GitHub labels it created for you to
         remove by hand.
       </Text>

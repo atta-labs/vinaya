@@ -3,7 +3,7 @@
 import { Moon, Sun } from 'lucide-react'
 import { useReducedMotion } from 'motion/react'
 import { useEffect, useRef, useState } from 'react'
-import { generateThemeCSSForScheme } from '@vinaya/cms'
+import { generateThemeCSS } from '@vinaya/cms'
 import { Toggle } from '../components/toggle'
 import { COLOR_SCHEME_ATTRIBUTE, COLOR_SCHEME_COOKIE_MAX_AGE, type ColorScheme, DEFAULT_SCHEME } from './color-scheme'
 import { useCookieName } from './cookie-name-context'
@@ -83,10 +83,11 @@ export function ColorSchemeToggle() {
   function flip() {
     const next: ColorScheme = scheme === 'dark' ? 'light' : 'dark'
 
-    // Swap the product theme style tag to the new scheme's vars
+    // Write both schemes into the product theme style tag, the dark one gated by the attribute set below and by the
+    // `.dark` class, so an element that always shows the dark scheme (a console window) keeps it in either scheme
     if (theme && styleId) {
       const styleEl = document.getElementById(styleId)
-      if (styleEl) styleEl.textContent = generateThemeCSSForScheme(theme, next)
+      if (styleEl) styleEl.textContent = generateThemeCSS(theme)
     }
 
     document.documentElement.setAttribute(COLOR_SCHEME_ATTRIBUTE, next)
