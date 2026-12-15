@@ -97,7 +97,7 @@ taken waits on it. The rest wait for capacity.
 
 ## Dispatch
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const { decisions } = decideGathered(gathered) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:{ decisions } = decideGathered(gathered) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const forge = await deps.readForge(batch, batch.tasks) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export const DEFAULT_TICK_INTERVAL_MS = 30_000 -->
 The batch process repeats a tick every 30 seconds. A tick reads the code host
@@ -178,8 +178,8 @@ kind was posted after the newest approval.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:deps.recordWrite({ action: 'pr merge', -->
 The merge is a squash merge that names the published head, so the code host
 refuses a head that moved after the read. Each merge the batch makes is
-recorded as a forge write. After a merge the next tick reads the pull request
-merged and the dependent tasks become ready.
+recorded as a forge write. After a merge the same tick reads the pull request
+again and starts the dependent tasks that became ready (see Continuation).
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts contains:return config?.factoryMode === true -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:return resolveFactoryMode(loadTrustAnchorConfig(trustAnchor, { quiet: true })) -->
@@ -196,3 +196,40 @@ a person.
 The changesets release pull request is never merged by the batch: it is
 recognised by its branch and its author, the author resolved from the default
 branch's configuration.
+
+## Continuation
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (merges.some(({ outcome }) => outcome.kind === 'merged' || outcome.kind === 'refused')) { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:dispatched.push(...(await dispatchReady(decisions, dispatched))) -->
+A merge call can fail after its request was sent, so a tick that attempted a
+merge, whether the call reported merged or refused, takes a fresh snapshot
+afterwards and starts the tasks that read ready in it, within capacity. Only
+that reading releases a dependant: the outcome of the call itself never does,
+and a task already started in the tick is not started again. A pull request
+merged by a person needs no second step, because the tick's own snapshot reads
+it merged.
+
+## Completion
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:decisions.every(({ disposition }) => disposition.kind === 'merged' || disposition.kind === 'cancelled') -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:return view.state === 'CLOSED' && view.stateReason === 'NOT_PLANNED' -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:export const CANCEL_CAUSES = ['pause_resolved_as_cancel', 'issue_closed_as_not_planned'] as const -->
+The batch is completed only when every task's pull request reads merged on the
+code host or the task is cancelled. A task is cancelled when its pause was
+resolved as cancel or its Issue was closed as not planned; the completed record
+names which. A published task, a task ready to merge, a paused task and an Issue
+closed as completed with no merged pull request never count as done.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:return runPath(runtimeDir, scope, { area: 'task', file: 'completed.json' }) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:wallTimeMs: Math.max(0, completedAt.getTime() - Date.parse(batch.createdAt)), -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:return onIssue + onPullRequest -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const done = readBatchCompletion(deps.runtimeDir, scope) -->
+The completed record is `completed.json` beside the batch record, written once:
+a later write returns the record already there. It holds each task's outcome
+(merged with its pull request number, or cancelled with its cause), the number
+of Principal rulings each task received, and the batch's wall time from the
+creation of the batch record to its completion. The ruling count is the newest
+Principal ruling ordinal on the task's Issue plus the newest on its merged pull
+request. When the record cannot be written the tick retries on the next one. A
+tick that finds the record starts nothing and reads nothing from the code host,
+and the process exits 0 when every task merged and 4 when any was cancelled.

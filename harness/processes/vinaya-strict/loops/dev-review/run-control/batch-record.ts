@@ -282,3 +282,88 @@ export function acquireDispatchLock(
   }
   return null
 }
+
+// --- the completed record -----------------------------------------------------
+
+/** Why a task counts as cancelled: its pause was resolved as cancel, or its Issue was closed as not planned. */
+export const CANCEL_CAUSES = ['pause_resolved_as_cancel', 'issue_closed_as_not_planned'] as const
+export type CancelCause = (typeof CANCEL_CAUSES)[number]
+
+const taskOutcomeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('merged'), pullRequest: z.number().int().positive().nullable() }),
+  z.object({ kind: z.literal('cancelled'), cause: z.enum(CANCEL_CAUSES) })
+])
+
+const completionSchema = z.object({
+  version: z.literal(1),
+  batchId: z.string().uuid(),
+  tranche: z.string(),
+  completedAt: z.string().datetime(),
+  /** Milliseconds from the batch record's creation to its completion. */
+  wallTimeMs: z.number().int().nonnegative(),
+  tasks: z.array(
+    z.object({
+      id: z.string(),
+      issue: z.number().int().positive(),
+      outcome: taskOutcomeSchema,
+      /** The number of Principal rulings the task's Issue and its pull request received. */
+      rulings: z.number().int().nonnegative()
+    })
+  )
+})
+
+export type TaskOutcome = z.infer<typeof taskOutcomeSchema>
+export type BatchCompletion = z.infer<typeof completionSchema>
+export type CompletedTask = BatchCompletion['tasks'][number]
+
+/** `<batch directory>/completed.json`, beside the batch record. */
+export function batchCompletionPath(runtimeDir: string, scope: BatchScope): string {
+  return runPath(runtimeDir, scope, { area: 'task', file: 'completed.json' })
+}
+
+/** The completed record of a batch, or null while it is not completed. A corrupt record throws: it still stands for a completion. */
+export function readBatchCompletion(runtimeDir: string, scope: BatchScope): BatchCompletion | null {
+  const path = batchCompletionPath(runtimeDir, scope)
+  let text: string
+  try {
+    text = readFileSync(path, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+  try {
+    return completionSchema.parse(JSON.parse(text))
+  } catch (error) {
+    throw new Error(
+      `Cannot read the completed record at ${path}: ${error instanceof Error ? error.message : String(error)}`
+    )
+  }
+}
+
+/**
+ * Record that the batch is completed. The first writer creates the record and every later call
+ * returns the one already there, so two batch processes agree on one completion.
+ */
+export function recordBatchCompletion(
+  runtimeDir: string,
+  repo: BatchScope['repo'],
+  batch: Pick<BatchRecord, 'id' | 'tranche' | 'createdAt'>,
+  tasks: readonly CompletedTask[],
+  now: () => Date = () => new Date()
+): BatchCompletion {
+  const scope = { batch: batch.tranche, repo }
+  const completedAt = now()
+  const completion = completionSchema.parse({
+    version: 1,
+    batchId: batch.id,
+    tranche: batch.tranche,
+    completedAt: completedAt.toISOString(),
+    wallTimeMs: Math.max(0, completedAt.getTime() - Date.parse(batch.createdAt)),
+    tasks
+  })
+  const path = batchCompletionPath(runtimeDir, scope)
+  if (exclusiveCreateFile(path, `${JSON.stringify(completion, null, 2)}\n`, runtimeDir).created) return completion
+  const existing = readBatchCompletion(runtimeDir, scope)
+  if (!existing) throw new Error(`The completed record for ${batch.tranche} disappeared during completion.`)
+  return existing
+}
