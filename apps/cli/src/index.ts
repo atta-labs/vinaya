@@ -170,10 +170,12 @@ try {
       const [subcommand, ...rest] = args
       if (subcommand === 'run') {
         await (await import('./commands/batch.js')).batchRunCommand(rest, runBatch)
+      } else if (subcommand === 'status') {
+        await (await import('./commands/batch.js')).batchStatusCommand(rest)
       } else if (subcommand === '--help' || subcommand === '-h') {
         printGroupHelp('batch')
       } else {
-        console.error(`Unknown 'batch' subcommand: ${subcommand ?? '(none)'} (expected 'run')`)
+        console.error(`Unknown 'batch' subcommand: ${subcommand ?? '(none)'} (expected 'run' or 'status')`)
         process.exit(2)
       }
       break

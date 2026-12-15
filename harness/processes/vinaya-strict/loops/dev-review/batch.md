@@ -265,3 +265,38 @@ tick logs what it found for each task already dispatched. A batch that stopped
 after a merge and before the next dispatch starts each newly ready task once on
 restart, because the tick's own snapshot reads the merge and a repeated start
 of a claimed task answers from its claim (see Dispatch).
+
+## Status
+
+<!-- VINAYA:CLAIM: apps/cli/src/commands/batch.ts contains:Usage: vinaya batch status <tranche> [--json] -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-status.ts contains:const gathered = await gatherBatchSnapshot(batch, deps) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-status.ts contains:const done = readBatchCompletion(deps.runtimeDir, { batch: batch.tranche, repo: deps.repo }) -->
+Run `vinaya batch status <tranche>` from the checkout on the host that holds
+the batch record. The table shows each task and Issue, its disposition, its
+reason when known, and the Principal or Operator when a pause needs someone
+to act. Use `--json` to read the same rows as an array. A live batch uses the
+controller's snapshot of local runs and the code host. A completed batch
+uses the saved outcomes.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-status.ts contains:inspectMerge(mergeDeps, tranche, task, pr, false) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:outcome.checksGreen ? 'waiting_to_merge' : 'waiting_on_ci' -->
+For published tasks, status reads the checks and merge conditions for the
+published head. A task with green checks can still be waiting to merge if
+another merge condition holds it back. Status never starts or merges a task.
+
+## Batch events
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:log.batch.started({ tranche: input.tranche, batchId: id }) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (!dispatched && last?.kind === kind && last.reason === reason && last.addressee === addressee) return -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:outcome: outcome.kind, -->
+The batch writes start and refusal events, dispatches, changes in observed task
+disposition, and merges on its own Log trace. Consecutive ticks with the same
+disposition, reason and addressee write a single transition. The batch
+completion event carries each task's merged or cancelled outcome, its ruling
+count, and the batch wall time.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/connect.ts contains:taskWaiting: g((d: batch.BatchTaskWaiting) => batch.taskWaiting(core, d)), -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:log.enabled ? log.batch : undefined -->
+The controller makes the same dispatch and merge decisions when recording is
+off or the Log cannot write. The batch record and the code host remain the
+sources for decisions and status.

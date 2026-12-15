@@ -71,12 +71,20 @@ function canonicalRepo(repo: BatchScope['repo']): BatchScope['repo'] {
 }
 
 /** A corrupt or unreadable record still occupies the batch slot. */
-export function readBatchRecord(runtimeDir: string, scope: BatchScope): BatchRecord | null {
+export function readBatchRecord(runtimeDir: string, scope: BatchScope, readOnly = false): BatchRecord | null {
   const path = batchRecordPath(runtimeDir, scope)
   let fd: number
   try {
     lstatSync(path)
-    ensureRunDir(dirname(path), runtimeDir)
+    if (readOnly) {
+      const root = resolve(runtimeDir)
+      for (let directory = dirname(resolve(path)); ; directory = dirname(directory)) {
+        if (!lstatSync(directory).isDirectory()) throw new Error(`Expected a real directory at ${directory}`)
+        if (directory === root) break
+      }
+    } else {
+      ensureRunDir(dirname(path), runtimeDir)
+    }
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
@@ -90,7 +98,7 @@ export function readBatchRecord(runtimeDir: string, scope: BatchScope): BatchRec
     if (record.tranche !== scope.batch || record.repo.owner !== repo.owner || record.repo.repo !== repo.repo) {
       throw new Error('the stored repository or tranche does not match its path')
     }
-    syncBatchPath(path, runtimeDir)
+    if (!readOnly) syncBatchPath(path, runtimeDir)
     return record
   } catch (error) {
     throw new Error(
@@ -129,7 +137,8 @@ export function recordBatch(
   runtimeDir: string,
   repo: BatchScope['repo'],
   identity: BatchIdentity,
-  tasks: BatchTask[]
+  tasks: BatchTask[],
+  onCreated?: (record: BatchRecord) => void
 ): BatchRecord {
   const record = recordSchema.parse({
     tranche: identity.tranche,
@@ -149,6 +158,7 @@ export function recordBatch(
   const claim = exclusiveCreateFile(path, `${JSON.stringify(record, null, 2)}\n`, runtimeDir)
   if (claim.created) {
     syncBatchPath(path, runtimeDir)
+    onCreated?.(record)
     return record
   }
 
@@ -349,7 +359,8 @@ export function recordBatchCompletion(
   repo: BatchScope['repo'],
   batch: Pick<BatchRecord, 'id' | 'tranche' | 'createdAt'>,
   tasks: readonly CompletedTask[],
-  now: () => Date = () => new Date()
+  now: () => Date = () => new Date(),
+  onCreated?: (completion: BatchCompletion) => void
 ): BatchCompletion {
   const scope = { batch: batch.tranche, repo }
   const completedAt = now()
@@ -362,7 +373,10 @@ export function recordBatchCompletion(
     tasks
   })
   const path = batchCompletionPath(runtimeDir, scope)
-  if (exclusiveCreateFile(path, `${JSON.stringify(completion, null, 2)}\n`, runtimeDir).created) return completion
+  if (exclusiveCreateFile(path, `${JSON.stringify(completion, null, 2)}\n`, runtimeDir).created) {
+    onCreated?.(completion)
+    return completion
+  }
   const existing = readBatchCompletion(runtimeDir, scope)
   if (!existing) throw new Error(`The completed record for ${batch.tranche} disappeared during completion.`)
   return existing

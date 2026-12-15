@@ -75,6 +75,7 @@ describe('router -> COMMANDS coverage', () => {
         'task status',
         'task switch',
         'batch run',
+        'batch status',
         'vibe review',
         'vibe ship',
         'quickstart',
@@ -158,6 +159,10 @@ it('refuses to apply the checkout capacity to a different forge repository', () 
     expect(result.status).toBe(1)
     expect(result.stderr).toContain('VINAYA_REPO does not match the checkout origin')
     expect(result.stdout).toBe('')
+    const status = run('bun', [INDEX_PATH, 'batch', 'status', 'plan', '--json'])
+    expect(status.status).toBe(1)
+    expect(status.stderr).toContain('VINAYA_REPO does not match the checkout origin')
+    expect(status.stdout).toBe('')
   } finally {
     rmSync(cwd, { recursive: true, force: true })
   }

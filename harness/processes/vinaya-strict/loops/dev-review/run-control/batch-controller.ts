@@ -1,5 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
+import type { LogHandle } from '@attalabs/vinaya-log-sdk'
 import type { BatchScope } from '@harness/kernel/run-paths'
 import { taskToolError, type TaskStartResult } from '@harness/kernel/tools/catalog/task-tools'
 import { runtimeDirForThisRepo } from '@harness/kernel/run-paths'
@@ -101,7 +102,20 @@ export type BatchControllerDeps = {
   /** Whether the task's Engine run has not ended. Absent: read this host's Engine run records. */
   engineRunInFlight?: (task: BatchTask) => boolean
   log?: (line: string) => void
+  batchLog?: LogHandle['batch'] | undefined
 }
+
+type BatchReadDeps = Pick<
+  BatchControllerDeps,
+  | 'runtimeDir'
+  | 'repo'
+  | 'readForge'
+  | 'readOutsideMerged'
+  | 'readNotPlanned'
+  | 'readRun'
+  | 'launchedProcessAlive'
+  | 'engineRunInFlight'
+>
 
 export const DEFAULT_TICK_INTERVAL_MS = 30_000
 
@@ -184,7 +198,7 @@ export function launchedProcessAliveOnThisHost(task: BatchTask, batch: Pick<Batc
 export function reconcileRun(
   task: BatchTask,
   batch: BatchRecord,
-  deps: BatchControllerDeps
+  deps: BatchReadDeps
 ): { run: BatchRunReading; found: string | null } {
   const run = deps.readRun(task, batch)
   const scope = { batch: batch.tranche, repo: deps.repo }
@@ -217,7 +231,7 @@ function outsideRun(): BatchRunReading {
   }
 }
 
-export async function gatherBatchSnapshot(batch: BatchRecord, deps: BatchControllerDeps): Promise<GatheredSnapshot> {
+export async function gatherBatchSnapshot(batch: BatchRecord, deps: BatchReadDeps): Promise<GatheredSnapshot> {
   const forge = await deps.readForge(batch, batch.tasks)
   const byIssue = new Map(batch.tasks.map((task) => [task.issue, task.id]))
   const scope = { batch: batch.tranche, repo: deps.repo }
@@ -363,6 +377,26 @@ export function describeDisposition(disposition: TaskDisposition): string {
   }
 }
 
+type PublishedOutcome = Exclude<MergeStepOutcome, { kind: 'merged' }>
+
+export function describePublished(outcome?: PublishedOutcome): {
+  kind: 'waiting_on_ci' | 'waiting_to_merge' | 'ready_to_merge'
+  reason?: string
+} {
+  switch (outcome?.kind) {
+    case 'ready_to_merge':
+      return { kind: 'ready_to_merge' }
+    case 'never':
+      return { kind: 'waiting_to_merge', reason: outcome.reason }
+    case 'refused':
+      return { kind: 'waiting_to_merge', reason: outcome.message }
+    case 'waiting':
+      return { kind: outcome.checksGreen ? 'waiting_to_merge' : 'waiting_on_ci', reason: outcome.reasons.join('; ') }
+    default:
+      return { kind: 'waiting_on_ci', reason: 'waiting for the published pull request and its checks' }
+  }
+}
+
 export function describeCompletedTask(task: CompletedTask): string {
   const outcome =
     task.outcome.kind === 'merged'
@@ -401,6 +435,38 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
   const inflight = new Map<string, Promise<DispatchOutcome>>()
   const log = deps.log ?? (() => {})
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+  const batchLog = deps.batchLog
+  const identity = { tranche: batch.tranche, batchId: batch.id }
+  const observed = new Map<string, { kind: string; reason?: string | undefined; addressee?: string | undefined }>()
+  const logTask = (task: BatchTask) => ({ ...identity, taskNumber: task.id, issue: task.issue })
+
+  function observe(task: BatchTask, kind: string, reason?: string, addressee?: string, dispatched = false): void {
+    if (!batchLog) return
+    const last = observed.get(task.id)
+    if (last?.kind === 'merged') return
+    if (!dispatched && last?.kind === kind && last.reason === reason && last.addressee === addressee) return
+    observed.set(task.id, { kind, reason, addressee })
+    const event = logTask(task)
+    switch (kind) {
+      case 'running':
+        batchLog.taskDispatched(event)
+        break
+      case 'paused':
+        if (addressee) batchLog.taskPaused({ ...event, addressee })
+        break
+      case 'ready_to_merge':
+        batchLog.taskReadyToMerge(event)
+        break
+      case 'merged':
+        batchLog.taskMerged(event)
+        break
+      case 'cancelled':
+        // The batch writer records cancellation in the completion outcome.
+        break
+      default:
+        if (reason) batchLog.taskWaiting({ ...event, reason })
+    }
+  }
 
   async function dispatchOnce(task: BatchTask, forgeJustRead: boolean): Promise<DispatchOutcome> {
     const lock = acquireDispatchLock(deps.runtimeDir, scope, task.id, deps.isPidAlive)
@@ -431,7 +497,15 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
   function dispatch(task: BatchTask, forgeJustRead = false): Promise<DispatchOutcome> {
     const running = inflight.get(task.id)
     if (running) return running
-    const started = dispatchOnce(task, forgeJustRead).finally(() => inflight.delete(task.id))
+    const started = dispatchOnce(task, forgeJustRead)
+      .then((result) => {
+        if (result.outcome === 'started') observe(task, 'running', undefined, undefined, true)
+        if (result.outcome === 'refused') {
+          batchLog?.startRefused({ ...identity, reason: `Task ${task.id} (Issue #${task.issue}): ${result.message}` })
+        }
+        return result
+      })
+      .finally(() => inflight.delete(task.id))
     inflight.set(task.id, started)
     return started
   }
@@ -443,7 +517,6 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
   async function mergePublished(gathered: GatheredSnapshot, decisions: readonly BatchDecision[]) {
     const merge = deps.merge
     if (!merge) return []
-    const byId = new Map(batch.tasks.map((task) => [task.id, task]))
     const runs = new Map(gathered.snapshot.tasks.map((task) => [task.id, task.run]))
     const outcomes: { task: string; outcome: MergeStepOutcome }[] = []
     for (const { id, disposition } of decisions) {
@@ -451,12 +524,47 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       const pullRequest = gathered.openPullRequests.get(id)
       if (disposition.kind !== 'published' || !task || !pullRequest) continue
       if (runs.get(id)?.publishedRound == null) continue
-      outcomes.push({ task: id, outcome: await merge(task, pullRequest) })
+      const outcome = await merge(task, pullRequest)
+      if (outcome.kind === 'merged') {
+        observe(task, 'ready_to_merge')
+        observe(task, 'merged')
+      }
+      outcomes.push({ task: id, outcome })
     }
     return outcomes
   }
 
   const byId = new Map(batch.tasks.map((task) => [task.id, task]))
+
+  function observeDecisions(
+    decisions: readonly BatchDecision[],
+    dispatched: readonly DispatchOutcome[],
+    merges: { task: string; outcome: MergeStepOutcome }[]
+  ): void {
+    if (!batchLog) return
+    const starts = new Map(dispatched.map(({ task, outcome }) => [task, outcome]))
+    const published = new Map(merges.map(({ task, outcome }) => [task, outcome]))
+    for (const { id, disposition } of decisions) {
+      const task = byId.get(id)
+      if (!task) continue
+      const { kind } = disposition
+      if (kind === 'published') {
+        const outcome = published.get(id)
+        if (outcome?.kind === 'merged') continue
+        const view = describePublished(outcome)
+        observe(task, view.kind, view.reason)
+      } else if (kind === 'ready') {
+        const start = starts.get(id)
+        if (start === 'started') continue
+        if (start === 'already_claimed' || start === 'has_run') observe(task, 'running')
+        else observe(task, kind, 'waiting to dispatch')
+      } else if (kind === 'paused') {
+        observe(task, kind, describeDisposition(disposition), disposition.addressee)
+      } else {
+        observe(task, kind, kind.startsWith('waiting_') ? describeDisposition(disposition) : undefined)
+      }
+    }
+  }
 
   /** Start every task the decisions read ready. A task already claimed or running answers from its claim, never a second launch. */
   async function dispatchReady(
@@ -490,7 +598,18 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       const rulings = deps.readRulings ? await deps.readRulings(task, mergedPullRequest) : 0
       tasks.push({ id, issue: task.issue, outcome, rulings })
     }
-    return recordBatchCompletion(deps.runtimeDir, deps.repo, batch, tasks, deps.now)
+    return recordBatchCompletion(deps.runtimeDir, deps.repo, batch, tasks, deps.now, (completion) =>
+      batchLog?.completed({
+        ...identity,
+        tasks: completion.tasks.map(({ id, issue, outcome, rulings }) => ({
+          taskNumber: id,
+          issue,
+          outcome: outcome.kind,
+          rulingCount: rulings
+        })),
+        wallMs: completion.wallTimeMs
+      })
+    )
   }
 
   async function tick() {
@@ -505,6 +624,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     let { decisions } = decideGathered(gathered)
     const dispatched = await dispatchReady(decisions)
     const merges = await mergePublished(gathered, decisions)
+    observeDecisions(decisions, dispatched, merges)
     // A merge call can fail after its request was sent, so any attempt that merged or was refused is followed by a
     // fresh read. Only that read releases a dependant, never the outcome of the call itself. A person's merge needs
     // no such step: the snapshot above already reads it merged.
@@ -512,6 +632,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       gathered = await gatherBatchSnapshot(batch, deps)
       ;({ decisions } = decideGathered(gathered))
       dispatched.push(...(await dispatchReady(decisions, dispatched)))
+      observeDecisions(decisions, dispatched, merges)
     }
     let completed: BatchCompletion | null = null
     try {
@@ -722,21 +843,29 @@ export function defaultReadRulings(repo: BatchScope['repo']): NonNullable<BatchC
 }
 
 /** The controller over this host's real records, the code host and the shared start handler. */
+export function defaultBatchReadDeps(base: Pick<BatchReadDeps, 'runtimeDir' | 'repo'>): BatchReadDeps {
+  return {
+    ...base,
+    readNotPlanned: defaultReadNotPlanned(base.repo),
+    readForge: defaultReadForge(base.repo),
+    readOutsideMerged: defaultReadOutsideMerged(base.repo),
+    readRun: readRunOnThisHost
+  }
+}
+
 export function createDefaultBatchController(
   batch: BatchRecord,
   base: { runtimeDir: string; repo: BatchScope['repo'] },
-  log: (line: string) => void
+  log: (line: string) => void,
+  batchLog?: LogHandle['batch']
 ): BatchController {
   const mergeDeps = defaultMergeStepDeps(base.repo)
   return createBatchController(batch, {
-    ...base,
-    readNotPlanned: defaultReadNotPlanned(base.repo),
+    ...defaultBatchReadDeps(base),
     readRulings: defaultReadRulings(base.repo),
     merge: (task, pullRequest) => stepMerge(mergeDeps, batch.tranche, task, pullRequest),
-    readForge: defaultReadForge(base.repo),
-    readOutsideMerged: defaultReadOutsideMerged(base.repo),
-    readRun: readRunOnThisHost,
     startHandler: createBatchStartHandler(batch),
-    log
+    log,
+    batchLog
   })
 }

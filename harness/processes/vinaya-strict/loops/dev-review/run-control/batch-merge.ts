@@ -64,7 +64,7 @@ export type MergeInput = {
 export type MergeDecision =
   | { kind: 'merge'; head: string }
   | { kind: 'ready_to_merge'; head: string }
-  | { kind: 'waiting'; reasons: string[] }
+  | { kind: 'waiting'; reasons: string[]; checksGreen?: true }
   | { kind: 'never'; reason: string }
 
 /** Why a pull request is not mergeable yet, in the order the conditions are listed; empty when every condition holds. */
@@ -224,7 +224,7 @@ export async function mergePullRequest(repo: BatchScope['repo'], pr: number, hea
 export type MergeStepOutcome =
   | { kind: 'merged'; head: string; recordError?: string }
   | { kind: 'ready_to_merge'; head: string }
-  | { kind: 'waiting'; reasons: string[] }
+  | { kind: 'waiting'; reasons: string[]; checksGreen?: true }
   | { kind: 'never'; reason: string }
   | { kind: 'refused'; message: string }
 
@@ -264,6 +264,34 @@ export function defaultMergeStepDeps(repo: BatchScope['repo'], trustAnchor?: Tru
   }
 }
 
+/** Read the current published head and decide whether it can merge, without writing to the forge. */
+export function inspectMerge(
+  deps: MergeStepDeps,
+  tranche: string,
+  task: Pick<BatchTask, 'id'>,
+  pr: number,
+  factoryMode: boolean
+): MergeDecision {
+  const expectedBranch = `task/${tranche}/${task.id}`
+  const reading = deps.readReading(pr, deps.readPrincipals())
+  if (reading === null) {
+    return { kind: 'waiting', reasons: ['the pull request could not be read; read again next tick'] }
+  }
+  const isReleasePr = deps.isReleasePr(reading.branch, reading.author)
+  const publishedHead = deps.readPublishedHead(expectedBranch)
+  if (publishedHead === null && !isReleasePr) {
+    return { kind: 'waiting', reasons: ['the published head could not be read from the remote; read again next tick'] }
+  }
+  const decision = decideMerge({
+    reading,
+    publishedHead: publishedHead ?? '',
+    expectedBranch,
+    factoryMode,
+    isReleasePr
+  })
+  return decision.kind === 'waiting' && reading.facts.ci === 'green' ? { ...decision, checksGreen: true } : decision
+}
+
 /** One merge step for a published task whose pull request is open. Never throws: a failure is a refusal read again next tick. */
 export async function stepMerge(
   deps: MergeStepDeps,
@@ -272,27 +300,7 @@ export async function stepMerge(
   pr: number
 ): Promise<MergeStepOutcome> {
   try {
-    const expectedBranch = `task/${tranche}/${task.id}`
-    const factoryMode = deps.readFactoryMode()
-    const principals = deps.readPrincipals()
-    const reading = deps.readReading(pr, principals)
-    if (reading === null)
-      return { kind: 'waiting', reasons: ['the pull request could not be read; read again next tick'] }
-    const isReleasePr = deps.isReleasePr(reading.branch, reading.author)
-    const publishedHead = deps.readPublishedHead(expectedBranch)
-    if (publishedHead === null && !isReleasePr) {
-      return {
-        kind: 'waiting',
-        reasons: ['the published head could not be read from the remote; read again next tick']
-      }
-    }
-    const decision = decideMerge({
-      reading,
-      publishedHead: publishedHead ?? '',
-      expectedBranch,
-      factoryMode,
-      isReleasePr
-    })
+    const decision = inspectMerge(deps, tranche, task, pr, deps.readFactoryMode())
     if (decision.kind !== 'merge') return decision
     await deps.merge(pr, decision.head)
     // The merge has landed: a failure to record it never turns the outcome back into a refusal.
