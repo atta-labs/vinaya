@@ -997,6 +997,14 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     example: `{ "batch": { "maxCapacity": 4 } }`
   },
   {
+    key: 'factoryMode',
+    type: 'boolean (optional)',
+    semantics: [
+      "Lets a batch merge a task's pull request itself, once the code host reports it mergeable and clean at the head the run published, its required checks are green, the newest code review approves and the newest security review passes that head, and no Principal ruling is newer than the publication. Absent means off: the batch shows the task as ready to merge and merges nothing, then continues when a person merges. Read from the default branch's configuration only, so a pull request cannot turn it on for itself. The changesets release pull request is never merged by a batch."
+    ],
+    example: `{ "factoryMode": true }`
+  },
+  {
     key: 'runtimeDir',
     type: 'string (optional)',
     semantics: [

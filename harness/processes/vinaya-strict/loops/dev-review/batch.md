@@ -97,7 +97,7 @@ taken waits on it. The rest wait for capacity.
 
 ## Dispatch
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const decisions = await decideTick(batch, deps) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const { decisions } = decideGathered(gathered) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const forge = await deps.readForge(batch, batch.tasks) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export const DEFAULT_TICK_INTERVAL_MS = 30_000 -->
 The batch process repeats a tick every 30 seconds. A tick reads the code host
@@ -146,3 +146,53 @@ The batch ends when no task is ready, running or published. It exits 0 when
 every task is merged, 3 when any task is paused (a task waiting behind a paused
 sibling counts), and 4 when none is paused and any is cancelled. A batch that
 cannot move for any other reason exits 1 and names the tasks it is stuck on.
+
+## Merge
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (disposition.kind !== 'published' || !task || !pullRequest) continue -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (runs.get(id)?.publishedRound == null) continue -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:export function decideMerge(input: MergeInput): MergeDecision { -->
+After the dispatch, each tick takes every task that reads published, has a
+published round on this host and an open pull request, and asks the merge step
+about it. A task in a Developer or review round reads running and a task with a
+pause reads paused, so neither is merged.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.head !== publishedHead) { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:} else if (reading.mergeable !== 'MERGEABLE' || reading.mergeState !== 'CLEAN') { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.facts.ci !== 'green') blockers.push( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.facts.codeReview !== 'APPROVE') { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.facts.security !== 'PASS') -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.unconsumedSendBack) blockers.push( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.rulingAfterPublication) blockers.push( -->
+The merge conditions are all required at once. The head the pull request
+reports equals the head the run published, which is the tip of the task's
+branch read from the remote, because the pull request view can lag a push. The
+code host reports the pull request mergeable and clean; a state of unknown is
+read again on the next tick and never taken as clean. The checks on the head
+and the review gate are green. The newest code review approves and the newest
+security review passes that same head, so a verdict on an older head counts for
+nothing. No send-back is waiting to be consumed, and no Principal ruling of any
+kind was posted after the newest approval.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:'--squash', '--match-head-commit', head], -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:deps.recordWrite({ action: 'pr merge', -->
+The merge is a squash merge that names the published head, so the code host
+refuses a head that moved after the read. Each merge the batch makes is
+recorded as a forge write. After a merge the next tick reads the pull request
+merged and the dependent tasks become ready.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts contains:return config?.factoryMode === true -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:return resolveFactoryMode(loadTrustAnchorConfig(trustAnchor, { quiet: true })) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:return { kind: input.factoryMode ? 'merge' : 'ready_to_merge', head: input.publishedHead } -->
+Factory mode is the repository configuration key `factoryMode`, off when
+absent. It is read from the default branch's configuration only, as the
+Principal list is, so a pull request cannot turn it on for itself. With it off,
+a task that meets every merge condition is shown as ready to merge and the batch
+merges nothing; it continues once a later tick reads the pull request merged by
+a person.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (input.isReleasePr) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:branch === CHANGESET_RELEASE_BRANCH && -->
+The changesets release pull request is never merged by the batch: it is
+recognised by its branch and its author, the author resolved from the default
+branch's configuration.
