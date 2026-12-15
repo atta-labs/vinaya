@@ -48,7 +48,17 @@ export async function readBatchRows(
     switch (disposition.kind) {
       case 'published': {
         const pr = publishedPullRequest(gathered, id)
-        const outcome = pr === undefined ? undefined : inspect(task, pr)
+        let outcome: MergeDecision | undefined
+        if (pr !== undefined) {
+          try {
+            outcome = inspect(task, pr)
+          } catch (error) {
+            outcome = {
+              kind: 'waiting',
+              reasons: [`Could not read merge conditions: ${error instanceof Error ? error.message : String(error)}`]
+            }
+          }
+        }
         const view = describePublished(
           outcome?.kind === 'merge' ? { kind: 'ready_to_merge', head: outcome.head } : outcome
         )

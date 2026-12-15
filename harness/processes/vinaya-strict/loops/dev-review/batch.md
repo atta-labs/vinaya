@@ -290,20 +290,21 @@ condition holds it back. Status never starts or merges a task.
 ## Batch events
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:log?.batch.started({ tranche: input.tranche, batchId: id }) -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:if (readFileSync(path, 'utf8') === fingerprint) return false -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:batchLog.taskWaiting({ ...event, reason: 'running' }) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:if (last === fingerprint && (!writerId || options.recorded(writerId))) { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:writer.taskWaiting({ ...event, reason: 'running' }) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:outcome: outcome.kind, -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (ending === 'cancelled') await recordCancelledEnding(decisions) -->
 The batch writes start and refusal events, dispatches, changes in observed task
 disposition, and merges on its own Log trace. A transition back to running
 without a new launch uses the task waiting event with reason `running`.
-The controller keeps the last transition fingerprint across restarts to
-suppress repeated events. The completion event carries each task's outcome,
-its ruling count, and batch wall time. A cancelled exit also records the
-outcomes of dependants still waiting.
+The controller checks a pending transition against its writer's local Log
+record on restart. It retries a matching observation if the event is missing.
+The completion event carries each task's outcome, its ruling count, and batch
+wall time. A resumable cancelled exit records the outcomes of dependants still
+waiting separately from final settlement.
 
 <!-- VINAYA:CLAIM: packages/log-sdk/src/writer/connect.ts contains:taskWaiting: g((d: batch.BatchTaskWaiting) => batch.taskWaiting(core, d)), -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:log?.enabled ? log.batch : undefined -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:log?.enabled ? deliveryFor(record.id) : undefined -->
 The controller makes the same dispatch and merge decisions when recording is
 off or the Log cannot write. The batch record and the code host remain the
 sources for decisions and status.

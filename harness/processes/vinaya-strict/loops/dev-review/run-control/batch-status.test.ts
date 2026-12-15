@@ -7,8 +7,16 @@ import { taskToolError } from '@harness/kernel/tools/catalog/task-tools'
 import { type BatchControllerDeps, createBatchController, type ForgeTaskReading } from './batch-controller'
 import { type BatchRunReading, NO_RUN } from './batch-eligibility'
 import type { MergeStepOutcome } from './batch-merge'
-import { batchRecordPath, readBatchRecord, type BatchTask, recordBatch, recordDispatchClaim } from './batch-record'
+import {
+  batchRecordPath,
+  readBatchRecord,
+  type BatchTask,
+  recordBatch,
+  recordBatchLogTransition,
+  recordDispatchClaim
+} from './batch-record'
 import { readBatchRows, renderBatchStatus } from './batch-status'
+import { batchLogRecordExists } from './batch-run'
 
 const repo = { owner: 'acme', repo: 'widgets' }
 const tranche = 'status-test'
@@ -225,6 +233,7 @@ test('records transitions once and makes the same dispatch and merge decisions w
   expect(disabled.records).toEqual([])
   expect(unwritable.errors.length).toBeGreaterThan(0)
   expect(enabled.records.map((record) => [record.eventName, record.attributes['vinaya.batch.task.number']])).toEqual([
+    ['vinaya.batch.task_waiting', '1'],
     ['vinaya.batch.task_dispatched', '1'],
     ['vinaya.batch.task_waiting', '2'],
     ['vinaya.batch.task_paused', '1'],
@@ -232,11 +241,17 @@ test('records transitions once and makes the same dispatch and merge decisions w
     ['vinaya.batch.task_waiting', '1'],
     ['vinaya.batch.task_ready_to_merge', '1'],
     ['vinaya.batch.task_merged', '1'],
+    ['vinaya.batch.task_waiting', '2'],
     ['vinaya.batch.task_dispatched', '2'],
     ['vinaya.batch.task_ready_to_merge', '2'],
     ['vinaya.batch.task_merged', '2'],
     ['vinaya.batch.completed', undefined]
   ])
+  expect(
+    enabled.records
+      .filter((record) => record.attributes['vinaya.reason'] === 'ready to dispatch')
+      .map((record) => record.attributes['vinaya.batch.task.number'])
+  ).toEqual(['1', '2'])
   expect(enabled.records.at(-1)?.attributes).toMatchObject({
     'vinaya.batch.task_numbers': ['1', '2', '3'],
     'vinaya.batch.task_issues': [101, 102, 103],
@@ -267,6 +282,68 @@ test('read-only status rejects a world-writable batch directory', () => {
   expect(() => readBatchRecord(root, scope, true)).toThrow('Untrusted batch directory')
 })
 
+test('a merge-condition read failure leaves the other rows available', async () => {
+  const w = world([task(1), task(2)])
+  w.runs.set('1', published)
+  w.forge.set('1', open(11))
+  w.forge.set('2', merged(12))
+  const rows = await readBatchRows(w.batch, w.deps, () => {
+    throw new Error('principals could not be read')
+  })
+  expect(rows).toEqual([
+    {
+      task: '1',
+      issue: 101,
+      disposition: 'waiting_on_ci',
+      reason: 'Could not read merge conditions: principals could not be read'
+    },
+    { task: '2', issue: 102, disposition: 'merged' }
+  ])
+})
+
+test('recovers an interrupted Log checkpoint using the event receipt', () => {
+  world([task(1)])
+  const scope = { batch: tranche, repo }
+  const receipts = new Set<string>()
+  const write = (key: string, writerId: string, interrupted?: 'before' | 'after') =>
+    recordBatchLogTransition(root, scope, key, 'fingerprint', {
+      force: false,
+      recorded: (id) => receipts.has(id),
+      open: () => ({
+        writerId,
+        write: () => {
+          if (interrupted === 'before') throw new Error('interrupted before emission')
+          receipts.add(writerId)
+          if (interrupted === 'after') throw new Error('interrupted after emission')
+        }
+      })
+    })
+  expect(write('before', 'first', 'before')).toBe(false)
+  expect(write('before', 'retry')).toBe(true)
+  expect(write('after', 'written', 'after')).toBe(false)
+  expect(write('after', 'duplicate')).toBe(true)
+  expect([...receipts]).toEqual(['retry', 'written'])
+})
+
+test('an SDK transition produces a verifiable receipt in its local copy', async () => {
+  const w = world([task(1)])
+  const folder = join(root, 'telemetry')
+  const repository = `${repo.owner}/${repo.repo}`
+  const log = connect({
+    runId: w.batch.id,
+    repository,
+    repoRoot: process.cwd(),
+    destination: { folder }
+  })
+  try {
+    expect(batchLogRecordExists(folder, repository, w.batch.id, log.writerId)).toBe(false)
+    log.batch.started({ tranche, batchId: w.batch.id })
+    expect(batchLogRecordExists(folder, repository, w.batch.id, log.writerId)).toBe(true)
+  } finally {
+    await log.shutdown()
+  }
+})
+
 test('a cancelled exit records the cancellation and its waiting dependant once across restarts', async () => {
   const w = world([task(1), task(2, { dependsOn: ['#101'] })])
   w.cancelled.add(101)
@@ -281,6 +358,11 @@ test('a cancelled exit records the cancellation and its waiting dependant once a
     expect(await createBatchController(w.batch, deps).run()).toBe(4)
     expect(events).toHaveLength(1)
     expect(events[0]?.tasks.map(({ outcome }) => outcome)).toEqual(['cancelled', 'waiting_dependency'])
+    w.cancelled.add(102)
+    expect(await createBatchController(w.batch, deps).run()).toBe(4)
+    expect(await createBatchController(w.batch, deps).run()).toBe(4)
+    expect(events).toHaveLength(2)
+    expect(events[1]?.tasks.map(({ outcome }) => outcome)).toEqual(['cancelled', 'cancelled'])
     expect(w.actions).toEqual([])
   } finally {
     await log.shutdown()

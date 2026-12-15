@@ -343,13 +343,22 @@ function acquireBatchLock(runtimeDir: string, path: string, isAlive: (pid: numbe
   return null
 }
 
-/** Checkpoint the last attempted Log transition without making the Log part of batch policy. */
-export function claimBatchLogTransition(
+export type BatchLogAttempt = {
+  writerId: string
+  write: () => void
+}
+
+/** A pending checkpoint names one SDK writer. Its local record confirms delivery after a restart. */
+export function recordBatchLogTransition(
   runtimeDir: string,
   scope: BatchScope,
   key: string,
   fingerprint: string,
-  force = false
+  options: {
+    force: boolean
+    open: () => BatchLogAttempt | undefined
+    recorded: (writerId: string) => boolean
+  }
 ): boolean {
   try {
     requireSafeTask(key)
@@ -358,28 +367,43 @@ export function claimBatchLogTransition(
     const lock = acquireBatchLock(runtimeDir, lockPath, pidAlive)
     if (!lock) return false
     try {
-      if (!force) {
+      let previous: string | undefined
+      try {
+        previous = readTrustedBatchFile(path, runtimeDir)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
+      function save(value: string): void {
+        const temporary = `${path}.${randomUUID()}`
+        if (!exclusiveCreateFile(temporary, value, runtimeDir).created) throw new Error('Log checkpoint already exists')
         try {
-          if (readFileSync(path, 'utf8') === fingerprint) return false
+          renameSync(temporary, path)
         } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+          unlinkSync(temporary)
+          throw error
+        }
+        syncDirectory(dirname(path))
+      }
+      if (!options.force) {
+        const [last, writerId] = previous?.split('\n') ?? []
+        if (last === fingerprint && (!writerId || options.recorded(writerId))) {
+          if (writerId) save(fingerprint)
+          return true
         }
       }
-      const temporary = `${path}.${randomUUID()}`
-      if (!exclusiveCreateFile(temporary, fingerprint, runtimeDir).created) return false
-      try {
-        renameSync(temporary, path)
-      } catch (error) {
-        unlinkSync(temporary)
-        throw error
-      }
+      const attempt = options.open()
+      if (!attempt) return false
+      save(`${fingerprint}\n${attempt.writerId}`)
+      attempt.write()
+      if (!options.recorded(attempt.writerId)) return false
+      save(fingerprint)
       return true
     } finally {
       lock.release()
     }
   } catch {
-    // A missing checkpoint must never hold a batch decision.
-    return true
+    // A missing checkpoint must never hold a batch decision or cause an untracked write.
+    return false
   }
 }
 

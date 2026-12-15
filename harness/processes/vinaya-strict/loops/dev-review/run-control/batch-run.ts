@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto'
-import { connect, defaultRuntimeDir, type LogHandle } from '@attalabs/vinaya-log-sdk'
+import { closeSync, constants, fstatSync, fsyncSync, openSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { connect, defaultRuntimeDir, type LogHandle, readOtlpDocument, repoSegment } from '@attalabs/vinaya-log-sdk'
 import { resolveOriginRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import { repoRoot } from '@harness/kernel/connectors/git/diff-evidence'
+import { syncDirectory } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { processLocalCopyPlace } from '@harness/kernel/log/log-sink'
 import { isSafeRepoSegment, runtimeDirForRepoAsync } from '@harness/kernel/run-paths'
 import { loadConfigChecked } from '@harness/workflow/integration/config/compose'
 import { createForgeSource } from '@harness/workflow/tools/sources/forge-adapter'
 import { DISPATCH_EFFORT_LEVELS, DISPATCH_EFFORT_REFUSAL } from '../dispatch/dispatch'
-import { createDefaultBatchController } from './batch-controller'
+import { type BatchLogDelivery, createDefaultBatchController } from './batch-controller'
 import type { BatchRecord } from './batch-record'
 import { startBatch } from './batch-start'
 
@@ -34,15 +37,56 @@ export async function resolveBatchRepo() {
   return repo
 }
 
+/** A transition uses a fresh SDK writer, so its first segment is the receipt for its one event. */
+export function batchLogRecordExists(
+  folder: string,
+  repository: string | undefined,
+  batchId: string,
+  writerId: string
+): boolean {
+  const uuid = /^[0-9a-f-]{36}$/i
+  if (!uuid.test(batchId) || !uuid.test(writerId)) return false
+  const directory = join(folder, repoSegment(repository))
+  const path = join(directory, `${batchId}~${writerId}~000000000000.logs.jsonl`)
+  let fd: number
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw error
+  }
+  try {
+    if (!fstatSync(fd).isFile()) return false
+    const line = readFileSync(fd, 'utf8')
+    if (
+      !line.endsWith('\n') ||
+      !readOtlpDocument(JSON.parse(line), path)?.some((event) => event.writerId === writerId)
+    ) {
+      return false
+    }
+    fsyncSync(fd)
+    syncDirectory(directory)
+    return true
+  } finally {
+    closeSync(fd)
+  }
+}
+
 /** Start or continue the checkout's batch. The Log handle follows the batch's stored identity. */
 export async function runBatch(input: BatchRunInput, hooks: { onRecord?: (record: BatchRecord) => void } = {}) {
   let log: LogHandle | undefined
   let repo: Awaited<ReturnType<typeof resolveBatchRepo>> | undefined
   let runtimeDir: string | undefined
+  let logPlace: ReturnType<typeof processLocalCopyPlace>
+  let lookedUpLog = false
   function openLog(batchId: string): LogHandle | undefined {
     try {
       const repository = repo ? `${repo.owner}/${repo.repo}` : undefined
-      const place = processLocalCopyPlace(repository)
+      if (!lookedUpLog) {
+        lookedUpLog = true
+        logPlace = processLocalCopyPlace(repository)
+      }
+      const place = logPlace
       if (!place) return undefined
       return connect({
         runId: batchId,
@@ -56,6 +100,28 @@ export async function runBatch(input: BatchRunInput, hooks: { onRecord?: (record
     } catch {
       // Resolving or opening telemetry is independent of starting the batch.
       return undefined
+    }
+  }
+
+  function deliveryFor(batchId: string): BatchLogDelivery {
+    const repository = repo ? `${repo.owner}/${repo.repo}` : undefined
+    return {
+      open: (emit) => {
+        const handle = openLog(batchId)
+        if (!handle?.enabled) return undefined
+        return {
+          writerId: handle.writerId,
+          write: () => {
+            emit(handle.batch)
+            void handle.shutdown()
+          }
+        }
+      },
+      recorded: (writerId) =>
+        logPlace !== undefined &&
+        [logPlace.folder, join(defaultRuntimeDir(repository), 'logs')].some((folder) =>
+          batchLogRecordExists(folder, repository, batchId, writerId)
+        )
     }
   }
 
@@ -98,7 +164,7 @@ export async function runBatch(input: BatchRunInput, hooks: { onRecord?: (record
       record,
       { runtimeDir, repo },
       (line) => console.error(line),
-      log?.enabled ? log.batch : undefined
+      log?.enabled ? deliveryFor(record.id) : undefined
     )
     return { record, exitCode: await controller.run() }
   } finally {
