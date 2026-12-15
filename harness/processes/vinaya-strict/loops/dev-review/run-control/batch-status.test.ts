@@ -388,12 +388,16 @@ test('a restarted controller replays the saved dispatch before observing publica
   }
 })
 
-test('a restart can recover a dispatch before its Log checkpoint exists', async () => {
+test('a restart recovers an unconfirmed dispatch that paused before publication', async () => {
   const selected = task(1)
   const w = world([selected])
   const { claim } = recordDispatchClaim(root, repo, w.batch, selected)
-  w.runs.set('1', published)
-  w.forge.set('1', open(11))
+  w.runs.set('1', {
+    ...NO_RUN,
+    recorded: true,
+    pausedAt: claim.claimedAt,
+    pause: { reason: 'escalation', disposition: 'awaiting_ruling' }
+  })
   const log = connect({ runId: w.batch.id, repoRoot: root, destination: false })
   const dispatches: string[] = []
   const deps: BatchControllerDeps = {
@@ -403,8 +407,7 @@ test('a restart can recover a dispatch before its Log checkpoint exists', async 
         caller: `batch:${tranche}`,
         target: { tranche, id: selected.id },
         requestId: 'launch-id',
-        startedAt: claim.claimedAt,
-        confirmedAt: claim.claimedAt
+        startedAt: claim.claimedAt
       }
     ],
     batchLog: {
@@ -422,6 +425,108 @@ test('a restart can recover a dispatch before its Log checkpoint exists', async 
   } finally {
     await log.shutdown()
   }
+})
+
+test('a completed batch replays the merge after an earlier event could not be delivered', async () => {
+  const w = world([task(1)])
+  w.runs.set('1', published)
+  w.forge.set('1', open(11))
+  const log = connect({ runId: w.batch.id, repoRoot: root, destination: false })
+  const events: string[] = []
+  const receipts = new Set<string>()
+  let online = false
+  const deps: BatchControllerDeps = {
+    ...w.deps,
+    merge: async () => {
+      w.forge.set('1', merged(11))
+      return { kind: 'merged', head }
+    },
+    batchLogDelivery: {
+      open: (emit) => {
+        const writerId = randomUUID()
+        return {
+          writerId,
+          write: () => {
+            if (!online) return
+            emit({
+              ...log.batch,
+              taskReadyToMerge: () => {
+                events.push('ready')
+              },
+              taskMerged: () => {
+                events.push('merged')
+              },
+              completed: () => {
+                events.push('completed')
+              }
+            })
+            receipts.add(writerId)
+          }
+        }
+      },
+      recorded: (writerId) => receipts.has(writerId)
+    }
+  }
+  try {
+    expect((await createBatchController(w.batch, deps).tick()).completed).not.toBeNull()
+    expect(events).toEqual([])
+    online = true
+    const restarted = createBatchController(w.batch, deps)
+    await restarted.tick()
+    await restarted.tick()
+    expect(events).toEqual(['ready', 'merged', 'completed'])
+  } finally {
+    await log.shutdown()
+  }
+})
+
+test('a writer queues a new transition even while another writer holds the delivery lock', () => {
+  world([task(1)])
+  const scope = { batch: tranche, repo }
+  const receipts = new Set<string>()
+  const events: string[] = []
+  const named = { taskNumber: '1', issue: 101 }
+  const options: Parameters<typeof recordBatchLogTransition>[4] = {
+    recorded: (id) => receipts.has(id),
+    open: (event) => {
+      const writerId = randomUUID()
+      return {
+        writerId,
+        write: () => {
+          events.push(event.kind)
+          if (event.kind === 'taskWaiting') {
+            expect(
+              recordBatchLogTransition(
+                root,
+                scope,
+                'task-1',
+                {
+                  fingerprint: 'ready',
+                  event: { kind: 'taskReadyToMerge', task: named }
+                },
+                options
+              )
+            ).toBe(false)
+          }
+          receipts.add(writerId)
+        }
+      }
+    }
+  }
+  expect(
+    recordBatchLogTransition(
+      root,
+      scope,
+      'task-1',
+      {
+        fingerprint: 'waiting',
+        event: { kind: 'taskWaiting', task: named, reason: 'checks pending' }
+      },
+      options
+    )
+  ).toBe(true)
+  expect(recordBatchLogTransition(root, scope, 'task-1', undefined, options)).toBe(true)
+  expect(events).toEqual(['taskWaiting', 'taskReadyToMerge'])
 })
 
 test('a stale merge refusal cannot replace an already recorded merge', async () => {

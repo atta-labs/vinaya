@@ -35,6 +35,8 @@ export type BatchRunReading = {
   driverLive: boolean
   publishedRound: number | null
   pause: BatchPauseReading | null
+  /** Time of an on-host pause record, when available. */
+  pausedAt?: string | undefined
 }
 
 export const NO_RUN: BatchRunReading = { recorded: false, driverLive: false, publishedRound: null, pause: null }

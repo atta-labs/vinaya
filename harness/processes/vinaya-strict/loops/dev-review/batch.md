@@ -294,16 +294,19 @@ condition holds it back. Status never starts or merges a task.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:event = { kind: 'taskWaiting', task: named, reason: 'running' } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:terminal: kind === 'merged' -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:recordDispatch(task, start.startedAt, start.requestId) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:if (!exclusiveCreateFile(queued, JSON.stringify(next), runtimeDir).created) return false -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const pausedAfterStart = -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const outcomes = tasks.map(({ taskNumber, issue, outcome }) => [taskNumber, issue, outcome]) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:outcome: outcome.kind, -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (ending === 'cancelled') await recordCancelledEnding(decisions) -->
 The batch writes start and refusal events, dispatches, changes in observed task
 disposition, and merges on its own Log trace. A transition back to running
 without a new launch uses the task waiting event with reason `running`.
-The controller checks a pending transition against its writer's local Log
-record on restart and replays the saved event if missing. Once it records a
-merge, stale observations cannot replace it. Restart also checks the batch's
-start claims for launches whose event was never saved.
+The controller queues events before taking the delivery lock. On restart it
+checks pending writes against the writer's local Log and replays missing
+events. A recorded merge survives stale observations. Restart also checks
+the batch's start claims for launches whose event was never saved, including
+a worker that reached a pause after its start claim was accepted.
 The completion event carries each task's outcome, its ruling count, and batch
 wall time. A resumable cancelled exit records the outcomes of dependants still
 waiting separately from final settlement. A change in ruling counts alone

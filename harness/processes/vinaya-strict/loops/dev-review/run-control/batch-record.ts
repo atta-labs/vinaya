@@ -6,6 +6,7 @@ import {
   lstatSync,
   openSync,
   readFileSync,
+  readdirSync,
   renameSync,
   statSync,
   unlinkSync
@@ -364,6 +365,12 @@ const batchLogEventSchema = z.discriminatedUnion('kind', [
 ])
 export type BatchLogEvent = z.infer<typeof batchLogEventSchema>
 
+const queuedLogEventSchema = z.object({
+  fingerprint: z.string(),
+  event: batchLogEventSchema,
+  terminal: z.boolean().optional()
+})
+
 const logCheckpointSchema = z.object({
   fingerprint: z.string(),
   terminal: z.boolean(),
@@ -375,7 +382,7 @@ export function recordBatchLogTransition(
   runtimeDir: string,
   scope: BatchScope,
   key: string,
-  next: { fingerprint: string; event: BatchLogEvent; terminal?: boolean } | undefined,
+  next: z.infer<typeof queuedLogEventSchema> | undefined,
   options: {
     open: (event: BatchLogEvent) => BatchLogAttempt | undefined
     recorded: (writerId: string) => boolean
@@ -384,9 +391,32 @@ export function recordBatchLogTransition(
   try {
     requireSafeTask(key)
     const path = runPath(runtimeDir, scope, { area: 'control', file: `log-${key}.json` })
+    const directory = dirname(path)
+    const prefix = `log-queue-${key}~`
+    // Publish the payload before competing for the delivery lock. The holder may be waiting on an older event.
+    if (next) {
+      const timestamp = Math.floor((performance.timeOrigin + performance.now()) * 1000).toString()
+      const name = `${prefix}${timestamp}-${randomUUID()}.json`
+      const queued = runPath(runtimeDir, scope, { area: 'control', file: name })
+      if (!exclusiveCreateFile(queued, JSON.stringify(next), runtimeDir).created) return false
+    }
+    const queuedNames = () =>
+      readdirSync(directory)
+        .filter((name) => name.startsWith(prefix) && /^\d+-[\da-f-]{36}\.json$/.test(name.slice(prefix.length)))
+        .sort()
     if (!next) {
-      const checkpoint = readTrustedBatchFile(path, runtimeDir)
-      if (!checkpoint.startsWith('{') || !logCheckpointSchema.parse(JSON.parse(checkpoint)).pending) return true
+      let checkpoint: string | undefined
+      try {
+        checkpoint = readTrustedBatchFile(path, runtimeDir)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
+      if (
+        !queuedNames().length &&
+        !(checkpoint?.startsWith('{') && logCheckpointSchema.parse(JSON.parse(checkpoint)).pending)
+      ) {
+        return true
+      }
     }
     const lockPath = runPath(runtimeDir, scope, { area: 'control', file: `log-${key}.lock` })
     const lock = acquireBatchLock(runtimeDir, lockPath, pidAlive)
@@ -418,7 +448,7 @@ export function recordBatchLogTransition(
         save(JSON.stringify({ fingerprint: checkpoint.fingerprint, terminal: checkpoint.terminal }))
         return true
       }
-      const current = previous?.startsWith('{') ? logCheckpointSchema.parse(JSON.parse(previous)) : undefined
+      let current = previous?.startsWith('{') ? logCheckpointSchema.parse(JSON.parse(previous)) : undefined
       if (current?.pending) {
         const { writerId, event } = current.pending
         if (options.recorded(writerId)) {
@@ -427,14 +457,28 @@ export function recordBatchLogTransition(
           return false
         }
       }
-      if (!next || current?.terminal || current?.fingerprint === next.fingerprint) return true
       // Earlier checkpoints had no payload. Keep confirmed fingerprints and check the receipt of pending ones.
       const [legacyFingerprint, legacyWriter] = previous?.split('\n') ?? []
-      if (!current && legacyFingerprint === next.fingerprint && (!legacyWriter || options.recorded(legacyWriter))) {
-        save(JSON.stringify({ fingerprint: next.fingerprint, terminal: next.terminal ?? false }))
-        return true
+      for (const name of queuedNames()) {
+        const queued = runPath(runtimeDir, scope, { area: 'control', file: name })
+        const {
+          fingerprint,
+          event,
+          terminal = false
+        } = queuedLogEventSchema.parse(JSON.parse(readTrustedBatchFile(queued, runtimeDir)))
+        if (!current?.terminal && current?.fingerprint !== fingerprint) {
+          const checkpoint = { fingerprint, terminal }
+          if (!current && legacyFingerprint === fingerprint && (!legacyWriter || options.recorded(legacyWriter))) {
+            save(JSON.stringify(checkpoint))
+          } else if (!deliver(checkpoint, event)) {
+            return false
+          }
+          current = checkpoint
+        }
+        unlinkSync(queued)
+        syncDirectory(directory)
       }
-      return deliver({ fingerprint: next.fingerprint, terminal: next.terminal ?? false }, next.event)
+      return true
     } finally {
       lock.release()
     }

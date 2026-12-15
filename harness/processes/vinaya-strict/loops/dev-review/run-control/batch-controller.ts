@@ -35,7 +35,7 @@ import {
   recordDispatchClaim
 } from './batch-record'
 import { getProcessSnapshot } from '../dispatch/dispatch'
-import { isDriverPidAlive } from '../standalone/dev-review-loop/pause-resume.js'
+import { isDriverPidAlive, readPauseState } from '../standalone/dev-review-loop/pause-resume.js'
 import { engineRunInFlight } from './task-run-engine'
 import {
   claimLaunchIsAlive,
@@ -570,9 +570,12 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         const startedAt = Date.parse(start.startedAt)
         if (claim?.batchId !== batch.id || !Number.isFinite(startedAt) || startedAt < Date.parse(claim.claimedAt))
           continue
-        const run = gathered?.snapshot.tasks.find(({ id }) => id === task.id)?.run
+        const run =
+          gathered?.snapshot.tasks.find(({ id }) => id === task.id)?.run ??
+          (gathered ? undefined : deps.readRun(task, batch))
+        const pausedAfterStart = run?.recorded && Date.parse(run.pausedAt ?? '') >= startedAt
         // A start reservation by itself is not evidence that a child was launched.
-        if (start.pid !== undefined || start.confirmedAt || run?.publishedRound != null) {
+        if (start.pid !== undefined || start.confirmedAt || run?.publishedRound != null || pausedAfterStart) {
           recordDispatch(task, start.startedAt, start.requestId)
         }
       }
@@ -880,6 +883,7 @@ export function readRunOnThisHost(task: BatchTask, batch: Pick<BatchRecord, 'tra
         recorded: true,
         driverLive: false,
         publishedRound: null,
+        pausedAt: readPauseState(root, task.issue)?.pausedAt,
         pause: { reason: state.reason, detail: state.detail, disposition: resolvePauseDisposition(task.issue) }
       }
     case 'exited':
