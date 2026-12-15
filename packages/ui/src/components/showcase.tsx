@@ -533,7 +533,7 @@ export function ShowcaseGrid({
   tint?: FrameTint
   tintFrom?: FrameTintFrom
   tintTo?: 'band' | 'black'
-  /** The band alive: the theme's colours drifting over it slowly, gathering on the tile under the pointer (`ShowcaseGridWash`). */
+  /** For tiles that open somewhere: a soft light over the tile under the pointer, strongest at the pointer (`ShowcaseGridWash`). */
   alive?: boolean
   className?: string
   children: ReactNode
@@ -545,7 +545,7 @@ export function ShowcaseGrid({
       tint={tint}
       tintFrom={tintFrom}
       tintTo={tintTo}
-      className={cn('grid grid-cols-1 md:grid-cols-6', alive && 'isolate', className)}
+      className={cn('grid grid-cols-1 md:grid-cols-6', alive && 'relative isolate', className)}
     >
       {alive && <ShowcaseGridWash />}
       {children}
