@@ -5,6 +5,7 @@ import {
   isValidElement,
   type ReactElement,
   type ReactNode,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState
@@ -41,9 +42,10 @@ export interface PreviewMenuEntry {
 }
 
 /** The menu's frame: the list on the left sets the height; the panel on the right takes exactly that height. */
-export function PreviewMenu({ list, panel }: { list: ReactNode; panel: ReactNode }) {
+export function PreviewMenu({ list, panel, gap }: { list: ReactNode; panel: ReactNode; gap: string }) {
+  // as far apart as the menu's band is thick: the caller passes its band's gap (`FRAME_BAND`)
   return (
-    <div className='grid grid-cols-[minmax(0,13rem)_minmax(0,1fr)] gap-3'>
+    <div className={cn('grid grid-cols-[minmax(0,13rem)_minmax(0,1fr)]', gap)}>
       {list}
       {/* the panel is laid over its cell, so it never makes the row taller than the list */}
       <div className='relative'>
@@ -55,7 +57,8 @@ export function PreviewMenu({ list, panel }: { list: ReactNode; panel: ReactNode
 
 /** The left-hand list: its rows one under the other, each the same height. */
 export function PreviewMenuList({ children }: { children: ReactNode }) {
-  return <ul className='flex flex-col gap-2'>{children}</ul>
+  // one tile on the menu's band, its rows inside it
+  return <ul className='flex flex-col gap-2 rounded-xl bg-popover p-1.5'>{children}</ul>
 }
 
 /** A menu link's states, the same on every row and on the overview card above them. */
@@ -131,18 +134,54 @@ export function PreviewMenuItem({
   )
 }
 
-/** The right-hand panel: the pointed-at row's name, its title and line, and its picture in the fixed picture area. */
+/**
+ * The right-hand panel: the pointed-at row's name, its title and line, and its picture in the fixed picture area. The
+ * card itself stays put while the pointer moves from row to row; only what is inside it fades to the new row's.
+ */
 export function PreviewMenuPanel({ entry }: { entry: PreviewMenuEntry }) {
-  const preview = entry.preview
+  // The row the pointer just left: its content stays laid over the new row's and fades out as the new one fades in,
+  // so the card never shows empty between the two.
+  // It is decided while rendering, not in an effect, so the left row's content is never unmounted in between.
+  const [shown, setShown] = useState(entry)
+  const [leaving, setLeaving] = useState<PreviewMenuEntry | null>(null)
+  if (shown.href !== entry.href) {
+    setLeaving(shown)
+    setShown(entry)
+  }
+  useEffect(() => {
+    if (!leaving) return
+    const timer = window.setTimeout(() => setLeaving(null), CROSS_FADE_MS)
+    return () => window.clearTimeout(timer)
+  }, [leaving])
+  const layers = leaving && leaving.href !== entry.href ? [leaving, entry] : [entry]
   return (
     <NextLink
-      key={entry.href}
       variant='unstyled'
       href={entry.href}
       tabIndex={-1}
       aria-hidden='true'
       onClick={() => closeNavigationMenus()}
-      className='flex h-full min-h-0 animate-in flex-col justify-between gap-2 overflow-hidden rounded-xl border border-border bg-card p-2.5 text-foreground transition-colors duration-150 fade-in hover:border-foreground/15 motion-reduce:animate-none'
+      className='grid h-full min-h-0 grid-cols-1 grid-rows-1 overflow-hidden rounded-xl bg-popover p-2.5 text-foreground'
+    >
+      {layers.map((layer) => (
+        <PreviewMenuContent key={layer.href} entry={layer} leaving={layer !== entry} />
+      ))}
+    </NextLink>
+  )
+}
+
+// How long the panel's content takes to cross-fade from one row's to the next.
+const CROSS_FADE_MS = 300
+
+/** One row's content in the panel: fading in while it is the pointed-at row's, fading out once it is not. */
+function PreviewMenuContent({ entry, leaving }: { entry: PreviewMenuEntry; leaving: boolean }) {
+  const preview = entry.preview
+  return (
+    <span
+      className={cn(
+        'col-start-1 row-start-1 flex min-h-0 flex-col justify-between gap-2 duration-300 ease-out motion-reduce:animate-none motion-reduce:transition-none',
+        leaving ? 'pointer-events-none opacity-0 transition-opacity' : 'animate-in fade-in'
+      )}
     >
       <span className='flex flex-col gap-1.5'>
         <Text tracking='widest' caps as='span' size='xs' family='mono' tone='accent'>
@@ -158,7 +197,7 @@ export function PreviewMenuPanel({ entry }: { entry: PreviewMenuEntry }) {
         )}
       </span>
       {preview?.art && <PreviewMenuArt>{preview.art}</PreviewMenuArt>}
-    </NextLink>
+    </span>
   )
 }
 

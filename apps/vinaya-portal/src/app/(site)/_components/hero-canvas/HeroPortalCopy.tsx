@@ -94,6 +94,11 @@ function LoopWord({ tail }: { tail: string }) {
   )
 }
 
+/** Writes a data attribute only when its value changes: a write every frame makes the browser restyle the page. */
+function setData(el: HTMLElement, key: string, value: string) {
+  if (el.dataset[key] !== value) el.dataset[key] = value
+}
+
 export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: HeroTimeline }) {
   const firstScreen = timeline.firstScreen
   /* on one screen the title of what Vinaya is stands at the bottom left from the first moment, and the name comes
@@ -135,22 +140,22 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
       if (seeMoreRef.current) {
         const away = clamp01(scrolled / (window.innerHeight * 0.1))
         seeMoreRef.current.style.opacity = (1 - away).toFixed(3)
-        seeMoreRef.current.inert = away >= 1
+        if (seeMoreRef.current.inert !== away >= 1) seeMoreRef.current.inert = away >= 1
       }
       /* the name and the way in step aside while the dive the Discover button asked for plays */
       const diving = viewport.dataset.heroDiscover === 'on'
       root.style.opacity = diving ? '0' : '1'
-      root.inert = diving
+      if (root.inert !== diving) root.inert = diving
       const atRing = viewport.dataset.heroAtRing === 'on'
       /* the title comes in while the mark's last particles land (the viewport's `data-hero-title`, hero-scene.js), so
          it is there as the hexagon closes; its letters play each time, and are ready to play again once it is gone */
       const titled = viewport.dataset.heroTitle === 'on'
-      if (ringRef.current) ringRef.current.dataset.on = titled ? 'on' : 'off'
+      if (ringRef.current) setData(ringRef.current, 'on', titled ? 'on' : 'off')
       /* on one screen the title stays from the first moment; the install command joins it as the mark closes */
-      if (shrinkRef.current) shrinkRef.current.dataset.on = firstScreen && titled ? 'on' : 'off'
+      if (shrinkRef.current) setData(shrinkRef.current, 'on', firstScreen && titled ? 'on' : 'off')
       if (installRef.current) {
-        installRef.current.dataset.on = titled ? 'on' : 'off'
-        installRef.current.inert = !titled
+        setData(installRef.current, 'on', titled ? 'on' : 'off')
+        if (installRef.current.inert !== !titled) installRef.current.inert = !titled
       }
       const title = titleRef.current
       if (title && titled !== 'play' in title.dataset) {
@@ -178,15 +183,16 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
       const bar = document.querySelector<HTMLElement>(BAR)
       const pos = -rect.top
       if (bar) {
-        bar.style.transition = BAR_SLIDE
+        if (bar.style.transition !== BAR_SLIDE) bar.style.transition = BAR_SLIDE
         if (pos > last + 0.5 && pos > 4) hidden = true
         else if (pos < last - 0.5 || pos <= 4) hidden = false
         if (atRing) hidden = false
         bar.style.transform = hidden ? 'translateY(-100%)' : ''
         /* a hero one screen tall has no track to finish: it is past once it has scrolled out */
         const past = span > 0 ? p >= 0.999 : pos >= rect.height - 1
-        root.dataset.portalBar = past ? 'past' : 'hold'
-        for (const el of bar.querySelectorAll<HTMLElement>(BAR_LATER)) el.inert = !past
+        setData(root, 'portalBar', past ? 'past' : 'hold')
+        // written only when it changes: setting `inert` every frame makes the browser redo its work for the whole bar
+        for (const el of bar.querySelectorAll<HTMLElement>(BAR_LATER)) if (el.inert !== !past) el.inert = !past
       }
       last = pos
     }

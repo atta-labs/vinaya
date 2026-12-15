@@ -5,6 +5,9 @@ import { usePathname } from 'next/navigation'
 import type { ReactNode, RefObject } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import {
+  FRAME_BAND,
+  Frame,
+  type FrameSize,
   Button,
   ChromeFrame,
   Sheet,
@@ -16,7 +19,9 @@ import {
   NavigationMenuContent,
   NavigationMenuLink,
   NavigationMenuTrigger,
+  NavigationMenuViewport,
   useAnyNavigationMenuOpen,
+  useNavigationMenuSurfaceOpen,
   ColorSchemeToggle,
   NextLink,
   cn,
@@ -32,6 +37,11 @@ import {
   PreviewMenuList,
   PreviewMenuPanel
 } from './preview-menu'
+
+/** The menus' band (`Frame`'s size): their panels, the gaps between their tiles and the surface's joins all take it, so
+ * changing it here (or the size itself in `Frame`) changes every menu at once. */
+const MENU_SIZE: FrameSize = 'md'
+const MENU_BAND = FRAME_BAND[MENU_SIZE]
 
 export interface TopBarLink {
   /**
@@ -224,7 +234,7 @@ function buildDefaultLogo(logoUrl: string | null | undefined, logoText: string, 
 
 /**
  * While a top-bar menu is open, the page under the bar is softly blurred (its colours unchanged), so the open panel reads on its own. The
- * layer starts at the bar's measured bottom (the bar and the panel, portalled above it, stay sharp), fades over
+ * layer starts at the foot of the bar's band (the bar, its band and the panel, portalled above it, stay sharp), fades over
  * 180ms (none under reduced motion), and a click on it closes the menu. It never takes the pointer while closed.
  */
 function MenuBackdrop({ bar }: { bar: RefObject<HTMLElement | null> }) {
@@ -232,7 +242,15 @@ function MenuBackdrop({ bar }: { bar: RefObject<HTMLElement | null> }) {
   const [top, setTop] = useState(0)
   useEffect(() => {
     if (!open) return
-    const measure = () => setTop(Math.max(0, bar.current?.getBoundingClientRect().bottom ?? 0))
+    // The layer starts under the bar's band too (the band the caller's chrome draws along the bar's foot while a menu
+    // is open, as its `::after`), so the blur never softens the band's edge.
+    const measure = () => {
+      const nav = bar.current
+      const chrome = nav?.querySelector('[data-slot=chrome-frame]')
+      const band = chrome ? getComputedStyle(chrome, '::after') : null
+      const below = band ? (Number.parseFloat(band.height) || 0) + (Number.parseFloat(band.marginTop) || 0) : 0
+      setTop(Math.max(0, (chrome ?? nav)?.getBoundingClientRect().bottom ?? 0) + below)
+    }
     measure()
     window.addEventListener('resize', measure)
     window.addEventListener('scroll', measure, true)
@@ -328,8 +346,8 @@ function SectionHeading({
           if (event.currentTarget.matches(':focus-visible')) onPoint?.()
         }}
         className={cn(
-          // the edge is an inset ring, not a border, so it takes no room and the icon lines up with the rows' below
-          'group/overview flex items-center gap-3 rounded-xl py-3.5 text-foreground ring-1 ring-inset ring-border/60',
+          // a tile on the menu's band, as the blocks below are; its icon lines up with the rows' below
+          'group/overview flex items-center gap-3 rounded-xl bg-popover py-3.5 text-foreground',
           MENU_INSET,
           MENU_LINK,
           pointed && 'bg-accent'
@@ -400,7 +418,7 @@ function SectionPanel({
   if (section.layout === 'preview') {
     const shown = (pointed === -1 ? section.overview : section.items[pointed]) ?? section.items[0]
     return (
-      <div className='flex flex-col gap-2 py-3 first:pt-0 last:pb-0'>
+      <div className={cn('flex flex-col', MENU_BAND.gap)}>
         {!hideHeading && (
           <SectionHeading
             section={section}
@@ -410,6 +428,7 @@ function SectionPanel({
           />
         )}
         <PreviewMenu
+          gap={MENU_BAND.gap}
           list={
             <PreviewMenuList>
               {section.items.map((groupItem, index) => (
@@ -423,7 +442,7 @@ function SectionPanel({
               ))}
             </PreviewMenuList>
           }
-          panel={shown && <PreviewMenuPanel key={shown.href} entry={shown} />}
+          panel={shown && <PreviewMenuPanel entry={shown} />}
         />
       </div>
     )
@@ -478,13 +497,14 @@ function SectionPanel({
 
   const cards = section.layout === 'cards'
   return (
-    <div className={cn('flex flex-col gap-2', hideHeading ? 'h-full' : 'py-3 first:pt-0 last:pb-0')}>
+    <div className={cn('flex flex-col', MENU_BAND.gap, hideHeading && 'h-full')}>
       {heading}
       <ul
         className={cn(
-          'grid gap-2',
+          // every block is a tile on the menu's band, as far apart as the band is thick
+          'grid',
+          MENU_BAND.gap,
           hideHeading && 'flex-1 auto-rows-fr',
-          cards && 'gap-2.5',
           PER_ROW[section.perRow ?? (cards ? 2 : 4)]
         )}
       >
@@ -494,7 +514,7 @@ function SectionPanel({
               active={isActive(groupItem.href, groupItem.exact)}
               render={itemLinkProps(groupItem)}
               className={cn(
-                'flex h-full rounded-md border border-border text-foreground hover:border-foreground/15 data-[active]:border-foreground/15 data-[active-item]:border-foreground/15',
+                'flex h-full rounded-xl bg-popover text-foreground',
                 MENU_LINK,
                 cards
                   ? 'min-h-16 items-center gap-2.5 rounded-xl p-2.5'
@@ -503,7 +523,8 @@ function SectionPanel({
             >
               {cards ? (
                 <>
-                  <span className='shrink-0 [&>svg]:size-8 [&>span>span>svg]:size-8'>{groupItem.icon}</span>
+                  {/* at the rows' size, so the overview's larger icon above leads the panel, as in the other menus */}
+                  <span className='flex shrink-0'>{menuIcon(groupItem.icon, 'row')}</span>
                   <span className='flex min-w-0 flex-col gap-0.5'>
                     {groupItem.eyebrow && (
                       <Text as='span' family='mono' size='xs' tracking='widest' tone='accent' caps>
@@ -668,28 +689,26 @@ function DesktopNavGroup({
       <NavigationMenu>
         {trigger}
         <NavigationMenuContent
+          variant='attached'
           placement={align === 'center' ? 'bottom' : 'bottom-start'}
           gutter={0}
           getAnchorRect={() => toBarBottom(rowRef.current)}
         >
           {item.sectionsLayout === 'beside' ? (
-            <div
-              className={cn(
-                'flex w-[min(46.5rem,calc(100vw-2rem))] flex-col gap-2 p-3',
-                panelClassName,
-                item.panelClassName
-              )}
+            <Frame
+              size={MENU_SIZE}
+              className={cn('flex w-[min(46.5rem,calc(100vw-2rem))] flex-col', panelClassName, item.panelClassName)}
             >
               {sections[0] && <SectionHeading section={sections[0]} />}
-              <div className='grid grid-cols-[minmax(0,1fr)_min(30%,11rem)] gap-3'>
-                <div className='min-w-0'>{sectionPanels}</div>
+              <div className={cn('grid grid-cols-[minmax(0,1fr)_min(30%,11rem)]', MENU_BAND.gap)}>
+                <div className={cn('flex min-w-0 flex-col', MENU_BAND.gap)}>{sectionPanels}</div>
                 {item.aside}
               </div>
-            </div>
+            </Frame>
           ) : item.sectionsLayout === 'columns' ? (
             // Columns side by side, the panel's own block (`aside`) beside them, the note along the foot.
-            <div className={cn('flex flex-col gap-3 p-4', panelClassName, item.panelClassName)}>
-              <div className='flex gap-4'>
+            <Frame size={MENU_SIZE} className={cn('flex flex-col', panelClassName, item.panelClassName)}>
+              <div className={cn('flex', MENU_BAND.gap)}>
                 <div
                   className={cn('grid gap-x-4 gap-y-0.5', (item.dense ? DENSE_COLUMNS_PANEL : COLUMNS_PANEL)[perRow])}
                 >
@@ -698,11 +717,12 @@ function DesktopNavGroup({
                 {item.aside}
               </div>
               {note}
-            </div>
+            </Frame>
           ) : (
-            <div
+            <Frame
+              size={MENU_SIZE}
               className={cn(
-                'flex flex-col divide-y divide-border p-3',
+                'flex flex-col',
                 // A row of three cards or more is the widest panel; cards and the preview list are narrower than tiles.
                 item.sections.some((section) => section.layout === 'cards' && (section.perRow ?? 2) > 2)
                   ? 'w-[min(56rem,calc(100vw-2rem))]'
@@ -716,9 +736,9 @@ function DesktopNavGroup({
               )}
             >
               {sectionPanels}
-              {item.aside && <div className='py-3 last:pb-1'>{item.aside}</div>}
+              {item.aside && <div>{item.aside}</div>}
               {note}
-            </div>
+            </Frame>
           )}
         </NavigationMenuContent>
       </NavigationMenu>
@@ -728,7 +748,12 @@ function DesktopNavGroup({
   return (
     <NavigationMenu>
       {trigger}
-      <NavigationMenuContent placement='bottom-start' gutter={0} getAnchorRect={(anchor) => toBarBottom(anchor)}>
+      <NavigationMenuContent
+        variant='attached'
+        placement='bottom-start'
+        gutter={0}
+        getAnchorRect={(anchor) => toBarBottom(anchor)}
+      >
         <ul className='grid w-64 gap-1 p-2'>
           {item.items.map((groupItem) => (
             <li key={groupItem.href}>
@@ -843,6 +868,9 @@ function TopBarNoAuth({
   const [mobileMenuOpen, setMobileMenuOpen] = useAutoCloseMobileSheet()
   const rowRef = useRef<HTMLDivElement>(null)
   const barRef = useRef<HTMLElement>(null)
+  // While the menus' surface shows, the bar wears its colour (`data-menu-open` is what the caller's chrome classes key
+  // on), fading back with it when the last menu closes.
+  const menuOpen = useNavigationMenuSurfaceOpen()
 
   // A row that opens a section of a page (`/page#section`) is never drawn as the active row: the path never carries
   // the anchor, so every section of the page would light at once. Its menu still lights, through `groupActive`.
@@ -854,15 +882,16 @@ function TopBarNoAuth({
   // Desktop nav links: absolutely centred in the bar, or (`navAlign='start'`) in the
   // left group after the logo, where `relative` anchors a group's dropdown panel.
   const desktopLinks = (
+    // it runs the bar's full height, so the way down from a name meets the open menu's surface at once
     <div
       ref={rowRef}
       className={cn(
         'hidden items-center gap-7 lg:flex',
         navClassName
-          ? cn('absolute', navClassName)
+          ? cn('absolute inset-y-0', navClassName)
           : navAlign === 'center'
-            ? 'absolute left-1/2 -translate-x-1/2'
-            : 'relative'
+            ? 'absolute inset-y-0 left-1/2 -translate-x-1/2'
+            : 'relative self-stretch'
       )}
     >
       {links.map((item) => {
@@ -896,9 +925,13 @@ function TopBarNoAuth({
   )
 
   return (
-    <nav ref={barRef} className='w-full'>
+    <nav ref={barRef} data-menu-open={menuOpen ? '' : undefined} className='w-full'>
       <MenuBackdrop bar={barRef} />
-      <ChromeFrame variant='topbar' className={chromeClassName}>
+      {/* The one surface every menu hangs on: it glides from menu to menu while their content cross-fades. */}
+      <NavigationMenuViewport />
+      {/* the whole bar is the menu's hover zone with the open menu's surface (`NavigationMenuViewport`): anywhere on it,
+          from its first element to its last, the open menu stays open; it closes once the pointer leaves both */}
+      <ChromeFrame variant='topbar' className={chromeClassName} data-navigation-menu-zone=''>
         {/* Logo — pinned left, then any leading actions */}
         {/* With leading actions the left side sizes to its content and the right side takes the rest. */}
         <div className={cn('flex items-center gap-6', leadingActions ? 'shrink-0' : 'flex-1')}>

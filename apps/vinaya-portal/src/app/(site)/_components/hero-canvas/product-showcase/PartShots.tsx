@@ -2,7 +2,8 @@
 
 import { ArrowRight, Check } from 'lucide-react'
 import { ChromeFrame, CodeBlock, ShowcasePiece, cn } from '@vinaya/ui'
-import type { ReactNode } from 'react'
+import { useInView, useReducedMotion } from 'motion/react'
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react'
 import { StatisticsBoardPieces } from '@/app/(site)/brain/statistics/_components/StatisticsShowcase'
 import { EngineEditor } from './EngineEditor'
 import { EngineGraph } from './EngineGraph'
@@ -27,26 +28,121 @@ function Bar({ name, children }: { name: string; children?: ReactNode }) {
 /** A file's lines: cut at the window's foot on a wide screen, scrolling on a phone. */
 const PHONE_SCROLL = 'min-h-0 flex-1 overflow-hidden max-md:overflow-auto'
 
+/** How many characters a second a file or an event is typed at. */
+const TYPE_PER_S = 90
+
+/**
+ * Text typing itself, a character at a time, on a clock: how many characters are written so far. It types the first
+ * time it comes on screen and then stays written; whole at once for a visitor who asked for less motion.
+ */
+function useTyped(length: number, place: RefObject<HTMLElement | null>) {
+  const seen = useInView(place, { once: true, margin: '-15% 0px' })
+  const reduced = useReducedMotion()
+  const [typed, setTyped] = useState(0)
+  useEffect(() => {
+    if (reduced) {
+      setTyped(length)
+      return
+    }
+    if (!seen) return
+    let start = 0
+    let frame = 0
+    const tick = (now: number) => {
+      if (!start) start = now
+      const at = Math.min(length, Math.floor(((now - start) / 1000) * TYPE_PER_S))
+      setTyped(at)
+      if (at < length) frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+  }, [length, seen, reduced])
+  return typed
+}
+
+/**
+ * Code typing itself into its window: the written part, a caret after it while it types, and the rest held unseen so
+ * the window keeps its size.
+ */
+function TypedCode({ children, className }: { children: string; className?: string }) {
+  const text = children.replace(/\n$/, '')
+  const place = useRef<HTMLDivElement>(null)
+  const typed = useTyped(text.length, place)
+  const typing = typed < text.length
+  return (
+    <div ref={place} className={PHONE_SCROLL}>
+      <CodeBlock className={cn('m-0 rounded-none border-0 bg-transparent px-5 py-4', className)}>
+        {text.slice(0, typed)}
+        {typing && <span aria-hidden className='inline-block h-[1.1em] w-[0.55em] translate-y-[0.15em] bg-ring' />}
+        <span aria-hidden className='opacity-0'>
+          {text.slice(typed)}
+        </span>
+      </CodeBlock>
+    </div>
+  )
+}
+
+/** A file in a window, typing itself a character at a time (`TypedCode`). */
 function FileWindow({ name, note, children }: { name: string; note?: string; children: string }) {
   return (
     <ChromeFrame variant='window' className='flex h-full flex-col'>
       <Bar name={name}>{note && <span className='text-muted-foreground'>{note}</span>}</Bar>
       {/* on a phone the file scrolls, to read all of it */}
-      <div className={PHONE_SCROLL}>
-        <CodeBlock className='m-0 rounded-none border-0 bg-transparent px-5 py-4 text-sm leading-6'>
-          {children}
-        </CodeBlock>
-      </div>
+      <TypedCode className='text-sm leading-6'>{children}</TypedCode>
     </ChromeFrame>
   )
 }
 
-/** A list of steps or records in a window, each with its mark. */
+/** How long one line takes to be written. */
+const WRITE_MS = 380
+
+/**
+ * A log writing itself: how many of its `count` lines are written so far. Each comes in after the last, the first
+ * time the log comes on screen, and then it stays written; whole at once for a visitor who asked for less motion.
+ */
+function useWritten(count: number, place: RefObject<HTMLElement | null>) {
+  const seen = useInView(place, { once: true, margin: '-15% 0px' })
+  const reduced = useReducedMotion()
+  const [written, setWritten] = useState(0)
+  useEffect(() => {
+    if (reduced) {
+      setWritten(count)
+      return
+    }
+    if (!seen) return
+    let tick = 0
+    const id = window.setInterval(() => {
+      tick += 1
+      setWritten(Math.min(tick, count))
+      if (tick >= count) window.clearInterval(id)
+    }, WRITE_MS)
+    return () => window.clearInterval(id)
+  }, [count, seen, reduced])
+  return written
+}
+
+/** One line of a log as it is written: hidden until its turn, then in, the newest lit for a moment. */
+function lineState(i: number, written: number) {
+  return cn(
+    'transition-[opacity,background-color] duration-500 ease-out motion-reduce:transition-none',
+    i < written ? 'opacity-100' : 'opacity-0',
+    i === written - 1 && 'bg-accent/60'
+  )
+}
+
+/** A list of steps or records in a window, each with its mark, written one after another. */
 function MarkList({ rows }: { rows: readonly { mark: ReactNode; tone: string; text: ReactNode; note?: string }[] }) {
+  const place = useRef<HTMLOListElement>(null)
+  const written = useWritten(rows.length, place)
   return (
-    <ol className='flex flex-col'>
+    <ol ref={place} className='flex flex-col'>
       {rows.map((row, i) => (
-        <li key={i} className='flex items-center gap-3 border-b border-border px-4 py-3 text-sm last:border-b-0'>
+        <li
+          key={i}
+          className={cn(
+            'flex items-center gap-3 border-b border-border px-4 py-3 text-sm last:border-b-0',
+            lineState(i, written)
+          )}
+        >
           <span aria-hidden className={cn('inline-flex size-5 shrink-0 items-center justify-center', row.tone)}>
             {row.mark}
           </span>
@@ -146,15 +242,17 @@ const ONE_EVENT = `{
 
 /** The Log, as it is written: one task's events behind, one of them opened in front, delivered as it happened. */
 export function LogShot() {
+  const place = useRef<HTMLOListElement>(null)
+  const written = useWritten(EVENTS.length, place)
   return (
     <>
-      <ShowcasePiece height='h-64' at='md:left-0 md:top-14 md:w-[72%]'>
+      <ShowcasePiece height='h-64' at='md:left-[4%] md:top-12 md:w-[64%]'>
         <ChromeFrame variant='window' className='flex h-full flex-col'>
           <Bar name='events.jsonl'>
             <span className='text-muted-foreground'>Example run</span>
           </Bar>
           <div className={PHONE_SCROLL}>
-            <ol className='flex flex-col font-mono text-xs'>
+            <ol ref={place} className='flex flex-col font-mono text-xs'>
               {EVENTS.map((row, i) => (
                 // the four rows that tell the task's story to a teammate are lit, and say it in words where the event's
                 // family would stand: a check failed, the checks passed, reviewers asked for changes, ready to merge
@@ -162,7 +260,8 @@ export function LogShot() {
                   key={i}
                   className={cn(
                     'grid grid-cols-[4rem_9rem_10.5rem_minmax(0,1fr)] items-baseline gap-3 border-b border-border/60 px-4 py-2',
-                    'story' in row && 'border-l-2 border-l-foreground bg-foreground/[0.06]'
+                    'story' in row && 'border-l-2 border-l-foreground bg-foreground/[0.06]',
+                    lineState(i, written)
                   )}
                 >
                   <span className='text-muted-foreground'>{row.ts}</span>
@@ -181,17 +280,13 @@ export function LogShot() {
           </div>
         </ChromeFrame>
       </ShowcasePiece>
-      <ShowcasePiece front height='h-100' at='md:right-[5%] md:top-[44%] md:w-[42%]'>
-        <div className='flex h-full flex-col'>
+      <ShowcasePiece front tall height='h-100' at='md:-right-[2%] md:-top-2 md:w-[38%]'>
+        <ChromeFrame variant='window' className='flex h-full flex-col'>
           <Bar name='one event, as written'>
             <span className='text-muted-foreground'>secrets redacted</span>
           </Bar>
-          <div className={PHONE_SCROLL}>
-            <CodeBlock className='m-0 rounded-none border-0 bg-transparent px-5 py-4 text-xs leading-5'>
-              {ONE_EVENT}
-            </CodeBlock>
-          </div>
-        </div>
+          <TypedCode className='text-xs leading-5'>{ONE_EVENT}</TypedCode>
+        </ChromeFrame>
       </ShowcasePiece>
     </>
   )
@@ -233,13 +328,13 @@ const RECORDS = [
 export function SdkShot() {
   return (
     <>
-      <ShowcasePiece height='h-64' at='md:left-0 md:top-14 md:w-[72%]'>
+      <ShowcasePiece height='h-64' at='md:left-[8%] md:top-14 md:w-[84%]'>
         <FileWindow name='deploy.ts' note='Node.js 22.13+'>
           {CALLS}
         </FileWindow>
       </ShowcasePiece>
-      <ShowcasePiece front height='h-90' at='md:right-[5%] md:top-[44%] md:w-[42%]'>
-        <div className='flex flex-col'>
+      <ShowcasePiece front height='h-90' at='md:right-0 md:top-[48%] md:w-[42%]'>
+        <ChromeFrame variant='window' className='flex flex-col'>
           <Bar name='what the run records' />
           <MarkList rows={RECORDS} />
           <div className='flex flex-wrap gap-2 border-t border-border px-4 py-3 font-mono text-xs text-muted-foreground'>
@@ -249,7 +344,7 @@ export function SdkShot() {
               </span>
             ))}
           </div>
-        </div>
+        </ChromeFrame>
       </ShowcasePiece>
     </>
   )
@@ -264,7 +359,8 @@ export function BrainShot() {
     <StatisticsBoardPieces
       opened='q4'
       scroll={false}
-      at={{ board: 'md:left-0 md:top-14 md:w-[72%]', answer: 'md:right-[5%] md:top-[44%] md:w-[46%]' }}
+      // the board on the right, filling most of the panel so little bare background shows; the answer low on the left
+      at={{ board: 'md:right-0 md:top-8 md:w-[86%]', answer: 'md:left-[3%] md:top-[40%] md:w-[44%]' }}
     />
   )
 }

@@ -64,7 +64,8 @@ export function VinayaIntro({ logoUrl }: { logoUrl: string | null }) {
         line='Vinaya Brain reads the Log: Mission Control shows work in progress, Statistics measure it across runs. Findings and proposals are planned.'
         className='w-full max-w-6xl'
       >
-        <ShowcaseGrid className='w-full text-left'>
+        {/* the band washed in the tiles' own colours, the ones their borders light in under the pointer */}
+        <ShowcaseGrid alive className='w-full text-left'>
           {parts(logoUrl).map((part) => (
             <ShowcaseTile
               key={part.key}

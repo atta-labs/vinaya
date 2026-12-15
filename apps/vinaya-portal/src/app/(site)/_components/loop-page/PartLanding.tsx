@@ -1,4 +1,4 @@
-import { ShowcaseHead, ShowcaseHeading, Text, cn } from '@vinaya/ui'
+import { Frame, ShowcaseHead, ShowcaseHeading, ShowcaseLight, Text, cn } from '@vinaya/ui'
 import { ArrowRight } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { ButtonLink } from '../landing/ButtonLink'
@@ -123,71 +123,68 @@ export function PartBlock({ block, index, auras }: { block: PartBlockContent; in
 }
 
 /** The part in figures, and what it runs on: each tool's mark and name in a pill */
-export function PartFigures({ stats, stack }: Pick<PartLandingContent, 'stats' | 'stack'>) {
+export function PartFigures({ stats, stack, next }: Pick<PartLandingContent, 'stats' | 'stack' | 'next'>) {
   return (
     <section className={cn(SECTION, 'relative')}>
-      <div className={cn(WRAP, 'flex flex-col items-center gap-12')}>
-        <Figures stats={stats} />
-        <div className='flex flex-col items-center gap-4'>
-          <Text as='span' variant='eyebrow' size='sm' tone='muted'>
-            Runs on
-          </Text>
-          <ul className='m-0 flex list-none flex-wrap justify-center gap-3 p-0'>
-            {stack.map((tool) => (
-              <li
-                key={tool.name}
-                className='flex h-13 items-center gap-3 rounded-full border border-border bg-background pr-5 pl-3'
-              >
-                <span className='grid size-7 place-items-center rounded-full border border-border bg-card text-muted-foreground [&_svg]:size-3.5'>
-                  {tool.icon}
-                </span>
-                <Text as='span' size='lg' weight='medium' leading='none'>
-                  {tool.name}
-                </Text>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </div>
-    </section>
-  )
-}
-
-/** The close: where to go next, in its own words, with its own mark, on a section heading */
-export function PartClose({ next }: { next: PartNext }) {
-  return (
-    <section className={SECTION}>
+      {/* as the footer: one frame in the page's column, its cards on its band (the figures, what the part runs on, the
+          next part) */}
       <div className={WRAP}>
-        <div className='flex flex-col items-center gap-8 rounded-2xl border border-border bg-card p-8 md:p-16'>
-          {next.mark}
-          <ShowcaseHeading
-            id={`${slug(next.title)}-next`}
-            eyebrow={next.eyebrow}
-            eyebrowTone='muted'
-            title={next.title}
-            line={next.lead}
-          >
-            <div className='flex flex-wrap justify-center gap-3'>
-              <ButtonLink href={next.href}>
-                {next.label}
-                <ArrowRight />
-              </ButtonLink>
-              {next.docs && (
-                <ButtonLink href={next.docs} variant='outline'>
-                  Read the docs
-                </ButtonLink>
-              )}
+        <Frame className='flex flex-col'>
+          <Figures stats={stats} />
+          {/* a plain card as the figures' tiles are, its tools as pills on the card's own fill */}
+          <div className='rounded-xl bg-background py-8'>
+            <div className='flex flex-col items-center gap-4 px-4'>
+              <Text as='span' variant='eyebrow' size='sm' tone='muted'>
+                Runs on
+              </Text>
+              <ul className='m-0 flex list-none flex-wrap justify-center gap-3 p-0'>
+                {stack.map((tool) => (
+                  <li key={tool.name} className='flex h-11 items-center gap-2.5 rounded-full bg-card pr-4 pl-2'>
+                    <span className='grid size-7 place-items-center rounded-full bg-secondary text-muted-foreground [&_svg]:size-3.5'>
+                      {tool.icon}
+                    </span>
+                    <Text as='span' size='md' weight='medium' leading='none'>
+                      {tool.name}
+                    </Text>
+                  </li>
+                ))}
+              </ul>
             </div>
-          </ShowcaseHeading>
-        </div>
+          </div>
+          {/* lit as the footer's site map is, from the top right */}
+          <div className='relative overflow-hidden rounded-xl bg-background py-16 md:py-20'>
+            <ShowcaseLight light='top-right' />
+            <div className='relative flex flex-col items-center gap-8 px-4'>
+              {next.mark}
+              <ShowcaseHeading
+                id={`${slug(next.title)}-next`}
+                eyebrow={next.eyebrow}
+                eyebrowTone='muted'
+                title={next.title}
+                line={next.lead}
+              >
+                <div className='flex flex-wrap justify-center gap-3'>
+                  <ButtonLink href={next.href}>
+                    {next.label}
+                    <ArrowRight />
+                  </ButtonLink>
+                  {next.docs && (
+                    <ButtonLink href={next.docs} variant='outline'>
+                      Read the docs
+                    </ButtonLink>
+                  )}
+                </div>
+              </ShowcaseHeading>
+            </div>
+          </div>
+        </Frame>
       </div>
     </section>
   )
 }
 
-/** The whole page, the same sections in the same order for every part: the hero, the blocks, then the figures and the
- * close on one recessed band. The blocks sit on the sky and the site map under the band on the page's own fill, and
- * the theme has no third fill that both schemes tell apart. */
+/** The whole page, the same sections in the same order for every part: the hero, the blocks, then the figures, what
+ * the part runs on and the next part as cards on one frame across the page. */
 export function PartLanding({ page }: { page: PartLandingContent }) {
   return (
     <SkyPage density={0.35}>
@@ -196,10 +193,7 @@ export function PartLanding({ page }: { page: PartLandingContent }) {
         {page.blocks.map((block, i) => (
           <PartBlock key={block.title} block={block} index={i} auras={page.auras} />
         ))}
-        <div className='bg-muted'>
-          <PartFigures stats={page.stats} stack={page.stack} />
-          <PartClose next={page.next} />
-        </div>
+        <PartFigures stats={page.stats} stack={page.stack} next={page.next} />
       </main>
     </SkyPage>
   )
