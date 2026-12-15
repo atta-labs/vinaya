@@ -318,3 +318,26 @@ cancelled exit with a dependant still waiting writes no completion.
 The controller makes the same dispatch and merge decisions when recording is
 off or the Log cannot write. The batch record and the code host remain the
 sources for decisions and status.
+
+## Proven scenarios
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-scenarios.test.ts contains:export const SCENARIOS = [ -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-scenarios.test.ts contains:'independent tasks run in parallel within capacity', -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-scenarios.test.ts contains:'a dependency releases only after its pull request is merged', -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-scenarios.test.ts contains:'a conflicting sibling waits', -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-scenarios.test.ts contains:'two starts race on one task and one worker starts', -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-scenarios.test.ts contains:'the controller dies after a merge and before the next dispatch and the restart dispatches once', -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-scenarios.test.ts contains:'a paused task does not block an unrelated ready task', -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-scenarios.test.ts contains:'factory mode off stops at ready to merge', -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-scenarios.test.ts contains:'a send-back after approval blocks the merge' -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-scenarios.test.ts contains:expect(SCENARIOS.filter((name) => !covered.has(name))).toEqual([]) -->
+One scenario suite drives a whole batch against a fake code host, fake task
+runs and a fixed clock; it reaches no forge and launches no agent. It proves
+eight scenarios: independent tasks run in parallel within capacity; a
+dependency releases only after its pull request is merged; a conflicting
+sibling waits; two starts race on one task and one worker starts; the
+controller dies after a merge and before the next dispatch and the restart
+dispatches once; a paused task does not block an unrelated ready task; factory
+mode off stops at ready to merge; a send-back after approval blocks the merge.
+The scenarios are an explicit list the suite iterates, and the suite fails when
+a scenario in the list has no test case.
