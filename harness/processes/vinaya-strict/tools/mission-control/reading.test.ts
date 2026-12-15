@@ -1431,6 +1431,114 @@ describe('the record reading — the run, turn, token, story and wait times', ()
   })
 })
 
+describe('the record reading — one Issue across separate vibe review and session traces', () => {
+  const ISSUE_REF = 'acme/widgets#40'
+
+  /** A handle on the SDK's own writer, as the vibe review or a marked session writes: one trace per run id. */
+  function vibeHandle(runId: string, workRef: string, repository = 'acme/widgets'): LogHandle {
+    return connect({
+      runId,
+      repository,
+      repoRoot,
+      runtimeDir: join(logRoot, 'runtime'),
+      destination: { folder: join(logRoot, 'logs') },
+      workRef,
+      workflow: 'vibe',
+      identity: { flowId: 'vibe' },
+      onError: (error) => writeErrors.push(error)
+    })
+  }
+
+  const tagged = (events: RecordEvent[], from: number) => events.map((e, i) => ({ ...e, position: from + i }))
+
+  async function vibeTask(ref = ISSUE_REF) {
+    runCounter += 1
+    const session = vibeHandle(`session-${runCounter}`, ref)
+    session.run.started({ process: 'claude-code' })
+    session.change.opened({ change: '9', link: 'https://github.com/acme/widgets/pull/9' })
+    const review = vibeHandle(`review-${runCounter}`, ref)
+    review.run.started({
+      process: 'vibe',
+      work: { title: 'Keep review records on one Issue' },
+      seats: [
+        { seat: 'code-reviewer', model: 'opus' },
+        { seat: 'security', model: 'opus' }
+      ]
+    })
+    review.run.ended({ outcome: 'ready' })
+    review.run.exited({ kind: 'finished', code: 0 })
+    return { session, review, sessionId: `session-${runCounter}`, reviewId: `review-${runCounter}` }
+  }
+
+  it('joins the review trace and the session trace into one task with the recorded title, model and exit', async () => {
+    const t = await vibeTask()
+    await t.session.shutdown()
+    await t.review.shutdown()
+    let picture = reduceAllRecords(emptyPicture(), await recordsOf(t.sessionId))
+    picture = reduceAllRecords(picture, tagged(await recordsOf(t.reviewId, T0 + 60_000), 10_000))
+    const task = only(picture)
+    expect(task.task).toBe(40)
+    expect(task.title).toBe('Keep review records on one Issue')
+    expect(task.models['code-reviewer']).toBe('opus')
+    expect(task.pr).toBe(9)
+    expect(task.signals.exit?.reason).toBe('finished')
+    expect(task.loopIds).toHaveLength(2)
+  })
+
+  it('keeps one merged row for an hour whatever arrives after the merge, then none', async () => {
+    const t = await vibeTask()
+    const mergedAt = T0 + 5 * MIN
+    t.session.change.merged({ when: mergedAt })
+    await t.session.shutdown()
+    await t.review.shutdown()
+    const session = await recordsOf(t.sessionId, T0)
+    const review = await recordsOf(t.reviewId, T0 + 10 * MIN)
+    const merge = session.find((e) => e.record.name === E.changeMerged)
+    if (!merge) throw new Error('the merge was not recorded')
+    // The merge is read first on its trace; the review of the same Issue starts and ends after it, then every
+    // record is delivered a second time at new positions.
+    let picture = tick(emptyPicture(), mergedAt).picture
+    picture = reduceAllRecords(picture, session)
+    picture = reduceAllRecords(picture, tagged(review, 10_000))
+    picture = reduceAllRecords(picture, tagged(review, 20_000))
+    picture = reduceAllRecords(picture, tagged(session, 30_000))
+    expect(picture.tasks.filter((x) => x.task === 40)).toHaveLength(1)
+    expect(only(picture)).toMatchObject({ state: 'merged', pr: 9 })
+    const before = tick(picture, mergedAt + CHANGE_LEAVES_AFTER_MS - 1)
+    expect(only(before.picture).state).toBe('merged')
+    const left = tick(picture, mergedAt + CHANGE_LEAVES_AFTER_MS)
+    expect(left.picture.tasks).toEqual([])
+    // A late record of a run already read never brings the task back.
+    const late = reduceAllRecords(left.picture, tagged(review, 40_000))
+    expect(late.tasks).toEqual([])
+  })
+
+  it('reads the legacy number, rejects another repository’s Issue and a malformed reference', async () => {
+    const numeric = vibeHandle('legacy-run-1', '41')
+    numeric.run.started({ process: 'vibe' })
+    const foreign = vibeHandle('foreign-run-1', 'mallory/widgets#42')
+    foreign.run.started({ process: 'vibe' })
+    const malformed = vibeHandle('malformed-run-1', 'acme/widgets#4x2')
+    malformed.run.started({ process: 'vibe' })
+    await Promise.all([numeric.shutdown(), foreign.shutdown(), malformed.shutdown()])
+    let picture = emptyPicture()
+    for (const [i, id] of ['legacy-run-1', 'foreign-run-1', 'malformed-run-1'].entries()) {
+      picture = reduceAllRecords(picture, tagged(await recordsOf(id), i * 1000 + 1))
+    }
+    expect(picture.tasks.map((x) => x.task)).toEqual([41])
+  })
+
+  it('still marks a silent open vibe task presumed dead', async () => {
+    const t = await vibeTask()
+    await t.session.shutdown()
+    const open = vibeHandle(`open-${runCounter}`, 'acme/widgets#43')
+    open.run.started({ process: 'vibe' })
+    await open.shutdown()
+    const picture = reduceAllRecords(emptyPicture(), await recordsOf(`open-${runCounter}`))
+    expect(tick(picture, T0 + PRESUMED_DEAD_AFTER_MS + 10 * MIN).picture.tasks[0]?.state).toBe('presumed_dead')
+  })
+})
+
 describe('the record reading — runs of tasks that left the board', () => {
   it('keeps only the latest runs of tasks that left it, the oldest dropped first', () => {
     const left = reading.LEFT_RUNS_KEPT + 3

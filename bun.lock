@@ -49,7 +49,7 @@
         "vinaya-supervised-command": "dist/programs/supervised-command.js",
       },
       "dependencies": {
-        "@attalabs/vinaya-log-sdk": "0.47.1",
+        "@attalabs/vinaya-log-sdk": "0.49.0",
         "gray-matter": "^4.0.3",
         "safe-regex2": "5.1.1",
         "zod": "3.25.76",

@@ -57,6 +57,23 @@ test('the mark command marks the one session run live in the checkout, with no s
   }
 }, 60_000)
 
+test('both hosts keep the qualified Issue reference a mark gave, and write it on the records that follow', async () => {
+  for (const host of ['claude-code', 'codex'] as const) {
+    const c = checkout()
+    try {
+      await c.hook(host, 'SessionStart', 'one')
+      await c.hook(host, 'UserPromptSubmit', 'one')
+      expect(c.mark(work).code).toBe(0)
+      const runId = hookRunId(host, 'one')
+      expect(c.state(runId).mark).toEqual({ workRef: 'acme/widgets#12', workflow: 'vibe' })
+      await c.hook(host, 'UserPromptSubmit', 'one')
+      expect(c.state(runId).mark).toEqual({ workRef: 'acme/widgets#12', workflow: 'vibe' })
+    } finally {
+      c.clean()
+    }
+  }
+}, 60_000)
+
 test('the mark command refuses, saying why, when no session run is live or two are', async () => {
   const c = checkout()
   try {

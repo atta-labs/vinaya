@@ -46,8 +46,17 @@ function world(
     unfinished?: boolean
     rejected?: boolean
     tamper?: (body: string) => string
+    agent?: 'claude' | 'codex'
+    titleFails?: boolean
+    logFails?: boolean
   } = {}
 ) {
+  const events: string[] = []
+  const runLog: { started?: Record<string, unknown>; ended?: unknown; exited?: unknown; flushed: number } = {
+    flushed: 0
+  }
+  const models = { 'code-reviewer': 'opus-fixture', security: 'sonnet-fixture' }
+  const dispatchedModels: Record<string, string | undefined> = {}
   const posts: ReviewGateComment[] = []
   const readbacks: number[] = []
   const dispatches: { role: string; agent: string; workRef: string | undefined; flow: string | undefined }[] = []
@@ -70,6 +79,39 @@ function world(
   let sleeps = 0
   let sourceToolsClosed = 0
   const deps: Deps = {
+    readRepository: () => 'acme/widgets',
+    readTitle: (repository, issue) => {
+      expect([repository, issue]).toEqual(['acme/widgets', ISSUE])
+      if (options.titleFails) throw new Error('The Issue could not be read.')
+      return 'The Issue title, distinct from the pull request'
+    },
+    resolveModels: () => models,
+    openRun: ({ runId, repository, workRef }) => {
+      expect(repository).toBe('acme/widgets')
+      expect(workRef).toBe(`acme/widgets#${ISSUE}`)
+      expect(runId).toBe(process.env.VINAYA_RUN_ID as string)
+      return {
+        run: {
+          started: (started) => {
+            events.push('run-started')
+            runLog.started = started
+            if (options.logFails) throw new Error('The Log is down.')
+          },
+          ended: (ended) => {
+            events.push('run-ended')
+            runLog.ended = ended
+            if (options.logFails) throw new Error('The Log is down.')
+          },
+          exited: (exited) => {
+            events.push('run-exited')
+            runLog.exited = exited
+          }
+        },
+        flush: async () => {
+          runLog.flushed++
+        }
+      }
+    },
     readPr: () => ({
       state: options.state ?? 'OPEN',
       body: `Closes #${ISSUE}`,
@@ -158,6 +200,8 @@ function world(
       }
     },
     dispatch: async (role, agent, prompt, opts) => {
+      events.push(`dispatch:${role}`)
+      dispatchedModels[role] = opts.model
       dispatches.push({ role, agent, flow: process.env.VINAYA_FLOW, workRef: process.env.VINAYA_WORK_REF })
       expect(opts.task).toBe(ISSUE)
       expect(opts.pr).toBe(PR)
@@ -216,7 +260,11 @@ function world(
     }
   }
   return {
-    run: () => runVibeReview({ pr: PR, agent: 'codex' }, deps),
+    run: () => runVibeReview({ pr: PR, agent: options.agent ?? 'codex' }, deps),
+    events,
+    runLog,
+    models,
+    dispatchedModels,
     posts,
     readbacks,
     dispatches,
@@ -290,10 +338,61 @@ describe('vibe review', () => {
     expect(compareManifest(security, manifest).bound).toBe(true)
     expect(bodies[1]).toContain(`${SECRET_SCAN_CHECK} passed on ${HEAD} (Actions job ID 82)`)
     expect(fixture.dispatches).toEqual([
-      { role: 'code-reviewer', agent: 'codex', flow: 'vibe', workRef: String(ISSUE) },
-      { role: 'security', agent: 'codex', flow: 'vibe', workRef: String(ISSUE) }
+      { role: 'code-reviewer', agent: 'codex', flow: 'vibe', workRef: `acme/widgets#${ISSUE}` },
+      { role: 'security', agent: 'codex', flow: 'vibe', workRef: `acme/widgets#${ISSUE}` }
     ])
     expect(process.env.VINAYA_FLOW).toBe(before)
+  })
+
+  it.each(['claude', 'codex'] as const)(
+    'records the run start before the first reviewer, with the Issue reference, title and models (%s)',
+    async (agent) => {
+      const fixture = world({ agent })
+      expect((await fixture.run()).kind).toBe('posted')
+      expect(fixture.events[0]).toBe('run-started')
+      expect(fixture.events.indexOf('run-started')).toBeLessThan(
+        fixture.events.findIndex((e) => e.startsWith('dispatch:'))
+      )
+      expect(fixture.runLog.started).toEqual({
+        process: 'vibe',
+        work: { ref: `acme/widgets#${ISSUE}`, title: 'The Issue title, distinct from the pull request' },
+        seats: [
+          { seat: 'code-reviewer', model: 'opus-fixture' },
+          { seat: 'security', model: 'sonnet-fixture' }
+        ]
+      })
+      expect(fixture.dispatchedModels).toEqual({ 'code-reviewer': 'opus-fixture', security: 'sonnet-fixture' })
+      expect(fixture.runLog.ended).toEqual({ outcome: 'ready' })
+      expect(fixture.runLog.exited).toEqual({ kind: 'finished', code: 0 })
+      expect(fixture.runLog.flushed).toBe(1)
+    }
+  )
+
+  it.each([
+    [{ finding: 'code-reviewer' }, 'review_refused'],
+    [{ rejected: true }, 'review_refused'],
+    [{ failed: true }, 'review_refused'],
+    [{ moved: true }, 'review_failed'],
+    [{ scan: 'fail' }, 'review_failed']
+  ] as const)(
+    'ends the run with an error exit, never a successful one, when the review is refused (%j)',
+    async (options, errorType) => {
+      const before = { ...process.env }
+      const fixture = world(options)
+      expect((await fixture.run()).kind).toBe('refused')
+      expect(fixture.runLog.ended).toEqual({ outcome: 'stopped', errorType })
+      expect(fixture.runLog.exited).toEqual({ kind: 'error', code: 1, errorType })
+      expect(fixture.runLog.flushed).toBe(1)
+      expect(process.env.VINAYA_RUN_ID).toBe(before.VINAYA_RUN_ID)
+      expect(process.env.VINAYA_WORK_REF).toBe(before.VINAYA_WORK_REF)
+      expect(process.env.VINAYA_FLOW).toBe(before.VINAYA_FLOW)
+    }
+  )
+
+  it('records no invented title when the Issue cannot be read, and tolerates a Log that fails', async () => {
+    const fixture = world({ titleFails: true, logFails: true })
+    expect((await fixture.run()).kind).toBe('posted')
+    expect(fixture.runLog.started?.work).toEqual({ ref: `acme/widgets#${ISSUE}` })
   })
 
   it.each([
