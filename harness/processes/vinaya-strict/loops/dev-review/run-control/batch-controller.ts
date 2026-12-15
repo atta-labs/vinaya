@@ -3,6 +3,9 @@ import { promisify } from 'node:util'
 import type { BatchScope } from '@harness/kernel/run-paths'
 import { taskToolError, type TaskStartResult } from '@harness/kernel/tools/catalog/task-tools'
 import { runtimeDirForThisRepo } from '@harness/kernel/run-paths'
+import { resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose'
+import { newestPrincipalRulingOrdinal } from '@harness/workflow/tools/task-contract/ruling-ordinal'
+import { markerComments } from '../standalone/dev-review-loop/developer-dispatch.js'
 import type { CallerContext } from '@harness/workflow/integration/server'
 import {
   type BatchDecision,
@@ -16,9 +19,14 @@ import {
 } from './batch-eligibility'
 import {
   acquireDispatchLock,
+  type BatchCompletion,
   type BatchRecord,
   type BatchTask,
+  type CancelCause,
+  type CompletedTask,
+  readBatchCompletion,
   readDispatchClaim,
+  recordBatchCompletion,
   recordDispatchClaim
 } from './batch-record'
 import {
@@ -58,6 +66,8 @@ export type ForgeTaskReading = {
   remoteBranch: boolean
   /** The number of the task's open pull request, when it has one. */
   openPullRequest?: number | null
+  /** The number of the task's merged pull request, when it has one. */
+  mergedPullRequest?: number | null
 }
 
 export type BatchControllerDeps = {
@@ -67,6 +77,11 @@ export type BatchControllerDeps = {
   readForge: (batch: BatchRecord, tasks: readonly BatchTask[]) => Promise<ReadonlyMap<string, ForgeTaskReading>>
   /** Whether an Issue outside the batch that a task depends on is closed as completed. */
   readOutsideMerged: (issue: number) => Promise<boolean>
+  /** Whether the code host closed a task's Issue as not planned. Absent: no task counts as cancelled that way. */
+  readNotPlanned?: (issue: number) => Promise<boolean>
+  /** The number of Principal rulings a task's Issue and its pull request received. Absent: zero. */
+  readRulings?: (task: BatchTask, pullRequest: number | null) => Promise<number>
+  now?: () => Date
   /** This host's run records for a task. */
   readRun: (task: BatchTask, batch: BatchRecord) => BatchRunReading
   /** The merge step for a published task's open pull request. Absent: the batch merges nothing. */
@@ -121,6 +136,10 @@ type GatheredSnapshot = {
   batchIds: ReadonlySet<string>
   /** The open pull request of each batch task that has one, by task id. */
   openPullRequests: ReadonlyMap<string, number>
+  /** The merged pull request of each batch task that has one, by task id. */
+  mergedPullRequests: ReadonlyMap<string, number>
+  /** Why each cancelled batch task counts as cancelled, by task id. */
+  cancelCauses: ReadonlyMap<string, CancelCause>
 }
 
 /** Edges are recorded as Issue references; the eligibility decision names tasks by their task id. */
@@ -151,6 +170,20 @@ export async function gatherBatchSnapshot(batch: BatchRecord, deps: BatchControl
   const scope = { batch: batch.tranche, repo: deps.repo }
   const outside = new Map<string, number | null>()
   const openPullRequests = new Map<string, number>()
+  const mergedPullRequests = new Map<string, number>()
+  const cancelCauses = new Map<string, CancelCause>()
+  // An Issue closed as not planned is a cancellation. A closed Issue is never a merge: only the pull request says merged.
+  const notPlanned = new Set<string>()
+  if (deps.readNotPlanned) {
+    const readNotPlanned = deps.readNotPlanned
+    await Promise.all(
+      batch.tasks.map(async (task) => {
+        const state = forge.get(task.id)?.pullRequest ?? 'none'
+        if (state === 'merged' || state === 'open') return
+        if (await readNotPlanned(task.issue)) notPlanned.add(task.id)
+      })
+    )
+  }
 
   const tasks: BatchTaskSnapshot[] = batch.tasks.map((task) => {
     const reading = forge.get(task.id) ?? { pullRequest: 'none' as const, remoteBranch: false }
@@ -167,6 +200,12 @@ export async function gatherBatchSnapshot(batch: BatchRecord, deps: BatchControl
     }
     if (reading.pullRequest === 'open' && reading.openPullRequest)
       openPullRequests.set(task.id, reading.openPullRequest)
+    if (reading.pullRequest === 'merged' && reading.mergedPullRequest)
+      mergedPullRequests.set(task.id, reading.mergedPullRequest)
+    if (reading.pullRequest !== 'merged') {
+      if (run.pause?.disposition === 'resolved_cancel') cancelCauses.set(task.id, 'pause_resolved_as_cancel')
+      else if (notPlanned.has(task.id)) cancelCauses.set(task.id, 'issue_closed_as_not_planned')
+    }
     const targets = [...task.dependsOn, ...task.conflictsWith].map((edge) => edgeTarget(edge, byIssue))
     for (const target of targets) if (!byIssue.has(target.issue ?? -1)) outside.set(target.id, target.issue)
     return {
@@ -177,7 +216,7 @@ export async function gatherBatchSnapshot(batch: BatchRecord, deps: BatchControl
         .filter((target) => byIssue.has(target.issue ?? -1))
         .map((target) => target.id),
       pullRequest: reading.pullRequest,
-      cancelled: false,
+      cancelled: notPlanned.has(task.id),
       run
     }
   })
@@ -197,7 +236,9 @@ export async function gatherBatchSnapshot(batch: BatchRecord, deps: BatchControl
   return {
     snapshot: { capacity: batch.capacity, tasks },
     batchIds: new Set(batch.tasks.map((task) => task.id)),
-    openPullRequests
+    openPullRequests,
+    mergedPullRequests,
+    cancelCauses
   }
 }
 
@@ -227,6 +268,22 @@ export function classifyEnding(decisions: readonly BatchDecision[]): BatchEnding
   return null
 }
 
+/**
+ * Whether the batch is complete: every task reads merged on the code host or cancelled. A published task, one ready
+ * to merge, a closed Issue with no merged pull request and a paused task never count.
+ */
+export function isCompletable(decisions: readonly BatchDecision[]): boolean {
+  return (
+    decisions.length > 0 &&
+    decisions.every(({ disposition }) => disposition.kind === 'merged' || disposition.kind === 'cancelled')
+  )
+}
+
+/** The ending a completed record stands for: cancelled when any task is, else merged. */
+export function endingOfCompletion(completion: BatchCompletion): BatchEnding {
+  return completion.tasks.some(({ outcome }) => outcome.kind === 'cancelled') ? 'cancelled' : 'merged'
+}
+
 function stuckDetail(decisions: readonly BatchDecision[]): string {
   return decisions
     .filter(({ disposition }) => disposition.kind !== 'merged')
@@ -249,6 +306,16 @@ export function describeDisposition(disposition: TaskDisposition): string {
   }
 }
 
+export function describeCompletedTask(task: CompletedTask): string {
+  const outcome =
+    task.outcome.kind === 'merged'
+      ? 'merged'
+      : task.outcome.cause === 'pause_resolved_as_cancel'
+        ? 'cancelled: pause resolved as cancel'
+        : 'cancelled: Issue closed as not planned'
+  return `${task.id} ${outcome}, ${task.rulings} ruling${task.rulings === 1 ? '' : 's'}`
+}
+
 // --- dispatch ----------------------------------------------------------------
 
 export type DispatchOutcome =
@@ -264,6 +331,8 @@ export type BatchController = {
     decisions: BatchDecision[]
     dispatched: DispatchOutcome[]
     merges: { task: string; outcome: MergeStepOutcome }[]
+    /** The completed record, once every task reads merged or cancelled. A completed batch starts nothing. */
+    completed: BatchCompletion | null
   }>
   run: (stop?: AbortSignal) => Promise<number>
 }
@@ -320,26 +389,78 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     return outcomes
   }
 
-  async function tick() {
-    const gathered = await gatherBatchSnapshot(batch, deps)
-    const { decisions } = decideGathered(gathered)
-    const ready = decisions.filter(({ disposition }) => disposition.kind === 'ready')
-    const byId = new Map(batch.tasks.map((task) => [task.id, task]))
-    const dispatched = await Promise.all(
-      ready.flatMap(({ id }) => {
+  const byId = new Map(batch.tasks.map((task) => [task.id, task]))
+
+  /** Start every task the decisions read ready. A task already claimed or running answers from its claim, never a second launch. */
+  async function dispatchReady(
+    decisions: readonly BatchDecision[],
+    already: readonly DispatchOutcome[] = []
+  ): Promise<DispatchOutcome[]> {
+    const taken = new Set(already.map(({ task }) => task))
+    return Promise.all(
+      decisions.flatMap(({ id, disposition }) => {
         const task = byId.get(id)
-        return task ? [dispatch(task)] : []
+        return disposition.kind === 'ready' && task && !taken.has(id) ? [dispatch(task)] : []
       })
     )
+  }
+
+  /**
+   * The completed record once every task reads merged or cancelled, or null while one is still moving, paused or
+   * waiting. Written once: a later call returns the record already there.
+   */
+  async function completeIfDone(gathered: GatheredSnapshot, decisions: readonly BatchDecision[]) {
+    if (!isCompletable(decisions)) return null
+    const tasks: CompletedTask[] = []
+    for (const { id, disposition } of decisions) {
+      const task = byId.get(id)
+      if (!task) continue
+      const mergedPullRequest = gathered.mergedPullRequests.get(id) ?? null
+      const outcome: CompletedTask['outcome'] =
+        disposition.kind === 'merged'
+          ? { kind: 'merged', pullRequest: mergedPullRequest }
+          : { kind: 'cancelled', cause: gathered.cancelCauses.get(id) ?? 'pause_resolved_as_cancel' }
+      const rulings = deps.readRulings ? await deps.readRulings(task, mergedPullRequest) : 0
+      tasks.push({ id, issue: task.issue, outcome, rulings })
+    }
+    return recordBatchCompletion(deps.runtimeDir, deps.repo, batch, tasks, deps.now)
+  }
+
+  async function tick() {
+    // A completed batch starts nothing, and reads nothing from the code host.
+    const done = readBatchCompletion(deps.runtimeDir, scope)
+    if (done) return { decisions: [] as BatchDecision[], dispatched: [], merges: [], completed: done }
+
+    let gathered = await gatherBatchSnapshot(batch, deps)
+    let { decisions } = decideGathered(gathered)
+    const dispatched = await dispatchReady(decisions)
     const merges = await mergePublished(gathered, decisions)
-    return { decisions, dispatched, merges }
+    // A merge call can fail after its request was sent, so any attempt that merged or was refused is followed by a
+    // fresh read. Only that read releases a dependant, never the outcome of the call itself. A person's merge needs
+    // no such step: the snapshot above already reads it merged.
+    if (merges.some(({ outcome }) => outcome.kind === 'merged' || outcome.kind === 'refused')) {
+      gathered = await gatherBatchSnapshot(batch, deps)
+      ;({ decisions } = decideGathered(gathered))
+      dispatched.push(...(await dispatchReady(decisions, dispatched)))
+    }
+    let completed: BatchCompletion | null = null
+    try {
+      completed = await completeIfDone(gathered, decisions)
+    } catch (error) {
+      log(`batch not completed yet: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    return { decisions, dispatched, merges, completed }
   }
 
   async function run(stop?: AbortSignal): Promise<number> {
     const interval = deps.intervalMs ?? DEFAULT_TICK_INTERVAL_MS
     let previous = ''
     while (!stop?.aborted) {
-      const { decisions, dispatched, merges } = await tick()
+      const { decisions, dispatched, merges, completed } = await tick()
+      if (completed) {
+        log(`batch completed in ${completed.wallTimeMs} ms: ${completed.tasks.map(describeCompletedTask).join('; ')}`)
+        return BATCH_EXIT[endingOfCompletion(completed)]
+      }
       const mergeLines = merges.map(({ task, outcome }) => `merge ${task}: ${describeMergeOutcome(outcome)}`)
       const summary = [
         ...decisions.map(({ id, disposition }) => `${id}: ${describeDisposition(disposition)}`),
@@ -351,6 +472,11 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
           log(`dispatch ${outcome.task}: ${outcome.outcome}${'message' in outcome ? ` — ${outcome.message}` : ''}`)
         }
         previous = summary
+      }
+      // Every task is merged or cancelled yet no record was written: the record is retried next tick.
+      if (isCompletable(decisions)) {
+        await sleep(interval)
+        continue
       }
       const ending = classifyEnding(decisions)
       if (ending) return BATCH_EXIT[ending]
@@ -418,6 +544,11 @@ async function gh(args: string[]): Promise<string> {
 
 type ListedPullRequest = { state: string; isCrossRepository?: boolean; number?: number }
 
+/** The number of the task's merged pull request from the same repository, when it has one. */
+export function mergedPullRequestOf(listed: readonly ListedPullRequest[]): number | null {
+  return listed.find((pr) => pr.isCrossRepository !== true && pr.state === 'MERGED')?.number ?? null
+}
+
 /** The number of the task's open pull request from the same repository, when it has one. */
 export function openPullRequestOf(listed: readonly ListedPullRequest[]): number | null {
   return listed.find((pr) => pr.isCrossRepository !== true && pr.state === 'OPEN')?.number ?? null
@@ -465,6 +596,7 @@ export function defaultReadForge(repo: BatchScope['repo']): BatchControllerDeps[
         const reading: ForgeTaskReading = {
           pullRequest: pullRequestStateOf(listed),
           openPullRequest: openPullRequestOf(listed),
+          mergedPullRequest: mergedPullRequestOf(listed),
           remoteBranch: branches.has(`refs/heads/${branch}`)
         }
         return [task.id, reading] as const
@@ -483,6 +615,36 @@ export function defaultReadOutsideMerged(repo: BatchScope['repo']): BatchControl
   }
 }
 
+/** Whether the code host closed the Issue as not planned. A closed-as-completed Issue is no cancellation. */
+export function defaultReadNotPlanned(repo: BatchScope['repo']): NonNullable<BatchControllerDeps['readNotPlanned']> {
+  return async (issue) => {
+    const view = JSON.parse(
+      await gh(['issue', 'view', String(issue), '--repo', `${repo.owner}/${repo.repo}`, '--json', 'state,stateReason'])
+    ) as { state: string; stateReason?: string | null }
+    return view.state === 'CLOSED' && view.stateReason === 'NOT_PLANNED'
+  }
+}
+
+/**
+ * The Principal rulings a task received: the newest ruling ordinal on its Issue plus the newest on its merged pull
+ * request. Each reference numbers its own rulings upward from one, so the newest ordinal is that reference's count.
+ */
+export function defaultReadRulings(repo: BatchScope['repo']): NonNullable<BatchControllerDeps['readRulings']> {
+  return async (task, pullRequest) => {
+    const principals = resolveTrustedPrincipals()
+    const comments = async (kind: 'issue' | 'pr', ref: number) =>
+      markerComments(
+        await gh([kind, 'view', String(ref), '--repo', `${repo.owner}/${repo.repo}`, '--json', 'comments'])
+      )
+    const onIssue = newestPrincipalRulingOrdinal(await comments('issue', task.issue), principals, task.issue)
+    const onPullRequest =
+      pullRequest === null
+        ? 0
+        : newestPrincipalRulingOrdinal(await comments('pr', pullRequest), principals, pullRequest)
+    return onIssue + onPullRequest
+  }
+}
+
 /** The controller over this host's real records, the code host and the shared start handler. */
 export function createDefaultBatchController(
   batch: BatchRecord,
@@ -492,6 +654,8 @@ export function createDefaultBatchController(
   const mergeDeps = defaultMergeStepDeps(base.repo)
   return createBatchController(batch, {
     ...base,
+    readNotPlanned: defaultReadNotPlanned(base.repo),
+    readRulings: defaultReadRulings(base.repo),
     merge: (task, pullRequest) => stepMerge(mergeDeps, batch.tranche, task, pullRequest),
     readForge: defaultReadForge(base.repo),
     readOutsideMerged: defaultReadOutsideMerged(base.repo),
