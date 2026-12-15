@@ -68,7 +68,7 @@ import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { sep } from 'node:path'
 import { promisify } from 'node:util'
-import { checkIssueRationale } from '../../tools/task-contract/issue-validation'
+import { checkIssueRationale, isVibeSingleIssue } from '../../tools/task-contract/issue-validation'
 import { fetchOpenIssuesByLabel } from '../../tools/task-contract/forge/fetch-open-issues'
 import { parseTaskBranchIdentity } from '../../tools/task-contract/task-branch-identity'
 import type { Task } from '../../tools/task-contract/tranche-types'
@@ -379,8 +379,14 @@ async function runIssueMode(issueNumber: number): Promise<void> {
   }
 
   // A tranche-less Issue is a single fix: the rationale it owes omits the
-  // tranche-only fields (`checkIssueRationale`'s `singleFix`).
-  const issueRationalePass = checkIssueRationale(issueJson.body, { singleFix: true }).status !== 'fail'
+  // tranche-only fields (`checkIssueRationale`'s `singleFix`). A vibe Issue
+  // is a light record that owes only its Boundary (`light`), the same grading
+  // its brief freezes under.
+  const issueRationalePass =
+    checkIssueRationale(issueJson.body, {
+      singleFix: true,
+      light: isVibeSingleIssue(issueJson.labels.map((l) => l.name))
+    }).status !== 'fail'
   const { dependsOn: dependsOnIds, conflictsWith: conflictsWithIds } = parseRationaleDeps(issueJson.body)
 
   const taskById = new Map<string, EdgeTaskRef>()
