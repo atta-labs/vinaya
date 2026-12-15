@@ -76,6 +76,8 @@ export const SCANNER_DECLARATIONS: readonly ScannerDeclaration[] = [
     roots: ['.'],
     trigger: 'tree-shape'
   },
+  // Copies every tracked and untracked file of the repository into its main-tree fixture for the writer replays.
+  { test: 'harness/processes/vinaya-strict/checks/surface-scope.test.ts', roots: ['.'], trigger: 'tree-shape' },
   {
     test: 'harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts',
     roots: [
