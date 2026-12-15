@@ -3187,3 +3187,66 @@ for (const agent of ['claude', 'codex'] as const) {
     })
   })
 }
+
+const NAMED_PLAN = [
+  '',
+  '## 9. Test Plan',
+  '',
+  '```',
+  "bun test sample.ts -t 'alpha case' → the first case (O1)",
+  "bun test absent.test.ts -t 'beta case' → the second case (O2)",
+  "bun test sample.ts -t 'gamma case' --timeout 5 → another shape, left alone",
+  'bun run typecheck',
+  '```',
+  ''
+].join('\n')
+
+for (const agent of ['claude', 'codex'] as const) {
+  describe(`named Test Plan tests before review (${agent})`, () => {
+    beforeAll(setUpWorld)
+    afterAll(tearDownWorld)
+
+    test('a missing named test sends the Developer back before review on both agents', async () => {
+      let calls = 0
+      const observed = await runV2(agent, {
+        setUp: (world) => {
+          world.briefNote = NAMED_PLAN
+        },
+        // `absent.test.ts` is never in the worktree, so its line is missing on every check; `alpha case` is missing
+        // on the first check only.
+        namedTest: () => {
+          calls += 1
+          return calls === 1
+            ? { status: 0, output: 'error: regex "alpha case" matched 0 tests. Searched 1 file' }
+            : { status: 0, output: '1 pass' }
+        }
+      })
+      const gates = observed.steps.filter((step) => step.node === 'run-mechanical-gates')
+      expect(gates[0]?.exitCode).toBe(1)
+      expect(gates[0]?.stdout).toContain("- sample.ts -t 'alpha case'")
+      expect(gates[0]?.stdout).toContain("- absent.test.ts -t 'beta case'")
+      expect(gates[0]?.stdout).not.toContain('gamma case')
+      // No reviewer is dispatched before the first red gate has been answered.
+      const nodes = observed.steps.map((step) => step.node)
+      const reviewAt = nodes.indexOf('dispatch-reviewers')
+      if (reviewAt !== -1) expect(reviewAt).toBeGreaterThan(nodes.indexOf('run-mechanical-gates'))
+      expect(observed.spawns.developer).toBeGreaterThanOrEqual(2)
+      expect(observed.prompts.developer[1] ?? '').toContain("- sample.ts -t 'alpha case'")
+      expect(observed.prompts.developer[1] ?? '').toContain("- absent.test.ts -t 'beta case'")
+    })
+
+    test('present named tests reach the reviewers', async () => {
+      const observed = await runV2(agent, {
+        setUp: (world) => {
+          world.briefNote = NAMED_PLAN.replace('absent.test.ts', 'sample.ts')
+        },
+        // A named test that matches but fails is present: the round tests judge pass or fail.
+        namedTest: () => ({ status: 1, output: '1 fail' })
+      })
+      expect(observed.world.namedTestRuns).toEqual(['sample.ts -t alpha case', 'sample.ts -t beta case'])
+      expect(observed.spawns['code-reviewer']).toBe(1)
+      expect(observed.spawns['security-reviewer']).toBe(1)
+      expect(observed.spawns.developer).toBe(1)
+    })
+  })
+}
