@@ -210,7 +210,10 @@ describe('installing the task worktree dependencies before the Developer starts'
         join(dir, 'package.json'),
         '{ "name": "record-fixture", "version": "1.0.0", "dependencies": { "dep": "file:./dep" } }\n'
       )
-      execFileSync('bun', ['install', '--ignore-scripts'], { cwd: dir, stdio: 'ignore' })
+      writeFileSync(
+        join(dir, 'bun.lock'),
+        '{\n  "lockfileVersion": 2,\n  "configVersion": 1,\n  "workspaces": {\n    "": {\n      "name": "record-fixture",\n      "dependencies": {\n        "dep": "file:./dep",\n      },\n    },\n  },\n  "packages": {\n    "dep": ["dep@file:dep", {}],\n  }\n}\n'
+      )
       git(dir, 'add', '-A')
       git(dir, 'commit', '-q', '-m', 'base')
       return dir
