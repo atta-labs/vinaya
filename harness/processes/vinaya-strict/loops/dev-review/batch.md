@@ -158,8 +158,9 @@ about it. A task in a Developer or review round reads running and a task with a
 pause reads paused, so neither is merged.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.head !== publishedHead) { -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:} else if (reading.mergeable !== 'MERGEABLE' || reading.mergeState !== 'CLEAN') { -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.facts.ci !== 'green') blockers.push( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:(reading.mergeState !== 'CLEAN' && reading.mergeState !== 'UNSTABLE') -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:blockers.push(...mergeChecksBlockers(reading.checks, reading.workflowRuns, publishedHead)) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:isRequired(pullRequestNumber: $pr) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.facts.codeReview !== 'APPROVE') { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.facts.security !== 'PASS') -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.unconsumedSendBack) blockers.push( -->
@@ -167,9 +168,21 @@ pause reads paused, so neither is merged.
 The merge conditions are all required at once. The head the pull request
 reports equals the head the run published, which is the tip of the task's
 branch read from the remote, because the pull request view can lag a push. The
-code host reports the pull request mergeable and clean; a state of unknown is
-read again on the next tick and never taken as clean. The checks on the head
-and the review gate are green. The newest code review approves and the newest
+code host reports the pull request mergeable and either clean or unstable; a
+state of unknown is read again on the next tick and never taken as clean, and
+any other state waits. The checks are judged by whether the code host requires
+each for this pull request, read in one paginated query of the pull request's
+checks and commit statuses. Every required check and commit status has
+completed passing on the head. A check that is not required may be not passing
+only while it is queued or in progress, or when it was cancelled before any of
+its steps ran; one that failed, timed out, needed an action or was cancelled
+after a step ran blocks, as does a commit status that is not required and is
+not success or pending. The Principal's test plan wait check is judged like any
+other, so its open hold blocks. A failed workflow run of the head blocks,
+unless it has at least one check on the head and every one of that run's checks
+that is not passing is tolerated; the run is matched to its checks by check
+suite, never by name. A checks read or a workflow run read that cannot be made
+or parsed is read again on the next tick. The review gate is green. The newest code review approves and the newest
 security review passes that same head, so a verdict on an older head counts for
 nothing. No send-back is waiting to be consumed, and no Principal ruling of any
 kind was posted after the newest approval.
@@ -284,8 +297,9 @@ uses the saved outcomes.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:reading.facts.head === publishedHead -->
 For a task with a local published round and an open pull request, status reads
 the checks and merge conditions. The checks must refer to the current published
-head. A task with green checks can still be waiting to merge if another merge
-condition holds it back. Status never starts or merges a task.
+head. A task whose only non-passing checks are tolerated ones counts as having
+green checks, so it can still be waiting to merge if another merge condition
+holds it back. Status never starts or merges a task.
 
 ## Batch events
 
